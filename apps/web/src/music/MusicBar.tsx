@@ -22,6 +22,7 @@ import { usePrefs } from './usePrefs'
 import { isSongPath, onOpenNowPlaying, songPath } from './links'
 import { animates } from './motion'
 import { VisualizerPanel } from './Visualizer'
+import { eqFact, eqName, EqSettings } from './EqPanel'
 import '../styles/music.css'
 
 type Open = 'none' | 'queue' | 'now'
@@ -358,6 +359,17 @@ function PlaybackSettings({ at, track, state, onClose }: { at: MenuAt; track: Mu
   const joins = player.joins()
   const memory = player.memory()
   const converted = state.stream?.converted
+  // The equalizer has a page of its own in here (it would make this one too tall).
+  const [page, setPage] = useState<'main' | 'eq'>('main')
+  if (page === 'eq')
+    return (
+      <FloatingMenu at={at} onClose={onClose} wide>
+        <div className="mset" role="dialog" aria-label="Equalizer">
+          <EqSettings rate={out} active={player.eqActive()} onBack={() => setPage('main')} />
+        </div>
+      </FloatingMenu>
+    )
+  const eqOn = prefs.eq.on && prefs.eq.filters.length > 0
   return (
     <FloatingMenu at={at} onClose={onClose} wide>
       <div className="mset" role="dialog" aria-label="Playback settings">
@@ -384,6 +396,13 @@ function PlaybackSettings({ at, track, state, onClose }: { at: MenuAt; track: Mu
           </span>
           <input type="checkbox" checked={prefs.gapless} onChange={(e) => musicPrefs.set({ gapless: e.target.checked })} />
         </label>
+        <button type="button" className="mset__go" onClick={() => setPage('eq')}>
+          <span>
+            <b>Equalizer</b>
+            <small>{eqOn ? eqName(prefs.eq) : 'Off. Corrects what a pair of headphones does to the sound.'}</small>
+          </span>
+          <span aria-hidden="true">›</span>
+        </button>
         <h3>This song</h3>
         <dl className="mset__facts">
           <dt>File</dt>
@@ -399,6 +418,8 @@ function PlaybackSettings({ at, track, state, onClose }: { at: MenuAt; track: Mu
               </dd>
             </>
           )}
+          <dt>Equalizer</dt>
+          <dd>{eqFact(prefs.eq, player.eqActive())}</dd>
           <dt>Levelling</dt>
           <dd>{prefs.levelling === 'off' ? 'Off' : track.loudness == null && track.gainTrack == null ? 'Not measured yet' : `${gain > 0 ? '+' : ''}${gain.toFixed(1)} dB`}</dd>
           {memory.songs > 0 && (

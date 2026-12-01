@@ -4,6 +4,8 @@ import type { MusicTrack } from '../api/music'
 import { session } from '../api/session'
 import { ERROR_SHOWN_MS, currentTrack, player, resetPlayerForTests, restorePlayer, sendPlays } from './player'
 import { FakeAudio } from './fakeAudio'
+import { Engine } from './engine'
+import { eqPreset } from './eqPresets'
 import { musicPrefs } from './prefs'
 
 const song = (id: string, seconds = 200): MusicTrack => ({ id, title: 'Song ' + id, artist: 'A', artistId: 'a', durationMs: seconds * 1000, container: 'mp3', codec: 'mp3', lossless: false, size: 1, favorite: false, playCount: 0, addedAt: '' })
@@ -535,5 +537,31 @@ describe('the queue rearranged', () => {
     expect(playing()).toBe('a')
     player.move(9, 0) // nowhere: nothing
     expect(player.get().queue.tracks.map((t) => t.id).join('')).toBe('badc')
+  })
+})
+
+describe('the equalizer\'s setting', () => {
+  it('is given to the engine when it changes, and only then; switched off, the sound is left as it is', () => {
+    const set = vi.spyOn(Engine.prototype, 'setEq')
+    try {
+      const k702 = eqPreset('akg-k702')!
+      musicPrefs.set({ eq: { on: true, preset: k702.id, preamp: k702.preamp, filters: k702.filters } })
+      expect(set.mock.calls).toEqual([[{ preamp: -6.1, filters: k702.filters }]])
+      // Another setting: the filters are not put in the sound's path anew.
+      musicPrefs.set({ gapless: false })
+      musicPrefs.set({ visualizer: 'wave' })
+      expect(set.mock.calls.length).toBe(1)
+      musicPrefs.set({ eq: { ...musicPrefs.get().eq, on: false } })
+      expect(set.mock.calls.length).toBe(2)
+      expect(set.mock.calls[1]).toEqual([null])
+      // A new page (a new engine) is given the setting kept from the last visit.
+      musicPrefs.set({ eq: { ...musicPrefs.get().eq, on: true } })
+      set.mockClear()
+      resetPlayerForTests()
+      expect(set.mock.calls).toEqual([[{ preamp: -6.1, filters: k702.filters }]])
+    } finally {
+      set.mockRestore()
+      musicPrefs.set({ eq: { on: false, preset: 'none', preamp: 0, filters: [] } })
+    }
   })
 })

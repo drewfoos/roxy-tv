@@ -29,6 +29,8 @@
 // song may be depends on the device (exactBudget), and songs are fetched and decoded one
 // at a time, so that only one file's bytes are in memory beside them.
 
+import { biquad, type Biquad, type EqCurve } from './eq'
+
 export interface EngineTrack {
   id: string
   url: string
@@ -190,6 +192,8 @@ export class Engine {
   private listeners = new Set<(e: EngineEvent) => void>()
   private ctx: AudioContext | null = null
   private master: GainNode | null = null
+  private eqCurve: EqCurve | null = null
+  private eqNodes: AudioNode[] = []
   private analyserNode: AnalyserNode | null = null
   private noContext = false
   private elements: HTMLAudioElement[] = []
@@ -248,11 +252,11 @@ export class Engine {
       const analyser = ctx.createAnalyser()
       analyser.fftSize = 4096
       analyser.smoothingTimeConstant = 0.8
-      master.connect(analyser)
       analyser.connect(ctx.destination)
       this.ctx = ctx
       this.master = master
       this.analyserNode = analyser
+      this.wireEq()
       ctx.onstatechange = () => this.contextState()
       for (const el of this.elements) this.wire(el)
       this.applyVolume()
@@ -294,6 +298,55 @@ export class Engine {
       this.elementGain.set(el, gain)
     } catch {
       /* this element goes on playing by itself */
+    }
+  }
+
+  /**
+   * The equalizer: the curve's filters between the player and the speakers (null: none).
+   * It takes effect at once, also on a song that is playing.
+   */
+  setEq(curve: EqCurve | null) {
+    this.eqCurve = curve && curve.filters.length ? curve : null
+    this.wireEq()
+  }
+  /** Whether the equalizer's filters are in the path of the sound now. */
+  eqActive(): boolean {
+    return this.eqNodes.length > 0
+  }
+  /**
+   * Puts what lies between the player's volume and the analyser in place: nothing, or
+   * the preamp and one filter after another, made for the rate the sound leaves at (a
+   * filter that cannot be made at that rate is left out). The analyser comes after, so
+   * the visualizer shows what is heard. Without Web Audio there is no equalizer: the
+   * sound plays as it is.
+   */
+  private wireEq() {
+    const ctx = this.ctx
+    const master = this.master
+    const out = this.analyserNode
+    if (!ctx || !master || !out) return
+    master.disconnect()
+    for (const n of this.eqNodes) n.disconnect()
+    this.eqNodes = []
+    const curve = this.eqCurve
+    const made = curve && typeof ctx.createIIRFilter === 'function' ? curve.filters.map((f) => biquad(f, ctx.sampleRate)).filter((q): q is Biquad => q != null) : []
+    if (!curve || made.length === 0) {
+      master.connect(out)
+      return
+    }
+    try {
+      const pre = ctx.createGain()
+      pre.gain.value = Math.pow(10, curve.preamp / 20)
+      const nodes: AudioNode[] = [pre, ...made.map((q) => ctx.createIIRFilter(q.b, q.a))]
+      master.connect(nodes[0])
+      nodes.forEach((n, i) => n.connect(nodes[i + 1] ?? out))
+      this.eqNodes = nodes
+    } catch {
+      // A filter the browser would not make: the sound as it is rather than none.
+      for (const n of this.eqNodes) n.disconnect()
+      this.eqNodes = []
+      master.disconnect()
+      master.connect(out)
     }
   }
 
