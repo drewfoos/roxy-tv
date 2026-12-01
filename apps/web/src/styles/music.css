@@ -252,10 +252,12 @@ button.trow__n { width: 100%; padding: 0; border: 0; background: none; font: inh
 .mbar__cover:hover { transform: scale(1.05); }
 .mbar__grow { position: absolute; inset: 0; display: grid; place-items: center; border-radius: 6px; background: rgba(0, 0, 0, 0.55); color: #fff; opacity: 0; transition: opacity 140ms; }
 /* The arrow on the cover points where a press will take "now playing": up to open it,
-   down, turning over, to close it. While it is open the arrow stays in view. */
+   down, turning over, to close it. It is there under the pointer (or the keyboard's
+   focus) only, open or not: left in view while "now playing" was open it sat over the
+   cover, darkened, for as long as one listened. */
 .mbar__grow svg { transform: rotate(180deg); transition: transform 320ms var(--ease-out); }
 .mbar--now .mbar__grow svg { transform: none; }
-.mbar__cover:hover .mbar__grow, .mbar__cover:focus-visible .mbar__grow, .mbar--now .mbar__grow { opacity: 1; }
+.mbar__cover:hover .mbar__grow, .mbar__cover:focus-visible .mbar__grow { opacity: 1; }
 .mbar__names { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .mbar__title { font-size: 15px; font-weight: 700; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mbar__artist, .mbar__album { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
