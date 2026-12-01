@@ -115,8 +115,15 @@ export function MusicBar() {
     return () => document.documentElement.classList.remove('music-now')
   }, [open])
   // Going to another page closes "now playing" (a link in it was followed); the queue
-  // drawer stays, like the bar.
-  useEffect(() => setOpen((o) => (o === 'now' ? 'none' : o)), [loc.pathname]) // eslint-disable-line react-hooks/exhaustive-deps
+  // drawer stays, like the bar. Only a change of page: the bar coming into being is none
+  // (a song's link opens "now playing" as the bar first appears, for somebody who had no
+  // queue, and this closed it again at once).
+  const pageWas = useRef(loc.pathname)
+  useEffect(() => {
+    if (pageWas.current === loc.pathname) return
+    pageWas.current = loc.pathname
+    setOpen((o) => (o === 'now' ? 'none' : o))
+  }, [loc.pathname]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && open !== 'none') setOpen('none')
@@ -325,6 +332,18 @@ function Slider({ value, max, onChange, onCommit, label, text, step, className =
 
 /** How wide the shape's drawing is, in its own units: a unit a bar. */
 const WAVE_VIEW = WAVE_BARS
+
+/**
+ * How large a picture "now playing" asks for as its cover: the cover grows with the
+ * window (the steps of --now in music.css), and a picture for a 560 px cover is soft at
+ * twice that.
+ */
+export function nowCoverSize(width = window.innerWidth, height = window.innerHeight): number {
+  if (width >= 3200 && height >= 1800) return 1200
+  if (width >= 2160 && height >= 1200) return 840
+  if (width >= 1720 && height >= 950) return 640
+  return 520
+}
 
 // Songs' shapes already read, by song (the last few): closing and opening "now playing"
 // does not ask again.
@@ -653,7 +672,7 @@ function NowPlaying({ track, state, tab, onTab, onClose, closing = false }: { tr
       </button>
       <div className="mnow__body">
         <div className={'mnow__song' + (shaped ? ' mnow__song--wave' : '')}>
-          <Cover art={track.art} size={520} className="mnow__cover" key={track.art ?? track.id} />
+          <Cover art={track.art} size={nowCoverSize()} className="mnow__cover" key={track.art ?? track.id} />
           <div className="mnow__title">{track.title}</div>
           <div className="mnow__artist">
             <ArtistLinks track={track} />
