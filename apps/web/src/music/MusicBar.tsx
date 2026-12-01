@@ -3,7 +3,7 @@
 // lyrics, the visualizer or the queue beside it) and how the sound is played. Three
 // parts, as music players lay them out: the song at the left, the controls over the seek
 // line in the middle, the rest at the right.
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { clock, codecName, isHiRes, longDuration, music, qualityLabel, type MusicTrack } from '../api/music'
 import { useAsync } from '../hooks/useAsync'
@@ -23,6 +23,7 @@ import { isSongPath, onOpenNowPlaying, songPath } from './links'
 import { animates } from './motion'
 import { VisualizerPanel } from './Visualizer'
 import { eqFact, eqName, EqSettings } from './EqPanel'
+import { WAVE_BARS, waveBars, wavePath } from './wave'
 import '../styles/music.css'
 
 type Open = 'none' | 'queue' | 'now'
@@ -245,7 +246,7 @@ function Transport({ state, repeatLabel, large = false }: { state: PlayerState; 
 }
 
 /** A slider drawn as a line: dragged or pressed with the pointer, moved with the arrow keys. */
-function Slider({ value, max, onChange, onCommit, label, text, step, className = '' }: { value: number; max: number; onChange?: (v: number | null) => void; onCommit: (v: number) => void; label: string; text: string; step: number; className?: string }) {
+function Slider({ value, max, onChange, onCommit, label, text, step, className = '', wave }: { wave?: string; value: number; max: number; onChange?: (v: number | null) => void; onCommit: (v: number) => void; label: string; text: string; step: number; className?: string }) {
   const ref = useRef<HTMLDivElement>(null)
   const [drag, setDrag] = useState<number | null>(null)
   const shown = drag ?? value
@@ -282,7 +283,7 @@ function Slider({ value, max, onChange, onCommit, label, text, step, className =
   return (
     <div
       ref={ref}
-      className={'mslider' + (drag != null ? ' mslider--drag' : '') + (className ? ' ' + className : '')}
+      className={'mslider' + (wave != null ? ' mslider--wave' : '') + (drag != null ? ' mslider--drag' : '') + (className ? ' ' + className : '')}
       role="slider"
       tabIndex={0}
       aria-label={label}
@@ -299,16 +300,73 @@ function Slider({ value, max, onChange, onCommit, label, text, step, className =
       }}
       onKeyDown={key}
     >
-      <div className="mslider__line">
-        <div className="mslider__fill" style={{ width: pct + '%' }} />
-      </div>
-      <div className="mslider__thumb" style={{ left: pct + '%' }} />
+      {wave != null ? (
+        // The song's own shape in place of the line: all of it dim, and over that the
+        // part that has played, cut off where the song is.
+        <div className="mwave" aria-hidden="true">
+          <svg viewBox={`0 0 ${WAVE_VIEW} 100`} preserveAspectRatio="none">
+            <path d={wave} />
+          </svg>
+          <svg className="mwave__done" viewBox={`0 0 ${WAVE_VIEW} 100`} preserveAspectRatio="none" style={{ clipPath: `inset(0 ${(100 - pct).toFixed(2)}% 0 0)` }}>
+            <path d={wave} />
+          </svg>
+        </div>
+      ) : (
+        <>
+          <div className="mslider__line">
+            <div className="mslider__fill" style={{ width: pct + '%' }} />
+          </div>
+          <div className="mslider__thumb" style={{ left: pct + '%' }} />
+        </>
+      )}
     </div>
   )
 }
 
-/** The time gone, the line to seek on, the song's length. */
-function SeekLine() {
+/** How wide the shape's drawing is, in its own units: a unit a bar. */
+const WAVE_VIEW = WAVE_BARS
+
+// Songs' shapes already read, by song (the last few): closing and opening "now playing"
+// does not ask again.
+const shapes = new Map<string, number[]>()
+const SHAPES_KEPT = 40
+
+/**
+ * A song's shape as the path the seek line draws (undefined where the line is to stay
+ * plain): asked of the server once a song, and until it is there, or where the file
+ * gives none, a row of low bars that holds the shape's place at its size.
+ */
+function useWave(id: string, on: boolean): string | undefined {
+  const [read, setRead] = useState<{ id: string; levels: number[] } | null>(() => (shapes.has(id) ? { id, levels: shapes.get(id)! } : null))
+  useEffect(() => {
+    if (!on) return
+    const kept = shapes.get(id)
+    if (kept) return setRead({ id, levels: kept })
+    let gone = false
+    music.waveform(id).then(
+      (levels) => {
+        shapes.set(id, levels)
+        if (shapes.size > SHAPES_KEPT) shapes.delete(shapes.keys().next().value!)
+        if (!gone) setRead({ id, levels })
+      },
+      () => {}, // none for this file: the low bars stay
+    )
+    return () => {
+      gone = true
+    }
+  }, [id, on])
+  // Another song's shape is never shown for this one.
+  const levels = read?.id === id ? read.levels : null
+  return useMemo(() => (on ? wavePath(waveBars(levels)) : undefined), [on, levels])
+}
+
+/** For tests: as a page that has read no shape yet. */
+export function forgetShapes() {
+  shapes.clear()
+}
+
+/** The time gone, the line to seek on (the song's shape, with wave), the song's length. */
+function SeekLine({ wave }: { wave?: string }) {
   const { position, duration } = useProgress()
   // While the line is dragged the time at its left follows the pointer; the song is
   // moved once, when the pointer is let go.
@@ -323,6 +381,7 @@ function SeekLine() {
         step={5}
         label="Seek"
         text={`${clock(shown * 1000)} of ${clock(duration * 1000)}`}
+        wave={wave}
         onChange={setDrag}
         onCommit={(v) => {
           setDrag(null)
@@ -395,6 +454,13 @@ function PlaybackSettings({ at, track, state, onClose }: { at: MenuAt; track: Mu
             <small>Songs that run into each other on an album are joined without a gap.</small>
           </span>
           <input type="checkbox" checked={prefs.gapless} onChange={(e) => musicPrefs.set({ gapless: e.target.checked })} />
+        </label>
+        <label className="mset__switch">
+          <span>
+            <b>Waveform</b>
+            <small>In "now playing", the line to seek on is drawn as the song's own shape.</small>
+          </span>
+          <input type="checkbox" checked={prefs.waveform} onChange={(e) => musicPrefs.set({ waveform: e.target.checked })} />
         </label>
         <button type="button" className="mset__go" onClick={() => setPage('eq')}>
           <span>
@@ -567,6 +633,9 @@ function NowPlaying({ track, state, tab, onTab, onClose, closing = false }: { tr
   const art = music.artUrl(track.art, 640)
   const [menu, setMenu] = useState<MenuAt | null>(null)
   const repeatLabel = state.repeat === 'off' ? 'Repeat' : state.repeat === 'all' ? 'Repeat one' : 'Repeat off'
+  // The line to seek on drawn as the song's shape (a setting of this browser's).
+  const shaped = usePrefs().waveform
+  const wave = useWave(track.id, shaped)
   // The visualizer taking the whole of "now playing", the song a line under it.
   const [wide, setWide] = useState(false)
   const tabs: [NowTab, string, typeof IconLyrics][] = [
@@ -583,7 +652,7 @@ function NowPlaying({ track, state, tab, onTab, onClose, closing = false }: { tr
         <IconClose size={26} />
       </button>
       <div className="mnow__body">
-        <div className="mnow__song">
+        <div className={'mnow__song' + (shaped ? ' mnow__song--wave' : '')}>
           <Cover art={track.art} size={520} className="mnow__cover" key={track.art ?? track.id} />
           <div className="mnow__title">{track.title}</div>
           <div className="mnow__artist">
@@ -600,9 +669,15 @@ function NowPlaying({ track, state, tab, onTab, onClose, closing = false }: { tr
             <HeartButton kind="track" id={track.id} loaded={track.favorite} />
             <MoreButton label={'More for ' + track.title} open={!!menu} onClick={(e) => setMenu(menu ? null : { x: 0, y: 0, box: e.currentTarget.getBoundingClientRect() })} />
           </div>
+          {/* The song to seek on, drawn as its own shape (a setting; a narrow screen has it with its controls below). */}
+          {shaped && (
+            <div className="mnow__wave">
+              <SeekLine wave={wave} />
+            </div>
+          )}
           {/* A narrow screen's bar has only play and next: the rest is here. */}
           <div className="mnow__controls">
-            <SeekLine />
+            <SeekLine wave={wave} />
             <Transport state={state} repeatLabel={repeatLabel} large />
           </div>
         </div>

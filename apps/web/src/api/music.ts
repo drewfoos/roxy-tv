@@ -185,6 +185,8 @@ export const music = {
   album: (id: string) => get<{ album: MusicAlbum; tracks: MusicTrack[] }>('/v1/music/albums/' + encodeURIComponent(id)),
   search: (query: string) => get<{ artists: MusicArtist[]; albums: MusicAlbum[]; tracks: MusicTrack[] }>('/v1/music/search' + q({ q: query })),
   lyrics: (id: string) => get<Lyrics>('/v1/music/tracks/' + encodeURIComponent(id) + '/lyrics'),
+  /** A song's shape: how loud it is from its start to its end, in a few hundred levels from 0 to 255. */
+  waveform: (id: string) => get<{ levels: number[] }>('/v1/music/tracks/' + encodeURIComponent(id) + '/waveform').then((r) => r.levels),
   favorite: (kind: FavoriteKind, id: string, on: boolean) => (on ? post<void> : del<void>)(`/v1/music/favorites/${kind}/${encodeURIComponent(id)}`),
   /**
    * Counts one listen, counted by the player at `at` (Unix ms). Sent again after a lost

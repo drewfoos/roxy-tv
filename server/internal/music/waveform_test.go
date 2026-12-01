@@ -1,0 +1,231 @@
+package music
+
+import (
+	"context"
+	"errors"
+	"math"
+	"os"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/roxy-media/roxy/server/internal/safefs"
+)
+
+func TestWaveBucket(t *testing.T) {
+	// A song is read whole in WaveBuckets stretches, whatever its length.
+	for _, c := range []struct{ ms, want int64 }{{258000, 5160}, {1000, 20}, {10, 1}, {0, 4800}, {-5, 4800}, {3600000, 72000}} {
+		if got := waveBucket(c.ms); int64(got) != c.want {
+			t.Errorf("a song of %d ms: stretches of %d samples, want %d", c.ms, got, c.want)
+		}
+	}
+}
+
+func TestParseWaveLevel(t *testing.T) {
+	for line, want := range map[string]float64{
+		"lavfi.astats.Overall.RMS_level=-27.199645":    -27.199645,
+		"lavfi.astats.Overall.RMS_level=-inf":          math.Inf(-1),
+		"lavfi.astats.Overall.RMS_level=nan":           math.Inf(-1),
+		"[x] lavfi.astats.Overall.RMS_level=0.000000 ": 0,
+	} {
+		if got, ok := parseWaveLevel([]byte(line)); !ok || got != want {
+			t.Errorf("%q: %v %v, want %v", line, got, ok, want)
+		}
+	}
+	for _, line := range []string{"frame:0    pts:0       pts_time:0", "", "lavfi.astats.Overall.RMS_level=loud", "lavfi.astats.1.RMS_level=-3"} {
+		if _, ok := parseWaveLevel([]byte(line)); ok {
+			t.Errorf("%q was read as a level", line)
+		}
+	}
+}
+
+func TestShapeWave(t *testing.T) {
+	inf := math.Inf(-1)
+	// The loudest step is 255, silence is nothing, and the song's quiet level is drawn
+	// at a quarter of the height.
+	got := shapeWave([]float64{inf, -6, -26, -6}, 4)
+	if string(got) != string([]byte{0, 255, 64, 255}) {
+		t.Fatalf("the shape: %v", got)
+	}
+	// More stretches than steps: each step is the mean of the ones it covers.
+	got = shapeWave([]float64{0, 0, inf, inf, 0, inf}, 3)
+	if got[0] != 255 || got[1] != 0 || got[2] != 64 {
+		t.Fatalf("means: %v", got)
+	}
+	// Fewer than steps: stretched over them, none left empty. One level throughout is a block.
+	got = shapeWave([]float64{-6, -6}, 5)
+	for i, v := range got {
+		if v != 255 {
+			t.Fatalf("stretched: step %d is %d", i, v)
+		}
+	}
+	// A song mastered within a few dB: its verses (2 dB under its choruses) are told
+	// from them (in proportion they would be four fifths as tall), and its quiet
+	// opening, quieter than the verses, is lower still but there.
+	song := []float64{-12, -8}
+	for i := 0; i < 20; i++ {
+		song = append(song, -2, -2, 0, 0)
+	}
+	got = shapeWave(song, len(song))
+	intro, verse, chorus := got[0], got[2], got[4]
+	if chorus != 255 || verse > 100 || verse < 40 || intro >= verse || intro == 0 {
+		t.Fatalf("a compressed song: opening %d, verse %d, chorus %d", intro, verse, chorus)
+	}
+	// Silent throughout, or nothing read: all nothing, of the length asked.
+	for _, in := range [][]float64{{inf, inf}, {}, nil} {
+		got = shapeWave(in, 6)
+		if len(got) != 6 || string(got) != string(make([]byte, 6)) {
+			t.Fatalf("silence %v: %v", in, got)
+		}
+	}
+}
+
+func TestWavesAreReadOnceAndKept(t *testing.T) {
+	data := t.TempDir()
+	safefs.Init(data)
+	dir := filepath.Join(data, "cache", "music", "wave")
+	var reads atomic.Int32
+	hold := make(chan struct{})
+	levels := func(ctx context.Context, path string, bucket int) ([]float64, error) {
+		reads.Add(1)
+		<-hold
+		if path == "/m/broken.mp3" {
+			return nil, errors.New("not a sound file")
+		}
+		if bucket != waveBucket(200000) {
+			t.Errorf("stretches of %d samples", bucket)
+		}
+		return []float64{-6, -26}, nil
+	}
+	w := NewWavesWith(dir, levels)
+	ctx := context.Background()
+
+	// Many ask at once (the page, and the page again): the file is read once.
+	var wg sync.WaitGroup
+	got := make([][]byte, 5)
+	for i := range got {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			b, err := w.Of(ctx, "song-1", "/m/a.mp3", 100, 7, 200000)
+			if err != nil {
+				t.Error(err)
+			}
+			got[i] = b
+		}(i)
+	}
+	// One of them leaves before the reading is done: the reading goes on for the others.
+	gone, leave := context.WithCancel(ctx)
+	left := make(chan error, 1)
+	go func() { _, err := w.Of(gone, "song-1", "/m/a.mp3", 100, 7, 200000); left <- err }()
+	time.Sleep(30 * time.Millisecond)
+	leave()
+	if err := <-left; !errors.Is(err, context.Canceled) {
+		t.Fatalf("the one who left: %v", err)
+	}
+	close(hold)
+	wg.Wait()
+	if n := reads.Load(); n != 1 {
+		t.Fatalf("the file was read %d times", n)
+	}
+	for _, b := range got {
+		if len(b) != WaveBuckets || b[0] != 255 || b[WaveBuckets-1] != 64 {
+			t.Fatalf("a shape: %d levels, %v ... %v", len(b), b[:1], b[len(b)-1:])
+		}
+	}
+	// Kept on disk: asked again, also after a restart, nothing is read.
+	if _, err := w.Of(ctx, "song-1", "/m/a.mp3", 100, 7, 200000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewWavesWith(dir, levels).Of(ctx, "song-1", "/m/a.mp3", 100, 7, 200000); err != nil {
+		t.Fatal(err)
+	}
+	if n := reads.Load(); n != 1 {
+		t.Fatalf("a kept shape was read again (%d readings)", n)
+	}
+	// The file was replaced (another size or time): read again, and the old shape is gone.
+	if _, err := w.Of(ctx, "song-1", "/m/a.mp3", 222, 9, 200000); err != nil {
+		t.Fatal(err)
+	}
+	if n := reads.Load(); n != 2 {
+		t.Fatalf("a replaced file: %d readings, want 2", n)
+	}
+	kept, _ := filepath.Glob(filepath.Join(dir, "song-1-*.u8"))
+	if len(kept) != 1 || filepath.Base(kept[0]) != "song-1-222-9-r2.u8" {
+		t.Fatalf("kept: %v", kept)
+	}
+	// A shape made by an earlier rule (its name says which) is not used: made again, and removed.
+	older := filepath.Join(dir, "song-9-5-5-r1.u8")
+	if err := os.WriteFile(older, make([]byte, WaveBuckets), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := reads.Load()
+	if b, err := w.Of(ctx, "song-9", "/m/a.mp3", 5, 5, 200000); err != nil || b[0] != 255 {
+		t.Fatalf("after a rule change: %v %v", b[:1], err)
+	}
+	if _, err := os.Stat(older); !os.IsNotExist(err) || reads.Load() != before+1 {
+		t.Fatalf("the older rule's shape: kept (%v), readings %d", err, reads.Load()-before)
+	}
+	// Another song's shape is its own, and is left alone.
+	if _, err := w.Of(ctx, "song-2", "/m/b.mp3", 100, 7, 200000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(kept[0]); err != nil {
+		t.Fatalf("song-1's shape went with song-2's: %v", err)
+	}
+	// A file that cannot be read: an error, nothing kept, and asked again it is tried again.
+	for i := 0; i < 2; i++ {
+		if _, err := w.Of(ctx, "song-3", "/m/broken.mp3", 1, 1, 200000); !errors.Is(err, ErrNoWave) {
+			t.Fatalf("a broken file: %v", err)
+		}
+	}
+	if n := reads.Load(); n != 6 {
+		t.Fatalf("%d readings, want 6 (the broken file twice)", n)
+	}
+	if none, _ := filepath.Glob(filepath.Join(dir, "song-3-*")); len(none) != 0 {
+		t.Fatalf("kept for a broken file: %v", none)
+	}
+	// A name that is no song's id never becomes a file's name.
+	for _, id := range []string{"", "../x", "a/b", "a b"} {
+		if _, err := w.Of(ctx, id, "/m/a.mp3", 1, 1, 1000); !errors.Is(err, ErrNoWave) {
+			t.Errorf("id %q: %v", id, err)
+		}
+	}
+}
+
+// With the real ffmpeg: a file that is silent, then loud, then quieter has that shape.
+func TestRealWaveform(t *testing.T) {
+	ff := needFFmpeg(t)
+	data := t.TempDir()
+	safefs.Init(data)
+	file := filepath.Join(data, "shape.flac")
+	makeAudio(t, ff, file, "", "-filter_complex", "anullsrc=r=44100:cl=stereo:d=2[a];sine=frequency=440:duration=2,volume=0.8[b0];[b0]aformat=channel_layouts=stereo[b];sine=frequency=440:duration=2,volume=0.2[c0];[c0]aformat=channel_layouts=stereo[c];[a][b][c]concat=n=3:v=0:a=1[out]", "-map", "[out]", "-c:a", "flac")
+	w := NewWaves(ff, filepath.Join(data, "cache", "music", "wave"))
+	st, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := w.Of(context.Background(), "real-1", file, st.Size(), st.ModTime().Unix(), 6000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != WaveBuckets {
+		t.Fatalf("%d levels", len(got))
+	}
+	silent, loud, quiet := got[WaveBuckets/6], got[WaveBuckets/2], got[5*WaveBuckets/6]
+	// (A stretch here is 15 ms of a 440 Hz tone: not a whole number of waves, so the
+	// loud stretches differ by a hair and the loudest of them, not each, is 255.)
+	if silent != 0 || loud < 245 || quiet < 58 || quiet > 70 {
+		t.Fatalf("silence %d, the loud part %d, the quiet part %d (the file's quiet level: about 64)", silent, loud, quiet)
+	}
+	// A file that is no sound gives none.
+	junk := filepath.Join(data, "junk.mp3")
+	if err := os.WriteFile(junk, []byte("not sound"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Of(context.Background(), "real-2", junk, 9, 1, 1000); !errors.Is(err, ErrNoWave) {
+		t.Fatalf("junk: %v", err)
+	}
+}

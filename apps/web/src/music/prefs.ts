@@ -16,6 +16,8 @@ export interface MusicPrefs {
   visualizer: VisualizerStyle
   /** The equalizer (music/eq.ts): a headphone's correction, or a pasted setting. */
   eq: EqSetting
+  /** In "now playing", the line to seek on is drawn as the song's own shape. */
+  waveform: boolean
 }
 
 export const QUALITIES: { id: Quality; label: string; hint: string }[] = [
@@ -36,7 +38,7 @@ export const VISUALIZERS: { id: VisualizerStyle; label: string }[] = [
 ]
 
 const KEY = 'roxy.music.prefs'
-const defaults: MusicPrefs = { quality: 'original', levelling: 'on', gapless: true, visualizer: 'bars', eq: EQ_OFF }
+const defaults: MusicPrefs = { quality: 'original', levelling: 'on', gapless: true, visualizer: 'bars', eq: EQ_OFF, waveform: true }
 
 function read(): MusicPrefs {
   try {
@@ -48,6 +50,7 @@ function read(): MusicPrefs {
       gapless: v.gapless !== false,
       visualizer: VISUALIZERS.some((x) => x.id === v.visualizer) ? (v.visualizer as VisualizerStyle) : defaults.visualizer,
       eq: readEq(v.eq),
+      waveform: v.waveform !== false,
     }
   } catch {
     return defaults
