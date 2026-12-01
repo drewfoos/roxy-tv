@@ -141,7 +141,12 @@ a budget Google TV.
   wave, ring, and the Milkdrop pictures: the open-source butterchurn, fetched when
   picked) and a page that says how the song playing is sent and joined. A song has an
   address of its own (`/music/song/<id>`): it is what the address bar shows while "now
-  playing" is open, and what "Copy link" gives. Lists are put in another order by
+  playing" is open, and what "Copy link" gives. An equalizer for headphones (Playback
+  settings, Equalizer): a headphone's correction picked from a short list, which are the
+  open AutoEq project's results (MIT), or any AutoEq "Parametric EQ" or Equalizer APO
+  setting pasted in; the filters are the Audio EQ Cookbook's, made for the rate the
+  sound leaves at, with the curve of what they do drawn beside them. It is this
+  browser's setting, like the others of the sound. Lists are put in another order by
   carrying a row: it goes with the pointer and the others make room. Laid out
   for a phone (two tiles and part of a third, "now playing" with its own controls), for
   the desktop steps of the rest of the site, and for very wide screens (up to fourteen

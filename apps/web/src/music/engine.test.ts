@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { decodedBytes, Engine, EXACT_MAX_SECONDS, exactBudget, exactSeconds, HANDOVER_SECONDS, Heard, type EngineEvent, type EngineTrack } from './engine'
 import { FakeAudio } from './fakeAudio'
+import { biquad, type EqCurve } from './eq'
 
 // A stand-in for Web Audio: its clock is moved by the test, and every start and stop of a
 // buffer is written down with the time it was put on the clock for.
@@ -25,6 +26,22 @@ class FakeNode {
     this.onended?.()
   }
 }
+/** A node of the output's path: what it is connected to is written down. */
+class Wired {
+  gain = { value: 1, setTargetAtTime() {} }
+  fftSize = 0
+  smoothingTimeConstant = 0
+  b: number[] = []
+  a: number[] = []
+  to: unknown[] = []
+  constructor(public kind: 'gain' | 'analyser' | 'iir') {}
+  connect(n: unknown) {
+    this.to.push(n)
+  }
+  disconnect() {
+    this.to = []
+  }
+}
 class FakeContext {
   static last: FakeContext | null = null
   static rate = 48000
@@ -44,11 +61,27 @@ class FakeContext {
   constructor() {
     FakeContext.last = this
   }
+  /** Every gain, filter and analyser made, with what each is connected to (in order). */
+  wired: Wired[] = []
+  /** Set, the browser has no IIR filters; 'throws': it refuses to make one. */
+  static iir: 'yes' | 'none' | 'throws' = 'yes'
   createGain() {
-    return { gain: { value: 1, setTargetAtTime() {} }, connect() {}, disconnect() {} }
+    const n = new Wired('gain')
+    this.wired.push(n)
+    return n
   }
   createAnalyser() {
-    return { fftSize: 0, smoothingTimeConstant: 0, connect() {} }
+    const n = new Wired('analyser')
+    this.wired.push(n)
+    return n
+  }
+  createIIRFilter = FakeContext.iir === 'none' ? undefined : (b: number[], a: number[]) => {
+    if (FakeContext.iir === 'throws') throw new Error('not that filter')
+    const n = new Wired('iir')
+    n.b = b
+    n.a = a
+    this.wired.push(n)
+    return n
   }
   createMediaElementSource() {
     return { connect() {} }
@@ -91,6 +124,7 @@ beforeEach(() => {
   FakeContext.latency = undefined
   FakeContext.holdDecode = null
   FakeContext.channels = 2
+  FakeContext.iir = 'yes'
   events = []
   fetched = []
   vi.stubGlobal('Audio', FakeAudio)
@@ -780,5 +814,93 @@ describe('songs that follow each other', () => {
     expect(el('p').volume).toBeCloseTo(0.5 * 0.501, 2)
     plain.setGain(6)
     expect(el('p').volume).toBe(0.5)
+  })
+})
+
+describe('the equalizer', () => {
+  const curve: EqCurve = {
+    preamp: -6,
+    filters: [
+      { type: 'lowshelf', hz: 105, gain: 7.1, q: 0.7 },
+      { type: 'peak', hz: 2241, gain: -3.5, q: 3.8 },
+      { type: 'peak', hz: 23000, gain: 2, q: 1 },
+    ],
+  }
+  /** The path of the sound from the player's volume on: the kinds of node, in order. */
+  const path = () => {
+    const ctx = FakeContext.last!
+    const master = ctx.wired[0] // the first gain made: the player's volume
+    const kinds: string[] = []
+    let at: Wired | undefined = master
+    for (let i = 0; i < 40 && at; i++) {
+      const next: unknown = at.to[0]
+      if (next === ctx.destination) {
+        kinds.push('out')
+        break
+      }
+      at = next as Wired | undefined
+      if (at) kinds.push(at.kind)
+    }
+    return kinds
+  }
+  const filters = () => FakeContext.last!.wired.filter((n) => n.kind === 'iir' && n.to.length > 0)
+
+  it('is not in the path of the sound unless it is set', async () => {
+    engine.load(track('a'), true)
+    await settle()
+    expect(path()).toEqual(['analyser', 'out'])
+    expect(engine.eqActive()).toBe(false)
+  })
+
+  it('puts its preamp and its filters between the volume and the analyser, made for the output\'s rate', async () => {
+    engine.setEq(curve) // before anything has played: kept for when the sound's path is made
+    engine.load(track('a'), true)
+    await settle()
+    expect(path()).toEqual(['gain', 'iir', 'iir', 'iir', 'analyser', 'out'])
+    expect(engine.eqActive()).toBe(true)
+    const pre = FakeContext.last!.wired[0].to[0] as Wired
+    expect(pre.gain.value).toBeCloseTo(Math.pow(10, -6 / 20), 9)
+    const made = filters()
+    expect(made.map((n) => [n.b, n.a])).toEqual(curve.filters.map((f) => { const q = biquad(f, 48000)!; return [q.b, q.a] }))
+  })
+
+  it('leaves out a filter the output\'s rate has no room for', async () => {
+    FakeContext.rate = 44100
+    engine.setEq(curve)
+    engine.load(track('a'), true)
+    await settle()
+    expect(path()).toEqual(['gain', 'iir', 'iir', 'analyser', 'out'])
+    expect(filters().map((n) => n.b)).toEqual(curve.filters.slice(0, 2).map((f) => biquad(f, 44100)!.b))
+  })
+
+  it('changes and goes while a song plays, leaving nothing of the old path connected', async () => {
+    engine.load(track('a'), true)
+    await settle()
+    engine.setEq(curve)
+    expect(path()).toEqual(['gain', 'iir', 'iir', 'iir', 'analyser', 'out'])
+    const old = FakeContext.last!.wired.filter((n) => n.kind === 'iir')
+    engine.setEq({ preamp: -3, filters: [curve.filters[1]] })
+    expect(path()).toEqual(['gain', 'iir', 'analyser', 'out'])
+    expect(old.every((n) => n.to.length === 0)).toBe(true)
+    engine.setEq(null)
+    expect(path()).toEqual(['analyser', 'out'])
+    expect(engine.eqActive()).toBe(false)
+    expect(FakeContext.last!.wired.filter((n) => n.kind === 'iir').every((n) => n.to.length === 0)).toBe(true)
+    // A curve with no filter is no equalizer.
+    engine.setEq({ preamp: -9, filters: [] })
+    expect(path()).toEqual(['analyser', 'out'])
+  })
+
+  it('plays the sound as it is where the browser cannot make the filters', async () => {
+    for (const kind of ['none', 'throws'] as const) {
+      FakeContext.iir = kind
+      FakeContext.last = null
+      const e = new Engine()
+      e.setEq(curve)
+      e.load(track('a'), true)
+      await settle()
+      expect(path(), kind).toEqual(['analyser', 'out'])
+      expect(e.eqActive(), kind).toBe(false)
+    }
   })
 })

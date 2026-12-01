@@ -273,6 +273,8 @@ export const player = {
   analyser: () => engine.analyser(),
   /** The rate sound leaves the browser at, once known. */
   outputRate: () => engine.outputRate(),
+  /** Whether the equalizer's filters are in the sound's path now. */
+  eqActive: () => engine.eqActive(),
   /** The decoded songs held in memory now, and what they take. */
   memory: () => engine.memory(),
   /** How songs have followed each other since the page opened. */
@@ -430,9 +432,22 @@ function queueChanged() {
   save()
 }
 
+// The equalizer follows its setting: given to the engine when the page opens and each
+// time the setting itself changes (not for every other setting: the filters are put in
+// the sound's path anew each time).
+let eqApplied: unknown = undefined
+function applyEq() {
+  const eq = musicPrefs.get().eq
+  if (eq === eqApplied) return
+  eqApplied = eq
+  engine.setEq(eq.on ? { preamp: eq.preamp, filters: eq.filters } : null)
+}
+applyEq()
+
 // A setting changed: levelling applies at once; another quality reloads the song where
 // it is (it is another stream).
 musicPrefs.subscribe(() => {
+  applyEq()
   const made = engineTrack(state.queue.index)
   if (!made || engine.voice() == null) return
   if (made.stream.url !== state.stream?.url) {
@@ -718,6 +733,8 @@ export function resetPlayerForTests() {
   clearTimeout(saveTimer)
   clearTimeout(errorTimer)
   engine = makeEngine()
+  eqApplied = undefined
+  applyEq()
   counted = false
   failures = 0
   prepared = null

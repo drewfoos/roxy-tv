@@ -657,6 +657,90 @@ describe('the player bar', () => {
     expect($('.mlyrics__from')).toBeNull()
   })
 
+  it('has an equalizer on a page of its own: off, a headphone picked from a list, or a setting pasted in', async () => {
+    const write = (text: string) =>
+      act(async () => {
+        const el = $('.mequal__paste textarea') as HTMLTextAreaElement
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(el, text)
+        el.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    const by = (text: string) => $$('.mset button').find((b) => b.textContent!.trim() === text)!
+    const options = () => $$('.mequal [role="radio"]')
+    const option = (name: string) => options().find((b) => b.querySelector('b')!.textContent === name)!
+    const chosen = () => options().filter((b) => b.getAttribute('aria-checked') === 'true').map((b) => b.querySelector('b')!.textContent)
+    const facts = () => Object.fromEntries($$('.mset__facts dt').map((dt) => [dt.textContent, dt.nextElementSibling!.textContent]))
+    await act(async () => player.playTracks(list, 0, { shuffle: false }))
+    await renderBar()
+    await click(button('Playback settings'))
+    // In the settings: one row, which says it is off, and what the song gets.
+    expect($('.mset__go small')!.textContent).toContain('Off')
+    expect(facts()['Equalizer']).toBe('Off')
+    expect($('.mequal')).toBeNull()
+    await click($('.mset__go'))
+    expect($('.mset')!.getAttribute('aria-label')).toBe('Equalizer')
+    expect(options().map((b) => b.querySelector('b')!.textContent)).toEqual(['Off', 'AKG K702', 'Sennheiser HD 560S', 'Sennheiser HD 600', 'Sennheiser HD 650', 'Audio-Technica ATH-M50x', 'Sony WH-1000XM4'])
+    expect(chosen()).toEqual(['Off'])
+    expect($('.mequal__curve')).toBeNull()
+
+    await click(option('AKG K702'))
+    expect(musicPrefs.get().eq).toMatchObject({ on: true, preset: 'akg-k702', preamp: -6.1 })
+    expect(musicPrefs.get().eq.filters.length).toBe(10)
+    expect(chosen()).toEqual(['AKG K702'])
+    expect($('.mequal__note')!.textContent).toContain('AKG K702: 10 filters, preamp -6.1 dB')
+    // Its curve is drawn: from the left edge, more than a flat line.
+    const d = $('.mequal__curve path')!.getAttribute('d')!
+    expect(d.startsWith('M0.0 ')).toBe(true)
+    expect(new Set(d.split(' ').filter((_, i) => i % 2 === 1)).size).toBeGreaterThan(20)
+
+    // Back in the settings the row names it. No sound output in this test: the song's
+    // facts say the setting is not in use; with one, what it is.
+    await click(by('‹ Playback settings'))
+    expect($('.mset')!.getAttribute('aria-label')).toBe('Playback settings')
+    expect($('.mset__go small')!.textContent).toBe('AKG K702')
+    expect(facts()['Equalizer']).toContain('not in use')
+    const active = vi.spyOn(player, 'eqActive').mockReturnValue(true)
+    await act(async () => musicPrefs.set({ visualizer: 'mirror' }))
+    expect(facts()['Equalizer']).toBe('AKG K702, 10 filters, preamp -6.1 dB')
+    active.mockRestore()
+
+    // Off: no curve; the headphone is a press away again.
+    await click($('.mset__go'))
+    await click(option('Off'))
+    expect(musicPrefs.get().eq.on).toBe(false)
+    expect(chosen()).toEqual(['Off'])
+    expect($('.mequal__curve')).toBeNull()
+    await click(option('Sennheiser HD 600'))
+    expect(musicPrefs.get().eq).toMatchObject({ on: true, preset: 'sennheiser-hd-600', preamp: -6.3 })
+
+    // Text that holds no filter is refused, and says what a line looks like.
+    await click(by('Paste a setting for other headphones'))
+    expect((by('Use it') as HTMLButtonElement).disabled).toBe(true)
+    await write('my headphones are great')
+    await click(by('Use it'))
+    expect($('.mequal__problem')!.textContent).toContain('No filters were found')
+    expect(musicPrefs.get().eq.preset).toBe('sennheiser-hd-600')
+    // A setting without a preamp gets the room its filters need, and a line of its own in the list.
+    await write('Filter 1: ON PK Fc 1000 Hz Gain 4 dB Q 1\nFilter 2: ON HSC Fc 9000 Hz Gain -2 dB Q 0.7')
+    expect($('.mequal__problem')).toBeNull()
+    await click(by('Use it'))
+    expect(musicPrefs.get().eq).toEqual({ on: true, preset: 'custom', name: 'Pasted setting', preamp: -4, filters: [{ type: 'peak', hz: 1000, gain: 4, q: 1 }, { type: 'highshelf', hz: 9000, gain: -2, q: 0.7 }] })
+    expect($('.mequal__paste')).toBeNull()
+    expect(chosen()).toEqual(['Pasted setting'])
+    // Switched off it is kept, to be switched on again.
+    await click(option('Off'))
+    expect(chosen()).toEqual(['Off'])
+    await click(option('Pasted setting'))
+    expect(musicPrefs.get().eq).toMatchObject({ on: true, preset: 'custom', preamp: -4 })
+    // A headphone picked over it: the pasted setting is gone from the list.
+    await click(option('AKG K702'))
+    expect(options().some((b) => b.querySelector('b')!.textContent === 'Pasted setting')).toBe(false)
+    // The setting is this browser's to keep: it is there on the next visit.
+    musicPrefs.reset()
+    expect(musicPrefs.get().eq).toMatchObject({ on: true, preset: 'akg-k702', preamp: -6.1 })
+    expect(musicPrefs.get().eq.filters.length).toBe(10)
+    await act(async () => musicPrefs.set({ eq: { on: false, preset: 'none', preamp: 0, filters: [] } }))
+  })
+
   it('says when a song would not play', async () => {
     await act(async () => player.playTracks(list, 0, { shuffle: false }))
     await renderBar()

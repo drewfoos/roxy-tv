@@ -1,3 +1,5 @@
+import { EQ_OFF, readEq, type EqSetting } from './eq'
+
 // How music is played on this browser: remembered here, not on the server (another
 // computer has other speakers and another connection).
 export type Quality = 'original' | 320 | 192 | 128 | 96
@@ -12,6 +14,8 @@ export interface MusicPrefs {
   /** Songs of an album that run into each other joined without a gap. */
   gapless: boolean
   visualizer: VisualizerStyle
+  /** The equalizer (music/eq.ts): a headphone's correction, or a pasted setting. */
+  eq: EqSetting
 }
 
 export const QUALITIES: { id: Quality; label: string; hint: string }[] = [
@@ -32,7 +36,7 @@ export const VISUALIZERS: { id: VisualizerStyle; label: string }[] = [
 ]
 
 const KEY = 'roxy.music.prefs'
-const defaults: MusicPrefs = { quality: 'original', levelling: 'on', gapless: true, visualizer: 'bars' }
+const defaults: MusicPrefs = { quality: 'original', levelling: 'on', gapless: true, visualizer: 'bars', eq: EQ_OFF }
 
 function read(): MusicPrefs {
   try {
@@ -43,6 +47,7 @@ function read(): MusicPrefs {
       levelling: v.levelling === 'off' ? 'off' : 'on',
       gapless: v.gapless !== false,
       visualizer: VISUALIZERS.some((x) => x.id === v.visualizer) ? (v.visualizer as VisualizerStyle) : defaults.visualizer,
+      eq: readEq(v.eq),
     }
   } catch {
     return defaults

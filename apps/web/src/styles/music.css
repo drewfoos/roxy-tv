@@ -305,6 +305,29 @@ button.mbar__quality--hires:hover { background: rgba(62, 166, 255, 0.28); color:
 .mset__options span { color: var(--muted); font-size: 12px; }
 .mmenu .mset__options button.on { background: rgba(62, 166, 255, 0.16); }
 .mset__options button.on b { color: var(--accent-light); }
+/* The equalizer: a row in the settings that opens its page; there, the list (off, the
+   headphones, a pasted setting), the curve of the one in use, a place to paste another. */
+.mmenu .mset__go { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 0 2px; text-align: left; }
+.mset__go > span:first-child { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.mset__go b { font-size: 14px; }
+.mset__go small { color: var(--muted); font-size: 12px; line-height: 16px; }
+.mset__go > span:last-child { color: var(--muted); font-size: 22px; line-height: 1; padding-right: 6px; transition: transform 140ms var(--ease-out), color 140ms; }
+.mset__go:hover > span:last-child { color: #fff; transform: translateX(2px); }
+.mequal { display: flex; flex-direction: column; gap: 8px; }
+.mmenu .mequal__back { align-self: flex-start; display: flex; align-items: center; gap: 6px; padding: 8px 8px 4px 0; font-size: 14px; font-weight: 700; }
+.mequal__back span { font-size: 20px; line-height: 1; }
+.mequal h3 { margin-top: 4px; }
+.mequal__curve { width: 100%; height: auto; border-radius: 6px; background: #14141a; }
+.mequal__curve line { stroke: #3a3a44; stroke-width: 1; stroke-dasharray: 3 3; }
+.mequal__curve path { fill: none; stroke: var(--accent-light); stroke-width: 2; stroke-linejoin: round; }
+.mequal__curve text { fill: var(--muted); font-size: 8px; }
+.mmenu .mequal__more { align-self: flex-start; padding: 4px 0; color: var(--accent-light); font-size: 13px; }
+.mequal__more:hover { text-decoration: underline; }
+.mequal__paste { display: flex; flex-direction: column; gap: 8px; }
+.mequal__paste textarea { width: 100%; padding: 8px 10px; border-radius: 6px; border: 1px solid #3a3a44; background: #14141a; color: #fff; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; resize: vertical; }
+.mequal__row { display: flex; justify-content: flex-end; gap: 8px; }
+.mequal__problem { margin: 0; color: #ff9a8a; font-size: 12px; line-height: 16px; }
+.mequal__note, .mequal__from { margin: 0; color: var(--muted); font-size: 12px; line-height: 16px; }
 .mset__switch { display: flex; align-items: center; gap: 12px; padding: 10px 0 2px; cursor: pointer; }
 .mset__switch span { flex: 1; display: flex; flex-direction: column; gap: 2px; }
 .mset__switch b { font-size: 14px; }
