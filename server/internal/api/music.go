@@ -226,6 +226,40 @@ func lyricsFinder(cfg *config.Config) *music.LyricsFinder {
 	return music.NewLyricsFinder()
 }
 
+// GET /v1/music/tracks/{id}/waveform -> {levels: [0..255, ...]}: the song's shape, how
+// loud it is from its start to its end in music.WaveBuckets steps, for a seek bar drawn
+// as the song. Read from the file the first time it is asked for (a fraction of a
+// second) and kept. 404 when the file gives none.
+func (s *Server) musicWaveform(w http.ResponseWriter, r *http.Request) {
+	t, _ := s.musicTrackFromURL(w, r)
+	if t == nil {
+		return
+	}
+	real, ok := mediaFile(w, t.Path)
+	if !ok {
+		return
+	}
+	st, err := os.Stat(real)
+	if err != nil || s.musicWaves == nil {
+		writeError(w, 404, "no shape for this song")
+		return
+	}
+	levels, err := s.musicWaves.Of(r.Context(), t.ID, real, st.Size(), st.ModTime().Unix(), t.DurationMs)
+	if err != nil {
+		if r.Context().Err() == nil {
+			writeError(w, 404, "no shape for this song")
+		}
+		return
+	}
+	out := make([]int, len(levels))
+	for i, v := range levels {
+		out[i] = int(v)
+	}
+	// The file's own: the same for as long as the file is (the client asks once a song).
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	writeJSON(w, 200, map[string]any{"levels": out})
+}
+
 // GET /v1/music/tracks/{id}/lyrics -> {source, synced, lines: [{ms, text}]}; 404 when the
 // song has none. A lyrics file beside the song ("Song.lrc", then "Song.txt") comes before
 // the words the audio file carries.

@@ -146,7 +146,9 @@ a budget Google TV.
   open AutoEq project's results (MIT), or any AutoEq "Parametric EQ" or Equalizer APO
   setting pasted in; the filters are the Audio EQ Cookbook's, made for the rate the
   sound leaves at, with the curve of what they do drawn beside them. It is this
-  browser's setting, like the others of the sound. Lists are put in another order by
+  browser's setting, like the others of the sound. In "now playing" the line to seek on
+  is the song's own shape (its quiet and loud parts, worked out by the server from the
+  file), what has played bright and the rest dim; a setting switches it back to a line. Lists are put in another order by
   carrying a row: it goes with the pointer and the others make room. Laid out
   for a phone (two tiles and part of a third, "now playing" with its own controls), for
   the desktop steps of the rest of the site, and for very wide screens (up to fourteen

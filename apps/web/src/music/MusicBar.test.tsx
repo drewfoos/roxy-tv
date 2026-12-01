@@ -8,8 +8,9 @@ import { session } from '../api/session'
 import { clearAsyncCache } from '../hooks/useAsync'
 import { FakeAudio } from './fakeAudio'
 import { musicPrefs } from './prefs'
-import { LEAVE_MS, MusicBar, nowPlayingLine } from './MusicBar'
+import { forgetShapes, LEAVE_MS, MusicBar, nowPlayingLine } from './MusicBar'
 import { SLIDE_MS } from './Reorder'
+import { waveBars, wavePath } from './wave'
 import { openNowPlaying } from './links'
 import { MusicBarHost } from './MusicBarHost'
 import { AlbumTile, TrackList } from './Parts'
@@ -76,6 +77,7 @@ beforeEach(() => {
   // jsdom plays nothing: here the browser plays every file as it is.
   vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockReturnValue('probably')
   musicPrefs.reset()
+  forgetShapes()
   vi.stubGlobal(
     'fetch',
     vi.fn((url: string, init?: { method?: string; body?: string }) => {
@@ -86,6 +88,8 @@ beforeEach(() => {
         return Promise.resolve({ ok: true, status: 201, headers: { get: () => 'application/json' }, json: async () => made, text: async () => JSON.stringify(made) })
       }
       if (url.includes('/favorites/') && failFavorite) return Promise.resolve({ ok: false, status: 500, headers: { get: () => 'application/json' }, json: async () => ({ error: 'no' }), text: async () => '{"error":"no"}' })
+      if (url.endsWith('/waveform') && waveLevels == null) return Promise.resolve({ ok: false, status: 404, headers: { get: () => 'application/json' }, json: async () => ({ error: 'no shape for this song' }), text: async () => '{"error":"no shape for this song"}' })
+      if (url.endsWith('/waveform')) return Promise.resolve({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({ levels: waveLevels }), text: async () => JSON.stringify({ levels: waveLevels }) })
       const body = url.endsWith('/lyrics')
         ? { source: lyricsFrom, synced: true, lines: [{ ms: 0, text: 'First line' }, { ms: 30000, text: 'Second line' }, { ms: 60000, text: 'Third line' }] }
         : url === '/v1/music'
@@ -120,6 +124,8 @@ afterEach(async () => {
 
 /** Where the stand-in server says a song's lyrics are from. */
 let lyricsFrom = 'lrc'
+/** A song's shape as the stand-in server gives it (null: it has none for the file). */
+let waveLevels: number[] | null = [0, 255, 128, 64]
 const renderBar = () => act(async () => root.render(<MemoryRouter><MusicBar /></MemoryRouter>))
 
 describe('the player bar', () => {
@@ -504,7 +510,7 @@ describe('the player bar', () => {
     expect(facts()['In memory']).toContain('One song, 70 MB')
     held.mockRestore()
     const switches = $$('.mset__switch input') as HTMLInputElement[]
-    expect(switches.map((i) => i.checked)).toEqual([true, true])
+    expect(switches.map((i) => i.checked)).toEqual([true, true, true]) // levelling, gapless, the waveform
     await click(switches[0])
     expect(musicPrefs.get().levelling).toBe('off')
     expect(facts()['Levelling']).toBe('Off')
@@ -739,6 +745,78 @@ describe('the player bar', () => {
     expect(musicPrefs.get().eq).toMatchObject({ on: true, preset: 'akg-k702', preamp: -6.1 })
     expect(musicPrefs.get().eq.filters.length).toBe(10)
     await act(async () => musicPrefs.set({ eq: { on: false, preset: 'none', preamp: 0, filters: [] } }))
+  })
+
+  it('draws the line to seek on in "now playing" as the song\'s own shape', async () => {
+    const paths = () => $$('.mnow .mslider--wave svg:not(.mwave__done) path').map((p) => p.getAttribute('d'))
+    const asked = () => calls.filter((c) => c.url.endsWith('/waveform')).map((c) => c.url)
+    waveLevels = [0, 255, 128, 64]
+    try {
+      await act(async () => { player.playTracks(list, 0, { shuffle: false }) })
+      await renderBar()
+      // The bar's own line is the plain one, and nothing is asked before "now playing" is open.
+      expect($$('.mslider--wave').length).toBe(0)
+      expect(asked()).toEqual([])
+      await click($('.mbar__cover'))
+      // Its place is held at its size from the start, by a row of low bars...
+      expect($('.mnow__song')!.className).toContain('mnow__song--wave')
+      expect($('.mnow__wave .mslider--wave')).not.toBeNull()
+      expect($('.mnow__controls .mslider--wave')).not.toBeNull() // a narrow screen's, with its controls
+      await settle()
+      // ...and then it is the song: asked of the server once, for the one that plays.
+      expect(asked()).toEqual(['/v1/music/tracks/a/waveform'])
+      expect(paths()).toEqual([wavePath(waveBars([0, 255, 128, 64])), wavePath(waveBars([0, 255, 128, 64]))])
+      expect(paths()[0]).not.toBe(wavePath(waveBars(null)))
+      // What has played is the bright part: none of it yet.
+      expect(($('.mnow__wave .mwave__done') as HTMLElement).style.clipPath).toBe('inset(0 100.00% 0 0)')
+      // It is still the thing to seek on.
+      expect($('.mnow__wave .mslider')!.getAttribute('role')).toBe('slider')
+      expect($('.mnow__wave .mslider')!.getAttribute('aria-label')).toBe('Seek')
+      // The bar's line stays the plain one.
+      expect($('.mbar > * .mslider--wave, .mbar__seek:not(.mnow *) .mslider--wave')).toBeNull()
+      // The next song has its own.
+      waveLevels = [255, 255, 0, 0]
+      await act(async () => player.next())
+      await settle()
+      expect(asked()).toEqual(['/v1/music/tracks/a/waveform', '/v1/music/tracks/b/waveform'])
+      expect(paths()[0]).toBe(wavePath(waveBars([255, 255, 0, 0])))
+      // Closed and opened again on a song already read: not asked again.
+      await click($('.mbar__cover'))
+      await click($('.mbar__cover'))
+      await settle()
+      expect(asked().length).toBe(2)
+      expect(paths()[0]).toBe(wavePath(waveBars([255, 255, 0, 0])))
+      // A file that gives none: the low bars stay, and nothing is said about it.
+      waveLevels = null
+      await act(async () => player.next())
+      await settle()
+      expect(paths()).toEqual([wavePath(waveBars(null)), wavePath(waveBars(null))])
+      expect(toast.text()).not.toContain('shape')
+    } finally {
+      waveLevels = [0, 255, 128, 64]
+    }
+  })
+
+  it('leaves the line plain where the waveform is switched off, and asks for no shape', async () => {
+    await act(async () => { musicPrefs.set({ waveform: false }); player.playTracks(list, 0, { shuffle: false }) })
+    await renderBar()
+    await click($('.mbar__cover'))
+    await settle()
+    expect($('.mnow__wave')).toBeNull()
+    expect($('.mnow__song')!.className).not.toContain('--wave')
+    expect($$('.mslider--wave').length).toBe(0)
+    expect($('.mnow__controls .mslider__line')).not.toBeNull()
+    expect(calls.some((c) => c.url.endsWith('/waveform'))).toBe(false)
+    // Switched on from the settings: it is there.
+    await act(async () => musicPrefs.set({ waveform: true }))
+    await settle()
+    expect($('.mnow__wave .mslider--wave')).not.toBeNull()
+    expect(calls.filter((c) => c.url.endsWith('/waveform')).length).toBe(1)
+    musicPrefs.reset()
+    expect(musicPrefs.get().waveform).toBe(true) // kept for the next visit
+    await act(async () => musicPrefs.set({ waveform: false }))
+    musicPrefs.reset()
+    expect(musicPrefs.get().waveform).toBe(false)
   })
 
   it('says when a song would not play', async () => {

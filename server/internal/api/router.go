@@ -52,6 +52,7 @@ type Server struct {
 	voice      *voiceCasts       // anime casts per language (voicecast.go); nil without AniList
 	music      *music.Service    // the music folders' scanner and cover pictures (music.go)
 	musicTC    *music.Transcoder // songs converted for players that ask (music.go)
+	musicWaves *music.Waves      // songs' shapes, for a seek bar drawn as the song (music.go)
 	start      time.Time
 }
 
@@ -94,6 +95,7 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 	// Measuring loudness waits while a film is being converted for somebody.
 	s.music.Busy = func() bool { return len(transcodeSlots) > 0 }
 	s.musicTC = music.NewTranscoder(ff, filepath.Join(cfg.CacheDir(), "music", "converted"), musicConvertedMax)
+	s.musicWaves = music.NewWaves(ff, filepath.Join(cfg.CacheDir(), "music", "wave"))
 	if cfg.ScanOnStart || cfg.Watch {
 		go s.music.Run(ctx, musicScanEvery, cfg.ScanOnStart, cfg.Watch)
 	}
@@ -264,6 +266,7 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 			r.Get("/music/tracks", s.musicTracks)
 			r.Get("/music/tracks/{id}", s.musicTrack)
 			r.Get("/music/tracks/{id}/lyrics", s.musicLyrics)
+			r.Get("/music/tracks/{id}/waveform", s.musicWaveform)
 			r.Get("/music/tracks/{id}/stream", s.musicStream)
 			r.Head("/music/tracks/{id}/stream", s.musicStream)
 			r.Post("/music/tracks/{id}/played", s.musicPlayed)

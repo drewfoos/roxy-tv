@@ -22,6 +22,7 @@ import (
 	"github.com/roxy-media/roxy/server/internal/ffmpeg"
 	"github.com/roxy-media/roxy/server/internal/library"
 	"github.com/roxy-media/roxy/server/internal/model"
+	"github.com/roxy-media/roxy/server/internal/music"
 	"github.com/roxy-media/roxy/server/internal/safefs"
 	"github.com/roxy-media/roxy/server/internal/store"
 	"github.com/roxy-media/roxy/server/internal/trickplay"
@@ -59,9 +60,11 @@ func newMusicWorld(t *testing.T) *musicWorld {
 	if err := os.WriteFile(mpeg, []byte("#!/bin/sh\n"+
 		"# ffmpeg stand-in. Measuring loudness: prints <file>.loud. Converting (the last argument is a\n"+
 		"# file): writes a few bytes there. Otherwise: the picture kept beside the file.\n"+
-		"for a; do out=\"$a\"; done\nloud=0\nwhile [ $# -gt 0 ]; do [ \"$1\" = \"-i\" ] && f=\"$2\"; case \"$1\" in *ebur128*) loud=1;; esac; shift; done\n"+
+		"for a; do out=\"$a\"; done\nloud=0\nwave=0\nwhile [ $# -gt 0 ]; do [ \"$1\" = \"-i\" ] && f=\"$2\"; case \"$1\" in *ebur128*) loud=1;; *astats*) wave=1;; esac; shift; done\n"+
 		"echo \"$out\" >> \"$(dirname \"$0\")/ffmpeg.calls\"\n"+
 		"if [ $loud = 1 ]; then [ -f \"$f.loud\" ] || exit 1; cat \"$f.loud\" >&2; exit 0; fi\n"+
+		"# A song's shape: prints <file>.wave (the levels of its stretches).\n"+
+		"if [ $wave = 1 ]; then [ -f \"$f.wave\" ] || exit 1; cat \"$f.wave\"; exit 0; fi\n"+
 		"# Asked about itself (-filters, -encoders: no input): it says nothing, and writes nothing.\n"+
 		"[ -n \"$f\" ] || exit 0\n"+
 		"case \"$out\" in /*) [ -f \"$f.noconvert\" ] && exit 1; while [ -f \"$f.hold\" ]; do sleep 0.02; done; printf 'converted %s' \"$f\" > \"$out\"; exit 0;; esac\n"+
@@ -1062,5 +1065,66 @@ func TestMusicLoudnessOverAPI(t *testing.T) {
 	w.get("/v1/music/scan", w.adminTok, 200, &st)
 	if st.Loudness.Measured != 1 || st.Loudness.Total != 1 {
 		t.Errorf("progress: %+v", st.Loudness)
+	}
+}
+
+// A song's shape, for a seek bar drawn as the song: read from the file once, the same
+// for every profile, 404 where the file gives none.
+func TestMusicWaveform(t *testing.T) {
+	w := newMusicWorld(t)
+	song := w.song("A/song.mp3", nil, "title", "Song", "artist", "A")
+	quiet := w.song("A/quiet.mp3", nil, "title", "Quiet", "artist", "A")
+	if rec := w.do("POST", "/v1/music/folders", w.adminTok, map[string]string{"path": w.root}); rec.Code != 201 {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+	w.scanned()
+	var list struct {
+		Tracks []struct {
+			ID    string `json:"id"`
+			Title string `json:"title"`
+		} `json:"tracks"`
+	}
+	w.get("/v1/music/tracks", w.aliceTok, 200, &list)
+	ids := map[string]string{}
+	for _, tr := range list.Tracks {
+		ids[tr.Title] = tr.ID
+	}
+	// Silence, then a loud stretch, then one a tenth as loud (20 dB down).
+	if err := os.WriteFile(song+".wave", []byte("frame:0 pts:0\nlavfi.astats.Overall.RMS_level=-inf\nframe:1\nlavfi.astats.Overall.RMS_level=-6.000000\nframe:2\nlavfi.astats.Overall.RMS_level=-26.000000\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Levels []int `json:"levels"`
+	}
+	path := "/v1/music/tracks/" + ids["Song"] + "/waveform"
+	w.get(path, w.aliceTok, 200, &out)
+	if len(out.Levels) != music.WaveBuckets {
+		t.Fatalf("%d levels, want %d", len(out.Levels), music.WaveBuckets)
+	}
+	third := music.WaveBuckets / 3
+	if out.Levels[0] != 0 || out.Levels[third+10] != 255 || out.Levels[2*third+10] != 64 {
+		t.Fatalf("the shape: %d %d %d, want 0 255 64", out.Levels[0], out.Levels[third+10], out.Levels[2*third+10])
+	}
+	// Kept: asked again, the file is not read again (its reading is gone, the shape is not).
+	if err := os.Remove(song + ".wave"); err != nil {
+		t.Fatal(err)
+	}
+	var again struct {
+		Levels []int `json:"levels"`
+	}
+	w.get(path, w.aliceTok, 200, &again)
+	if fmt.Sprint(again.Levels) != fmt.Sprint(out.Levels) {
+		t.Fatal("the kept shape differs")
+	}
+	// A file that gives none; a song that is not there; nobody signed in.
+	_ = quiet
+	if rec := w.do("GET", "/v1/music/tracks/"+ids["Quiet"]+"/waveform", w.aliceTok, nil); rec.Code != 404 {
+		t.Fatalf("a file with no shape: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := w.do("GET", "/v1/music/tracks/nope/waveform", w.aliceTok, nil); rec.Code != 404 {
+		t.Fatalf("no such song: %d", rec.Code)
+	}
+	if rec := w.do("GET", path, "", nil); rec.Code != 401 {
+		t.Fatalf("not signed in: %d", rec.Code)
 	}
 }
