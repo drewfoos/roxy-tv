@@ -389,22 +389,34 @@ button.mbar__quality--hires:hover { background: rgba(62, 166, 255, 0.28); color:
 @keyframes mnow-out { to { opacity: 0; transform: translateY(28px); } }
 .mnow__back { position: absolute; inset: -60px; z-index: -2; background-position: center; background-size: cover; filter: blur(48px) saturate(1.2); transform: scale(1.1); animation: mfadein 600ms ease-out; }
 .mnow__shade { position: absolute; inset: 0; z-index: -1; background: rgba(8, 8, 12, 0.72); }
-.mnow__close { position: absolute; top: 16px; right: 16px; z-index: 2; width: 44px; height: 44px; }
-.mnow__body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 48px; height: 100%; max-width: 2200px; margin: 0 auto; padding: 48px 64px 32px; }
+/* "Now playing" grows with the window. It was drawn for a window of about 1440 by 900
+   and stopped there: on a larger screen the cover stayed 560 px and the lyrics 34 px, a
+   small island in the middle. --now is how many times larger than drawn the window is
+   (by its width and its height both: an ultrawide screen is no taller), in the site's
+   steps; the cover, the names, the lyrics, the shape to seek on and the small buttons
+   are all that many times their drawn size. */
+.mnow { --now: 1; }
+@media (min-width: 1720px) and (min-height: 950px) { .mnow { --now: 1.15; } }
+@media (min-width: 2160px) and (min-height: 1200px) { .mnow { --now: 1.5; } }
+@media (min-width: 3200px) and (min-height: 1800px) { .mnow { --now: 2.1; } }
+.mnow__close { position: absolute; top: 16px; right: 16px; z-index: 2; width: 44px; height: 44px; zoom: var(--now); }
+.mnow__body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 48px; height: 100%; max-width: calc(1900px * var(--now)); margin: 0 auto; padding: 48px 64px 32px; }
 .mnow__song { display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 0; min-height: 0; text-align: center; }
-.mnow__cover { width: min(100%, 560px, calc(100vh - var(--mbar-h) - 300px)); min-width: 160px; border-radius: 10px; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6); animation: mcover-in 420ms var(--ease-out); }
+.mnow__cover { width: min(100%, calc(560px * var(--now)), calc(100vh - var(--mbar-h) - 300px * var(--now))); min-width: 160px; border-radius: 10px; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6); animation: mcover-in 420ms var(--ease-out); }
 @keyframes mcover-in { from { opacity: 0; transform: scale(0.94); } to { opacity: 1; transform: none; } }
-.mnow__title { margin-top: 28px; max-width: 100%; font-size: clamp(22px, 2.4vw, 38px); font-weight: 800; line-height: 1.15; overflow-wrap: anywhere; }
-.mnow__artist { margin-top: 8px; font-size: clamp(16px, 1.2vw, 22px); color: rgba(255, 255, 255, 0.85); }
-.mnow__album { margin-top: 4px; font-size: 15px; color: var(--facts); }
+.mnow__title { margin-top: calc(28px * var(--now)); max-width: 100%; font-size: calc(clamp(22px, 2.4vw, 38px) * var(--now)); font-weight: 800; line-height: 1.15; overflow-wrap: anywhere; }
+.mnow__artist { margin-top: calc(8px * var(--now)); font-size: calc(clamp(16px, 1.2vw, 22px) * var(--now)); color: rgba(255, 255, 255, 0.85); }
+.mnow__album { margin-top: calc(4px * var(--now)); font-size: calc(15px * var(--now)); color: var(--facts); }
 .mnow__artist a:hover, .mnow__album a:hover { text-decoration: underline; }
-.mnow__facts { display: flex; align-items: center; gap: 4px; margin-top: 16px; }
+.mnow__facts { display: flex; align-items: center; gap: 4px; margin-top: 16px; zoom: var(--now); }
 .mnow__controls { display: none; }
 /* The song to seek on, drawn as its own shape: under the song in "now playing", the
    cover a little smaller to make its room. */
-.mnow__wave { width: min(100%, 560px); margin-top: 18px; }
-.mnow__song--wave .mnow__cover { width: min(100%, 560px, calc(100vh - var(--mbar-h) - 384px)); }
-.mslider--wave { height: 56px; }
+.mnow__wave { width: min(100%, calc(560px * var(--now))); margin-top: calc(18px * var(--now)); }
+.mnow__wave .mbar__seek { grid-template-columns: calc(52px * var(--now)) minmax(0, 1fr) calc(52px * var(--now)); gap: calc(10px * var(--now)); }
+.mnow__wave .mbar__time { font-size: calc(12px * var(--now)); }
+.mnow__song--wave .mnow__cover { width: min(100%, calc(560px * var(--now)), calc(100vh - var(--mbar-h) - 384px * var(--now))); }
+.mslider--wave { height: calc(56px * var(--now, 1)); }
 .mwave { position: relative; width: 100%; height: 100%; }
 .mwave svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; fill: rgba(255, 255, 255, 0.26); transition: fill 140ms; }
 .mwave .mwave__done { fill: #fff; }
@@ -414,7 +426,7 @@ button.mbar__quality--hires:hover { background: rgba(62, 166, 255, 0.28); color:
 .mnow__panel { display: flex; flex-direction: column; flex: 1; min-height: 0; animation: mpanel-in 380ms var(--ease-out); }
 @keyframes mpanel-in { from { opacity: 0; transform: translateX(6%); } to { opacity: 1; transform: none; } }
 /* It is chosen from a few icons in the panel's corner. */
-.mnow__switch { position: absolute; right: 0; bottom: 0; z-index: 3; display: flex; gap: 4px; padding: 5px; border-radius: 26px; background: rgba(18, 18, 24, 0.62); border: 1px solid rgba(255, 255, 255, 0.09); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
+.mnow__switch { zoom: var(--now); position: absolute; right: 0; bottom: 0; z-index: 3; display: flex; gap: 4px; padding: 5px; border-radius: 26px; background: rgba(18, 18, 24, 0.62); border: 1px solid rgba(255, 255, 255, 0.09); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
 .mnow__switch button { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; color: rgba(255, 255, 255, 0.7); transition: color 140ms, background-color 160ms, transform 160ms var(--ease-out); }
 .mnow__switch button:hover { color: #fff; background: rgba(255, 255, 255, 0.12); }
 .mnow__switch button:active { transform: scale(0.9); }
@@ -425,12 +437,16 @@ button.mbar__quality--hires:hover { background: rgba(62, 166, 255, 0.28); color:
 
 /* Lyrics: centred, large; the line being sung is white and whole, the others dim and a
    little smaller. They fade out at the top and the bottom of their box. */
-.mlyrics { flex: 1; min-height: 0; overflow-y: auto; padding: 35% 16px; text-align: center; scrollbar-width: none; -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 16%, #000 84%, transparent 100%); mask-image: linear-gradient(180deg, transparent 0, #000 16%, #000 84%, transparent 100%); }
+/* The lyrics are sized by their panel, not by the window: on a tablet the panel is the
+   window's whole width and the text was the smallest size; from 1920 up the text had
+   stopped growing while the panel went on. A line is about 4.6% of the panel's width
+   tall, between 20 px and 34 px times how much "now playing" has grown. */
+.mlyrics { container-type: inline-size; flex: 1; min-height: 0; overflow-y: auto; padding: 35% 16px; text-align: center; scrollbar-width: none; -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 16%, #000 84%, transparent 100%); mask-image: linear-gradient(180deg, transparent 0, #000 16%, #000 84%, transparent 100%); }
 .mlyrics::-webkit-scrollbar { display: none; }
 .mlyrics--none { display: grid; place-items: center; padding: 0; color: rgba(255, 255, 255, 0.6); -webkit-mask-image: none; mask-image: none; }
-.mlyrics__line { display: block; width: 100%; margin: 0; padding: 9px 8px; font: inherit; font-size: clamp(20px, 1.9vw, 34px); font-weight: 700; line-height: 1.25; color: #fff; text-align: center; overflow-wrap: anywhere; }
+.mlyrics__line { display: block; width: 100%; margin: 0; padding: 0.33em 8px; font: inherit; font-size: clamp(20px, 1.9vw, 34px); font-size: clamp(20px, 4.6cqw, calc(34px * var(--now, 1))); font-weight: 700; line-height: 1.25; color: #fff; text-align: center; overflow-wrap: anywhere; }
 .mlyrics:not(.mlyrics--synced) { padding: 12% 16px; }
-.mlyrics:not(.mlyrics--synced) .mlyrics__line { padding: 5px 8px; font-size: clamp(17px, 1.4vw, 24px); font-weight: 600; opacity: 0.92; }
+.mlyrics:not(.mlyrics--synced) .mlyrics__line { padding: 0.25em 8px; font-size: clamp(17px, 1.4vw, 24px); font-size: clamp(17px, 3.4cqw, calc(24px * var(--now, 1))); font-weight: 600; opacity: 0.92; }
 .mlyrics--synced .mlyrics__line { opacity: 0.42; transform: scale(0.94); transition: opacity 500ms var(--ease-out), transform 500ms var(--ease-out); cursor: pointer; }
 .mlyrics--synced .mlyrics__line:hover { opacity: 0.8; }
 .mlyrics--synced .mlyrics__line.on, .mlyrics--synced .mlyrics__line.on:hover { opacity: 1; transform: none; }
@@ -455,7 +471,7 @@ button.mbar__quality--hires:hover { background: rgba(62, 166, 255, 0.28); color:
    scrollbar is kept). What scrolls inside it stops at its own ends. */
 html.music-now { overflow: hidden; scrollbar-gutter: stable; }
 .mnow, .mlyrics, .mnow .mqueue__list { overscroll-behavior: contain; }
-.mlyrics__from { margin: 28px 0 8px; font-size: 12.5px; color: rgba(255, 255, 255, 0.45); }
+.mlyrics__from { margin: 28px 0 8px; font-size: calc(12.5px * var(--now, 1)); color: rgba(255, 255, 255, 0.45); }
 
 /* For a screen reader alone: said, not shown. */
 .msr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }

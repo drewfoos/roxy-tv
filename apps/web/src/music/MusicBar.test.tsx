@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react'
+import { act, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -8,7 +8,7 @@ import { session } from '../api/session'
 import { clearAsyncCache } from '../hooks/useAsync'
 import { FakeAudio } from './fakeAudio'
 import { musicPrefs } from './prefs'
-import { forgetShapes, LEAVE_MS, MusicBar, nowPlayingLine } from './MusicBar'
+import { forgetShapes, LEAVE_MS, MusicBar, nowCoverSize, nowPlayingLine } from './MusicBar'
 import { SLIDE_MS } from './Reorder'
 import { waveBars, wavePath } from './wave'
 import { openNowPlaying } from './links'
@@ -589,6 +589,26 @@ describe('the player bar', () => {
     }
   })
 
+  it('stays open when it was asked for before the bar was there (a song\'s link, opened by somebody with no queue)', async () => {
+    // The page asks for "now playing" as it cues the song; the bar only comes into being then.
+    await act(async () => { player.playTracks(list, 0, { shuffle: false }); player.pause() })
+    await act(async () => openNowPlaying())
+    await renderBar()
+    expect($('.mnow')).not.toBeNull()
+    expect($('.mnow')!.className).not.toContain('mnow--closing')
+    await act(async () => { await new Promise((r) => setTimeout(r, LEAVE_MS + 60)) })
+    expect($('.mnow')).not.toBeNull()
+    // A page change still closes it.
+    const Go = () => {
+      const nav = useNavigate()
+      useEffect(() => { nav('/music/album/al') }, [nav])
+      return null
+    }
+    await act(async () => root.render(<MemoryRouter><MusicBar /><Go /></MemoryRouter>))
+    await act(async () => { await new Promise((r) => setTimeout(r, LEAVE_MS + 60)) })
+    expect($('.mnow')).toBeNull()
+  })
+
   it('is opened from outside the bar (a song\'s link): on the lyrics where the song has some, on the visualizer where it has none', async () => {
     const shown = () => $$('.mnow__switch button').find((b) => b.getAttribute('aria-selected') === 'true')?.getAttribute('aria-label')
     await act(async () => player.playTracks(list, 0, { shuffle: false }))
@@ -817,6 +837,17 @@ describe('the player bar', () => {
     await act(async () => musicPrefs.set({ waveform: false }))
     musicPrefs.reset()
     expect(musicPrefs.get().waveform).toBe(false)
+  })
+
+  it('asks for a larger cover where "now playing" is drawn larger', () => {
+    // The steps "now playing" grows by (music.css, --now): by the window's width and height both.
+    expect(nowCoverSize(1440, 900)).toBe(520)
+    expect(nowCoverSize(1920, 1080)).toBe(640)
+    expect(nowCoverSize(1920, 900)).toBe(520) // wide enough, not tall enough
+    expect(nowCoverSize(2560, 1440)).toBe(840)
+    expect(nowCoverSize(3440, 1440)).toBe(840) // an ultrawide screen is no taller
+    expect(nowCoverSize(3840, 2160)).toBe(1200)
+    expect(nowCoverSize(390, 844)).toBe(520)
   })
 
   it('says when a song would not play', async () => {
