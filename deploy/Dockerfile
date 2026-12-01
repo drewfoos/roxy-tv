@@ -31,8 +31,16 @@ ARG JELLYFIN_FFMPEG_VERSION
 ARG TARGETARCH
 ENV DEBIAN_FRONTEND=noninteractive
 
+# Debian's security fixes come out between two builds of the base image, so the packages
+# are brought up to date here (upgrade): the weekly scan found six fixed holes (PAM, zlib,
+# zstd) in an image built that day from the newest base. A build from Docker's cache
+# would keep this layer, and its packages, for as long as nothing above it changes:
+# APT_REFRESH, when it is given a value that changes (the deploy script gives the week),
+# has the layer made again.
+ARG APT_REFRESH=unset
 # Asset naming verified against the v8.1.3-1 release: jellyfin-ffmpeg8_8.1.3-1-bookworm_{amd64,arm64}.deb
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN echo "system packages as of: ${APT_REFRESH}" \
+  && apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
       ca-certificates curl wget gosu tzdata \
   && curl -fsSL -o /tmp/jellyfin-ffmpeg.deb \
       "https://github.com/jellyfin/jellyfin-ffmpeg/releases/download/v${JELLYFIN_FFMPEG_VERSION}/jellyfin-ffmpeg8_${JELLYFIN_FFMPEG_VERSION}-bookworm_${TARGETARCH:-amd64}.deb" \
