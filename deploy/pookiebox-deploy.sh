@@ -30,7 +30,9 @@ echo "== rebuild and restart ($live, built from $src @ $(git -C "$src" rev-parse
 cd "$live"
 # The base images first (Go, Node, Debian): a build from a stale local copy ships their
 # old holes. Best effort: with the registry out of reach the copies at hand are used.
-docker compose build --pull || docker compose build
+# And Debian's security fixes with them, once a week (the Dockerfile's APT_REFRESH).
+week="$(date +%G-W%V)"
+docker compose build --pull --build-arg "APT_REFRESH=$week" || docker compose build --build-arg "APT_REFRESH=$week"
 docker compose up -d
 for _ in $(seq 1 30); do
   if curl -fsS http://127.0.0.1:8097/healthz >/dev/null 2>&1; then
