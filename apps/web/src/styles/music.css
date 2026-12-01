@@ -5,12 +5,15 @@
  * drawer at the right, and "now playing" over the page with the cover blurred behind it.
  *
  * Sizes follow the site's own steps (tokens.css): the same gutters and gaps, and a square
- * tile where a poster would be, so a row holds two more of them.
+ * tile where a poster would be, so a wide row holds two more of them. Below 1440 a row
+ * holds fewer, so that a tile is never much under 150 px: with seven across a 1024 px
+ * window they were 102 px, smaller than on a phone, and what a tile shows under the
+ * pointer covered it.
  *   width        gutter  tiles in a row   tile in a grid (at least)
  *   up to 600      16        2.3 (peek)        104 px (three across a phone)
- *   601 - 799      40        5                 130
- *   800 - 1023     40        6                 140
- *   1024 - 1439    64        7                 160
+ *   601 - 799      40        4                 130
+ *   800 - 1179     40, 64    5                 140, 160 from 1024
+ *   1180 - 1439    64        6                 160
  *   1440 - 1719    64        7                 176
  *   1720 - 2159    80        8                 190
  *   2160 - 2799    80        9                 210
@@ -29,8 +32,10 @@
 @media (min-width: 2800px) and (min-aspect-ratio: 2/1) { :root { --square-cols: 12; } }
 @media (min-width: 3800px) { :root { --square-cols: 12; --square-min: 250px; } }
 @media (min-width: 3800px) and (min-aspect-ratio: 3/1) { :root { --square-cols: 14; } }
-@media (max-width: 1023px) { :root { --square-cols: 6; --square-min: 140px; } }
-@media (max-width: 799px) { :root { --square-cols: 5; --square-min: 130px; } }
+@media (max-width: 1439px) { :root { --square-cols: 6; } }
+@media (max-width: 1179px) { :root { --square-cols: 5; } }
+@media (max-width: 1023px) { :root { --square-min: 140px; } }
+@media (max-width: 799px) { :root { --square-cols: 4; --square-min: 130px; } }
 @media (max-width: 600px) { :root { --mbar-h: 64px; --square-cols: 2.3; --square-min: 104px; } }
 
 body.has-mbar #root { padding-bottom: var(--mbar-h); }
@@ -119,6 +124,17 @@ body.has-mbar .conn { bottom: calc(var(--mbar-h) + 16px); }
 @keyframes mpulse { 50% { opacity: 0.55; } }
 .mtile:hover .mtile__play, .mtile--open .mtile__play, .mtile:focus-within .mtile__play, .mtile--current .mtile__play { opacity: 1; transform: none; }
 .mtile__more { position: absolute; top: 8px; right: 8px; background: rgba(0, 0, 0, 0.55); color: #fff; opacity: 0; transition: opacity 160ms, background-color 140ms, transform 140ms var(--ease-out); }
+/* What a tile shows under the pointer is sized by the tile: tiles go from about 105 px
+   (three across a phone) to 265 px (a 4K screen), and buttons of one size were half of a
+   small cover and a dot on a large one. At 194 px (a tile at 1920) they are as they were
+   drawn: 46 and 36 px, 10 and 8 px in from the corner. */
+.mtile__art { container-type: inline-size; }
+@supports (width: 1cqw) {
+  .mtile__play { width: clamp(34px, 24cqw, 60px); height: clamp(34px, 24cqw, 60px); right: clamp(6px, 5.2cqw, 14px); bottom: clamp(6px, 5.2cqw, 14px); }
+  .mtile__play svg { width: 56%; height: 56%; }
+  .mtile__more { width: clamp(28px, 18.5cqw, 44px); height: clamp(28px, 18.5cqw, 44px); top: clamp(5px, 4.2cqw, 12px); right: clamp(5px, 4.2cqw, 12px); }
+  .mtile__more svg { width: 58%; height: 58%; }
+}
 .mtile__more:hover { background: rgba(0, 0, 0, 0.8); }
 .mtile:hover .mtile__more, .mtile--open .mtile__more, .mtile__more:focus-visible { opacity: 1; }
 .mtile__name { margin-top: 12px; font-size: 14px; font-weight: 700; line-height: 19px; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: color 140ms; }
@@ -560,6 +576,9 @@ html.music-now { overflow: hidden; scrollbar-gutter: stable; }
 /* Very wide and very large screens: the player's words and controls grow with them. */
 @media (min-width: 2160px) {
   :root { --mbar-h: 104px; }
+  /* Tiles are 210 px and more here: their names a size up. */
+  .mtile__name { font-size: 15px; line-height: 20px; }
+  .mtile__sub { font-size: 14px; }
   .mbar { padding: 0 28px; }
   .mbar__cover { width: 72px; }
   .mbar__title { font-size: 17px; }
