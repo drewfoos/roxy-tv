@@ -871,9 +871,16 @@ internal fun EpisodeMenu(ep: Item, api: RoxyApi, onMarkWatched: (Boolean) -> Uni
 }
 
 @Composable
-private fun EpisodeInfoDialog(ep: Item, api: RoxyApi, onDismiss: () -> Unit) {
-    val e = with(api) { ep.toEpisode() }
-    val src = ep.primarySource
+internal fun EpisodeInfoDialog(ep: Item, api: RoxyApi, onDismiss: () -> Unit) {
+    // A list may hand over an episode without its file (the player page's Next Episode
+    // row did): ask for the episode then, as the TV's File info does, rather than show
+    // "? 8-bit 0x0" and "none" for a file that is fine.
+    var item by remember(ep.id) { mutableStateOf(ep) }
+    var failed by remember(ep.id) { mutableStateOf(false) }
+    LaunchedEffect(ep.id) {
+        if (ep.mediaSources.isEmpty()) runCatching { api.item(ep.id) }.onSuccess { item = it }.onFailure { failed = true }
+    }
+    val src = item.primarySource
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = RoxyColors.surfaceHigh, titleContentColor = RoxyColors.onBackground, textContentColor = RoxyColors.onBackground,
@@ -881,12 +888,19 @@ private fun EpisodeInfoDialog(ep: Item, api: RoxyApi, onDismiss: () -> Unit) {
         text = {
             TellsWhenUnfocused()
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                InfoLine("Video", e.videoLine)
-                InfoLine("Tracks", e.tracksLine)
-                InfoLine("Size", src?.size?.takeIf { it > 0 }?.let { formatBytes(it) })
-                InfoLine("Container", src?.container)
-                val flags = listOfNotNull(if (e.isHi10p) "Hi10P" else null, if (e.hasAss) "ASS subtitles" else null).joinToString(", ")
-                if (flags.isNotEmpty()) InfoLine("Notes", flags)
+                when {
+                    item.mediaSources.isNotEmpty() -> {
+                        val e = with(api) { item.toEpisode() }
+                        InfoLine("Video", e.videoLine)
+                        InfoLine("Tracks", e.tracksLine)
+                        InfoLine("Size", src?.size?.takeIf { it > 0 }?.let { formatBytes(it) })
+                        InfoLine("Container", src?.container)
+                        val flags = listOfNotNull(if (e.isHi10p) "Hi10P" else null, if (e.hasAss) "ASS subtitles" else null).joinToString(", ")
+                        if (flags.isNotEmpty()) InfoLine("Notes", flags)
+                    }
+                    failed -> Text("Couldn't load the file's details.", fontSize = 14.sp, color = RoxyColors.muted, modifier = Modifier.testTag("file-info-failed"))
+                    else -> Text("Loading…", fontSize = 14.sp, color = RoxyColors.muted, modifier = Modifier.testTag("file-info-loading"))
+                }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close", color = Color.White) } },
