@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -40,6 +41,7 @@ type musicWorld struct {
 	aliceTok string
 	adminTok string
 	apiKey   string
+	sawScan  time.Time // when the last pass this world waited for ended (see scanned)
 }
 
 func newMusicWorld(t *testing.T) *musicWorld {
@@ -98,6 +100,9 @@ func newMusicWorld(t *testing.T) *musicWorld {
 	w.apiKey = key.Token
 	ff := &ffmpeg.FFmpeg{FFmpeg: mpeg, FFprobe: probe}
 	w.h = NewRouter(cfg, st, library.New(st, nil, cfg), ff, authSvc, nil, trickplay.New(st, ff, cfg), nil)
+	// The router looks for its encoder in the background, with this world's stand-in
+	// ffmpeg, which writes in this world's folder: done before the folder is taken away.
+	t.Cleanup(startingUp.Wait)
 	return w
 }
 
@@ -170,16 +175,21 @@ func (w *musicWorld) get(path, tok string, want int, out any) {
 }
 
 // scanned waits for the scan that an added folder (or POST /v1/music/scan) starts.
+// scanned waits for the pass that was just asked for to end: one that ended after the
+// last one this world waited for. (It waited for "no pass is running and one has ended",
+// which is already so before the pass asked for a moment ago has begun: on a busy
+// machine a test then looked at the library as it was before its change.)
 func (w *musicWorld) scanned() {
 	w.t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
 		var st struct {
 			Scanning   bool       `json:"scanning"`
 			FinishedAt *time.Time `json:"finishedAt"`
 		}
 		w.get("/v1/music/scan", w.adminTok, 200, &st)
-		if !st.Scanning && st.FinishedAt != nil {
+		if !st.Scanning && st.FinishedAt != nil && st.FinishedAt.After(w.sawScan) {
+			w.sawScan = *st.FinishedAt
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -359,9 +369,29 @@ func TestMusicAPI(t *testing.T) {
 		}
 	}
 	// The browser's own requests (an <audio> element sends no header) carry the cookie.
-	rec = w.do("GET", stream, "", nil, func(r *http.Request) { r.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: w.aliceTok}) })
-	if rec.Code != 200 {
-		t.Errorf("the session cookie did not open a song: %d", rec.Code)
+	// It is the media cookie, asked for with the token; the token itself in a cookie, as
+	// it used to be carried, opens nothing.
+	var media *http.Cookie
+	for _, c := range w.do("POST", "/v1/auth/cookie", w.aliceTok, nil).Result().Cookies() {
+		if c.Name == auth.MediaCookie {
+			media = c
+		}
+	}
+	if media == nil {
+		t.Fatal("no media cookie was given")
+	}
+	rec = w.do("GET", stream, "", nil, func(r *http.Request) { r.AddCookie(media) })
+	if rec.Code != 200 || rec.Body.String() != "the bytes of Joost/Kleinkunst/02 - Wachtmuziek.mp3" {
+		t.Errorf("the media cookie did not open a song: %d", rec.Code)
+	}
+	if rec := w.do("HEAD", stream, "", nil, func(r *http.Request) { r.AddCookie(media) }); rec.Code != 200 {
+		t.Errorf("the media cookie: HEAD of a song = %d", rec.Code)
+	}
+	if rec := w.do("GET", "/v1/music/tracks", "", nil, func(r *http.Request) { r.AddCookie(media) }); rec.Code != 401 {
+		t.Errorf("the media cookie opened the list of songs: %d", rec.Code)
+	}
+	if rec := w.do("GET", stream, "", nil, func(r *http.Request) { r.AddCookie(&http.Cookie{Name: "roxy_token", Value: w.aliceTok}) }); rec.Code != 401 {
+		t.Errorf("the token in a cookie opened a song: %d", rec.Code)
 	}
 
 	// The cover: as it is, and smaller; its address is for good.
@@ -567,6 +597,52 @@ func TestMusicNeverLeavesItsFolders(t *testing.T) {
 	w.get("/v1/music/tracks/"+id+"/stream", w.aliceTok, 200, nil)
 }
 
+// The system's own folders are not folders of media either, typed in or reached by a
+// link: an admin of Roxy is not root on the machine, and /proc or /etc as "media" has
+// the scanner walk the running system or its settings. On Linux what the kernel makes up
+// is known by what it is, wherever it is mounted.
+func TestTheSystemsOwnFoldersAreNotMediaFolders(t *testing.T) {
+	w := newMusicWorld(t)
+	paths := map[string]string{}
+	for _, p := range []string{"/proc", "/sys", "/dev", "/etc", "/usr/bin", "/usr/lib", "/proc/self", "/sys/kernel", "/etc/ssl"} {
+		if isDir(p) {
+			paths[p] = p
+		}
+	}
+	if len(paths) == 0 {
+		t.Skip("none of the system's folders are here")
+	}
+	if isDir("/etc") {
+		link := filepath.Join(w.outside, "my-music")
+		if err := os.Symlink("/etc", link); err != nil {
+			t.Fatal(err)
+		}
+		paths["a link to /etc"] = link
+	}
+	for name, path := range paths {
+		for _, route := range []string{"/v1/music/folders", "/v1/library/folders"} {
+			rec := w.do("POST", route, w.adminTok, map[string]string{"path": path, "name": "x", "kind": "movies"})
+			if rec.Code != 400 || !(strings.Contains(rec.Body.String(), "system's own")) {
+				t.Errorf("%s as a folder of media (%s): %d %s", name, route, rec.Code, rec.Body.String())
+			}
+		}
+	}
+	for path, want := range map[string]string{"/proc": "proc", "/proc/self": "proc", "/sys": "sysfs", w.root: ""} {
+		if !isDir(path) || runtime.GOOS != "linux" {
+			continue
+		}
+		if got := kernelFilesystem(path); got != want {
+			t.Errorf("kernelFilesystem(%s) = %q, want %q", path, got, want)
+		}
+	}
+	// Names that only begin like one of them are folders like any other.
+	for _, p := range []string{"/etcetera/music", "/usr/local/media", "/processed", "/developer/media", "/var/media", "/home/me/Music", "/mnt/media", "/libraries/music"} {
+		if err := notSystemFolder(p); err != nil {
+			t.Errorf("%s was taken for one of the system's folders: %v", p, err)
+		}
+	}
+}
+
 // The folder the server keeps its own data in is not a folder of media: not itself, not a
 // folder inside it, not a folder around it. Files are only read from inside the media
 // folders; with its own folder one of them the database is "among the media".
@@ -584,7 +660,8 @@ func TestTheServersOwnFolderIsNotAMediaFolder(t *testing.T) {
 	for name, path := range map[string]string{"the data folder": data, "a folder inside it": filepath.Join(data, "cache", "music"), "a folder around it": base, "a link to it": linked, "the root of everything": "/"} {
 		for _, route := range []string{"/v1/music/folders", "/v1/library/folders"} {
 			rec := w.do("POST", route, w.adminTok, map[string]string{"path": path, "name": "x", "kind": "movies"})
-			if rec.Code != 400 || !strings.Contains(rec.Body.String(), "own data") {
+			// ("/" is refused for what it is before it is looked at as a folder around the data.)
+			if rec.Code != 400 || !(strings.Contains(rec.Body.String(), "own data") || path == "/" && strings.Contains(rec.Body.String(), "whole machine")) {
 				t.Errorf("%s as a folder of media (%s): %d %s", name, route, rec.Code, rec.Body.String())
 			}
 		}
@@ -865,6 +942,11 @@ func TestMusicPlayClock(t *testing.T) {
 func TestMusicConversion(t *testing.T) {
 	w := newMusicWorld(t)
 	song := w.song("A/song.flac", nil, "title", "Song", "artist", "A")
+	// The song's file is from last month: its converted copy is made today.
+	lastMonth := time.Now().Add(-30 * 24 * time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(filepath.Join(w.root, "A", "song.flac"), lastMonth, lastMonth); err != nil {
+		t.Fatal(err)
+	}
 	w.song("A/broken.mp3", nil, "title", "Broken", "artist", "A")
 	if err := os.WriteFile(filepath.Join(w.root, "A", "broken.mp3.noconvert"), nil, 0o644); err != nil {
 		t.Fatal(err)
@@ -904,6 +986,34 @@ func TestMusicConversion(t *testing.T) {
 	if n := conversions(); n != 1 {
 		t.Errorf("the song was converted %d times for one format", n)
 	}
+	// What a player knows the copy by stays the same from one request to the next: its
+	// tag is the copy's own name and its date the song file's. They were taken from the
+	// copy's time on disk, which is set to "now" at every use (that is how the copies
+	// longest unused are found), so they changed with every request: "the rest of the
+	// song I have half of" was answered with the whole song, "the same as I have?" never
+	// with "yes".
+	one := w.do("GET", stream+"?format=opus&bitrate=128", w.aliceTok, nil)
+	two := w.do("GET", stream+"?format=opus&bitrate=128", w.aliceTok, nil)
+	etag, dated := one.Header().Get("ETag"), one.Header().Get("Last-Modified")
+	if etag == "" || etag != two.Header().Get("ETag") || dated == "" || dated != two.Header().Get("Last-Modified") {
+		t.Errorf("the copy's tag and date between two requests: %q %q, then %q %q", etag, dated, two.Header().Get("ETag"), two.Header().Get("Last-Modified"))
+	}
+	if fi, err := os.Stat(filepath.Join(w.root, "A", "song.flac")); err != nil || dated != fi.ModTime().UTC().Format(http.TimeFormat) || time.Since(fi.ModTime()) < 24*time.Hour {
+		t.Errorf("the copy is dated %q, the song's file %v (%v)", dated, fi.ModTime().UTC().Format(http.TimeFormat), err)
+	}
+	rec = w.do("GET", stream+"?format=opus&bitrate=128", w.aliceTok, nil, func(r *http.Request) {
+		r.Header.Set("Range", "bytes=10-")
+		r.Header.Set("If-Range", etag)
+	})
+	if rec.Code != 206 || rec.Body.String() != song {
+		t.Errorf("the rest of a copy it has the start of: %d %q", rec.Code, rec.Body.String())
+	}
+	if rec = w.do("GET", stream+"?format=opus&bitrate=128", w.aliceTok, nil, func(r *http.Request) { r.Header.Set("If-None-Match", etag) }); rec.Code != 304 {
+		t.Errorf("a copy it already has: %d, want 304", rec.Code)
+	}
+	if mp3 := w.do("GET", stream+"?format=mp3", w.aliceTok, nil).Header().Get("ETag"); mp3 == etag {
+		t.Error("another format of the song has the same tag")
+	}
 	// Another format is another conversion; the file itself is still there untouched.
 	if rec = w.do("GET", stream+"?format=mp3", w.aliceTok, nil); rec.Code != 200 || rec.Header().Get("Content-Type") != "audio/mpeg" {
 		t.Errorf("mp3: %d %s", rec.Code, rec.Header().Get("Content-Type"))
@@ -925,6 +1035,16 @@ func TestMusicConversion(t *testing.T) {
 	// A song ffmpeg cannot convert is an error, and nothing half-made is kept or served.
 	if rec = w.do("GET", "/v1/music/tracks/"+broken+"/stream?format=opus", w.aliceTok, nil); rec.Code != 500 {
 		t.Errorf("a failed conversion: %d %s", rec.Code, rec.Body.String())
+	}
+	// And it is not converted again for every request that asks: it failed as it is.
+	tried := conversions()
+	for i := 0; i < 4; i++ {
+		if rec = w.do("GET", "/v1/music/tracks/"+broken+"/stream?format=opus", w.aliceTok, nil); rec.Code != 500 {
+			t.Errorf("asked again: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+	if n := conversions(); n != tried {
+		t.Errorf("a song that cannot be converted was tried %d more times in four requests", n-tried)
 	}
 }
 

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { decodedBytes, Engine, EXACT_MAX_SECONDS, exactBudget, exactSeconds, HANDOVER_SECONDS, Heard, type EngineEvent, type EngineTrack } from './engine'
+import { decodeGuard, decodedBytes, Engine, EXACT_MAX_SECONDS, exactBudget, exactSeconds, HANDOVER_SECONDS, Heard, type EngineEvent, type EngineTrack } from './engine'
 import { FakeAudio } from './fakeAudio'
 import { biquad, type EqCurve } from './eq'
 
@@ -103,7 +103,12 @@ class FakeContext {
 }
 
 const MB = 1024 * 1024
-const track = (id: string, over: Partial<EngineTrack> = {}): EngineTrack => ({ id, url: `/s/${id}`, duration: 200, gainDb: 0, exact: true, ...over })
+// A song as the server has measured it (its measured length is its stated one unless a
+// test says otherwise: `measured: undefined` is a song not measured yet).
+const track = (id: string, over: Partial<EngineTrack> = {}): EngineTrack => {
+  const t: EngineTrack = { id, url: `/s/${id}`, duration: 200, gainDb: 0, exact: true, ...over }
+  return 'measured' in over ? t : { ...t, measured: t.duration }
+}
 let events: EngineEvent['type'][]
 let fetched: string[]
 let engine: Engine
@@ -814,6 +819,95 @@ describe('songs that follow each other', () => {
     expect(el('p').volume).toBeCloseTo(0.5 * 0.501, 2)
     plain.setGain(6)
     expect(el('p').volume).toBe(0.5)
+  })
+})
+
+
+describe('what is decoded into memory', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    sessionStorage.clear()
+  })
+
+  it('decodes only a song the server has measured, and goes by that length, not the one the file states', () => {
+    const engine = new Engine()
+    // Not measured yet (just added, or its file was replaced): through an element.
+    expect(engine.canDecode(track('new', { duration: 200, measured: undefined }))).toBe(false)
+    expect(engine.canDecode(track('zero', { duration: 200, measured: 0 }))).toBe(false)
+    // Measured, and as short as it says.
+    expect(engine.canDecode(track('honest', { duration: 200, measured: 200.3 }))).toBe(true)
+    // A header that says three minutes over hours of sound: the hours are what count.
+    expect(engine.canDecode(track('lying', { duration: 180, measured: 3 * 3600 }))).toBe(false)
+    // A header that says more than there is does not make room either.
+    expect(engine.canDecode(track('long header', { duration: 3 * 3600, measured: 180 }))).toBe(false)
+    // And a song that does not run on into another is never decoded, measured or not.
+    expect(engine.canDecode(track('alone', { exact: false }))).toBe(false)
+  })
+
+  it('never fetches a song it will not decode', async () => {
+    const engine = new Engine()
+    engine.load(track('a', { exact: false }), true)
+    engine.setNext(track('lying', { duration: 180, measured: 3 * 3600 }))
+    engine.setNext(track('new', { measured: undefined }))
+    await settle()
+    expect(fetched).toEqual([])
+  })
+
+  it('writes a decode down while it runs and crosses it out when it is done', async () => {
+    let release: (() => void) | undefined
+    FakeContext.holdDecode = (r) => (release = r)
+    const engine = new Engine()
+    engine.load(track('a', { exact: false }), true)
+    engine.setNext(track('b'))
+    await settle()
+    expect(sessionStorage.getItem('roxy.music.decoding')).toBe('/s/b')
+    release!()
+    await settle()
+    expect(sessionStorage.getItem('roxy.music.decoding')).toBeNull()
+    expect(localStorage.getItem('roxy.music.nodecode')).toBeNull()
+  })
+
+  it('does not decode again a song the tab died decoding', async () => {
+    // The tab before this one: it wrote the song down and never came back from the decode.
+    decodeGuard.begin('/s/killer')
+    const engine = new Engine()
+    expect(engine.refused('/s/killer')).toBe(true)
+    expect(engine.canDecode(track('killer'))).toBe(false)
+    expect(engine.canDecode(track('other'))).toBe(true)
+    expect(sessionStorage.getItem('roxy.music.decoding')).toBeNull()
+    expect(JSON.parse(localStorage.getItem('roxy.music.nodecode')!)).toEqual(['/s/killer'])
+    engine.load(track('a', { exact: false }), true)
+    engine.setNext(track('killer'))
+    await settle()
+    expect(fetched).toEqual([])
+    // Every later tab of this browser knows too, without a note of its own.
+    expect(new Engine().refused('/s/killer')).toBe(true)
+  })
+
+  it('does not take leaving the page during a decode for a death', async () => {
+    FakeContext.holdDecode = () => undefined // a decode that is still running when the page goes
+    const engine = new Engine()
+    engine.load(track('a', { exact: false }), true)
+    engine.setNext(track('b'))
+    await settle()
+    expect(sessionStorage.getItem('roxy.music.decoding')).toBe('/s/b')
+    window.dispatchEvent(new Event('pagehide'))
+    expect(sessionStorage.getItem('roxy.music.decoding')).toBeNull()
+    expect(new Engine().refused('/s/b')).toBe(false)
+  })
+
+  it('keeps a bounded list, and reads a damaged one as empty', () => {
+    for (let i = 0; i < 80; i++) {
+      decodeGuard.begin('/s/' + i)
+      decodeGuard.died()
+    }
+    const kept = JSON.parse(localStorage.getItem('roxy.music.nodecode')!) as string[]
+    expect(kept.length).toBe(64)
+    expect(kept[kept.length - 1]).toBe('/s/79')
+    localStorage.setItem('roxy.music.nodecode', '{not json')
+    expect(decodeGuard.died()).toEqual([])
+    localStorage.setItem('roxy.music.nodecode', JSON.stringify([1, null, '/s/ok', { url: 'x' }]))
+    expect(decodeGuard.died()).toEqual(['/s/ok'])
   })
 })
 

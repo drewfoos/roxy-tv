@@ -58,7 +58,7 @@ func (s *Server) legalAccept(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.SetAcceptedTerms(r.Context(), p.UserID, TermsVersion); err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	w.WriteHeader(204)

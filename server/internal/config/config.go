@@ -14,8 +14,12 @@ import (
 )
 
 type Config struct {
-	Listen      string // ROXY_LISTEN, default :8096
-	HWAccel     string // ROXY_HWACCEL: auto | nvenc | qsv | vaapi | amf | none (auto: the first that works, else software x264)
+	Listen  string // ROXY_LISTEN, default :8096
+	HWAccel string // ROXY_HWACCEL: auto | nvenc | qsv | vaapi | amf | none (auto: the first that works, else software x264)
+	// FFmpegFence (ROXY_FFMPEG_FENCE): "off" runs ffmpeg without the fence that keeps it
+	// to the media folders and the cache (ffmpeg/fence.go). On by default wherever the
+	// system can do it; off is for finding out whether the fence is what breaks a GPU.
+	FFmpegFence string
 	VAAPIDevice string // ROXY_VAAPI_DEVICE, default /dev/dri/renderD128
 	// LAN discovery: the UDP port the beacon answers "who is roxy?" on (same number as
 	// the HTTP default so there is one port to remember and publish); 0 turns it off.
@@ -77,6 +81,7 @@ func Load() (*Config, error) {
 	c := &Config{
 		Listen:               env("ROXY_LISTEN", ":8096"),
 		HWAccel:              env("ROXY_HWACCEL", "auto"),
+		FFmpegFence:          strings.ToLower(env("ROXY_FFMPEG_FENCE", "on")),
 		VAAPIDevice:          env("ROXY_VAAPI_DEVICE", ""),
 		DiscoveryPort:        envInt("ROXY_DISCOVERY_PORT", 8096),
 		AdvertiseURL:         strings.TrimRight(env("ROXY_ADVERTISE_URL", ""), "/"),

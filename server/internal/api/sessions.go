@@ -135,7 +135,7 @@ func (s *Server) sessionCommand(w http.ResponseWriter, r *http.Request) {
 	// The target must still be signed in: the hub may not have heard of a sign-out yet
 	// (an idle device expired, or a poll that started just before it was signed out).
 	if ok, err := s.store.DeviceSignedIn(r.Context(), p.UserID, target); err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	} else if !ok {
 		writeError(w, 404, "that player is not connected")
@@ -172,7 +172,7 @@ func (s *Server) listDevices(w http.ResponseWriter, r *http.Request) {
 	}
 	devs, err := s.store.ListDevices(r.Context(), p.UserID)
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	live := s.hub.Connected(p.UserID)
@@ -204,7 +204,7 @@ func (s *Server) deleteDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	ok, err := s.store.DeleteUserDevice(r.Context(), p.UserID, id)
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	if !ok {

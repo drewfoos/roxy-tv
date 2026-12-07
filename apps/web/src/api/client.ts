@@ -243,9 +243,10 @@ export const api = {
   linkApprove: (code: string) => post<void>('/v1/link/' + encodeURIComponent(code) + '/approve'),
   logout: () => post<void>('/v1/auth/logout'),
   /**
-   * Asks the server for the same-site cookie that lets the browser load images and
-   * video on its own (an <img> cannot send the Bearer header). The cookie is only
-   * honoured for GET, so every change still needs the token.
+   * Asks the server for the cookie that lets the browser load pictures and songs on its
+   * own (an <img> or an <audio> cannot send the Bearer header). It is not the token: it
+   * opens those few addresses for reading and nothing else, so everything the app asks
+   * for itself, and every change, still goes with the token.
    */
   cookie: () => post<void>('/v1/auth/cookie'),
   /** Who this login is now (its level can be changed by an admin while it is signed in). */

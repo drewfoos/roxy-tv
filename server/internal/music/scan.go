@@ -54,6 +54,58 @@ type Service struct {
 	lyrMu      sync.Mutex
 	lyricFiles map[string]lyricsFileSeen // lyrics files already read, by path
 	finding    bool                      // a pass that looks lyrics up is running
+
+	unreadMu sync.Mutex
+	unread   map[string]unreadFile // files that could not be read as they are, by path
+}
+
+// unreadFile is a file that could not be read as a song, as it was then. It has no
+// record in the library (there is nothing to record), so every pass took it for a new
+// file and read it again: one file ffprobe cannot make sense of was an ffprobe run, of
+// up to its time limit, and a warning in the log, every ten minutes for good. It is
+// remembered here until it changes, a pass is asked to read everything again, or the
+// server starts anew; each pass still says that it is there and why it was not read.
+type unreadFile struct {
+	size, mtime int64
+	why         string
+}
+
+// maxUnread is how many such files are remembered (past it they are read again each pass).
+const maxUnread = 20000
+
+// wasUnread reports a file that could not be read and has not changed since.
+func (s *Service) wasUnread(f diskFile) (why string, ok bool) {
+	s.unreadMu.Lock()
+	defer s.unreadMu.Unlock()
+	u, had := s.unread[f.path]
+	if !had || u.size != f.size || u.mtime != f.mtime {
+		return "", false
+	}
+	return u.why, true
+}
+
+func (s *Service) noteUnread(f diskFile, why string) {
+	s.unreadMu.Lock()
+	defer s.unreadMu.Unlock()
+	if s.unread == nil {
+		s.unread = map[string]unreadFile{}
+	}
+	if _, had := s.unread[f.path]; !had && len(s.unread) >= maxUnread {
+		return
+	}
+	s.unread[f.path] = unreadFile{size: f.size, mtime: f.mtime, why: why}
+}
+
+// forgetUnread lets go of what is remembered of files under root that are no longer
+// there (or, with onDisk nil, of every file under it).
+func (s *Service) forgetUnread(root string, onDisk map[string]bool) {
+	s.unreadMu.Lock()
+	defer s.unreadMu.Unlock()
+	for p := range s.unread {
+		if (p == root || strings.HasPrefix(p, root+string(filepath.Separator))) && !onDisk[p] {
+			delete(s.unread, p)
+		}
+	}
 }
 
 // lyricsFileSeen is what a lyrics file held when it was last read: an unchanged one is
@@ -451,6 +503,16 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 	for _, f := range files {
 		onDisk[f.path] = true
 		st, seen := byPath[f.path]
+		if !seen && !force {
+			if why, ok := s.wasUnread(f); ok {
+				// It could not be read, and it is the same file: said again, not read again.
+				res.Failed++
+				if len(res.Problems) < 5 {
+					res.Problems = append(res.Problems, filepath.Base(f.path)+": "+why)
+				}
+				continue
+			}
+		}
 		if !seen || force || st.Missing || st.Size != f.size || st.Mtime != f.mtime {
 			toRead = append(toRead, f)
 			continue
@@ -467,6 +529,7 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 		}
 	}
 
+	s.forgetUnread(folder.Root, onDisk)
 	s.mu.Lock()
 	s.status.Total += len(toRead)
 	s.mu.Unlock()
@@ -517,6 +580,13 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 				res.Problems = append(res.Problems, filepath.Base(r.file.path)+": "+r.err.Error())
 			}
 			slog.Warn("music: file not read", "file", r.file.path, "err", r.err)
+			// Remembered when it is the file's own doing: it is there and can be opened,
+			// and reading it failed. A drive that went away mid-pass is not.
+			if ctx.Err() == nil {
+				if fi, err := os.Stat(r.file.path); err == nil && fi.Mode().IsRegular() {
+					s.noteUnread(r.file, r.err.Error())
+				}
+			}
 			continue
 		}
 		row := buildRow(folder.ID, r, isKnown)

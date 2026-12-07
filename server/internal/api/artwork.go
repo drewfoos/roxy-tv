@@ -56,7 +56,7 @@ func (s *Server) fanartSettingsPut(w http.ResponseWriter, r *http.Request) {
 	}
 	body.APIKey = strings.TrimSpace(body.APIKey)
 	if err := s.store.SetSetting(r.Context(), "fanart", body); err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	// A new key: fill the art the library is missing now, not at each title's next refresh.
@@ -87,7 +87,7 @@ func (s *Server) imageCandidates(w http.ResponseWriter, r *http.Request) {
 	}
 	it, err := s.store.GetItemOrMoved(r.Context(), chi.URLParam(r, "id"))
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	if it == nil {

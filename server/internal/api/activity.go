@@ -128,7 +128,7 @@ func (s *Server) activeSessions(w http.ResponseWriter, r *http.Request) {
 	for _, se := range s.board.List() {
 		it, err := s.store.GetItem(ctx, se.ItemID)
 		if err != nil {
-			writeError(w, 500, err.Error())
+			serverError(w, r, err)
 			return
 		}
 		if it == nil {

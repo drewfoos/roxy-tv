@@ -109,7 +109,7 @@ func (s *Server) discoverFilms(w http.ResponseWriter, r *http.Request) {
 func (s *Server) itemSimilar(w http.ResponseWriter, r *http.Request) {
 	it, err := s.store.GetItemOrMoved(r.Context(), chi.URLParam(r, "id"))
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	if it == nil {
@@ -293,7 +293,7 @@ func (s *Server) discoverRequest(w http.ResponseWriter, r *http.Request) {
 		req, err = s.discover.Request(r.Context(), body.Type, body.TMDBID, p, body.Seasons, body.Episodes)
 	}
 	if err != nil {
-		writeError(w, 409, err.Error())
+		refuse(w, r, 409, err)
 		return
 	}
 	writeJSON(w, 200, req)
@@ -310,7 +310,7 @@ func (s *Server) discoverSearchAgain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.discover.SearchAgain(r.Context(), chi.URLParam(r, "id"), body.Seasons, body.Episodes...); err != nil {
-		writeError(w, 409, err.Error())
+		refuse(w, r, 409, err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"ok": true})
@@ -327,7 +327,7 @@ func (s *Server) discoverReplaceRelease(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if err := s.discover.TryAnotherRelease(r.Context(), chi.URLParam(r, "id"), body.Episodes...); err != nil {
-		writeError(w, 409, err.Error())
+		refuse(w, r, 409, err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"ok": true})
@@ -418,7 +418,7 @@ func (s *Server) discoverRequests(w http.ResponseWriter, r *http.Request) {
 	}
 	items, err := s.discover.Requests(r.Context())
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"items": items})
@@ -434,7 +434,7 @@ func (s *Server) discoverDeleteRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.discover.Delete(r.Context(), chi.URLParam(r, "id"), p); err != nil {
-		writeError(w, 403, err.Error())
+		refuse(w, r, 403, err)
 		return
 	}
 	w.WriteHeader(204)
@@ -447,7 +447,7 @@ func (s *Server) discoverApprove(w http.ResponseWriter, r *http.Request) {
 	}
 	req, err := s.discover.Approve(r.Context(), chi.URLParam(r, "id"))
 	if err != nil {
-		writeError(w, 400, err.Error())
+		refuse(w, r, 400, err)
 		return
 	}
 	writeJSON(w, 200, req)
@@ -464,7 +464,7 @@ func (s *Server) discoverDecline(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048)).Decode(&body)
 	req, err := s.discover.Decline(r.Context(), chi.URLParam(r, "id"), body.Reason)
 	if err != nil {
-		writeError(w, 400, err.Error())
+		refuse(w, r, 400, err)
 		return
 	}
 	writeJSON(w, 200, req)

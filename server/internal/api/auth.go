@@ -59,7 +59,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	slog.Info("login", "user", u.Name, "client", ci.Client, "device", ci.Device)
@@ -120,11 +120,11 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusTooManyRequests, fmt.Sprintf("Too many wrong passwords. Try again in %s.", humanWait(secs)))
 	case errors.Is(err, auth.ErrWrongPassword):
 		slog.Warn("password change: wrong current password", "user", p.User.Name)
-		writeError(w, 403, err.Error())
+		refuse(w, r, 403, err)
 	case errors.Is(err, auth.ErrWeakPassword), errors.Is(err, auth.ErrLongPassword), errors.Is(err, auth.ErrSamePassword):
-		writeError(w, 400, err.Error())
+		refuse(w, r, 400, err)
 	default:
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 	}
 }
 
@@ -135,26 +135,47 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 		s.hub.Remove(p.DeviceID)
 		s.board.Forget(p.DeviceID)
 	}
-	auth.ClearSessionCookie(w)
+	auth.ClearCookies(w)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// POST /v1/auth/cookie: sets the same-site cookie carrying the caller's device token,
-// so a browser can load posters and video without a header (Roxy Web). Only a device
-// token qualifies: API keys and media tokens stay out of cookies.
+// POST /v1/auth/cookie: gives the browser its media cookie, so that it can load posters
+// and songs by itself, where no header can be added (Roxy Web asks for it when it
+// opens). The cookie is not the caller's token: it opens the few routes named in
+// cookieRoutes, for reading, for as long as this device stays signed in (see
+// auth/mediacookie.go). Only a device login gets one: not an API key, a media token or
+// the cookie itself.
 func (s *Server) sessionCookie(w http.ResponseWriter, r *http.Request) {
 	p := auth.PrincipalFrom(r.Context())
-	if p == nil || p.IsAPIKey || p.MediaSource != "" || p.DeviceID == "" {
+	if p == nil || p.IsAPIKey || p.MediaSource != "" || p.MediaCookie || p.DeviceID == "" {
 		writeError(w, 403, "a device login is needed for a session cookie")
 		return
 	}
-	token, _ := auth.TokenFromRequest(r)
-	if token == "" {
-		writeError(w, 400, "no token on the request")
+	value, err := s.authSvc.NewMediaCookie(r.Context(), p.UserID, p.DeviceID)
+	if err != nil {
+		serverError(w, r, err)
 		return
 	}
-	auth.SetSessionCookie(w, r, token)
+	auth.SetMediaCookie(w, value, encrypted(r))
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// fromTokenCookie moves a browser from before the media cookie over without a reload:
+// it still sends the cookie that carried its token (now ignored, and told to go), so
+// the pictures of a tab left open through the update would all fail until the page was
+// loaded again. A call that proves who it is by its header gets the new cookie with
+// its answer. Nothing asks for this once such tabs are gone.
+func (s *Server) fromTokenCookie(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if auth.HasLegacyCookie(r) {
+			if p := auth.PrincipalFrom(r.Context()); p != nil && p.DeviceID != "" && !p.IsAPIKey {
+				if value, err := s.authSvc.NewMediaCookie(r.Context(), p.UserID, p.DeviceID); err == nil {
+					auth.SetMediaCookie(w, value, encrypted(r))
+				}
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func userJSON(u *model.User) map[string]any {

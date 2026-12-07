@@ -37,7 +37,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		src, err = s.store.FindSourceByPathStem(r.Context(), strings.TrimSuffix(id, filepath.Ext(id)))
 	}
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	if src == nil || len(src.Parts) == 0 {
@@ -72,7 +72,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	if r.Method == http.MethodGet {
@@ -150,7 +150,7 @@ func (s *Server) getAttachment(w http.ResponseWriter, r *http.Request) {
 				// recorded and served; only a request for one of the others fails.
 				var missing *probe.MissingAttachments
 				if !errors.As(err, &missing) {
-					writeError(w, 500, err.Error())
+					serverError(w, r, err)
 					return
 				}
 				slog.Warn("attachments not extracted", "source", src.ID, "err", err)
@@ -352,7 +352,7 @@ func (s *Server) getSubtitle(w http.ResponseWriter, r *http.Request) {
 				input = video
 			}
 			if err := probe.EnsureTextSubtitle(r.Context(), s.ff, input, index, st.Codec, path); err != nil {
-				writeError(w, 500, err.Error())
+				serverError(w, r, err)
 				return
 			}
 		}

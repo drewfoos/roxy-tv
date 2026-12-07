@@ -15,7 +15,7 @@ func (s *Server) adminRequests(w http.ResponseWriter, r *http.Request) {
 	}
 	all, err := s.store.ListRequests(r.Context())
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	type row struct {

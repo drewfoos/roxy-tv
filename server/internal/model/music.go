@@ -72,14 +72,20 @@ type MusicTrack struct {
 	// Loudness measured by the server: the song's integrated loudness (LUFS) and true
 	// peak (dBTP), and its album's, measured over all the album's songs as one. Nil until
 	// measured (an album's: until every song of it is).
-	Loudness      *float64   `json:"loudness,omitempty"`
-	Peak          *float64   `json:"peak,omitempty"`
-	AlbumLoudness *float64   `json:"albumLoudness,omitempty"`
-	AlbumPeak     *float64   `json:"albumPeak,omitempty"`
-	Favorite      bool       `json:"favorite"`
-	PlayCount     int        `json:"playCount"`
-	LastPlayedAt  *time.Time `json:"lastPlayedAt,omitempty"`
-	AddedAt       time.Time  `json:"addedAt"`
+	Loudness      *float64 `json:"loudness,omitempty"`
+	Peak          *float64 `json:"peak,omitempty"`
+	AlbumLoudness *float64 `json:"albumLoudness,omitempty"`
+	AlbumPeak     *float64 `json:"albumPeak,omitempty"`
+	// MeasuredMs is how long the song really is: the sound the server got out of the
+	// file when it measured it, where DurationMs is what the file's header states (a
+	// header can state anything). Absent until the file as it is now has been measured.
+	// A player that decodes a whole song into memory goes by this, and decodes none
+	// without it.
+	MeasuredMs   *int64     `json:"measuredMs,omitempty"`
+	Favorite     bool       `json:"favorite"`
+	PlayCount    int        `json:"playCount"`
+	LastPlayedAt *time.Time `json:"lastPlayedAt,omitempty"`
+	AddedAt      time.Time  `json:"addedAt"`
 
 	Path       string `json:"-"`
 	Mtime      int64  `json:"-"`

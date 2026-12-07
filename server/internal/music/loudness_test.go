@@ -53,10 +53,24 @@ func TestParseLoudness(t *testing.T) {
 	if l.Blocks.Total() != 4 || l.Blocks.First != 537 || len(l.Blocks.Counts) != 36 || l.Blocks.Counts[35] != 2 {
 		t.Errorf("blocks: %+v", l.Blocks)
 	}
+	// How long the sound was: a reading every 100 ms, the quiet ones too (they are no
+	// blocks, and they are still sound that came out of the file).
+	if l.Frames != 7 || l.Milliseconds() != 700 {
+		t.Errorf("seven readings: %d frames, %d ms", l.Frames, l.Milliseconds())
+	}
 	// Digital silence: as quiet as it gets, not an error and not a number to divide by.
 	l, err = parseLoudness([]byte("[Parsed_ebur128_0 @ 0x1] Summary:\n    I:         -inf LUFS\n    Peak:       -inf dBFS\n"))
 	if err != nil || l.LUFS != silentLUFS || l.Peak != silentLUFS || l.Blocks.Total() != 0 {
 		t.Errorf("silence: %+v %v", l, err)
+	}
+	// An hour of silence is an hour long: no block is kept of it, every reading is counted.
+	var quiet strings.Builder
+	for i := 1; i <= 36000; i++ {
+		fmt.Fprintf(&quiet, "[Parsed_ebur128_0 @ 0x1] t: %-10.6g TARGET:-23 LUFS    M:-120.7 S:-120.7     I: -70.0 LUFS       LRA:   0.0 LU\n", float64(i)/10)
+	}
+	quiet.WriteString("[Parsed_ebur128_0 @ 0x1] Summary:\n    I:         -inf LUFS\n    Peak:       -inf dBFS\n")
+	if l, err := parseLoudness([]byte(quiet.String())); err != nil || l.Blocks.Total() != 0 || l.Milliseconds() != 3600_000 {
+		t.Errorf("an hour of silence: %d blocks, %d ms, %v", l.Blocks.Total(), l.Milliseconds(), err)
 	}
 	// Only the summary gives the song's figure: a line of the same shape before it does not.
 	if _, err := parseLoudness([]byte("    I:         -30.0 LUFS\n")); err == nil {
@@ -315,11 +329,61 @@ func TestSongsWithoutBlocksAreMeasuredOnceMore(t *testing.T) {
 		t.Errorf("and then again: %d", n)
 	}
 	// The store itself: a measurement handed over with no blocks at all is a measurement.
-	if err := l.st.SetMusicLoudness(l.ctx, old.ID, old.Mtime, -10, -1, nil); err != nil {
+	if err := l.st.SetMusicLoudness(l.ctx, old.ID, old.Mtime, -10, -1, nil, 1000); err != nil {
 		t.Fatal(err)
 	}
 	if measured, _, _ := l.st.MusicLoudnessCounts(l.ctx); measured != 2 {
 		t.Errorf("a measurement with no blocks is not counted: %d", measured)
+	}
+}
+
+// A song's real length is what was measured, and it is said of the file that was
+// measured: a file replaced since has none until it is measured again,
+// and a song measured before lengths were kept is measured once more. The web player
+// loads a song into memory only by this length; the length a file states for itself can
+// be anything.
+func TestMeasuredLengthIsOfTheFileAsItIs(t *testing.T) {
+	l := newTestLib(t)
+	path := l.put("A/Album/one.mp3", song{tags: tags("title", "One", "artist", "A", "album", "Album"), seconds: 3})
+	os.WriteFile(path+".loud", loud("-10.0", "-1.0", repeat(-10, 36000)...), 0o644) // an hour came out of a "three second" file
+	l.scan(false)
+	if got := l.track("One"); got.MeasuredMs != nil || got.Loudness != nil {
+		t.Fatalf("before it is measured: length %v, loudness %v", got.MeasuredMs, got.Loudness)
+	}
+	if n, _ := l.svc.MeasureLoudness(l.ctx); n != 1 {
+		t.Fatalf("measured %d", n)
+	}
+	got := l.track("One")
+	if got.DurationMs != 3000 || got.MeasuredMs == nil || *got.MeasuredMs != 3600_000 || got.Loudness == nil {
+		t.Fatalf("stated %d ms, measured %v, loudness %v; want 3000 and an hour", got.DurationMs, got.MeasuredMs, got.Loudness)
+	}
+	// Measured before lengths were kept: once more.
+	if _, err := l.st.DB().ExecContext(l.ctx, `UPDATE music_tracks SET measured_ms = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.track("One"); got.MeasuredMs != nil {
+		t.Fatalf("a song with no length kept says %v", *got.MeasuredMs)
+	}
+	if n, _ := l.svc.MeasureLoudness(l.ctx); n != 1 {
+		t.Errorf("a song with no length kept: measured %d, want once more", n)
+	}
+	if got := l.track("One"); got.MeasuredMs == nil || *got.MeasuredMs != 3600_000 {
+		t.Fatalf("after that: %v", got.MeasuredMs)
+	}
+	// The file replaced by another (same name, another time): what was measured was the
+	// old file's, and is not said of this one.
+	l.put("A/Album/one.mp3", song{tags: tags("title", "One", "artist", "A", "album", "Album"), seconds: 3, contents: "another file altogether"})
+	os.Chtimes(path, time.Now().Add(time.Hour), time.Now().Add(time.Hour))
+	l.scan(false)
+	if got := l.track("One"); got.MeasuredMs != nil {
+		t.Fatalf("a replaced file, not yet measured, is said to be %d ms long", *got.MeasuredMs)
+	}
+	os.WriteFile(path+".loud", loud("-12.0", "-1.0", repeat(-12, 30)...), 0o644)
+	if n, _ := l.svc.MeasureLoudness(l.ctx); n != 1 {
+		t.Errorf("the replaced file: measured %d", n)
+	}
+	if got := l.track("One"); got.MeasuredMs == nil || *got.MeasuredMs != 3000 || got.Loudness == nil || *got.Loudness != -12 {
+		t.Fatalf("the replaced file, measured: %v %v", got.MeasuredMs, got.Loudness)
 	}
 }
 
@@ -709,20 +773,47 @@ func TestTranscoderKeepsAndTrims(t *testing.T) {
 	if p2 == paths[0] || calls() != 2 {
 		t.Errorf("a changed file was served from the old conversion: %s, %d conversions", p2, calls())
 	}
-	// A conversion that fails keeps nothing, and the next request tries again.
+	// A conversion that fails keeps nothing. The same file is not converted again at
+	// the next request, nor the ones after: it failed as it is, each try is an ffmpeg
+	// run, and there was one for every request.
 	bad := src("bad.mp3")
 	os.WriteFile(bad.Path+".noconvert", nil, 0o644)
-	if _, err := tc.File(context.Background(), "", bad, AudioFormat{"mp3", 192}); err == nil {
-		t.Error("a failed conversion gave a file")
+	before := calls()
+	if _, err := tc.File(context.Background(), "", bad, AudioFormat{"mp3", 192}); err == nil || errors.Is(err, ErrCannotConvert) {
+		t.Errorf("the conversion that fails: %v", err)
 	}
 	left, _ := filepath.Glob(filepath.Join(dir, "*", "*.part"))
 	if len(left) != 0 {
 		t.Errorf("half-made files left: %v", left)
 	}
-	os.Remove(bad.Path + ".noconvert")
-	if _, err := tc.File(context.Background(), "", bad, AudioFormat{"mp3", 192}); err != nil {
-		t.Errorf("the retry: %v", err)
+	tried := calls()
+	if tried != before+1 {
+		t.Fatalf("the failing conversion ran %d times", tried-before)
 	}
+	os.Remove(bad.Path + ".noconvert") // even with what was wrong put right: it is the same file
+	for i := 0; i < 5; i++ {
+		if _, err := tc.File(context.Background(), "", bad, AudioFormat{"mp3", 192}); !errors.Is(err, ErrCannotConvert) {
+			t.Errorf("asked again: %v, want it left alone", err)
+		}
+	}
+	if calls() != tried {
+		t.Errorf("a file that could not be converted was converted %d more times", calls()-tried)
+	}
+	// Another format of it is another conversion, and so is the file once it has changed.
+	if _, err := tc.File(context.Background(), "", bad, AudioFormat{"opus", 96}); err != nil {
+		t.Errorf("another format of it: %v", err)
+	}
+	replaced := bad
+	replaced.Mtime++
+	if _, err := tc.File(context.Background(), "", replaced, AudioFormat{"mp3", 192}); err != nil {
+		t.Errorf("the file, changed: %v", err)
+	}
+	// And after a while it is tried again by itself: what failed was not always the file.
+	tc.failed.now = func() time.Time { return time.Now().Add(rememberFailures + time.Minute) }
+	if _, err := tc.File(context.Background(), "", bad, AudioFormat{"mp3", 192}); err != nil {
+		t.Errorf("after a while: %v", err)
+	}
+	tc.failed.now = time.Now
 
 	// Over its size: the files longest unused go, the newest stays.
 	small := NewTranscoder(l.svc.ff, dir, 60)

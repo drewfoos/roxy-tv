@@ -15,7 +15,7 @@ import (
 func (s *Server) listLibraries(w http.ResponseWriter, r *http.Request) {
 	libs, err := s.store.ListLibraries(r.Context())
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	if libs == nil {
@@ -88,12 +88,12 @@ func (s *Server) listItems(w http.ResponseWriter, r *http.Request) {
 	// page, and the client reads again (never the other way round).
 	version, err := s.store.ItemsVersion(r.Context())
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	items, total, err := s.store.ListItems(r.Context(), q)
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	if items == nil {
@@ -101,7 +101,7 @@ func (s *Server) listItems(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Query().Get("include") == "sources" {
 		if err := s.attachSources(r.Context(), items); err != nil {
-			writeError(w, 500, err.Error())
+			serverError(w, r, err)
 			return
 		}
 	}
@@ -169,7 +169,7 @@ func (s *Server) fillSeriesRefs(ctx context.Context, items []model.Item) {
 func (s *Server) getItem(w http.ResponseWriter, r *http.Request) {
 	it, err := s.store.GetItemOrMoved(r.Context(), chi.URLParam(r, "id"))
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	if it == nil {
@@ -178,7 +178,7 @@ func (s *Server) getItem(w http.ResponseWriter, r *http.Request) {
 	}
 	it.Sources, err = s.store.SourcesForItem(r.Context(), it.ID)
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	one := []model.Item{*it}
@@ -232,7 +232,7 @@ func (s *Server) fillWatchOrder(ctx context.Context, items []model.Item) {
 func (s *Server) itemExtras(w http.ResponseWriter, r *http.Request) {
 	it, err := s.store.GetItemOrMoved(r.Context(), chi.URLParam(r, "id"))
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	if it == nil {
@@ -241,7 +241,7 @@ func (s *Server) itemExtras(w http.ResponseWriter, r *http.Request) {
 	}
 	extras, err := s.store.Extras(r.Context(), it.ID)
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	if extras == nil {
@@ -255,7 +255,7 @@ func (s *Server) itemExtras(w http.ResponseWriter, r *http.Request) {
 func (s *Server) getSource(w http.ResponseWriter, r *http.Request) {
 	src, err := s.store.GetSource(r.Context(), chi.URLParam(r, "id"))
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	if src == nil {

@@ -24,7 +24,7 @@ var transcodeSlots = make(chan struct{}, 4)
 func (s *Server) transcodeStream(w http.ResponseWriter, r *http.Request) {
 	src, err := s.store.GetSource(r.Context(), chi.URLParam(r, "id"))
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	if src == nil || len(src.Parts) == 0 {
@@ -192,11 +192,11 @@ func (s *Server) transcodingSettingsPut(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if _, err := s.transcoder.SetChoice(choice); err != nil {
-		writeError(w, 422, err.Error())
+		refuse(w, r, 422, err)
 		return
 	}
 	if err := s.store.SetSetting(r.Context(), "transcoding", TranscodingSettings{HWAccel: choice}); err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	slog.Info("transcode: setting saved", "hwAccel", choice, "encoder", s.transcoder.Encoder())

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/roxy-media/roxy/server/internal/auth"
 	"github.com/roxy-media/roxy/server/internal/config"
 	"github.com/roxy-media/roxy/server/internal/ffmpeg"
@@ -320,21 +322,213 @@ func TestMediaTokenScope(t *testing.T) {
 	}
 }
 
-// The browser's session cookie: reads (GET/HEAD) only, so a page elsewhere cannot change
-// anything through it.
-func TestSessionCookieOnlyReads(t *testing.T) {
+// The browser's media cookie. It used to be the sign-in token itself, accepted for any
+// GET: a browser sends a cookie to every port of its host, so every other service at
+// the same address was handed a token for the whole account. It is now a value of its
+// own that opens the handful of routes a page has the browser load by itself, for
+// reading, and nothing else; it is not a token, and it ends with its sign-in.
+func TestTheMediaCookieOpensOnlyWhatAPageLoadsByItself(t *testing.T) {
+	ctx := context.Background()
 	w := newAuthWorld(t)
-	cookie := func(r *http.Request) { r.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: w.aliceTok}) }
-	if rec := w.do(http.MethodGet, "/v1/stream/src1", cookie); rec.Code == 401 || rec.Code == 403 {
-		t.Errorf("cookie: GET stream refused (%d)", rec.Code)
+	// Each request from an address of its own: this test asks more often than the rate
+	// limit lets one address, and "too many requests" is not the refusal looked for.
+	asked := 0
+	do := func(method, path string, set func(r *http.Request)) *httptest.ResponseRecorder {
+		asked++
+		return w.do(method, path, func(r *http.Request) {
+			r.RemoteAddr = fmt.Sprintf("10.%d.%d.%d:5000", asked/60000, asked/250%250, asked%250+1)
+			if set != nil {
+				set(r)
+			}
+		})
 	}
-	for _, p := range []string{"/v1/me/progress", "/v1/me/played/item1", "/v1/me/favorite/item1", "/v1/auth/logout", "/v1/sources/src1/token"} {
-		method := http.MethodPost
-		if strings.HasSuffix(p, "/token") {
-			continue // a GET: covered above as a read
+	cookieOf := func(rec *httptest.ResponseRecorder, name string) *http.Cookie {
+		for _, c := range rec.Result().Cookies() {
+			if c.Name == name {
+				return c
+			}
 		}
-		if rec := w.do(method, p, cookie); rec.Code != 401 {
-			t.Errorf("cookie: %s %s = %d, want 401", method, p, rec.Code)
+		return nil
+	}
+	rec := do(http.MethodPost, "/v1/auth/cookie", bearer(w.aliceTok))
+	c := cookieOf(rec, auth.MediaCookie)
+	if rec.Code != 204 || c == nil {
+		t.Fatalf("asking for the cookie: %d %v", rec.Code, rec.Result().Cookies())
+	}
+	if c.Value == w.aliceTok || strings.Contains(c.Value, w.aliceTok) || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.Path != "/v1" {
+		t.Fatalf("the cookie: %+v (token %q)", c, w.aliceTok)
+	}
+	if old := cookieOf(rec, "roxy_token"); old == nil || old.MaxAge >= 0 {
+		t.Errorf("the cookie that carried the token is not told to go: %+v", old)
+	}
+	media := func(r *http.Request) { r.AddCookie(&http.Cookie{Name: auth.MediaCookie, Value: c.Value}) }
+
+	// What it opens: pictures and a song.
+	opens := []string{
+		"/v1/items/item1/images/poster",
+		"/v1/me/profiles/" + w.aliceProf + "/avatar",
+		"/v1/sources/src1/trickplay/0",
+	}
+	for _, p := range opens {
+		if rec := do(http.MethodGet, p, media); rec.Code != 200 {
+			t.Errorf("the cookie: GET %s = %d, want 200", p, rec.Code)
+		}
+	}
+	// (No music in this world: the routes answer, and not with "who are you".)
+	for _, mp := range [][2]string{{"GET", "/v1/music/art/0123456789abcdef0123456789abcdef01234567"}, {"GET", "/v1/music/tracks/nosuch/stream"}, {"HEAD", "/v1/music/tracks/nosuch/stream"}} {
+		if rec := do(mp[0], mp[1], media); rec.Code == 401 || rec.Code == 403 {
+			t.Errorf("the cookie: %s %s = %d", mp[0], mp[1], rec.Code)
+		}
+	}
+
+	// What it does not: every other read. The account, the lists, a film, its subtitles,
+	// what a conversion costs, the settings, the app's update file.
+	for _, p := range []string{
+		"/v1/auth/me", "/v1/items", "/v1/items/item1", "/v1/items/item1/details", "/v1/home", "/v1/me/resume", "/v1/me/history",
+		"/v1/me/profiles", "/v1/users", "/v1/devices", "/v1/sessions/active", "/v1/auth/keys", "/v1/settings/arr", "/v1/settings/tmdb",
+		"/v1/library/browse", "/v1/library/folders", "/v1/discover", "/v1/legal/status",
+		"/v1/sources/src1", "/v1/sources/src1/token", "/v1/stream/src1", "/v1/sources/src1/subtitles/1000", "/v1/sources/src1/attachments/3",
+		"/v1/sources/src1/trickplay", "/v1/sources/src1/remux", "/v1/sources/src1/remux/start", "/v1/sources/src1/transcode",
+		"/v1/items/item1/images/poster/candidates", "/v1/apps/tv/latest?package=tv", "/v1/apps/tv/download?package=tv",
+		"/v1/music", "/v1/music/search?q=a", "/v1/music/tracks", "/v1/music/tracks/x", "/v1/music/tracks/x/lyrics", "/v1/music/tracks/x/waveform",
+		"/v1/music/artists", "/v1/music/albums", "/v1/music/playlists", "/v1/music/folders", "/v1/music/scan",
+		// Paths made to look like one of its routes.
+		"/v1/music/artists/trickplay", "/v1/music/albums/images", "/v1/music/tracks/x%2Fimages%2Fposter/lyrics",
+		"/v1/items/item1%2Fimages%2Fposter", "/v1/sources/src1%2Ftrickplay%2F0/token",
+	} {
+		if rec := do(http.MethodGet, p, media); rec.Code != 401 {
+			t.Errorf("the cookie: GET %s = %d, want 401", p, rec.Code)
+		}
+	}
+	// And no change of anything, on its own routes or any other; it cannot renew itself.
+	for _, mp := range [][2]string{
+		{"PUT", "/v1/items/item1/images/poster"}, {"DELETE", "/v1/items/item1/images/poster"}, {"POST", "/v1/items/item1/images/poster"},
+		{"DELETE", "/v1/music/tracks/x/stream"}, {"POST", "/v1/sources/src1/trickplay/0"},
+		{"POST", "/v1/me/progress"}, {"POST", "/v1/me/played/item1"}, {"POST", "/v1/me/favorite/item1"}, {"POST", "/v1/me/password"},
+		{"POST", "/v1/auth/logout"}, {"POST", "/v1/auth/cookie"}, {"POST", "/v1/users"}, {"POST", "/v1/music/tracks/x/played"},
+		{"POST", "/v1/music/playlists"}, {"DELETE", "/v1/me/profiles/" + w.aliceProf}, {"POST", "/v1/library/scan"},
+	} {
+		// 401, or 405 where the route has no such method at all: refused either way.
+		if rec := do(mp[0], mp[1], media); rec.Code != 401 && rec.Code != 405 {
+			t.Errorf("the cookie: %s %s = %d, want it refused", mp[0], mp[1], rec.Code)
+		}
+	}
+	// Somebody else's picture stays theirs.
+	if rec := do(http.MethodGet, "/v1/me/profiles/"+w.adminProf+"/avatar", media); rec.Code == 200 {
+		t.Error("the cookie opened another login's avatar")
+	}
+
+	// It is not a token, wherever it is put.
+	if rec := do(http.MethodGet, "/v1/auth/me", bearer(c.Value)); rec.Code != 401 {
+		t.Errorf("the cookie's value as a Bearer token: %d", rec.Code)
+	}
+	if rec := do(http.MethodGet, "/v1/stream/src1?mt="+c.Value, nil); rec.Code != 401 {
+		t.Errorf("the cookie's value as a media token: %d", rec.Code)
+	}
+	if rec := do(http.MethodGet, "/v1/items/item1/images/poster?api_key="+c.Value, nil); rec.Code != 401 {
+		t.Errorf("the cookie's value in the address: %d", rec.Code)
+	}
+	// Nor is a media token a cookie.
+	mt, _, err := w.authSvc.NewMediaToken(ctx, "src1", w.alice.ID, w.aliceDev.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := do(http.MethodGet, "/v1/items/item1/images/poster", func(r *http.Request) { r.AddCookie(&http.Cookie{Name: auth.MediaCookie, Value: mt}) }); rec.Code != 401 {
+		t.Errorf("a media token as the cookie: %d", rec.Code)
+	}
+
+	// The cookie from before, which IS the token: read by nothing any more, and the
+	// browser is told to drop it, whatever the request.
+	old := func(r *http.Request) { r.AddCookie(&http.Cookie{Name: "roxy_token", Value: w.aliceTok}) }
+	for _, p := range []string{"/v1/items/item1/images/poster", "/v1/stream/src1", "/v1/auth/me", "/v1/items"} {
+		rec := do(http.MethodGet, p, old)
+		if rec.Code != 401 {
+			t.Errorf("the token as a cookie: GET %s = %d, want 401", p, rec.Code)
+		}
+		if gone := cookieOf(rec, "roxy_token"); gone == nil || gone.MaxAge >= 0 {
+			t.Errorf("GET %s: the browser is not told to drop the token cookie: %v", p, rec.Result().Cookies())
+		}
+	}
+	// A tab left open through the update: its next call with a header brings the new
+	// cookie back with it, so its pictures work again without a reload.
+	rec = do(http.MethodGet, "/v1/auth/me", func(r *http.Request) { bearer(w.aliceTok)(r); old(r) })
+	if nc := cookieOf(rec, auth.MediaCookie); rec.Code != 200 || nc == nil || nc.Value != c.Value {
+		t.Errorf("a call from a browser with the old cookie: %d, new cookie %+v", rec.Code, nc)
+	}
+	// Without the old cookie no call hands cookies out: the apps never asked for one.
+	if rec := do(http.MethodGet, "/v1/auth/me", bearer(w.aliceTok)); len(rec.Result().Cookies()) != 0 {
+		t.Errorf("an ordinary call was answered with cookies: %v", rec.Result().Cookies())
+	}
+
+	// A disabled user's cookie opens nothing; enabled again, it works again.
+	w.alice.IsDisabled = true
+	if err := w.st.UpdateUser(ctx, w.alice); err != nil {
+		t.Fatal(err)
+	}
+	if rec := do(http.MethodGet, opens[0], media); rec.Code != 401 {
+		t.Errorf("a disabled user's cookie: %d", rec.Code)
+	}
+	w.alice.IsDisabled = false
+	if err := w.st.UpdateUser(ctx, w.alice); err != nil {
+		t.Fatal(err)
+	}
+	// Signing out ends it: the answer says so, and the value is dead at once.
+	rec = do(http.MethodPost, "/v1/auth/logout", bearer(w.aliceTok))
+	if gone := cookieOf(rec, auth.MediaCookie); rec.Code != 204 || gone == nil || gone.MaxAge >= 0 {
+		t.Errorf("signing out: %d %v", rec.Code, rec.Result().Cookies())
+	}
+	for _, p := range opens {
+		if rec := do(http.MethodGet, p, media); rec.Code != 401 {
+			t.Errorf("the cookie after signing out: GET %s = %d, want 401", p, rec.Code)
+		}
+	}
+}
+
+// Every route named for the cookie and for the rate limit is a route the router has,
+// under exactly that name: a route renamed or moved must not fall out of its rule
+// without this failing. And nothing but GET and HEAD is ever named.
+func TestRoutesNamedInRulesExist(t *testing.T) {
+	w := newAuthWorld(t)
+	have := map[string]bool{}
+	err := chi.Walk(w.h.(chi.Routes), func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		have[method+" "+strings.TrimSuffix(route, "/")] = true
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, set := range map[string]map[string]bool{"cookieRoutes": cookieRoutes, "unmeteredRoutes": unmeteredRoutes} {
+		for route := range set {
+			if !have[route] {
+				t.Errorf("%s names %q, which is not a route", name, route)
+			}
+			if !strings.HasPrefix(route, "GET ") && !strings.HasPrefix(route, "HEAD ") {
+				t.Errorf("%s names %q: only reads may be named", name, route)
+			}
+		}
+	}
+	// What the cookie opens is a part of what is not counted: a page of pictures is both.
+	for route := range cookieRoutes {
+		if route != "GET /v1/me/profiles/{id}/avatar" && !unmeteredRoutes[route] {
+			t.Errorf("%q is opened by the cookie and counted against the rate limit", route)
+		}
+	}
+	// The router's own word for a request is what the rules are looked up by.
+	for path, want := range map[string]string{
+		"/v1/music/tracks/8e0053e3/stream":       "GET /v1/music/tracks/{id}/stream",
+		"/v1/items/abc/images/poster?w=300":      "GET /v1/items/{id}/images/{type}",
+		"/v1/sources/abc/trickplay/3":            "GET /v1/sources/{id}/trickplay/{n}",
+		"/v1/me/profiles/p1/avatar":              "GET /v1/me/profiles/{id}/avatar",
+		"/v1/music/art/afcf5ef5":                 "GET /v1/music/art/{hash}",
+		"/v1/no/such/thing":                      "",
+		"/index.html":                            "",
+		"/v1/music/tracks/a%2Fb/stream":          "GET /v1/music/tracks/{id}/stream", // one id, with a slash in it: still a song's route, for an id no song has
+		"/v1/music/tracks/a%2Fimages%2Fb":        "GET /v1/music/tracks/{id}",
+		"/v1/music/artists/trickplay":            "GET /v1/music/artists/{id}",
+		"/v1/items/abc/images/poster/candidates": "GET /v1/items/{id}/images/{type}/candidates",
+	} {
+		if got := matchedRoute(w.h.(chi.Routes), httptest.NewRequest(http.MethodGet, path, nil)); got != want {
+			t.Errorf("GET %s is the route %q, want %q", path, got, want)
 		}
 	}
 }

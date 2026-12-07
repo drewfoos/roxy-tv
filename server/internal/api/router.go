@@ -5,11 +5,19 @@ package api
 
 import (
 	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"log/slog"
 	"net/http"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -29,7 +37,13 @@ import (
 	"github.com/roxy-media/roxy/server/internal/transcode"
 	"github.com/roxy-media/roxy/server/internal/trickplay"
 	"github.com/roxy-media/roxy/server/internal/web"
+	"modernc.org/sqlite"
 )
+
+// startingUp is the work routers have left running since they were made (finding the
+// encoder runs ffmpeg). Only tests wait for it: one that ends at once would otherwise
+// take its folders away while that ffmpeg, a stand-in that keeps notes there, still runs.
+var startingUp sync.WaitGroup
 
 type Server struct {
 	cfg        *config.Config
@@ -84,7 +98,9 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 		slog.Info("link: approved code not collected, device signed out again", "device", deviceID)
 	}
 	s.transcoder = transcode.NewDetector(ff.FFmpeg, cfg.HWAccel, cfg.VAAPIDevice)
+	startingUp.Add(1)
 	go func() { // probe the GPU now, not on the first play; a saved choice beats ROXY_HWACCEL
+		defer startingUp.Done()
 		s.loadTranscodingSetting()
 		s.transcoder.Encoder()
 	}()
@@ -113,12 +129,14 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 	}
 
 	r := chi.NewRouter()
+	r.Use(stallGuard) // first: it must wrap the connection's own writer
 	r.Use(trustedRealIP(parseNets(cfg.TrustedProxies)))
 	r.Use(limitBodies)
 	r.Use(requestLogger)
 	r.Use(middleware.Recoverer)
 	r.Use(cors)
 	r.Use(securityHeaders)
+	r.Use(withRoute(r)) // which route this is, for the rate limit and the media cookie
 	r.Use(newRateLimiter(20, 60).middleware)
 	r.Use(clientCompat(MinClientLevel))
 
@@ -146,7 +164,12 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 		r.Get("/legal/privacy", s.legalDoc)
 
 		r.Group(func(r chi.Router) {
-			r.Use(authSvc.Middleware(true)) // Bearer token, or ?api_key= for player-fetched media
+			// Bearer token; ?mt= for a player's one file; the media cookie for what a page
+			// loads by itself (cookieRoutes).
+			authSvc.CookieRoute = cookieRoute
+			r.Use(authSvc.Middleware(true))
+			r.Use(newUnderWay().middleware)
+			r.Use(s.fromTokenCookie)
 			r.Get("/auth/me", s.me)
 			r.Post("/diagnostics/crash", s.clientCrash)
 			r.Get("/link/{code}", s.linkInfo)
@@ -335,6 +358,57 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]any{"error": cleanError(msg)})
+}
+
+// serverError answers a failure that is the server's own: the database, the disk, a
+// program it runs. What went wrong is for whoever runs the server, not for whoever
+// asked: the error's text (a query the database refused, a path on the disk) is written
+// to the log under a reference, and the answer carries the reference alone. The text
+// itself used to be the answer.
+func serverError(w http.ResponseWriter, r *http.Request, err error) {
+	ref := errorRef()
+	attrs := []any{"ref", ref, "method", r.Method, "route", routeOf(r), "path", r.URL.Path, "err", err}
+	if r.Context().Err() != nil {
+		// Whoever asked has gone, which is as a rule why it failed: not worth an alarm.
+		slog.Debug("request failed (the caller had left)", attrs...)
+	} else {
+		slog.Error("request failed", attrs...)
+	}
+	writeJSON(w, http.StatusInternalServerError, map[string]any{
+		"error": "Something went wrong on the server (reference " + ref + "). The server's log says what.",
+		"ref":   ref,
+	})
+}
+
+// refuse answers a request its caller got wrong, in the error's own words: "someone
+// already has that name", "at most 5 profiles per account". The same error value can
+// also be the database's or the disk's (the code that checks the name also asks the
+// database), and that text is not the caller's to read: then it is serverError.
+func refuse(w http.ResponseWriter, r *http.Request, status int, err error) {
+	if ownFailure(err) {
+		serverError(w, r, err)
+		return
+	}
+	writeError(w, status, err.Error())
+}
+
+// ownFailure: the error is, or wraps, one from the database or the filesystem.
+func ownFailure(err error) bool {
+	var db *sqlite.Error
+	var path *fs.PathError
+	var link *os.LinkError
+	var sys *os.SyscallError
+	return errors.As(err, &db) || errors.As(err, &path) || errors.As(err, &link) || errors.As(err, &sys) ||
+		errors.Is(err, sql.ErrNoRows) || errors.Is(err, sql.ErrConnDone) || errors.Is(err, sql.ErrTxDone)
+}
+
+// errorRef is a short name for one failure, to find it in the log by.
+func errorRef() string {
+	b := make([]byte, 4)
+	if _, err := rand.Read(b); err != nil {
+		return strconv.FormatInt(time.Now().UnixNano()&0xffffffff, 16)
+	}
+	return hex.EncodeToString(b)
 }
 
 // cleanError keeps an error readable and short: an upstream service (TMDB, AniList,

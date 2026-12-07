@@ -63,7 +63,7 @@ func (s *Server) listProfiles(w http.ResponseWriter, r *http.Request) {
 	}
 	list, err := s.store.ListProfiles(r.Context(), p.UserID)
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	out := make([]map[string]any, 0, len(list))
@@ -91,7 +91,7 @@ func (s *Server) createProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := checkProfileName(body.Name); err != nil {
-		writeError(w, 400, err.Error())
+		refuse(w, r, 400, err)
 		return
 	}
 	if !allowedAvatar(body.AvatarURL) {
@@ -100,7 +100,7 @@ func (s *Server) createProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	prof, err := s.store.CreateProfile(r.Context(), p.UserID, strings.TrimSpace(body.Name), body.AvatarURL, body.AvatarName)
 	if err != nil {
-		writeError(w, 400, err.Error())
+		refuse(w, r, 400, err)
 		return
 	}
 	s.fetchAvatar(r.Context(), prof)
@@ -121,7 +121,7 @@ func (s *Server) updateProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Name != "" {
 		if err := checkProfileName(body.Name); err != nil {
-			writeError(w, 400, err.Error())
+			refuse(w, r, 400, err)
 			return
 		}
 	}
@@ -130,13 +130,13 @@ func (s *Server) updateProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.UpdateProfile(r.Context(), prof.ID, strings.TrimSpace(body.Name), body.AvatarURL, body.AvatarName); err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	profileBeforeReload()
 	prof, err := s.store.GetProfile(r.Context(), prof.ID)
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	// Deleted by another request since the update (it was checked above, but nothing
@@ -158,7 +158,7 @@ func (s *Server) deleteProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.DeleteProfile(r.Context(), prof.ID); err != nil {
-		writeError(w, 400, err.Error())
+		refuse(w, r, 400, err)
 		return
 	}
 	// The picture and its resized copies (<profile>-<hash>.w160.jpg ...): removing only
@@ -220,7 +220,7 @@ func (s *Server) ownProfile(w http.ResponseWriter, r *http.Request) (*model.Prin
 	}
 	prof, err := s.store.GetProfile(r.Context(), chi.URLParam(r, "id"))
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return p, nil
 	}
 	if prof == nil || prof.UserID != p.UserID {
@@ -347,7 +347,7 @@ func (s *Server) avatarSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	chars, err := s.meta.AniList().SearchCharacters(r.Context(), r.URL.Query().Get("q"))
 	if err != nil {
-		writeError(w, 502, err.Error())
+		refuse(w, r, 502, err)
 		return
 	}
 	if chars == nil {
@@ -362,7 +362,7 @@ func (s *Server) avatarSearch(w http.ResponseWriter, r *http.Request) {
 func (s *Server) avatarSuggested(w http.ResponseWriter, r *http.Request) {
 	chars, err := s.store.SuggestedCharacters(r.Context(), 6, 60)
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"characters": chars})

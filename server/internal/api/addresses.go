@@ -213,7 +213,7 @@ func (s *Server) addressSettingsPut(w http.ResponseWriter, r *http.Request) {
 	}
 	list, err := cleanAddresses(body.Addresses)
 	if err != nil {
-		writeError(w, 400, err.Error())
+		refuse(w, r, 400, err)
 		return
 	}
 	checks := s.checkAddresses(r.Context(), list)
@@ -224,7 +224,7 @@ func (s *Server) addressSettingsPut(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := s.store.SetSetting(r.Context(), addressesSetting, list); err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	out := s.addressSettings(r.Context())

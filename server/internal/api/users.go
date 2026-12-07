@@ -39,7 +39,7 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
 	p := auth.PrincipalFrom(r.Context())
 	list, err := s.store.ListUsers(r.Context())
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	out := make([]userView, 0, len(list))
@@ -69,11 +69,11 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 	}
 	name := strings.TrimSpace(*b.Name)
 	if err := s.checkUserName(r, name, ""); err != nil {
-		writeError(w, 400, err.Error())
+		refuse(w, r, 400, err)
 		return
 	}
 	if err := auth.ValidateNewPassword(*b.Password); err != nil {
-		writeError(w, 400, err.Error())
+		refuse(w, r, 400, err)
 		return
 	}
 	role := model.RoleRequester
@@ -86,12 +86,12 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 	}
 	hash, err := auth.HashPassword(*b.Password)
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	u := &model.User{ID: uuid.NewString(), Name: name, PasswordHash: hash, Role: role}
 	if err := s.store.CreateUser(r.Context(), u); err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	slog.Info("user created", "name", u.Name, "role", u.Role, "by", p.User.Name)
@@ -120,7 +120,7 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 	if b.Name != nil {
 		name := strings.TrimSpace(*b.Name)
 		if err := s.checkUserName(r, name, u.ID); err != nil {
-			writeError(w, 400, err.Error())
+			refuse(w, r, 400, err)
 			return
 		}
 		u.Name = name
@@ -154,12 +154,12 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 	hash := ""
 	if b.Password != nil {
 		if err := auth.ValidateNewPassword(*b.Password); err != nil {
-			writeError(w, 400, err.Error())
+			refuse(w, r, 400, err)
 			return
 		}
 		h, err := auth.HashPassword(*b.Password)
 		if err != nil {
-			writeError(w, 500, err.Error())
+			serverError(w, r, err)
 			return
 		}
 		hash = h
@@ -169,13 +169,13 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 	// does (see store.SaveUserChanges).
 	switch err := s.store.SaveUserChanges(r.Context(), u, hash, signOut); {
 	case errors.Is(err, store.ErrLastAdmin):
-		writeError(w, 400, err.Error())
+		refuse(w, r, 400, err)
 		return
 	case errors.Is(err, store.ErrNameTaken):
-		writeError(w, 409, err.Error())
+		refuse(w, r, 409, err)
 		return
 	case err != nil:
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	if signOut {
@@ -208,7 +208,7 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := s.store.DeleteUser(r.Context(), u.ID, p.UserID); err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	s.hub.RemoveUser(u.ID, "")

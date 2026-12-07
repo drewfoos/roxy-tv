@@ -70,7 +70,7 @@ func (s *Server) remuxRequest(w http.ResponseWriter, r *http.Request) (*model.Me
 	var req transcode.RemuxRequest
 	src, err := s.store.GetSource(r.Context(), chi.URLParam(r, "id"))
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return nil, req, false
 	}
 	if src == nil || len(src.Parts) == 0 {

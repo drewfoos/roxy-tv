@@ -35,7 +35,7 @@ instead, with no wizard and no code.
   path itself.
 - **Do not publish the port to the internet as it is.** Put a reverse proxy with HTTPS
   in front and name it in `ROXY_TRUSTED_PROXIES`, or reach the server over a VPN.
-  Behind HTTPS the server sends `Strict-Transport-Security`, and the sign-in cookie is
+  Behind HTTPS the server sends `Strict-Transport-Security`, and the browser's cookie is
   marked `Secure`.
 - The apps do not send a login by plain HTTP to an address outside the private ranges.
   The web page cannot know as much about its own address, so it warns above the form
@@ -45,9 +45,8 @@ instead, with no wizard and no code.
 ## The web app and its token
 
 The web app keeps its sign-in token in the browser's local storage and sends it as a
-header; an `HttpOnly`, `SameSite=Strict` cookie carries the same token for what a page
-fetches by itself (pictures, video). A script running in the page could read local
-storage, so the defence is that no foreign script runs there:
+header. A script running in the page could read local storage, so the defence is that
+no foreign script runs there:
 
 - the Content-Security-Policy allows scripts from the server only (no inline script, no
   `eval` in the page; the subtitle renderer's worker alone may build functions);
@@ -56,8 +55,43 @@ storage, so the defence is that no foreign script runs there:
   content types, `nosniff`, and a sandbox policy on attachments;
 - links out are built by the server from provider ids on fixed `https://` prefixes.
 
-Moving the web app to the cookie alone would take the token out of a script's reach
-altogether. It is not done yet.
+### The cookie
+
+What a page has the browser load by itself (a poster in an `<img>`, a song in an
+`<audio>`) cannot carry a header, so the browser also holds a cookie. **The cookie is
+not the token**, and this is why:
+
+A browser sends a cookie to every port of the host it came from; cookies do not know
+ports (RFC 6265, 8.5). A home server is one address with a dozen web services on it,
+and each of them is sent the others' cookies in its request headers. The cookie used to
+carry the sign-in token itself, accepted for any `GET`: every other service at the same
+address, and anything that reads its logs or takes it over, was handed a token for the
+whole account, changes and admin rights included. (This is also why "keep the token in
+a cookie and nowhere else" is not the cure it looks like for a script reading local
+storage: on a shared address the cookie is the wider leak. An earlier version of this
+page proposed it.)
+
+The cookie now holds a value of its own:
+
+- it opens six routes, for reading: an item's pictures, a profile's avatar, a
+  seek-preview sheet, a music cover and a song. Which request is one of them is decided
+  by the route the router matched, not by the look of the path. Films are not among
+  them: a video's address carries a media token for that one file;
+- it is not accepted as a token anywhere, and cannot be turned into one or renewed by
+  itself: it is signed for the sign-in it belongs to, and ends when that device is
+  signed out or the password changes;
+- it is `HttpOnly`, `SameSite=Strict`, limited to `/v1`, and `Secure` behind HTTPS;
+- every answer carries `Cross-Origin-Resource-Policy: same-origin`, so a page served
+  from another port cannot show Roxy's pictures or play its songs through the cookie
+  the browser would send along.
+
+What is left: another service at the same address still sees the cookie, and could use
+it to read those six kinds of thing until the device is signed out. Giving Roxy a host
+name of its own (a reverse proxy) ends that too.
+
+A browser that still holds the old cookie is told to drop it at its first request, and
+signing out removes what a profile left in the browser: its queue and the listens not
+yet sent.
 
 ## Media files and ffmpeg
 
@@ -90,14 +124,49 @@ use is a child process, and each is held like this:
   swapped for a link in between by somebody who can write in the folder), and a pipe
   or a device with a file's name is not opened at all;
 - the server's own data folder cannot be made a media folder (nor a folder around it):
-  that would put the database inside the fence;
+  that would put the database among the media. Nor can the system's own folders
+  (`/proc`, `/sys`, `/dev`, `/etc`, where its programs are), by their names, through a
+  link, or wherever a filesystem the kernel makes up is mounted: an admin of Roxy is not
+  root on the machine;
+- a file that is a hard link to something else on the same disk cannot be told from
+  that thing (it *is* that thing): what may be put into a media folder, and by whom, is
+  the owner's to decide. Download managers hard-link into libraries as a matter of
+  course, so refusing such files is no answer;
 - the server, and ffmpeg with it, runs as an ordinary user (`PUID`/`PGID`), and the
   container forbids regaining privileges (`no-new-privileges`).
 
-What this does not do: ffmpeg runs as the same user as the server, in the same container.
-A file that took ffmpeg over could read what the server can, its database included, and
-write to the data folder. Keeping the image current is the defence against known holes
-(see below); a fence between ffmpeg and the server's own files is not built yet.
+### The fence
+
+Naming what a file may be read as closes the door that was found open. Behind the door
+there is now a wall: on Linux every ffmpeg and ffprobe the server starts is confined by
+the kernel (Landlock) before it reads a byte. The server's own program is started as a
+small helper that puts the rules on itself and then becomes ffmpeg. Inside:
+
+- it reads the media folders, and the system's files it needs to run;
+- it writes in the server's cache folder, where its results go, and nowhere else (its
+  temporary files go there too; `/tmp` and `/dev/shm` are closed);
+- it cannot read the rest of the data folder: the database, the keys;
+- of `/dev` it has the few devices every program uses and the ones a GPU is driven
+  through;
+- it cannot open a TCP connection, signal another process, or look into one (the
+  server's own environment is read through `/proc`, which the fence refuses);
+- and fence or no fence, it is not given the server's settings: every `ROXY_` variable
+  is taken out of its environment.
+
+So a file that talks ffmpeg into opening something, or takes it over through a hole in
+one of its parsers, gets what a media file could already get. The script that showed a
+file of keys as a film's picture is refused by the kernel with nothing said about
+formats at all (a test runs exactly that).
+
+The server says at start whether the fence is up (`ffmpeg is fenced in`), after trying
+it with ffmpeg itself. It needs a kernel with Landlock (5.13 or later, switched on) and
+a container that lets its three system calls through (Docker's default does). Where it
+cannot be put up the server says so and runs ffmpeg as before. `ROXY_FFMPEG_FENCE=off`
+turns it off: for finding out whether it is what stops a GPU from working, which is the
+one thing it has not been tried with on every kind of hardware.
+
+What is still true: ffmpeg runs as the same user as the server. Keeping the image
+current remains the defence against a hole that gets past the kernel's rules.
 
 ## What leaves the house
 
@@ -120,7 +189,11 @@ most a request can cost. They have limits of their own, apart from the API's rat
   number of devices they are signed in on); one that nobody waits for any more is
   dropped before it starts. Past the limits the answer is `429` with `Retry-After`;
 - a stream whose player stops reading is ended after ten minutes, or at once when the
-  same device asks for its next.
+  same device asks for its next. The same holds for everything else the server sends: a
+  film or a song sent as it is, a picture, an answer. A write that has waited ten
+  minutes for its reader is given up and the connection closed (a paused player asks
+  again from where it was);
+- one caller has at most 64 requests under way at a time, whatever they are for.
 
 ## What a hostile file or request can cost
 
@@ -139,9 +212,19 @@ limits that keep one file or one caller from taking the server down:
 - a profile has at most 500 playlists of at most 10,000 songs each, and the log of
   listens keeps a profile's newest 100,000.
 
-What is not limited: files sent as they are have no write deadline (a signed-in client
-that opens many and stops reading holds a connection each), and the errors the database
-gives are passed on in the answer to a signed-in caller.
+- a file that could not be read as a song, converted, or drawn as a waveform is not
+  tried again at every pass and every request (each try is an ffmpeg run): it is left
+  alone until it changes, or for six hours;
+- the web player loads a song whole into memory, to join it to the next without a gap,
+  only when the server has measured how long the song really is, and by that length. A
+  file states its own length in its header and the header can say anything: three
+  minutes over hours of silence had the browser ask for gigabytes and the tab die. A
+  decode a tab did not survive is noted, and that song is not decoded in that browser
+  again.
+
+A failure of the server's own (the database, the disk) is answered with a reference
+and nothing else; what failed is in the server's log under that reference. The error's
+own text used to be the answer.
 
 ## Keeping what Roxy is built from current
 

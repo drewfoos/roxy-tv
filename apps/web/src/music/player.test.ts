@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MusicTrack } from '../api/music'
 import { session } from '../api/session'
-import { ERROR_SHOWN_MS, currentTrack, player, resetPlayerForTests, restorePlayer, sendPlays } from './player'
+import { ERROR_SHOWN_MS, currentTrack, forgetProfilesMusic, playAnswer, player, resetPlayerForTests, restorePlayer, sendPlays } from './player'
 import { FakeAudio } from './fakeAudio'
 import { Engine } from './engine'
 import { eqPreset } from './eqPresets'
@@ -456,6 +456,41 @@ describe('what one profile must not leave for the next', () => {
   })
 })
 
+describe('what signing out must not leave in the browser', () => {
+  it('takes every profile\'s queue and unsent listens with it, and leaves what is the browser\'s own', () => {
+    vi.useFakeTimers()
+    player.playTracks(library, 1, { shuffle: false })
+    vi.advanceTimersByTime(1000)
+    vi.useRealTimers()
+    expect(localStorage.getItem('roxy.music.p')).not.toBeNull()
+    localStorage.setItem('roxy.music.plays.p', JSON.stringify([{ id: 'a', at: Date.now() }]))
+    localStorage.setItem('roxy.music.kid', JSON.stringify({ ids: ['x'], index: 0 })) // another profile of this sign-in, used earlier
+    localStorage.setItem('roxy.music.plays.kid', JSON.stringify([{ id: 'x', at: Date.now() }]))
+    localStorage.setItem('roxy.music.prefs', '{"gapless":false}')
+    localStorage.setItem('roxy.music.nodecode', '["/s/killer"]')
+    localStorage.setItem('roxy.volume', '0.4')
+    session.set(null)
+    for (const gone of ['roxy.music.p', 'roxy.music.plays.p', 'roxy.music.kid', 'roxy.music.plays.kid']) expect(localStorage.getItem(gone), gone).toBeNull()
+    expect(localStorage.getItem('roxy.music.prefs')).toBe('{"gapless":false}')
+    expect(localStorage.getItem('roxy.music.nodecode')).toBe('["/s/killer"]')
+    expect(localStorage.getItem('roxy.volume')).toBe('0.4')
+    // Nothing plays, and leaving the page does not write the queue back.
+    expect(player.get().queue.index).toBe(-1)
+    window.dispatchEvent(new Event('pagehide'))
+    expect(Object.keys(localStorage).filter((k) => k.startsWith('roxy.music.') && !['roxy.music.prefs', 'roxy.music.nodecode'].includes(k))).toEqual([])
+  })
+
+  it('does so too when nothing was playing', () => {
+    localStorage.setItem('roxy.music.p', JSON.stringify({ ids: ['a'], index: 0 }))
+    session.set(null)
+    expect(localStorage.getItem('roxy.music.p')).toBeNull()
+    // And asked for by itself (a page that signs out without the player loaded has it done at the next start).
+    localStorage.setItem('roxy.music.plays.p', '[]')
+    forgetProfilesMusic()
+    expect(localStorage.getItem('roxy.music.plays.p')).toBeNull()
+  })
+})
+
 describe('what a reload or another profile must not lose', () => {
   it('writes the place in the song down for the profile that was listening when another takes over', async () => {
     player.playTracks(library, 1, { shuffle: false })
@@ -531,6 +566,66 @@ describe('reports of a listen', () => {
     expect(posts().length).toBe(2)
   })
 
+  /** Answers every report by the song it is for. */
+  const answering = (statusOf: (songId: string) => number) =>
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: { method?: string }) => {
+        calls.push({ method: init?.method ?? 'GET', url })
+        const status = url.endsWith('/played') ? statusOf(url.split('/')[4]) : 200
+        const body = status === 200 ? '{"playCount":1,"counted":true}' : '{"error":"x"}'
+        return Promise.resolve({ ok: status === 200, status, headers: { get: () => 'application/json' }, json: async () => JSON.parse(body), text: async () => body })
+      }),
+    )
+  const kept = () => (JSON.parse(localStorage.getItem('roxy.music.plays.p') ?? '[]') as { id: string; tries?: number }[]).map((p) => p.id + (p.tries ? ':' + p.tries : ''))
+  const keep = (...ids: string[]) => localStorage.setItem('roxy.music.plays.p', JSON.stringify(ids.map((id, i) => ({ id, at: Date.now() - 10_000 + i }))))
+
+  it('says what an answer means for the report', () => {
+    expect([200, 204].map(playAnswer)).toEqual(['done', 'done'])
+    expect([400, 404, 410, 422].map(playAnswer)).toEqual(['done', 'done', 'done', 'done']) // the server will never take it
+    expect([0, 401, 409, 426, 429].map(playAnswer)).toEqual(['later', 'later', 'later', 'later', 'later']) // nothing wrong with the report
+    expect([500, 502, 503].map(playAnswer)).toEqual(['failed', 'failed', 'failed'])
+  })
+
+  it('one report the server fails on does not hold the others back, and is let go after a few tries', async () => {
+    keep('poison', 'b', 'c')
+    answering((id) => (id === 'poison' ? 500 : 200))
+    await sendPlays()
+    // The first was sent first at every pass, for good, and the two behind it never went.
+    expect(counted()).toEqual(['poison', 'b', 'c'])
+    expect(kept()).toEqual(['poison:1'])
+    for (let pass = 2; pass <= 4; pass++) {
+      await sendPlays()
+      expect(kept()).toEqual(['poison:' + pass])
+    }
+    await sendPlays()
+    expect(kept()).toEqual([])
+    expect(counted().filter((id) => id === 'poison')).toHaveLength(5)
+    await sendPlays()
+    expect(counted().filter((id) => id === 'poison')).toHaveLength(5)
+  })
+
+  it('keeps every report, and stops asking, when the server says "not now"', async () => {
+    keep('a', 'b', 'c')
+    answering(() => 429)
+    await sendPlays()
+    expect(counted()).toEqual(['a'])
+    expect(kept()).toEqual(['a', 'b', 'c'])
+    // Let in again: all three go, in the order they were counted.
+    answering(() => 200)
+    await sendPlays()
+    expect(counted()).toEqual(['a', 'a', 'b', 'c'])
+    expect(kept()).toEqual([])
+  })
+
+  it('does not send a listen kept for longer than a month', async () => {
+    localStorage.setItem('roxy.music.plays.p', JSON.stringify([{ id: 'ancient', at: Date.now() - 40 * 24 * 3600 * 1000 }, { id: 'b', at: Date.now() - 1000 }]))
+    answering(() => 200)
+    await sendPlays()
+    expect(counted()).toEqual(['b'])
+    expect(kept()).toEqual([])
+  })
+
   it('are dropped when the server says the song is gone', async () => {
     vi.stubGlobal(
       'fetch',
@@ -543,6 +638,22 @@ describe('reports of a listen', () => {
     sounding()!.playTo(120, 200)
     await vi.waitFor(() => expect(posts().length).toBe(1))
     await vi.waitFor(() => expect(localStorage.getItem('roxy.music.plays.p')).toBeNull())
+  })
+})
+
+describe('what the engine is told of a song\'s length', () => {
+  it('hands on the length the server measured, and none for a song it has not measured', () => {
+    const load = vi.spyOn(Engine.prototype, 'load')
+    resetPlayerForTests()
+    const measured: MusicTrack = { ...song('a', 180), measuredMs: 7_200_300 } // the file says three minutes; two hours came out of it
+    player.playTracks([measured, song('b')], 0, { shuffle: false })
+    expect(load.mock.calls[0][0]).toMatchObject({ id: 'a', duration: 180, measured: 7200.3 })
+    player.next()
+    expect(load.mock.calls.at(-1)![0]).toMatchObject({ id: 'b', duration: 200 })
+    expect(load.mock.calls.at(-1)![0].measured).toBeUndefined()
+    // A length of nothing is no measurement.
+    player.playTracks([{ ...song('c'), measuredMs: 0 }], 0, { shuffle: false })
+    expect(load.mock.calls.at(-1)![0].measured).toBeUndefined()
   })
 })
 
