@@ -67,16 +67,20 @@ use is a child process, and each is held like this:
 
 - inputs are opened from disk only (`-protocol_whitelist file,pipe`), so a file that is
   really a playlist cannot make the server fetch addresses;
-- a song is read as an audio file and as nothing else (`-format_whitelist`, the kinds
-  the music scan takes). Left to itself ffmpeg decides what a file is by looking inside
-  it, and some of what it knows are scripts that name other files to read: a two-line
-  "song" (`ffconcat version 1.0`, `file data.ub`) was read as a song whose sound is
-  the file `data.ub` taken byte for byte as samples, and with `data.ub` a link to the
-  server's database anybody signed in could ask for that song as FLAC and decode the
-  database out of it. The song's own file passed every check: it is an ordinary file
-  in the music folder. **Films and series are not yet read this way** (their
-  conversions re-encode the sound, which is not a clean copy of a file, but the scan
-  does take such a script for a film);
+- a file is read as a kind of media file and as nothing else (`-format_whitelist`): a
+  film as one of the containers video comes in, a song as one of the kinds of audio
+  file, a subtitle file handed to ffmpeg as Matroska, SAMI or MicroDVD. Left to itself
+  ffmpeg decides what a file is by looking inside it, whatever it is called, and some
+  of what it knows are scripts that name other files to read. A two-line "film.mkv"
+  (`ffconcat version 1.0`, `file data.nfo`) was read as a film whose picture is the
+  file `data.nfo` drawn as a screen of text: with `data.nfo` a link out of the
+  library, anybody signed in could play the film and read the file off the picture.
+  The same with `data.ub` gave a "song" whose sound is that file's bytes as samples,
+  which, asked for as FLAC, is the file itself; the server's database came out that
+  way. The script's own file passes every check: it is an ordinary file in the media
+  folder. Getting it there takes somebody who can write in a media folder (the link
+  must be made there too), which is why what is put in a media folder, and by whom,
+  still matters;
 - every run has a time limit; what ffprobe says about a file is read up to 8 MB and a
   picture copied out of a file up to what a cover may be, a conversion's file stops at
   2 GB, and the output of the runs that are read whole is capped;
