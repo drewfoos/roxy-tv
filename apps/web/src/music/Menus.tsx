@@ -34,13 +34,17 @@ export function FloatingMenu({ at, onClose, wide = false, children }: { at: Menu
     const el = ref.current
     if (!el) return
     const place = () => {
+      const pad = 8
+      // It stays above the player bar, opened from the bar too: it goes up from the bar's
+      // edge, not from the button in it (4 px over that button it lay across the upper
+      // half of the bar, on the buttons beside its own). What does not fit between the
+      // window's top and the bar scrolls inside it.
+      const bar = document.querySelector('.mbar')?.getBoundingClientRect()
+      const floor = bar ? bar.top : window.innerHeight
+      el.style.maxHeight = Math.max(120, floor - 2 * pad) + 'px'
       // Its laid-out size: while it opens it is drawn a little smaller than it is.
       const width = el.offsetWidth
       const height = el.offsetHeight
-      const pad = 8
-      // Over the page it stays above the player bar; opened from the bar it goes up from it.
-      const bar = document.querySelector('.mbar')?.getBoundingClientRect()
-      const floor = bar && !(at.box && at.box.top >= bar.top) && (at.box?.top ?? at.y) < bar.top ? bar.top : window.innerHeight
       let left = at.box ? at.box.right - width : at.x
       let top = at.box ? at.box.bottom + 4 : at.y
       if (top + height > floor - pad) top = at.box ? at.box.top - height - 4 : at.y - height

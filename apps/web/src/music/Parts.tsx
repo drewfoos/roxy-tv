@@ -157,6 +157,12 @@ export interface TrackListProps {
   rowKey?: (track: MusicTrack, index: number) => string | number
 }
 
+/** The day a song came into the library, as a short date ("Nov 24, 2026"); nothing for a date that cannot be read. */
+export function addedDay(at: string | undefined): string {
+  const d = at ? new Date(at) : null
+  return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : ''
+}
+
 /**
  * Songs as rows. A press on a row plays the list from that song; the names of its
  * artists and its album are links; the heart and the menu (the ⋮, or the right mouse
@@ -180,6 +186,9 @@ export function TrackList({ tracks, numbers = 'index', hideAlbum = false, hideCo
           {!hideCover && <span />}
           <span>Title</span>
           {!hideAlbum && <span className="trow__album">Album</span>}
+          {!hideAlbum && <span className="trow__year">Year</span>}
+          {!hideAlbum && <span className="trow__added">Added</span>}
+          <span className="trow__plays">Plays</span>
           <span className="trow__mark" />
           <span />
           <span className="trow__time">Time</span>
@@ -231,8 +240,19 @@ export function TrackList({ tracks, numbers = 'index', hideAlbum = false, hideCo
                   ) : null}
                 </span>
               )}
+              {!hideAlbum && <span className="trow__year">{t.year || ''}</span>}
+              {!hideAlbum && <span className="trow__added">{addedDay(t.addedAt)}</span>}
+              <span className="trow__plays">{t.playCount > 0 ? t.playCount : ''}</span>
               <span className="trow__mark" title={qualityLabel(t)}>
-                {plays && t.playCount > 0 ? `${t.playCount} ${t.playCount === 1 ? 'play' : 'plays'}` : qualityMark(t)}
+                {plays && t.playCount > 0 ? (
+                  <>
+                    {/* Where a wide window has a column for the plays, the mark is the mark again (music.css). */}
+                    <span className="trow__markplays">{`${t.playCount} ${t.playCount === 1 ? 'play' : 'plays'}`}</span>
+                    <span className="trow__markq">{qualityMark(t)}</span>
+                  </>
+                ) : (
+                  qualityMark(t)
+                )}
               </span>
               <HeartButton kind="track" id={t.id} loaded={t.favorite} size={18} className="trow__heart" />
               <span className="trow__time">{clock(t.durationMs)}</span>
