@@ -36,6 +36,7 @@ import androidx.navigation.toRoute
 import androidx.tv.material3.Surface
 import androidx.tv.material3.SurfaceDefaults
 import kotlinx.coroutines.launch
+import tv.roxy.tv.data.Paced
 import timber.log.Timber
 import tv.roxy.tv.api.ApiException
 import tv.roxy.tv.diagnostics.DeviceReport
@@ -451,6 +452,9 @@ fun isTelevision(context: Context): Boolean {
         context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
 }
 
+/** How often, at most, a running app asks the server again what it says of this login. */
+private const val LOGIN_LOOK_GAP_MS = 10 * 60_000L
+
 /**
  * Splash (hat breathing while the stored session is checked), then Login (which has the
  * Terms of Use checkbox), then "Who's watching?", then the TV or phone graph. The stored token is validated with
@@ -470,6 +474,7 @@ private fun AppRoot(tv: Boolean) {
                 .onSuccess {
                     Timber.i("session ok: %s @ %s", it.name ?: "api-key", session.serverUrl)
                     app.prefs.setAdmin(it.isAdmin)
+                    app.prefs.setComments(it.comments)
                     // Where else the server answers (home address, Tailscale): the app moves between them.
                     if (app.prefs.setAddresses(it.addresses, it.serverId)) app.server.checkSoon()
                     // Terms are agreed by the checkbox on the sign-in screen; record that with the
@@ -497,6 +502,17 @@ private fun AppRoot(tv: Boolean) {
         val remaining = 1200 - (System.currentTimeMillis() - started)
         if (remaining > 0) delay(remaining)
         splash = false
+    }
+
+    // What the server says of this login (an admin or not, episode comments on or off) is
+    // read again when the app is come back to, at most every ten minutes. It was read at
+    // start-up only: an app left open for days never heard that its owner turned comments on.
+    val looks = rememberCoroutineScope()
+    val loginLooks = remember { Paced(LOGIN_LOOK_GAP_MS, android.os.SystemClock.elapsedRealtime()) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_START) {
+        if (session.token != null && app.server.online.value && loginLooks.due(android.os.SystemClock.elapsedRealtime())) looks.launch {
+            runCatching { app.api.me() }.onSuccess { app.prefs.setAdmin(it.isAdmin); app.prefs.setComments(it.comments) }
+        }
     }
 
     if (splash) {

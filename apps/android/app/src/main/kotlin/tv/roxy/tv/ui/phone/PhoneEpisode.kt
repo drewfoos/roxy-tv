@@ -64,7 +64,9 @@ import tv.roxy.tv.api.Item
 import tv.roxy.tv.api.CastMember
 import tv.roxy.tv.player.PlayerSession
 import tv.roxy.tv.player.PlayerSurface
+import tv.roxy.tv.ui.CommentWords
 import tv.roxy.tv.ui.PlayRequest
+import tv.roxy.tv.ui.asCommentsSource
 import tv.roxy.tv.ui.components.RoxyImage
 import tv.roxy.tv.ui.components.widthPx
 import tv.roxy.tv.ui.playRequest
@@ -107,6 +109,11 @@ fun PhoneEpisode(episodeId: String, fallbackTitle: String, fromStart: Boolean = 
     var watchedKey by remember { mutableIntStateOf(0) }
     OnUserDataChanged { watchedKey++ }
     var expanded by rememberSaveable { mutableStateOf(false) }
+    // The Comments row: closed until asked for, then kept as it is while the page is open.
+    var commentsOpen by rememberSaveable { mutableStateOf(false) }
+    val login by app.prefs.session.collectAsStateWithLifecycle()
+    val serverThere by app.server.online.collectAsStateWithLifecycle()
+    val commentsSource = remember(app) { app.api.asCommentsSource() }
 
     fun setFullscreen(on: Boolean) {
         activity?.requestedOrientation = if (on) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
@@ -366,6 +373,11 @@ fun PhoneEpisode(episodeId: String, fallbackTitle: String, fromStart: Boolean = 
                     // To the title's own page, wherever the player was opened from (see openTitleFromPlayer).
                     val title = playerTitle(ep, series)
                     Text(if (ep.isMovie) "Back to the movie" else "All Episodes", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = RoxyColors.accent, modifier = Modifier.testTag("to-title").clickable { if (title != null) onOpenTitle(title) else onBack() }.padding(horizontal = 16.dp, vertical = 8.dp))
+                }
+                // What people wrote about the episode at Trakt, on a server whose owner turned
+                // that on. Under everything else: opened, it is as long as its comments.
+                if (CommentWords.shown(ep, login.comments, serverThere)) {
+                    PhoneComments(ep.id, commentsSource, admin = login.isAdmin, open = commentsOpen, onToggle = { commentsOpen = !commentsOpen }, modifier = Modifier.padding(top = 10.dp))
                 }
             } else if (error == null) {
                 Spacer(Modifier.height(1.dp))

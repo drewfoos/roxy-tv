@@ -67,6 +67,10 @@ class EpisodeInfoFetchTest {
 
     @After fun stop() { socket.close() }
 
+    // Real time, for a real socket: generous, because the first test of a cold run on a busy
+    // machine once needed more than the 5 s this was (a timeout there, not a wrong answer).
+    private val WAIT_MS = 20_000L
+
     private fun shown(text: String) = compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
 
     private fun open(ep: Item) {
@@ -78,7 +82,7 @@ class EpisodeInfoFetchTest {
 
     @Test fun anEpisodeWithoutItsFileIsAskedForAndShown() {
         open(bare)
-        compose.waitUntil(5_000) { shown("hevc Main 10 10-bit 1920x1080") }
+        compose.waitUntil(WAIT_MS) { shown("hevc Main 10 10-bit 1920x1080") }
         assertEquals(true, shown("eac3/eng"))
         assertEquals(false, shown("none"))
         assertEquals(1, asked.get())
@@ -87,14 +91,14 @@ class EpisodeInfoFetchTest {
     @Test fun aFailedAskSaysSoInsteadOfInventingAFile() {
         status = 500
         open(bare)
-        compose.waitUntil(5_000) { compose.onAllNodesWithTag("file-info-failed").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(WAIT_MS) { compose.onAllNodesWithTag("file-info-failed").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(false, shown("0x0"))
     }
 
     @Test fun anEpisodeThatHasItsFileIsNotAskedFor() {
         val withFile = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }.decodeFromString(Item.serializer(), full)
         open(withFile)
-        compose.waitUntil(2_000) { shown("hevc Main 10") }
+        compose.waitUntil(WAIT_MS) { shown("hevc Main 10") }
         compose.waitForIdle()
         assertEquals(0, asked.get())
     }
