@@ -81,6 +81,12 @@ class MpvPlayer(
         val forceSid: Int = 0,
         /** mpv `audio-spdif` codecs sent untouched to a soundbar (empty = decode everything here). */
         val spdif: List<String> = emptyList(),
+        /**
+         * [spdif] goes out as each format's own frames, not as an IEC 61937 stream
+         * (`audiotrack-raw-passthrough`, Roxy's patch to mpv's sound output): for a device
+         * whose audio system has no output for IEC 61937.
+         */
+        val spdifRaw: Boolean = false,
         /** Which HDMI sound output [spdif] was detected on; a passthrough failure is remembered per output. */
         val outputKey: String = "",
         /** Frame interpolation (display-resample + oversample): smooths 24 fps on a 60 Hz panel, costs GPU. */
@@ -189,6 +195,7 @@ class MpvPlayer(
      */
     private var spdif: List<String> = sysprop("debug.roxy.spdif")?.let { if (it == "none") emptyList() else it.split(',') }
         ?: options.spdif.filter { !passthroughMemory.failed(it) }
+    private val spdifRaw: Boolean = sysprop("debug.roxy.spdifraw")?.let { it == "yes" } ?: options.spdifRaw
 
     private fun sysprop(name: String): String? = runCatching {
         Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, name) as String
@@ -223,6 +230,8 @@ class MpvPlayer(
         opt("ao", sysprop("debug.roxy.ao") ?: options.ao)
         opt("audio-set-media-role", "yes")
         if (spdif.isNotEmpty()) opt("audio-spdif", spdif.joinToString(","))
+        // Bench switch: `adb shell setprop debug.roxy.spdifraw yes` (or `no`).
+        if (spdif.isNotEmpty() && spdifRaw) opt("audiotrack-raw-passthrough", "yes")
         // Bench switch for audio work on a device: `adb shell setprop debug.roxy.af <filters>`.
         sysprop("debug.roxy.af")?.let { opt("af", it) }
 
@@ -277,7 +286,7 @@ class MpvPlayer(
         opt("msg-level", logLevel(options.verboseLog))
 
         mpv.init()
-        Timber.i("mpv initialised: hwdec=%s vo=%s ao=%s spdif=%s smooth=%s lowRam=%s", mpvHwdec(options.hwdec), options.vo, options.ao, spdif, options.smoothMotion, options.lowRam)
+        Timber.i("mpv initialised: hwdec=%s vo=%s ao=%s spdif=%s%s smooth=%s lowRam=%s", mpvHwdec(options.hwdec), options.vo, options.ao, spdif, if (spdif.isNotEmpty() && spdifRaw) " raw" else "", options.smoothMotion, options.lowRam)
     }
 
     private fun logLevel(verbose: Boolean) = if (verbose) "all=v,ass/libass=v,sub=v" else "all=warn,vd=info,ad=info,ao=info,sub=info"

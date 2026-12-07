@@ -371,8 +371,9 @@ class PlayerSession(
             options = MpvPlayer.Options(
                 hwdec = params.hwdec, vo = params.vo, startSeconds = params.startSeconds, subMode = params.subMode, forceSid = params.forceSid,
                 audioLangs = params.audioLangs, subLangs = params.subLangs, anime = params.anime,
-                spdif = passthrough.map { it.mpv },
-                outputKey = if (passthrough.isEmpty()) "" else AudioPassthrough.outputKey(context),
+                spdif = passthrough.formats.map { it.mpv },
+                spdifRaw = passthrough.raw,
+                outputKey = if (passthrough.formats.isEmpty()) "" else AudioPassthrough.outputKey(context, passthrough.raw),
                 smoothMotion = settings.smoothMotion,
                 hdrNative = settings.hdrNative,
                 hdrDisplay = DeviceReport.hdrDisplay(context),

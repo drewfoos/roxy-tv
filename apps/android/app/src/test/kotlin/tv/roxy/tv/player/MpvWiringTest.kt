@@ -39,6 +39,17 @@ class MpvWiringTest {
         assertTrue("the reader is done", "readDone = bool(\"demuxer-cache-idle\") == true" in b)
     }
 
+    // Raw frames are for a device that takes nothing else: asked for only when the session
+    // found it so, and never without a codec to pass through.
+    @Test fun rawFramesAreAskedForOnlyWhenTheDeviceWasFoundToNeedThem() {
+        assertTrue("if (spdif.isNotEmpty() && spdifRaw) opt(\"audiotrack-raw-passthrough\", \"yes\")" in src)
+        assertTrue("?: options.spdifRaw" in src)
+        val session = File("src/main/kotlin/tv/roxy/tv/player/PlayerSession.kt").readText()
+        assertTrue("spdifRaw = passthrough.raw," in session)
+        assertTrue("the failure memory is kept apart for each way of sending",
+            "AudioPassthrough.outputKey(context, passthrough.raw)" in session)
+    }
+
     @Test fun aPassthroughFailureIsRememberedForTheSoundOutput() {
         assertTrue("passthroughMemory.remember(codec)" in body("private fun passthroughFailed("))
         assertTrue("the codecs tried are those that have not failed on this output",

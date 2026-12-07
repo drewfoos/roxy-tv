@@ -14,13 +14,28 @@ class AudioPassthroughTest {
         AudioPassthrough.passable(advertised, carrier) { it.encoding in direct }.map { it.mpv }
 
     // The living-room television, 2026-12-07: its soundbar lists Dolby Digital and DTS, and
-    // its audio system has outputs for those raw formats only. The player's stream
-    // (IEC 61937) was refused when opened (AudioFlinger -38), the player's own way back to
-    // decoding stalled, and every such episode began with nine seconds of spinner.
-    @Test fun withoutAnIec61937OutputNothingIsPassedThrough() {
+    // its audio system has outputs for those formats' own frames only. An IEC 61937 stream
+    // was refused when opened (AudioFlinger -38), so there the frames themselves are sent.
+    @Test fun withoutAnIec61937OutputTheFramesThemselvesAreSent() {
+        val found = Found(soundbar = true, carrier = false, formats = AudioPassthrough.passable(setOf(pcm, ac3, dts), carrier = false) { it.encoding in setOf(ac3, dts) })
+        assertEquals(listOf("ac3", "dts"), found.formats.map { it.mpv })
+        assertEquals(true, found.raw)
+        assertEquals("only what the audio system has a raw output for", listOf("dts"), names(setOf(pcm, ac3, dts), carrier = false, direct = setOf(dts)))
+        assertEquals("and only what the soundbar lists", listOf("ac3"), names(setOf(pcm, ac3), carrier = false, direct = setOf(ac3, dts)))
+    }
+
+    @Test fun withNoWayToSendItNothingIsPassedThrough() {
         assertEquals(emptyList<String>(), names(setOf(pcm, ac3, dts), carrier = false))
-        assertEquals("nor on the audio system's word about the raw formats", emptyList<String>(),
-            names(emptySet(), carrier = false, direct = setOf(ac3, dts)))
+        assertEquals(emptyList<String>(), names(emptySet(), carrier = false))
+        assertEquals(false, Found(soundbar = true, carrier = false, formats = emptyList()).raw)
+    }
+
+    // With an IEC 61937 output the stream is what is sent, as before: never raw frames.
+    @Test fun anIec61937OutputIsUsedWhenThereIsOne() {
+        assertEquals(false, Found(soundbar = true, carrier = true, formats = AudioPassthrough.candidates).raw)
+        assertEquals("", AudioPassthrough.outputKeyEnd(raw = false))
+        // A failure is remembered apart for each way of sending.
+        assertEquals("|raw", AudioPassthrough.outputKeyEnd(raw = true))
     }
 
     @Test fun withOneWhatTheSoundbarListsIsPassedThrough() {
