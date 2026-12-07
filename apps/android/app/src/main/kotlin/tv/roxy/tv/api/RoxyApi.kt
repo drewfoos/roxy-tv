@@ -149,6 +149,15 @@ class RoxyApi(private val prefs: Prefs) {
 
     suspend fun me(): MeResponse = get("/v1/auth/me")
 
+    // ---- comments (read from Trakt by the server: docs/api/comments.md) ----
+
+    /** A page of an episode's top-level comments. [sort]: likes, newest, oldest or replies. */
+    suspend fun comments(itemId: String, sort: String = "likes", page: Int = 1): CommentsPage =
+        get("/v1/items/$itemId/comments?sort=${CommentsPage.sortOrDefault(sort)}&page=${page.coerceAtLeast(1)}")
+
+    /** The replies to one comment, oldest first. */
+    suspend fun commentReplies(commentId: Long, page: Int = 1): CommentsPage = get("/v1/comments/$commentId/replies?page=${page.coerceAtLeast(1)}")
+
     // ---- first-time setup (before anyone is signed in) ----
 
     /** The public identity of the server at [serverUrl] (its id, name; product "roxy"). For pinning a server once signed in. */
@@ -1004,7 +1013,42 @@ data class MeResponse(
     val id: String? = null, val name: String? = null, val isAdmin: Boolean = false, val apiKey: Boolean = false, val profileId: String? = null,
     /** Every address the server is set to answer at (home first), and its id; empty on an older server. */
     val addresses: List<String> = emptyList(), val serverId: String = "",
+    /** The server shows episode comments (its owner gave it a Trakt key): the pages have the section only then. */
+    val comments: Boolean = false,
 )
+
+/** A stretch of a comment's text; [spoiler]: it stays covered until the reader uncovers it. */
+@Serializable
+data class CommentPart(val text: String = "", val spoiler: Boolean = false)
+
+/**
+ * A comment on an episode, or a reply to one, written by a Trakt user: its text is shown as
+ * text. [spoiler]: the whole of it is one. [rating]: what its writer gave the episode, 1 to 10.
+ */
+@Serializable
+data class Comment(
+    val id: Long, val parts: List<CommentPart> = emptyList(), val spoiler: Boolean = false, val review: Boolean = false,
+    val likes: Int = 0, val replies: Int = 0, val createdAt: String = "", val user: String = "", val rating: Int? = null,
+)
+
+/**
+ * A page of comments. [enabled] false: the server has no Trakt key. [known] false with no
+ * [problem]: Trakt has no such episode. [problem]: why there are none just now ("key":
+ * Trakt refuses the server's key, "busy": it asked for a pause, "down": no answer).
+ * [url]: the episode's page at Trakt.
+ */
+@Serializable
+data class CommentsPage(
+    val enabled: Boolean = false, val source: String = "", val url: String = "", val known: Boolean = false, val problem: String = "",
+    val sort: String = "", val sorts: List<String> = emptyList(), val page: Int = 0, val pages: Int = 0, val total: Int = 0,
+    val comments: List<Comment> = emptyList(),
+) {
+    companion object {
+        /** The orders a list of comments can be asked for in; the first is the default. */
+        val SORTS = listOf("likes", "newest", "oldest", "replies")
+        fun sortOrDefault(sort: String) = sort.takeIf { it in SORTS } ?: SORTS.first()
+    }
+}
 
 @Serializable
 data class Profile(
