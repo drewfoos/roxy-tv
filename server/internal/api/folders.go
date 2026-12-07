@@ -298,6 +298,9 @@ func (s *Server) checkNewRoot(ctx context.Context, path string) (string, error) 
 	if _, err := os.ReadDir(root); err != nil {
 		return "", errors.New("the server can't read that folder: " + friendlyFSError(err))
 	}
+	if err := s.notOwnFolder(root); err != nil {
+		return "", err
+	}
 	libs, err := s.store.ListLibraries(ctx)
 	if err != nil {
 		return "", err
@@ -316,6 +319,35 @@ func (s *Server) checkNewRoot(ctx context.Context, path string) (string, error) 
 }
 
 var systemDirs = map[string]bool{"proc": true, "sys": true, "dev": true, "run": true, "boot": true, "etc": true, "bin": true, "sbin": true, "lib": true, "lib64": true, "usr": true, "var": true, "tmp": true, "lost+found": true}
+
+// notOwnFolder refuses, as a folder of media, the folder the server keeps its own data in
+// (its database, keys and caches), a folder inside it, and a folder around it. Files are
+// only ever read from inside the media folders: with its own folder made one of them
+// (or "/" made one), the database is "among the media" and that fence is gone; and
+// nothing is ever written in a media folder, so the server could no longer write its
+// own caches either.
+func (s *Server) notOwnFolder(root string) error {
+	if s.cfg == nil || s.cfg.DataDir == "" {
+		return nil
+	}
+	real := func(p string) string {
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			p = r
+		}
+		if abs, err := filepath.Abs(p); err == nil {
+			p = abs
+		}
+		return filepath.Clean(p)
+	}
+	own, folder := real(s.cfg.DataDir), real(root)
+	switch {
+	case folder == own || within(folder, own):
+		return errors.New("that folder is where Roxy keeps its own data (its database and caches): media cannot be read from there")
+	case within(own, folder):
+		return errors.New("the folder Roxy keeps its own data in is inside that folder: pick the folder that holds the media itself")
+	}
+	return nil
+}
 
 // within reports whether child is a folder below parent. A relative path that leaves the
 // parent is ".." or starts with "../"; a folder whose own name starts with two dots

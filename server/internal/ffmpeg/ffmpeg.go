@@ -258,10 +258,26 @@ func (f *FFmpeg) Probe(ctx context.Context, args ...string) ([]byte, error) {
 	// deadline on ctx it is stopped after ProbeLimit.
 	ctx, cancel := limited(ctx, ProbeLimit)
 	defer cancel()
-	return runBin(ctx, f.FFprobe, "", append([]string{"-protocol_whitelist", localProtocols}, args...)...)
+	return runBinMax(ctx, f.FFprobe, "", ProbeOutputMax, append([]string{"-protocol_whitelist", localProtocols}, args...)...)
 }
 
+// ProbeOutputMax is how much ffprobe may say about one file. What it says is the file's
+// streams and its tags, a few kilobytes; a tag can be made hundreds of megabytes long,
+// and all of it was read into memory (and then kept: a song's title). Past this the
+// file is not read at all.
+const ProbeOutputMax = 8 << 20
+
+// ErrTooMuchOutput: a program printed more than it was allowed to.
+var ErrTooMuchOutput = errors.New("printed more than is read")
+
 func runBin(ctx context.Context, bin, dir string, args ...string) ([]byte, error) {
+	return runBinMax(ctx, bin, dir, 0, args...)
+}
+
+// runBinMax is runBin that stops the program once it has printed max bytes (0: no limit).
+func runBinMax(ctx context.Context, bin, dir string, max int, args ...string) ([]byte, error) {
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.WaitDelay = waitDelay
 	if dir != "" {
@@ -270,8 +286,20 @@ func runBin(ctx context.Context, bin, dir string, args ...string) ([]byte, error
 	var stdout bytes.Buffer
 	stderr := &tailWriter{max: maxStderr}
 	cmd.Stdout = &stdout
+	var capped *capWriter
+	if max > 0 {
+		capped = &capWriter{max: max, full: stop}
+		cmd.Stdout = capped
+	}
 	cmd.Stderr = stderr
-	if err := cmd.Run(); err != nil {
+	err := cmd.Run()
+	if capped != nil {
+		if capped.over {
+			return nil, fmt.Errorf("%s: %w (%d MB)", filepath.Base(bin), ErrTooMuchOutput, max>>20)
+		}
+		stdout = capped.buf
+	}
+	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
 			return stdout.Bytes(), fmt.Errorf("%s: stopped after running too long: %s", filepath.Base(bin), tail(stderr.String(), 2000))
 		}

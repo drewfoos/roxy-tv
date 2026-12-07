@@ -185,13 +185,12 @@ func pickFolderArt(names []string, bases ...string) string {
 }
 
 // readPicture reads a picture file from a music folder, refusing one that is too large.
+// A pipe or a device with a picture's name is not one either (opening a pipe would
+// hold the scan for good).
 func readPicture(path string) ([]byte, error) {
-	fi, err := os.Stat(path)
-	if err != nil {
-		return nil, err
-	}
-	if fi.IsDir() || fi.Size() > maxArtBytes {
+	b, err := safefs.ReadRegular(path, maxArtBytes)
+	if errors.Is(err, safefs.ErrNotAFile) || errors.Is(err, safefs.ErrTooLarge) {
 		return nil, ErrNotAPicture
 	}
-	return os.ReadFile(path)
+	return b, err
 }

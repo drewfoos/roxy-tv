@@ -539,8 +539,20 @@ func TestMusicNeverLeavesItsFolders(t *testing.T) {
 		t.Fatalf("tracks: %+v", list.Tracks)
 	}
 	id := list.Tracks[0].ID
-	if rec := w.do("GET", "/v1/music/tracks/"+id+"/lyrics", w.aliceTok, nil); rec.Code != 403 || strings.Contains(rec.Body.String(), "secret") {
+	// The link is passed over (not read, and not the end of the look either: the song has no other lyrics, so none).
+	if rec := w.do("GET", "/v1/music/tracks/"+id+"/lyrics", w.aliceTok, nil); rec.Code != 404 || strings.Contains(rec.Body.String(), "secret") {
 		t.Errorf("lyrics through a link out of the folder: %d %s", rec.Code, rec.Body.String())
+	}
+	// With words of its own beside the link, the song still has them (a bad .lrc does not hide a good .txt).
+	txt := strings.TrimSuffix(song, ".mp3") + ".txt"
+	if err := os.WriteFile(txt, []byte("its own words\nand more"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if rec := w.do("GET", "/v1/music/tracks/"+id+"/lyrics", w.aliceTok, nil); rec.Code != 200 || !strings.Contains(rec.Body.String(), "its own words") || strings.Contains(rec.Body.String(), "secret") {
+		t.Errorf("the song's own lyrics beside a link out: %d %s", rec.Code, rec.Body.String())
+	}
+	if err := os.Remove(txt); err != nil {
+		t.Fatal(err)
 	}
 	// The row is pointed at the outside file.
 	if _, err := w.st.DB().Exec(`UPDATE music_tracks SET path = ? WHERE id = ?`, secret, id); err != nil {
@@ -548,6 +560,38 @@ func TestMusicNeverLeavesItsFolders(t *testing.T) {
 	}
 	if rec := w.do("GET", "/v1/music/tracks/"+id+"/stream", w.aliceTok, nil); rec.Code != 403 || strings.Contains(rec.Body.String(), "secret") {
 		t.Errorf("a file outside the music folders was served: %d %s", rec.Code, rec.Body.String())
+	}
+	if _, err := w.st.DB().Exec(`UPDATE music_tracks SET path = ? WHERE id = ?`, song, id); err != nil {
+		t.Fatal(err)
+	}
+	w.get("/v1/music/tracks/"+id+"/stream", w.aliceTok, 200, nil)
+}
+
+// The folder the server keeps its own data in is not a folder of media: not itself, not a
+// folder inside it, not a folder around it. Files are only read from inside the media
+// folders; with its own folder one of them the database is "among the media".
+func TestTheServersOwnFolderIsNotAMediaFolder(t *testing.T) {
+	w := newMusicWorld(t)
+	base := filepath.Dir(w.root) // holds "config" (the data), "Music" and "elsewhere"
+	data := filepath.Join(base, "config")
+	if err := os.MkdirAll(filepath.Join(data, "cache", "music"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linked := filepath.Join(w.outside, "looks-innocent")
+	if err := os.Symlink(data, linked); err != nil {
+		t.Fatal(err)
+	}
+	for name, path := range map[string]string{"the data folder": data, "a folder inside it": filepath.Join(data, "cache", "music"), "a folder around it": base, "a link to it": linked, "the root of everything": "/"} {
+		for _, route := range []string{"/v1/music/folders", "/v1/library/folders"} {
+			rec := w.do("POST", route, w.adminTok, map[string]string{"path": path, "name": "x", "kind": "movies"})
+			if rec.Code != 400 || !strings.Contains(rec.Body.String(), "own data") {
+				t.Errorf("%s as a folder of media (%s): %d %s", name, route, rec.Code, rec.Body.String())
+			}
+		}
+	}
+	// A folder that has nothing to do with it is taken as before.
+	if rec := w.do("POST", "/v1/music/folders", w.adminTok, map[string]string{"path": w.root}); rec.Code != 201 {
+		t.Errorf("an ordinary music folder: %d %s", rec.Code, rec.Body.String())
 	}
 }
 
