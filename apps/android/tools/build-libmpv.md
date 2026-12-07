@@ -1,23 +1,25 @@
 # Building libmpv-roxy (custom libmpv-android AAR)
 
-Output: `app/libs/libmpv-roxy-1.0.0-pl7.387-p4.aar` (22,727,212 bytes,
-sha256 `450479BDDCFADF7983063CFCA0D0A48A5CFB77C30A493DE8E36031D8869926B1`, built 2026-11-23 in the
+Output: `app/libs/libmpv-roxy-1.0.0-pl7.387-p5.aar` (22,733,107 bytes,
+sha256 `48D131E019E4EDE396340AD6090DF8144FAFFD3B8649A99EE5EEC97ACAAD52D6`, built 2026-12-07 in the
 container, see "Environment"), with Roxy's patches (see "Patches"). Earlier ones are listed under
 "History" at the end.
 
 It stands in for `dev.jdtech.mpv:libmpv:1.0.0`: same package `dev.jdtech.mpv`, and the MPVLib API is
-that one's plus `attachOsdSurface` / `detachOsdSurface` (wrapper.patch). Two pins changed:
+that one's plus `attachOsdSurface` / `detachOsdSurface` (wrapper.patch). Two pins changed, and one
+of FFmpeg's options:
 
 | dep        | 1.0.0    | roxy        | why |
 |------------|----------|-------------|-----|
 | libplacebo | 7.360.1  | **7.387.0** | GL sync-object leak fix c93aa134 (vo=gpu-next purple/frozen after 15-20 min), AV1 film-grain GLES fix a701ba4 |
 | libass     | 0.17.4   | **0.17.5**  | latest release |
+| FFmpeg, option | every muxer off | **`--enable-muxer=spdif`** | mpv wraps AC3 and DTS for a soundbar ("passthrough", `audio-spdif`) with FFmpeg's S/PDIF muxer. Without the muxer mpv's passthrough decoder fails on its first packet and says nothing: no sound output is opened, and the file's start never ends (a spinner for good). So it was in every library up to p4, and in `dev.jdtech.mpv:libmpv:1.0.0` itself. |
 
 ## Patches
 `tools/libmpv-patches/<dep>/*.patch` are applied to the dependency's sources by the build's own
 `patch.sh` (copied to `buildscripts/patches/` first). Two more are applied to libmpv-android itself:
-`recipe.patch`, the change to its build scripts (the pins above and the ABI list, the same text as
-in "Steps" below), and `wrapper.patch`, an addition to its JNI wrapper. `LibmpvPatchTest` checks the
+`recipe.patch`, the change to its build scripts (the pins and the FFmpeg option above and the ABI
+list, the same text as in "Steps" below), and `wrapper.patch`, an addition to its JNI wrapper. `LibmpvPatchTest` checks the
 shipped AAR for each patch. To change one: edit the sources under
 `~/build/libmpv/libmpv-android/buildscripts/deps/<dep>`, write `git diff` over the patch file, and
 build (the build resets the sources and applies the files).
@@ -88,6 +90,16 @@ git apply <<'PATCH'
  v_dav1d=1.5.3
  v_ffmpeg=8.1
  v_mpv=0.41.0
+--- a/buildscripts/scripts/ffmpeg.sh
++++ b/buildscripts/scripts/ffmpeg.sh
+@@ -31,6 +31,7 @@ cpuflags=
+ 	--disable-static --enable-shared --enable-{gpl,version3} \
+ 	--disable-{stripping,doc,programs} \
+ 	--disable-{muxers,encoders,devices,filters} \
++	--enable-muxer=spdif \
+ 	--disable-v4l2-m2m
+ 
+ make -j$cores
 --- a/libmpv/build.gradle.kts
 +++ b/libmpv/build.gradle.kts
 @@ -15,6 +15,9 @@ android {
@@ -119,7 +131,7 @@ plus ~5 min of downloads.
 ## Copy to the app and verify
 ```powershell
 Copy-Item \wsl.localhost\<distro>\home\<you>\build\libmpv-android\libmpv\build\outputs\aar\libmpv-release.aar `
-  <repo>\apps\android\app\libs\libmpv-roxy-1.0.0-pl7.387-p4.aar
+  <repo>\apps\android\app\libs\libmpv-roxy-1.0.0-pl7.387-p5.aar
 ```
 ```sh
 unzip -q libmpv-release.aar -d x
@@ -155,3 +167,9 @@ more.
   ABIs, every library): the same exported and imported symbols and the same needed libraries, but
   for what the patches add (`av_gettime_relative` in libavcodec, `ANativeWindow_lock` /
   `ANativeWindow_unlockAndPost` in libmpv, the two JNI functions in libplayer).
+- 2026-12-07, `...-p5.aar` (22,733,107 bytes, sha256
+  `48D131E019E4EDE396340AD6090DF8144FAFFD3B8649A99EE5EEC97ACAAD52D6`): FFmpeg built with its S/PDIF
+  muxer (see the table at the top); only FFmpeg was rebuilt (`./build.sh --arch <abi> -n ffmpeg` for
+  both, then `./build.sh -n`), `libmpv.so`, `libplayer.so` and `classes.jar` are p4's byte for byte.
+  App 0.6.67. Found when an episode with a Dolby Digital track would not start on a television
+  with a soundbar: every library before this one could pass nothing through.

@@ -186,7 +186,10 @@ APK can be sideloaded on the owner's Android phone meanwhile.
   4 Mb/s, 480p 1.5 Mb/s (taller-than-source hidden; downloads stay Original); seeks
   outside the buffer restart the stream. Audio keeps 5.1 where it can; the TV app sends
   Dolby/DTS untouched to a soundbar on HDMI ARC when one is found (Settings -> Soundbar
-  passthrough, Auto / Off; **not yet tried on the TV**). **Docker** image fixed and tested
+  passthrough, Auto / Off; tried on a television on 2026-12-07: its audio system takes raw
+  Dolby/DTS only, not the IEC 61937 stream the player sends, so the app finds that out
+  and decodes there; passing through to such a television needs a raw mode in mpv's
+  Android sound output). **Docker** image fixed and tested
   (WSL2 + Docker 29, NVENC in the container); the dev server now runs in WSL because Smart
   App Control blocks fresh Windows builds (`deploy/wsl-firewall.ps1` opens 8096 in WSL's
   Hyper-V firewall).

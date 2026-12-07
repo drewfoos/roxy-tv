@@ -212,7 +212,7 @@ fun PhoneAccount(bottomInset: Dp, onOpenDownloads: () -> Unit = {}, onLinkTv: ()
                 Divider()
                 SwitchRow(null, "Native HDR", settings.hdrNative) { save(settings.copy(hdrNative = it)) }
                 Divider()
-                val found = remember { AudioPassthrough.detect(context) }
+                val found = remember { AudioPassthrough.look(context) }
                 val passLabels = listOf("auto" to AudioPassthrough.autoLabel(found), "off" to "Off (always decode here)")
                 SettingRow(null, "Soundbar passthrough", passLabels.first { it.first == settings.passthrough }.second) {
                     pick = Pick("Soundbar passthrough", passLabels.map { it.second }, passLabels.first { it.first == settings.passthrough }.second) { picked ->

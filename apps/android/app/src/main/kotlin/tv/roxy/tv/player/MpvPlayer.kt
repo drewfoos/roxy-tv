@@ -35,16 +35,9 @@ class MpvPlayer(
 ) : SurfaceHolder.Callback, MPVLib.EventObserver, MPVLib.LogObserver {
 
     companion object {
-        /** "<output>|<codec>" pairs whose passthrough hung the audio output in this run. */
-        private val brokenSpdif: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
-        private const val BROKEN_KEY = "passthroughFailed"
-
         /** Forget the codecs passthrough failed on, for every sound output (the setting was touched). */
-        fun resetPassthroughMemory(context: Context) {
-            brokenSpdif.clear()
-            val prefs = context.getSharedPreferences("audio", Context.MODE_PRIVATE)
-            prefs.edit().apply { prefs.all.keys.filter { it.startsWith(BROKEN_KEY) }.forEach { remove(it) } }.apply()
-        }
+        fun resetPassthroughMemory(context: Context) =
+            PassthroughMemory.forgetAll(context.getSharedPreferences("audio", Context.MODE_PRIVATE))
 
         /** The mpv `hwdec` value for a setting: "auto" = zero-copy MediaCodec, copy mode as the fallback. */
         fun mpvHwdec(setting: String): String = when (setting) {
@@ -186,19 +179,16 @@ class MpvPlayer(
         "video-params/gamma" to MPVLib.MpvFormat.MPV_FORMAT_STRING,
     )
 
-    private val audioPrefs = context.getSharedPreferences("audio", Context.MODE_PRIVATE)
-    private val brokenKey = BROKEN_KEY + (if (options.outputKey.isNotEmpty()) "|" + options.outputKey else "")
-
-    private fun isBroken(codec: String): Boolean =
-        "${options.outputKey}|$codec" in brokenSpdif || codec in (audioPrefs.getStringSet(brokenKey, emptySet()) ?: emptySet())
+    /** The codecs passthrough failed on, on this sound output. */
+    private val passthroughMemory = PassthroughMemory.of(context, options.outputKey)
 
     /**
-     * Passthrough codecs for this player: the setting's list minus any that already hung
-     * this sound output (see [watchPassthrough]); `adb shell setprop debug.roxy.spdif
+     * Passthrough codecs for this player: the setting's list minus any that already failed
+     * on this sound output (see [watchPassthrough]); `adb shell setprop debug.roxy.spdif
      * ac3,dts` (or `none`) overrides it for bench tests.
      */
     private var spdif: List<String> = sysprop("debug.roxy.spdif")?.let { if (it == "none") emptyList() else it.split(',') }
-        ?: options.spdif.filter { !isBroken(it) }
+        ?: options.spdif.filter { !passthroughMemory.failed(it) }
 
     private fun sysprop(name: String): String? = runCatching {
         Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, name) as String
@@ -1077,11 +1067,12 @@ class MpvPlayer(
     }
 
     /**
-     * Safety net: some TVs never finish opening a passthrough audio output for a format
-     * (the budget TV with a soundbar on E-AC3). mpv then waits on the audio clock and the picture
-     * stays black. If the position hasn't moved after 6 s of the player actually trying
-     * to play (time paused by the viewer, buffering or seeking does not count), that codec
-     * is decoded here from then on, for this sound output, and the file reopens where it was.
+     * Safety net: a passthrough that cannot be set up, or a sound output that takes the
+     * format and never plays it. mpv then waits for sound and the picture stays black. If
+     * the position has not moved though the player had what it needed to play (the rule is
+     * [PassthroughWatch]'s: a viewer's pause and the network do not count, a start that
+     * never ends does), that codec is decoded here from then on, for this sound output,
+     * and the file reopens where it was.
      */
     private fun watchPassthrough() {
         stopPassthroughWatch()
@@ -1093,10 +1084,17 @@ class MpvPlayer(
         val r = object : Runnable {
             override fun run() {
                 if (destroyed || passthroughWatch !== w) return
-                when (val v = w.poll(dbl("time-pos"), pausedFlag || cacheFlag || seekingFlag)) {
+                val now = PassthroughWatch.Now(
+                    pos = dbl("time-pos"), paused = pausedFlag, buffering = cacheFlag, starting = seekingFlag,
+                    readAhead = dbl("demuxer-cache-duration"), readDone = bool("demuxer-cache-idle") == true,
+                )
+                when (val v = w.poll(now)) {
                     PassthroughWatch.Verdict.Wait -> main.postDelayed(this, PassthroughWatch.POLL_MS)
                     PassthroughWatch.Verdict.Done -> {}
-                    is PassthroughWatch.Verdict.Failed -> passthroughFailed(w, codec, v.at)
+                    is PassthroughWatch.Verdict.Failed -> {
+                        Timber.w("passthrough watch: %s; at the end %s", w.counted(), now)
+                        passthroughFailed(w, codec, v.at)
+                    }
                 }
             }
         }
@@ -1107,9 +1105,8 @@ class MpvPlayer(
     private fun passthroughFailed(w: PassthroughWatch, codec: String, at: Double) {
         Timber.w("passthrough of %s did not start (pos %.1f); decoding it on the TV instead", codec, at)
         passthroughWatch = null; watchdog = null
-        brokenSpdif += "${options.outputKey}|$codec"
         // Remembered for this sound output, so later plays decode it at once.
-        audioPrefs.edit().putStringSet(brokenKey, (audioPrefs.getStringSet(brokenKey, emptySet()).orEmpty() + codec)).apply()
+        passthroughMemory.remember(codec)
         spdif = spdif - codec
         mpv.setPropertyString("audio-spdif", spdif.joinToString(","))
         // The session reopens it as one of its reloads; replaced behind its back, the old

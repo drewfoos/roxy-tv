@@ -1,0 +1,50 @@
+package tv.roxy.tv.player
+
+import android.media.AudioFormat
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import tv.roxy.tv.player.AudioPassthrough.Found
+
+/** What is passed through to a soundbar, from what the device says of its sound outputs. */
+class AudioPassthroughTest {
+    private val ac3 = AudioFormat.ENCODING_AC3
+    private val dts = AudioFormat.ENCODING_DTS
+    private val pcm = AudioFormat.ENCODING_PCM_16BIT
+    private fun names(advertised: Set<Int>, carrier: Boolean, direct: Set<Int> = emptySet()) =
+        AudioPassthrough.passable(advertised, carrier) { it.encoding in direct }.map { it.mpv }
+
+    // The living-room television, 2026-12-07: its soundbar lists Dolby Digital and DTS, and
+    // its audio system has outputs for those raw formats only. The player's stream
+    // (IEC 61937) was refused when opened (AudioFlinger -38), the player's own way back to
+    // decoding stalled, and every such episode began with nine seconds of spinner.
+    @Test fun withoutAnIec61937OutputNothingIsPassedThrough() {
+        assertEquals(emptyList<String>(), names(setOf(pcm, ac3, dts), carrier = false))
+        assertEquals("nor on the audio system's word about the raw formats", emptyList<String>(),
+            names(emptySet(), carrier = false, direct = setOf(ac3, dts)))
+    }
+
+    @Test fun withOneWhatTheSoundbarListsIsPassedThrough() {
+        assertEquals(listOf("ac3", "dts"), names(setOf(pcm, ac3, dts, AudioFormat.ENCODING_IEC61937), carrier = true))
+        assertEquals(listOf("ac3"), names(setOf(pcm, ac3), carrier = true))
+        assertEquals("a list without them is the soundbar's answer", emptyList<String>(), names(setOf(pcm), carrier = true, direct = setOf(ac3, dts)))
+    }
+
+    // E-AC3, TrueHD and DTS-HD are never offered: the player's sound output cannot carry them.
+    @Test fun onlyWhatThePlayerCanCarryIsOffered() {
+        val all = setOf(pcm, ac3, dts, AudioFormat.ENCODING_E_AC3, AudioFormat.ENCODING_DOLBY_TRUEHD, AudioFormat.ENCODING_DTS_HD)
+        assertEquals(listOf("ac3", "dts"), names(all, carrier = true))
+    }
+
+    @Test fun anOutputThatListsNothingIsAskedFormatByFormat() {
+        assertEquals(listOf("dts"), names(emptySet(), carrier = true, direct = setOf(dts)))
+        assertEquals(emptyList<String>(), names(emptySet(), carrier = true))
+    }
+
+    @Test fun theSettingSaysWhatAutoComesTo() {
+        val both = AudioPassthrough.candidates
+        assertEquals("Auto (no soundbar found)", AudioPassthrough.autoLabel(Found(soundbar = false, carrier = false, formats = emptyList())))
+        assertEquals("Auto (not possible on this device)", AudioPassthrough.autoLabel(Found(soundbar = true, carrier = false, formats = emptyList())))
+        assertEquals("Auto (nothing the soundbar takes)", AudioPassthrough.autoLabel(Found(soundbar = true, carrier = true, formats = emptyList())))
+        assertEquals("Auto (Dolby Digital, DTS)", AudioPassthrough.autoLabel(Found(soundbar = true, carrier = true, formats = both)))
+    }
+}

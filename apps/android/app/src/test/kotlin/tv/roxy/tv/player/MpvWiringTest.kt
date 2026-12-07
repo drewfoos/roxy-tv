@@ -28,6 +28,23 @@ class MpvWiringTest {
         assertTrue("loadPending cancels the passthrough watch", "stopPassthroughWatch()" in body("private fun loadPending()"))
     }
 
+    // The watch can only catch a start that never ends if it is told of the start and of
+    // what is read ahead; told "held" for every start, it was blind (0.5.0 to 0.6.66).
+    @Test fun thePassthroughWatchIsToldOfTheStartAndOfWhatIsRead() {
+        val b = body("private fun watchPassthrough()")
+        assertTrue("the start", "starting = seekingFlag" in b)
+        assertTrue("the viewer's pause", "paused = pausedFlag" in b)
+        assertTrue("mpv waiting for the network", "buffering = cacheFlag" in b)
+        assertTrue("seconds read ahead", "readAhead = dbl(\"demuxer-cache-duration\")" in b)
+        assertTrue("the reader is done", "readDone = bool(\"demuxer-cache-idle\") == true" in b)
+    }
+
+    @Test fun aPassthroughFailureIsRememberedForTheSoundOutput() {
+        assertTrue("passthroughMemory.remember(codec)" in body("private fun passthroughFailed("))
+        assertTrue("the codecs tried are those that have not failed on this output",
+            "options.spdif.filter { !passthroughMemory.failed(it) }" in src)
+    }
+
     @Test fun thePassthroughReloadGoesThroughTheListener() {
         val b = body("private fun passthroughFailed(")
         val asked = b.indexOf("onPassthroughFailed")

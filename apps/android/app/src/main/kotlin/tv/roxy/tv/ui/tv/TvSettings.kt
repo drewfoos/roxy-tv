@@ -81,7 +81,7 @@ fun TvSettings(onSwitchProfile: () -> Unit, onLoggedOut: () -> Unit) {
 
     val langs = remember { Languages.all.take(16) }
     val langOptions = remember(langs) { langs.map { it.iso3 to it.name } }
-    val passthroughFound = remember { AudioPassthrough.detect(context) }
+    val passthroughFound = remember { AudioPassthrough.look(context) }
     val quality = remember { QualityOption.Presets.map { it.key to it.label } }
 
     val preferences = listOf(
