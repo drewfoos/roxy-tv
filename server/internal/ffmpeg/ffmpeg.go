@@ -132,12 +132,40 @@ func (f *FFmpeg) RunMax(ctx context.Context, max int, args ...string) ([]byte, e
 // known tricks, but a different ffmpeg (ROXY_FFMPEG_PATH) might not.
 const localProtocols = "file,pipe"
 
-// LocalInputs puts -protocol_whitelist file,pipe before every -i in an ffmpeg command.
+// MediaFormats is what a library's file, or a subtitle file beside one, may be read as:
+// the containers video comes in (the kinds the scan takes, by what ffmpeg calls them),
+// and the two kinds of subtitle file that are converted (SAMI, MicroDVD; a .mks is
+// Matroska).
+//
+// Left to itself ffmpeg decides what a file is by looking inside it, whatever it is
+// called, and some of what it knows are not media but scripts that name other files to
+// read. A two-line "film.mkv" ("ffconcat version 1.0", "file data.nfo") was read as a
+// film whose picture is the file data.nfo drawn as a text screen; with data.nfo a link
+// out of the library, anybody signed in could play that film and read the file off the
+// picture. The script itself is an ordinary file in the library and passes every check
+// of its path. Playlists (HLS, DASH), raw samples and text screens are not on the list,
+// so none of them is ever what a library's file is read as.
+const MediaFormats = "matroska,mov,avi,mpegts,mpeg,mpegvideo,m4v,h264,hevc,asf,asf_o,wtv,flv,live_flv,ogg,rm,nsv,dv," +
+	"sami,microdvd"
+
+// LocalInputs puts, before every -i in an ffmpeg command, what the input may be opened
+// through (-protocol_whitelist file,pipe) and what it may be read as (-format_whitelist
+// MediaFormats). An input whose caller says itself what it is keeps the caller's word: a
+// list of its own (a song's, in the music code) or a format it names (-f: the test
+// pictures ffmpeg draws itself).
 func LocalInputs(args []string) []string {
-	out := make([]string, 0, len(args)+4)
+	out := make([]string, 0, len(args)+8)
+	named := false // since the last input: the caller named what the next one is
 	for _, a := range args {
-		if a == "-i" {
+		switch a {
+		case "-format_whitelist", "-f":
+			named = true
+		case "-i":
 			out = append(out, "-protocol_whitelist", localProtocols)
+			if !named {
+				out = append(out, "-format_whitelist", MediaFormats)
+			}
+			named = false
 		}
 		out = append(out, a)
 	}
@@ -266,7 +294,23 @@ func (f *FFmpeg) Probe(ctx context.Context, args ...string) ([]byte, error) {
 	// deadline on ctx it is stopped after ProbeLimit.
 	ctx, cancel := limited(ctx, ProbeLimit)
 	defer cancel()
-	return runBinMax(ctx, f.FFprobe, "", ProbeOutputMax, append([]string{"-protocol_whitelist", localProtocols}, args...)...)
+	return runBinMax(ctx, f.FFprobe, "", ProbeOutputMax, probeArgs(args)...)
+}
+
+// probeArgs is ffprobe's command for one file: opened from disk only, and read only as
+// one of MediaFormats unless the caller gave a list of its own (see LocalInputs).
+func probeArgs(args []string) []string {
+	out := []string{"-protocol_whitelist", localProtocols}
+	named := false
+	for _, a := range args {
+		if a == "-format_whitelist" || a == "-f" {
+			named = true
+		}
+	}
+	if !named {
+		out = append(out, "-format_whitelist", MediaFormats)
+	}
+	return append(out, args...)
 }
 
 // ProbeOutputMax is how much ffprobe may say about one file. What it says is the file's

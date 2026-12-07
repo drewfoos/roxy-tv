@@ -213,8 +213,12 @@ func TestRealAlbumLoudnessIsThatOfTheAlbumAsOneFile(t *testing.T) {
 
 	// The album as ffmpeg measures it: the three files joined into one.
 	var whole loudnessReader
-	err := ff.RunLines(ctx, whole.line, "-hide_banner", "-nostats", "-v", "info", "-i", files[0], "-i", files[1], "-i", files[2],
-		"-filter_complex", "[0:a][1:a][2:a]concat=n=3:v=0:a=1,ebur128=peak=true:framelog=info", "-f", "null", "-")
+	args := []string{"-hide_banner", "-nostats", "-v", "info"}
+	for _, f := range files {
+		args = append(args, songInput(f)...) // songs, handed over as the server hands them
+	}
+	args = append(args, "-filter_complex", "[0:a][1:a][2:a]concat=n=3:v=0:a=1,ebur128=peak=true:framelog=info", "-f", "null", "-")
+	err := ff.RunLines(ctx, whole.line, args...)
 	if err != nil {
 		t.Fatal(err)
 	}
