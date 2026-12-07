@@ -19,6 +19,7 @@ import (
 	"github.com/roxy-media/roxy/server/internal/config"
 	"github.com/roxy-media/roxy/server/internal/model"
 	"github.com/roxy-media/roxy/server/internal/store"
+	"github.com/roxy-media/roxy/server/internal/trakt"
 )
 
 // A stand-in for Trakt, answering as its published contract says: one show (TMDB 4242),
@@ -30,6 +31,7 @@ type fakeTrakt struct {
 	status  int             // answer comment calls with this instead, when set
 	retry   string
 	goodKey string
+	wait    chan struct{} // when set, comment calls are held until it is closed
 }
 
 func (f *fakeTrakt) calls(prefix string) int {
@@ -47,8 +49,11 @@ func (f *fakeTrakt) calls(prefix string) int {
 func (f *fakeTrakt) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.asked = append(f.asked, r.URL.RequestURI())
-	status, retry := f.status, f.retry
+	status, retry, wait := f.status, f.retry, f.wait
 	f.mu.Unlock()
+	if wait != nil && strings.Contains(r.URL.Path, "/comments") {
+		<-wait
+	}
 	if r.Header.Get("trakt-api-key") != f.goodKey || r.Header.Get("trakt-api-version") != "2" {
 		w.WriteHeader(403)
 		return
@@ -88,6 +93,7 @@ type commentsWorld struct {
 	user  *model.User
 	admin *model.User
 	scope string
+	ctx   context.Context // the requests' own context, when a test wants one (a caller who has left)
 }
 
 func newCommentsWorld(t *testing.T, key string) *commentsWorld {
@@ -152,6 +158,9 @@ func (w *commentsWorld) call(t *testing.T, as *model.User, method string, handle
 		rd = bytes.NewReader(nil)
 	}
 	req := httptest.NewRequest(method, url, rd)
+	if w.ctx != nil {
+		req = req.WithContext(w.ctx)
+	}
 	rc := chi.NewRouteContext()
 	rc.URLParams.Add("id", id)
 	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rc))
@@ -163,13 +172,15 @@ func (w *commentsWorld) call(t *testing.T, as *model.User, method string, handle
 
 func (w *commentsWorld) comments(t *testing.T, id, query string) commentsJSON {
 	t.Helper()
-	code, body := w.call(t, w.user, http.MethodGet, w.s.itemComments, "/v1/items/"+id+"/comments"+query, id, nil)
-	if code != 200 {
-		t.Fatalf("comments of %s: %d %s", id, code, body)
-	}
+	return w.commentsAs(t, w.user, id, query)
+}
+
+func (w *commentsWorld) commentsAs(t *testing.T, as *model.User, id, query string) commentsJSON {
+	t.Helper()
+	code, body := w.call(t, as, http.MethodGet, w.s.itemComments, "/v1/items/"+id+"/comments"+query, id, nil)
 	var out commentsJSON
-	if err := json.Unmarshal(body, &out); err != nil {
-		t.Fatal(err)
+	if err := json.Unmarshal(body, &out); err != nil || code != 200 {
+		t.Errorf("comments of %s: %d %s (%v)", id, code, body, err)
 	}
 	return out
 }
@@ -300,10 +311,7 @@ func TestTraktsRefusalsAreSaidAndNotRepeated(t *testing.T) {
 	if len(w.trakt.asked) != before {
 		t.Errorf("Trakt was asked during the pause it asked for: %v", w.trakt.asked[before:])
 	}
-	w.s.comments.mu.Lock()
-	w.s.comments.quiet = time.Time{}
-	w.s.comments.pages = nil
-	w.s.comments.mu.Unlock()
+	w.s.comments.forget()
 	w.trakt.status = 502
 	if out := w.comments(t, "e3", ""); out.Problem != "down" {
 		t.Errorf("502: %+v", out)
@@ -361,6 +369,15 @@ func TestTheTraktKeyIsTheOwners(t *testing.T) {
 	}
 	if code, _ := w.call(t, w.user, http.MethodGet, w.s.traktSettingsGet, "/v1/settings/trakt", "", nil); code != 403 {
 		t.Errorf("somebody who is not an admin read the setting: %d", code)
+	}
+	// Only something shaped like a client id is kept, or sent anywhere.
+	for _, odd := range []string{"short", "a key with spaces", "a-key\r\nX-Evil: 1", strings.Repeat("k", 201)} {
+		if code, body := put(w.admin, odd); code != 400 || !strings.Contains(body, "trakt_key") || !strings.Contains(body, "not a Trakt Client ID") {
+			t.Errorf("%q was taken for a key: %d %s", odd, code, body)
+		}
+	}
+	if n := w.trakt.calls("/"); n != 0 {
+		t.Errorf("Trakt was asked %d times about things that are not keys", n)
 	}
 	if code, body := put(w.admin, "wrong-key"); code != 400 || !strings.Contains(body, "trakt_key") {
 		t.Errorf("a key Trakt refuses: %d %s", code, body)
@@ -423,5 +440,233 @@ func TestTheLoginSaysWhetherCommentsAreOn(t *testing.T) {
 	}
 	if n := w.trakt.calls("/"); n != 0 {
 		t.Errorf("Trakt was asked %d times to answer who the login is", n)
+	}
+	// Turned off again (the key is emptied, the setting stays): not on.
+	if err := w.st.SetSetting(context.Background(), "trakt", TraktSettings{}); err != nil {
+		t.Fatal(err)
+	}
+	if on() {
+		t.Error("comments are said to be on with the key taken away")
+	}
+}
+
+// However much is asked for, only so much goes out to Trakt in a window, for one account
+// and in all: no client, broken or unkind, can get the owner's key limited. What is
+// refused is not sent, and is not kept as if it were Trakt's answer.
+func TestOnlySoMuchIsAskedOfTraktInAWindow(t *testing.T) {
+	w := newCommentsWorld(t, "good-key")
+	w.s.comments.budget, w.s.comments.budgetUser = 5, 3
+	if out := w.comments(t, "e3", ""); len(out.Comments) != 3 { // the show's place, then the page: 2
+		t.Fatalf("the first page: %+v", out)
+	}
+	if out := w.comments(t, "e3", "?sort=newest"); out.Problem != "" { // 3
+		t.Errorf("the account's third ask: %+v", out)
+	}
+	if out := w.comments(t, "e3", "?sort=oldest"); out.Problem != "busy" || len(out.Comments) != 0 {
+		t.Errorf("the account's fourth ask: %+v", out)
+	}
+	if n := w.trakt.calls("/"); n != 3 {
+		t.Errorf("Trakt was asked %d times, the account's budget is 3", n)
+	}
+	if out := w.comments(t, "e3", ""); len(out.Comments) != 3 || out.Problem != "" {
+		t.Errorf("what is kept is not served while the budget is used up: %+v", out)
+	}
+	// Somebody else still has theirs, up to what the window allows in all.
+	if out := w.commentsAs(t, w.admin, "e3", "?sort=oldest"); out.Problem != "" { // 4
+		t.Errorf("another account: %+v", out)
+	}
+	if out := w.commentsAs(t, w.admin, "e3", "?sort=replies"); out.Problem != "" { // 5
+		t.Errorf("another account, again: %+v", out)
+	}
+	if out := w.commentsAs(t, w.admin, "e3", "?page=2"); out.Problem != "busy" {
+		t.Errorf("the sixth ask of the window: %+v", out)
+	}
+	if n := w.trakt.calls("/"); n != 5 {
+		t.Errorf("Trakt was asked %d times, the window's budget is 5", n)
+	}
+	// The refusal was the server's own, not Trakt's: with room again the page is asked for.
+	w.s.comments.mu.Lock()
+	w.s.comments.sent = nil
+	w.s.comments.mu.Unlock()
+	if out := w.commentsAs(t, w.admin, "e3", "?page=2"); out.Problem != "" {
+		t.Errorf("with room again: %+v", out)
+	}
+	if n := w.trakt.calls("/"); n != 6 {
+		t.Errorf("Trakt was asked %d times in the end, want 6", n)
+	}
+}
+
+// The budget is for a window that moves, and the server's ceiling is far under Trakt's
+// own (500 requests in five minutes for a key at one address).
+func TestTheBudgetIsForAWindowThatMoves(t *testing.T) {
+	b := &commentBoard{budget: 2, budgetUser: 2}
+	t0 := time.Now()
+	if !b.spend("u", t0) || !b.spend("u", t0.Add(time.Minute)) {
+		t.Fatal("the first two were refused")
+	}
+	if b.spend("u", t0.Add(2*time.Minute)) {
+		t.Error("a third went out inside the window")
+	}
+	if !b.spend("u", t0.Add(traktWindow)) {
+		t.Error("the first one's place was not given back when the window had passed")
+	}
+	if b.spend("u", t0.Add(traktWindow+time.Second)) {
+		t.Error("and one more went out straight after")
+	}
+	if traktWindow != 5*time.Minute || traktBudget > 250 || traktBudgetUser >= traktBudget {
+		t.Errorf("the ceiling is %d (one account %d) in %s: Trakt allows 500 in 5 minutes, and the server is to stay at half of it or less", traktBudget, traktBudgetUser, traktWindow)
+	}
+	d := &commentBoard{}
+	for i := 0; i < traktBudgetUser; i++ {
+		if !d.spend("u", t0) {
+			t.Fatalf("ask %d of an account was refused", i+1)
+		}
+	}
+	if d.spend("u", t0) {
+		t.Error("an account went over its budget")
+	}
+}
+
+// Several people opening the same episode at the same moment are one ask.
+func TestTheSamePageAskedForAtOnceIsOneAsk(t *testing.T) {
+	w := newCommentsWorld(t, "good-key")
+	w.comments(t, "e3", "?sort=newest") // (the show's place is known from here on)
+	const likes = "/shows/7001/seasons/1/episodes/3/comments/likes"
+	gate := make(chan struct{})
+	w.trakt.mu.Lock()
+	w.trakt.wait = gate
+	w.trakt.mu.Unlock()
+	outs := make([]commentsJSON, 6)
+	var wg sync.WaitGroup
+	for i := range outs {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			outs[i] = w.comments(t, "e3", "")
+		}(i)
+	}
+	for end := time.Now().Add(5 * time.Second); w.trakt.calls(likes) == 0 && time.Now().Before(end); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(150 * time.Millisecond) // the others have had their chance to ask too
+	close(gate)
+	wg.Wait()
+	if n := w.trakt.calls(likes); n != 1 {
+		t.Errorf("Trakt was asked %d times for one page", n)
+	}
+	for i, out := range outs {
+		if len(out.Comments) != 3 || out.Problem != "" {
+			t.Errorf("reader %d got %+v", i, out)
+		}
+	}
+}
+
+// After Trakt fails to answer it is left alone for a while, for every page; what was
+// read before is still served.
+func TestTraktIsLeftAloneAfterItFails(t *testing.T) {
+	w := newCommentsWorld(t, "good-key")
+	if out := w.comments(t, "e3", ""); len(out.Comments) != 3 {
+		t.Fatalf("the first page: %+v", out)
+	}
+	w.trakt.status = 502
+	if out := w.comments(t, "e3", "?sort=newest"); out.Problem != "down" {
+		t.Errorf("502: %+v", out)
+	}
+	n := w.trakt.calls("/")
+	w.trakt.status = 0
+	if out := w.comments(t, "e3", "?sort=oldest"); out.Problem != "down" {
+		t.Errorf("another page while Trakt is left alone: %+v", out)
+	}
+	code, body := w.call(t, w.user, http.MethodGet, w.s.commentReplies, "/v1/comments/8/replies", "8", nil)
+	if code != 200 || !strings.Contains(string(body), `"problem":"down"`) {
+		t.Errorf("replies while Trakt is left alone: %d %s", code, body)
+	}
+	if got := w.trakt.calls("/"); got != n {
+		t.Errorf("Trakt was asked %d more times while it was to be left alone", got-n)
+	}
+	if out := w.comments(t, "e3", ""); len(out.Comments) != 3 || out.Problem != "" {
+		t.Errorf("what was read before is not served: %+v", out)
+	}
+}
+
+// A key Trakt refuses is not tried again with every page: not until the owner enters a
+// key again, and then at once.
+func TestARefusedKeyIsNotTriedAgainUntilTheOwnerEntersOne(t *testing.T) {
+	w := newCommentsWorld(t, "a-key-trakt-deleted")
+	if out := w.comments(t, "e3", ""); out.Problem != "key" {
+		t.Fatalf("a key Trakt refuses: %+v", out)
+	}
+	n := w.trakt.calls("/")
+	for _, id := range []string{"e3", "e4"} {
+		if out := w.comments(t, id, "?sort=newest"); out.Problem != "key" {
+			t.Errorf("%s after the refusal: %+v", id, out)
+		}
+	}
+	if got := w.trakt.calls("/"); got != n {
+		t.Errorf("the refused key was sent %d more times", got-n)
+	}
+	if code, body := w.call(t, w.admin, http.MethodPut, w.s.traktSettingsPut, "/v1/settings/trakt", "", TraktSettings{ClientID: "good-key"}); code != 200 {
+		t.Fatalf("entering a key: %d %s", code, body)
+	}
+	if out := w.comments(t, "e3", ""); len(out.Comments) != 3 || out.Problem != "" {
+		t.Errorf("with the new key: %+v", out)
+	}
+}
+
+// Somebody leaving the page while Trakt is being asked does not end the ask (its answer
+// is kept for the next reader), and is not taken for Trakt failing.
+func TestAnAskOutlivesTheRequestThatBeganIt(t *testing.T) {
+	w := newCommentsWorld(t, "good-key")
+	w.comments(t, "e3", "?sort=newest") // (the show's place is known from here on)
+	const likes = "/shows/7001/seasons/1/episodes/3/comments/likes"
+	gate := make(chan struct{})
+	w.trakt.mu.Lock()
+	w.trakt.wait = gate
+	w.trakt.mu.Unlock()
+	leaving, leave := context.WithCancel(context.Background())
+	w.ctx = leaving
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w.call(t, w.user, http.MethodGet, w.s.itemComments, "/v1/items/e3/comments", "e3", nil)
+	}()
+	for end := time.Now().Add(5 * time.Second); w.trakt.calls(likes) == 0 && time.Now().Before(end); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	leave() // the reader goes while Trakt is still answering
+	time.Sleep(50 * time.Millisecond)
+	close(gate)
+	<-done
+	w.ctx = nil
+	if why := w.s.comments.held(time.Now()); why != "" {
+		t.Errorf("Trakt is left alone (%s) because a reader left", why)
+	}
+	if out := w.comments(t, "e3", ""); len(out.Comments) != 3 || out.Problem != "" {
+		t.Errorf("the next reader: %+v", out)
+	}
+	if n := w.trakt.calls(likes); n != 1 {
+		t.Errorf("the answer was not kept: Trakt was asked %d times for the page", n)
+	}
+}
+
+// An episode Trakt does not have is not asked about again all day long.
+func TestWhatIsKeptIsKeptAsLongAsItsKindLasts(t *testing.T) {
+	b := &commentBoard{}
+	t0 := time.Now()
+	b.put("found", commentPage{at: t0, page: trakt.Page{Pages: 1}})
+	b.put("missing", commentPage{at: t0, page: trakt.Page{Pages: -1}})
+	b.put("failed", commentPage{at: t0, problem: "down"})
+	kept := func(key string, after time.Duration) bool { _, ok := b.get(key, t0.Add(after)); return ok }
+	for _, c := range []struct {
+		key   string
+		still time.Duration
+		gone  time.Duration
+	}{{"failed", 59 * time.Second, 61 * time.Second}, {"found", 29 * time.Minute, 31 * time.Minute}, {"missing", 5 * time.Hour, 7 * time.Hour}} {
+		if !kept(c.key, c.still) {
+			t.Errorf("%s was dropped after %s", c.key, c.still)
+		}
+		if kept(c.key, c.gone) {
+			t.Errorf("%s was still kept after %s", c.key, c.gone)
+		}
 	}
 }

@@ -32,19 +32,40 @@ var ErrNotFound = errors.New("trakt: not found")
 // ErrKey: Trakt refused the key (wrong, deleted after 30 days without use, or blocked).
 var ErrKey = errors.New("trakt: the API key was refused")
 
-// RateLimited: Trakt answered 429. RetryAfter is what it asked for (0: it did not say).
-type RateLimited struct{ RetryAfter time.Duration }
+// RateLimited: Trakt answered 429. RetryAfter is what it asked for (0: it did not say);
+// Limit is its X-Ratelimit header (which limit, of how many, until when), for the log.
+type RateLimited struct {
+	RetryAfter time.Duration
+	Limit      string
+}
 
 func (e *RateLimited) Error() string {
 	return fmt.Sprintf("trakt: too many requests, try again in %s", e.RetryAfter.Round(time.Second))
 }
 
-// Client talks to Trakt with one API key.
+// Client talks to Trakt with one API key. The key goes out in a header of each request
+// to Trakt and nowhere else: it is in no address, no error and no log line.
 type Client struct {
 	key   string
 	base  string
 	agent string
 	hc    *http.Client
+	gate  func(context.Context) error
+}
+
+// ValidKey reports whether key has the form of a Trakt client id: letters, digits and
+// "-", "_", "." only, 8 to 200 of them. Anything else is not sent anywhere.
+func ValidKey(key string) bool {
+	if len(key) < 8 || len(key) > 200 {
+		return false
+	}
+	for _, r := range key {
+		ok := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.'
+		if !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // New makes a client for key (a Trakt client id). agent names this program to Trakt
@@ -61,6 +82,15 @@ func New(key, agent string) *Client {
 func (c *Client) At(base string) *Client {
 	c2 := *c
 	c2.base = strings.TrimRight(base, "/")
+	return &c2
+}
+
+// Gated returns the client with a gate before every request: when gate returns an error,
+// nothing is sent and that error is the call's. It is how a caller keeps count of what
+// goes out to Trakt, and stops when that is enough.
+func (c *Client) Gated(gate func(context.Context) error) *Client {
+	c2 := *c
+	c2.gate = gate
 	return &c2
 }
 
@@ -182,8 +212,13 @@ func paging(page, limit int) url.Values {
 }
 
 func (c *Client) get(ctx context.Context, path string, q url.Values, out any) (Page, error) {
-	if !c.Enabled() {
+	if !c.Enabled() || !ValidKey(c.key) {
 		return Page{}, ErrKey
+	}
+	if c.gate != nil {
+		if err := c.gate(ctx); err != nil {
+			return Page{}, err
+		}
 	}
 	u := c.base + path
 	if len(q) > 0 {
@@ -209,7 +244,11 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, out any) (P
 		return Page{}, ErrKey
 	case resp.StatusCode == http.StatusTooManyRequests:
 		after, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
-		return Page{}, &RateLimited{RetryAfter: time.Duration(after) * time.Second}
+		limit := resp.Header.Get("X-Ratelimit")
+		if len(limit) > 300 {
+			limit = limit[:300]
+		}
+		return Page{}, &RateLimited{RetryAfter: time.Duration(after) * time.Second, Limit: limit}
 	case resp.StatusCode != http.StatusOK:
 		return Page{}, fmt.Errorf("trakt: answered %d", resp.StatusCode)
 	}
