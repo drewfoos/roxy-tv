@@ -45,23 +45,40 @@ const notices = () => Array.from(host.querySelectorAll('.notice')).map((n) => n.
 describe('Trakt', () => {
   const section = () => Array.from(host.querySelectorAll('.notice')).map((n) => n.textContent ?? '').find((n) => /^Comments are/.test(n))
   const button = (label: RegExp) => Array.from(host.querySelectorAll('button')).find((b) => label.test(b.textContent ?? ''))
+  // (the third key on the page: its show/hide button names it)
+  const type = async (value: string) => {
+    const input = host.querySelector('button[aria-label="Show Trakt Client ID"]')?.parentElement?.querySelector('input') as HTMLInputElement
+    expect(input).toBeTruthy()
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
 
   it('says comments are off, and what a key brings', async () => {
     await open()
     expect(section()).toMatch(/^Comments are off\. With a key/)
     expect(host.textContent).toContain('Trakt sees the server\'s address and which episode it is, not who asked')
-    expect(button(/Turn comments off/)).toBeTruthy()
+    expect(host.textContent).toContain('Roxy uses Trakt but is not endorsed or certified by Trakt.')
+    // Nothing is typed and comments are off: there is nothing to save, and nothing to turn off.
+    expect(button(/Turn comments off/)).toBeUndefined()
+    expect((button(/Save Trakt key/) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('offers to turn comments off when they are on', async () => {
+    api.trakt.mockResolvedValue({ enabled: true })
+    await open()
+    expect(section()).toMatch(/^Comments are on/)
+    api.trakt.mockResolvedValue({ enabled: false })
+    await act(async () => button(/Turn comments off/)!.click())
+    await act(async () => {})
+    expect(api.saveTrakt).toHaveBeenCalledWith('')
+    expect(section()).toMatch(/^Comments are off/)
   })
 
   it('saves a key and says comments are on', async () => {
     await open()
-    // (the third key on the page: its show/hide button names it)
-    const input = host.querySelector('button[aria-label="Show Trakt Client ID"]')?.parentElement?.querySelector('input') as HTMLInputElement
-    expect(input).toBeTruthy()
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '  my-client-id ')
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-    })
+    await type('  my-client-id ')
     api.trakt.mockResolvedValue({ enabled: true })
     await act(async () => button(/Save Trakt key/)!.click())
     await act(async () => {})
@@ -73,8 +90,9 @@ describe('Trakt', () => {
 
   it('says so when Trakt refuses the key', async () => {
     await open()
+    await type('not-a-key')
     api.saveTrakt.mockRejectedValueOnce(new Error('Trakt refused this key.'))
-    await act(async () => button(/Turn comments off/)!.click())
+    await act(async () => button(/Save Trakt key/)!.click())
     await act(async () => {})
     expect(notices()).toContain('Trakt refused this key.')
   })

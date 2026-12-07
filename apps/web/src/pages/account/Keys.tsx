@@ -106,8 +106,9 @@ export function KeysPage() {
       </Field>
       {traktErr && <Notice kind="error">{traktErr}</Notice>}
       <div className="acc-actions">
-        <ActionButton onClick={saveTrakt} done="Saved">
-          {traktKey.trim() ? 'Save Trakt key' : 'Turn comments off'}
+        {/* With nothing typed there is one thing to do, and only when comments are on: turn them off. */}
+        <ActionButton onClick={saveTrakt} done="Saved" disabled={!traktKey.trim() && !trakt.data?.enabled}>
+          {!traktKey.trim() && trakt.data?.enabled ? 'Turn comments off' : 'Save Trakt key'}
         </ActionButton>
       </div>
     </section>
