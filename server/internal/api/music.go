@@ -144,14 +144,14 @@ func (s *Server) musicHome(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	counts, err := s.store.MusicCounts(ctx)
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	out := map[string]any{"counts": counts, "scanning": s.music.Status().Scanning}
 	if counts.Tracks > 0 {
 		added, err := s.recentlyAdded(ctx, p.ScopeID)
 		if err != nil {
-			writeError(w, 500, err.Error())
+			serverError(w, r, err)
 			return
 		}
 		out["recentlyAdded"] = added
@@ -161,7 +161,7 @@ func (s *Server) musicHome(w http.ResponseWriter, r *http.Request) {
 		} {
 			tracks, _, err := s.store.ListMusicTracks(ctx, p.ScopeID, q)
 			if err != nil {
-				writeError(w, 500, err.Error())
+				serverError(w, r, err)
 				return
 			}
 			out[name] = orEmptyTracks(tracks)
@@ -216,7 +216,7 @@ func (s *Server) musicTracks(w http.ResponseWriter, r *http.Request) {
 	}
 	tracks, total, err := s.store.ListMusicTracks(r.Context(), p.ScopeID, query)
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"total": total, "tracks": orEmptyTracks(tracks)})
@@ -230,7 +230,7 @@ func (s *Server) musicTrackFromURL(w http.ResponseWriter, r *http.Request) (*mod
 	}
 	t, err := s.store.GetMusicTrack(r.Context(), p.ScopeID, chi.URLParam(r, "id"))
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return nil, nil
 	}
 	if t == nil {
@@ -342,10 +342,12 @@ func (s *Server) musicStream(w http.ResponseWriter, r *http.Request) {
 	}
 	ctype, name := audioMime(t.Container, t.Codec), filepath.Base(t.Path)
 	var file *os.File
+	var validator string  // a converted copy's (see below); the file's own time and size otherwise
+	var changed time.Time // when what is sent last changed
 	if format := r.URL.Query().Get("format"); format != "" && format != "original" {
 		f, err := music.ParseAudioFormat(format, r.URL.Query().Get("bitrate"))
 		if err != nil {
-			writeError(w, 400, err.Error())
+			refuse(w, r, 400, err)
 			return
 		}
 		path, ok := mediaFile(w, t.Path)
@@ -363,7 +365,9 @@ func (s *Server) musicStream(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusTooManyRequests, "too many songs are being converted; try again in a moment")
 				return
 			}
-			slog.Warn("music: conversion failed", "track", t.ID, "format", f.Codec, "err", err)
+			if !errors.Is(err, music.ErrCannotConvert) { // said once, when it was tried
+				slog.Warn("music: conversion failed", "track", t.ID, "format", f.Codec, "err", err)
+			}
 			writeError(w, 500, "this song could not be converted")
 			return
 		}
@@ -374,6 +378,14 @@ func (s *Server) musicStream(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 404, "file missing on disk")
 			return
 		}
+		// What the copy is known by, to a player that asks "the same as before?" or for a
+		// range of what it has part of: the copy's name (the song as its file is, the
+		// format, the bitrate) and the song file's own time. The copy's time on disk is
+		// when it was last USED (that is how the oldest are picked to go), so it changed
+		// with every request, and a player that asked for the rest of a song it had half
+		// of was sent the whole song again.
+		validator = strings.TrimSuffix(filepath.Base(converted), filepath.Ext(converted))
+		changed = time.Unix(0, t.Mtime)
 	} else {
 		// The song's own file: opened and then checked, so that what is sent is what was
 		// checked (see safefs.OpenMedia).
@@ -386,15 +398,18 @@ func (s *Server) musicStream(w http.ResponseWriter, r *http.Request) {
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	w.Header().Set("Content-Type", ctype)
 	w.Header().Set("Accept-Ranges", "bytes")
-	w.Header().Set("ETag", fmt.Sprintf(`"%x-%x"`, fi.ModTime().UnixNano(), fi.Size()))
+	if validator == "" {
+		validator, changed = fmt.Sprintf("%x-%x", fi.ModTime().UnixNano(), fi.Size()), fi.ModTime()
+	}
+	w.Header().Set("ETag", `"`+validator+`"`)
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	w.Header().Set("Content-Disposition", contentDisposition("inline", name))
-	http.ServeContent(w, r, name, fi.ModTime(), f)
+	http.ServeContent(w, r, name, changed, f)
 }
 
 // songClient names who a song's conversion is for: the person. A video's conversion is
@@ -463,7 +478,7 @@ func (s *Server) musicPlayed(w http.ResponseWriter, r *http.Request) {
 	// The time as the player gave it tells this report from another, whatever it was kept as.
 	counted, err := s.store.RecordMusicPlay(r.Context(), p.ScopeID, t.ID, at, max(b.At, 0))
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	count := t.PlayCount
@@ -488,7 +503,7 @@ func (s *Server) musicArtists(w http.ResponseWriter, r *http.Request) {
 		Limit: queryInt(r, "limit", 0), Offset: queryInt(r, "offset", 0),
 	})
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"total": total, "artists": orEmptyArtists(artists)})
@@ -504,7 +519,7 @@ func (s *Server) musicArtist(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	a, err := s.store.GetMusicArtist(ctx, p.ScopeID, chi.URLParam(r, "id"))
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	if a == nil || a.TrackCount == 0 {
@@ -513,12 +528,12 @@ func (s *Server) musicArtist(w http.ResponseWriter, r *http.Request) {
 	}
 	tracks, _, err := s.store.ListMusicTracks(ctx, p.ScopeID, store.MusicTrackQuery{ArtistID: a.ID, Sort: "plays"})
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	albums, _, err := s.store.ListMusicAlbums(ctx, p.ScopeID, store.MusicAlbumQuery{ArtistID: a.ID, Sort: "year"})
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"artist": a, "tracks": orEmptyTracks(tracks), "albums": orEmptyAlbums(albums)})
@@ -536,7 +551,7 @@ func (s *Server) musicAlbums(w http.ResponseWriter, r *http.Request) {
 		Sort: q.Get("sort"), Limit: queryInt(r, "limit", 0), Offset: queryInt(r, "offset", 0),
 	})
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"total": total, "albums": orEmptyAlbums(albums)})
@@ -551,7 +566,7 @@ func (s *Server) musicAlbum(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	a, err := s.store.GetMusicAlbum(ctx, p.ScopeID, chi.URLParam(r, "id"))
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	if a == nil {
@@ -560,7 +575,7 @@ func (s *Server) musicAlbum(w http.ResponseWriter, r *http.Request) {
 	}
 	tracks, _, err := s.store.ListMusicTracks(ctx, p.ScopeID, store.MusicTrackQuery{AlbumID: a.ID, Sort: "album"})
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"album": a, "tracks": orEmptyTracks(tracks)})
@@ -581,17 +596,17 @@ func (s *Server) musicSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	artists, _, err := s.store.ListMusicArtists(ctx, p.ScopeID, store.MusicArtistQuery{Search: q, Guests: true, Limit: 12})
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	albums, _, err := s.store.ListMusicAlbums(ctx, p.ScopeID, store.MusicAlbumQuery{Search: q, Limit: 12})
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	tracks, _, err := s.store.ListMusicTracks(ctx, p.ScopeID, store.MusicTrackQuery{Search: q, Sort: "plays", Limit: 50})
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"artists": orEmptyArtists(artists), "albums": orEmptyAlbums(albums), "tracks": orEmptyTracks(tracks)})
@@ -630,7 +645,7 @@ func (s *Server) musicArt(w http.ResponseWriter, r *http.Request) {
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	ctype := "image/jpeg"
@@ -767,7 +782,7 @@ func (s *Server) musicFavorite(w http.ResponseWriter, r *http.Request) {
 	kind, id := chi.URLParam(r, "kind"), chi.URLParam(r, "id")
 	ok, err := s.store.MusicExists(r.Context(), kind, id)
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	if !ok {
@@ -775,7 +790,7 @@ func (s *Server) musicFavorite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.SetMusicFavorite(r.Context(), p.ScopeID, kind, id, r.Method == http.MethodPost); err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -790,12 +805,12 @@ func (s *Server) musicFolders(w http.ResponseWriter, r *http.Request) {
 	}
 	folders, err := s.store.MusicFolders(r.Context())
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	counts, err := s.store.MusicFolderTrackCounts(r.Context())
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	type out struct {
@@ -825,7 +840,7 @@ func (s *Server) musicAddFolder(w http.ResponseWriter, r *http.Request) {
 	}
 	root, err := s.checkNewMusicRoot(r.Context(), b.Path)
 	if err != nil {
-		writeError(w, 400, err.Error())
+		refuse(w, r, 400, err)
 		return
 	}
 	f := &model.MusicFolder{Name: strings.TrimSpace(b.Name), Root: root}
@@ -833,7 +848,7 @@ func (s *Server) musicAddFolder(w http.ResponseWriter, r *http.Request) {
 		f.Name = filepath.Base(root)
 	}
 	if err := s.store.CreateMusicFolder(r.Context(), f); err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	_ = s.store.SetRootRemoved(r.Context(), root, false)
@@ -856,7 +871,7 @@ func (s *Server) musicRemoveFolder(w http.ResponseWriter, r *http.Request) {
 	}
 	f, err := s.store.GetMusicFolder(r.Context(), id)
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	if f == nil {
@@ -864,7 +879,7 @@ func (s *Server) musicRemoveFolder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.DeleteMusicFolder(r.Context(), id); err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	// Remembered, so that ROXY_MUSIC_ROOTS does not bring it back at the next start.
@@ -927,6 +942,9 @@ func (s *Server) checkNewMusicRoot(ctx context.Context, path string) (string, er
 	}
 	if _, err := os.ReadDir(root); err != nil {
 		return "", errors.New("the server can't read that folder: " + friendlyFSError(err))
+	}
+	if err := notSystemFolder(root); err != nil {
+		return "", err
 	}
 	if err := s.notOwnFolder(root); err != nil {
 		return "", err

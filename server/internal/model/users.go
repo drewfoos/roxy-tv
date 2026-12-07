@@ -80,4 +80,8 @@ type Principal struct {
 	// for those callers: they may do nothing a device login may). "Now playing" uses it to
 	// tell whose stream this is.
 	MediaDevice string
+	// MediaCookie is set when the caller came in with the browser's media cookie alone:
+	// it may only read what a page loads by itself (pictures, a song), and only on the
+	// routes the server names for that. MediaDevice says which sign-in it belongs to.
+	MediaCookie bool
 }

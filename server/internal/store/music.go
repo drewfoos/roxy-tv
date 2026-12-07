@@ -538,7 +538,11 @@ const musicTrackCols = `t.id, t.title, t.artist, t.artist_id, COALESCE(t.album_i
 	t.duration_ms, t.container, t.codec, t.bitrate, t.sample_rate, t.bit_depth, t.channels, t.size,
 	CASE WHEN t.art <> '' THEN t.art ELSE COALESCE(al.art, '') END,
 	CASE WHEN t.lyrics <> '' THEN t.lyrics WHEN t.lyrics_online <> '' THEN 'online' ELSE '' END, t.gain_track, t.gain_album, t.added_at, t.path, t.mtime,
-	t.loudness, t.true_peak, al.loudness, al.true_peak,
+	-- A file replaced since it was measured keeps its loudness until it is measured again
+	-- (the same song from another file: the old figure is a far better guess than none).
+	-- Its length it does not keep: a length is taken on trust for what is loaded into
+	-- memory, and what was measured was another file.
+	t.loudness, t.true_peak, al.loudness, al.true_peak, CASE WHEN t.loudness_mtime = t.mtime THEN t.measured_ms END,
 	COALESCE(u.is_favorite, 0), COALESCE(u.play_count, 0), u.last_played_at`
 
 const musicTrackFrom = ` FROM music_tracks t
@@ -549,13 +553,17 @@ const musicTrackFrom = ` FROM music_tracks t
 func scanMusicTrack(rows interface{ Scan(...any) error }) (model.MusicTrack, error) {
 	var t model.MusicTrack
 	var gt, ga, loud, peak, albumLoud, albumPeak sql.NullFloat64
+	var measured sql.NullInt64
 	var added string
 	var last sql.NullString
 	var fav int
 	if err := rows.Scan(&t.ID, &t.Title, &t.Artist, &t.ArtistID, &t.AlbumID, &t.Album, &t.AlbumArtist, &t.Disc, &t.Track, &t.Year,
 		&t.DurationMs, &t.Container, &t.Codec, &t.Bitrate, &t.SampleRate, &t.BitDepth, &t.Channels, &t.Size,
-		&t.Art, &t.Lyrics, &gt, &ga, &added, &t.Path, &t.Mtime, &loud, &peak, &albumLoud, &albumPeak, &fav, &t.PlayCount, &last); err != nil {
+		&t.Art, &t.Lyrics, &gt, &ga, &added, &t.Path, &t.Mtime, &loud, &peak, &albumLoud, &albumPeak, &measured, &fav, &t.PlayCount, &last); err != nil {
 		return t, err
+	}
+	if measured.Valid && measured.Int64 > 0 {
+		t.MeasuredMs = &measured.Int64
 	}
 	if loud.Valid {
 		t.Loudness = &loud.Float64
@@ -1034,7 +1042,7 @@ const MusicLoudnessMaxTries = 3
 
 // musicToMeasure: files that are there, not measured as they are now (or measured before
 // their blocks were kept), and not given up on.
-const musicToMeasure = `missing_since IS NULL AND (loudness_mtime <> mtime OR loudness_blocks IS NULL) AND loudness_tries < ?`
+const musicToMeasure = `missing_since IS NULL AND (loudness_mtime <> mtime OR loudness_blocks IS NULL OR measured_ms IS NULL) AND loudness_tries < ?`
 
 // MusicTracksToMeasure lists the tracks whose loudness has to be measured, the ones that
 // came in last first. All of them at once: a pass goes down the list one time, however
@@ -1059,11 +1067,13 @@ func (s *Store) MusicTracksToMeasure(ctx context.Context) ([]MusicUnmeasured, er
 // SetMusicLoudness records a measurement for the file as it was at mtime: its loudness,
 // its true peak and how loud its blocks are (music.Blocks, packed). A file that changed
 // meanwhile keeps being listed for measuring.
-func (s *Store) SetMusicLoudness(ctx context.Context, id string, mtime int64, lufs, peak float64, blocks []byte) error {
+// measuredMs is how long the sound that was measured is (music.Loudness.Milliseconds):
+// the file's real length, which its header only states.
+func (s *Store) SetMusicLoudness(ctx context.Context, id string, mtime int64, lufs, peak float64, blocks []byte, measuredMs int64) error {
 	if blocks == nil {
 		blocks = []byte{} // measured, with no blocks (shorter than one): not "never measured"
 	}
-	_, err := s.db.ExecContext(ctx, `UPDATE music_tracks SET loudness = ?, true_peak = ?, loudness_blocks = ?, loudness_mtime = ?, loudness_tries = 0 WHERE id = ?`, lufs, peak, blocks, mtime, id)
+	_, err := s.db.ExecContext(ctx, `UPDATE music_tracks SET loudness = ?, true_peak = ?, loudness_blocks = ?, measured_ms = ?, loudness_mtime = ?, loudness_tries = 0 WHERE id = ?`, lufs, peak, blocks, measuredMs, mtime, id)
 	return err
 }
 

@@ -13,12 +13,19 @@ the Sonarr / Radarr webhooks all use this API.
 |---|---|---|
 | POST | `/v1/auth/login` | `{username, password, client, device, deviceId, version}` -> `{token, user: {id, name, isAdmin}, deviceId}` |
 | GET | `/v1/auth/me` | `{id, name, isAdmin}` or `{apiKey: true, isAdmin: true}`. When the server knows more than one address of its own (`ROXY_ADVERTISE_URL`, plus `ROXY_OTHER_URLS` or the list saved under *Server addresses* below), also `addresses` (every URL this server answers at) and `serverId`: the app uses whichever address answers with that id |
-| POST | `/v1/auth/logout` | revokes the calling device token, clears the session cookie, 204 |
-| POST | `/v1/auth/cookie` | sets `roxy_token` (HttpOnly, SameSite=Strict, a year) carrying the caller's device token, 204; for Roxy Web, whose `<img>` and `<video>` cannot send a header |
+| POST | `/v1/auth/logout` | revokes the calling device token, clears the media cookie, 204 |
+| POST | `/v1/auth/cookie` | sets the media cookie `roxy_media` (HttpOnly, SameSite=Strict, Path=/v1, a year), 204; for Roxy Web, whose `<img>` and `<audio>` cannot send a header. Needs a device token: an API key, a media token or the cookie itself gets 403 / 401 |
 
-- The cookie is honoured for **GET and HEAD only** (posters, video, subtitles, fonts). Anything
-  that changes state still needs the Bearer header, so a page on another site cannot act
-  through the cookie. API keys and media tokens are never put in it.
+- The cookie is **not the token**: its value is signed for the sign-in it was asked by and is
+  refused as a Bearer token. It opens these routes and no other, for **GET and HEAD**:
+  `/v1/items/{id}/images/{type}`, `/v1/me/profiles/{id}/avatar`,
+  `/v1/sources/{id}/trickplay/{n}`, `/v1/music/art/{hash}`, `/v1/music/tracks/{id}/stream`.
+  Everything else, and every change, needs the Bearer header (a video's address carries a
+  media token, `?mt=`). It ends when its device is signed out. Why: a browser sends a cookie
+  to every port of its host, so it must not be worth a whole account (docs/SECURITY.md).
+- A failure of the server's own is `500 {"error": "...", "ref": "<8 hex>"}`: the text names the
+  reference and nothing of what failed, which is in the server's log under `ref=`.
+- A caller with 64 requests already under way gets `429` with `Retry-After` for the next.
 
 - The token is an opaque 64-hex device token, stored hashed (SHA-256).
 - Send it as `Authorization: Bearer <token>`. Media URLs a player fetches on its own carry

@@ -38,7 +38,7 @@ func (s *Server) resume(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	items, err := s.store.ResumeItems(r.Context(), p.ScopeID, limit)
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	if items == nil {
@@ -58,7 +58,7 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	items, err := s.store.HistoryItems(r.Context(), p.ScopeID, limit)
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	if items == nil {
@@ -123,7 +123,7 @@ func (s *Server) progress(w http.ResponseWriter, r *http.Request) {
 	}
 	it, err := s.store.GetItemOrMoved(r.Context(), body.ItemID)
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	if it == nil {
@@ -160,7 +160,7 @@ func (s *Server) progress(w http.ResponseWriter, r *http.Request) {
 		applied, err = s.store.SetProgressMin(r.Context(), p.ScopeID, it.GUID, at, body.PositionMs, minMs, body.AudioIndex, body.SubtitleIndex)
 	}
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	switch {
@@ -338,7 +338,7 @@ func (s *Server) setFlag(w http.ResponseWriter, r *http.Request, set func(ctx co
 	}
 	it, err := s.store.GetItemOrMoved(r.Context(), chi.URLParam(r, "itemId"))
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	if it == nil {
@@ -346,12 +346,12 @@ func (s *Server) setFlag(w http.ResponseWriter, r *http.Request, set func(ctx co
 		return
 	}
 	if err := set(r.Context(), p.ScopeID, it, r.Method == http.MethodPost); err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	d, err := s.store.GetUserItemData(r.Context(), p.ScopeID, it.GUID)
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"itemId": it.ID, "userData": d.Native()})

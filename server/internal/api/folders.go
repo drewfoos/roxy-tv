@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -34,7 +35,7 @@ func (s *Server) listFolders(w http.ResponseWriter, r *http.Request) {
 	}
 	libs, err := s.store.LibraryInfos(r.Context())
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	type out struct {
@@ -68,7 +69,7 @@ func (s *Server) addFolder(w http.ResponseWriter, r *http.Request) {
 	}
 	root, err := s.checkNewRoot(r.Context(), b.Path)
 	if err != nil {
-		writeError(w, 400, err.Error())
+		refuse(w, r, 400, err)
 		return
 	}
 	kind := model.KindSeries
@@ -81,7 +82,7 @@ func (s *Server) addFolder(w http.ResponseWriter, r *http.Request) {
 	}
 	lib := &model.Library{Name: name, Kind: kind, Root: root, AnimeMode: b.Anime != nil && *b.Anime}
 	if err := s.store.CreateLibrary(r.Context(), lib); err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	_ = s.store.SetRootRemoved(r.Context(), root, false)
@@ -118,7 +119,7 @@ func (s *Server) updateFolder(w http.ResponseWriter, r *http.Request) {
 		lib.AnimeMode = *b.Anime
 	}
 	if err := s.store.UpdateLibrary(r.Context(), lib); err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	// A new type or anime setting changes how titles are matched: look them up again.
@@ -165,11 +166,11 @@ func (s *Server) removeFolder(w http.ResponseWriter, r *http.Request) {
 	// for its history to follow the files.
 	if err := s.store.RecordDeparturesUnder(r.Context(), lib.Root); err != nil {
 		slog.Warn("noting a removed library's files", "root", lib.Root, "err", err)
-		writeError(w, 500, "could not note this library's files, so nothing was removed: "+err.Error())
+		serverError(w, r, fmt.Errorf("could not note this library's files, so nothing was removed: %w", err))
 		return
 	}
 	if err := s.store.DeleteLibrary(r.Context(), lib.ID); err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	_ = s.store.SetRootRemoved(r.Context(), lib.Root, true)
@@ -298,6 +299,9 @@ func (s *Server) checkNewRoot(ctx context.Context, path string) (string, error) 
 	if _, err := os.ReadDir(root); err != nil {
 		return "", errors.New("the server can't read that folder: " + friendlyFSError(err))
 	}
+	if err := notSystemFolder(root); err != nil {
+		return "", err
+	}
 	if err := s.notOwnFolder(root); err != nil {
 		return "", err
 	}
@@ -345,6 +349,38 @@ func (s *Server) notOwnFolder(root string) error {
 		return errors.New("that folder is where Roxy keeps its own data (its database and caches): media cannot be read from there")
 	case within(own, folder):
 		return errors.New("the folder Roxy keeps its own data in is inside that folder: pick the folder that holds the media itself")
+	}
+	return nil
+}
+
+// ownedBySystem are the system's own folders: what the kernel shows of itself, the
+// machine's settings, and where its programs are. None of them is a place media is
+// kept, and the first few are not places at all: /proc and /sys are a view of the
+// running system (every process, its settings and its open files, as "folders" without
+// end), /dev is its devices.
+var ownedBySystem = []string{"/proc", "/sys", "/dev", "/run", "/boot", "/etc", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32",
+	"/usr/bin", "/usr/sbin", "/usr/lib", "/usr/lib32", "/usr/lib64", "/usr/libx32", "/usr/libexec"}
+
+// notSystemFolder refuses one of the system's own folders (or a folder in one, or a link
+// to one) as a folder of media. An admin of Roxy is not root on the machine: with /proc
+// or /etc as "media" the scanner walks the running system or its settings, and whatever
+// there has a media file's name is read and offered. Nothing of that is media.
+func notSystemFolder(root string) error {
+	real := root
+	if r, err := filepath.EvalSymlinks(root); err == nil {
+		real = r
+	}
+	real = filepath.Clean(real)
+	if real == string(filepath.Separator) {
+		return errors.New("that is the whole machine, not a folder of media: pick the folder that holds the media itself")
+	}
+	for _, sys := range ownedBySystem {
+		if real == sys || within(real, sys) {
+			return errors.New("that is one of the system's own folders (" + sys + "): media cannot be read from there")
+		}
+	}
+	if kind := kernelFilesystem(real); kind != "" {
+		return errors.New("that folder is not on a disk: it is the system's own view of itself (" + kind + "), and media cannot be read from there")
 	}
 	return nil
 }

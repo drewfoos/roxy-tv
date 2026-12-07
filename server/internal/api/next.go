@@ -35,7 +35,7 @@ func (s *Server) itemNext(w http.ResponseWriter, r *http.Request) {
 	}
 	eps, err := s.store.EpisodesOf(ctx, it.ID)
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	fillAvailability(eps)

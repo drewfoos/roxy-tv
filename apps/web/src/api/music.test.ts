@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clock, codecName, isHiRes, longDuration, music, qualityLabel, qualityMark } from './music'
+import { boundedLyrics, clock, codecName, isHiRes, longDuration, MAX_LYRIC_CHARS, MAX_LYRIC_LINES, music, qualityLabel, qualityMark } from './music'
 
 const file = (over: Partial<Parameters<typeof qualityLabel>[0]>) => ({ codec: 'mp3', container: 'mp3', lossless: false, ...over })
 
@@ -69,5 +69,39 @@ describe('addresses', () => {
   })
   it("builds a song's", () => {
     expect(music.streamUrl('a b')).toBe('/v1/music/tracks/a%20b/stream')
+  })
+})
+
+describe('lyrics as long as a page can draw', () => {
+  const lyrics = (n: number, text = 'la') => ({ source: 'lrc', synced: true, lines: Array.from({ length: n }, (_, i) => ({ ms: i * 1000, text })) })
+
+  it('leaves a song\'s lyrics as they are', () => {
+    const l = lyrics(80)
+    const out = boundedLyrics(l)
+    expect(out.lines).toEqual(l.lines)
+    expect(out.cut).toBeUndefined()
+    expect(out.source).toBe('lrc')
+  })
+
+  it('stops at the most lines drawn and says that it did', () => {
+    const out = boundedLyrics(lyrics(MAX_LYRIC_LINES + 500))
+    expect(out.lines).toHaveLength(MAX_LYRIC_LINES)
+    expect(out.cut).toBe(true)
+    expect(boundedLyrics(lyrics(MAX_LYRIC_LINES)).cut).toBeUndefined()
+  })
+
+  it('stops at the most text drawn, on a whole line', () => {
+    const line = 'x'.repeat(1000)
+    const out = boundedLyrics(lyrics(1000, line))
+    expect(out.lines.length).toBe(Math.floor(MAX_LYRIC_CHARS / 1000))
+    expect(out.lines.every((l) => l.text === line)).toBe(true)
+    expect(out.cut).toBe(true)
+  })
+
+  it('reads an answer that is not lyrics as none, without failing', () => {
+    expect(boundedLyrics({ source: 'x', synced: false } as never).lines).toEqual([])
+    expect(boundedLyrics({ source: 'x', synced: false, lines: 'no' } as never).lines).toEqual([])
+    const odd = boundedLyrics({ source: 'x', synced: true, lines: [{ ms: 'soon', text: 7 }, null, { ms: 5, text: 'ok' }] } as never)
+    expect(odd.lines).toEqual([{ ms: 0, text: '' }, { ms: 0, text: '' }, { ms: 5, text: 'ok' }])
   })
 })

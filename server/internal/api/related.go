@@ -37,7 +37,7 @@ func (s *Server) related(w http.ResponseWriter, r *http.Request) {
 	}
 	rels, err := s.store.RelationsFor(ctx, it.ID)
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	byProvider := map[string][]string{}
@@ -48,7 +48,7 @@ func (s *Server) related(w http.ResponseWriter, r *http.Request) {
 	for p, ids := range byProvider {
 		m, err := s.store.ItemsByProviderIDs(ctx, p, ids)
 		if err != nil {
-			writeError(w, 500, err.Error())
+			serverError(w, r, err)
 			return
 		}
 		for k, v := range m {

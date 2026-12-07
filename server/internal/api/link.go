@@ -272,7 +272,7 @@ func (s *Server) linkQR(w http.ResponseWriter, r *http.Request) {
 	}
 	png, err := qrcode.Encode(s.linkURL(r, e.code), qrcode.Medium, 320)
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	w.Header().Set("Content-Type", "image/png")
@@ -350,7 +350,7 @@ func (s *Server) linkApprove(w http.ResponseWriter, r *http.Request) {
 	d, token, err := s.authSvc.IssueToken(r.Context(), p.User, e.client)
 	if err != nil {
 		s.links.unclaim(e)
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	s.links.approve(e, token, p.User, d.ID)

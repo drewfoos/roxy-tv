@@ -12,9 +12,9 @@ import (
 // (a loop of list calls, a reconnect storm) gets 429s instead of starving playback.
 // Media bytes (/v1/stream, images, trickplay, attachments, music covers and songs) are
 // exempt: a player legitimately issues many range requests, and images are fetched in bursts.
-// Only reading them is: a path that merely looks like one (an image's upload, the list of
-// pictures a provider offers, which asks the provider) is limited like any call. What
-// costs an ffmpeg run has limits of its own (see conversions).
+// Only reading them is, and only the routes named in unmeteredRoutes (routes.go): which
+// route a request is for is the router's word, not the look of its path. What costs an
+// ffmpeg run has limits of its own (see conversions).
 //
 // Defaults: 20 requests/s sustained with a burst of 60 per client IP. A client is
 // identified by its remote IP (behind RealIP middleware) plus the bearer token when
@@ -103,22 +103,6 @@ func (rl *rateLimiter) sweep() {
 	}
 }
 
-func exemptFromRateLimit(method, path string) bool {
-	if method != http.MethodGet && method != http.MethodHead {
-		return false
-	}
-	if strings.HasSuffix(path, "/candidates") {
-		return false
-	}
-	return strings.HasPrefix(path, "/v1/stream/") || strings.HasPrefix(path, "/stream/") ||
-		strings.Contains(path, "/images/") || strings.Contains(path, "/trickplay") ||
-		strings.Contains(path, "/attachments/") || strings.Contains(path, "/subtitles/") ||
-		// Music: a page of tiles asks for a cover each (a hundred at once on a large
-		// screen), and a song is read in ranges like a film.
-		strings.HasPrefix(path, "/v1/music/art/") ||
-		(strings.HasPrefix(path, "/v1/music/tracks/") && strings.HasSuffix(path, "/stream"))
-}
-
 // humanWait: "30 seconds", "2 minutes".
 func humanWait(secs int) string {
 	if secs < 90 {
@@ -129,7 +113,7 @@ func humanWait(secs int) string {
 
 func (rl *rateLimiter) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if exemptFromRateLimit(r.Method, r.URL.Path) {
+		if unmeteredRoutes[routeOf(r)] {
 			next.ServeHTTP(w, r)
 			return
 		}

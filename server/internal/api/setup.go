@@ -29,7 +29,7 @@ var setupMu sync.Mutex
 func (s *Server) setupStatus(w http.ResponseWriter, r *http.Request) {
 	n, err := s.store.CountUsers(r.Context())
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{
@@ -63,11 +63,11 @@ func (s *Server) setupAdmin(w http.ResponseWriter, r *http.Request) {
 	}
 	name := strings.TrimSpace(b.Name)
 	if err := s.checkUserName(r, name, ""); err != nil {
-		writeError(w, 400, err.Error())
+		refuse(w, r, 400, err)
 		return
 	}
 	if err := auth.ValidateNewPassword(b.Password); err != nil {
-		writeError(w, 400, err.Error())
+		refuse(w, r, 400, err)
 		return
 	}
 	setupMu.Lock()
@@ -88,12 +88,12 @@ func (s *Server) setupAdmin(w http.ResponseWriter, r *http.Request) {
 	}
 	hash, err := auth.HashPassword(b.Password)
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	u := &model.User{ID: uuid.NewString(), Name: name, PasswordHash: hash, Role: model.RoleAdmin, IsAdmin: true}
 	if err := s.store.CreateUser(r.Context(), u); err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	s.setup.done()
@@ -105,7 +105,7 @@ func (s *Server) setupAdmin(w http.ResponseWriter, r *http.Request) {
 	ci := auth.ClientInfo{Client: client, Device: b.Device, DeviceID: b.DeviceID, Version: b.Version, Address: auth.RemoteIP(r)}
 	u2, d, token, err := s.authSvc.Login(r.Context(), name, b.Password, ci)
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"token": token, "user": userJSON(u2), "deviceId": d.ID})
@@ -146,12 +146,12 @@ func (s *Server) tmdbSettingsPut(w http.ResponseWriter, r *http.Request) {
 	t := s.meta.TMDBProvider()
 	if key != "" {
 		if err := checkTMDBKey(r.Context(), key); err != nil {
-			writeError(w, 400, err.Error())
+			refuse(w, r, 400, err)
 			return
 		}
 	}
 	if err := s.store.SetSetting(r.Context(), "tmdb_api_key", key); err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	if key != "" || s.cfg.TMDBAPIKey == "" {

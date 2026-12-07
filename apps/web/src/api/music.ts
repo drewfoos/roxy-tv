@@ -50,6 +50,12 @@ export interface MusicTrack {
   peak?: number
   albumLoudness?: number
   albumPeak?: number
+  /**
+   * How long the song really is, in milliseconds: what the server got out of the file
+   * when it measured it. `durationMs` is what the file states of itself, and a file can
+   * state anything. Absent until the file as it is has been measured.
+   */
+  measuredMs?: number
   favorite: boolean
   playCount: number
   lastPlayedAt?: string
@@ -108,6 +114,8 @@ export interface Lyrics {
   source: string
   synced: boolean
   lines: LyricLine[]
+  /** Not all of it is here: it was longer than is drawn (see boundedLyrics). */
+  cut?: boolean
 }
 
 export interface MusicFolder {
@@ -174,6 +182,29 @@ export interface TracksQuery {
 
 export type FavoriteKind = 'track' | 'album' | 'artist'
 
+/** The most lines of a song's lyrics that are drawn, and the most text (the server's own limits). */
+export const MAX_LYRIC_LINES = 5000
+export const MAX_LYRIC_CHARS = 256 * 1024
+
+/**
+ * Lyrics no longer than a page can draw: every line is an element, and a song's words
+ * are redrawn as it plays. The server bounds what it sends; this holds whatever answers
+ * (an older server did not). `cut` says something was left out.
+ */
+export function boundedLyrics(l: Lyrics): Lyrics {
+  const all = Array.isArray(l?.lines) ? l.lines : []
+  const lines: Lyrics['lines'] = []
+  let chars = 0
+  for (const line of all) {
+    if (lines.length >= MAX_LYRIC_LINES) break
+    const text = typeof line?.text === 'string' ? line.text : ''
+    if (chars + text.length > MAX_LYRIC_CHARS) break
+    chars += text.length
+    lines.push({ ms: Number.isFinite(line?.ms) ? line.ms : 0, text })
+  }
+  return lines.length === all.length ? { ...l, lines } : { ...l, lines, cut: true }
+}
+
 export const music = {
   home: () => get<MusicHome>('/v1/music'),
   tracks: (p: TracksQuery = {}) => get<{ total: number; tracks: MusicTrack[] }>('/v1/music/tracks' + q({ ...p })),
@@ -184,7 +215,7 @@ export const music = {
     get<{ total: number; albums: MusicAlbum[] }>('/v1/music/albums' + q({ ...p })),
   album: (id: string) => get<{ album: MusicAlbum; tracks: MusicTrack[] }>('/v1/music/albums/' + encodeURIComponent(id)),
   search: (query: string) => get<{ artists: MusicArtist[]; albums: MusicAlbum[]; tracks: MusicTrack[] }>('/v1/music/search' + q({ q: query })),
-  lyrics: (id: string) => get<Lyrics>('/v1/music/tracks/' + encodeURIComponent(id) + '/lyrics'),
+  lyrics: async (id: string) => boundedLyrics(await get<Lyrics>('/v1/music/tracks/' + encodeURIComponent(id) + '/lyrics')),
   /** A song's shape: how loud it is from its start to its end, in a few hundred levels from 0 to 255. */
   waveform: (id: string) => get<{ levels: number[] }>('/v1/music/tracks/' + encodeURIComponent(id) + '/waveform').then((r) => r.levels),
   favorite: (kind: FavoriteKind, id: string, on: boolean) => (on ? post<void> : del<void>)(`/v1/music/favorites/${kind}/${encodeURIComponent(id)}`),

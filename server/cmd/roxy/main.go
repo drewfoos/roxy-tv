@@ -37,6 +37,9 @@ import (
 )
 
 func main() {
+	// Started as the fence's helper, this program confines itself and becomes ffmpeg
+	// (see ffmpeg/fence.go): before anything else, and it does not come back.
+	ffmpeg.RunFenced()
 	if err := run(os.Args[1:]); err != nil {
 		slog.Error("fatal", "err", err)
 		os.Exit(1)
@@ -97,6 +100,15 @@ func run(args []string) error {
 	// Media is read-only to Roxy: writes and deletes are only allowed in the data folder.
 	safefs.Init(cfg.DataDir)
 	library.GuardMediaRoots(context.Background(), db, cfg.MediaRoots)
+	// From here on ffmpeg reads the media folders and writes in the cache, and nothing
+	// else of the server's (where the system can do that; it says which it is).
+	if cfg.FFmpegFence == "off" {
+		slog.Warn("ffmpeg is not fenced in: ROXY_FFMPEG_FENCE=off")
+	} else if self, err := os.Executable(); err != nil {
+		slog.Warn("ffmpeg is not fenced in: the server cannot find its own program", "err", err)
+	} else {
+		ffmpeg.EnableFence(ffmpeg.Fence{Helper: self, Cache: cfg.CacheDir(), Roots: safefs.MediaRoots}, ff.FFmpeg)
+	}
 	authSvc := auth.New(db)
 	if err := bootstrapAdmin(context.Background(), db, cfg); err != nil {
 		return err

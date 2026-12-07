@@ -47,6 +47,13 @@ func SetMediaRoots(roots []string) {
 	mu.Unlock()
 }
 
+// MediaRoots is the media folders as they are now.
+func MediaRoots() []string {
+	mu.RLock()
+	defer mu.RUnlock()
+	return append([]string(nil), mediaDirs...)
+}
+
 // Check returns nil when path may be written or deleted.
 func Check(path string) error {
 	abs, err := filepath.Abs(path)

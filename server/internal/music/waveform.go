@@ -45,6 +45,7 @@ type Waves struct {
 	sem     chan struct{} // files read at once
 	mu      sync.Mutex
 	running map[string]*waveRun
+	failed  *failures // files whose shape could not be made: not read again for a while
 }
 
 type waveRun struct {
@@ -55,7 +56,7 @@ type waveRun struct {
 
 // NewWaves keeps shapes in dir.
 func NewWaves(ff *ffmpeg.FFmpeg, dir string) *Waves {
-	w := &Waves{dir: dir, sem: make(chan struct{}, 2), running: map[string]*waveRun{}}
+	w := &Waves{dir: dir, sem: make(chan struct{}, 2), running: map[string]*waveRun{}, failed: newFailures(rememberFailures, 4096)}
 	w.levels = func(ctx context.Context, path string, bucket int) ([]float64, error) {
 		return waveLevels(ctx, ff, path, bucket)
 	}
@@ -64,7 +65,7 @@ func NewWaves(ff *ffmpeg.FFmpeg, dir string) *Waves {
 
 // NewWavesWith is NewWaves with the reading of a file replaced (for tests).
 func NewWavesWith(dir string, levels func(ctx context.Context, path string, bucket int) ([]float64, error)) *Waves {
-	return &Waves{dir: dir, sem: make(chan struct{}, 2), running: map[string]*waveRun{}, levels: levels}
+	return &Waves{dir: dir, sem: make(chan struct{}, 2), running: map[string]*waveRun{}, levels: levels, failed: newFailures(rememberFailures, 4096)}
 }
 
 var reWaveID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -208,6 +209,9 @@ func (w *Waves) Of(ctx context.Context, id, path string, size, mtime, durationMs
 	if b, err := os.ReadFile(file); err == nil && len(b) == WaveBuckets {
 		return b, nil
 	}
+	if w.failed.has(file) {
+		return nil, ErrNoWave // it could not be read a while ago, and it is the same file
+	}
 	w.mu.Lock()
 	run := w.running[file]
 	if run == nil {
@@ -241,6 +245,10 @@ func (w *Waves) make(id, path, file string, durationMs int64) ([]byte, error) {
 	}
 	db, err := w.levels(ctx, path, waveBucket(durationMs))
 	if err != nil || len(db) == 0 {
+		// The file was read and gave nothing: the same file gives nothing the next time
+		// either, and is not read again at every look at the song. (A wait for a turn
+		// that ran out, above, is nothing the file did.)
+		w.failed.add(file)
 		return nil, ErrNoWave
 	}
 	out := shapeWave(db, WaveBuckets)

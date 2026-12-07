@@ -23,7 +23,7 @@ func (s *Server) libraryManage(w http.ResponseWriter, r *http.Request) {
 	}
 	titles, err := s.store.LibraryTitles(r.Context())
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	if titles == nil {
@@ -107,7 +107,7 @@ func (s *Server) libraryRefresh(w http.ResponseWriter, r *http.Request) {
 	if body.All {
 		all, err := s.store.TopLevelItemIDs(r.Context())
 		if err != nil {
-			writeError(w, 500, err.Error())
+			serverError(w, r, err)
 			return
 		}
 		ids = all
@@ -164,7 +164,7 @@ func (s *Server) identifySearch(w http.ResponseWriter, r *http.Request) {
 	}
 	cands, err := s.meta.Search(r.Context(), it.Type, r.URL.Query().Get("provider"), q, year)
 	if err != nil {
-		writeError(w, 502, err.Error())
+		refuse(w, r, 502, err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"candidates": cands, "query": q})
@@ -188,7 +188,7 @@ func (s *Server) identifyApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.meta.Identify(r.Context(), it.ID, body.Provider, body.ID); err != nil {
-		writeError(w, 400, err.Error())
+		refuse(w, r, 400, err)
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
@@ -221,7 +221,7 @@ func (s *Server) editMetadata(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.EditItemMetadata(r.Context(), it.ID, m); err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	updated, _ := s.store.GetItem(r.Context(), it.ID)

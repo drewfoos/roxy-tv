@@ -22,12 +22,12 @@ func (s *Server) seriesSections(w http.ResponseWriter, r *http.Request) {
 	}
 	seasons, err := s.store.Children(ctx, series.ID, model.TypeSeason)
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	eps, err := s.store.EpisodesOf(ctx, series.ID)
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	byParent := map[string][]model.Item{}
@@ -77,7 +77,7 @@ func (s *Server) seriesSections(w http.ResponseWriter, r *http.Request) {
 	}
 	movies, err := s.relatedFilms(r, series)
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	if len(films) > 0 {

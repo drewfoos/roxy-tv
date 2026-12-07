@@ -52,8 +52,11 @@ jobs:
           go test -race -count=1 -v ./internal/trickplay ./internal/stills 2>&1 | tee -a "$RUNNER_TEMP/test.log"
           go test -race -count=1 -v -run 'TestAttachmentsExtractedByRealFFmpeg|TestLinkedChaptersOfARealFile|TestRealScriptsAreNotFilms|TestRealContainersAreStillRead' ./internal/probe 2>&1 | tee -a "$RUNNER_TEMP/test.log"
           go test -race -count=1 -v -run 'TestReal' ./internal/music 2>&1 | tee -a "$RUNNER_TEMP/test.log"
+          go test -race -count=1 -v ./internal/ffmpeg 2>&1 | tee -a "$RUNNER_TEMP/test.log"
         env:
           ROXY_REQUIRE_INTEGRATION: "1"
+          # The runner has Landlock: the fence around ffmpeg must go up, not be passed over.
+          ROXY_REQUIRE_FENCE: "1"
       - if: failure()
         run: grep -E -- '--- FAIL|_test\.go:[0-9]+:|DATA RACE|^panic:|^FAIL' "$RUNNER_TEMP/test.log" | head -40 | sed 's/^/::error::/'
 

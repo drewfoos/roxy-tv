@@ -175,14 +175,15 @@ func TestWavesAreReadOnceAndKept(t *testing.T) {
 	if _, err := os.Stat(kept[0]); err != nil {
 		t.Fatalf("song-1's shape went with song-2's: %v", err)
 	}
-	// A file that cannot be read: an error, nothing kept, and asked again it is tried again.
+	// A file that cannot be read: an error, nothing kept; asked again it is not read
+	// again (see TestAFileWithNoShapeIsNotReadAgain).
 	for i := 0; i < 2; i++ {
 		if _, err := w.Of(ctx, "song-3", "/m/broken.mp3", 1, 1, 200000); !errors.Is(err, ErrNoWave) {
 			t.Fatalf("a broken file: %v", err)
 		}
 	}
-	if n := reads.Load(); n != 6 {
-		t.Fatalf("%d readings, want 6 (the broken file twice)", n)
+	if n := reads.Load(); n != 5 {
+		t.Fatalf("%d readings, want 5 (the broken file once)", n)
 	}
 	if none, _ := filepath.Glob(filepath.Join(dir, "song-3-*")); len(none) != 0 {
 		t.Fatalf("kept for a broken file: %v", none)

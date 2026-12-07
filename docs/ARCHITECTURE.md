@@ -245,7 +245,8 @@ show a Skip button or skip automatically (a viewer preference).
   AniList-character avatars.
 - **Devices:** every sign-in is a device with its own opaque token
   (`Authorization: Bearer`), idle-expiring after 180 days and revocable from the app.
-  Roxy Web uses the same token in an HttpOnly session cookie.
+  For what a page loads by itself (pictures, a song) Roxy Web also has an HttpOnly
+  cookie, which is not the token and opens only those few routes (docs/SECURITY.md).
 - **TV sign-in:** the TV shows a code and a QR; a signed-in phone or browser approves it
   (`/v1/link/*`) and the TV receives its own device token.
 - **API keys** are only for the arr webhooks and ingest endpoints.

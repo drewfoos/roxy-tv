@@ -56,7 +56,7 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 	}
 	ev, err := s.hooks.Handle(r.Context(), source, body)
 	if err != nil {
-		writeError(w, 400, err.Error())
+		refuse(w, r, 400, err)
 		return
 	}
 	writeJSON(w, 200, ev)
@@ -70,7 +70,7 @@ func (s *Server) webhookEvents(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	events, err := s.store.ListWebhookEvents(r.Context(), limit)
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	if events == nil {
@@ -88,7 +88,7 @@ func (s *Server) listKeys(w http.ResponseWriter, r *http.Request) {
 	}
 	keys, err := s.store.ListAPIKeys(r.Context())
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	if keys == nil {
@@ -111,7 +111,7 @@ func (s *Server) createKey(w http.ResponseWriter, r *http.Request) {
 	}
 	k, err := s.authSvc.CreateAPIKey(r.Context(), strings.TrimSpace(body.Name))
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"id": k.ID, "name": k.Name, "token": k.Token, "createdAt": k.CreatedAt})
@@ -123,7 +123,7 @@ func (s *Server) deleteKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.DeleteAPIKeyByID(r.Context(), chi.URLParam(r, "id")); err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	w.WriteHeader(204)

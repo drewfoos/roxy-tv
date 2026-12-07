@@ -32,7 +32,7 @@ func (s *Server) getItemImage(w http.ResponseWriter, r *http.Request) {
 	}
 	img, err := s.store.GetItemImage(r.Context(), id, typ)
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	if img == nil && typ == "thumb" {
@@ -63,7 +63,7 @@ func (s *Server) writeImage(w http.ResponseWriter, r *http.Request, img *store.I
 			variant := filepath.Join(filepath.Dir(img.Path), fmt.Sprintf("%s.w%d.%s", typ, width, ext))
 			if !variantFresh(variant, img.Path) {
 				if err := resizeToFile(img.Path, variant, width); err != nil {
-					writeError(w, 500, "resize failed: "+err.Error())
+					serverError(w, r, fmt.Errorf("resizing a picture: %w", err))
 					return
 				}
 			}
@@ -78,7 +78,7 @@ func (s *Server) writeImage(w http.ResponseWriter, r *http.Request, img *store.I
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	// The original keeps whatever the provider sent (sniffed); variants are named by format.
@@ -171,7 +171,7 @@ func (s *Server) putItemImage(w http.ResponseWriter, r *http.Request) {
 	}
 	it, err := s.store.GetItemOrMoved(r.Context(), chi.URLParam(r, "id"))
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	if it == nil {
@@ -190,7 +190,7 @@ func (s *Server) putItemImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.meta.SetImage(r.Context(), it.ID, typ, body.URL); err != nil {
-		writeError(w, 502, err.Error())
+		refuse(w, r, 502, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -204,7 +204,7 @@ func (s *Server) refreshItem(w http.ResponseWriter, r *http.Request) {
 	}
 	it, err := s.store.GetItemOrMoved(r.Context(), chi.URLParam(r, "id"))
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	if it == nil {

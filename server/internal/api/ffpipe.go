@@ -2,9 +2,10 @@ package api
 
 import (
 	"context"
+	"fmt"
+	"github.com/roxy-media/roxy/server/internal/ffmpeg"
 	"log/slog"
 	"net/http"
-	"os/exec"
 	"strings"
 	"time"
 )
@@ -44,21 +45,21 @@ func (s *Server) pipeAgain(w http.ResponseWriter, r *http.Request, what string, 
 func (s *Server) pipe(w http.ResponseWriter, r *http.Request, what string, args []string, begun bool, attrs []any) (sent int64, failed bool) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	cmd := exec.CommandContext(ctx, s.ff.FFmpeg, args...)
+	cmd := ffmpeg.Command(ctx, s.ff.FFmpeg, args...)
 	cmd.WaitDelay = ffmpegWaitDelay
 	stderr := &tailBuffer{max: 64 << 10} // only the end is logged; a chatty ffmpeg cannot grow it
 	cmd.Stderr = stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		if !begun {
-			writeError(w, 500, err.Error())
+			serverError(w, r, err)
 		}
 		return 0, true
 	}
 	began := time.Now()
 	if err := cmd.Start(); err != nil {
 		if !begun {
-			writeError(w, 500, "ffmpeg: "+err.Error())
+			serverError(w, r, fmt.Errorf("starting ffmpeg: %w", err))
 		}
 		return 0, true
 	}

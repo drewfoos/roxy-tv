@@ -85,7 +85,7 @@ func (s *Server) arrSettingsPut(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := s.discover.SaveArrSettings(r.Context(), body); err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	s.arrSettingsGet(w, r)
@@ -122,7 +122,7 @@ func (s *Server) arrSettingsTest(w http.ResponseWriter, r *http.Request) {
 	}
 	p, err := s.discover.TestArr(r.Context(), body.Kind, arr.Config{URL: body.URL, APIKey: body.APIKey})
 	if err != nil {
-		writeError(w, 502, err.Error())
+		refuse(w, r, 502, err)
 		return
 	}
 	// Does Roxy read each folder the arr app would save into?
@@ -152,7 +152,7 @@ func (s *Server) discoverRetry(w http.ResponseWriter, r *http.Request) {
 	s.discover.RetryPending(r.Context())
 	items, err := s.discover.Requests(r.Context())
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"items": items})

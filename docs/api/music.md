@@ -92,6 +92,7 @@ signed-in user; plays, favourites and playlists belong to the profile named by
 | `gainTrack`, `gainAlbum` | ReplayGain in dB, as tagged; absent when not tagged |
 | `loudness`, `peak` | measured by the server: integrated loudness in LUFS and true peak in dBTP; absent until measured |
 | `albumLoudness`, `albumPeak` | the loudness (LUFS) and true peak (dBTP) of the song's album measured as one; absent until every song of it is measured |
+| `measuredMs` | how long the song really is, in ms: the sound the server got out of the file when it measured it. `durationMs` is what the file states of itself, and a file can state anything. Absent until the file as it is now has been measured. **A player that decodes a whole song into memory goes by this length, and decodes none without it.** |
 | `favorite`, `playCount`, `lastPlayedAt` | the profile's |
 | `addedAt` | when the song came in (the file's time for a library read for the first time) |
 
@@ -128,7 +129,7 @@ be in a playlist more than once; removing and ordering go by `entryId`, never by
 
 | Method | Path | Result |
 |---|---|---|
-| GET, HEAD | `/v1/music/tracks/{id}/stream` | the audio file as it is, with HTTP ranges: a FLAC is sent as the FLAC it is. Roxy Web's `<audio>` asks with the session cookie. |
+| GET, HEAD | `/v1/music/tracks/{id}/stream` | the audio file as it is, with HTTP ranges: a FLAC is sent as the FLAC it is. Roxy Web's `<audio>` asks with the media cookie. |
 | GET, HEAD | `/v1/music/tracks/{id}/stream?format=&bitrate=` | the song converted, with HTTP ranges like a file. `format`: `opus` (Ogg, default 128), `mp3` (192), `aac` (MP4, 192) or `flac` (16 bits, 48 kHz at most: for a lossless file the player has no decoder for). `bitrate` in kbit/s is taken to the nearest of 64, 96, 128, 160, 192, 256, 320 (Opus stops at 256). More than two channels become stereo. Anything else is 400. |
 | POST | `/v1/music/tracks/{id}/played` | body `{at}` -> `{playCount, counted}`. Counts one listen. A player sends it **once per play, when half the song or four minutes has been heard** (time skipped over is not heard), with `at` = the time it counted it, Unix ms. |
 | POST, DELETE | `/v1/music/favorites/{kind}/{id}` | 204. `kind` is `track`, `album` or `artist`. |

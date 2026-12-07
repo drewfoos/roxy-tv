@@ -38,7 +38,16 @@ type Loudness struct {
 	LUFS   float64 // integrated loudness
 	Peak   float64 // true peak, dBTP (0 = full scale)
 	Blocks Blocks  // how loud its 400 ms blocks are
+	// Frames is how many readings the meter gave: one for every 100 ms of sound that
+	// came out of the file, silence included. It is the file's real length, counted
+	// while decoding it, where its header only states one (see Milliseconds).
+	Frames int
 }
+
+// Milliseconds is how long the measured sound was: what the file holds, whatever its
+// header says, to the tenth of a second (the meter reads every 100 ms; an end shorter
+// than that gets no reading).
+func (l Loudness) Milliseconds() int64 { return int64(l.Frames) * 100 }
 
 // silentLUFS: at or under this a "song" is silence, and there is nothing to level. It is
 // also the standard's absolute gate: blocks under it count for nothing.
@@ -212,6 +221,7 @@ func (r *loudnessReader) line(b []byte) {
 			return
 		}
 		if i := bytes.Index(b, markM); i >= 0 && bytes.Contains(b, []byte("TARGET:")) {
+			r.l.Frames++ // every reading is 100 ms more of sound, however quiet
 			if m, ok := leadingLevel(b[i+len(markM):]); ok {
 				r.l.Blocks.Add(m)
 			}
@@ -482,7 +492,7 @@ func (s *Service) MeasureLoudness(ctx context.Context) (int, error) {
 					mu.Unlock()
 					continue
 				}
-				if err := s.store.SetMusicLoudness(ctx, t.ID, t.Mtime, l.LUFS, l.Peak, l.Blocks.Encode()); err != nil {
+				if err := s.store.SetMusicLoudness(ctx, t.ID, t.Mtime, l.LUFS, l.Peak, l.Blocks.Encode(), l.Milliseconds()); err != nil {
 					fail(err)
 					continue
 				}

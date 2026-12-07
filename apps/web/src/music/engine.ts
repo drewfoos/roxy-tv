@@ -42,6 +42,12 @@ export interface EngineTrack {
   exact: boolean
   /** How many channels the file has, when the library knows (two is taken otherwise). */
   channels?: number
+  /**
+   * How long the song really is, in seconds, as the server measured it by decoding it;
+   * undefined when it has not. `duration` is what the file states of itself. Only a
+   * measured song is decoded into memory (see canDecode).
+   */
+  measured?: number
 }
 
 export type EngineEvent =
@@ -149,6 +155,74 @@ function deviceBudget(): number {
 }
 
 /**
+ * A note of the decode in hand, for the case that the tab does not live through it.
+ *
+ * Decoding a whole song is the one thing here that can take a tab down: the browser
+ * makes room for all of it at once, and when there is no room the page is gone ("Aw,
+ * Snap"), with no error for anything to catch. The saved queue then brings the same
+ * song back, and the next press of Play decodes it again. So the song's address is
+ * written down before the decode and crossed out after; a start that finds one still
+ * written down knows the tab died in it, and puts it on a list of songs this browser
+ * does not decode into memory (they play through plain elements, as any song can).
+ *
+ * The note is the tab's own (sessionStorage outlives a crash and a reload of the tab,
+ * and is not shared, so a second tab does not take a decode in the first for a death);
+ * the list is the browser's (localStorage). A page that is left in the ordinary way
+ * crosses its note out: leaving is not dying.
+ */
+const DECODING_KEY = 'roxy.music.decoding'
+const DIED_KEY = 'roxy.music.nodecode'
+const DIED_MAX = 64
+
+export const decodeGuard = {
+  begin(url: string) {
+    try {
+      sessionStorage.setItem(DECODING_KEY, url)
+    } catch {
+      /* no storage: no guard */
+    }
+  },
+  end(url: string) {
+    try {
+      if (sessionStorage.getItem(DECODING_KEY) === url) sessionStorage.removeItem(DECODING_KEY)
+    } catch {
+      /* no storage */
+    }
+  },
+  /** The songs not to decode: the kept list, with the one a note says the tab died in. */
+  died(): string[] {
+    let list: string[] = []
+    try {
+      const kept = JSON.parse(localStorage.getItem(DIED_KEY) ?? '[]') as unknown
+      if (Array.isArray(kept)) list = kept.filter((u): u is string => typeof u === 'string' && u.length < 2048)
+    } catch {
+      /* unreadable: start empty */
+    }
+    try {
+      const url = sessionStorage.getItem(DECODING_KEY)
+      if (url) {
+        sessionStorage.removeItem(DECODING_KEY)
+        if (!list.includes(url)) list.push(url)
+        list = list.slice(-DIED_MAX)
+        localStorage.setItem(DIED_KEY, JSON.stringify(list))
+      }
+    } catch {
+      /* no storage */
+    }
+    return list.slice(-DIED_MAX)
+  },
+  /** Leaving the page while a song is being decoded is not a death. */
+  left() {
+    try {
+      sessionStorage.removeItem(DECODING_KEY)
+    } catch {
+      /* no storage */
+    }
+  },
+}
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('pagehide', decodeGuard.left)
+
+/**
  * The longest song (seconds) that is decoded for an output of `rate` samples a second,
  * within `budget` bytes. A decoded song is four bytes a sample for every channel the
  * file has: a 5.1 recording takes three times what a stereo one does, and a third of
@@ -210,7 +284,7 @@ export class Engine {
   /** Fetches of songs being decoded, by address: stopped when the song is let go. */
   private fetching = new Map<string, AbortController>()
   /** Songs that turned out larger than the budget once fetched or decoded: joined through elements from then on. */
-  private tooLarge = new Set<string>()
+  private tooLarge = new Set<string>(decodeGuard.died())
   /** Decodes run one after another: this is the end of the line. */
   private decoding: Promise<unknown> = Promise.resolve()
   private budget = deviceBudget()
@@ -510,9 +584,17 @@ export class Engine {
   canDecode(track: EngineTrack): boolean {
     if (!track.exact || this.noContext || !contextClass() || typeof fetch !== 'function') return false
     if (this.tooLarge.has(track.url)) return false
+    // By the length the server MEASURED, and not at all without one. A whole song is
+    // handed to the browser to decode in one piece, and the browser makes room for all of
+    // it before anything here can look at the size: a file whose header says three
+    // minutes and which holds hours of silence (which packs to nothing) had it ask for
+    // gigabytes, and the tab died. The length a file states is not a length to trust
+    // memory to; what the server counted while decoding it is.
+    const length = track.measured
+    if (!(length !== undefined && length > 0)) return false
     // Before the sound output is open its rate is not known: 48 kHz is the usual one. A
     // device given no memory for this has no length of song that fits.
-    return track.duration > 0 && track.duration <= exactSeconds(this.ctx?.sampleRate ?? 48000, this.budget, track.channels)
+    return Math.max(length, track.duration) <= exactSeconds(this.ctx?.sampleRate ?? 48000, this.budget, track.channels)
   }
 
   /** A song found to take more than the budget: let go, and not tried again. */
@@ -521,6 +603,11 @@ export class Engine {
     // Remembered for as long as it is likely to come up again, not for ever.
     if (this.tooLarge.size > 64) this.tooLarge.delete(this.tooLarge.values().next().value as string)
     return new Error('too large to hold decoded: ' + why)
+  }
+
+  /** Whether this browser is not to decode the song at `url` into memory (for tests). */
+  refused(url: string): boolean {
+    return this.tooLarge.has(url)
   }
 
   /** The decoded songs held now, and what they take (for the page that says how the player is doing). */
@@ -582,7 +669,10 @@ export class Engine {
         .then((bytes) => {
           if (this.buffers.get(url) !== made) throw new Error('no longer wanted')
           if (bytes.byteLength > this.budget) throw this.refuse(url, `the file is ${Math.round(bytes.byteLength / MB)} MB`)
-          return ctx.decodeAudioData(bytes)
+          // Written down before, crossed out after: a decode the tab does not come back
+          // from is found at the next start, and that song is not decoded again.
+          decodeGuard.begin(url)
+          return ctx.decodeAudioData(bytes).finally(() => decodeGuard.end(url))
         })
         .then((buffer) => {
           // What it really takes: the library's length or channel count may be off, and

@@ -23,7 +23,7 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 	rows := make([]homeRow, 0, 5)
 	add := func(key, title string, items []model.Item, err error) bool {
 		if err != nil {
-			writeError(w, 500, err.Error())
+			serverError(w, r, err)
 			return false
 		}
 		if items == nil {

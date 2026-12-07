@@ -44,7 +44,7 @@ func (s *Server) musicPlaylists(w http.ResponseWriter, r *http.Request) {
 	}
 	lists, err := s.store.ListMusicPlaylists(r.Context(), p.ScopeID)
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"playlists": lists})
@@ -78,7 +78,7 @@ func (s *Server) musicCreatePlaylist(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	writeJSON(w, 201, list)
@@ -94,7 +94,7 @@ func (s *Server) musicPlaylist(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	list, err := s.store.GetMusicPlaylist(r.Context(), p.ScopeID, id)
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	if list == nil {
@@ -103,7 +103,7 @@ func (s *Server) musicPlaylist(w http.ResponseWriter, r *http.Request) {
 	}
 	entries, err := s.store.MusicPlaylistEntries(r.Context(), p.ScopeID, id)
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	if entries == nil {
@@ -118,7 +118,7 @@ func (s *Server) playlistChanged(w http.ResponseWriter, r *http.Request, scope, 
 	case errors.Is(err, store.ErrPlaylistFull):
 		writeError(w, 400, "that is more songs than a playlist holds ("+strconv.Itoa(store.MaxPlaylistEntries)+")")
 	case err != nil:
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 	case !found:
 		writeError(w, 404, "playlist not found")
 	default:
@@ -162,7 +162,7 @@ func (s *Server) musicDeletePlaylist(w http.ResponseWriter, r *http.Request) {
 	}
 	found, err := s.store.DeleteMusicPlaylist(r.Context(), p.ScopeID, chi.URLParam(r, "id"))
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	if !found {

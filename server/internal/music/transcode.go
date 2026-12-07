@@ -158,9 +158,10 @@ type Transcoder struct {
 	MaxPending int
 	PerClient  int
 
-	mu    sync.Mutex
-	calls map[string]*conversion
-	slots chan struct{} // conversions running at once
+	mu     sync.Mutex
+	calls  map[string]*conversion
+	slots  chan struct{} // conversions running at once
+	failed *failures     // conversions that failed: not run again for a while
 }
 
 type conversion struct {
@@ -172,8 +173,15 @@ type conversion struct {
 	dropped bool   // nobody waited any more before its turn came: it never ran
 }
 
+// ErrCannotConvert: this file, as it is, was tried a while ago and could not be converted.
+var ErrCannotConvert = errors.New("this song could not be converted")
+
 // ErrBusy: too many conversions are waiting; the caller asks again in a moment.
 var ErrBusy = errors.New("too many songs are being converted")
+
+// errFFmpegFailed marks a conversion ffmpeg ran and could not make (as against one that
+// never ran, or a cache folder that could not be written): what is remembered of a file.
+var errFFmpegFailed = errors.New("ffmpeg failed")
 
 // errDropped ends a conversion that never ran; nobody is left to see it.
 var errDropped = errors.New("conversion dropped: nobody waited for it")
@@ -181,7 +189,8 @@ var errDropped = errors.New("conversion dropped: nobody waited for it")
 // NewTranscoder keeps converted songs under dir (inside the data folder), up to
 // maxBytes of them, converting at most two at a time.
 func NewTranscoder(ff *ffmpeg.FFmpeg, dir string, maxBytes int64) *Transcoder {
-	return &Transcoder{ff: ff, dir: dir, maxBytes: maxBytes, Limit: 10 * time.Minute, MaxPending: 32, PerClient: 6, calls: map[string]*conversion{}, slots: make(chan struct{}, 2)}
+	return &Transcoder{ff: ff, dir: dir, maxBytes: maxBytes, Limit: 10 * time.Minute, MaxPending: 32, PerClient: 6, calls: map[string]*conversion{}, slots: make(chan struct{}, 2),
+		failed: newFailures(rememberFailures, 4096)}
 }
 
 // Source is the file to convert, and what tells one version of it from another.
@@ -209,6 +218,11 @@ func (t *Transcoder) File(ctx context.Context, client string, src Source, f Audi
 		_ = os.Chtimes(path, now, now) // used: it is not the next to go
 		return path, nil
 	}
+	// A file ffmpeg could not convert cannot be converted the next time either: each try
+	// is a run of up to Limit, in one of two places, and it was made for every request.
+	if t.failed.has(key) {
+		return "", ErrCannotConvert
+	}
 	t.mu.Lock()
 	c := t.calls[key]
 	if c == nil {
@@ -226,6 +240,9 @@ func (t *Transcoder) File(ctx context.Context, client string, src Source, f Audi
 		t.calls[key] = c
 		go func() {
 			c.err = t.convert(c, src, f, path)
+			if errors.Is(c.err, errFFmpegFailed) {
+				t.failed.add(key)
+			}
 			t.mu.Lock()
 			if t.calls[key] == c {
 				delete(t.calls, key)
@@ -284,11 +301,11 @@ func (t *Transcoder) convert(c *conversion, src Source, f AudioFormat, path stri
 	started := time.Now()
 	if _, err := t.ff.Run(ctx, "", f.args(src.Path, tmp, src.SampleRate, src.Channels)...); err != nil {
 		_ = safefs.Remove(tmp)
-		return fmt.Errorf("converting to %s: %w", f.Codec, err)
+		return fmt.Errorf("converting to %s: %w: %w", f.Codec, errFFmpegFailed, err)
 	}
 	if fi, err := os.Stat(tmp); err != nil || fi.Size() == 0 {
 		_ = safefs.Remove(tmp)
-		return fmt.Errorf("converting to %s: ffmpeg wrote nothing", f.Codec)
+		return fmt.Errorf("converting to %s: %w: it wrote nothing", f.Codec, errFFmpegFailed)
 	}
 	if err := safefs.Rename(tmp, path); err != nil {
 		_ = safefs.Remove(tmp)

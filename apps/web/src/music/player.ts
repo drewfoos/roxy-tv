@@ -113,6 +113,7 @@ function engineTrack(index: number): { track: EngineTrack; stream: Stream } | nu
       gainDb: levelGain(t, prefs.levelling, inAlbumRun(state.queue, index)),
       exact: prefs.gapless && runsOn(state.queue, index),
       channels: t.channels,
+      measured: typeof t.measuredMs === 'number' && t.measuredMs > 0 ? t.measuredMs / 1000 : undefined,
     },
   }
 }
@@ -481,13 +482,21 @@ musicPrefs.subscribe(() => {
 interface PendingPlay {
   id: string
   at: number
+  /** How often the server answered this report with a failure of its own. */
+  tries?: number
 }
 const playsKey = (profile: string) => 'roxy.music.plays.' + profile
+/** A listen the server has failed on this often is let go: it is not going to count. */
+const PLAY_TRIES = 5
+/** A listen is kept this long at most; the server dates an older one "now" anyway. */
+const PLAY_KEEP_MS = 30 * 24 * 3600 * 1000
 
 function pendingPlays(profile: string): PendingPlay[] {
   try {
     const v = JSON.parse(localStorage.getItem(playsKey(profile)) ?? '[]') as unknown
-    return Array.isArray(v) ? v.filter((p): p is PendingPlay => !!p && typeof p.id === 'string' && typeof p.at === 'number').slice(-200) : []
+    if (!Array.isArray(v)) return []
+    const oldest = Date.now() - PLAY_KEEP_MS
+    return v.filter((p): p is PendingPlay => !!p && typeof p.id === 'string' && typeof p.at === 'number' && p.at >= oldest).slice(-200)
   } catch {
     return []
   }
@@ -514,6 +523,25 @@ function reportPlay(id: string) {
   void sendPlays()
 }
 
+const same = (a: PendingPlay, b: PendingPlay) => a.id === b.id && a.at === b.at
+
+/**
+ * What an answer to a report means for the report:
+ *  - "done": it counted, or the server will never take it (the song is gone, the report
+ *    is malformed): not sent again;
+ *  - "later": nothing is wrong with it and nothing can be sent now (no answer at all, too
+ *    many requests, this sign-in or profile is not accepted): the pass ends, all is kept;
+ *  - "failed": the server answered with a failure of its own for THIS report. It is kept
+ *    and the others are sent: one report the server chokes on used to be sent first at
+ *    every pass, for good, with every later listen waiting behind it.
+ */
+export function playAnswer(status: number): 'done' | 'later' | 'failed' {
+  if (status >= 200 && status < 300) return 'done'
+  if (status === 401 || status === 409 || status === 426 || status === 429 || status === 0) return 'later'
+  if (status >= 400 && status < 500) return 'done'
+  return 'failed'
+}
+
 let sending = false
 /** Sends the listens not yet answered for. */
 export async function sendPlays(): Promise<void> {
@@ -521,21 +549,24 @@ export async function sendPlays(): Promise<void> {
   if (!profile || sending) return
   sending = true
   try {
-    // Until none are left: a listen counted while these were being sent is sent too.
-    for (let list = pendingPlays(profile); list.length; list = pendingPlays(profile)) {
-      const play = list[0]
-      let answered = true
+    // Each kept listen once a pass, and the ones counted while this pass ran too.
+    const tried: PendingPlay[] = []
+    for (;;) {
+      const play = pendingPlays(profile).find((p) => !tried.some((t) => same(t, p)))
+      if (!play) return
+      tried.push(play)
+      let status = 200
       try {
         await music.played(play.id, play.at)
       } catch (e) {
-        // The server said no (the song is gone, the report is malformed): not sent again.
-        // No answer, or the server in trouble: kept, and tried again later.
-        const status = (e as { status?: number } | null)?.status ?? 0
-        answered = status >= 400 && status < 500
+        status = (e as { status?: number } | null)?.status ?? 0
       }
       if (session.get()?.profileId !== profile) return
-      if (!answered) return
-      storePlays(profile, pendingPlays(profile).filter((p) => !(p.id === play.id && p.at === play.at)))
+      const answer = playAnswer(status)
+      if (answer === 'later') return
+      const rest = pendingPlays(profile)
+      if (answer === 'done' || (play.tries ?? 0) + 1 >= PLAY_TRIES) storePlays(profile, rest.filter((p) => !same(p, play)))
+      else storePlays(profile, rest.map((p) => (same(p, play) ? { ...p, tries: (p.tries ?? 0) + 1 } : p)))
     }
   } finally {
     sending = false
@@ -744,13 +775,42 @@ async function restore(key: string): Promise<void> {
   mediaTrack(tracks[at])
 }
 
-// Another profile, or signed out: the music stops, and the queue is written down for the
-// profile it belongs to (with the place in the song) before it is taken away.
+/** What the browser keeps for the people who use it, not for a profile: left at sign-out. */
+const BROWSERS_OWN = new Set(['roxy.music.prefs', 'roxy.music.nodecode', 'roxy.music.decoding'])
+
+/**
+ * Signing out takes what a profile left in this browser with it: its queue with the
+ * place in the song, and its listens not yet sent (each with its time). They used to
+ * stay for good, readable by whoever uses the browser next, and were never removed, not
+ * even for a profile that no longer exists. (A change of profile within a sign-in keeps
+ * them: that is the same people.)
+ */
+export function forgetProfilesMusic() {
+  try {
+    const mine: string[] = []
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i)
+      if (k && k.startsWith('roxy.music.') && !BROWSERS_OWN.has(k)) mine.push(k)
+    }
+    mine.forEach((k) => localStorage.removeItem(k))
+  } catch {
+    /* storage blocked: nothing was kept either */
+  }
+}
+
+// Another profile, or signed out: the music stops. For another profile the queue is
+// written down for the profile it belongs to (with the place in the song) before it is
+// taken away; signed out, nothing of any profile is left behind.
 let owner = session.get()?.profileId ?? null
 session.subscribe(() => {
+  const signedIn = !!session.get()
   const now = session.get()?.profileId ?? null
-  if (now === owner) return
-  if (currentTrack()) saveNow(keyFor(owner))
+  if (now === owner && signedIn) return
+  if (!signedIn) {
+    clearTimeout(saveTimer)
+    forgetProfilesMusic()
+    if (owner === null) return // nothing was playing for anybody
+  } else if (currentTrack()) saveNow(keyFor(owner))
   owner = now
   clearTimeout(saveTimer)
   engine.clear()

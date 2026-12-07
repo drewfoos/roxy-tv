@@ -18,6 +18,11 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Frame-Options", "DENY")
+		// Nothing of Roxy's is for another origin's page to show: not for another site,
+		// and not for another port of this host either, where a page's <img> or <audio>
+		// would be sent the media cookie with its request. (The two addresses another
+		// origin may read are read with CORS, which this does not touch.)
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
 		if encrypted(r) {
 			h.Set("Strict-Transport-Security", "max-age=31536000")
 		}

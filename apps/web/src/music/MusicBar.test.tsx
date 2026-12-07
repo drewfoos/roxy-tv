@@ -8,7 +8,7 @@ import { session } from '../api/session'
 import { clearAsyncCache } from '../hooks/useAsync'
 import { FakeAudio } from './fakeAudio'
 import { musicPrefs } from './prefs'
-import { forgetShapes, LEAVE_MS, MusicBar, nowCoverSize, nowPlayingLine, nowScale } from './MusicBar'
+import { forgetShapes, LEAVE_MS, MusicBar, nowCoverSize, nowPlayingLine, nowScale, lyricDraws } from './MusicBar'
 import { SLIDE_MS } from './Reorder'
 import { waveBars, wavePath } from './wave'
 import { openNowPlaying } from './links'
@@ -91,7 +91,7 @@ beforeEach(() => {
       if (url.endsWith('/waveform') && waveLevels == null) return Promise.resolve({ ok: false, status: 404, headers: { get: () => 'application/json' }, json: async () => ({ error: 'no shape for this song' }), text: async () => '{"error":"no shape for this song"}' })
       if (url.endsWith('/waveform')) return Promise.resolve({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({ levels: waveLevels }), text: async () => JSON.stringify({ levels: waveLevels }) })
       const body = url.endsWith('/lyrics')
-        ? { source: lyricsFrom, synced: true, lines: [{ ms: 0, text: 'First line' }, { ms: 30000, text: 'Second line' }, { ms: 60000, text: 'Third line' }] }
+        ? { source: lyricsFrom, synced: true, lines: lyricLines ?? [{ ms: 0, text: 'First line' }, { ms: 30000, text: 'Second line' }, { ms: 60000, text: 'Third line' }] }
         : url === '/v1/music'
           ? { counts: { tracks: 3, albums: 0, artists: 3 }, scanning: false }
           : url === '/v1/music/playlists'
@@ -124,6 +124,8 @@ afterEach(async () => {
 
 /** Where the stand-in server says a song's lyrics are from. */
 let lyricsFrom = 'lrc'
+/** The lines the stand-in server sends for a song's lyrics (null: three of them). */
+let lyricLines: { ms: number; text: string }[] | null = null
 /** A song's shape as the stand-in server gives it (null: it has none for the file). */
 let waveLevels: number[] | null = [0, 255, 128, 64]
 const renderBar = () => act(async () => root.render(<MemoryRouter><MusicBar /></MemoryRouter>))
@@ -745,6 +747,48 @@ describe('the player bar', () => {
     await click($('.mbar__cover'))
     await click($$('.mnow__switch button').find((b) => b.getAttribute('aria-label') === 'Queue')!)
     expect(width('.mnow__queue .qrow__art img')).toBeGreaterThan(drawer * 2)
+  })
+
+  it('redraws only the lines that change as the song goes on, not every line several times a second', async () => {
+    await act(async () => player.playTracks(list, 2, { shuffle: false }))
+    await renderBar()
+    await click(button('Lyrics'))
+    await settle()
+    const [first, second, third] = $$('.mlyrics__line')
+    const seen: Node[] = []
+    const watch = new MutationObserver((changes) => changes.forEach((c) => seen.push(c.target)))
+    watch.observe(document.body.querySelector('.mlyrics')!, { attributes: true, childList: true, subtree: true, characterData: true })
+    // Time passes within one line: nothing about the lines changes, and none is drawn again.
+    const drawn = lyricDraws.count
+    await act(async () => FakeAudio.made[0].playTo(5, 200))
+    await act(async () => FakeAudio.made[0].playTo(12, 200))
+    watch.takeRecords().forEach((c) => seen.push(c.target))
+    expect(seen).toEqual([])
+    expect(lyricDraws.count - drawn).toBe(0)
+    // The next line is sung: the two lines concerned change, the third is not touched, and
+    // every line is still the element it was.
+    await act(async () => FakeAudio.made[0].playTo(31, 200))
+    watch.takeRecords().forEach((c) => seen.push(c.target))
+    watch.disconnect()
+    expect(new Set(seen)).toEqual(new Set([first, second]))
+    expect(lyricDraws.count - drawn).toBe(2) // the line that was being sung, and the one that is
+    expect($$('.mlyrics__line')).toEqual([first, second, third])
+    expect(second.className).toContain('on')
+    expect(first.className).toContain('sung')
+  })
+
+  it('draws lyrics that go on without end only so far, and says so', async () => {
+    lyricLines = Array.from({ length: 5200 }, (_, i) => ({ ms: i * 100, text: 'la ' + i }))
+    try {
+      await act(async () => player.playTracks(list, 2, { shuffle: false }))
+      await renderBar()
+      await click(button('Lyrics'))
+      await settle()
+      expect($$('.mlyrics__line')).toHaveLength(5000)
+      expect($$('.mlyrics__from').map((p) => p.textContent)).toEqual(['The lyrics go on: only the start is shown.'])
+    } finally {
+      lyricLines = null
+    }
   })
 
   it('says where lyrics are from when they are not the song\'s own', async () => {

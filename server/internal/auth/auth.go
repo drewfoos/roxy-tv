@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -24,9 +25,18 @@ type Service struct {
 	store    *store.Store
 	throttle *loginThrottle
 	mk       mediaKey
+	// CookieRoute says whether a request is for one of the routes the media cookie
+	// opens (the router knows them by the route it matched, not by the look of the
+	// path). Nil, the default, means the cookie opens nothing.
+	CookieRoute func(*http.Request) bool
 }
 
-func New(st *store.Store) *Service { return &Service{store: st, throttle: newLoginThrottle()} }
+func New(st *store.Store) *Service {
+	// Ready before the first sign-in: made at that moment, a name nobody has would take
+	// twice as long as a wrong password, once, and say so.
+	go dummyHash()
+	return &Service{store: st, throttle: newLoginThrottle()}
+}
 
 // PasswordCost is bcrypt's work factor (2^12 rounds, ~250 ms on a desktop CPU). bcrypt
 // salts every hash itself; hashes made with a lower cost are upgraded at the next sign-in.
@@ -53,7 +63,15 @@ func CheckPassword(hash, pw string) bool {
 
 // dummyHash is compared against when the account does not exist, so a wrong username
 // takes as long as a wrong password and response times don't reveal which names exist.
-var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("roxy-timing-equaliser"), PasswordCost)
+//
+// Made when it is first needed, not when the program starts: making it takes as long
+// as checking a password does (a fifth of a second), and the program is also started,
+// many times an hour, as the small helper that fences ffmpeg in (ffmpeg/fence.go), which
+// never checks a password.
+var dummyHash = sync.OnceValue(func() []byte {
+	h, _ := bcrypt.GenerateFromPassword([]byte("roxy-timing-equaliser"), PasswordCost)
+	return h
+})
 
 // NewToken returns a random 32-byte token as 64 hex chars (what clients store) .
 func NewToken() string {
@@ -94,7 +112,7 @@ func (s *Service) Login(ctx context.Context, username, password string, client C
 		return nil, nil, "", err
 	}
 	if u == nil || u.IsDisabled || u.PasswordHash == "" {
-		_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(password)) // same time as a real check
+		_ = bcrypt.CompareHashAndPassword(dummyHash(), []byte(password)) // same time as a real check
 		s.throttle.fail(uk, ak, gk)
 		return nil, nil, "", ErrInvalidCredentials
 	}
@@ -203,20 +221,44 @@ func RemoteIP(r *http.Request) string {
 	return strings.Trim(a, "[]")
 }
 
-// SessionCookie carries a device token for browser-fetched resources (Roxy Web). Set
-// by POST /v1/auth/cookie, cleared by logout, honoured for GET and HEAD only.
-const SessionCookie = "roxy_token"
+// MediaCookie is what a browser shows for what a page loads by itself: a poster in an
+// <img>, a song in an <audio>, which cannot carry the Authorization header. Set by POST
+// /v1/auth/cookie, cleared by logout.
+//
+// It is NOT the sign-in token. It used to be (cookie "roxy_token"), and a browser sends
+// a cookie to every port of the host it came from (RFC 6265 8.5: cookies do not know
+// ports): every other web service at the same address was handed, in its request
+// headers, a value that worked as a Bearer token for the whole account, changes
+// included. The cookie now holds a value of its own (see mediacookie.go) that opens a
+// handful of read-only routes and nothing else, and is never accepted as a token.
+const MediaCookie = "roxy_media"
 
-// SetSessionCookie writes the cookie for token: HttpOnly, same-site strict, a year long,
-// Secure when the request came over TLS (directly or through a proxy).
-func SetSessionCookie(w http.ResponseWriter, r *http.Request, token string) {
-	secure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
-	http.SetCookie(w, &http.Cookie{Name: SessionCookie, Value: token, Path: "/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode, MaxAge: 365 * 24 * 3600})
+// legacyCookie is the cookie that carried the sign-in token itself. It is no longer
+// read; a browser that still sends it is told to drop it.
+const legacyCookie = "roxy_token"
+
+// SetMediaCookie writes the cookie: HttpOnly, same-site strict, a year long, only for
+// the API's own paths, Secure when the request came over TLS (secure: the caller knows
+// whether a proxy's word on that can be believed).
+func SetMediaCookie(w http.ResponseWriter, value string, secure bool) {
+	http.SetCookie(w, &http.Cookie{Name: MediaCookie, Value: value, Path: "/v1", HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode, MaxAge: 365 * 24 * 3600})
+	dropLegacyCookie(w)
 }
 
-// ClearSessionCookie removes it (logout).
-func ClearSessionCookie(w http.ResponseWriter) {
-	http.SetCookie(w, &http.Cookie{Name: SessionCookie, Value: "", Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
+// ClearCookies removes the media cookie (logout), and the old one with it.
+func ClearCookies(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{Name: MediaCookie, Value: "", Path: "/v1", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
+	dropLegacyCookie(w)
+}
+
+func dropLegacyCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{Name: legacyCookie, Value: "", Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
+}
+
+// HasLegacyCookie reports a browser still holding the cookie that carried its token.
+func HasLegacyCookie(r *http.Request) bool {
+	c, err := r.Cookie(legacyCookie)
+	return err == nil && c.Value != ""
 }
 
 // TokenFromRequest extracts the credential from any of the places a client may put it.
@@ -250,14 +292,8 @@ func TokenFromRequest(r *http.Request) (string, ClientInfo) {
 			}
 		}
 	}
-	// Roxy Web: the browser loads posters and video on its own and cannot add a header,
-	// so a same-site cookie carries the device token. Reads only: a change still needs
-	// the Bearer header, which keeps a cross-site page from acting through the cookie.
-	if r.Method == http.MethodGet || r.Method == http.MethodHead {
-		if c, err := r.Cookie(SessionCookie); err == nil && c.Value != "" {
-			return c.Value, ci
-		}
-	}
+	// No cookie is a token: what a browser loads by itself comes with the media cookie,
+	// which Middleware reads, and which opens far less than a token does.
 	return "", ci
 }
 
@@ -372,6 +408,23 @@ func (s *Service) Middleware(required bool) func(http.Handler) http.Handler {
 						}
 					}
 				}
+			}
+			// The media cookie: a GET of one of the routes a browser loads by itself, and
+			// nothing else. A request that came with a token or a media token never gets
+			// here, so a cookie cannot widen what those may do.
+			if p == nil && (r.Method == http.MethodGet || r.Method == http.MethodHead) && s.CookieRoute != nil {
+				if c, err := r.Cookie(MediaCookie); err == nil && c.Value != "" && s.CookieRoute(r) {
+					if uid, dev, err := s.verifyMediaCookie(r.Context(), c.Value); err == nil {
+						if u, err := s.store.GetUser(r.Context(), uid); err == nil && u != nil && !u.IsDisabled {
+							p = &model.Principal{UserID: u.ID, User: u, MediaDevice: dev, MediaCookie: true}
+						}
+					}
+				}
+			}
+			// A browser from before the media cookie still sends its token as a cookie to
+			// every port of this host: told to drop it, whatever becomes of the request.
+			if HasLegacyCookie(r) {
+				dropLegacyCookie(w)
 			}
 			if p == nil && required {
 				w.Header().Set("Content-Type", "application/json")

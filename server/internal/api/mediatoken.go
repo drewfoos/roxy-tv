@@ -25,7 +25,7 @@ func (s *Server) mediaToken(w http.ResponseWriter, r *http.Request) {
 	}
 	tok, exp, err := s.authSvc.NewMediaToken(r.Context(), src.ID, p.UserID, p.DeviceID)
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"token": tok, "expiresAt": exp.UTC().Format(time.RFC3339)})

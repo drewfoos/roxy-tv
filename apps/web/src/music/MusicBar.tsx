@@ -3,7 +3,7 @@
 // lyrics, the visualizer or the queue beside it) and how the sound is played. Three
 // parts, as music players lay them out: the song at the left, the controls over the seek
 // line in the middle, the rest at the right.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { clock, codecName, isHiRes, longDuration, music, qualityLabel, type MusicTrack } from '../api/music'
 import { useAsync } from '../hooks/useAsync'
@@ -759,6 +759,25 @@ function NowPlaying({ track, state, tab, onTab, onClose, closing = false }: { tr
 }
 
 /**
+ * One line of the words. Kept apart and remembered: the view is drawn again several
+ * times a second while a song plays, and only the line being sung and the one before it
+ * change between two of those; every line was made anew each time, which for long
+ * lyrics is thousands of elements a draw. `place`: 0 still to come, 1 being sung, 2 sung.
+ */
+/** How often a line of lyrics has been drawn (for the test that it is not drawn for nothing). */
+export const lyricDraws = { count: 0 }
+
+const LyricLine = memo(function LyricLine({ index, ms, text, synced, place }: { index: number; ms: number; text: string; synced: boolean; place: 0 | 1 | 2 }) {
+  lyricDraws.count++
+  if (!synced) return <p className="mlyrics__line">{text || ' '}</p>
+  return (
+    <button type="button" data-line={index} className={'mlyrics__line' + (place === 1 ? ' on' : '') + (place === 2 ? ' sung' : '')} aria-current={place === 1 ? 'true' : undefined} onClick={() => player.seek(ms / 1000)}>
+      {text || '♪'}
+    </button>
+  )
+})
+
+/**
  * A song's words. Synced lyrics follow the song: the line being sung is bright and kept
  * in the middle, and a press on a line goes to it. Scrolling by hand is left alone for a
  * few seconds before the view follows the song again.
@@ -798,17 +817,10 @@ function LyricsView({ track }: { track: MusicTrack }) {
   if (!lines.length) return <div className="mlyrics mlyrics--none">{lyrics.error ? 'The lyrics could not be read.' : 'No lyrics for this song.'}</div>
   return (
     <div className={'mlyrics' + (synced ? ' mlyrics--synced' : '')} ref={box} onWheel={touched} onTouchMove={touched}>
-      {lines.map((l, i) =>
-        synced ? (
-          <button type="button" key={i} data-line={i} className={'mlyrics__line' + (i === active ? ' on' : '') + (i < active ? ' sung' : '')} aria-current={i === active ? 'true' : undefined} onClick={() => player.seek(l.ms / 1000)}>
-            {l.text || '♪'}
-          </button>
-        ) : (
-          <p key={i} className="mlyrics__line">
-            {l.text || ' '}
-          </p>
-        ),
-      )}
+      {lines.map((l, i) => (
+        <LyricLine key={i} index={i} ms={l.ms} text={l.text} synced={synced} place={!synced ? 0 : i === active ? 1 : i < active ? 2 : 0} />
+      ))}
+      {lyrics.data?.cut && <p className="mlyrics__from">The lyrics go on: only the start is shown.</p>}
       {/* Not the song's own: said, with where they are from. */}
       {lyrics.data?.source === 'online' && <p className="mlyrics__from">Lyrics from lrclib.net</p>}
     </div>

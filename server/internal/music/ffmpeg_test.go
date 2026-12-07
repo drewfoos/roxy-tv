@@ -241,3 +241,47 @@ func TestRealAlbumLoudnessIsThatOfTheAlbumAsOneFile(t *testing.T) {
 	}
 	t.Logf("songs %.1f / %.1f / %.1f LUFS; album as one file %.1f, from blocks %.1f, mean of the songs %.1f; peak %.1f (one file %.1f)", own[0], own[1], own[2], truth.LUFS, got, mean, peak, truth.Peak)
 }
+
+// A file whose header states a length it does not have. Thirty seconds of sound in a FLAC
+// whose header says one second: ffprobe believes the header (the length the library
+// lists), and the measurement, which decodes the file, finds what is there. The web
+// player loads a song into memory by the measured length; by the stated one such a file
+// had the browser make room for all of it and the tab die.
+func TestRealMeasuredLengthIsTheSoundNotTheHeader(t *testing.T) {
+	ff := needFFmpeg(t)
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "lying.flac")
+	// Silence: what such a file is made of (it packs to almost nothing). And a tone, for
+	// a file with something to measure.
+	for name, source := range map[string]string{"silence": "anullsrc=r=44100:cl=stereo", "a tone": "sine=frequency=440:sample_rate=44100"} {
+		if out, err := exec.Command(ff.FFmpeg, "-v", "error", "-y", "-f", "lavfi", "-i", source, "-t", "30", "-c:a", "flac", path).CombinedOutput(); err != nil {
+			t.Fatalf("making the file: %v: %s", err, out)
+		}
+		b, err := os.ReadFile(path)
+		if err != nil || len(b) < 42 || string(b[:4]) != "fLaC" || b[4]&0x7f != 0 {
+			t.Fatalf("not a FLAC file with its stream information first: %v", err)
+		}
+		// The stream information's count of samples (36 bits: the low half of byte 21 and
+		// bytes 22 to 25): one second's worth.
+		b[21] &= 0xf0
+		b[22], b[23], b[24], b[25] = 0, 0, 0xac, 0x44 // 44100
+		if err := os.WriteFile(path, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		info, err := ReadFile(ctx, ff, path)
+		if err != nil {
+			t.Fatalf("%s: reading the file: %v", name, err)
+		}
+		l, err := MeasureFile(ctx, ff, path)
+		if err != nil {
+			t.Fatalf("%s: measuring the file: %v", name, err)
+		}
+		t.Logf("%s: the header says %d ms, %d ms came out of it (%d readings)", name, info.DurationMs, l.Milliseconds(), l.Frames)
+		if got := l.Milliseconds(); got < 29000 || got > 31000 {
+			t.Errorf("%s: measured as %d ms, want the thirty seconds that are in it", name, got)
+		}
+		if info.DurationMs > 5000 {
+			t.Logf("%s: this ffprobe did not believe the header (%d ms): the file is not the lie it was made to be", name, info.DurationMs)
+		}
+	}
+}

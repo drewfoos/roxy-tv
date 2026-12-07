@@ -1,0 +1,14 @@
+-- How long a song really is: the length of sound the server got out of the file when it
+-- measured its loudness (it decodes the whole file for that), in milliseconds. NULL = not
+-- measured yet.
+--
+-- A file states its own length in its header, and the header can say anything: a "three
+-- minute" song can hold hours of sound (silence packs to almost nothing). The web player
+-- decodes a short song whole into memory to join it to the next without a gap, and took
+-- the header's word for "short"; such a file had the browser ask for gigabytes and the
+-- tab die. It now goes by this length, which no header can state, and loads nothing into
+-- memory that has not been measured.
+--
+-- Songs measured before this have no length here: they are measured once more (the
+-- measurer takes every song without one), which takes a few minutes for a library.
+ALTER TABLE music_tracks ADD COLUMN measured_ms INTEGER;

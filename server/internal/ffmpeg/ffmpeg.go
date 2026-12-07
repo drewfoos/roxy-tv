@@ -189,7 +189,7 @@ func (f *FFmpeg) RunCombined(ctx context.Context, args ...string) ([]byte, error
 	defer cancel()
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	cmd := exec.CommandContext(ctx, f.FFmpeg, LocalInputs(args)...)
+	cmd := Command(ctx, f.FFmpeg, LocalInputs(args)...)
 	cmd.WaitDelay = waitDelay
 	out := &capWriter{max: MaxCombined, full: stop}
 	cmd.Stdout = out
@@ -223,7 +223,7 @@ func (f *FFmpeg) RunLinesLow(ctx context.Context, line func([]byte), args ...str
 func (f *FFmpeg) runLines(ctx context.Context, low bool, line func([]byte), args []string) error {
 	ctx, cancel := limited(ctx, RunLimit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, f.FFmpeg, LocalInputs(args)...)
+	cmd := Command(ctx, f.FFmpeg, LocalInputs(args)...)
 	cmd.WaitDelay = waitDelay
 	pr, pw := io.Pipe()
 	cmd.Stdout = pw
@@ -330,7 +330,7 @@ func runBin(ctx context.Context, bin, dir string, args ...string) ([]byte, error
 func runBinMax(ctx context.Context, bin, dir string, max int, args ...string) ([]byte, error) {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd := Command(ctx, bin, args...)
 	cmd.WaitDelay = waitDelay
 	if dir != "" {
 		cmd.Dir = dir

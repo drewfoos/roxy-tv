@@ -30,7 +30,7 @@ func (s *Server) detectSegments(w http.ResponseWriter, r *http.Request) {
 	dry := r.URL.Query().Get("dry") == "1"
 	rep, err := s.segs.DetectSeason(r.Context(), season, dry)
 	if err != nil {
-		writeError(w, 500, err.Error())
+		serverError(w, r, err)
 		return
 	}
 	writeJSON(w, 200, rep)

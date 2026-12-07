@@ -16,13 +16,13 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"os/exec"
 	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/roxy-media/roxy/server/internal/ffmpeg"
 	"github.com/roxy-media/roxy/server/internal/model"
 )
 
@@ -400,7 +400,7 @@ func (d *Detector) speed(e Encoder) float64 {
 	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
 	defer cancel()
 	out := &capped{max: 64 << 10}
-	cmd := exec.CommandContext(ctx, d.ffmpeg, args...)
+	cmd := ffmpeg.Command(ctx, d.ffmpeg, args...)
 	cmd.Stdout, cmd.Stderr, cmd.WaitDelay = out, out, 5*time.Second
 	start := time.Now()
 	if err := cmd.Run(); err != nil {
@@ -525,7 +525,7 @@ func (d *Detector) test(e Encoder) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
 	defer cancel()
 	out := &capped{max: 64 << 10}
-	cmd := exec.CommandContext(ctx, d.ffmpeg, args...)
+	cmd := ffmpeg.Command(ctx, d.ffmpeg, args...)
 	cmd.Stdout, cmd.Stderr, cmd.WaitDelay = out, out, 5*time.Second
 	if err := cmd.Run(); err != nil {
 		slog.Debug("transcode: encoder test", "encoder", e, "err", err, "out", strings.TrimSpace(out.String()))
@@ -538,7 +538,7 @@ func (d *Detector) hasFilter(name string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
 	defer cancel()
 	out := &capped{max: 4 << 20} // the whole list is ~100 KB
-	cmd := exec.CommandContext(ctx, d.ffmpeg, "-hide_banner", "-filters")
+	cmd := ffmpeg.Command(ctx, d.ffmpeg, "-hide_banner", "-filters")
 	cmd.Stdout, cmd.WaitDelay = out, 5*time.Second
 	return cmd.Run() == nil && strings.Contains(out.String(), " "+name+" ")
 }
