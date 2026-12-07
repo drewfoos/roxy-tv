@@ -67,15 +67,15 @@ class EpisodeInfoFetchTest {
 
     @After fun stop() { socket.close() }
 
-    // Real time, for a real socket: generous, because the first test of a cold run on a busy
-    // machine once needed more than the 5 s this was (a timeout there, not a wrong answer).
+    // Real time, for a real socket.
     private val WAIT_MS = 20_000L
 
     private fun shown(text: String) = compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
 
     private fun open(ep: Item) {
         runBlocking { app.prefs.saveSession(Session(serverUrl = url, token = "t", profileId = "p1", lastProfileId = "p1")) }
-        compose.setContent { EpisodeInfoDialog(ep, app.api) {} }
+        // (the dialog's body, not the dialog: a dialog's own window is not redrawn reliably here)
+        compose.setContent { EpisodeInfoBody(ep, app.api) }
     }
 
     private val bare = Item(id = "e3", type = "episode", title = "The World Without You", seasonAired = 1, indexAired = 3)
