@@ -34,14 +34,22 @@ object AudioPassthrough {
      * What the sound outputs were found to be. [soundbar]: an HDMI sound output is there;
      * [carrier]: the device takes an IEC 61937 stream on it; [formats]: what is passed through.
      */
-    data class Found(val soundbar: Boolean, val carrier: Boolean, val formats: List<Format>, val pcmSurround: Boolean = false) {
+    /**
+     * [pcmChannels]: the most channels of PCM that reach the output unmixed (see
+     * [pcmChannels]; 0: no more than stereo is known to), as [pcmFloat] or 16-bit.
+     */
+    data class Found(val soundbar: Boolean, val carrier: Boolean, val formats: List<Format>, val pcmChannels: Int = 0, val pcmFloat: Boolean = true) {
         /**
          * Surround in a format the soundbar does not take is encoded to Dolby Digital
-         * (see [SoundWay.AsDolbyDigital]): the soundbar takes Dolby Digital, and the output
-         * does not say it takes PCM with six channels or more ([pcmSurround]). An output
-         * that does (a receiver, eARC) gets the decoded sound itself and nothing is encoded.
+         * (see [SoundWay.AsDolbyDigital]): the soundbar takes Dolby Digital, and PCM with
+         * six channels does not reach it unmixed. An output it does reach (a receiver)
+         * gets the decoded sound itself and nothing is encoded.
          */
-        val encodeSurround: Boolean get() = !pcmSurround && formats.any { it.mpv == "ac3" }
+        val encodeSurround: Boolean get() = output("").encodeSurround
+
+        /** This output as the player takes it; [key]: which output it is (see [outputKey]). */
+        fun output(key: String): SoundOutput =
+            SoundOutput(passthrough = formats.map { it.mpv }, raw = raw, pcmChannels = pcmChannels, pcmFloat = pcmFloat, key = key)
 
         /**
          * The formats go out as their own frames, not as an IEC 61937 stream: the device
@@ -100,10 +108,17 @@ object AudioPassthrough {
         // A track of the format's own frames: asked with the 5.1 mask and the stereo one,
         // as the player's sound output tries them.
         val raw = candidates.filter { direct(it.encoding, it.channelMask) || direct(it.encoding, AudioFormat.CHANNEL_OUT_STEREO) }
+        // Decoded surround: the channels the sink's own PCM profiles list, and of those what
+        // the audio system has an output for that is not mixed (see pcmChannels).
+        val listed = hdmi.flatMap { pcmChannelCounts(profilesOf(it)) }.toSet()
+        fun pcmDirect(encoding: Int, channels: Int) =
+            direct(encoding, if (channels >= 8) AudioFormat.CHANNEL_OUT_7POINT1_SURROUND else AudioFormat.CHANNEL_OUT_5POINT1)
+        val asFloat = pcmChannels(listed) { pcmDirect(AudioFormat.ENCODING_PCM_FLOAT, it) }
+        val as16 = pcmChannels(listed) { pcmDirect(AudioFormat.ENCODING_PCM_16BIT, it) }
         val found = Found(soundbar = true, carrier = carrier, formats = passable(advertised, carrier) { it in raw },
-            pcmSurround = hdmi.any { pcmSurround(it.encodings.toSet(), it.channelCounts.toSet()) })
-        Timber.i("audio passthrough: hdmi=%s advertised=%s iec61937=%s raw=%s pcm-surround=%s -> %s%s%s", hdmi.map { it.type }, advertised, carrier,
-            raw.map { it.mpv }, found.pcmSurround, found.formats.map { it.mpv }, if (found.raw) " as raw frames" else "",
+            pcmChannels = maxOf(asFloat, as16), pcmFloat = asFloat >= as16)
+        Timber.i("audio passthrough: hdmi=%s advertised=%s iec61937=%s raw=%s pcm=%s listed, %d unmixed -> %s%s%s", hdmi.map { it.type }, advertised, carrier,
+            raw.map { it.mpv }, listed.sorted(), found.pcmChannels, found.formats.map { it.mpv }, if (found.raw) " as raw frames" else "",
             if (found.encodeSurround) ", other surround as Dolby Digital" else "")
         return found
     }
@@ -125,13 +140,40 @@ object AudioPassthrough {
     fun forSetting(context: Context, setting: String): Found =
         if (setting == "off") Found(soundbar = false, carrier = false, formats = emptyList()) else look(context)
 
+    /** One profile of a sound output: an encoding and the channel counts it lists for it. */
+    internal data class Profile(val encoding: Int, val channels: Set<Int>)
+
+    private val pcmEncodings = setOf(AudioFormat.ENCODING_PCM_16BIT, AudioFormat.ENCODING_PCM_FLOAT,
+        AudioFormat.ENCODING_PCM_24BIT_PACKED, AudioFormat.ENCODING_PCM_32BIT)
+
     /**
-     * One HDMI output says it takes PCM with six channels or more: [encodings] and
-     * [channelCounts] are what it lists (AudioDeviceInfo). An output that lists no PCM, or
-     * no channel counts, has not said so.
+     * The channel counts a sink lists for PCM itself. A soundbar on HDMI ARC lists six
+     * channels for Dolby Digital and two for PCM: its six are not PCM's.
      */
-    internal fun pcmSurround(encodings: Set<Int>, channelCounts: Set<Int>): Boolean =
-        encodings.any { it == AudioFormat.ENCODING_PCM_16BIT || it == AudioFormat.ENCODING_PCM_FLOAT } && channelCounts.any { it >= 6 }
+    internal fun pcmChannelCounts(profiles: List<Profile>): Set<Int> =
+        profiles.filter { it.encoding in pcmEncodings }.flatMap { it.channels }.toSet()
+
+    /**
+     * The most channels of PCM that reach the output as they are sent: [listed] is what
+     * the sink says it takes as PCM, and [direct] whether the audio system has an output
+     * for PCM with that many channels that is not mixed. Both are needed: a sink's list
+     * says nothing of the way there, and a track that goes through the device's mixer
+     * comes out with the mixer's channels (two, on a television) whatever the sink takes.
+     * What a device does behind such an output cannot be asked of it.
+     */
+    internal fun pcmChannels(listed: Set<Int>, direct: (Int) -> Boolean): Int =
+        listOf(8, 6).firstOrNull { n -> listed.any { it >= n } && direct(n) } ?: 0
+
+    /** A device's profiles: one by one from Android 12; before, only as one list of encodings and one of channel counts. */
+    private fun profilesOf(device: AudioDeviceInfo): List<Profile> =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            device.audioProfiles.map { p ->
+                Profile(p.format, (p.channelMasks.map { Integer.bitCount(it) } + p.channelIndexMasks.map { Integer.bitCount(it) }).toSet())
+            }
+        } else {
+            // Which counts belong to which encoding is not told: all of them to each.
+            device.encodings.map { Profile(it, device.channelCounts.toSet()) }
+        }
 
     /** The setting's "Auto" choice, with what it comes to on this device. */
     fun autoLabel(found: Found): String = when {

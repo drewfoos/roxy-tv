@@ -4,17 +4,37 @@ import tv.roxy.tv.api.MediaStream
 import tv.roxy.tv.data.Languages
 
 /**
- * How one audio track reaches the speakers. The first that the sound output can do is
- * taken, so nothing is encoded again that could have arrived as it is:
+ * How one audio track reaches the speakers. The way that brings most of the track's sound
+ * to the output is taken, and nothing is encoded again that could have arrived as it is:
  *
  *  - [Untouched]: the track's own frames go to the soundbar or receiver (passthrough);
- *  - [Decoded]: decoded here and sent as PCM: all stereo, and surround wherever the output
- *    takes PCM with that many channels (or has no soundbar at all);
+ *  - [Core]: the same, for a track of which the output takes only a part: DTS-HD's lossy
+ *    DTS core, when the whole of it (decoded) would arrive as less still;
+ *  - [Decoded]: decoded here and sent as PCM: all stereo, and surround wherever PCM with
+ *    that many channels reaches the output unmixed (or there is no soundbar at all);
  *  - [AsDolbyDigital]: surround in a format the soundbar does not take, on an output that
  *    carries PCM as stereo only (HDMI ARC). Decoded, it would arrive as stereo; so it is
  *    encoded once, to Dolby Digital at its highest bitrate, and sent like [Untouched].
  */
-enum class SoundWay { Untouched, Decoded, AsDolbyDigital }
+enum class SoundWay { Untouched, Core, Decoded, AsDolbyDigital }
+
+/**
+ * What the sound output takes (see [AudioPassthrough.Found.output]).
+ * [passthrough]: the codecs sent as they are, by mpv's `audio-spdif` names; [raw]: as their
+ * own frames, not as an IEC 61937 stream. [pcmChannels]: the most channels of PCM that
+ * reach the output unmixed (0: no more than stereo is known to), in [pcmFloat] or 16-bit.
+ * [key]: which output this is, for what is remembered of it.
+ */
+data class SoundOutput(
+    val passthrough: List<String> = emptyList(),
+    val raw: Boolean = false,
+    val pcmChannels: Int = 0,
+    val pcmFloat: Boolean = true,
+    val key: String = "",
+) {
+    /** Surround the output takes neither as it is nor decoded is encoded to Dolby Digital. */
+    val encodeSurround: Boolean get() = pcmChannels < 6 && "ac3" in passthrough
+}
 
 object Sound {
     /**
@@ -24,19 +44,64 @@ object Sound {
      */
     const val ENCODE_FILTER = "lavcac3enc=tospdif=yes:bitrate=640:minch=3"
 
-    /** The audio track a file is about to play, or plays: its codec (mpv's name) and channels. */
-    data class Track(val codec: String, val channels: Int)
+    /**
+     * The audio track a file is about to play, or plays: its codec (mpv's name), channels
+     * (0: not known) and profile ("DTS-HD MA"; null: not known).
+     */
+    data class Track(val codec: String, val channels: Int, val profile: String? = null) {
+        /**
+         * DTS with an extension beside its core (DTS-HD MA, DTS-HD HRA): passed through
+         * as DTS, only the lossy core arrives.
+         */
+        val coreOnly: Boolean get() = codec.equals("dts", ignoreCase = true) && profile.orEmpty().startsWith("DTS-HD", ignoreCase = true)
+        /** DTS Express has no core that could be sent as DTS. */
+        val noCore: Boolean get() = codec.equals("dts", ignoreCase = true) && profile.orEmpty().contains("Express", ignoreCase = true)
+    }
+
+    fun wayFor(track: Track?, out: SoundOutput): SoundWay = when {
+        track == null -> SoundWay.Decoded
+        track.codec.lowercase() in out.passthrough && !track.noCore -> when {
+            !track.coreOnly -> SoundWay.Untouched
+            // Decoded, all of it arrives: PCM carries two channels anywhere, and more
+            // where the output takes them. That is more of the track than its lossy core.
+            track.channels in 1..2 || out.pcmChannels >= 6 -> SoundWay.Decoded
+            else -> SoundWay.Core
+        }
+        out.encodeSurround && track.channels >= 3 -> SoundWay.AsDolbyDigital
+        else -> SoundWay.Decoded
+    }
 
     /**
-     * [passthrough]: the codecs sent untouched on this output (mpv's `audio-spdif` list,
-     * without those that failed). [encodeSurround]: the output takes Dolby Digital and
-     * carries PCM as stereo only (see [AudioPassthrough.Found.encodeSurround]).
+     * mpv's `audio-spdif` for a track that goes [way]: the output's codecs, without the
+     * track's own when it is decoded although the output takes its codec (mpv would pass
+     * it through otherwise).
      */
-    fun wayFor(track: Track?, passthrough: List<String>, encodeSurround: Boolean): SoundWay = when {
-        track == null -> SoundWay.Decoded
-        track.codec.lowercase() in passthrough -> SoundWay.Untouched
-        encodeSurround && "ac3" in passthrough && track.channels >= 3 -> SoundWay.AsDolbyDigital
-        else -> SoundWay.Decoded
+    fun passthroughFor(track: Track?, way: SoundWay, out: SoundOutput): List<String> =
+        if (track != null && (way == SoundWay.Decoded || way == SoundWay.AsDolbyDigital)) out.passthrough - track.codec.lowercase()
+        else out.passthrough
+
+    /**
+     * mpv's `audio-channels` for decoded sound: the layouts the output takes unmixed, so
+     * a track with more channels is mixed down to the largest of them by mpv (7.1 to 5.1)
+     * and not handed to the device with more than it takes, which mixes it to stereo.
+     * Without such an output: mpv's own choice, as before.
+     */
+    fun channelsFor(out: SoundOutput): String = when {
+        out.pcmChannels >= 8 -> "7.1,5.1,stereo"
+        out.pcmChannels >= 6 -> "5.1,stereo"
+        else -> "auto-safe"
+    }
+
+    /** For the log: "dts DTS-HD MA, 6 channels: its DTS core, untouched (...)". */
+    fun describe(track: Track?, way: SoundWay): String {
+        if (track == null) return "no audio track"
+        val what = listOfNotNull(track.codec, track.profile?.takeIf { it.isNotEmpty() }).joinToString(" ") + ", ${track.channels} channels"
+        return what + ": " + when (way) {
+            SoundWay.Untouched -> "untouched"
+            SoundWay.Core -> "its DTS core, untouched (the rest of it does not fit the output)"
+            SoundWay.Decoded -> "decoded"
+            SoundWay.AsDolbyDigital -> "decoded, then encoded to Dolby Digital"
+        }
     }
 
     /**
@@ -55,8 +120,19 @@ object Sound {
                 ?: own.firstOrNull()
                 ?: return null
         }
-        return Track(stream.codec.lowercase(), stream.channels)
+        return Track(stream.codec.lowercase(), stream.channels, stream.profile)
     }
+
+    /** A file's audio tracks as mpv numbers them: the server's audio streams, in its order. */
+    fun tracks(streams: List<MediaStream>): List<Track> =
+        streams.filter { it.type == "audio" }.map { Track(it.codec.lowercase(), it.channels, it.profile) }
+
+    /**
+     * [url] is the file [last] was (a reconnect, a reload, the same transcode from another
+     * place): its audio track is the one that was playing. Addresses are compared without
+     * what follows a "?" (a token, a place to start at).
+     */
+    fun sameFile(url: String, last: String?): Boolean = last != null && url.substringBefore('?') == last.substringBefore('?')
 
     /** "eng" and "en" are one language, as are "jpn" and "ja". */
     private fun sameLanguage(tag: String?, want: String): Boolean =
