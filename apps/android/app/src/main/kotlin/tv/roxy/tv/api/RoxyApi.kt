@@ -489,6 +489,12 @@ class RoxyApi(private val prefs: Prefs) {
     suspend fun fanartSettings(): FanartSettings = get("/v1/settings/fanart")
     suspend fun saveFanartSettings(apiKey: String): FanartSettings = putJson("/v1/settings/fanart", json.encodeToString(FanartSettings.serializer(), FanartSettings(apiKey)))
 
+    /** Whether the server shows episode comments (admin; the key itself comes back as dots). */
+    suspend fun traktSettings(): TraktSettings = get("/v1/settings/trakt")
+
+    /** Sets the server's Trakt Client ID (an empty one turns comments off). Trakt is asked once whether it takes the key. */
+    suspend fun saveTraktSettings(clientId: String): TraktSettings = putJson("/v1/settings/trakt", json.encodeToString(TraktSettings.serializer(), TraktSettings(clientId)))
+
     /** Admin: the server's other addresses (its Tailscale one, a domain), which every signed-in app is told. */
     suspend fun addressSettings(): AddressSettings = get("/v1/settings/addresses")
     /** Saves the whole list; the server checks each address and refuses a bad one in its own words ([ApiException.message]). */
@@ -1755,6 +1761,10 @@ data class AddressCheck(val address: String = "", val state: String = "")
 
 @Serializable
 data class FanartSettings(val apiKey: String = "", val enabled: Boolean = false)
+
+/** `/v1/settings/trakt`: the key episode comments are read with. [clientId] comes back masked. */
+@Serializable
+data class TraktSettings(val clientId: String = "", val enabled: Boolean = false)
 
 /** The server's transcoding encoder: [hwAccel] is the saved choice, [encoder] what runs now. */
 @Serializable

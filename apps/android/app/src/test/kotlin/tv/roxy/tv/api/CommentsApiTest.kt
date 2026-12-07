@@ -41,6 +41,11 @@ class CommentsApiTest {
             "/v1/items/off/comments" -> 200 to """{"enabled":false,"known":false,"page":0,"pages":0,"total":0,"comments":[]}"""
             "/v1/items/busy/comments" -> 200 to """{"enabled":true,"known":false,"problem":"busy","page":1,"pages":0,"total":0,"comments":[]}"""
             "/v1/comments/8/replies" -> 200 to """{"enabled":true,"known":true,"page":1,"pages":1,"total":1,"comments":[{"id":11,"parts":[{"text":"Agreed."}],"spoiler":false,"likes":1,"replies":0,"createdAt":"2019-01-25T09:00:00Z","user":"Kim"}]}"""
+            "/v1/settings/trakt" -> when {
+                r.method == "GET" -> 200 to """{"clientId":"••••••••","enabled":true}"""
+                r.body.contains("refused") -> 400 to """{"error":"Trakt refused this key.","code":"trakt_key"}"""
+                else -> 200 to """{"clientId":"••••••••","enabled":true}"""
+            }
             else -> 404 to """{"error":"not found"}"""
         }
     }
@@ -90,6 +95,19 @@ class CommentsApiTest {
         val r = runBlocking { api.commentReplies(8) }
         assertEquals("page=1", asked("/v1/comments/8/replies"))
         assertEquals(listOf("Agreed."), r.comments.map { it.parts.single().text })
+    }
+
+    // The owner's key: read as on or off (the key itself comes back as dots), saved as the
+    // server expects it, and a key Trakt refuses comes back as the server's own words.
+    @Test fun theKeysSettingIsReadAndSaved() {
+        assertTrue(runBlocking { api.traktSettings() }.enabled)
+        assertTrue(runBlocking { api.saveTraktSettings("my-client-id") }.enabled)
+        val put = server.seen.last { it.path == "/v1/settings/trakt" }
+        assertEquals("PUT", put.method)
+        assertEquals("""{"clientId":"my-client-id"}""", put.body)
+        val refused = runCatching { runBlocking { api.saveTraktSettings("refused-key") } }.exceptionOrNull() as ApiException
+        assertEquals("Trakt refused this key.", refused.message)
+        assertEquals("trakt_key", refused.errorCode)
     }
 
     // Whether the server shows comments is what it says of the login; kept with the login,
