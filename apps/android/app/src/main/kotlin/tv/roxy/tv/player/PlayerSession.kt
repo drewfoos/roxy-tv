@@ -373,6 +373,7 @@ class PlayerSession(
                 audioLangs = params.audioLangs, subLangs = params.subLangs, anime = params.anime,
                 spdif = passthrough.formats.map { it.mpv },
                 spdifRaw = passthrough.raw,
+                encodeSurround = passthrough.encodeSurround,
                 outputKey = if (passthrough.formats.isEmpty()) "" else AudioPassthrough.outputKey(context, passthrough.raw),
                 smoothMotion = settings.smoothMotion,
                 hdrNative = settings.hdrNative,
@@ -701,7 +702,8 @@ class PlayerSession(
             life.fileRequested()
             itemPreload = preloadTracks(src?.streams.orEmpty())
             itemPicture = knownPicture(src?.streams)
-            player.play(url, start, sid = itemPreload.sid, aid = itemPreload.aid, picture = itemPicture)
+            player.play(url, start, sid = itemPreload.sid, aid = itemPreload.aid, picture = itemPicture,
+                audio = Sound.expected(src?.streams.orEmpty(), itemPreload.aid, params.audioLangs))
             // Is the server there? The Quality menu and "Play on" depend on the answer, and
             // nothing else may ask for a while (reports rest a minute when it is away).
             app.server.checkSoon()
@@ -762,7 +764,9 @@ class PlayerSession(
                 itemPreload = preloadTracks(streams.orEmpty())
                 itemPicture = knownPicture(streams)
                 player.play(if (use && mt != null) app.api.transcodeUrl(sourceId, quality.height, quality.kbps, start.toDouble(), mt) else url, start, transcoded = use && mt != null,
-                    sid = itemPreload.sid, aid = itemPreload.aid, picture = itemPicture)
+                    sid = itemPreload.sid, aid = itemPreload.aid, picture = itemPicture,
+                    // A transcode's sound is what the server made of it: looked at once it is open.
+                    audio = if (use && mt != null) null else Sound.expected(streams.orEmpty(), itemPreload.aid, params.audioLangs))
             }
         } else {
             life.fileRequested()

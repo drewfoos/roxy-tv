@@ -1,5 +1,6 @@
 package tv.roxy.tv.player
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -48,6 +49,29 @@ class MpvWiringTest {
         assertTrue("spdifRaw = passthrough.raw," in session)
         assertTrue("the failure memory is kept apart for each way of sending",
             "AudioPassthrough.outputKey(context, passthrough.raw)" in session)
+    }
+
+    // The way a track's sound goes out is set before its file is loaded (changed after, the
+    // sound output is opened twice), looked at again once the file is open and whenever the
+    // viewer changes the audio track, and the passthrough watch covers the encoder's sound too.
+    @Test fun theSoundsWayFollowsTheTrackThatPlays() {
+        val load = body("private fun loadPending()")
+        val set = load.indexOf("setSoundWay(Sound.wayFor(it, spdif, encodeSurround)")
+        assertTrue("set before the file is loaded", set in 0 until load.indexOf("\"loadfile\""))
+        val opened = body("private fun onFileLoaded()")
+        assertTrue("looked at again once the file is open, before the watch is armed",
+            opened.indexOf("refreshSoundWay(") in 0 until opened.indexOf("watchPassthrough()"))
+        assertTrue("and when the viewer changes the audio track", "refreshSoundWay(" in body("fun setAudioTrack("))
+        val watch = body("private fun watchPassthrough()")
+        assertTrue("the encoder's sound is watched as the Dolby Digital it is", "SoundWay.AsDolbyDigital -> \"ac3\"" in watch)
+        assertTrue("decoded sound is not", "SoundWay.Decoded -> null" in watch)
+        assertTrue("a failure takes the encoder out with it", "refreshSoundWay(" in body("private fun passthroughFailed("))
+        assertTrue("the filter is in mpv's chain for that way only",
+            "Sound.ENCODE_FILTER.takeIf { way == SoundWay.AsDolbyDigital }" in src)
+        val session = File("src/main/kotlin/tv/roxy/tv/player/PlayerSession.kt").readText()
+        assertTrue("encodeSurround = passthrough.encodeSurround," in session)
+        assertEquals("the session says which track each file opens on (a stream and a download)", 2,
+            Regex("""audio = (if \(use && mt != null\) null else )?Sound\.expected\(""").findAll(session).count())
     }
 
     @Test fun aPassthroughFailureIsRememberedForTheSoundOutput() {

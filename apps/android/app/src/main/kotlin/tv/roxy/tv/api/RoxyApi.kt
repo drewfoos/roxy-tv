@@ -1397,6 +1397,8 @@ data class MediaStream(
     val isForced: Boolean = false,
     val isHearingImpaired: Boolean = false,
     val isExternal: Boolean = false,
+    /** An audio track's channels (6 = 5.1); 0 when the server does not say. */
+    val channels: Int = 0,
 )
 
 @Serializable

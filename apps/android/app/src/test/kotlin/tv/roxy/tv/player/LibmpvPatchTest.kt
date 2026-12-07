@@ -55,6 +55,17 @@ class LibmpvPatchTest {
         assertTrue("the recipe asks for it", File("../tools/libmpv-patches/recipe.patch").readText().contains("+\t--enable-muxer=spdif"))
     }
 
+    // recipe.patch, FFmpeg's options: the AC-3 encoder, for surround in a format a soundbar
+    // on HDMI ARC does not take. Decoded, it arrives there as stereo; mpv's lavcac3enc
+    // filter encodes it to Dolby Digital with this encoder. Without it the filter cannot be
+    // made and such a file plays with no sound until the watch gives the way up.
+    @Test fun ffmpegCanEncodeDolbyDigital() {
+        assertEquals("libavcodec.so with the AC-3 encoder", abis, abis.filter { bytes("jni/$it/libavcodec.so").has("AC-3 Encoder") })
+        assertEquals("libmpv.so with the filter that uses it", abis, abis.filter { bytes("jni/$it/libmpv.so").has("lavcac3enc") })
+        assertTrue("the recipe asks for it", File("../tools/libmpv-patches/recipe.patch").readText().contains("+\t--enable-encoder=ac3"))
+        assertTrue("the app's filter names it", File(player, "SoundWay.kt").readText().contains("\"lavcac3enc=tospdif=yes:bitrate=640:minch=3\""))
+    }
+
     // mpv/0002: a television whose audio system has no output for IEC 61937 (the only form
     // mpv's Android sound output knew) but has them for Dolby Digital and DTS frames as they
     // are. The output takes the frames out of their bursts again and writes them to a track

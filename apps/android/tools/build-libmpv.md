@@ -1,12 +1,12 @@
 # Building libmpv-roxy (custom libmpv-android AAR)
 
-Output: `app/libs/libmpv-roxy-1.0.0-pl7.387-p6.aar` (22,735,463 bytes,
-sha256 `1631CE9805DC127026C536E2A1DED3DD7BB7606A084874F48AB19DBC81F595B3`, built 2026-12-07 in the
+Output: `app/libs/libmpv-roxy-1.0.0-pl7.387-p7.aar` (22,777,358 bytes,
+sha256 `6AAE76F56BE9E5C324DB18B18F80937F1AC4E62EEF016CF645CE7FAA09216DB9`, built 2026-12-07 in the
 container, see "Environment"), with Roxy's patches (see "Patches"). Earlier ones are listed under
 "History" at the end.
 
 It stands in for `dev.jdtech.mpv:libmpv:1.0.0`: same package `dev.jdtech.mpv`, and the MPVLib API is
-that one's plus `attachOsdSurface` / `detachOsdSurface` (wrapper.patch). Two pins changed, and one
+that one's plus `attachOsdSurface` / `detachOsdSurface` (wrapper.patch). Two pins changed, and two
 of FFmpeg's options:
 
 | dep        | 1.0.0    | roxy        | why |
@@ -14,6 +14,7 @@ of FFmpeg's options:
 | libplacebo | 7.360.1  | **7.387.0** | GL sync-object leak fix c93aa134 (vo=gpu-next purple/frozen after 15-20 min), AV1 film-grain GLES fix a701ba4 |
 | libass     | 0.17.4   | **0.17.5**  | latest release |
 | FFmpeg, option | every muxer off | **`--enable-muxer=spdif`** | mpv wraps AC3 and DTS for a soundbar ("passthrough", `audio-spdif`) with FFmpeg's S/PDIF muxer. Without the muxer mpv's passthrough decoder fails on its first packet and says nothing: no sound output is opened, and the file's start never ends (a spinner for good). So it was in every library up to p4, and in `dev.jdtech.mpv:libmpv:1.0.0` itself. |
+| FFmpeg, option | every encoder off | **`--enable-encoder=ac3`** | For surround in a format a soundbar on HDMI ARC does not take (E-AC3, AAC, Opus, FLAC, TrueHD): decoded, it arrives there as stereo, because ARC carries PCM with two channels. mpv's `lavcac3enc` filter encodes it once to Dolby Digital (640 kbit/s) with this encoder and wraps it as a passthrough stream, which goes out like a track's own AC-3 (mpv/0002). The app puts the filter into the chain only for such a track (`SoundWay`): what the soundbar takes goes untouched, stereo is decoded and never encoded, and an output that takes PCM surround gets the decoded sound. |
 
 ## Patches
 `tools/libmpv-patches/<dep>/*.patch` are applied to the dependency's sources by the build's own
@@ -93,11 +94,12 @@ git apply <<'PATCH'
  v_mpv=0.41.0
 --- a/buildscripts/scripts/ffmpeg.sh
 +++ b/buildscripts/scripts/ffmpeg.sh
-@@ -31,6 +31,7 @@ cpuflags=
+@@ -31,6 +31,8 @@ cpuflags=
  	--disable-static --enable-shared --enable-{gpl,version3} \
  	--disable-{stripping,doc,programs} \
  	--disable-{muxers,encoders,devices,filters} \
 +	--enable-muxer=spdif \
++	--enable-encoder=ac3 \
  	--disable-v4l2-m2m
  
  make -j$cores
@@ -132,7 +134,7 @@ plus ~5 min of downloads.
 ## Copy to the app and verify
 ```powershell
 Copy-Item \wsl.localhost\<distro>\home\<you>\build\libmpv-android\libmpv\build\outputs\aar\libmpv-release.aar `
-  <repo>\apps\android\app\libs\libmpv-roxy-1.0.0-pl7.387-p6.aar
+  <repo>\apps\android\app\libs\libmpv-roxy-1.0.0-pl7.387-p7.aar
 ```
 ```sh
 unzip -q libmpv-release.aar -d x
@@ -180,3 +182,8 @@ more.
   a track of AC-3 with a 5.1 mask on its "offload output", to the soundbar on HDMI ARC; pause, resume
   and seeks restart it. Its first cut bound what was written ahead from the start and the track never
   began to play (it was never full).
+- 2026-12-07, `...-p7.aar` (22,777,358 bytes, sha256
+  `6AAE76F56BE9E5C324DB18B18F80937F1AC4E62EEF016CF645CE7FAA09216DB9`): FFmpeg with its AC-3 encoder
+  (see the table at the top). App 0.6.69. On the television: an E-AC3 5.1 episode goes out as a
+  track of AC-3 with six channels, the filter set before the file is loaded; the busiest thread of
+  the app at 13 % of one core.

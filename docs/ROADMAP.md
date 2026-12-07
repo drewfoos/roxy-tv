@@ -188,7 +188,9 @@ APK can be sideloaded on the owner's Android phone meanwhile.
   Dolby/DTS untouched to a soundbar on HDMI ARC when one is found (Settings -> Soundbar
   passthrough, Auto / Off; on a television whose audio system takes raw Dolby Digital
   and DTS only, not an IEC 61937 stream, the frames themselves are sent: a patch to mpv's
-  Android sound output, 2026-12-07). **Docker** image fixed and tested
+  Android sound output, 2026-12-07. Surround in a format the soundbar does not take is
+  encoded once to Dolby Digital where it would otherwise arrive as stereo; stereo and
+  outputs that take PCM surround are never encoded for). **Docker** image fixed and tested
   (WSL2 + Docker 29, NVENC in the container); the dev server now runs in WSL because Smart
   App Control blocks fresh Windows builds (`deploy/wsl-firewall.ps1` opens 8096 in WSL's
   Hyper-V firewall).

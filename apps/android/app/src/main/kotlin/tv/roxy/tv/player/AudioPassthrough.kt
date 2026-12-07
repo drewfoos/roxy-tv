@@ -34,7 +34,15 @@ object AudioPassthrough {
      * What the sound outputs were found to be. [soundbar]: an HDMI sound output is there;
      * [carrier]: the device takes an IEC 61937 stream on it; [formats]: what is passed through.
      */
-    data class Found(val soundbar: Boolean, val carrier: Boolean, val formats: List<Format>) {
+    data class Found(val soundbar: Boolean, val carrier: Boolean, val formats: List<Format>, val pcmSurround: Boolean = false) {
+        /**
+         * Surround in a format the soundbar does not take is encoded to Dolby Digital
+         * (see [SoundWay.AsDolbyDigital]): the soundbar takes Dolby Digital, and the output
+         * does not say it takes PCM with six channels or more ([pcmSurround]). An output
+         * that does (a receiver, eARC) gets the decoded sound itself and nothing is encoded.
+         */
+        val encodeSurround: Boolean get() = !pcmSurround && formats.any { it.mpv == "ac3" }
+
         /**
          * The formats go out as their own frames, not as an IEC 61937 stream: the device
          * has no output for one. A television whose audio system has outputs for raw Dolby
@@ -92,9 +100,11 @@ object AudioPassthrough {
         // A track of the format's own frames: asked with the 5.1 mask and the stereo one,
         // as the player's sound output tries them.
         val raw = candidates.filter { direct(it.encoding, it.channelMask) || direct(it.encoding, AudioFormat.CHANNEL_OUT_STEREO) }
-        val found = Found(soundbar = true, carrier = carrier, formats = passable(advertised, carrier) { it in raw })
-        Timber.i("audio passthrough: hdmi=%s advertised=%s iec61937=%s raw=%s -> %s%s", hdmi.map { it.type }, advertised, carrier,
-            raw.map { it.mpv }, found.formats.map { it.mpv }, if (found.raw) " as raw frames" else "")
+        val found = Found(soundbar = true, carrier = carrier, formats = passable(advertised, carrier) { it in raw },
+            pcmSurround = hdmi.any { pcmSurround(it.encodings.toSet(), it.channelCounts.toSet()) })
+        Timber.i("audio passthrough: hdmi=%s advertised=%s iec61937=%s raw=%s pcm-surround=%s -> %s%s%s", hdmi.map { it.type }, advertised, carrier,
+            raw.map { it.mpv }, found.pcmSurround, found.formats.map { it.mpv }, if (found.raw) " as raw frames" else "",
+            if (found.encodeSurround) ", other surround as Dolby Digital" else "")
         return found
     }
 
@@ -115,11 +125,19 @@ object AudioPassthrough {
     fun forSetting(context: Context, setting: String): Found =
         if (setting == "off") Found(soundbar = false, carrier = false, formats = emptyList()) else look(context)
 
+    /**
+     * One HDMI output says it takes PCM with six channels or more: [encodings] and
+     * [channelCounts] are what it lists (AudioDeviceInfo). An output that lists no PCM, or
+     * no channel counts, has not said so.
+     */
+    internal fun pcmSurround(encodings: Set<Int>, channelCounts: Set<Int>): Boolean =
+        encodings.any { it == AudioFormat.ENCODING_PCM_16BIT || it == AudioFormat.ENCODING_PCM_FLOAT } && channelCounts.any { it >= 6 }
+
     /** The setting's "Auto" choice, with what it comes to on this device. */
     fun autoLabel(found: Found): String = when {
         !found.soundbar -> "Auto (no soundbar found)"
-        !found.carrier -> "Auto (not possible on this device)"
+        found.formats.isEmpty() && !found.carrier -> "Auto (not possible on this device)"
         found.formats.isEmpty() -> "Auto (nothing the soundbar takes)"
-        else -> "Auto (" + found.formats.joinToString(", ") { it.label } + ")"
+        else -> "Auto (" + found.formats.joinToString(", ") { it.label } + (if (found.encodeSurround) "; other surround as Dolby Digital" else "") + ")"
     }
 }
