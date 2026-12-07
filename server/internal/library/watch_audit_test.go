@@ -199,9 +199,10 @@ func TestWatchDropsFoldersANewIgnoreRuleLeavesOut(t *testing.T) {
 	l, _, lib, root, _ := moveFixture(t, model.KindSeries)
 	show := filepath.Join(root, "Show")
 	season1 := filepath.Join(show, "Season 01")
+	season2 := filepath.Join(show, "Season 02")
 	ep := filepath.Join(season1, "Show - S01E01.mkv")
 	writeSized(t, ep, 50)
-	writeSized(t, filepath.Join(show, "Season 02", "Show - S02E01.mkv"), 60)
+	writeSized(t, filepath.Join(season2, "Show - S02E01.mkv"), 60)
 	if err := l.Scan(ctx, lib); err != nil {
 		t.Fatal(err)
 	}
@@ -210,6 +211,12 @@ func TestWatchDropsFoldersANewIgnoreRuleLeavesOut(t *testing.T) {
 		scans.Add(1)
 		defer finished.Add(1)
 		return l.scan(ctx, lib, force)
+	}
+	var removed atomic.Bool // whether the watcher ever takes Season 02's watch off
+	l.watchRemoved = func(dir string) {
+		if dir == season2 {
+			removed.Store(true)
+		}
 	}
 	runWatch(t, l)
 	watching := func(dir string) bool {
@@ -235,8 +242,9 @@ func TestWatchDropsFoldersANewIgnoreRuleLeavesOut(t *testing.T) {
 
 	// Season 02, which the rule does not name, must stay watched throughout: sampled
 	// while the rule takes effect, as rebuilding by removing every watch and adding them
-	// back left it unwatched for a moment.
-	season2 := filepath.Join(show, "Season 02")
+	// back left it unwatched for a moment. (A fraction of a millisecond: sampling misses
+	// it now and then, and always with one processor, so the watcher is also asked which
+	// watches it took off: removed, above.)
 	// The watcher adds its folders one after another when it starts: Season 01 watched
 	// does not say Season 02 is yet. Sampling from before it is would count the start as
 	// a gap (seen on a slow machine), which is not what is looked for here.
@@ -257,14 +265,26 @@ func TestWatchDropsFoldersANewIgnoreRuleLeavesOut(t *testing.T) {
 			}
 		}
 	}()
-	if err := os.WriteFile(filepath.Join(show, ".ignore"), []byte("Season 01/\n"), 0o644); err != nil {
+	// The rule arrives whole and as one change: written outside the library, then moved
+	// into place. Written in place (os.WriteFile) the file is empty for a moment, and an
+	// empty one leaves out Season 02 as well: this test failed now and then, when the
+	// watcher read the file in that moment. What the watcher does with a half-written file
+	// is the next test's, where no quiet period can end in the middle of the writing.
+	whole := filepath.Join(t.TempDir(), "rules")
+	if err := os.WriteFile(whole, []byte("Season 01/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(whole, filepath.Join(show, ".ignore")); err != nil {
 		t.Fatal(err)
 	}
 	waitFor("Season 01's watch to be removed", func() bool { return !watching(season1) })
 	time.Sleep(100 * time.Millisecond)
 	close(stop)
 	<-sampled
-	if gap.Load() || !watching(season2) {
+	if gap.Load() {
+		t.Fatal("Season 02, which the rule does not name, was left unwatched for a moment")
+	}
+	if !watching(season2) {
 		t.Fatal("Season 02, which the rule does not name, was left unwatched")
 	}
 	// The scan the rule change asks for, run to its end (scans run beside the watcher):
@@ -275,6 +295,11 @@ func TestWatchDropsFoldersANewIgnoreRuleLeavesOut(t *testing.T) {
 		return n > 0 && finished.Load() == n && !running
 	})
 	before := scans.Load()
+	// The scan starts after the watches have been brought in line with the rule, so
+	// whatever that did to Season 02's watch has been done.
+	if removed.Load() {
+		t.Fatal("Season 02's watch, which the rule does not name, was taken off and put back")
+	}
 
 	// Changes inside the folder the rule now leaves out: no scan.
 	for i := 0; i < 3; i++ {
@@ -285,5 +310,101 @@ func TestWatchDropsFoldersANewIgnoreRuleLeavesOut(t *testing.T) {
 	time.Sleep(8 * watchQuiet) // well past the quiet period a scan would wait for
 	if n := scans.Load(); n != before {
 		t.Fatalf("changes in a folder the rules leave out asked for %d scan(s)", n-before)
+	}
+}
+
+// A rules file is read while it is being written: made (or emptied) first and filled a
+// moment later, as `echo "Season 01/" > .ignore` does it. Empty, it leaves out everything
+// below its folder, and the watcher acted on that reading at once: it took the watch off
+// every folder there, Season 02 among them, and put it back when the rule was written
+// (which the test above caught now and then, on a busy machine). Nothing is dropped until
+// the changes have gone quiet now. Here they never do (the quiet period is an hour), and
+// the test waits for the watcher by what it has done, not by the clock, so how fast the
+// machine is does not come into it.
+func TestWatchKeepsFoldersWhileIgnoreRulesAreWritten(t *testing.T) {
+	t.Run("made, then written", func(t *testing.T) {
+		watchHalfWrittenRules(t, false, func(rules string) error {
+			f, err := os.Create(rules)
+			if err != nil {
+				return err
+			}
+			return f.Close()
+		})
+	})
+	t.Run("emptied, then written again", func(t *testing.T) {
+		watchHalfWrittenRules(t, true, func(rules string) error { return os.Truncate(rules, 0) })
+	})
+}
+
+func watchHalfWrittenRules(t *testing.T, existing bool, empty func(rules string) error) {
+	oldQ, oldR := watchQuiet, watchRefresh
+	watchQuiet, watchRefresh = time.Hour, time.Hour
+	t.Cleanup(func() { watchQuiet, watchRefresh = oldQ, oldR })
+	l, _, _, root, _ := moveFixture(t, model.KindSeries)
+	show := filepath.Join(root, "Show")
+	rules := filepath.Join(show, ".ignore")
+	season2 := filepath.Join(show, "Season 02")
+	writeSized(t, filepath.Join(show, "Season 01", "Show - S01E01.mkv"), 50)
+	writeSized(t, filepath.Join(season2, "Show - S02E01.mkv"), 60)
+	if existing {
+		if err := os.WriteFile(rules, []byte("Season 01/\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var removed atomic.Bool // whether the watcher ever takes Season 02's watch off
+	l.watchRemoved = func(dir string) {
+		if dir == season2 {
+			removed.Store(true)
+		}
+	}
+	runWatch(t, l)
+	watching := func(dir string) bool {
+		if f := l.watchList.Load(); f != nil {
+			for _, p := range (*f)() {
+				if p == dir {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	waitFor := func(what string, cond func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if cond() {
+				return
+			}
+		}
+		t.Fatalf("timed out waiting for %s", what)
+	}
+	// handled waits until the watcher has dealt with every change made so far: it takes
+	// changes one at a time, in the order they happened, so a folder made now is watched
+	// only after all of them. No sleep that a slow machine could outlast.
+	handled := func(name string) {
+		t.Helper()
+		dir := filepath.Join(root, name)
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		waitFor("the watcher to catch up ("+name+")", func() bool { return watching(dir) })
+	}
+	waitFor("Season 02 to be watched", func() bool { return watching(season2) })
+
+	if err := empty(rules); err != nil {
+		t.Fatal(err)
+	}
+	handled("Marker 1")
+	if !watching(season2) {
+		t.Fatal("Season 02 lost its watch while the rules file was empty, before its rule was written")
+	}
+	if err := os.WriteFile(rules, []byte("Season 01/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	handled("Marker 2")
+	if !watching(season2) {
+		t.Fatal("Season 02, which the rule does not name, was left unwatched")
+	}
+	if removed.Load() {
+		t.Fatal("Season 02's watch, which the rule does not name, was taken off and put back")
 	}
 }

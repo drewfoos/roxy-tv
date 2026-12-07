@@ -42,17 +42,33 @@ func isIgnoreFile(name string) bool {
 	return strings.EqualFold(b, ".ignore") || strings.EqualFold(b, ".roxyignore")
 }
 
+// folderWatcher is the system's watcher, which also says each folder whose watch Watch
+// takes off (to removed, when set: see Library.watchRemoved).
+type folderWatcher struct {
+	*fsnotify.Watcher
+	removed func(dir string)
+}
+
+func (w folderWatcher) Remove(dir string) error {
+	err := w.Watcher.Remove(dir)
+	if w.removed != nil {
+		w.removed(dir)
+	}
+	return err
+}
+
 // Watch rescans when files change in a library folder, as Jellyfin's library monitor does:
 // a file copied in by hand (or by anything that sends no webhook) shows up within a minute
 // instead of at the next restart. Changes are gathered until the folders have been quiet
 // for watchQuiet, then one scan runs. Folders the scanner skips are not watched. Returns
 // when ctx ends; a watcher that cannot start is logged and the server goes on without it.
 func (l *Library) Watch(ctx context.Context) {
-	w, err := fsnotify.NewWatcher()
+	fw, err := fsnotify.NewWatcher()
 	if err != nil {
 		slog.Warn("watching library folders: not available", "err", err)
 		return
 	}
+	w := folderWatcher{fw, l.watchRemoved}
 	defer w.Close()
 	var scans sync.WaitGroup
 	defer scans.Wait() // the scans it started end before it returns
@@ -105,8 +121,9 @@ func (l *Library) Watch(ctx context.Context) {
 	// reconcile makes the watches at or below dir what the rules say now: it removes only
 	// those no longer wanted and adds only those missing, so a folder that stays watched is
 	// never without its watch (removing all and adding back left a moment when changes
-	// anywhere below dir went unseen).
-	reconcile := func(dir, root string) {
+	// anywhere below dir went unseen). Without drop it only adds: what the rules leave out
+	// stays watched until a later call (see rulesChanged).
+	reconcile := func(dir, root string, drop bool) {
 		want := map[string]bool{}
 		for _, p := range wanted(dir, root) {
 			want[p] = true
@@ -115,7 +132,7 @@ func (l *Library) Watch(ctx context.Context) {
 		for _, p := range w.WatchList() {
 			if p == dir || strings.HasPrefix(p, dir+string(filepath.Separator)) {
 				have[p] = true
-				if !want[p] {
+				if drop && !want[p] {
 					_ = w.Remove(p)
 				}
 			}
@@ -126,6 +143,15 @@ func (l *Library) Watch(ctx context.Context) {
 			}
 		}
 	}
+	// rulesChanged are the folders whose .ignore changed since the last scan was started:
+	// what their rules now leave out is still watched. It is dropped when the changes have
+	// gone quiet, not when the file changes, because the file is read while it is being
+	// written: made (or emptied) first and filled a moment later, as `echo rule > .ignore`
+	// does it. Empty, it leaves out everything below its folder, so acting on that reading
+	// took the watch off every folder there, the ones the finished rules keep among them,
+	// until the next change to the file put them back: changes below them in between went
+	// unseen. A watch too many only asks for a scan; a watch too few misses changes.
+	rulesChanged := map[string]bool{}
 	add := func(dir, root string) int {
 		n := 0
 		for _, p := range wanted(dir, root) {
@@ -276,12 +302,14 @@ func (l *Library) Watch(ctx context.Context) {
 			}
 			// An .ignore file added, changed or removed: the folders it rules on are watched
 			// again under the rules as they are now, so a folder it no longer leaves out is
-			// watched (and one it now leaves out is not). The watches were set up once, so a
-			// folder un-ignored later was scanned but never watched: nothing copied into it
-			// was noticed.
+			// watched at once (and one it now leaves out is not, once the changes have gone
+			// quiet: see rulesChanged). The watches were set up once, so a folder un-ignored
+			// later was scanned but never watched: nothing copied into it was noticed.
 			if isIgnoreFile(ev.Name) {
 				if root := libRootOf(ev.Name); root != "" {
-					reconcile(filepath.Dir(ev.Name), root)
+					dir := filepath.Dir(ev.Name)
+					reconcile(dir, root, false)
+					rulesChanged[dir] = true
 				}
 			}
 			// A removed or renamed folder is no longer a name we can stat: count it too.
@@ -294,6 +322,14 @@ func (l *Library) Watch(ctx context.Context) {
 				continue
 			}
 			pending = false
+			// Rules that changed have had the quiet period to be written in full, and the scan
+			// about to start reads them as they are now: the watches follow the same reading.
+			for dir := range rulesChanged {
+				delete(rulesChanged, dir)
+				if root := libRootOf(dir); root != "" { // "": its library is no longer watched
+					reconcile(dir, root, true)
+				}
+			}
 			slog.Info("library folders changed: scanning")
 			// Beside the loop, which keeps reading events meanwhile: a long scan used to stop
 			// them being read, until the kernel's queue overflowed. Requests made while a
