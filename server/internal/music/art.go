@@ -151,7 +151,12 @@ func (a *ArtStore) Sweep(keep map[string]bool) (removed int, err error) {
 // EmbeddedPicture copies the cover picture out of an audio file (stream is the index of
 // the picture stream ffprobe reported).
 func EmbeddedPicture(ctx context.Context, ff *ffmpeg.FFmpeg, path string, stream int) ([]byte, error) {
-	out, err := ff.Run(ctx, "", "-v", "error", "-i", path, "-map", "0:"+strconv.Itoa(stream), "-frames:v", "1", "-c:v", "copy", "-f", "image2pipe", "-")
+	// No more of it is read than a cover may be: the whole of whatever the file holds as
+	// its "picture" was read into memory before its size was looked at.
+	out, err := ff.RunMax(ctx, maxArtBytes+1, append(append([]string{"-v", "error"}, songInput(path)...), "-map", "0:"+strconv.Itoa(stream), "-frames:v", "1", "-c:v", "copy", "-f", "image2pipe", "-")...)
+	if errors.Is(err, ffmpeg.ErrTooMuchOutput) {
+		return nil, ErrNotAPicture
+	}
 	if err != nil {
 		return nil, err
 	}

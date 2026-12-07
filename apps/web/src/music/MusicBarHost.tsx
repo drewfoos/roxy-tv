@@ -40,8 +40,11 @@ export function MusicBarHost() {
     return () => document.body.classList.remove('has-mbar')
   }, [show])
   if (!show) return null
+  // A bar that could not be drawn is tried again with the next song (it stayed away for
+  // the whole visit, the sound going on with nothing to stop it by).
+  const song = state.queue.tracks[state.queue.index]?.id ?? ''
   return (
-    <Quiet>
+    <Quiet key={song}>
       <Suspense fallback={null}>
         <MusicBar />
       </Suspense>

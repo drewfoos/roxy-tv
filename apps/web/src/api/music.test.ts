@@ -3,6 +3,24 @@ import { clock, codecName, isHiRes, longDuration, music, qualityLabel, qualityMa
 
 const file = (over: Partial<Parameters<typeof qualityLabel>[0]>) => ({ codec: 'mp3', container: 'mp3', lossless: false, ...over })
 
+describe('names that come from the library, used as addresses and as keys', () => {
+  it('gives a picture an address only for a name of letters and digits', () => {
+    expect(music.artUrl('0123456789abcdef0123456789abcdef01234567')).toBe('/v1/music/art/0123456789abcdef0123456789abcdef01234567')
+    expect(music.artUrl('abc', 320)).toBe('/v1/music/art/abc?w=320')
+    expect(music.artUrl(undefined)).toBeNull()
+    // Put into a style as it is, a name with a bracket and a comma would be two pictures, one of them anywhere.
+    for (const bad of ['x), url(https://host/p', '../../v1/music/scan', 'a b', 'a"b', "a'b", 'a?w=1', 'a#b', 'a/b', '', 'x'.repeat(200)]) expect(music.artUrl(bad)).toBeNull()
+  })
+
+  it('looks a codec up among the ones it knows, not among what every object has', () => {
+    for (const odd of ['__proto__', 'constructor', 'toString', 'hasOwnProperty']) {
+      expect(codecName({ codec: odd, container: 'x' })).toBe(odd.toUpperCase())
+      expect(typeof qualityLabel(file({ codec: odd }))).toBe('string')
+    }
+    expect(codecName({ codec: 'flac', container: 'flac' })).toBe('FLAC')
+  })
+})
+
 describe('how a song is encoded, in words', () => {
   it('names a lossless file by its resolution', () => {
     expect(qualityLabel(file({ codec: 'flac', container: 'flac', lossless: true, bitDepth: 24, sampleRate: 96000 }))).toBe('FLAC · 24-bit / 96 kHz')

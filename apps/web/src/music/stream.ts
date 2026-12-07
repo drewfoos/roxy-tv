@@ -19,7 +19,7 @@ const MIME: Record<string, string> = {
 export function nativeMime(t: Pick<MusicTrack, 'codec' | 'container'>): string {
   if (t.codec.startsWith('pcm_')) return t.container === 'wav' ? 'audio/wav' : ''
   if (t.codec === 'opus' && t.container !== 'ogg' && t.container !== 'opus') return t.container === 'mka' ? '' : 'audio/webm; codecs="opus"'
-  return MIME[t.codec] ?? ''
+  return Object.prototype.hasOwnProperty.call(MIME, t.codec) ? MIME[t.codec] : ''
 }
 
 let asked: HTMLAudioElement | null = null

@@ -423,6 +423,39 @@ describe('across a reload', () => {
   })
 })
 
+describe('what one profile must not leave for the next', () => {
+  it('forgets what the queue was started from with the queue, and does not save it as the next profile\'s', async () => {
+    vi.useFakeTimers()
+    player.playTracks(library, 0, { shuffle: false, from: { kind: 'album', id: 'theirs' } })
+    session.set({ ...S, profileId: 'other' })
+    // Nothing is playing for the next profile, and no album of the one before is "the one playing".
+    expect(player.get().queue.index).toBe(-1)
+    expect(player.get().from).toBeNull()
+    // The next profile plays songs from a list: what is saved for it names no album.
+    player.playTracks(library, 1, { shuffle: false })
+    vi.advanceTimersByTime(1000)
+    vi.useRealTimers()
+    expect(JSON.parse(localStorage.getItem('roxy.music.other')!).from).toBeUndefined()
+    // The first profile's own queue still knows its album.
+    expect(JSON.parse(localStorage.getItem('roxy.music.p')!).from).toEqual({ kind: 'album', id: 'theirs' })
+  })
+
+  it('reads the kept queue once however often it is asked for, and everybody waits for the same reading', async () => {
+    vi.useFakeTimers()
+    player.playTracks(library, 2, { shuffle: false })
+    vi.advanceTimersByTime(1000)
+    vi.useRealTimers()
+    resetPlayerForTests()
+    const first = restorePlayer()
+    const second = restorePlayer()
+    expect(player.get().queue.index).toBe(-1) // still being read
+    await second
+    expect(playing()).toBe('c') // the second asker's wait ended with the queue there
+    await first
+    expect(player.get().queue.tracks.map((t) => t.id).join('')).toBe('abcd')
+  })
+})
+
 describe('what a reload or another profile must not lose', () => {
   it('writes the place in the song down for the profile that was listening when another takes over', async () => {
     player.playTracks(library, 1, { shuffle: false })

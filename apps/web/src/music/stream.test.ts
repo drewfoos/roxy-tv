@@ -27,6 +27,8 @@ describe('what is asked of the server', () => {
   it('is a conversion for a file no browser plays (WMA, APE, DSD)', () => {
     const wma = song({ container: 'wma', codec: 'wmav2' })
     expect(nativeMime(wma)).toBe('')
+    // A codec named like something every object has is no codec a browser plays.
+    for (const odd of ['__proto__', 'constructor', 'toString']) expect(nativeMime({ codec: odd, container: 'x' })).toBe('')
     expect(chooseStream(wma, 'original', everything).converted).toEqual({ codec: 'opus', kbps: 256 })
     const dsd = song({ container: 'dsf', codec: 'dsd_lsbf_planar', lossless: true })
     expect(chooseStream(dsd, 'original', everything).converted?.codec).toBe('flac')

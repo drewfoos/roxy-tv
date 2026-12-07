@@ -54,7 +54,7 @@ type FileInfo struct {
 
 // ReadFile asks ffprobe about one audio file.
 func ReadFile(ctx context.Context, ff *ffmpeg.FFmpeg, path string) (*FileInfo, error) {
-	out, err := ff.Probe(ctx, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", "-i", path)
+	out, err := ff.Probe(ctx, append([]string{"-v", "error", "-print_format", "json", "-show_format", "-show_streams"}, songInput(path)...)...)
 	if err != nil {
 		return nil, fmt.Errorf("ffprobe %s: %w", filepath.Base(path), err)
 	}
@@ -89,6 +89,10 @@ func parseProbe(out []byte, path string) (*FileInfo, error) {
 	var raw probeOut
 	if err := json.Unmarshal(out, &raw); err != nil {
 		return nil, fmt.Errorf("parsing ffprobe output for %s: %w", filepath.Base(path), err)
+	}
+	// Read as a kind of audio file, or not a song (see audioDemuxers).
+	if !isAudioFormat(raw.Format.FormatName) {
+		return nil, fmt.Errorf("%s is not an audio file (read as %q)", filepath.Base(path), raw.Format.FormatName)
 	}
 	info := &FileInfo{PictureStream: -1, Container: containerOf(raw.Format.FormatName, path)}
 	// Tags are on the file for most formats and on the audio stream for Ogg and Opus.

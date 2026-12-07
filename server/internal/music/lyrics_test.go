@@ -1,9 +1,12 @@
 package music
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -91,5 +94,59 @@ func TestReadLyricsFile(t *testing.T) {
 	write("SONG.LRC", []byte("x"))
 	if p, ok := SidecarPath(filepath.Join(dir, "Song.mp3"), "lrc"); !ok || filepath.Base(p) != "SONG.LRC" {
 		t.Errorf("a lyrics file named in another case was not found: %q %v", p, ok)
+	}
+}
+
+// What ParseLyrics gives back is bounded, whatever it is given. A line comes back once
+// for each time mark in front of it, so a file well inside the size a lyrics file may be
+// (one line: a hundred thousand marks, then half a megabyte of words) was fifty gigabytes
+// once read, built in memory for one request.
+func TestParseLyricsIsBounded(t *testing.T) {
+	size := func(l Lyrics) int {
+		b, err := json.Marshal(l)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(b)
+	}
+	hostile := map[string]string{
+		"one line sung a hundred thousand times": strings.Repeat("[0:0]", 100_000) + strings.Repeat("la ", 170_000),
+		"a thousand such lines":                  strings.Repeat(strings.Repeat("[1:1]", 200)+"words words words\n", 1000),
+		"eighty thousand short lines":            strings.Repeat("[00:01.00]la\n", 80_000),
+		"a hundred thousand plain lines":         strings.Repeat("la\n", 100_000),
+		"a megabyte in forty lines":              strings.Repeat("[00:02.00]"+strings.Repeat("x", 26_000)+"\n", 40),
+		"a megabyte in forty plain lines":        strings.Repeat(strings.Repeat("x", 26_000)+"\n", 40),
+	}
+	for name, text := range hostile {
+		if len(text) > maxLyricsFile {
+			t.Fatalf("%s: the test's own text is larger than a lyrics file may be (%d)", name, len(text))
+		}
+		l := ParseLyrics(text, "lrc")
+		words := 0
+		for _, line := range l.Lines {
+			words += len(line.Text)
+		}
+		if len(l.Lines) > maxLyricLines || words > maxLyricsText || size(l) > 2*maxLyricsText {
+			t.Errorf("%s: %d lines, %d bytes of words, %d bytes as JSON", name, len(l.Lines), words, size(l))
+		}
+	}
+	// A line sung more often than any chorus is: at its first marks only.
+	many := ParseLyrics(strings.Repeat("[00:05.00]", 500)+"again", "lrc")
+	if len(many.Lines) != maxLineMarks {
+		t.Errorf("a line with 500 marks came back %d times, want %d", len(many.Lines), maxLineMarks)
+	}
+	// What fits is kept, from the start: the first lines of a text too long, in order.
+	long := ParseLyrics(strings.Repeat("[00:01.00]la\n", 100_000), "lrc")
+	if len(long.Lines) != maxLyricLines || !long.Synced || long.Lines[0].Text != "la" {
+		t.Errorf("a text of too many lines: %d kept, synced %v", len(long.Lines), long.Synced)
+	}
+	// An ordinary song is untouched: a chorus at three places, eighty lines.
+	var song strings.Builder
+	for i := 0; i < 80; i++ {
+		fmt.Fprintf(&song, "[%02d:%02d.00]line %d of the song\n", i/20, (i%20)*3, i)
+	}
+	song.WriteString("[00:30.00][01:30.00][02:30.00]the chorus\n")
+	if got := ParseLyrics(song.String(), "lrc"); len(got.Lines) != 83 {
+		t.Errorf("an ordinary song: %d lines, want 83", len(got.Lines))
 	}
 }

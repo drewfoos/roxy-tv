@@ -698,7 +698,7 @@ function NowPlaying({ track, state, tab, onTab, onClose, closing = false }: { tr
   const filled = wide && tab === 'visualizer'
   return (
     <div className={'mnow' + (closing ? ' mnow--closing' : '') + (filled ? ' mnow--wide' : '')} role="dialog" aria-label="Now playing" aria-hidden={closing || undefined}>
-      {art && <div className="mnow__back" key={art} style={{ backgroundImage: `url(${art})` }} />}
+      {art && <div className="mnow__back" key={art} style={{ backgroundImage: `url("${art}")` }} />}
       <div className="mnow__shade" />
       <button type="button" className="micon mnow__close" onClick={onClose} aria-label="Close">
         <IconClose size={26} />

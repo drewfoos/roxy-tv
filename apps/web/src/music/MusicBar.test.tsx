@@ -838,6 +838,19 @@ describe('the player bar', () => {
     expect(musicPrefs.get().eq).toEqual({ on: true, preset: 'custom', name: 'Pasted setting', preamp: -4, filters: [{ type: 'peak', hz: 1000, gain: 4, q: 1 }, { type: 'highshelf', hz: 9000, gain: -2, q: 0.7 }] })
     expect($('.mequal__paste')).toBeNull()
     expect(chosen()).toEqual(['Pasted setting'])
+    // A setting that names its own preamp is taken at its word only as far as its filters leave room:
+    // "Preamp: 30 dB" would be thirty decibels over the volume control the moment it was used.
+    await click(by('Paste a setting for other headphones'))
+    await write('Preamp: 30 dB\nFilter 1: ON PK Fc 1000 Hz Gain 4 dB Q 1')
+    await click(by('Use it'))
+    expect(musicPrefs.get().eq.preamp).toBe(-4)
+    await click(by('Paste a setting for other headphones'))
+    await write('Preamp: -9.5 dB\nFilter 1: ON PK Fc 1000 Hz Gain 4 dB Q 1\nFilter 2: ON HSC Fc 9000 Hz Gain -2 dB Q 0.7')
+    await click(by('Use it'))
+    expect(musicPrefs.get().eq.preamp).toBe(-9.5) // lower than it need be: the listener's choice
+    await click(by('Paste a setting for other headphones'))
+    await write('Filter 1: ON PK Fc 1000 Hz Gain 4 dB Q 1\nFilter 2: ON HSC Fc 9000 Hz Gain -2 dB Q 0.7')
+    await click(by('Use it'))
     // Switched off it is kept, to be switched on again.
     await click(option('Off'))
     expect(chosen()).toEqual(['Off'])

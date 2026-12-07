@@ -105,7 +105,7 @@ func (f AudioFormat) Mime() string {
 // args is the ffmpeg command that converts in to out. Sound with more than two channels
 // is mixed down to stereo; a sample rate the format cannot carry is brought down.
 func (f AudioFormat) args(in, out string, sampleRate, channels int) []string {
-	a := []string{"-v", "error", "-y", "-i", in, "-map", "0:a:0", "-vn", "-sn", "-dn", "-map_metadata", "-1"}
+	a := append(append([]string{"-v", "error", "-y"}, songInput(in)...), "-map", "0:a:0", "-vn", "-sn", "-dn", "-map_metadata", "-1")
 	if channels > 2 {
 		a = append(a, "-ac", "2")
 	}
@@ -133,8 +133,13 @@ func (f AudioFormat) args(in, out string, sampleRate, channels int) []string {
 		}
 		a = append(a, "-c:a", "flac", "-sample_fmt", "s16", "-f", "flac")
 	}
-	return append(a, out)
+	// No larger than everything kept of converted songs together: a file that decodes
+	// without end stops there, not at the disk's.
+	return append(a, "-fs", strconv.FormatInt(MaxConvertedFile, 10), out)
 }
+
+// MaxConvertedFile is how large one converted song may be.
+const MaxConvertedFile = 2 << 30
 
 // Transcoder converts songs and keeps the results.
 type Transcoder struct {

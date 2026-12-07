@@ -939,6 +939,44 @@ func (s *Store) SetMusicFavorite(ctx context.Context, scope, kind, id string, on
 // the same one is the same listen sent again (a retry), and is not counted twice;
 // counted says whether this report was new. 0 means the player gave no time: every such
 // report is a listen of its own.
+// MaxMusicPlaysKept is how many listens of one profile the log keeps (the newest; a
+// song's count of plays is kept apart and is not touched). A report with a time of its
+// own is a new line each time, so a client could add lines without end.
+const MaxMusicPlaysKept = 100000
+
+// TrimMusicPlays removes each profile's listens past the newest keep, and says how many went.
+func (s *Store) TrimMusicPlays(ctx context.Context, keep int) (int64, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT scope_id FROM music_plays GROUP BY scope_id HAVING COUNT(*) > ?`, keep)
+	if err != nil {
+		return 0, err
+	}
+	var scopes []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		scopes = append(scopes, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+	var removed int64
+	for _, scope := range scopes {
+		res, err := s.db.ExecContext(ctx, `DELETE FROM music_plays WHERE scope_id = ? AND rowid IN (
+			SELECT rowid FROM music_plays WHERE scope_id = ? ORDER BY played_at DESC, reported DESC LIMIT -1 OFFSET ?)`, scope, scope, keep)
+		if err != nil {
+			return removed, err
+		}
+		n, _ := res.RowsAffected()
+		removed += n
+	}
+	return removed, nil
+}
+
 func (s *Store) RecordMusicPlay(ctx context.Context, scope, trackID string, at time.Time, reported int64) (counted bool, err error) {
 	stamp := at.UTC().Format(TimeFormat)
 	tx, err := s.db.BeginTx(ctx, nil)

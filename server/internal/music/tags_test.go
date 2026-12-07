@@ -143,7 +143,7 @@ func TestIsAudioFile(t *testing.T) {
 // title made every page of songs 5 MB. Lyrics in a tag may be as long as a lyrics file
 // may; longer ones are not kept, as a larger file is not read.
 func TestParseProbeClipsLongTags(t *testing.T) {
-	long := strings.Repeat("é", 3_000_000) // two bytes each: the cut must not split one
+	long := "x" + strings.Repeat("é", 3_000_000) // two bytes each after an odd start: the limit falls inside one, and the cut must not split it
 	okLyrics := strings.Repeat("la la la\\n", 1000)
 	hugeLyrics := strings.Repeat("L", maxLyricsFile+1)
 	probe := func(lyrics string) *FileInfo {
@@ -157,7 +157,7 @@ func TestParseProbeClipsLongTags(t *testing.T) {
 	}
 	info := probe(okLyrics)
 	for name, v := range map[string]string{"title": info.Title, "artist": info.Artist, "album": info.Album} {
-		if len(v) > maxTagLen || len(v) < maxTagLen-4 || !utf8.ValidString(v) || strings.Trim(v, "é") != "" {
+		if len(v) > maxTagLen || len(v) < maxTagLen-4 || !utf8.ValidString(v) || strings.Trim(v, "xé") != "" {
 			t.Errorf("%s kept as %d bytes (valid text: %v), want about %d of the same letters", name, len(v), utf8.ValidString(v), maxTagLen)
 		}
 	}

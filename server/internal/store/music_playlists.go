@@ -22,6 +22,14 @@ const MaxPlaylistEntries = 10000
 // ErrPlaylistFull: adding these songs would take a playlist past MaxPlaylistEntries.
 var ErrPlaylistFull = errors.New("the playlist is full")
 
+// MaxPlaylists is the most playlists one profile has. Nothing limited them: an account
+// could make them without end, each of ten thousand songs, and the database grew with
+// every one.
+const MaxPlaylists = 500
+
+// ErrTooManyPlaylists: the profile has MaxPlaylists already.
+var ErrTooManyPlaylists = errors.New("too many playlists")
+
 const playlistCols = `p.id, p.name, p.created_at, p.updated_at,
 	(SELECT COUNT(*) FROM music_playlist_tracks e JOIN music_tracks t ON t.id = e.track_id WHERE e.playlist_id = p.id AND t.missing_since IS NULL),
 	(SELECT COALESCE(SUM(t.duration_ms), 0) FROM music_playlist_tracks e JOIN music_tracks t ON t.id = e.track_id WHERE e.playlist_id = p.id AND t.missing_since IS NULL)`
@@ -122,6 +130,13 @@ func (s *Store) CreateMusicPlaylist(ctx context.Context, scope, name string, tra
 		return nil, err
 	}
 	defer tx.Rollback()
+	var have int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM music_playlists WHERE scope_id = ?`, scope).Scan(&have); err != nil {
+		return nil, err
+	}
+	if have >= MaxPlaylists {
+		return nil, ErrTooManyPlaylists
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO music_playlists (id, scope_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`, id, scope, name, now, now); err != nil {
 		return nil, err
 	}
@@ -143,25 +158,57 @@ func appendPlaylistTracks(ctx context.Context, tx *sql.Tx, playlistID string, tr
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(position), -1) + 1, COUNT(*) FROM music_playlist_tracks WHERE playlist_id = ?`, playlistID).Scan(&next, &have); err != nil {
 		return 0, err
 	}
-	added := 0
-	for _, trackID := range trackIDs {
-		var exists int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM music_tracks WHERE id = ?`, trackID).Scan(&exists); err != nil {
+	// A few statements for the whole list, not two for each song: the database has one
+	// connection, and ten thousand songs added one at a time held it for a fifth of a
+	// second while every other request waited.
+	const chunk = 400
+	songs := map[string]bool{}
+	for start := 0; start < len(trackIDs); start += chunk {
+		part := trackIDs[start:min(start+chunk, len(trackIDs))]
+		args := make([]any, len(part))
+		for i, id := range part {
+			args[i] = id
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT id FROM music_tracks WHERE id IN (?`+strings.Repeat(",?", len(part)-1)+`)`, args...)
+		if err != nil {
 			return 0, err
 		}
-		if exists == 0 {
-			continue
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return 0, err
+			}
+			songs[id] = true
 		}
-		if have+added >= MaxPlaylistEntries {
-			return 0, ErrPlaylistFull
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO music_playlist_tracks (playlist_id, track_id, position, added_at) VALUES (?, ?, ?, ?)`, playlistID, trackID, next, now); err != nil {
+		if err := rows.Err(); err != nil {
+			rows.Close()
 			return 0, err
 		}
-		next++
-		added++
+		rows.Close()
 	}
-	return added, nil
+	var add []string
+	for _, id := range trackIDs {
+		if songs[id] {
+			add = append(add, id)
+		}
+	}
+	if have+len(add) > MaxPlaylistEntries {
+		return 0, ErrPlaylistFull
+	}
+	const rowsAtOnce = 200
+	for start := 0; start < len(add); start += rowsAtOnce {
+		part := add[start:min(start+rowsAtOnce, len(add))]
+		args := make([]any, 0, 4*len(part))
+		for _, id := range part {
+			args = append(args, playlistID, id, next, now)
+			next++
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO music_playlist_tracks (playlist_id, track_id, position, added_at) VALUES (?, ?, ?, ?)`+strings.Repeat(", (?, ?, ?, ?)", len(part)-1), args...); err != nil {
+			return 0, err
+		}
+	}
+	return len(add), nil
 }
 
 // ownPlaylist begins a change to a profile's playlist: a transaction, once the playlist
@@ -272,20 +319,23 @@ func (s *Store) OrderMusicPlaylist(ctx context.Context, scope, id string, entryI
 // renumberPlaylist gives a playlist's entries the positions 0, 1, 2 ...: first the ones
 // `first` names, in that order, then the rest in the order they had.
 func renumberPlaylist(ctx context.Context, tx *sql.Tx, id string, first []int64) error {
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM music_playlist_tracks WHERE playlist_id = ? ORDER BY position, id`, id)
+	rows, err := tx.QueryContext(ctx, `SELECT id, position FROM music_playlist_tracks WHERE playlist_id = ? ORDER BY position, id`, id)
 	if err != nil {
 		return err
 	}
 	var have []int64
 	in := map[int64]bool{}
+	was := map[int64]int{}
 	for rows.Next() {
 		var e int64
-		if err := rows.Scan(&e); err != nil {
+		var pos int
+		if err := rows.Scan(&e, &pos); err != nil {
 			rows.Close()
 			return err
 		}
 		have = append(have, e)
 		in[e] = true
+		was[e] = pos
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
@@ -305,7 +355,12 @@ func renumberPlaylist(ctx context.Context, tx *sql.Tx, id string, first []int64)
 			order = append(order, e)
 		}
 	}
+	// Only the entries whose place changes are written (one moved a few places changes a
+	// few, not the whole of a long list).
 	for pos, e := range order {
+		if was[e] == pos {
+			continue
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE music_playlist_tracks SET position = ? WHERE id = ?`, pos, e); err != nil {
 			return err
 		}

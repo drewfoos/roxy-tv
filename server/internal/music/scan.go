@@ -207,6 +207,12 @@ func (s *Service) AfterScan(ctx context.Context, background, all bool) {
 		if _, err := s.FindLyrics(ctx); err != nil && ctx.Err() == nil {
 			slog.Warn("music: lyrics pass failed", "err", err)
 		}
+		// The log of listens is kept to a length (store.MaxMusicPlaysKept a profile).
+		if n, err := s.store.TrimMusicPlays(ctx, store.MaxMusicPlaysKept); err != nil && ctx.Err() == nil {
+			slog.Warn("music: the log of listens was not trimmed", "err", err)
+		} else if n > 0 {
+			slog.Info("music: old listens removed from the log", "listens", n)
+		}
 	}
 	if background {
 		go work()
