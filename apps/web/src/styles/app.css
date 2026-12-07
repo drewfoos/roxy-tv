@@ -473,34 +473,58 @@ img { display: block; }
 .watch__side h3 { font-size: 13px; font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase; margin: 0 0 12px; }
 .upnext-block { margin-bottom: 24px; }
 
-/* Comments on an episode (from Trakt), under the watch page's details. */
-.comments { margin-top: 36px; padding-top: 24px; border-top: 1px solid rgba(255, 255, 255, 0.12); max-width: 820px; }
-.comments__head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 8px; }
+/* Comments on an episode (from Trakt), under the watch page's details. The measures are
+   the ones of the comment section people know best (YouTube's, read off the page): a
+   40 px circle and 16 px to the text, a 13 px name beside a 12 px "5 years ago", text of
+   14 px on 20, four lines before "Read more", 16 px between comments and no rules between
+   them, replies with 24 px circles under a toggle shaped like a pill. */
+.comments { margin-top: 36px; padding-top: 24px; border-top: 1px solid rgba(255, 255, 255, 0.12); max-width: 960px; }
+.comments__head { display: flex; align-items: center; gap: 12px 28px; flex-wrap: wrap; margin-bottom: 24px; }
 .comments__title { margin: 0; font-size: 20px; line-height: 28px; font-weight: 700; }
-.comments__count { margin-left: 10px; font-size: 14px; font-weight: 600; color: rgba(242, 242, 245, 0.6); }
-.comments__sort { height: 34px; padding: 0 10px; border-radius: 6px; background: var(--button-grey); color: #fff; border: 0; font-size: 13px; }
+.comments__sortby { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; color: #fff; cursor: pointer; }
+.comments__sort { height: 32px; padding: 0 6px; border-radius: 6px; background: transparent; color: #fff; border: 0; font: inherit; font-weight: 600; cursor: pointer; }
+.comments__sort:hover, .comments__sort:focus-visible { background: rgba(255, 255, 255, 0.1); }
+.comments__sort option { background: #1b1b22; color: #fff; font-weight: 400; }
 .comments__from { margin-left: auto; font-size: 13px; color: rgba(242, 242, 245, 0.6); }
 .comments__from:hover { color: #fff; text-decoration: underline; }
 .comments__line { margin: 12px 0 0; font-size: 14px; line-height: 20px; color: rgba(242, 242, 245, 0.7); min-height: 20px; }
-.comments__list { list-style: none; margin: 0; padding: 0; }
-.comments__list--replies { margin: 10px 0 0 22px; padding-left: 16px; border-left: 2px solid rgba(255, 255, 255, 0.12); }
-.comments__more { margin-top: 18px; }
-.comment { padding: 16px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.07); }
-.comments__list--replies .comment { padding: 10px 0; border-bottom: 0; }
-.comment__who { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; font-size: 13px; color: rgba(242, 242, 245, 0.6); }
+.comments__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; }
+.comments__list--replies { margin-top: 4px; gap: 8px; }
+.comment { display: grid; grid-template-columns: 40px minmax(0, 1fr); column-gap: 16px; align-items: start; }
+.comment--reply { grid-template-columns: 24px minmax(0, 1fr); column-gap: 12px; }
+.comment__avatar { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-size: 17px; font-weight: 700; color: #fff; user-select: none; }
+.comment--reply > .comment__avatar { width: 24px; height: 24px; font-size: 12px; }
+.comment__main { min-width: 0; }
+.comment__who { display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; font-size: 12px; line-height: 18px; color: rgba(242, 242, 245, 0.6); }
 /* A name of any length keeps to one line of the row: the page never scrolls sideways for it. */
-.comment__who b { font-size: 14px; color: #fff; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.comment__who b { font-size: 13px; font-weight: 700; color: #fff; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.comment__fact::before { content: "·"; margin-right: 8px; }
 /* The writer's line breaks are kept; a word with no space in it (an address) breaks where it must. */
-.comment__text { margin: 6px 0 0; font-size: 15px; line-height: 22px; color: rgba(242, 242, 245, 0.92); white-space: pre-line; overflow-wrap: anywhere; }
-.comment__cover { margin-top: 8px; padding: 8px 14px; border-radius: 6px; background: var(--button-grey); color: rgba(242, 242, 245, 0.85); font-size: 13px; }
+.comment__text { margin: 2px 0 0; font-size: 14px; line-height: 20px; color: rgba(242, 242, 245, 0.95); white-space: pre-line; overflow-wrap: anywhere; }
+/* (the number of lines is CLAMP_LINES in Comments.tsx) */
+.comment__text--clamped { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.comment__readmore { margin-top: 4px; font-size: 14px; line-height: 20px; font-weight: 600; color: rgba(242, 242, 245, 0.6); }
+.comment__readmore:hover { color: #fff; }
+.comment__cover { margin-top: 6px; padding: 8px 14px; border-radius: 18px; background: var(--button-grey); color: rgba(242, 242, 245, 0.85); font-size: 13px; }
 .comment__cover:hover { background: #3a3a3a; color: #fff; }
 .comment__spoiler { display: inline; padding: 0 8px; border-radius: 4px; background: var(--button-grey); color: rgba(242, 242, 245, 0.75); font-size: 13px; line-height: 20px; }
 .comment__spoiler:hover { background: #3a3a3a; color: #fff; }
 .comment__spoiled { background: rgba(255, 255, 255, 0.08); border-radius: 3px; }
-.comment__foot { display: flex; gap: 16px; align-items: center; margin-top: 8px; font-size: 13px; color: rgba(242, 242, 245, 0.6); min-height: 4px; }
+.comment__foot { display: flex; align-items: center; min-height: 32px; font-size: 12px; line-height: 18px; color: rgba(242, 242, 245, 0.6); }
+.comment__likes { display: inline-flex; align-items: center; gap: 6px; }
+/* The replies toggle and "show more": a pill whose text stands where the comment's text does. */
+.comment__replies, .comments__more { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 16px 0 10px; margin-left: -10px; border-radius: 18px; font-size: 14px; font-weight: 600; color: var(--accent); }
+.comment__replies:hover, .comments__more:hover { background: rgba(62, 166, 255, 0.15); }
+.comment__replies:disabled, .comments__more:disabled { opacity: 0.7; }
+.comments__more { margin: 12px 0 0 46px; }
 @media (max-width: 600px) {
   .comments { margin-top: 28px; }
+  .comments__head { margin-bottom: 18px; }
   .comments__from { margin-left: 0; }
+  .comment { column-gap: 12px; grid-template-columns: 36px minmax(0, 1fr); }
+  .comment__avatar { width: 36px; height: 36px; font-size: 15px; }
+  .comments__more { margin-left: 38px; }
+}
 }
 .upnext { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 12px; align-items: start; }
 .upnext .ep__name { margin-top: 0; font-size: 14px; }

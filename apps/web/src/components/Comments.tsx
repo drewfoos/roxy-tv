@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { api } from '../api/client'
-import { SORT_LABELS, commentDate, emptyLine, joined, type Comment, type CommentSort, type CommentsPage } from '../api/comments'
+import { SORT_LABELS, ago, avatarOf, commentDate, compactCount, emptyLine, joined, type Comment, type CommentSort, type CommentsPage } from '../api/comments'
 import { isEpisode } from '../api/items'
 import type { Item } from '../api/types'
 import { useSession } from '../app/useSession'
@@ -17,6 +17,11 @@ export function Comments({ item }: { item: Item }) {
 }
 
 /**
+ * Laid out the way the comment section people know best is (YouTube's, measured): a
+ * count and an order at the top, then each comment as a circle for its writer, a line of
+ * name and "5 years ago", the text (four lines, then "Read more"), its likes, and a
+ * toggle that opens and closes its replies.
+ *
  * Nothing is asked until the section comes into view: the server tells Trakt which
  * episode it is when it asks, and a viewer who never scrolls down has asked for nothing.
  * Spoilers stay covered (and are not in the page at all) until they are uncovered; a
@@ -79,17 +84,19 @@ function EpisodeComments({ itemId, admin }: { itemId: string; admin: boolean }) 
   return (
     <section className="comments" aria-label="Comments" ref={box}>
       <header className="comments__head">
-        <h2 className="comments__title">
-          Comments{first && first.total > 0 && <span className="comments__count">{first.total}</span>}
-        </h2>
+        <h2 className="comments__title">{first && first.total > 0 ? `${first.total.toLocaleString()} ${first.total === 1 ? 'Comment' : 'Comments'}` : 'Comments'}</h2>
         {first?.enabled && all.length > 1 && (
-          <select className="comments__sort" aria-label="Order of the comments" value={sort} onChange={(e) => setSort(e.target.value as CommentSort)}>
-            {(first.sorts ?? ['likes', 'newest']).map((s) => (
-              <option key={s} value={s}>
-                {SORT_LABELS[s] ?? s}
-              </option>
-            ))}
-          </select>
+          <label className="comments__sortby">
+            <IconSort />
+            <span>Sort by</span>
+            <select className="comments__sort" aria-label="Order of the comments" value={sort} onChange={(e) => setSort(e.target.value as CommentSort)}>
+              {(first.sorts ?? ['likes', 'newest']).map((s) => (
+                <option key={s} value={s}>
+                  {SORT_LABELS[s] ?? s}
+                </option>
+              ))}
+            </select>
+          </label>
         )}
         {first?.url && (
           <a className="comments__from" href={first.url} target="_blank" rel="noopener noreferrer">
@@ -115,7 +122,8 @@ function EpisodeComments({ itemId, admin }: { itemId: string; admin: boolean }) 
         </ol>
       )}
       {first && page < first.pages && (
-        <button className="btn btn--grey comments__more" disabled={busy} onClick={() => void load(sort, page + 1)}>
+        <button className="comments__more" disabled={busy} onClick={() => void load(sort, page + 1)}>
+          <IconChevron />
           {busy ? 'Loading…' : 'Show more comments'}
         </button>
       )}
@@ -123,62 +131,142 @@ function EpisodeComments({ itemId, admin }: { itemId: string; admin: boolean }) 
   )
 }
 
-function CommentRow({ comment: c }: { comment: Comment }) {
-  const [open, setOpen] = useState(!c.spoiler)
+function CommentRow({ comment: c, reply = false }: { comment: Comment; reply?: boolean }) {
+  const [shown, setShown] = useState(!c.spoiler)
   const [replies, setReplies] = useState<Comment[] | null>(null)
+  const [open, setOpen] = useState(false)
   const [state, setState] = useState<'idle' | 'loading' | 'failed'>('idle')
-  const showReplies = async () => {
+  // Opening asks once; after that the toggle only shows and hides what was read.
+  const toggleReplies = async () => {
+    if (open) return setOpen(false)
+    if (replies) return setOpen(true)
     setState('loading')
     try {
       setReplies((await api.commentReplies(c.id)).comments)
+      setOpen(true)
       setState('idle')
     } catch {
       setState('failed')
     }
   }
+  const who = avatarOf(c.user)
+  const when = ago(c.createdAt)
+  const count = c.replies === 1 ? '1 reply' : `${compactCount(c.replies)} replies`
   return (
-    <li className="comment">
-      <div className="comment__who">
-        <b>{c.user}</b>
-        <span>{commentDate(c.createdAt)}</span>
-        {c.rating ? <span>rated it {c.rating}/10</span> : null}
-        {c.review ? <span>review</span> : null}
-      </div>
-      {open ? (
-        <p className="comment__text">
-          {c.parts.map((p, i) => (p.spoiler ? <Covered key={i} text={p.text} /> : <span key={i}>{p.text}</span>))}
-        </p>
-      ) : (
-        <button className="comment__cover" onClick={() => setOpen(true)}>
-          This comment has spoilers. Show it
-        </button>
-      )}
-      <div className="comment__foot">
-        {c.likes > 0 && <span>{c.likes === 1 ? '1 like' : `${c.likes} likes`}</span>}
-        {c.replies > 0 && replies === null && (
-          <button className="link" disabled={state === 'loading'} onClick={() => void showReplies()}>
-            {state === 'loading' ? 'Loading…' : state === 'failed' ? 'Replies could not be loaded. Try again' : c.replies === 1 ? '1 reply' : `${c.replies} replies`}
+    <li className={'comment' + (reply ? ' comment--reply' : '')}>
+      <span className="comment__avatar" style={{ background: `hsl(${who.hue} 42% 36%)` }} aria-hidden="true">
+        {who.letter}
+      </span>
+      <div className="comment__main">
+        <div className="comment__who">
+          <b>{c.user}</b>
+          {when && <time dateTime={c.createdAt} title={commentDate(c.createdAt)}>{when}</time>}
+          {c.rating ? <span className="comment__fact">rated it {c.rating}/10</span> : null}
+          {c.review ? <span className="comment__fact">review</span> : null}
+        </div>
+        {shown ? (
+          <ClampedText parts={c.parts} />
+        ) : (
+          <button className="comment__cover" onClick={() => setShown(true)}>
+            This comment has spoilers. Show it
           </button>
         )}
+        <div className="comment__foot">
+          <span className="comment__likes" title={c.likes === 1 ? '1 like' : `${c.likes.toLocaleString()} likes`}>
+            <IconThumb />
+            {c.likes > 0 && <span>{compactCount(c.likes)}</span>}
+          </span>
+        </div>
+        {c.replies > 0 && (
+          <button className="comment__replies" aria-expanded={open} disabled={state === 'loading'} onClick={() => void toggleReplies()}>
+            <IconChevron up={open} />
+            {state === 'loading' ? 'Loading…' : state === 'failed' ? 'Replies could not be loaded. Try again' : count}
+          </button>
+        )}
+        {open && replies && replies.length > 0 && (
+          <ol className="comments__list comments__list--replies">
+            {replies.map((r) => (
+              <CommentRow key={r.id} comment={r} reply />
+            ))}
+          </ol>
+        )}
       </div>
-      {replies && replies.length > 0 && (
-        <ol className="comments__list comments__list--replies">
-          {replies.map((r) => (
-            <CommentRow key={r.id} comment={r} />
-          ))}
-        </ol>
-      )}
     </li>
   )
 }
 
+/** How many lines of a comment show before "Read more" (the stylesheet's clamp is the same number). */
+export const CLAMP_LINES = 4
+
+/**
+ * A comment's text: four lines, then "Read more", and "Show less" to fold it again. Whether
+ * a text is longer than that is measured (it depends on the width it has), and measured
+ * again when the width changes or a spoiler in it is uncovered.
+ */
+function ClampedText({ parts }: { parts: Comment['parts'] }) {
+  const ref = useRef<HTMLParagraphElement | null>(null)
+  const [long, setLong] = useState(false)
+  const [open, setOpen] = useState(false)
+  const [uncovered, setUncovered] = useState(0)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el || open) return
+    const look = () => setLong(el.scrollHeight > el.clientHeight + 1)
+    look()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(look)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [open, uncovered, parts])
+  return (
+    <>
+      <p ref={ref} className={'comment__text' + (open ? '' : ' comment__text--clamped')}>
+        {parts.map((p, i) => (p.spoiler ? <Covered key={i} text={p.text} onShown={() => setUncovered((n) => n + 1)} /> : <span key={i}>{p.text}</span>))}
+      </p>
+      {(long || open) && (
+        <button className="comment__readmore" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+          {open ? 'Show less' : 'Read more'}
+        </button>
+      )}
+    </>
+  )
+}
+
 /** A stretch of text that stays out of the page until the reader asks for it. */
-function Covered({ text }: { text: string }) {
+function Covered({ text, onShown }: { text: string; onShown?: () => void }) {
   const [open, setOpen] = useState(false)
   if (open) return <span className="comment__spoiled">{text}</span>
   return (
-    <button className="comment__spoiler" onClick={() => setOpen(true)} aria-label="Show the spoiler">
+    <button
+      className="comment__spoiler"
+      onClick={() => {
+        setOpen(true)
+        onShown?.()
+      }}
+      aria-label="Show the spoiler"
+    >
       spoiler
     </button>
   )
 }
+
+const Svg = ({ children, size = 16 }: { children: ReactNode; size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {children}
+  </svg>
+)
+const IconThumb = () => (
+  <Svg>
+    <path d="M7 10v11H4a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h3Zm0 0 4-7.5c1.6 0 2.7 1.4 2.3 3L12.5 9H19a2 2 0 0 1 2 2.4l-1.3 7A2 2 0 0 1 17.7 20H7" />
+  </Svg>
+)
+const IconChevron = ({ up = false }: { up?: boolean }) => (
+  <Svg size={18}>
+    <path d={up ? 'm6 15 6-6 6 6' : 'm6 9 6 6 6-6'} />
+  </Svg>
+)
+const IconSort = () => (
+  <Svg size={18}>
+    <path d="M4 7h16M4 12h11M4 17h6" />
+  </Svg>
+)

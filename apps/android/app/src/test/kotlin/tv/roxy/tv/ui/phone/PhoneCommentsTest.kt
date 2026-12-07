@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
@@ -27,9 +28,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import tv.roxy.tv.api.Comment
 import tv.roxy.tv.api.CommentPart
 import tv.roxy.tv.api.CommentsPage
+import tv.roxy.tv.ui.CommentWords
 import tv.roxy.tv.ui.CommentsSource
 
 /**
@@ -97,7 +100,11 @@ class PhoneCommentsTest {
 
         tap("comments-toggle")
         assertEquals(listOf("e3/likes/1"), source.asked)
-        assertTrue(onScreen("Sean R") && onScreen("The best episode.") && onScreen("rated it 9/10") && onScreen("17 likes") && onScreen("1 like"))
+        assertTrue(onScreen("Sean R") && onScreen("The best episode.") && onScreen("rated it 9/10"))
+        // "When" is said as people say it; likes are a short number beside a thumb, read out in full.
+        assertTrue(onScreen(CommentWords.ago("2019-01-25T08:30:00Z")) && CommentWords.ago("2019-01-25T08:30:00Z").endsWith("years ago"))
+        compose.onNodeWithTag("comment-likes-8", useUnmergedTree = true).assertContentDescriptionEquals("17 likes")
+        compose.onNodeWithTag("comment-likes-9", useUnmergedTree = true).assertContentDescriptionEquals("1 like")
         compose.onNodeWithTag("comments-count", useUnmergedTree = true).assertTextEquals("42")
         assertTrue(there("comments-from"))
 
@@ -144,8 +151,38 @@ class PhoneCommentsTest {
         assertEquals(listOf("e3/likes/1", "replies/8"), source.asked)
         assertTrue(onScreen("Agreed.") && onScreen("Kim"))
         assertFalse("a reply's spoiler is covered too", onScreen("he leaves."))
-        assertFalse("the count is not a button any more", there("comment-replies-8"))
-        assertTrue("its likes stay", onScreen("3 likes"))
+        compose.onNodeWithTag("comment-likes-8", useUnmergedTree = true).assertContentDescriptionEquals("3 likes")
+
+        // The same toggle folds the replies away, and unfolds them without asking again.
+        tap("comment-replies-8")
+        assertFalse(onScreen("Agreed.") || there("comment-11"))
+        tap("comment-replies-8")
+        assertTrue(onScreen("Agreed.") && there("comment-12"))
+        assertEquals(listOf("e3/likes/1", "replies/8"), source.asked)
+    }
+
+    // A long comment shows four lines and "Read more"; "Show less" folds it again. (Real
+    // text layout: whether a text is longer than four lines is what its layout says.)
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) fun aLongCommentIsFoldedToFourLinesAndUnfoldsWhenAsked() {
+        val long = "A long review of the episode. ".repeat(40).trim()
+        source.pages["e3/likes/1"] = page(c(1, long), c(2, "Short."))
+        show()
+        fun lines() = compose.onNodeWithTag("comment-text-1", useUnmergedTree = true).fetchSemanticsNode().let { n ->
+            val out = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            n.config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(out)
+            out.first().lineCount
+        }
+        assertEquals(4, lines())
+        compose.onNodeWithTag("comment-more-1", useUnmergedTree = true).assertTextEquals("Read more")
+        assertFalse("a short comment has nothing to unfold", there("comment-more-2"))
+
+        tap("comment-more-1")
+        assertTrue("unfolded, it has every line", lines() > 4)
+        compose.onNodeWithTag("comment-more-1", useUnmergedTree = true).assertTextEquals("Show less")
+
+        tap("comment-more-1")
+        assertEquals(4, lines())
+        compose.onNodeWithTag("comment-more-1", useUnmergedTree = true).assertTextEquals("Read more")
     }
 
     @Test fun morePagesAreAddedAndAnotherOrderAsksAgain() {

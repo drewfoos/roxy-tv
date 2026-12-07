@@ -75,7 +75,44 @@ export function joined(first: Comment[], more: Comment[]): Comment[] {
   return [...first, ...more].filter((c) => !seen.has(c.id) && !!seen.add(c.id))
 }
 
-/** "25 Jan 2019": comments are years old as often as hours, so the day says more than "ago". */
+/**
+ * "5 years ago", the way a comment section says when: the unit that fits, whole and
+ * rounded down. [commentDate] has the day itself (shown when the pointer rests on this).
+ */
+export function ago(iso: string, now: number = Date.now()): string {
+  const then = new Date(iso).getTime()
+  if (Number.isNaN(then)) return ''
+  const s = Math.floor((now - then) / 1000) // (a clock that is ahead: under a minute, "just now")
+  const say = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'} ago`
+  if (s < 60) return 'just now'
+  if (s < 3600) return say(Math.floor(s / 60), 'minute')
+  if (s < 86400) return say(Math.floor(s / 3600), 'hour')
+  const days = Math.floor(s / 86400)
+  if (days < 7) return say(days, 'day')
+  if (days < 30) return say(Math.floor(days / 7), 'week')
+  if (days < 365) return say(Math.floor(days / 30), 'month')
+  return say(Math.floor(days / 365), 'year')
+}
+
+/** "41", "1.2K", "320K", "4.8M": a count as short as a comment section shows it. */
+export function compactCount(n: number): string {
+  if (n < 1000) return String(Math.max(0, Math.floor(n)))
+  const short = (v: number, unit: string) => (v < 10 ? (Math.floor(v * 10) / 10).toString().replace(/\.0$/, '') : String(Math.floor(v))) + unit
+  return n < 1_000_000 ? short(n / 1000, 'K') : short(n / 1_000_000, 'M')
+}
+
+/**
+ * The circle that stands for a writer (the server sends no pictures of Trakt's users): the
+ * first letter or digit of the name, on a colour that is always the same for that name.
+ */
+export function avatarOf(name: string): { letter: string; hue: number } {
+  const first = Array.from(name).find((ch) => /[\p{L}\p{N}]/u.test(ch)) ?? '?'
+  let h = 0
+  for (const ch of name) h = (h * 31 + (ch.codePointAt(0) ?? 0)) % 360
+  return { letter: first.toUpperCase(), hue: h }
+}
+
+/** "25 Jan 2019": the day itself, for when "5 years ago" is not enough. */
 export function commentDate(iso: string): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return ''

@@ -63,9 +63,16 @@ describe('comments under an episode', () => {
     expect(rows[0].textContent).toContain('Sean R')
     expect(rows[0].textContent).toContain('The best episode.')
     expect(rows[0].textContent).toContain('rated it 9/10')
-    expect(rows[0].textContent).toContain('17 likes')
-    expect(rows[1].textContent).toContain('1 like')
-    expect(host.querySelector('.comments__count')?.textContent).toBe('2')
+    // A circle with the writer's first letter stands for them; "when" is said as people say
+    // it, with the day itself behind it; likes are a number beside a thumb.
+    expect(rows[0].querySelector('.comment__avatar')?.textContent).toBe('S')
+    const when = rows[0].querySelector('time') as HTMLTimeElement
+    expect(when.textContent).toMatch(/^\d+ years ago$/)
+    expect(when.title).toBe(new Date('2019-01-25T08:30:00Z').toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }))
+    expect(rows[0].querySelector('.comment__likes')?.textContent).toBe('17')
+    expect((rows[0].querySelector('.comment__likes') as HTMLElement).title).toBe('17 likes')
+    expect(rows[1].querySelector('.comment__likes')?.textContent).toBe('1')
+    expect(host.querySelector('.comments__title')?.textContent).toBe('2 Comments')
     const from = host.querySelector('a.comments__from') as HTMLAnchorElement
     expect(from.href).toBe('https://trakt.tv/shows/the-show/seasons/1/episodes/3')
     expect(from.rel).toContain('noopener')
@@ -102,13 +109,56 @@ describe('comments under an episode', () => {
 
   it('loads replies when they are asked for', async () => {
     api.comments.mockResolvedValueOnce(pageOf([comment(8, 'First.', { replies: 2 }), comment(9, 'Second.')]))
-    api.commentReplies.mockResolvedValueOnce(pageOf([comment(11, 'Agreed.', { user: 'Lee' })]))
+    api.commentReplies.mockResolvedValue(pageOf([comment(11, 'Agreed.', { user: 'Lee' })]))
     await open()
     expect(api.commentReplies).not.toHaveBeenCalled()
-    await press(button(/^2 replies$/))
+    const toggle = () => button(/^2 replies$/) as HTMLButtonElement
+    expect(toggle().getAttribute('aria-expanded')).toBe('false')
+    await press(toggle())
     expect(api.commentReplies).toHaveBeenCalledWith(8)
     expect(host.querySelector('.comments__list--replies')?.textContent).toContain('Agreed.')
-    expect(button(/replies$/)).toBeUndefined()
+    expect(host.querySelector('.comments__list--replies .comment--reply .comment__avatar')?.textContent).toBe('L')
+    expect(toggle().getAttribute('aria-expanded')).toBe('true')
+
+    // The same toggle folds them away again, and unfolds them without asking twice.
+    await press(toggle())
+    expect(host.querySelector('.comments__list--replies')).toBeNull()
+    expect(toggle().getAttribute('aria-expanded')).toBe('false')
+    await press(toggle())
+    expect(host.querySelector('.comments__list--replies')?.textContent).toContain('Agreed.')
+    expect(api.commentReplies).toHaveBeenCalledTimes(1)
+  })
+
+  // A long comment shows four lines and "Read more"; "Show less" folds it again. Whether a
+  // text is long is measured: here a text of more than 300 characters stands for one that
+  // overflows its four lines.
+  it('folds a long comment to four lines, and unfolds and folds it when asked', async () => {
+    const tall = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight')
+    const box = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', { configurable: true, get() { return (this.textContent ?? '').length > 300 ? 400 : 80 } })
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get() { return 80 } })
+    try {
+      api.comments.mockResolvedValueOnce(pageOf([comment(1, 'A long review. '.repeat(40)), comment(2, 'Short.')]))
+      await open()
+      const rows = Array.from(host.querySelectorAll('.comment'))
+      const more = () => Array.from(rows[0].querySelectorAll('button')).find((b) => /Read more|Show less/.test(b.textContent ?? '')) as HTMLButtonElement
+      expect(rows[0].querySelector('.comment__text')?.className).toContain('comment__text--clamped')
+      expect(more().textContent).toBe('Read more')
+      expect(more().getAttribute('aria-expanded')).toBe('false')
+      expect(Array.from(rows[1].querySelectorAll('button')).some((b) => /Read more/.test(b.textContent ?? ''))).toBe(false)
+
+      await press(more())
+      expect(rows[0].querySelector('.comment__text')?.className).not.toContain('comment__text--clamped')
+      expect(more().textContent).toBe('Show less')
+      expect(more().getAttribute('aria-expanded')).toBe('true')
+
+      await press(more())
+      expect(rows[0].querySelector('.comment__text')?.className).toContain('comment__text--clamped')
+      expect(more().textContent).toBe('Read more')
+    } finally {
+      if (tall) Object.defineProperty(HTMLElement.prototype, 'scrollHeight', tall)
+      if (box) Object.defineProperty(HTMLElement.prototype, 'clientHeight', box)
+    }
   })
 
   it('asks again in another order, and adds a page when more are asked for', async () => {
