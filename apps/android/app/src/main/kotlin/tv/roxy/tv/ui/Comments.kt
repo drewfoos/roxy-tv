@@ -55,12 +55,58 @@ object CommentWords {
         else -> null
     }
 
-    /** "Jan 25, 2019": comments are years old as often as hours, so the day says more than "ago". */
+    /**
+     * "5 years ago", the way a comment section says when: the unit that fits, whole and
+     * rounded down. A clock that is ahead of the comment's is "just now", not a time to come.
+     */
+    fun ago(iso: String, nowMs: Long = System.currentTimeMillis()): String {
+        val then = runCatching { Instant.parse(iso).toEpochMilli() }.getOrNull() ?: return ""
+        val s = (nowMs - then) / 1000 // (a clock that is ahead: under a minute, "just now")
+        fun say(n: Long, unit: String) = "$n $unit${if (n == 1L) "" else "s"} ago"
+        val days = s / 86_400
+        return when {
+            s < 60 -> "just now"
+            s < 3_600 -> say(s / 60, "minute")
+            s < 86_400 -> say(s / 3_600, "hour")
+            days < 7 -> say(days, "day")
+            days < 30 -> say(days / 7, "week")
+            days < 365 -> say(days / 30, "month")
+            else -> say(days / 365, "year")
+        }
+    }
+
+    /** "41", "1.2K", "320K", "4.8M": a count as short as a comment section shows it. */
+    fun compact(n: Int): String {
+        fun short(v: Double, unit: String) = (if (v < 10) (kotlin.math.floor(v * 10) / 10).toString().removeSuffix(".0") else kotlin.math.floor(v).toLong().toString()) + unit
+        return when {
+            n < 1000 -> n.coerceAtLeast(0).toString()
+            n < 1_000_000 -> short(n / 1000.0, "K")
+            else -> short(n / 1_000_000.0, "M")
+        }
+    }
+
+    /**
+     * The circle that stands for a writer (the server sends no pictures of Trakt's users):
+     * the first letter or digit of the name, on a colour that is always the same for it.
+     */
+    fun avatar(name: String): Avatar {
+        val first = name.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "?"
+        var h = 0
+        name.codePoints().forEach { h = (h * 31 + it) % 360 }
+        return Avatar(first, h)
+    }
+
+    data class Avatar(val letter: String, val hue: Int)
+
+    /** How many lines of a comment show before "Read more". */
+    const val CLAMP_LINES = 4
+
+    /** "Jan 25, 2019": the day itself. */
     fun date(iso: String, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
         runCatching { DateTimeFormatter.ofPattern("MMM d, yyyy", locale).format(Instant.parse(iso).atZone(zone)) }.getOrDefault("")
 
     fun likes(n: Int): String? = when { n <= 0 -> null; n == 1 -> "1 like"; else -> "$n likes" }
-    fun replies(n: Int): String? = when { n <= 0 -> null; n == 1 -> "1 reply"; else -> "$n replies" }
+    fun replies(n: Int): String? = when { n <= 0 -> null; n == 1 -> "1 reply"; else -> "${compact(n)} replies" }
 
     /** The episode's page at Trakt, when the address is Trakt's own (the only one a tap opens). */
     fun traktLink(url: String): String? = url.takeIf { it.startsWith("https://trakt.tv/") }

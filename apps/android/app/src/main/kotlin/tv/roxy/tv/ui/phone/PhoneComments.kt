@@ -12,10 +12,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,14 +32,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -162,78 +166,119 @@ private fun SortChips(sorts: List<String>, current: String, onPick: (String) -> 
 
 private val SpoilerGrey = Color(0xFF3A3A44)
 
+/** The circle that stands for a writer: their first letter on their colour. */
+@Composable
+private fun Avatar(name: String, size: androidx.compose.ui.unit.Dp) {
+    val a = remember(name) { CommentWords.avatar(name) }
+    Box(
+        modifier = Modifier.size(size).clip(CircleShape).background(Color.hsl(a.hue.toFloat(), 0.42f, 0.36f)).clearAndSetSemantics { },
+        contentAlignment = Alignment.Center,
+    ) { Text(a.letter, fontSize = if (size >= 36.dp) 15.sp else 11.sp, fontWeight = FontWeight.Bold, color = Color.White) }
+}
+
+/**
+ * One comment, laid out as the comment section people know best lays them out: the
+ * writer's circle, then name and "5 years ago", the text (four lines, then "Read more"
+ * and "Show less"), its likes beside a thumb, and a toggle that opens and closes replies.
+ */
 @Composable
 private fun CommentRow(c: Comment, source: CommentsSource, reply: Boolean = false) {
     // A comment marked as a spoiler is covered whole; one with spoiler parts covers those.
     var whole by rememberSaveable(c.id) { mutableStateOf(!c.spoiler) }
     var parts by rememberSaveable(c.id) { mutableStateOf(false) }
+    // Folded to four lines until "Read more"; whether it is longer than that is what the text's own layout says.
+    var unfolded by rememberSaveable(c.id) { mutableStateOf(false) }
+    var long by remember(c.id) { mutableStateOf(false) }
     var replies by remember(c.id) { mutableStateOf<List<Comment>?>(null) }
+    var repliesOpen by rememberSaveable(c.id) { mutableStateOf(false) }
     var asking by remember(c.id) { mutableStateOf(false) }
     var repliesFailed by remember(c.id) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    Column(modifier = Modifier.fillMaxWidth().padding(vertical = if (reply) 8.dp else 12.dp).testTag("comment-${c.id}")) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(c.user, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-            val facts = listOfNotNull(CommentWords.date(c.createdAt).takeIf { it.isNotEmpty() }, c.rating?.let { "rated it $it/10" }, if (c.review) "review" else null)
-            if (facts.isNotEmpty()) Text(facts.joinToString("  ·  "), fontSize = 12.sp, color = RoxyColors.muted, maxLines = 1, modifier = Modifier.padding(start = 10.dp))
-        }
-        if (!whole) {
-            Text(
-                "This comment has spoilers. Show it", fontSize = 13.sp, color = RoxyColors.onBackground,
-                modifier = Modifier.padding(top = 8.dp).clip(RoundedCornerShape(6.dp)).background(ButtonGrey).clickable(role = Role.Button) { whole = true }.testTag("comment-cover-${c.id}").padding(horizontal = 12.dp, vertical = 8.dp),
-            )
-        } else {
-            val shown = CommentWords.text(c.parts, uncovered = parts)
-            if (shown.isNotEmpty()) Text(
-                buildAnnotatedString {
-                    shown.forEach { s ->
-                        when {
-                            s.covered -> withStyle(SpanStyle(background = SpoilerGrey, color = RoxyColors.muted, fontSize = 13.sp)) { append(s.text) }
-                            s.wasSpoiler -> withStyle(SpanStyle(background = Color.White.copy(alpha = 0.08f))) { append(s.text) }
-                            else -> append(s.text)
-                        }
-                    }
-                },
-                fontSize = 15.sp, lineHeight = 21.sp, color = RoxyColors.onBackground.copy(alpha = 0.92f), modifier = Modifier.padding(top = 6.dp).testTag("comment-text-${c.id}"),
-            )
-            if (!parts && CommentWords.hasSpoilerParts(c)) Text(
-                "Show the spoiler", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = RoxyColors.accent,
-                modifier = Modifier.padding(top = 6.dp).clickable(role = Role.Button) { parts = true }.testTag("comment-spoiler-${c.id}"),
-            )
-        }
-        val likes = CommentWords.likes(c.likes)
-        val count = CommentWords.replies(c.replies)
-        if (likes != null || (count != null && replies == null)) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
-            if (likes != null) Text(likes, fontSize = 12.sp, color = RoxyColors.muted)
-            if (count != null && replies == null) {
-                if (likes != null) Spacer(Modifier.width(16.dp))
-                if (asking) LoadingCircle(14.dp, tag = "comment-replies-loading-${c.id}")
-                else Text(
-                    if (repliesFailed) "Replies could not be loaded. Try again" else count, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = RoxyColors.accent,
-                    modifier = Modifier.clickable(role = Role.Button) {
-                        asking = true
-                        repliesFailed = false
-                        scope.launch {
-                            try {
-                                replies = source.replies(c.id).comments
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                repliesFailed = true
-                            } finally {
-                                asking = false
+    Row(modifier = Modifier.fillMaxWidth().padding(vertical = if (reply) 6.dp else 8.dp).testTag("comment-${c.id}")) {
+        Avatar(c.user, if (reply) 24.dp else 36.dp)
+        Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(c.user, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                val facts = listOfNotNull(CommentWords.ago(c.createdAt).takeIf { it.isNotEmpty() }, c.rating?.let { "rated it $it/10" }, if (c.review) "review" else null)
+                if (facts.isNotEmpty()) Text(facts.joinToString("  ·  "), fontSize = 12.sp, color = RoxyColors.muted, maxLines = 1, modifier = Modifier.padding(start = 8.dp).testTag("comment-when-${c.id}"))
+            }
+            if (!whole) {
+                Text(
+                    "This comment has spoilers. Show it", fontSize = 13.sp, color = RoxyColors.onBackground,
+                    modifier = Modifier.padding(top = 6.dp).clip(RoundedCornerShape(18.dp)).background(ButtonGrey).clickable(role = Role.Button) { whole = true }.testTag("comment-cover-${c.id}").padding(horizontal = 14.dp, vertical = 8.dp),
+                )
+            } else {
+                val shown = CommentWords.text(c.parts, uncovered = parts)
+                if (shown.isNotEmpty()) Text(
+                    buildAnnotatedString {
+                        shown.forEach { s ->
+                            when {
+                                s.covered -> withStyle(SpanStyle(background = SpoilerGrey, color = RoxyColors.muted, fontSize = 13.sp)) { append(s.text) }
+                                s.wasSpoiler -> withStyle(SpanStyle(background = Color.White.copy(alpha = 0.08f))) { append(s.text) }
+                                else -> append(s.text)
                             }
                         }
-                    }.testTag("comment-replies-${c.id}"),
+                    },
+                    fontSize = 14.sp, lineHeight = 20.sp, color = RoxyColors.onBackground.copy(alpha = 0.95f),
+                    maxLines = if (unfolded) Int.MAX_VALUE else CommentWords.CLAMP_LINES, overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { if (!unfolded) long = it.hasVisualOverflow },
+                    modifier = Modifier.padding(top = 2.dp).testTag("comment-text-${c.id}"),
+                )
+                if (long || unfolded) Text(
+                    if (unfolded) "Show less" else "Read more", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.muted,
+                    modifier = Modifier.padding(top = 2.dp).clickable(role = Role.Button) { unfolded = !unfolded }.testTag("comment-more-${c.id}"),
+                )
+                if (!parts && CommentWords.hasSpoilerParts(c)) Text(
+                    "Show the spoiler", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = RoxyColors.accent,
+                    modifier = Modifier.padding(top = 6.dp).clickable(role = Role.Button) { parts = true }.testTag("comment-spoiler-${c.id}"),
                 )
             }
-        }
-        replies?.takeIf { it.isNotEmpty() }?.let { list ->
-            Column(
-                modifier = Modifier.padding(start = 10.dp, top = 6.dp)
-                    .drawBehind { drawRect(Color.White.copy(alpha = 0.14f), size = Size(2.dp.toPx(), size.height)) }
-                    .padding(start = 14.dp).testTag("comment-replies-of-${c.id}"),
-            ) { list.forEach { r -> androidx.compose.runtime.key(r.id) { CommentRow(r, source, reply = true) } } }
+            // Likes: a thumb and a short count (read out in full).
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(top = 8.dp).clearAndSetSemantics { contentDescription = CommentWords.likes(c.likes) ?: "No likes"; testTag = "comment-likes-${c.id}" },
+            ) {
+                Icon(Icons.Outlined.ThumbUp, contentDescription = null, tint = RoxyColors.muted, modifier = Modifier.size(15.dp))
+                if (c.likes > 0) Text(CommentWords.compact(c.likes), fontSize = 12.sp, color = RoxyColors.muted, modifier = Modifier.padding(start = 6.dp))
+            }
+            // The replies toggle: opening asks once; after that it only shows and hides what was read.
+            CommentWords.replies(c.replies)?.let { count ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(top = 4.dp).clip(RoundedCornerShape(18.dp))
+                        .clickable(role = Role.Button, enabled = !asking) {
+                            when {
+                                repliesOpen -> repliesOpen = false
+                                replies != null -> repliesOpen = true
+                                else -> {
+                                    asking = true
+                                    repliesFailed = false
+                                    scope.launch {
+                                        try {
+                                            replies = source.replies(c.id).comments
+                                            repliesOpen = true
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (e: Exception) {
+                                            repliesFailed = true
+                                        } finally {
+                                            asking = false
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .semantics { stateDescription = if (repliesOpen) "Open" else "Closed" }
+                        .testTag("comment-replies-${c.id}").padding(vertical = 8.dp).padding(end = 14.dp),
+                ) {
+                    if (asking) LoadingCircle(16.dp, tag = "comment-replies-loading-${c.id}")
+                    else Icon(if (repliesOpen) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, contentDescription = null, tint = RoxyColors.accent, modifier = Modifier.size(20.dp))
+                    Text(if (repliesFailed) "Replies could not be loaded. Try again" else count, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.accent, modifier = Modifier.padding(start = 6.dp))
+                }
+            }
+            if (repliesOpen) replies?.takeIf { it.isNotEmpty() }?.let { list ->
+                Column(modifier = Modifier.testTag("comment-replies-of-${c.id}")) { list.forEach { r -> androidx.compose.runtime.key(r.id) { CommentRow(r, source, reply = true) } } }
+            }
         }
     }
 }

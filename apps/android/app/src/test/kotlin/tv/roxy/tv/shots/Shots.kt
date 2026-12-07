@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assume.assumeTrue
@@ -97,6 +98,40 @@ class Shots {
             }
         }
         shot("title-rating-lines")
+    }
+
+    // The Comments row of a phone's episode page, open: circles for the writers, a folded
+    // long comment, covered spoilers, and the replies of the first comment unfolded.
+    @Test @Config(qualifiers = "w412dp-h1600dp-xxhdpi")
+    fun phoneComments() {
+        fun c(id: Long, text: String, user: String, likes: Int = 0, replies: Int = 0, spoiler: Boolean = false, rating: Int? = null, review: Boolean = false, at: String = "2019-01-25T08:30:00Z", parts: List<tv.roxy.tv.api.CommentPart>? = null) =
+            tv.roxy.tv.api.Comment(id = id, parts = parts ?: listOf(tv.roxy.tv.api.CommentPart(text)), spoiler = spoiler, review = review, likes = likes, replies = replies, createdAt = at, user = user, rating = rating)
+        val page = tv.roxy.tv.api.CommentsPage(
+            enabled = true, source = "trakt", url = "https://trakt.tv/shows/the-show/seasons/1/episodes/3", known = true, sorts = tv.roxy.tv.api.CommentsPage.SORTS, page = 1, pages = 2, total = 1284,
+            comments = listOf(
+                c(1, "This is the episode where the show finds its feet. The pacing is better, the jokes land, and the last scene on the roof is the best thing in it so far.", "Sean R", likes = 4100, replies = 2, rating = 9),
+                c(2, "", "mika", likes = 12, at = "2026-11-20T08:30:00Z", parts = listOf(tv.roxy.tv.api.CommentPart("I did not expect to like it this much. "), tv.roxy.tv.api.CommentPart("The ending changes everything.", spoiler = true), tv.roxy.tv.api.CommentPart(" Great writing."))),
+                c(3, "The whole plot of the finale is given away here.", "spoilerman", likes = 5, spoiler = true),
+                c(4, "A long review of the episode, sentence after sentence. ".repeat(14).trim(), "critic_42", likes = 3, rating = 7, review = true, at = "2024-11-02T10:00:00Z"),
+                c(5, "Short and sweet", "A_user_whose_name_is_far_longer_than_anybody_should_pick_for_a_name", likes = 1),
+            ),
+        )
+        val source = object : tv.roxy.tv.ui.CommentsSource {
+            override suspend fun comments(itemId: String, sort: String, page: Int) = page.let { _ -> page0 }
+            val page0 = page
+            override suspend fun replies(commentId: Long) = tv.roxy.tv.api.CommentsPage(enabled = true, known = true, comments = listOf(c(11, "Agreed, that scene is perfect.", "Kim", likes = 2), c(12, "A reply that is a spoiler.", "Ana", spoiler = true)))
+        }
+        compose.setContent {
+            tv.roxy.tv.ui.theme.RoxyTheme {
+                androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().background(tv.roxy.tv.ui.theme.RoxyColors.background).padding(vertical = 12.dp)) {
+                    tv.roxy.tv.ui.phone.PhoneComments("e3", source, admin = false, open = true, onToggle = {})
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNode(androidx.compose.ui.test.hasTestTag("comment-replies-1"), useUnmergedTree = true).performClick()
+        compose.waitForIdle()
+        shot("phone-comments")
     }
 
     // The cast of an anime with a dub: the switch beside the heading, as on "More details"

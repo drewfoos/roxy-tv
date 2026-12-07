@@ -71,6 +71,33 @@ class CommentWordsTest {
         for (other in listOf("", "http://trakt.tv/x", "https://trakt.tv.example.com/x", "https://example.com/https://trakt.tv/", "intent://trakt.tv/")) assertNull(other, CommentWords.traktLink(other))
     }
 
+    @Test fun whenACommentWasWrittenIsSaidTheWayPeopleSayIt() {
+        val now = java.time.Instant.parse("2026-12-07T12:00:00Z").toEpochMilli()
+        fun at(iso: String) = CommentWords.ago(iso, now)
+        assertEquals("just now", at("2026-12-07T11:59:40Z"))
+        assertEquals("1 minute ago", at("2026-12-07T11:59:00Z"))
+        assertEquals("59 minutes ago", at("2026-12-07T11:01:00Z"))
+        assertEquals("8 hours ago", at("2026-12-07T04:00:00Z"))
+        assertEquals("1 day ago", at("2026-12-06T11:00:00Z"))
+        assertEquals("6 days ago", at("2026-12-01T12:00:00Z"))
+        assertEquals("2 weeks ago", at("2026-11-20T12:00:00Z"))
+        assertEquals("3 months ago", at("2026-09-01T12:00:00Z"))
+        assertEquals("1 year ago", at("2025-12-01T12:00:00Z"))
+        assertEquals("7 years ago", at("2019-01-25T08:30:00Z"))
+        assertEquals("a clock that is ahead is not a time to come", "just now", at("2027-01-01T00:00:00Z"))
+        assertEquals("", at("not a time"))
+    }
+
+    @Test fun aCountIsShortAndAWriterHasALetterAndAColourOfTheirOwn() {
+        assertEquals(listOf("0", "7", "999", "1K", "1.2K", "9.9K", "10K", "320K", "999K", "1M", "4.8M", "20M"),
+            listOf(0, 7, 999, 1000, 1250, 9999, 10_000, 320_400, 999_999, 1_000_000, 4_850_000, 20_000_000).map { CommentWords.compact(it) })
+        assertEquals("1.2K replies", CommentWords.replies(1250))
+        assertEquals(listOf("S", "L", "4", "É", "?"), listOf("Sean R", "@lee", "_42_", "élodie", "***").map { CommentWords.avatar(it).letter })
+        assertEquals(CommentWords.avatar("Sean R"), CommentWords.avatar("Sean R"))
+        assertTrue(CommentWords.avatar("Sean R").hue != CommentWords.avatar("Kim").hue)
+        for (name in listOf("Sean R", "Kim", "", "日本語", "😀😀")) assertTrue(name, CommentWords.avatar(name).hue in 0..359)
+    }
+
     // Trakt's pages move as people write: a comment that slid onto the next page is listed once.
     @Test fun aCommentThatMovedOntoTheNextPageIsListedOnce() {
         val joined = CommentWords.joined(listOf(c(1), c(2)), listOf(c(2), c(3)))
