@@ -872,39 +872,51 @@ internal fun EpisodeMenu(ep: Item, api: RoxyApi, onMarkWatched: (Boolean) -> Uni
 
 @Composable
 internal fun EpisodeInfoDialog(ep: Item, api: RoxyApi, onDismiss: () -> Unit) {
-    // A list may hand over an episode without its file (the player page's Next Episode
-    // row did): ask for the episode then, as the TV's File info does, rather than show
-    // "? 8-bit 0x0" and "none" for a file that is fine.
-    var item by remember(ep.id) { mutableStateOf(ep) }
-    var failed by remember(ep.id) { mutableStateOf(false) }
-    LaunchedEffect(ep.id) {
-        if (ep.mediaSources.isEmpty()) runCatching { api.item(ep.id) }.onSuccess { item = it }.onFailure { failed = true }
-    }
-    val src = item.primarySource
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = RoxyColors.surfaceHigh, titleContentColor = RoxyColors.onBackground, textContentColor = RoxyColors.onBackground,
         title = { Text(listOfNotNull(ep.episodeCode.takeIf { it.isNotEmpty() }, ep.title.takeIf { it.isNotBlank() }).joinToString("  ·  "), fontSize = 17.sp) },
         text = {
             TellsWhenUnfocused()
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                when {
-                    item.mediaSources.isNotEmpty() -> {
-                        val e = with(api) { item.toEpisode() }
-                        InfoLine("Video", e.videoLine)
-                        InfoLine("Tracks", e.tracksLine)
-                        InfoLine("Size", src?.size?.takeIf { it > 0 }?.let { formatBytes(it) })
-                        InfoLine("Container", src?.container)
-                        val flags = listOfNotNull(if (e.isHi10p) "Hi10P" else null, if (e.hasAss) "ASS subtitles" else null).joinToString(", ")
-                        if (flags.isNotEmpty()) InfoLine("Notes", flags)
-                    }
-                    failed -> Text("Couldn't load the file's details.", fontSize = 14.sp, color = RoxyColors.muted, modifier = Modifier.testTag("file-info-failed"))
-                    else -> Text("Loading…", fontSize = 14.sp, color = RoxyColors.muted, modifier = Modifier.testTag("file-info-loading"))
-                }
-            }
+            EpisodeInfoBody(ep, api)
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close", color = Color.White) } },
     )
+}
+
+/**
+ * What File info says of an episode. A list may hand over an episode without its file (the
+ * player page's Next Episode row did): it asks for the episode then, as the TV's File
+ * info does, rather than show "? 8-bit 0x0" and "none" for a file that is fine.
+ *
+ * Apart from the dialog it is shown in, so that a test can hold it: under Robolectric a
+ * dialog's own window does not reliably draw again after its first picture (only in the
+ * first test of a JVM that opens one), and the test of "the ask failed" went red on CI
+ * whenever another dialog had been tested before it.
+ */
+@Composable
+internal fun EpisodeInfoBody(ep: Item, api: RoxyApi) {
+    var item by remember(ep.id) { mutableStateOf(ep) }
+    var failed by remember(ep.id) { mutableStateOf(false) }
+    LaunchedEffect(ep.id) {
+        if (ep.mediaSources.isEmpty()) runCatching { api.item(ep.id) }.onSuccess { item = it }.onFailure { failed = true }
+    }
+    val src = item.primarySource
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        when {
+            item.mediaSources.isNotEmpty() -> {
+                val e = with(api) { item.toEpisode() }
+                InfoLine("Video", e.videoLine)
+                InfoLine("Tracks", e.tracksLine)
+                InfoLine("Size", src?.size?.takeIf { it > 0 }?.let { formatBytes(it) })
+                InfoLine("Container", src?.container)
+                val flags = listOfNotNull(if (e.isHi10p) "Hi10P" else null, if (e.hasAss) "ASS subtitles" else null).joinToString(", ")
+                if (flags.isNotEmpty()) InfoLine("Notes", flags)
+            }
+            failed -> Text("Couldn't load the file's details.", fontSize = 14.sp, color = RoxyColors.muted, modifier = Modifier.testTag("file-info-failed"))
+            else -> Text("Loading…", fontSize = 14.sp, color = RoxyColors.muted, modifier = Modifier.testTag("file-info-loading"))
+        }
+    }
 }
 
 @Composable
