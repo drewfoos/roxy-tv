@@ -7,10 +7,10 @@ import { clock, music, qualityLabel, qualityMark, type FavoriteKind, type MusicA
 import { session } from '../api/session'
 import { IconAlbum, IconDrag, IconHeart, IconHeartOutline, IconMusicNote, IconPause, IconPerson, IconPlay, IconPlaylist } from '../components/Icons'
 import { MoreButton, SongsMenu, useMenu, type MenuItem } from './Menus'
-import { player } from './player'
+import { player, type PlayedFrom } from './player'
 import { useReorder } from './Reorder'
 import { toast } from './toast'
-import { useCurrentTrackId, usePlayer } from './usePlayer'
+import { useCurrentTrackId, usePlayer, usePlayingFrom } from './usePlayer'
 
 // ---- favourites ----
 
@@ -155,6 +155,8 @@ export interface TrackListProps {
   rowMenu?: (track: MusicTrack, index: number) => MenuItem[]
   /** A row's key when a song can be in the list twice (a playlist's entry id). */
   rowKey?: (track: MusicTrack, index: number) => string | number
+  /** The album, artist or playlist whose own list this is: a row pressed here plays it. */
+  from?: PlayedFrom
 }
 
 /** The day a song came into the library, as a short date ("Nov 24, 2026"); nothing for a date that cannot be read. */
@@ -168,7 +170,7 @@ export function addedDay(at: string | undefined): string {
  * artists and its album are links; the heart and the menu (the ⋮, or the right mouse
  * button anywhere on the row) act on that one song.
  */
-export function TrackList({ tracks, numbers = 'index', hideAlbum = false, hideCover = false, hideArtist, plays = false, header = false, onMove, rowMenu, rowKey }: TrackListProps) {
+export function TrackList({ tracks, numbers = 'index', hideAlbum = false, hideCover = false, hideArtist, plays = false, header = false, onMove, rowMenu, rowKey, from }: TrackListProps) {
   const currentId = useCurrentTrackId()
   const playing = usePlayer().playing
   const discs = new Set(tracks.map((t) => t.disc ?? 0)).size
@@ -206,7 +208,7 @@ export function TrackList({ tracks, numbers = 'index', hideAlbum = false, hideCo
               role="listitem"
               className={'trow' + (current ? ' trow--current' : '') + (open ? ' trow--open' : '') + reorder.rowClass(i)}
               aria-current={current ? 'true' : undefined}
-              onClick={() => (current ? player.toggle() : player.playTracks(tracks, i, { shuffle: false }))}
+              onClick={() => (current ? player.toggle() : player.playTracks(tracks, i, { shuffle: false, from }))}
               onContextMenu={(e) => {
                 e.preventDefault()
                 setMenu({ index: i, at: { x: e.clientX, y: e.clientY } })
@@ -306,14 +308,14 @@ export function TrackTile({ track, list, index }: { track: MusicTrack; list: Mus
 }
 
 /** Plays what a tile stands for, fetched when its button is pressed. */
-function useTilePlay(load: () => Promise<MusicTrack[]>) {
+function useTilePlay(load: () => Promise<MusicTrack[]>, from: PlayedFrom) {
   const [busy, setBusy] = useState(false)
   const play = async () => {
     if (busy) return
     setBusy(true)
     try {
       const tracks = await load()
-      if (tracks.length) player.playTracks(tracks, 0, { shuffle: false })
+      if (tracks.length) player.playTracks(tracks, 0, { shuffle: false, from })
     } catch {
       toast.show('That could not be read from the server')
     } finally {
@@ -323,18 +325,25 @@ function useTilePlay(load: () => Promise<MusicTrack[]>) {
   return { busy, play }
 }
 
-/** A tile that opens a page, with a button on its picture that plays it and a menu. */
-function PageTile({ to, name, sub, cover, load, round = false, label }: { to: string; name: string; sub: ReactNode; cover: ReactNode; load: () => Promise<MusicTrack[]>; round?: boolean; label: string }) {
-  const { busy, play } = useTilePlay(load)
+/**
+ * A tile that opens a page, with a button on its picture that plays it and a menu. While
+ * what it stands for is what was started (music/player.ts, PlayedFrom) the tile says so
+ * as a song's tile does: its button stays in view, pauses and goes on, its name is in
+ * the brand colour. (It only said so for songs: an album playing looked like any other
+ * album, and its button started it again from the top.)
+ */
+function PageTile({ to, name, sub, cover, load, round = false, label, from }: { to: string; name: string; sub: ReactNode; cover: ReactNode; load: () => Promise<MusicTrack[]>; round?: boolean; label: string; from: PlayedFrom }) {
+  const { busy, play } = useTilePlay(load, from)
+  const { current, playing } = usePlayingFrom(from)
   const menu = useMenu()
   return (
-    <div className={'mtile' + (round ? ' mtile--artist' : '') + (menu.at ? ' mtile--open' : '')} onContextMenu={menu.context}>
+    <div className={'mtile' + (round ? ' mtile--artist' : '') + (current ? ' mtile--current' : '') + (menu.at ? ' mtile--open' : '')} onContextMenu={menu.context}>
       <div className="mtile__art">
         <Link to={to} className="mtile__hit" aria-label={name}>
           {cover}
         </Link>
-        <button type="button" className="mtile__play mtile__play--button" onClick={() => void play()} aria-label={'Play ' + label} aria-busy={busy}>
-          <IconPlay size={26} />
+        <button type="button" className="mtile__play mtile__play--button" onClick={() => (current ? player.toggle() : void play())} aria-label={(playing ? 'Pause ' : 'Play ') + label} aria-busy={busy}>
+          {playing ? <IconPause size={26} /> : <IconPlay size={26} />}
         </button>
         <MoreButton label={'More for ' + label} open={!!menu.at} onClick={menu.toggle} className="mtile__more" />
       </div>
@@ -342,7 +351,7 @@ function PageTile({ to, name, sub, cover, load, round = false, label }: { to: st
         {name}
       </Link>
       <div className="mtile__sub">{sub}</div>
-      {menu.at && <SongsMenu at={menu.at} onClose={menu.close} tracks={load} play />}
+      {menu.at && <SongsMenu at={menu.at} onClose={menu.close} tracks={load} play from={from} />}
     </div>
   )
 }
@@ -359,6 +368,7 @@ export function AlbumTile({ album, sub }: { album: MusicAlbum; sub?: ReactNode }
       label={album.title}
       cover={<Cover art={album.art} size={240} kind="album" />}
       load={albumTracks(album.id)}
+      from={{ kind: 'album', id: album.id }}
       sub={sub ?? <Link to={'/music/artist/' + album.artistId}>{album.artist}</Link>}
     />
   )
@@ -373,6 +383,7 @@ export function ArtistTile({ artist }: { artist: MusicArtist }) {
       label={artist.name}
       cover={<Cover art={artist.art} size={240} round kind="artist" />}
       load={artistTracks(artist.id)}
+      from={{ kind: 'artist', id: artist.id }}
       sub={`${artist.trackCount} ${artist.trackCount === 1 ? 'song' : 'songs'}`}
     />
   )
@@ -386,6 +397,7 @@ export function PlaylistTile({ playlist }: { playlist: MusicPlaylist }) {
       label={playlist.name}
       cover={<PlaylistCover art={playlist.art} size={240} />}
       load={playlistTracks(playlist.id)}
+      from={{ kind: 'playlist', id: playlist.id }}
       sub={`${playlist.trackCount} ${playlist.trackCount === 1 ? 'song' : 'songs'}`}
     />
   )

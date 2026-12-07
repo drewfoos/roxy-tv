@@ -10,12 +10,13 @@ import { TopBar } from '../components/TopBar'
 import { Footer } from '../components/Footer'
 import { Row } from '../components/Cards'
 import { LoadError } from '../components/Connection'
-import { IconAdd, IconAlbum, IconClose, IconHeart, IconMusicNote, IconPlay, IconPlaylist, IconSearch, IconShuffle } from '../components/Icons'
+import { IconAdd, IconAlbum, IconClose, IconHeart, IconMusicNote, IconPause, IconPlay, IconPlaylist, IconSearch, IconShuffle } from '../components/Icons'
 import { playlistsChanged, usePlaylistsVersion } from '../music/changes'
 import { MoreButton, NameDialog, SongsMenu, useMenu } from '../music/Menus'
 import { AlbumTile, ArtistTile, Cover, Empty, HeartButton, ListSkeleton, PlaylistCover, PlaylistTile, TileSkeleton, TrackList, TrackTile } from '../music/Parts'
 import { openNowPlaying } from '../music/links'
-import { player } from '../music/player'
+import { player, type PlayedFrom } from '../music/player'
+import { usePlayingFrom } from '../music/usePlayer'
 import { toast } from '../music/toast'
 import '../styles/music.css'
 
@@ -301,11 +302,25 @@ const SORTS: { id: TrackSort; label: string }[] = [
   { id: 'plays', label: 'Most played' },
 ]
 
-function PlayButtons({ tracks, count, children }: { tracks: MusicTrack[]; count?: string; children?: ReactNode }) {
+/**
+ * Play and Shuffle over a list. On an album's, an artist's or a playlist's own page
+ * (`from`), Play is Pause while that is what plays, and goes on with it when it is
+ * paused: as its tile does, it does not start it again from the top.
+ */
+function PlayButtons({ tracks, count, children, from }: { tracks: MusicTrack[]; count?: string; children?: ReactNode; from?: PlayedFrom }) {
+  const { current, playing } = usePlayingFrom(from)
   return (
     <div className="music__bar">
-      <button className="btn btn--brand" onClick={() => player.playTracks(tracks, 0, { shuffle: false })} disabled={!tracks.length}>
-        <IconPlay size={20} /> Play
+      <button className="btn btn--brand" onClick={() => (current ? player.toggle() : player.playTracks(tracks, 0, { shuffle: false, from }))} disabled={!tracks.length}>
+        {playing ? (
+          <>
+            <IconPause size={20} /> Pause
+          </>
+        ) : (
+          <>
+            <IconPlay size={20} /> Play
+          </>
+        )}
       </button>
       <button
         className="btn btn--grey"
@@ -313,6 +328,7 @@ function PlayButtons({ tracks, count, children }: { tracks: MusicTrack[]; count?
           tracks.length &&
           player.playTracks(tracks, Math.floor(Math.random() * tracks.length), {
             shuffle: true,
+            from,
           })
         }
         disabled={!tracks.length}
@@ -583,7 +599,7 @@ export function MusicArtistPage() {
             {plural(a.trackCount, 'song')}
             {a.albumCount > 0 && ` · ${plural(a.albumCount, 'album')}`}
           </div>
-          <PlayButtons tracks={tracks}>
+          <PlayButtons tracks={tracks} from={{ kind: 'artist', id: a.id }}>
             <HeartButton kind="artist" id={a.id} loaded={a.favorite} size={24} />
             <PageMenu tracks={tracks} label={a.name} />
           </PlayButtons>
@@ -600,7 +616,7 @@ export function MusicArtistPage() {
         <div className="msection__head">
           <h2>Songs</h2>
         </div>
-        <TrackList tracks={tracks} header />
+        <TrackList tracks={tracks} header from={{ kind: 'artist', id: a.id }} />
       </section>
     </Page>
   )
@@ -641,14 +657,14 @@ export function MusicAlbumPage() {
               <Link to={'/music/artist/' + al.artistId}>{al.artist}</Link>
               {al.year ? ` · ${al.year}` : ''} · {plural(d.tracks.length, 'song')}, {total >= 3_600_000 ? longDuration(total) : clock(total)}
             </div>
-            <PlayButtons tracks={d.tracks}>
+            <PlayButtons tracks={d.tracks} from={{ kind: 'album', id: al.id }}>
               <HeartButton kind="album" id={al.id} loaded={al.favorite} size={24} />
               <PageMenu tracks={d.tracks} label={al.title} />
             </PlayButtons>
           </div>
         </div>
         <div className="mpage__main music__pad">
-          <TrackList tracks={d.tracks} numbers="track" hideAlbum hideCover hideArtist={al.artist} header />
+          <TrackList tracks={d.tracks} numbers="track" hideAlbum hideCover hideArtist={al.artist} header from={{ kind: 'album', id: al.id }} />
         </div>
       </div>
     </Page>
@@ -785,7 +801,7 @@ export function MusicPlaylistPage() {
               {plural(tracks.length, 'song')}
               {total > 0 && `, ${total >= 3_600_000 ? longDuration(total) : clock(total)}`}
             </div>
-            <PlayButtons tracks={tracks}>
+            <PlayButtons tracks={tracks} from={{ kind: 'playlist', id: p.id }}>
               <PageMenu tracks={tracks} label={p.name} />
               <button className="btn btn--grey" onClick={() => setRenaming(true)}>
                 Rename
@@ -820,6 +836,7 @@ export function MusicPlaylistPage() {
             <TrackList
               tracks={tracks}
               header
+              from={{ kind: 'playlist', id: p.id }}
               onMove={move}
               rowKey={(t) => (t as PlaylistEntry).entryId}
               rowMenu={(_, i) => [

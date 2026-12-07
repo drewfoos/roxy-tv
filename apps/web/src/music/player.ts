@@ -24,7 +24,21 @@ export interface PlayerState {
   error: string | null
   /** How the song playing is sent: the file itself, or converted. */
   stream: Stream | null
+  /** What the queue was started from (an album, an artist, a playlist); null for songs picked from a list of songs. */
+  from: PlayedFrom | null
 }
+
+/**
+ * What a queue was started from: the album, the artist or the playlist whose tile, page
+ * or menu played it. It is how that tile (and that page's Play) knows it is the one
+ * playing. A song says which album it is on, but a song played from the list of all
+ * songs is not "the album playing": pressed there, the album's tile starts the album.
+ */
+export interface PlayedFrom {
+  kind: 'album' | 'artist' | 'playlist'
+  id: string
+}
+export const samePlace = (a: PlayedFrom | null | undefined, b: PlayedFrom | null | undefined) => !!a && !!b && a.kind === b.kind && a.id === b.id
 
 export interface Progress {
   /** Seconds into the song. */
@@ -46,7 +60,7 @@ const SAVE_EVERY_SECONDS = 5
 /** How long the note about a song that would not play stays up. */
 export const ERROR_SHOWN_MS = 6000
 
-const fresh = (): PlayerState => ({ queue: emptyQueue, playing: false, waiting: false, shuffle: false, repeat: 'off', volume: 1, muted: false, error: null, stream: null })
+const fresh = (): PlayerState => ({ queue: emptyQueue, playing: false, waiting: false, shuffle: false, repeat: 'off', volume: 1, muted: false, error: null, stream: null, from: null })
 let state: PlayerState = fresh()
 let progress: Progress = { position: 0, duration: 0 }
 const stateListeners = new Set<() => void>()
@@ -252,6 +266,8 @@ function load(index: number, play: boolean, startAt = 0) {
 export interface PlayOptions {
   /** Shuffle the list (the chosen song still plays first). Left out: as the player is set. */
   shuffle?: boolean
+  /** The album, artist or playlist the list is (its tile, its page). Left out: songs from a list of songs. */
+  from?: PlayedFrom
 }
 
 export const player = {
@@ -286,7 +302,7 @@ export const player = {
     const shuffle = options.shuffle ?? state.shuffle
     failures = 0
     const queue = startQueue(tracks, start, shuffle)
-    state = { ...state, queue, shuffle, error: null }
+    state = { ...state, queue, shuffle, error: null, from: options.from ?? null }
     load(queue.index, true)
   },
   /**
@@ -388,7 +404,7 @@ export const player = {
   clear() {
     engine.clear()
     prepared = null
-    set({ queue: emptyQueue, playing: false, waiting: false, error: null, stream: null })
+    set({ queue: emptyQueue, playing: false, waiting: false, error: null, stream: null, from: null })
     setProgress({ position: 0, duration: 0 })
     mediaTrack(null)
     saveNow()
@@ -596,6 +612,8 @@ interface Saved {
   muted: boolean
   /** The order from before shuffle was turned on (absent while it is off). */
   unshuffled?: string[]
+  /** What the queue was started from (absent for songs from a list of songs). */
+  from?: PlayedFrom
 }
 
 const keyFor = (profile: string | null | undefined) => (profile ? 'roxy.music.' + profile : null)
@@ -630,6 +648,7 @@ function saveNow(key: string | null = storageKey()) {
   // The order to go back to when shuffle is turned off: kept whole or not at all (a part
   // of it would put the songs back in an order that never was).
   if (unshuffled && unshuffled.length === tracks.length && tracks.length <= SAVED_MAX) saved.unshuffled = unshuffled.map((t) => t.id)
+  if (state.from) saved.from = state.from
   try {
     localStorage.setItem(key, JSON.stringify(saved))
   } catch {
@@ -655,10 +674,16 @@ function readSaved(): Saved | null {
       volume: typeof v.volume === 'number' && v.volume >= 0 && v.volume <= 1 ? v.volume : 1,
       muted: v.muted === true,
       unshuffled: unshuffled.length ? unshuffled : undefined,
+      from: readFrom(v.from),
     }
   } catch {
     return null
   }
+}
+
+function readFrom(v: unknown): PlayedFrom | undefined {
+  const f = v as Partial<PlayedFrom> | null | undefined
+  return f && typeof f.id === 'string' && f.id && (f.kind === 'album' || f.kind === 'artist' || f.kind === 'playlist') ? { kind: f.kind, id: f.id } : undefined
 }
 
 let restoredFor: string | null = null
@@ -702,7 +727,7 @@ export async function restorePlayer(): Promise<void> {
     const order = inOrder(saved.unshuffled)
     if (order.length === tracks.length) unshuffled = order
   }
-  set({ queue: { tracks, index: at, unshuffled }, stream: null })
+  set({ queue: { tracks, index: at, unshuffled }, stream: null, from: saved.from ?? null })
   setProgress({ position: same ? saved.position : 0, duration: tracks[at].durationMs / 1000 })
   savedAtPosition = progress.position
   mediaTrack(tracks[at])

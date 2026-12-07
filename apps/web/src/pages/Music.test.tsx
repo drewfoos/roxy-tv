@@ -460,6 +460,33 @@ describe('a playlist', () => {
     expect(toast.text()).toBe('Deleted Morning')
   })
 
+  it('has Play as Pause while it is what plays, and goes on with it: it is not started again from the top', async () => {
+    await open('/music/playlist/pl1')
+    const play = () => $$('.music__bar .btn--brand')[0]
+    expect(play().textContent!.trim()).toBe('Play')
+    // A row of it pressed: the playlist is what plays, from that row.
+    await click($$('.trow:not(.trow--head)')[2])
+    expect(player.get().from).toEqual({ kind: 'playlist', id: 'pl1' })
+    expect(play().textContent!.trim()).toBe('Pause')
+    await click(play())
+    expect(player.get().playing).toBe(false)
+    expect(play().textContent!.trim()).toBe('Play')
+    await click(play())
+    expect(player.get().playing).toBe(true)
+    expect(player.get().queue.index).toBe(2) // where it was, not the first song again
+    // Something else started: Play here plays the playlist from its top.
+    await act(async () => player.playTracks([song('x')], 0, { shuffle: false }))
+    expect(play().textContent!.trim()).toBe('Play')
+    await click(play())
+    expect(player.get().queue.tracks.map((t) => t.id)).toEqual(['a', 'b', 'a', 'c'])
+    expect(player.get().queue.index).toBe(0)
+    expect(player.get().from).toEqual({ kind: 'playlist', id: 'pl1' })
+    // Shuffle is the playlist too.
+    await act(async () => player.clear())
+    await click($$('.music__bar .btn--grey')[0])
+    expect(player.get().from).toEqual({ kind: 'playlist', id: 'pl1' })
+  })
+
   it('offers the whole of it for the queue from the menu beside Play', async () => {
     await act(async () => player.playTracks([song('x')], 0, { shuffle: false }))
     await open('/music/playlist/pl1')
