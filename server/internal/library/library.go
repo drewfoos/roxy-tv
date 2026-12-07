@@ -77,6 +77,10 @@ type Library struct {
 
 	// watchList, while Watch runs, lists the folders it watches (tests read it).
 	watchList atomic.Pointer[func() []string]
+	// watchRemoved, when set, is told each folder Watch takes its watch off. Tests set it,
+	// before Watch starts: a watch taken off and put back at once is too brief to be seen
+	// in watchList.
+	watchRemoved func(dir string)
 
 	// Libraries whose folder had no media files while files were recorded (see scan):
 	// emptyRefused, those the last scan of left alone (id -> files recorded), for the
