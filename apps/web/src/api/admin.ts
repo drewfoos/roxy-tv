@@ -239,6 +239,23 @@ export interface TranscodingSettings {
   hwAccel: string
   encoder?: string
   options: { id: string; label: string; available: boolean }[]
+  /** How the fence around ffmpeg stands (absent from a server that has none to report). */
+  fence?: FenceState
+}
+
+/** The fence that keeps ffmpeg to the media folders and the server's cache. */
+export interface FenceState {
+  /** require | auto | off (ROXY_FFMPEG_FENCE). */
+  policy: string
+  up: boolean
+  /** The kernel's Landlock version, when it is up. */
+  landlock?: number
+  /** The system-call layer is on as well (network and other processes, on any kernel). */
+  syscalls: boolean
+  /** Why it is not up. */
+  why?: string
+  /** GPU encoders of this machine that work outside the fence and not inside it. */
+  blocksHardware: string[]
 }
 
 /** The server's other addresses (GET/PUT /v1/settings/addresses). */

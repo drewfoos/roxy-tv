@@ -101,13 +101,14 @@ func run(args []string) error {
 	safefs.Init(cfg.DataDir)
 	library.GuardMediaRoots(context.Background(), db, cfg.MediaRoots)
 	// From here on ffmpeg reads the media folders and writes in the cache, and nothing
-	// else of the server's (where the system can do that; it says which it is).
-	if cfg.FFmpegFence == "off" {
-		slog.Warn("ffmpeg is not fenced in: ROXY_FFMPEG_FENCE=off")
-	} else if self, err := os.Executable(); err != nil {
-		slog.Warn("ffmpeg is not fenced in: the server cannot find its own program", "err", err)
-	} else {
-		ffmpeg.EnableFence(ffmpeg.Fence{Helper: self, Cache: cfg.CacheDir(), Roots: safefs.MediaRoots}, ff.FFmpeg)
+	// else of the server's. A fence that is asked for and cannot be put up stops the
+	// server here, with the reason: it does not run ffmpeg unfenced unless told to.
+	self, err := os.Executable()
+	if err != nil {
+		self = ""
+	}
+	if _, err := ffmpeg.SetFence(cfg.FFmpegFence, ffmpeg.Fence{Helper: self, Data: cfg.DataDir, Cache: cfg.CacheDir(), Roots: safefs.MediaRoots, Env: cfg.FFmpegEnv}, ff.FFmpeg); err != nil {
+		return err
 	}
 	authSvc := auth.New(db)
 	if err := bootstrapAdmin(context.Background(), db, cfg); err != nil {

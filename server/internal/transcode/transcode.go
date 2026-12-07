@@ -242,6 +242,27 @@ type Detector struct {
 	lostAt    time.Time
 	retrying  bool
 	rechecked time.Time // the last test run on the word of a failed conversion
+
+	// Hardware encoders that work outside the fence around ffmpeg and not inside it (see
+	// test). A lock of its own: test runs with and without mu held.
+	fenceMu     sync.Mutex
+	fenceBlocks map[Encoder]bool
+}
+
+// BlockedByFence lists the hardware encoders this machine has that work, but not inside
+// the fence around ffmpeg. They are not used: the fence stays, and the admin's page and
+// the log say which they are, so that "no hardware encoding" is never a guess between a
+// GPU that is not there and a fence that keeps it out.
+func (d *Detector) BlockedByFence() []Encoder {
+	d.fenceMu.Lock()
+	defer d.fenceMu.Unlock()
+	var out []Encoder
+	for _, e := range Candidates() {
+		if d.fenceBlocks[e] {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // failedRecheck: on the word of failed conversions, a hardware encoder's test is run again
@@ -522,13 +543,43 @@ func (d *Detector) test(e Encoder) bool {
 	args = append(args, "-vf", videoFilter(e, 720, false, false))
 	args = append(args, videoCodec(e, 2000)...)
 	args = append(args, "-f", "null", "-")
+	inside := d.testRun(e, args, true)
+	blocked := false
+	// It does not work inside the fence: is it the fence? The same test once more outside
+	// it. (Its input is a picture ffmpeg draws itself: no file of anybody's is read, which
+	// is the only thing ever run out there.) An encoder that works out there and not in
+	// here is said loudly, at every start, and is not used: the fence does not come down
+	// for it by itself.
+	if !inside && e != Software && ffmpeg.Fenced() && d.testRun(e, args, false) {
+		blocked = true
+		slog.Error("transcode: this encoder works, but NOT inside the fence around ffmpeg, so it is not used and conversions run on the CPU. "+
+			"Please report it (what the GPU's driver needs is missing from the fence). Until then ROXY_FFMPEG_FENCE=off brings the encoder back, without the fence.", "encoder", e)
+	}
+	d.fenceMu.Lock()
+	if d.fenceBlocks == nil {
+		d.fenceBlocks = map[Encoder]bool{}
+	}
+	d.fenceBlocks[e] = blocked
+	d.fenceMu.Unlock()
+	if inside && e != Software && ffmpeg.Fenced() {
+		slog.Info("transcode: encoder works inside the fence", "encoder", e)
+	}
+	return inside
+}
+
+// testRun runs one test encode: inside the fence, as every conversion runs, or outside.
+func (d *Detector) testRun(e Encoder, args []string, fenced bool) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
 	defer cancel()
 	out := &capped{max: 64 << 10}
-	cmd := ffmpeg.Command(ctx, d.ffmpeg, args...)
+	start := ffmpeg.CommandUnfenced
+	if fenced {
+		start = ffmpeg.Command
+	}
+	cmd := start(ctx, d.ffmpeg, args...)
 	cmd.Stdout, cmd.Stderr, cmd.WaitDelay = out, out, 5*time.Second
 	if err := cmd.Run(); err != nil {
-		slog.Debug("transcode: encoder test", "encoder", e, "err", err, "out", strings.TrimSpace(out.String()))
+		slog.Debug("transcode: encoder test", "encoder", e, "fenced", fenced, "err", err, "out", strings.TrimSpace(out.String()))
 		return false
 	}
 	return true

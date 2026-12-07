@@ -138,35 +138,93 @@ use is a child process, and each is held like this:
 ### The fence
 
 Naming what a file may be read as closes the door that was found open. Behind the door
-there is now a wall: on Linux every ffmpeg and ffprobe the server starts is confined by
-the kernel (Landlock) before it reads a byte. The server's own program is started as a
-small helper that puts the rules on itself and then becomes ffmpeg. Inside:
+there is a wall: on Linux every ffmpeg and ffprobe the server starts is confined by the
+kernel before it reads a byte. The server's own program is started as a small helper
+that puts the rules on itself and then becomes ffmpeg. There are two layers, and
+neither leans on the other.
 
-- it reads the media folders, and the system's files it needs to run;
+**Files** (Landlock; any kernel from 5.13):
+
+- it reads the media folders, and the programs and libraries it is made of. Those are
+  named one by one (`/usr/lib`, `/usr/bin`, `/usr/share` and their like): not `/usr`
+  and `/opt` as wholes, where other programs keep things;
 - it writes in the server's cache folder, where its results go, and nowhere else (its
-  temporary files go there too; `/tmp` and `/dev/shm` are closed);
-- it cannot read the rest of the data folder: the database, the keys;
+  home, its cache and its temporary files are all there; `/tmp` and `/dev/shm` are
+  closed);
+- **the data folder stays out wherever it is.** Landlock can only let folders in, so a
+  folder that is let in and happens to hold the data folder (a server installed under
+  `/usr/local`, a data folder inside a media folder) is let in piece by piece around
+  the way down to it;
+- of `/etc` it has the handful of settings libraries read to find each other and to
+  draw text (the linker's cache, the fonts' and the GPU drivers' settings, the time
+  zone), not the folder;
+- of `/proc` it has its own entry and facts about the machine (`cpuinfo`, `meminfo`
+  and the like). **Not `/proc` as a whole**, as the first version had it: no other
+  process's command line, open files or environment can be read, by the path itself
+  and not only because the kernel also refuses a fenced process a look into one
+  outside the fence. (Its own entry includes its own mount table.)
 - of `/dev` it has the few devices every program uses and the ones a GPU is driven
   through;
-- it cannot open a TCP connection, signal another process, or look into one (the
-  server's own environment is read through `/proc`, which the fence refuses);
-- and fence or no fence, it is not given the server's settings: every `ROXY_` variable
-  is taken out of its environment.
+- an ffmpeg installed outside the system's folders brings its own folder in, or, where
+  it sits in a home folder or in `/tmp`, only itself.
+
+**System calls** (seccomp; the same on every kernel that has the first layer, on
+x86-64 and ARM):
+
+- no socket that reaches a network: no TCP, no UDP, no raw socket; and no local socket
+  either, which is how a program talks to another one on the same machine;
+- a signal only to itself; no tracing of, no reading from and no handle on another
+  process;
+- none of the kernel's keyrings, no tracing or profiling, no io_uring (which opens
+  sockets by another door), no truncating a file by its name.
+
+What Landlock itself can stop on the network and between processes depends on how new
+the kernel is (TCP from its fourth version, signals from its sixth, UDP on few kernels
+at all). The fence does not rest on that: with Landlock's own network and signal rules
+taken off, which is what an older kernel amounts to, a test still sees every one of
+those attempts refused. Where a kernel has them they are put on as well.
+
+**Its environment** is made, not inherited. ffmpeg gets the few variables a media
+program and a GPU's libraries read (`PATH`, the language and time zone,
+`LD_LIBRARY_PATH`, `LIBVA_*`, `MESA_*`, `NVIDIA_*` and their like), by name, and none of
+the rest: not the server's own settings, and not whatever else the machine's owner
+keeps in the environment for something else. The first version took the server's own
+`ROXY_` variables out and handed on everything else. A GPU whose libraries need a
+variable that is not on the list is given it with `ROXY_FFMPEG_ENV=NAME,OTHER`.
 
 So a file that talks ffmpeg into opening something, or takes it over through a hole in
 one of its parsers, gets what a media file could already get. The script that showed a
 file of keys as a film's picture is refused by the kernel with nothing said about
 formats at all (a test runs exactly that).
 
-The server says at start whether the fence is up (`ffmpeg is fenced in`), after trying
-it with ffmpeg itself. It needs a kernel with Landlock (5.13 or later, switched on) and
-a container that lets its three system calls through (Docker's default does). Where it
-cannot be put up the server says so and runs ffmpeg as before. `ROXY_FFMPEG_FENCE=off`
-turns it off: for finding out whether it is what stops a GPU from working, which is the
-one thing it has not been tried with on every kind of hardware.
+**The fence is required.** A wall that is silently missing protects nothing, and its
+owner believes it does. `ROXY_FFMPEG_FENCE` is:
+
+- `require` (the default on Linux): the server tries the fence with ffmpeg itself at
+  its start, and **does not start without it**; the error says why and what to set.
+  Should anything still ask for a run with the fence down, the run is not started;
+- `auto`: the fence where the system can do it. Where it cannot (a kernel without
+  Landlock, a container that keeps its system calls out), the server says so at
+  `ERROR` in its log at every start and on the admin's Transcoding page, and runs
+  ffmpeg unfenced. This is the setting for a NAS with an old kernel, chosen knowingly;
+- `off`: no fence, by the owner's word, said in the same two places.
+
+One run is never half-fenced: a helper that cannot put every rule on exits without
+starting ffmpeg.
+
+**GPUs.** The encoder test at the server's start runs inside the fence, so an encoder
+is only ever used if it works there. One that does not is tested once more outside
+(with a picture ffmpeg draws itself, never a file): if it works out there, the fence is
+what keeps it out, and the log (`ERROR`) and the admin's page say exactly that, so "no
+hardware encoding" is never a guess between a GPU that is not there and a fence in its
+way. The fence does not come down for it by itself. This has been run with stand-ins
+for a GPU that needs something the fence withholds; it has **not** been run with every
+kind of real hardware, which is why it reports instead of assuming.
 
 What is still true: ffmpeg runs as the same user as the server. Keeping the image
-current remains the defence against a hole that gets past the kernel's rules.
+current remains the defence against a hole that gets past the kernel's rules. On the
+other kinds of machine than x86-64 and ARM there is no system-call layer (the server
+says so), and off Linux there is no fence at all.
 
 ## What leaves the house
 
@@ -193,7 +251,9 @@ most a request can cost. They have limits of their own, apart from the API's rat
   film or a song sent as it is, a picture, an answer. A write that has waited ten
   minutes for its reader is given up and the connection closed (a paused player asks
   again from where it was);
-- one caller has at most 64 requests under way at a time, whatever they are for.
+- one device has at most 64 requests under way at a time, whatever they are for, and
+  one account at most 192 on all its devices together (by device alone it was no limit
+  for somebody with a password: every sign-in is a new device).
 
 ## What a hostile file or request can cost
 

@@ -88,11 +88,13 @@ func confine(spec []string) error {
 	}
 	handled := fsHandled(abi)
 	attr := unix.LandlockRulesetAttr{Handled_access_fs: handled}
-	if abi >= 4 {
+	// These two say again, where the kernel can, what the system-call layer says on every
+	// kernel (filterSyscalls): the fence does not rest on them.
+	if abi >= 4 && layers.landlockNet {
 		// No rule allows any: no TCP connection out, no port opened.
 		attr.Handled_access_net = unix.LANDLOCK_ACCESS_NET_BIND_TCP | unix.LANDLOCK_ACCESS_NET_CONNECT_TCP
 	}
-	if abi >= 6 {
+	if abi >= 6 && layers.landlockScope {
 		// No signal to, and no abstract socket of, anything outside the fence.
 		attr.Scoped = unix.LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET | unix.LANDLOCK_SCOPE_SIGNAL
 	}
@@ -136,11 +138,23 @@ func confine(spec []string) error {
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 		return fmt.Errorf("no_new_privs: %w", err)
 	}
-	if _, _, errno := unix.Syscall(unix.SYS_LANDLOCK_RESTRICT_SELF, uintptr(rules), 0, 0); errno != 0 {
-		return fmt.Errorf("putting the rules on: %w", errno)
+	if layers.files {
+		if _, _, errno := unix.Syscall(unix.SYS_LANDLOCK_RESTRICT_SELF, uintptr(rules), 0, 0); errno != 0 {
+			return fmt.Errorf("putting the rules on: %w", errno)
+		}
+	}
+	// The second layer: what no version of the first one is needed for.
+	if layers.syscalls && syscallLayer() {
+		if err := filterSyscalls(); err != nil {
+			return fmt.Errorf("the system-call filter: %w", err)
+		}
 	}
 	return nil
 }
+
+// layers says which parts of the fence are put on. All of them; a test takes one off to
+// see that another holds without it.
+var layers = struct{ files, landlockNet, landlockScope, syscalls bool }{true, true, true, true}
 
 // allowBeneath adds "this much is allowed at path and below". A path that is not there
 // (a system folder this system does not have, a media folder whose drive is away) allows

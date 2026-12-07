@@ -9,3 +9,5 @@ func landlockABI() (int, error) { return 0, errors.New("only on Linux") }
 
 // RunFenced is for the helper, which is only ever started where there is a fence.
 func RunFenced() {}
+
+func syscallLayer() bool { return false }

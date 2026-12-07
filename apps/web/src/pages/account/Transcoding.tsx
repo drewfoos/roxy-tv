@@ -3,6 +3,7 @@ import { api } from '../../api/client'
 import { useAsync } from '../../hooks/useAsync'
 import { ActionButton, Notice, PanelHead, RadioList, errorText } from '../../components/Form'
 import { Spinner } from '../../components/Skeleton'
+import { fenceLines, unavailableHint } from './transcodingFence'
 
 const HINTS: Record<string, string> = {
   auto: 'Recommended: uses the best encoder this server has',
@@ -43,9 +44,14 @@ export function TranscodingPage() {
           </Notice>
           <RadioList
             value={choice ?? data.hwAccel}
-            options={data.options.map((o) => ({ id: o.id, label: o.label, hint: o.available ? HINTS[o.id] : 'Not found on this server', disabled: !o.available }))}
+            options={data.options.map((o) => ({ id: o.id, label: o.label, hint: o.available ? HINTS[o.id] : unavailableHint(o.id, data.fence), disabled: !o.available }))}
             onChange={setChoice}
           />
+          {fenceLines(data.fence, (id) => data.options.find((o) => o.id === id)?.label ?? id).map((l) => (
+            <Notice key={l.text} kind={l.bad ? 'error' : undefined}>
+              {l.text}
+            </Notice>
+          ))}
           {err && <Notice kind="error">{err}</Notice>}
           <div className="acc-actions">
             <ActionButton onClick={save} done="Saved" disabled={choice === data.hwAccel}>

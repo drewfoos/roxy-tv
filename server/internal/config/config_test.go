@@ -1,6 +1,7 @@
 package config
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -70,5 +71,29 @@ func TestOtherURLsAreSplitAndTrimmed(t *testing.T) {
 	}
 	if len(c.OtherURLs) != 2 || c.OtherURLs[0] != "http://100.64.0.7:8097" || c.OtherURLs[1] != "http://box.example.ts.net:8097" {
 		t.Fatalf("OtherURLs = %q", c.OtherURLs)
+	}
+}
+
+// The fence around ffmpeg is required unless its owner says otherwise: not set, it is
+// "require" on Linux (where there is one) and "auto" elsewhere. "on" is what "require"
+// was first called; "off" has to be said.
+func TestTheFenceIsRequiredUnlessToldOtherwise(t *testing.T) {
+	want := "auto"
+	if runtime.GOOS == "linux" {
+		want = "require"
+	}
+	for value, policy := range map[string]string{"": want, "require": "require", "REQUIRE": "require", "on": "require", "auto": "auto", " Auto ": "auto", "off": "off", "false": "off", "sometimes": "sometimes"} {
+		if got := fencePolicy(value); got != policy {
+			t.Errorf("ROXY_FFMPEG_FENCE=%q is %q, want %q", value, got, policy)
+		}
+	}
+	t.Setenv("ROXY_DATA_DIR", t.TempDir())
+	t.Setenv("ROXY_FFMPEG_ENV", " MY_GPU_SETTING , ,OTHER ")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.FFmpegFence != want || strings.Join(cfg.FFmpegEnv, "|") != "MY_GPU_SETTING|OTHER" {
+		t.Errorf("fence %q, extra environment %q", cfg.FFmpegFence, cfg.FFmpegEnv)
 	}
 }

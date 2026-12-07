@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 )
@@ -16,10 +17,14 @@ import (
 type Config struct {
 	Listen  string // ROXY_LISTEN, default :8096
 	HWAccel string // ROXY_HWACCEL: auto | nvenc | qsv | vaapi | amf | none (auto: the first that works, else software x264)
-	// FFmpegFence (ROXY_FFMPEG_FENCE): "off" runs ffmpeg without the fence that keeps it
-	// to the media folders and the cache (ffmpeg/fence.go). On by default wherever the
-	// system can do it; off is for finding out whether the fence is what breaks a GPU.
+	// FFmpegFence (ROXY_FFMPEG_FENCE) is whether ffmpeg is kept to the media folders and
+	// the cache by the kernel (ffmpeg/fence.go): "require" (the default on Linux: the
+	// server does not start without the fence), "auto" (the fence where the system can do
+	// it, a loud word where it cannot; the default elsewhere, where there is none), "off".
 	FFmpegFence string
+	// FFmpegEnv (ROXY_FFMPEG_ENV) names more environment variables to hand to ffmpeg,
+	// comma separated. It is given a few by name and none of the rest of the server's.
+	FFmpegEnv   []string
 	VAAPIDevice string // ROXY_VAAPI_DEVICE, default /dev/dri/renderD128
 	// LAN discovery: the UDP port the beacon answers "who is roxy?" on (same number as
 	// the HTTP default so there is one port to remember and publish); 0 turns it off.
@@ -81,7 +86,8 @@ func Load() (*Config, error) {
 	c := &Config{
 		Listen:               env("ROXY_LISTEN", ":8096"),
 		HWAccel:              env("ROXY_HWACCEL", "auto"),
-		FFmpegFence:          strings.ToLower(env("ROXY_FFMPEG_FENCE", "on")),
+		FFmpegFence:          fencePolicy(env("ROXY_FFMPEG_FENCE", "")),
+		FFmpegEnv:            splitList(env("ROXY_FFMPEG_ENV", "")),
 		VAAPIDevice:          env("ROXY_VAAPI_DEVICE", ""),
 		DiscoveryPort:        envInt("ROXY_DISCOVERY_PORT", 8096),
 		AdvertiseURL:         strings.TrimRight(env("ROXY_ADVERTISE_URL", ""), "/"),
@@ -208,4 +214,21 @@ func splitList(v string) []string {
 		}
 	}
 	return out
+}
+
+// fencePolicy reads ROXY_FFMPEG_FENCE. Not set: required on Linux, where there is one;
+// "auto" elsewhere. "on" is what "require" was first called.
+func fencePolicy(v string) string {
+	switch v = strings.ToLower(strings.TrimSpace(v)); v {
+	case "":
+		if runtime.GOOS == "linux" {
+			return "require"
+		}
+		return "auto"
+	case "on", "yes", "true", "1":
+		return "require"
+	case "no", "false", "0":
+		return "off"
+	}
+	return v
 }

@@ -121,7 +121,7 @@ func (s *Server) transcodeStream(w http.ResponseWriter, r *http.Request) {
 
 // GET /v1/system/transcoding -> {encoder}: which encoder the server uses.
 func (s *Server) transcodingInfo(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"encoder": s.transcoder.Encoder(), "ffmpeg": s.ff.Version})
+	writeJSON(w, 200, map[string]any{"encoder": s.transcoder.Encoder(), "ffmpeg": s.ff.Version, "fenced": ffmpeg.Fenced()})
 }
 
 // TranscodingSettings is the "transcoding" row of the settings table. When it is
@@ -162,7 +162,28 @@ func (s *Server) transcodingSettingsJSON() map[string]any {
 		"hwAccel": s.transcoder.Choice(),
 		"encoder": s.transcoder.Encoder(),
 		"options": options,
+		"fence":   fenceJSON(s.transcoder.BlockedByFence()),
 	}
+}
+
+// fenceJSON is how the fence around ffmpeg stands, for the admin's page: whether it is
+// up, why not when it is not, and which of this machine's GPU encoders it keeps from
+// working (see transcode.Detector.BlockedByFence).
+func fenceJSON(blocked []transcode.Encoder) map[string]any {
+	st := ffmpeg.FenceStatus()
+	out := map[string]any{"policy": st.Policy, "up": st.Up, "syscalls": st.Syscalls}
+	if st.Landlock > 0 {
+		out["landlock"] = st.Landlock
+	}
+	if st.Why != "" {
+		out["why"] = st.Why
+	}
+	names := []string{}
+	for _, e := range blocked {
+		names = append(names, string(e))
+	}
+	out["blocksHardware"] = names
+	return out
 }
 
 // GET /v1/settings/transcoding (admin) -> {hwAccel, encoder, options: [{id, label, available}]}.
