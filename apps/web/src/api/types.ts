@@ -7,6 +7,12 @@ export interface User {
   isAdmin?: boolean
 }
 
+/** `/v1/auth/me`: the login, and what the server offers it. */
+export interface Me extends User {
+  /** The server shows episode comments (it has a Trakt key). */
+  comments?: boolean
+}
+
 export interface LoginResponse {
   token: string
   user: User

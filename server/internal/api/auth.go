@@ -83,6 +83,8 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	}
 	out := userJSON(p.User)
 	out["profileId"] = p.ScopeID // the profile this request's watch state is keyed by
+	// Episode comments are on (the server has a Trakt key): the apps show the section only then.
+	out["comments"] = s.traktClient(r.Context()) != nil
 	// Where else this server answers (its Tailscale address, say), and its id so the app
 	// can tell it is this server answering there before it sends its token.
 	if addrs := s.addresses(r.Context()); len(addrs) > 0 {

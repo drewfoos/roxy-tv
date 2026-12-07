@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const api = vi.hoisted(() => ({ me: vi.fn(async (): Promise<{ id: string; name: string; isAdmin?: boolean }> => ({ id: 'u', name: 'coffee', isAdmin: false })) }))
+const api = vi.hoisted(() => ({ me: vi.fn(async (): Promise<{ id: string; name: string; isAdmin?: boolean; comments?: boolean }> => ({ id: 'u', name: 'coffee', isAdmin: false })) }))
 vi.mock('../api/client', () => ({ api, ApiError: class extends Error {} }))
 
 import { session, type Session } from '../api/session'
@@ -42,6 +42,16 @@ describe('the login as the server has it now', () => {
     api.me.mockResolvedValueOnce({ id: 'u', name: 'carissa', isAdmin: false })
     await refreshLogin()
     expect(session.get()).toMatchObject({ userName: 'carissa', profileId: 'p', token: 't1' })
+  })
+
+  // Whether the server shows episode comments (its owner gave it a Trakt key, or took it away).
+  it('follows whether the server shows comments', async () => {
+    api.me.mockResolvedValueOnce({ id: 'u', name: 'coffee', comments: true })
+    await refreshLogin()
+    expect(session.get()?.comments).toBe(true)
+    api.me.mockResolvedValueOnce({ id: 'u', name: 'coffee' }) // an older server, or the key is gone
+    await refreshLogin()
+    expect(session.get()?.comments).toBe(false)
   })
 
   it('writes nothing when nothing changed', async () => {

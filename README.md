@@ -37,6 +37,9 @@ file. The original file plays untouched, and the server never transcodes for sub
   screens, audio and subtitle language preferences per profile, a quality option for slow
   connections (GPU transcoding on NVIDIA, Intel or AMD), and a Discover tab that can send
   requests to Sonarr and Radarr.
+- **Episode comments** (phone and web, optional): what people wrote about an episode at
+  [Trakt](https://trakt.tv), under the episode, with spoilers covered. Off until you enter a
+  Trakt API key of your own. Roxy uses Trakt but is not endorsed or certified by Trakt.
 
 The full list is in [docs/FEATURES.md](docs/FEATURES.md).
 
@@ -83,7 +86,8 @@ Library folders follow the usual layout (`Show Name (Year)/Season 01/...`,
   every setting.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/ROADMAP.md](docs/ROADMAP.md),
   [docs/adr/](docs/adr/): design and decisions.
-- [docs/api/native.md](docs/api/native.md): the `/v1` API the apps speak.
+- [docs/api/native.md](docs/api/native.md): the `/v1` API the apps speak
+  ([comments](docs/api/comments.md), [music](docs/api/music.md)).
 - [docs/research/](docs/research/): how Plex, Jellyfin and other players handle subtitles,
   with sources.
 
