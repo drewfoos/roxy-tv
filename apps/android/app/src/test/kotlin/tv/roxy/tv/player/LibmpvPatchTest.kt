@@ -45,6 +45,16 @@ class LibmpvPatchTest {
         assertTrue("MPVLib.detachOsdSurface", lib.has("detachOsdSurface"))
     }
 
+    // recipe.patch, FFmpeg's options: the build this one starts from turns every muxer off,
+    // and mpv wraps AC3 and DTS for a soundbar with FFmpeg's S/PDIF muxer. Without it
+    // passthrough fails before a sound output is opened and says nothing: no sound, and a
+    // start that never ends (every library up to p4; found on 2026-12-07).
+    @Test fun ffmpegCanWrapSoundForASoundbar() {
+        val muxer = "IEC 61937 (used on S/PDIF - IEC958)"
+        assertEquals("libavformat.so with the S/PDIF muxer", abis, abis.filter { bytes("jni/$it/libavformat.so").has(muxer) })
+        assertTrue("the recipe asks for it", File("../tools/libmpv-patches/recipe.patch").readText().contains("+\t--enable-muxer=spdif"))
+    }
+
     // The surface is the page's: mpv must have let go of it before it is destroyed, also
     // when the player goes first (its teardown runs on another thread).
     @Test fun theSubtitleSurfaceIsLetGoBeforeItIsDestroyed() {

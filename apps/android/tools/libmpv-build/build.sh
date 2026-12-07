@@ -15,9 +15,9 @@ W=${LIBMPV_WORK:-$HOME/build/libmpv}
 mkdir -p "$W/home"
 [ -d "$W/libmpv-android" ] || git clone -q --depth 1 --branch v1.0.0 https://github.com/jarnedemeulemeester/libmpv-android "$W/libmpv-android"
 cd "$W/libmpv-android"
-# The tag's own files, then Roxy's pins and ABI list (recipe.patch) and its additions to
-# the JNI wrapper (wrapper.patch).
-git checkout -q -- buildscripts/include/depinfo.sh libmpv/build.gradle.kts libmpv/src
+# The tag's own files, then Roxy's pins, ABI list and FFmpeg options (recipe.patch) and its
+# additions to the JNI wrapper (wrapper.patch).
+git checkout -q -- buildscripts/include/depinfo.sh buildscripts/scripts/ffmpeg.sh libmpv/build.gradle.kts libmpv/src
 git apply "$PATCHES/recipe.patch" "$PATCHES/wrapper.patch"
 # The dependencies' patches, where the build's own patch.sh looks for them.
 rm -rf buildscripts/patches && mkdir -p buildscripts/patches
