@@ -21,8 +21,9 @@ not endorsed or certified by Trakt") is in the Terms the apps show and beside th
 **Where the section is.** `GET /v1/auth/me` carries `comments: true` on a server with a
 key. Clients have a comments section only then: on a server without one there is nothing,
 for its owner too, rather than a heading that shows and goes. The web asks for an
-episode's comments when the section is scrolled to; the phone when its Comments row is
-opened; the TV has none.
+episode's comments when the section is on screen or about to be (a tall window shows it
+at once; otherwise it is scrolled to); the phone when its Comments row is opened; the TV
+has none.
 
 ## Routes
 
