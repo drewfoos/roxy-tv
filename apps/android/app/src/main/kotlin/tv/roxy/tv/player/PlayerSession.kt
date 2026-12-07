@@ -343,6 +343,17 @@ class PlayerSession(
     /** The tracks this item's file is playing on (not a transcode's): a reload of the item reopens on them. */
     private var itemTracks: TrackIds? = null
 
+    /**
+     * The sound outputs changed while this player is up: a soundbar switched off or on,
+     * headphones, another output chosen. What the output takes is looked at again, and if
+     * it is not what the player was told, the playing file is opened again where it is, so
+     * its sound goes out the way that fits the output now.
+     */
+    private val soundDevices = object : android.media.AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out android.media.AudioDeviceInfo>?) = soundOutputMayHaveChanged()
+        override fun onAudioDevicesRemoved(removedDevices: Array<out android.media.AudioDeviceInfo>?) = soundOutputMayHaveChanged()
+    }
+
     private val glue: PlaybackGlue
     private var lastGlueUpdate = 0L
     private val displayManager = context.getSystemService(DisplayManager::class.java)
@@ -371,10 +382,7 @@ class PlayerSession(
             options = MpvPlayer.Options(
                 hwdec = params.hwdec, vo = params.vo, startSeconds = params.startSeconds, subMode = params.subMode, forceSid = params.forceSid,
                 audioLangs = params.audioLangs, subLangs = params.subLangs, anime = params.anime,
-                spdif = passthrough.formats.map { it.mpv },
-                spdifRaw = passthrough.raw,
-                encodeSurround = passthrough.encodeSurround,
-                outputKey = if (passthrough.formats.isEmpty()) "" else AudioPassthrough.outputKey(context, passthrough.raw),
+                sound = soundOutput(passthrough),
                 smoothMotion = settings.smoothMotion,
                 hdrNative = settings.hdrNative,
                 hdrDisplay = DeviceReport.hdrDisplay(context),
@@ -474,6 +482,8 @@ class PlayerSession(
             override fun isPlaying(): Boolean = !player.isPaused()
         })
         runCatching { displayManager?.registerDisplayListener(displayListener, main) }
+        // (Called once at once with the outputs that are there: nothing has changed then.)
+        runCatching { context.getSystemService(android.media.AudioManager::class.java)?.registerAudioDeviceCallback(soundDevices, main) }
         quality = QualityOption.byKey(if (onMeteredNetwork()) settings.qualityMobile else settings.qualityWifi)
         prepareAndPlay(params.url, params.sourceId, params.local, params.startSeconds)
         showAdvisory(params.itemId)
@@ -703,7 +713,8 @@ class PlayerSession(
             itemPreload = preloadTracks(src?.streams.orEmpty())
             itemPicture = knownPicture(src?.streams)
             player.play(url, start, sid = itemPreload.sid, aid = itemPreload.aid, picture = itemPicture,
-                audio = Sound.expected(src?.streams.orEmpty(), itemPreload.aid, params.audioLangs))
+                audio = Sound.expected(src?.streams.orEmpty(), itemPreload.aid, params.audioLangs),
+                audioTracks = src?.streams?.let { Sound.tracks(it) })
             // Is the server there? The Quality menu and "Play on" depend on the answer, and
             // nothing else may ask for a while (reports rest a minute when it is away).
             app.server.checkSoon()
@@ -766,7 +777,8 @@ class PlayerSession(
                 player.play(if (use && mt != null) app.api.transcodeUrl(sourceId, quality.height, quality.kbps, start.toDouble(), mt) else url, start, transcoded = use && mt != null,
                     sid = itemPreload.sid, aid = itemPreload.aid, picture = itemPicture,
                     // A transcode's sound is what the server made of it: looked at once it is open.
-                    audio = if (use && mt != null) null else Sound.expected(streams.orEmpty(), itemPreload.aid, params.audioLangs))
+                    audio = if (use && mt != null) null else Sound.expected(streams.orEmpty(), itemPreload.aid, params.audioLangs),
+                    audioTracks = if (use && mt != null) null else streams?.let { Sound.tracks(it) })
             }
         } else {
             life.fileRequested()
@@ -1356,6 +1368,17 @@ class PlayerSession(
         }
     }
 
+    /** What the sound output takes, as the player is told it; the key names the output for what is remembered of it. */
+    private fun soundOutput(found: AudioPassthrough.Found): SoundOutput =
+        found.output(if (found.formats.isEmpty()) "" else AudioPassthrough.outputKey(context, found.raw))
+
+    private fun soundOutputMayHaveChanged() {
+        if (destroyed) return
+        if (!player.soundOutputChanged(soundOutput(AudioPassthrough.forSetting(context, settings.passthrough)))) return
+        val at = positionMs() / 1000.0
+        if (life.audioOutputReload()) { Timber.i("sound output changed: reopening at %.1f s", at); reopenSameItem(at) }
+    }
+
     /** This item's stream reopened at [at] (a reload: its old stream's end is not the end). */
     private fun reopenSameItem(at: Double) {
         if (transcoding) { restartTranscode(at); return }
@@ -1549,6 +1572,7 @@ class PlayerSession(
         }
         countdownJob?.cancel(); hideJob?.cancel(); osdJob?.cancel(); flashJob?.cancel(); scrubJob?.cancel(); reconnectJob?.cancel(); waitJob?.cancel(); endWaitJob?.cancel(); seekReportJob?.cancel()
         runCatching { displayManager?.unregisterDisplayListener(displayListener) }
+        runCatching { context.getSystemService(android.media.AudioManager::class.java)?.unregisterAudioDeviceCallback(soundDevices) }
         glue.release()
         player.listener = null
         player.destroy()

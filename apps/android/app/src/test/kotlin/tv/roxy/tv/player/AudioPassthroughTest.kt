@@ -55,21 +55,46 @@ class AudioPassthroughTest {
         assertEquals(emptyList<String>(), names(emptySet(), carrier = true))
     }
 
-    // The living-room television's ARC output lists Dolby Digital and DTS and says nothing
-    // of PCM: decoded surround arrives there as stereo, so it is encoded. A receiver that
-    // lists PCM with six channels gets the decoded sound, and nothing is encoded.
+    // Decoded surround reaches an output whole only if the sink takes PCM with that many
+    // channels AND the way there is not mixed. A sink's list alone says nothing of the way:
+    // the living-room television has one stereo mixer before HDMI ARC.
+    @Test fun pcmSurroundNeedsTheSinksWordAndAnUnmixedWayThere() {
+        assertEquals(6, AudioPassthrough.pcmChannels(setOf(2, 6)) { true })
+        assertEquals("the sink lists it, the device mixes: not surround", 0, AudioPassthrough.pcmChannels(setOf(2, 6, 8)) { false })
+        assertEquals("the device has the output, the sink does not list it", 0, AudioPassthrough.pcmChannels(setOf(2)) { true })
+        assertEquals(0, AudioPassthrough.pcmChannels(emptySet()) { true })
+    }
+
+    // A receiver that takes 5.1 is not one that takes 7.1.
+    @Test fun aReceiversChannelsAreCounted() {
+        assertEquals(8, AudioPassthrough.pcmChannels(setOf(2, 6, 8)) { true })
+        assertEquals("eight listed, an output for six only", 6, AudioPassthrough.pcmChannels(setOf(2, 6, 8)) { it == 6 })
+        assertEquals("a sink that lists eight takes six", 6, AudioPassthrough.pcmChannels(setOf(2, 8)) { it == 6 })
+        assertEquals(6, AudioPassthrough.pcmChannels(setOf(2, 6)) { true })
+    }
+
+    // The channel counts a sink lists belong to a format. A soundbar on HDMI ARC lists six
+    // for Dolby Digital and two for PCM: taken together they read as "PCM, six channels".
+    @Test fun aSinksChannelsBelongToTheFormatTheyAreListedFor() {
+        val soundbar = listOf(AudioPassthrough.Profile(pcm, setOf(2)), AudioPassthrough.Profile(ac3, setOf(1, 2, 6)), AudioPassthrough.Profile(dts, setOf(2, 6)))
+        assertEquals(setOf(2), AudioPassthrough.pcmChannelCounts(soundbar))
+        val receiver = listOf(AudioPassthrough.Profile(pcm, setOf(2, 6, 8)), AudioPassthrough.Profile(AudioFormat.ENCODING_PCM_FLOAT, setOf(2)), AudioPassthrough.Profile(ac3, setOf(6)))
+        assertEquals(setOf(2, 6, 8), AudioPassthrough.pcmChannelCounts(receiver))
+        assertEquals("a sink that lists no PCM has not said", emptySet<Int>(), AudioPassthrough.pcmChannelCounts(listOf(AudioPassthrough.Profile(ac3, setOf(6)))))
+    }
+
+    // What the player is told of the output, and when surround is encoded for it.
     @Test fun surroundIsEncodedOnlyWhereTheOutputDoesNotTakeItDecoded() {
         val both = AudioPassthrough.candidates
         assertEquals(true, Found(soundbar = true, carrier = false, formats = both).encodeSurround)
-        assertEquals(false, Found(soundbar = true, carrier = true, formats = both, pcmSurround = true).encodeSurround)
+        assertEquals(false, Found(soundbar = true, carrier = true, formats = both, pcmChannels = 6).encodeSurround)
         assertEquals("no way for Dolby Digital: nothing to encode for", false,
             Found(soundbar = true, carrier = true, formats = both.filter { it.mpv == "dts" }).encodeSurround)
         assertEquals(false, Found(soundbar = false, carrier = false, formats = emptyList()).encodeSurround)
-
-        assertEquals(true, AudioPassthrough.pcmSurround(setOf(pcm, ac3), setOf(2, 6, 8)))
-        assertEquals("PCM, two channels", false, AudioPassthrough.pcmSurround(setOf(pcm, ac3), setOf(2)))
-        assertEquals("six channels of something, PCM not listed", false, AudioPassthrough.pcmSurround(setOf(ac3, dts), setOf(1, 2, 6)))
-        assertEquals("nothing listed", false, AudioPassthrough.pcmSurround(emptySet(), emptySet()))
+        assertEquals(SoundOutput(passthrough = listOf("ac3", "dts"), raw = true, pcmChannels = 0, pcmFloat = true, key = "arc|raw"),
+            Found(soundbar = true, carrier = false, formats = both).output("arc|raw"))
+        assertEquals(SoundOutput(passthrough = listOf("ac3", "dts"), raw = false, pcmChannels = 8, pcmFloat = false, key = "hdmi"),
+            Found(soundbar = true, carrier = true, formats = both, pcmChannels = 8, pcmFloat = false).output("hdmi"))
     }
 
     @Test fun theSettingSaysWhatAutoComesTo() {
@@ -78,6 +103,6 @@ class AudioPassthroughTest {
         assertEquals("Auto (not possible on this device)", AudioPassthrough.autoLabel(Found(soundbar = true, carrier = false, formats = emptyList())))
         assertEquals("Auto (nothing the soundbar takes)", AudioPassthrough.autoLabel(Found(soundbar = true, carrier = true, formats = emptyList())))
         assertEquals("Auto (Dolby Digital, DTS; other surround as Dolby Digital)", AudioPassthrough.autoLabel(Found(soundbar = true, carrier = true, formats = both)))
-        assertEquals("Auto (Dolby Digital, DTS)", AudioPassthrough.autoLabel(Found(soundbar = true, carrier = true, formats = both, pcmSurround = true)))
+        assertEquals("Auto (Dolby Digital, DTS)", AudioPassthrough.autoLabel(Found(soundbar = true, carrier = true, formats = both, pcmChannels = 6)))
     }
 }

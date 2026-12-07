@@ -43,12 +43,11 @@ class MpvWiringTest {
     // Raw frames are for a device that takes nothing else: asked for only when the session
     // found it so, and never without a codec to pass through.
     @Test fun rawFramesAreAskedForOnlyWhenTheDeviceWasFoundToNeedThem() {
-        assertTrue("if (spdif.isNotEmpty() && spdifRaw) opt(\"audiotrack-raw-passthrough\", \"yes\")" in src)
-        assertTrue("?: options.spdifRaw" in src)
+        assertTrue("if (spdif.isNotEmpty() && output.raw) opt(\"audiotrack-raw-passthrough\", \"yes\")" in src)
         val session = File("src/main/kotlin/tv/roxy/tv/player/PlayerSession.kt").readText()
-        assertTrue("spdifRaw = passthrough.raw," in session)
+        assertTrue("the player is told what the output takes", "sound = soundOutput(passthrough)," in session)
         assertTrue("the failure memory is kept apart for each way of sending",
-            "AudioPassthrough.outputKey(context, passthrough.raw)" in session)
+            "AudioPassthrough.outputKey(context, found.raw)" in session)
     }
 
     // The way a track's sound goes out is set before its file is loaded (changed after, the
@@ -56,28 +55,88 @@ class MpvWiringTest {
     // viewer changes the audio track, and the passthrough watch covers the encoder's sound too.
     @Test fun theSoundsWayFollowsTheTrackThatPlays() {
         val load = body("private fun loadPending()")
-        val set = load.indexOf("setSoundWay(Sound.wayFor(it, spdif, encodeSurround)")
+        val set = load.indexOf("expected != null -> setSound(expected, \"before the load\")")
         assertTrue("set before the file is loaded", set in 0 until load.indexOf("\"loadfile\""))
         val opened = body("private fun onFileLoaded()")
         assertTrue("looked at again once the file is open, before the watch is armed",
-            opened.indexOf("refreshSoundWay(") in 0 until opened.indexOf("watchPassthrough()"))
-        assertTrue("and when the viewer changes the audio track", "refreshSoundWay(" in body("fun setAudioTrack("))
+            opened.indexOf("refreshSound(") in 0 until opened.indexOf("watchPassthrough()"))
+        assertTrue("and when the viewer changes the audio track", "refreshSound(" in body("fun setAudioTrack("))
         val watch = body("private fun watchPassthrough()")
+        assertTrue("a track's own frames, the whole or the core, are watched", "SoundWay.Untouched, SoundWay.Core -> str(\"current-tracks/audio/codec\")" in watch)
         assertTrue("the encoder's sound is watched as the Dolby Digital it is", "SoundWay.AsDolbyDigital -> \"ac3\"" in watch)
         assertTrue("decoded sound is not", "SoundWay.Decoded -> null" in watch)
-        assertTrue("a failure takes the encoder out with it", "refreshSoundWay(" in body("private fun passthroughFailed("))
+        assertTrue("a failure chooses the way again, without the codec that failed",
+            "setSound(soundTrack, " in body("private fun passthroughFailed("))
         assertTrue("the filter is in mpv's chain for that way only",
             "Sound.ENCODE_FILTER.takeIf { way == SoundWay.AsDolbyDigital }" in src)
+        val setSound = body("private fun setSound(")
+        assertTrue("mpv's passthrough list follows the way (a track decoded although the output takes its codec)",
+            "mpv.setPropertyString(\"audio-spdif\", codecs.joinToString(\",\"))" in setSound)
         val session = File("src/main/kotlin/tv/roxy/tv/player/PlayerSession.kt").readText()
-        assertTrue("encodeSurround = passthrough.encodeSurround," in session)
         assertEquals("the session says which track each file opens on (a stream and a download)", 2,
             Regex("""audio = (if \(use && mt != null\) null else )?Sound\.expected\(""").findAll(session).count())
+        assertEquals("and gives the file's tracks, for what mpv learns late (a profile)", 2,
+            Regex("""audioTracks = (if \(use && mt != null\) null else )?(src\?\.)?streams\?\.let \{ Sound\.tracks\(it\) \}""").findAll(session).count())
+    }
+
+    // A review, 2026-12-07: the viewer changes to another audio track in the middle of a
+    // file. Its passthrough can fail to start like any other, and the watch was only armed
+    // when a file was opened: nothing would have caught it.
+    @Test fun aChangeOfAudioTrackArmsAWatchOfItsOwn() {
+        val change = body("fun setAudioTrack(")
+        val looked = change.indexOf("refreshSound(\"audio track changed\", known = knownAudio())")
+        val armed = change.indexOf("if (spdif.isNotEmpty()) watchPassthrough() else stopPassthroughWatch()")
+        assertTrue("the way is chosen for the new track, then its watch is armed", looked in 0 until armed)
+        assertTrue("the old track's watch ends there", "stopPassthroughWatch()" in body("private fun watchPassthrough()").substringBefore("val codec"))
+    }
+
+    // The same review: a file whose audio track is not known beforehand (a transcode, a
+    // play without the server's list) was loaded with the last file's filter still in mpv's
+    // chain. An encoder left there meets whatever the new file holds, a passthrough stream
+    // among it. Now only the file that was playing keeps its way; any other starts clean.
+    @Test fun aFileWhoseTrackIsNotKnownStartsWithNothingOfTheLastFiles() {
+        val load = body("private fun loadPending()")
+        assertTrue("the last file's address is kept to compare with", load.indexOf("val previousUrl = lastUrl") in 0 until load.indexOf("lastUrl = url"))
+        assertTrue("the same file again: as it was", "same -> setSound(soundTrack, \"the same file again\")" in load)
+        assertTrue("another file, track not known: nothing left in the chain",
+            "else -> setSound(null, \"before the load: its track is not known yet\")" in load)
+        assertTrue("its tracks are forgotten with it", "run { if (!same) fileAudioTracks = emptyList() }" in load)
+        assertTrue("all of this before the file is loaded", load.indexOf("else -> setSound(null") in 0 until load.indexOf("\"loadfile\""))
+    }
+
+    // The same review: what the sound output takes was looked at once, when the player was
+    // made. A soundbar switched off, headphones or another output chosen left the player
+    // sending what the old output took.
+    @Test fun aChangeOfSoundOutputIsSeenAndTheFileOpenedAgain() {
+        val changed = body("fun soundOutputChanged(")
+        assertTrue("nothing changed: nothing is done", "if (destroyed || now == output) return false" in changed)
+        for (property in listOf("audiotrack-raw-passthrough", "audio-channels", "audiotrack-pcm-float"))
+            assertTrue("mpv's $property follows", "mpv.setPropertyString(\"$property\"" in changed)
+        assertTrue("what failed is remembered for the new output, not the old", "passthroughMemory = PassthroughMemory.of(context, now.key)" in changed)
+        assertTrue("the way is chosen again", "setSound(soundTrack, " in changed)
+        val session = File("src/main/kotlin/tv/roxy/tv/player/PlayerSession.kt").readText()
+        val declared = session.indexOf("private val soundDevices = object : android.media.AudioDeviceCallback()")
+        val registered = session.indexOf("registerAudioDeviceCallback(soundDevices, main)")
+        // Declared after the init block it is still null there, and the registration fails unseen.
+        assertTrue("the watch exists before the init block registers it", declared in 0 until session.indexOf("\n    init {"))
+        assertTrue(registered > declared)
+        assertTrue("and is taken off when the session ends", "unregisterAudioDeviceCallback(soundDevices)" in session)
+        val may = session.substring(session.indexOf("private fun soundOutputMayHaveChanged()")).substringBefore("\n    }\n")
+        assertTrue("the output is looked at again", "player.soundOutputChanged(soundOutput(AudioPassthrough.forSetting(context, settings.passthrough)))" in may)
+        assertTrue("and the playing file opened again where it is, as a reload", "if (life.audioOutputReload())" in may && "reopenSameItem(at)" in may)
+    }
+
+    // Decoded surround to an output that takes it unmixed goes in the layouts and the
+    // format that output takes.
+    @Test fun decodedSurroundIsOpenedAsTheOutputTakesIt() {
+        assertTrue("opt(\"audio-channels\", Sound.channelsFor(output))" in src)
+        assertTrue("if (!output.pcmFloat) opt(\"audiotrack-pcm-float\", \"no\")" in src)
     }
 
     @Test fun aPassthroughFailureIsRememberedForTheSoundOutput() {
         assertTrue("passthroughMemory.remember(codec)" in body("private fun passthroughFailed("))
         assertTrue("the codecs tried are those that have not failed on this output",
-            "options.spdif.filter { !passthroughMemory.failed(it) }" in src)
+            "out.passthrough.filter { !passthroughMemory.failed(it) }" in src)
     }
 
     @Test fun thePassthroughReloadGoesThroughTheListener() {
