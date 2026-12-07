@@ -187,6 +187,9 @@ class PlaybackLifecycle {
      * or the end of the episode. False when nothing is playing to reopen (a switch, a
      * reconnect or the end): the stream that comes next opens with the new audio setting.
      */
+    /** A file is playing that could be opened again now (see [audioOutputReload]). */
+    val canReloadForSound: Boolean get() = phase == Phase.Playing
+
     fun audioOutputReload(): Boolean {
         if (phase != Phase.Playing) return false
         reloadStarted()

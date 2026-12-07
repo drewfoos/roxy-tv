@@ -216,8 +216,18 @@ class MpvPlayer(
     /** How the playing track's sound goes out, and the track it was chosen for (see [setSound]). */
     private var soundWay: SoundWay = SoundWay.Decoded
     private var soundTrack: Sound.Track? = null
-    /** What mpv's `audio-spdif` holds now. */
+    /** What mpv's `audio-spdif` and `audio-samplerate` hold now. */
     private var spdifSet: List<String> = spdif
+    private var rateSet: Int = 0
+
+    /** The last things that happened to the sound, newest last, for the diagnostics panel. */
+    private val soundEvents = ArrayDeque<String>()
+
+    private fun soundEvent(text: String) {
+        val at = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.ROOT).format(java.util.Date())
+        soundEvents.addLast("$at $text")
+        while (soundEvents.size > SoundReport.EVENTS) soundEvents.removeFirst()
+    }
 
     /** mpv's `af` for a way: the encoder for surround that is sent as Dolby Digital, and nothing else. */
     private fun filtersFor(way: SoundWay): String =
@@ -232,18 +242,47 @@ class MpvPlayer(
         val out = outputNow()
         val way = Sound.wayFor(track, out)
         val codecs = Sound.passthroughFor(track, way, out)
+        val rate = Sound.rateFor(track, way, out)
+        val sameTrack = track == soundTrack
         soundTrack = track
-        if (way == soundWay && codecs == spdifSet) return
+        if (way == soundWay && codecs == spdifSet && rate == rateSet) {
+            // Nothing of mpv's to change; another track going the same way is still news for the panel.
+            if (!sameTrack) soundEvent("${Sound.describe(track, way)} ($why)")
+            return
+        }
         if (codecs != spdifSet) {
             spdifSet = codecs
             mpv.setPropertyString("audio-spdif", codecs.joinToString(","))
+        }
+        if (rate != rateSet) {
+            rateSet = rate
+            mpv.setPropertyString("audio-samplerate", rate.toString())
         }
         if (way != soundWay) {
             soundWay = way
             mpv.setPropertyString("af", filtersFor(way))
         }
         Timber.i("sound: %s (%s)", Sound.describe(track, way), why)
+        soundEvent("${Sound.describe(track, way)} ($why)")
     }
+
+    /**
+     * The sound as it is now, for the diagnostics panel (the stats overlay): the way the
+     * playing track goes out, what the output takes, what mpv has open, and the last
+     * things that happened. Main thread.
+     */
+    fun soundReport(): List<String> = SoundReport.lines(
+        way = Sound.describe(soundTrack, soundWay),
+        output = output.about,
+        failed = output.passthrough - spdif.toSet(),
+        ao = str("current-ao"),
+        format = str("audio-out-params/format"),
+        rate = dbl("audio-out-params/samplerate")?.toInt(),
+        channels = str("audio-out-params/hr-channels"),
+        filters = str("af").orEmpty(),
+        sync = dbl("avsync"),
+        events = soundEvents.toList(),
+    )
 
     /**
      * The audio track mpv plays now, in its own words; null without one. mpv learns a
@@ -253,9 +292,10 @@ class MpvPlayer(
     private fun playingAudio(known: Sound.Track?): Sound.Track? {
         val codec = str("current-tracks/audio/codec")?.lowercase() ?: return null
         val channels = dbl("current-tracks/audio/demux-channel-count")?.toInt() ?: 0
-        val profile = str("current-tracks/audio/codec-profile")?.takeIf { it.isNotEmpty() }
-            ?: known?.takeIf { it.codec == codec && it.channels == channels }?.profile
-        return Sound.Track(codec, channels, profile)
+        val same = known?.takeIf { it.codec == codec && it.channels == channels }
+        val profile = str("current-tracks/audio/codec-profile")?.takeIf { it.isNotEmpty() } ?: same?.profile
+        val rate = dbl("current-tracks/audio/demux-samplerate")?.toInt()?.takeIf { it > 0 } ?: same?.rate ?: 0
+        return Sound.Track(codec, channels, profile, rate)
     }
 
     /** Looks at the track that plays and sets the way its sound goes out. Main thread. */
@@ -271,6 +311,7 @@ class MpvPlayer(
         val now = benched(out)
         if (destroyed || now == output) return false
         Timber.i("sound output changed: %s -> %s", output, now)
+        soundEvent("the sound output changed: ${now.about}")
         output = now
         passthroughMemory = PassthroughMemory.of(context, now.key)
         spdif = passable(now)
@@ -1239,6 +1280,7 @@ class MpvPlayer(
 
     private fun passthroughFailed(w: PassthroughWatch, codec: String, at: Double) {
         Timber.w("passthrough of %s did not start (pos %.1f); decoding it on the TV instead", codec, at)
+        soundEvent("passthrough of $codec did not start: decoded here from now on, for this output")
         passthroughWatch = null; watchdog = null
         // Remembered for this sound output, so later plays decode it at once.
         passthroughMemory.remember(codec)

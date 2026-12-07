@@ -91,10 +91,51 @@ class AudioPassthroughTest {
         assertEquals("no way for Dolby Digital: nothing to encode for", false,
             Found(soundbar = true, carrier = true, formats = both.filter { it.mpv == "dts" }).encodeSurround)
         assertEquals(false, Found(soundbar = false, carrier = false, formats = emptyList()).encodeSurround)
-        assertEquals(SoundOutput(passthrough = listOf("ac3", "dts"), raw = true, pcmChannels = 0, pcmFloat = true, key = "arc|raw"),
-            Found(soundbar = true, carrier = false, formats = both).output("arc|raw"))
-        assertEquals(SoundOutput(passthrough = listOf("ac3", "dts"), raw = false, pcmChannels = 8, pcmFloat = false, key = "hdmi"),
-            Found(soundbar = true, carrier = true, formats = both, pcmChannels = 8, pcmFloat = false).output("hdmi"))
+        assertEquals(SoundOutput(passthrough = listOf("ac3", "dts"), raw = true, pcmChannels = 0, pcmFloat = true, key = "arc|raw", about = "a soundbar"),
+            Found(soundbar = true, carrier = false, formats = both, key = "arc", about = "a soundbar").output())
+        assertEquals(SoundOutput(passthrough = listOf("ac3", "dts"), raw = false, pcmChannels = 8, pcmFloat = false, pcmRates = setOf(48_000, 96_000), key = "hdmi"),
+            Found(soundbar = true, carrier = true, formats = both, pcmChannels = 8, pcmFloat = false, pcmRates = setOf(48_000, 96_000), key = "hdmi").output())
+        assertEquals("nothing passed through: nothing to remember of the output", "", Found(soundbar = true, carrier = true, formats = emptyList(), key = "hdmi").output().key)
+    }
+
+    // A review, 2026-12-07: what an output takes was asked of every HDMI output that is
+    // plugged in, together. A soundbar that is plugged in while the television plays on its
+    // own speakers is not where the sound goes; nor are two outputs one.
+    @Test fun onlyTheOutputSoundGoesToIsAsked() {
+        assertEquals("the soundbar, in use", listOf(7), AudioPassthrough.routedSinks(hdmi = listOf(7), routed = listOf(7)))
+        assertEquals("plugged in, but sound goes to the speakers", emptyList<Int>(), AudioPassthrough.routedSinks(hdmi = listOf(7), routed = listOf(2)))
+        assertEquals("two HDMI outputs, one in use", listOf(9), AudioPassthrough.routedSinks(hdmi = listOf(7, 9), routed = listOf(9, 2)))
+        assertEquals("before Android 13 the device does not tell: all of them, as before", listOf(7, 9), AudioPassthrough.routedSinks(hdmi = listOf(7, 9), routed = null))
+    }
+
+    // The same review: before Android 12 a sink's encodings and channel counts come as two
+    // lists. What the HDMI plug itself reported (the most channels of PCM) is exact there.
+    @Test fun olderAndroidUsesWhatTheHdmiPlugReported() {
+        val legacy = listOf(AudioPassthrough.Profile(pcm, setOf(2, 6)), AudioPassthrough.Profile(ac3, setOf(2, 6)))
+        assertEquals("the plug's own word", setOf(2), AudioPassthrough.listedPcmChannels(profiles = null, plugMax = 2, legacy = legacy))
+        assertEquals(setOf(8), AudioPassthrough.listedPcmChannels(profiles = null, plugMax = 8, legacy = legacy))
+        assertEquals("no such report: the two lists together, as the best there is", setOf(2, 6), AudioPassthrough.listedPcmChannels(profiles = null, plugMax = null, legacy = legacy))
+        assertEquals("profiles, where the Android version has them, before anything else", setOf(2),
+            AudioPassthrough.listedPcmChannels(profiles = listOf(AudioPassthrough.Profile(pcm, setOf(2)), AudioPassthrough.Profile(ac3, setOf(6))), plugMax = 8, legacy = legacy))
+    }
+
+    // The same review: an unmixed output that takes 5.1 at 48 kHz says nothing of 44.1 or 96.
+    @Test fun pcmRatesAreAskedOneByOne() {
+        assertEquals(setOf(44_100, 48_000), AudioPassthrough.pcmRates { it <= 48_000 })
+        assertEquals(setOf(48_000, 96_000, 192_000), AudioPassthrough.pcmRates { it % 48_000 == 0 })
+        assertEquals(emptySet<Int>(), AudioPassthrough.pcmRates { false })
+    }
+
+    // The line the diagnostics panel and the setting show: which output, what it takes.
+    @Test fun theOutputIsSaidInOneLine() {
+        val both = AudioPassthrough.candidates
+        assertEquals("HDMI ARC \"Bar\": takes Dolby Digital, DTS as raw frames; PCM surround: no (it lists no PCM channels)",
+            AudioPassthrough.about("HDMI ARC \"Bar\"", true, both, carrier = false, listed = emptySet(), pcm = 0, rates = emptySet()))
+        assertEquals("HDMI \"AVR\": takes Dolby Digital, DTS as an IEC 61937 stream; PCM surround: 8 channels unmixed at 44.1 kHz/48 kHz/96 kHz",
+            AudioPassthrough.about("HDMI \"AVR\"", true, both, carrier = true, listed = setOf(2, 6, 8), pcm = 8, rates = setOf(48_000, 44_100, 96_000)))
+        assertEquals("HDMI: takes neither Dolby Digital nor DTS from the player; PCM surround: no (it lists PCM with 2/6 channels, but the device has no unmixed way there)",
+            AudioPassthrough.about("HDMI", true, emptyList(), carrier = false, listed = setOf(2, 6), pcm = 0, rates = emptySet()))
+        assertEquals(true, AudioPassthrough.about("HDMI", false, both, true, emptySet(), 0, emptySet()).contains("where sound goes is not told by this Android"))
     }
 
     @Test fun theSettingSaysWhatAutoComesTo() {

@@ -88,6 +88,31 @@ class SoundWayTest {
         assertEquals(SoundWay.Decoded, way("dts", 2, profile = "DTS Express"))
     }
 
+    // An unmixed output that was found for 48 kHz says nothing of other rates: a track at a
+    // rate it takes goes out at its own, any other is resampled to one that is known to
+    // arrive. Nothing else is ever resampled for this.
+    @Test fun decodedSurroundGoesOutAtARateTheOutputTakes() {
+        val out = receiver51.copy(pcmRates = setOf(44_100, 48_000))
+        fun rate(codec: String, channels: Int, rate: Int, o: SoundOutput = out, profile: String? = null): Int {
+            val track = Sound.Track(codec, channels, profile, rate)
+            return Sound.rateFor(track, Sound.wayFor(track, o), o)
+        }
+        assertEquals("its own rate, which the output takes", 0, rate("flac", 6, 44_100))
+        assertEquals(0, rate("eac3", 6, 48_000))
+        assertEquals("96 kHz is not a rate this output takes: to 48", 48_000, rate("flac", 6, 96_000))
+        assertEquals("a rate that is not known is not trusted", 48_000, rate("aac", 6, 0))
+        assertEquals("an output that takes 96 only", 96_000, rate("flac", 6, 48_000, receiver51.copy(pcmRates = setOf(96_000))))
+        assertEquals("stereo goes through any output as it is", 0, rate("flac", 2, 96_000))
+        assertEquals("passthrough is not PCM", 0, rate("ac3", 6, 44_100))
+        assertEquals("at any rate: its frames go out as they are", 0, rate("ac3", 6, 32_000))
+        assertEquals("rates without an unmixed output for surround mean nothing", 0,
+            rate("flac", 6, 96_000, SoundOutput(pcmChannels = 0, pcmRates = setOf(48_000))))
+        assertEquals("nor is what is encoded", 0, rate("eac3", 6, 96_000, soundbar))
+        assertEquals("no unmixed output: mpv's own choice, as before", 0, rate("flac", 6, 96_000, speakers))
+        assertEquals("DTS-HD decoded for a receiver is PCM like any other", 48_000, rate("dts", 6, 96_000, out, "DTS-HD MA"))
+        assertEquals(0, Sound.rateFor(null, SoundWay.Decoded, out))
+    }
+
     // mpv passes a codec on its `audio-spdif` list through whatever the app thinks: a track
     // that is decoded although the output takes its codec has to be taken off that list.
     @Test fun aTrackThatIsDecodedIsTakenOffMpvsPassthroughList() {
@@ -143,8 +168,8 @@ class SoundWayTest {
         assertEquals("else the first", Sound.Track("aac", 6), Sound.expected(listOf(audio("aac", 6), audio("ac3", 2)), aid = null, langs = emptyList()))
         assertNull("a number the file does not have", Sound.expected(streams, aid = 7, langs = listOf("eng")))
         assertNull("no audio", Sound.expected(listOf(MediaStream(type = "video", codec = "hevc")), aid = null, langs = listOf("eng")))
-        assertEquals("with its profile, which mpv learns only from the first packets", Sound.Track("dts", 6, "DTS-HD MA"),
-            Sound.expected(listOf(audio("dts", 6, "eng", profile = "DTS-HD MA")), aid = 1, langs = emptyList()))
+        assertEquals("with its profile, which mpv learns only from the first packets, and its rate", Sound.Track("dts", 6, "DTS-HD MA", 48_000),
+            Sound.expected(listOf(audio("dts", 6, "eng", profile = "DTS-HD MA").copy(sampleRate = 48_000)), aid = 1, langs = emptyList()))
     }
 
     // All of a file's tracks, by mpv's numbers: what the player looks a track up in when the
@@ -153,6 +178,7 @@ class SoundWayTest {
         val streams = listOf(MediaStream(type = "video", codec = "h264"), audio("dts", 6, "eng", profile = "DTS-HD MA"),
             MediaStream(type = "subtitle", codec = "subrip"), audio("ac3", 2, "eng"))
         assertEquals(listOf(Sound.Track("dts", 6, "DTS-HD MA"), Sound.Track("ac3", 2)), Sound.tracks(streams))
+        assertEquals(listOf(Sound.Track("flac", 6, null, 96_000)), Sound.tracks(listOf(audio("flac", 6).copy(sampleRate = 96_000))))
     }
 
     // A reconnect, a reload, the same transcode from another place: the file that was

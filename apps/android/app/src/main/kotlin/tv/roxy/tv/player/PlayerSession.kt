@@ -4,6 +4,7 @@ import android.content.Context
 import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -345,14 +346,20 @@ class PlayerSession(
 
     /**
      * The sound outputs changed while this player is up: a soundbar switched off or on,
-     * headphones, another output chosen. What the output takes is looked at again, and if
-     * it is not what the player was told, the playing file is opened again where it is, so
-     * its sound goes out the way that fits the output now.
+     * headphones, another output chosen. What the output takes is looked at again (see
+     * [followSoundOutput]), and if it is not what the player was told, the playing file is
+     * opened again where it is, so its sound goes out the way that fits the output now.
+     * Outputs being plugged and unplugged are reported here; a change of route between
+     * outputs that stay plugged in is reported to nobody, so the route itself is looked
+     * at while playing ([soundRoute]).
      */
     private val soundDevices = object : android.media.AudioDeviceCallback() {
-        override fun onAudioDevicesAdded(addedDevices: Array<out android.media.AudioDeviceInfo>?) = soundOutputMayHaveChanged()
-        override fun onAudioDevicesRemoved(removedDevices: Array<out android.media.AudioDeviceInfo>?) = soundOutputMayHaveChanged()
+        override fun onAudioDevicesAdded(addedDevices: Array<out android.media.AudioDeviceInfo>?) = soundWatch.reported(SystemClock.elapsedRealtime())
+        override fun onAudioDevicesRemoved(removedDevices: Array<out android.media.AudioDeviceInfo>?) = soundWatch.reported(SystemClock.elapsedRealtime())
     }
+    private val soundWatch = SoundOutputWatch()
+    /** Where sound went when it was last looked at (null: the device does not tell). */
+    private var soundRoute: String? = null
 
     private val glue: PlaybackGlue
     private var lastGlueUpdate = 0L
@@ -382,7 +389,7 @@ class PlayerSession(
             options = MpvPlayer.Options(
                 hwdec = params.hwdec, vo = params.vo, startSeconds = params.startSeconds, subMode = params.subMode, forceSid = params.forceSid,
                 audioLangs = params.audioLangs, subLangs = params.subLangs, anime = params.anime,
-                sound = soundOutput(passthrough),
+                sound = passthrough.output(),
                 smoothMotion = settings.smoothMotion,
                 hdrNative = settings.hdrNative,
                 hdrDisplay = DeviceReport.hdrDisplay(context),
@@ -580,11 +587,14 @@ class PlayerSession(
                         startProbeSec = pos
                     }
                 }
+                runCatching { followSoundOutput(tick.toLong()) }
                 if (tick % 2 != 0) continue
                 if (showStats) {
                     val cores = Runtime.getRuntime().availableProcessors()
                     runCatching { player.snapshot() }.getOrNull()?.let { snap ->
-                        statsLines = snap.lines(cpu.sample(), cores)
+                        // The picture's numbers, then the sound's (what adb was needed for).
+                        statsLines = snap.lines(cpu.sample(), cores) + runCatching { player.soundReport() }.getOrDefault(emptyList()) +
+                            (if (soundWatch.waiting) listOf("  the sound output changed: the file is opened again when it plays") else emptyList())
                         fontLog = snap.fontLog
                     }
                 }
@@ -1368,15 +1378,25 @@ class PlayerSession(
         }
     }
 
-    /** What the sound output takes, as the player is told it; the key names the output for what is remembered of it. */
-    private fun soundOutput(found: AudioPassthrough.Found): SoundOutput =
-        found.output(if (found.formats.isEmpty()) "" else AudioPassthrough.outputKey(context, found.raw))
-
-    private fun soundOutputMayHaveChanged() {
-        if (destroyed) return
-        if (!player.soundOutputChanged(soundOutput(AudioPassthrough.forSetting(context, settings.passthrough)))) return
-        val at = positionMs() / 1000.0
-        if (life.audioOutputReload()) { Timber.i("sound output changed: reopening at %.1f s", at); reopenSameItem(at) }
+    /**
+     * Called twice a second while the session lives: keeps the player's sound on the output
+     * that is in use. When and whether to act is [SoundOutputWatch]'s; this asks the device
+     * and does what it says.
+     */
+    private fun followSoundOutput(tick: Long) {
+        val now = SystemClock.elapsedRealtime()
+        if (tick % 4 == 0L) {
+            val route = AudioPassthrough.route(context)
+            if (route != soundRoute) {
+                if (soundRoute != null) soundWatch.reported(now)
+                soundRoute = route
+            }
+        }
+        if (soundWatch.lookDue(now) && player.soundOutputChanged(AudioPassthrough.forSetting(context, settings.passthrough).output())) soundWatch.changed()
+        if (soundWatch.reloadNow(paused = player.isPaused(), canReload = life.canReloadForSound)) {
+            val at = positionMs() / 1000.0
+            if (life.audioOutputReload()) { Timber.i("sound output changed: reopening at %.1f s", at); reopenSameItem(at) } else soundWatch.changed()
+        }
     }
 
     /** This item's stream reopened at [at] (a reload: its old stream's end is not the end). */

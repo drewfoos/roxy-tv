@@ -1399,6 +1399,8 @@ data class MediaStream(
     val isExternal: Boolean = false,
     /** An audio track's channels (6 = 5.1); 0 when the server does not say. */
     val channels: Int = 0,
+    /** An audio track's sample rate in Hz; 0 when the server does not say. */
+    val sampleRate: Int = 0,
 )
 
 @Serializable
