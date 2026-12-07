@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/roxy-media/roxy/server/internal/auth"
 	"github.com/roxy-media/roxy/server/internal/model"
 	"github.com/roxy-media/roxy/server/internal/trakt"
 )
@@ -31,7 +32,9 @@ const (
 	// commentsPerPage is how many comments one page holds.
 	commentsPerPage = 20
 	// commentsKept is how long a page read from Trakt is served again before it is asked for anew.
-	commentsKept = 10 * time.Minute
+	commentsKept = 30 * time.Minute
+	// commentsMissingKept: the same for "Trakt has no such episode", which does not change by the hour.
+	commentsMissingKept = 6 * time.Hour
 	// commentsFailedKept is how long a failed ask is not repeated.
 	commentsFailedKept = time.Minute
 	// showKept / showMissingKept: how long a show's Trakt id, or the fact that Trakt does
@@ -40,7 +43,34 @@ const (
 	showMissingKept = 24 * time.Hour
 	// commentsCacheMax bounds the pages kept in memory.
 	commentsCacheMax = 400
+
+	// traktWindow, traktBudget, traktBudgetUser: at most so many requests go out to Trakt in
+	// one window, in all and for one account, whatever the clients ask for. Trakt allows a
+	// key 500 in five minutes from one address (its guide, "Rate Limits"); the server stays
+	// far under that, so that no client of its, broken or unkind, can get the owner's key
+	// limited or looked at.
+	traktWindow     = 5 * time.Minute
+	traktBudget     = 200
+	traktBudgetUser = 80
+
+	// How long Trakt is left alone after it did not answer, and after it refused the key
+	// (until the owner enters one again): its guide asks that a refused request is not
+	// simply sent again.
+	traktDownHold = 30 * time.Second
+	traktKeyHold  = 10 * time.Minute
+
+	// traktAskTime bounds one ask. An ask does not end with the request that began it: the
+	// answer is kept for the next reader, and somebody leaving a page is not Trakt failing.
+	traktAskTime = 20 * time.Second
 )
+
+// errTraktBudget: the window's budget of requests to Trakt is used up; nothing was sent.
+var errTraktBudget = errors.New("comments: enough was asked of Trakt for now")
+
+// heldError: Trakt is being left alone (see commentBoard.hold); nothing was sent.
+type heldError struct{ why string }
+
+func (e *heldError) Error() string { return "comments: Trakt is left alone for now (" + e.why + ")" }
 
 // commentSorts are the orders a client may ask for (Trakt has more; these are the ones
 // that mean something to a reader). The first is the default.
@@ -52,8 +82,103 @@ type commentBoard struct {
 	mu    sync.Mutex
 	base  string // "" = Trakt itself; tests aim it at a stand-in
 	pages map[string]commentPage
-	// quiet: Trakt answered 429; nothing is asked of it until then.
-	quiet time.Time
+	// holdUntil, holdWhy: nothing is asked of Trakt until then, and why: "busy" (it asked
+	// for a pause), "down" (it did not answer), "key" (it refused the key). What is kept
+	// is still served meanwhile.
+	holdUntil time.Time
+	holdWhy   string
+	// sent: the requests of the last window, oldest first, and whose they were.
+	sent []sentAsk
+	// budget, budgetUser: the window's limits (0: traktBudget, traktBudgetUser).
+	budget, budgetUser int
+	// flying: asks under way, by what they ask for: whoever wants the same waits for that one.
+	flying map[string]chan struct{}
+}
+
+type sentAsk struct {
+	at   time.Time
+	user string
+}
+
+// spend counts one request to Trakt for user, or refuses it when the window has had its
+// budget, the account's or everybody's.
+func (b *commentBoard) spend(user string, now time.Time) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	all, one := b.budget, b.budgetUser
+	if all <= 0 {
+		all = traktBudget
+	}
+	if one <= 0 {
+		one = traktBudgetUser
+	}
+	old := 0
+	for old < len(b.sent) && now.Sub(b.sent[old].at) >= traktWindow {
+		old++
+	}
+	b.sent = b.sent[old:]
+	mine := 0
+	for _, a := range b.sent {
+		if a.user == user {
+			mine++
+		}
+	}
+	if len(b.sent) >= all || mine >= one {
+		return false
+	}
+	b.sent = append(b.sent, sentAsk{at: now, user: user})
+	return true
+}
+
+// hold leaves Trakt alone until then (the longer of this and a hold already standing).
+func (b *commentBoard) hold(why string, until time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if until.After(b.holdUntil) {
+		b.holdUntil, b.holdWhy = until, why
+	}
+}
+
+// held is why Trakt is being left alone just now, or "".
+func (b *commentBoard) held(now time.Time) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if now.Before(b.holdUntil) {
+		return b.holdWhy
+	}
+	return ""
+}
+
+// forget drops what was read and any hold: the key changed, and what a key before it was
+// told is not this one's. What was sent in the window still counts.
+func (b *commentBoard) forget() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.pages, b.holdUntil, b.holdWhy = nil, time.Time{}, ""
+}
+
+// alone runs ask unless an ask for the same thing is under way; then it waits for that
+// one instead. Either way the answer is where asks leave it (the pages) afterwards.
+func (b *commentBoard) alone(key string, ask func()) {
+	b.mu.Lock()
+	if under, ok := b.flying[key]; ok {
+		b.mu.Unlock()
+		<-under
+		return
+	}
+	done := make(chan struct{})
+	if b.flying == nil {
+		b.flying = map[string]chan struct{}{}
+	}
+	b.flying[key] = done
+	b.mu.Unlock()
+	defer func() {
+		b.mu.Lock()
+		delete(b.flying, key)
+		b.mu.Unlock()
+		close(done)
+	}()
+	ask()
 }
 
 type commentPage struct {
@@ -71,8 +196,11 @@ func (b *commentBoard) get(key string, now time.Time) (commentPage, bool) {
 		return commentPage{}, false
 	}
 	kept := commentsKept
-	if p.problem != "" {
+	switch {
+	case p.problem != "":
 		kept = commentsFailedKept
+	case p.page.Pages < 0: // Trakt has no such episode
+		kept = commentsMissingKept
 	}
 	if now.Sub(p.at) > kept {
 		delete(b.pages, key)
@@ -100,17 +228,46 @@ func (s *Server) commentBoardOf() *commentBoard {
 	return s.comments
 }
 
-// traktClient is the client for the key in settings, or nil without one.
+// commentsOn: the server has a Trakt key, so episodes have comments.
+func (s *Server) commentsOn(ctx context.Context) bool {
+	var cfg TraktSettings
+	ok, err := s.store.GetSetting(ctx, "trakt", &cfg)
+	return err == nil && ok && strings.TrimSpace(cfg.ClientID) != ""
+}
+
+// traktClient is the client for the key in settings, or nil without one. Every request
+// it sends is counted against the window's budget for the account asking (see spend),
+// and is not sent when that is used up.
 func (s *Server) traktClient(ctx context.Context) *trakt.Client {
 	var cfg TraktSettings
 	if ok, err := s.store.GetSetting(ctx, "trakt", &cfg); err != nil || !ok || strings.TrimSpace(cfg.ClientID) == "" {
 		return nil
 	}
-	c := trakt.New(cfg.ClientID, "Roxy")
-	if b := s.commentBoardOf(); b.base != "" {
+	return s.traktWith(ctx, cfg.ClientID)
+}
+
+func (s *Server) traktWith(ctx context.Context, key string) *trakt.Client {
+	b := s.commentBoardOf()
+	c := trakt.New(key, "Roxy")
+	if b.base != "" {
 		c = c.At(b.base)
 	}
-	return c
+	user := ""
+	if p := auth.PrincipalFrom(ctx); p != nil {
+		user = p.UserID
+	}
+	return c.Gated(func(context.Context) error {
+		if !b.spend(user, time.Now()) {
+			return errTraktBudget
+		}
+		return nil
+	})
+}
+
+// askContext is the context of an ask to Trakt begun for ctx's request: it goes on when
+// that request is given up, for at most traktAskTime.
+func askContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), traktAskTime)
 }
 
 // GET /v1/settings/trakt -> {clientId (masked), enabled}
@@ -140,17 +297,17 @@ func (s *Server) traktSettingsPut(w http.ResponseWriter, r *http.Request) {
 		body.ClientID = cur.ClientID
 	}
 	body.ClientID = strings.TrimSpace(body.ClientID)
-	if len(body.ClientID) > 200 {
-		writeError(w, 400, "that is not a Trakt client id")
+	// A client id is letters, digits and a few signs: anything else is not one, is not
+	// kept and is sent nowhere.
+	if body.ClientID != "" && !trakt.ValidKey(body.ClientID) {
+		writeJSON(w, 400, map[string]any{"error": "That is not a Trakt Client ID: it is the long line of letters and digits on your app's page at Trakt.", "code": "trakt_key"})
 		return
 	}
 	if body.ClientID != "" && body.ClientID != cur.ClientID {
-		c := trakt.New(body.ClientID, "Roxy")
-		if b := s.commentBoardOf(); b.base != "" {
-			c = c.At(b.base)
-		}
+		ask, cancel := askContext(r.Context())
+		defer cancel()
 		// Any show will do: the question is whether Trakt takes the key.
-		if _, err := c.FindShow(r.Context(), map[string]string{"tmdb": "1396"}); errors.Is(err, trakt.ErrKey) {
+		if _, err := s.traktWith(r.Context(), body.ClientID).FindShow(ask, map[string]string{"tmdb": "1396"}); errors.Is(err, trakt.ErrKey) {
 			writeJSON(w, 400, map[string]any{"error": "Trakt refused this key. It is the Client ID of an app under your Trakt settings.", "code": "trakt_key"})
 			return
 		} else if err != nil && !errors.Is(err, trakt.ErrNotFound) {
@@ -161,6 +318,8 @@ func (s *Server) traktSettingsPut(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, err)
 		return
 	}
+	// What the key before was told (its pages, a refusal) is not this one's.
+	s.commentBoardOf().forget()
 	writeJSON(w, 200, map[string]any{"clientId": maskIf(body.ClientID), "enabled": body.ClientID != ""})
 }
 
@@ -243,6 +402,9 @@ func (s *Server) showAtTrakt(ctx context.Context, c *trakt.Client, ids map[strin
 			return kept, nil
 		}
 	}
+	if why := s.commentBoardOf().held(now); why != "" {
+		return traktShow{}, &heldError{why}
+	}
 	show, err := c.FindShow(ctx, ids)
 	if err != nil && !errors.Is(err, trakt.ErrNotFound) {
 		return traktShow{}, err
@@ -254,33 +416,61 @@ func (s *Server) showAtTrakt(ctx context.Context, c *trakt.Client, ids map[strin
 	return kept, nil
 }
 
-// problemOf says in one word why Trakt gave nothing, for the apps; "" for ErrNotFound,
-// which is an answer.
+// problemOf says in one word why Trakt gave nothing, for the apps ("" for ErrNotFound,
+// which is an answer), and leaves Trakt alone for a while after a refusal of its own.
 func (b *commentBoard) problemOf(err error, now time.Time) string {
 	var limited *trakt.RateLimited
+	var held *heldError
 	switch {
 	case err == nil, errors.Is(err, trakt.ErrNotFound):
 		return ""
+	case errors.As(err, &held):
+		return held.why
+	case errors.Is(err, errTraktBudget):
+		return "busy"
 	case errors.Is(err, trakt.ErrKey):
+		b.hold("key", now.Add(traktKeyHold))
 		return "key"
 	case errors.As(err, &limited):
 		wait := limited.RetryAfter
 		if wait <= 0 || wait > 10*time.Minute {
 			wait = time.Minute
 		}
-		b.mu.Lock()
-		b.quiet = now.Add(wait)
-		b.mu.Unlock()
+		b.hold("busy", now.Add(wait))
+		slog.Warn("comments: Trakt asked for a pause", "for", wait, "limit", limited.Limit)
 		return "busy"
 	default:
+		b.hold("down", now.Add(traktDownHold))
 		return "down"
 	}
 }
 
-func (b *commentBoard) askedToWait(now time.Time) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return now.Before(b.quiet)
+// read is the page kept under key, or else what ask brings (kept from then on). One ask
+// for a page is under way at a time, and none while Trakt is being left alone: then the
+// answer is the reason, and is not kept.
+func (b *commentBoard) read(key string, now time.Time, ask func() commentPage) commentPage {
+	if got, ok := b.get(key, now); ok {
+		return got
+	}
+	if why := b.held(now); why != "" {
+		return commentPage{at: now, problem: why}
+	}
+	b.alone(key, func() {
+		if _, ok := b.get(key, now); ok {
+			return // it arrived between the look and the ask
+		}
+		fresh := ask()
+		// What was not sent (the budget was used up: no hold stands) is not an answer of
+		// Trakt's, and is not kept: with room again, the page is asked for.
+		if fresh.problem == "busy" && b.held(now) == "" {
+			return
+		}
+		b.put(key, fresh)
+	})
+	if got, ok := b.get(key, now); ok {
+		return got
+	}
+	return commentPage{at: now, problem: "busy"}
 }
 
 // GET /v1/items/{id}/comments?sort=likes|newest|oldest|replies&page=N
@@ -325,15 +515,15 @@ func (s *Server) itemComments(w http.ResponseWriter, r *http.Request) {
 	}
 	b := s.commentBoardOf()
 	now := time.Now()
-	if b.askedToWait(now) {
-		out.Problem = "busy"
-		writeJSON(w, 200, out)
-		return
-	}
-	show, err := s.showAtTrakt(ctx, c, series.ProviderIDs, now)
+	ask, cancel := askContext(ctx)
+	defer cancel()
+	show, err := s.showAtTrakt(ask, c, series.ProviderIDs, now)
 	if err != nil {
 		out.Problem = b.problemOf(err, now)
-		slog.Warn("comments: Trakt was asked for a show", "series", series.Title, "err", err)
+		var held *heldError
+		if !errors.As(err, &held) && !errors.Is(err, errTraktBudget) {
+			slog.Warn("comments: Trakt was asked for a show", "series", series.Title, "err", err)
+		}
 		writeJSON(w, 200, out)
 		return
 	}
@@ -345,19 +535,19 @@ func (s *Server) itemComments(w http.ResponseWriter, r *http.Request) {
 		out.URL = fmt.Sprintf("https://trakt.tv/shows/%s/seasons/%d/episodes/%d", show.Slug, *it.SeasonAired, *it.IndexAired)
 	}
 	key := fmt.Sprintf("e/%d/%d/%d/%s/%d", show.ID, *it.SeasonAired, *it.IndexAired, sort, page)
-	got, kept := b.get(key, now)
-	if !kept {
-		comments, pg, err := c.EpisodeComments(ctx, show.ID, *it.SeasonAired, *it.IndexAired, sort, page, commentsPerPage)
-		got = commentPage{at: now, comments: comments, page: pg, problem: b.problemOf(err, now)}
-		if err != nil && !errors.Is(err, trakt.ErrNotFound) {
+	season, episode := *it.SeasonAired, *it.IndexAired
+	got := b.read(key, now, func() commentPage {
+		comments, pg, err := c.EpisodeComments(ask, show.ID, season, episode, sort, page, commentsPerPage)
+		fresh := commentPage{at: now, comments: comments, page: pg, problem: b.problemOf(err, now)}
+		if err != nil && !errors.Is(err, trakt.ErrNotFound) && !errors.Is(err, errTraktBudget) {
 			slog.Warn("comments: Trakt was asked for an episode's comments", "series", series.Title, "err", err)
 		}
 		// "Known" is kept with the page: an episode Trakt does not have has no page headers.
 		if errors.Is(err, trakt.ErrNotFound) {
-			got.page = trakt.Page{Pages: -1}
+			fresh.page = trakt.Page{Pages: -1}
 		}
-		b.put(key, got)
-	}
+		return fresh
+	})
 	out.Problem = got.problem
 	out.Known = got.problem == "" && got.page.Pages >= 0
 	if out.Known {
@@ -393,21 +583,15 @@ func (s *Server) commentReplies(w http.ResponseWriter, r *http.Request) {
 	out := commentsJSON{Enabled: true, Source: "trakt", Known: true, Page: page, Comments: []commentJSON{}}
 	b := s.commentBoardOf()
 	now := time.Now()
-	if b.askedToWait(now) {
-		out.Problem = "busy"
-		writeJSON(w, 200, out)
-		return
-	}
-	key := fmt.Sprintf("r/%d/%d", id, page)
-	got, kept := b.get(key, now)
-	if !kept {
-		comments, pg, err := c.Replies(ctx, id, page, 50)
-		got = commentPage{at: now, comments: comments, page: pg, problem: b.problemOf(err, now)}
-		if err != nil && !errors.Is(err, trakt.ErrNotFound) {
+	ask, cancel := askContext(ctx)
+	defer cancel()
+	got := b.read(fmt.Sprintf("r/%d/%d", id, page), now, func() commentPage {
+		comments, pg, err := c.Replies(ask, id, page, 50)
+		if err != nil && !errors.Is(err, trakt.ErrNotFound) && !errors.Is(err, errTraktBudget) {
 			slog.Warn("comments: Trakt was asked for replies", "err", err)
 		}
-		b.put(key, got)
-	}
+		return commentPage{at: now, comments: comments, page: pg, problem: b.problemOf(err, now)}
+	})
 	out.Problem = got.problem
 	out.Pages, out.Total = got.page.Pages, got.page.Items
 	if out.Total < len(got.comments) {

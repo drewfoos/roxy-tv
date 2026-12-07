@@ -21,6 +21,7 @@ type standIn struct {
 	header http.Header
 	status int               // answer everything with this instead, when set
 	retry  string            // Retry-After for a 429
+	limit  string            // X-Ratelimit for a 429
 	shows  map[string]string // "tmdb/4242" -> JSON of the lookup answer
 }
 
@@ -28,11 +29,14 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.asked = append(s.asked, r.URL.RequestURI())
 	s.header = r.Header.Clone()
-	status, retry := s.status, s.retry
+	status, retry, limit := s.status, s.retry, s.limit
 	s.mu.Unlock()
 	if status != 0 {
 		if retry != "" {
 			w.Header().Set("Retry-After", retry)
+		}
+		if limit != "" {
+			w.Header().Set("X-Ratelimit", limit)
 		}
 		w.WriteHeader(status)
 		return
@@ -174,10 +178,10 @@ func TestTraktsRefusalsAreToldApart(t *testing.T) {
 			t.Errorf("%d: %v", code, err)
 		}
 	}
-	s.status, s.retry = 429, "37"
+	s.status, s.retry, s.limit = 429, "37", `{"name":"UNAUTHED_API_GET_LIMIT","period":300,"limit":500,"remaining":0}`
 	var limited *RateLimited
-	if _, _, err := c.EpisodeComments(ctx(t), 1, 1, 1, "likes", 1, 10); !errors.As(err, &limited) || limited.RetryAfter != 37*time.Second {
-		t.Errorf("429: %v", err)
+	if _, _, err := c.EpisodeComments(ctx(t), 1, 1, 1, "likes", 1, 10); !errors.As(err, &limited) || limited.RetryAfter != 37*time.Second || !strings.Contains(limited.Limit, "UNAUTHED_API_GET_LIMIT") {
+		t.Errorf("429: %v (%+v)", err, limited)
 	}
 	s.status, s.retry = 502, ""
 	if _, _, err := c.EpisodeComments(ctx(t), 1, 1, 1, "likes", 1, 10); err == nil || errors.Is(err, ErrNotFound) || errors.Is(err, ErrKey) {
@@ -214,8 +218,13 @@ func TestARedirectIsNotFollowedWithTheKey(t *testing.T) {
 	defer other.Close()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, other.URL+"/x", http.StatusFound) }))
 	defer srv.Close()
-	if _, _, err := New("k", "Roxy/test").At(srv.URL).Replies(ctx(t), 8, 1, 10); err == nil {
+	var asked int
+	gated := New("the-client-id", "Roxy/test").At(srv.URL).Gated(func(context.Context) error { asked++; return nil })
+	if _, _, err := gated.Replies(ctx(t), 8, 1, 10); err == nil {
 		t.Error("a redirect was taken for an answer")
+	}
+	if asked != 1 {
+		t.Errorf("the request went out %d times, want once", asked)
 	}
 	if elsewhere != 0 {
 		t.Errorf("the other server was asked %d times", elsewhere)
@@ -240,5 +249,95 @@ func TestSpoilerTagsCutACommentIntoParts(t *testing.T) {
 		if got := Parts(c.text); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("Parts(%q) = %+v, want %+v", c.text, got, c.want)
 		}
+	}
+}
+
+// The key is in one header of the request to Trakt and nowhere else: not in the address
+// asked for, and not in any error (errors are logged, and shown to the owner).
+func TestTheKeyIsInNoAddressAndNoError(t *testing.T) {
+	const key = "a-secret-client-id-0123456789"
+	s := &standIn{t: t, shows: map[string]string{}}
+	srv := httptest.NewServer(s)
+	t.Cleanup(srv.Close)
+	c := New(key, "Roxy/test").At(srv.URL)
+	var errs []error
+	for _, status := range []int{0, 401, 403, 404, 429, 500} {
+		s.mu.Lock()
+		s.status = status
+		s.mu.Unlock()
+		_, _, err := c.EpisodeComments(ctx(t), 7001, 1, 3, "likes", 1, 20)
+		errs = append(errs, err)
+		_, err = c.FindShow(ctx(t), map[string]string{"tmdb": "4242"})
+		errs = append(errs, err)
+	}
+	_, _, err := New(key, "Roxy/test").At("http://127.0.0.1:1").Replies(ctx(t), 8, 1, 10) // nobody listens there
+	if err == nil {
+		t.Fatal("an ask of nobody succeeded")
+	}
+	errs = append(errs, err)
+	for _, err := range errs {
+		if err != nil && strings.Contains(err.Error(), key) {
+			t.Errorf("an error names the key: %v", err)
+		}
+	}
+	if s.header.Get("trakt-api-key") != key {
+		t.Error("the key did not go out in its header")
+	}
+	for _, a := range s.asked {
+		if strings.Contains(a, key) {
+			t.Errorf("an address holds the key: %s", a)
+		}
+	}
+}
+
+// Only something shaped like a client id is ever sent: a line break or a space in it
+// could not be a key, and is not put into a request.
+func TestOnlySomethingShapedLikeAKeyIsSent(t *testing.T) {
+	s, _ := newStandIn(t)
+	for _, odd := range []string{"short", "has a space in it", "a-key\r\nX-Evil: 1", "a-key\x00more", "ключ-ключ-ключ", strings.Repeat("a", 201)} {
+		if ValidKey(odd) {
+			t.Errorf("%q passes for a key", odd)
+		}
+		srv := httptest.NewServer(s)
+		_, _, err := New(odd, "Roxy/test").At(srv.URL).Replies(ctx(t), 8, 1, 10)
+		srv.Close()
+		if !errors.Is(err, ErrKey) {
+			t.Errorf("%q: %v", odd, err)
+		}
+	}
+	if len(s.asked) != 0 {
+		t.Errorf("something was sent: %v", s.asked)
+	}
+	for _, good := range []string{"the-client-id", "Abc123_-.xyzABC0123456789abcdefghijklmnopqrs", strings.Repeat("0123456789abcdef", 4)} {
+		if !ValidKey(good) {
+			t.Errorf("%q does not pass for a key", good)
+		}
+	}
+}
+
+// A gate stands before every request: what it refuses is not sent, and each id a show is
+// looked up by passes it on its own.
+func TestAGateStandsBeforeEveryRequest(t *testing.T) {
+	s, c := newStandIn(t)
+	enough := errors.New("enough")
+	passed := 0
+	gated := c.Gated(func(context.Context) error {
+		if passed >= 2 {
+			return enough
+		}
+		passed++
+		return nil
+	})
+	if _, err := gated.FindShow(ctx(t), map[string]string{"tmdb": "1", "tvdb": "2", "imdb": "tt3"}); !errors.Is(err, enough) {
+		t.Errorf("the third lookup: %v", err)
+	}
+	if len(s.asked) != 2 {
+		t.Errorf("%d requests went out, the gate let 2 pass: %v", len(s.asked), s.asked)
+	}
+	if _, _, err := gated.EpisodeComments(ctx(t), 7001, 1, 3, "likes", 1, 20); !errors.Is(err, enough) {
+		t.Errorf("after the gate shut: %v", err)
+	}
+	if len(s.asked) != 2 {
+		t.Errorf("a refused request was sent: %v", s.asked)
 	}
 }

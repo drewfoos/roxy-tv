@@ -88,9 +88,35 @@ The replies to one comment (50 a page), oldest first; the same shape, without `u
 empty one turns comments off; the dots a `GET` gave leave it as it is. A new key is tried
 once: one Trakt refuses is not saved (`400`, `code: "trakt_key"`).
 
-## What the server keeps
+## What the server keeps, and how much it asks
 
-A page read from Trakt is served again for 10 minutes before it is asked for anew (a
-failed ask for one minute), and a show's place at Trakt for 30 days (that Trakt does not
-have it: one day), so a page several people open is one ask. Comments are kept in memory
-only and are not written to the database.
+A page read from Trakt is served again for 30 minutes before it is asked for anew ("Trakt
+has no such episode" for six hours, a failed ask for one minute), and a show's place at
+Trakt for 30 days (that Trakt does not have it: one day). Comments are kept in memory only
+and are not written to the database.
+
+The server decides how much goes out to Trakt, whatever its clients ask for:
+
+- **A budget.** At most 200 requests in five minutes in all, and 80 for one account (Trakt
+  allows a key 500 in five minutes from one address). Past it nothing is sent and the
+  answer is `problem: "busy"`; what is kept is still served.
+- **One ask for one page.** Several readers opening the same episode at the same moment
+  wait for one request.
+- **Left alone after a refusal.** After a 429, for as long as Trakt asked; after no answer
+  or a server error, 30 seconds; after Trakt refuses the key, 10 minutes or until the
+  owner enters a key again. No page is asked for meanwhile.
+- **An ask outlives its reader.** Somebody leaving the page does not end the request to
+  Trakt: its answer is kept for the next reader.
+
+Opening an episode's comments is one request to Trakt (two the first time a show is
+opened), and each "replies" opened is one more.
+
+## The key
+
+The Client ID is kept in the server's settings (its database), is never sent back by the
+API (a `GET` gives dots) and is in no log line or error. It goes out in one header of the
+requests to `api.trakt.tv`, over TLS, and nowhere else: a redirect is not followed, and
+the apps never hold it. Only something shaped like a client id (letters, digits, `-`,
+`_`, `.`) is kept or sent. Only an admin can set it, and it reaches the server the way
+the admin's own sign-in does: over plain http that is readable on the network between
+the browser and the server, so set it from the home network or over an encrypted address.
