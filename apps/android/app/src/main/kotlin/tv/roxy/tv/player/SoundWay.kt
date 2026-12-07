@@ -22,15 +22,18 @@ enum class SoundWay { Untouched, Core, Decoded, AsDolbyDigital }
  * What the sound output takes (see [AudioPassthrough.Found.output]).
  * [passthrough]: the codecs sent as they are, by mpv's `audio-spdif` names; [raw]: as their
  * own frames, not as an IEC 61937 stream. [pcmChannels]: the most channels of PCM that
- * reach the output unmixed (0: no more than stereo is known to), in [pcmFloat] or 16-bit.
- * [key]: which output this is, for what is remembered of it.
+ * reach the output unmixed (0: no more than stereo is known to), in [pcmFloat] or 16-bit,
+ * at the sample rates [pcmRates]. [key]: which output this is, for what is remembered of
+ * it; [about]: the same for people (the diagnostics panel).
  */
 data class SoundOutput(
     val passthrough: List<String> = emptyList(),
     val raw: Boolean = false,
     val pcmChannels: Int = 0,
     val pcmFloat: Boolean = true,
+    val pcmRates: Set<Int> = emptySet(),
     val key: String = "",
+    val about: String = "",
 ) {
     /** Surround the output takes neither as it is nor decoded is encoded to Dolby Digital. */
     val encodeSurround: Boolean get() = pcmChannels < 6 && "ac3" in passthrough
@@ -46,9 +49,9 @@ object Sound {
 
     /**
      * The audio track a file is about to play, or plays: its codec (mpv's name), channels
-     * (0: not known) and profile ("DTS-HD MA"; null: not known).
+     * (0: not known), profile ("DTS-HD MA"; null: not known) and sample rate (0: not known).
      */
-    data class Track(val codec: String, val channels: Int, val profile: String? = null) {
+    data class Track(val codec: String, val channels: Int, val profile: String? = null, val rate: Int = 0) {
         /**
          * DTS with an extension beside its core (DTS-HD MA, DTS-HD HRA): passed through
          * as DTS, only the lossy core arrives.
@@ -92,6 +95,19 @@ object Sound {
         else -> "auto-safe"
     }
 
+    /**
+     * mpv's `audio-samplerate` for a track that goes [way]: 0 (its own rate) except for
+     * decoded surround to an output it reaches unmixed, when that output does not take the
+     * track's rate. An output found for 48 kHz says nothing of 44.1 or 96: at a rate it
+     * does not take, the track would go through the device's mixer after all. Then it is
+     * resampled to a rate that is known to arrive (48 kHz where the output takes it).
+     */
+    fun rateFor(track: Track?, way: SoundWay, out: SoundOutput): Int {
+        if (track == null || way != SoundWay.Decoded || out.pcmChannels < 6 || track.channels in 1..2) return 0
+        if (track.rate in out.pcmRates) return 0
+        return if (48_000 in out.pcmRates) 48_000 else out.pcmRates.maxOrNull() ?: 0
+    }
+
     /** For the log: "dts DTS-HD MA, 6 channels: its DTS core, untouched (...)". */
     fun describe(track: Track?, way: SoundWay): String {
         if (track == null) return "no audio track"
@@ -120,12 +136,12 @@ object Sound {
                 ?: own.firstOrNull()
                 ?: return null
         }
-        return Track(stream.codec.lowercase(), stream.channels, stream.profile)
+        return Track(stream.codec.lowercase(), stream.channels, stream.profile, stream.sampleRate)
     }
 
     /** A file's audio tracks as mpv numbers them: the server's audio streams, in its order. */
     fun tracks(streams: List<MediaStream>): List<Track> =
-        streams.filter { it.type == "audio" }.map { Track(it.codec.lowercase(), it.channels, it.profile) }
+        streams.filter { it.type == "audio" }.map { Track(it.codec.lowercase(), it.channels, it.profile, it.sampleRate) }
 
     /**
      * [url] is the file [last] was (a reconnect, a reload, the same transcode from another

@@ -45,9 +45,9 @@ class MpvWiringTest {
     @Test fun rawFramesAreAskedForOnlyWhenTheDeviceWasFoundToNeedThem() {
         assertTrue("if (spdif.isNotEmpty() && output.raw) opt(\"audiotrack-raw-passthrough\", \"yes\")" in src)
         val session = File("src/main/kotlin/tv/roxy/tv/player/PlayerSession.kt").readText()
-        assertTrue("the player is told what the output takes", "sound = soundOutput(passthrough)," in session)
+        assertTrue("the player is told what the output takes", "sound = passthrough.output()," in session)
         assertTrue("the failure memory is kept apart for each way of sending",
-            "AudioPassthrough.outputKey(context, found.raw)" in session)
+            "key = if (formats.isEmpty()) \"\" else key + outputKeyEnd(raw)" in File("src/main/kotlin/tv/roxy/tv/player/AudioPassthrough.kt").readText())
     }
 
     // The way a track's sound goes out is set before its file is loaded (changed after, the
@@ -121,9 +121,47 @@ class MpvWiringTest {
         assertTrue("the watch exists before the init block registers it", declared in 0 until session.indexOf("\n    init {"))
         assertTrue(registered > declared)
         assertTrue("and is taken off when the session ends", "unregisterAudioDeviceCallback(soundDevices)" in session)
-        val may = session.substring(session.indexOf("private fun soundOutputMayHaveChanged()")).substringBefore("\n    }\n")
-        assertTrue("the output is looked at again", "player.soundOutputChanged(soundOutput(AudioPassthrough.forSetting(context, settings.passthrough)))" in may)
-        assertTrue("and the playing file opened again where it is, as a reload", "if (life.audioOutputReload())" in may && "reopenSameItem(at)" in may)
+        assertEquals("outputs plugged and unplugged are reported to the watch, not acted on there and then", 2,
+            Regex("""= soundWatch\.reported\(SystemClock\.elapsedRealtime\(\)\)""").findAll(session).count())
+    }
+
+    // A second review, 2026-12-07. A change of route between outputs that both stay plugged
+    // in is reported to nobody, so the session looks at the route while it plays; outputs
+    // change in bursts and a player may be paused, so when to act is SoundOutputWatch's.
+    @Test fun theSessionFollowsTheSoundOutputWhileItPlays() {
+        val session = File("src/main/kotlin/tv/roxy/tv/player/PlayerSession.kt").readText()
+        assertTrue("twice a second, with everything else the session watches", "runCatching { followSoundOutput(tick.toLong()) }" in session)
+        val follow = session.substring(session.indexOf("private fun followSoundOutput(")).substringBefore("\n    }\n")
+        assertTrue("the route is looked at", "val route = AudioPassthrough.route(context)" in follow)
+        assertTrue("its first reading is not a change", "if (soundRoute != null) soundWatch.reported(now)" in follow)
+        assertTrue("the outputs are looked at once they are quiet, and the player told",
+            "if (soundWatch.lookDue(now) && player.soundOutputChanged(AudioPassthrough.forSetting(context, settings.passthrough).output())) soundWatch.changed()" in follow)
+        assertTrue("a paused player is left alone, a file that cannot be reopened is waited for",
+            "if (soundWatch.reloadNow(paused = player.isPaused(), canReload = life.canReloadForSound))" in follow)
+        assertTrue("the playing file is opened again where it is, as a reload",
+            "if (life.audioOutputReload()) {" in follow && "reopenSameItem(at) } else soundWatch.changed()" in follow)
+    }
+
+    // Decoded surround at a rate the unmixed output does not take is resampled by mpv to
+    // one it takes: the rate goes with the track, like the passthrough list.
+    @Test fun theSampleRateFollowsTheTrack() {
+        val setSound = body("private fun setSound(")
+        assertTrue("val rate = Sound.rateFor(track, way, out)" in setSound)
+        assertTrue("mpv.setPropertyString(\"audio-samplerate\", rate.toString())" in setSound)
+    }
+
+    // The sound's lines in the stats overlay: what was read with adb before.
+    @Test fun theStatsOverlayShowsTheSound() {
+        val session = File("src/main/kotlin/tv/roxy/tv/player/PlayerSession.kt").readText()
+        assertTrue("snap.lines(cpu.sample(), cores) + runCatching { player.soundReport() }.getOrDefault(emptyList())" in session)
+        val report = body("fun soundReport(): List<String>".let { "fun soundReport()" })
+        assertTrue(report.isNotEmpty())
+        val all = src.substring(src.indexOf("fun soundReport(): List<String> = SoundReport.lines(")).substringBefore("\n    )\n")
+        for (said in listOf("way = Sound.describe(soundTrack, soundWay)", "output = output.about", "failed = output.passthrough - spdif.toSet()",
+            "ao = str(\"current-ao\")", "format = str(\"audio-out-params/format\")", "filters = str(\"af\").orEmpty()", "events = soundEvents.toList()"))
+            assertTrue(said, said in all)
+        assertTrue("what the output is found to be is also in the setting's hint",
+            "Now: \${passthroughFound.about}." in File("src/main/kotlin/tv/roxy/tv/ui/tv/TvSettings.kt").readText())
     }
 
     // Decoded surround to an output that takes it unmixed goes in the layouts and the
