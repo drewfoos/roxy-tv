@@ -55,11 +55,29 @@ class AudioPassthroughTest {
         assertEquals(emptyList<String>(), names(emptySet(), carrier = true))
     }
 
+    // The living-room television's ARC output lists Dolby Digital and DTS and says nothing
+    // of PCM: decoded surround arrives there as stereo, so it is encoded. A receiver that
+    // lists PCM with six channels gets the decoded sound, and nothing is encoded.
+    @Test fun surroundIsEncodedOnlyWhereTheOutputDoesNotTakeItDecoded() {
+        val both = AudioPassthrough.candidates
+        assertEquals(true, Found(soundbar = true, carrier = false, formats = both).encodeSurround)
+        assertEquals(false, Found(soundbar = true, carrier = true, formats = both, pcmSurround = true).encodeSurround)
+        assertEquals("no way for Dolby Digital: nothing to encode for", false,
+            Found(soundbar = true, carrier = true, formats = both.filter { it.mpv == "dts" }).encodeSurround)
+        assertEquals(false, Found(soundbar = false, carrier = false, formats = emptyList()).encodeSurround)
+
+        assertEquals(true, AudioPassthrough.pcmSurround(setOf(pcm, ac3), setOf(2, 6, 8)))
+        assertEquals("PCM, two channels", false, AudioPassthrough.pcmSurround(setOf(pcm, ac3), setOf(2)))
+        assertEquals("six channels of something, PCM not listed", false, AudioPassthrough.pcmSurround(setOf(ac3, dts), setOf(1, 2, 6)))
+        assertEquals("nothing listed", false, AudioPassthrough.pcmSurround(emptySet(), emptySet()))
+    }
+
     @Test fun theSettingSaysWhatAutoComesTo() {
         val both = AudioPassthrough.candidates
         assertEquals("Auto (no soundbar found)", AudioPassthrough.autoLabel(Found(soundbar = false, carrier = false, formats = emptyList())))
         assertEquals("Auto (not possible on this device)", AudioPassthrough.autoLabel(Found(soundbar = true, carrier = false, formats = emptyList())))
         assertEquals("Auto (nothing the soundbar takes)", AudioPassthrough.autoLabel(Found(soundbar = true, carrier = true, formats = emptyList())))
-        assertEquals("Auto (Dolby Digital, DTS)", AudioPassthrough.autoLabel(Found(soundbar = true, carrier = true, formats = both)))
+        assertEquals("Auto (Dolby Digital, DTS; other surround as Dolby Digital)", AudioPassthrough.autoLabel(Found(soundbar = true, carrier = true, formats = both)))
+        assertEquals("Auto (Dolby Digital, DTS)", AudioPassthrough.autoLabel(Found(soundbar = true, carrier = true, formats = both, pcmSurround = true)))
     }
 }

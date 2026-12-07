@@ -87,6 +87,12 @@ class MpvPlayer(
          * whose audio system has no output for IEC 61937.
          */
         val spdifRaw: Boolean = false,
+        /**
+         * Surround in a format [spdif] does not hold is encoded to Dolby Digital and sent the
+         * same way (see [SoundWay.AsDolbyDigital]): for an output that takes Dolby Digital
+         * and carries PCM as stereo only.
+         */
+        val encodeSurround: Boolean = false,
         /** Which HDMI sound output [spdif] was detected on; a passthrough failure is remembered per output. */
         val outputKey: String = "",
         /** Frame interpolation (display-resample + oversample): smooths 24 fps on a 60 Hz panel, costs GPU. */
@@ -196,6 +202,36 @@ class MpvPlayer(
     private var spdif: List<String> = sysprop("debug.roxy.spdif")?.let { if (it == "none") emptyList() else it.split(',') }
         ?: options.spdif.filter { !passthroughMemory.failed(it) }
     private val spdifRaw: Boolean = sysprop("debug.roxy.spdifraw")?.let { it == "yes" } ?: options.spdifRaw
+    /** Bench switch: `adb shell setprop debug.roxy.encode yes` (or `no`). */
+    private val encodeSurround: Boolean = sysprop("debug.roxy.encode")?.let { it == "yes" } ?: options.encodeSurround
+    /** Bench switch for audio work on a device: `adb shell setprop debug.roxy.af <filters>`. */
+    private val benchAf: String? = sysprop("debug.roxy.af")
+
+    /** How the playing track's sound goes out; mpv's filter chain follows it (see [setSoundWay]). */
+    private var soundWay: SoundWay = SoundWay.Decoded
+
+    /** mpv's `af` for a way: the encoder for surround that is sent as Dolby Digital, and nothing else. */
+    private fun filtersFor(way: SoundWay): String =
+        listOfNotNull(benchAf, Sound.ENCODE_FILTER.takeIf { way == SoundWay.AsDolbyDigital }).joinToString(",")
+
+    private fun setSoundWay(way: SoundWay, why: String) {
+        if (way == soundWay) return
+        soundWay = way
+        mpv.setPropertyString("af", filtersFor(way))
+        Timber.i("sound: %s (%s)", way, why)
+    }
+
+    /** The audio track mpv plays now, in its own words; null without one. */
+    private fun playingAudio(): Sound.Track? {
+        val codec = str("current-tracks/audio/codec")?.lowercase() ?: return null
+        return Sound.Track(codec, dbl("current-tracks/audio/demux-channel-count")?.toInt() ?: 0)
+    }
+
+    /** Looks at the track that plays and sets the way its sound goes out. Main thread. */
+    private fun refreshSoundWay(why: String) {
+        val track = playingAudio()
+        setSoundWay(Sound.wayFor(track, spdif, encodeSurround), "$why: ${track?.codec ?: "no audio"}, ${track?.channels ?: 0} channels")
+    }
 
     private fun sysprop(name: String): String? = runCatching {
         Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, name) as String
@@ -232,8 +268,7 @@ class MpvPlayer(
         if (spdif.isNotEmpty()) opt("audio-spdif", spdif.joinToString(","))
         // Bench switch: `adb shell setprop debug.roxy.spdifraw yes` (or `no`).
         if (spdif.isNotEmpty() && spdifRaw) opt("audiotrack-raw-passthrough", "yes")
-        // Bench switch for audio work on a device: `adb shell setprop debug.roxy.af <filters>`.
-        sysprop("debug.roxy.af")?.let { opt("af", it) }
+        benchAf?.let { opt("af", it) }
 
         if (options.smoothMotion) {
             // Blends frames to the display's rate: 24 fps on a 60 Hz panel without 3:2 judder.
@@ -286,7 +321,7 @@ class MpvPlayer(
         opt("msg-level", logLevel(options.verboseLog))
 
         mpv.init()
-        Timber.i("mpv initialised: hwdec=%s vo=%s ao=%s spdif=%s%s smooth=%s lowRam=%s", mpvHwdec(options.hwdec), options.vo, options.ao, spdif, if (spdif.isNotEmpty() && spdifRaw) " raw" else "", options.smoothMotion, options.lowRam)
+        Timber.i("mpv initialised: hwdec=%s vo=%s ao=%s spdif=%s%s smooth=%s lowRam=%s", mpvHwdec(options.hwdec), options.vo, options.ao, spdif, (if (spdif.isNotEmpty() && spdifRaw) " raw" else "") + (if (encodeSurround && "ac3" in spdif) " +encode" else ""), options.smoothMotion, options.lowRam)
     }
 
     private fun logLevel(verbose: Boolean) = if (verbose) "all=v,ass/libass=v,sub=v" else "all=warn,vd=info,ad=info,ao=info,sub=info"
@@ -314,8 +349,12 @@ class MpvPlayer(
      * [picture]: what the server says of the file's picture, when it is HDR (see
      * [startNative]); a transcode is ordinary video whatever its source was.
      */
-    internal fun play(url: String, start: Int = options.startSeconds, transcoded: Boolean = false, sid: Int? = null, aid: Int? = null, picture: KnownPicture? = null) {
+    internal fun play(url: String, start: Int = options.startSeconds, transcoded: Boolean = false, sid: Int? = null, aid: Int? = null, picture: KnownPicture? = null,
+                      audio: Sound.Track? = null) {
         if (destroyed) return
+        // [audio]: the track the file is expected to open on, so its sound goes out the right
+        // way from the first frame (null: as the last file's, looked at again once it is open).
+        pendingAudio = audio
         startSeconds = if (transcoded) 0 else start
         pendingTranscode = transcoded
         pendingSid = if (transcoded) null else sid
@@ -326,6 +365,7 @@ class MpvPlayer(
     }
 
     @Volatile private var pendingPicture: KnownPicture? = null
+    @Volatile private var pendingAudio: Sound.Track? = null
     /** The load under way began on the native output: its START_FILE does not put the normal one back. */
     private var nativeFromStart = false
 
@@ -413,6 +453,8 @@ class MpvPlayer(
         for ((name, value) in loadCacheOptions(loadUrl)) mpv.setPropertyString(name, value)
         nativeFromStart = startNative(pendingPicture)
         pendingPicture = null
+        pendingAudio?.let { setSoundWay(Sound.wayFor(it, spdif, encodeSurround), "before the load: ${it.codec}, ${it.channels} channels") }
+        pendingAudio = null
         queuedLoads.incrementAndGet()
         mpv.command(arrayOf("loadfile", loadUrl, "replace"))
         mpv.setPropertyBoolean("pause", false)
@@ -446,6 +488,7 @@ class MpvPlayer(
     fun setAudioTrack(id: Int, followSubtitles: Boolean = true) {
         if (destroyed) return
         if (id <= 0) mpv.setPropertyString("aid", "no") else mpv.setPropertyInt("aid", id)
+        refreshSoundWay("audio track changed")
         // Subtitles follow the audio: switching to the Japanese track brings the dialogue
         // subs in, switching back to the dub drops to signs & songs (or off).
         if (followSubtitles && options.subMode != "none") {
@@ -1061,6 +1104,7 @@ class MpvPlayer(
             seekTo(startSeconds.toDouble())
         }
         applyTrackPolicy()
+        refreshSoundWay("once open")
         listener?.onFileLoaded()
         if (spdif.isNotEmpty()) watchPassthrough()
     }
@@ -1085,8 +1129,13 @@ class MpvPlayer(
      */
     private fun watchPassthrough() {
         stopPassthroughWatch()
-        val codec = str("current-tracks/audio/codec")?.lowercase()
-        if (codec == null || codec !in spdif) return
+        // What goes out as a passthrough stream: the track's own codec, or the Dolby Digital
+        // it is encoded to.
+        val codec = when (soundWay) {
+            SoundWay.Untouched -> str("current-tracks/audio/codec")?.lowercase()?.takeIf { it in spdif }
+            SoundWay.AsDolbyDigital -> "ac3"
+            SoundWay.Decoded -> null
+        } ?: return
         val url = lastUrl ?: return
         val w = PassthroughWatch(url, lastTranscoded, dbl("time-pos") ?: 0.0)
         passthroughWatch = w
@@ -1118,6 +1167,7 @@ class MpvPlayer(
         passthroughMemory.remember(codec)
         spdif = spdif - codec
         mpv.setPropertyString("audio-spdif", spdif.joinToString(","))
+        refreshSoundWay("passthrough failed")
         // The session reopens it as one of its reloads; replaced behind its back, the old
         // file's END_FILE looked like a dropped stream (a false "Lost connection" and a
         // reconnect) or, with no length known, the end of the episode.

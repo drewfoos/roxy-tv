@@ -31,8 +31,8 @@ android {
         applicationId = "tv.roxy.tv"
         minSdk = 28
         targetSdk = 36
-        versionCode = 198
-        versionName = "0.6.68"
+        versionCode = 199
+        versionName = "0.6.69"
 
         buildConfigField("String", "DEFAULT_SERVER_URL", "\"\"")
         buildConfigField("String", "DEFAULT_USERNAME", "\"\"")
@@ -127,7 +127,7 @@ dependencies {
     // film-grain fixes) and libass 0.17.5; mpv 0.41.0. With Roxy's patches (tools/libmpv-patches):
     // FFmpeg's MediaCodec decoder ends its stream (p1), and mpv draws its subtitles on a second
     // surface over a native-HDR picture, MPVLib.attachOsdSurface (p2 to p4). Recipe: tools/build-libmpv.md.
-    implementation(files("libs/libmpv-roxy-1.0.0-pl7.387-p6.aar"))
+    implementation(files("libs/libmpv-roxy-1.0.0-pl7.387-p7.aar"))
     implementation(libs.timber)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
