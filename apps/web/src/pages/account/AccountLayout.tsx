@@ -43,7 +43,7 @@ const SERVER: NavItem[] = [
   { to: 'library', label: 'Library' },
   { to: 'arr', label: 'Sonarr & Radarr' },
   { to: 'transcoding', label: 'Transcoding' },
-  { to: 'keys', label: 'TMDB & fanart.tv' },
+  { to: 'keys', label: 'TMDB, fanart.tv & Trakt' },
   { to: 'webhooks', label: 'Webhooks' },
   { to: 'addresses', label: 'Server addresses' },
 ]

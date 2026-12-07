@@ -12,7 +12,7 @@ the Sonarr / Radarr webhooks all use this API.
 | Method | Path | Body / result |
 |---|---|---|
 | POST | `/v1/auth/login` | `{username, password, client, device, deviceId, version}` -> `{token, user: {id, name, isAdmin}, deviceId}` |
-| GET | `/v1/auth/me` | `{id, name, isAdmin}` or `{apiKey: true, isAdmin: true}`. When the server knows more than one address of its own (`ROXY_ADVERTISE_URL`, plus `ROXY_OTHER_URLS` or the list saved under *Server addresses* below), also `addresses` (every URL this server answers at) and `serverId`: the app uses whichever address answers with that id |
+| GET | `/v1/auth/me` | `{id, name, isAdmin}` or `{apiKey: true, isAdmin: true}`. When the server knows more than one address of its own (`ROXY_ADVERTISE_URL`, plus `ROXY_OTHER_URLS` or the list saved under *Server addresses* below), also `addresses` (every URL this server answers at) and `serverId`: the app uses whichever address answers with that id. `comments: true` when the server shows episode comments ([comments.md](comments.md)): clients have the section only then |
 | POST | `/v1/auth/logout` | revokes the calling device token, clears the media cookie, 204 |
 | POST | `/v1/auth/cookie` | sets the media cookie `roxy_media` (HttpOnly, SameSite=Strict, Path=/v1, a year), 204; for Roxy Web, whose `<img>` and `<audio>` cannot send a header. Needs a device token: an API key, a media token or the cookie itself gets 403 / 401 |
 

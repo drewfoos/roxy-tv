@@ -1,10 +1,11 @@
 // The /v1 client. Same origin as the page: the server serves the app itself, and the
 // Vite dev server proxies /v1 to it. Every call carries the device token and the
 // profile; a 401 clears the session so the app returns to the login screen.
+import type { CommentSort, CommentsPage } from './comments'
 import { session, deviceName } from './session'
 import { connection, connectionWords } from './connection'
 import type { AccountUser, ActiveSessions, AddressSettings, ApiKeyRow, ArrSettings, ArrTest, AvatarCharacter, BrowseResponse, IdentifyCandidate, LibraryFolder, ManageStatus, MediaRequest, SignedInDevice, TranscodingSettings, WebhookEvent } from './admin'
-import type { DiscoverDetail, DiscoverEpisode, DiscoverFilms, DiscoverItem, DiscoverResponse, ItemDetails, HomeResponse, Item, ItemsResponse, LegalDoc, RequestRow, LoginResponse, MediaSource, MediaTokenResponse, Profile, ProfilesResponse, RelatedResponse, Section, SetupStatus, SystemInfo, TrickplayManifest, UserData, User } from './types'
+import type { DiscoverDetail, DiscoverEpisode, DiscoverFilms, DiscoverItem, DiscoverResponse, ItemDetails, HomeResponse, Item, ItemsResponse, LegalDoc, RequestRow, LoginResponse, MediaSource, MediaTokenResponse, Profile, ProfilesResponse, RelatedResponse, Section, SetupStatus, SystemInfo, TrickplayManifest, UserData, Me } from './types'
 
 export const APP_VERSION = '0.1.0'
 
@@ -250,7 +251,7 @@ export const api = {
    */
   cookie: () => post<void>('/v1/auth/cookie'),
   /** Who this login is now (its level can be changed by an admin while it is signed in). */
-  me: () => get<User>('/v1/auth/me'),
+  me: () => get<Me>('/v1/auth/me'),
 
   // ---- profiles ----
   profiles: () => get<ProfilesResponse>('/v1/me/profiles'),
@@ -303,6 +304,12 @@ export const api = {
   saveArrSettings: (body: ArrSettings) => put<ArrSettings>('/v1/settings/arr', body),
   testArr: (kind: 'sonarr' | 'radarr', url: string, apiKey: string) => post<ArrTest>('/v1/settings/arr/test', { kind, url, apiKey }),
   fanart: () => get<{ apiKey: string; enabled: boolean }>('/v1/settings/fanart'),
+  trakt: () => get<{ clientId: string; enabled: boolean }>('/v1/settings/trakt'),
+  saveTrakt: (clientId: string) => put<{ clientId: string; enabled: boolean }>('/v1/settings/trakt', { clientId }),
+  /** An episode's comments, read from Trakt by the server (docs/api/comments.md). */
+  comments: (itemId: string, sort: CommentSort, page: number) =>
+    get<CommentsPage>(`/v1/items/${encodeURIComponent(itemId)}/comments?sort=${sort}&page=${page}`),
+  commentReplies: (id: number, page = 1) => get<CommentsPage>(`/v1/comments/${id}/replies?page=${page}`),
   saveFanart: (apiKey: string) => put<{ apiKey: string; enabled: boolean }>('/v1/settings/fanart', { apiKey }),
   addresses: () => get<AddressSettings>('/v1/settings/addresses'),
   saveAddresses: (addresses: string[]) => put<AddressSettings>('/v1/settings/addresses', { addresses }),

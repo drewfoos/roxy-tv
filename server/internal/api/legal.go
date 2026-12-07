@@ -12,7 +12,7 @@ import (
 // again at the next launch.
 
 // TermsVersion bumps whenever the wording changes in a way people should see again.
-const TermsVersion = "2026-10-20b"
+const TermsVersion = "2026-12-07"
 
 var legalDocs = map[string]struct {
 	Title string
@@ -78,7 +78,7 @@ const termsText = `Roxy TV is self-hosted software. It runs on a server you (or 
 
 **Requests and the arr apps.** Roxy can be connected to Sonarr and Radarr, which the server's administrator installs and configures separately. When connected, a request made in Roxy is passed to those applications; what they do with it is governed by their own configuration, indexers, and download clients, none of which Roxy controls. Use these features only to obtain content you are legally entitled to. The authors of Roxy are not responsible for anything downloaded, shared, or stored as a result of a request.
 
-**Third-party services.** Metadata, artwork, and character images come from The Movie Database (TMDB) and AniList under their terms. This product uses the TMDB API but is not endorsed or certified by TMDB. Opening a link on a details page takes you to the third party's site.
+**Third-party services.** Metadata, artwork, and character images come from The Movie Database (TMDB) and AniList under their terms. This product uses the TMDB API but is not endorsed or certified by TMDB. Where the administrator has turned episode comments on, they are read from Trakt and written by Trakt's users, not by Roxy: Roxy uses Trakt but is not endorsed or certified by Trakt. Opening a link on a details page takes you to the third party's site.
 
 **Accounts and profiles.** Your server administrator creates accounts. Profiles under one account share that account's access and these terms: agreeing when you sign in covers every profile on the login. The administrator can see what the household has requested and watched. Keep your password private.
 
@@ -94,7 +94,7 @@ const privacyText = `Roxy TV is self-hosted. There is no Roxy cloud and no analy
 
 **What the app keeps on your device.** Your login token, the chosen profile, player settings, any episodes you download, and a copy of the profile list so "Who's watching?" works away from home. Nothing else. There are no advertising identifiers and no tracking.
 
-**Third-party services the server contacts.** The Movie Database (TMDB) and AniList, to fetch titles, artwork, episode lists, and character images. Those requests carry the title being looked up, not your identity. Sonarr and Radarr, when the administrator connects them, receive the titles you request. Your server's administrator can see all of this.
+**Third-party services the server contacts.** The Movie Database (TMDB) and AniList, to fetch titles, artwork, episode lists, and character images. Those requests carry the title being looked up, not your identity. Trakt, only when the administrator has given the server a Trakt key: opening an episode's comments asks Trakt for them, which tells Trakt which episode it is and the server's address, not who you are. Sonarr and Radarr, when the administrator connects them, receive the titles you request. Your server's administrator can see all of this.
 
 **Third-party services your device contacts.** Posters, stills, and cast photos on the Discover tab and details pages load straight from TMDB's image servers, so TMDB sees your device's address as any website would. Links on a details page open the third party's site in your browser. Everything else goes through your own server.
 

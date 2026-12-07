@@ -10,8 +10,12 @@ const api = vi.hoisted(() => ({
   fanart: vi.fn(async (): Promise<{ enabled: boolean }> => ({ enabled: false })),
   saveTmdb: vi.fn(async (..._a: unknown[]) => undefined),
   saveFanart: vi.fn(async (..._a: unknown[]) => undefined),
+  trakt: vi.fn(async (): Promise<{ enabled: boolean }> => ({ enabled: false })),
+  saveTrakt: vi.fn(async (..._a: unknown[]) => undefined),
 }))
 vi.mock('../../api/client', () => ({ api, ApiError: class extends Error {} }))
+const who = vi.hoisted(() => ({ refreshLogin: vi.fn(async () => undefined) }))
+vi.mock('../../app/whoAmI', () => who)
 
 import { clearAsyncCache } from '../../hooks/useAsync'
 import { KeysPage } from './Keys'
@@ -36,6 +40,46 @@ const open = async () => {
 const notices = () => Array.from(host.querySelectorAll('.notice')).map((n) => n.textContent ?? '')
 
 // When either state could not be read its line stayed "…" for good, with no word of why.
+// Comments come from Trakt and are off until the owner enters a key of their own: the page
+// says which it is, what Trakt gets to know, and takes the key.
+describe('Trakt', () => {
+  const section = () => Array.from(host.querySelectorAll('.notice')).map((n) => n.textContent ?? '').find((n) => /^Comments are/.test(n))
+  const button = (label: RegExp) => Array.from(host.querySelectorAll('button')).find((b) => label.test(b.textContent ?? ''))
+
+  it('says comments are off, and what a key brings', async () => {
+    await open()
+    expect(section()).toMatch(/^Comments are off\. With a key/)
+    expect(host.textContent).toContain('Trakt sees the server\'s address and which episode it is, not who asked')
+    expect(button(/Turn comments off/)).toBeTruthy()
+  })
+
+  it('saves a key and says comments are on', async () => {
+    await open()
+    // (the third key on the page: its show/hide button names it)
+    const input = host.querySelector('button[aria-label="Show Trakt Client ID"]')?.parentElement?.querySelector('input') as HTMLInputElement
+    expect(input).toBeTruthy()
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '  my-client-id ')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    api.trakt.mockResolvedValue({ enabled: true })
+    await act(async () => button(/Save Trakt key/)!.click())
+    await act(async () => {})
+    expect(api.saveTrakt).toHaveBeenCalledWith('my-client-id')
+    // (so that the comments section is there on this browser's next page, not its next visit)
+    expect(who.refreshLogin).toHaveBeenCalledTimes(1)
+    expect(section()).toMatch(/^Comments are on/)
+  })
+
+  it('says so when Trakt refuses the key', async () => {
+    await open()
+    api.saveTrakt.mockRejectedValueOnce(new Error('Trakt refused this key.'))
+    await act(async () => button(/Turn comments off/)!.click())
+    await act(async () => {})
+    expect(notices()).toContain('Trakt refused this key.')
+  })
+})
+
 describe('TMDB & fanart.tv', () => {
   it('says what is saved', async () => {
     await open()

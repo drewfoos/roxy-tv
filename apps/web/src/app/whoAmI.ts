@@ -6,7 +6,8 @@ import { session } from '../api/session'
 export const WHO_GAP_MS = 60_000
 
 /**
- * The login's name and level as the server has them now. The browser remembered "admin or
+ * The login's name and level as the server has them now, and whether the server shows
+ * episode comments. The browser remembered "admin or
  * not" from the moment it signed in: someone made an admin saw no Server pages until they
  * signed out and in, and someone no longer an admin kept the links (each page then said
  * "admin only"). The answer is only used for the login it was asked for.
@@ -19,7 +20,8 @@ export async function refreshLogin(): Promise<void> {
   if (!now || now.token !== before.token) return
   const isAdmin = !!me.isAdmin
   const userName = me.name || now.userName
-  if (now.isAdmin !== isAdmin || now.userName !== userName) session.update({ isAdmin, userName })
+  const comments = !!me.comments
+  if (now.isAdmin !== isAdmin || now.userName !== userName || !!now.comments !== comments) session.update({ isAdmin, userName, comments })
 }
 
 /** Asks when the app opens and whenever the tab is come back to, at most once a minute. */

@@ -10,6 +10,7 @@ import { Art, formatAirDate, ProgressBar, SaveButton } from '../components/Cards
 import { IconPlay, IconReplay } from '../components/Icons'
 import { Spinner } from '../components/Skeleton'
 import { LoadError } from '../components/Connection'
+import { Comments } from '../components/Comments'
 import { connection } from '../api/connection'
 import { Player } from '../player/Player'
 
@@ -135,6 +136,8 @@ export function Watch() {
           <button className="link" style={{ marginTop: 14 }} onClick={() => setMore((m) => !m)}>
             {more ? 'Show less' : 'Show more'}
           </button>
+          {/* What people wrote about the episode, where a streaming service used to have it: under its details. */}
+          <Comments key={item.id} item={item} />
         </div>
         <aside className="watch__side">
           {next && <SideEpisode label="Next episode" ep={next} />}

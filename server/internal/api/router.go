@@ -46,28 +46,30 @@ import (
 var startingUp sync.WaitGroup
 
 type Server struct {
-	cfg        *config.Config
-	store      *store.Store
-	lib        *library.Library
-	ff         *ffmpeg.FFmpeg
-	authSvc    *auth.Service
-	show       showcase          // the sign-in page's poster wall (showcase.go)
-	meta       *metadata.Service // may be nil (scan-only runs)
-	trick      *trickplay.Service
-	segs       *segments.Service // may be nil (scan-only runs)
-	discover   *discover.Service // nil without TMDB
-	hooks      *arrhook.Service
-	transcoder *transcode.Detector
-	hub        *sessions.Hub     // "Play on": connected players and their command queues
-	board      *activity.Board   // "Now playing": who is watching what, and how it is sent
-	conv       *conversions      // each client's share of the ffmpeg runs it may ask for (convlimit.go)
-	links      *linkStore        // TV sign-in codes waiting for a phone's approval
-	setup      *setupCode        // what first-time setup asks for (setupcode.go)
-	voice      *voiceCasts       // anime casts per language (voicecast.go); nil without AniList
-	music      *music.Service    // the music folders' scanner and cover pictures (music.go)
-	musicTC    *music.Transcoder // songs converted for players that ask (music.go)
-	musicWaves *music.Waves      // songs' shapes, for a seek bar drawn as the song (music.go)
-	start      time.Time
+	cfg          *config.Config
+	store        *store.Store
+	lib          *library.Library
+	ff           *ffmpeg.FFmpeg
+	authSvc      *auth.Service
+	show         showcase          // the sign-in page's poster wall (showcase.go)
+	meta         *metadata.Service // may be nil (scan-only runs)
+	trick        *trickplay.Service
+	segs         *segments.Service // may be nil (scan-only runs)
+	discover     *discover.Service // nil without TMDB
+	hooks        *arrhook.Service
+	transcoder   *transcode.Detector
+	hub          *sessions.Hub     // "Play on": connected players and their command queues
+	board        *activity.Board   // "Now playing": who is watching what, and how it is sent
+	conv         *conversions      // each client's share of the ffmpeg runs it may ask for (convlimit.go)
+	links        *linkStore        // TV sign-in codes waiting for a phone's approval
+	setup        *setupCode        // what first-time setup asks for (setupcode.go)
+	voice        *voiceCasts       // anime casts per language (voicecast.go); nil without AniList
+	music        *music.Service    // the music folders' scanner and cover pictures (music.go)
+	musicTC      *music.Transcoder // songs converted for players that ask (music.go)
+	musicWaves   *music.Waves      // songs' shapes, for a seek bar drawn as the song (music.go)
+	comments     *commentBoard     // what was read from Trakt, kept for a while (comments.go)
+	commentsOnce sync.Once
+	start        time.Time
 }
 
 // NewRouter is NewRouterContext whose background work runs for the life of the process.
@@ -227,6 +229,8 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 			r.Post("/settings/arr/test", s.arrSettingsTest)
 			r.Get("/settings/addresses", s.addressSettingsGet)
 			r.Put("/settings/addresses", s.addressSettingsPut)
+			r.Get("/settings/trakt", s.traktSettingsGet)
+			r.Put("/settings/trakt", s.traktSettingsPut)
 			r.Get("/settings/fanart", s.fanartSettingsGet)
 			r.Put("/settings/fanart", s.fanartSettingsPut)
 			r.Get("/settings/transcoding", s.transcodingSettingsGet)
@@ -245,6 +249,8 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 			r.Get("/items/{id}/extras", s.itemExtras)
 			r.Get("/items/{id}/sections", s.seriesSections)
 			r.Get("/items/{id}/next", s.itemNext)
+			r.Get("/items/{id}/comments", s.itemComments)
+			r.Get("/comments/{id}/replies", s.commentReplies)
 			r.Get("/items/{id}/related", s.related)
 			r.Get("/items/{id}/similar", s.itemSimilar)
 			r.Get("/items/{id}/details", s.itemDetails)

@@ -10,6 +10,8 @@ export interface Session {
   profileName: string
   profileHasAvatar: boolean
   profileAvatarKey: string
+  /** The server shows episode comments (it has a Trakt key): from /v1/auth/me. */
+  comments?: boolean
 }
 
 const KEY = 'roxy.session'
