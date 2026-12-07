@@ -111,8 +111,14 @@ export function MusicBar() {
   // lyrics or the picture moved the page behind them.
   useEffect(() => {
     if (open !== 'now') return
-    document.documentElement.classList.add('music-now')
-    return () => document.documentElement.classList.remove('music-now')
+    const root = document.documentElement
+    // The room the page's scrollbar takes is measured before it goes (music.css gives it back as padding).
+    root.style.setProperty('--music-sbw', Math.max(0, window.innerWidth - root.clientWidth) + 'px')
+    root.classList.add('music-now')
+    return () => {
+      root.classList.remove('music-now')
+      root.style.removeProperty('--music-sbw')
+    }
   }, [open])
   // Going to another page closes "now playing" (a link in it was followed); the queue
   // drawer stays, like the bar. Only a change of page: the bar coming into being is none
@@ -198,7 +204,19 @@ export function MusicBar() {
           >
             {streamLabel(track, state)}
           </button>
-          <button type="button" className="micon mbar__settings" onClick={(e) => setSettings((s) => (s ? null : { x: 0, y: 0, box: e.currentTarget.getBoundingClientRect() }))} aria-label="Playback settings" title="Playback settings" aria-expanded={!!settings}>
+          <button
+            type="button"
+            className="micon mbar__settings"
+            onClick={(e) => {
+              // Read now: by the time the change is worked out the press is over and has no button any more
+              // (the second opening threw, and took the bar and the page with it).
+              const box = e.currentTarget.getBoundingClientRect()
+              setSettings((s) => (s ? null : { x: 0, y: 0, box }))
+            }}
+            aria-label="Playback settings"
+            title="Playback settings"
+            aria-expanded={!!settings}
+          >
             <IconTune size={20} />
           </button>
           {track.lyrics && (
@@ -343,6 +361,14 @@ export function nowCoverSize(width = window.innerWidth, height = window.innerHei
   if (width >= 2160 && height >= 1200) return 840
   if (width >= 1720 && height >= 950) return 640
   return 520
+}
+
+/** How many times its drawn size "now playing" is in a window (the steps of --now in music.css). */
+export function nowScale(width = window.innerWidth, height = window.innerHeight): number {
+  if (width >= 3200 && height >= 1800) return 2.1
+  if (width >= 2160 && height >= 1200) return 1.5
+  if (width >= 1720 && height >= 950) return 1.15
+  return 1
 }
 
 // Songs' shapes already read, by song (the last few): closing and opening "now playing"
@@ -532,7 +558,7 @@ function PlaybackSettings({ at, track, state, onClose }: { at: MenuAt; track: Mu
 
 // ---- the queue ----
 
-function QueueList() {
+function QueueList({ scale = 1 }: { scale?: number }) {
   const state = usePlayer()
   const { tracks, index } = state.queue
   const box = useRef<HTMLDivElement | null>(null)
@@ -540,8 +566,15 @@ function QueueList() {
   const [menu, setMenu] = useState<{ index: number; at: MenuAt } | null>(null)
   const [saving, setSaving] = useState(false)
   // Opened on the song that is playing, not at the top of a long queue.
+  // (The list's own scroll and nothing else: scrollIntoView also moves whatever else can
+  // scroll around the list, and "now playing" can, by the 60 px its blurred backdrop
+  // reaches past it: on a phone the song over the queue slid out of the top.)
   useLayoutEffect(() => {
-    box.current?.querySelector('.qrow--current')?.scrollIntoView({ block: 'center' })
+    const list = box.current
+    const row = list?.querySelector<HTMLElement>('.qrow--current')
+    if (!list || !row) return
+    const at = row.getBoundingClientRect()
+    list.scrollTop += at.top - list.getBoundingClientRect().top - (list.clientHeight - at.height) / 2
   }, [])
   const left = tracks.slice(index + 1).reduce((ms, t) => ms + t.durationMs, 0)
   const menuTrack = menu ? tracks[menu.index] : null
@@ -581,7 +614,7 @@ function QueueList() {
               <IconDrag size={18} />
             </button>
             <span className="qrow__art">
-              <Cover art={t.art} size={40} />
+              <Cover art={t.art} size={Math.round(40 * scale)} />
               {i === index && (
                 <span className="qrow__eq">
                   <Equalizer moving={state.playing} />
@@ -707,7 +740,7 @@ function NowPlaying({ track, state, tab, onTab, onClose, closing = false }: { tr
             {tab === 'visualizer' && <VisualizerPanel wide={wide} onWide={setWide} caption={filled ? `${track.title} · ${track.artist}` : undefined} />}
             {tab === 'queue' && (
               <div className="mnow__queue">
-                <QueueList />
+                <QueueList scale={nowScale()} />
               </div>
             )}
           </div>

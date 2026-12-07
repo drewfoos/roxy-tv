@@ -46,7 +46,7 @@ export function visitPick<T extends { id: string }>(all: T[], count: number, see
 
 function Page({ children }: { children: ReactNode }) {
   return (
-    <div className="page page--tab page--phone">
+    <div className="page page--tab page--phone page--fill">
       <TopBar phone="tab" />
       <div className="music">{children}</div>
       <Footer />
@@ -94,7 +94,18 @@ export function Music() {
       {empty ? (
         <NoMusic scanning={!!home.data?.scanning} />
       ) : query ? (
-        <SearchResults query={query} />
+        <>
+          {/* Where the tabs are, and as tall: what is found does not jump up under the heading as the first letter is typed. */}
+          <div className="mfound music__pad">
+            <span>
+              Results for <b>“{query}”</b>
+            </span>
+            <button type="button" className="link link-brand" onClick={() => setTyped('')}>
+              Back to the library
+            </button>
+          </div>
+          <SearchResults query={query} />
+        </>
       ) : (
         <>
           <div className="mtabs music__pad" role="tablist">
@@ -276,7 +287,7 @@ function HomeTab({ home }: { home: AsyncState<MusicHome> }) {
           <div className="msection__head">
             <h2>Most played</h2>
           </div>
-          <TrackList tracks={most.slice(0, 10)} plays />
+          <TrackList tracks={most.slice(0, 10)} plays header />
         </section>
       )}
     </>
@@ -517,7 +528,7 @@ function SearchResults({ query }: { query: string }) {
           <div className="msection__head">
             <h2>Songs</h2>
           </div>
-          <TrackList tracks={d.tracks} />
+          <TrackList tracks={d.tracks} header />
         </section>
       )}
     </>

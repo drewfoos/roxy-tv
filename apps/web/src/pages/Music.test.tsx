@@ -301,6 +301,29 @@ describe('the playlists tab', () => {
     expect($('.mtabs')).toBeNull() // a search stands in for the tabs
   })
 
+  it('says what was looked for where the tabs were, with the way back to them', async () => {
+    await open('/music?q=zzz')
+    // The line takes the tabs' place (and their height, music.css): what is found does not jump up under the heading.
+    const line = $('.mfound')!
+    expect(line.textContent).toContain('Results for “zzz”')
+    expect($('.music__head')!.nextElementSibling).toBe(line)
+    await click(line.querySelector('button'))
+    // The search follows the box a moment behind it.
+    await act(async () => { await new Promise((r) => setTimeout(r, 320)) })
+    await settle()
+    expect(where).toBe('/music')
+    expect($('.mfound')).toBeNull()
+    expect($('.mtabs')).not.toBeNull()
+    expect(($('.music__search input') as HTMLInputElement).value).toBe('')
+  })
+
+  it('is a page as tall as the window, its footer at the foot', async () => {
+    await open('/music?tab=playlists')
+    // music.css makes .page--fill a column that fills the window, with the pages growing and the footer last.
+    expect($('.page')!.className).toContain('page--fill')
+    expect($('.page--fill > .music')).not.toBeNull()
+  })
+
   it('offers an admin the way to add a folder when the server has no music, and only an admin', async () => {
     server.noMusic = true
     await open('/music')

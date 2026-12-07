@@ -8,12 +8,12 @@ import { session } from '../api/session'
 import { clearAsyncCache } from '../hooks/useAsync'
 import { FakeAudio } from './fakeAudio'
 import { musicPrefs } from './prefs'
-import { forgetShapes, LEAVE_MS, MusicBar, nowCoverSize, nowPlayingLine } from './MusicBar'
+import { forgetShapes, LEAVE_MS, MusicBar, nowCoverSize, nowPlayingLine, nowScale } from './MusicBar'
 import { SLIDE_MS } from './Reorder'
 import { waveBars, wavePath } from './wave'
 import { openNowPlaying } from './links'
 import { MusicBarHost } from './MusicBarHost'
-import { AlbumTile, TrackList } from './Parts'
+import { addedDay, AlbumTile, TrackList } from './Parts'
 import { toast } from './toast'
 import { currentTrack, player, resetPlayerForTests } from './player'
 
@@ -661,6 +661,92 @@ describe('the player bar', () => {
     expect(locked()).toBe(false)
   })
 
+  it('opens what a button of the bar opens over the bar, never across it, and scrolls what has no room', async () => {
+    // A window 900 tall, the bar its lowest 90, the button in the middle of the bar.
+    const rect = (top: number, height: number, right = 1160) => () => ({ top, bottom: top + height, left: right - 140, right, width: 140, height, x: right - 140, y: top, toJSON: () => ({}) })
+    let tall = 400
+    vi.stubGlobal('innerHeight', 900)
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('mmenu') ? Math.min(tall, parseFloat(this.style.maxHeight) || tall) : 0 })
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('mmenu') ? 372 : 0 })
+    await act(async () => player.playTracks(list, 0, { shuffle: false }))
+    await renderBar()
+    $('.mbar')!.getBoundingClientRect = rect(810, 90, 1440) as () => DOMRect
+    const opener = button('Playback settings')!
+    opener.getBoundingClientRect = rect(846, 28) as () => DOMRect
+    await click(opener)
+    const menu = $('.mmenu') as HTMLElement
+    // Its foot is over the bar's edge: 4 px over the button it lay across the bar's upper half, on the buttons beside its own.
+    expect(parseFloat(menu.style.top) + 400).toBeLessThanOrEqual(810)
+    expect(parseFloat(menu.style.top)).toBe(810 - 400 - 8)
+    await click(opener)
+    // Taller than the room over the bar: it is as tall as the room, from the window's top, and scrolls inside.
+    tall = 2000
+    await click(opener)
+    const big = $('.mmenu') as HTMLElement
+    expect(big.style.maxHeight).toBe('794px')
+    expect(parseFloat(big.style.top)).toBe(8)
+    expect(parseFloat(big.style.top) + 794).toBeLessThanOrEqual(810)
+  })
+
+  it('gives the room of the page\'s scrollbar back while the page cannot scroll, and takes it away after', async () => {
+    // A window 1024 wide whose page is 1009: a scrollbar of 15. With the scrollbar gone,
+    // music.css pads the page and the bar by that much, so neither moves (kept as an
+    // empty gutter instead, it was a blank band beside "now playing").
+    const root = document.documentElement
+    vi.spyOn(root, 'clientWidth', 'get').mockReturnValue(window.innerWidth - 15)
+    const room = () => root.style.getPropertyValue('--music-sbw')
+    await act(async () => player.playTracks(list, 0, { shuffle: false }))
+    await renderBar()
+    expect(room()).toBe('')
+    await click($('.mbar__cover'))
+    expect(room()).toBe('15px')
+    await click($('.mbar__cover'))
+    expect(room()).toBe('')
+  })
+
+  it('opens the queue on the song that is playing by scrolling the list alone', async () => {
+    // Ten songs, the seventh playing; rows 50 px tall in a list 200 px tall, 300 px down the window.
+    const many = Array.from({ length: 10 }, (_, i) => song('s' + i))
+    const rect = (top: number, height: number) => () => ({ top, bottom: top + height, left: 0, right: 300, width: 300, height, x: 0, y: top, toJSON: () => ({}) }) as DOMRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('mqueue__list')) return rect(300, 200)()
+      if (this.classList.contains('qrow')) return rect(300 + Array.from(this.parentElement!.children).indexOf(this) * 50, 50)()
+      return rect(0, 0)()
+    })
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('mqueue__list') ? 200 : 0 })
+    await act(async () => player.playTracks(many, 6, { shuffle: false }))
+    await renderBar()
+    await click(button('Queue'))
+    // The row is 300 px down the list; in the middle of 200 px it is 75 px from the list's top: the list moves by 225.
+    expect(($('.mqueue__list') as HTMLElement).scrollTop).toBe(225)
+    // Not by asking the browser to bring the row into view: that also moves whatever else can scroll around the list.
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled()
+  })
+
+  it('draws the queue beside the song as large as the rest of "now playing"', async () => {
+    // The steps of --now (music.css), by the window's width and height both.
+    expect(nowScale(1440, 900)).toBe(1)
+    expect(nowScale(1920, 1080)).toBe(1.15)
+    expect(nowScale(1920, 900)).toBe(1) // wide enough, not tall enough
+    expect(nowScale(2560, 1080)).toBe(1.15) // an ultrawide screen 1080 lines tall
+    expect(nowScale(3440, 1440)).toBe(1.5)
+    expect(nowScale(5120, 1440)).toBe(1.5)
+    expect(nowScale(3840, 2160)).toBe(2.1)
+    // Its covers are asked for at that size: a 40 px picture is soft at 84.
+    const pictured = [song('a', { art: 'aa' }), song('b', { art: 'bb' })]
+    const width = (sel: string) => Number(new URL(($(sel) as HTMLImageElement).src, 'http://x').searchParams.get('w'))
+    await act(async () => player.playTracks(pictured, 0, { shuffle: false }))
+    await renderBar()
+    await click(button('Queue'))
+    const drawer = width('.mqueue .qrow__art img')
+    await click(button('Queue'))
+    vi.stubGlobal('innerWidth', 3840)
+    vi.stubGlobal('innerHeight', 2160)
+    await click($('.mbar__cover'))
+    await click($$('.mnow__switch button').find((b) => b.getAttribute('aria-label') === 'Queue')!)
+    expect(width('.mnow__queue .qrow__art img')).toBeGreaterThan(drawer * 2)
+  })
+
   it('says where lyrics are from when they are not the song\'s own', async () => {
     lyricsFrom = 'online'
     try {
@@ -875,6 +961,47 @@ describe('a list of songs', () => {
     await click($$('.trow')[1])
     expect(player.get().playing).toBe(false)
     expect(currentTrack()!.id).toBe('b')
+  })
+
+  it('is a table: a cell in every row for each name over it, whatever the list leaves out', async () => {
+    const cells = (el: Element) => Array.from(el.children)
+    const full = [song('a', { year: 2019, playCount: 12, addedAt: '2026-11-24T10:00:00Z', albumId: 'al', album: 'The Album' }), song('b')]
+    await act(async () => root.render(<MemoryRouter><TrackList tracks={full} header /></MemoryRouter>))
+    expect(cells($('.trow--head')!).map((c) => c.textContent)).toEqual(['#', '', 'Title', 'Album', 'Year', 'Added', 'Plays', '', '', 'Time', ''])
+    const [a, b] = $$('.trow:not(.trow--head)')
+    // A row with a cell too few would put every later cell under the wrong name.
+    expect(cells(a).length).toBe(11)
+    expect(a.querySelector('.trow__year')!.textContent).toBe('2019')
+    expect(a.querySelector('.trow__plays')!.textContent).toBe('12')
+    expect(a.querySelector('.trow__added')!.textContent).toBe(addedDay('2026-11-24T10:00:00Z'))
+    expect(addedDay('2026-11-24T10:00:00Z')).toMatch(/2026/)
+    // Nothing known: the cell is there, and empty (not "0", not "Invalid Date").
+    expect([b.querySelector('.trow__year'), b.querySelector('.trow__plays'), b.querySelector('.trow__added')].map((c) => c!.textContent)).toEqual(['', '', ''])
+    expect(addedDay('not a day')).toBe('')
+    expect(addedDay(undefined)).toBe('')
+
+    // An album's own page: no cover, no album, and with the album go its year and the day (every row would say the same).
+    await act(async () => root.render(<MemoryRouter><TrackList tracks={full} header hideAlbum hideCover /></MemoryRouter>))
+    expect(cells($('.trow--head')!).map((c) => c.textContent)).toEqual(['#', 'Title', 'Plays', '', '', 'Time', ''])
+    expect(cells($$('.trow:not(.trow--head)')[0]).length).toBe(7)
+    expect($('.trow__year, .trow__added, .trow__album')).toBeNull()
+    expect($('.tlist')!.className).toContain('tlist--noalbum')
+
+    // A playlist: the handle is a column too.
+    await act(async () => root.render(<MemoryRouter><TrackList tracks={full} header onMove={() => undefined} /></MemoryRouter>))
+    expect(cells($('.trow--head')!).length).toBe(12)
+    expect(cells($$('.trow:not(.trow--head)')[0]).length).toBe(12)
+  })
+
+  it('says the plays in the mark\'s place for a window with no column for them, and keeps the mark for one that has', async () => {
+    const played = [song('hi', { codec: 'flac', container: 'flac', lossless: true, bitDepth: 24, sampleRate: 96000, playCount: 3 }), song('one', { playCount: 1 }), song('none')]
+    await act(async () => root.render(<MemoryRouter><TrackList tracks={played} plays /></MemoryRouter>))
+    const marks = $$('.trow__mark')
+    // Both are in the cell; music.css shows the one the window has no other place for.
+    expect(marks[0].querySelector('.trow__markplays')!.textContent).toBe('3 plays')
+    expect(marks[0].querySelector('.trow__markq')!.textContent).toBe('Hi-Res')
+    expect(marks[1].querySelector('.trow__markplays')!.textContent).toBe('1 play')
+    expect(marks[2].querySelector('.trow__markplays')).toBeNull()
   })
 
   it('can be played from the keyboard: each row has a button that is the row\'s own press', async () => {
