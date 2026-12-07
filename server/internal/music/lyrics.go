@@ -9,6 +9,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/roxy-media/roxy/server/internal/safefs"
 )
 
 // Lyrics are a song's words. Synced lyrics carry the time each line is sung at.
@@ -60,18 +62,22 @@ func SidecarPath(audioPath, kind string) (string, bool) {
 	return "", false
 }
 
-// ReadLyricsFile reads a lyrics file. One that is too large, or not text, is refused.
+// MaxLyricsFile is how large a lyrics file may be (and the lyrics in a tag).
+const MaxLyricsFile = maxLyricsFile
+
+// ReadLyricsFile reads a lyrics file. One that is too large, not text, or not a file at
+// all (a pipe or a device with a lyrics file's name) is refused.
 func ReadLyricsFile(path string) (string, bool) {
-	fi, err := os.Stat(path)
-	if err != nil || fi.IsDir() || fi.Size() > maxLyricsFile {
-		return "", false
-	}
-	b, err := os.ReadFile(path)
+	b, err := safefs.ReadRegular(path, maxLyricsFile)
 	if err != nil {
 		return "", false
 	}
 	return decodeText(b)
 }
+
+// LyricsText is a lyrics file's bytes as text (UTF-8, UTF-16 with its mark, else Latin-1);
+// false for what is not text.
+func LyricsText(b []byte) (string, bool) { return decodeText(b) }
 
 // decodeText reads a text file as UTF-8, or as UTF-16 when it starts with that mark
 // (lyrics tools on Windows write both). Anything else that is not valid UTF-8 is read as

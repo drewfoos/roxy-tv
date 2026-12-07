@@ -18,6 +18,7 @@ import (
 	"github.com/roxy-media/roxy/server/internal/library"
 	"github.com/roxy-media/roxy/server/internal/model"
 	"github.com/roxy-media/roxy/server/internal/music"
+	"github.com/roxy-media/roxy/server/internal/safefs"
 	"github.com/roxy-media/roxy/server/internal/store"
 )
 
@@ -273,11 +274,15 @@ func (s *Server) musicLyrics(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			continue
 		}
-		real, ok := mediaFile(w, path)
-		if !ok {
-			return
+		// Read as what it is, not as what its name says: a link out of the media folders,
+		// a pipe or a device with a lyrics file's name is passed over (the song may have
+		// other lyrics), and the file read is the one that was checked.
+		b, err := safefs.ReadMedia(path, music.MaxLyricsFile)
+		if err != nil {
+			slog.Debug("music: lyrics file passed over", "track", t.ID, "kind", kind, "err", err)
+			continue
 		}
-		if text, ok := music.ReadLyricsFile(real); ok {
+		if text, ok := music.LyricsText(b); ok {
 			if l := music.ParseLyrics(text, kind); len(l.Lines) > 0 {
 				writeJSON(w, 200, l)
 				return
@@ -305,15 +310,16 @@ func (s *Server) musicStream(w http.ResponseWriter, r *http.Request) {
 	if t == nil {
 		return
 	}
-	path, ok := mediaFile(w, t.Path)
-	if !ok {
-		return
-	}
 	ctype, name := audioMime(t.Container, t.Codec), filepath.Base(t.Path)
+	var file *os.File
 	if format := r.URL.Query().Get("format"); format != "" && format != "original" {
 		f, err := music.ParseAudioFormat(format, r.URL.Query().Get("bitrate"))
 		if err != nil {
 			writeError(w, 400, err.Error())
+			return
+		}
+		path, ok := mediaFile(w, t.Path)
+		if !ok {
 			return
 		}
 		converted, err := s.musicTC.File(r.Context(), conversionClient(r), music.Source{TrackID: t.ID, Path: path, Size: t.Size, Mtime: t.Mtime, SampleRate: t.SampleRate, Channels: t.Channels}, f)
@@ -331,14 +337,22 @@ func (s *Server) musicStream(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 500, "this song could not be converted")
 			return
 		}
-		path, ctype = converted, f.Mime()
+		ctype = f.Mime()
 		name = strings.TrimSuffix(name, filepath.Ext(name)) + "." + f.Ext()
+		// The server's own file, in its own cache.
+		if file, err = os.Open(converted); err != nil {
+			writeError(w, 404, "file missing on disk")
+			return
+		}
+	} else {
+		// The song's own file: opened and then checked, so that what is sent is what was
+		// checked (see safefs.OpenMedia).
+		var ok bool
+		if file, ok = openMediaFile(w, t.Path); !ok {
+			return
+		}
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		writeError(w, 404, "file missing on disk")
-		return
-	}
+	f := file
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
@@ -767,6 +781,9 @@ func (s *Server) checkNewMusicRoot(ctx context.Context, path string) (string, er
 	}
 	if _, err := os.ReadDir(root); err != nil {
 		return "", errors.New("the server can't read that folder: " + friendlyFSError(err))
+	}
+	if err := s.notOwnFolder(root); err != nil {
+		return "", err
 	}
 	folders, err := s.store.MusicFolders(ctx)
 	if err != nil {

@@ -2,7 +2,9 @@ package music
 
 import (
 	"reflect"
+	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // An MP3 as a ripping tool leaves it: lower-case ID3 names, a cover picture as a second
@@ -133,5 +135,49 @@ func TestIsAudioFile(t *testing.T) {
 		if IsAudioFile(name) != want {
 			t.Errorf("IsAudioFile(%q) = %v", name, !want)
 		}
+	}
+}
+
+// A tag can be megabytes long. A name (title, artist, album) is cut at maxTagLen, on a
+// whole character: it is sent with every list the song is in, and one file with a 5 MB
+// title made every page of songs 5 MB. Lyrics in a tag may be as long as a lyrics file
+// may; longer ones are not kept, as a larger file is not read.
+func TestParseProbeClipsLongTags(t *testing.T) {
+	long := strings.Repeat("é", 3_000_000) // two bytes each: the cut must not split one
+	okLyrics := strings.Repeat("la la la\\n", 1000)
+	hugeLyrics := strings.Repeat("L", maxLyricsFile+1)
+	probe := func(lyrics string) *FileInfo {
+		t.Helper()
+		info, err := parseProbe([]byte(`{"format": {"format_name": "mp3", "duration": "10", "tags": {"title": "`+long+`", "artist": "`+long+`", "album": "  `+long+`  ", "album_artist": "Short", "genre": "`+long+`", "lyrics": "`+lyrics+`"}},
+			"streams": [{"index": 0, "codec_name": "mp3", "codec_type": "audio", "sample_rate": "44100", "channels": 2}]}`), "/m/long.mp3")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info
+	}
+	info := probe(okLyrics)
+	for name, v := range map[string]string{"title": info.Title, "artist": info.Artist, "album": info.Album} {
+		if len(v) > maxTagLen || len(v) < maxTagLen-4 || !utf8.ValidString(v) || strings.Trim(v, "é") != "" {
+			t.Errorf("%s kept as %d bytes (valid text: %v), want about %d of the same letters", name, len(v), utf8.ValidString(v), maxTagLen)
+		}
+	}
+	if info.AlbumArtist != "Short" {
+		t.Errorf("a short tag was changed: %q", info.AlbumArtist)
+	}
+	for _, g := range info.Genres {
+		if len(g) > maxTagLen {
+			t.Errorf("a genre kept as %d bytes", len(g))
+		}
+	}
+	if want := strings.Repeat("la la la\n", 1000); strings.TrimSpace(info.Lyrics) != strings.TrimSpace(want) {
+		t.Errorf("lyrics of an ordinary length were not kept whole: %d bytes of %d", len(info.Lyrics), len(want))
+	}
+	if got := probe(hugeLyrics).Lyrics; got != "" {
+		t.Errorf("lyrics larger than a lyrics file may be were kept: %d bytes", len(got))
+	}
+	// The language-named kind ID3 writes, too.
+	other, err := parseProbe([]byte(`{"format": {"format_name": "mp3", "duration": "10", "tags": {"title": "T", "lyrics-eng": "`+hugeLyrics+`"}}, "streams": [{"index": 0, "codec_name": "mp3", "codec_type": "audio"}]}`), "/m/l.mp3")
+	if err != nil || other.Lyrics != "" {
+		t.Errorf("oversized lyrics-eng kept: %d bytes, err %v", len(other.Lyrics), err)
 	}
 }

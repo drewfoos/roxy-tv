@@ -89,3 +89,29 @@ func TestRunCombinedOutputIsCapped(t *testing.T) {
 		t.Fatalf("a normal report: %q %v", out, err)
 	}
 }
+
+// What ffprobe says about a file is read up to ProbeOutputMax and no further: a tag can
+// be made as long as its file, and all of it was read into memory before anything looked
+// at it. Past the limit ffprobe is stopped and the file is not read; a file that says a
+// normal amount is read as before.
+func TestProbeOutputIsCapped(t *testing.T) {
+	endless := &FFmpeg{FFprobe: fakeBin(t, `exec yes '{"format":{"tags":{"title":"TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"}}}'`)}
+	start := time.Now()
+	out, err := endless.Probe(context.Background(), "-i", "x")
+	if !errors.Is(err, ErrTooMuchOutput) || out != nil {
+		t.Fatalf("a file that says more than is read: %d bytes, err %v", len(out), err)
+	}
+	if took := time.Since(start); took > 3*time.Second {
+		t.Fatalf("ffprobe was not stopped at the limit (took %v)", took)
+	}
+	normal := &FFmpeg{FFprobe: fakeBin(t, `echo '{"format":{"format_name":"mp3"}}'`)}
+	out, err = normal.Probe(context.Background(), "-i", "x")
+	if err != nil || strings.TrimSpace(string(out)) != `{"format":{"format_name":"mp3"}}` {
+		t.Fatalf("a normal answer: %q %v", out, err)
+	}
+	// Just under the limit is still an answer, whole.
+	under := &FFmpeg{FFprobe: fakeBin(t, `head -c 4000000 /dev/zero | tr '\0' 'a'`)}
+	if out, err = under.Probe(context.Background(), "-i", "x"); err != nil || len(out) != 4000000 {
+		t.Fatalf("4 MB of answer: %d bytes, err %v", len(out), err)
+	}
+}

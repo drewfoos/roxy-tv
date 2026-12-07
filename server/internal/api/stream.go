@@ -100,6 +100,21 @@ func mediaFile(w http.ResponseWriter, path string) (string, bool) {
 	return real, true
 }
 
+// openMediaFile opens a media file that is about to be sent as it is: mediaFile's check,
+// made of the file that was opened and not of its name a moment before (safefs.OpenMedia).
+func openMediaFile(w http.ResponseWriter, path string) (*os.File, bool) {
+	f, _, err := safefs.OpenMedia(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			writeError(w, 404, "file missing on disk")
+		} else {
+			writeError(w, 403, "file is outside the media folders")
+		}
+		return nil, false
+	}
+	return f, true
+}
+
 // GET /v1/sources/{id}/attachments/{index}: an extracted font. The MKV names its own
 // attachments' type, so anything that is not a font is served as an opaque download:
 // an attachment tagged text/html or image/svg+xml must never run script on Roxy's origin.

@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/roxy-media/roxy/server/internal/ffmpeg"
 )
@@ -97,7 +98,7 @@ func parseProbe(out []byte, path string) (*FileInfo, error) {
 		for k, v := range m {
 			k = strings.ToLower(strings.TrimSpace(k))
 			if _, dup := tags[k]; !dup && strings.TrimSpace(v) != "" {
-				tags[k] = strings.TrimSpace(v)
+				tags[k] = clipTag(k, strings.TrimSpace(v))
 			}
 		}
 	}
@@ -187,6 +188,31 @@ func parseProbe(out []byte, path string) (*FileInfo, error) {
 		}
 	}
 	return info, nil
+}
+
+// maxTagLen is how long a name taken from a file's tags may be, in bytes: a title, an
+// artist, an album. A tag can be megabytes long, and a title is sent with every list the
+// song is in (one file with a 5 MB title made every page of songs 5 MB).
+const maxTagLen = 1000
+
+// clipTag is a tag's value as it is kept. A name is cut at maxTagLen (on a whole
+// character); lyrics may be as long as a lyrics file may (maxLyricsFile), and longer
+// ones are not lyrics, as a larger file is not.
+func clipTag(key, v string) string {
+	if key == "lyrics" || key == "unsyncedlyrics" || key == "unsynced lyrics" || strings.HasPrefix(key, "lyrics-") {
+		if len(v) > maxLyricsFile {
+			return ""
+		}
+		return v
+	}
+	if len(v) <= maxTagLen {
+		return v
+	}
+	cut := maxTagLen
+	for cut > 0 && !utf8.RuneStart(v[cut]) {
+		cut--
+	}
+	return strings.TrimSpace(v[:cut])
 }
 
 func firstKey(tags map[string]string, names ...string) string {
