@@ -9,7 +9,7 @@ import { useNavigate } from 'react-router'
 import { music, type MusicPlaylist, type MusicTrack } from '../api/music'
 import { IconAdd, IconBack, IconMore } from '../components/Icons'
 import { playlistsChanged } from './changes'
-import { player } from './player'
+import { player, type PlayedFrom } from './player'
 import { toast } from './toast'
 
 export type MenuItem = { label: string; onSelect: () => void; danger?: boolean } | 'divider'
@@ -176,6 +176,7 @@ export function SongsMenu({
   single,
   extra = [],
   play = false,
+  from,
 }: {
   at: MenuAt
   onClose: () => void
@@ -185,6 +186,8 @@ export function SongsMenu({
   extra?: MenuItem[]
   /** Offer Play and Shuffle too (a tile has no row to press). */
   play?: boolean
+  /** What the songs are (an album, an artist, a playlist), for Play and Shuffle. */
+  from?: PlayedFrom
 }) {
   const nav = useNavigate()
   const [picking, setPicking] = useState(false)
@@ -201,8 +204,8 @@ export function SongsMenu({
   }
   const items: MenuItem[] = []
   if (play) {
-    items.push({ label: 'Play', onSelect: withTracks((t) => player.playTracks(t, 0, { shuffle: false })) })
-    items.push({ label: 'Shuffle', onSelect: withTracks((t) => player.playTracks(t, Math.floor(Math.random() * t.length), { shuffle: true })) })
+    items.push({ label: 'Play', onSelect: withTracks((t) => player.playTracks(t, 0, { shuffle: false, from })) })
+    items.push({ label: 'Shuffle', onSelect: withTracks((t) => player.playTracks(t, Math.floor(Math.random() * t.length), { shuffle: true, from })) })
   }
   items.push({ label: 'Play next', onSelect: withTracks((t) => player.playNext(t), (n) => (n === 1 ? 'Playing next' : `${plural(n)} playing next`)) })
   items.push({ label: 'Add to queue', onSelect: withTracks((t) => player.addToQueue(t), (n) => (n === 1 ? 'Added to the queue' : `${plural(n)} added to the queue`)) })

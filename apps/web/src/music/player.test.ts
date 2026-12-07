@@ -359,6 +359,28 @@ describe('across a reload', () => {
     expect(el.paused).toBe(false)
   })
 
+  it('remembers what the queue was started from, so its tile still says it is the one', async () => {
+    vi.useFakeTimers()
+    player.playTracks(library, 1, { shuffle: false, from: { kind: 'album', id: 'al' } })
+    expect(player.get().from).toEqual({ kind: 'album', id: 'al' })
+    vi.advanceTimersByTime(1000)
+    vi.useRealTimers()
+    resetPlayerForTests()
+    expect(player.get().from).toBeNull()
+    await restorePlayer()
+    expect(playing()).toBe('b')
+    expect(player.get().from).toEqual({ kind: 'album', id: 'al' })
+    // A queue of songs from a list of songs has none; a saved one that is not one of the three kinds is not believed.
+    player.playTracks(library, 0, { shuffle: false })
+    expect(player.get().from).toBeNull()
+    const key = Object.keys(localStorage).find((k) => k.startsWith('roxy.music.') && !k.includes('plays') && !k.includes('prefs'))!
+    localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), ids: ['a'], index: 0, from: { kind: 'genre', id: 'al' } }))
+    resetPlayerForTests()
+    await restorePlayer()
+    expect(playing()).toBe('a')
+    expect(player.get().from).toBeNull()
+  })
+
   it('leaves out songs that are gone from the library', async () => {
     vi.useFakeTimers()
     player.playTracks(library, 1, { shuffle: false })

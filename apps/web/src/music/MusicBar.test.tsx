@@ -13,7 +13,7 @@ import { SLIDE_MS } from './Reorder'
 import { waveBars, wavePath } from './wave'
 import { openNowPlaying } from './links'
 import { MusicBarHost } from './MusicBarHost'
-import { addedDay, AlbumTile, TrackList } from './Parts'
+import { addedDay, AlbumTile, ArtistTile, PlaylistTile, TrackList } from './Parts'
 import { toast } from './toast'
 import { currentTrack, player, resetPlayerForTests } from './player'
 
@@ -1222,6 +1222,62 @@ describe('a tile', () => {
     await settle()
     expect(player.get().queue.tracks.map((t) => t.id)).toEqual(['m', 'n', 'm', 'n'])
     expect(toast.text()).toBe('2 songs added to the queue')
+  })
+
+  it('says it is the one playing, as a song\'s tile does: its button stays, pauses and goes on', async () => {
+    const album = { id: 'al', title: 'The Album', artistId: 'ar', artist: 'Someone', trackCount: 2, durationMs: 1, addedAt: '', favorite: false }
+    const other = { ...album, id: 'other', title: 'Another Album' }
+    await act(async () => root.render(<MemoryRouter><AlbumTile album={album} /><AlbumTile album={other} /></MemoryRouter>))
+    const tiles = () => $$('.mtile')
+    expect(tiles().map((t) => t.className.includes('mtile--current'))).toEqual([false, false])
+    await click(button('Play The Album'))
+    await settle()
+    // Its tile, and only its tile: the button is "Pause" now, and music.css keeps it in view and the name in the brand colour.
+    expect(tiles().map((t) => t.className.includes('mtile--current'))).toEqual([true, false])
+    expect(button('Pause The Album')).not.toBeNull()
+    expect(button('Play The Album')).toBeNull()
+    expect(button('Play Another Album')).not.toBeNull()
+    // On to its second song, then the button: it pauses there. It does not start the album again.
+    await act(async () => player.next())
+    await click(button('Pause The Album'))
+    expect(player.get().playing).toBe(false)
+    expect(currentTrack()!.id).toBe('n')
+    expect(tiles()[0].className).toContain('mtile--current') // paused on it: still the one
+    await click(button('Play The Album'))
+    expect(player.get().playing).toBe(true)
+    expect(currentTrack()!.id).toBe('n')
+    // Songs played from a list of songs are not "the album playing", though they are on it.
+    await act(async () => player.playTracks([song('m', { albumId: 'al' })], 0, { shuffle: false }))
+    expect(tiles().map((t) => t.className.includes('mtile--current'))).toEqual([false, false])
+    expect(button('Play The Album')).not.toBeNull()
+  })
+
+  it('knows an artist from an album from a playlist of the same id, and a queue that was cleared', async () => {
+    const album = { id: 'x', title: 'The Album', artistId: 'x', artist: 'Someone', trackCount: 2, durationMs: 1, addedAt: '', favorite: false }
+    const artist = { id: 'x', name: 'Someone', trackCount: 2, albumCount: 1, favorite: false }
+    const list = { id: 'x', name: 'A list', trackCount: 2, durationMs: 1, art: [], createdAt: '', updatedAt: '' }
+    await act(async () => root.render(<MemoryRouter><AlbumTile album={album} /><ArtistTile artist={artist} /><PlaylistTile playlist={list} /></MemoryRouter>))
+    const lit = () => $$('.mtile').map((t) => t.className.includes('mtile--current'))
+    await act(async () => player.playTracks([song('a')], 0, { shuffle: false, from: { kind: 'artist', id: 'x' } }))
+    expect(lit()).toEqual([false, true, false])
+    await act(async () => player.playTracks([song('a')], 0, { shuffle: false, from: { kind: 'playlist', id: 'x' } }))
+    expect(lit()).toEqual([false, false, true])
+    await act(async () => player.clear())
+    expect(lit()).toEqual([false, false, false])
+  })
+
+  it('is what plays when a row of its own list is pressed, or Play in its menu', async () => {
+    const album = { id: 'al', title: 'The Album', artistId: 'ar', artist: 'Someone', trackCount: 2, durationMs: 1, addedAt: '', favorite: false }
+    await act(async () => root.render(<MemoryRouter><AlbumTile album={album} /><TrackList tracks={[song('m'), song('n')]} from={{ kind: 'album', id: 'al' }} /></MemoryRouter>))
+    await click($$('.trow')[1])
+    expect(player.get().from).toEqual({ kind: 'album', id: 'al' })
+    expect($('.mtile')!.className).toContain('mtile--current')
+    await act(async () => player.clear())
+    await click(button('More for The Album'))
+    await click(item('Play'))
+    await settle()
+    expect(player.get().from).toEqual({ kind: 'album', id: 'al' })
+    expect($('.mtile')!.className).toContain('mtile--current')
   })
 })
 
