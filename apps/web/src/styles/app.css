@@ -526,7 +526,6 @@ img { display: block; }
   .comment__avatar { width: 36px; height: 36px; font-size: 15px; }
   .comments__more { margin-left: 38px; }
 }
-}
 .upnext { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 12px; align-items: start; }
 .upnext .ep__name { margin-top: 0; font-size: 14px; }
 
