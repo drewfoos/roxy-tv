@@ -282,6 +282,7 @@ picked up.
 
 - Environment variables only (`internal/config`): `ROXY_LISTEN`, `ROXY_DATA_DIR`,
   `ROXY_MEDIA_ROOTS`, `ROXY_MUSIC_ROOTS` (music folders, comma separated), `ROXY_FFMPEG_PATH`, `ROXY_FFPROBE_PATH`, `ROXY_HWACCEL`,
+  `ROXY_FFMPEG_FENCE` (`require`, the default on Linux: the server does not start unless ffmpeg can be confined to the media folders and the cache; `auto`; `off`: see docs/SECURITY.md), `ROXY_FFMPEG_ENV` (more environment variables to hand to ffmpeg, which is given a few by name and none of the rest),
   `ROXY_VAAPI_DEVICE`, `ROXY_SCAN_ON_START`, `ROXY_DISCOVERY_PORT`, `ROXY_ADVERTISE_URL`,
   `ROXY_OTHER_URLS` (more addresses of this server, e.g. its Tailscale one: the apps switch between them; optional, an admin can save the list in the app instead, and the variable wins when set),
   `ROXY_TRUSTED_PROXIES`, `ROXY_TMDB_API_KEY`, the Sonarr / Radarr / Prowlarr URLs, keys,

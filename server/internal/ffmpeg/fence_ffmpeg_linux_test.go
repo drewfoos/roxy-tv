@@ -41,10 +41,14 @@ func TestRealFFmpegInsideTheFence(t *testing.T) {
 
 	// Up, with ffmpeg itself as the proof (what the server does at its start).
 	DisableFence()
-	if !EnableFence(Fence{Helper: self, Cache: cache, Roots: func() []string { return []string{media} }}, ff.FFmpeg) {
-		t.Fatal("the fence did not go up around the real ffmpeg")
+	state, err := SetFence(FenceRequire, Fence{Helper: self, Data: data, Cache: cache, Roots: func() []string { return []string{media} }}, ff.FFmpeg)
+	if err != nil || !state.Up || state.Landlock < 1 {
+		t.Fatalf("the fence did not go up around the real ffmpeg: %+v %v", state, err)
 	}
-	if !Fenced() {
+	if state.Syscalls != syscallLayer() {
+		t.Fatalf("the system-call layer: %+v", state)
+	}
+	if !Fenced() || !FenceStatus().Up {
 		t.Fatal("up, and not said to be")
 	}
 

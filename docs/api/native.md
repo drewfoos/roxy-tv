@@ -25,7 +25,8 @@ the Sonarr / Radarr webhooks all use this API.
   to every port of its host, so it must not be worth a whole account (docs/SECURITY.md).
 - A failure of the server's own is `500 {"error": "...", "ref": "<8 hex>"}`: the text names the
   reference and nothing of what failed, which is in the server's log under `ref=`.
-- A caller with 64 requests already under way gets `429` with `Retry-After` for the next.
+- A device with 64 requests already under way, or an account with 192 on all its devices,
+  gets `429` with `Retry-After` for the next.
 
 - The token is an opaque 64-hex device token, stored hashed (SHA-256).
 - Send it as `Authorization: Bearer <token>`. Media URLs a player fetches on its own carry
@@ -176,9 +177,9 @@ as-is (MP4 `mov_text` becomes SRT), so it plays like direct play at a lower bitr
   only the ones below the file's own resolution; the file itself is shown as its
   resolution ("1080p", "4K"). A default per network (Wi-Fi, mobile data) lives in the
   app's settings and is skipped for a file whose bitrate is already below it.
-- `GET /v1/system/transcoding` -> `{encoder, ffmpeg}`: the encoder in use (`nvenc`, `qsv`,
-  `vaapi`, `amf` or `software`) and ffmpeg's version (signed in only: the public
-  `/v1/system/info` does not give it).
+- `GET /v1/system/transcoding` -> `{encoder, ffmpeg, fenced}`: the encoder in use (`nvenc`,
+  `qsv`, `vaapi`, `amf` or `software`), ffmpeg's version (signed in only: the public
+  `/v1/system/info` does not give it), and whether ffmpeg runs inside the fence.
 
 ### Transcoding settings (admin)
 
@@ -187,6 +188,12 @@ as-is (MP4 `mov_text` becomes SRT), so it plays like direct play at a lower bitr
   runs now. Every encoder is test-encoded once (a few seconds on the first call, cached
   after); `available` says which work. The `auto` option's label names what Auto picks on
   this server, e.g. `Auto (NVIDIA NVENC)`, and `suggested` carries its id.
+  `fence` is how the fence around ffmpeg stands (docs/SECURITY.md): `{policy, up,
+  landlock?, syscalls, why?, blocksHardware}`. `policy` is `require`, `auto` or `off`; `up`
+  whether every ffmpeg run is confined; `why` why not; `syscalls` whether the system-call
+  layer is on beside the file rules; `blocksHardware` the encoders of this machine that
+  work outside the fence and not inside it (they are listed as not available). A client
+  shows a server whose fence is not up as that, never as nothing.
 - `PUT /v1/settings/transcoding` `{hwAccel}` -> same as GET. A hardware encoder that fails
   its test is refused with `422` and nothing is saved. The saved choice wins over
   `ROXY_HWACCEL` (which only sets the default); if the saved encoder is gone at startup

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -101,5 +102,108 @@ func TestTheRouterCountsSignedInRequests(t *testing.T) {
 	// Somebody not signed in is told so, and is not counted.
 	if rec := w.do(http.MethodGet, "/v1/items", nil); rec.Code != 401 {
 		t.Errorf("not signed in: %d, want 401", rec.Code)
+	}
+}
+
+// The limit is on the account as well as on each of its devices. By device alone it was
+// no limit for somebody with a password: every sign-in is a new device, and each had a
+// full allowance of its own. An account's devices together have a few devices' worth
+// (a household's TV, phones and browsers at once), and no more however many they are.
+func TestOneAccountCannotHoldRequestsOnManyDevices(t *testing.T) {
+	oldDevice, oldAccount := maxUnderWay, maxUnderWayAccount
+	maxUnderWay, maxUnderWayAccount = 3, 5
+	t.Cleanup(func() { maxUnderWay, maxUnderWayAccount = oldDevice, oldAccount })
+	u := newUnderWay()
+	release := make(chan struct{})
+	entered := make(chan struct{}, 32)
+	h := u.middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		entered <- struct{}{}
+		<-release
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	as := func(p *model.Principal) *http.Request {
+		r := httptest.NewRequest(http.MethodGet, "/v1/stream/x", nil)
+		return r.WithContext(auth.WithPrincipal(r.Context(), p))
+	}
+	var wg sync.WaitGroup
+	hold := func(p *model.Principal) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			h.ServeHTTP(httptest.NewRecorder(), as(p))
+		}()
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("a request within the limits was not let in")
+		}
+	}
+	device := func(n int) *model.Principal {
+		return &model.Principal{UserID: "alice", DeviceID: "alice-device-" + string(rune('a'+n))}
+	}
+	// Five sign-ins of one account, one request each: the account's allowance.
+	for i := 0; i < 5; i++ {
+		hold(device(i))
+	}
+	if n := u.held("user|alice"); n != 5 {
+		t.Fatalf("the account holds %d, want 5", n)
+	}
+	// A sixth sign-in has nothing under way of its own, and is refused all the same; so
+	// is a device that already has one, and the account's cookie and media token.
+	for name, p := range map[string]*model.Principal{
+		"a new sign-in":         device(7),
+		"a device that has one": device(0),
+		"its media token":       {UserID: "alice", MediaSource: "src1", MediaDevice: "alice-device-z"},
+		"its cookie":            {UserID: "alice", MediaDevice: "alice-device-y", MediaCookie: true},
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, as(p))
+		if rec.Code != http.StatusTooManyRequests {
+			t.Errorf("%s of an account with everything under way: %d, want 429", name, rec.Code)
+		}
+	}
+	// Another account is not touched by it, up to its own device's limit.
+	bob := &model.Principal{UserID: "bob", DeviceID: "bob-tv"}
+	for i := 0; i < 3; i++ {
+		hold(bob)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, as(bob))
+	if rec.Code != http.StatusTooManyRequests {
+		t.Errorf("a device's own limit under the account's: %d", rec.Code)
+	}
+	close(release)
+	wg.Wait()
+	if len(u.n) != 0 {
+		t.Fatalf("still counted after everything ended: %v", u.n)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, as(device(7)))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("after they ended: %d", rec.Code)
+	}
+}
+
+// The fence around ffmpeg is reported to the admin, not only written in a log.
+func TestTheFenceIsReportedToTheAdmin(t *testing.T) {
+	w := newAuthWorld(t)
+	rec := w.do(http.MethodGet, "/v1/settings/transcoding", bearer(w.adminTok))
+	var got struct {
+		Fence *struct {
+			Policy         string   `json:"policy"`
+			Up             bool     `json:"up"`
+			Syscalls       bool     `json:"syscalls"`
+			BlocksHardware []string `json:"blocksHardware"`
+		} `json:"fence"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != 200 || got.Fence == nil {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+	// No fence was put up in this test: it must say so, never "up".
+	if got.Fence.Up || got.Fence.Policy == "" || got.Fence.BlocksHardware == nil {
+		t.Errorf("the fence as reported: %+v", *got.Fence)
+	}
+	if rec := w.do(http.MethodGet, "/v1/settings/transcoding", bearer(w.aliceTok)); rec.Code != 403 {
+		t.Errorf("somebody who is no admin: %d", rec.Code)
 	}
 }
