@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { biquad, curveFrequencies, EQ_MAX_FILTERS, EQ_OFF, filtersDb, formatEq, parseEq, peakDb, readEq, safePreamp, type EqFilter } from './eq'
+import { biquad, boundedPreamp, curveFrequencies, EQ_MAX_FILTERS, EQ_OFF, filtersDb, formatEq, parseEq, peakDb, readEq, safePreamp, type EqFilter } from './eq'
 import { EQ_PRESET_TEXT, EQ_PRESETS, eqPreset } from './eqPresets'
 
 const K702 = `Preamp: -6.1 dB
@@ -151,5 +151,29 @@ describe('a setting kept by an earlier visit', () => {
     const read = readEq({ on: 'yes', preset: 7, preamp: 'loud', filters: [{ type: 'peak', hz: 1000, gain: 4, q: 1 }, { type: 'bell', hz: 1000, gain: 4, q: 1 }, { type: 'peak', hz: 1e9, gain: 4, q: 1 }, null] })
     expect(read).toEqual({ on: false, preset: 'custom', preamp: -4, filters: [{ type: 'peak', hz: 1000, gain: 4, q: 1 }] })
     expect(readEq({ on: true, preamp: -99, filters: [{ type: 'peak', hz: 1000, gain: 4, q: 1 }] }).preamp).toBe(-30)
+  })
+})
+
+describe('a preamp somebody gave', () => {
+  const loud: EqFilter[] = [{ type: 'peak', hz: 1000, gain: 30, q: 0.05 }]
+  const mild: EqFilter[] = [{ type: 'peak', hz: 1000, gain: 4, q: 1 }]
+
+  it('is never more than leaves room for the filters: the equalizer comes after the volume control', () => {
+    // "Preamp: 30 dB" with a +30 dB filter was sixty decibels over whatever the volume was set to.
+    expect(boundedPreamp(30, loud)).toBe(safePreamp(loud))
+    expect(boundedPreamp(30, loud) + peakDb(loud, 48000)).toBeLessThanOrEqual(0.05)
+    expect(boundedPreamp(0, mild)).toBe(-4)
+    expect(boundedPreamp(6, [])).toBe(0) // no filters: nothing to make room for, and nothing added
+  })
+
+  it('may be lower than that (a quieter setting is the listener\'s to choose), down to -30', () => {
+    expect(boundedPreamp(-10, mild)).toBe(-10)
+    expect(boundedPreamp(-99, mild)).toBe(-30)
+  })
+
+  it('is bounded when a kept setting is read back, too', () => {
+    const kept = readEq({ on: true, preset: 'custom', preamp: 30, filters: loud })
+    expect(kept.preamp).toBe(safePreamp(loud))
+    expect(readEq({ on: true, preset: 'custom', preamp: -7, filters: mild }).preamp).toBe(-7)
   })
 })

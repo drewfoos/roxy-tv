@@ -197,8 +197,20 @@ var (
 	markPeak    = []byte("Peak:")
 )
 
+// The meter's lines begin with its name ("[Parsed_ebur128_0 @ 0x...]"), and so does the
+// line that opens its summary; the summary's own lines are indented under it. Nothing
+// else is read: ffmpeg also prints the file's tags here, a tag of several lines on lines
+// of its own, and a tag that said " M: 0.0 TARGET:-23 LUFS" or "Summary:" was taken for
+// the meter's (a song could change the level of the album it was tagged into).
+var markMeter = []byte("[Parsed_ebur128_")
+
 func (r *loudnessReader) line(b []byte) {
 	if !r.summary {
+		// At the line's very start: a tag is printed indented, its name first, and a
+		// name may be made to read like the meter's.
+		if !bytes.HasPrefix(b, markMeter) {
+			return
+		}
 		if i := bytes.Index(b, markM); i >= 0 && bytes.Contains(b, []byte("TARGET:")) {
 			if m, ok := leadingLevel(b[i+len(markM):]); ok {
 				r.l.Blocks.Add(m)
@@ -208,6 +220,10 @@ func (r *loudnessReader) line(b []byte) {
 		if bytes.Contains(b, markSummary) {
 			r.summary = true
 		}
+		return
+	}
+	// In the summary: its lines are indented; a line that is not is something else's.
+	if len(b) == 0 || (b[0] != ' ' && b[0] != '\t') {
 		return
 	}
 	t := bytes.TrimSpace(b)
@@ -266,8 +282,8 @@ func MeasureFile(ctx context.Context, ff *ffmpeg.FFmpeg, path string) (Loudness,
 	var r loudnessReader
 	// framelog=info: a line for every block, read as it comes and not kept (an hour of
 	// sound prints five megabytes of them).
-	err := ff.RunLinesLow(ctx, r.line, "-hide_banner", "-nostats", "-v", "info", "-i", path, "-map", "0:a:0",
-		"-af", "ebur128=peak=true:framelog=info", "-f", "null", "-")
+	err := ff.RunLinesLow(ctx, r.line, append(append([]string{"-hide_banner", "-nostats", "-v", "info"}, songInput(path)...), "-map", "0:a:0",
+		"-af", "ebur128=peak=true:framelog=info", "-f", "null", "-")...)
 	if err != nil {
 		return Loudness{}, fmt.Errorf("measuring %s: %w", filepath.Base(path), err)
 	}

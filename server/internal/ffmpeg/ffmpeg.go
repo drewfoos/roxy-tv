@@ -118,6 +118,14 @@ func (f *FFmpeg) Run(ctx context.Context, dir string, args ...string) ([]byte, e
 	return runBin(ctx, f.FFmpeg, dir, LocalInputs(args)...)
 }
 
+// RunMax is Run for output that is kept only up to max bytes (a picture copied out of a
+// file): past it ffmpeg is stopped and the answer is ErrTooMuchOutput.
+func (f *FFmpeg) RunMax(ctx context.Context, max int, args ...string) ([]byte, error) {
+	ctx, cancel := limited(ctx, RunLimit)
+	defer cancel()
+	return runBinMax(ctx, f.FFmpeg, "", max, LocalInputs(args)...)
+}
+
 // localProtocols: what an input may be opened through. A media file is opened from disk
 // (pipe for stdin). A crafted file that is really a playlist or concat script must not
 // reach http/tcp/subfile and friends: the bundled jellyfin-ffmpeg already refuses the

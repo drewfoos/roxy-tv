@@ -119,8 +119,8 @@ be in a playlist more than once; removing and ordering go by `entryId`, never by
 | GET | `/v1/music/artists/{id}` | `{artist, tracks, albums}`: every song the artist is credited on (most played first, then by title) and their albums, newest first |
 | GET | `/v1/music/albums` | `{total, albums}`. `sort`: `title` (default), `added`, `year`, `artist`. `q`, `artist`, `favorite=1`, `singles=1` (also albums only one song of which is there), `limit`, `offset`. |
 | GET | `/v1/music/albums/{id}` | `{album, tracks}` in disc and track order |
-| GET | `/v1/music/search?q=` | `{artists, albums, tracks}`, a few of each. Every word must be found; case and accents do not matter. |
-| GET | `/v1/music/tracks/{id}/lyrics` | `{source, synced, lines: [{ms, text}]}`; 404 when the song has none. Synced lines are in time order (`ms` is when a line starts); unsynced lines all have `ms` 0. |
+| GET | `/v1/music/search?q=` | `{artists, albums, tracks}`, a few of each. Every word must be found; case and accents do not matter. Of `q` (here and on the lists) the first 200 bytes and 8 words are looked for. |
+| GET | `/v1/music/tracks/{id}/lyrics` | `{source, synced, lines: [{ms, text}]}`; 404 when the song has none. At most 5000 lines and 256 KB of words, a line at most 32 times (what is past that is left out). Synced lines are in time order (`ms` is when a line starts); unsynced lines all have `ms` 0. |
 | GET | `/v1/music/tracks/{id}/waveform` | `{levels: [...]}`: the song's shape, 400 levels from 0 to 255 from its start to its end, for a seek bar drawn as the song. Read from the file the first time it is asked for (a fraction of a second: ffmpeg gives the level of each stretch) and kept under the file's size and time. The loudest stretch is 255 and silence 0; between them the song's own range is spread out (its quiet level is drawn at a quarter of the height), since most music is mastered within a few dB and in proportion every song would be a block. 404 when the file gives none. |
 | GET | `/v1/music/art/{hash}` | the picture. `?w=<px>` resizes (never enlarges) to one of the fixed widths posters use. The address names the picture's bytes, so it is sent `immutable`: keep it for good. |
 
@@ -206,13 +206,13 @@ A profile's own. Another profile's playlist is `404`, as one that does not exist
 | Method | Path | Result |
 |---|---|---|
 | GET | `/v1/music/playlists` | `{playlists}`, the one changed last first |
-| POST | `/v1/music/playlists` | `{name, trackIds}` -> 201, the playlist. `trackIds` is optional (the songs it starts with, in that order). A name is at most 120 characters; one that is empty is 400. |
+| POST | `/v1/music/playlists` | `{name, trackIds}` -> 201, the playlist. `trackIds` is optional (the songs it starts with, in that order). A name is at most 120 characters; one that is empty is 400. A profile has at most 500 playlists (400 past that). |
 | GET | `/v1/music/playlists/{id}` | `{playlist, tracks}`: its entries in its order. Songs whose files are gone are left out, and come back with their file. |
 | PATCH | `/v1/music/playlists/{id}` | `{name}` -> the playlist |
 | DELETE | `/v1/music/playlists/{id}` | 204. The songs stay. |
 | POST | `/v1/music/playlists/{id}/tracks` | `{trackIds}` -> the playlist. Added at the end, in that order; a song already there is added again. A playlist holds at most 10 000 entries (400 past that). |
-| POST | `/v1/music/playlists/{id}/remove` | `{entryIds}` -> 204. Entries that are not in the list are ignored. |
-| PUT | `/v1/music/playlists/{id}/order` | `{entryIds}` -> 204: the list in its new order. Entries not named keep their order, after the named ones. |
+| POST | `/v1/music/playlists/{id}/remove` | `{entryIds}` -> the playlist. Entries that are not in the list are ignored. |
+| PUT | `/v1/music/playlists/{id}/order` | `{entryIds}` -> the playlist: the list in its new order. Entries not named keep their order, after the named ones. |
 
 A song whose file is replaced by another copy of the same song stays in its playlists.
 

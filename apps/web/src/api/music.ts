@@ -208,7 +208,10 @@ export const music = {
   orderPlaylist: (id: string, entryIds: number[]) => call.put<MusicPlaylist>('/v1/music/playlists/' + encodeURIComponent(id) + '/order', { entryIds }),
   /** A cover's address, or null when there is no picture. Its content never changes. */
   artUrl: (hash: string | undefined, widthPx?: number): string | null => {
-    if (!hash) return null
+    // A picture's name is letters and digits (the server's is 40 of them). It goes into
+    // addresses and into a style as it is, so anything else is no picture: a name with
+    // a bracket and a comma in it would be two pictures in a style, one of them anywhere.
+    if (!hash || !/^[0-9A-Za-z_-]{1,128}$/.test(hash)) return null
     return '/v1/music/art/' + hash + (widthPx && widthPx > 0 ? '?w=' + Math.round(widthPx) : '')
   },
 
@@ -255,7 +258,8 @@ const CODEC_NAMES: Record<string, string> = {
 export function codecName(t: Pick<MusicTrack, 'codec' | 'container'>): string {
   if (t.codec.startsWith('pcm_')) return t.container.toUpperCase()
   if (t.codec.startsWith('dsd_')) return 'DSD'
-  return CODEC_NAMES[t.codec] ?? t.codec.toUpperCase()
+  // Its own entry only: "constructor" or "__proto__" as a codec's name finds what every object has.
+  return Object.prototype.hasOwnProperty.call(CODEC_NAMES, t.codec) ? CODEC_NAMES[t.codec] : String(t.codec).toUpperCase()
 }
 
 /** kHz without a needless decimal: 44100 -> "44.1", 96000 -> "96". */

@@ -109,7 +109,7 @@ func waveLevels(ctx context.Context, ff *ffmpeg.FFmpeg, path string, bucket int)
 		if v, ok := parseWaveLevel(line); ok && len(out) < 64*WaveBuckets {
 			out = append(out, v)
 		}
-	}, "-hide_banner", "-nostats", "-v", "error", "-i", path, "-map", "0:a:0", "-af", filter, "-f", "null", "-")
+	}, append(append([]string{"-hide_banner", "-nostats", "-v", "error"}, songInput(path)...), "-map", "0:a:0", "-af", filter, "-f", "null", "-")...)
 	if err != nil {
 		return nil, err
 	}

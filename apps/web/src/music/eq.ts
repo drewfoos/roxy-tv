@@ -166,6 +166,16 @@ export function safePreamp(filters: EqFilter[], rate = 48000): number {
   return -Math.ceil(peakDb(filters, rate) * 10) / 10 || 0
 }
 
+/**
+ * A preamp somebody gave (in a pasted setting, or kept from one): never more than leaves
+ * room for what the filters add. The equalizer comes after the volume control, so a
+ * setting that said "Preamp: 30 dB" with a filter of +30 was sixty decibels over
+ * whatever the volume was set to, the moment it was used.
+ */
+export function boundedPreamp(given: number, filters: EqFilter[], rate = 48000): number {
+  return Math.max(-30, Math.min(given, safePreamp(filters, rate)))
+}
+
 /** A setting read from a preference kept by an earlier visit (anything else: off). */
 export function readEq(v: unknown): EqSetting {
   if (!v || typeof v !== 'object') return EQ_OFF
@@ -175,6 +185,6 @@ export function readEq(v: unknown): EqSetting {
     .slice(0, EQ_MAX_FILTERS)
     .map((f) => ({ type: f.type, hz: f.hz, gain: f.gain, q: f.q }))
   if (!filters.length) return EQ_OFF
-  const preamp = typeof s.preamp === 'number' && Number.isFinite(s.preamp) ? Math.max(-30, Math.min(30, s.preamp)) : safePreamp(filters)
+  const preamp = typeof s.preamp === 'number' && Number.isFinite(s.preamp) ? boundedPreamp(s.preamp, filters) : safePreamp(filters)
   return { on: s.on === true, preset: typeof s.preset === 'string' ? s.preset : 'custom', preamp, filters, ...(typeof s.name === 'string' && s.name ? { name: s.name.slice(0, 80) } : {}) }
 }

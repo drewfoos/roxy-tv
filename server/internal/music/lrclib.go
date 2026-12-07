@@ -257,6 +257,10 @@ func (s *Service) FindLyrics(ctx context.Context) (int, error) {
 		}
 		failed = 0
 		asked++
+		// Lyrics as long as no lyrics file may be are not kept (the answer may be twice that).
+		if ok && len(text) > maxLyricsFile {
+			ok = false
+		}
 		if !ok {
 			text = ""
 		} else {

@@ -8,7 +8,7 @@ import { session } from '../api/session'
 import { clearAsyncCache } from '../hooks/useAsync'
 import { FakeAudio } from '../music/fakeAudio'
 import { musicPrefs } from '../music/prefs'
-import { currentTrack, player, resetPlayerForTests } from '../music/player'
+import { currentTrack, player, resetPlayerForTests, restorePlayer } from '../music/player'
 import { toast } from '../music/toast'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -52,6 +52,8 @@ let server: {
   refuse: (method: string, url: string) => boolean
   /** Answers held back until let go (to look at the page while a change is on its way). */
   hold: ((go: () => void) => void) | null
+  /** The same for the reading of a kept queue (the songs asked for by their ids). */
+  holdIds: ((go: () => void) => void) | null
 }
 const listed = () => server.playlists.map((p) => ({ id: p.id, name: p.name, trackCount: p.entries.length, durationMs: 0, art: [], createdAt: '', updatedAt: '' }))
 
@@ -161,6 +163,7 @@ beforeEach(() => {
     calls: [],
     refuse: () => false,
     hold: null,
+    holdIds: null,
   }
   FakeAudio.made = []
   FakeAudio.broken = false
@@ -178,7 +181,7 @@ beforeEach(() => {
         const a = server.refuse(method, url) ? { status: 500, body: { error: 'no' } } : answer(method, url, body)
         return { ok: a.status < 400, status: a.status, headers: { get: () => 'application/json' }, json: async () => a.body, text: async () => (a.body == null ? '' : JSON.stringify(a.body)) }
       }
-      const hold = method !== 'GET' ? server.hold : null
+      const hold = method !== 'GET' ? server.hold : url.includes('ids=') ? server.holdIds : null
       return hold ? new Promise((resolve) => hold(() => resolve(act()))) : Promise.resolve(act())
     }),
   )
@@ -529,6 +532,25 @@ describe("a song's own address", () => {
     expect(currentTrack()!.id).toBe('x')
     expect(player.get().playing).toBe(false)
     expect(opened).toBe(1)
+  })
+
+  it('waits for the queue kept from the last visit: a link that answers first does not cost it', async () => {
+    // The last visit left a queue of two (the stand-in server holds a and b), paused on b.
+    localStorage.setItem('roxy.music.p', JSON.stringify({ ids: ['a', 'b'], index: 1, position: 0, shuffle: false, repeat: 'off', volume: 1, muted: false }))
+    let letGo: (() => void) | null = null
+    server.holdIds = (go) => { letGo = go }
+    const coming = restorePlayer() // as the page's first drawing asks for it
+    await open('/music/song/x')
+    await settle()
+    // The song has answered, the kept queue has not: nothing is touched yet (a queue of the one song was saved over the kept one).
+    expect(player.get().queue.index).toBe(-1)
+    expect(JSON.parse(localStorage.getItem('roxy.music.p')!).ids).toEqual(['a', 'b'])
+    await act(async () => { letGo!(); await coming })
+    await settle()
+    // The kept queue is back, and the song of the link is in it after the one that was current.
+    expect(player.get().queue.tracks.map((t) => t.id)).toEqual(['a', 'b', 'x'])
+    expect(currentTrack()!.id).toBe('x')
+    expect(player.get().playing).toBe(false)
   })
 
   it('puts a song the queue does not hold after the one that was current', async () => {

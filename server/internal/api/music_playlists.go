@@ -69,6 +69,14 @@ func (s *Server) musicCreatePlaylist(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	list, err := s.store.CreateMusicPlaylist(r.Context(), p.ScopeID, name, b.TrackIDs)
+	if errors.Is(err, store.ErrTooManyPlaylists) {
+		writeError(w, 400, "that is as many playlists as a profile has ("+strconv.Itoa(store.MaxPlaylists)+"); delete one first")
+		return
+	}
+	if errors.Is(err, store.ErrPlaylistFull) {
+		writeError(w, 400, "that is more songs than a playlist holds ("+strconv.Itoa(store.MaxPlaylistEntries)+")")
+		return
+	}
 	if err != nil {
 		writeError(w, 500, err.Error())
 		return

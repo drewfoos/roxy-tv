@@ -11,10 +11,14 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/roxy-media/roxy/server/internal/auth"
 	"github.com/roxy-media/roxy/server/internal/config"
+	"github.com/roxy-media/roxy/server/internal/imaging"
 	"github.com/roxy-media/roxy/server/internal/library"
 	"github.com/roxy-media/roxy/server/internal/model"
 	"github.com/roxy-media/roxy/server/internal/music"
@@ -41,6 +45,32 @@ func queryInt(r *http.Request, name string, def int) int {
 		return def
 	}
 	return n
+}
+
+// What a search may be: its length and how many words of it are looked for. Every word
+// is one more pass over every song (and artist, and album), and a thousand of them were
+// an error from the database; nobody types more than a title and a name.
+const (
+	maxSearchLen   = 200
+	maxSearchWords = 8
+)
+
+// musicQuery is what a request searches for (?q=), as it is looked for: without case or
+// accents, its first maxSearchLen bytes and its first maxSearchWords words.
+func musicQuery(r *http.Request) string {
+	q := r.URL.Query().Get("q")
+	if len(q) > maxSearchLen {
+		cut := maxSearchLen
+		for cut > 0 && !utf8.RuneStart(q[cut]) {
+			cut--
+		}
+		q = q[:cut]
+	}
+	words := strings.Fields(music.Fold(q))
+	if len(words) > maxSearchWords {
+		words = words[:maxSearchWords]
+	}
+	return strings.Join(words, " ")
 }
 
 func queryFlag(r *http.Request, name string) bool {
@@ -171,7 +201,7 @@ func (s *Server) musicTracks(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	query := store.MusicTrackQuery{
 		ArtistID: q.Get("artist"), AlbumID: q.Get("album"), Favorite: queryFlag(r, "favorite"), Played: queryFlag(r, "played"),
-		Search: music.Fold(q.Get("q")), Sort: q.Get("sort"),
+		Search: musicQuery(r), Sort: q.Get("sort"),
 		Limit: queryInt(r, "limit", 200), Offset: queryInt(r, "offset", 0),
 	}
 	if query.Limit == 0 || query.Limit > musicPageMax {
@@ -322,7 +352,7 @@ func (s *Server) musicStream(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		converted, err := s.musicTC.File(r.Context(), conversionClient(r), music.Source{TrackID: t.ID, Path: path, Size: t.Size, Mtime: t.Mtime, SampleRate: t.SampleRate, Channels: t.Channels}, f)
+		converted, err := s.musicTC.File(r.Context(), songClient(r), music.Source{TrackID: t.ID, Path: path, Size: t.Size, Mtime: t.Mtime, SampleRate: t.SampleRate, Channels: t.Channels}, f)
 		if err != nil {
 			if r.Context().Err() != nil {
 				return // the player left; a conversion that had begun goes on for the next request
@@ -365,6 +395,18 @@ func (s *Server) musicStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	w.Header().Set("Content-Disposition", contentDisposition("inline", name))
 	http.ServeContent(w, r, name, fi.ModTime(), f)
+}
+
+// songClient names who a song's conversion is for: the person. A video's conversion is
+// counted by device, which is right for one playing at a time; here a person's share of
+// the queue is what is limited, and a person can sign in as many devices as they like:
+// counted by device, each of them had a share of its own and a few sign-ins filled the
+// queue for everybody.
+func songClient(r *http.Request) string {
+	if p := auth.PrincipalFrom(r.Context()); p != nil && p.UserID != "" {
+		return "user|" + p.UserID
+	}
+	return conversionClient(r)
 }
 
 // audioMime names an audio file's type for a browser's player.
@@ -442,7 +484,7 @@ func (s *Server) musicArtists(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	artists, total, err := s.store.ListMusicArtists(r.Context(), p.ScopeID, store.MusicArtistQuery{
-		Search: music.Fold(r.URL.Query().Get("q")), Guests: queryFlag(r, "guests"), Favorite: queryFlag(r, "favorite"),
+		Search: musicQuery(r), Guests: queryFlag(r, "guests"), Favorite: queryFlag(r, "favorite"),
 		Limit: queryInt(r, "limit", 0), Offset: queryInt(r, "offset", 0),
 	})
 	if err != nil {
@@ -490,7 +532,7 @@ func (s *Server) musicAlbums(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	albums, total, err := s.store.ListMusicAlbums(r.Context(), p.ScopeID, store.MusicAlbumQuery{
-		ArtistID: q.Get("artist"), Search: music.Fold(q.Get("q")), Favorite: queryFlag(r, "favorite"), Singles: queryFlag(r, "singles"),
+		ArtistID: q.Get("artist"), Search: musicQuery(r), Favorite: queryFlag(r, "favorite"), Singles: queryFlag(r, "singles"),
 		Sort: q.Get("sort"), Limit: queryInt(r, "limit", 0), Offset: queryInt(r, "offset", 0),
 	})
 	if err != nil {
@@ -532,7 +574,7 @@ func (s *Server) musicSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	q := music.Fold(r.URL.Query().Get("q"))
+	q := musicQuery(r)
 	if q == "" {
 		writeJSON(w, 200, map[string]any{"artists": []model.MusicArtist{}, "albums": []model.MusicAlbum{}, "tracks": []model.MusicTrack{}})
 		return
@@ -572,19 +614,11 @@ func (s *Server) musicArt(w http.ResponseWriter, r *http.Request) {
 	if width, _ := strconv.Atoi(r.URL.Query().Get("w")); width > 0 {
 		width = snapWidth(width)
 		variant := fmt.Sprintf("%s.w%d.jpg", path, width)
-		fresh := variantFresh(variant, path)
-		if !fresh {
-			// A picture that cannot be made smaller (a file whose header reads as an image
-			// and whose body does not decode: a cover saved with a bad checksum) is sent as
-			// it is: a browser is more forgiving than the decoder here, and one that is not
-			// shows its placeholder.
-			if err := resizeToFile(path, variant, width); err != nil {
-				slog.Debug("music: cover not resized, sent as it is", "hash", hash, "err", err)
-			} else {
-				fresh = true
-			}
-		}
-		if fresh {
+		// A picture that cannot be made smaller (a file whose header reads as an image
+		// and whose body does not decode: a cover saved with a bad checksum), or that is
+		// no larger than what is asked for, is sent as it is: a browser is more forgiving
+		// than the decoder here, and one that is not shows its placeholder.
+		if variantFresh(variant, path) || musicCovers.smaller(r.Context(), path, variant, width) {
 			path = variant
 		}
 	}
@@ -611,6 +645,118 @@ func (s *Server) musicArt(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable") // signed-in only: no shared cache
 	http.ServeContent(w, r, "", fi.ModTime(), f)
 }
+
+// musicCovers makes the smaller copies of cover pictures.
+var musicCovers = newCoverResizer(2)
+
+// coverResizer makes a smaller copy of a picture: each copy once, however many ask for it
+// at the same moment, and only a few pictures at a time. A cover may be 40 megapixels (a
+// few hundred megabytes while it is being made smaller), the pictures of a page are all
+// asked for together, and nothing limits how often they are asked for: before this every
+// request that found no copy read, decoded and resized the picture for itself, and one
+// that could not be decoded was tried again at every request.
+type coverResizer struct {
+	slots chan struct{}
+	mu    sync.Mutex
+	doing map[string]chan struct{} // the copies being made now, by their file
+	asIs  map[string]bool          // copies that are not to be made: no smaller than the picture, or it does not decode
+}
+
+func newCoverResizer(atOnce int) *coverResizer {
+	return &coverResizer{slots: make(chan struct{}, atOnce), doing: map[string]chan struct{}{}, asIs: map[string]bool{}}
+}
+
+// coverMemory is how many pictures-not-to-be-resized are remembered before the list is begun again.
+const coverMemory = 20000
+
+// smaller reports whether variant, a copy of original no wider than width, is there to be
+// sent (made now if need be). False: send the original.
+func (c *coverResizer) smaller(ctx context.Context, original, variant string, width int) bool {
+	for {
+		c.mu.Lock()
+		if c.asIs[variant] {
+			c.mu.Unlock()
+			return false
+		}
+		wait, busy := c.doing[variant]
+		if !busy {
+			wait = make(chan struct{})
+			c.doing[variant] = wait
+			c.mu.Unlock()
+			break
+		}
+		c.mu.Unlock()
+		// Somebody is making this very copy: theirs is waited for.
+		select {
+		case <-wait:
+			if variantFresh(variant, original) {
+				return true
+			}
+		case <-ctx.Done():
+			return false
+		}
+	}
+	made, keep := false, false
+	defer func() {
+		c.mu.Lock()
+		if keep {
+			if len(c.asIs) >= coverMemory {
+				c.asIs = map[string]bool{}
+			}
+			c.asIs[variant] = true
+		}
+		close(c.doing[variant])
+		delete(c.doing, variant)
+		c.mu.Unlock()
+	}()
+	select {
+	case c.slots <- struct{}{}:
+		defer func() { <-c.slots }()
+	case <-ctx.Done():
+		return false
+	}
+	if variantFresh(variant, original) {
+		return true
+	}
+	err := resizeSmaller(original, variant, width)
+	switch {
+	case err == nil:
+		made = true
+	case errors.Is(err, errNoSmaller):
+		keep = true
+	default:
+		keep = true
+		slog.Debug("music: cover not resized, sent as it is", "file", filepath.Base(original), "err", err)
+	}
+	return made
+}
+
+// errNoSmaller: the picture is no wider than the copy asked for.
+var errNoSmaller = errors.New("the picture is no larger than that")
+
+// resizeSmaller is resizeToFile for a copy that is smaller than the picture; a picture no
+// wider than width gets none (a "resized" copy of it was the whole picture encoded again,
+// one more file for each width asked for).
+func resizeSmaller(src, dst string, width int) error {
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	cfg, _, err := imaging.CheckConfig(data) // the header alone: refuses decompression bombs
+	if err != nil {
+		return err
+	}
+	if cfg.Width <= width {
+		return errNoSmaller
+	}
+	if coverResizing != nil {
+		coverResizing()
+	}
+	return resizeToFile(src, dst, width)
+}
+
+// coverResizing, when a test sets it, is called as a picture is about to be decoded.
+var coverResizing func()
 
 // POST|DELETE /v1/music/favorites/{kind}/{id} -> 204. kind is track, album or artist.
 func (s *Server) musicFavorite(w http.ResponseWriter, r *http.Request) {

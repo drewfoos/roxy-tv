@@ -29,6 +29,14 @@ type LyricLine struct {
 // maxLyricsFile: a lyrics file is a few kilobytes; anything much larger is not one.
 const maxLyricsFile = 1 << 20
 
+// What a song's lyrics may come to once read (ParseLyrics): a long song has a few hundred
+// lines and a chorus comes back a handful of times.
+const (
+	maxLyricLines = 5000
+	maxLineMarks  = 32
+	maxLyricsText = 256 << 10
+)
+
 // lyricsExts are the files read as a song's lyrics when they sit beside it under its
 // name ("Song.mp3" + "Song.lrc"), in the order they are preferred.
 var lyricsExts = []string{".lrc", ".txt"}
@@ -164,13 +172,32 @@ func LyricsKind(text, source string) string {
 // file's own offset ("[offset:+250]", milliseconds, positive = earlier) is applied. Text
 // without marks comes back line by line, unsynced. An address left where words should be
 // is left out, and text with nothing sung in it comes back with no lines: not lyrics.
+//
+// What comes back is bounded whatever the text: at most maxLyricLines lines, a line sung
+// at most maxLineMarks times, and maxLyricsText bytes of words in all (the rest is left
+// out). A line is given once for each of its marks, so one line with a hundred thousand
+// marks and half a megabyte of words, a file well inside the size a lyrics file may be,
+// was fifty gigabytes on its way out.
 func ParseLyrics(text, source string) Lyrics {
 	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 	out := Lyrics{Source: source}
 	var synced []LyricLine
 	var plain []string
 	var offset int64
+	words, full := 0, false
+	// room reports whether one more line of this length may be taken, and counts it.
+	room := func(taken int, line string) bool {
+		if taken >= maxLyricLines || words+len(line) > maxLyricsText {
+			full = true
+			return false
+		}
+		words += len(line)
+		return true
+	}
 	for _, raw := range strings.Split(text, "\n") {
+		if full {
+			break
+		}
 		line := strings.TrimSpace(raw)
 		if m := reLrcMeta.FindStringSubmatch(line); m != nil {
 			if strings.EqualFold(m[1], "offset") {
@@ -198,7 +225,9 @@ func ParseLyrics(text, source string) Lyrics {
 					ms = frac
 				}
 			}
-			times = append(times, min*60000+sec*1000+ms)
+			if len(times) < maxLineMarks {
+				times = append(times, min*60000+sec*1000+ms)
+			}
 			line = strings.TrimSpace(line[len(m[0]):])
 		}
 		line = strings.TrimSpace(reLrcWord.ReplaceAllString(line, ""))
@@ -206,10 +235,15 @@ func ParseLyrics(text, source string) Lyrics {
 			continue
 		}
 		if len(times) == 0 {
-			plain = append(plain, line)
+			if room(len(plain), line) {
+				plain = append(plain, line)
+			}
 			continue
 		}
 		for _, t := range times {
+			if !room(len(synced), line) {
+				break
+			}
 			synced = append(synced, LyricLine{Ms: t, Text: line})
 		}
 	}

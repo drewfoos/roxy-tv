@@ -67,9 +67,26 @@ use is a child process, and each is held like this:
 
 - inputs are opened from disk only (`-protocol_whitelist file,pipe`), so a file that is
   really a playlist cannot make the server fetch addresses;
-- every run has a time limit, and its output is capped;
-- the library is mounted read-only, and paths outside the library and the data folder
-  are refused before ffmpeg sees them (symlinks included);
+- a song is read as an audio file and as nothing else (`-format_whitelist`, the kinds
+  the music scan takes). Left to itself ffmpeg decides what a file is by looking inside
+  it, and some of what it knows are scripts that name other files to read: a two-line
+  "song" (`ffconcat version 1.0`, `file data.ub`) was read as a song whose sound is
+  the file `data.ub` taken byte for byte as samples, and with `data.ub` a link to the
+  server's database anybody signed in could ask for that song as FLAC and decode the
+  database out of it. The song's own file passed every check: it is an ordinary file
+  in the music folder. **Films and series are not yet read this way** (their
+  conversions re-encode the sound, which is not a clean copy of a file, but the scan
+  does take such a script for a film);
+- every run has a time limit; what ffprobe says about a file is read up to 8 MB and a
+  picture copied out of a file up to what a cover may be, a conversion's file stops at
+  2 GB, and the output of the runs that are read whole is capped;
+- the library is mounted read-only, and a file is sent only if it is a regular file
+  whose real place is inside a media folder. For songs and lyrics files that is
+  checked of the file that was opened, not of its name a moment before (a name can be
+  swapped for a link in between by somebody who can write in the folder), and a pipe
+  or a device with a file's name is not opened at all;
+- the server's own data folder cannot be made a media folder (nor a folder around it):
+  that would put the database inside the fence;
 - the server, and ffmpeg with it, runs as an ordinary user (`PUID`/`PGID`), and the
   container forbids regaining privileges (`no-new-privileges`).
 
@@ -95,11 +112,32 @@ most a request can cost. They have limits of their own, apart from the API's rat
 - one device has at most half of them (2 transcodes, 4 remuxes): its next one ends its
   oldest (a player has left that one behind), so no device can hold every place;
 - transcode and remux starts are counted per device: 30 at once, then one a second;
-- song conversions wait in a queue of 32, of which one client may hold 6; one that
-  nobody waits for any more is dropped before it starts. Past the limits the answer is
-  `429` with `Retry-After`;
+- song conversions wait in a queue of 32, of which one person may hold 6 (whatever
+  number of devices they are signed in on); one that nobody waits for any more is
+  dropped before it starts. Past the limits the answer is `429` with `Retry-After`;
 - a stream whose player stops reading is ended after ten minutes, or at once when the
   same device asks for its next.
+
+## What a hostile file or request can cost
+
+Music comes from wherever the owner got it, and anybody with an account can ask. The
+limits that keep one file or one caller from taking the server down:
+
+- tags: a title, an artist or an album is kept up to 1000 bytes, lyrics in a tag up to
+  1 MB (a tag can be made hundreds of megabytes long);
+- lyrics: at most 5000 lines, a line sung at most 32 times, 256 KB of words in all (a
+  line comes back once for each time mark in front of it: one line with a hundred
+  thousand marks was fifty gigabytes on its way out);
+- covers: 8000 pixels a side and 40 megapixels at most, read from the header before
+  anything is decoded; smaller copies are made two at a time, each once however many
+  ask together, and a picture that cannot be made smaller is not tried again;
+- a search is looked for by its first 200 bytes and 8 words;
+- a profile has at most 500 playlists of at most 10,000 songs each, and the log of
+  listens keeps a profile's newest 100,000.
+
+What is not limited: files sent as they are have no write deadline (a signed-in client
+that opens many and stops reading holds a connection each), and the errors the database
+gives are passed on in the answer to a signed-in caller.
 
 ## Keeping what Roxy is built from current
 

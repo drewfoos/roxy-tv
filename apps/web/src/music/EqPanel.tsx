@@ -2,7 +2,7 @@
 // short list (the AutoEq project's results), or any AutoEq / Equalizer APO setting pasted
 // in, with a drawing of what it does to the sound.
 import { useMemo, useState } from 'react'
-import { curveFrequencies, filtersDb, parseEq, safePreamp, type EqSetting } from './eq'
+import { boundedPreamp, curveFrequencies, filtersDb, parseEq, safePreamp, type EqSetting } from './eq'
 import { EQ_PRESETS, eqPreset } from './eqPresets'
 import { musicPrefs } from './prefs'
 import { usePrefs } from './usePrefs'
@@ -61,7 +61,7 @@ export function EqSettings({ rate, active, onBack }: { rate: number | null; acti
   const use = () => {
     const read = parseEq(text)
     if (!read) return setProblem('No filters were found in that text. A line of a setting reads like "Filter 1: ON PK Fc 105 Hz Gain -2.7 dB Q 0.70".')
-    musicPrefs.set({ eq: { on: true, preset: 'custom', name: 'Pasted setting', preamp: read.preamp ?? safePreamp(read.filters, at), filters: read.filters } })
+    musicPrefs.set({ eq: { on: true, preset: 'custom', name: 'Pasted setting', preamp: read.preamp == null ? safePreamp(read.filters, at) : boundedPreamp(read.preamp, read.filters, at), filters: read.filters } })
     setText('')
     setProblem('')
     setPasting(false)

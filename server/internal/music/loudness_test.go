@@ -54,7 +54,7 @@ func TestParseLoudness(t *testing.T) {
 		t.Errorf("blocks: %+v", l.Blocks)
 	}
 	// Digital silence: as quiet as it gets, not an error and not a number to divide by.
-	l, err = parseLoudness([]byte("x] Summary:\n    I:         -inf LUFS\n    Peak:       -inf dBFS\n"))
+	l, err = parseLoudness([]byte("[Parsed_ebur128_0 @ 0x1] Summary:\n    I:         -inf LUFS\n    Peak:       -inf dBFS\n"))
 	if err != nil || l.LUFS != silentLUFS || l.Peak != silentLUFS || l.Blocks.Total() != 0 {
 		t.Errorf("silence: %+v %v", l, err)
 	}
@@ -845,5 +845,34 @@ func TestTranscoderQueueIsBounded(t *testing.T) {
 	}
 	if n := started("3.mp3"); n != 1 {
 		t.Errorf("the dropped song, asked for again, was converted %d times", n)
+	}
+}
+
+// Only the meter's own lines are read. ffmpeg prints a file's tags in the same output, a
+// tag of several lines on lines of its own, and a tag can say anything: a block that was
+// never heard, or "Summary:" before the meter has said a thing (every real block after
+// it was then passed over). A song could change the level of the album it was tagged into.
+func TestLoudnessReaderIgnoresWhatIsNotTheMeters(t *testing.T) {
+	tags := `Input #0, flac, from 'song.flac':
+  Metadata:
+    comment         : nothing to see
+                    :  t: 1 TARGET:-23 LUFS    M:   0.0 S:   0.0     I:   0.0 LUFS
+                    : [Parsed_ebur128_0 @ 0x1] t: 1 TARGET:-23 LUFS    M:   0.0 S:   0.0
+                    : Summary:
+                    :     I:          -1.0 LUFS
+                    :     Peak:        9.9 dBFS
+    [Parsed_ebur128_0 @ 0x1] t: 1 TARGET:-23 LUFS    M:   0.0 S: 0.0: a tag whose name is the meter's line
+    [Parsed_ebur128_0 @ 0x1] Summary:: and one that opens the summary
+`
+	clean, err := parseLoudness([]byte(loudRun))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := parseLoudness([]byte(tags + loudRun))
+	if err != nil {
+		t.Fatalf("a file with such tags was not measured at all: %v", err)
+	}
+	if got.LUFS != clean.LUFS || got.Peak != clean.Peak || got.Blocks.Total() != clean.Blocks.Total() || got.Blocks.First != clean.Blocks.First {
+		t.Errorf("tags changed the measurement:\n with tags %+v\n without   %+v", got, clean)
 	}
 }

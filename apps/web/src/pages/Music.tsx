@@ -15,7 +15,7 @@ import { playlistsChanged, usePlaylistsVersion } from '../music/changes'
 import { MoreButton, NameDialog, SongsMenu, useMenu } from '../music/Menus'
 import { AlbumTile, ArtistTile, Cover, Empty, HeartButton, ListSkeleton, PlaylistCover, PlaylistTile, TileSkeleton, TrackList, TrackTile } from '../music/Parts'
 import { openNowPlaying } from '../music/links'
-import { player, type PlayedFrom } from '../music/player'
+import { player, restorePlayer, type PlayedFrom } from '../music/player'
 import { usePlayingFrom } from '../music/usePlayer'
 import { toast } from '../music/toast'
 import '../styles/music.css'
@@ -695,21 +695,31 @@ export function MusicSongPage() {
       return
     }
     if (!found) return
-    const state = player.get()
-    const current = state.queue.tracks[state.queue.index]
-    if (current?.id === found.id) return openNowPlaying()
-    if (state.playing) {
-      // Come back to by the browser's Back, with another song playing by now: nothing is
-      // asked for. Arrived at by a link while something plays: the song is put next.
-      if (how !== 'POP') {
-        player.playNext([found])
-        toast.show(`"${found.title}" plays next`)
+    // The queue kept from the last visit comes back first (it is being read as the page
+    // opens). A song that answered before it was put into an empty queue and saved over
+    // the kept one: opening a song's link could cost the queue of the last visit.
+    let left = false
+    void restorePlayer().then(() => {
+      if (left) return
+      const state = player.get()
+      const current = state.queue.tracks[state.queue.index]
+      if (current?.id === found.id) return openNowPlaying()
+      if (state.playing) {
+        // Come back to by the browser's Back, with another song playing by now: nothing is
+        // asked for. Arrived at by a link while something plays: the song is put next.
+        if (how !== 'POP') {
+          player.playNext([found])
+          toast.show(`"${found.title}" plays next`)
+        }
+        nav('/music', { replace: true })
+        return
       }
-      nav('/music', { replace: true })
-      return
+      player.cue(found)
+      openNowPlaying()
+    })
+    return () => {
+      left = true
     }
-    player.cue(found)
-    openNowPlaying()
   }, [found?.id, missing]) // eslint-disable-line react-hooks/exhaustive-deps
   return <Music />
 }

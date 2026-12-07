@@ -692,10 +692,21 @@ let restoredFor: string | null = null
  * place it was, with the order shuffle will go back to. Songs that are gone from the
  * library are left out. Once per profile.
  */
-export async function restorePlayer(): Promise<void> {
+export function restorePlayer(): Promise<void> {
   const key = storageKey()
-  if (!key || restoredFor === key) return
+  if (!key) return Promise.resolve()
+  // Asked for again while it is under way: the same reading is waited for (a song's
+  // link waits for it before it touches the queue, see pages/Music.tsx).
+  if (restoredFor === key) return restoring ?? Promise.resolve()
   restoredFor = key
+  const mine = (restoring = restore(key).finally(() => {
+    if (restoring === mine) restoring = null
+  }))
+  return mine
+}
+let restoring: Promise<void> | null = null
+
+async function restore(key: string): Promise<void> {
   void sendPlays()
   const saved = readSaved()
   if (!saved) return
@@ -745,7 +756,10 @@ session.subscribe(() => {
   engine.clear()
   prepared = null
   restoredFor = null
-  state = { ...state, queue: emptyQueue, playing: false, waiting: false, error: null, stream: null }
+  restoring = null
+  // What it was started from goes with the queue: left behind, the profile before's
+  // album showed as the one playing to the next profile, and was saved as theirs.
+  state = { ...state, queue: emptyQueue, playing: false, waiting: false, error: null, stream: null, from: null }
   stateListeners.forEach((l) => l())
   setProgress({ position: 0, duration: 0 })
   mediaTrack(null)
@@ -765,6 +779,7 @@ export function resetPlayerForTests() {
   prepared = null
   savedAtPosition = 0
   restoredFor = null
+  restoring = null
   sending = false
   owner = session.get()?.profileId ?? null
   state = fresh()
