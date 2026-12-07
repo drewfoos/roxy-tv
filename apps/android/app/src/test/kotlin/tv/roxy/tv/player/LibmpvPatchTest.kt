@@ -55,6 +55,17 @@ class LibmpvPatchTest {
         assertTrue("the recipe asks for it", File("../tools/libmpv-patches/recipe.patch").readText().contains("+\t--enable-muxer=spdif"))
     }
 
+    // mpv/0002: a television whose audio system has no output for IEC 61937 (the only form
+    // mpv's Android sound output knew) but has them for Dolby Digital and DTS frames as they
+    // are. The output takes the frames out of their bursts again and writes them to a track
+    // of the format's own encoding. Without it nothing reaches such a television's soundbar
+    // untouched.
+    @Test fun theSoundOutputCanSendFramesAsTheyAre() {
+        assertEquals("libmpv.so with the option", abis, abis.filter { bytes("jni/$it/libmpv.so").has("raw-passthrough") })
+        val mpv = File(player, "MpvPlayer.kt").readText()
+        assertTrue("the player asks for it by the option's name", mpv.contains("opt(\"audiotrack-raw-passthrough\", \"yes\")"))
+    }
+
     // The surface is the page's: mpv must have let go of it before it is destroyed, also
     // when the player goes first (its teardown runs on another thread).
     @Test fun theSubtitleSurfaceIsLetGoBeforeItIsDestroyed() {
@@ -78,6 +89,7 @@ class LibmpvPatchTest {
     @Test fun everyPatchInTheToolsFolderIsNamedHere() {
         val patches = File("../tools/libmpv-patches").walkTopDown().filter { it.extension == "patch" }.map { it.name }.toSet()
         // A new patch gets a check of its own above, then its name here.
-        assertEquals(setOf("recipe.patch", "wrapper.patch", "0001-mediacodec-end-of-stream.patch", "0001-mediacodec-embed-subtitle-surface.patch"), patches)
+        assertEquals(setOf("recipe.patch", "wrapper.patch", "0001-mediacodec-end-of-stream.patch", "0001-mediacodec-embed-subtitle-surface.patch",
+            "0002-audiotrack-raw-passthrough.patch"), patches)
     }
 }

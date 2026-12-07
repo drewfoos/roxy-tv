@@ -1,7 +1,7 @@
 # Building libmpv-roxy (custom libmpv-android AAR)
 
-Output: `app/libs/libmpv-roxy-1.0.0-pl7.387-p5.aar` (22,733,107 bytes,
-sha256 `48D131E019E4EDE396340AD6090DF8144FAFFD3B8649A99EE5EEC97ACAAD52D6`, built 2026-12-07 in the
+Output: `app/libs/libmpv-roxy-1.0.0-pl7.387-p6.aar` (22,735,463 bytes,
+sha256 `1631CE9805DC127026C536E2A1DED3DD7BB7606A084874F48AB19DBC81F595B3`, built 2026-12-07 in the
 container, see "Environment"), with Roxy's patches (see "Patches"). Earlier ones are listed under
 "History" at the end.
 
@@ -28,6 +28,7 @@ build (the build resets the sources and applies the files).
 |-------|---------------|
 | `ffmpeg/0001-mediacodec-end-of-stream.patch` | FFmpeg's MediaCodec decoder answered "send more" (EAGAIN) after the last packet when a dequeue brought something other than a frame. mpv hands the end of its input over once, so it then waited for ever: the video never ended. Seen on the TCL Google TV (MediaTek `c2.mtk.hevc.decoder`), which reports an output format change with the last frame of an HDR stream: the film froze on its last picture, never closed, and a seek into its last seconds spun for good. Same code in FFmpeg master on 2026-11-23 (not fixed upstream). |
 | `mpv/0001-mediacodec-embed-subtitle-surface.patch` | `vo=mediacodec_embed` (the decoder fills the surface itself: what native HDR uses) could show no subtitles. With `--android-osd-wid=<Surface>` it draws mpv's own subtitles, of every kind mpv can show (text, styled with the file's fonts, pictures), on a second surface laid over the video's: the way `vo_dmabuf_wayland` does it (`osd_render` + `mp_draw_sub_overlay`), written to the surface's buffers with `ANativeWindow_lock`. A buffer is drawn only when the subtitles changed, and then whole (cleared, then the rectangles with something in them): nothing is assumed of what the surface's buffers hold. A surface that is not RGBA is refused before it is locked (a locked buffer can only be given back by showing it). The option is told to the VO at once and waited for, so the surface given before can be released when the set returns. Two small changes outside the VO: a redraw reaches a VO that keeps no frame but has such a layer (`VO_CAP_OSD_LAYER`; subtitles switched while paused), and a track switched on while paused is drawn when its packets arrive, not only when playback goes on. |
+| `mpv/0002-audiotrack-raw-passthrough.patch` | mpv's Android sound output (`ao_audiotrack`) could pass compressed sound through in one form only: an IEC 61937 stream. A television's audio system often has no output for that, only outputs for the formats' own frames (they are what its own apps use), and refuses the stream when it is opened (AudioFlinger -38); mpv's way back to decoding then stalls (also on a desktop, 0.41 and 0.42). With `--audiotrack-raw-passthrough=yes`, AC-3 and DTS go to a track of `ENCODING_AC3` / `ENCODING_DTS` as their own frames: each is taken out of the burst mpv's spdif "decoder" made (its length is in the burst's header; the muxer swapped each pair of its bytes) and written whole. The track is asked for with a 5.1 mask, then a stereo one. Such a track plays once it is full, so the frames are written as fast as it takes them until the playback head moves; from then on what is written ahead is bound by time (0.4 s), because a frame's size goes with its bitrate and the track's size is in bytes. Position is the playback head's, as for IEC 61937. mpv is still told the format is `spdif-ac3` / `spdif-dts`, so nothing outside the output changes. The rule is checked against FFmpeg's own muxer by `tools/check-raw-passthrough.py`. Other formats (E-AC3, TrueHD, DTS-HD) are not sent this way. |
 | `wrapper.patch` | `MPVLib.attachOsdSurface(Surface)` / `detachOsdSurface()`: hand that surface to mpv and take it back (they set `android-osd-wid`). The reference to the surface given before is dropped only once mpv has taken the new value; when the set fails, the old one is kept and the new one dropped. |
 
 Everything else stays at the 1.0.0 pins: mpv 0.41.0, FFmpeg 8.1, dav1d 1.5.3, fontconfig 2.17.1, harfbuzz 14.1.0,
@@ -131,7 +132,7 @@ plus ~5 min of downloads.
 ## Copy to the app and verify
 ```powershell
 Copy-Item \wsl.localhost\<distro>\home\<you>\build\libmpv-android\libmpv\build\outputs\aar\libmpv-release.aar `
-  <repo>\apps\android\app\libs\libmpv-roxy-1.0.0-pl7.387-p5.aar
+  <repo>\apps\android\app\libs\libmpv-roxy-1.0.0-pl7.387-p6.aar
 ```
 ```sh
 unzip -q libmpv-release.aar -d x
@@ -173,3 +174,9 @@ more.
   both, then `./build.sh -n`), `libmpv.so`, `libplayer.so` and `classes.jar` are p4's byte for byte.
   App 0.6.67. Found when an episode with a Dolby Digital track would not start on a television
   with a soundbar: every library before this one could pass nothing through.
+- 2026-12-07, `...-p6.aar` (22,735,463 bytes, sha256
+  `1631CE9805DC127026C536E2A1DED3DD7BB7606A084874F48AB19DBC81F595B3`): mpv/0002, raw passthrough
+  (`./build.sh --arch <abi> -n mpv` for both, then `./build.sh -n`). App 0.6.68. On the television:
+  a track of AC-3 with a 5.1 mask on its "offload output", to the soundbar on HDMI ARC; pause, resume
+  and seeks restart it. Its first cut bound what was written ahead from the start and the track never
+  began to play (it was never full).

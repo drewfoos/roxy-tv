@@ -20,10 +20,11 @@ object AudioPassthrough {
     /** [mpv] is the name `audio-spdif` takes. */
     data class Format(val mpv: String, val label: String, val encoding: Int, val channelMask: Int)
 
-    // Only what mpv's audiotrack output can pass through: it wraps every format as IEC 61937
-    // on a stereo channel mask at the output's native rate (ao_audiotrack.c in mpv 0.41).
-    // E-AC3 needs a 192 kHz carrier and TrueHD / DTS-HD MA an 8-channel HBR link, which it
-    // does not set up; they are decoded here.
+    // Only what mpv's audiotrack output can pass through. As an IEC 61937 stream it wraps
+    // every format on a stereo channel mask at the output's native rate (ao_audiotrack.c in
+    // mpv 0.41): E-AC3 needs a 192 kHz carrier and TrueHD / DTS-HD MA an 8-channel HBR link,
+    // which it does not set up. As the format's own frames (Roxy's patch to it, for devices
+    // with no IEC 61937 output) it knows these two. Everything else is decoded here.
     internal val candidates = listOf(
         Format("ac3", "Dolby Digital", AudioFormat.ENCODING_AC3, AudioFormat.CHANNEL_OUT_5POINT1),
         Format("dts", "DTS", AudioFormat.ENCODING_DTS, AudioFormat.CHANNEL_OUT_5POINT1),
@@ -33,23 +34,31 @@ object AudioPassthrough {
      * What the sound outputs were found to be. [soundbar]: an HDMI sound output is there;
      * [carrier]: the device takes an IEC 61937 stream on it; [formats]: what is passed through.
      */
-    data class Found(val soundbar: Boolean, val carrier: Boolean, val formats: List<Format>)
+    data class Found(val soundbar: Boolean, val carrier: Boolean, val formats: List<Format>) {
+        /**
+         * The formats go out as their own frames, not as an IEC 61937 stream: the device
+         * has no output for one. A television whose audio system has outputs for raw Dolby
+         * Digital and DTS only (they are what its own apps use) refuses the stream when it
+         * is opened (AudioFlinger -38).
+         */
+        val raw: Boolean get() = !carrier && formats.isNotEmpty()
+    }
 
     /**
      * The formats to pass through. [advertised]: the encodings the HDMI outputs list (what
      * the soundbar's EDID says; empty = not reported). [carrier]: the device takes an
-     * IEC 61937 stream, which is the only form the player sends. [direct] asks the audio
-     * system about one format, for when nothing is advertised.
+     * IEC 61937 stream. [direct]: the audio system says a track of the format's own frames
+     * can be opened.
      *
-     * Without [carrier] nothing can be passed through, whatever the soundbar takes: a
-     * television whose audio system has outputs for raw Dolby Digital and DTS only (they
-     * are what its own apps use) refuses the player's stream when it is opened.
+     * A format is passed through when the soundbar takes it (it is advertised; with
+     * nothing advertised, the audio system's word stands in) and there is a way to send
+     * it: the IEC 61937 stream, or else its own frames.
      */
-    internal fun passable(advertised: Set<Int>, carrier: Boolean, direct: (Format) -> Boolean): List<Format> = when {
-        !carrier -> emptyList()
-        advertised.isNotEmpty() -> candidates.filter { it.encoding in advertised }
-        else -> candidates.filter(direct)
-    }
+    internal fun passable(advertised: Set<Int>, carrier: Boolean, direct: (Format) -> Boolean): List<Format> =
+        candidates.filter { f ->
+            val taken = if (advertised.isNotEmpty()) f.encoding in advertised else direct(f)
+            taken && (carrier || direct(f))
+        }
 
     private val hdmiTypes: Set<Int> = buildSet {
         add(AudioDeviceInfo.TYPE_HDMI)
@@ -80,23 +89,31 @@ object AudioPassthrough {
             }.getOrDefault(false)
         // The stream the player opens: IEC 61937, stereo mask, 48 kHz.
         val carrier = AudioFormat.ENCODING_IEC61937 in advertised || direct(AudioFormat.ENCODING_IEC61937, AudioFormat.CHANNEL_OUT_STEREO)
-        val found = passable(advertised, carrier) { direct(it.encoding, it.channelMask) }
-        Timber.i("audio passthrough: hdmi=%s advertised=%s iec61937=%s -> %s", hdmi.map { it.type }, advertised, carrier, found.map { it.mpv })
-        return Found(soundbar = true, carrier = carrier, formats = found)
+        // A track of the format's own frames: asked with the 5.1 mask and the stereo one,
+        // as the player's sound output tries them.
+        val raw = candidates.filter { direct(it.encoding, it.channelMask) || direct(it.encoding, AudioFormat.CHANNEL_OUT_STEREO) }
+        val found = Found(soundbar = true, carrier = carrier, formats = passable(advertised, carrier) { it in raw })
+        Timber.i("audio passthrough: hdmi=%s advertised=%s iec61937=%s raw=%s -> %s%s", hdmi.map { it.type }, advertised, carrier,
+            raw.map { it.mpv }, found.formats.map { it.mpv }, if (found.raw) " as raw frames" else "")
+        return found
     }
 
     /**
-     * Which sound output this is (the HDMI devices' names and advertised encodings): a
-     * passthrough failure is remembered per output, so a new soundbar starts clean.
+     * Which sound output this is (the HDMI devices' names and advertised encodings) and
+     * how it is sent to ([raw]): a passthrough failure is remembered per output and per
+     * way of sending, so a new soundbar starts clean, and so does the other way.
      */
-    fun outputKey(context: Context): String {
+    fun outputKey(context: Context, raw: Boolean): String {
         val am = context.getSystemService(AudioManager::class.java) ?: return ""
         return am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter { it.type in hdmiTypes }
-            .joinToString(";") { d -> "${d.type}:${d.productName}:${d.encodings.sorted().joinToString(",")}" }
+            .joinToString(";") { d -> "${d.type}:${d.productName}:${d.encodings.sorted().joinToString(",")}" } + outputKeyEnd(raw)
     }
 
-    /** The formats to pass through for a [setting] ("auto" | "off"). */
-    fun forSetting(context: Context, setting: String): List<Format> = if (setting == "off") emptyList() else detect(context)
+    internal fun outputKeyEnd(raw: Boolean): String = if (raw) "|raw" else ""
+
+    /** What to pass through, and how, for a [setting] ("auto" | "off"). */
+    fun forSetting(context: Context, setting: String): Found =
+        if (setting == "off") Found(soundbar = false, carrier = false, formats = emptyList()) else look(context)
 
     /** The setting's "Auto" choice, with what it comes to on this device. */
     fun autoLabel(found: Found): String = when {
