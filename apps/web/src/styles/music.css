@@ -154,6 +154,11 @@ body.has-mbar .page--fill { min-height: calc(100vh - var(--mbar-h)); }
 .mgenre:hover, .mgenre:focus-visible { background: var(--surface-high); }
 .mgenre__name { min-width: 0; font-weight: 700; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mgenre__count { flex: none; color: var(--muted); font-size: 13px; }
+/* Several across (not the phone's one a row): the name over the count, so that a long name has the tile's whole width and a second line before it is cut. */
+@media (min-width: 601px) {
+  .mgenre { flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 4px; }
+  .mgenre__name { max-width: 100%; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+}
 .mgenrehead { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 16px; margin: 0 0 14px; }
 .mgenrehead h2 { margin: 0; font-size: 26px; min-width: 0; overflow-wrap: anywhere; }
 /* An album's genres under its facts: each a way into that genre's list. */
