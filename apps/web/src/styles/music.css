@@ -142,6 +142,24 @@ body.has-mbar .page--fill { min-height: calc(100vh - var(--mbar-h)); }
 .music__count { color: var(--muted); font-size: 14px; }
 .music__sort { height: 36px; padding: 0 10px; background: var(--surface-high); color: #fff; border: 0; border-radius: 6px; font: inherit; font-size: 14px; cursor: pointer; }
 .music__sort:hover { background: #2b2b36; }
+/* Which way round a list runs: the arrow points up for A to Z (and shortest, oldest first), down for the other way. */
+.music__dir { width: 36px; height: 36px; display: inline-grid; place-items: center; background: var(--surface-high); color: #fff; border-radius: 6px; }
+.music__dir:hover { background: #2b2b36; }
+.music__dir svg { transition: transform 180ms var(--ease-out); }
+.music__dir--down svg { transform: rotate(180deg); }
+
+/* Genres: a name and how many songs, as many across as fit. */
+.mgenres { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: 10px; }
+.mgenre { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-width: 0; padding: 14px 16px; background: var(--surface); border-radius: 10px; text-align: left; color: #fff; transition: background 140ms; }
+.mgenre:hover, .mgenre:focus-visible { background: var(--surface-high); }
+.mgenre__name { min-width: 0; font-weight: 700; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mgenre__count { flex: none; color: var(--muted); font-size: 13px; }
+.mgenrehead { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 16px; margin: 0 0 14px; }
+.mgenrehead h2 { margin: 0; font-size: 26px; min-width: 0; overflow-wrap: anywhere; }
+/* An album's genres under its facts: each a way into that genre's list. */
+.mtags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.mtag { padding: 4px 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); color: var(--muted); font-size: 12px; font-weight: 600; }
+.mtag:hover, .mtag:focus-visible { background: rgba(255, 255, 255, 0.16); color: #fff; }
 .music .btn { transition: background-color 140ms, transform 140ms var(--ease-out), box-shadow 140ms; }
 .music .btn:hover { transform: translateY(-1px); }
 .music .btn:active { transform: scale(0.97); }
