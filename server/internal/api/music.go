@@ -397,9 +397,9 @@ func (s *Server) musicWaveform(w http.ResponseWriter, r *http.Request) {
 	for i, v := range levels {
 		out[i] = int(v)
 	}
-	// The file's own: the same for as long as the file is (the client asks once a song).
-	w.Header().Set("Cache-Control", "private, max-age=3600")
-	writeJSON(w, 200, map[string]any{"levels": out})
+	// Kept like the lists, asked about before use: the address names the song, not its
+	// file, and a replaced file's old shape was shown for up to an hour.
+	writeTagged(w, r, map[string]any{"levels": out})
 }
 
 // GET /v1/music/tracks/{id}/lyrics -> {source, synced, lines: [{ms, text}]}; 404 when the
@@ -502,8 +502,16 @@ func (s *Server) sendSong(w http.ResponseWriter, r *http.Request, download bool)
 		name = strings.TrimSuffix(name, filepath.Ext(name)) + "." + f.Ext()
 		// The server's own file, in its own cache.
 		if file, err = os.Open(converted); err != nil {
-			writeError(w, 404, "file missing on disk")
-			return
+			// Taken out of the cache in the moment between being handed over and being
+			// opened: asked for once more (it is made again, or found again).
+			if again, aerr := s.musicTC.File(r.Context(), songClient(r), music.Source{TrackID: t.ID, Path: path, Size: t.Size, Mtime: t.Mtime, SampleRate: t.SampleRate, Channels: t.Channels}, f); aerr == nil {
+				converted = again
+				file, err = os.Open(converted)
+			}
+			if err != nil {
+				writeError(w, 404, "file missing on disk")
+				return
+			}
 		}
 		// What the copy is known by, to a player that asks "the same as before?" or for a
 		// range of what it has part of: the copy's name (the song as its file is, the

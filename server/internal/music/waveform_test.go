@@ -230,3 +230,68 @@ func TestRealWaveform(t *testing.T) {
 		t.Fatalf("junk: %v", err)
 	}
 }
+
+// The reading's time starts when its turn has come; running out of it is not "the file
+// gives nothing" (that is remembered for hours); a file longer than it says is drawn whole.
+func TestWaveTimeAndLongFiles(t *testing.T) {
+	old := waveLimit
+	waveLimit = 150 * time.Millisecond
+	defer func() { waveLimit = old }()
+	slow := true
+	reads := 0
+	w := NewWavesWith(t.TempDir(), func(ctx context.Context, path string, bucket int) ([]float64, error) {
+		reads++
+		if slow {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		return []float64{-10, -20, -30}, nil
+	})
+	// Both places taken for most of the limit: the next song's own reading still has all of it.
+	w.sem <- struct{}{}
+	w.sem <- struct{}{}
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		<-w.sem
+	}()
+	start := time.Now()
+	if _, err := w.Of(context.Background(), "s1", "/f", 1, 1, 1000); err == nil {
+		t.Fatal("a reading that ran out of time gave a shape")
+	}
+	if took := time.Since(start); took < 240*time.Millisecond {
+		t.Errorf("the reading had %v in all: its own time began before its turn", took)
+	}
+	<-w.sem
+	// It ran out of time: that is not remembered, and the next look reads the file.
+	slow = false
+	if out, err := w.Of(context.Background(), "s1", "/f", 1, 1, 1000); err != nil || len(out) != WaveBuckets {
+		t.Errorf("after a reading that ran out of time: %v, %d levels", err, len(out))
+	}
+	if reads != 2 {
+		t.Errorf("reads: %d", reads)
+	}
+}
+
+func TestPairUp(t *testing.T) {
+	inf := math.Inf(-1)
+	got := pairUp([]float64{-10, -10, -20, inf, inf, inf, -5})
+	if len(got) != 4 || math.Abs(got[0]+10) > 1e-9 || math.Abs(got[1]-(-23.0103)) > 1e-3 || !math.IsInf(got[2], -1) || got[3] != -5 {
+		t.Errorf("pairUp: %v", got)
+	}
+	// A file that gives far more levels than reckoned keeps all of them, halved in turn.
+	levels := make([]float64, 0)
+	for i := 0; i < 64*WaveBuckets*3; i++ {
+		v := -40.0
+		if i >= 64*WaveBuckets*2 {
+			v = -6 // the loud last third
+		}
+		levels = append(levels, v)
+		if len(levels) >= 64*WaveBuckets {
+			levels = pairUp(levels)
+		}
+	}
+	shape := shapeWave(levels, WaveBuckets)
+	if shape[len(shape)-1] < 200 || shape[0] > 100 {
+		t.Errorf("the loud end of a long file is not in its shape: first %d, last %d", shape[0], shape[len(shape)-1])
+	}
+}

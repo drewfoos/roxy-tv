@@ -967,3 +967,98 @@ func TestLoudnessReaderIgnoresWhatIsNotTheMeters(t *testing.T) {
 		t.Errorf("tags changed the measurement:\n with tags %+v\n without   %+v", got, clean)
 	}
 }
+
+// A pass in which every song fails is ffmpeg that cannot measure, not a library of bad
+// files: it stops, and no song is charged a try (three such passes gave a whole backlog
+// up for good). One bad file among good ones is still charged.
+func TestLoudnessFailingEverywhereChargesNobody(t *testing.T) {
+	l := newTestLib(t)
+	for i := 0; i < failingLimit+10; i++ {
+		l.put(fmt.Sprintf("A/%02d.mp3", i), song{tags: tags("title", fmt.Sprintf("S%d", i), "artist", "A")}) // no .loud: every measuring fails
+	}
+	l.scan(false)
+	l.svc.MeasureLoudness(l.ctx)
+	var charged int
+	if err := l.st.DB().QueryRowContext(l.ctx, `SELECT COUNT(*) FROM music_tracks WHERE loudness_tries > 0`).Scan(&charged); err != nil {
+		t.Fatal(err)
+	}
+	if charged != 0 {
+		t.Errorf("%d songs were charged a try for ffmpeg that measured nothing", charged)
+	}
+
+	// Bad files among good ones, more of them than the limit: a measured song between two
+	// failures ends the run, so each bad file is charged.
+	mixed := newTestLib(t)
+	for i := 0; i < failingLimit+5; i++ {
+		g := mixed.put(fmt.Sprintf("C/good%02d.mp3", i), song{tags: tags("title", fmt.Sprintf("G%d", i), "artist", "C")})
+		os.WriteFile(g+".loud", loud("-12.0", "-1.0"), 0o644)
+		mixed.put(fmt.Sprintf("C/bad%02d.mp3", i), song{tags: tags("title", fmt.Sprintf("B%d", i), "artist", "C")})
+	}
+	mixed.scan(false)
+	mixed.svc.MeasureLoudness(mixed.ctx)
+	var bad int
+	if err := mixed.st.DB().QueryRowContext(mixed.ctx, `SELECT COUNT(*) FROM music_tracks WHERE loudness_tries = 1`).Scan(&bad); err != nil || bad != failingLimit+5 {
+		t.Errorf("bad files among good ones charged: %d (%v), want %d", bad, err, failingLimit+5)
+	}
+
+	m := newTestLib(t)
+	good := m.put("B/good.mp3", song{tags: tags("title", "Good", "artist", "B")})
+	os.WriteFile(good+".loud", loud("-12.0", "-1.0"), 0o644)
+	m.put("B/bad.mp3", song{tags: tags("title", "Bad", "artist", "B")})
+	m.scan(false)
+	m.svc.MeasureLoudness(m.ctx)
+	var tries int
+	if err := m.st.DB().QueryRowContext(m.ctx, `SELECT loudness_tries FROM music_tracks WHERE title = 'Bad'`).Scan(&tries); err != nil || tries != 1 {
+		t.Errorf("a bad file among good ones: tries %d (%v), want 1", tries, err)
+	}
+}
+
+// An Opus copy made twice is the same bytes (its validator is its name), and a copy that
+// reaches the size limit is a part of the song: not kept, not served.
+func TestConvertedCopiesAreWholeAndTheSame(t *testing.T) {
+	a := AudioFormat{"opus", 96}.args("/in.flac", "/out.ogg", 44100, 2)
+	if !strings.Contains(strings.Join(a, " "), "-fflags +bitexact") {
+		t.Errorf("opus is made without bitexact: %v", a)
+	}
+	l := newTestLib(t)
+	dir := filepath.Join(filepath.Dir(l.root), "data", "cache", "music", "converted")
+	tc := NewTranscoder(l.svc.ff, dir, 1<<20)
+	p := l.put("long.flac", song{tags: tags("title", "Long", "artist", "A")})
+	old := MaxConvertedFile
+	MaxConvertedFile = 5 // the stand-in writes "converted <path>": past five bytes
+	defer func() { MaxConvertedFile = old }()
+	if _, err := tc.File(context.Background(), "", Source{TrackID: "long", Path: p, Size: 10, Mtime: 1, SampleRate: 44100, Channels: 2}, AudioFormat{"opus", 96}); !errors.Is(err, errFFmpegFailed) {
+		t.Errorf("a copy cut off at the size limit: %v", err)
+	}
+	left, _ := filepath.Glob(filepath.Join(dir, "*", "*"))
+	if len(left) != 0 {
+		t.Errorf("kept: %v", left)
+	}
+}
+
+// A song whose kept blocks cannot be read back is measured again, and its album then has
+// its figure (it waited for good: the song was not on the list of what to measure).
+func TestUnreadableBlocksAreMeasuredAgain(t *testing.T) {
+	l := newTestLib(t)
+	a := l.put("A/Album/1.mp3", song{tags: tags("title", "One", "artist", "A", "album", "Album", "track", "1")})
+	b := l.put("A/Album/2.mp3", song{tags: tags("title", "Two", "artist", "A", "album", "Album", "track", "2")})
+	os.WriteFile(a+".loud", loud("-10.0", "-1.0"), 0o644)
+	os.WriteFile(b+".loud", loud("-10.0", "-1.0"), 0o644)
+	l.scan(false)
+	l.svc.MeasureLoudness(l.ctx)
+	if l.track("One").AlbumLoudness == nil {
+		t.Fatal("no album figure to begin with")
+	}
+	if _, err := l.st.DB().ExecContext(l.ctx, `UPDATE music_tracks SET loudness_blocks = x'ff00ff' WHERE title = 'One'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.svc.RefreshAlbumLoudness(l.ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := l.svc.MeasureLoudness(l.ctx); n != 1 || err != nil {
+		t.Errorf("measured again: %d (%v), want the one", n, err)
+	}
+	if got := l.track("Two").AlbumLoudness; got == nil {
+		t.Error("the album has no figure after its song was measured again")
+	}
+}
