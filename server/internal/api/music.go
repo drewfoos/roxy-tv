@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -71,6 +72,44 @@ func musicQuery(r *http.Request) string {
 		words = words[:maxSearchWords]
 	}
 	return strings.Join(words, " ")
+}
+
+// musicDir is ?dir=: "asc" or "desc" turns a sort around; anything else is the sort's own way.
+func musicDir(r *http.Request) string {
+	switch d := r.URL.Query().Get("dir"); d {
+	case "asc", "desc":
+		return d
+	}
+	return ""
+}
+
+// musicGenre is ?genre=, a genre's name (at most what a tag would hold).
+func musicGenre(r *http.Request) string {
+	g := r.URL.Query().Get("genre")
+	if len(g) > maxSearchLen {
+		return ""
+	}
+	return g
+}
+
+// musicSeed is ?seed= for sort=random: the same seed is the same order, so a random list
+// can be read in pages. Without one (or with one that is no number) a new order is drawn,
+// and the answer says which (see withSeed).
+func musicSeed(r *http.Request) int64 {
+	if v := r.URL.Query().Get("seed"); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n >= 0 {
+			return n
+		}
+	}
+	return rand.Int63n(1 << 31)
+}
+
+// withSeed adds the seed to a list sorted at random, for the next page of the same order.
+func withSeed(r *http.Request, seed int64, body map[string]any) map[string]any {
+	if r.URL.Query().Get("sort") == "random" {
+		body["seed"] = seed
+	}
+	return body
 }
 
 func queryFlag(r *http.Request, name string) bool {
@@ -201,7 +240,8 @@ func (s *Server) musicTracks(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	query := store.MusicTrackQuery{
 		ArtistID: q.Get("artist"), AlbumID: q.Get("album"), Favorite: queryFlag(r, "favorite"), Played: queryFlag(r, "played"),
-		Search: musicQuery(r), Sort: q.Get("sort"),
+		Search: musicQuery(r), Sort: q.Get("sort"), Dir: musicDir(r), Seed: musicSeed(r),
+		Genre: musicGenre(r), YearFrom: queryInt(r, "yearFrom", 0), YearTo: queryInt(r, "yearTo", 0),
 		Limit: queryInt(r, "limit", 200), Offset: queryInt(r, "offset", 0),
 	}
 	if query.Limit == 0 || query.Limit > musicPageMax {
@@ -219,7 +259,7 @@ func (s *Server) musicTracks(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"total": total, "tracks": orEmptyTracks(tracks)})
+	writeJSON(w, 200, withSeed(r, query.Seed, map[string]any{"total": total, "tracks": orEmptyTracks(tracks)}))
 }
 
 // musicTrackFromURL finds the track a request names, for the caller's profile.
@@ -335,12 +375,22 @@ func (s *Server) musicLyrics(w http.ResponseWriter, r *http.Request) {
 // audio file as it is, or (with format) converted, both with HTTP ranges. A converted
 // song is made whole before the first byte is sent and kept, so it can be sought in like
 // any file; the first request for it waits for the conversion (a second or two a song).
-func (s *Server) musicStream(w http.ResponseWriter, r *http.Request) {
+func (s *Server) musicStream(w http.ResponseWriter, r *http.Request) { s.sendSong(w, r, false) }
+
+// GET|HEAD /v1/music/tracks/{id}/download[?format=&bitrate=]: the same bytes as the
+// stream (the file as it is, or converted), sent to be kept: as an attachment named for
+// the song ("Artist - Title.flac"), not for the file it happens to be on the server.
+func (s *Server) musicDownload(w http.ResponseWriter, r *http.Request) { s.sendSong(w, r, true) }
+
+func (s *Server) sendSong(w http.ResponseWriter, r *http.Request, download bool) {
 	t, _ := s.musicTrackFromURL(w, r)
 	if t == nil {
 		return
 	}
 	ctype, name := audioMime(t.Container, t.Codec), filepath.Base(t.Path)
+	if download {
+		name = songFileName(t, 0) + filepath.Ext(t.Path)
+	}
 	var file *os.File
 	var validator string  // a converted copy's (see below); the file's own time and size otherwise
 	var changed time.Time // when what is sent last changed
@@ -408,7 +458,11 @@ func (s *Server) musicStream(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("ETag", `"`+validator+`"`)
 	w.Header().Set("Cache-Control", "private, max-age=3600")
-	w.Header().Set("Content-Disposition", contentDisposition("inline", name))
+	if download {
+		w.Header().Set("Content-Disposition", contentDisposition("attachment", name))
+	} else {
+		w.Header().Set("Content-Disposition", contentDisposition("inline", name))
+	}
 	http.ServeContent(w, r, name, changed, f)
 }
 
@@ -498,15 +552,17 @@ func (s *Server) musicArtists(w http.ResponseWriter, r *http.Request) {
 	if p == nil {
 		return
 	}
+	seed := musicSeed(r)
 	artists, total, err := s.store.ListMusicArtists(r.Context(), p.ScopeID, store.MusicArtistQuery{
-		Search: musicQuery(r), Guests: queryFlag(r, "guests"), Favorite: queryFlag(r, "favorite"),
+		Search: musicQuery(r), Guests: queryFlag(r, "guests"), Favorite: queryFlag(r, "favorite"), Genre: musicGenre(r),
+		Sort: r.URL.Query().Get("sort"), Dir: musicDir(r), Seed: seed,
 		Limit: queryInt(r, "limit", 0), Offset: queryInt(r, "offset", 0),
 	})
 	if err != nil {
 		serverError(w, r, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"total": total, "artists": orEmptyArtists(artists)})
+	writeJSON(w, 200, withSeed(r, seed, map[string]any{"total": total, "artists": orEmptyArtists(artists)}))
 }
 
 // GET /v1/music/artists/{id} -> {artist, tracks, albums}: every song the artist is
@@ -546,15 +602,31 @@ func (s *Server) musicAlbums(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
+	seed := musicSeed(r)
 	albums, total, err := s.store.ListMusicAlbums(r.Context(), p.ScopeID, store.MusicAlbumQuery{
 		ArtistID: q.Get("artist"), Search: musicQuery(r), Favorite: queryFlag(r, "favorite"), Singles: queryFlag(r, "singles"),
-		Sort: q.Get("sort"), Limit: queryInt(r, "limit", 0), Offset: queryInt(r, "offset", 0),
+		Genre: musicGenre(r), YearFrom: queryInt(r, "yearFrom", 0), YearTo: queryInt(r, "yearTo", 0),
+		Sort: q.Get("sort"), Dir: musicDir(r), Seed: seed, Limit: queryInt(r, "limit", 0), Offset: queryInt(r, "offset", 0),
 	})
 	if err != nil {
 		serverError(w, r, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"total": total, "albums": orEmptyAlbums(albums)})
+	writeJSON(w, 200, withSeed(r, seed, map[string]any{"total": total, "albums": orEmptyAlbums(albums)}))
+}
+
+// GET /v1/music/genres -> {genres: [{name, trackCount, albumCount}]}, by name: the genres
+// the songs' tags name.
+func (s *Server) musicGenres(w http.ResponseWriter, r *http.Request) {
+	if userFrom(w, r) == nil {
+		return
+	}
+	genres, err := s.store.ListMusicGenres(r.Context())
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"genres": genres})
 }
 
 // GET /v1/music/albums/{id} -> {album, tracks} in disc and track order.

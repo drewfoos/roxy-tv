@@ -29,6 +29,8 @@ export interface MusicTrack {
   disc?: number
   track?: number
   year?: number
+  /** The genres the file's tag names, as it spells them. */
+  genres?: string[]
   durationMs: number
   container: string
   codec: string
@@ -73,6 +75,11 @@ export interface MusicAlbum {
   durationMs: number
   addedAt: string
   favorite: boolean
+  /** Its songs' genres, the one most of them have first. */
+  genres?: string[]
+  /** The profile's listens to its songs, and the last of them. */
+  playCount?: number
+  lastPlayedAt?: string
 }
 
 export interface MusicArtist {
@@ -82,6 +89,17 @@ export interface MusicArtist {
   trackCount: number
   albumCount: number
   favorite: boolean
+  /** The profile's listens to the songs the artist is credited on, and the last of them. */
+  playCount?: number
+  lastPlayedAt?: string
+}
+
+/** A genre the library's songs name ("Hip-Hop" and "hip-hop" are one). */
+export interface MusicGenre {
+  name: string
+  trackCount: number
+  /** Listed albums with a song of it. */
+  albumCount: number
 }
 
 export interface MusicCounts {
@@ -166,16 +184,54 @@ export interface MusicScanStatus {
   loudness?: { measured: number; total: number; measuring: boolean }
 }
 
-export type TrackSort = 'title' | 'artist' | 'album' | 'added' | 'plays' | 'recent' | 'favorited'
+export type TrackSort = 'title' | 'artist' | 'album' | 'added' | 'plays' | 'recent' | 'favorited' | 'duration' | 'year' | 'random'
+export type AlbumSort = 'title' | 'added' | 'year' | 'artist' | 'plays' | 'recent' | 'duration' | 'tracks' | 'favorited' | 'random'
+export type ArtistSort = 'name' | 'plays' | 'recent' | 'tracks' | 'albums' | 'favorited' | 'random'
+
+/** Which way round a sort runs; left out, its own way (names from A, the newest and the most played first). */
+export type SortDir = 'asc' | 'desc'
 
 export interface TracksQuery {
   sort?: TrackSort
+  dir?: SortDir
+  /** For `sort: 'random'`: the same seed is the same order (the answer names the one it drew). */
+  seed?: number
   q?: string
   artist?: string
   album?: string
+  genre?: string
+  yearFrom?: number
+  yearTo?: number
   favorite?: boolean
   played?: boolean
   ids?: string
+  limit?: number
+  offset?: number
+}
+
+export interface AlbumsQuery {
+  q?: string
+  artist?: string
+  genre?: string
+  yearFrom?: number
+  yearTo?: number
+  sort?: AlbumSort
+  dir?: SortDir
+  seed?: number
+  favorite?: boolean
+  singles?: boolean
+  limit?: number
+  offset?: number
+}
+
+export interface ArtistsQuery {
+  q?: string
+  guests?: boolean
+  genre?: string
+  sort?: ArtistSort
+  dir?: SortDir
+  seed?: number
+  favorite?: boolean
   limit?: number
   offset?: number
 }
@@ -207,12 +263,13 @@ export function boundedLyrics(l: Lyrics): Lyrics {
 
 export const music = {
   home: () => get<MusicHome>('/v1/music'),
-  tracks: (p: TracksQuery = {}) => get<{ total: number; tracks: MusicTrack[] }>('/v1/music/tracks' + q({ ...p })),
+  tracks: (p: TracksQuery = {}) => get<{ total: number; tracks: MusicTrack[]; seed?: number }>('/v1/music/tracks' + q({ ...p })),
   track: (id: string) => get<MusicTrack>('/v1/music/tracks/' + encodeURIComponent(id)),
-  artists: (p: { q?: string; guests?: boolean; favorite?: boolean } = {}) => get<{ total: number; artists: MusicArtist[] }>('/v1/music/artists' + q({ ...p })),
+  artists: (p: ArtistsQuery = {}) => get<{ total: number; artists: MusicArtist[]; seed?: number }>('/v1/music/artists' + q({ ...p })),
   artist: (id: string) => get<{ artist: MusicArtist; tracks: MusicTrack[]; albums: MusicAlbum[] }>('/v1/music/artists/' + encodeURIComponent(id)),
-  albums: (p: { q?: string; artist?: string; sort?: 'title' | 'added' | 'year' | 'artist'; favorite?: boolean } = {}) =>
-    get<{ total: number; albums: MusicAlbum[] }>('/v1/music/albums' + q({ ...p })),
+  albums: (p: AlbumsQuery = {}) => get<{ total: number; albums: MusicAlbum[]; seed?: number }>('/v1/music/albums' + q({ ...p })),
+  /** Every genre the songs name, by name. */
+  genres: () => get<{ genres: MusicGenre[] }>('/v1/music/genres').then((r) => r.genres),
   album: (id: string) => get<{ album: MusicAlbum; tracks: MusicTrack[] }>('/v1/music/albums/' + encodeURIComponent(id)),
   search: (query: string) => get<{ artists: MusicArtist[]; albums: MusicAlbum[]; tracks: MusicTrack[] }>('/v1/music/search' + q({ q: query })),
   lyrics: async (id: string) => boundedLyrics(await get<Lyrics>('/v1/music/tracks/' + encodeURIComponent(id) + '/lyrics')),
@@ -227,6 +284,15 @@ export const music = {
   /** The audio file itself, or (with a format) converted: the browser asks for it with its cookie. */
   streamUrl: (id: string, convert?: { format: string; bitrate?: number }) =>
     '/v1/music/tracks/' + encodeURIComponent(id) + '/stream' + (convert ? q({ format: convert.format, bitrate: convert.bitrate || undefined }) : ''),
+
+  /**
+   * Addresses that save instead of playing: a song as a file named for the song, an album
+   * or a playlist as one ZIP of its songs as they are on the server. The browser goes
+   * there itself (music/save.ts), with its cookie.
+   */
+  trackDownloadUrl: (id: string) => '/v1/music/tracks/' + encodeURIComponent(id) + '/download',
+  albumDownloadUrl: (id: string) => '/v1/music/albums/' + encodeURIComponent(id) + '/download',
+  playlistDownloadUrl: (id: string) => '/v1/music/playlists/' + encodeURIComponent(id) + '/download',
 
   // ---- playlists (the profile's own) ----
   playlists: () => get<{ playlists: MusicPlaylist[] }>('/v1/music/playlists'),

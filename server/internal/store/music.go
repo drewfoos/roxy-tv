@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -270,7 +271,39 @@ func (s *Store) SaveMusicTrack(ctx context.Context, t *MusicTrackRow) error {
 			return err
 		}
 	}
+	// Its genres, a row each: what the list of genres and "songs of this genre" go by.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM music_track_genres WHERE track_id = ?`, t.ID); err != nil {
+		return err
+	}
+	for i, g := range t.Genres {
+		key := GenreKey(g)
+		if key == "" {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO music_track_genres (track_id, genre_key, genre, position) VALUES (?, ?, ?, ?)`, t.ID, key, strings.TrimSpace(g), i); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
+}
+
+// GenreKey is what a genre is found and counted by: its name with ASCII letters in lower
+// case and without spaces, hyphens or underscores, so that "Hip-Hop", "hip hop" and
+// "HipHop" are one genre (a library tagged by many hands has all three). Nothing else is
+// folded: "R&B" and "RnB" stay two. (ASCII only, as the database's own lower() is: the
+// rows written when the table was made were keyed by that.)
+func GenreKey(name string) string {
+	b := make([]byte, 0, len(name))
+	for i := 0; i < len(name); i++ {
+		switch c := name[i]; {
+		case c >= 'A' && c <= 'Z':
+			b = append(b, c+'a'-'A')
+		case c == ' ' || c == '-' || c == '_':
+		default:
+			b = append(b, c)
+		}
+	}
+	return strings.TrimSpace(string(b))
 }
 
 func (a *MusicAlbumRow) title() string {
@@ -527,17 +560,84 @@ type MusicTrackQuery struct {
 	Favorite bool
 	Played   bool   // only tracks the profile has played
 	Search   string // folded words, all of which must be found
-	// Sort: "title" (default), "artist", "album" (disc and track order), "added", "plays",
-	// "recent" (last played), "favorited".
-	Sort   string
+	Genre    string // only songs of this genre (any spelling of its name: see GenreKey)
+	// YearFrom, YearTo: only songs of these years (0: no bound). A song with no year is
+	// in no range.
+	YearFrom, YearTo int
+	// Sort: "title" (default), "artist", "album" (by album, then disc and track), "added",
+	// "plays", "recent" (last played), "favorited", "duration", "year", "random".
+	Sort string
+	// Dir turns a sort around: "asc" or "desc". Empty is the sort's own way (titles from
+	// A, the newest, the most played and the latest first).
+	Dir string
+	// Seed makes "random" one order that can be paged through: the same seed, the same order.
+	Seed   int64
 	Limit  int
 	Offset int
+}
+
+// musicOrder is one way to sort: what it goes by, which way round that is by itself,
+// and what settles the order among equals (always the same way round, and ending in an
+// id, so that a list read in pages has every row once).
+type musicOrder struct {
+	keys []string
+	desc bool
+	ties string
+}
+
+// sql writes the ORDER BY. dir ("asc", "desc" or "") turns the keys around; where a key
+// can be unknown (no year, never played) [last] names the unknown ones, which come last
+// whichever way round the rest is.
+func (o musicOrder) sql(dir string, last ...string) string {
+	desc := o.desc
+	switch dir {
+	case "asc":
+		desc = false
+	case "desc":
+		desc = true
+	}
+	var parts []string
+	for _, l := range last {
+		parts = append(parts, `CASE WHEN `+l+` THEN 1 ELSE 0 END`)
+	}
+	for _, k := range o.keys {
+		if desc {
+			k += ` DESC`
+		}
+		parts = append(parts, k)
+	}
+	return strings.Join(append(parts, o.ties), `, `)
+}
+
+// randomOrder is "random" for one seed: an order with no meaning that is the same every
+// time it is asked for with that seed, so it can be read in pages. Ids are made of
+// random letters (a song's) or of a hash (an album's, an artist's); two stretches of an
+// id, taken from where the seed says, sort rows in a way that has nothing to do with
+// their names.
+func randomOrder(idCol string, seed int64) string {
+	if seed < 0 {
+		seed = -seed
+	}
+	a, b := 1+seed%23, 1+(seed/23)%23
+	return fmt.Sprintf(`substr(%s, %d, 7) || substr(%s, %d, 7), %s`, idCol, a, idCol, b, idCol)
+}
+
+var musicTrackOrders = map[string]musicOrder{
+	"title":     {[]string{`t.sort_title`}, false, `ar.sort_name, t.id`},
+	"artist":    {[]string{`ar.sort_name`}, false, `COALESCE(al.sort_title, ''), t.disc, t.track, t.sort_title, t.id`},
+	"album":     {[]string{`COALESCE(al.sort_title, '')`}, false, `COALESCE(t.album_id, ''), t.disc, t.track, t.sort_title, t.id`},
+	"added":     {[]string{`t.added_at`}, true, `COALESCE(al.sort_title, ''), t.disc, t.track, t.id`},
+	"plays":     {[]string{`COALESCE(u.play_count, 0)`, `u.last_played_at`}, true, `t.sort_title, t.id`},
+	"recent":    {[]string{`u.last_played_at`}, true, `t.id`},
+	"favorited": {[]string{`u.favorited_at`}, true, `t.sort_title, t.id`},
+	"duration":  {[]string{`t.duration_ms`}, false, `t.sort_title, t.id`},
+	"year":      {[]string{`t.year`}, true, `COALESCE(al.sort_title, ''), t.disc, t.track, t.sort_title, t.id`},
 }
 
 const musicTrackCols = `t.id, t.title, t.artist, t.artist_id, COALESCE(t.album_id, ''), t.album, t.album_artist, t.disc, t.track, t.year,
 	t.duration_ms, t.container, t.codec, t.bitrate, t.sample_rate, t.bit_depth, t.channels, t.size,
 	CASE WHEN t.art <> '' THEN t.art ELSE COALESCE(al.art, '') END,
-	CASE WHEN t.lyrics <> '' THEN t.lyrics WHEN t.lyrics_online <> '' THEN 'online' ELSE '' END, t.gain_track, t.gain_album, t.added_at, t.path, t.mtime,
+	CASE WHEN t.lyrics <> '' THEN t.lyrics WHEN t.lyrics_online <> '' THEN 'online' ELSE '' END, t.gain_track, t.gain_album, t.added_at, t.path, t.mtime, t.genres,
 	-- A file replaced since it was measured keeps its loudness until it is measured again
 	-- (the same song from another file: the old figure is a far better guess than none).
 	-- Its length it does not keep: a length is taken on trust for what is loaded into
@@ -554,13 +654,16 @@ func scanMusicTrack(rows interface{ Scan(...any) error }) (model.MusicTrack, err
 	var t model.MusicTrack
 	var gt, ga, loud, peak, albumLoud, albumPeak sql.NullFloat64
 	var measured sql.NullInt64
-	var added string
+	var added, genres string
 	var last sql.NullString
 	var fav int
 	if err := rows.Scan(&t.ID, &t.Title, &t.Artist, &t.ArtistID, &t.AlbumID, &t.Album, &t.AlbumArtist, &t.Disc, &t.Track, &t.Year,
 		&t.DurationMs, &t.Container, &t.Codec, &t.Bitrate, &t.SampleRate, &t.BitDepth, &t.Channels, &t.Size,
-		&t.Art, &t.Lyrics, &gt, &ga, &added, &t.Path, &t.Mtime, &loud, &peak, &albumLoud, &albumPeak, &measured, &fav, &t.PlayCount, &last); err != nil {
+		&t.Art, &t.Lyrics, &gt, &ga, &added, &t.Path, &t.Mtime, &genres, &loud, &peak, &albumLoud, &albumPeak, &measured, &fav, &t.PlayCount, &last); err != nil {
 		return t, err
+	}
+	if genres != "" {
+		_ = json.Unmarshal([]byte(genres), &t.Genres) // as the scan wrote it; a list that cannot be read is no genres
 	}
 	if measured.Valid && measured.Int64 > 0 {
 		t.MeasuredMs = &measured.Int64
@@ -622,26 +725,36 @@ func (s *Store) ListMusicTracks(ctx context.Context, scope string, q MusicTrackQ
 		where = append(where, `t.search LIKE ? ESCAPE '\'`)
 		args = append(args, "%"+likeEscape(word)+"%")
 	}
+	if key := GenreKey(q.Genre); key != "" {
+		where = append(where, `t.id IN (SELECT track_id FROM music_track_genres WHERE genre_key = ?)`)
+		args = append(args, key)
+	}
+	if q.YearFrom > 0 {
+		where = append(where, `t.year >= ?`)
+		args = append(args, q.YearFrom)
+	}
+	if q.YearTo > 0 {
+		where = append(where, `t.year BETWEEN 1 AND ?`)
+		args = append(args, q.YearTo)
+	}
 	cond := ` WHERE ` + strings.Join(where, ` AND `)
 
 	var total int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*)`+musicTrackFrom+cond, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	order := `t.sort_title, ar.sort_name, t.id`
-	switch q.Sort {
-	case "artist":
-		order = `ar.sort_name, COALESCE(al.sort_title, ''), t.disc, t.track, t.sort_title, t.id`
-	case "album":
-		order = `t.disc, t.track, t.sort_title, t.id`
-	case "added":
-		order = `t.added_at DESC, COALESCE(al.sort_title, ''), t.disc, t.track, t.id`
-	case "plays":
-		order = `COALESCE(u.play_count, 0) DESC, u.last_played_at DESC, t.sort_title, t.id`
-	case "recent":
-		order = `u.last_played_at DESC, t.id`
-	case "favorited":
-		order = `u.favorited_at DESC, t.sort_title, t.id`
+	var order string
+	switch o, known := musicTrackOrders[q.Sort]; {
+	case q.Sort == "random":
+		order = randomOrder(`t.id`, q.Seed)
+	case q.Sort == "year":
+		order = o.sql(q.Dir, `t.year = 0`)
+	case q.Sort == "favorited":
+		order = o.sql(q.Dir, `u.favorited_at IS NULL`)
+	case known:
+		order = o.sql(q.Dir)
+	default:
+		order = musicTrackOrders["title"].sql(q.Dir)
 	}
 	query := `SELECT ` + musicTrackCols + musicTrackFrom + cond + ` ORDER BY ` + order
 	if q.Limit > 0 {
@@ -756,29 +869,58 @@ type MusicArtistQuery struct {
 	// list is of the artists who lead at least one song.
 	Guests   bool
 	Favorite bool
-	Limit    int
-	Offset   int
+	Genre    string // only artists credited on a song of this genre
+	// Sort: "name" (default), "plays", "recent" (last played), "tracks", "albums",
+	// "favorited", "random". Dir and Seed as for tracks.
+	Sort   string
+	Dir    string
+	Seed   int64
+	Limit  int
+	Offset int
 }
 
-var musicArtistCols = `a.id, a.name, a.art,
-	(SELECT COUNT(*) FROM music_track_artists ta JOIN music_tracks t ON t.id = ta.track_id WHERE ta.artist_id = a.id AND t.missing_since IS NULL),
-	(SELECT COUNT(*) FROM music_albums al WHERE al.artist_id = a.id AND al.track_count >= ` + strconv.Itoa(albumMinTracks) + `),
-	COALESCE(u.is_favorite, 0)`
+const musicArtistTracks = `(SELECT COUNT(*) FROM music_track_artists ta JOIN music_tracks t ON t.id = ta.track_id WHERE ta.artist_id = a.id AND t.missing_since IS NULL)`
 
-const musicArtistFrom = ` FROM music_artists a LEFT JOIN music_user_data u ON u.scope_id = ? AND u.kind = 'artist' AND u.ref_id = a.id`
+var musicArtistAlbums = `(SELECT COUNT(*) FROM music_albums al WHERE al.artist_id = a.id AND al.track_count >= ` + strconv.Itoa(albumMinTracks) + `)`
+
+var musicArtistCols = `a.id, a.name, a.art, ` + musicArtistTracks + `, ` + musicArtistAlbums + `,
+	COALESCE(u.is_favorite, 0), COALESCE(ap.plays, 0), ap.last`
+
+// An artist's listens are those of every song they are credited on, by this profile:
+// added up once for the profile's played songs, not song by song for every artist.
+const musicArtistFrom = ` FROM music_artists a
+	LEFT JOIN (SELECT ta.artist_id AS aid, SUM(pu.play_count) AS plays, MAX(pu.last_played_at) AS last
+		FROM music_user_data pu JOIN music_track_artists ta ON ta.track_id = pu.ref_id
+		JOIN music_tracks pt ON pt.id = pu.ref_id AND pt.missing_since IS NULL
+		WHERE pu.scope_id = ? AND pu.kind = 'track' AND pu.play_count > 0 GROUP BY ta.artist_id) ap ON ap.aid = a.id
+	LEFT JOIN music_user_data u ON u.scope_id = ? AND u.kind = 'artist' AND u.ref_id = a.id`
 
 func scanMusicArtist(rows interface{ Scan(...any) error }) (model.MusicArtist, error) {
 	var a model.MusicArtist
 	var fav int
-	err := rows.Scan(&a.ID, &a.Name, &a.Art, &a.TrackCount, &a.AlbumCount, &fav)
+	var last sql.NullString
+	err := rows.Scan(&a.ID, &a.Name, &a.Art, &a.TrackCount, &a.AlbumCount, &fav, &a.PlayCount, &last)
 	a.Favorite = fav == 1
+	if last.Valid && last.String != "" {
+		lt := ParseTime(last.String)
+		a.LastPlayedAt = &lt
+	}
 	return a, err
+}
+
+var musicArtistOrders = map[string]musicOrder{
+	"name":      {[]string{`a.sort_name`}, false, `a.id`},
+	"plays":     {[]string{`COALESCE(ap.plays, 0)`, `ap.last`}, true, `a.sort_name, a.id`},
+	"recent":    {[]string{`ap.last`}, true, `a.sort_name, a.id`},
+	"tracks":    {[]string{musicArtistTracks}, true, `a.sort_name, a.id`},
+	"albums":    {[]string{musicArtistAlbums}, true, `a.sort_name, a.id`},
+	"favorited": {[]string{`u.favorited_at`}, true, `a.sort_name, a.id`},
 }
 
 // ListMusicArtists lists artists by name, and how many the query chooses in all.
 func (s *Store) ListMusicArtists(ctx context.Context, scope string, q MusicArtistQuery) ([]model.MusicArtist, int, error) {
 	where := []string{}
-	args := []any{scope}
+	args := []any{scope, scope}
 	if q.Guests {
 		where = append(where, `EXISTS (SELECT 1 FROM music_track_artists ta JOIN music_tracks t ON t.id = ta.track_id WHERE ta.artist_id = a.id AND t.missing_since IS NULL)`)
 	} else {
@@ -791,12 +933,30 @@ func (s *Store) ListMusicArtists(ctx context.Context, scope string, q MusicArtis
 		where = append(where, `a.name_key LIKE ? ESCAPE '\'`)
 		args = append(args, "%"+likeEscape(word)+"%")
 	}
+	if key := GenreKey(q.Genre); key != "" {
+		where = append(where, `EXISTS (SELECT 1 FROM music_track_artists ta JOIN music_track_genres g ON g.track_id = ta.track_id
+			JOIN music_tracks t ON t.id = ta.track_id WHERE ta.artist_id = a.id AND g.genre_key = ? AND t.missing_since IS NULL)`)
+		args = append(args, key)
+	}
 	cond := ` WHERE ` + strings.Join(where, ` AND `)
 	var total int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*)`+musicArtistFrom+cond, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	query := `SELECT ` + musicArtistCols + musicArtistFrom + cond + ` ORDER BY a.sort_name, a.id`
+	var order string
+	switch o, known := musicArtistOrders[q.Sort]; {
+	case q.Sort == "random":
+		order = randomOrder(`a.id`, q.Seed)
+	case q.Sort == "recent":
+		order = o.sql(q.Dir, `ap.last IS NULL`)
+	case q.Sort == "favorited":
+		order = o.sql(q.Dir, `u.favorited_at IS NULL`)
+	case known:
+		order = o.sql(q.Dir)
+	default:
+		order = musicArtistOrders["name"].sql(q.Dir)
+	}
+	query := `SELECT ` + musicArtistCols + musicArtistFrom + cond + ` ORDER BY ` + order
 	if q.Limit > 0 {
 		query += ` LIMIT ? OFFSET ?`
 		args = append(args, q.Limit, q.Offset)
@@ -819,7 +979,7 @@ func (s *Store) ListMusicArtists(ctx context.Context, scope string, q MusicArtis
 
 // GetMusicArtist is one artist (nil when there is none).
 func (s *Store) GetMusicArtist(ctx context.Context, scope, id string) (*model.MusicArtist, error) {
-	a, err := scanMusicArtist(s.db.QueryRowContext(ctx, `SELECT `+musicArtistCols+musicArtistFrom+` WHERE a.id = ?`, scope, id))
+	a, err := scanMusicArtist(s.db.QueryRowContext(ctx, `SELECT `+musicArtistCols+musicArtistFrom+` WHERE a.id = ?`, scope, scope, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -837,25 +997,91 @@ type MusicAlbumQuery struct {
 	Favorite bool
 	// Singles: also the albums only one song of which is there (see albumMinTracks).
 	Singles bool
-	// Sort: "title" (default), "added", "year", "artist".
+	Genre   string // only albums with a song of this genre
+	// YearFrom, YearTo: only albums of these years (0: no bound).
+	YearFrom, YearTo int
+	// Sort: "title" (default), "added", "year", "artist", "plays", "recent" (last played),
+	// "duration", "tracks", "favorited", "random". Dir and Seed as for tracks.
 	Sort   string
+	Dir    string
+	Seed   int64
 	Limit  int
 	Offset int
 }
 
-const musicAlbumCols = `al.id, al.title, al.artist_id, COALESCE(ar.name, al.artist), al.year, al.art, al.track_count, al.duration_ms, al.added_at, COALESCE(u.is_favorite, 0)`
+const musicAlbumCols = `al.id, al.title, al.artist_id, COALESCE(ar.name, al.artist), al.year, al.art, al.track_count, al.duration_ms, al.added_at,
+	COALESCE(u.is_favorite, 0), COALESCE(ap.plays, 0), ap.last`
 
+// An album's listens are those of its songs, by this profile (added up once, for the
+// profile's played songs).
 const musicAlbumFrom = ` FROM music_albums al LEFT JOIN music_artists ar ON ar.id = al.artist_id
+	LEFT JOIN (SELECT pt.album_id AS aid, SUM(pu.play_count) AS plays, MAX(pu.last_played_at) AS last
+		FROM music_user_data pu JOIN music_tracks pt ON pt.id = pu.ref_id AND pt.missing_since IS NULL
+		WHERE pu.scope_id = ? AND pu.kind = 'track' AND pu.play_count > 0 AND pt.album_id IS NOT NULL GROUP BY pt.album_id) ap ON ap.aid = al.id
 	LEFT JOIN music_user_data u ON u.scope_id = ? AND u.kind = 'album' AND u.ref_id = al.id`
 
 func scanMusicAlbum(rows interface{ Scan(...any) error }) (model.MusicAlbum, error) {
 	var a model.MusicAlbum
 	var added string
 	var fav int
-	err := rows.Scan(&a.ID, &a.Title, &a.ArtistID, &a.Artist, &a.Year, &a.Art, &a.TrackCount, &a.DurationMs, &added, &fav)
+	var last sql.NullString
+	err := rows.Scan(&a.ID, &a.Title, &a.ArtistID, &a.Artist, &a.Year, &a.Art, &a.TrackCount, &a.DurationMs, &added, &fav, &a.PlayCount, &last)
 	a.AddedAt = ParseTime(added)
 	a.Favorite = fav == 1
+	if last.Valid && last.String != "" {
+		lt := ParseTime(last.String)
+		a.LastPlayedAt = &lt
+	}
 	return a, err
+}
+
+var musicAlbumOrders = map[string]musicOrder{
+	"title":     {[]string{`al.sort_title`}, false, `al.id`},
+	"added":     {[]string{`al.added_at`}, true, `al.id`},
+	"year":      {[]string{`al.year`}, true, `al.sort_title, al.id`},
+	"artist":    {[]string{`COALESCE(ar.sort_name, '')`}, false, `al.year, al.sort_title, al.id`},
+	"plays":     {[]string{`COALESCE(ap.plays, 0)`, `ap.last`}, true, `al.sort_title, al.id`},
+	"recent":    {[]string{`ap.last`}, true, `al.sort_title, al.id`},
+	"duration":  {[]string{`al.duration_ms`}, false, `al.sort_title, al.id`},
+	"tracks":    {[]string{`al.track_count`}, true, `al.sort_title, al.id`},
+	"favorited": {[]string{`u.favorited_at`}, true, `al.sort_title, al.id`},
+}
+
+// fillAlbumGenres sets each album's Genres: those of its songs, the one most of them
+// have first.
+func (s *Store) fillAlbumGenres(ctx context.Context, albums []model.MusicAlbum) error {
+	at := make(map[string]int, len(albums))
+	for i := range albums {
+		at[albums[i].ID] = i
+	}
+	ids := make([]string, 0, len(at))
+	for id := range at {
+		ids = append(ids, id)
+	}
+	for len(ids) > 0 {
+		n := min(len(ids), 500)
+		rows, err := s.db.QueryContext(ctx, `SELECT t.album_id, MIN(g.genre) FROM music_track_genres g
+			JOIN music_tracks t ON t.id = g.track_id AND t.missing_since IS NULL
+			WHERE t.album_id IN (`+placeholders(n)+`) GROUP BY t.album_id, g.genre_key ORDER BY COUNT(*) DESC, g.genre_key`, anys(ids[:n])...)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var album, genre string
+			if err := rows.Scan(&album, &genre); err != nil {
+				rows.Close()
+				return err
+			}
+			if i, ok := at[album]; ok {
+				albums[i].Genres = append(albums[i].Genres, genre)
+			}
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		ids = ids[n:]
+	}
+	return nil
 }
 
 // ListMusicAlbums lists albums, and how many the query chooses in all.
@@ -865,7 +1091,7 @@ func (s *Store) ListMusicAlbums(ctx context.Context, scope string, q MusicAlbumQ
 		minTracks = 1
 	}
 	where := []string{`al.track_count >= ?`}
-	args := []any{scope, minTracks}
+	args := []any{scope, scope, minTracks}
 	if len(q.IDs) > 0 {
 		where = append(where, `al.id IN (`+placeholders(len(q.IDs))+`)`)
 		args = append(args, anys(q.IDs)...)
@@ -881,19 +1107,38 @@ func (s *Store) ListMusicAlbums(ctx context.Context, scope string, q MusicAlbumQ
 		where = append(where, `(al.album_key LIKE ? ESCAPE '\')`)
 		args = append(args, "%"+likeEscape(word)+"%")
 	}
+	if key := GenreKey(q.Genre); key != "" {
+		where = append(where, `al.id IN (SELECT t.album_id FROM music_track_genres g JOIN music_tracks t ON t.id = g.track_id
+			WHERE g.genre_key = ? AND t.missing_since IS NULL AND t.album_id IS NOT NULL)`)
+		args = append(args, key)
+	}
+	if q.YearFrom > 0 {
+		where = append(where, `al.year >= ?`)
+		args = append(args, q.YearFrom)
+	}
+	if q.YearTo > 0 {
+		where = append(where, `al.year BETWEEN 1 AND ?`)
+		args = append(args, q.YearTo)
+	}
 	cond := ` WHERE ` + strings.Join(where, ` AND `)
 	var total int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*)`+musicAlbumFrom+cond, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	order := `al.sort_title, al.id`
-	switch q.Sort {
-	case "added":
-		order = `al.added_at DESC, al.id`
-	case "year":
-		order = `al.year DESC, al.sort_title, al.id`
-	case "artist":
-		order = `COALESCE(ar.sort_name, ''), al.year, al.sort_title, al.id`
+	var order string
+	switch o, known := musicAlbumOrders[q.Sort]; {
+	case q.Sort == "random":
+		order = randomOrder(`al.id`, q.Seed)
+	case q.Sort == "year":
+		order = o.sql(q.Dir, `al.year = 0`)
+	case q.Sort == "recent":
+		order = o.sql(q.Dir, `ap.last IS NULL`)
+	case q.Sort == "favorited":
+		order = o.sql(q.Dir, `u.favorited_at IS NULL`)
+	case known:
+		order = o.sql(q.Dir)
+	default:
+		order = musicAlbumOrders["title"].sql(q.Dir)
 	}
 	query := `SELECT ` + musicAlbumCols + musicAlbumFrom + cond + ` ORDER BY ` + order
 	if q.Limit > 0 {
@@ -913,19 +1158,57 @@ func (s *Store) ListMusicAlbums(ctx context.Context, scope string, q MusicAlbumQ
 		}
 		out = append(out, a)
 	}
-	return out, total, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	rows.Close()
+	if err := s.fillAlbumGenres(ctx, out); err != nil {
+		return nil, 0, err
+	}
+	return out, total, nil
 }
 
 // GetMusicAlbum is one album (nil when there is none or none of its songs is there).
 func (s *Store) GetMusicAlbum(ctx context.Context, scope, id string) (*model.MusicAlbum, error) {
-	a, err := scanMusicAlbum(s.db.QueryRowContext(ctx, `SELECT `+musicAlbumCols+musicAlbumFrom+` WHERE al.id = ? AND al.track_count >= 1`, scope, id))
+	a, err := scanMusicAlbum(s.db.QueryRowContext(ctx, `SELECT `+musicAlbumCols+musicAlbumFrom+` WHERE al.id = ? AND al.track_count >= 1`, scope, scope, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &a, nil
+	one := []model.MusicAlbum{a}
+	if err := s.fillAlbumGenres(ctx, one); err != nil {
+		return nil, err
+	}
+	return &one[0], nil
+}
+
+// ListMusicGenres lists the genres the songs that are there name, by name: how many
+// songs each has, and how many listed albums (see albumMinTracks) have a song of it. A
+// genre's name is the spelling most of its songs use ("Hip-Hop" when a hundred files say
+// that and twenty say "Hip Hop"); among equals, the one that sorts first.
+func (s *Store) ListMusicGenres(ctx context.Context) ([]model.MusicGenre, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT (SELECT g2.genre FROM music_track_genres g2
+				JOIN music_tracks t2 ON t2.id = g2.track_id AND t2.missing_since IS NULL
+				WHERE g2.genre_key = g.genre_key GROUP BY g2.genre ORDER BY COUNT(*) DESC, g2.genre LIMIT 1) AS name,
+			COUNT(DISTINCT t.id), COUNT(DISTINCT CASE WHEN al.track_count >= ? THEN al.id END)
+		FROM music_track_genres g JOIN music_tracks t ON t.id = g.track_id AND t.missing_since IS NULL
+		LEFT JOIN music_albums al ON al.id = t.album_id
+		GROUP BY g.genre_key ORDER BY name COLLATE NOCASE, g.genre_key`, albumMinTracks)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []model.MusicGenre{}
+	for rows.Next() {
+		var g model.MusicGenre
+		if err := rows.Scan(&g.Name, &g.TrackCount, &g.AlbumCount); err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
 }
 
 // ---- what a profile does ----

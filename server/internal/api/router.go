@@ -67,6 +67,7 @@ type Server struct {
 	music        *music.Service    // the music folders' scanner and cover pictures (music.go)
 	musicTC      *music.Transcoder // songs converted for players that ask (music.go)
 	musicWaves   *music.Waves      // songs' shapes, for a seek bar drawn as the song (music.go)
+	zips         *zipSlots         // albums and playlists being sent as archives (music_download.go)
 	comments     *commentBoard     // what was read from Trakt, kept for a while (comments.go)
 	commentsOnce sync.Once
 	start        time.Time
@@ -114,6 +115,7 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 	s.music.Busy = func() bool { return len(transcodeSlots) > 0 }
 	s.musicTC = music.NewTranscoder(ff, filepath.Join(cfg.CacheDir(), "music", "converted"), musicConvertedMax)
 	s.musicWaves = music.NewWaves(ff, filepath.Join(cfg.CacheDir(), "music", "wave"))
+	s.zips = newZipSlots()
 	if cfg.ScanOnStart || cfg.Watch {
 		go s.music.Run(ctx, musicScanEvery, cfg.ScanOnStart, cfg.Watch)
 	}
@@ -298,17 +300,22 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 			r.Get("/music/tracks/{id}/waveform", s.musicWaveform)
 			r.Get("/music/tracks/{id}/stream", s.musicStream)
 			r.Head("/music/tracks/{id}/stream", s.musicStream)
+			r.Get("/music/tracks/{id}/download", s.musicDownload)
+			r.Head("/music/tracks/{id}/download", s.musicDownload)
 			r.Post("/music/tracks/{id}/played", s.musicPlayed)
 			r.Get("/music/artists", s.musicArtists)
 			r.Get("/music/artists/{id}", s.musicArtist)
 			r.Get("/music/albums", s.musicAlbums)
 			r.Get("/music/albums/{id}", s.musicAlbum)
+			r.Get("/music/albums/{id}/download", s.musicAlbumDownload)
+			r.Get("/music/genres", s.musicGenres)
 			r.Get("/music/art/{hash}", s.musicArt)
 			r.Post("/music/favorites/{kind}/{id}", s.musicFavorite)
 			r.Delete("/music/favorites/{kind}/{id}", s.musicFavorite)
 			r.Get("/music/playlists", s.musicPlaylists)
 			r.Post("/music/playlists", s.musicCreatePlaylist)
 			r.Get("/music/playlists/{id}", s.musicPlaylist)
+			r.Get("/music/playlists/{id}/download", s.musicPlaylistDownload)
 			r.Patch("/music/playlists/{id}", s.musicRenamePlaylist)
 			r.Delete("/music/playlists/{id}", s.musicDeletePlaylist)
 			r.Post("/music/playlists/{id}/tracks", s.musicPlaylistAdd)

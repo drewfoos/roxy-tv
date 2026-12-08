@@ -85,6 +85,7 @@ signed-in user; plays, favourites and playlists belong to the profile named by
 | `artistId`, `artists` | the main artist, and everyone credited as `[{id, name}]`, the main one first |
 | `albumId`, `album`, `albumArtist` | absent when the file names no album |
 | `disc`, `track`, `year` | absent when unknown |
+| `genres` | the genres the file's tag names, as it spells them (`"Pop, Dance; Disco"` is three); absent when it names none |
 | `durationMs`, `size` | |
 | `container`, `codec`, `bitrate` (bits/s), `sampleRate`, `bitDepth`, `channels`, `lossless` | how the file is encoded |
 | `art` | hash of the picture to show (the file's own, else its album's); absent for none |
@@ -97,10 +98,19 @@ signed-in user; plays, favourites and playlists belong to the profile named by
 | `addedAt` | when the song came in (the file's time for a library read for the first time) |
 
 **Album**: `id`, `title`, `artistId`, `artist`, `year`, `art`, `trackCount`, `durationMs`,
-`addedAt`, `favorite`.
+`addedAt`, `favorite`, `genres` (its songs' genres, the one most of them have first; absent
+for none), `playCount` and `lastPlayedAt` (the profile's listens to its songs, and the last
+of them).
 
 **Artist**: `id`, `name`, `art`, `trackCount` (songs credited on), `albumCount` (listed
-albums), `favorite`.
+albums), `favorite`, `playCount` and `lastPlayedAt` (the profile's listens to the songs the
+artist is credited on).
+
+**Genre**: `name`, `trackCount`, `albumCount` (listed albums with a song of it). A genre
+is known by its name without regard to capitals, spaces, hyphens and underscores:
+"Hip-Hop", "hip hop" and "HipHop" are one genre, named by the spelling most of its songs
+use. Nothing else is folded ("R&B" and "RnB" are two). `genre=` on the lists takes any of
+the spellings.
 
 **Playlist**: `id`, `name`, `trackCount` and `durationMs` (of the songs whose files are
 there), `art` (the pictures of its first songs, up to four different ones, for a cover),
@@ -114,16 +124,33 @@ be in a playlist more than once; removing and ordering go by `entryId`, never by
 | Method | Path | Result |
 |---|---|---|
 | GET | `/v1/music` | `{counts: {tracks, albums, artists}, scanning, recentlyAdded, recentlyPlayed, mostPlayed}`. `counts.tracks` is 0 on a server with no music: a client then shows no Music section. `recentlyAdded` is a list of `{album}` or `{track}` (an album that came in is one entry, not one per song); the other two are tracks. |
-| GET | `/v1/music/tracks` | `{total, tracks}`. `sort`: `title` (default), `artist`, `album` (disc and track order), `added`, `plays`, `recent` (last played; only played songs), `favorited`. Filters: `q`, `artist` (everything the artist is credited on), `album`, `favorite=1`, `played=1`, `ids=a,b` (those songs, in that order when no sort is given). `limit` (default 200, at most 1000), `offset`. |
+| GET | `/v1/music/tracks` | `{total, tracks}`. `sort`: `title` (default), `artist`, `album` (by album, then disc and track), `added`, `plays`, `recent` (last played; only played songs), `favorited`, `duration`, `year`, `random`. Filters: `q`, `artist` (everything the artist is credited on), `album`, `genre`, `yearFrom`, `yearTo`, `favorite=1`, `played=1`, `ids=a,b` (those songs, in that order when no sort is given). `limit` (default 200, at most 1000; 0 is 1000), `offset`. |
 | GET | `/v1/music/tracks/{id}` | a track |
-| GET | `/v1/music/artists` | `{total, artists}` by name: the artists who lead at least one song. `guests=1` adds those who only appear on others' songs. `q`, `favorite=1`, `limit`, `offset`. |
+| GET | `/v1/music/artists` | `{total, artists}`: the artists who lead at least one song. `guests=1` adds those who only appear on others' songs. `sort`: `name` (default), `plays`, `recent`, `tracks`, `albums`, `favorited`, `random`. `q`, `genre` (credited on a song of it), `favorite=1`, `limit`, `offset` (without `limit`: all of them). |
 | GET | `/v1/music/artists/{id}` | `{artist, tracks, albums}`: every song the artist is credited on (most played first, then by title) and their albums, newest first |
-| GET | `/v1/music/albums` | `{total, albums}`. `sort`: `title` (default), `added`, `year`, `artist`. `q`, `artist`, `favorite=1`, `singles=1` (also albums only one song of which is there), `limit`, `offset`. |
+| GET | `/v1/music/albums` | `{total, albums}`. `sort`: `title` (default), `added`, `year`, `artist`, `plays`, `recent`, `duration`, `tracks`, `favorited`, `random`. `q`, `artist`, `genre` (has a song of it), `yearFrom`, `yearTo`, `favorite=1`, `singles=1` (also albums only one song of which is there), `limit`, `offset` (without `limit`: all of them). |
+| GET | `/v1/music/genres` | `{genres}`, by name: every genre the songs that are there name. |
 | GET | `/v1/music/albums/{id}` | `{album, tracks}` in disc and track order |
 | GET | `/v1/music/search?q=` | `{artists, albums, tracks}`, a few of each. Every word must be found; case and accents do not matter. Of `q` (here and on the lists) the first 200 bytes and 8 words are looked for. |
 | GET | `/v1/music/tracks/{id}/lyrics` | `{source, synced, lines: [{ms, text}]}`; 404 when the song has none. At most 5000 lines and 256 KB of words, a line at most 32 times (what is past that is left out). Synced lines are in time order (`ms` is when a line starts); unsynced lines all have `ms` 0. |
 | GET | `/v1/music/tracks/{id}/waveform` | `{levels: [...]}`: the song's shape, 400 levels from 0 to 255 from its start to its end, for a seek bar drawn as the song. Read from the file the first time it is asked for (a fraction of a second: ffmpeg gives the level of each stretch) and kept under the file's size and time. The loudest stretch is 255 and silence 0; between them the song's own range is spread out (its quiet level is drawn at a quarter of the height), since most music is mastered within a few dB and in proportion every song would be a block. 404 when the file gives none. |
 | GET | `/v1/music/art/{hash}` | the picture. `?w=<px>` resizes (never enlarges) to one of the fixed widths posters use. The address names the picture's bytes, so it is sent `immutable`: keep it for good. |
+
+**Which way round.** Every sort has its own way: names from A, the shortest, and the
+newest, the most played, the last played and the last favourited first. `dir=asc` or `dir=desc`
+turns it around (anything else is ignored). What settles the order among equals is not
+turned with it, so an artist's songs stay in their album order whichever way the artists
+run. What a sort cannot place comes last both ways: a song with no year, an album never
+played. Every order ends in an id, so a list read in pages has every row once (as long as
+the library does not change between the pages).
+
+**Random.** `sort=random` is an order with no meaning that is the same every time it is
+asked for with the same `seed` (a whole number), so it can be read in pages. Without a
+seed one is drawn; the answer names it (`seed`) for the next page. It is not a shuffle to
+gamble on: it is made from the ids.
+
+**Years.** `yearFrom` and `yearTo` bound the year (either or both). A song or an album
+with no year is in no range.
 
 ## Playing
 
@@ -131,11 +158,24 @@ be in a playlist more than once; removing and ordering go by `entryId`, never by
 |---|---|---|
 | GET, HEAD | `/v1/music/tracks/{id}/stream` | the audio file as it is, with HTTP ranges: a FLAC is sent as the FLAC it is. Roxy Web's `<audio>` asks with the media cookie. |
 | GET, HEAD | `/v1/music/tracks/{id}/stream?format=&bitrate=` | the song converted, with HTTP ranges like a file. `format`: `opus` (Ogg, default 128), `mp3` (192), `aac` (MP4, 192) or `flac` (16 bits, 48 kHz at most: for a lossless file the player has no decoder for). `bitrate` in kbit/s is taken to the nearest of 64, 96, 128, 160, 192, 256, 320 (Opus stops at 256). More than two channels become stereo. Anything else is 400. |
+| GET, HEAD | `/v1/music/tracks/{id}/download` | the same bytes as the stream (`format` and `bitrate` as there), sent to be kept: `Content-Disposition: attachment` with a name made from the song (`Artist - Title.flac`), not from the file it is on the server. |
+| GET | `/v1/music/albums/{id}/download` | the album as one ZIP archive: its songs as they are on the server, in a folder named for the album (`Artist - Album (2019)/03 - Title.flac`; `2-03 - ` on an album of several discs). |
+| GET | `/v1/music/playlists/{id}/download` | the playlist as one ZIP: its songs in its order, each with its place (`Name/001 - Artist - Title.mp3`). Found among the profiles of whoever asks, whichever profile the request names. |
 | POST | `/v1/music/tracks/{id}/played` | body `{at}` -> `{playCount, counted}`. Counts one listen. A player sends it **once per play, when half the song or four minutes has been heard** (time skipped over is not heard), with `at` = the time it counted it, Unix ms. |
 | POST, DELETE | `/v1/music/favorites/{kind}/{id}` | 204. `kind` is `track`, `album` or `artist`. |
 
+**Saving as files.** A browser saves by going to the address, so the three download
+routes open with the media cookie as the stream does. An archive is written as it is
+read: its first bytes go out at once and it takes no room on the server, which also
+means its size is not known beforehand (`Content-Length` is absent). Songs are stored in
+it as they are, not compressed. A song whose file cannot be read when its turn comes is
+left out and named in `not included.txt` inside the archive. Names are made safe for
+every file system (no `/ \ : * ? " < > |`, no more than 120 bytes); two songs that would
+have one name are `Name.mp3` and `Name (2).mp3`. A person has two archives being written
+at most and the server six; past that the answer is `429` with `Retry-After`.
+
 **Conversions have a queue with an end:** two run at a time, 32 may be waiting or
-running, and one client (a device) may have asked for 6 of those. Past either the answer
+running, and one person (on however many devices) may have asked for 6 of those. Past either the answer
 is `429` with `Retry-After` (a request for a conversion already on its way always joins
 it). A conversion still waiting for its turn when nobody waits for it any more is not
 made.

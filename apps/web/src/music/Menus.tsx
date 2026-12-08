@@ -9,6 +9,7 @@ import { useNavigate } from 'react-router'
 import { music, type MusicPlaylist, type MusicTrack } from '../api/music'
 import { IconAdd, IconBack, IconMore } from '../components/Icons'
 import { playlistsChanged } from './changes'
+import { saveFile } from './save'
 import { player, type PlayedFrom } from './player'
 import { toast } from './toast'
 
@@ -202,6 +203,10 @@ export function SongsMenu({
       toast.show('That could not be read from the server')
     }
   }
+  const save = (address: string, said: string) => {
+    saveFile(address)
+    toast.show(said)
+  }
   const items: MenuItem[] = []
   if (play) {
     items.push({ label: 'Play', onSelect: withTracks((t) => player.playTracks(t, 0, { shuffle: false, from })) })
@@ -215,6 +220,15 @@ export function SongsMenu({
     if (single.albumId) items.push({ label: 'Go to album', onSelect: () => nav('/music/album/' + single.albumId) })
     // The song's own address, to hand to somebody (it is also what the address bar shows while "now playing" is open).
     items.push({ label: 'Copy link', onSelect: () => void copyText(songLink(single.id)).then((ok) => toast.show(ok ? 'Link copied' : 'The link could not be copied')) })
+    // The song as a file, named for the song.
+    items.push({ label: 'Download', onSelect: () => save(music.trackDownloadUrl(single.id), 'Downloading the song') })
+  } else if (from?.kind === 'album' || from?.kind === 'playlist') {
+    // An album or a playlist as one ZIP of its songs as they are. (An artist is not one thing to save.)
+    items.push('divider')
+    items.push({
+      label: 'Download',
+      onSelect: () => save(from.kind === 'album' ? music.albumDownloadUrl(from.id) : music.playlistDownloadUrl(from.id), from.kind === 'album' ? 'Downloading the album' : 'Downloading the playlist'),
+    })
   }
   if (extra.length) items.push('divider', ...extra)
   // The window that asks for a new playlist's name stands in for the menu (inside it, a
