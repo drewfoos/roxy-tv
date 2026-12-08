@@ -319,6 +319,12 @@ func loudnessWorkers() int {
 // a drive that is gone, not that many broken files, and the pass leaves that folder.
 const unreachableLimit = 20
 
+// failingLimit: this many songs in a row whose measuring failed, with none measured between,
+// is ffmpeg that cannot measure anything (it cannot start, it is killed), not that many bad
+// files. The pass stops and the tries are given back. Every failure was charged to its song,
+// and three such passes (half an hour) gave up a whole backlog for good.
+const failingLimit = 20
+
 // busyPoll is how often a pass that is waiting for the server to be free looks again.
 var busyPoll = 2 * time.Second
 
@@ -408,6 +414,8 @@ func (s *Service) MeasureLoudness(ctx context.Context) (int, error) {
 		touched     = map[string]bool{} // albums with a song measured since they were last worked out
 		lastRefresh = time.Now()
 		waited      atomic.Bool
+		streak      []string // the songs charged a try since the last success
+		broken      bool     // failingLimit was reached: nothing is charged any more
 	)
 	var folders []*folderReach
 	if roots, ferr := s.store.MusicFolders(ctx); ferr == nil {
@@ -481,6 +489,26 @@ func (s *Service) MeasureLoudness(ctx context.Context) (int, error) {
 						continue // stopped, not failed: the file is measured next time
 					}
 					slog.Debug("music: loudness not measured", "file", t.Path, "err", err)
+					mu.Lock()
+					if broken {
+						mu.Unlock()
+						continue
+					}
+					streak = append(streak, t.ID)
+					if len(streak) >= failingLimit {
+						broken = true
+						given := streak
+						streak = nil
+						mu.Unlock()
+						slog.Warn("music: loudness measuring stopped: every song failed, so ffmpeg is not measuring anything; nothing was given up on", "songs", len(given), "err", err)
+						if ferr := s.store.MusicLoudnessForgiven(context.WithoutCancel(ctx), given[:len(given)-1]); ferr != nil {
+							fail(ferr)
+							continue
+						}
+						stop()
+						continue
+					}
+					mu.Unlock()
 					if err := s.store.MusicLoudnessFailed(ctx, t.ID); err != nil {
 						fail(err)
 						continue
@@ -500,6 +528,7 @@ func (s *Service) MeasureLoudness(ctx context.Context) (int, error) {
 				}
 				mu.Lock()
 				done++
+				streak = nil
 				if t.AlbumID != "" {
 					touched[t.AlbumID] = true
 				}
@@ -567,6 +596,7 @@ func (s *Service) RefreshAlbumLoudness(ctx context.Context, albumIDs []string) e
 	out := map[string]store.MusicAlbumLevel{}
 	var cur *albumMeasure
 	curID := ""
+	var unreadable []string
 	finish := func() {
 		if cur == nil {
 			return
@@ -586,7 +616,10 @@ func (s *Service) RefreshAlbumLoudness(ctx context.Context, albumIDs []string) e
 		case r.Measured:
 			b, err := DecodeBlocks(r.Blocks)
 			if err != nil {
-				cur.pending = true // measured again by the next pass
+				// Measured again by the next pass: the kept blocks are dropped, which puts it
+				// on the list (it was not on it, and its album waited for good).
+				cur.pending = true
+				unreadable = append(unreadable, r.ID) // (written after the reading: one connection)
 				return nil
 			}
 			cur.blocks.Merge(b)
@@ -601,5 +634,10 @@ func (s *Service) RefreshAlbumLoudness(ctx context.Context, albumIDs []string) e
 		return err
 	}
 	finish()
+	for _, id := range unreadable {
+		if err := s.store.MusicLoudnessUnreadable(ctx, id); err != nil {
+			return err
+		}
+	}
 	return s.store.SetMusicAlbumLoudness(ctx, out, len(albumIDs) == 0)
 }

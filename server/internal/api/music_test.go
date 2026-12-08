@@ -1279,6 +1279,10 @@ func TestMusicWaveform(t *testing.T) {
 	if out.Levels[0] != 0 || out.Levels[third+10] != 255 || out.Levels[2*third+10] != 64 {
 		t.Fatalf("the shape: %d %d %d, want 0 255 64", out.Levels[0], out.Levels[third+10], out.Levels[2*third+10])
 	}
+	// Asked about before use, by its validator (the address names the song, not its file).
+	if rec := w.do("GET", path, w.aliceTok, nil); rec.Header().Get("ETag") == "" || rec.Header().Get("Cache-Control") != "private, no-cache" {
+		t.Errorf("the shape's headers: ETag %q, Cache-Control %q", rec.Header().Get("ETag"), rec.Header().Get("Cache-Control"))
+	}
 	// Kept: asked again, the file is not read again (its reading is gone, the shape is not).
 	if err := os.Remove(song + ".wave"); err != nil {
 		t.Fatal(err)

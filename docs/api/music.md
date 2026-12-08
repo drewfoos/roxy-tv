@@ -199,8 +199,8 @@ mean nothing else: compare them for equality. A database restored from a backup 
 back to a number seen before with other contents; a client that must be right after that
 too goes by the validators below.
 
-**Validators.** Every answer of the "Reading" table (but the waveform and the picture,
-which name their own bytes) and the two playlist reads carry `ETag`, made of the answer's
+**Validators.** Every answer of the "Reading" table (but the picture, which names its
+own bytes) and the two playlist reads carry `ETag`, made of the answer's
 own bytes, and `Cache-Control: private, no-cache`. A client sends the tag back as
 `If-None-Match` and is answered `304` with no body when what it holds is still what
 would be sent. Browsers do this by themselves. The server works the answer out either

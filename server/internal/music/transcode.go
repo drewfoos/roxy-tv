@@ -117,7 +117,10 @@ func (f AudioFormat) args(in, out string, sampleRate, channels int) []string {
 	bitrate := strconv.Itoa(f.BitrateK) + "k"
 	switch f.Codec {
 	case "opus":
-		a = append(a, "-c:a", "libopus", "-b:a", bitrate, "-vbr", "on", "-f", "ogg")
+		// bitexact: the Ogg muxer draws its stream serial at random, so the same song made
+		// again was other bytes under the same name (and ETag): a player holding part of
+		// the first copy asked for the rest and was given the rest of another stream.
+		a = append(a, "-c:a", "libopus", "-b:a", bitrate, "-vbr", "on", "-fflags", "+bitexact", "-f", "ogg")
 	case "mp3":
 		rate(48000)
 		a = append(a, "-c:a", "libmp3lame", "-b:a", bitrate, "-f", "mp3")
@@ -138,8 +141,8 @@ func (f AudioFormat) args(in, out string, sampleRate, channels int) []string {
 	return append(a, "-fs", strconv.FormatInt(MaxConvertedFile, 10), out)
 }
 
-// MaxConvertedFile is how large one converted song may be.
-const MaxConvertedFile = 2 << 30
+// MaxConvertedFile is how large one converted song may be. (A variable for the tests' sake.)
+var MaxConvertedFile int64 = 2 << 30
 
 // Transcoder converts songs and keeps the results.
 type Transcoder struct {
@@ -225,6 +228,14 @@ func (t *Transcoder) File(ctx context.Context, client string, src Source, f Audi
 	}
 	t.mu.Lock()
 	c := t.calls[key]
+	// Made between the look above and now (a conversion that ended in that moment): it
+	// was made again, over the copy.
+	if c == nil {
+		if fi, err := os.Stat(path); err == nil && fi.Size() > 0 {
+			t.mu.Unlock()
+			return path, nil
+		}
+	}
 	if c == nil {
 		mine := 0
 		for _, other := range t.calls {
@@ -306,6 +317,11 @@ func (t *Transcoder) convert(c *conversion, src Source, f AudioFormat, path stri
 	if fi, err := os.Stat(tmp); err != nil || fi.Size() == 0 {
 		_ = safefs.Remove(tmp)
 		return fmt.Errorf("converting to %s: %w: it wrote nothing", f.Codec, errFFmpegFailed)
+	} else if fi.Size() >= MaxConvertedFile {
+		// Stopped at the size limit (-fs ends ffmpeg with success): a part of the song, not
+		// the song. It was kept and served as the whole song.
+		_ = safefs.Remove(tmp)
+		return fmt.Errorf("converting to %s: %w: it would be larger than %d bytes", f.Codec, errFFmpegFailed, MaxConvertedFile)
 	}
 	if err := safefs.Rename(tmp, path); err != nil {
 		_ = safefs.Remove(tmp)
@@ -355,6 +371,11 @@ func (t *Transcoder) trim(keep string) {
 			break
 		}
 		if f.path == keep {
+			continue
+		}
+		// Used since it was looked at (handed to a player that is about to open it): it
+		// stays. Removed, that player was told the song's file is missing.
+		if fi, err := os.Stat(f.path); err != nil || fi.ModTime().After(f.used) {
 			continue
 		}
 		if safefs.Remove(f.path) == nil {

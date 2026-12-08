@@ -33,7 +33,7 @@ const WaveBuckets = 400
 const waveRate = 8000
 
 // waveLimit: how long the reading of one file may take.
-const waveLimit = 2 * time.Minute
+var waveLimit = 2 * time.Minute // (a variable for the tests' sake)
 
 // Waves makes and keeps songs' shapes.
 type Waves struct {
@@ -107,14 +107,40 @@ func waveLevels(ctx context.Context, ff *ffmpeg.FFmpeg, path string, bucket int)
 	var out []float64
 	filter := fmt.Sprintf("aresample=%d,aformat=channel_layouts=mono,asetnsamples=n=%d:p=0,astats=metadata=1:reset=1:measure_overall=RMS_level:measure_perchannel=none,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=-", waveRate, bucket)
 	err := ff.RunLines(ctx, func(line []byte) {
-		if v, ok := parseWaveLevel(line); ok && len(out) < 64*WaveBuckets {
+		if v, ok := parseWaveLevel(line); ok {
 			out = append(out, v)
+			// A file far longer than it says gives more levels than were reckoned: they
+			// are brought together two by two and the reading goes on (the levels after a
+			// cap were dropped, and the bar showed the song's first minutes as the whole).
+			if len(out) >= 64*WaveBuckets {
+				out = pairUp(out)
+			}
 		}
 	}, append(append([]string{"-hide_banner", "-nostats", "-v", "error"}, songInput(path)...), "-map", "0:a:0", "-af", filter, "-f", "null", "-")...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+// pairUp halves a list of levels (dB): each pair becomes the level of the two together
+// (the mean of their power), an odd last one is kept as it is.
+func pairUp(db []float64) []float64 {
+	out := db[:0]
+	for i := 0; i < len(db); i += 2 {
+		if i+1 == len(db) {
+			out = append(out, db[i])
+			break
+		}
+		a, b := db[i], db[i+1]
+		switch {
+		case math.IsInf(a, -1) && math.IsInf(b, -1):
+			out = append(out, a)
+		default:
+			out = append(out, 10*math.Log10((math.Pow(10, a/10)+math.Pow(10, b/10))/2))
+		}
+	}
+	return out
 }
 
 // waveLow is how tall the quiet parts of a song are drawn (of 1): what lies between them
@@ -235,15 +261,22 @@ func (w *Waves) Of(ctx context.Context, id, path string, size, mtime, durationMs
 }
 
 func (w *Waves) make(id, path, file string, durationMs int64) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), waveLimit)
-	defer cancel()
+	wait, stopWait := context.WithTimeout(context.Background(), waveLimit)
+	defer stopWait()
 	select {
 	case w.sem <- struct{}{}:
 		defer func() { <-w.sem }()
-	case <-ctx.Done():
+	case <-wait.Done():
 		return nil, ErrNoWave
 	}
+	// The file's own time starts when its turn has come: one whose turn came late had
+	// what was left of the limit, failed, and was remembered as unreadable for hours.
+	ctx, cancel := context.WithTimeout(context.Background(), waveLimit)
+	defer cancel()
 	db, err := w.levels(ctx, path, waveBucket(durationMs))
+	if err != nil && ctx.Err() != nil {
+		return nil, ErrNoWave // out of time, which says nothing about the file: not remembered
+	}
 	if err != nil || len(db) == 0 {
 		// The file was read and gave nothing: the same file gives nothing the next time
 		// either, and is not read again at every look at the song. (A wait for a turn

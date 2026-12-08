@@ -1451,6 +1451,24 @@ func (s *Store) MusicLoudnessFailed(ctx context.Context, id string) error {
 	return err
 }
 
+// MusicLoudnessUnreadable drops a song's kept blocks that cannot be read back, so that the
+// song is measured again (the list of what to measure goes by blocks that are not there).
+func (s *Store) MusicLoudnessUnreadable(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE music_tracks SET loudness_blocks = NULL WHERE id = ?`, id)
+	return err
+}
+
+// MusicLoudnessForgiven takes back one failed try of each song: they failed because
+// nothing could be measured at all (ffmpeg could not run), not because of the file.
+func (s *Store) MusicLoudnessForgiven(ctx context.Context, ids []string) error {
+	for _, id := range ids {
+		if _, err := s.db.ExecContext(ctx, `UPDATE music_tracks SET loudness_tries = MAX(loudness_tries - 1, 0) WHERE id = ?`, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // MusicLoudnessTries is how many measurements of a track have failed (for tests).
 func (s *Store) MusicLoudnessTries(ctx context.Context, id string) (int, error) {
 	var n int
@@ -1466,6 +1484,7 @@ func (s *Store) MusicLoudnessCounts(ctx context.Context) (measured, total int, e
 
 // MusicAlbumTrackLoudness is one song's part in its album's loudness.
 type MusicAlbumTrackLoudness struct {
+	ID       string
 	AlbumID  string
 	Measured bool    // measured as its file is now
 	GivenUp  bool    // not measured, and not going to be until the file changes
@@ -1476,7 +1495,7 @@ type MusicAlbumTrackLoudness struct {
 // MusicAlbumLoudnessInputs hands over, album by album, the songs that are there of the
 // albums named (of every album when none are named), with what was measured of each.
 func (s *Store) MusicAlbumLoudnessInputs(ctx context.Context, albumIDs []string, each func(MusicAlbumTrackLoudness) error) error {
-	const cols = `SELECT album_id, loudness IS NOT NULL AND loudness_mtime = mtime AND loudness_blocks IS NOT NULL, loudness_tries >= ?, COALESCE(true_peak, 0), loudness_blocks FROM music_tracks WHERE album_id IS NOT NULL AND missing_since IS NULL`
+	const cols = `SELECT id, album_id, loudness IS NOT NULL AND loudness_mtime = mtime AND loudness_blocks IS NOT NULL, loudness_tries >= ?, COALESCE(true_peak, 0), loudness_blocks FROM music_tracks WHERE album_id IS NOT NULL AND missing_since IS NULL`
 	read := func(query string, args ...any) error {
 		rows, err := s.db.QueryContext(ctx, query, args...)
 		if err != nil {
@@ -1485,7 +1504,7 @@ func (s *Store) MusicAlbumLoudnessInputs(ctx context.Context, albumIDs []string,
 		defer rows.Close()
 		for rows.Next() {
 			var t MusicAlbumTrackLoudness
-			if err := rows.Scan(&t.AlbumID, &t.Measured, &t.GivenUp, &t.Peak, &t.Blocks); err != nil {
+			if err := rows.Scan(&t.ID, &t.AlbumID, &t.Measured, &t.GivenUp, &t.Peak, &t.Blocks); err != nil {
 				return err
 			}
 			if err := each(t); err != nil {
