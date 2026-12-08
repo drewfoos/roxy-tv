@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import { api, px } from '../../api/client'
 import type { ActiveSession, ActiveTrack } from '../../api/admin'
 import { episodeCode, isEpisode, isMovie } from '../../api/items'
+import { music } from '../../api/music'
 import { useAsync, usePoll } from '../../hooks/useAsync'
 import { Notice, PanelHead } from '../../components/Form'
 import { IconPause, IconPlay } from '../../components/Icons'
@@ -62,7 +63,7 @@ export function NowPlayingPage() {
   const sessions = data?.sessions ?? []
   return (
     <section className="acc-form acc-form--wide np">
-      <PanelHead title="Now Playing" sub="Who is watching what right now, and how the server is sending it." />
+      <PanelHead title="Now Playing" sub="Who is watching or listening to what right now, and how the server is sending it." />
       {error && !data && <Notice kind="error">{error}</Notice>}
       {loading && !data ? (
         <Spinner />
@@ -79,7 +80,7 @@ export function NowPlayingPage() {
                 <IconPlay size={30} />
               </span>
               <b>Nothing is playing</b>
-              <p>When someone starts watching, it shows up here within a few seconds.</p>
+              <p>When someone starts watching or listening, it shows up here within a few seconds.</p>
             </div>
           ) : (
             <div className="np-list">
@@ -105,27 +106,45 @@ function Stat({ value, label, sub, busy = false }: { value: string; label: strin
   )
 }
 
-function SessionCard({ s, sinceAnswerMs }: { s: ActiveSession; sinceAnswerMs: number }) {
+/** What a card shows of the thing playing: a film or an episode, or a song. */
+export function cardOf(s: ActiveSession): { title: string; over: string | null; art: string | null; page: string | null; square: boolean } | null {
+  if (s.kind === 'music') {
+    const t = s.track
+    if (!t) return null
+    // The song's album when it has one, else its artist: where the rest of it is.
+    return { title: t.title, over: t.artist, art: music.artUrl(t.art, px(320)), page: t.albumId ? `/music/album/${t.albumId}` : `/music/artist/${t.artistId}`, square: true }
+  }
   const it = s.item
+  if (!it) return null
+  const movie = isMovie(it)
+  return {
+    title: isEpisode(it) ? [episodeCode(it), it.title].filter(Boolean).join(' - ') : it.title,
+    over: isEpisode(it) ? (it.seriesTitle ?? null) : null,
+    art: movie ? (api.imageUrl(it, 'backdrop', px(320)) ?? api.imageUrl(it, 'poster', px(320))) : (api.imageUrl(it, 'thumb', px(320)) ?? api.imageUrl(it, 'backdrop', px(320))),
+    page: isEpisode(it) && it.seriesId ? `/series/${it.seriesId}` : movie ? `/movie/${it.id}` : null,
+    square: false,
+  }
+}
+
+function SessionCard({ s, sinceAnswerMs }: { s: ActiveSession; sinceAnswerMs: number }) {
+  const card = cardOf(s)
+  // (Neither a film nor a song: an answer this page does not know how to show.)
+  if (!card) return null
+  const { title, over, art, page } = card
   const pos = livePositionMs(s, sinceAnswerMs)
   const frac = s.durationMs > 0 ? Math.min(pos / s.durationMs, 1) : 0
   const left = timeLeft(pos, s.durationMs)
   const playing = s.state === 'playing'
-  const movie = isMovie(it)
-  const art = movie ? (api.imageUrl(it, 'backdrop', px(320)) ?? api.imageUrl(it, 'poster', px(320))) : (api.imageUrl(it, 'thumb', px(320)) ?? api.imageUrl(it, 'backdrop', px(320)))
-  const page = isEpisode(it) && it.seriesId ? `/series/${it.seriesId}` : movie ? `/movie/${it.id}` : null
-  const over = isEpisode(it) ? it.seriesTitle : null
-  const title = isEpisode(it) ? [episodeCode(it), it.title].filter(Boolean).join(' - ') : it.title
   const who = s.profile.name || s.user.name || 'Someone'
   const login = s.user.name && s.user.name !== s.profile.name ? s.user.name : null
   const device = s.device.name || CLIENTS[s.device.client ?? ''] || s.device.client || 'Unknown device'
   const app = [CLIENTS[s.device.client ?? ''] ?? s.device.client, s.device.version].filter(Boolean).join(' ')
   const method = METHODS[s.play.method] ?? METHODS['']
   return (
-    <article className={'np-card np-card--' + s.state + ' np-card--by-' + (s.play.method || 'unknown')}>
+    <article className={'np-card np-card--' + s.state + ' np-card--by-' + (s.play.method || 'unknown') + (card.square ? ' np-card--song' : '')}>
       <div className="np-card__top">
-        <div className="np-card__art">
-          {art ? <img src={art} alt="" loading="lazy" /> : <span className="np-card__noart">{it.title}</span>}
+        <div className={'np-card__art' + (card.square ? ' np-card__art--cover' : '')}>
+          {art ? <img src={art} alt="" loading="lazy" /> : <span className="np-card__noart">{title}</span>}
           <span className={'np-state np-state--' + s.state}>
             {playing ? <IconPlay size={14} /> : <IconPause size={14} />}
             {playing ? 'Playing' : 'Paused'}
@@ -145,7 +164,7 @@ function SessionCard({ s, sinceAnswerMs }: { s: ActiveSession; sinceAnswerMs: nu
             {left && <span>{left}</span>}
           </div>
           <div className="np-who">
-            <Avatar name={who} url={s.profile.id ? api.profileAvatarUrl(s.profile.id, px(32) * 2) : null} size={32} />
+            <Avatar name={who} url={s.profile.id && s.profile.hasAvatar ? api.profileAvatarUrl(s.profile.id, px(32) * 2, s.profile.avatarKey ?? '') : null} size={32} />
             <div className="np-who__text">
               <b>
                 {who}

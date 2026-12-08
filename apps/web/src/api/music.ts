@@ -335,6 +335,12 @@ export const music = {
    * Counts one listen, counted by the player at `at` (Unix ms). Sent again after a lost
    * answer it is the same listen: the time names it.
    */
+  /**
+   * What this player is doing, for the owner's "Now playing" page (music/presence.ts).
+   * `last`: sent as the page closes, so it may have to outlive the page.
+   */
+  playing: (trackId: string | null, state: 'playing' | 'paused' | 'stopped', positionMs = 0, last = false) =>
+    (last && call.postLast ? call.postLast : call.post)<void>('/v1/music/playing', trackId ? { trackId, state, positionMs } : { state }),
   played: (id: string, at: number) => post<{ playCount: number; counted: boolean }>('/v1/music/tracks/' + encodeURIComponent(id) + '/played', { at }),
   /** The audio file itself, or (with a format) converted: the browser asks for it with its cookie. */
   streamUrl: (id: string, convert?: { format: string; bitrate?: number }) =>

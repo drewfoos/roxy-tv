@@ -193,3 +193,92 @@ func TestOldStreamsAreForgotten(t *testing.T) {
 		t.Fatalf("streams kept: %d", len(b.streams))
 	}
 }
+
+// A device has a session for what it watches and one for what it listens to: a film left
+// paused in one tab is not ended by music playing in another, and each is ended by itself.
+func TestMusicIsASessionOfItsOwn(t *testing.T) {
+	b, _ := board()
+	b.Report("pc", Report{UserID: "u", ItemID: "film", PositionMs: 5000, Paused: yes()})
+	b.Report("pc", Report{Music: true, UserID: "u", ScopeID: "p", ItemID: "song-1", PositionMs: 1000, DurationMs: 200_000, Paused: no()})
+	got := b.List()
+	if len(got) != 2 || !got[0].Music || got[0].ItemID != "song-1" || got[0].Paused || got[1].Music || got[1].ItemID != "film" || !got[1].Paused {
+		t.Fatalf("a paused film and a playing song on one device (the playing one first): %+v", got)
+	}
+	if got[0].DeviceID != "pc" || got[1].DeviceID != "pc" {
+		t.Errorf("both are the device's: %+v", got)
+	}
+
+	// The next song replaces the song, not the film.
+	b.Report("pc", Report{Music: true, UserID: "u", ItemID: "song-2", PositionMs: 0, Paused: no()})
+	if got = b.List(); len(got) != 2 || got[0].ItemID != "song-2" || got[1].ItemID != "film" {
+		t.Fatalf("after the next song: %+v", got)
+	}
+	// The next film replaces the film, not the song.
+	b.Report("pc", Report{UserID: "u", ItemID: "film-2", PositionMs: 0, Paused: no()})
+	if got = b.List(); len(got) != 2 {
+		t.Fatalf("after another film: %+v", got)
+	}
+	for _, s := range got {
+		if s.Music != (s.ItemID == "song-2") || (!s.Music && s.ItemID != "film-2") {
+			t.Errorf("after another film: %+v", got)
+		}
+	}
+
+	// A pause said for the song pauses the song.
+	b.SetState("pc", "song-2", true)
+	for _, s := range b.List() {
+		if s.Paused != s.Music {
+			t.Errorf("after the song was paused: %+v", s)
+		}
+	}
+	// A stop for whatever the device watches leaves what it listens to, and the other way round.
+	b.Stop("pc", "")
+	if got = b.List(); len(got) != 1 || !got[0].Music {
+		t.Fatalf("after the video player closed: %+v", got)
+	}
+	b.Report("pc", Report{UserID: "u", ItemID: "film-3"})
+	b.StopMusic("pc")
+	if got = b.List(); len(got) != 1 || got[0].Music {
+		t.Fatalf("after the music stopped: %+v", got)
+	}
+	// A stop that names the song ends the song.
+	b.Report("pc", Report{Music: true, UserID: "u", ItemID: "song-3"})
+	b.Stop("pc", "song-3")
+	if got = b.List(); len(got) != 1 || got[0].ItemID != "film-3" {
+		t.Fatalf("after a stop that named the song: %+v", got)
+	}
+	// Signed out: nothing of the device is left.
+	b.Report("pc", Report{Music: true, UserID: "u", ItemID: "song-4"})
+	b.Forget("pc")
+	if got = b.List(); len(got) != 0 {
+		t.Fatalf("after the device was signed out: %+v", got)
+	}
+}
+
+// How a song is being sent is found for its session as a film's is, and a song sent in
+// another format is another stream than the same song as it is.
+func TestASongsStream(t *testing.T) {
+	b, _ := board()
+	b.Report("pc", Report{Music: true, UserID: "u", ItemID: "song"})
+	done := b.Opened("pc", Stream{Method: Direct, ItemID: "song"})
+	got := b.List()
+	if len(got) != 1 || got[0].Stream == nil || got[0].Stream.Method != Direct || got[0].Stream.Open != 1 {
+		t.Fatalf("a song being read: %+v", got)
+	}
+	done()
+	other := b.Opened("pc", Stream{Method: Convert, ItemID: "song", Format: "opus", BitrateK: 128})
+	defer other()
+	got = b.List()
+	if st := got[0].Stream; st == nil || st.Method != Convert || st.Format != "opus" || st.Open != 1 {
+		t.Fatalf("the same song, now converted: %+v", got[0].Stream)
+	}
+	again := b.Opened("pc", Stream{Method: Convert, ItemID: "song", Format: "mp3", BitrateK: 128})
+	defer again()
+	if st := b.List()[0].Stream; st.Format != "mp3" || st.Open != 1 {
+		t.Fatalf("and in another format: %+v", st)
+	}
+	// Converting a song is not converting a video: the count of transcodes is not moved.
+	if n := b.Converting(); n != 0 {
+		t.Errorf("transcodes counted while a song is converted: %d", n)
+	}
+}

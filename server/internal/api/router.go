@@ -304,6 +304,7 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 			r.Get("/music/tracks/{id}/download", s.musicDownload)
 			r.Head("/music/tracks/{id}/download", s.musicDownload)
 			r.Post("/music/tracks/{id}/played", s.musicPlayed)
+			r.Post("/music/playing", s.musicPlaying)
 			r.Get("/music/artists", s.musicArtists)
 			r.Get("/music/artists/{id}", s.musicArtist)
 			r.Get("/music/albums", s.musicAlbums)

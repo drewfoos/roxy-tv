@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/roxy-media/roxy/server/internal/activity"
 	"github.com/roxy-media/roxy/server/internal/auth"
 	"github.com/roxy-media/roxy/server/internal/config"
 	"github.com/roxy-media/roxy/server/internal/imaging"
@@ -455,8 +456,9 @@ func (s *Server) sendSong(w http.ResponseWriter, r *http.Request, download bool)
 		name = songFileName(t, 0) + filepath.Ext(t.Path)
 	}
 	var file *os.File
-	var validator string  // a converted copy's (see below); the file's own time and size otherwise
-	var changed time.Time // when what is sent last changed
+	var validator string                                           // a converted copy's (see below); the file's own time and size otherwise
+	var changed time.Time                                          // when what is sent last changed
+	sent := activity.Stream{Method: activity.Direct, ItemID: t.ID} // how it goes out, for "Now playing"
 	if format := r.URL.Query().Get("format"); format != "" && format != "original" {
 		f, err := music.ParseAudioFormat(format, r.URL.Query().Get("bitrate"))
 		if err != nil {
@@ -489,6 +491,7 @@ func (s *Server) sendSong(w http.ResponseWriter, r *http.Request, download bool)
 			return
 		}
 		ctype = f.Mime()
+		sent.Method, sent.Format, sent.BitrateK = activity.Convert, f.Codec, f.BitrateK
 		name = strings.TrimSuffix(name, filepath.Ext(name)) + "." + f.Ext()
 		// The server's own file, in its own cache.
 		if file, err = os.Open(converted); err != nil {
@@ -529,6 +532,11 @@ func (s *Server) sendSong(w http.ResponseWriter, r *http.Request, download bool)
 		w.Header().Set("Content-Disposition", contentDisposition("attachment", name))
 	} else {
 		w.Header().Set("Content-Disposition", contentDisposition("inline", name))
+		// A player reading the song (not a copy being saved, and not a question about it):
+		// how it is being sent shows on the owner's "Now playing" page.
+		if r.Method == http.MethodGet {
+			defer s.board.Opened(playDevice(auth.PrincipalFrom(r.Context())), sent)()
+		}
 	}
 	http.ServeContent(w, r, name, changed, f)
 }
@@ -607,6 +615,54 @@ func (s *Server) musicPlayed(w http.ResponseWriter, r *http.Request) {
 		count++
 	}
 	writeJSON(w, 200, map[string]any{"playCount": count, "counted": counted})
+}
+
+// POST /v1/music/playing {trackId, state: playing | paused | stopped, positionMs} -> 204.
+// What a music player is doing, for the owner's "Now playing" page and nothing else (a
+// listen is counted by .../played). A player says so when a song starts, when it is
+// paused or goes on, when it stops, and every quarter of a minute while it plays (one
+// that falls silent is shown paused after 35 seconds and dropped after 3 minutes).
+// "stopped" needs no trackId: it ends whatever the device was listening to.
+func (s *Server) musicPlaying(w http.ResponseWriter, r *http.Request) {
+	p := userFrom(w, r)
+	if p == nil {
+		return
+	}
+	var body struct {
+		TrackID    string `json:"trackId"`
+		State      string `json:"state"`
+		PositionMs int64  `json:"positionMs"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
+		writeError(w, 400, "invalid request body")
+		return
+	}
+	if body.State != "playing" && body.State != "paused" && body.State != "stopped" {
+		writeError(w, 400, "state must be playing, paused or stopped")
+		return
+	}
+	if body.State == "stopped" {
+		if p.DeviceID != "" {
+			s.board.StopMusic(p.DeviceID)
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	t, err := s.store.GetMusicTrack(r.Context(), p.ScopeID, body.TrackID)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	if t == nil {
+		writeError(w, 404, "song not found")
+		return
+	}
+	if p.DeviceID != "" { // (an API key plays nothing)
+		paused := body.State == "paused"
+		at := min(max(body.PositionMs, 0), max(t.DurationMs, 0))
+		s.board.Report(p.DeviceID, activity.Report{Music: true, UserID: p.UserID, ScopeID: p.ScopeID, ItemID: t.ID, PositionMs: at, Paused: &paused})
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // musicPlayMaxAge is how old a kept listen may be and still be dated as the player says.

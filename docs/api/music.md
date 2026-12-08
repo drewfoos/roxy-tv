@@ -222,6 +222,7 @@ that do not are gone.
 | GET | `/v1/music/albums/{id}/download` | the album as one ZIP archive: its songs as they are on the server, in a folder named for the album (`Artist - Album (2019)/03 - Title.flac`; `2-03 - ` on an album of several discs). |
 | GET | `/v1/music/playlists/{id}/download` | the playlist as one ZIP: its songs in its order, each with its place (`Name/001 - Artist - Title.mp3`). Found among the profiles of whoever asks, whichever profile the request names. |
 | POST | `/v1/music/tracks/{id}/played` | body `{at}` -> `{playCount, counted}`. Counts one listen. A player sends it **once per play, when half the song or four minutes has been heard** (time skipped over is not heard), with `at` = the time it counted it, Unix ms. |
+| POST | `/v1/music/playing` | body `{trackId, state, positionMs}` -> 204. `state` is `playing`, `paused` or `stopped`: what the player is doing, for the owner's "Now playing" page and nothing else (it counts no listen and keeps no place). 404 for a song that is not there. `stopped` needs no `trackId`. See "Saying what plays". |
 | POST, DELETE | `/v1/music/favorites/{kind}/{id}` | 204. `kind` is `track`, `album` or `artist`. 404 for what is not there to be shown: an id nothing has, a song whose file went, an album or an artist with no song left. An album all of whose songs are given another album name (or an artist respelled on all of theirs) takes its mark along to the new id. |
 
 **Saving as files.** A browser saves by going to the address, so the three download
@@ -255,6 +256,17 @@ answers `counted: false` with the count as it stands. A player should keep a rep
 could not deliver and send it later, unchanged. The time is kept as given unless it is
 in the future or more than 30 days old; then the listen is dated when it arrived. A
 report without `at` is always a listen of its own.
+
+**Saying what plays.** The server's owner sees who is listening to what on the same page
+as who is watching (`GET /v1/sessions/active`, `kind: "music"`). The server knows how a
+song is sent from the stream requests; who plays what, and whether it plays or is paused,
+only the player can say. A player sends `/v1/music/playing` when a song starts, when it
+is paused and when it goes on, and again every 15 seconds while it plays; `stopped` when
+its queue is emptied or its page or app closes. A player that falls silent is shown
+paused after 35 seconds and dropped after 3 minutes; one that said it paused stays for 30
+minutes. A queue that was only put back when the app opened, and not played since, is
+nobody listening: say nothing until something plays. A device has one music session and
+one for what it watches, so music in one tab does not end a film left paused in another.
 
 **Levelling.** A player that wants songs as loud as each other turns each one by
 `target - loudness` dB (Roxy Web's target is -14 LUFS), but never up by more than

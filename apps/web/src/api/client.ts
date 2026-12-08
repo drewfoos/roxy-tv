@@ -138,6 +138,8 @@ async function send<T>(method: string, path: string, body: unknown, auth: boolea
 
 const get = <T>(path: string, auth = true) => request<T>('GET', path, undefined, auth)
 const post = <T>(path: string, body?: unknown) => request<T>('POST', path, body ?? {})
+/** A POST that may outlive the page that sent it (what a page says as it closes). */
+const postLast = <T>(path: string, body?: unknown) => request<T>('POST', path, body ?? {}, true, true)
 const del = <T>(path: string, body?: unknown) => request<T>('DELETE', path, body)
 const put = <T>(path: string, body?: unknown) => request<T>('PUT', path, body ?? {})
 const patch = <T>(path: string, body?: unknown) => request<T>('PATCH', path, body ?? {})
@@ -152,7 +154,7 @@ function q(params: Record<string, string | number | boolean | undefined>): strin
 }
 
 /** The request helpers, for the API's other sections (music.ts) that live in files of their own. */
-export const call = { get, post, del, put, patch, q }
+export const call = { get, post, postLast, del, put, patch, q }
 
 export interface ItemsQuery {
   type: string

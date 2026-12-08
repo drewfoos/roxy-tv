@@ -6,6 +6,7 @@ export const METHODS: Record<PlayMethod, { label: string; plain: string }> = {
   direct: { label: 'Direct play', plain: 'The file is sent exactly as it is. The server does no work on it.' },
   remux: { label: 'Remux', plain: 'The video is repackaged without re-encoding.' },
   transcode: { label: 'Transcoding', plain: 'The server is converting the video as it plays.' },
+  convert: { label: 'Converted', plain: 'The server made a copy of the song in the format the player asked for.' },
   '': { label: 'Not known', plain: 'No stream request has been seen for this since the server last started.' },
 }
 

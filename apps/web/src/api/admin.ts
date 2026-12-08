@@ -1,3 +1,4 @@
+import type { MusicTrack } from './music'
 import type { Item } from './types'
 
 // Types for the account and server-settings pages (what the phone's settings screens read).
@@ -192,7 +193,8 @@ export interface ActiveTrack {
   to?: ActiveOutput
 }
 
-export type PlayMethod = 'direct' | 'remux' | 'transcode' | ''
+/** `convert` is a song sent in another format than its file's (music only). */
+export type PlayMethod = 'direct' | 'remux' | 'transcode' | 'convert' | ''
 
 /** How a session's file reaches its device. */
 export interface ActivePlay {
@@ -214,15 +216,19 @@ export interface ActivePlay {
 /** One device playing one item, any login's (admin's "Now playing"). */
 export interface ActiveSession {
   id: string
+  /** What is playing: a film or an episode (`item`), or a song (`track`). A server from before songs were listed says nothing: video. */
+  kind?: 'video' | 'music'
   state: 'playing' | 'paused'
   positionMs: number
   durationMs: number
   /** How long ago the position was reported; a playing session is that much further on. */
   ageMs: number
   startedAt: string
-  item: Item
+  item?: Item
+  track?: MusicTrack
   user: { id: string; name: string }
-  profile: { id: string; name: string }
+  /** `hasAvatar`: the profile has a picture to ask for (`avatarKey` changes with it). */
+  profile: { id: string; name: string; hasAvatar?: boolean; avatarKey?: string }
   device: { name: string; client?: string; version?: string; network?: string }
   play: ActivePlay
 }
