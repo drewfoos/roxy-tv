@@ -285,3 +285,27 @@ func TestRealMeasuredLengthIsTheSoundNotTheHeader(t *testing.T) {
 		}
 	}
 }
+
+// A mono file is measured as it is heard, on two speakers: as loud as the same sound in
+// both channels of a stereo file (it read 3 LU quieter, so levelling turned mono songs up
+// 3 dB more than stereo ones).
+func TestMonoIsMeasuredAsHeardOnTwoSpeakers(t *testing.T) {
+	ff := needFFmpeg(t)
+	dir := t.TempDir()
+	mono, stereo := filepath.Join(dir, "mono.flac"), filepath.Join(dir, "stereo.flac")
+	makeAudio(t, ff, mono, "", "-ac", "1")
+	// (Copied into both at full level, as a browser plays a mono file; ffmpeg's own -ac 2
+	// would put it 3 dB lower in each.)
+	makeAudio(t, ff, stereo, "", "-af", "pan=stereo|c0=c0|c1=c0")
+	m, err := MeasureFile(context.Background(), ff, mono)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := MeasureFile(context.Background(), ff, stereo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if math.Abs(m.LUFS-st.LUFS) > 0.2 {
+		t.Errorf("mono %.1f LUFS, the same sound in stereo %.1f LUFS", m.LUFS, st.LUFS)
+	}
+}

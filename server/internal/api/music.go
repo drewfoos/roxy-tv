@@ -1304,6 +1304,8 @@ func (s *Server) musicRemoveFolder(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, err)
 		return
 	}
+	// The pictures only its songs showed are unused on purpose now (see ArtStore.Sweep).
+	s.music.FolderRemoved()
 	// Remembered, so that ROXY_MUSIC_ROOTS does not bring it back at the next start.
 	_ = s.store.SetRootRemoved(r.Context(), f.Root, true)
 	library.GuardMediaRoots(r.Context(), s.store, s.cfg.MediaRoots)

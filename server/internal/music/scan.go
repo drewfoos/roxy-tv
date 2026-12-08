@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/roxy-media/roxy/server/internal/ffmpeg"
@@ -47,6 +49,9 @@ type Service struct {
 
 	picMu sync.Mutex
 	pics  map[string]picture // folder pictures already read, by path
+
+	changed   bool // a scan added, changed, moved or lost a song, and nothing has acted on it yet (takeChanged)
+	sweepSure bool // rows or a folder were removed on purpose: pictures left unused by that may go (art.Sweep)
 
 	radioMu      sync.Mutex
 	radioPool    []RadioSong // every song as a radio sees it (radio.go), for radioVersion of the library
@@ -200,6 +205,13 @@ func EnsureFolders(ctx context.Context, st *store.Store, roots []string) error {
 		if have[root] || removed[root] {
 			continue
 		}
+		// One inside another (or around it) would read the same files twice, and a file
+		// has one row: every scan of the second failed on its first file, for good. The
+		// app refuses such a folder; the setting was taken as it came.
+		if other := overlapping(root, have); other != "" {
+			slog.Warn("music: a folder of ROXY_MUSIC_ROOTS was left out: it lies in, or around, another music folder", "root", root, "other", other)
+			continue
+		}
 		f := model.MusicFolder{Name: filepath.Base(root), Root: root}
 		if err := st.CreateMusicFolder(ctx, &f); err != nil {
 			return err
@@ -208,6 +220,20 @@ func EnsureFolders(ctx context.Context, st *store.Store, roots []string) error {
 		slog.Info("music folder added from ROXY_MUSIC_ROOTS", "name", f.Name, "root", root)
 	}
 	return nil
+}
+
+// overlapping names a folder of have that root lies in, or that lies in root ("" for none).
+func overlapping(root string, have map[string]bool) string {
+	within := func(inner, outer string) bool {
+		rel, err := filepath.Rel(outer, inner)
+		return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	}
+	for other := range have {
+		if within(root, other) || within(other, root) {
+			return other
+		}
+	}
+	return ""
 }
 
 // Art is where the cover pictures are kept.
@@ -251,9 +277,13 @@ func (s *Service) Run(ctx context.Context, interval time.Duration, now, again bo
 // worked out again, not only that of the albums with a newly measured song.
 func (s *Service) AfterScan(ctx context.Context, background, all bool) {
 	work := func() {
-		if all || s.lastScanChanged() {
+		if changed := s.takeChanged(); all || changed {
 			if err := s.RefreshAlbumLoudness(ctx, nil); err != nil && ctx.Err() == nil {
 				slog.Warn("music: album loudness not worked out", "err", err)
+				// Not done: still to be done after the next scan.
+				s.mu.Lock()
+				s.changed = true
+				s.mu.Unlock()
 			}
 		}
 		if _, err := s.MeasureLoudness(ctx); err != nil && ctx.Err() == nil {
@@ -277,14 +307,17 @@ func (s *Service) AfterScan(ctx context.Context, background, all bool) {
 	work()
 }
 
-// lastScanChanged reports whether the last scan added, changed, moved or lost a song.
-func (s *Service) lastScanChanged() bool {
-	for _, f := range s.Status().Folders {
-		if f.Added+f.Updated+f.Moved+f.Missing+f.Removed > 0 {
-			return true
-		}
-	}
-	return false
+// takeChanged reports whether a scan added, changed, moved or lost a song since this was
+// last asked, and starts counting anew. It was read off the last pass's result: a scan
+// asked for while one ran makes a second pass, which finds nothing and writes its result
+// over the first, so what the first changed was never acted on (an album that had lost a
+// song kept a loudness that counted it).
+func (s *Service) takeChanged() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	was := s.changed
+	s.changed = false
+	return was
 }
 
 // Scan reads every music folder. force reads every file again, not only new and changed
@@ -298,8 +331,9 @@ func (s *Service) Scan(ctx context.Context, force bool) error {
 	}
 	s.scanning = true
 	s.mu.Unlock()
+	var failed error // of any pass, not only the last
 	for {
-		err := s.scanAll(ctx, force)
+		failed = errors.Join(failed, s.scanAll(ctx, force))
 		s.mu.Lock()
 		if s.again && ctx.Err() == nil {
 			force, s.again, s.againAll = s.againAll, false, false
@@ -309,7 +343,7 @@ func (s *Service) Scan(ctx context.Context, force bool) error {
 		s.scanning = false
 		s.again, s.againAll = false, false
 		s.mu.Unlock()
-		return err
+		return failed
 	}
 }
 
@@ -328,6 +362,14 @@ func (s *Service) scanAll(ctx context.Context, force bool) error {
 			}
 			res, ferr := s.scanFolder(ctx, f, force)
 			results = append(results, res)
+			if res.Added+res.Updated+res.Moved+res.Missing+res.Removed > 0 {
+				s.mu.Lock()
+				s.changed = true
+				if res.Removed > 0 {
+					s.sweepSure = true // rows went for good: so may the pictures only they showed
+				}
+				s.mu.Unlock()
+			}
 			if ferr != nil {
 				err = errors.Join(err, fmt.Errorf("%s: %w", f.Name, ferr))
 				continue
@@ -342,11 +384,19 @@ func (s *Service) scanAll(ctx context.Context, force bool) error {
 	}
 	if err == nil && ctx.Err() == nil {
 		// Pictures nothing shows any more go; a failure here loses nothing.
+		s.mu.Lock()
+		sure := s.sweepSure
+		s.mu.Unlock()
 		if keep, kerr := s.store.MusicArtInUse(ctx); kerr == nil {
-			if n, serr := s.art.Sweep(keep); serr != nil {
+			if n, serr := s.art.Sweep(keep, sure); serr != nil {
 				slog.Warn("music: pictures not cleaned up", "err", serr)
-			} else if n > 0 {
-				slog.Info("music: removed pictures nothing uses", "files", n)
+			} else {
+				s.mu.Lock()
+				s.sweepSure = false
+				s.mu.Unlock()
+				if n > 0 {
+					slog.Info("music: removed pictures nothing uses", "files", n)
+				}
 			}
 		}
 	}
@@ -358,6 +408,14 @@ func (s *Service) scanAll(ctx context.Context, force bool) error {
 	}
 	s.mu.Unlock()
 	return err
+}
+
+// FolderRemoved tells the service that a music folder was taken out of the library: the
+// pictures only its songs showed are not "suddenly unused" (see ArtStore.Sweep).
+func (s *Service) FolderRemoved() {
+	s.mu.Lock()
+	s.sweepSure = true
+	s.mu.Unlock()
 }
 
 // diskFile is an audio file as the walk found it.
@@ -373,7 +431,7 @@ type diskFile struct {
 // (lower case), which say what pictures and lyrics files are there. holdsLyrics, when
 // given, is asked whether a lyrics file beside a song really holds lyrics (a file with
 // nothing in it but an address does not count as the song having any).
-func walkMusic(ctx context.Context, root string, holdsLyrics func(path string, size, mtime int64, kind string) bool) (files []diskFile, dirNames map[string][]string, err error) {
+func walkMusic(ctx context.Context, root string, holdsLyrics func(path string, size, mtime int64, kind string) bool) (files []diskFile, dirNames map[string][]string, unread []string, err error) {
 	dirNames = map[string][]string{}
 	var walk func(dir, top string) error
 	walk = func(dir, top string) error {
@@ -386,6 +444,7 @@ func walkMusic(ctx context.Context, root string, holdsLyrics func(path string, s
 				return err
 			}
 			slog.Warn("music: cannot read a folder", "dir", dir, "err", err)
+			unread = append(unread, dir)
 			return nil
 		}
 		names := make([]string, 0, len(entries))
@@ -447,6 +506,7 @@ func walkMusic(ctx context.Context, root string, holdsLyrics func(path string, s
 			}
 			info, err := e.Info()
 			if err != nil {
+				unread = append(unread, full)
 				continue
 			}
 			files = append(files, diskFile{path: full, size: info.Size(), mtime: info.ModTime().UnixNano(), top: top, lyrics: lyricsOf(name)})
@@ -454,7 +514,7 @@ func walkMusic(ctx context.Context, root string, holdsLyrics func(path string, s
 		return nil
 	}
 	err = walk(root, "")
-	return files, dirNames, err
+	return files, dirNames, unread, err
 }
 
 // skippedDirs are folders that hold no music whatever is in them.
@@ -476,7 +536,7 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 	if err != nil {
 		return res, err
 	}
-	files, dirNames, err := walkMusic(ctx, folder.Root, s.holdsLyrics)
+	files, dirNames, unread, err := walkMusic(ctx, folder.Root, s.holdsLyrics)
 	if err != nil {
 		if ctx.Err() != nil {
 			return res, ctx.Err()
@@ -503,6 +563,22 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 		byPath[st.Path] = st
 	}
 	onDisk := make(map[string]bool, len(files))
+	// What lies in a folder that could not be read (its rights taken away, a drive that
+	// went as the scan ran) was not found: that is not "its file is gone". Those songs
+	// stay as they are, as a whole music folder that cannot be read does. They were
+	// hidden, and purged a month later with their plays and playlist places.
+	for _, dir := range unread {
+		kept := 0
+		for _, st := range states {
+			if st.Path == dir || strings.HasPrefix(st.Path, dir+string(filepath.Separator)) {
+				onDisk[st.Path] = true
+				kept++
+			}
+		}
+		if kept > 0 && len(res.Problems) < 5 {
+			res.Problems = append(res.Problems, fmt.Sprintf("%s cannot be read: its %d songs were kept as they are", filepath.Base(dir), kept))
+		}
+	}
 	var toRead []diskFile
 	for _, f := range files {
 		onDisk[f.path] = true
@@ -544,13 +620,47 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 
 	// Names the library knows as one artist: its artist folders, the artists it already
 	// has, and every artist tag of this pass that names one artist plainly.
-	knownNames, err := s.store.MusicArtistNames(ctx)
+	// Of the artists it already has only those whose name is plainly one: a tag that was
+	// left whole once ("Alpha & Beta", read before any song of Alpha's was there) became an
+	// artist, and as an artist it was "known" and never taken apart again, whatever came
+	// later and however often everything was read anew. Artist folders count as they are,
+	// those of every music folder.
+	names, err := s.store.MusicArtistNames(ctx)
 	if err != nil {
 		return res, err
+	}
+	knownNames := map[string]bool{}
+	for _, name := range names {
+		if plainName(name) {
+			knownNames[Fold(name)] = true
+		}
 	}
 	for _, f := range files {
 		if f.top != "" {
 			knownNames[Fold(f.top)] = true
+		}
+	}
+	// The rows of the other music folders: a file that is new here may have come from one
+	// of them (see takeElsewhere).
+	var elsewhere []store.MusicFileState
+	if folders, ferr := s.store.MusicFolders(ctx); ferr == nil {
+		for _, other := range folders {
+			if other.ID == folder.ID {
+				continue
+			}
+			entries, _ := os.ReadDir(other.Root)
+			for _, e := range entries {
+				if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
+					knownNames[Fold(e.Name())] = true
+				}
+			}
+			if len(toRead) > 0 {
+				rows, rerr := s.store.MusicFileStates(ctx, other.ID)
+				if rerr != nil {
+					return res, rerr
+				}
+				elsewhere = append(elsewhere, rows...)
+			}
 		}
 	}
 	for _, r := range reads {
@@ -612,13 +722,31 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 		switch {
 		case seen:
 			row.ID = st.ID
+			// Put right as another song: it is no longer "the copy of that song that is
+			// there". Left in the list, a file of the old song that went in this same pass
+			// handed its plays to this row, a different song, and was removed.
+			if st.Identity != row.Identity && here[st.Identity] == st.ID {
+				delete(here, st.Identity)
+			}
 			if st.Missing {
 				res.Moved++ // back where it was
 			} else {
 				res.Updated++
 			}
 		default:
-			if old, ok := takeGone(gone, row.Identity, r.file.size, row.DurationMs); ok {
+			old, ok := takeGone(gone, row.Identity, r.file.size, row.DurationMs)
+			if !ok {
+				// The same bytes with the same date under another name: a file whose song
+				// is told by its place (no title tag: the file's name; an artist tag of
+				// two: the folder's artist leads) was moved, and reads as another song.
+				old, ok = takeSame(gone, r.file.size, r.file.mtime)
+			}
+			if !ok {
+				// Moved here from another music folder: each folder's scan saw only its
+				// own rows, so the song was new here and lost there, with its history.
+				old, ok = takeElsewhere(elsewhere, row.Identity, r.file.size, r.file.mtime)
+			}
+			if ok {
 				row.ID = old.ID
 				was = old
 				res.Moved++
@@ -686,7 +814,7 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 	if err := s.store.CarryMusicMarks(ctx, "artist", artistMoves); err != nil {
 		return res, err
 	}
-	if err := s.store.RefreshMusicCatalog(ctx, albumArt, artistArt); err != nil {
+	if err := s.store.RefreshMusicCatalog(ctx, folder.ID, albumArt, artistArt); err != nil {
 		return res, err
 	}
 	return res, nil
@@ -698,6 +826,67 @@ func plainName(tag string) bool {
 		return false
 	}
 	return !strings.Contains(tag, ", ") && !strings.Contains(tag, " & ") && !strings.Contains(strings.ToLower(tag), " x ")
+}
+
+// takeElsewhere picks, among the rows of the other music folders, the one a file that is
+// new in this folder takes over: a row whose own file is not there any more, of these very
+// bytes (the same size, written at the same time) when there is one, else of the same song.
+// A row whose file is still where it was is another copy, not a move, and is left. The row
+// taken is marked in the list (Missing, with no path) so that it is taken once.
+func takeElsewhere(rows []store.MusicFileState, identity string, size, mtime int64) (store.MusicFileState, bool) {
+	pick := -1
+	for i, st := range rows {
+		if st.Path == "" {
+			continue // taken already
+		}
+		same := size > 0 && st.Size == size && st.Mtime == mtime
+		if !same && st.Identity != identity {
+			continue
+		}
+		if !st.Missing {
+			if _, err := os.Lstat(st.Path); !errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+		}
+		if same {
+			pick = i
+			break
+		}
+		if pick < 0 {
+			pick = i
+		}
+	}
+	if pick < 0 {
+		return store.MusicFileState{}, false
+	}
+	st := rows[pick]
+	rows[pick].Path = ""
+	return st, true
+}
+
+// takeSame picks, among the rows of files that left, one whose file was these very bytes
+// (the same size, written at the same time): a move, whatever the song reads as now.
+func takeSame(gone map[string][]store.MusicFileState, size, mtime int64) (store.MusicFileState, bool) {
+	// (In the order of the identities, so that two candidates are not chosen between by chance.)
+	ids := make([]string, 0, len(gone))
+	for identity := range gone {
+		ids = append(ids, identity)
+	}
+	sort.Strings(ids)
+	for _, identity := range ids {
+		list := gone[identity]
+		for i, st := range list {
+			if st.Size != size || st.Mtime != mtime || size == 0 {
+				continue
+			}
+			gone[identity] = append(list[:i:i], list[i+1:]...)
+			if len(gone[identity]) == 0 {
+				delete(gone, identity)
+			}
+			return st, true
+		}
+	}
+	return store.MusicFileState{}, false
 }
 
 // takeGone picks, among the rows of files that left, the one a new file of the same song
@@ -791,7 +980,26 @@ func Identity(artist, title string) string { return Fold(artist) + keySep + Fold
 const keySep = "\x1f"
 
 // AlbumKey says which album a song is on: the album's artist and its title, folded.
-func AlbumKey(albumArtist, title string) string { return Fold(albumArtist) + keySep + Fold(title) }
+func AlbumKey(albumArtist, title string) string {
+	return Fold(albumArtist) + keySep + leadingSign(title) + Fold(title)
+}
+
+// leadingSign is a title's first word when that word is nothing but signs and more
+// follows it ("÷ (Deluxe)", "+ (Deluxe)"): folding drops signs, so those two were one
+// album, with the songs of both under whichever title was read first. Titles that do not
+// begin so (nearly all) fold as they did.
+func leadingSign(title string) string {
+	words := strings.Fields(title)
+	if len(words) < 2 {
+		return ""
+	}
+	for _, r := range words[0] {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return ""
+		}
+	}
+	return words[0] + " "
+}
 
 func artistRow(name string) store.MusicArtistRow {
 	return store.MusicArtistRow{ID: ArtistID(name), Key: Fold(name), Name: name, SortName: SortName(name)}
@@ -843,14 +1051,18 @@ func buildRow(folderID int64, r read, known func(string) bool) *store.MusicTrack
 
 	if info.Album != "" {
 		albumArtist := names[0]
+		// The album artist the file names, else "Various Artists" for a compilation that
+		// names none. The flag came first: a soundtrack tagged with its artist AND as a
+		// compilation (iTunes sets the flag on mixes and soundtracks) was filed under
+		// Various Artists and gone from its artist's albums.
 		switch {
-		case info.Compilation:
-			albumArtist = VariousArtists
 		case info.AlbumArtist != "":
 			albumArtist = Credits(info.AlbumArtist, f.top, known)[0]
 			if va := Fold(albumArtist); va == "various artists" || va == "various" || va == "va" {
 				albumArtist = VariousArtists
 			}
+		case info.Compilation:
+			albumArtist = VariousArtists
 		}
 		key := AlbumKey(albumArtist, info.Album)
 		row.Album = &store.MusicAlbumRow{ID: keyID("album", key), Key: key, Title: info.Album, SortTitle: SortName(info.Album), Artist: artistRow(albumArtist)}

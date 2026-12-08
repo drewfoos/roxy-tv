@@ -94,8 +94,11 @@ func (a *ArtStore) Put(data []byte) (string, error) {
 
 // Sweep removes the pictures (and their resized copies) that keep says nothing uses any
 // more, and returns how many files went. A store whose pictures are mostly unused is left
-// alone and reported: that is what a library whose drive is not mounted looks like.
-func (a *ArtStore) Sweep(keep map[string]bool) (removed int, err error) {
+// alone and reported, as a guard against a list of what is in use that came back short.
+// sure says the caller knows why so many are unused (a music folder was taken out of the
+// library, songs that had been gone a month were purged): then they go. Without it nothing
+// ever got past the guard after a folder was removed, and its pictures stayed for good.
+func (a *ArtStore) Sweep(keep map[string]bool, sure bool) (removed int, err error) {
 	type file struct{ path, hash string }
 	var all, unused []file
 	shards, err := os.ReadDir(a.dir)
@@ -137,7 +140,7 @@ func (a *ArtStore) Sweep(keep map[string]bool) (removed int, err error) {
 			gone++
 		}
 	}
-	if len(hashes) >= 20 && gone*2 > len(hashes) {
+	if !sure && len(hashes) >= 20 && gone*2 > len(hashes) {
 		return 0, fmt.Errorf("%d of %d pictures look unused: left alone", gone, len(hashes))
 	}
 	for _, f := range unused {

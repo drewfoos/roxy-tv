@@ -13,12 +13,14 @@ import (
 // the two it is (and, if it counts, writes a migration that puts it in the trigger).
 func TestMusicVersionKnowsEveryColumn(t *testing.T) {
 	st, _, ctx := openTest(t)
-	// Not part of the music: when the row was written, how a measurement went, when
-	// lyrics were last asked for.
+	// Not part of the music: when the row was written, how often a measurement was tried,
+	// when lyrics were last asked for. (loudness_mtime is: a list says measuredMs only
+	// while the measurement belongs to the file as it is, so 0057 counts it.)
 	notCounted := map[string][]string{
-		"music_tracks":  {"updated_at", "loudness_mtime", "loudness_tries", "lyrics_online_at"},
-		"music_albums":  {},
-		"music_artists": {},
+		"music_tracks": {"updated_at", "loudness_tries", "lyrics_online_at"},
+		// Where a picture comes from; what is shown (art) is counted.
+		"music_albums":  {"folder_art"},
+		"music_artists": {"folder_art"},
 	}
 	triggers := map[string]string{"music_tracks": "music_version_track_update", "music_albums": "music_version_album_update", "music_artists": "music_version_artist_update"}
 	for table, skip := range notCounted {
@@ -116,7 +118,9 @@ func TestMusicVersionCountsOnlyChanges(t *testing.T) {
 	same("every song written with what it held", `UPDATE music_tracks SET title = title, year = year, gain_track = gain_track, missing_since = missing_since`)
 	same("every album and artist brought in line with nothing different", `UPDATE music_albums SET track_count = track_count, art = art, loudness = loudness`)
 	same("the artists' pictures set to what they were", `UPDATE music_artists SET art = art`)
-	same("bookkeeping", `UPDATE music_tracks SET updated_at = 'later', loudness_tries = loudness_tries + 1, loudness_mtime = 7, lyrics_online_at = 9`)
+	same("bookkeeping", `UPDATE music_tracks SET updated_at = 'later', loudness_tries = loudness_tries + 1, lyrics_online_at = 9`)
+	same("where a picture comes from, with the same picture shown", `UPDATE music_albums SET folder_art = art`)
+	moved("a measurement that belongs to the file as it is now (measuredMs is said again)", 2, `UPDATE music_tracks SET loudness_mtime = mtime`)
 	moved("one song's title", 1, `UPDATE music_tracks SET title = 'Uno' WHERE id = 't1'`)
 	moved("a song hidden", 1, `UPDATE music_tracks SET missing_since = 'now' WHERE id = 't1'`)
 	moved("and shown again", 1, `UPDATE music_tracks SET missing_since = NULL WHERE id = 't1'`)

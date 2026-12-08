@@ -292,8 +292,10 @@ func MeasureFile(ctx context.Context, ff *ffmpeg.FFmpeg, path string) (Loudness,
 	var r loudnessReader
 	// framelog=info: a line for every block, read as it comes and not kept (an hour of
 	// sound prints five megabytes of them).
+	// dualmono: a file of one channel is played on two speakers, which is 3 LU louder than
+	// one speaker; measured as one, mono songs were turned up 3 dB more than they should.
 	err := ff.RunLinesLow(ctx, r.line, append(append([]string{"-hide_banner", "-nostats", "-v", "info"}, songInput(path)...), "-map", "0:a:0",
-		"-af", "ebur128=peak=true:framelog=info", "-f", "null", "-")...)
+		"-af", "ebur128=peak=true:dualmono=true:framelog=info", "-f", "null", "-")...)
 	if err != nil {
 		return Loudness{}, fmt.Errorf("measuring %s: %w", filepath.Base(path), err)
 	}
