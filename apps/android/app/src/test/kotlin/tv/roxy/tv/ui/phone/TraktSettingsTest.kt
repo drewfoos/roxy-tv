@@ -84,8 +84,9 @@ class TraktSettingsTest {
         save()
         compose.waitUntil(WAIT_MS) { puts().isNotEmpty() && compose.onAllNodesWithText(TraktWords.state(true)).fetchSemanticsNodes().isNotEmpty() }
         assertEquals("the key as typed, without the spaces around it", "my-client-id", keyIn(puts().single().body))
+        // By the time the page says so, the login knows: this phone has its Comments row from now.
         assertTrue("this phone has its Comments row from now", app.prefs.session.value.comments)
-        assertTrue(label("Saved"))
+        compose.waitUntil(WAIT_MS) { label("Saved") }
     }
 
     @Test fun commentsThatAreOnCanBeTurnedOff() {
@@ -97,7 +98,7 @@ class TraktSettingsTest {
         save()
         compose.waitUntil(WAIT_MS) { compose.onAllNodesWithText(TraktWords.state(false)).fetchSemanticsNodes().isNotEmpty() }
         assertEquals("a save with no key in it", null, keyIn(puts().single().body))
-        assertFalse(app.prefs.session.value.comments)
+        assertFalse("and by then the login knows", app.prefs.session.value.comments)
     }
 
     @Test fun aKeyTraktRefusesIsSaidAndChangesNothing() {
