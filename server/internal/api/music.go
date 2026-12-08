@@ -694,6 +694,118 @@ func (s *Server) musicAlbums(w http.ResponseWriter, r *http.Request) {
 	writeTagged(w, r, withSeed(r, seed, map[string]any{"total": total, "albums": orEmptyAlbums(albums), "version": version}))
 }
 
+// How many songs a radio is: what one asked for without a number gets, and the most.
+// (Variables for the tests' sake, as musicPageMax.)
+var (
+	radioDefault = 50
+	radioMax     = 200
+)
+
+// GET /v1/music/radio?track=<id> | artist=<id> | album=<id> [&limit=&seed=] -> {tracks, seed}
+// A run of songs that go with a song, an artist or an album (music/radio.go): made from
+// the library's own tags, the closest first with chance mixed in. A song's radio starts
+// with that song. seed is the number the mixing went by: the same number is the same
+// radio, and without one a number is drawn and named in the answer.
+func (s *Server) musicRadio(w http.ResponseWriter, r *http.Request) {
+	p := userFrom(w, r)
+	if p == nil {
+		return
+	}
+	q := r.URL.Query()
+	track, artist, album := q.Get("track"), q.Get("artist"), q.Get("album")
+	named := 0
+	for _, v := range []string{track, artist, album} {
+		if v != "" {
+			named++
+		}
+	}
+	if named != 1 {
+		writeError(w, 400, "a radio is made from one thing: name one of track, artist and album")
+		return
+	}
+	limit := queryInt(r, "limit", radioDefault)
+	if limit == 0 {
+		limit = radioDefault
+	}
+	if limit > radioMax {
+		limit = radioMax
+	}
+	ctx := r.Context()
+	pool, err := s.music.RadioPool(ctx)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	var seed music.RadioSeed
+	switch {
+	case track != "":
+		found := false
+		for _, song := range pool {
+			if song.ID == track {
+				seed, found = music.SeedOfSong(song), true
+				break
+			}
+		}
+		if !found {
+			writeError(w, 404, "song not found")
+			return
+		}
+	case artist != "":
+		// The songs they lead say what they play; someone who only ever is a guest is
+		// known by the songs they are a guest on.
+		var led, on []music.RadioSong
+		for _, song := range pool {
+			if song.Artist == artist {
+				led = append(led, song)
+				continue
+			}
+			for _, a := range song.Credits {
+				if a == artist {
+					on = append(on, song)
+					break
+				}
+			}
+		}
+		if len(led) == 0 {
+			led = on
+		}
+		if len(led) == 0 {
+			writeError(w, 404, "artist not found")
+			return
+		}
+		seed = music.SeedOfSongs(led, artist, "")
+	default:
+		var songs []music.RadioSong
+		for _, song := range pool {
+			if song.Album == album {
+				songs = append(songs, song)
+			}
+		}
+		if len(songs) == 0 {
+			writeError(w, 404, "album not found")
+			return
+		}
+		// Its artist, when its songs are all led by one.
+		lead := songs[0].Artist
+		for _, song := range songs {
+			if song.Artist != lead {
+				lead = ""
+				break
+			}
+		}
+		seed = music.SeedOfSongs(songs, lead, album)
+	}
+	number := musicSeed(r)
+	ids := music.Radio(pool, seed, limit, number)
+	// As the caller's profile sees them (its favourites, its plays), in the radio's order.
+	tracks, _, err := s.store.ListMusicTracks(ctx, p.ScopeID, store.MusicTrackQuery{IDs: ids})
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"tracks": orEmptyTracks(tracks), "seed": number})
+}
+
 // GET /v1/music/genres -> {genres: [{name, trackCount, albumCount}]}, by name: the genres
 // the songs' tags name.
 func (s *Server) musicGenres(w http.ResponseWriter, r *http.Request) {
