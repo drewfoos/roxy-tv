@@ -239,8 +239,8 @@ func TestMusicSortsAndDirections(t *testing.T) {
 		"?sort=duration&dir=sideways":  "Elder | Fig | Date | Apple | Cherry | Berry",
 		"?sort=year":                   "Cherry | Elder | Fig | Apple | Berry | Date",
 		"?sort=year&dir=asc":           "Apple | Berry | Elder | Fig | Cherry | Date", // no year: last both ways
-		"?sort=album":                  "Cherry | Date | Elder | Fig | Apple | Berry", // by album (none first), then its own order
-		"?sort=album&dir=desc":         "Apple | Berry | Elder | Fig | Cherry | Date",
+		"?sort=album":                  "Elder | Fig | Apple | Berry | Cherry | Date", // by album, then its own order; songs on no album last
+		"?sort=album&dir=desc":         "Apple | Berry | Elder | Fig | Cherry | Date", // and last this way too
 		"?sort=artist&dir=desc":        "Date | Cherry | Elder | Fig | Apple | Berry", // the artists turned around, each one's songs as they were
 		"?yearFrom=2000":               "Cherry | Elder | Fig",
 		"?yearTo=2005":                 "Apple | Berry | Elder | Fig", // a song with no year is in no range

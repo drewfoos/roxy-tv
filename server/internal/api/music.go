@@ -37,6 +37,9 @@ import (
 const musicScanEvery = 10 * time.Minute
 
 // musicConvertedMax is how much room converted songs may take (the longest unused go first).
+// maxGenreLen is the longest genre name asked for: the longest a tag may be (music/tags.go).
+const maxGenreLen = 1000
+
 const musicConvertedMax = 2 << 30
 
 // musicPageMax is the most rows (songs, albums, artists) one request lists. (A variable
@@ -85,7 +88,7 @@ func (s *Server) musicVersionOf(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"version": version, "marks": marks, "scanning": s.music.Status().Scanning})
+	writeTagged(w, r, map[string]any{"version": version, "marks": marks, "scanning": s.music.Status().Scanning})
 }
 
 func queryInt(r *http.Request, name string, def int) int {
@@ -134,8 +137,11 @@ func musicDir(r *http.Request) string {
 // musicGenre is ?genre=, a genre's name (at most what a tag would hold).
 func musicGenre(r *http.Request) string {
 	g := r.URL.Query().Get("genre")
-	if len(g) > maxSearchLen {
-		return ""
+	// A genre's name may be as long as a tag (it is listed by /genres as it is). Longer
+	// than any tag, it is no genre: a name nothing has. It was dropped as "no filter", and
+	// the whole library came back as that genre's.
+	if len(g) > maxGenreLen {
+		return "\x00"
 	}
 	return g
 }
@@ -611,9 +617,11 @@ func (s *Server) musicPlayed(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, err)
 		return
 	}
+	// The count as it stands now (two reports at once from two devices both said "one
+	// more than before").
 	count := t.PlayCount
-	if counted {
-		count++
+	if now, err := s.store.GetMusicTrack(r.Context(), p.ScopeID, t.ID); err == nil && now != nil {
+		count = now.PlayCount
 	}
 	writeJSON(w, 200, map[string]any{"playCount": count, "counted": counted})
 }
@@ -802,9 +810,23 @@ func (s *Server) musicArtist(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, err)
 		return
 	}
-	if a == nil || a.TrackCount == 0 {
+	if a == nil {
 		writeError(w, 404, "artist not found")
 		return
+	}
+	// One who only is an album's artist ("Various Artists" over a compilation) leads no
+	// song, and the album links to them: their page is their albums. Not there is only
+	// one with neither.
+	if a.TrackCount == 0 {
+		albums, _, err := s.store.ListMusicAlbums(ctx, p.ScopeID, store.MusicAlbumQuery{ArtistID: a.ID, Singles: true, Limit: 1})
+		if err != nil {
+			serverError(w, r, err)
+			return
+		}
+		if len(albums) == 0 {
+			writeError(w, 404, "artist not found")
+			return
+		}
 	}
 	// A page of each at most, as every list: the artist's trackCount says when there are
 	// more songs than came, and /v1/music/tracks?artist= reads on.
@@ -955,7 +977,7 @@ func (s *Server) musicRadio(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"tracks": orEmptyTracks(tracks), "seed": number})
+	writeTagged(w, r, map[string]any{"tracks": orEmptyTracks(tracks), "seed": number})
 }
 
 // GET /v1/music/genres -> {genres: [{name, trackCount, albumCount}]}, by name: the genres

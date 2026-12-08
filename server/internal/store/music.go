@@ -675,8 +675,18 @@ func randomOrder(idCol string, seed int64) string {
 	if seed < 0 {
 		seed = -seed
 	}
-	a, b := 1+seed%23, 1+(seed/23)%23
-	return fmt.Sprintf(`substr(%s, %d, 7) || substr(%s, %d, 7), %s`, idCol, a, idCol, b, idCol)
+	// One letter from each of eight places the seed picks: every letter has its part.
+	// (It was two stretches of seven: the first decided every order, so there were 23
+	// "random" orders in all, and a seed of 0 was the order of the ids.)
+	x := uint64(seed)*0x9E3779B97F4A7C15 + 0x632BE59BD9B4E019
+	parts := make([]string, 0, 9)
+	for i := 0; i < 8; i++ {
+		x ^= x >> 31
+		x *= 0xBF58476D1CE4E5B9
+		x ^= x >> 29
+		parts = append(parts, fmt.Sprintf(`substr(%s, %d, 1)`, idCol, 1+x%32))
+	}
+	return strings.Join(parts, ` || `) + `, ` + idCol
 }
 
 var musicTrackOrders = map[string]musicOrder{
@@ -804,6 +814,8 @@ func (s *Store) ListMusicTracks(ctx context.Context, scope string, q MusicTrackQ
 	switch o, known := musicTrackOrders[q.Sort]; {
 	case q.Sort == "random":
 		order = randomOrder(`t.id`, q.Seed)
+	case q.Sort == "album":
+		order = o.sql(q.Dir, `t.album_id IS NULL`) // songs on no album last, both ways
 	case q.Sort == "year":
 		order = o.sql(q.Dir, `t.year = 0`)
 	case q.Sort == "favorited":
@@ -814,7 +826,10 @@ func (s *Store) ListMusicTracks(ctx context.Context, scope string, q MusicTrackQ
 		order = musicTrackOrders["title"].sql(q.Dir)
 	}
 	query := `SELECT ` + musicTrackCols + musicTrackFrom + cond + ` ORDER BY ` + order
-	if q.Limit > 0 {
+	// Songs asked for by their ids, in no sort: in the order asked, and the page cut from
+	// that order (it was cut in title order, and only then put in the order asked).
+	byIDs := len(q.IDs) > 0 && q.Sort == ""
+	if q.Limit > 0 && !byIDs {
 		query += ` LIMIT ? OFFSET ?`
 		args = append(args, q.Limit, q.Offset)
 	}
@@ -846,6 +861,10 @@ func (s *Store) ListMusicTracks(ctx context.Context, scope string, q MusicTrackQ
 				out = append(out, t)
 				delete(byID, id)
 			}
+		}
+		if q.Limit > 0 {
+			from := min(q.Offset, len(out))
+			out = out[from:min(from+q.Limit, len(out))]
 		}
 	}
 	if err := s.fillMusicCredits(ctx, out); err != nil {
@@ -1276,9 +1295,18 @@ func (s *Store) SetMusicFavorite(ctx context.Context, scope, kind, id string, on
 	if on {
 		at = sql.NullString{String: Now(), Valid: true}
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO music_user_data (scope_id, kind, ref_id, is_favorite, favorited_at) VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT(scope_id, kind, ref_id) DO UPDATE SET is_favorite = excluded.is_favorite, favorited_at = excluded.favorited_at`,
-		scope, kind, id, boolInt(on), at)
+	// Taken back: only a mark that is there is changed (one never made made a row, and moved
+	// the profile's counter). Made again: the time it was first made is kept (it moved to
+	// the head of "recently liked" at every repeat of the request).
+	if !on {
+		_, err := s.db.ExecContext(ctx, `UPDATE music_user_data SET is_favorite = 0, favorited_at = NULL
+			WHERE scope_id = ? AND kind = ? AND ref_id = ? AND is_favorite = 1`, scope, kind, id)
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO music_user_data (scope_id, kind, ref_id, is_favorite, favorited_at) VALUES (?, ?, ?, 1, ?)
+		ON CONFLICT(scope_id, kind, ref_id) DO UPDATE SET is_favorite = 1, favorited_at = excluded.favorited_at
+		WHERE music_user_data.is_favorite = 0`,
+		scope, kind, id, at)
 	return err
 }
 

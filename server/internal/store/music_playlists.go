@@ -169,7 +169,9 @@ func appendPlaylistTracks(ctx context.Context, tx *sql.Tx, playlistID string, tr
 		for i, id := range part {
 			args[i] = id
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT id FROM music_tracks WHERE id IN (?`+strings.Repeat(",?", len(part)-1)+`)`, args...)
+		// (Songs that are there: one whose file went could be added and then neither seen
+		// nor taken out until the file came back.)
+		rows, err := tx.QueryContext(ctx, `SELECT id FROM music_tracks WHERE missing_since IS NULL AND id IN (?`+strings.Repeat(",?", len(part)-1)+`)`, args...)
 		if err != nil {
 			return 0, err
 		}
@@ -237,12 +239,13 @@ func touchPlaylist(ctx context.Context, tx *sql.Tx, id string) error {
 
 // RenameMusicPlaylist renames a profile's playlist; false when it has none with this id.
 func (s *Store) RenameMusicPlaylist(ctx context.Context, scope, id, name string) (bool, error) {
-	res, err := s.db.ExecContext(ctx, `UPDATE music_playlists SET name = ?, updated_at = ? WHERE id = ? AND scope_id = ?`, name, Now(), id, scope)
-	if err != nil {
+	// The same name again changes nothing (it moved the list to the head of "changed last").
+	if _, err := s.db.ExecContext(ctx, `UPDATE music_playlists SET name = ?, updated_at = ? WHERE id = ? AND scope_id = ? AND name <> ?`, name, Now(), id, scope, name); err != nil {
 		return false, err
 	}
-	n, _ := res.RowsAffected()
-	return n > 0, nil
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM music_playlists WHERE id = ? AND scope_id = ?`, id, scope).Scan(&n)
+	return n > 0, err
 }
 
 // DeleteMusicPlaylist removes a profile's playlist; false when it has none with this id.
@@ -283,12 +286,21 @@ func (s *Store) RemoveFromMusicPlaylist(ctx context.Context, scope, id string, e
 		return ok, err
 	}
 	defer tx.Rollback()
+	removed := false
 	for _, e := range entryIDs {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM music_playlist_tracks WHERE id = ? AND playlist_id = ?`, e, id); err != nil {
+		res, err := tx.ExecContext(ctx, `DELETE FROM music_playlist_tracks WHERE id = ? AND playlist_id = ?`, e, id)
+		if err != nil {
 			return true, err
 		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			removed = true
+		}
 	}
-	if err := renumberPlaylist(ctx, tx, id, nil); err != nil {
+	// Nothing that was in it: nothing changed (it was "changed" all the same).
+	if !removed {
+		return true, nil
+	}
+	if _, err := renumberPlaylist(ctx, tx, id, nil); err != nil {
 		return true, err
 	}
 	if err := touchPlaylist(ctx, tx, id); err != nil {
@@ -307,8 +319,12 @@ func (s *Store) OrderMusicPlaylist(ctx context.Context, scope, id string, entryI
 		return ok, err
 	}
 	defer tx.Rollback()
-	if err := renumberPlaylist(ctx, tx, id, entryIDs); err != nil {
+	moved, err := renumberPlaylist(ctx, tx, id, entryIDs)
+	if err != nil {
 		return true, err
+	}
+	if !moved {
+		return true, nil // the order it had already
 	}
 	if err := touchPlaylist(ctx, tx, id); err != nil {
 		return true, err
@@ -317,11 +333,12 @@ func (s *Store) OrderMusicPlaylist(ctx context.Context, scope, id string, entryI
 }
 
 // renumberPlaylist gives a playlist's entries the positions 0, 1, 2 ...: first the ones
-// `first` names, in that order, then the rest in the order they had.
-func renumberPlaylist(ctx context.Context, tx *sql.Tx, id string, first []int64) error {
+// `first` names, in that order, then the rest in the order they had. moved says whether any
+// entry's place changed.
+func renumberPlaylist(ctx context.Context, tx *sql.Tx, id string, first []int64) (moved bool, err error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id, position FROM music_playlist_tracks WHERE playlist_id = ? ORDER BY position, id`, id)
 	if err != nil {
-		return err
+		return false, err
 	}
 	var have []int64
 	in := map[int64]bool{}
@@ -331,7 +348,7 @@ func renumberPlaylist(ctx context.Context, tx *sql.Tx, id string, first []int64)
 		var pos int
 		if err := rows.Scan(&e, &pos); err != nil {
 			rows.Close()
-			return err
+			return false, err
 		}
 		have = append(have, e)
 		in[e] = true
@@ -339,7 +356,7 @@ func renumberPlaylist(ctx context.Context, tx *sql.Tx, id string, first []int64)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return err
+		return false, err
 	}
 	rows.Close()
 	order := make([]int64, 0, len(have))
@@ -362,10 +379,11 @@ func renumberPlaylist(ctx context.Context, tx *sql.Tx, id string, first []int64)
 			continue
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE music_playlist_tracks SET position = ? WHERE id = ?`, pos, e); err != nil {
-			return err
+			return false, err
 		}
+		moved = true
 	}
-	return nil
+	return moved, nil
 }
 
 // MusicPlaylistProfile is the profile a playlist belongs to, when that profile is one of
