@@ -16,7 +16,7 @@ import { toast } from '../music/toast'
 vi.mock('../components/TopBar', () => ({ TopBar: () => null }))
 vi.mock('../components/Footer', () => ({ Footer: () => null }))
 
-import { Music, MusicPlaylistPage, MusicSongPage, visitPick } from './Music'
+import { Music, MusicPlaylistPage, MusicSongPage, visitSeed } from './Music'
 import { onOpenNowPlaying } from '../music/links'
 
 const S = { token: 't', userId: 'u', userName: 'drew', isAdmin: false, profileId: 'p', profileName: 'Drew', profileHasAvatar: false, profileAvatarKey: '' }
@@ -48,6 +48,8 @@ let server: {
   /** A server with no music at all. */
   noMusic: boolean
   artists: { id: string; name: string; trackCount: number; albumCount: number; favorite: boolean }[]
+  /** The library's change counter, as the lists state it. */
+  version: number
   calls:{ method: string; url: string; body?: unknown }[]
   refuse: (method: string, url: string) => boolean
   /** Answers held back until let go (to look at the page while a change is on its way). */
@@ -93,8 +95,24 @@ function answer(method: string, url: string, body: unknown): { status: number; b
   if (path === '/v1/music/tracks/gone') return { status: 404, body: { error: 'track not found' } }
   if (path.startsWith('/v1/music/tracks/') && path.split('/').length === 5) return { status: 200, body: song(path.split('/')[4]) }
   if (path === '/v1/music/tracks') return { status: 200, body: { tracks: [song('a'), song('b')], total: 2 } }
-  if (path === '/v1/music/albums') return { status: 200, body: { albums: server.albums } }
-  if (path === '/v1/music/artists') return { status: 200, body: { artists: server.artists } }
+  // Albums and artists as the server lists them: in the order asked for (at random: the
+  // same order for the same seed), a page at a time, with the total and the library's version.
+  if (path === '/v1/music/albums' || path === '/v1/music/artists') {
+    const p = new URLSearchParams(url.split('?')[1] ?? '')
+    const limit = Number(p.get('limit') ?? 1000)
+    const offset = Number(p.get('offset') ?? 0)
+    if (path === '/v1/music/albums') {
+      let all = [...server.albums]
+      if (p.get('sort') === 'random') {
+        const turn = (Number(p.get('seed')) % Math.max(1, all.length - 1)) + 1
+        all = all.map((_, i) => all[(i * 7 + turn) % all.length])
+      }
+      return { status: 200, body: { albums: all.slice(offset, offset + limit), total: all.length, version: server.version } }
+    }
+    let all = [...server.artists]
+    if (p.get('sort') === 'tracks') all.sort((a, b) => b.trackCount - a.trackCount)
+    return { status: 200, body: { artists: all.slice(offset, offset + limit), total: all.length, version: server.version } }
+  }
   return { status: 200, body: {} }
 }
 
@@ -160,6 +178,7 @@ beforeEach(() => {
     liked: null,
     noMusic: false,
     artists: [],
+    version: 1,
     calls: [],
     refuse: () => false,
     hold: null,
@@ -242,18 +261,19 @@ describe('the music home', () => {
     expect(first).not.toEqual(server.albums.slice(0, 24).map((a) => a.title)) // a pick, not the top of the list
     expect(names('Top artists')).toEqual(['Artist 3', 'Artist 1', 'Artist 4', 'Artist 0', 'Artist 2'])
     expect(row('Top artists').querySelector('.mtile__sub')!.textContent).toBe('30 songs')
-    // The list is read again from the server: the tiles stay where they are.
-    const asked = () => server.calls.filter((c) => c.url.startsWith('/v1/music/albums')).length
-    const before = asked()
+    // The server is asked for the rows as they are shown, not for every album and artist
+    // there is: a row's worth of albums at random under this visit's seed, and of the
+    // artists with the most songs.
+    const asks = (path: string) => server.calls.filter((c) => c.url.split('?')[0] === path).map((c) => Object.fromEntries(new URLSearchParams(c.url.split('?')[1] ?? '')))
+    expect(asks('/v1/music/albums')).toEqual([{ sort: 'random', seed: String(visitSeed), limit: '24' }])
+    expect(asks('/v1/music/artists')).toEqual([{ sort: 'tracks', limit: '24' }])
+    expect(Number.isInteger(visitSeed) && visitSeed >= 0).toBe(true)
+    // The list is read again from the server, under the same seed: the tiles stay where they are.
     await act(async () => clearAsyncCache())
     await settle()
-    expect(asked()).toBeGreaterThan(before)
+    expect(asks('/v1/music/albums').length).toBe(2)
+    expect(asks('/v1/music/albums')[1].seed).toBe(String(visitSeed))
     expect(names('Explore your albums')).toEqual(first)
-    // The pick itself: some of the list, each once, the same for the same visit and another for another.
-    const all = server.albums
-    expect(visitPick(all, 10, 'one')).toEqual(visitPick([...all].reverse(), 10, 'one'))
-    expect(visitPick(all, 10, 'one').map((a) => a.id)).not.toEqual(visitPick(all, 10, 'two').map((a) => a.id))
-    expect(visitPick(all, 100, 'one').length).toBe(40)
   })
 
   it('leaves the playlists row out when there are none', async () => {

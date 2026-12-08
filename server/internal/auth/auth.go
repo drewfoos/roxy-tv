@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -377,6 +378,13 @@ func PrincipalFrom(ctx context.Context) *model.Principal {
 	return p
 }
 
+// refuseJSON answers with a ready JSON body.
+func refuseJSON(w http.ResponseWriter, status int, body string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = w.Write([]byte(body))
+}
+
 // Middleware resolves the caller. If required is true, unauthenticated requests get 401.
 func (s *Service) Middleware(required bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
@@ -384,7 +392,8 @@ func (s *Service) Middleware(required bool) func(http.Handler) http.Handler {
 			token, _ := TokenFromRequest(r)
 			p, err := s.ResolveFrom(r.Context(), token, RemoteIP(r))
 			if err != nil {
-				http.Error(w, `{"Message":"auth lookup failed"}`, http.StatusInternalServerError)
+				slog.Error("auth: the caller could not be looked up", "path", r.URL.Path, "err", err)
+				refuseJSON(w, http.StatusInternalServerError, `{"error":"The server could not check who is asking. Its log says why."}`)
 				return
 			}
 			// API keys exist for the Sonarr / Radarr webhooks and do nothing else: a key read
@@ -427,9 +436,9 @@ func (s *Service) Middleware(required bool) func(http.Handler) http.Handler {
 				dropLegacyCookie(w)
 			}
 			if p == nil && required {
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusUnauthorized)
-				_, _ = w.Write([]byte(`{"Message":"Unauthorized"}`))
+				// In the form every other error has ({"error", "code"}): it was {"Message":
+				// "Unauthorized"}, a shape no client of Roxy's reads and the documents never had.
+				refuseJSON(w, http.StatusUnauthorized, `{"error":"Not signed in.","code":"unauthorized"}`)
 				return
 			}
 			if p != nil {
@@ -443,7 +452,8 @@ func (s *Service) Middleware(required bool) func(http.Handler) http.Handler {
 						return
 					}
 					if err != nil {
-						http.Error(w, `{"Message":"profile lookup failed"}`, http.StatusInternalServerError)
+						slog.Error("auth: the profile could not be read", "path", r.URL.Path, "err", err)
+						refuseJSON(w, http.StatusInternalServerError, `{"error":"The server could not read the profile. Its log says why."}`)
 						return
 					}
 					p.ScopeID = scope

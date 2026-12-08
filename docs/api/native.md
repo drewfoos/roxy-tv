@@ -34,9 +34,11 @@ the Sonarr / Radarr webhooks all use this API.
   24 hours, only its stream / transcode / subtitles / attachments / trickplay.
 - Passwords are bcrypt (cost 12). Wrong passwords are throttled per account and per address:
   5 free misses in 15 minutes, then 429 with `Retry-After` (30 s, doubling to 15 min).
-- Integration API keys (`/v1/auth/keys`, for the arr webhooks) are accepted everywhere a
-  device token is, and as `?api_key=`.
-- Unauthenticated calls to anything but `system/info` and `auth/login` get `401 {"error": ...}`.
+- Integration API keys (`/v1/auth/keys`, for the arr webhooks) open `/v1/webhooks/*` and
+  `/v1/ingest/*` and nothing else, as `X-Api-Key` or `?api_key=`; anywhere else a key is
+  as good as none (401).
+- Unauthenticated calls to anything but `system/info` and `auth/login` get
+  `401 {"error": "...", "code": "unauthorized"}`.
 
 ## Finding the server
 

@@ -37,8 +37,54 @@ const musicScanEvery = 10 * time.Minute
 // musicConvertedMax is how much room converted songs may take (the longest unused go first).
 const musicConvertedMax = 2 << 30
 
-// musicPageMax is the most tracks one request lists.
-const musicPageMax = 1000
+// musicPageMax is the most rows (songs, albums, artists) one request lists. (A variable
+// for the tests' sake: they try the rule with a page of two, not with a thousand files.)
+var musicPageMax = 1000
+
+// musicPage is ?limit= and ?offset= of a list. A request lists at most musicPageMax rows,
+// which is also what one that names no limit (or 0, or more) is given: every list is read
+// the same way, in pages against the total it states. Albums and artists used to come all
+// at once however many there were.
+func musicPage(r *http.Request) (limit, offset int) {
+	limit = queryInt(r, "limit", musicPageMax)
+	if limit == 0 || limit > musicPageMax {
+		limit = musicPageMax
+	}
+	return limit, queryInt(r, "offset", 0)
+}
+
+// musicVersion reads the library's change counter for a list about to be read. Before the
+// list, never after: a change made while the page is read then shows as a move by the next
+// page (the client reads again), and never the other way round.
+func (s *Server) musicVersion(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	v, err := s.store.MusicVersion(r.Context())
+	if err != nil {
+		serverError(w, r, err)
+		return 0, false
+	}
+	return v, true
+}
+
+// GET /v1/music/version -> {version, marks, scanning}: the two counters a client that
+// keeps what it read compares before reading again. version moves with every change to
+// the songs, albums and artists; marks with every change to what the caller's profile
+// noted (favourites, plays, playlists). Both where they were: nothing to read.
+func (s *Server) musicVersionOf(w http.ResponseWriter, r *http.Request) {
+	p := userFrom(w, r)
+	if p == nil {
+		return
+	}
+	version, ok := s.musicVersion(w, r)
+	if !ok {
+		return
+	}
+	marks, err := s.store.MusicMarksVersion(r.Context(), p.ScopeID)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"version": version, "marks": marks, "scanning": s.music.Status().Scanning})
+}
 
 func queryInt(r *http.Request, name string, def int) int {
 	n, err := strconv.Atoi(r.URL.Query().Get(name))
@@ -181,12 +227,21 @@ func (s *Server) musicHome(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	version, ok := s.musicVersion(w, r)
+	if !ok {
+		return
+	}
+	marks, err := s.store.MusicMarksVersion(ctx, p.ScopeID)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
 	counts, err := s.store.MusicCounts(ctx)
 	if err != nil {
 		serverError(w, r, err)
 		return
 	}
-	out := map[string]any{"counts": counts, "scanning": s.music.Status().Scanning}
+	out := map[string]any{"counts": counts, "scanning": s.music.Status().Scanning, "version": version, "marks": marks}
 	if counts.Tracks > 0 {
 		added, err := s.recentlyAdded(ctx, p.ScopeID)
 		if err != nil {
@@ -206,7 +261,7 @@ func (s *Server) musicHome(w http.ResponseWriter, r *http.Request) {
 			out[name] = orEmptyTracks(tracks)
 		}
 	}
-	writeJSON(w, 200, out)
+	writeTagged(w, r, out)
 }
 
 func orEmptyTracks(t []model.MusicTrack) []model.MusicTrack {
@@ -231,35 +286,43 @@ func orEmptyArtists(a []model.MusicArtist) []model.MusicArtist {
 }
 
 // GET /v1/music/tracks?sort=&q=&artist=&album=&favorite=1&played=1&ids=a,b&limit=&offset=
-// -> {total, tracks}
+// -> {total, tracks, version}
 func (s *Server) musicTracks(w http.ResponseWriter, r *http.Request) {
 	p := userFrom(w, r)
 	if p == nil {
 		return
 	}
 	q := r.URL.Query()
+	limit, offset := musicPage(r)
 	query := store.MusicTrackQuery{
 		ArtistID: q.Get("artist"), AlbumID: q.Get("album"), Favorite: queryFlag(r, "favorite"), Played: queryFlag(r, "played"),
 		Search: musicQuery(r), Sort: q.Get("sort"), Dir: musicDir(r), Seed: musicSeed(r),
 		Genre: musicGenre(r), YearFrom: queryInt(r, "yearFrom", 0), YearTo: queryInt(r, "yearTo", 0),
-		Limit: queryInt(r, "limit", 200), Offset: queryInt(r, "offset", 0),
-	}
-	if query.Limit == 0 || query.Limit > musicPageMax {
-		query.Limit = musicPageMax
+		Limit: limit, Offset: offset,
 	}
 	if ids := q.Get("ids"); ids != "" {
 		for _, id := range strings.Split(ids, ",") {
-			if id = strings.TrimSpace(id); id != "" && len(query.IDs) < musicPageMax {
+			if id = strings.TrimSpace(id); id != "" {
 				query.IDs = append(query.IDs, id)
 			}
 		}
+		// More than a page of them is said, not cut short: a client that asked for 1200
+		// songs and was given the first 1000 would take the other 200 for removed.
+		if len(query.IDs) > musicPageMax {
+			writeError(w, 400, "too many ids: at most "+strconv.Itoa(musicPageMax)+" a request")
+			return
+		}
+	}
+	version, ok := s.musicVersion(w, r)
+	if !ok {
+		return
 	}
 	tracks, total, err := s.store.ListMusicTracks(r.Context(), p.ScopeID, query)
 	if err != nil {
 		serverError(w, r, err)
 		return
 	}
-	writeJSON(w, 200, withSeed(r, query.Seed, map[string]any{"total": total, "tracks": orEmptyTracks(tracks)}))
+	writeTagged(w, r, withSeed(r, query.Seed, map[string]any{"total": total, "tracks": orEmptyTracks(tracks), "version": version}))
 }
 
 // musicTrackFromURL finds the track a request names, for the caller's profile.
@@ -283,7 +346,7 @@ func (s *Server) musicTrackFromURL(w http.ResponseWriter, r *http.Request) (*mod
 // GET /v1/music/tracks/{id} -> track
 func (s *Server) musicTrack(w http.ResponseWriter, r *http.Request) {
 	if t, _ := s.musicTrackFromURL(w, r); t != nil {
-		writeJSON(w, 200, t)
+		writeTagged(w, r, t)
 	}
 }
 
@@ -354,18 +417,18 @@ func (s *Server) musicLyrics(w http.ResponseWriter, r *http.Request) {
 		}
 		if text, ok := music.LyricsText(b); ok {
 			if l := music.ParseLyrics(text, kind); len(l.Lines) > 0 {
-				writeJSON(w, 200, l)
+				writeTagged(w, r, l)
 				return
 			}
 		}
 	}
 	if l := music.ParseLyrics(t.LyricsText, "embedded"); len(l.Lines) > 0 {
-		writeJSON(w, 200, l)
+		writeTagged(w, r, l)
 		return
 	}
 	// None of its own: the ones found online, where looking there is turned on.
 	if l := music.ParseLyrics(t.LyricsOnline, "online"); len(l.Lines) > 0 {
-		writeJSON(w, 200, l)
+		writeTagged(w, r, l)
 		return
 	}
 	writeError(w, 404, "this song has no lyrics")
@@ -415,10 +478,14 @@ func (s *Server) sendSong(w http.ResponseWriter, r *http.Request, download bool)
 				writeError(w, http.StatusTooManyRequests, "too many songs are being converted; try again in a moment")
 				return
 			}
+			// The file's doing, not a passing one: asking again gets the same answer, and
+			// a player goes on with the file as it is. The code says so to a program; the
+			// reference finds the reason in the log.
+			ref := errorRef()
 			if !errors.Is(err, music.ErrCannotConvert) { // said once, when it was tried
-				slog.Warn("music: conversion failed", "track", t.ID, "format", f.Codec, "err", err)
+				slog.Warn("music: conversion failed", "ref", ref, "track", t.ID, "format", f.Codec, "err", err)
 			}
-			writeError(w, 500, "this song could not be converted")
+			writeJSON(w, 500, map[string]any{"error": "this song could not be converted (reference " + ref + ")", "code": "cannot_convert", "ref": ref})
 			return
 		}
 		ctype = f.Mime()
@@ -545,7 +612,7 @@ func (s *Server) musicPlayed(w http.ResponseWriter, r *http.Request) {
 // musicPlayMaxAge is how old a kept listen may be and still be dated as the player says.
 const musicPlayMaxAge = 30 * 24 * time.Hour
 
-// GET /v1/music/artists?q=&guests=1&favorite=1&limit=&offset= -> {total, artists}
+// GET /v1/music/artists?q=&guests=1&favorite=1&limit=&offset= -> {total, artists, version}
 // The artists who lead at least one song; guests=1 adds those who only appear on others'.
 func (s *Server) musicArtists(w http.ResponseWriter, r *http.Request) {
 	p := userFrom(w, r)
@@ -553,16 +620,21 @@ func (s *Server) musicArtists(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	seed := musicSeed(r)
+	limit, offset := musicPage(r)
+	version, ok := s.musicVersion(w, r)
+	if !ok {
+		return
+	}
 	artists, total, err := s.store.ListMusicArtists(r.Context(), p.ScopeID, store.MusicArtistQuery{
 		Search: musicQuery(r), Guests: queryFlag(r, "guests"), Favorite: queryFlag(r, "favorite"), Genre: musicGenre(r),
 		Sort: r.URL.Query().Get("sort"), Dir: musicDir(r), Seed: seed,
-		Limit: queryInt(r, "limit", 0), Offset: queryInt(r, "offset", 0),
+		Limit: limit, Offset: offset,
 	})
 	if err != nil {
 		serverError(w, r, err)
 		return
 	}
-	writeJSON(w, 200, withSeed(r, seed, map[string]any{"total": total, "artists": orEmptyArtists(artists)}))
+	writeTagged(w, r, withSeed(r, seed, map[string]any{"total": total, "artists": orEmptyArtists(artists), "version": version}))
 }
 
 // GET /v1/music/artists/{id} -> {artist, tracks, albums}: every song the artist is
@@ -582,20 +654,22 @@ func (s *Server) musicArtist(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "artist not found")
 		return
 	}
-	tracks, _, err := s.store.ListMusicTracks(ctx, p.ScopeID, store.MusicTrackQuery{ArtistID: a.ID, Sort: "plays"})
+	// A page of each at most, as every list: the artist's trackCount says when there are
+	// more songs than came, and /v1/music/tracks?artist= reads on.
+	tracks, _, err := s.store.ListMusicTracks(ctx, p.ScopeID, store.MusicTrackQuery{ArtistID: a.ID, Sort: "plays", Limit: musicPageMax})
 	if err != nil {
 		serverError(w, r, err)
 		return
 	}
-	albums, _, err := s.store.ListMusicAlbums(ctx, p.ScopeID, store.MusicAlbumQuery{ArtistID: a.ID, Sort: "year"})
+	albums, _, err := s.store.ListMusicAlbums(ctx, p.ScopeID, store.MusicAlbumQuery{ArtistID: a.ID, Sort: "year", Limit: musicPageMax})
 	if err != nil {
 		serverError(w, r, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"artist": a, "tracks": orEmptyTracks(tracks), "albums": orEmptyAlbums(albums)})
+	writeTagged(w, r, map[string]any{"artist": a, "tracks": orEmptyTracks(tracks), "albums": orEmptyAlbums(albums)})
 }
 
-// GET /v1/music/albums?q=&artist=&sort=&favorite=1&singles=1&limit=&offset= -> {total, albums}
+// GET /v1/music/albums?q=&artist=&sort=&favorite=1&singles=1&limit=&offset= -> {total, albums, version}
 func (s *Server) musicAlbums(w http.ResponseWriter, r *http.Request) {
 	p := userFrom(w, r)
 	if p == nil {
@@ -603,16 +677,21 @@ func (s *Server) musicAlbums(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	seed := musicSeed(r)
+	limit, offset := musicPage(r)
+	version, ok := s.musicVersion(w, r)
+	if !ok {
+		return
+	}
 	albums, total, err := s.store.ListMusicAlbums(r.Context(), p.ScopeID, store.MusicAlbumQuery{
 		ArtistID: q.Get("artist"), Search: musicQuery(r), Favorite: queryFlag(r, "favorite"), Singles: queryFlag(r, "singles"),
 		Genre: musicGenre(r), YearFrom: queryInt(r, "yearFrom", 0), YearTo: queryInt(r, "yearTo", 0),
-		Sort: q.Get("sort"), Dir: musicDir(r), Seed: seed, Limit: queryInt(r, "limit", 0), Offset: queryInt(r, "offset", 0),
+		Sort: q.Get("sort"), Dir: musicDir(r), Seed: seed, Limit: limit, Offset: offset,
 	})
 	if err != nil {
 		serverError(w, r, err)
 		return
 	}
-	writeJSON(w, 200, withSeed(r, seed, map[string]any{"total": total, "albums": orEmptyAlbums(albums)}))
+	writeTagged(w, r, withSeed(r, seed, map[string]any{"total": total, "albums": orEmptyAlbums(albums), "version": version}))
 }
 
 // GET /v1/music/genres -> {genres: [{name, trackCount, albumCount}]}, by name: the genres
@@ -621,12 +700,16 @@ func (s *Server) musicGenres(w http.ResponseWriter, r *http.Request) {
 	if userFrom(w, r) == nil {
 		return
 	}
+	version, ok := s.musicVersion(w, r)
+	if !ok {
+		return
+	}
 	genres, err := s.store.ListMusicGenres(r.Context())
 	if err != nil {
 		serverError(w, r, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"genres": genres})
+	writeTagged(w, r, map[string]any{"genres": genres, "version": version})
 }
 
 // GET /v1/music/albums/{id} -> {album, tracks} in disc and track order.
@@ -645,12 +728,12 @@ func (s *Server) musicAlbum(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "album not found")
 		return
 	}
-	tracks, _, err := s.store.ListMusicTracks(ctx, p.ScopeID, store.MusicTrackQuery{AlbumID: a.ID, Sort: "album"})
+	tracks, _, err := s.store.ListMusicTracks(ctx, p.ScopeID, store.MusicTrackQuery{AlbumID: a.ID, Sort: "album", Limit: musicPageMax})
 	if err != nil {
 		serverError(w, r, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"album": a, "tracks": orEmptyTracks(tracks)})
+	writeTagged(w, r, map[string]any{"album": a, "tracks": orEmptyTracks(tracks)})
 }
 
 // GET /v1/music/search?q= -> {artists, albums, tracks}: a few of each. Every word of q
@@ -663,7 +746,7 @@ func (s *Server) musicSearch(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	q := musicQuery(r)
 	if q == "" {
-		writeJSON(w, 200, map[string]any{"artists": []model.MusicArtist{}, "albums": []model.MusicAlbum{}, "tracks": []model.MusicTrack{}})
+		writeTagged(w, r, map[string]any{"artists": []model.MusicArtist{}, "albums": []model.MusicAlbum{}, "tracks": []model.MusicTrack{}})
 		return
 	}
 	artists, _, err := s.store.ListMusicArtists(ctx, p.ScopeID, store.MusicArtistQuery{Search: q, Guests: true, Limit: 12})
@@ -681,7 +764,7 @@ func (s *Server) musicSearch(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"artists": orEmptyArtists(artists), "albums": orEmptyAlbums(albums), "tracks": orEmptyTracks(tracks)})
+	writeTagged(w, r, map[string]any{"artists": orEmptyArtists(artists), "albums": orEmptyAlbums(albums), "tracks": orEmptyTracks(tracks)})
 }
 
 // GET /v1/music/art/{hash}[?w=<px>]: a cover picture. The address names the picture's
@@ -852,7 +935,10 @@ func (s *Server) musicFavorite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	kind, id := chi.URLParam(r, "kind"), chi.URLParam(r, "id")
-	ok, err := s.store.MusicExists(r.Context(), kind, id)
+	// What is there to be shown: a song whose file went (kept, hidden, for a while), or an
+	// album left with nothing but such songs, is as good as not there, and a mark on it
+	// would be a favourite nobody can see or take back.
+	ok, err := s.store.MusicPresent(r.Context(), kind, id)
 	if err != nil {
 		serverError(w, r, err)
 		return

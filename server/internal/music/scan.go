@@ -572,6 +572,19 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 		}
 	}
 
+	// Where the songs that were read again are now, for those that changed album or lead
+	// artist: old id to the new ids (see store.CarryMusicMarks).
+	albumMoves, artistMoves := map[string]map[string]bool{}, map[string]map[string]bool{}
+	moved := func(moves map[string]map[string]bool, from, to string) {
+		if from == "" || to == "" || from == to {
+			return
+		}
+		if moves[from] == nil {
+			moves[from] = map[string]bool{}
+		}
+		moves[from][to] = true
+	}
+
 	now := time.Now()
 	for _, r := range reads {
 		if r.err != nil {
@@ -591,6 +604,7 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 		}
 		row := buildRow(folder.ID, r, isKnown)
 		st, seen := byPath[r.file.path]
+		was := st // the row this file's song had before, if it had one
 		switch {
 		case seen:
 			row.ID = st.ID
@@ -602,6 +616,7 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 		default:
 			if old, ok := takeGone(gone, row.Identity, r.file.size, row.DurationMs); ok {
 				row.ID = old.ID
+				was = old
 				res.Moved++
 			} else {
 				row.ID = uuid.NewString()
@@ -618,6 +633,10 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 			return res, fmt.Errorf("saving %s: %w", filepath.Base(r.file.path), err)
 		}
 		here[row.Identity] = row.ID
+		if row.Album != nil {
+			moved(albumMoves, was.AlbumID, row.Album.ID)
+		}
+		moved(artistMoves, was.ArtistID, row.Credits[0].ID)
 	}
 
 	// What is left of `gone` has no file any more. Where another file of the same song is
@@ -653,6 +672,14 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 
 	albumArt, artistArt, err := s.folderPictures(ctx, folder, dirNames)
 	if err != nil {
+		return res, err
+	}
+	// An album or an artist all of whose songs were renamed to another keeps what the
+	// profiles noted about it (before the catalog drops what no song names any more).
+	if err := s.store.CarryMusicMarks(ctx, "album", albumMoves); err != nil {
+		return res, err
+	}
+	if err := s.store.CarryMusicMarks(ctx, "artist", artistMoves); err != nil {
 		return res, err
 	}
 	if err := s.store.RefreshMusicCatalog(ctx, albumArt, artistArt); err != nil {
