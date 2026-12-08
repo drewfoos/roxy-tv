@@ -15,7 +15,7 @@ import { resetPlayerForTests } from '../music/player'
 vi.mock('../components/TopBar', () => ({ TopBar: () => null }))
 vi.mock('../components/Footer', () => ({ Footer: () => null }))
 
-import { genreLink, Music, MusicAlbumPage, ownWay } from './Music'
+import { genreLink, Music, MusicAlbumPage, ownWay, tabStripScroll } from './Music'
 
 const S = { token: 't', userId: 'u', userName: 'drew', isAdmin: false, profileId: 'p', profileName: 'Drew', profileHasAvatar: false, profileAvatarKey: '' }
 const song = (id: string, over: Partial<MusicTrack> = {}): MusicTrack => ({
@@ -80,8 +80,11 @@ beforeEach(() => {
       let body: unknown = {}
       if (path === '/v1/music') body = { counts: { tracks: 5, albums: 1, artists: 3 }, scanning: false, recentlyAdded: [], recentlyPlayed: [], mostPlayed: [] }
       else if (path === '/v1/music/genres') body = { genres }
+      else if (path === '/v1/music/tracks' && url.includes('genre=Nothing')) body = { tracks: [], total: 0 }
+      else if (path === '/v1/music/albums' && url.includes('genre=Nothing')) body = { albums: [], total: 0 }
       else if (path === '/v1/music/tracks') body = { tracks: [song('a'), song('b')], total: 2 }
       else if (path === '/v1/music/albums') body = { albums: [album('x')], total: 1 }
+      else if (path === '/v1/music/albums/many') body = { album: album('many', { genres: ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8'] }), tracks: [song('a')] }
       else if (path === '/v1/music/albums/al1') body = { album: album('al1', { genres: ['Rock', 'Indie Pop'] }), tracks: [song('a')] }
       else if (path === '/v1/music/artists') body = { artists: [{ id: 'ar', name: 'Someone', trackCount: 2, albumCount: 1, favorite: false }], total: 1 }
       return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } }))
@@ -158,10 +161,29 @@ describe('sorting the lists', () => {
     expect(query(lastAsk('/v1/music/artists'))).toMatchObject({ sort: 'tracks', dir: 'asc' })
   })
 
+  it('the way a sort runs anyway is not asked for, and the first sort is not named in the address', async () => {
+    await open('/music?tab=songs&sort=year&dir=desc')
+    expect(query(lastAsk('/v1/music/tracks'))).toMatchObject({ sort: 'year' })
+    expect(query(lastAsk('/v1/music/tracks')).dir).toBeUndefined()
+    await choose($$('.music__sort')[0] as HTMLSelectElement, 'title')
+    expect(where).toBe('/music?tab=songs')
+  })
+
   it('an order in the address that no list has is the list’s first one', async () => {
     await open('/music?tab=songs&sort=nonsense&dir=sideways')
     expect(query(lastAsk('/v1/music/tracks'))).toMatchObject({ sort: 'title' })
     expect(query(lastAsk('/v1/music/tracks')).dir).toBeUndefined()
+  })
+})
+
+describe('the strip of tabs on a narrow screen', () => {
+  it('stands so that the open tab is whole in it', () => {
+    // A strip 300 wide; tabs 80 wide from 0, 80, 160 ...
+    expect(tabStripScroll(0, 300, 80, 80)).toBe(0) // in view: left where it is
+    expect(tabStripScroll(0, 300, 320, 80)).toBe(124) // past the right edge: brought in, with a little after it
+    expect(tabStripScroll(200, 300, 80, 80)).toBe(56) // before the left edge: brought in, with a little before it
+    expect(tabStripScroll(200, 300, 0, 80)).toBe(0) // never past the strip's start
+    expect(tabStripScroll(124, 300, 320, 80)).toBe(124) // and then it stays
   })
 })
 
@@ -198,6 +220,19 @@ describe('genres', () => {
     await open('/music?tab=genres')
     expect(document.body.textContent).toContain('No genres yet')
     expect($$('.mgenre').length).toBe(0)
+  })
+
+  it('a genre no song is of any more says so, with nothing to play', async () => {
+    await open('/music?tab=genres&genre=Nothing')
+    expect($$('.mgenrehead h2')[0].textContent).toBe('Nothing')
+    expect(document.body.textContent).toContain('No song in the library is of this genre any more.')
+    expect($$('.trow').length).toBe(0)
+    expect($$('button').some((b) => b.textContent!.trim() === 'Play')).toBe(false)
+  })
+
+  it('an album of many genres names the first six', async () => {
+    await open('/music/album/many')
+    expect($$('.mtag').map((t) => t.textContent)).toEqual(['G1', 'G2', 'G3', 'G4', 'G5', 'G6'])
   })
 
   it("an album's page names its genres, each a way into that genre's list", async () => {

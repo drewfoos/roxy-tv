@@ -76,6 +76,17 @@ export function Music() {
   }, [typed]) // eslint-disable-line react-hooks/exhaustive-deps
   const home = useAsync('music-home', () => music.home())
   const empty = home.data != null && home.data.counts.tracks === 0
+  // On a narrow screen the tabs are a strip that is moved sideways: the tab that is open
+  // is brought into it (opened by a link, "Genres" was past the strip's edge). The strip's
+  // own place is set; nothing else on the page is moved for it.
+  const strip = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const bar = strip.current
+    const on = bar?.querySelector<HTMLElement>('.on')
+    if (!bar || !on) return
+    const to = tabStripScroll(bar.scrollLeft, bar.clientWidth, on.offsetLeft, on.offsetWidth)
+    if (to !== bar.scrollLeft) bar.scrollLeft = to
+  }, [tab, empty, query])
   return (
     <Page>
       <div className="music__head music__pad">
@@ -110,7 +121,7 @@ export function Music() {
         </>
       ) : (
         <>
-          <div className="mtabs music__pad" role="tablist">
+          <div className="mtabs music__pad" role="tablist" ref={strip}>
             {TABS.map((t) => (
               <button
                 key={t.id}
@@ -515,6 +526,17 @@ function AlbumsTab() {
       </div>
     </div>
   )
+}
+
+/**
+ * Where a strip of tabs `width` wide that stands at `at` has to stand so that the open
+ * tab (from `left`, `tabWidth` wide, in the strip's own measure) is whole inside it, with
+ * a little of its neighbour showing: where it is when the tab is in view already.
+ */
+export function tabStripScroll(at: number, width: number, left: number, tabWidth: number, margin = 24): number {
+  if (left - margin < at) return Math.max(0, left - margin)
+  if (left + tabWidth + margin > at + width) return left + tabWidth + margin - width
+  return at
 }
 
 /** The address of a genre's own list, inside the library's Genres tab. */
