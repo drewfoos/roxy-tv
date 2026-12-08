@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
+	"time"
 )
 
 // MusicVersion counts every change to the songs, albums and artists (migration 0056): a
@@ -177,4 +179,77 @@ func (s *Store) MusicRadioRows(ctx context.Context) ([]MusicRadioRow, error) {
 		}
 	}
 	return out, nil
+}
+
+// MusicPlay is one listen of the log: when, and which song.
+type MusicPlay struct {
+	At      time.Time
+	TrackID string
+	// Reported is the time the player gave for it, as it gave it (what tells two reports of
+	// one listen from two listens); with At and TrackID it names the row.
+	Reported int64
+}
+
+// MusicPlaysQuery pages through a profile's listens, the latest first.
+type MusicPlaysQuery struct {
+	Limit int
+	// Before: only listens that come after this one in the list (earlier in time); the
+	// zero value starts at the latest.
+	Before MusicPlay
+	// Since: only listens at or after this time (zero: all of them).
+	Since time.Time
+	// TrackID: only the listens of one song.
+	TrackID string
+}
+
+// ListMusicPlays reads a page of a profile's listening log, the latest listen first,
+// and says whether there are more after it. Listens of songs whose files went are left
+// out (and come back with the file, as the songs do).
+//
+// The list is read by place, not by count: "after this listen", so that listens made
+// while it is being read (which arrive at its head) do not shift the pages.
+func (s *Store) ListMusicPlays(ctx context.Context, scope string, q MusicPlaysQuery) (plays []MusicPlay, more bool, err error) {
+	where := []string{`p.scope_id = ?`, `t.missing_since IS NULL`}
+	args := []any{scope}
+	if !q.Before.At.IsZero() {
+		where = append(where, `(p.played_at, p.reported, p.track_id) < (?, ?, ?)`)
+		args = append(args, q.Before.At.UTC().Format(TimeFormat), q.Before.Reported, q.Before.TrackID)
+	}
+	if !q.Since.IsZero() {
+		where = append(where, `p.played_at >= ?`)
+		args = append(args, q.Since.UTC().Format(TimeFormat))
+	}
+	if q.TrackID != "" {
+		where = append(where, `p.track_id = ?`)
+		args = append(args, q.TrackID)
+	}
+	limit := q.Limit
+	if limit <= 0 {
+		limit = 100
+	}
+	args = append(args, limit+1)
+	rows, err := s.db.QueryContext(ctx, `SELECT p.played_at, p.reported, p.track_id FROM music_plays p JOIN music_tracks t ON t.id = p.track_id
+		WHERE `+strings.Join(where, " AND ")+` ORDER BY p.played_at DESC, p.reported DESC, p.track_id DESC LIMIT ?`, args...)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var at string
+		var p MusicPlay
+		if err := rows.Scan(&at, &p.Reported, &p.TrackID); err != nil {
+			return nil, false, err
+		}
+		if p.At, err = time.Parse(TimeFormat, at); err != nil {
+			return nil, false, err
+		}
+		plays = append(plays, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	if len(plays) > limit {
+		plays, more = plays[:limit], true
+	}
+	return plays, more, nil
 }
