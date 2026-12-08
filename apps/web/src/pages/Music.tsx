@@ -4,7 +4,9 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router'
 import { clock, longDuration, music, type AlbumSort, type ArtistSort, type MusicAlbum, type MusicHome, type MusicTrack, type PlaylistEntry, type SortDir, type TrackSort, type TracksQuery } from '../api/music'
-import { useAsync, type AsyncState } from '../hooks/useAsync'
+import { ApiError } from '../api/client'
+import { CONFIRM_ARM_MS } from '../components/Form'
+import { useAsync, usePoll, type AsyncState } from '../hooks/useAsync'
 import { useSession } from '../app/useSession'
 import { TopBar } from '../components/TopBar'
 import { Footer } from '../components/Footer'
@@ -38,6 +40,34 @@ const plural = (n: number, one: string, many = one + 's') => `${n.toLocaleString
 // draws the pick (sort=random), and the same seed is the same pick.
 export const visitSeed = Math.floor(Math.random() * 2 ** 31)
 
+/**
+ * A read whose "not there" (the server's 404) is an answer, `{ found: null }`, and not a
+ * failure. A page that was shown once is kept and read again when it is come back to; a
+ * failure keeps what is kept on screen (right, for a server that is away), and "it is gone"
+ * was treated as one: an album or playlist deleted meanwhile went on being shown.
+ */
+function orGone<T>(read: Promise<T>): Promise<{ found: T | null }> {
+  return read.then(
+    (found) => ({ found }),
+    (e) => {
+      if (e instanceof ApiError && e.status === 404) return { found: null }
+      throw e
+    },
+  )
+}
+
+/** What a page shows for something that is not in the library (any more). */
+function Gone({ what }: { what: string }) {
+  return (
+    <Empty icon={<IconMusicNote size={44} />} title={`This ${what} is not in the library`} action={<Link className="btn btn--grey" to="/music">To the music</Link>}>
+      It may have been removed, or its files moved, since this address was kept.
+    </Empty>
+  )
+}
+
+/** How often an empty library that is being read is asked about again. */
+const SCAN_POLL_MS = 3000
+
 /** How many tiles the home's rows of albums and artists hold. */
 const HOME_ROW = 24
 function Page({ children }: { children: ReactNode }) {
@@ -56,7 +86,15 @@ export function Music() {
   const tab = (TABS.find((t) => t.id === params.get('tab'))?.id ?? 'home') as Tab
   const query = params.get('q') ?? ''
   const [typed, setTyped] = useState(query)
-  useEffect(() => setTyped(query), [query])
+  // The box takes the address's search when the address changed by other means (Back, a
+  // link). Its own search coming back, a moment after it was typed, is not news to it:
+  // taken up again, it overwrote the letter typed as it landed.
+  const sent = useRef(query)
+  useEffect(() => {
+    if (query === sent.current) return
+    sent.current = query
+    setTyped(query)
+  }, [query])
   const change = (set: (p: URLSearchParams) => void) => {
     const next = new URLSearchParams(params)
     set(next)
@@ -65,11 +103,27 @@ export function Music() {
   // The search follows the typing, a moment behind it.
   useEffect(() => {
     if (typed.trim() === query) return
-    const t = setTimeout(() => change((p) => (typed.trim() ? p.set('q', typed.trim()) : p.delete('q'))), 250)
+    const t = setTimeout(() => {
+      sent.current = typed.trim()
+      change((p) => (typed.trim() ? p.set('q', typed.trim()) : p.delete('q')))
+    }, 250)
     return () => clearTimeout(t)
   }, [typed]) // eslint-disable-line react-hooks/exhaustive-deps
   const home = useAsync('music-home', () => music.home())
   const empty = home.data != null && home.data.counts.tracks === 0
+  // The first screen's rows are what was listened to and what came in: read again each
+  // time the Home tab is come back to (the page stays while the tabs change, and the rows
+  // were those of when it was opened), and every few seconds while an empty library is
+  // being read from the folders ("songs appear here as they are read").
+  const opened = useRef(true)
+  useEffect(() => {
+    if (opened.current) {
+      opened.current = false
+      return
+    }
+    if (tab === 'home') void home.reload(true)
+  }, [tab]) // eslint-disable-line react-hooks/exhaustive-deps
+  usePoll(home.reload, empty && home.data?.scanning ? SCAN_POLL_MS : 0)
   // On a narrow screen the tabs are a strip that is moved sideways: the tab that is open
   // is brought into it (opened by a link, "Genres" was past the strip's edge). The strip's
   // own place is set; nothing else on the page is moved for it.
@@ -122,7 +176,16 @@ export function Music() {
                 role="tab"
                 aria-selected={tab === t.id}
                 className={tab === t.id ? 'on' : ''}
-                onClick={() => change((p) => (t.id === 'home' ? p.delete('tab') : p.set('tab', t.id)))}
+                onClick={() =>
+                  // A tab opens as itself: the order, the direction and the genre chosen in
+                  // another are that tab's (carried along, the artists were asked for in
+                  // the songs' order, and "Genres" led back into the genre left open).
+                  change((p) => {
+                    if (t.id === 'home') p.delete('tab')
+                    else p.set('tab', t.id)
+                    for (const own of ['sort', 'dir', 'genre']) p.delete(own)
+                  })
+                }
               >
                 {t.label}
               </button>
@@ -437,20 +500,17 @@ function SongsTab() {
   const { sort, dir } = order
   const songs = useAsync(`music-songs:${sort}:${dir ?? ''}`, () => allTracks({ sort, dir }), [sort, dir])
   const tracks = songs.data ?? []
-  if (songs.loading && !songs.data)
-    return (
-      <div className="music__pad">
-        <ListSkeleton />
-      </div>
-    )
-  if (songs.error && !songs.data) return <LoadError error={songs.error} onRetry={() => songs.reload()} />
+  const loading = songs.loading && !songs.data
+  const failed = !!songs.error && !songs.data
+  // The bar with the order's controls stays while the order asked for loads: taken away
+  // with the list, the control that was just used was gone from under the keyboard.
   return (
     <div className="music__pad">
-      <PlayButtons tracks={tracks} count={plural(tracks.length, 'song')}>
+      <PlayButtons tracks={tracks} count={loading || failed ? undefined : plural(tracks.length, 'song')}>
         <span className="music__spacer" />
         <OrderControls sorts={SORTS} order={order} what="songs" />
       </PlayButtons>
-      <TrackList tracks={tracks} plays={sort === 'plays'} header />
+      {loading ? <ListSkeleton /> : failed ? <LoadError error={songs.error} onRetry={() => songs.reload()} /> : <TrackList tracks={tracks} plays={sort === 'plays'} header />}
     </div>
   )
 }
@@ -459,26 +519,27 @@ function ArtistsTab() {
   const order = useOrder(ARTIST_SORTS, 'name')
   const { sort, dir } = order
   const artists = useAsync(`music-artists:${sort}:${dir ?? ''}`, () => music.allArtists({ sort, dir }), [sort, dir])
-  if (artists.loading && !artists.data)
-    return (
-      <div className="music__pad">
-        <TileSkeleton round />
-      </div>
-    )
-  if (artists.error && !artists.data) return <LoadError error={artists.error} onRetry={() => artists.reload()} />
+  const loading = artists.loading && !artists.data
+  const failed = !!artists.error && !artists.data
   const list = artists.data ?? []
   return (
     <div className="music__pad">
       <div className="music__bar">
-        <span className="music__count">{plural(list.length, 'artist')}</span>
+        <span className="music__count">{loading || failed ? '' : plural(list.length, 'artist')}</span>
         <span className="music__spacer" />
         <OrderControls sorts={ARTIST_SORTS} order={order} what="artists" />
       </div>
-      <div className="mgrid">
-        {list.map((a) => (
-          <ArtistTile key={a.id} artist={a} />
-        ))}
-      </div>
+      {loading ? (
+        <TileSkeleton round />
+      ) : failed ? (
+        <LoadError error={artists.error} onRetry={() => artists.reload()} />
+      ) : (
+        <div className="mgrid">
+          {list.map((a) => (
+            <ArtistTile key={a.id} artist={a} />
+          ))}
+        </div>
+      )}
     </div>
   )
 }
@@ -487,15 +548,10 @@ function AlbumsTab() {
   const order = useOrder(ALBUM_SORTS, 'artist')
   const { sort, dir } = order
   const albums = useAsync(`music-albums:${sort}:${dir ?? ''}`, () => music.allAlbums({ sort, dir }), [sort, dir])
-  if (albums.loading && !albums.data)
-    return (
-      <div className="music__pad">
-        <TileSkeleton />
-      </div>
-    )
-  if (albums.error && !albums.data) return <LoadError error={albums.error} onRetry={() => albums.reload()} />
+  const loading = albums.loading && !albums.data
+  const failed = !!albums.error && !albums.data
   const list = albums.data ?? []
-  if (!list.length)
+  if (!loading && !failed && !list.length)
     return (
       <Empty icon={<IconAlbum size={44} />} title="No albums yet" action={<TabButton tab="songs">See the songs</TabButton>}>
         An album is listed once two of its songs are in the library. Single songs are under Songs.
@@ -504,15 +560,21 @@ function AlbumsTab() {
   return (
     <div className="music__pad">
       <div className="music__bar">
-        <span className="music__count">{plural(list.length, 'album')}</span>
+        <span className="music__count">{loading || failed ? '' : plural(list.length, 'album')}</span>
         <span className="music__spacer" />
         <OrderControls sorts={ALBUM_SORTS} order={order} what="albums" />
       </div>
-      <div className="mgrid">
-        {list.map((a) => (
-          <AlbumTile key={a.id} album={a} />
-        ))}
-      </div>
+      {loading ? (
+        <TileSkeleton />
+      ) : failed ? (
+        <LoadError error={albums.error} onRetry={() => albums.reload()} />
+      ) : (
+        <div className="mgrid">
+          {list.map((a) => (
+            <AlbumTile key={a.id} album={a} />
+          ))}
+        </div>
+      )}
     </div>
   )
 }
@@ -770,8 +832,8 @@ function PageMenu({ tracks, label, from }: { tracks: MusicTrack[]; label: string
 /** /music/artist/:id: every song the artist is on, then their albums. */
 export function MusicArtistPage() {
   const { id = '' } = useParams()
-  const page = useAsync('music-artist:' + id, () => music.artist(id), [id])
-  const d = page.data
+  const page = useAsync('music-artist:' + id, () => orGone(music.artist(id)), [id])
+  const d = page.data?.found ?? null
   // Songs the artist leads first, then the ones they are a guest on; within each, the
   // most played, then by title (the server's order).
   const tracks = useMemo(() => {
@@ -789,7 +851,7 @@ export function MusicArtistPage() {
   if (!d)
     return (
       <Page>
-        <LoadError error={page.error} onRetry={() => page.reload()} title="This artist could not be opened" />
+        {page.data ? <Gone what="artist" /> : <LoadError error={page.error} onRetry={() => page.reload()} title="This artist could not be opened" />}
       </Page>
     )
   const a = d.artist
@@ -806,7 +868,7 @@ export function MusicArtistPage() {
           </div>
           <PlayButtons tracks={tracks} from={{ kind: 'artist', id: a.id }}>
             <HeartButton kind="artist" id={a.id} loaded={a.favorite} size={24} />
-            <PageMenu tracks={tracks} label={a.name} />
+            <PageMenu tracks={tracks} label={a.name} from={{ kind: 'artist', id: a.id }} />
           </PlayButtons>
         </div>
       </div>
@@ -832,8 +894,8 @@ const albumLine = (al: MusicAlbum) => [al.year || null, plural(al.trackCount, 's
 /** /music/album/:id: the album's songs in their order. */
 export function MusicAlbumPage() {
   const { id = '' } = useParams()
-  const page = useAsync('music-album:' + id, () => music.album(id), [id])
-  const d = page.data
+  const page = useAsync('music-album:' + id, () => orGone(music.album(id)), [id])
+  const d = page.data?.found ?? null
   if (page.loading && !d)
     return (
       <Page>
@@ -845,7 +907,7 @@ export function MusicAlbumPage() {
   if (!d)
     return (
       <Page>
-        <LoadError error={page.error} onRetry={() => page.reload()} title="This album could not be opened" />
+        {page.data ? <Gone what="album" /> : <LoadError error={page.error} onRetry={() => page.reload()} title="This album could not be opened" />}
       </Page>
     )
   const al = d.album
@@ -899,9 +961,24 @@ export function MusicSongPage() {
   const { id = '' } = useParams()
   const nav = useNavigate()
   const how = useNavigationType()
-  const song = useAsync('music-track:' + id, () => music.track(id), [id])
-  const found = song.data
-  const missing = !!song.error && !song.loading
+  // "Not in the library" is what the server says with a 404, and nothing else: a server
+  // that was restarting, or a network that blinked as the tab was reloaded, said the same
+  // here and the address was thrown away. Any other failure is waited out (the read is
+  // made again when the server is back).
+  const song = useAsync(
+    'music-track:' + id,
+    () =>
+      music.track(id).then(
+        (track): { track: MusicTrack | null } => ({ track }),
+        (e) => {
+          if (e instanceof ApiError && e.status === 404) return { track: null }
+          throw e
+        },
+      ),
+    [id],
+  )
+  const found = song.data?.track ?? undefined
+  const missing = song.data != null && song.data.track === null
   useEffect(() => {
     if (missing) {
       toast.show('That song is not in the library')
@@ -938,15 +1015,46 @@ export function MusicSongPage() {
   return <Music />
 }
 
+/**
+ * "Delete", then "Delete it for good" in its place. The second press does it: but not a
+ * press that comes right after the first (the armed button stands where "Delete" stood, so
+ * a double-click deleted at once), and not twice (two presses before the server answered
+ * sent two requests, and the second one's "not found" was reported as a failure).
+ * Pressing elsewhere takes the question back.
+ */
+function DeleteButton({ onDelete, now = Date.now }: { onDelete: () => Promise<unknown>; now?: () => number }) {
+  const [armedAt, setArmedAt] = useState<number | null>(null)
+  const [busy, setBusy] = useState(false)
+  if (armedAt == null)
+    return (
+      <button className="btn btn--grey" onClick={() => setArmedAt(now())}>
+        Delete
+      </button>
+    )
+  const press = async () => {
+    if (busy || now() - armedAt < CONFIRM_ARM_MS) return
+    setBusy(true)
+    try {
+      await onDelete()
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <button className="btn btn--danger" disabled={busy} aria-busy={busy} onClick={() => void press()} onBlur={() => !busy && setArmedAt(null)}>
+      Delete it for good
+    </button>
+  )
+}
+
 export function MusicPlaylistPage() {
   const { id = '' } = useParams()
   const nav = useNavigate()
   const changes = usePlaylistsVersion()
-  const page = useAsync('music-playlist:' + id, () => music.playlist(id), [id, changes])
+  const page = useAsync('music-playlist:' + id, () => orGone(music.playlist(id)), [id, changes])
   // The list as the person last arranged it, ahead of the server's answer.
   const [local, setLocal] = useState<PlaylistEntry[] | null>(null)
   const [renaming, setRenaming] = useState(false)
-  const [confirming, setConfirming] = useState(false)
   // Changes are sent one after another, in the order they were made (two sent at once
   // could reach the server the other way round), and the page reads the list again only
   // when the last of them is done: an answer from between two changes would show the
@@ -958,9 +1066,8 @@ export function MusicPlaylistPage() {
   }, [page.data])
   useEffect(() => {
     setLocal(null)
-    setConfirming(false)
   }, [id])
-  const d = page.data
+  const d = page.data?.found ?? null
   if (page.loading && !d)
     return (
       <Page>
@@ -972,7 +1079,7 @@ export function MusicPlaylistPage() {
   if (!d)
     return (
       <Page>
-        <LoadError error={page.error} onRetry={() => page.reload()} title="This playlist could not be opened" />
+        {page.data ? <Gone what="playlist" /> : <LoadError error={page.error} onRetry={() => page.reload()} title="This playlist could not be opened" />}
       </Page>
     )
   const p = d.playlist
@@ -1030,28 +1137,19 @@ export function MusicPlaylistPage() {
               <button className="btn btn--grey" onClick={() => setRenaming(true)}>
                 Rename
               </button>
-              {confirming ? (
-                <button
-                  className="btn btn--danger"
-                  onClick={() =>
-                    music
-                      .deletePlaylist(p.id)
-                      .then(() => {
-                        playlistsChanged()
-                        toast.show(`Deleted ${p.name}`)
-                        nav('/music?tab=playlists', { replace: true })
-                      })
-                      .catch(() => toast.show('The playlist could not be deleted'))
-                  }
-                  onBlur={() => setConfirming(false)}
-                >
-                  Delete it for good
-                </button>
-              ) : (
-                <button className="btn btn--grey" onClick={() => setConfirming(true)}>
-                  Delete
-                </button>
-              )}
+              <DeleteButton
+                key={p.id}
+                onDelete={() =>
+                  music
+                    .deletePlaylist(p.id)
+                    .then(() => {
+                      playlistsChanged()
+                      toast.show(`Deleted ${p.name}`)
+                      nav('/music?tab=playlists', { replace: true })
+                    })
+                    .catch(() => toast.show('The playlist could not be deleted'))
+                }
+              />
             </PlayButtons>
           </div>
         </div>

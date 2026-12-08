@@ -44,7 +44,7 @@ export function MusicBarHost() {
   // the whole visit, the sound going on with nothing to stop it by).
   const song = state.queue.tracks[state.queue.index]?.id ?? ''
   return (
-    <Quiet key={song}>
+    <Quiet song={song}>
       <Suspense fallback={null}>
         <MusicBar />
       </Suspense>
@@ -52,11 +52,21 @@ export function MusicBarHost() {
   )
 }
 
-/** A bar that fails to load or to draw leaves the page as it is, without a bar. */
-class Quiet extends Component<{ children: ReactNode }, { failed: boolean }> {
-  state = { failed: false }
+/**
+ * A bar that fails to load or to draw leaves the page as it is, without a bar, until the
+ * next song (`song` names the one playing): then it is tried again.
+ *
+ * Only a bar that failed is made anew. The bar was keyed by the song, which made a new one
+ * of every bar at every song change: the queue drawer and "now playing" closed whenever a
+ * song ended, and a name being typed for a playlist was thrown away.
+ */
+class Quiet extends Component<{ song: string; children: ReactNode }, { failed: boolean; song: string }> {
+  state = { failed: false, song: this.props.song }
   static getDerivedStateFromError() {
     return { failed: true }
+  }
+  static getDerivedStateFromProps(props: { song: string }, state: { failed: boolean; song: string }) {
+    return props.song === state.song ? null : { failed: false, song: props.song }
   }
   render() {
     return this.state.failed ? null : this.props.children

@@ -107,6 +107,18 @@ export function MusicBar() {
     if (isSongPath(was)) navigate('/music', { replace: true })
     else window.history.replaceState(window.history.state, '', was)
   }, [open, songId]) // eslint-disable-line react-hooks/exhaustive-deps
+  // The bar going away with "now playing" open (the queue was cleared from inside it) is
+  // a closing too: the address was left on the song that was no longer anywhere.
+  useEffect(
+    () => () => {
+      const was = under.current
+      under.current = null
+      if (was == null || !isSongPath(window.location.pathname)) return
+      if (isSongPath(was)) navigate('/music', { replace: true })
+      else window.history.replaceState(window.history.state, '', was)
+    },
+    [], // eslint-disable-line react-hooks/exhaustive-deps
+  )
   // And the page under it does not scroll: the wheel, a finger or the keyboard over the
   // lyrics or the picture moved the page behind them.
   useEffect(() => {
@@ -124,12 +136,14 @@ export function MusicBar() {
   // drawer stays, like the bar. Only a change of page: the bar coming into being is none
   // (a song's link opens "now playing" as the bar first appears, for somebody who had no
   // queue, and this closed it again at once).
-  const pageWas = useRef(loc.pathname)
+  // (By the location itself, not its path: a link to the page that is already under the
+  // player, the album's name on the album's own page, changes no path, and looked dead.)
+  const pageWas = useRef(loc.key)
   useEffect(() => {
-    if (pageWas.current === loc.pathname) return
-    pageWas.current = loc.pathname
+    if (pageWas.current === loc.key) return
+    pageWas.current = loc.key
     setOpen((o) => (o === 'now' ? 'none' : o))
-  }, [loc.pathname]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [loc.key]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && open !== 'none') setOpen('none')
@@ -563,7 +577,9 @@ function QueueList({ scale = 1 }: { scale?: number }) {
   const { tracks, index } = state.queue
   const box = useRef<HTMLDivElement | null>(null)
   const reorder = useReorder(tracks.length, (from, to) => player.move(from, to), '.qrow')
-  const [menu, setMenu] = useState<{ index: number; at: MenuAt } | null>(null)
+  // An open menu is one entry's: remembered with the song it was opened on, and closed
+  // when that place of the queue holds something else (an entry moved or taken out).
+  const [menu, setMenu] = useState<{ index: number; track: MusicTrack; at: MenuAt } | null>(null)
   const [saving, setSaving] = useState(false)
   // Opened on the song that is playing, not at the top of a long queue.
   // (The list's own scroll and nothing else: scrollIntoView also moves whatever else can
@@ -577,7 +593,10 @@ function QueueList({ scale = 1 }: { scale?: number }) {
     list.scrollTop += at.top - list.getBoundingClientRect().top - (list.clientHeight - at.height) / 2
   }, [])
   const left = tracks.slice(index + 1).reduce((ms, t) => ms + t.durationMs, 0)
-  const menuTrack = menu ? tracks[menu.index] : null
+  const menuTrack = menu && tracks[menu.index] === menu.track ? menu.track : null
+  useEffect(() => {
+    if (menu && !menuTrack) setMenu(null)
+  }, [menu, menuTrack])
   return (
     <>
       <div className="mqueue__head">
@@ -607,7 +626,7 @@ function QueueList({ scale = 1 }: { scale?: number }) {
             onClick={() => (i === index ? player.toggle() : player.jump(i))}
             onContextMenu={(e) => {
               e.preventDefault()
-              setMenu({ index: i, at: { x: e.clientX, y: e.clientY } })
+              setMenu({ index: i, track: t, at: { x: e.clientX, y: e.clientY } })
             }}
           >
             <button type="button" className="qrow__grip" data-reorder-handle aria-label={'Move ' + t.title} title="Drag to move" {...reorder.handle(i)}>
@@ -632,7 +651,7 @@ function QueueList({ scale = 1 }: { scale?: number }) {
                 open={menu?.index === i}
                 onClick={(e) => {
                   const b = e.currentTarget.getBoundingClientRect()
-                  setMenu(menu?.index === i ? null : { index: i, at: { x: b.right, y: b.bottom, box: b } })
+                  setMenu(menu?.index === i ? null : { index: i, track: t, at: { x: b.right, y: b.bottom, box: b } })
                 }}
               />
             </span>

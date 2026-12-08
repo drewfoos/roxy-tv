@@ -3,7 +3,7 @@
 // where it comes from). Opened from a ⋮ button or with the right mouse button.
 import { copyText } from '../components/Form'
 import { songLink } from './links'
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router'
 import { music, type MusicPlaylist, type MusicTrack, type RadioOf } from '../api/music'
@@ -59,6 +59,37 @@ export function FloatingMenu({ at, onClose, wide = false, children }: { at: Menu
     ro.observe(el)
     return () => ro.disconnect()
   }, [at])
+  // The keyboard goes into the menu when it opens and back to where it was when it closes.
+  // The menu is drawn at the end of the page: left where it was, Tab went through every
+  // remaining row of a list before it reached "Play next". Up and Down step through what
+  // is in it.
+  const entered = useRef(false)
+  useEffect(() => {
+    if (!pos || entered.current) return
+    entered.current = true
+    focusable(ref.current)[0]?.focus({ preventScroll: true })
+  }, [pos])
+  useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    return () => {
+      // Back to the opener, unless the keyboard has gone somewhere of its own since (a
+      // field of the page that was pressed), or the opener is not there any more.
+      const now = document.activeElement
+      if (opener?.isConnected && (!now || now === document.body || !now.isConnected)) opener.focus({ preventScroll: true })
+    }
+  }, [])
+  const step = (e: ReactKeyboardEvent) => {
+    const by = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
+    const items = focusable(ref.current)
+    if (!items.length || (!by && e.key !== 'Home' && e.key !== 'End')) return
+    // (A slider or a list in the menu keeps its own arrows.)
+    const on = document.activeElement
+    if (on instanceof HTMLInputElement || on instanceof HTMLSelectElement) return
+    e.preventDefault()
+    const at = items.indexOf(on as HTMLElement)
+    const to = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : (at + by + items.length) % items.length
+    items[to]?.focus({ preventScroll: true })
+  }
   useEffect(() => {
     const away = (e: Event) => {
       const t = e.target as Element | null
@@ -83,11 +114,16 @@ export function FloatingMenu({ at, onClose, wide = false, children }: { at: Menu
     }
   }, [onClose])
   return createPortal(
-    <div ref={ref} className={'menu menu--float mmenu' + (wide ? ' mmenu--wide' : '')} role="menu" style={pos ? { left: pos.left, top: pos.top } : { left: 0, top: 0, visibility: 'hidden' }} onClick={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}>
+    <div ref={ref} className={'menu menu--float mmenu' + (wide ? ' mmenu--wide' : '')} role="menu" onKeyDown={step} style={pos ? { left: pos.left, top: pos.top } : { left: 0, top: 0, visibility: 'hidden' }} onClick={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}>
       {children}
     </div>,
     document.body,
   )
+}
+
+/** What the keyboard can stand on inside a menu, in its order. */
+function focusable(menu: HTMLElement | null): HTMLElement[] {
+  return Array.from(menu?.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])') ?? [])
 }
 
 function Items({ items, onClose }: { items: MenuItem[]; onClose: () => void }) {
@@ -315,17 +351,23 @@ export function NameDialog({ title, action, initial = '', onSubmit, onClose }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const input = useRef<HTMLInputElement>(null)
+  // The name is taken up (focused, all of it selected) once, when the window opens. It was
+  // done again whenever the window's owner was drawn anew, since every owner hands over a
+  // new onClose with each draw: with music playing a list is drawn at every song change,
+  // and whatever had been typed was selected, to be replaced by the next key.
+  const close = useRef(onClose)
+  close.current = onClose
   useEffect(() => {
     input.current?.focus()
     input.current?.select()
     const key = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
       e.stopPropagation()
-      onClose()
+      close.current()
     }
     document.addEventListener('keydown', key, true)
     return () => document.removeEventListener('keydown', key, true)
-  }, [onClose])
+  }, [])
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     const clean = name.trim()

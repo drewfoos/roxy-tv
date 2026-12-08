@@ -143,7 +143,11 @@ export function useReorder(count: number, onMove: (from: number, to: number) => 
   const handle = (index: number) => ({
     onPointerDown: (e: ReactPointerEvent) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return
-      if (state.current) end() // a drag still settling: finished here
+      // A row still gliding into its place is left to arrive: its move is made when it has
+      // (a moment). A press in that moment ended the glide here and the move with it, so
+      // the row that had just been dropped was back where it came from.
+      if (state.current?.settling !== undefined) return
+      if (state.current) end()
       e.preventDefault()
       e.stopPropagation()
       ;(e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId)
