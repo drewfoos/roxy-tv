@@ -75,7 +75,7 @@ func TestArtStoreSweep(t *testing.T) {
 	for _, h := range hashes[:25] {
 		keep[h] = true
 	}
-	n, err := a.Sweep(keep)
+	n, err := a.Sweep(keep, false)
 	if err != nil || n != 10 { // 5 pictures and their 5 copies
 		t.Fatalf("swept %d files: %v", n, err)
 	}
@@ -87,14 +87,14 @@ func TestArtStoreSweep(t *testing.T) {
 		}
 	}
 	// Nothing in use at all: not believed.
-	if n, err := a.Sweep(map[string]bool{}); err == nil || n != 0 {
+	if n, err := a.Sweep(map[string]bool{}, false); err == nil || n != 0 {
 		t.Errorf("an empty library emptied the store: %d %v", n, err)
 	}
 	if !a.Has(hashes[0]) {
 		t.Error("pictures went although the sweep refused")
 	}
 	// A store that does not exist yet is nothing to sweep.
-	if n, err := NewArtStore(filepath.Join(t.TempDir(), "none")).Sweep(nil); n != 0 || err != nil {
+	if n, err := NewArtStore(filepath.Join(t.TempDir(), "none")).Sweep(nil, false); n != 0 || err != nil {
 		t.Errorf("%d %v", n, err)
 	}
 }

@@ -94,7 +94,8 @@ func (s *Store) DeleteMusicFolder(ctx context.Context, id int64) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM music_folders WHERE id = ?`, id); err != nil {
 		return err
 	}
-	if err := refreshMusicCatalog(ctx, tx, nil, nil); err != nil {
+	// (The folder pictures of what is left are their own folders' and stay as they are.)
+	if err := refreshMusicCatalog(ctx, tx); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -137,20 +138,20 @@ func (s *Store) MusicFileStates(ctx context.Context, folderID int64) ([]MusicFil
 	return out, rows.Err()
 }
 
-// MusicArtistNames lists the folded names of the artists the library has (name_key).
-func (s *Store) MusicArtistNames(ctx context.Context) (map[string]bool, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT name_key FROM music_artists`)
+// MusicArtistNames lists the names of the artists the library has, as they are spelled.
+func (s *Store) MusicArtistNames(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT name FROM music_artists`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[string]bool{}
+	var out []string
 	for rows.Next() {
-		var k string
-		if err := rows.Scan(&k); err != nil {
+		var name string
+		if err := rows.Scan(&name); err != nil {
 			return nil, err
 		}
-		out[k] = true
+		out = append(out, name)
 	}
 	return out, rows.Err()
 }
@@ -215,20 +216,26 @@ func (s *Store) SaveMusicTrack(ctx context.Context, t *MusicTrackRow) error {
 	}
 	defer tx.Rollback()
 	now := Now()
+	// An artist and an album are spelled as the file read last spells them. They kept the
+	// spelling of the first file ever read: tags put right ("the beatles" to "The Beatles",
+	// the same artist and album to the library) changed the songs and nothing else.
+	const artistUpsert = `INSERT INTO music_artists (id, name_key, name, sort_name, created_at) VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET name = excluded.name, sort_name = excluded.sort_name
+		WHERE music_artists.name <> excluded.name OR music_artists.sort_name <> excluded.sort_name`
 	for _, a := range t.Credits {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO music_artists (id, name_key, name, sort_name, created_at) VALUES (?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO NOTHING`, a.ID, a.Key, a.Name, a.SortName, now); err != nil {
+		if _, err := tx.ExecContext(ctx, artistUpsert, a.ID, a.Key, a.Name, a.SortName, now); err != nil {
 			return err
 		}
 	}
 	var albumID sql.NullString
 	if al := t.Album; al != nil {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO music_artists (id, name_key, name, sort_name, created_at) VALUES (?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO NOTHING`, al.Artist.ID, al.Artist.Key, al.Artist.Name, al.Artist.SortName, now); err != nil {
+		if _, err := tx.ExecContext(ctx, artistUpsert, al.Artist.ID, al.Artist.Key, al.Artist.Name, al.Artist.SortName, now); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO music_albums (id, album_key, title, sort_title, artist_id, artist, added_at, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`, al.ID, al.Key, al.Title, al.SortTitle, al.Artist.ID, al.Artist.Name, now, now); err != nil {
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET title = excluded.title, sort_title = excluded.sort_title, artist = excluded.artist
+			WHERE music_albums.title <> excluded.title OR music_albums.sort_title <> excluded.sort_title OR music_albums.artist <> excluded.artist`,
+			al.ID, al.Key, al.Title, al.SortTitle, al.Artist.ID, al.Artist.Name, now, now); err != nil {
 			return err
 		}
 		albumID = sql.NullString{String: al.ID, Valid: true}
@@ -259,6 +266,11 @@ func (s *Store) SaveMusicTrack(ctx context.Context, t *MusicTrackRow) error {
 			lyrics_text = excluded.lyrics_text, mb_recording = excluded.mb_recording, mb_album = excluded.mb_album,
 			gain_track = excluded.gain_track, peak_track = excluded.peak_track, gain_album = excluded.gain_album,
 			peak_album = excluded.peak_album, search = excluded.search, missing_since = NULL, updated_at = excluded.updated_at,
+			-- Lyrics found online were found for the song the row was then (its artist and
+			-- title). A file put right as another song is asked about afresh: it kept the
+			-- other song's words for good, or was not asked about for a month.
+			lyrics_online = CASE WHEN music_tracks.identity <> excluded.identity THEN '' ELSE music_tracks.lyrics_online END,
+			lyrics_online_at = CASE WHEN music_tracks.identity <> excluded.identity THEN 0 ELSE music_tracks.lyrics_online_at END,
 			loudness_tries = CASE WHEN music_tracks.mtime <> excluded.mtime OR music_tracks.size <> excluded.size THEN 0 ELSE music_tracks.loudness_tries END`,
 		t.ID, t.FolderID, t.Path, t.Size, t.Mtime, t.Identity, t.Title, t.SortTitle, t.Artist, t.Credits[0].ID, albumID, t.Album.title(), t.AlbumArtist,
 		t.Disc, t.Track, t.Year, genres, t.DurationMs, t.Container, t.Codec, t.Bitrate, t.SampleRate, t.BitDepth, t.Channels,
@@ -446,23 +458,81 @@ func (s *Store) RenameMusicArtist(ctx context.Context, id, name, sortName string
 	return err
 }
 
-// RefreshMusicCatalog brings albums and artists in line with the tracks after a scan:
-// counts, lengths and pictures are those of the files that are there, and albums and
-// artists that no track names any more are removed. albumArt and artistArt are pictures
-// found in the folders (album id / artist id to hash); they come before a track's own.
-func (s *Store) RefreshMusicCatalog(ctx context.Context, albumArt, artistArt map[string]string) error {
+// RefreshMusicCatalog brings albums and artists in line with the tracks after the scan of
+// one folder: counts, lengths and pictures are those of the files that are there, and
+// albums and artists that no track names any more are removed. albumArt and artistArt are
+// the pictures found in that folder's own folders (album id / artist id to hash): they
+// come before a song's own picture.
+func (s *Store) RefreshMusicCatalog(ctx context.Context, folderID int64, albumArt, artistArt map[string]string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err := refreshMusicCatalog(ctx, tx, albumArt, artistArt); err != nil {
+	if err := setFolderArt(ctx, tx, folderID, albumArt, artistArt); err != nil {
+		return err
+	}
+	if err := refreshMusicCatalog(ctx, tx); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func refreshMusicCatalog(ctx context.Context, tx *sql.Tx, albumArt, artistArt map[string]string) error {
+// setFolderArt writes down the pictures one folder's scan found in its folders, for the
+// albums and artists that have songs in that folder, and takes away the ones it no longer
+// found (the cover file was removed). Albums and artists of other folders are not its
+// business; each row is written only when it differs.
+func setFolderArt(ctx context.Context, tx *sql.Tx, folderID int64, albumArt, artistArt map[string]string) error {
+	for _, kind := range []struct {
+		table, own, elsewhere string
+		found                 map[string]string
+	}{
+		{"music_albums", `SELECT DISTINCT album_id FROM music_tracks WHERE folder_id = ?1 AND album_id IS NOT NULL`,
+			`SELECT 1 FROM music_tracks t WHERE t.album_id = x.id AND t.folder_id <> ?1`, albumArt},
+		{"music_artists", `SELECT artist_id FROM music_tracks WHERE folder_id = ?1
+			UNION SELECT ta.artist_id FROM music_track_artists ta JOIN music_tracks t ON t.id = ta.track_id WHERE t.folder_id = ?1`,
+			`SELECT 1 FROM music_tracks t WHERE t.artist_id = x.id AND t.folder_id <> ?1`, artistArt},
+	} {
+		rows, err := tx.QueryContext(ctx, `SELECT x.id, x.folder_art, EXISTS (`+kind.elsewhere+`) FROM `+kind.table+` x WHERE x.id IN (`+kind.own+`)`, folderID)
+		if err != nil {
+			return err
+		}
+		type change struct{ id, art string }
+		var changes []change
+		for rows.Next() {
+			var id, has string
+			var elsewhere bool
+			if err := rows.Scan(&id, &has, &elsewhere); err != nil {
+				rows.Close()
+				return err
+			}
+			want := kind.found[id]
+			// One with songs in another folder too may have its picture from there: this
+			// folder having none says nothing about that one.
+			if want == "" && elsewhere {
+				continue
+			}
+			if want != has {
+				changes = append(changes, change{id, want})
+			}
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		for _, c := range changes {
+			if _, err := tx.ExecContext(ctx, `UPDATE `+kind.table+` SET folder_art = ? WHERE id = ?`, c.art, c.id); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// refreshMusicCatalog removes the albums and artists nothing names and sets each one's
+// figures and its picture: the folder's own when it has one, else the songs'. One write a
+// row, and a row that is as it should be is not changed by it (the library's counter goes
+// by changes: see migration 0056).
+func refreshMusicCatalog(ctx context.Context, tx *sql.Tx) error {
 	const present = `t.missing_since IS NULL`
 	for _, q := range []string{
 		`DELETE FROM music_albums WHERE NOT EXISTS (SELECT 1 FROM music_tracks t WHERE t.album_id = music_albums.id)`,
@@ -471,26 +541,15 @@ func refreshMusicCatalog(ctx context.Context, tx *sql.Tx, albumArt, artistArt ma
 			duration_ms = (SELECT COALESCE(SUM(t.duration_ms), 0) FROM music_tracks t WHERE t.album_id = music_albums.id AND ` + present + `),
 			year = (SELECT COALESCE(MAX(t.year), 0) FROM music_tracks t WHERE t.album_id = music_albums.id AND ` + present + `),
 			added_at = COALESCE((SELECT MAX(t.added_at) FROM music_tracks t WHERE t.album_id = music_albums.id AND ` + present + `), added_at),
-			art = COALESCE((SELECT t.art FROM music_tracks t WHERE t.album_id = music_albums.id AND ` + present + ` AND t.art <> ''
-				GROUP BY t.art ORDER BY COUNT(*) DESC, MIN(t.disc), MIN(t.track) LIMIT 1), '')`,
-	} {
-		if _, err := tx.ExecContext(ctx, q); err != nil {
-			return err
-		}
-	}
-	for id, hash := range albumArt {
-		if _, err := tx.ExecContext(ctx, `UPDATE music_albums SET art = ? WHERE id = ?`, hash, id); err != nil {
-			return err
-		}
-	}
-	for _, q := range []string{
+			art = CASE WHEN folder_art <> '' THEN folder_art ELSE COALESCE((SELECT t.art FROM music_tracks t WHERE t.album_id = music_albums.id AND ` + present + ` AND t.art <> ''
+				GROUP BY t.art ORDER BY COUNT(*) DESC, MIN(t.disc), MIN(t.track) LIMIT 1), '') END`,
 		`DELETE FROM music_artists WHERE
 			NOT EXISTS (SELECT 1 FROM music_tracks t WHERE t.artist_id = music_artists.id)
 			AND NOT EXISTS (SELECT 1 FROM music_track_artists ta WHERE ta.artist_id = music_artists.id)
 			AND NOT EXISTS (SELECT 1 FROM music_albums al WHERE al.artist_id = music_artists.id)`,
-		// An artist is pictured by the newest song they lead that has a picture, else by
-		// the newest they are a guest on.
-		`UPDATE music_artists SET art = COALESCE(
+		// An artist is pictured by their folder's picture, else by the newest song they lead
+		// that has a picture, else by the newest they are a guest on.
+		`UPDATE music_artists SET art = CASE WHEN folder_art <> '' THEN folder_art ELSE COALESCE(
 			(SELECT CASE WHEN t.art <> '' THEN t.art ELSE al.art END FROM music_tracks t LEFT JOIN music_albums al ON al.id = t.album_id
 				WHERE t.artist_id = music_artists.id AND ` + present + ` AND (t.art <> '' OR COALESCE(al.art, '') <> '')
 				ORDER BY t.added_at DESC, t.id LIMIT 1),
@@ -498,14 +557,9 @@ func refreshMusicCatalog(ctx context.Context, tx *sql.Tx, albumArt, artistArt ma
 				LEFT JOIN music_albums al ON al.id = t.album_id
 				WHERE ta.artist_id = music_artists.id AND ` + present + ` AND (t.art <> '' OR COALESCE(al.art, '') <> '')
 				ORDER BY t.added_at DESC, t.id LIMIT 1),
-			'')`,
+			'') END`,
 	} {
 		if _, err := tx.ExecContext(ctx, q); err != nil {
-			return err
-		}
-	}
-	for id, hash := range artistArt {
-		if _, err := tx.ExecContext(ctx, `UPDATE music_artists SET art = ? WHERE id = ?`, hash, id); err != nil {
 			return err
 		}
 	}

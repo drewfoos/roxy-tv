@@ -65,12 +65,14 @@ func (s *Store) CarryMusicMarks(ctx context.Context, kind string, moves map[stri
 	if len(moves) == 0 {
 		return nil
 	}
-	// Whether anything is left under the old id: for an album, a song (there or hidden);
-	// for an artist, a song they lead or are credited on.
+	// Whether anything that is there is left under the old id: for an album, a song; for
+	// an artist, a song they lead or are credited on. A song whose file went (kept hidden
+	// for a while) does not hold the mark back: with one such song the mark of a renamed
+	// album stayed on the old id, which lists nothing, and was lost when the row was purged.
 	left := map[string]string{
-		"album": `SELECT (SELECT COUNT(*) FROM music_tracks WHERE album_id = ?1)`,
-		"artist": `SELECT (SELECT COUNT(*) FROM music_tracks WHERE artist_id = ?1)
-			+ (SELECT COUNT(*) FROM music_track_artists WHERE artist_id = ?1)`,
+		"album": `SELECT (SELECT COUNT(*) FROM music_tracks WHERE album_id = ?1 AND missing_since IS NULL)`,
+		"artist": `SELECT (SELECT COUNT(*) FROM music_tracks WHERE artist_id = ?1 AND missing_since IS NULL)
+			+ (SELECT COUNT(*) FROM music_track_artists ta JOIN music_tracks t ON t.id = ta.track_id WHERE ta.artist_id = ?1 AND t.missing_since IS NULL)`,
 	}[kind]
 	table := map[string]string{"album": "music_albums", "artist": "music_artists"}[kind]
 	if left == "" {
