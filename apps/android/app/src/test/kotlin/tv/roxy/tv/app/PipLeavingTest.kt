@@ -24,11 +24,12 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Going into the PiP window, the system shrinks the app's whole window and crops it to the
- * picture only gradually: the rest of the page rode along most of the way, first with its
- * text (the series' name and the episode's along the bottom of the small window), then as a
- * tall dark card under the video. While the app is being left with a video playing
- * ([MainActivity.pipLeaving]) the page is see-through, so the video alone flies to its
- * corner. The Home gesture says nothing to the app but "your window lost the focus".
+ * picture only gradually: whatever lies over the picture stays over it on the way. While
+ * the app may be being left with a video playing ([MainActivity.pipLeaving]) the player's
+ * own layers are off and the windows the page opened over itself close. The Home gesture
+ * says nothing to the app but "your window lost the focus", which a screenshot, the
+ * notification shade and the swipe to the recent apps say too: so the page itself is left
+ * as it is (PageStaysDrawnTest).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -361,17 +362,10 @@ class PipLeavingTest {
 
     private val pageSource = File("src/main/kotlin/tv/roxy/tv/ui/phone/PhoneEpisode.kt").readText()
 
-    private val activitySource = File("src/main/kotlin/tv/roxy/tv/MainActivity.kt").readText()
-
-    /** The whole window's content goes, at the root, with nothing between it and the window (see seeThrough). */
-    @Test fun thePageIsSeeThroughWhileLeaving() {
+    /** What lies over the picture goes; the page does not (that it stays drawn: PageStaysDrawnTest). */
+    @Test fun thePlayersOwnLayersGoWhileLeaving() {
         assertTrue("goingToPip is the activity's word", "val goingToPip = main?.pipLeaving == true" in pageSource)
         assertTrue("the player's own layers go at once", "override val inPip: Boolean get() = mainActivity?.inPip == true || mainActivity?.pipLeaving == true" in pageSource)
-        assertTrue("the root follows pipLeaving", "val leaving = pipLeaving" in activitySource && "targetValue = if (leaving) 1f else 0f" in activitySource)
-        assertTrue("and is see-through by it", "androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().seeThrough { gone.value }) {" in activitySource)
-        assertTrue("fading out, but back at once", "animationSpec = if (leaving) androidx.compose.animation.core.tween(LEAVING_FADE_MS, easing = androidx.compose.animation.core.LinearEasing) else androidx.compose.animation.core.snap()," in activitySource)
-        // Nothing of the window's own lies under the page.
-        assertTrue("window.setBackgroundDrawable(null)" in activitySource)
     }
 
     /** The layout is not what changes: the system crops the shrinking window to where the picture is in it. */

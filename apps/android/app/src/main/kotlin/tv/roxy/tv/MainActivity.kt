@@ -25,7 +25,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
-import tv.roxy.tv.player.seeThrough
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
@@ -72,8 +71,6 @@ class MainActivity : ComponentActivity() {
         const val LEAVING_LOOK_MS = 50L
         /** How long a window the app has just opened is given to take the focus before it is no longer waited for (see [leavingLook]). */
         const val OPENING_MS = 500L
-        /** The page fades to see-through this fast when the app is left for the PiP window. */
-        const val LEAVING_FADE_MS = 120
     }
 
     /** True while the activity is the floating picture-in-picture window (the episode page's player). */
@@ -81,19 +78,24 @@ class MainActivity : ComponentActivity() {
         private set
 
     /**
-     * The app is being left with a video playing, as far as can be told: it is on its way
-     * into the PiP window, which the system makes by shrinking the app's window AS IT IS,
-     * cropping it little by little to where the picture is. Whatever else is in the window
-     * rides along until it is cropped away: the player's controls over the picture, and the
-     * page under it (the series' name and the episode's sat along the bottom of the small
-     * window for the last third of the way). So while this is set the page draws nothing
-     * but the picture; it keeps its layout, because the system crops to where the picture
-     * is in it.
+     * The app may be being left with a video playing: on its way into the PiP window, which
+     * the system makes by shrinking the app's window AS IT IS, cropping it little by little
+     * to where the picture is. Whatever lies OVER the picture would stay over it in the
+     * small window, so while this is set the player's own layers are off (its controls, the
+     * next-episode card) and the windows the page opened over itself close (a menu, File
+     * info, a sheet).
+     *
+     * The page itself stays as it is. For a while it was made see-through here, so that the
+     * video alone flew to its corner. But "may be" is all the app ever knows: the Home
+     * gesture's only sign is the window losing the focus, and a screenshot, the notification
+     * shade and the swipe to the recent apps look exactly the same. Each of them blanked the
+     * page: a screenshot showed a video over nothing. The app whose way into its floating
+     * window people know keeps its page and lets the system crop it, and so does this one.
      *
      * Set by whatever says so first: the window losing the focus to something that is not
-     * the app's own ([leavingLook]: the Home gesture's only sign), the activity pausing, the
-     * leave hint, Android 15's "transitioning". Cleared when the app is back: the window has
-     * the focus again, the activity resumes outside PiP, PiP ends, or the page is touched.
+     * the app's own ([leavingLook]: the Home gesture's only sign), the leave hint, Android
+     * 15's "transitioning". Cleared when the app is back: the window has the focus again,
+     * the activity resumes or pauses outside PiP, PiP begins or ends, or the page is touched.
      */
     var pipLeaving by mutableStateOf(false)
         private set
@@ -141,8 +143,9 @@ class MainActivity : ComponentActivity() {
         // On every way into the PiP window the app is in PiP by the time it is paused (the
         // system pins it first). Paused outside it, the app was left some other way: the
         // recent-apps overview, another app or a dialog over it, the screen going off. The
-        // page is itself again, for the picture the system keeps of it there and for what
-        // still shows of it. (Android 11 and older enter by hand, and may pause first.)
+        // player has its own layers again, for the picture the system keeps of the page
+        // there and for what still shows of it. (Android 11 and older enter by hand, and
+        // may pause first.)
         if (!isInPictureInPictureMode && !pipByHand) {
             window?.decorView?.removeCallbacks(leavingLook)
             pipLeaving = false
@@ -210,10 +213,11 @@ class MainActivity : ComponentActivity() {
      * The Home gesture gives the app nothing to go by while the launcher shrinks its window
      * (about a second: no pause, no leave hint; Android 15's "transitioning" arrives when the
      * shrinking is over). The one thing that does change, a tenth of a second in, is the
-     * window's focus. With a video playing that is taken as "being left for the PiP
-     * window": the player's controls go at once, and the rest of the page a moment later
-     * ([leavingLook]). It is also what a pulled-down notification shade looks like: the
-     * same happens under it, and is undone when the focus is back.
+     * window's focus. With a video playing that is taken as "may be being left for the PiP
+     * window": the player's controls go at once, and what the page has open over itself a
+     * moment later ([leavingLook]). It is also what a pulled-down notification shade, a
+     * screenshot and the swipe to the recent apps look like: the same happens under them,
+     * and is undone when the focus is back. The page itself is not touched (see [pipLeaving]).
      */
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
@@ -414,33 +418,21 @@ class MainActivity : ComponentActivity() {
         if (!tv) enableEdgeToEdge(SystemBarStyle.dark(AndroidColor.TRANSPARENT), SystemBarStyle.dark(AndroidColor.TRANSPARENT))
         setContent {
             RoxyTheme {
-                // Left for the PiP window, the page fades to see-through (see pipLeaving and
-                // seeThrough): the video alone is what shrinks into the corner.
-                val leaving = pipLeaving
-                val gone = androidx.compose.animation.core.animateFloatAsState(
-                    targetValue = if (leaving) 1f else 0f,
-                    // Back at once when the app is not left after all: nothing is behind the
-                    // window by then, and a page fading in would be fading in from black.
-                    animationSpec = if (leaving) androidx.compose.animation.core.tween(LEAVING_FADE_MS, easing = androidx.compose.animation.core.LinearEasing) else androidx.compose.animation.core.snap(),
-                    label = "leaving",
-                )
-                androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().seeThrough { gone.value }) {
-                    // The Surface paints the page colour itself; a second background modifier
-                    // would be another full-screen fill on every frame.
-                    Surface(modifier = Modifier.fillMaxSize(), colors = SurfaceDefaults.colors(containerColor = RoxyColors.background)) {
-                        androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
-                            CompatGate(tv) { AppRoot(tv) }
-                            // Above every page: "Can't reach Roxy" while the server is away. The phone
-                            // says it its own way (a strip over the bottom bar, offline pages).
-                            if (tv) ServerBanner(tv)
-                        }
+                // The Surface paints the page colour itself; a second background modifier
+                // would be another full-screen fill on every frame. (The page is drawn whole
+                // whatever the window's focus: see pipLeaving.)
+                Surface(modifier = Modifier.fillMaxSize(), colors = SurfaceDefaults.colors(containerColor = RoxyColors.background)) {
+                    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
+                        CompatGate(tv) { AppRoot(tv) }
+                        // Above every page: "Can't reach Roxy" while the server is away. The phone
+                        // says it its own way (a strip over the bottom bar, offline pages).
+                        if (tv) ServerBanner(tv)
                     }
                 }
             }
         }
         // The content is opaque, so the window's own background is one more full-screen
-        // fill the GPU can skip (a TV's fill rate is the frame budget's bottleneck). It is
-        // also what lets the page be see-through on its way into PiP: nothing lies under it.
+        // fill the GPU can skip (a TV's fill rate is the frame budget's bottleneck).
         window.setBackgroundDrawable(null)
     }
 }

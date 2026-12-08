@@ -87,9 +87,10 @@ fun PhoneEpisode(episodeId: String, fallbackTitle: String, fromStart: Boolean = 
     val scope = rememberCoroutineScope()
     val activity = remember(context) { context.findActivity() }
     val main = activity as? MainActivity
-    // In the PiP window, and on the way into it. On the way the window is still whole: the
-    // system shrinks it as it is, cropping to the picture as it goes, so the page keeps its
-    // layout and draws nothing but the picture (see MainActivity.pipLeaving).
+    // In the PiP window, and (as far as can be told) on the way into it. On the way the
+    // window is still whole: the system shrinks it as it is, cropping to the picture as it
+    // goes, so the page keeps its layout; only what lies over the picture goes (see
+    // MainActivity.pipLeaving).
     val inPip = main?.inPip == true
     val goingToPip = main?.pipLeaving == true
     var videoBounds by remember { mutableStateOf<android.graphics.Rect?>(null) }
@@ -315,8 +316,8 @@ fun PhoneEpisode(episodeId: String, fallbackTitle: String, fromStart: Boolean = 
                 ep != null -> RoxyImage(app.downloads.image(app.api, ep, "thumb", widthPx(420.dp) * 2) ?: app.api.imageUrl(ep, "backdrop", widthPx(420.dp) * 2), ep.episodeCode, modifier = Modifier.fillMaxSize(), placeholderTextSize = 14)
             }
         }
-        // (While the app is left for the PiP window this stays in the layout, and the whole
-        // page fades to see-through at the activity's root: see MainActivity.pipLeaving.)
+        // (While the app is left for the PiP window this stays as it is: the system crops the
+        // shrinking window to the picture. See MainActivity.pipLeaving.)
         if (!full) Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 24.dp)) {
             if (ep != null) {
                 Column(modifier = Modifier.padding(horizontal = PhonePad, vertical = 14.dp)) {
