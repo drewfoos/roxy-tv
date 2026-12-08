@@ -222,6 +222,7 @@ that do not are gone.
 | GET | `/v1/music/albums/{id}/download` | the album as one ZIP archive: its songs as they are on the server, in a folder named for the album (`Artist - Album (2019)/03 - Title.flac`; `2-03 - ` on an album of several discs). |
 | GET | `/v1/music/playlists/{id}/download` | the playlist as one ZIP: its songs in its order, each with its place (`Name/001 - Artist - Title.mp3`). Found among the profiles of whoever asks, whichever profile the request names. |
 | POST | `/v1/music/tracks/{id}/played` | body `{at}` -> `{playCount, counted}`. Counts one listen. A player sends it **once per play, when half the song or four minutes has been heard** (time skipped over is not heard), with `at` = the time it counted it, Unix ms. |
+| GET | `/v1/music/plays` | `{plays: [{at, track}], next?}`: the profile's listening log, the latest listen first; every listen that was counted, with its time (a song heard five times is there five times). `limit` as the lists; `before=<next>` is the page after the one that gave `next` (the log is read by place, so listens made meanwhile do not shift it; no `next`: that was the last page); `since=<time>` (RFC 3339) bounds it to listens at or after it; `track=<id>` to one song. Listens of songs whose files went are left out. |
 | POST | `/v1/music/playing` | body `{trackId, state, positionMs}` -> 204. `state` is `playing`, `paused` or `stopped`: what the player is doing, for the owner's "Now playing" page and nothing else (it counts no listen and keeps no place). 404 for a song that is not there. `stopped` needs no `trackId`. See "Saying what plays". |
 | POST, DELETE | `/v1/music/favorites/{kind}/{id}` | 204. `kind` is `track`, `album` or `artist`. 404 for what is not there to be shown: an id nothing has, a song whose file went, an album or an artist with no song left. An album all of whose songs are given another album name (or an artist respelled on all of theirs) takes its mark along to the new id. |
 
@@ -349,5 +350,4 @@ holds (`audio`), beside `videos`.
 ## Not there yet
 
 Media tokens for players that cannot send a header or a cookie; a stream that starts
-before its conversion is finished; the listening log (`played` keeps every listen with
-its time) has no route of its own yet; shared playlists.
+before its conversion is finished; shared playlists; a play queue kept by the server.

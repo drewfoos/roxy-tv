@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -663,6 +664,101 @@ func (s *Server) musicPlaying(w http.ResponseWriter, r *http.Request) {
 		s.board.Report(p.DeviceID, activity.Report{Music: true, UserID: p.UserID, ScopeID: p.ScopeID, ItemID: t.ID, PositionMs: at, Paused: &paused})
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// playsCursor names a listen as a place in the log, for ?before= (opaque to clients).
+func playsCursor(p store.MusicPlay) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(p.At.UTC().Format(time.RFC3339Nano) + "|" + strconv.FormatInt(p.Reported, 10) + "|" + p.TrackID))
+}
+
+func parsePlaysCursor(v string) (store.MusicPlay, bool) {
+	b, err := base64.RawURLEncoding.DecodeString(v)
+	if err != nil {
+		return store.MusicPlay{}, false
+	}
+	parts := strings.SplitN(string(b), "|", 3)
+	if len(parts) != 3 {
+		return store.MusicPlay{}, false
+	}
+	at, err := time.Parse(time.RFC3339Nano, parts[0])
+	reported, err2 := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil || err2 != nil || parts[2] == "" {
+		return store.MusicPlay{}, false
+	}
+	return store.MusicPlay{At: at, Reported: reported, TrackID: parts[2]}, true
+}
+
+// GET /v1/music/plays?limit=&before=&since=&track= -> {plays: [{at, track}], next}
+// The profile's listening log, the latest listen first: every listen that was counted,
+// with its time. A song listened to five times is there five times. next, when there is
+// more, is what to send as before= for the page after this one (the list is read by
+// place, so listens made meanwhile do not shift it); since (a time) bounds it to "from
+// then on"; track to one song.
+func (s *Server) musicPlays(w http.ResponseWriter, r *http.Request) {
+	p := userFrom(w, r)
+	if p == nil {
+		return
+	}
+	q := r.URL.Query()
+	limit, _ := musicPage(r)
+	query := store.MusicPlaysQuery{Limit: limit, TrackID: q.Get("track")}
+	if v := q.Get("before"); v != "" {
+		at, ok := parsePlaysCursor(v)
+		if !ok {
+			writeError(w, 400, "before must be the next of the page before")
+			return
+		}
+		query.Before = at
+	}
+	if v := q.Get("since"); v != "" {
+		at, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			writeError(w, 400, "since must be a time (2026-01-31T00:00:00Z)")
+			return
+		}
+		query.Since = at
+	}
+	ctx := r.Context()
+	plays, more, err := s.store.ListMusicPlays(ctx, p.ScopeID, query)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	// The songs, each read once however often it was listened to.
+	var ids []string
+	seen := map[string]bool{}
+	for _, pl := range plays {
+		if !seen[pl.TrackID] {
+			seen[pl.TrackID] = true
+			ids = append(ids, pl.TrackID)
+		}
+	}
+	byID := map[string]*model.MusicTrack{}
+	if len(ids) > 0 {
+		tracks, _, err := s.store.ListMusicTracks(ctx, p.ScopeID, store.MusicTrackQuery{IDs: ids})
+		if err != nil {
+			serverError(w, r, err)
+			return
+		}
+		for i := range tracks {
+			byID[tracks[i].ID] = &tracks[i]
+		}
+	}
+	type play struct {
+		At    time.Time         `json:"at"`
+		Track *model.MusicTrack `json:"track"`
+	}
+	out := make([]play, 0, len(plays))
+	for _, pl := range plays {
+		if t := byID[pl.TrackID]; t != nil {
+			out = append(out, play{At: pl.At, Track: t})
+		}
+	}
+	body := map[string]any{"plays": out}
+	if more {
+		body["next"] = playsCursor(plays[len(plays)-1])
+	}
+	writeTagged(w, r, body)
 }
 
 // musicPlayMaxAge is how old a kept listen may be and still be dated as the player says.
