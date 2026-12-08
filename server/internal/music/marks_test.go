@@ -187,3 +187,62 @@ func TestCarryMusicMarksIsForAlbumsAndArtists(t *testing.T) {
 		t.Errorf("nothing to carry: %v", err)
 	}
 }
+
+// Working every album's loudness out again (the first scan after each start does) finds
+// what it found before: the library has not changed, and its counter says so. It cleared
+// every album's figure and wrote it back, two changes an album that ended where they
+// began, and every restart looked like a changed library to whoever keeps lists.
+func TestWorkingAlbumLoudnessOutAgainIsNotAChange(t *testing.T) {
+	l := newTestLib(t)
+	a := l.put("A/Album/1.mp3", song{tags: tags("title", "One", "artist", "A", "album", "Album", "track", "1")})
+	b := l.put("A/Album/2.mp3", song{tags: tags("title", "Two", "artist", "A", "album", "Album", "track", "2")})
+	c := l.put("B/Other/1.mp3", song{tags: tags("title", "Three", "artist", "B", "album", "Other", "track", "1")})
+	l.put("B/Other/2.mp3", song{tags: tags("title", "Four", "artist", "B", "album", "Other", "track", "2")}) // never measured: ffmpeg fails on it
+	os.WriteFile(a+".loud", loud("-8.0", "-0.1"), 0o644)
+	os.WriteFile(b+".loud", loud("-12.0", "-1.0"), 0o644)
+	os.WriteFile(c+".loud", loud("-10.0", "-2.0"), 0o644)
+	l.scan(false)
+	if n, err := l.svc.MeasureLoudness(l.ctx); n != 3 || err != nil {
+		t.Fatalf("measured %d: %v", n, err)
+	}
+	version := func() int64 {
+		t.Helper()
+		v, err := l.st.MusicVersion(l.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	one := l.track("One")
+	if one.AlbumLoudness == nil {
+		t.Fatal("the album has no loudness to begin with: this test would prove nothing")
+	}
+	before := version()
+	for i := 0; i < 3; i++ {
+		if err := l.svc.RefreshAlbumLoudness(l.ctx, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := version(); got != before {
+		t.Errorf("every album's loudness worked out again, three times: version %d, was %d", got, before)
+	}
+	if got := l.track("One"); got.AlbumLoudness == nil || *got.AlbumLoudness != *one.AlbumLoudness {
+		t.Errorf("the album's loudness after it: %v, was %v", got.AlbumLoudness, *one.AlbumLoudness)
+	}
+
+	// What it is for still holds: an album that has no figure any more loses the one it had
+	// (and that is a change).
+	if _, err := l.st.DB().ExecContext(l.ctx, `UPDATE music_tracks SET loudness = NULL, true_peak = NULL, loudness_blocks = NULL, loudness_mtime = 0 WHERE id = ?`, one.ID); err != nil {
+		t.Fatal(err)
+	}
+	before = version()
+	if err := l.svc.RefreshAlbumLoudness(l.ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.track("Two"); got.AlbumLoudness != nil || got.AlbumPeak != nil {
+		t.Errorf("an album with a song still to be measured keeps a figure: %v %v", got.AlbumLoudness, got.AlbumPeak)
+	}
+	if got := version(); got != before+1 {
+		t.Errorf("one album lost its figure: version %d, want %d", got, before+1)
+	}
+}

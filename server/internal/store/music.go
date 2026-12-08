@@ -1445,8 +1445,31 @@ func (s *Store) SetMusicAlbumLoudness(ctx context.Context, byAlbum map[string]Mu
 	}
 	defer tx.Rollback()
 	if others {
-		if _, err := tx.ExecContext(ctx, `UPDATE music_albums SET loudness = NULL, true_peak = NULL WHERE loudness IS NOT NULL OR true_peak IS NOT NULL`); err != nil {
+		// Only the albums that have a figure and are given none here lose it. All of them
+		// were cleared first and written again, which left every figure as it was and was
+		// two changes an album all the same (the library's counter moved with every start).
+		rows, err := tx.QueryContext(ctx, `SELECT id FROM music_albums WHERE loudness IS NOT NULL OR true_peak IS NOT NULL`)
+		if err != nil {
 			return err
+		}
+		var clear []string
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			if l, ok := byAlbum[id]; !ok || l.Loudness == nil {
+				clear = append(clear, id)
+			}
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		for _, id := range clear {
+			if _, err := tx.ExecContext(ctx, `UPDATE music_albums SET loudness = NULL, true_peak = NULL WHERE id = ?`, id); err != nil {
+				return err
+			}
 		}
 	}
 	for id, l := range byAlbum {
