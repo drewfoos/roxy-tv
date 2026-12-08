@@ -358,6 +358,27 @@ class PipLeavingTest {
         assertFalse(activity.pipLeaving)
     }
 
+    /** What the app goes by for Back on its first page with the player docked (PhoneRoot): a video is playing. */
+    @Test fun theActivitySaysWhetherAVideoIsPlaying() {
+        assertFalse(activity.pipArmed)
+        playing(true)
+        assertTrue(activity.pipArmed)
+        playing(true) // said again, with nothing new to send to the system
+        assertTrue(activity.pipArmed)
+        playing(false)
+        assertFalse("paused", activity.pipArmed)
+        playing(true)
+        activity.clearPip(page)
+        assertFalse("the player has gone", activity.pipArmed)
+        playing(true)
+        assertFalse("and its last words are not heard", activity.pipArmed)
+        // Another page's player takes the settings over: nothing is playing until it says so.
+        activity.claimPip(page) {}
+        playing(true)
+        activity.claimPip(Any()) {}
+        assertFalse(activity.pipArmed)
+    }
+
     // ---- the page (it needs the app's server and player to run: its source is read) ----
 
     private val pageSource = File("src/main/kotlin/tv/roxy/tv/ui/phone/PhoneEpisode.kt").readText()

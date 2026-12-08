@@ -30,8 +30,9 @@ file. The original file plays untouched, and the server never transcodes for sub
 - **Android TV**: built for the remote. Continue Watching up front, skip intro and outro,
   next episode, scrubbing with preview thumbnails, Dolby and DTS passed to the soundbar,
   sign-in by scanning a QR code with your phone.
-- **Phone**: video plays on the show's page, turn for full screen, picture-in-picture,
-  offline downloads whose progress syncs when you're back online.
+- **Phone**: the player opens over the app; swipe it down and it keeps playing as a small
+  floating picture while you browse. Turn for full screen, picture-in-picture, offline
+  downloads whose progress syncs when you're back online.
 - **Web**: open the server's address in Chrome or Edge, nothing to install.
 - **Everywhere**: a profile for each person in the house, progress that follows you between
   screens, audio and subtitle language preferences per profile, a quality option for slow

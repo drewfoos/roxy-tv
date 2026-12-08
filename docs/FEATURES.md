@@ -101,8 +101,10 @@ The full feature list, server and apps. The short version is in the [README](../
   on the server are installed from the side menu.
 - Player on libmpv with libass: MKV-attached fonts, a 50-font fallback set, hardware
   decode for HEVC 10-bit, 4K HDR10 and AV1, software decode for Hi10P. On the phone the
-  video plays inline at the top of the episode or movie page; turn the phone for full
-  screen, swipe home for picture-in-picture. Skip intro / outro, auto-skip, next-episode
+  video plays at the top of the episode or movie page, which lies over the app: swipe the
+  video down (or go back) and it docks as a small floating picture that keeps playing
+  while the app is used, tap it to open it again. Turn the phone for full screen, swipe
+  home for picture-in-picture. Skip intro / outro, auto-skip, next-episode
   queue, trickplay scrubbing, pinch zoom, audio and subtitle language policy per profile.
   A Quality menu (Original, 1080p, 720p, 480p) switches to a server transcode for slow
   connections; the TV app sends Dolby and DTS untouched to a soundbar when it finds one.

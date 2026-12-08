@@ -1510,6 +1510,18 @@ class PlayerSession(
         }
     }
 
+    /**
+     * The app's pages have come into view around the playing video (the phone's player was
+     * docked over them): the place reached is sent now, and the pages reload once it has
+     * arrived. They used to reload when they were come back to from the player's page; under
+     * a player that is a layer over them they are never left, and showed a Resume button and
+     * a Continue Watching card as they were before the video was opened.
+     */
+    fun pagesInView() {
+        reportProgress("tick")
+        reporter.refreshLists()
+    }
+
     /** POST /v1/me/progress with the current position (see ProgressReporter). Its sending runs on the app scope, so a final report survives the host. */
     fun reportProgress(reason: String, atSec: Double? = null) {
         val id = itemId ?: return

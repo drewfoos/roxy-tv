@@ -139,6 +139,16 @@ class ProgressReporter(
         return r
     }
 
+    /**
+     * The lists of what is watched have come into view around a playing video (the phone's
+     * player was docked over the app's pages): they reload once everything queued has been
+     * sent, as after a stop. With nothing queued that is at once.
+     */
+    fun refreshLists() {
+        queue.refresh.set(true)
+        queue.drainSoon(::drain)
+    }
+
     /** [itemId] is finished (moving on to the next episode): queued after any report made before it. */
     fun markWatched(itemId: String) {
         sink.persistPlayed(itemId)

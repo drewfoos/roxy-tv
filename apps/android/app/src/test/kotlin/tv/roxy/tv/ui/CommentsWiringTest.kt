@@ -17,7 +17,7 @@ class CommentsWiringTest {
     // The row is on the page only by the rule (an episode, a server that shows comments and
     // is there), and starts closed: a closed row asks nothing of Trakt.
     @Test fun theEpisodePageHasTheRowOnlyByTheRuleAndClosed() {
-        assertTrue("if (CommentWords.shown(ep, login.comments, serverThere)) {\n                    PhoneComments(" in episode)
+        assertTrue(Regex("""if \(CommentWords\.shown\(ep, login\.comments, serverThere\)\) \{\n\s+PhoneComments\(""").containsMatchIn(episode))
         assertEquals("the one place the row is made", 1, Regex("PhoneComments\\(").findAll(episode).count())
         assertTrue("var commentsOpen by rememberSaveable { mutableStateOf(false) }" in episode)
         assertTrue("open = commentsOpen" in episode)

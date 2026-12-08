@@ -216,5 +216,45 @@ class ProgressReporterTest {
         f.stall!!.complete(Unit)
         assertEquals(listOf("progress e1 10000", "progress e1 20000", "refresh"), f.sent.toList())
     }
+
+    // The phone's player docked over the app's pages: they come into view with the video
+    // still playing, so there is no stop to follow. They reload once the place reached has
+    // been sent, and a tick by itself still reloads nothing.
+    @Test fun listsReloadWhenThePagesComeIntoViewAroundAPlayingVideo() = runTest {
+        val f = Fake(); val r = reporter(f)
+        r.report("tick", "e1", 10.0, null, null, null, null)
+        assertEquals("a tick is no reason to reload", listOf("progress e1 10000"), f.sent.toList())
+        r.report("tick", "e1", 20.0, null, null, null, null)
+        r.refreshLists()
+        assertEquals(listOf("progress e1 10000", "progress e1 20000", "refresh"), f.sent.toList())
+        // With nothing new to send they reload all the same: they were last read before the video was opened.
+        r.refreshLists()
+        assertEquals(2, f.refreshes)
+    }
+
+    // Asked for while a report is on its way: the reload waits for what is queued behind it.
+    @Test fun thatReloadWaitsForWhatIsQueued() = runTest {
+        val f = Fake(); val r = reporter(f)
+        f.stall = CompletableDeferred()
+        r.report("tick", "e1", 10.0, null, null, null, null) // in flight, held
+        r.report("tick", "e1", 20.0, null, null, null, null)
+        r.refreshLists()
+        assertEquals("nothing reloads while the place is still on its way", 0, f.refreshes)
+        f.stall!!.complete(Unit)
+        assertEquals(listOf("progress e1 10000", "progress e1 20000", "refresh"), f.sent.toList())
+    }
+
+    // The server away: the reload is kept for the drain that gets through.
+    @Test fun thatReloadIsKeptWhileTheServerIsAway() = runTest {
+        val f = Fake(); val r = reporter(f)
+        f.serverUp = false
+        r.report("tick", "e1", 10.0, null, null, null, null)
+        r.refreshLists()
+        assertEquals(0, f.refreshes)
+        f.serverUp = true
+        wall += ProgressReporter.SERVER_AWAY_REST_MS + 1
+        r.report("tick", "e1", 20.0, null, null, null, null)
+        assertEquals("refresh", f.sent.last())
+    }
 }
 

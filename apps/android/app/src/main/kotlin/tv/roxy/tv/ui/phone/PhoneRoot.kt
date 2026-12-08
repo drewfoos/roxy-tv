@@ -1,5 +1,6 @@
 package tv.roxy.tv.ui.phone
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import tv.roxy.tv.api.Item
@@ -69,7 +70,8 @@ import androidx.navigation.toRoute
 import tv.roxy.tv.RoxyApp
 import tv.roxy.tv.ui.components.widthPx
 import tv.roxy.tv.ui.nav.Route
-import tv.roxy.tv.ui.nav.openTitleFromPlayer
+import tv.roxy.tv.ui.nav.openTitleUnderPlayer
+import androidx.compose.ui.layout.onSizeChanged
 import tv.roxy.tv.ui.profiles.AvatarCircle
 import tv.roxy.tv.ui.theme.RoxyColors
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -111,12 +113,18 @@ private val BarHeight = 56.dp
  * Compose graph. Tabs are top-level destinations with saved state; detail pages and
  * Search push on top and hide the bar. Tabs swap with a short fade; pushed pages slide
  * in from the right and the predictive back gesture drags them out the same way.
+ *
+ * The player is not one of those pages: it is a layer over all of them ([PlayerDock]),
+ * open over the app or docked as a small floating picture while the pages are used.
  */
 @Composable
 fun PhoneRoot(onUnauthorized: () -> Unit) {
     val app = RoxyApp.get(LocalContext.current)
     val session by app.prefs.session.collectAsStateWithLifecycle()
     val nav = rememberNavController()
+    // The player: kept with the activity's saved state, so it is back where it was (open or
+    // docked) when the system ended the app meanwhile.
+    val dock = androidx.compose.runtime.saveable.rememberSaveable(saver = PlayerDock.Saver) { PlayerDock() }
     // A TV's sign-in link opened in the app goes to Account > Sign in a TV; the code is NOT filled
     // in (PhoneLinkTv asks for the one on the TV's screen), only the "opened from a link" note.
     val linkActivity = LocalContext.current as? tv.roxy.tv.MainActivity
@@ -124,6 +132,8 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     LaunchedEffect(pendingLink) {
         val c = pendingLink ?: return@LaunchedEffect
         linkActivity.pendingLinkCode = null
+        // (Under an open player the page would open unseen: the player goes to its dock.)
+        dock.minimize()
         nav.navigate(Route.LinkTv(c))
     }
     val entry by nav.currentBackStackEntryAsState()
@@ -153,27 +163,29 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     // while it slides in.
     fun openSeries(item: Item) { app.items.put(item); nav.navigate(Route.Series(item.id, item.title)) }
     fun openMovie(item: Item) { app.items.put(item); nav.navigate(Route.Movie(item.id, item.title)) }
+    // Every play on the phone (hero, Resume pill, downloads, episode rows, "Play on" from
+    // another device) lands in the player.
     fun openEpisode(item: Item, fromStart: Boolean = false, startMs: Long? = null) {
-        app.items.put(item)
-        nav.navigate(Route.Episode(item.id, item.title, fromStart, startMs ?: -1))
-    }
-    // Every play on the phone (hero, Resume pill, downloads, episode rows) lands on the player page.
-    DisposableEffect(nav) {
-        app.openPlayerPage = open@{ item, fromStart, startMs ->
-            // The episode page on screen already plays it ("Play on" from another device for
-            // the same item): that player seeks and carries on. Pushing another page made a
-            // new player while the "Play on" answer waited on the old one, which matched at
-            // once and was then destroyed, so the sender never heard back and timed out.
-            val player = app.remote.activePlayer?.takeIf { !it.destroyed && nav.currentBackStackEntry?.destination?.hasRoute<Route.Episode>() == true }
-            val same = player?.let { tv.roxy.tv.ui.samePlayer(it.itemId, item.id, fromStart, startMs) }
-            if (player != null && same != null) {
-                timber.log.Timber.i("play request for the item already playing here: %s", same.seekToSec?.let { "jump to ${it}s" } ?: "resume it")
-                same.seekToSec?.let { player.remoteSeekTo(it) }
-                player.remotePause(false)
-                return@open
-            }
-            openEpisode(item, fromStart, startMs)
+        // The player already plays it (its own row or the page's Resume tapped under the
+        // docked player, "Play on" for the same item): that player seeks, carries on and
+        // comes to the front. Another player in its place started the episode again from
+        // the place last sent to the server, seconds back; and while a "Play on" answer
+        // waited on the old one, which matched at once and was then destroyed, the sender
+        // was left without an answer until it timed out.
+        val player = app.remote.activePlayer?.takeIf { !it.destroyed && dock.isOpen }
+        val same = player?.let { tv.roxy.tv.ui.samePlayer(it.itemId, item.id, fromStart, startMs) }
+        if (player != null && same != null) {
+            timber.log.Timber.i("play request for the item already playing here: %s", same.seekToSec?.let { "jump to ${it}s" } ?: "resume it")
+            same.seekToSec?.let { player.remoteSeekTo(it) }
+            player.remotePause(false)
+            dock.expand()
+            return
         }
+        app.items.put(item)
+        dock.open(item.id, item.title, fromStart, startMs)
+    }
+    DisposableEffect(nav, dock) {
+        app.openPlayerPage = { item, fromStart, startMs -> openEpisode(item, fromStart, startMs) }
         app.openArrSettings = { nav.navigate(Route.ArrSettings) }
         app.openTitleAdmin = { item, action ->
             if (action == "identify") nav.navigate(Route.Identify(item.id, item.title, if (item.isMovie) "movie" else "series"))
@@ -390,10 +402,15 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     }
                 }
                 composable<Route.Episode> { e ->
-                    Page {
-                        val r = e.toRoute<Route.Episode>()
-                        PhoneEpisode(episodeId = r.id, fallbackTitle = r.title, fromStart = r.fromStart, startMs = r.startMs.takeIf { it >= 0 }, onBack = { nav.popBackStack() }, onOpenEpisode = { openEpisode(it) }, onOpenPerson = { nav.navigate(Route.Person(it.tmdbId, it.name)) }, onOpenTitle = { t -> app.items.put(t); nav.openTitleFromPlayer(t, online = app.server.online.value, downloaded = app.downloads.title(t.id) != null) })
+                    // The player was a page here once. A stack of pages kept from then (the app
+                    // was updated with the player open) may still name one: it opens the
+                    // player where it now lives and takes itself off the stack.
+                    val r = e.toRoute<Route.Episode>()
+                    LaunchedEffect(Unit) {
+                        dock.open(r.id, r.title, r.fromStart, r.startMs.takeIf { it >= 0 })
+                        nav.popBackStack()
                     }
+                    Page { }
                 }
                 composable<Route.Movie> { e ->
                     Page {
@@ -418,9 +435,20 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     }
                 }
             }
+            // Back on the app's first page leaves the app, and the player with it. With a video
+            // playing in the docked player that is what the Home gesture is too: the video goes
+            // on in the floating window, instead of ending because Back was pressed once too often.
+            BackHandler(enabled = dock.isOpen && dock.mini && entry != null && nav.previousBackStackEntry == null && linkActivity?.pipSupported == true && linkActivity.pipArmed) {
+                linkActivity?.enterPip()
+            }
+            // How much of the screen's foot the bottom bar (and the strips on it) takes: the
+            // docked player rests above it. Pages without the bar give it the screen's foot,
+            // and it glides between the two.
+            var barsHeight by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+            val dockFoot = androidx.compose.animation.core.animateIntAsState(if (currentTab != null) barsHeight else 0, tween(200), label = "dock foot")
             if (currentTab != null) {
                 val update by app.updates.state.collectAsStateWithLifecycle()
-                Column(modifier = Modifier.align(Alignment.BottomCenter)) {
+                Column(modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { barsHeight = it.height }) {
                     UpdateBar(update, onInstall = { app.updates.install() }, onDismiss = { app.updates.dismiss() })
                     RemoteBar()
                     OfflineStrip()
@@ -441,6 +469,19 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                                 restoreState = true
                             }
                         },
+                    )
+                }
+            }
+            // The player, over everything: open it covers the pages and the bar; docked it is
+            // a small picture above the bar, and the rest of the screen is the app's.
+            dock.request?.let { r ->
+                androidx.compose.runtime.key(r.key) {
+                    PhoneEpisode(
+                        episodeId = r.id, fallbackTitle = r.title, fromStart = r.fromStart, startMs = r.startMs.takeIf { it >= 0 },
+                        dock = dock, rises = remember { dock.rises(r.key) }, bottomInset = { dockFoot.value },
+                        onOpenEpisode = { openEpisode(it) },
+                        onOpenPerson = { nav.navigate(Route.Person(it.tmdbId, it.name)); dock.minimize() },
+                        onOpenTitle = { t -> app.items.put(t); nav.openTitleUnderPlayer(t, online = app.server.online.value, downloaded = app.downloads.title(t.id) != null); dock.minimize() },
                     )
                 }
             }

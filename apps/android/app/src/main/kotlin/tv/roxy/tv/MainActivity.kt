@@ -184,13 +184,22 @@ class MainActivity : ComponentActivity() {
         return b.build()
     }
 
+    /**
+     * A video is playing in the phone's player: leaving the app now makes it the floating
+     * window. For what the app itself decides by it (Back on its first page, with the
+     * player docked: see PhoneRoot).
+     */
+    var pipArmed by mutableStateOf(false)
+        private set
+
     private fun sendPip(p: tv.roxy.tv.player.PipSettings.Params?) {
+        pipArmed = pip.armed
         if (p == null || !pipSupported || isDestroyed) return
         runCatching { setPictureInPictureParams(pipParams(p)) }.onFailure { Timber.w(it, "PiP settings refused") }
     }
 
     /** A page with a player takes the PiP settings over (see [tv.roxy.tv.player.PipSettings]); [onLeaving]: see [onWindowFocusChanged]. */
-    fun claimPip(owner: Any, onLeaving: () -> Unit) = pip.claim(owner, onLeaving)
+    fun claimPip(owner: Any, onLeaving: () -> Unit) { pip.claim(owner, onLeaving); pipArmed = pip.armed }
 
     /** The picture's shape (see playerBoxShape), so the PiP window has no bands either. */
     fun setPipShape(owner: Any, shape: Pair<Int, Int>) = sendPip(pip.shape(owner, shape))
@@ -204,6 +213,7 @@ class MainActivity : ComponentActivity() {
     /** Leave PiP support behind when the page closes, so other screens never shrink. */
     fun clearPip(owner: Any) {
         if (!pip.clear(owner)) return
+        pipArmed = false
         pipLeaving = false
         if (!pipSupported || isDestroyed) return
         runCatching { setPictureInPictureParams(android.app.PictureInPictureParams.Builder().setAutoEnterEnabled(false).build()) }
