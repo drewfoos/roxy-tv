@@ -1,0 +1,209 @@
+// @vitest-environment jsdom
+// The library's lists as they are sorted and turned around, and its genres: what the
+// page asks the server for, and what it shows of the answers.
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { MusicTrack } from '../api/music'
+import { session } from '../api/session'
+import { clearAsyncCache } from '../hooks/useAsync'
+import { resetPlayerForTests } from '../music/player'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+vi.mock('../components/TopBar', () => ({ TopBar: () => null }))
+vi.mock('../components/Footer', () => ({ Footer: () => null }))
+
+import { genreLink, Music, MusicAlbumPage, ownWay } from './Music'
+
+const S = { token: 't', userId: 'u', userName: 'drew', isAdmin: false, profileId: 'p', profileName: 'Drew', profileHasAvatar: false, profileAvatarKey: '' }
+const song = (id: string, over: Partial<MusicTrack> = {}): MusicTrack => ({
+  id, title: 'Song ' + id, artist: 'Artist ' + id, artistId: 'artist-' + id, artists: [{ id: 'artist-' + id, name: 'Artist ' + id }],
+  durationMs: 200000, container: 'mp3', codec: 'mp3', bitrate: 320000, lossless: false, size: 1, favorite: false, playCount: 0, addedAt: '', ...over,
+})
+const album = (id: string, over = {}) => ({ id, title: 'Album ' + id, artistId: 'ar', artist: 'Someone', trackCount: 2, durationMs: 1, addedAt: '', favorite: false, ...over })
+
+/** What the page asked for, as "path?query" in the order asked. */
+let asked: string[]
+let genres: { name: string; trackCount: number; albumCount: number }[]
+let host: HTMLDivElement
+let root: Root
+let where = ''
+const $$ = (sel: string) => Array.from(document.body.querySelectorAll<HTMLElement>(sel))
+const click = (el: Element | null | undefined) => act(async () => { el!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })) })
+const settle = async () => { for (let i = 0; i < 6; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)) }) }
+const choose = async (select: HTMLSelectElement, value: string) => {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, value)
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await settle()
+}
+const lastAsk = (path: string) => asked.filter((u) => u.split('?')[0] === path).at(-1) ?? ''
+const query = (url: string) => Object.fromEntries(new URLSearchParams(url.split('?')[1] ?? ''))
+
+function Where() {
+  const loc = useLocation()
+  where = loc.pathname + loc.search
+  return null
+}
+const open = async (at: string) => {
+  await act(async () =>
+    root.render(
+      <MemoryRouter initialEntries={[at]}>
+        <Where />
+        <Routes>
+          <Route path="/music" element={<Music />} />
+          <Route path="/music/album/:id" element={<MusicAlbumPage />} />
+          <Route path="*" element={<p>elsewhere</p>} />
+        </Routes>
+      </MemoryRouter>,
+    ),
+  )
+  await settle()
+}
+
+beforeEach(() => {
+  asked = []
+  genres = [
+    { name: 'Indie', trackCount: 3, albumCount: 1 },
+    { name: 'Rock', trackCount: 40, albumCount: 5 },
+    { name: 'Hip-Hop', trackCount: 12, albumCount: 0 },
+  ]
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} unobserve() {} })
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((url: string) => {
+      asked.push(url)
+      const path = url.split('?')[0]
+      let body: unknown = {}
+      if (path === '/v1/music') body = { counts: { tracks: 5, albums: 1, artists: 3 }, scanning: false, recentlyAdded: [], recentlyPlayed: [], mostPlayed: [] }
+      else if (path === '/v1/music/genres') body = { genres }
+      else if (path === '/v1/music/tracks') body = { tracks: [song('a'), song('b')], total: 2 }
+      else if (path === '/v1/music/albums') body = { albums: [album('x')], total: 1 }
+      else if (path === '/v1/music/albums/al1') body = { album: album('al1', { genres: ['Rock', 'Indie Pop'] }), tracks: [song('a')] }
+      else if (path === '/v1/music/artists') body = { artists: [{ id: 'ar', name: 'Someone', trackCount: 2, albumCount: 1, favorite: false }], total: 1 }
+      return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+    }),
+  )
+  session.set(S)
+  clearAsyncCache()
+  resetPlayerForTests()
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+})
+afterEach(async () => {
+  await act(async () => root.unmount())
+  host.remove()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+describe('sorting the lists', () => {
+  it('each sort runs its own way round until it is turned', () => {
+    expect(['title', 'artist', 'album', 'duration', 'name'].map(ownWay)).toEqual(['asc', 'asc', 'asc', 'asc', 'asc'])
+    expect(['added', 'plays', 'recent', 'year', 'tracks'].map(ownWay)).toEqual(['desc', 'desc', 'desc', 'desc', 'desc'])
+  })
+
+  it('songs: the order chosen is asked of the server, and the arrow turns it around', async () => {
+    await open('/music?tab=songs')
+    expect(query(lastAsk('/v1/music/tracks'))).toMatchObject({ sort: 'title' })
+    expect(query(lastAsk('/v1/music/tracks')).dir).toBeUndefined()
+    const turn = () => $$('.music__dir')[0]
+    expect(turn().getAttribute('aria-label')).toBe('Ascending: turn the order around')
+
+    await click(turn())
+    await settle()
+    expect(query(lastAsk('/v1/music/tracks'))).toMatchObject({ sort: 'title', dir: 'desc' })
+    expect(turn().className).toContain('music__dir--down')
+    expect(where).toBe('/music?tab=songs&dir=desc')
+
+    // Another sort starts its own way round again: the longest are not first because titles ran from Z.
+    await choose($$('.music__sort')[0] as HTMLSelectElement, 'duration')
+    expect(query(lastAsk('/v1/music/tracks'))).toMatchObject({ sort: 'duration' })
+    expect(query(lastAsk('/v1/music/tracks')).dir).toBeUndefined()
+    expect(where).toBe('/music?tab=songs&sort=duration')
+
+    // A sort that runs from the newest by itself: its arrow points down, and turning it asks for the oldest first.
+    await choose($$('.music__sort')[0] as HTMLSelectElement, 'year')
+    expect(turn().className).toContain('music__dir--down')
+    expect(query(lastAsk('/v1/music/tracks')).dir).toBeUndefined()
+    await click(turn())
+    await settle()
+    expect(query(lastAsk('/v1/music/tracks'))).toMatchObject({ sort: 'year', dir: 'asc' })
+    // Turned back, the address is as it was: nothing says "the way it runs anyway".
+    await click(turn())
+    await settle()
+    expect(where).toBe('/music?tab=songs&sort=year')
+  })
+
+  it('albums can be sorted and turned too', async () => {
+    await open('/music?tab=albums')
+    expect(query(lastAsk('/v1/music/albums'))).toMatchObject({ sort: 'artist' })
+    await choose($$('.music__sort')[0] as HTMLSelectElement, 'plays')
+    expect(query(lastAsk('/v1/music/albums'))).toMatchObject({ sort: 'plays' })
+    await click($$('.music__dir')[0])
+    await settle()
+    expect(query(lastAsk('/v1/music/albums'))).toMatchObject({ sort: 'plays', dir: 'asc' })
+  })
+
+  it('artists too, and an order in the address is the one shown', async () => {
+    await open('/music?tab=artists&sort=tracks')
+    expect(query(lastAsk('/v1/music/artists'))).toMatchObject({ sort: 'tracks' })
+    expect(($$('.music__sort')[0] as HTMLSelectElement).value).toBe('tracks')
+    await click($$('.music__dir')[0])
+    await settle()
+    expect(query(lastAsk('/v1/music/artists'))).toMatchObject({ sort: 'tracks', dir: 'asc' })
+  })
+
+  it('an order in the address that no list has is the list’s first one', async () => {
+    await open('/music?tab=songs&sort=nonsense&dir=sideways')
+    expect(query(lastAsk('/v1/music/tracks'))).toMatchObject({ sort: 'title' })
+    expect(query(lastAsk('/v1/music/tracks')).dir).toBeUndefined()
+  })
+})
+
+describe('genres', () => {
+  it('lists them, the one with the most songs first', async () => {
+    await open('/music?tab=genres')
+    expect($$('.mgenre__name').map((e) => e.textContent)).toEqual(['Rock', 'Hip-Hop', 'Indie'])
+    expect($$('.mgenre__count').map((e) => e.textContent)).toEqual(['40 songs', '12 songs', '3 songs'])
+    expect($$('.music__count')[0].textContent).toBe('3 genres')
+  })
+
+  it('one opened shows its albums and its songs, asked for by its name', async () => {
+    await open('/music?tab=genres')
+    await click($$('.mgenre').find((b) => b.textContent!.startsWith('Hip-Hop')))
+    await settle()
+    expect(where).toBe('/music?tab=genres&genre=Hip-Hop')
+    expect(query(lastAsk('/v1/music/tracks'))).toMatchObject({ genre: 'Hip-Hop', sort: 'artist' })
+    expect(query(lastAsk('/v1/music/albums'))).toMatchObject({ genre: 'Hip-Hop' })
+    expect($$('.mgenrehead h2')[0].textContent).toBe('Hip-Hop')
+    expect($$('.trow:not(.trow--head) .trow__title').map((t) => t.textContent)).toEqual(['Song a', 'Song b'])
+    // Back to all of them.
+    await click($$('.mgenrehead button')[0])
+    await settle()
+    expect(where).toBe('/music?tab=genres')
+    expect($$('.mgenre').length).toBe(3)
+  })
+
+  it('a name with signs in it is one name in the address', () => {
+    expect(genreLink('R&B / Soul')).toBe('/music?tab=genres&genre=R%26B%20%2F%20Soul')
+  })
+
+  it('a library whose songs name no genre says so', async () => {
+    genres = []
+    await open('/music?tab=genres')
+    expect(document.body.textContent).toContain('No genres yet')
+    expect($$('.mgenre').length).toBe(0)
+  })
+
+  it("an album's page names its genres, each a way into that genre's list", async () => {
+    await open('/music/album/al1')
+    const tags = $$('.mtag')
+    expect(tags.map((t) => t.textContent)).toEqual(['Rock', 'Indie Pop'])
+    expect(tags.map((t) => t.getAttribute('href'))).toEqual(['/music?tab=genres&genre=Rock', '/music?tab=genres&genre=Indie%20Pop'])
+  })
+})

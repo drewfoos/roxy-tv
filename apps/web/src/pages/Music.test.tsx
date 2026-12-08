@@ -227,7 +227,7 @@ describe('the music home', () => {
     const mine = $$('.row').find((r) => r.querySelector('.row__title')!.textContent === 'Your playlists')!
     expect(mine.querySelector('a.mtile__name')!.getAttribute('href')).toBe('/music/playlist/pl1')
     expect(mine.querySelector('.mtile__sub')!.textContent).toBe('4 songs')
-    expect($$('.mtabs button').map((b) => b.textContent)).toEqual(['Home', 'Songs', 'Artists', 'Albums', 'Playlists', 'Liked'])
+    expect($$('.mtabs button').map((b) => b.textContent)).toEqual(['Home', 'Songs', 'Artists', 'Albums', 'Genres', 'Playlists', 'Liked'])
   })
 
   it('offers some of the albums to explore, the same ones through a refresh, and the artists with the most songs', async () => {

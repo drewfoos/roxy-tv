@@ -3,7 +3,7 @@
 // song is listed by itself and an album appears once two of its songs are there.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router'
-import { clock, longDuration, music, type MusicAlbum, type MusicHome, type MusicTrack, type PlaylistEntry, type TrackSort } from '../api/music'
+import { clock, longDuration, music, type AlbumSort, type ArtistSort, type MusicAlbum, type MusicHome, type MusicTrack, type PlaylistEntry, type SortDir, type TrackSort, type TracksQuery } from '../api/music'
 import { useAsync, type AsyncState } from '../hooks/useAsync'
 import { useSession } from '../app/useSession'
 import { TopBar } from '../components/TopBar'
@@ -20,12 +20,13 @@ import { usePlayingFrom } from '../music/usePlayer'
 import { toast } from '../music/toast'
 import '../styles/music.css'
 
-type Tab = 'home' | 'songs' | 'artists' | 'albums' | 'playlists' | 'liked'
+type Tab = 'home' | 'songs' | 'artists' | 'albums' | 'genres' | 'playlists' | 'liked'
 const TABS: { id: Tab; label: string }[] = [
   { id: 'home', label: 'Home' },
   { id: 'songs', label: 'Songs' },
   { id: 'artists', label: 'Artists' },
   { id: 'albums', label: 'Albums' },
+  { id: 'genres', label: 'Genres' },
   { id: 'playlists', label: 'Playlists' },
   { id: 'liked', label: 'Liked' },
 ]
@@ -127,6 +128,7 @@ export function Music() {
             {tab === 'songs' && <SongsTab />}
             {tab === 'artists' && <ArtistsTab />}
             {tab === 'albums' && <AlbumsTab />}
+            {tab === 'genres' && <GenresTab />}
             {tab === 'playlists' && <PlaylistsTab />}
             {tab === 'liked' && <LikedTab />}
           </div>
@@ -162,13 +164,83 @@ function NoMusic({ scanning }: { scanning: boolean }) {
 }
 
 /** Every song, to play all of it at once. The library's size is known; lists are capped at 1000 a request. */
-async function allTracks(sort: TrackSort = 'title'): Promise<MusicTrack[]> {
+async function allTracks(query: TracksQuery = {}): Promise<MusicTrack[]> {
   const out: MusicTrack[] = []
   for (;;) {
-    const r = await music.tracks({ sort, limit: 1000, offset: out.length })
+    const r = await music.tracks({ ...query, limit: 1000, offset: out.length })
     out.push(...r.tracks)
     if (!r.tracks.length || out.length >= r.total) return out
   }
+}
+
+/** The sorts that run from the newest, the most or the latest by themselves (the server's own way round); the others run from A, or from the shortest. */
+const DOWN_FIRST = new Set<string>(['added', 'plays', 'recent', 'favorited', 'year', 'tracks', 'albums'])
+
+/** Which way a sort runs when nothing turns it around. */
+export function ownWay(sort: string): SortDir {
+  return DOWN_FIRST.has(sort) ? 'desc' : 'asc'
+}
+
+/**
+ * A list's order, kept in the address: what it goes by (`sort`) and, when it was turned
+ * around, which way (`dir`). Another sort starts its own way round again.
+ */
+function useOrder<S extends string>(sorts: readonly { id: S; label: string }[], first: S) {
+  const [params, setParams] = useSearchParams()
+  const sort = (sorts.find((x) => x.id === params.get('sort'))?.id ?? first) as S
+  const asked = params.get('dir')
+  const dir: SortDir | undefined = asked === 'asc' || asked === 'desc' ? asked : undefined
+  const way = dir ?? ownWay(sort)
+  const change = (set: (p: URLSearchParams) => void) => {
+    const next = new URLSearchParams(params)
+    set(next)
+    setParams(next, { replace: true })
+  }
+  return {
+    sort,
+    /** What to ask the server for: nothing when the sort runs its own way. */
+    dir: dir && dir !== ownWay(sort) ? dir : undefined,
+    way,
+    setSort: (to: S) =>
+      change((p) => {
+        if (to === first) p.delete('sort')
+        else p.set('sort', to)
+        p.delete('dir')
+      }),
+    turn: () =>
+      change((p) => {
+        const to: SortDir = way === 'asc' ? 'desc' : 'asc'
+        if (to === ownWay(sort)) p.delete('dir')
+        else p.set('dir', to)
+      }),
+  }
+}
+
+/** What a list is sorted by, and a button that turns it around (its arrow shows which way it runs now). */
+function OrderControls<S extends string>({ sorts, order, what }: { sorts: readonly { id: S; label: string }[]; order: ReturnType<typeof useOrder<S>>; what: string }) {
+  const down = order.way === 'desc'
+  return (
+    <>
+      <select className="music__sort" value={order.sort} onChange={(e) => order.setSort(e.target.value as S)} aria-label={`Sort the ${what} by`}>
+        {sorts.map((x) => (
+          <option key={x.id} value={x.id}>
+            {x.label}
+          </option>
+        ))}
+      </select>
+      <button
+        type="button"
+        className={'music__dir' + (down ? ' music__dir--down' : '')}
+        onClick={order.turn}
+        aria-label={down ? 'Descending: turn the order around' : 'Ascending: turn the order around'}
+        title={down ? 'Descending' : 'Ascending'}
+      >
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <path d="M12 5v14M6 11l6-6 6 6" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
+    </>
+  )
 }
 
 /** A button that goes to another tab of the library (from an empty one). */
@@ -298,8 +370,27 @@ function HomeTab({ home }: { home: AsyncState<MusicHome> }) {
 const SORTS: { id: TrackSort; label: string }[] = [
   { id: 'title', label: 'Title' },
   { id: 'artist', label: 'Artist' },
-  { id: 'added', label: 'Recently added' },
-  { id: 'plays', label: 'Most played' },
+  { id: 'album', label: 'Album' },
+  { id: 'added', label: 'Date added' },
+  { id: 'plays', label: 'Plays' },
+  { id: 'year', label: 'Year' },
+  { id: 'duration', label: 'Length' },
+]
+
+const ARTIST_SORTS: { id: ArtistSort; label: string }[] = [
+  { id: 'name', label: 'Name' },
+  { id: 'plays', label: 'Plays' },
+  { id: 'recent', label: 'Last played' },
+  { id: 'tracks', label: 'Songs' },
+]
+
+const ALBUM_SORTS: { id: AlbumSort; label: string }[] = [
+  { id: 'artist', label: 'Artist' },
+  { id: 'title', label: 'Title' },
+  { id: 'added', label: 'Date added' },
+  { id: 'year', label: 'Year' },
+  { id: 'plays', label: 'Plays' },
+  { id: 'recent', label: 'Last played' },
 ]
 
 /**
@@ -342,16 +433,10 @@ function PlayButtons({ tracks, count, children, from }: { tracks: MusicTrack[]; 
 }
 
 function SongsTab() {
-  const [params, setParams] = useSearchParams()
-  const sort = (SORTS.find((s) => s.id === params.get('sort'))?.id ?? 'title') as TrackSort
-  const songs = useAsync('music-songs:' + sort, () => allTracks(sort), [sort])
+  const order = useOrder(SORTS, 'title')
+  const { sort, dir } = order
+  const songs = useAsync(`music-songs:${sort}:${dir ?? ''}`, () => allTracks({ sort, dir }), [sort, dir])
   const tracks = songs.data ?? []
-  const setSort = (s: TrackSort) => {
-    const next = new URLSearchParams(params)
-    if (s === 'title') next.delete('sort')
-    else next.set('sort', s)
-    setParams(next, { replace: true })
-  }
   if (songs.loading && !songs.data)
     return (
       <div className="music__pad">
@@ -363,13 +448,7 @@ function SongsTab() {
     <div className="music__pad">
       <PlayButtons tracks={tracks} count={plural(tracks.length, 'song')}>
         <span className="music__spacer" />
-        <select className="music__sort" value={sort} onChange={(e) => setSort(e.target.value as TrackSort)} aria-label="Sort the songs by">
-          {SORTS.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.label}
-            </option>
-          ))}
-        </select>
+        <OrderControls sorts={SORTS} order={order} what="songs" />
       </PlayButtons>
       <TrackList tracks={tracks} plays={sort === 'plays'} header />
     </div>
@@ -377,7 +456,9 @@ function SongsTab() {
 }
 
 function ArtistsTab() {
-  const artists = useAsync('music-artists', () => music.artists())
+  const order = useOrder(ARTIST_SORTS, 'name')
+  const { sort, dir } = order
+  const artists = useAsync(`music-artists:${sort}:${dir ?? ''}`, () => music.artists({ sort, dir }), [sort, dir])
   if (artists.loading && !artists.data)
     return (
       <div className="music__pad">
@@ -390,6 +471,8 @@ function ArtistsTab() {
     <div className="music__pad">
       <div className="music__bar">
         <span className="music__count">{plural(list.length, 'artist')}</span>
+        <span className="music__spacer" />
+        <OrderControls sorts={ARTIST_SORTS} order={order} what="artists" />
       </div>
       <div className="mgrid">
         {list.map((a) => (
@@ -401,7 +484,9 @@ function ArtistsTab() {
 }
 
 function AlbumsTab() {
-  const albums = useAsync('music-albums', () => music.albums({ sort: 'artist' }))
+  const order = useOrder(ALBUM_SORTS, 'artist')
+  const { sort, dir } = order
+  const albums = useAsync(`music-albums:${sort}:${dir ?? ''}`, () => music.albums({ sort, dir }), [sort, dir])
   if (albums.loading && !albums.data)
     return (
       <div className="music__pad">
@@ -420,6 +505,8 @@ function AlbumsTab() {
     <div className="music__pad">
       <div className="music__bar">
         <span className="music__count">{plural(list.length, 'album')}</span>
+        <span className="music__spacer" />
+        <OrderControls sorts={ALBUM_SORTS} order={order} what="albums" />
       </div>
       <div className="mgrid">
         {list.map((a) => (
@@ -427,6 +514,112 @@ function AlbumsTab() {
         ))}
       </div>
     </div>
+  )
+}
+
+/** The address of a genre's own list, inside the library's Genres tab. */
+export const genreLink = (name: string) => '/music?tab=genres&genre=' + encodeURIComponent(name)
+
+/**
+ * Genres: every genre the songs' tags name, the one with the most songs first; one of
+ * them opened shows its albums and its songs.
+ */
+function GenresTab() {
+  const [params, setParams] = useSearchParams()
+  const picked = params.get('genre')
+  const set = (genre: string | null) => {
+    const next = new URLSearchParams(params)
+    if (genre) next.set('genre', genre)
+    else next.delete('genre')
+    setParams(next)
+  }
+  return picked ? <GenreView name={picked} onBack={() => set(null)} /> : <GenreList onPick={set} />
+}
+
+function GenreList({ onPick }: { onPick: (name: string) => void }) {
+  const genres = useAsync('music-genres', () => music.genres())
+  const list = useMemo(() => [...(genres.data ?? [])].sort((a, b) => b.trackCount - a.trackCount || a.name.localeCompare(b.name)), [genres.data])
+  if (genres.loading && !genres.data)
+    return (
+      <div className="music__pad">
+        <ListSkeleton />
+      </div>
+    )
+  if (genres.error && !genres.data) return <LoadError error={genres.error} onRetry={() => genres.reload()} />
+  if (!list.length)
+    return (
+      <Empty icon={<IconMusicNote size={44} />} title="No genres yet" action={<TabButton tab="songs">See the songs</TabButton>}>
+        Genres come from the songs’ own tags, and none of the songs here names one.
+      </Empty>
+    )
+  return (
+    <div className="music__pad">
+      <div className="music__bar">
+        <span className="music__count">{plural(list.length, 'genre')}</span>
+      </div>
+      <div className="mgenres">
+        {list.map((g) => (
+          <button key={g.name} type="button" className="mgenre" onClick={() => onPick(g.name)}>
+            <span className="mgenre__name">{g.name}</span>
+            <span className="mgenre__count">{plural(g.trackCount, 'song')}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function GenreView({ name, onBack }: { name: string; onBack: () => void }) {
+  const page = useAsync('music-genre:' + name, async () => {
+    const [tracks, albums] = await Promise.all([allTracks({ genre: name, sort: 'artist' }), music.albums({ genre: name, sort: 'year' })])
+    return { tracks, albums: albums.albums }
+  }, [name])
+  const d = page.data
+  const head = (
+    <div className="mgenrehead">
+      <button type="button" className="link link-brand" onClick={onBack}>
+        All genres
+      </button>
+      <h2>{name}</h2>
+    </div>
+  )
+  if (page.loading && !d)
+    return (
+      <div className="music__pad">
+        {head}
+        <ListSkeleton />
+      </div>
+    )
+  if (!d)
+    return (
+      <div className="music__pad">
+        {head}
+        <LoadError error={page.error} onRetry={() => page.reload()} />
+      </div>
+    )
+  return (
+    <>
+      <div className="music__pad">
+        {head}
+        {d.tracks.length > 0 ? (
+          <PlayButtons tracks={d.tracks} count={plural(d.tracks.length, 'song')} />
+        ) : (
+          <p className="music__count">No song in the library is of this genre any more.</p>
+        )}
+      </div>
+      {d.albums.length > 0 && (
+        <Row title="Albums" squares>
+          {d.albums.map((a) => (
+            <AlbumTile key={a.id} album={a} />
+          ))}
+        </Row>
+      )}
+      {d.tracks.length > 0 && (
+        <div className="music__pad">
+          <TrackList tracks={d.tracks} header />
+        </div>
+      )}
+    </>
   )
 }
 
@@ -658,6 +851,15 @@ export function MusicAlbumPage() {
               <Link to={'/music/artist/' + al.artistId}>{al.artist}</Link>
               {al.year ? ` · ${al.year}` : ''} · {plural(d.tracks.length, 'song')}, {total >= 3_600_000 ? longDuration(total) : clock(total)}
             </div>
+            {al.genres && al.genres.length > 0 && (
+              <div className="mtags">
+                {al.genres.slice(0, 6).map((g) => (
+                  <Link key={g} className="mtag" to={genreLink(g)}>
+                    {g}
+                  </Link>
+                ))}
+              </div>
+            )}
             <PlayButtons tracks={d.tracks} from={{ kind: 'album', id: al.id }}>
               <HeartButton kind="album" id={al.id} loaded={al.favorite} size={24} />
               <PageMenu tracks={d.tracks} label={al.title} from={{ kind: 'album', id: al.id }} />
