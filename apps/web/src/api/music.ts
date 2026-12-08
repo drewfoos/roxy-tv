@@ -261,16 +261,59 @@ export function boundedLyrics(l: Lyrics): Lyrics {
   return lines.length === all.length ? { ...l, lines } : { ...l, lines, cut: true }
 }
 
+/** How many rows a list is read at a time: the most the server gives one request. */
+export const PAGE = 1000
+
+/** How often a list read in pages is started over because the library changed under it. */
+const RESTARTS = 2
+
+/**
+ * A whole list, read in pages. Each page says which state of the library it was read from
+ * (`version`); when that moves between two pages a row may have been skipped or have come
+ * twice, so the read starts over. A few times at most: a library being read from disk
+ * keeps moving, and then the list as it came is better than none.
+ */
+export async function wholeList<T>(page: (offset: number) => Promise<{ rows: T[]; total: number; version?: number }>): Promise<T[]> {
+  for (let attempt = 0; ; attempt++) {
+    const out: T[] = []
+    let version: number | undefined
+    let moved = false
+    for (;;) {
+      const r = await page(out.length)
+      if (out.length > 0 && attempt < RESTARTS && r.version !== version) {
+        moved = true
+        break
+      }
+      version = r.version
+      out.push(...r.rows)
+      if (!r.rows.length || out.length >= r.total) return out
+    }
+    if (!moved) return out
+  }
+}
+
 export const music = {
   home: () => get<MusicHome>('/v1/music'),
-  tracks: (p: TracksQuery = {}) => get<{ total: number; tracks: MusicTrack[]; seed?: number }>('/v1/music/tracks' + q({ ...p })),
+  tracks: (p: TracksQuery = {}) => get<{ total: number; tracks: MusicTrack[]; seed?: number; version?: number }>('/v1/music/tracks' + q({ ...p })),
+  /** Every song a query finds, read in pages (see wholeList). */
+  allTracks: (p: TracksQuery = {}) => wholeList(async (offset) => { const r = await music.tracks({ ...p, limit: PAGE, offset }); return { rows: r.tracks, total: r.total, version: r.version } }),
   track: (id: string) => get<MusicTrack>('/v1/music/tracks/' + encodeURIComponent(id)),
-  artists: (p: ArtistsQuery = {}) => get<{ total: number; artists: MusicArtist[]; seed?: number }>('/v1/music/artists' + q({ ...p })),
-  artist: (id: string) => get<{ artist: MusicArtist; tracks: MusicTrack[]; albums: MusicAlbum[] }>('/v1/music/artists/' + encodeURIComponent(id)),
-  albums: (p: AlbumsQuery = {}) => get<{ total: number; albums: MusicAlbum[]; seed?: number }>('/v1/music/albums' + q({ ...p })),
+  artists: (p: ArtistsQuery = {}) => get<{ total: number; artists: MusicArtist[]; seed?: number; version?: number }>('/v1/music/artists' + q({ ...p })),
+  allArtists: (p: ArtistsQuery = {}) => wholeList(async (offset) => { const r = await music.artists({ ...p, limit: PAGE, offset }); return { rows: r.artists, total: r.total, version: r.version } }),
+  /** An artist's page. It comes with a page of songs at most: when it came full, the rest is read too. */
+  artist: async (id: string) => {
+    const r = await get<{ artist: MusicArtist; tracks: MusicTrack[]; albums: MusicAlbum[] }>('/v1/music/artists/' + encodeURIComponent(id))
+    return r.tracks.length < PAGE ? r : { ...r, tracks: await music.allTracks({ artist: id, sort: 'plays' }) }
+  },
+  albums: (p: AlbumsQuery = {}) => get<{ total: number; albums: MusicAlbum[]; seed?: number; version?: number }>('/v1/music/albums' + q({ ...p })),
+  allAlbums: (p: AlbumsQuery = {}) => wholeList(async (offset) => { const r = await music.albums({ ...p, limit: PAGE, offset }); return { rows: r.albums, total: r.total, version: r.version } }),
   /** Every genre the songs name, by name. */
   genres: () => get<{ genres: MusicGenre[] }>('/v1/music/genres').then((r) => r.genres),
-  album: (id: string) => get<{ album: MusicAlbum; tracks: MusicTrack[] }>('/v1/music/albums/' + encodeURIComponent(id)),
+  /** An album's page (with a page of songs at most; one that came full is read on). */
+  album: async (id: string) => {
+    const r = await get<{ album: MusicAlbum; tracks: MusicTrack[] }>('/v1/music/albums/' + encodeURIComponent(id))
+    return r.tracks.length < PAGE ? r : { ...r, tracks: await music.allTracks({ album: id, sort: 'album' }) }
+  },
   search: (query: string) => get<{ artists: MusicArtist[]; albums: MusicAlbum[]; tracks: MusicTrack[] }>('/v1/music/search' + q({ q: query })),
   lyrics: async (id: string) => boundedLyrics(await get<Lyrics>('/v1/music/tracks/' + encodeURIComponent(id) + '/lyrics')),
   /** A song's shape: how loud it is from its start to its end, in a few hundred levels from 0 to 255. */

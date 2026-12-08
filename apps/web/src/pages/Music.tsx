@@ -34,18 +34,12 @@ const TABS: { id: Tab; label: string }[] = [
 const plural = (n: number, one: string, many = one + 's') => `${n.toLocaleString()} ${n === 1 ? one : many}`
 
 // "Explore" shows the same pick for as long as the page is open: a new one at every
-// refresh of the list behind it would shuffle the tiles under the pointer.
-const pickSeed = Math.random().toString(36).slice(2)
-function mix(text: string): number {
-  let h = 2166136261
-  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619)
-  return h >>> 0
-}
-/** Some of a list, in an order that is the same for the whole visit. */
-export function visitPick<T extends { id: string }>(all: T[], count: number, seed = pickSeed): T[] {
-  return [...all].sort((a, b) => mix(seed + a.id) - mix(seed + b.id) || a.id.localeCompare(b.id)).slice(0, count)
-}
+// refresh of the list behind it would shuffle the tiles under the pointer. The server
+// draws the pick (sort=random), and the same seed is the same pick.
+export const visitSeed = Math.floor(Math.random() * 2 ** 31)
 
+/** How many tiles the home's rows of albums and artists hold. */
+const HOME_ROW = 24
 function Page({ children }: { children: ReactNode }) {
   return (
     <div className="page page--tab page--phone page--fill">
@@ -175,14 +169,7 @@ function NoMusic({ scanning }: { scanning: boolean }) {
 }
 
 /** Every song, to play all of it at once. The library's size is known; lists are capped at 1000 a request. */
-async function allTracks(query: TracksQuery = {}): Promise<MusicTrack[]> {
-  const out: MusicTrack[] = []
-  for (;;) {
-    const r = await music.tracks({ ...query, limit: 1000, offset: out.length })
-    out.push(...r.tracks)
-    if (!r.tracks.length || out.length >= r.total) return out
-  }
-}
+const allTracks = (query: TracksQuery = {}): Promise<MusicTrack[]> => music.allTracks(query)
 
 /** The sorts that run from the newest, the most or the latest by themselves (the server's own way round); the others run from A, or from the shortest. */
 const DOWN_FIRST = new Set<string>(['added', 'plays', 'recent', 'favorited', 'year', 'tracks', 'albums'])
@@ -291,11 +278,13 @@ function HomeTab({ home }: { home: AsyncState<MusicHome> }) {
   const [, setParams] = useSearchParams()
   const changes = usePlaylistsVersion()
   const lists = useAsync('music-playlists', () => music.playlists(), [changes])
-  const albums = useAsync('music-albums', () => music.albums({ sort: 'artist' }))
-  const artists = useAsync('music-artists', () => music.artists())
-  const explore = useMemo(() => visitPick(albums.data?.albums ?? [], 24), [albums.data])
-  // The artists with the most songs here.
-  const top = useMemo(() => [...(artists.data?.artists ?? [])].sort((a, b) => b.trackCount - a.trackCount).slice(0, 24), [artists.data])
+  // Asked of the server as what the rows show, not picked here out of every album and
+  // artist there is: some albums at random (the same ones for the whole visit), and the
+  // artists with the most songs.
+  const albums = useAsync('music-explore', () => music.albums({ sort: 'random', seed: visitSeed, limit: HOME_ROW }))
+  const artists = useAsync('music-top-artists', () => music.artists({ sort: 'tracks', limit: HOME_ROW }))
+  const explore = albums.data?.albums ?? []
+  const top = artists.data?.artists ?? []
   if (home.loading && !home.data)
     return (
       <div className="music__pad">
@@ -469,7 +458,7 @@ function SongsTab() {
 function ArtistsTab() {
   const order = useOrder(ARTIST_SORTS, 'name')
   const { sort, dir } = order
-  const artists = useAsync(`music-artists:${sort}:${dir ?? ''}`, () => music.artists({ sort, dir }), [sort, dir])
+  const artists = useAsync(`music-artists:${sort}:${dir ?? ''}`, () => music.allArtists({ sort, dir }), [sort, dir])
   if (artists.loading && !artists.data)
     return (
       <div className="music__pad">
@@ -477,7 +466,7 @@ function ArtistsTab() {
       </div>
     )
   if (artists.error && !artists.data) return <LoadError error={artists.error} onRetry={() => artists.reload()} />
-  const list = artists.data?.artists ?? []
+  const list = artists.data ?? []
   return (
     <div className="music__pad">
       <div className="music__bar">
@@ -497,7 +486,7 @@ function ArtistsTab() {
 function AlbumsTab() {
   const order = useOrder(ALBUM_SORTS, 'artist')
   const { sort, dir } = order
-  const albums = useAsync(`music-albums:${sort}:${dir ?? ''}`, () => music.albums({ sort, dir }), [sort, dir])
+  const albums = useAsync(`music-albums:${sort}:${dir ?? ''}`, () => music.allAlbums({ sort, dir }), [sort, dir])
   if (albums.loading && !albums.data)
     return (
       <div className="music__pad">
@@ -505,7 +494,7 @@ function AlbumsTab() {
       </div>
     )
   if (albums.error && !albums.data) return <LoadError error={albums.error} onRetry={() => albums.reload()} />
-  const list = albums.data?.albums ?? []
+  const list = albums.data ?? []
   if (!list.length)
     return (
       <Empty icon={<IconAlbum size={44} />} title="No albums yet" action={<TabButton tab="songs">See the songs</TabButton>}>
@@ -593,8 +582,8 @@ function GenreList({ onPick }: { onPick: (name: string) => void }) {
 
 function GenreView({ name, onBack }: { name: string; onBack: () => void }) {
   const page = useAsync('music-genre:' + name, async () => {
-    const [tracks, albums] = await Promise.all([allTracks({ genre: name, sort: 'artist' }), music.albums({ genre: name, sort: 'year' })])
-    return { tracks, albums: albums.albums }
+    const [tracks, albums] = await Promise.all([allTracks({ genre: name, sort: 'artist' }), music.allAlbums({ genre: name, sort: 'year' })])
+    return { tracks, albums }
   }, [name])
   const d = page.data
   const head = (
@@ -699,7 +688,7 @@ function PlaylistsTab() {
 }
 
 function LikedTab() {
-  const liked = useAsync('music-liked', () => music.tracks({ favorite: true, sort: 'favorited', limit: 1000 }))
+  const liked = useAsync('music-liked', () => allTracks({ favorite: true, sort: 'favorited' }))
   if (liked.loading && !liked.data)
     return (
       <div className="music__pad">
@@ -707,7 +696,7 @@ function LikedTab() {
       </div>
     )
   if (liked.error && !liked.data) return <LoadError error={liked.error} onRetry={() => liked.reload()} />
-  const tracks = liked.data?.tracks ?? []
+  const tracks = liked.data ?? []
   if (!tracks.length)
     return (
       <Empty icon={<IconHeart size={44} />} title="No liked songs yet" action={<TabButton tab="songs">Find some to like</TabButton>}>

@@ -34,6 +34,7 @@ type testLib struct {
 	folder model.MusicFolder
 	scope  string // a profile
 	serial int
+	retags int // how many files were written anew (each an hour later than the last)
 }
 
 func newTestLib(t *testing.T) *testLib {

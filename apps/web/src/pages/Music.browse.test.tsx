@@ -27,6 +27,8 @@ const album = (id: string, over = {}) => ({ id, title: 'Album ' + id, artistId: 
 /** What the page asked for, as "path?query" in the order asked. */
 let asked: string[]
 let genres: { name: string; trackCount: number; albumCount: number }[]
+/** How many albums and artists the stand-in server holds (0: the one of each it has otherwise). */
+let many: number
 let host: HTMLDivElement
 let root: Root
 let where = ''
@@ -66,6 +68,7 @@ const open = async (at: string) => {
 
 beforeEach(() => {
   asked = []
+  many = 0
   genres = [
     { name: 'Indie', trackCount: 3, albumCount: 1 },
     { name: 'Rock', trackCount: 40, albumCount: 5 },
@@ -83,7 +86,16 @@ beforeEach(() => {
       else if (path === '/v1/music/tracks' && url.includes('genre=Nothing')) body = { tracks: [], total: 0 }
       else if (path === '/v1/music/albums' && url.includes('genre=Nothing')) body = { albums: [], total: 0 }
       else if (path === '/v1/music/tracks') body = { tracks: [song('a'), song('b')], total: 2 }
-      else if (path === '/v1/music/albums') body = { albums: [album('x')], total: 1 }
+      else if (many && (path === '/v1/music/albums' || path === '/v1/music/artists')) {
+        // A page at a time, as the server gives them: the rows from `offset`, `limit` of them at most.
+        const p = new URLSearchParams(url.split('?')[1] ?? '')
+        const from = Number(p.get('offset') ?? 0)
+        const ids = Array.from({ length: many }, (_, i) => i).slice(from, from + Number(p.get('limit') ?? 1000))
+        body =
+          path === '/v1/music/albums'
+            ? { albums: ids.map((i) => album('n' + i)), total: many, version: 3 }
+            : { artists: ids.map((i) => ({ id: 'a' + i, name: 'Artist ' + i, trackCount: 1, albumCount: 0, favorite: false })), total: many, version: 3 }
+      } else if (path === '/v1/music/albums') body = { albums: [album('x')], total: 1 }
       else if (path === '/v1/music/albums/many') body = { album: album('many', { genres: ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8'] }), tracks: [song('a')] }
       else if (path === '/v1/music/albums/al1') body = { album: album('al1', { genres: ['Rock', 'Indie Pop'] }), tracks: [song('a')] }
       else if (path === '/v1/music/artists') body = { artists: [{ id: 'ar', name: 'Someone', trackCount: 2, albumCount: 1, favorite: false }], total: 1 }
@@ -173,6 +185,22 @@ describe('sorting the lists', () => {
     await open('/music?tab=songs&sort=nonsense&dir=sideways')
     expect(query(lastAsk('/v1/music/tracks'))).toMatchObject({ sort: 'title' })
     expect(query(lastAsk('/v1/music/tracks')).dir).toBeUndefined()
+  })
+})
+
+describe('a library with more albums and artists than one request lists', () => {
+  it('is shown whole: the tabs read page after page', async () => {
+    many = 1001
+    await open('/music?tab=albums')
+    expect($$('.music__count')[0].textContent).toBe('1,001 albums')
+    expect(asked.filter((u) => u.startsWith('/v1/music/albums?')).map((u) => query(u).offset)).toEqual(['0', '1000'])
+  })
+
+  it('the artists too', async () => {
+    many = 1001
+    await open('/music?tab=artists')
+    expect($$('.music__count')[0].textContent).toBe('1,001 artists')
+    expect(asked.filter((u) => u.startsWith('/v1/music/artists?')).map((u) => query(u).offset)).toEqual(['0', '1000'])
   })
 })
 

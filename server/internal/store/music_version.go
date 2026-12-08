@@ -1,0 +1,121 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+)
+
+// MusicVersion counts every change to the songs, albums and artists (migration 0056): a
+// client that kept a list compares it to know whether the list is still the library, and
+// a list read in pages compares it between pages to know they were read from one state.
+// What a profile noted (favourites, plays, playlists) does not move it: MusicMarksVersion.
+func (s *Store) MusicVersion(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.db.QueryRowContext(ctx, `SELECT n FROM music_version WHERE id = 1`).Scan(&n)
+	return n, err
+}
+
+// MusicMarksVersion counts every change to what one profile noted about the music: its
+// favourites, its plays, its playlists and what is in them. 0 for a profile that noted
+// nothing yet.
+func (s *Store) MusicMarksVersion(ctx context.Context, scope string) (int64, error) {
+	var n int64
+	err := s.db.QueryRowContext(ctx, `SELECT n FROM music_marks_version WHERE scope_id = ?`, scope).Scan(&n)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return n, err
+}
+
+// MusicPresent reports whether a track, album or artist is there to be shown: a song
+// whose file is there, an album or an artist with such a song. (A song whose file went
+// is kept, hidden, for a while; an album or artist can be left with nothing but those.)
+func (s *Store) MusicPresent(ctx context.Context, kind, id string) (bool, error) {
+	const present = `t.missing_since IS NULL`
+	q := map[string]string{
+		"track": `SELECT COUNT(*) FROM music_tracks t WHERE t.id = ? AND ` + present,
+		"album": `SELECT COUNT(*) FROM music_albums al WHERE al.id = ?
+			AND EXISTS (SELECT 1 FROM music_tracks t WHERE t.album_id = al.id AND ` + present + `)`,
+		"artist": `SELECT COUNT(*) FROM music_artists ar WHERE ar.id = ? AND (
+			EXISTS (SELECT 1 FROM music_tracks t WHERE t.artist_id = ar.id AND ` + present + `)
+			OR EXISTS (SELECT 1 FROM music_track_artists ta JOIN music_tracks t ON t.id = ta.track_id WHERE ta.artist_id = ar.id AND ` + present + `))`,
+	}[kind]
+	if q == "" {
+		return false, nil
+	}
+	var n int
+	err := s.db.QueryRowContext(ctx, q, id).Scan(&n)
+	return n > 0, err
+}
+
+// CarryMusicMarks moves what profiles noted about an album or an artist to the one its
+// songs now belong to. moves is what a scan saw: for an old album (or artist) id, the ids
+// its songs were given instead. A mark is carried only when the answer is plain: the old
+// one has no song left (it is about to be removed from the catalog) and all of its songs
+// that were read went to one and the same new one. An album retagged under a corrected
+// name, or an artist whose name was respelled, keeps its favourite mark that way; before,
+// the mark stayed with an id nothing has any more.
+//
+// kind is "album" or "artist". Call it before RefreshMusicCatalog, which removes what no
+// song names.
+func (s *Store) CarryMusicMarks(ctx context.Context, kind string, moves map[string]map[string]bool) error {
+	if len(moves) == 0 {
+		return nil
+	}
+	// Whether anything is left under the old id: for an album, a song (there or hidden);
+	// for an artist, a song they lead or are credited on.
+	left := map[string]string{
+		"album": `SELECT (SELECT COUNT(*) FROM music_tracks WHERE album_id = ?1)`,
+		"artist": `SELECT (SELECT COUNT(*) FROM music_tracks WHERE artist_id = ?1)
+			+ (SELECT COUNT(*) FROM music_track_artists WHERE artist_id = ?1)`,
+	}[kind]
+	table := map[string]string{"album": "music_albums", "artist": "music_artists"}[kind]
+	if left == "" {
+		return errors.New("marks are carried for albums and artists")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for from, heirs := range moves {
+		if len(heirs) != 1 {
+			continue // its songs went more than one way: nobody can say which is "it"
+		}
+		var to string
+		for id := range heirs {
+			to = id
+		}
+		if to == "" || to == from {
+			continue
+		}
+		var n, there int
+		if err := tx.QueryRowContext(ctx, left, from).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			continue // some of its songs are still its own
+		}
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+table+` WHERE id = ?`, to).Scan(&there); err != nil {
+			return err
+		}
+		if there == 0 {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO music_user_data (scope_id, kind, ref_id, play_count, last_played_at, is_favorite, favorited_at)
+			SELECT scope_id, kind, ?, play_count, last_played_at, is_favorite, favorited_at FROM music_user_data WHERE kind = ? AND ref_id = ?
+			ON CONFLICT(scope_id, kind, ref_id) DO UPDATE SET
+				play_count = music_user_data.play_count + excluded.play_count,
+				last_played_at = CASE WHEN excluded.last_played_at IS NULL OR music_user_data.last_played_at > excluded.last_played_at
+					THEN music_user_data.last_played_at ELSE excluded.last_played_at END,
+				is_favorite = MAX(music_user_data.is_favorite, excluded.is_favorite),
+				favorited_at = COALESCE(music_user_data.favorited_at, excluded.favorited_at)`, to, kind, from); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM music_user_data WHERE kind = ? AND ref_id = ?`, kind, from); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}

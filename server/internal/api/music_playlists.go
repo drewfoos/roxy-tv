@@ -47,7 +47,7 @@ func (s *Server) musicPlaylists(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"playlists": lists})
+	writeTagged(w, r, map[string]any{"playlists": lists})
 }
 
 // POST /v1/music/playlists {name, trackIds?} -> playlist
@@ -109,7 +109,7 @@ func (s *Server) musicPlaylist(w http.ResponseWriter, r *http.Request) {
 	if entries == nil {
 		entries = []model.PlaylistEntry{}
 	}
-	writeJSON(w, 200, map[string]any{"playlist": list, "tracks": entries})
+	writeTagged(w, r, map[string]any{"playlist": list, "tracks": entries})
 }
 
 // playlistChanged answers a change to a playlist with the playlist as it is now.
@@ -123,8 +123,12 @@ func (s *Server) playlistChanged(w http.ResponseWriter, r *http.Request, scope, 
 		writeError(w, 404, "playlist not found")
 	default:
 		list, err := s.store.GetMusicPlaylist(r.Context(), scope, id)
-		if err != nil || list == nil {
-			writeError(w, 500, "the playlist could not be read back")
+		if err != nil {
+			serverError(w, r, err)
+			return
+		}
+		if list == nil { // deleted (from another device) between the adding and this reading
+			writeError(w, 404, "playlist not found")
 			return
 		}
 		writeJSON(w, 200, list)

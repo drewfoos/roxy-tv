@@ -1038,15 +1038,20 @@ func TestMusicConversion(t *testing.T) {
 		t.Errorf("a conversion without signing in: %d", rec.Code)
 	}
 	// A song ffmpeg cannot convert is an error, and nothing half-made is kept or served.
-	if rec = w.do("GET", "/v1/music/tracks/"+broken+"/stream?format=opus", w.aliceTok, nil); rec.Code != 500 {
-		t.Errorf("a failed conversion: %d %s", rec.Code, rec.Body.String())
+	// The answer says so in a way a program can act on (play the file as it is, do not ask
+	// again), with a reference to find the reason in the server's log by.
+	cannotConvert := func(what string, rec *httptest.ResponseRecorder) {
+		t.Helper()
+		var said struct{ Error, Code, Ref string }
+		if err := json.Unmarshal(rec.Body.Bytes(), &said); rec.Code != 500 || err != nil || said.Code != "cannot_convert" || len(said.Ref) < 6 || !strings.Contains(said.Error, said.Ref) {
+			t.Errorf("%s: %d %s", what, rec.Code, rec.Body.String())
+		}
 	}
+	cannotConvert("a failed conversion", w.do("GET", "/v1/music/tracks/"+broken+"/stream?format=opus", w.aliceTok, nil))
 	// And it is not converted again for every request that asks: it failed as it is.
 	tried := conversions()
 	for i := 0; i < 4; i++ {
-		if rec = w.do("GET", "/v1/music/tracks/"+broken+"/stream?format=opus", w.aliceTok, nil); rec.Code != 500 {
-			t.Errorf("asked again: %d %s", rec.Code, rec.Body.String())
-		}
+		cannotConvert("asked again", w.do("GET", "/v1/music/tracks/"+broken+"/stream?format=opus", w.aliceTok, nil))
 	}
 	if n := conversions(); n != tried {
 		t.Errorf("a song that cannot be converted was tried %d more times in four requests", n-tried)

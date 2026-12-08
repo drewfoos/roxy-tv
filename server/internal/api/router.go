@@ -293,6 +293,7 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 			r.Get("/system/transcoding", s.transcodingInfo)
 			// Music (music.go, docs/api/music.md).
 			r.Get("/music", s.musicHome)
+			r.Get("/music/version", s.musicVersionOf)
 			r.Get("/music/search", s.musicSearch)
 			r.Get("/music/tracks", s.musicTracks)
 			r.Get("/music/tracks/{id}", s.musicTrack)
