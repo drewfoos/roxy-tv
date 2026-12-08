@@ -147,9 +147,11 @@ fun PhoneFanartSettings(onBack: () -> Unit) {
                     scope.launch {
                         runCatching { app.api.saveTraktSettings(traktKey.trim()) }
                             .onSuccess {
-                                traktOn = it.enabled; traktKey = ""; traktSaved = true; traktError = null
-                                // This phone has (or loses) its Comments row from now, not from its next start.
+                                // This phone has (or loses) its Comments row from now, not from its next
+                                // start; and it has it by the time the page says "Saved" (the page said
+                                // so first, and for a moment the login did not know yet).
                                 app.prefs.setComments(it.enabled)
+                                traktOn = it.enabled; traktKey = ""; traktSaved = true; traktError = null
                             }
                             .onFailure { e -> traktError = e.message }
                         traktSaving = false
