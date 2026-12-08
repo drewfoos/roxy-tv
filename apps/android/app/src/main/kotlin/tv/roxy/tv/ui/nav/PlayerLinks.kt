@@ -7,34 +7,31 @@ import androidx.navigation.toRoute
 import tv.roxy.tv.api.Item
 
 /**
- * The player page's link to its title: "All Episodes" under an episode, "Back to the
- * movie" under a film.
+ * The player's link to its title: "All Episodes" under an episode, "Back to the movie"
+ * under a film.
  *
  * It used to be the Back button under another name, which is the title's page only when
  * the player was opened from there. Opened from Home (a Continue Watching card), from a
  * search or from another device, "All Episodes" went back to Home.
  *
- * Now it leads to the title's page whatever lies under the player:
- *  - that very page (the show's, the film's, or the downloaded show's): back to it;
- *  - anything else: the title's page takes the player's place, so Back from it goes
- *    where Back from the player would have gone, and not into a player that was left.
- *
- * Player pages opened one from another ("Next Episode") count as one: none is left
- * under the title's page.
+ * The player is a layer over the app's pages, and the link docks it (the caller does):
+ * what is done here is to have the title's page in front under it.
+ *  - that very page is in front already (the show's, the film's, or the downloaded
+ *    show's): nothing to do;
+ *  - anything else: the title's page opens over it, and Back from there goes where Back
+ *    went before.
  *
  * With the server away the title's page is the downloaded one, when the title is
- * [downloaded]; when it is not there is no page to show, and the link is Back again.
+ * [downloaded]; when it is not there is no page to open, and what is in front stays.
  */
-fun NavController.openTitleFromPlayer(title: Item, online: Boolean, downloaded: Boolean) {
-    while (previousBackStackEntry?.destination?.hasRoute<Route.Episode>() == true) popBackStack()
-    val page: Route? = when {
-        previousBackStackEntry?.isPageOf(title) == true -> null
+fun NavController.openTitleUnderPlayer(title: Item, online: Boolean, downloaded: Boolean) {
+    if (currentBackStackEntry?.isPageOf(title) == true) return
+    val page: Route = when {
         online -> if (title.isMovie) Route.Movie(title.id, title.title) else Route.Series(title.id, title.title)
         downloaded -> Route.DownloadedTitle(title.id)
-        else -> null
+        else -> return
     }
-    if (page == null) popBackStack()
-    else navigate(page) { popUpTo<Route.Episode> { inclusive = true } }
+    navigate(page)
 }
 
 /** Whether this entry is [title]'s own page: the library's or the downloaded one. */

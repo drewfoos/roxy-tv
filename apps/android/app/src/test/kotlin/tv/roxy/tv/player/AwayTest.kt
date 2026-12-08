@@ -160,9 +160,9 @@ class AwayTest {
         assertEquals(0, closed)
     }
 
-    // The page itself uses it, with the activity's stops and the page's own Back.
-    @Test fun theEpisodePageUsesIt() {
+    // The player itself uses it, with the activity's stops: it closes, docked or open.
+    @Test fun thePlayerUsesIt() {
         val src = java.io.File("src/main/kotlin/tv/roxy/tv/ui/phone/PhoneEpisode.kt").readText()
-        assertTrue(Regex("""CloseAfterLongAbsence\(owner = main \?: .*inPip = \{ main\?\.inPip == true \}, onClose = onBack\)""").containsMatchIn(src))
+        assertTrue(Regex("""CloseAfterLongAbsence\(owner = main \?: .*inPip = \{ main\?\.inPip == true \}, onClose = \{ dock\.close\(\) \}\)""").containsMatchIn(src))
     }
 }

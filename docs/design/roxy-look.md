@@ -142,6 +142,20 @@ Dub | Sub", the file's facts (codec, size) muted with download and ⋮ at the ri
 synopsis with an inline "Read more", Content Advisory, "Next Episode" as one episode row,
 and "All Episodes" as a centred blue link.
 
+The page is a layer over the app, not one of its pages. A swipe down on the video, or
+Back, **docks** it: the picture shrinks to a card 48% of the screen wide with corners
+rounded by 8 dp, 8 dp from the screen's edge and 8 dp above the bottom bar (or the
+screen's foot, or the keyboard), in the lower right corner; pause at its upper left and
+close at its upper right (24 dp signs, their middles 24 dp in), a 2 dp line of progress
+along its foot. Those are the measures of YouTube's mini player, read off a phone. On
+the way down the page under the video is gone a
+third of the way and the ground behind thins all the way, so the app shows through. The
+card can be dragged to any corner; a tap opens it; only its close button ends it. "All
+Episodes" and a cast member open their page with the player docked over it. Back goes
+through the app's pages under a docked player as usual; on the first page, where Back
+leaves the app, a video still playing in the dock goes on in the picture-in-picture
+window, as it does when the app is left by the Home gesture.
+
 **Player** (YouTube's layout): a thin seek bar with a round thumb (red on YouTube, blue
 here), trickplay thumbnails while scrubbing; left: play/pause, volume, time / total;
 right: captions, settings (quality as plain resolutions, audio, subtitles), PiP,

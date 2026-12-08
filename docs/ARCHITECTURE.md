@@ -313,7 +313,8 @@ drives it for both layouts.
   refresh-rate switching to the video's frame rate; optional frame blending
   ("Smooth motion").
 - Quality menu: Original (direct play) or a server transcode at 1080p, 720p or 480p.
-- Phone extras: inline player on the episode page, picture-in-picture, downloads for
+- Phone extras: the player as a layer over the pages (open over the app, or docked as a
+  small floating picture while the app is used), picture-in-picture, downloads for
   offline viewing (progress is queued and replayed when the server is reachable again).
 - TV extras: the launcher's Watch Next row, and a hold-OK menu on episodes and films
   (play from start, go to show, mark watched, file info).

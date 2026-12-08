@@ -23,7 +23,9 @@ import java.io.File
 /**
  * "All Episodes" on the player's page was the Back button under another name: with the
  * player opened from Home (a Continue Watching card) it went to Home, not to the show.
- * It leads to the title's own page from wherever the player was opened.
+ * It leads to the title's own page from wherever the player was opened: the player is a
+ * layer over the app's pages, the link docks it, and the page in front under it is made
+ * the title's.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -44,19 +46,19 @@ class PlayerLinksTest {
                 composable<Route.DownloadedTitle> { }
                 composable<Route.Series> { }
                 composable<Route.Movie> { }
-                composable<Route.Episode> { }
             }
         }
         compose.waitForIdle()
     }
 
+    /** The pages under the player, as they were when it was opened. */
     private fun go(vararg routes: Route) {
         compose.runOnUiThread { routes.forEach { nav.navigate(it) } }
         compose.waitForIdle()
     }
 
     private fun link(title: Item, online: Boolean = true, downloaded: Boolean = false) {
-        compose.runOnUiThread { nav.openTitleFromPlayer(title, online, downloaded) }
+        compose.runOnUiThread { nav.openTitleUnderPlayer(title, online, downloaded) }
         compose.waitForIdle()
     }
 
@@ -66,7 +68,6 @@ class PlayerLinksTest {
         e.destination.hasRoute<Route.DownloadedTitle>() -> "downloaded:" + e.toRoute<Route.DownloadedTitle>().id
         e.destination.hasRoute<Route.Series>() -> "series:" + e.toRoute<Route.Series>().id
         e.destination.hasRoute<Route.Movie>() -> "movie:" + e.toRoute<Route.Movie>().id
-        e.destination.hasRoute<Route.Episode>() -> "player:" + e.toRoute<Route.Episode>().id
         else -> "?"
     }
 
@@ -83,73 +84,58 @@ class PlayerLinksTest {
         return out
     }
 
-    private fun player(id: String) = Route.Episode(id, "")
-
     @Test fun fromHomeItOpensTheShowAndBackFromThereIsHome() {
-        go(player("e1")) // a Continue Watching card
+        // The player was opened from Home (a Continue Watching card): Home is in front under it.
         link(show)
-        assertEquals("the show's page in the player's place", listOf("series:show", "home"), pages())
+        assertEquals(listOf("series:show", "home"), pages())
     }
 
-    @Test fun openedFromTheShowsPageItGoesBackToIt() {
-        go(Route.Series("show", "Show"), player("e1"))
+    @Test fun openedFromTheShowsPageThatPageIsItAlready() {
+        go(Route.Series("show", "Show"))
         link(show)
         assertEquals("not a second page of the same show on top of the first", listOf("series:show", "home"), pages())
     }
 
     @Test fun anotherShowsPageUnderThePlayerIsNotIt() {
-        go(Route.Series("other", "Other"), player("e1")) // e1 is of "show": opened from a suggestion
+        go(Route.Series("other", "Other")) // the episode is of "show": opened from a suggestion
         link(show)
         assertEquals(listOf("series:show", "series:other", "home"), pages())
     }
 
-    @Test fun playersOpenedOneFromAnotherAreLeftTogether() {
-        go(player("e1"), player("e2"), player("e3")) // "Next Episode", twice
-        link(show)
-        assertEquals("no player under the show's page to fall back into", listOf("series:show", "home"), pages())
-    }
-
-    @Test fun aChainOfPlayersOverTheShowsPageGoesBackToIt() {
-        go(Route.Series("show", "Show"), player("e1"), player("e2"))
-        link(show)
-        assertEquals(listOf("series:show", "home"), pages())
-    }
-
     @Test fun aFilmsLinkLeadsToTheFilmsPage() {
-        go(player("film"))
         link(film)
         assertEquals(listOf("movie:film", "home"), pages())
     }
 
-    @Test fun aFilmOpenedFromItsPageGoesBackToIt() {
-        go(Route.Movie("film", "Film"), player("film"))
+    @Test fun aFilmOpenedFromItsPageStaysOnIt() {
+        go(Route.Movie("film", "Film"))
         link(film)
         assertEquals(listOf("movie:film", "home"), pages())
     }
 
     /** A show and a film may share nothing but an id's text: the kind is part of "that very page". */
     @Test fun aSeriesPageIsNotAFilmsPage() {
-        go(Route.Series("film", "A show whose id reads the same"), player("film"))
+        go(Route.Series("film", "A show whose id reads the same"))
         link(film)
         assertEquals(listOf("movie:film", "series:film", "home"), pages())
     }
 
-    @Test fun fromTheDownloadedShowsPageItGoesBackToThat() {
-        go(Route.Downloads, Route.DownloadedTitle("show"), player("e1"))
+    @Test fun fromTheDownloadedShowsPageItStaysOnThat() {
+        go(Route.Downloads, Route.DownloadedTitle("show"))
         link(show, online = true, downloaded = true)
         assertEquals("the list the player was opened from", listOf("downloaded:show", "downloads", "home"), pages())
     }
 
     @Test fun withTheServerAwayItIsTheDownloadedShowsPage() {
-        go(player("e1")) // from Home's offline shelf
+        // From Home's offline shelf.
         link(show, online = false, downloaded = true)
         assertEquals(listOf("downloaded:show", "home"), pages())
     }
 
-    @Test fun withTheServerAwayAndNothingDownloadedItIsBack() {
-        go(player("e1"))
+    @Test fun withTheServerAwayAndNothingDownloadedThePageInFrontStays() {
+        go(Route.Downloads)
         link(show, online = false, downloaded = false)
-        assertEquals("no page there to show", listOf("home"), pages())
+        assertEquals("no page there to open", listOf("downloads", "home"), pages())
     }
 
     @Test fun theTitleOfAPlayerPage() {
@@ -161,12 +147,12 @@ class PlayerLinksTest {
         assertEquals(null, playerTitle(Item(id = "x", type = "episode", title = "Loose file"), null))
     }
 
-    /** The page's link asks for the title's page, and the phone's navigation answers with [openTitleFromPlayer]. */
+    /** The page's link asks for the title's page; the phone's navigation answers with [openTitleUnderPlayer] and docks the player over it. */
     @Test fun theLinkIsWiredToIt() {
         val src = generateSequence(File("").absoluteFile) { it.parentFile }.map { File(it, "src/main/kotlin/tv/roxy/tv/ui/phone") }.first { it.isDirectory }
         val page = File(src, "PhoneEpisode.kt").readText()
-        assertTrue("\"All Episodes\" opens the title", ".testTag(\"to-title\").clickable { if (title != null) onOpenTitle(title) else onBack() }" in page)
+        assertTrue("\"All Episodes\" opens the title", ".testTag(\"to-title\").clickable { if (title != null) onOpenTitle(title) else leave() }" in page)
         val root = File(src, "PhoneRoot.kt").readText()
-        assertTrue("onOpenTitle = { t -> app.items.put(t); nav.openTitleFromPlayer(t, online = app.server.online.value, downloaded = app.downloads.title(t.id) != null) }" in root)
+        assertTrue("onOpenTitle = { t -> app.items.put(t); nav.openTitleUnderPlayer(t, online = app.server.online.value, downloaded = app.downloads.title(t.id) != null); dock.minimize() }" in root)
     }
 }

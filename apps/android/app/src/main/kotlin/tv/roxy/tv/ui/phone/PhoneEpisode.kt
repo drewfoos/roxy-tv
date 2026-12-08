@@ -10,13 +10,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -56,6 +54,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import tv.roxy.tv.RoxyApp
@@ -73,15 +72,25 @@ import tv.roxy.tv.ui.playRequest
 import tv.roxy.tv.ui.theme.RoxyColors
 
 /**
- * Crunchyroll's episode page. The one player ([PlayerSession], the same as the
- * full-screen activity's) sits in a 16:9 box at the top; turn the phone, or tap
- * fullscreen, and that box fills the screen with playback carrying on. Under it: the
- * series name in the brand colour, "E3 - Title", "14+ ◆ Dub | Sub", download and menu,
- * the synopsis, one Next Episode row and an All Episodes link back to the series. When
- * autoplay moves to the next episode, the text follows.
+ * Crunchyroll's episode page, in YouTube's place in the app. The one player
+ * ([PlayerSession], the same as the full-screen activity's) sits in a box at the top; turn
+ * the phone, or tap fullscreen, and that box fills the screen with playback carrying on.
+ * Under it: the series name in the brand colour, "E3 - Title", "14+ ◆ Dub | Sub", download
+ * and menu, the synopsis, one Next Episode row and an All Episodes link to the series.
+ * When autoplay moves to the next episode, the text follows.
+ *
+ * It is not a page among the app's pages but a layer over them ([dock], [DockScaffold]):
+ * Back, or a swipe down on the video, docks it as a small floating picture with the app in
+ * use around it and the video playing on; a tap there opens it again and its close button
+ * ends it. [rises]: it was opened over pages in use, and comes up from below. [bottomInset]:
+ * what the app has along the bottom under the docked picture (its bottom bar), in pixels.
  */
 @Composable
-fun PhoneEpisode(episodeId: String, fallbackTitle: String, fromStart: Boolean = false, startMs: Long? = null, onBack: () -> Unit, onOpenEpisode: (Item) -> Unit, onOpenPerson: (CastMember) -> Unit = {}, onOpenTitle: (Item) -> Unit = { onBack() }) {
+fun PhoneEpisode(
+    episodeId: String, fallbackTitle: String, fromStart: Boolean = false, startMs: Long? = null,
+    dock: PlayerDock, rises: Boolean = false, bottomInset: () -> Int = { 0 },
+    onOpenEpisode: (Item) -> Unit, onOpenPerson: (CastMember) -> Unit = {}, onOpenTitle: (Item) -> Unit = {},
+) {
     val context = LocalContext.current
     val app = RoxyApp.get(context)
     val scope = rememberCoroutineScope()
@@ -93,12 +102,20 @@ fun PhoneEpisode(episodeId: String, fallbackTitle: String, fromStart: Boolean = 
     // MainActivity.pipLeaving).
     val inPip = main?.inPip == true
     val goingToPip = main?.pipLeaving == true
-    var videoBounds by remember { mutableStateOf<android.graphics.Rect?>(null) }
+    // Docked as the small floating picture, or open over the app.
+    val mini = dock.mini
+    val motion = remember { DockMotion(mini = dock.mini, rising = rises) }
+    // Docked, and anywhere on the way there or back: nothing of the player's own lies over the picture.
+    val small by remember { androidx.compose.runtime.derivedStateOf { motion.progress.value > 0f } }
+    // Where the picture is in the window (see the PiP settings below). Not a state of the
+    // page's: on the way to the dock it changes with every frame.
+    val pictureBounds = remember { kotlinx.coroutines.flow.MutableStateFlow<android.graphics.Rect?>(null) }
     val view = LocalView.current
     // Fullscreen is the window lying sideways, except in the PiP window, which always is.
     val windowLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     // (A page that opens in the PiP window, by a link, starts as the upright page it will be.)
-    val landscape = remember { tv.roxy.tv.player.FullscreenMemory(windowLandscape && !inPip) }.now(windowLandscape, inPip)
+    // Docked, the picture floats over upright pages: there is no fullscreen to be in.
+    val landscape = remember { tv.roxy.tv.player.FullscreenMemory(windowLandscape && !inPip) }.now(windowLandscape, inPip) && !mini
 
     // The episode playing here (autoplay moves it on) and whether the route's start was used:
     // kept with the page's saved state, so coming back to the page resumes that one.
@@ -115,17 +132,19 @@ fun PhoneEpisode(episodeId: String, fallbackTitle: String, fromStart: Boolean = 
     val login by app.prefs.session.collectAsStateWithLifecycle()
     val serverThere by app.server.online.collectAsStateWithLifecycle()
     val commentsSource = remember(app) { app.api.asCommentsSource() }
+    val pageScroll = rememberScrollState()
 
     fun setFullscreen(on: Boolean) {
         activity?.requestedOrientation = if (on) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
     }
+    // Back, and the player's own arrow: to the dock, with the video playing on. With nothing
+    // to play (an error to read) there is nothing to dock, and the player closes.
+    fun leave() { if (session == null && error != null) dock.close() else dock.minimize() }
 
-    // The page follows the phone (within the system's rotation lock): unlocked while it is
-    // open, back to portrait when it closes.
-    DisposableEffect(activity) {
-        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_USER
-        onDispose { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
-    }
+    // The open player follows the phone (within the system's rotation lock); docked, and
+    // once it has gone, the app is upright as it always is.
+    DisposableEffect(activity) { onDispose { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT } }
+    LaunchedEffect(activity, mini) { activity?.requestedOrientation = if (mini) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_FULL_USER }
     // A fullscreen/exit button locks the orientation to get there. The lock is released
     // only once the phone is physically held the way the button asked AND the screen has
     // got there (YouTube's rule), and only with auto-rotate on. Two bugs before: the check
@@ -159,21 +178,23 @@ fun PhoneEpisode(episodeId: String, fallbackTitle: String, fromStart: Boolean = 
             var mainActivity: MainActivity? = null
             var bounds: () -> android.graphics.Rect? = { null }
             var cast: () -> Unit = {}
-            override fun back() = back.invoke() // the arrow leaves the page; fullscreen ends by the button or by turning the phone
+            var small: () -> Boolean = { false }
+            override fun back() = back.invoke() // the arrow docks the player; fullscreen ends by the button or by turning the phone
             override fun cast() = cast.invoke()
             override val fullscreen: Boolean get() = isLandscape
             override fun toggleFullscreen() = setFullscreen(!isLandscape)
             override fun nowPlaying(req: PlayRequest) = nowPlaying.invoke(req)
             override val pipSupported: Boolean get() = mainActivity?.pipSupported == true
-            // The player's own layers (controls, cards) go as soon as the way in starts.
-            override val inPip: Boolean get() = mainActivity?.inPip == true || mainActivity?.pipLeaving == true
+            // The player's own layers (controls, cards) go as soon as the way in starts, and are off while it is docked.
+            override val inPip: Boolean get() = mainActivity?.inPip == true || mainActivity?.pipLeaving == true || small()
             override fun leaving() { mainActivity?.pipLeavingNow(this) }
             override fun enterPip() { mainActivity?.enterPip() }
             override fun playingChanged(playing: Boolean) { mainActivity?.updatePip(this, playing, bounds()) }
         }
     }
     host.mainActivity = main
-    host.bounds = { videoBounds }
+    host.bounds = { pictureBounds.value }
+    host.small = { small }
     // The PiP settings are this page's from here on (before any effect below sends one), and
     // nobody's once it has gone, so other screens never shrink.
     val sessionNow = androidx.compose.runtime.rememberUpdatedState(session)
@@ -187,34 +208,40 @@ fun PhoneEpisode(episodeId: String, fallbackTitle: String, fromStart: Boolean = 
         ClosedForPip { castSheet = false }
         CastSheet(onDismiss = { castSheet = false })
     }
-    // Playing state is reported on change only; the picture's place changes on rotation,
-    // so push it as well when it moves. Once it has stopped moving: the page slides in, and
-    // every frame of that was a call to the system.
-    LaunchedEffect(videoBounds, session) {
+    // Playing state is reported on change only; the picture's place changes on rotation and
+    // on the way to and from the dock, so push it as well when it moves. Once it has stopped
+    // moving: every frame of the way was a call to the system. Docked, the place is the
+    // small picture's: the window shrinks from there, and grows back to there.
+    LaunchedEffect(session) {
         val s = session ?: return@LaunchedEffect
-        kotlinx.coroutines.delay(120)
-        main?.updatePip(host, !s.ui.paused, videoBounds)
+        pictureBounds.collectLatest { r ->
+            kotlinx.coroutines.delay(120)
+            main?.updatePip(host, !s.ui.paused, r)
+        }
     }
-    // Into the PiP window: nothing of the player's own over the picture. Back out of it with
-    // the video paused (the window's own pause button): the controls, so there is a Play.
-    LaunchedEffect(inPip, goingToPip) {
+    // Into the PiP window or the dock: nothing of the player's own over the picture. Back out
+    // of either with the video paused (the window's own pause button, the card's): the
+    // controls, so there is a Play.
+    LaunchedEffect(inPip, goingToPip, small) {
         val s = session ?: return@LaunchedEffect
-        if (inPip || goingToPip) s.hideControls() else if (s.ui.paused) s.showControls()
+        if (inPip || goingToPip || small) s.hideControls() else if (s.ui.paused) s.showControls()
     }
+    // Docked, the app's pages are in view again: they hear of what was watched meanwhile.
+    LaunchedEffect(mini) { if (mini) session?.pagesInView() }
     host.isLandscape = landscape
     // Turning the phone moves the controls (and open settings) to the other layout at once,
     // not at the player's next half-second refresh: until then the settings of the old
     // layout showed over the new one.
     LaunchedEffect(landscape) { session?.refreshUi() }
-    host.back = onBack
+    host.back = { leave() }
     host.nowPlaying = { req -> episode = req.item; expanded = false; start.moved(req.item.id) }
 
     LaunchedEffect(episodeId) {
-        // Back on this page after another one (a cast member, the Next Episode row): the
-        // composition was dropped with the player, and this runs again. It plays what was
-        // on screen, from the server's position: the route's episode and its explicit start
-        // (Play from start, a handover's position) restarted episode 1 after autoplay had
-        // moved on, and its reports overwrote the saved place.
+        // Back in the app after the system ended it: the player was dropped with the
+        // composition, and this runs again. It plays what was on screen, from the server's
+        // position: the request's episode and its explicit start (Play from start, a
+        // handover's position) restarted episode 1 after autoplay had moved on, and its
+        // reports overwrote the saved place.
         val args = start.args()
         val seed = app.items[args.id] ?: Item(id = args.id, type = "episode", title = if (args.id == episodeId) fallbackTitle else "")
         // Server away (restart, Wi-Fi drop): say so and keep trying, instead of a dead box.
@@ -225,7 +252,8 @@ fun PhoneEpisode(episodeId: String, fallbackTitle: String, fromStart: Boolean = 
                 start.started()
                 error = null
                 episode = req.item
-                if (session == null) session = PlayerSession(context, app, PlayerSession.Params.from(req, app.prefs.settings.value), scope, host)
+                // (Its controls are laid out for this page from its first frame: until its own first look, half a second on, they were the TV's.)
+                if (session == null) session = PlayerSession(context, app, PlayerSession.Params.from(req, app.prefs.settings.value), scope, host).also { it.refreshUi() }
             }
             val t = r.exceptionOrNull() ?: break
             Timber.w(t, "episode")
@@ -275,15 +303,17 @@ fun PhoneEpisode(episodeId: String, fallbackTitle: String, fromStart: Boolean = 
     // Stopped means off screen: the PiP window was dismissed, or the app was left while
     // paused. Entering PiP never stops the activity, so this always pauses.
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { session?.let { it.reportProgress("stop"); it.player.setPaused(true) } }
-    // Back after a long time away (see Away): the page closes, to the show's page or Home,
-    // rather than a player paused since yesterday. The activity's own stops only: another
-    // page of the app over this one is not time away.
-    tv.roxy.tv.player.CloseAfterLongAbsence(owner = main ?: androidx.lifecycle.compose.LocalLifecycleOwner.current, inPip = { main?.inPip == true }, onClose = onBack)
-    // The system back gesture in fullscreen drops back to the mini player, not off the page.
+    // Back after a long time away (see Away): the player closes, docked or open, rather
+    // than a video paused since yesterday. The activity's own stops only: the pages of the
+    // app in use under a docked player are not time away.
+    tv.roxy.tv.player.CloseAfterLongAbsence(owner = main ?: androidx.lifecycle.compose.LocalLifecycleOwner.current, inPip = { main?.inPip == true }, onClose = { dock.close() })
+    // The system back gesture: from the open player to the dock (the app's pages are under
+    // it); in fullscreen, out of fullscreen first. Docked, Back is the pages'.
+    BackHandler(enabled = !mini && !landscape) { leave() }
     BackHandler(enabled = landscape) { setFullscreen(false) }
     // Pin the session the effect was keyed on: the lambda must not read the state delegate
     // at dispose time, or the effect for "no session yet" would destroy the one just made.
-    // Leaving the page in the app (back, the next episode's card) stops nothing: the final
+    // Closing the player (its card's button, another video opened) stops nothing: the final
     // position is reported here, or up to 10 s and any skip since the last tick were lost.
     DisposableEffect(session) { val s = session; onDispose { s?.let { if (!it.destroyed) it.reportProgress("stop") }; s?.destroy() } }
 
@@ -295,96 +325,114 @@ fun PhoneEpisode(episodeId: String, fallbackTitle: String, fromStart: Boolean = 
     // before it plays, so the box does not change size under the picture.
     val shape = playerBoxShape(ep?.primarySource?.streams?.firstOrNull { it.type == "video" })
     LaunchedEffect(shape) { main?.setPipShape(host, shape) }
-    Column(modifier = Modifier.fillMaxSize().background(if (full) Color.Black else RoxyColors.background).then(if (full) Modifier else Modifier.statusBarsPadding())) {
-        // The player keeps its place in the tree in both orientations and in the PiP window,
-        // so the surface and the stream survive; only its box changes. Fullscreen is the
-        // whole screen with the picture centred in it (pillars on this phone's 21.7:9); the
-        // picture itself is one buffer of the picture's shape that the system scales into
-        // each box (see PictureSurface), so no change of box reaches mpv.
-        Box(modifier = if (full) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(shape.first.toFloat() / shape.second)) {
+    DockScaffold(
+        motion = motion, mini = mini, full = full, aspect = shape.first.toFloat() / shape.second,
+        ground = RoxyColors.background, bottomInset = bottomInset,
+        canDock = session != null || error == null,
+        onMini = { docked -> if (docked) dock.minimize() else dock.expand() },
+        // The player keeps its place in the tree open, docked, in both orientations and in
+        // the PiP window, so the surface and the stream survive; only its box changes.
+        // Fullscreen is the whole screen with the picture centred in it (pillars on this
+        // phone's 21.7:9); the picture itself is one buffer of the picture's shape that
+        // the system scales into each box (see PictureSurface), so no change of box
+        // reaches mpv.
+        video = {
             val s = session
             when {
                 // Where the picture is in the whole window: what the system shrinks into the
                 // PiP window, and where it grows back to. In the PiP window the picture is
                 // the whole small window, which is not that place: the last one is kept.
                 s != null -> PlayerSurface(s, modifier = Modifier.fillMaxSize(), shape = shape, onPictureBounds = { r ->
-                    if (main?.inPip != true && main?.pipLeaving != true && activity?.isInPictureInPictureMode != true && r != videoBounds) videoBounds = r
+                    if (main?.inPip != true && main?.pipLeaving != true && activity?.isInPictureInPictureMode != true) pictureBounds.value = r
                 })
                 error != null -> Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
                     Text(error ?: "", color = Color.White, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(horizontal = 24.dp))
                 }
                 ep != null -> RoxyImage(app.downloads.image(app.api, ep, "thumb", widthPx(420.dp) * 2) ?: app.api.imageUrl(ep, "backdrop", widthPx(420.dp) * 2), ep.episodeCode, modifier = Modifier.fillMaxSize(), placeholderTextSize = 14)
+                else -> Box(Modifier.fillMaxSize().background(Color.Black))
             }
-        }
+        },
+        card = {
+            val s = session
+            DockCardParts(
+                paused = s?.ui?.paused,
+                fraction = s?.ui?.takeIf { it.durationSec > 0.0 }?.let { (it.positionSec / it.durationSec).toFloat() },
+                onPlayPause = { s?.playPause() },
+                // Off the screen first, then gone: the player ends with its page (see the session's effect above).
+                onClose = { scope.launch { motion.leave(); dock.close() } },
+            )
+        },
         // (While the app is left for the PiP window this stays as it is: the system crops the
         // shrinking window to the picture. See MainActivity.pipLeaving.)
-        if (!full) Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 24.dp)) {
-            if (ep != null) {
-                Column(modifier = Modifier.padding(horizontal = PhonePad, vertical = 14.dp)) {
-                    // Series name over an episode; "Movie" over a film.
-                    (ep.seriesTitle?.takeIf { it.isNotBlank() } ?: if (ep.isMovie) "Movie" else null)?.let { Text(it, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                    val code = if (ep.isMovie) null else (ep.indexAired ?: ep.indexAbsolute)?.let { "E$it" }
-                    Text(
-                        listOfNotNull(code, ep.title.takeIf { it.isNotBlank() }).joinToString(" - "),
-                        fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.padding(top = 4.dp),
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
-                        val rating = ep.officialRating ?: seriesRating
-                        val age = rating?.let { ageLabel(it) }
-                        if (age != null) { AgePill(age, small = true) }
-                        audioBadge(ep)?.let { badge -> Text(diamondJoined(listOfNotNull(if (age != null) "" else null, badge)), fontSize = 13.sp, color = Color.White.copy(alpha = 0.85f)) }
-                    }
-                    // The file's headline facts at the left (what differs between releases), the
-                    // download and menu at the right.
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                        Text(fileFacts(ep), fontSize = 12.sp, color = RoxyColors.muted, maxLines = 2, lineHeight = 16.sp, modifier = Modifier.weight(1f).padding(end = 8.dp))
-                        val startDownload = rememberDownloadStarter()
-                        if (ep.isPlayable) DownloadButton(ep, onDownload = { startDownload(listOf(ep), ep, null) }, size = 24.dp)
-                        EpisodeMenu(ep, app.api, onMarkWatched = { on -> scope.launch { app.markWatched(ep.id, on) } })
-                    }
-                    ep.overview?.takeIf { it.isNotBlank() }?.let { ExpandableSynopsis(it, expanded, onToggle = { expanded = !expanded }) }
-                    // Content advisory, Crunchyroll's row under the synopsis: the descriptors the
-                    // server derived (TMDB's, or AniList's tags), else the rating's meaning.
-                    (ep.officialRating ?: seriesRating)?.let { r ->
-                        val descriptors = ep.advisories.ifEmpty { series?.advisories.orEmpty() }
-                        val text = descriptors.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: advisoryFor(r)
-                        if (text != null) {
-                            Text("Content Advisory", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.padding(top = 22.dp))
-                            Text(ageLabel(r), fontSize = 15.sp, lineHeight = 22.sp, color = AdvisoryGrey, modifier = Modifier.padding(top = 8.dp))
-                            Text(text, fontSize = 15.sp, lineHeight = 22.sp, color = AdvisoryGrey)
+        page = {
+            Column(modifier = Modifier.fillMaxSize().verticalScroll(pageScroll).navigationBarsPadding().padding(bottom = 24.dp)) {
+                if (ep != null) {
+                    Column(modifier = Modifier.padding(horizontal = PhonePad, vertical = 14.dp)) {
+                        // Series name over an episode; "Movie" over a film.
+                        (ep.seriesTitle?.takeIf { it.isNotBlank() } ?: if (ep.isMovie) "Movie" else null)?.let { Text(it, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        val code = if (ep.isMovie) null else (ep.indexAired ?: ep.indexAbsolute)?.let { "E$it" }
+                        Text(
+                            listOfNotNull(code, ep.title.takeIf { it.isNotBlank() }).joinToString(" - "),
+                            fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.padding(top = 4.dp),
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                            val rating = ep.officialRating ?: seriesRating
+                            val age = rating?.let { ageLabel(it) }
+                            if (age != null) { AgePill(age, small = true) }
+                            audioBadge(ep)?.let { badge -> Text(diamondJoined(listOfNotNull(if (age != null) "" else null, badge)), fontSize = 13.sp, color = Color.White.copy(alpha = 0.85f)) }
+                        }
+                        // The file's headline facts at the left (what differs between releases), the
+                        // download and menu at the right.
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                            Text(fileFacts(ep), fontSize = 12.sp, color = RoxyColors.muted, maxLines = 2, lineHeight = 16.sp, modifier = Modifier.weight(1f).padding(end = 8.dp))
+                            val startDownload = rememberDownloadStarter()
+                            if (ep.isPlayable) DownloadButton(ep, onDownload = { startDownload(listOf(ep), ep, null) }, size = 24.dp)
+                            EpisodeMenu(ep, app.api, onMarkWatched = { on -> scope.launch { app.markWatched(ep.id, on) } })
+                        }
+                        ep.overview?.takeIf { it.isNotBlank() }?.let { ExpandableSynopsis(it, expanded, onToggle = { expanded = !expanded }) }
+                        // Content advisory, Crunchyroll's row under the synopsis: the descriptors the
+                        // server derived (TMDB's, or AniList's tags), else the rating's meaning.
+                        (ep.officialRating ?: seriesRating)?.let { r ->
+                            val descriptors = ep.advisories.ifEmpty { series?.advisories.orEmpty() }
+                            val text = descriptors.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: advisoryFor(r)
+                            if (text != null) {
+                                Text("Content Advisory", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.padding(top = 22.dp))
+                                Text(ageLabel(r), fontSize = 15.sp, lineHeight = 22.sp, color = AdvisoryGrey, modifier = Modifier.padding(top = 8.dp))
+                                Text(text, fontSize = 15.sp, lineHeight = 22.sp, color = AdvisoryGrey)
+                            }
                         }
                     }
+                    if (next != null) {
+                        Text("Next Episode", fontSize = 18.sp, color = RoxyColors.onBackground, modifier = Modifier.padding(horizontal = PhonePad, vertical = 6.dp))
+                        val startDownload = rememberDownloadStarter()
+                        PhoneEpisodeRow(
+                            next, app.api,
+                            onClick = { onOpenEpisode(next) },
+                            onDownload = { startDownload(listOf(next), next, null) },
+                            onMarkWatched = { on -> scope.launch { app.markWatched(next.id, on) } },
+                        )
+                    }
+                    // A film's cast (the series page keeps it under More details): the player
+                    // page is where someone wonders who that voice is.
+                    castOf?.takeIf { ep.isMovie && it.item.id == ep.id }?.let { d ->
+                        CastSection(d, onOpenPerson = onOpenPerson) { Text("Cast", fontSize = 18.sp, color = RoxyColors.onBackground, modifier = Modifier.padding(vertical = 6.dp)) }
+                    }
+                    Box(modifier = Modifier.fillMaxWidth().padding(top = 14.dp), contentAlignment = Alignment.Center) {
+                        // To the title's own page, with the player docked over it (see openTitleUnderPlayer).
+                        val title = playerTitle(ep, series)
+                        Text(if (ep.isMovie) "Back to the movie" else "All Episodes", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = RoxyColors.accent, modifier = Modifier.testTag("to-title").clickable { if (title != null) onOpenTitle(title) else leave() }.padding(horizontal = 16.dp, vertical = 8.dp))
+                    }
+                    // What people wrote about the episode at Trakt, on a server whose owner turned
+                    // that on. Under everything else: opened, it is as long as its comments.
+                    if (CommentWords.shown(ep, login.comments, serverThere)) {
+                        PhoneComments(ep.id, commentsSource, admin = login.isAdmin, open = commentsOpen, onToggle = { commentsOpen = !commentsOpen }, modifier = Modifier.padding(top = 10.dp))
+                    }
+                } else if (error == null) {
+                    Spacer(Modifier.height(1.dp))
                 }
-                if (next != null) {
-                    Text("Next Episode", fontSize = 18.sp, color = RoxyColors.onBackground, modifier = Modifier.padding(horizontal = PhonePad, vertical = 6.dp))
-                    val startDownload = rememberDownloadStarter()
-                    PhoneEpisodeRow(
-                        next, app.api,
-                        onClick = { onOpenEpisode(next) },
-                        onDownload = { startDownload(listOf(next), next, null) },
-                        onMarkWatched = { on -> scope.launch { app.markWatched(next.id, on) } },
-                    )
-                }
-                // A film's cast (the series page keeps it under More details): the player
-                // page is where someone wonders who that voice is.
-                castOf?.takeIf { ep.isMovie && it.item.id == ep.id }?.let { d ->
-                    CastSection(d, onOpenPerson = onOpenPerson) { Text("Cast", fontSize = 18.sp, color = RoxyColors.onBackground, modifier = Modifier.padding(vertical = 6.dp)) }
-                }
-                Box(modifier = Modifier.fillMaxWidth().padding(top = 14.dp), contentAlignment = Alignment.Center) {
-                    // To the title's own page, wherever the player was opened from (see openTitleFromPlayer).
-                    val title = playerTitle(ep, series)
-                    Text(if (ep.isMovie) "Back to the movie" else "All Episodes", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = RoxyColors.accent, modifier = Modifier.testTag("to-title").clickable { if (title != null) onOpenTitle(title) else onBack() }.padding(horizontal = 16.dp, vertical = 8.dp))
-                }
-                // What people wrote about the episode at Trakt, on a server whose owner turned
-                // that on. Under everything else: opened, it is as long as its comments.
-                if (CommentWords.shown(ep, login.comments, serverThere)) {
-                    PhoneComments(ep.id, commentsSource, admin = login.isAdmin, open = commentsOpen, onToggle = { commentsOpen = !commentsOpen }, modifier = Modifier.padding(top = 10.dp))
-                }
-            } else if (error == null) {
-                Spacer(Modifier.height(1.dp))
             }
-        }
-    }
+        },
+    )
 }
 
 /**
