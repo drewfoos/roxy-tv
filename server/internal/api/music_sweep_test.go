@@ -144,6 +144,7 @@ func TestMusicWritesThatChangeNothing(t *testing.T) {
 		if rec := w.do("POST", "/v1/music/favorites/track/"+id[title], w.aliceTok, nil); rec.Code != 204 {
 			t.Fatalf("mark: %d", rec.Code)
 		}
+		time.Sleep(5 * time.Millisecond) // (times are kept to the millisecond: one apart, the order is theirs)
 	}
 	var liked musicList
 	w.get("/v1/music/tracks?favorite=1&sort=favorited", w.aliceTok, 200, &liked)
