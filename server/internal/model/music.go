@@ -24,6 +24,16 @@ type MusicArtist struct {
 	TrackCount int    `json:"trackCount"`
 	AlbumCount int    `json:"albumCount"`
 	Favorite   bool   `json:"favorite"`
+	// The profile's listens to the songs the artist is credited on, and the last of them.
+	PlayCount    int        `json:"playCount"`
+	LastPlayedAt *time.Time `json:"lastPlayedAt,omitempty"`
+}
+
+// MusicGenre is a genre the library's songs name.
+type MusicGenre struct {
+	Name       string `json:"name"`
+	TrackCount int    `json:"trackCount"`
+	AlbumCount int    `json:"albumCount"` // listed albums with a song of it
 }
 
 // MusicAlbum is an album: what the tracks that name it add up to.
@@ -38,6 +48,11 @@ type MusicAlbum struct {
 	DurationMs int64     `json:"durationMs"`
 	AddedAt    time.Time `json:"addedAt"`
 	Favorite   bool      `json:"favorite"`
+	// Genres are its songs' genres, the one most of them have first.
+	Genres []string `json:"genres,omitempty"`
+	// The profile's listens to its songs, and the last of them.
+	PlayCount    int        `json:"playCount"`
+	LastPlayedAt *time.Time `json:"lastPlayedAt,omitempty"`
 }
 
 // MusicTrack is one song: one audio file.
@@ -53,6 +68,7 @@ type MusicTrack struct {
 	Disc        int         `json:"disc,omitempty"`
 	Track       int         `json:"track,omitempty"`
 	Year        int         `json:"year,omitempty"`
+	Genres      []string    `json:"genres,omitempty"` // as tagged
 	DurationMs  int64       `json:"durationMs"`
 	Container   string      `json:"container"`
 	Codec       string      `json:"codec"`

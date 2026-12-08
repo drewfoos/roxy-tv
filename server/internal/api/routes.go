@@ -15,15 +15,21 @@ import (
 // in it. They now go by the route the router itself matches, named in full below.
 
 // cookieRoutes is everything the media cookie opens: what a page has the browser load
-// by itself, where no header can be added. Pictures and a song; reads only. Films are
-// not here: a video's address carries a media token for that one file (?mt=).
+// by itself, where no header can be added. Pictures and a song, and a song, an album or
+// a playlist saved as a file (a download is the browser going to an address); reads
+// only. Films are not here: a video's address carries a media token for that one file
+// (?mt=).
 var cookieRoutes = map[string]bool{
-	"GET /v1/items/{id}/images/{type}":   true, // posters, backdrops, logos, stills
-	"GET /v1/me/profiles/{id}/avatar":    true,
-	"GET /v1/sources/{id}/trickplay/{n}": true, // seek-preview sheets (a CSS background)
-	"GET /v1/music/art/{hash}":           true,
-	"GET /v1/music/tracks/{id}/stream":   true, // <audio>, and the player's own read of a song
-	"HEAD /v1/music/tracks/{id}/stream":  true,
+	"GET /v1/items/{id}/images/{type}":      true, // posters, backdrops, logos, stills
+	"GET /v1/me/profiles/{id}/avatar":       true,
+	"GET /v1/sources/{id}/trickplay/{n}":    true, // seek-preview sheets (a CSS background)
+	"GET /v1/music/art/{hash}":              true,
+	"GET /v1/music/tracks/{id}/stream":      true, // <audio>, and the player's own read of a song
+	"HEAD /v1/music/tracks/{id}/stream":     true,
+	"GET /v1/music/tracks/{id}/download":    true, // "Download" in a song's menu
+	"HEAD /v1/music/tracks/{id}/download":   true,
+	"GET /v1/music/albums/{id}/download":    true,
+	"GET /v1/music/playlists/{id}/download": true,
 }
 
 // unmeteredRoutes are outside the API's rate limit: media read in ranges like a film, or
@@ -41,6 +47,13 @@ var unmeteredRoutes = map[string]bool{
 	"GET /v1/music/art/{hash}":                 true,
 	"GET /v1/music/tracks/{id}/stream":         true,
 	"HEAD /v1/music/tracks/{id}/stream":        true,
+	// A song saved as a file is the stream's bytes, read in ranges by whatever saves it;
+	// an album's or a playlist's archive is one request, with a limit of its own on how
+	// many are written at once (music_download.go).
+	"GET /v1/music/tracks/{id}/download":    true,
+	"HEAD /v1/music/tracks/{id}/download":   true,
+	"GET /v1/music/albums/{id}/download":    true,
+	"GET /v1/music/playlists/{id}/download": true,
 }
 
 type routeKey struct{}

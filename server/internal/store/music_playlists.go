@@ -368,6 +368,20 @@ func renumberPlaylist(ctx context.Context, tx *sql.Tx, id string, first []int64)
 	return nil
 }
 
+// MusicPlaylistProfile is the profile a playlist belongs to, when that profile is one of
+// userID's ("" when the playlist is not theirs, or is not there). For what is asked for
+// without a profile being named: a download is the browser going to an address, and it
+// goes there with the login's cookie and no header.
+func (s *Store) MusicPlaylistProfile(ctx context.Context, userID, id string) (string, error) {
+	var scope string
+	err := s.db.QueryRowContext(ctx, `SELECT p.scope_id FROM music_playlists p JOIN profiles pr ON pr.id = p.scope_id
+		WHERE p.id = ? AND pr.user_id = ?`, id, userID).Scan(&scope)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return scope, err
+}
+
 // MusicPlaylistEntries lists a profile's playlist in its order: the songs whose files
 // are there, each with its entry id. Nil when the profile has no playlist with this id.
 func (s *Store) MusicPlaylistEntries(ctx context.Context, scope, id string) ([]model.PlaylistEntry, error) {

@@ -552,12 +552,13 @@ function SearchResults({ query }: { query: string }) {
 }
 
 /** The ⋮ beside a page's Play and Shuffle: the whole of it next, at the end of the queue, into a playlist. */
-function PageMenu({ tracks, label }: { tracks: MusicTrack[]; label: string }) {
+function PageMenu({ tracks, label, from }: { tracks: MusicTrack[]; label: string; from?: PlayedFrom }) {
   const menu = useMenu()
   return (
     <>
       <MoreButton label={'More for ' + label} open={!!menu.at} onClick={menu.toggle} />
-      {menu.at && <SongsMenu at={menu.at} onClose={menu.close} tracks={async () => tracks} />}
+      {/* (what the page is of: an album's or a playlist's menu can save it as files) */}
+      {menu.at && <SongsMenu at={menu.at} onClose={menu.close} tracks={async () => tracks} from={from} />}
     </>
   )
 }
@@ -659,7 +660,7 @@ export function MusicAlbumPage() {
             </div>
             <PlayButtons tracks={d.tracks} from={{ kind: 'album', id: al.id }}>
               <HeartButton kind="album" id={al.id} loaded={al.favorite} size={24} />
-              <PageMenu tracks={d.tracks} label={al.title} />
+              <PageMenu tracks={d.tracks} label={al.title} from={{ kind: 'album', id: al.id }} />
             </PlayButtons>
           </div>
         </div>
@@ -812,7 +813,7 @@ export function MusicPlaylistPage() {
               {total > 0 && `, ${total >= 3_600_000 ? longDuration(total) : clock(total)}`}
             </div>
             <PlayButtons tracks={tracks} from={{ kind: 'playlist', id: p.id }}>
-              <PageMenu tracks={tracks} label={p.name} />
+              <PageMenu tracks={tracks} label={p.name} from={{ kind: 'playlist', id: p.id }} />
               <button className="btn btn--grey" onClick={() => setRenaming(true)}>
                 Rename
               </button>

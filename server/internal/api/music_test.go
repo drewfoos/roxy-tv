@@ -117,7 +117,12 @@ func (w *musicWorld) song(rel string, pic []byte, kv ...string) string {
 		w.t.Fatal(err)
 	}
 	tags := map[string]string{}
+	duration := "200"
 	for i := 0; i+1 < len(kv); i += 2 {
+		if kv[i] == "__duration" { // how long the stand-in says it is (seconds); no tag
+			duration = kv[i+1]
+			continue
+		}
 		tags[kv[i]] = kv[i+1]
 	}
 	streams := []any{map[string]any{"index": 0, "codec_name": "mp3", "codec_type": "audio", "sample_rate": "44100", "channels": 2}}
@@ -127,7 +132,7 @@ func (w *musicWorld) song(rel string, pic []byte, kv ...string) string {
 			w.t.Fatal(err)
 		}
 	}
-	b, _ := json.Marshal(map[string]any{"format": map[string]any{"format_name": "mp3", "duration": "200", "bit_rate": "320000", "tags": tags}, "streams": streams})
+	b, _ := json.Marshal(map[string]any{"format": map[string]any{"format_name": "mp3", "duration": duration, "bit_rate": "320000", "tags": tags}, "streams": streams})
 	if err := os.WriteFile(path+".probe", b, 0o644); err != nil {
 		w.t.Fatal(err)
 	}
