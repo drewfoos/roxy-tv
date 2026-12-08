@@ -62,7 +62,8 @@ export type EngineEvent =
   /** The song ended and nothing was set to follow. */
   | { type: 'ended' }
   /** The song set as next is now the one playing. `exact`: joined on the audio clock. */
-  | { type: 'advanced'; exact: boolean }
+  /** `playing` false: the next song is in place and not started (the player was paused in the moment the song before ended). */
+  | { type: 'advanced'; exact: boolean; playing?: boolean }
   /** The song could not be played. */
   | { type: 'error' }
   /** The browser refused to start sound nobody asked for with a press. */
@@ -274,6 +275,8 @@ export class Engine {
   private elementGain = new Map<HTMLAudioElement, GainNode>()
   /** Elements the player itself is about to pause: their next 'pause' is not news. */
   private ownPause = new WeakSet<HTMLAudioElement>()
+  /** Counts the times the player said what follows (setNext). */
+  private nextAsk = 0
   private current: Voice | null = null
   private next: Voice | null = null
   private nextTrack: EngineTrack | null = null
@@ -517,7 +520,8 @@ export class Engine {
       else if (this.next?.kind === 'element' && this.next.el === el) this.next = null // loaded again when its turn comes
     })
     el.addEventListener('pause', () => {
-      if (this.ownPause.delete(el) || !this.isCurrent(el) || el.ended) return
+      // (An element that is playing again by the time its old pause is told has nothing to say.)
+      if (this.ownPause.delete(el) || !el.paused || !this.isCurrent(el) || el.ended) return
       // Paused by something else, perhaps with the next song already on the clock: it
       // must not start by itself under a paused player.
       this.unjoin()
@@ -532,6 +536,18 @@ export class Engine {
       this.wanted = true
       this.emit({ type: 'resumed' })
     })
+  }
+
+  /**
+   * Has an element take up its (new) address. The pause that was the player's own doing a
+   * moment before is not told any more once the element loads something else (the browser
+   * drops that event), so its mark goes here: left on the element, it swallowed the next
+   * pause made by something else (a call, a headset pulled), and the bar went on saying
+   * "playing" over an element that was not.
+   */
+  private loadAnew(el: HTMLAudioElement) {
+    el.load()
+    this.ownPause.delete(el)
   }
 
   /** Pauses an element as the player's own doing. */
@@ -682,7 +698,13 @@ export class Engine {
           return buffer
         })
     })
-    this.decoding = made.catch(() => undefined)
+    // The line that keeps decodes one at a time waits for this one and holds nothing of
+    // it: resolved with the song itself, the last decoded song stayed in memory after it
+    // was let go, until another was decoded.
+    this.decoding = made.then(
+      () => undefined,
+      () => undefined,
+    )
     this.buffers.set(url, made)
     if (stop) this.fetching.set(url, stop)
     // This decode's own entry, and no other's: a song let go and asked for again while
@@ -852,7 +874,7 @@ export class Engine {
       this.quiet(el)
       if (!el.src.endsWith(track.url) || el.error) {
         el.src = track.url
-        el.load()
+        this.loadAnew(el)
       }
       voice = { kind: 'element', track, el }
     }
@@ -901,17 +923,23 @@ export class Engine {
     // new object for the same song): what is still wanted is told by the song's address,
     // and the newest telling of it is the one used (its level may have changed).
     const { url } = track
-    const wanted = () => (this.nextTrack?.url === url && !this.next ? this.nextTrack : null)
+    // By the asking, not only by the address: the same song let go and asked for again
+    // (a setting changed, shuffle went on and off) is a new asking, and the first one's
+    // late answer, or its failure, is not this one's.
+    const ask = ++this.nextAsk
+    const wanted = () => (ask === this.nextAsk && this.nextTrack?.url === url && !this.next ? this.nextTrack : null)
     const asElement = () => {
       const now = wanted()
       if (!now) return
       const el = this.element()
       this.quiet(el)
       el.src = url
-      el.load()
+      this.loadAnew(el)
       this.next = { kind: 'element', track: now, el }
     }
-    if (this.canDecode(track) && this.graph()) {
+    // (The graph first: without it the output's rate is a guess, and a song that fits at
+    // the guess can be twice the size at the rate it is really decoded to.)
+    if (this.graph() && this.canDecode(track)) {
       this.decode(track).then((buffer) => {
         const now = wanted()
         if (!now) return
@@ -955,10 +983,11 @@ export class Engine {
         // Something follows and is not ready (still being fetched): it plays as soon as
         // it can, through an element.
         const track = this.nextTrack
+        const go = this.wanted
         this.nextTrack = null
-        this.stats.plainJoins++
-        this.load(track, true)
-        this.emit({ type: 'advanced', exact: false })
+        if (go) this.stats.plainJoins++
+        this.load(track, go)
+        this.emit({ type: 'advanced', exact: false, playing: go })
         return
       }
       this.wanted = false
@@ -975,6 +1004,22 @@ export class Engine {
     if (done && done !== next) {
       if (done.kind === 'buffer') done.gain.disconnect()
       else this.quiet(done.el)
+    }
+    // Paused in the moment the song ended (the pause found an element already at its end
+    // and had nothing to stop): what follows takes its place and is not started. Started
+    // all the same, it played on under a paused player, and a second Pause did nothing.
+    if (!this.wanted) {
+      if (next.kind === 'buffer') {
+        if (wasJoined) this.stopBuffer(next)
+        next.at = 0
+      } else {
+        this.setVoiceGain(next)
+        if (next.el.currentTime > 0) next.el.currentTime = 0
+      }
+      this.trim()
+      this.tick(false)
+      this.emit({ type: 'advanced', exact: false, playing: false })
+      return
     }
     if (next.kind === 'buffer') {
       if (!wasJoined) this.startBuffer(next, 0, this.ctx!.currentTime)
@@ -1079,7 +1124,7 @@ export class Engine {
     for (const el of this.elements) {
       this.quiet(el)
       el.removeAttribute('src')
-      el.load()
+      this.loadAnew(el)
     }
     for (const stop of this.fetching.values()) stop.abort()
     this.fetching.clear()

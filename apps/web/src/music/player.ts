@@ -88,6 +88,16 @@ let engine = makeEngine()
 /** Whether this play of the song was counted, and how many songs in a row would not play. */
 let counted = false
 let failures = 0
+/** The song in the player failed and the player stopped on it: it has to be loaded again before it can play (see toggle). */
+let broken = false
+/** Songs whose conversion failed here: asked for as the file itself from then on (see onError). */
+const plainOnly = new Set<string>()
+/**
+ * The profile (its storage key) whose kept queue has been brought back, or was found to
+ * be none: from then on an empty queue is the listener's doing and may be written down.
+ * Before that it is only "not read yet" (see saveNow).
+ */
+let settledFor: string | null = null
 /** The queue place and song made ready to follow the one playing (null: nothing is). */
 let prepared: { index: number; id: string; url: string } | null = null
 let savedAtPosition = 0
@@ -104,7 +114,7 @@ function engineTrack(index: number): { track: EngineTrack; stream: Stream } | nu
   const t = state.queue.tracks[index]
   if (!t) return null
   const prefs = musicPrefs.get()
-  const stream = chooseStream(t, prefs.quality)
+  const stream = chooseStream(t, plainOnly.has(t.id) ? 'original' : prefs.quality)
   return {
     stream,
     track: {
@@ -143,7 +153,7 @@ function onEngine(e: EngineEvent) {
       mediaState()
       break
     case 'advanced':
-      onAdvanced()
+      onAdvanced({ playing: e.playing !== false })
       break
     case 'ended': {
       // Nothing had been made ready to follow (a song shorter than the time it takes, or
@@ -153,12 +163,12 @@ function onEngine(e: EngineEvent) {
         load(at, true)
         break
       }
-      // The end of the queue: stop on the last song, ready to play it again.
-      set({ playing: false, waiting: false })
-      engine.seek(0)
-      setProgress({ position: 0, duration: progress.duration })
+      // The end of the queue: stop on the last song, ready to play it again. Loaded
+      // anew, paused, so that playing it again is a play of its own: only sought back to
+      // its start, it was still "the play that was counted", and however often the last
+      // song of a queue (or a queue of one) was heard again, it was one listen.
+      load(state.queue.index, false)
       mediaState()
-      saveNow()
       break
     }
     case 'error':
@@ -209,16 +219,19 @@ function prepareNext() {
   engine.setNext(next.track)
 }
 
-/** The engine went on to the song that was made ready. */
-function onAdvanced() {
+/** The engine went on to the song that was made ready (playing it, unless the player was paused in the moment the song before ended). */
+function onAdvanced(e: { playing: boolean } = { playing: true }) {
   const to = prepared
   prepared = null
   const index = to && state.queue.tracks[to.index]?.id === to.id ? to.index : nextIndex(state.queue, state.repeat, true)
   if (index == null) return
   counted = false
   const made = engineTrack(index)
-  set({ queue: { ...state.queue, index }, playing: true, waiting: false, stream: made?.stream ?? null })
-  setProgress({ position: engine.position(), duration: engine.duration() })
+  // The new song's own place is in hand before anybody is told of the new song: who
+  // hears of it (the owner's "Now playing" page) was told it stood where the last ended.
+  progress = { position: engine.position(), duration: engine.duration() }
+  set({ queue: { ...state.queue, index }, playing: e.playing, waiting: false, stream: made?.stream ?? null })
+  setProgress(progress)
   const track = currentTrack()
   if (track) mediaTrack(track)
   saveNow()
@@ -237,14 +250,32 @@ function showError(message: string) {
 
 function onError() {
   const track = currentTrack()
+  // A conversion that fails is the conversion's doing as a rule (the server says so of a
+  // file it cannot convert, and a full queue answers the same way to a player): the file
+  // itself is tried once before the song is given up. It was skipped as unplayable.
+  if (track && state.stream?.converted && !plainOnly.has(track.id)) {
+    plainOnly.add(track.id)
+    if (chooseStream(track, 'original').url !== state.stream.url) {
+      load(state.queue.index, state.playing, progress.position)
+      return
+    }
+  }
   failures++
   set({ waiting: false })
   showError(track ? `"${track.title}" could not be played.` : 'That song could not be played.')
   const at = nextIndex(state.queue, state.repeat === 'one' ? 'off' : state.repeat, false)
   // One bad file is skipped; a run of them (the server gone, a format the browser has no
   // decoder for) stops the player instead of racing through the whole queue.
-  if (state.playing && at != null && at !== state.queue.index && failures < MAX_FAILURES) load(at, true)
-  else set({ playing: false })
+  if (state.playing && at != null && at !== state.queue.index && failures < MAX_FAILURES) {
+    load(at, true)
+    return
+  }
+  // Stopped on a song that did not load. The engine is told so (it still took itself to
+  // be playing, and "play" was then nothing to it), and the song is marked: Play loads it
+  // again. Without both, Play after a server restart showed "playing" for good.
+  set({ playing: false })
+  engine.pause()
+  broken = true
 }
 
 /** Makes the song at `index` the current one, playing it when `play` is set. */
@@ -254,8 +285,11 @@ function load(index: number, play: boolean, startAt = 0) {
   if (!made || !track) return
   counted = false
   prepared = null
+  broken = false
+  settledFor = storageKey()
+  progress = { position: startAt, duration: track.durationMs / 1000 }
   set({ queue: { ...state.queue, index }, playing: play, waiting: play, error: failures > 0 ? state.error : null, stream: made.stream })
-  setProgress({ position: startAt, duration: track.durationMs / 1000 })
+  setProgress(progress)
   engine.setVolume(state.volume, state.muted)
   engine.load(made.track, play, startAt)
   mediaTrack(track)
@@ -340,8 +374,10 @@ export const player = {
       player.pause()
       return
     }
-    // A queue brought back after a reload has nothing loaded yet.
-    if (engine.voice() == null) {
+    // A queue brought back after a reload has nothing loaded yet; a song that failed to
+    // load has to be loaded again (the server may be back).
+    if (engine.voice() == null || broken) {
+      failures = 0
       load(state.queue.index, true, progress.position)
       return
     }
@@ -362,13 +398,16 @@ export const player = {
   },
   /** The song before; or, further into a song than a few seconds, the start of this one. */
   previous() {
+    // Back to the start of this song: a play of its own (heard again in full, it is
+    // another listen; only sought back, it was still the play already counted).
+    const again = () => (engine.voice() != null && !broken ? load(state.queue.index, state.playing) : player.seek(0))
     if (progress.position > RESTART_AFTER_SECONDS) {
-      player.seek(0)
+      again()
       return
     }
     const at = previousIndex(state.queue, state.repeat)
     if (at != null) load(at, state.playing)
-    else player.seek(0)
+    else again()
   },
   seek(seconds: number) {
     if (!currentTrack()) return
@@ -406,6 +445,7 @@ export const player = {
   clear() {
     engine.clear()
     prepared = null
+    broken = false
     set({ queue: emptyQueue, playing: false, waiting: false, error: null, stream: null, from: null })
     setProgress({ position: 0, duration: 0 })
     mediaTrack(null)
@@ -464,12 +504,26 @@ applyEq()
 
 // A setting changed: levelling applies at once; another quality reloads the song where
 // it is (it is another stream).
+let streamPrefs = ''
 musicPrefs.subscribe(() => {
   applyEq()
+  // Only what decides which stream is asked for, how loud it plays and how it joins has
+  // anything to do with the songs. Every setting came through here (the visualizer's
+  // style, the waveform, the equalizer), and each time the song made ready to follow was
+  // thrown away and fetched and decoded again: a gapless join lost to a visualizer.
+  const prefs = musicPrefs.get()
+  const now = [prefs.quality, prefs.levelling, prefs.gapless].join('|')
+  const changed = now !== streamPrefs
+  streamPrefs = now
+  if (!changed) return
   const made = engineTrack(state.queue.index)
   if (!made || engine.voice() == null) return
   if (made.stream.url !== state.stream?.url) {
+    // Another stream of the same song, from where it is: the same play goes on (loaded as
+    // a new one, a long song counted before the change was counted a second time).
+    const was = counted
     load(state.queue.index, state.playing, progress.position)
+    counted = was
     return
   }
   engine.setGain(made.track.gainDb)
@@ -661,6 +715,20 @@ function save() {
 function saveNow(key: string | null = storageKey()) {
   clearTimeout(saveTimer)
   if (!key) return
+  // An empty queue is written down only when it is the listener's doing. Before this
+  // profile's kept queue has been read back (or when that reading failed) the queue in
+  // hand is empty because nothing was read yet: written then (the page closed during the
+  // reading, a volume touched meanwhile), it replaced the kept queue with nothing. What
+  // was set meanwhile (volume, shuffle) is put into what is kept, and that is all.
+  if (state.queue.index < 0 && settledFor !== key) {
+    try {
+      const kept = JSON.parse(localStorage.getItem(key) ?? 'null') as Record<string, unknown> | null
+      if (kept && Array.isArray(kept.ids)) localStorage.setItem(key, JSON.stringify({ ...kept, shuffle: state.shuffle, repeat: state.repeat, volume: state.volume, muted: state.muted }))
+    } catch {
+      /* nothing kept that can be read: nothing to add to */
+    }
+    return
+  }
   // Around the song playing when the queue is longer than what is kept.
   const { tracks, index, unshuffled } = state.queue
   const from = Math.max(0, Math.min(index - 50, tracks.length - SAVED_MAX))
@@ -740,16 +808,21 @@ let restoring: Promise<void> | null = null
 
 async function restore(key: string): Promise<void> {
   void sendPlays()
+  const settled = () => {
+    if (storageKey() === key) settledFor = key
+  }
   const saved = readSaved()
-  if (!saved) return
+  if (!saved) return settled()
   set({ shuffle: saved.shuffle, repeat: saved.repeat, volume: saved.volume, muted: saved.muted })
   engine.setVolume(saved.volume, saved.muted)
-  if (!saved.ids.length || currentTrack()) return
+  if (!saved.ids.length || currentTrack()) return settled()
   let found: MusicTrack[]
   try {
     found = (await music.tracks({ ids: [...new Set(saved.ids)].join(','), limit: SAVED_MAX })).tracks
   } catch {
-    restoredFor = null // asked again at the next chance
+    // Not read: asked again when the server answers again (nothing else asked a second
+    // time, and the queue stayed empty for the whole visit).
+    if (restoredFor === key) restoredFor = null
     return
   }
   // The queue as it was saved: in its order (whatever order the answer came in), a song
@@ -758,7 +831,7 @@ async function restore(key: string): Promise<void> {
   const inOrder = (ids: string[]) => ids.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []))
   const tracks = inOrder(saved.ids)
   // Something was started while the saved queue was being read: that wins.
-  if (currentTrack() || storageKey() !== key || !tracks.length) return
+  if (currentTrack() || storageKey() !== key || !tracks.length) return settled()
   const wanted = saved.ids[saved.index]
   // The place it was at: the same entry when its song is still there, else the start.
   const before = saved.ids.slice(0, Math.max(0, saved.index)).filter((id) => byId.has(id)).length
@@ -774,7 +847,14 @@ async function restore(key: string): Promise<void> {
   setProgress({ position: same ? saved.position : 0, duration: tracks[at].durationMs / 1000 })
   savedAtPosition = progress.position
   mediaTrack(tracks[at])
+  settled()
 }
+
+// The kept queue could not be read (the server was away as the page opened): read when
+// the server is back.
+connection.onBack(() => {
+  if (session.get() && restoredFor == null) void restorePlayer()
+})
 
 /** What the browser keeps for the people who use it, not for a profile: left at sign-out. */
 const BROWSERS_OWN = new Set(['roxy.music.prefs', 'roxy.music.nodecode', 'roxy.music.decoding'])
@@ -816,11 +896,16 @@ session.subscribe(() => {
   clearTimeout(saveTimer)
   engine.clear()
   prepared = null
+  broken = false
   restoredFor = null
+  settledFor = null
   restoring = null
   // What it was started from goes with the queue: left behind, the profile before's
   // album showed as the one playing to the next profile, and was saved as theirs.
-  state = { ...state, queue: emptyQueue, playing: false, waiting: false, error: null, stream: null, from: null }
+  // Shuffle, repeat and mute are the queue's own, kept with it for each profile: they do
+  // not go along to the next profile (one that had kept nothing here started shuffled,
+  // on repeat and muted, and that was then saved as its own). The volume is the room's.
+  state = { ...state, queue: emptyQueue, playing: false, waiting: false, error: null, stream: null, from: null, shuffle: false, repeat: 'off', muted: false }
   stateListeners.forEach((l) => l())
   setProgress({ position: 0, duration: 0 })
   mediaTrack(null)
@@ -854,6 +939,10 @@ export function resetPlayerForTests() {
   prepared = null
   savedAtPosition = 0
   restoredFor = null
+  settledFor = null
+  broken = false
+  plainOnly.clear()
+  streamPrefs = [musicPrefs.get().quality, musicPrefs.get().levelling, musicPrefs.get().gapless].join('|')
   restoring = null
   sending = false
   owner = session.get()?.profileId ?? null

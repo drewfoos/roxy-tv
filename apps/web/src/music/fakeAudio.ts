@@ -40,6 +40,7 @@ export class FakeAudio {
     this.loads++
     this.ended = false
     this.paused = true
+    this.error = null // as a browser's: a new load starts with no error
   }
   play() {
     if (this.refuse) return Promise.reject(Object.assign(new Error(this.refuse), { name: this.refuse }))
