@@ -131,6 +131,7 @@ be in a playlist more than once; removing and ordering go by `entryId`, never by
 | GET | `/v1/music/artists/{id}` | `{artist, tracks, albums}`: the songs the artist is credited on (most played first, then by title) and their albums, newest first. A page of each at most: when `tracks` came full, `/v1/music/tracks?artist=<id>&sort=plays` reads on. |
 | GET | `/v1/music/albums` | `{total, albums, version}`. `sort`: `title` (default), `added`, `year`, `artist`, `plays`, `recent`, `duration`, `tracks`, `favorited`, `random`. `q`, `artist`, `genre` (has a song of it), `yearFrom`, `yearTo`, `favorite=1`, `singles=1` (also albums only one song of which is there), `limit`, `offset`. |
 | GET | `/v1/music/genres` | `{genres, version}`, by name: every genre the songs that are there name. |
+| GET | `/v1/music/radio` | `{tracks, seed}`: songs that go with one thing, named by exactly one of `track=<id>`, `artist=<id>`, `album=<id>` (none or two is 400; one that is not there 404). `limit` (default 50, at most 200), `seed`. See "Radio". |
 | GET | `/v1/music/albums/{id}` | `{album, tracks}` in disc and track order (a page of songs at most; `/v1/music/tracks?album=<id>&sort=album` reads on) |
 | GET | `/v1/music/search?q=` | `{artists, albums, tracks}`, a few of each. Every word must be found; case and accents do not matter. Of `q` (here and on the lists) the first 200 bytes and 8 words are looked for. |
 | GET | `/v1/music/tracks/{id}/lyrics` | `{source, synced, lines: [{ms, text}]}`; 404 when the song has none. At most 5000 lines and 256 KB of words, a line at most 32 times (what is past that is left out). Synced lines are in time order (`ms` is when a line starts); unsynced lines all have `ms` 0. |
@@ -152,6 +153,22 @@ gamble on: it is made from the ids.
 
 **Years.** `yearFrom` and `yearTo` bound the year (either or both). A song or an album
 with no year is in no range.
+
+**Radio.** A run of songs that go with a song, an artist or an album, for "more like
+this". It is made from the library's own tags and nothing else: who leads a song and who
+plays on it, its genres, its year. No service outside the house is asked, so nothing
+about the library leaves it; that also bounds how clever it is. A song is closer the more
+it shares: the same lead artist most, then that artist as a guest on someone else's song,
+then a guest or collaborator in common, then genres (several count for more than one),
+then years (within 3, within 10), then the same album. The closest come first with chance
+mixed in, so a radio is not the same list every time: `seed` is the number the mixing
+went by, the same number gives the same radio (while the library does not change), and a
+request without one draws a number and names it in the answer. A song's radio starts
+with that song. No artist gets more than a fifth of the run (three songs at least), so a
+radio from one song of a band with two hundred is not that band's catalog, and one
+artist's songs do not follow each other where that can be helped. Songs with nothing in
+common fill up the end only when there are not enough of the others. The
+songs come as the caller's profile sees them (`favorite`, `playCount`).
 
 **Pages.** Songs, albums and artists are all read the same way. A request lists at most
 1000 rows; `limit` asks for fewer, and no `limit` (or 0, or more than 1000) is 1000.

@@ -48,6 +48,10 @@ type Service struct {
 	picMu sync.Mutex
 	pics  map[string]picture // folder pictures already read, by path
 
+	radioMu      sync.Mutex
+	radioPool    []RadioSong // every song as a radio sees it (radio.go), for radioVersion of the library
+	radioVersion int64
+
 	// Lyrics, when set, finds the lyrics of songs that have none of their own (lrclib.go).
 	Lyrics *LyricsFinder
 

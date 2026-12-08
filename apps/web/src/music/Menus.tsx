@@ -6,7 +6,7 @@ import { songLink } from './links'
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router'
-import { music, type MusicPlaylist, type MusicTrack } from '../api/music'
+import { music, type MusicPlaylist, type MusicTrack, type RadioOf } from '../api/music'
 import { IconAdd, IconBack, IconMore } from '../components/Icons'
 import { playlistsChanged } from './changes'
 import { saveFile } from './save'
@@ -207,6 +207,20 @@ export function SongsMenu({
     saveFile(address)
     toast.show(said)
   }
+  // A radio: songs that go with this one (or this artist, this album), picked by the
+  // server, played from the first. It takes the queue's place, as Play does.
+  const radio = (of: RadioOf) => async () => {
+    try {
+      const r = await music.radio(of)
+      if (!r.tracks.length) return
+      player.playTracks(r.tracks, 0, { shuffle: false })
+      toast.show('Radio started: ' + plural(r.tracks.length))
+    } catch {
+      toast.show('The radio could not be made')
+    }
+  }
+  /** What this menu's radio would be made from, when it is one thing a radio can be made from. */
+  const radioOf: RadioOf | null = single ? { track: single.id } : from?.kind === 'album' ? { album: from.id } : from?.kind === 'artist' ? { artist: from.id } : null
   const items: MenuItem[] = []
   if (play) {
     items.push({ label: 'Play', onSelect: withTracks((t) => player.playTracks(t, 0, { shuffle: false, from })) })
@@ -214,6 +228,7 @@ export function SongsMenu({
   }
   items.push({ label: 'Play next', onSelect: withTracks((t) => player.playNext(t), (n) => (n === 1 ? 'Playing next' : `${plural(n)} playing next`)) })
   items.push({ label: 'Add to queue', onSelect: withTracks((t) => player.addToQueue(t), (n) => (n === 1 ? 'Added to the queue' : `${plural(n)} added to the queue`)) })
+  if (radioOf) items.push({ label: 'Start radio', onSelect: radio(radioOf) })
   if (single) {
     items.push('divider')
     items.push({ label: 'Go to artist', onSelect: () => nav('/music/artist/' + single.artistId) })

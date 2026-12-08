@@ -119,3 +119,62 @@ func (s *Store) CarryMusicMarks(ctx context.Context, kind string, moves map[stri
 	}
 	return tx.Commit()
 }
+
+// MusicRadioRow is what a radio goes by of one song (music.RadioSong).
+type MusicRadioRow struct {
+	ID       string
+	ArtistID string
+	AlbumID  string // "" for none
+	Year     int
+	Genres   []string // their keys
+	Credits  []string // everyone credited, the lead artist too
+}
+
+// MusicRadioRows lists every song that is there with its lead artist, album, year, genres
+// and credits: three passes over the tables, not one question a song.
+func (s *Store) MusicRadioRows(ctx context.Context) ([]MusicRadioRow, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, artist_id, COALESCE(album_id, ''), year FROM music_tracks WHERE missing_since IS NULL ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	var out []MusicRadioRow
+	at := map[string]int{}
+	for rows.Next() {
+		var r MusicRadioRow
+		if err := rows.Scan(&r.ID, &r.ArtistID, &r.AlbumID, &r.Year); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		at[r.ID] = len(out)
+		out = append(out, r)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	for _, pass := range []struct {
+		query string
+		add   func(r *MusicRadioRow, v string)
+	}{
+		{`SELECT track_id, genre_key FROM music_track_genres ORDER BY track_id, position`, func(r *MusicRadioRow, v string) { r.Genres = append(r.Genres, v) }},
+		{`SELECT track_id, artist_id FROM music_track_artists ORDER BY track_id, position`, func(r *MusicRadioRow, v string) { r.Credits = append(r.Credits, v) }},
+	} {
+		rows, err := s.db.QueryContext(ctx, pass.query)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id, v string
+			if err := rows.Scan(&id, &v); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if i, ok := at[id]; ok { // (a hidden song's genres and credits are still in their tables)
+				pass.add(&out[i], v)
+			}
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}

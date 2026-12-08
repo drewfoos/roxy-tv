@@ -261,6 +261,12 @@ export function boundedLyrics(l: Lyrics): Lyrics {
   return lines.length === all.length ? { ...l, lines } : { ...l, lines, cut: true }
 }
 
+/** What a radio is made from: one song, one artist or one album. */
+export type RadioOf = { track: string } | { artist: string } | { album: string }
+
+/** How many songs a radio is asked for. */
+export const RADIO_LENGTH = 50
+
 /** How many rows a list is read at a time: the most the server gives one request. */
 export const PAGE = 1000
 
@@ -307,6 +313,12 @@ export const music = {
   },
   albums: (p: AlbumsQuery = {}) => get<{ total: number; albums: MusicAlbum[]; seed?: number; version?: number }>('/v1/music/albums' + q({ ...p })),
   allAlbums: (p: AlbumsQuery = {}) => wholeList(async (offset) => { const r = await music.albums({ ...p, limit: PAGE, offset }); return { rows: r.albums, total: r.total, version: r.version } }),
+  /**
+   * A run of songs that go with a song, an artist or an album, made by the server from the
+   * library's own tags (a song's radio starts with that song). Another one each time it
+   * is asked for.
+   */
+  radio: (of: RadioOf, limit = RADIO_LENGTH) => get<{ tracks: MusicTrack[]; seed: number }>('/v1/music/radio' + q({ ...of, limit })),
   /** Every genre the songs name, by name. */
   genres: () => get<{ genres: MusicGenre[] }>('/v1/music/genres').then((r) => r.genres),
   /** An album's page (with a page of songs at most; one that came full is read on). */
