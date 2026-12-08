@@ -7,7 +7,7 @@ import { clock, music, qualityLabel, qualityMark, type FavoriteKind, type MusicA
 import { session } from '../api/session'
 import { IconAlbum, IconDrag, IconHeart, IconHeartOutline, IconMusicNote, IconPause, IconPerson, IconPlay, IconPlaylist } from '../components/Icons'
 import { MoreButton, SongsMenu, useMenu, type MenuItem } from './Menus'
-import { player, type PlayedFrom } from './player'
+import { player, type PlayedFrom, type PlayerState } from './player'
 import { useReorder } from './Reorder'
 import { toast } from './toast'
 import { useCurrentTrackId, usePlayer, usePlayingFrom } from './usePlayer'
@@ -166,19 +166,44 @@ export function addedDay(at: string | undefined): string {
 }
 
 /**
+ * Which row of a list is the one playing (-1: none of them). A song can be in a list
+ * twice (a playlist): when the list is what plays, in its own order, it is the row the
+ * queue is at; otherwise the first row of that song. One row, never two: both were marked,
+ * and a press on the other one paused the music instead of going there.
+ */
+export function playingRow(tracks: MusicTrack[], state: PlayerState, from?: PlayedFrom): number {
+  const q = state.queue
+  const now = q.tracks[q.index]
+  if (!now) return -1
+  const own = !!from && state.from?.kind === from.kind && state.from.id === from.id
+  if (own && !state.shuffle && q.tracks.length === tracks.length && tracks[q.index]?.id === now.id) return q.index
+  return tracks.findIndex((t) => t.id === now.id)
+}
+
+/**
  * Songs as rows. A press on a row plays the list from that song; the names of its
  * artists and its album are links; the heart and the menu (the ⋮, or the right mouse
  * button anywhere on the row) act on that one song.
  */
 export function TrackList({ tracks, numbers = 'index', hideAlbum = false, hideCover = false, hideArtist, plays = false, header = false, onMove, rowMenu, rowKey, from }: TrackListProps) {
-  const currentId = useCurrentTrackId()
-  const playing = usePlayer().playing
+  const state = usePlayer()
+  const playing = state.playing
+  const currentRow = playingRow(tracks, state, from)
   const discs = new Set(tracks.map((t) => t.disc ?? 0)).size
   // The line of column names is a row to look at, not one of the rows that move.
   const reorder = useReorder(tracks.length, onMove ?? (() => undefined), '.trow:not(.trow--head)')
-  const [menu, setMenu] = useState<{ index: number; at: { x: number; y: number; box?: DOMRect } } | null>(null)
+  const keyOf = (t: MusicTrack, i: number) => (rowKey ? rowKey(t, i) : t.id)
+  // An open menu is a row's own: it is remembered by the row (its key), not by where the
+  // row stood. A list is drawn from what was kept and again when the server has answered;
+  // with one row more above it, the menu of "Song b" was the menu of "Song a".
+  const [menu, setMenu] = useState<{ key: string | number; at: { x: number; y: number; box?: DOMRect } } | null>(null)
   const cls = 'tlist' + (hideAlbum ? ' tlist--noalbum' : '') + (hideCover ? ' tlist--nocover' : '') + (onMove ? ' tlist--move' : '') + (reorder.dragging != null ? ' tlist--dragging' : '')
-  const menuTrack = menu ? tracks[menu.index] : null
+  const menuIndex = menu ? tracks.findIndex((t, i) => keyOf(t, i) === menu.key) : -1
+  const menuTrack = menuIndex >= 0 ? tracks[menuIndex] : null
+  // Its row is gone from the list: so is the menu.
+  useEffect(() => {
+    if (menu && menuIndex < 0) setMenu(null)
+  }, [menu, menuIndex])
   return (
     <div className={cls} role="list" ref={reorder.listRef}>
       {header && (
@@ -198,11 +223,11 @@ export function TrackList({ tracks, numbers = 'index', hideAlbum = false, hideCo
         </div>
       )}
       {tracks.map((t, i) => {
-        const current = t.id === currentId
+        const current = i === currentRow
         const newDisc = numbers === 'track' && discs > 1 && (i === 0 || (tracks[i - 1].disc ?? 0) !== (t.disc ?? 0))
-        const open = menu?.index === i
+        const open = menuIndex === i
         return (
-          <Fragment key={rowKey ? rowKey(t, i) : t.id}>
+          <Fragment key={keyOf(t, i)}>
             {newDisc && <div className="tlist__disc">Disc {t.disc || 1}</div>}
             <div
               role="listitem"
@@ -211,7 +236,7 @@ export function TrackList({ tracks, numbers = 'index', hideAlbum = false, hideCo
               onClick={() => (current ? player.toggle() : player.playTracks(tracks, i, { shuffle: false, from }))}
               onContextMenu={(e) => {
                 e.preventDefault()
-                setMenu({ index: i, at: { x: e.clientX, y: e.clientY } })
+                setMenu({ key: keyOf(t, i), at: { x: e.clientX, y: e.clientY } })
               }}
             >
               {onMove && (
@@ -264,7 +289,7 @@ export function TrackList({ tracks, numbers = 'index', hideAlbum = false, hideCo
                   open={open}
                   onClick={(e) => {
                     const box = e.currentTarget.getBoundingClientRect()
-                    setMenu(open ? null : { index: i, at: { x: box.right, y: box.bottom, box } })
+                    setMenu(open ? null : { key: keyOf(t, i), at: { x: box.right, y: box.bottom, box } })
                   }}
                 />
               </span>
@@ -272,7 +297,7 @@ export function TrackList({ tracks, numbers = 'index', hideAlbum = false, hideCo
           </Fragment>
         )
       })}
-      {menu && menuTrack && <SongsMenu at={menu.at} onClose={() => setMenu(null)} tracks={async () => [menuTrack]} single={menuTrack} extra={rowMenu?.(menuTrack, menu.index)} />}
+      {menu && menuTrack && <SongsMenu at={menu.at} onClose={() => setMenu(null)} tracks={async () => [menuTrack]} single={menuTrack} extra={rowMenu?.(menuTrack, menuIndex)} />}
     </div>
   )
 }

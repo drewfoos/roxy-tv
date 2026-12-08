@@ -15,7 +15,7 @@ import { resetPlayerForTests } from '../music/player'
 vi.mock('../components/TopBar', () => ({ TopBar: () => null }))
 vi.mock('../components/Footer', () => ({ Footer: () => null }))
 
-import { genreLink, Music, MusicAlbumPage, ownWay, tabStripScroll } from './Music'
+import { genreLink, Music, MusicAlbumPage, MusicArtistPage, ownWay, tabStripScroll } from './Music'
 
 const S = { token: 't', userId: 'u', userName: 'drew', isAdmin: false, profileId: 'p', profileName: 'Drew', profileHasAvatar: false, profileAvatarKey: '' }
 const song = (id: string, over: Partial<MusicTrack> = {}): MusicTrack => ({
@@ -29,6 +29,10 @@ let asked: string[]
 let genres: { name: string; trackCount: number; albumCount: number }[]
 /** How many albums and artists the stand-in server holds (0: the one of each it has otherwise). */
 let many: number
+/** Paths the stand-in server answers 404 for (what was there and is gone). */
+let gone: string[]
+/** When set, the answers to the lists are held back until let go (to look at a page while it loads). */
+let held: ((release: () => void) => void) | null
 let host: HTMLDivElement
 let root: Root
 let where = ''
@@ -58,6 +62,7 @@ const open = async (at: string) => {
         <Routes>
           <Route path="/music" element={<Music />} />
           <Route path="/music/album/:id" element={<MusicAlbumPage />} />
+          <Route path="/music/artist/:id" element={<MusicArtistPage />} />
           <Route path="*" element={<p>elsewhere</p>} />
         </Routes>
       </MemoryRouter>,
@@ -69,6 +74,8 @@ const open = async (at: string) => {
 beforeEach(() => {
   asked = []
   many = 0
+  held = null
+  gone = []
   genres = [
     { name: 'Indie', trackCount: 3, albumCount: 1 },
     { name: 'Rock', trackCount: 40, albumCount: 5 },
@@ -99,7 +106,14 @@ beforeEach(() => {
       else if (path === '/v1/music/albums/many') body = { album: album('many', { genres: ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8'] }), tracks: [song('a')] }
       else if (path === '/v1/music/albums/al1') body = { album: album('al1', { genres: ['Rock', 'Indie Pop'] }), tracks: [song('a')] }
       else if (path === '/v1/music/artists') body = { artists: [{ id: 'ar', name: 'Someone', trackCount: 2, albumCount: 1, favorite: false }], total: 1 }
-      return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+      if (path === '/v1/music/artists/ar1') body = { artist: { id: 'ar1', name: 'Someone', trackCount: 1, albumCount: 0, favorite: false }, tracks: [song('a')], albums: [] }
+      const answer = () =>
+        gone.includes(path)
+          ? new Response('{"error":"not found"}', { status: 404, headers: { 'Content-Type': 'application/json' } })
+          : new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      const lists = path === '/v1/music/tracks' || path === '/v1/music/albums' || path === '/v1/music/artists'
+      const hold = lists ? held : null
+      return hold ? new Promise<Response>((resolve) => hold(() => resolve(answer()))) : Promise.resolve(answer())
     }),
   )
   session.set(S)
@@ -201,6 +215,102 @@ describe('a library with more albums and artists than one request lists', () => 
     await open('/music?tab=artists')
     expect($$('.music__count')[0].textContent).toBe('1,001 artists')
     expect(asked.filter((u) => u.startsWith('/v1/music/artists?')).map((u) => query(u).offset)).toEqual(['0', '1000'])
+  })
+})
+
+describe('an album and an artist on their own pages', () => {
+  it('an album that was shown and is gone since says so, instead of going on being shown', async () => {
+    await open('/music/album/al1')
+    expect($$('.mhero__title')[0].textContent).toBe('Album al1')
+    gone = ['/v1/music/albums/al1']
+    await act(async () => clearAsyncCache()) // come back to: the page reads again
+    await settle()
+    expect($$('.mhero__title').length).toBe(0)
+    expect(host.textContent).toContain('This album is not in the library')
+    expect(host.textContent).not.toContain('could not be opened')
+  })
+
+  it('an artist that is not there says so', async () => {
+    gone = ['/v1/music/artists/nobody']
+    await open('/music/artist/nobody')
+    expect(host.textContent).toContain('This artist is not in the library')
+  })
+
+  it("an artist's own page offers the radio in its menu, as the artist's tile does", async () => {
+    await open('/music/artist/ar1')
+    expect($$('.mhero__title')[0].textContent).toBe('Someone')
+    const more = $$('.mhero button[aria-haspopup="menu"]')[0]
+    await click(more)
+    await settle()
+    const items = $$('[role="menuitem"]').map((b) => b.textContent!.trim())
+    expect(items).toContain('Start radio')
+    await click($$('[role="menuitem"]').find((b) => b.textContent!.trim() === 'Start radio'))
+    await settle()
+    expect(query(lastAsk('/v1/music/radio'))).toMatchObject({ artist: 'ar1' })
+  })
+})
+
+describe('a tab opened from another', () => {
+  const tabButton = (name: string) => $$('.mtabs button').find((b) => b.textContent === name) ?? null
+
+  it('opens as itself: the order chosen for the songs is not the artists\' or the albums\'', async () => {
+    await open('/music?tab=songs')
+    await choose($$('.music__sort')[0] as HTMLSelectElement, 'plays')
+    await click($$('.music__dir')[0])
+    await settle()
+    expect(where).toBe('/music?tab=songs&sort=plays&dir=asc')
+    await click(tabButton('Artists'))
+    await settle()
+    expect(where).toBe('/music?tab=artists')
+    expect(query(lastAsk('/v1/music/artists'))).toMatchObject({ sort: 'name' })
+    expect(query(lastAsk('/v1/music/artists')).dir).toBeUndefined()
+    await click(tabButton('Albums'))
+    await settle()
+    expect(where).toBe('/music?tab=albums')
+    expect(query(lastAsk('/v1/music/albums'))).toMatchObject({ sort: 'artist' })
+  })
+
+  it('"Genres" is the list of genres, pressed on a genre\'s page or come back to from another tab', async () => {
+    await open('/music?tab=genres&genre=Rock')
+    expect($$('.mgenrehead h2')[0].textContent).toBe('Rock')
+    await click(tabButton('Genres'))
+    await settle()
+    expect(where).toBe('/music?tab=genres')
+    expect($$('.mgenre').length).toBe(3)
+    await click($$('.mgenre')[0])
+    await settle()
+    await click(tabButton('Songs'))
+    await settle()
+    expect(where).toBe('/music?tab=songs')
+    await click(tabButton('Genres'))
+    await settle()
+    expect(where).toBe('/music?tab=genres')
+    expect($$('.mgenre').length).toBe(3)
+  })
+})
+
+describe('the controls of a list\'s order', () => {
+  it('stay where they are while the order asked for loads: the one just used is still under the keyboard', async () => {
+    for (const tab of ['songs', 'albums', 'artists']) {
+      await act(async () => root.unmount())
+      root = createRoot(host)
+      await open('/music?tab=' + tab)
+      const sort = $$('.music__sort')[0] as HTMLSelectElement
+      const turn = $$('.music__dir')[0]
+      turn.focus()
+      // The answer to the next order is held back: the list is loading.
+      let go = () => {}
+      held = (release) => { go = release }
+      await click(turn)
+      expect($$('.music__dir')[0], tab + ': the button while its list loads').toBe(turn)
+      expect($$('.music__sort')[0]).toBe(sort)
+      expect(document.activeElement).toBe(turn)
+      held = null
+      await act(async () => go())
+      await settle()
+      expect($$('.music__dir')[0], tab + ': the button once its list is there').toBe(turn)
+      expect(document.activeElement).toBe(turn)
+    }
   })
 })
 

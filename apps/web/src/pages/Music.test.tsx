@@ -47,6 +47,8 @@ let server: {
   liked: MusicTrack[] | null
   /** A server with no music at all. */
   noMusic: boolean
+  /** ... whose music folder is being read right now. */
+  scanning: boolean
   artists: { id: string; name: string; trackCount: number; albumCount: number; favorite: boolean }[]
   /** The library's change counter, as the lists state it. */
   version: number
@@ -62,7 +64,7 @@ const listed = () => server.playlists.map((p) => ({ id: p.id, name: p.name, trac
 function answer(method: string, url: string, body: unknown): { status: number; body: unknown } {
   const path = url.split('?')[0]
   const one = /^\/v1\/music\/playlists\/([^/]+)(\/[a-z]+)?$/.exec(path)
-  if (path === '/v1/music' && server.noMusic) return { status: 200, body: { counts: { tracks: 0, albums: 0, artists: 0 }, scanning: false } }
+  if (path === '/v1/music' && server.noMusic) return { status: 200, body: { counts: { tracks: 0, albums: 0, artists: 0 }, scanning: server.scanning } }
   if (path === '/v1/music')
     return {
       status: 200,
@@ -177,6 +179,7 @@ beforeEach(() => {
     albums: [],
     liked: null,
     noMusic: false,
+    scanning: false,
     artists: [],
     version: 1,
     calls: [],
@@ -473,13 +476,45 @@ describe('a playlist', () => {
   })
 
   it('is deleted only by a second press, and goes back to the playlists', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000_000)
     await open('/music/playlist/pl1')
     await click(button('Delete'))
     expect(server.calls.some((c) => c.method === 'DELETE')).toBe(false)
+    clock.mockReturnValue(1_000_000 + 700)
     await click(button('Delete it for good'))
     await settle()
     expect(server.calls.some((c) => c.method === 'DELETE' && c.url === '/v1/music/playlists/pl1')).toBe(true)
     expect(where).toBe('/music?tab=playlists')
+    expect(toast.text()).toBe('Deleted Morning')
+  })
+
+  it('is not deleted by a double-click: the second press of it lands on the question, too soon to be an answer', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000_000)
+    await open('/music/playlist/pl1')
+    await click(button('Delete'))
+    clock.mockReturnValue(1_000_000 + 150) // the second press of a double-click
+    await click(button('Delete it for good'))
+    await settle()
+    expect(server.calls.some((c) => c.method === 'DELETE')).toBe(false)
+    expect(where).toBe('/music/playlist/pl1')
+    expect(button('Delete it for good')).not.toBeNull() // still asked: a press in earnest answers it
+  })
+
+  it('is deleted once, however often the answer is pressed before the server has answered', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000_000)
+    await open('/music/playlist/pl1')
+    await click(button('Delete'))
+    clock.mockReturnValue(1_000_000 + 700)
+    let go = () => {}
+    server.hold = (release) => { go = release }
+    await click(button('Delete it for good'))
+    await click(button('Delete it for good'))
+    await click(button('Delete it for good'))
+    expect((button('Delete it for good') as HTMLButtonElement).disabled).toBe(true)
+    server.hold = null
+    await act(async () => go())
+    await settle()
+    expect(server.calls.filter((c) => c.method === 'DELETE').length).toBe(1)
     expect(toast.text()).toBe('Deleted Morning')
   })
 
@@ -522,7 +557,26 @@ describe('a playlist', () => {
 
   it('says so when it is not there (another profile\'s, or deleted)', async () => {
     await open('/music/playlist/nope')
+    expect(host.textContent).toContain('This playlist is not in the library')
+    expect($('.mempty a')!.getAttribute('href')).toBe('/music')
+  })
+
+  it('says it could not be opened, with a way to try again, when the server could not be asked', async () => {
+    server.refuse = (method, url) => method === 'GET' && url.startsWith('/v1/music/playlists/pl1')
+    await open('/music/playlist/pl1')
     expect(host.textContent).toContain('This playlist could not be opened')
+    expect(host.textContent).not.toContain('is not in the library')
+  })
+
+  it('is gone from its page when it was deleted elsewhere since the page was last shown', async () => {
+    await open('/music/playlist/pl1')
+    expect($('.mhero__title')!.textContent).toBe('Morning')
+    // Deleted on another device; the page is come back to and reads again.
+    server.playlists = []
+    await act(async () => clearAsyncCache())
+    await settle()
+    expect($('.mhero__title')).toBeNull()
+    expect(host.textContent).toContain('This playlist is not in the library')
   })
 })
 
@@ -651,5 +705,102 @@ describe("a song's own address", () => {
     expect(toast.text()).toBe('That song is not in the library')
     expect(where).toBe('/music')
     expect(opened).toBe(0)
+  })
+
+  it('keeps the address when the server could not be asked: that is not "not in the library"', async () => {
+    // The tab is reloaded with "now playing" open while the server restarts.
+    server.refuse = (method, url) => method === 'GET' && url === '/v1/music/tracks/x'
+    toast.show('nothing said yet')
+    await open('/music/song/x')
+    await settle()
+    expect(toast.text()).toBe('nothing said yet')
+    expect(where).toBe('/music/song/x')
+    expect(opened).toBe(0)
+  })
+})
+
+describe('the first screen, kept up', () => {
+  const homeAsks = () => server.calls.filter((c) => c.url === '/v1/music').length
+  const tabButton = (name: string) => $$('.mtabs button').find((b) => b.textContent === name) ?? null
+
+  it('reads its rows again when the Home tab is come back to', async () => {
+    await open('/music')
+    const first = homeAsks()
+    await click(tabButton('Songs'))
+    await settle()
+    expect(homeAsks()).toBe(first) // not for another tab
+    await click(tabButton('Home'))
+    await settle()
+    expect(homeAsks()).toBe(first + 1)
+  })
+
+  it('asks again by itself while an empty library is being read, and stops when songs are there', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      server.noMusic = true
+      server.scanning = true
+      await open('/music')
+      expect($('.mempty__title')!.textContent).toBe('Reading the music folder…')
+      const first = homeAsks()
+      await act(async () => { vi.advanceTimersByTime(3100) })
+      await settle()
+      expect(homeAsks()).toBe(first + 1)
+      // The songs have been read: the library is shown, and nothing more is asked by the clock.
+      server.noMusic = false
+      await act(async () => { vi.advanceTimersByTime(3100) })
+      await settle()
+      expect($('.mempty__title')?.textContent).not.toBe('Reading the music folder…')
+      const then = homeAsks()
+      await act(async () => { vi.advanceTimersByTime(20_000) })
+      await settle()
+      expect(homeAsks()).toBe(then)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not ask by the clock for an empty library nobody is reading', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      server.noMusic = true
+      await open('/music')
+      const first = homeAsks()
+      await act(async () => { vi.advanceTimersByTime(20_000) })
+      await settle()
+      expect(homeAsks()).toBe(first)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('the search box', () => {
+  it('keeps a letter typed just as its search goes into the address', async () => {
+    await open('/music')
+    const input = $('.music__search input') as HTMLInputElement
+    const typeIn = (text: string) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    await act(async () => { typeIn('be') })
+    // A quarter of a second on the address is told "be"; before the page has drawn that, the next key lands.
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 260))
+      typeIn('bea')
+    })
+    await settle()
+    await act(async () => { await new Promise((r) => setTimeout(r, 400)) })
+    await settle()
+    expect(($('.music__search input') as HTMLInputElement).value).toBe('bea')
+    expect(where).toBe('/music?q=bea')
+  })
+
+  it('takes the address\'s search when the address was changed by other means', async () => {
+    await open('/music?q=first')
+    expect(($('.music__search input') as HTMLInputElement).value).toBe('first')
+    await act(async () => root.render(<MemoryRouter initialEntries={['/music?q=first']}><Where /><Go to="/music?q=second" /><Routes><Route path="/music" element={<Music />} /></Routes></MemoryRouter>))
+    await settle()
+    expect(where).toBe('/music?q=second')
+    expect(($('.music__search input') as HTMLInputElement).value).toBe('second')
   })
 })
