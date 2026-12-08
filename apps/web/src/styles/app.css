@@ -1386,6 +1386,9 @@ button.setup__back:hover { background: rgba(255,255,255,0.08); }
 .np-card__top { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 20px; padding: 16px; }
 .np-card__art { position: relative; aspect-ratio: 16 / 9; border-radius: var(--radius-thumb); overflow: hidden; background: var(--skeleton-a); align-self: start; }
 .np-card__art img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* A song's cover is square: shown whole, as wide as a film's picture is tall, with the same box around it (the cards stay in line). */
+.np-card__art--cover { background: #0e0e13; }
+.np-card__art--cover img { position: absolute; inset: 0; margin: auto; width: auto; height: 100%; aspect-ratio: 1; object-fit: cover; }
 .np-card--paused .np-card__art img { filter: saturate(0.55) brightness(0.7); }
 .np-card__noart { position: absolute; inset: 0; display: grid; place-items: center; padding: 12px; text-align: center; font-size: 13px; line-height: 18px; color: var(--muted); }
 .np-card__art .progress { height: 4px; }

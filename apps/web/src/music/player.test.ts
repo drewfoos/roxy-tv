@@ -542,7 +542,8 @@ describe('reports of a listen', () => {
       'fetch',
       vi.fn((url: string, init?: { method?: string; body?: string }) => {
         calls.push({ method: init?.method ?? 'GET', url })
-        if (init?.body) bodies.push(init.body)
+        // (The reports of a listen only: the player also says what it is doing, for "Now playing".)
+        if (init?.body && url.endsWith('/played')) bodies.push(init.body)
         if (!up) return Promise.reject(new TypeError('Failed to fetch'))
         return Promise.resolve({ ok: true, status: 200, headers: { get: () => 'application/json' }, text: async () => '{"playCount":1,"counted":true}' })
       }),

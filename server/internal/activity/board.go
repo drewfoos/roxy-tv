@@ -22,6 +22,7 @@ const (
 	Direct    = "direct"    // the file as it is, by byte range
 	Remux     = "remux"     // video copied into a new container, audio copied or converted
 	Transcode = "transcode" // video re-encoded
+	Convert   = "convert"   // a song sent in another format than its file's (music only)
 )
 
 const (
@@ -39,6 +40,9 @@ const (
 
 // Report is what a player says about itself.
 type Report struct {
+	// Music: the item is a song. A device has a session for what it watches and one for
+	// what it listens to: a film left paused in one tab is not ended by music in another.
+	Music   bool
 	UserID  string
 	ScopeID string // the profile; "" leaves the session's as it was
 	ItemID  string
@@ -65,6 +69,8 @@ type Stream struct {
 	AudioIndex int `json:"-"`
 	// Web: made for a browser (one audio track, converted unless browsers decode it).
 	Web bool `json:"-"`
+	// Format: what a song is converted to ("opus", "mp3"); "" for a file sent as it is.
+	Format string `json:"-"`
 	// Transcodes: the height and video bitrate asked for (0 = the source's) and the encoder.
 	MaxHeight int    `json:"-"`
 	BitrateK  int    `json:"-"`
@@ -78,6 +84,7 @@ type Stream struct {
 
 // Session is one device playing one item.
 type Session struct {
+	Music      bool // a song (Report.Music)
 	DeviceID   string
 	UserID     string
 	ScopeID    string
@@ -103,7 +110,7 @@ type session struct {
 // Board holds the sessions and streams.
 type Board struct {
 	mu       sync.Mutex
-	sessions map[string]*session // by device
+	sessions map[string]*session // by device and kind (sessionKey)
 	streams  map[string]*Stream  // by device + item
 	now      func() time.Time
 }
@@ -114,8 +121,21 @@ func New() *Board {
 
 func streamKey(deviceID, itemID string) string { return deviceID + "\x00" + itemID }
 
-// Report records where a player is. A device plays one thing at a time: a report for
-// another item replaces the session.
+// sessionKey names a device's session of one kind: what it watches, or what it listens to.
+func sessionKey(deviceID string, music bool) string {
+	if music {
+		return deviceID + "\x00music"
+	}
+	return deviceID
+}
+
+// kinds lists both of a device's session keys.
+func kinds(deviceID string) [2]string {
+	return [2]string{sessionKey(deviceID, false), sessionKey(deviceID, true)}
+}
+
+// Report records where a player is. A device plays one thing of a kind at a time: a report
+// for another film replaces the session of the film, one for another song that of the song.
 func (b *Board) Report(deviceID string, r Report) {
 	if b == nil || deviceID == "" || r.ItemID == "" {
 		return
@@ -123,10 +143,11 @@ func (b *Board) Report(deviceID string, r Report) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.now()
-	s := b.sessions[deviceID]
+	key := sessionKey(deviceID, r.Music)
+	s := b.sessions[key]
 	if s == nil || s.ItemID != r.ItemID || b.gone(s, now) {
-		s = &session{Session: Session{DeviceID: deviceID, ItemID: r.ItemID, StartedAt: now}}
-		b.sessions[deviceID] = s
+		s = &session{Session: Session{Music: r.Music, DeviceID: deviceID, ItemID: r.ItemID, StartedAt: now}}
+		b.sessions[key] = s
 	}
 	s.UserID = r.UserID
 	if r.ScopeID != "" {
@@ -159,12 +180,14 @@ func (b *Board) SetState(deviceID, itemID string, paused bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.now()
-	if s := b.sessions[deviceID]; s != nil && s.ItemID == itemID && !b.gone(s, now) {
-		s.Paused, s.saidPaused, s.ReportedAt = paused, true, now
+	for _, key := range kinds(deviceID) {
+		if s := b.sessions[key]; s != nil && s.ItemID == itemID && !b.gone(s, now) {
+			s.Paused, s.saidPaused, s.ReportedAt = paused, true, now
+		}
 	}
 }
 
-// Stop ends a device's session: the player closed. itemID "" ends whatever it plays; a
+// Stop ends a device's session: the player closed. itemID "" ends whatever it watches; a
 // stop for an item the device has already moved on from is ignored.
 func (b *Board) Stop(deviceID, itemID string) {
 	if b == nil {
@@ -172,9 +195,25 @@ func (b *Board) Stop(deviceID, itemID string) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if s := b.sessions[deviceID]; s != nil && (itemID == "" || s.ItemID == itemID) {
-		delete(b.sessions, deviceID)
+	if itemID == "" {
+		delete(b.sessions, sessionKey(deviceID, false))
+		return
 	}
+	for _, key := range kinds(deviceID) {
+		if s := b.sessions[key]; s != nil && s.ItemID == itemID {
+			delete(b.sessions, key)
+		}
+	}
+}
+
+// StopMusic ends whatever a device listens to (its queue was emptied, its page closed).
+func (b *Board) StopMusic(deviceID string) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.sessions, sessionKey(deviceID, true))
 }
 
 // Forget drops everything about a device (it was signed out).
@@ -184,7 +223,9 @@ func (b *Board) Forget(deviceID string) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	delete(b.sessions, deviceID)
+	for _, key := range kinds(deviceID) {
+		delete(b.sessions, key)
+	}
 	for k := range b.streams {
 		if len(k) > len(deviceID) && k[:len(deviceID)+1] == deviceID+"\x00" {
 			delete(b.streams, k)
@@ -223,7 +264,7 @@ func (b *Board) Opened(deviceID string, st Stream) (done func()) {
 }
 
 func sameStream(a, b *Stream) bool {
-	return a.Method == b.Method && a.SourceID == b.SourceID && a.AudioIndex == b.AudioIndex && a.Web == b.Web && a.MaxHeight == b.MaxHeight && a.BitrateK == b.BitrateK && a.Encoder == b.Encoder
+	return a.Method == b.Method && a.SourceID == b.SourceID && a.AudioIndex == b.AudioIndex && a.Web == b.Web && a.MaxHeight == b.MaxHeight && a.BitrateK == b.BitrateK && a.Encoder == b.Encoder && a.Format == b.Format
 }
 
 // gone: the session has been quiet too long to list.
@@ -253,9 +294,9 @@ func (b *Board) List() []Session {
 	defer b.mu.Unlock()
 	now := b.now()
 	out := []Session{}
-	for id, s := range b.sessions {
+	for key, s := range b.sessions {
 		if b.gone(s, now) {
-			delete(b.sessions, id)
+			delete(b.sessions, key)
 			continue
 		}
 		v := s.Session
@@ -263,7 +304,7 @@ func (b *Board) List() []Session {
 		if !v.Paused && now.Sub(s.ReportedAt) > PlayingFor {
 			v.Paused = true
 		}
-		if st := b.streams[streamKey(id, s.ItemID)]; st != nil && (s.SourceID == "" || st.SourceID == s.SourceID) {
+		if st := b.streams[streamKey(s.DeviceID, s.ItemID)]; st != nil && (s.SourceID == "" || st.SourceID == s.SourceID) {
 			c := *st
 			v.Stream = &c
 		}
@@ -276,7 +317,10 @@ func (b *Board) List() []Session {
 		if !out[i].StartedAt.Equal(out[j].StartedAt) {
 			return out[i].StartedAt.After(out[j].StartedAt)
 		}
-		return out[i].DeviceID < out[j].DeviceID
+		if out[i].DeviceID != out[j].DeviceID {
+			return out[i].DeviceID < out[j].DeviceID
+		}
+		return !out[i].Music && out[j].Music
 	})
 	return out
 }

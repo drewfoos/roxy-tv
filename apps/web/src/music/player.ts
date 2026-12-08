@@ -7,6 +7,7 @@ import { connection } from '../api/connection'
 import { Engine, type EngineEvent, type EngineTrack } from './engine'
 import { musicPrefs } from './prefs'
 import { append, emptyQueue, heardEnough, insertNext, moveItem, nextIndex, previousIndex, removeAt, replaceTrack, setShuffle, startQueue, type Queue, type Repeat } from './queue'
+import { makePresence } from './presence'
 import { chooseStream, inAlbumRun, levelGain, runsOn, type Stream } from './stream'
 
 export interface PlayerState {
@@ -825,7 +826,21 @@ session.subscribe(() => {
   mediaTrack(null)
 })
 
-if (typeof window !== 'undefined') window.addEventListener('pagehide', () => saveNow())
+// The owner's "Now playing" page hears what this player does (presence.ts has the rule).
+// Told behind everything else: a message that does not arrive costs the listener nothing.
+const presence = makePresence((trackId, said, positionMs, last) => {
+  if (!session.get()) return
+  void music.playing(trackId, said, positionMs, last).catch(() => {})
+})
+const tellPresence = () => presence.look({ id: currentTrack()?.id ?? null, playing: state.playing, positionMs: Math.round(progress.position * 1000) })
+stateListeners.add(tellPresence)
+progressListeners.add(tellPresence)
+
+if (typeof window !== 'undefined')
+  window.addEventListener('pagehide', () => {
+    saveNow()
+    presence.leave()
+  })
 
 /** For tests: the player as a page that was just opened has it. */
 export function resetPlayerForTests() {
@@ -844,4 +859,5 @@ export function resetPlayerForTests() {
   owner = session.get()?.profileId ?? null
   state = fresh()
   progress = { position: 0, duration: 0 }
+  presence.reset()
 }
