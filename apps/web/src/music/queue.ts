@@ -53,7 +53,10 @@ export function setShuffle(q: Queue, on: boolean, random: Random = Math.random):
   }
   if (!q.unshuffled) return q
   const current = q.tracks[q.index]
-  const at = q.unshuffled.findIndex((t) => t.id === current.id)
+  // The same copy of the song: a song can be in a queue twice, and "the first one of
+  // that name" put the player back on the first copy, with what lay between to be
+  // played again.
+  const at = nthIndex(q.unshuffled, current.id, copyAt(q.tracks, q.index))
   // The queue was edited while shuffled (songs added or removed): the order from before
   // no longer says where everything goes, so the order as it is now stays.
   if (at < 0 || q.unshuffled.length !== q.tracks.length) return { ...q, unshuffled: null }
@@ -102,15 +105,34 @@ export function removeAt(q: Queue, at: number): { queue: Queue; changed: boolean
   if (at < 0 || at >= q.tracks.length) return { queue: q, changed: false }
   const gone = q.tracks[at]
   const tracks = q.tracks.filter((_, i) => i !== at)
-  const unshuffled = q.unshuffled ? withoutOne(q.unshuffled, gone.id) : null
+  const unshuffled = q.unshuffled ? withoutOne(q.unshuffled, gone.id, copyAt(q.tracks, at)) : null
   if (!tracks.length) return { queue: emptyQueue, changed: true }
   if (at < q.index) return { queue: { tracks, index: q.index - 1, unshuffled }, changed: false }
   if (at > q.index) return { queue: { tracks, index: q.index, unshuffled }, changed: false }
   return { queue: { tracks, index: Math.min(q.index, tracks.length - 1), unshuffled }, changed: true }
 }
 
-function withoutOne(list: MusicTrack[], id: string): MusicTrack[] {
-  const at = list.findIndex((t) => t.id === id)
+/** Which copy of its song the entry at `index` is: 1 for the first in the list, 2 for the second. */
+function copyAt(list: MusicTrack[], index: number): number {
+  let n = 0
+  for (let i = 0; i <= index; i++) if (list[i].id === list[index].id) n++
+  return n
+}
+
+/** Where the `copy`-th entry of a song is (the last one there is, when there are fewer); -1 for none. */
+function nthIndex(list: MusicTrack[], id: string, copy: number): number {
+  let at = -1
+  for (let i = 0, n = 0; i < list.length && n < copy; i++) {
+    if (list[i].id === id) {
+      at = i
+      n++
+    }
+  }
+  return at
+}
+
+function withoutOne(list: MusicTrack[], id: string, copy = 1): MusicTrack[] {
+  const at = nthIndex(list, id, copy)
   return at < 0 ? list : list.filter((_, i) => i !== at)
 }
 

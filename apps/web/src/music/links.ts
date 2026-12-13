@@ -11,6 +11,42 @@ export function isSongPath(path: string): boolean {
   return path.startsWith('/music/song/')
 }
 
+// While "now playing" is open the address bar holds the song's address in place of the
+// page's (MusicBar does that to the browser's own entry for the page). The entry can be
+// left while it holds it: by a link followed from the panel, by Back. What it was lent is
+// then given back before a new entry is made (MusicBar), and an entry come back to by
+// Back or Forward that still holds a song's address is known here as the page it is
+// (MusicSongPage shows that page). Kept by the router's own name for the entry.
+const lent = new Map<string, string>()
+
+function entryKey(): string | undefined {
+  return (window.history.state as { key?: string } | null)?.key
+}
+
+/** The entry in view now holds a song's address; `page` is the address that is its own. */
+export function addressLent(page: string): void {
+  const key = entryKey()
+  if (key) lent.set(key, page)
+}
+
+/** The entry in view has its own address again. */
+export function addressReturned(): void {
+  const key = entryKey()
+  if (key) lent.delete(key)
+}
+
+/** The page whose entry this is, when the entry in view was lent a song's address and still holds it. */
+export function ownAddress(): string | undefined {
+  const key = entryKey()
+  if (!key || !isSongPath(window.location.pathname)) return undefined
+  return lent.get(key)
+}
+
+/** For tests: no entry holds a lent address. */
+export function forgetLentAddresses(): void {
+  lent.clear()
+}
+
 /** The whole address of a song, to hand to somebody. */
 export function songLink(id: string, origin: string = window.location.origin): string {
   return origin + songPath(id)

@@ -19,7 +19,7 @@ import { inAlbumRun, levelGain } from './stream'
 import { toast } from './toast'
 import { usePlayer, useProgress } from './usePlayer'
 import { usePrefs } from './usePrefs'
-import { isSongPath, onOpenNowPlaying, songPath } from './links'
+import { addressLent, addressReturned, isSongPath, onOpenNowPlaying, songPath } from './links'
 import { animates } from './motion'
 import { VisualizerPanel } from './Visualizer'
 import { eqFact, eqName, EqSettings } from './EqPanel'
@@ -98,6 +98,7 @@ export function MusicBar() {
       if (under.current == null) under.current = window.location.pathname + window.location.search + window.location.hash
       const want = songPath(songId)
       if (window.location.pathname !== want) window.history.replaceState(window.history.state, '', want)
+      if (!isSongPath(under.current)) addressLent(under.current)
       return
     }
     const was = under.current
@@ -105,8 +106,33 @@ export function MusicBar() {
     if (was == null || !isSongPath(window.location.pathname)) return // never opened, or a link was followed: the address is another page's already
     // Arrived by a song's link: there is no page "under" it to go back to but the music home.
     if (isSongPath(was)) navigate('/music', { replace: true })
-    else window.history.replaceState(window.history.state, '', was)
+    else {
+      window.history.replaceState(window.history.state, '', was)
+      addressReturned()
+    }
   }, [open, songId]) // eslint-disable-line react-hooks/exhaustive-deps
+  // The address is lent to the browser's entry for the page. A link followed from "now
+  // playing" (the artist's name, "Go to album") makes a new entry and leaves that one
+  // behind: holding the song's address still, so Back led to the song's page, not to the
+  // page that had been left, which was gone from the history. The entry is given its own
+  // address back before anything new is put after it.
+  useEffect(() => {
+    if (open !== 'now') return
+    const history = window.history
+    const push = history.pushState
+    history.pushState = function (...args: Parameters<History['pushState']>) {
+      const was = under.current
+      if (was != null && !isSongPath(was) && isSongPath(window.location.pathname)) {
+        under.current = null
+        history.replaceState(history.state, '', was)
+        addressReturned()
+      }
+      return push.apply(history, args)
+    }
+    return () => {
+      history.pushState = push
+    }
+  }, [open])
   // The bar going away with "now playing" open (the queue was cleared from inside it) is
   // a closing too: the address was left on the song that was no longer anywhere.
   useEffect(

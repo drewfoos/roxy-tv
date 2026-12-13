@@ -78,6 +78,18 @@ function setProgress(next: Progress) {
   progressListeners.forEach((l) => l())
 }
 
+/**
+ * A new song is in the player: its place is put in hand first (who is told of the song
+ * must not read the last song's place) and whoever follows the place is told after.
+ * (`progress = p; setProgress(p)` told nobody: the new place was "the one in hand".)
+ */
+function songProgress(next: Progress) {
+  progress = next
+}
+function tellProgress() {
+  progressListeners.forEach((l) => l())
+}
+
 export function currentTrack(s: PlayerState = state): MusicTrack | null {
   return s.queue.index >= 0 ? (s.queue.tracks[s.queue.index] ?? null) : null
 }
@@ -90,8 +102,23 @@ let counted = false
 let failures = 0
 /** The song in the player failed and the player stopped on it: it has to be loaded again before it can play (see toggle). */
 let broken = false
-/** Songs whose conversion failed here: asked for as the file itself from then on (see onError). */
-const plainOnly = new Set<string>()
+/**
+ * Songs whose conversion failed here, and when: asked for as the file itself for a while
+ * (see onError). A while, not the rest of the visit: a conversion is also refused when too
+ * many were asked for at once (skipping fast through a queue), and one such refusal pinned
+ * the song to its full file for as long as the page stayed open, against "data saver".
+ */
+const plainOnly = new Map<string, number>()
+const PLAIN_ONLY_MS = 10 * 60 * 1000
+const isPlainOnly = (id: string) => Date.now() - (plainOnly.get(id) ?? -Infinity) < PLAIN_ONLY_MS
+/**
+ * The song that was in the player, and where, when songs began to fail: if it turns out
+ * that the server is not answering (not the song's doing at all), the player goes back to
+ * it and waits there (see serverAway).
+ */
+let stalled: { index: number; id: string; position: number; playing: boolean } | null = null
+/** Waiting on `stalled` for the server to answer again: it is played on from there then. */
+let resumeWhenBack = false
 /**
  * The profile (its storage key) whose kept queue has been brought back, or was found to
  * be none: from then on an empty queue is the listener's doing and may be written down.
@@ -114,7 +141,7 @@ function engineTrack(index: number): { track: EngineTrack; stream: Stream } | nu
   const t = state.queue.tracks[index]
   if (!t) return null
   const prefs = musicPrefs.get()
-  const stream = chooseStream(t, plainOnly.has(t.id) ? 'original' : prefs.quality)
+  const stream = chooseStream(t, isPlainOnly(t.id) ? 'original' : prefs.quality)
   return {
     stream,
     track: {
@@ -136,6 +163,7 @@ function onEngine(e: EngineEvent) {
       break
     case 'playing':
       failures = 0
+      stalled = null
       if (state.waiting) set({ waiting: false })
       mediaState()
       break
@@ -229,9 +257,9 @@ function onAdvanced(e: { playing: boolean } = { playing: true }) {
   const made = engineTrack(index)
   // The new song's own place is in hand before anybody is told of the new song: who
   // hears of it (the owner's "Now playing" page) was told it stood where the last ended.
-  progress = { position: engine.position(), duration: engine.duration() }
+  songProgress({ position: engine.position(), duration: engine.duration() })
   set({ queue: { ...state.queue, index }, playing: e.playing, waiting: false, stream: made?.stream ?? null })
-  setProgress(progress)
+  tellProgress()
   const track = currentTrack()
   if (track) mediaTrack(track)
   saveNow()
@@ -253,13 +281,29 @@ function onError() {
   // A conversion that fails is the conversion's doing as a rule (the server says so of a
   // file it cannot convert, and a full queue answers the same way to a player): the file
   // itself is tried once before the song is given up. It was skipped as unplayable.
-  if (track && state.stream?.converted && !plainOnly.has(track.id)) {
-    plainOnly.add(track.id)
+  if (track && state.stream?.converted && !isPlainOnly(track.id)) {
+    plainOnly.set(track.id, Date.now())
     if (chooseStream(track, 'original').url !== state.stream.url) {
+      // The same play goes on, from where it was (loaded as a new one, a long song that
+      // had been counted was counted a second time four minutes on).
+      const was = counted
       load(state.queue.index, state.playing, progress.position)
+      counted = was
       return
     }
   }
+  // The song, or the server? A server that is not answering (it is being restarted) fails
+  // this song and every one after it: the player ran through three and stopped on the
+  // third, at its start. Where it is known already, nothing is skipped; where it is not,
+  // the server is asked, and if it does not answer the player goes back to where it was.
+  if (track && failures === 0) stalled = { index: state.queue.index, id: track.id, position: progress.position, playing: state.playing }
+  if (connection.get() !== 'ok') {
+    serverAway()
+    return
+  }
+  void connection.check().then((up) => {
+    if (!up) serverAway()
+  })
   failures++
   set({ waiting: false })
   showError(track ? `"${track.title}" could not be played.` : 'That song could not be played.')
@@ -278,6 +322,35 @@ function onError() {
   broken = true
 }
 
+/**
+ * The server is not answering, so no song can be loaded: the player stays on the song it
+ * was playing when the failing began, at its place, and plays on from there by itself
+ * when the server answers again (if it was playing).
+ */
+function serverAway() {
+  const at = stalled
+  if (!at || state.queue.tracks[at.index]?.id !== at.id) return // the listener has changed the queue since
+  resumeWhenBack = resumeWhenBack || at.playing
+  failures = 0
+  clearTimeout(errorTimer)
+  prepared = null
+  engine.setNext(null)
+  engine.pause()
+  broken = true
+  songProgress({ position: at.position, duration: (state.queue.tracks[at.index]?.durationMs ?? 0) / 1000 })
+  set({ queue: { ...state.queue, index: at.index }, playing: false, waiting: false, error: 'The server is not answering. The music goes on when it is back.' })
+  tellProgress()
+  saveNow()
+}
+connection.onBack(() => {
+  const at = stalled
+  if (!resumeWhenBack || !at) return
+  resumeWhenBack = false
+  if (!broken || state.queue.index !== at.index || state.queue.tracks[at.index]?.id !== at.id) return
+  set({ error: null })
+  load(at.index, true, at.position)
+})
+
 /** Makes the song at `index` the current one, playing it when `play` is set. */
 function load(index: number, play: boolean, startAt = 0) {
   const made = engineTrack(index)
@@ -287,9 +360,9 @@ function load(index: number, play: boolean, startAt = 0) {
   prepared = null
   broken = false
   settledFor = storageKey()
-  progress = { position: startAt, duration: track.durationMs / 1000 }
+  songProgress({ position: startAt, duration: track.durationMs / 1000 })
   set({ queue: { ...state.queue, index }, playing: play, waiting: play, error: failures > 0 ? state.error : null, stream: made.stream })
-  setProgress(progress)
+  tellProgress()
   engine.setVolume(state.volume, state.muted)
   engine.load(made.track, play, startAt)
   mediaTrack(track)
@@ -504,15 +577,17 @@ applyEq()
 
 // A setting changed: levelling applies at once; another quality reloads the song where
 // it is (it is another stream).
-let streamPrefs = ''
+// (Begun with the settings as they are: begun with nothing, the first change of ANY
+// setting in a visit looked like a change of these, and threw the prepared song away.)
+const streamKey = () => [musicPrefs.get().quality, musicPrefs.get().levelling, musicPrefs.get().gapless].join('|')
+let streamPrefs = streamKey()
 musicPrefs.subscribe(() => {
   applyEq()
   // Only what decides which stream is asked for, how loud it plays and how it joins has
   // anything to do with the songs. Every setting came through here (the visualizer's
   // style, the waveform, the equalizer), and each time the song made ready to follow was
   // thrown away and fetched and decoded again: a gapless join lost to a visualizer.
-  const prefs = musicPrefs.get()
-  const now = [prefs.quality, prefs.levelling, prefs.gapless].join('|')
+  const now = streamKey()
   const changed = now !== streamPrefs
   streamPrefs = now
   if (!changed) return
@@ -546,7 +621,16 @@ const PLAY_TRIES = 5
 /** A listen is kept this long at most; the server dates an older one "now" anyway. */
 const PLAY_KEEP_MS = 30 * 24 * 3600 * 1000
 
+/**
+ * The listens of a profile that storage would not take (it is blocked, or full): held
+ * here, so that they are still sent. They were written, read back as "none", and no
+ * listen was ever sent from a browser that keeps nothing.
+ */
+const heldPlays = new Map<string, PendingPlay[]>()
+
 function pendingPlays(profile: string): PendingPlay[] {
+  const held = heldPlays.get(profile)
+  if (held) return held
   try {
     const v = JSON.parse(localStorage.getItem(playsKey(profile)) ?? '[]') as unknown
     if (!Array.isArray(v)) return []
@@ -561,8 +645,10 @@ function storePlays(profile: string, list: PendingPlay[]) {
   try {
     if (list.length) localStorage.setItem(playsKey(profile), JSON.stringify(list))
     else localStorage.removeItem(playsKey(profile))
+    heldPlays.delete(profile)
   } catch {
-    /* storage blocked: a listen whose report fails is then lost */
+    // Storage will not take it: kept here for as long as the page is open.
+    heldPlays.set(profile, list.slice(-200))
   }
 }
 
@@ -606,9 +692,11 @@ export async function sendPlays(): Promise<void> {
   try {
     // Each kept listen once a pass, and the ones counted while this pass ran too.
     const tried: PendingPlay[] = []
+    const failed: PendingPlay[] = []
+    let taken = false
     for (;;) {
       const play = pendingPlays(profile).find((p) => !tried.some((t) => same(t, p)))
-      if (!play) return
+      if (!play) break
       tried.push(play)
       let status = 200
       try {
@@ -619,10 +707,24 @@ export async function sendPlays(): Promise<void> {
       if (session.get()?.profileId !== profile) return
       const answer = playAnswer(status)
       if (answer === 'later') return
-      const rest = pendingPlays(profile)
-      if (answer === 'done' || (play.tries ?? 0) + 1 >= PLAY_TRIES) storePlays(profile, rest.filter((p) => !same(p, play)))
-      else storePlays(profile, rest.map((p) => (same(p, play) ? { ...p, tries: (p.tries ?? 0) + 1 } : p)))
+      if (answer === 'failed') {
+        failed.push(play)
+        continue
+      }
+      taken = true
+      storePlays(profile, pendingPlays(profile).filter((p) => !same(p, play)))
     }
+    // A report the server failed on is given up after a few passes, so that one it
+    // chokes on is not sent for ever. But only a pass in which the server took another
+    // report says that: with every report failing (a database that is locked for a
+    // while) it is the server, and five songs later all the kept listens were gone.
+    if (!taken || failed.length === 0) return
+    storePlays(
+      profile,
+      pendingPlays(profile)
+        .map((p) => (failed.some((f) => same(f, p)) ? { ...p, tries: (p.tries ?? 0) + 1 } : p))
+        .filter((p) => (p.tries ?? 0) < PLAY_TRIES),
+    )
   } finally {
     sending = false
   }
@@ -729,6 +831,23 @@ function saveNow(key: string | null = storageKey()) {
     }
     return
   }
+  // Only what was changed here is written. A tab that brought the queue back and was
+  // never touched has nothing to say: closed, it wrote the queue as it was when it
+  // opened over what the tab the music plays in had saved since, and the place was lost.
+  const json = snapshot()
+  if (asLeft.get(key) === json) return
+  asLeft.set(key, json)
+  try {
+    localStorage.setItem(key, json)
+  } catch {
+    /* storage full or blocked: the queue is simply not remembered */
+  }
+}
+/** What this page last wrote down for a profile's queue, or had in hand when it brought the queue back. */
+const asLeft = new Map<string, string>()
+
+/** The queue and the place in it, as they are written down. */
+function snapshot(): string {
   // Around the song playing when the queue is longer than what is kept.
   const { tracks, index, unshuffled } = state.queue
   const from = Math.max(0, Math.min(index - 50, tracks.length - SAVED_MAX))
@@ -749,11 +868,7 @@ function saveNow(key: string | null = storageKey()) {
   // of it would put the songs back in an order that never was).
   if (unshuffled && unshuffled.length === tracks.length && tracks.length <= SAVED_MAX) saved.unshuffled = unshuffled.map((t) => t.id)
   if (state.from) saved.from = state.from
-  try {
-    localStorage.setItem(key, JSON.stringify(saved))
-  } catch {
-    /* storage full or blocked: the queue is simply not remembered */
-  }
+  return JSON.stringify(saved)
 }
 
 function readSaved(): Saved | null {
@@ -806,7 +921,20 @@ export function restorePlayer(): Promise<void> {
 }
 let restoring: Promise<void> | null = null
 
-async function restore(key: string): Promise<void> {
+/** How long after an error answer the kept queue is asked for again, try by try. */
+export const RESTORE_AGAIN_MS = [3000, 10_000, 30_000]
+let restoreAgain: ReturnType<typeof setTimeout> | undefined
+
+/** A later try at bringing the kept queue back (see restore). */
+function restore2(key: string, again: number): Promise<void> {
+  restoredFor = key
+  const mine = (restoring = restore(key, again).finally(() => {
+    if (restoring === mine) restoring = null
+  }))
+  return mine
+}
+
+async function restore(key: string, again = 0): Promise<void> {
   void sendPlays()
   const settled = () => {
     if (storageKey() === key) settledFor = key
@@ -818,11 +946,20 @@ async function restore(key: string): Promise<void> {
   if (!saved.ids.length || currentTrack()) return settled()
   let found: MusicTrack[]
   try {
-    found = (await music.tracks({ ids: [...new Set(saved.ids)].join(','), limit: SAVED_MAX })).tracks
-  } catch {
+    found = await music.tracksByIds([...new Set(saved.ids)])
+  } catch (e) {
     // Not read: asked again when the server answers again (nothing else asked a second
     // time, and the queue stayed empty for the whole visit).
     if (restoredFor === key) restoredFor = null
+    // The server did answer, with a failure of its own (too many requests as the page
+    // opened, a database busy with a scan): "when it answers again" never comes, so it
+    // is asked again after a while, a few times.
+    if ((e as { status?: number } | null)?.status && again < RESTORE_AGAIN_MS.length) {
+      clearTimeout(restoreAgain)
+      restoreAgain = setTimeout(() => {
+        if (session.get() && restoredFor == null && storageKey() === key) void restore2(key, again + 1)
+      }, RESTORE_AGAIN_MS[again])
+    }
     return
   }
   // The queue as it was saved: in its order (whatever order the answer came in), a song
@@ -848,6 +985,8 @@ async function restore(key: string): Promise<void> {
   savedAtPosition = progress.position
   mediaTrack(tracks[at])
   settled()
+  // As it stands now is as it was found: nothing to write until something changes here.
+  asLeft.set(key, snapshot())
 }
 
 // The kept queue could not be read (the server was away as the page opened): read when
@@ -942,7 +1081,13 @@ export function resetPlayerForTests() {
   settledFor = null
   broken = false
   plainOnly.clear()
-  streamPrefs = [musicPrefs.get().quality, musicPrefs.get().levelling, musicPrefs.get().gapless].join('|')
+  stalled = null
+  resumeWhenBack = false
+  heldPlays.clear()
+  asLeft.clear()
+  clearTimeout(restoreAgain)
+  streamPrefs = streamKey()
+  connection.reset()
   restoring = null
   sending = false
   owner = session.get()?.profileId ?? null

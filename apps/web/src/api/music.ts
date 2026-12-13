@@ -298,9 +298,23 @@ export async function wholeList<T>(page: (offset: number) => Promise<{ rows: T[]
   }
 }
 
+/** How many ids one request names (see tracksByIds). */
+export const IDS_AT_ONCE = 150
+
 export const music = {
   home: () => get<MusicHome>('/v1/music'),
   tracks: (p: TracksQuery = {}) => get<{ total: number; tracks: MusicTrack[]; seed?: number; version?: number }>('/v1/music/tracks' + q({ ...p })),
+  /**
+   * The songs of these ids that are there (in no order of its own). Asked for a part at a
+   * time: an id is 35 characters of an address, and five hundred of them were one address
+   * of 17 KB, more than a proxy in front of the server may take (8 KB is a common limit).
+   */
+  tracksByIds: async (ids: string[]): Promise<MusicTrack[]> => {
+    const parts: string[][] = []
+    for (let i = 0; i < ids.length; i += IDS_AT_ONCE) parts.push(ids.slice(i, i + IDS_AT_ONCE))
+    const found = await Promise.all(parts.map((part) => music.tracks({ ids: part.join(','), limit: IDS_AT_ONCE })))
+    return found.flatMap((r) => r.tracks)
+  },
   /** Every song a query finds, read in pages (see wholeList). */
   allTracks: (p: TracksQuery = {}) => wholeList(async (offset) => { const r = await music.tracks({ ...p, limit: PAGE, offset }); return { rows: r.tracks, total: r.total, version: r.version } }),
   track: (id: string) => get<MusicTrack>('/v1/music/tracks/' + encodeURIComponent(id)),
