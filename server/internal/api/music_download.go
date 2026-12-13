@@ -2,6 +2,7 @@ package api
 
 import (
 	"archive/zip"
+	"compress/flate"
 	"fmt"
 	"io"
 	"log/slog"
@@ -143,6 +144,11 @@ func (s *Server) musicAlbumDownload(w http.ResponseWriter, r *http.Request) {
 	if p == nil {
 		return
 	}
+	release, ok := s.zipSlot(w, r, p)
+	if !ok {
+		return
+	}
+	defer release()
 	ctx := r.Context()
 	a, err := s.store.GetMusicAlbum(ctx, p.ScopeID, chi.URLParam(r, "id"))
 	if err != nil {
@@ -175,7 +181,7 @@ func (s *Server) musicAlbumDownload(w http.ResponseWriter, r *http.Request) {
 	if a.Year > 0 {
 		folder += fmt.Sprintf(" (%d)", a.Year)
 	}
-	s.sendZip(w, r, p, safeFileName(folder), entries)
+	s.sendZip(w, r, safeFileName(folder), entries)
 }
 
 // GET /v1/music/playlists/{id}/download: the playlist's songs in its order, in one ZIP,
@@ -189,6 +195,11 @@ func (s *Server) musicPlaylistDownload(w http.ResponseWriter, r *http.Request) {
 	if p == nil {
 		return
 	}
+	release, ok := s.zipSlot(w, r, p)
+	if !ok {
+		return
+	}
+	defer release()
 	ctx := r.Context()
 	id := chi.URLParam(r, "id")
 	scope, err := s.store.MusicPlaylistProfile(ctx, p.UserID, id)
@@ -216,30 +227,35 @@ func (s *Server) musicPlaylistDownload(w http.ResponseWriter, r *http.Request) {
 	for i := range tracks {
 		entries = append(entries, zipEntry{songFileName(&tracks[i].MusicTrack, i+1), tracks[i].Path})
 	}
-	s.sendZip(w, r, p, safeFileName(list.Name), entries)
+	s.sendZip(w, r, safeFileName(list.Name), entries)
+}
+
+// zipSlot takes the asker's place among the archives being written, before anything is
+// read for one: the lists an archive is made of (ten thousand songs of a playlist) were
+// read first and the place asked for after, so an archive that was refused cost as much
+// as one that was written. ok is false when it was refused (and answered).
+func (s *Server) zipSlot(w http.ResponseWriter, r *http.Request, p *model.Principal) (release func(), ok bool) {
+	who := "user|" + p.UserID
+	if p.UserID == "" {
+		who = conversionClient(r)
+	}
+	release, ok = s.zips.take(who)
+	if !ok {
+		w.Header().Set("Retry-After", "30")
+		writeError(w, http.StatusTooManyRequests, "too many downloads are under way; try again when one has finished")
+	}
+	return release, ok
 }
 
 // sendZip writes entries as a ZIP named name ("name.zip", its songs in a folder of that
 // name). A song whose file cannot be opened (gone since the list was read, or led out of
 // the media folders by a link) is left out and named in "not included.txt", rather
 // than the whole archive failing at its last song.
-func (s *Server) sendZip(w http.ResponseWriter, r *http.Request, p *model.Principal, name string, entries []zipEntry) {
+func (s *Server) sendZip(w http.ResponseWriter, r *http.Request, name string, entries []zipEntry) {
 	if len(entries) == 0 {
 		writeError(w, 404, "there are no songs to download")
 		return
 	}
-	who := "user|" + p.UserID
-	if p.UserID == "" {
-		who = conversionClient(r)
-	}
-	release, ok := s.zips.take(who)
-	if !ok {
-		w.Header().Set("Retry-After", "30")
-		writeError(w, http.StatusTooManyRequests, "too many downloads are under way; try again when one has finished")
-		return
-	}
-	defer release()
-
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", contentDisposition("attachment", name+".zip"))
 	w.Header().Set("Cache-Control", "private, no-store")
@@ -247,18 +263,27 @@ func (s *Server) sendZip(w http.ResponseWriter, r *http.Request, p *model.Princi
 	w.WriteHeader(200)
 
 	zw := zip.NewWriter(w)
-	used := map[string]int{}
+	// Songs are compressed already, so nothing is gained by compressing them again. They
+	// are still written as "deflated", in blocks that hold them as they are: an archive
+	// is written before its files' sizes are known, and a reader that unpacks it as it
+	// arrives (a phone app saving it) can find the end of a deflated file from the data
+	// itself and of a plainly stored one not at all.
+	zw.RegisterCompressor(zip.Deflate, func(out io.Writer) (io.WriteCloser, error) { return flate.NewWriter(out, flate.NoCompression) })
+	used := map[string]bool{}
 	var left []string
 	for _, e := range entries {
 		if r.Context().Err() != nil {
 			return // nobody is reading any more
 		}
-		file := e.name + strings.ToLower(filepath.Ext(e.path))
-		// Two songs of one name (the same song twice in a playlist) are two files.
-		if n := used[strings.ToLower(file)]; n > 0 {
-			file = fmt.Sprintf("%s (%d)%s", e.name, n+1, strings.ToLower(filepath.Ext(e.path)))
+		ext := strings.ToLower(filepath.Ext(e.path))
+		file := e.name + ext
+		// Two songs of one name (the same song twice in a playlist) are two files: the
+		// second is "name (2)", or the first number no file has yet (a song may be called
+		// "name (2)" itself, and what unpacks the archive would write one over the other).
+		for n := 2; used[strings.ToLower(file)]; n++ {
+			file = fmt.Sprintf("%s (%d)%s", e.name, n, ext)
 		}
-		used[strings.ToLower(e.name+strings.ToLower(filepath.Ext(e.path)))]++
+		used[strings.ToLower(file)] = true
 		f, _, err := safefs.OpenMedia(e.path)
 		if err != nil {
 			left = append(left, file)
@@ -270,7 +295,7 @@ func (s *Server) sendZip(w http.ResponseWriter, r *http.Request, p *model.Princi
 			left = append(left, file)
 			continue
 		}
-		hdr := &zip.FileHeader{Name: name + "/" + file, Method: zip.Store, Modified: fi.ModTime()}
+		hdr := &zip.FileHeader{Name: name + "/" + file, Method: zip.Deflate, Modified: fi.ModTime()}
 		hdr.SetMode(0o644)
 		out, err := zw.CreateHeader(hdr)
 		if err == nil {

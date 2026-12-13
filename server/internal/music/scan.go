@@ -244,7 +244,7 @@ func (s *Service) Status() Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := s.status
-	st.Folders = append([]FolderResult(nil), s.status.Folders...)
+	st.Folders = append([]FolderResult{}, s.status.Folders...) // (an empty list, not none: it is said as JSON)
 	return st
 }
 

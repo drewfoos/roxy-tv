@@ -266,7 +266,7 @@ func (s *Service) FindLyrics(ctx context.Context) (int, error) {
 		} else {
 			found++
 		}
-		if err := s.store.SetMusicOnlineLyrics(ctx, t.ID, text, time.Now().Unix()); err != nil {
+		if err := s.store.SetMusicOnlineLyrics(ctx, t.ID, t.Identity, text, time.Now().Unix()); err != nil {
 			return found, err
 		}
 	}

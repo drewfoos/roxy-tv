@@ -41,7 +41,9 @@ func (s *Store) MusicPresent(ctx context.Context, kind, id string) (bool, error)
 			AND EXISTS (SELECT 1 FROM music_tracks t WHERE t.album_id = al.id AND ` + present + `)`,
 		"artist": `SELECT COUNT(*) FROM music_artists ar WHERE ar.id = ? AND (
 			EXISTS (SELECT 1 FROM music_tracks t WHERE t.artist_id = ar.id AND ` + present + `)
-			OR EXISTS (SELECT 1 FROM music_track_artists ta JOIN music_tracks t ON t.id = ta.track_id WHERE ta.artist_id = ar.id AND ` + present + `))`,
+			OR EXISTS (SELECT 1 FROM music_track_artists ta JOIN music_tracks t ON t.id = ta.track_id WHERE ta.artist_id = ar.id AND ` + present + `)
+			-- One who only is an album's artist ("Various Artists") has a page, with a heart on it.
+			OR EXISTS (SELECT 1 FROM music_albums al JOIN music_tracks t ON t.album_id = al.id WHERE al.artist_id = ar.id AND ` + present + `))`,
 	}[kind]
 	if q == "" {
 		return false, nil
@@ -152,7 +154,10 @@ func (s *Store) MusicRadioRows(ctx context.Context) ([]MusicRadioRow, error) {
 		at[r.ID] = len(out)
 		out = append(out, r)
 	}
-	if err := rows.Close(); err != nil {
+	// Err, not Close: a read that was cut short (its asker left, the disk failed) ends the
+	// loop like the last row does, and Close says nothing of it. Half a library was
+	// handed back as the whole, and kept as the radio's pool until the library changed.
+	if err := endRows(rows); err != nil {
 		return nil, err
 	}
 	for _, pass := range []struct {
@@ -176,7 +181,7 @@ func (s *Store) MusicRadioRows(ctx context.Context) ([]MusicRadioRow, error) {
 				pass.add(&out[i], v)
 			}
 		}
-		if err := rows.Close(); err != nil {
+		if err := endRows(rows); err != nil {
 			return nil, err
 		}
 	}
@@ -254,4 +259,15 @@ func (s *Store) ListMusicPlays(ctx context.Context, scope string, q MusicPlaysQu
 		plays, more = plays[:limit], true
 	}
 	return plays, more, nil
+}
+
+// endRows closes rows that were read to their end and says whether that was their end:
+// what stopped the reading, if something did. rows.Close alone answers nil for a read
+// that a cancelled context or a failing disk cut short.
+func endRows(rows *sql.Rows) error {
+	err := rows.Err()
+	if cerr := rows.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }

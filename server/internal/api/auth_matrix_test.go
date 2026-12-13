@@ -508,8 +508,11 @@ func TestRoutesNamedInRulesExist(t *testing.T) {
 		}
 	}
 	// What the cookie opens is a part of what is not counted: a page of pictures is both.
+	// (An avatar is one small picture. An archive is one request, counted like any other,
+	// so that one that is refused cannot be asked for without end.)
+	counted := map[string]bool{"GET /v1/me/profiles/{id}/avatar": true, "GET /v1/music/albums/{id}/download": true, "GET /v1/music/playlists/{id}/download": true}
 	for route := range cookieRoutes {
-		if route != "GET /v1/me/profiles/{id}/avatar" && !unmeteredRoutes[route] {
+		if !counted[route] && !unmeteredRoutes[route] {
 			t.Errorf("%q is opened by the cookie and counted against the rate limit", route)
 		}
 	}
