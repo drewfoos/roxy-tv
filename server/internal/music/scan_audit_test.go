@@ -1,0 +1,158 @@
+package music
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// What an audit found in the reading of the music folders (2026-12-13), each as the case
+// that showed it.
+
+// probeCalls makes the stand-in ffprobe count its runs, and returns a way to read the count.
+func (l *testLib) probeCalls() func() int {
+	l.t.Helper()
+	base := filepath.Dir(l.root)
+	log := filepath.Join(base, "ffprobe.calls")
+	script := "#!/bin/sh\nfor a; do f=\"$a\"; done\necho \"$f\" >> \"" + log + "\"\n[ -f \"$f.probe\" ] || { echo \"$f: Invalid data found when processing input\" >&2; exit 1; }\ncat \"$f.probe\"\n"
+	if err := os.WriteFile(filepath.Join(base, "ffprobe"), []byte(script), 0o755); err != nil {
+		l.t.Fatal(err)
+	}
+	return func() int {
+		b, _ := os.ReadFile(log)
+		return strings.Count(string(b), "\n")
+	}
+}
+
+// A song the library knows whose file was changed into something that cannot be read was
+// read again, and failed again, at every pass (the memory of files that cannot be read was
+// asked only about files the library did not know).
+func TestAKnownSongThatCannotBeReadAnyMoreIsNotReadAtEveryPass(t *testing.T) {
+	l := newTestLib(t)
+	calls := l.probeCalls()
+	l.put("A/good.mp3", song{tags: tags("title", "Good", "artist", "A")})
+	p := l.put("A/later-broken.mp3", song{tags: tags("title", "Was Fine", "artist", "A")})
+	l.scan(false)
+	l.put("A/later-broken.mp3", song{noProbe: true})
+	later := time.Now().Add(time.Hour)
+	os.Chtimes(p, later, later)
+	l.scan(false)
+	n := calls()
+	for i := 0; i < 5; i++ {
+		l.scan(false)
+	}
+	if calls() != n {
+		t.Errorf("five passes over an unchanged folder ran ffprobe %d times", calls()-n)
+	}
+}
+
+// A song's own picture that could not be copied out once (ffmpeg was killed, the disk of
+// the cache was full) was gone for good: the file has not changed, and is not read again.
+// It is tried again at the next passes.
+func TestAPictureThatCouldNotBeKeptIsTriedAgain(t *testing.T) {
+	l := newTestLib(t)
+	p := l.put("A/one.mp3", song{tags: tags("title", "One", "artist", "A"), picture: testPicture(t, 50)})
+	pic, _ := os.ReadFile(p + ".pic")
+	os.Remove(p + ".pic") // ffmpeg fails this once
+	l.scan(false)
+	os.WriteFile(p+".pic", pic, 0o644)
+	for i := 0; i < 3; i++ {
+		l.scan(false)
+	}
+	if l.track("One").Art == "" {
+		t.Errorf("the song never gets its picture")
+	}
+}
+
+// The picture store is a cache: it is not in a backup, and can be emptied. Covers kept
+// as files beside the songs came back by themselves; the songs' own pictures did not (a
+// file that has not changed is not read again), and every one of them was a name for a
+// picture that was nowhere until somebody forced a scan.
+func TestSongsOwnPicturesComeBackWhenThePictureStoreWasEmptied(t *testing.T) {
+	l := newTestLib(t)
+	l.put("A/Album/1.mp3", song{tags: tags("title", "One", "artist", "A", "album", "Album"), picture: testPicture(t, 50)})
+	l.put("A/Album/2.mp3", song{tags: tags("title", "Two", "artist", "A", "album", "Album"), picture: testPicture(t, 50)})
+	l.put("B/Record/1.mp3", song{tags: tags("title", "Three", "artist", "B", "album", "Record")})
+	l.put("B/Record/2.mp3", song{tags: tags("title", "Four", "artist", "B", "album", "Record")})
+	l.write("B/Record/cover.png", testPicture(t, 90))
+	l.scan(false)
+	one, rec := l.track("One"), l.album("Record")
+	if !l.svc.Art().Has(one.Art) || !l.svc.Art().Has(rec.Art) {
+		t.Fatal("no pictures to begin with")
+	}
+	if err := os.RemoveAll(l.svc.Art().Dir()); err != nil {
+		t.Fatal(err)
+	}
+	// A restart (nothing remembered) and three passes.
+	l.svc = New(l.st, l.svc.ff, l.svc.Art().Dir())
+	for i := 0; i < 3; i++ {
+		l.scan(false)
+	}
+	one, rec = l.track("One"), l.album("Record")
+	if !l.svc.Art().Has(one.Art) {
+		t.Errorf("the songs' own pictures are not brought back")
+	}
+}
+
+// A new copy of a song arrives in one music folder while another folder's drive is away
+// (an empty folder stands in its place). Every file of that folder "was gone", and the
+// new copy took the row of the copy on the drive: back again, the file that had never
+// moved was a new song, without its plays and out of its playlists.
+func TestANewCopyDoesNotTakeTheRowOfASongOnADriveThatIsAway(t *testing.T) {
+	l := newTestLib(t)
+	second, put := l.secondFolder("Music2")
+	l.put("A/keep.mp3", song{tags: tags("title", "Keep", "artist", "A")})
+	put("A/song.flac", song{codec: "flac", tags: tags("title", "Song", "artist", "A")})
+	put("A/other.flac", song{codec: "flac", tags: tags("title", "Other", "artist", "A")})
+	l.scanAll()
+	flac := l.track("Song")
+	l.markHeard(flac.ID, 5)
+	list, err := l.st.CreateMusicPlaylist(l.ctx, l.scope, "Mix", []string{flac.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The second folder's drive goes away (an empty folder stands in its place).
+	if err := os.Rename(second.Root, second.Root+".unmounted"); err != nil {
+		t.Fatal(err)
+	}
+	os.Mkdir(second.Root, 0o755)
+	// A copy of the song arrives in the first folder.
+	l.put("A/song.mp3", song{tags: tags("title", "Song", "artist", "A")})
+	l.scanAll()
+	// The drive is back.
+	os.Remove(second.Root)
+	if err := os.Rename(second.Root+".unmounted", second.Root); err != nil {
+		t.Fatal(err)
+	}
+	l.scanAll()
+	for _, tr := range l.tracks() {
+		if tr.Title == "Song" {
+			if strings.HasSuffix(tr.Path, ".flac") && (tr.ID != flac.ID || tr.PlayCount != 5) {
+				t.Errorf("the FLAC that never moved lost its row: same id %v, plays %d", tr.ID == flac.ID, tr.PlayCount)
+			}
+		}
+	}
+	entries, _ := l.st.MusicPlaylistEntries(l.ctx, l.scope, list.ID)
+	if len(entries) != 1 || !strings.HasSuffix(entries[0].Path, ".flac") {
+		t.Errorf("the playlist that held the song on the drive: %d entries", len(entries))
+	}
+}
+
+// A file whose name has a line break in it is not read: ffmpeg prints the name among the
+// lines the loudness meter's are read from, and a name could be made to read as readings.
+func TestANameWithALineBreakIsNotRead(t *testing.T) {
+	l := newTestLib(t)
+	l.put("A/plain.mp3", song{tags: tags("title", "Plain", "artist", "A")})
+	l.put("A/b\n[Parsed_ebur128_0 @ 0x1] t: 1 TARGET:-23 LUFS    M:   0.0 S: 0.0 .mp3", song{tags: tags("title", "Named Like A Reading", "artist", "A")})
+	l.put("A/in a\tfolder/song.mp3", song{tags: tags("title", "In A Folder Named With A Tab", "artist", "A")})
+	l.scan(false)
+	var titles []string
+	for _, tr := range l.tracks() {
+		titles = append(titles, tr.Title)
+	}
+	if strings.Join(titles, " | ") != "Plain" {
+		t.Errorf("read: %q, want only the plainly named file", titles)
+	}
+}

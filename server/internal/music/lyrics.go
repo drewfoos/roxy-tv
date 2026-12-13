@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/roxy-media/roxy/server/internal/safefs"
@@ -95,17 +96,12 @@ func decodeText(b []byte) (string, bool) {
 	case len(b) >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF:
 		b = b[3:]
 	case len(b) >= 2 && ((b[0] == 0xFF && b[1] == 0xFE) || (b[0] == 0xFE && b[1] == 0xFF)):
-		little := b[0] == 0xFF
-		b = b[2:]
-		runes := make([]rune, 0, len(b)/2)
-		for i := 0; i+1 < len(b); i += 2 {
-			u := uint16(b[i])<<8 | uint16(b[i+1])
-			if little {
-				u = uint16(b[i+1])<<8 | uint16(b[i])
-			}
-			runes = append(runes, rune(u))
-		}
-		return string(runes), true
+		return utf16Text(b[2:], b[0] == 0xFF), true
+	}
+	// UTF-16 without its mark (some tools leave it out): every other byte of a text in
+	// Latin letters is zero. It was refused as "binary", and the song had no lyrics.
+	if little, ok := looksUTF16(b); ok {
+		return utf16Text(b, little), true
 	}
 	if utf8.Valid(b) {
 		if strings.ContainsRune(string(b), 0) {
@@ -118,20 +114,87 @@ func decodeText(b []byte) (string, bool) {
 		if c == 0 {
 			return "", false
 		}
+		// Windows-1252, which is Latin-1 but for 0x80 to 0x9F: the curly quotes and the
+		// dashes of every lyrics file typed on Windows. Read as Latin-1 they were
+		// control characters, and "don't" was "don" and "t" with nothing between.
+		if c >= 0x80 && c <= 0x9F && windows1252[c-0x80] != 0 {
+			runes[i] = windows1252[c-0x80]
+			continue
+		}
 		runes[i] = rune(c)
 	}
 	return string(runes), true
 }
 
+// utf16Text reads UTF-16, pairs of surrogates as the one character they are (each half
+// was taken for a character of its own, and anything outside the basic plane, an emoji,
+// came out as two that are none).
+func utf16Text(b []byte, little bool) string {
+	units := make([]uint16, 0, len(b)/2)
+	for i := 0; i+1 < len(b); i += 2 {
+		if little {
+			units = append(units, uint16(b[i+1])<<8|uint16(b[i]))
+		} else {
+			units = append(units, uint16(b[i])<<8|uint16(b[i+1]))
+		}
+	}
+	return string(utf16.Decode(units))
+}
+
+// looksUTF16 reports whether text without a mark is UTF-16, and of which byte order: an
+// even number of bytes of which, in one of the two places of each pair, nearly all are
+// zero and in the other hardly any.
+func looksUTF16(b []byte) (little, ok bool) {
+	if len(b) < 8 || len(b)%2 != 0 {
+		return false, false
+	}
+	var even, odd int
+	for i, c := range b {
+		if c == 0 {
+			if i%2 == 0 {
+				even++
+			} else {
+				odd++
+			}
+		}
+	}
+	pairs := len(b) / 2
+	switch {
+	case odd*10 >= pairs*7 && even*20 <= pairs:
+		return true, true
+	case even*10 >= pairs*7 && odd*20 <= pairs:
+		return false, true
+	}
+	return false, false
+}
+
+// windows1252 is what the bytes 0x80 to 0x9F are in Windows-1252 (0: not used there).
+var windows1252 = [32]rune{
+	0x20AC, 0, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0, 0x017D, 0,
+	0, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0, 0x017E, 0x0178,
+}
+
 var (
 	reLrcTime = regexp.MustCompile(`^\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]`)
-	reLrcMeta = regexp.MustCompile(`^\[([a-zA-Z#]+):([^\]]*)\]\s*$`)
+	// With hours ("[1:02:03.45]": a mix, a concert). Told from minutes, seconds and
+	// hundredths written with a colon ("[02:03:45]") by its dot.
+	reLrcHours = regexp.MustCompile(`^\[(\d{1,2}):(\d{1,2}):(\d{1,2})\.(\d{1,3})\]`)
+	reLrcMeta  = regexp.MustCompile(`^\[([a-zA-Z#]+):([^\]]*)\]\s*$`)
 	// Word-by-word times inside a line ("<00:12.34>"), which only karaoke players use.
 	reLrcWord = regexp.MustCompile(`<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>`)
 	// An address where words should be: what a release group leaves in a lyrics file or a
 	// lyrics tag in place of the lyrics ("www.t.me/somebody"). Nobody sings one.
-	reAdvert = regexp.MustCompile(`(?i)(https?://|www\.|\bt\.me/|\b[a-z0-9-]+\.(com|net|org|io|me|tv|ru|cc|to|xyz)(/|\b))`)
+	// (An ending of two letters counts only with something after it, "name.me/x": a
+	// sentence that ends in "me" and runs into the next, "back to me.To the place", is
+	// no address, and the line was left out.)
+	reAdvert = regexp.MustCompile(`(?i)(https?://|www\.|\bt\.me/|\b[a-z0-9-]+\.(com|net|org|xyz)(/|\b)|\b[a-z0-9-]+\.(io|me|tv|ru|cc|to)/)`)
 )
+
+// lrcMeta is what a line in brackets with a colon is about the file, not words: the keys
+// LRC knows. Any such line was taken for one, and "[Chorus: Rihanna]" or "[Outro: both]"
+// went out of plain lyrics while "[Verse 1: Eminem]" and "[Bridge]" stayed.
+var lrcMeta = map[string]bool{"ar": true, "ti": true, "al": true, "au": true, "by": true, "re": true, "ve": true, "la": true,
+	"length": true, "offset": true, "tool": true, "id": true, "lang": true, "#": true}
 
 // isAdvert reports whether a line is an address left in place of words.
 func isAdvert(line string) bool {
@@ -179,6 +242,9 @@ func LyricsKind(text, source string) string {
 // marks and half a megabyte of words, a file well inside the size a lyrics file may be,
 // was fifty gigabytes on its way out.
 func ParseLyrics(text, source string) Lyrics {
+	// (A byte-order mark left at the head of a tag or an answer stands before the first
+	// line's bracket, and that line was no time mark.)
+	text = strings.TrimPrefix(text, "\uFEFF")
 	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 	out := Lyrics{Source: source}
 	var synced []LyricLine
@@ -199,7 +265,7 @@ func ParseLyrics(text, source string) Lyrics {
 			break
 		}
 		line := strings.TrimSpace(raw)
-		if m := reLrcMeta.FindStringSubmatch(line); m != nil {
+		if m := reLrcMeta.FindStringSubmatch(line); m != nil && lrcMeta[strings.ToLower(m[1])] {
 			if strings.EqualFold(m[1], "offset") {
 				offset, _ = strconv.ParseInt(strings.TrimSpace(m[2]), 10, 64)
 			}
@@ -207,6 +273,17 @@ func ParseLyrics(text, source string) Lyrics {
 		}
 		var times []int64
 		for {
+			if h := reLrcHours.FindStringSubmatch(line); h != nil {
+				hours, _ := strconv.ParseInt(h[1], 10, 64)
+				min, _ := strconv.ParseInt(h[2], 10, 64)
+				sec, _ := strconv.ParseInt(h[3], 10, 64)
+				frac, _ := strconv.ParseInt((h[4] + "00")[:3], 10, 64)
+				if len(times) < maxLineMarks {
+					times = append(times, hours*3600000+min*60000+sec*1000+frac)
+				}
+				line = strings.TrimSpace(line[len(h[0]):])
+				continue
+			}
 			m := reLrcTime.FindStringSubmatch(line)
 			if m == nil {
 				break

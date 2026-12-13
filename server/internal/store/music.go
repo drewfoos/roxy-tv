@@ -116,12 +116,13 @@ type MusicFileState struct {
 	Missing    bool
 	AlbumID    string // the album the row is on ("" for none) and the artist who leads it,
 	ArtistID   string // as they were before this scan (see CarryMusicMarks)
+	Art        string // the file's own picture (its hash; "" for none)
 }
 
 // MusicFileStates lists every track row of a folder, the hidden (missing) ones too.
 func (s *Store) MusicFileStates(ctx context.Context, folderID int64) ([]MusicFileState, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, path, size, mtime, identity, duration_ms, lyrics, lyrics_text <> '', missing_since IS NOT NULL,
-		COALESCE(album_id, ''), artist_id
+		COALESCE(album_id, ''), artist_id, art
 		FROM music_tracks WHERE folder_id = ?`, folderID)
 	if err != nil {
 		return nil, err
@@ -130,7 +131,7 @@ func (s *Store) MusicFileStates(ctx context.Context, folderID int64) ([]MusicFil
 	var out []MusicFileState
 	for rows.Next() {
 		var f MusicFileState
-		if err := rows.Scan(&f.ID, &f.Path, &f.Size, &f.Mtime, &f.Identity, &f.DurationMs, &f.Lyrics, &f.HasText, &f.Missing, &f.AlbumID, &f.ArtistID); err != nil {
+		if err := rows.Scan(&f.ID, &f.Path, &f.Size, &f.Mtime, &f.Identity, &f.DurationMs, &f.Lyrics, &f.HasText, &f.Missing, &f.AlbumID, &f.ArtistID, &f.Art); err != nil {
 			return nil, err
 		}
 		out = append(out, f)

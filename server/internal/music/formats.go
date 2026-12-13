@@ -35,3 +35,9 @@ func isAudioFormat(formatName string) bool {
 	}
 	return false
 }
+
+// toneInput is a sound ffmpeg makes itself, as an input (the meter is tried on one when
+// file after file fails): no file is opened, so there is nothing to name a format for.
+func toneInput(tone string) []string {
+	return []string{"-f", "lavfi", "-i", tone}
+}

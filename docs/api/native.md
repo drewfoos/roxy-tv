@@ -19,7 +19,9 @@ the Sonarr / Radarr webhooks all use this API.
 - The cookie is **not the token**: its value is signed for the sign-in it was asked by and is
   refused as a Bearer token. It opens these routes and no other, for **GET and HEAD**:
   `/v1/items/{id}/images/{type}`, `/v1/me/profiles/{id}/avatar`,
-  `/v1/sources/{id}/trickplay/{n}`, `/v1/music/art/{hash}`, `/v1/music/tracks/{id}/stream`.
+  `/v1/sources/{id}/trickplay/{n}`, `/v1/music/art/{hash}`, `/v1/music/tracks/{id}/stream`,
+  and what a browser saves by going to an address: `/v1/music/tracks/{id}/download`,
+  `/v1/music/albums/{id}/download`, `/v1/music/playlists/{id}/download`.
   Everything else, and every change, needs the Bearer header (a video's address carries a
   media token, `?mt=`). It ends when its device is signed out. Why: a browser sends a cookie
   to every port of its host, so it must not be worth a whole account (docs/SECURITY.md).
@@ -256,7 +258,9 @@ and mostly recaps.
   image endpoint's `Content-Type` follows the file.
 - Rate limiting: the JSON API allows 20 requests/s sustained with a burst of 60 per
   client (IP + token), answering `429` with `Retry-After: 1` beyond that. Media bytes
-  (`/v1/stream`, images, trickplay, attachments, subtitles) are exempt.
+  (`/v1/stream`, images, trickplay, attachments, subtitles, music covers, a song's
+  stream and its download) are exempt; an album's or a playlist's archive is one request
+  and is counted.
 - Placeholders the provider stops listing are removed on the next refresh.
 
 ## Details page
