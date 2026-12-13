@@ -1,0 +1,207 @@
+package store
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/roxy-media/roxy/server/internal/model"
+)
+
+// What an audit of the music's database layer found (2026-12-13), each as the case that
+// showed it.
+
+// musicRows fills a test database with music: one folder, artists ar1..arN, and songs
+// t00001.. each led by ar1.
+func musicRows(t *testing.T, st *Store, ctx context.Context, songs, artists int) {
+	t.Helper()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := st.DB().ExecContext(ctx, q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	exec(`INSERT INTO music_folders (id, name, root, created_at) VALUES (1, 'M', '/m', 'now')`)
+	exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+		INSERT INTO music_artists (id, name_key, name, sort_name, created_at) SELECT 'ar' || i, 'k' || i, 'Artist ' || i, 'Artist ' || i, 'now' FROM n`, artists)
+	exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+		INSERT INTO music_tracks (id, folder_id, path, size, mtime, identity, title, sort_title, artist, artist_id, added_at, updated_at)
+		SELECT printf('t%05d', i), 1, '/m/' || i || '.mp3', 1, 1, 'i' || i, 'Song ' || i, 'Song ' || i, 'Artist 1', 'ar1', 'now', 'now' FROM n`, songs)
+}
+
+// A radio's pool is read in three passes and kept until the library changes. A pass that
+// was cut short (the request that asked for it was given up) ended like one that was
+// read to its end, so the pool came back without an error and with part of its credits.
+func TestMusicRadioRowsSaysWhenTheReadWasCutShort(t *testing.T) {
+	st, _, ctx := openTest(t)
+	musicRows(t, st, ctx, 1500, 20)
+	// Every artist is credited on every song: thirty thousand rows for the last pass.
+	if _, err := st.DB().ExecContext(ctx, `INSERT INTO music_track_artists (track_id, artist_id, position)
+		SELECT t.id, a.id, CAST(substr(a.id, 3) AS INTEGER) FROM music_tracks t, music_artists a`); err != nil {
+		t.Fatal(err)
+	}
+	credits := func(rows []MusicRadioRow) (n int) {
+		for _, r := range rows {
+			n += len(r.Credits)
+		}
+		return n
+	}
+	began := time.Now()
+	whole, err := st.MusicRadioRows(ctx)
+	took := time.Since(began)
+	if err != nil || len(whole) != 1500 || credits(whole) != 30000 {
+		t.Fatalf("the whole pool: %d songs, %d credits, %v", len(whole), credits(whole), err)
+	}
+	// The same read, given up at every point along its way.
+	for i := 0; i <= 120; i++ {
+		c, cancel := context.WithTimeout(ctx, took*time.Duration(i)/100)
+		rows, err := st.MusicRadioRows(c)
+		cancel()
+		if err == nil && (len(rows) != len(whole) || credits(rows) != credits(whole)) {
+			t.Fatalf("given up after %v of %v: no error, and %d songs with %d of %d credits", took*time.Duration(i)/100, took, len(rows), credits(rows), credits(whole))
+		}
+	}
+}
+
+// Lyrics found online are written for the song that was asked about. The look-up walks a
+// list read once, slowly; a row whose file was meanwhile put right as another song got
+// the old song's words, under a fresh date, and was never asked about again.
+func TestOnlineLyricsAreForTheSongThatWasAskedAbout(t *testing.T) {
+	st, _, ctx := openTest(t)
+	musicRows(t, st, ctx, 2, 1)
+	wanted, err := st.MusicTracksWantingLyrics(ctx, 100)
+	if err != nil || len(wanted) != 2 || wanted[0].Identity == "" {
+		t.Fatalf("songs to ask about: %+v, %v", wanted, err)
+	}
+	asked := wanted[0]
+	// A scan reads the file again: it is another song now.
+	if _, err := st.DB().ExecContext(ctx, `UPDATE music_tracks SET identity = 'another song', title = 'Right Title' WHERE id = ?`, asked.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetMusicOnlineLyrics(ctx, asked.ID, asked.Identity, "words of the old title", 200); err != nil {
+		t.Fatal(err)
+	}
+	var text string
+	var at int64
+	if err := st.DB().QueryRowContext(ctx, `SELECT lyrics_online, lyrics_online_at FROM music_tracks WHERE id = ?`, asked.ID).Scan(&text, &at); err != nil {
+		t.Fatal(err)
+	}
+	if text != "" || at != 0 {
+		t.Errorf("the song that is now another one was given %q (asked at %d): it has the old song's words and is not asked about again", text, at)
+	}
+	// The other row is still the song it was: its answer is kept.
+	if err := st.SetMusicOnlineLyrics(ctx, wanted[1].ID, wanted[1].Identity, "its words", 200); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DB().QueryRowContext(ctx, `SELECT lyrics_online FROM music_tracks WHERE id = ?`, wanted[1].ID).Scan(&text); err != nil || text != "its words" {
+		t.Errorf("a song that is still itself: %q, %v", text, err)
+	}
+}
+
+// Removing a song, and moving its listens to the copy that stays, find a song's listens
+// by the song: with an index, not by reading every profile's whole log.
+func TestMusicPlaysAreFoundBySong(t *testing.T) {
+	st, _, ctx := openTest(t)
+	rows, err := st.DB().QueryContext(ctx, `EXPLAIN QUERY PLAN DELETE FROM music_plays WHERE track_id = ?`, "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan += detail + "; "
+	}
+	if !strings.Contains(plan, "music_plays_track") {
+		t.Errorf("a song's listens are looked for like this: %s", plan)
+	}
+}
+
+// What is in a playlist moves its profile's counter, also for a profile that has no
+// counter yet (its playlists are older than the counters, and it has noted nothing since).
+func TestPlaylistEntriesCountForAProfileWithNoCounterYet(t *testing.T) {
+	st, _, ctx := openTest(t)
+	musicRows(t, st, ctx, 3, 1)
+	u := &model.User{ID: "u", Name: "u"}
+	if err := st.CreateUser(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	p, err := st.CreateProfile(ctx, u.ID, "p", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := st.CreateMusicPlaylist(ctx, p.ID, "list", []string{"t00001", "t00002", "t00003"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// As it is after the upgrade that brought the counters: playlists, and no counter.
+	if _, err := st.DB().ExecContext(ctx, `DELETE FROM music_marks_version`); err != nil {
+		t.Fatal(err)
+	}
+	marks := func() int64 {
+		t.Helper()
+		n, err := st.MusicMarksVersion(ctx, p.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if marks() != 0 {
+		t.Fatalf("no counter: %d", marks())
+	}
+	// A song is removed for good (its file was gone too long): its entry goes with it.
+	if _, err := st.DB().ExecContext(ctx, `DELETE FROM music_tracks WHERE id = 't00002'`); err != nil {
+		t.Fatal(err)
+	}
+	if marks() == 0 {
+		t.Error("a song went out of the profile's playlist, and its counter says nothing changed")
+	}
+	at := marks()
+	if _, _, err := st.AddToMusicPlaylist(ctx, p.ID, list.ID, []string{"t00003"}); err != nil {
+		t.Fatal(err)
+	}
+	if marks() <= at {
+		t.Errorf("a song added: the counter stayed at %d", at)
+	}
+}
+
+// A measurement is of the file as it was. A file replaced by one of another size with the
+// same date on it is another file: it is measured again, and its old measured length is
+// not given out meanwhile.
+func TestAFileOfAnotherSizeIsMeasuredAgain(t *testing.T) {
+	st, _, ctx := openTest(t)
+	musicRows(t, st, ctx, 1, 1)
+	if err := st.SetMusicLoudness(ctx, "t00001", 1, -9, -1, nil, 200_000); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := st.MusicTracksToMeasure(ctx); len(left) != 0 {
+		t.Fatalf("measured, and still to measure: %+v", left)
+	}
+	states, err := st.MusicFileStates(ctx, 1)
+	if err != nil || len(states) != 1 {
+		t.Fatalf("the folder's files: %+v, %v", states, err)
+	}
+	row := MusicTrackRow{ID: "t00001", FolderID: 1, Path: "/m/1.mp3", Size: 2, Mtime: 1, Identity: "i1", Title: "Song 1", SortTitle: "Song 1",
+		Artist: "Artist 1", Credits: []MusicArtistRow{{ID: "ar1", Name: "Artist 1", Key: "k1", SortName: "Artist 1"}}}
+	if err := st.SaveMusicTrack(ctx, &row); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := st.MusicTracksToMeasure(ctx); len(left) != 1 {
+		t.Errorf("a file of another size with the same date: %d songs to measure, want 1", len(left))
+	}
+	// The same file saved again (a forced scan) is not measured again.
+	if err := st.SetMusicLoudness(ctx, "t00001", 1, -9, -1, nil, 200_000); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveMusicTrack(ctx, &row); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := st.MusicTracksToMeasure(ctx); len(left) != 0 {
+		t.Errorf("the same file saved again: %d songs to measure, want none", len(left))
+	}
+}

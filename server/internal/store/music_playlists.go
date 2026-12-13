@@ -336,40 +336,59 @@ func (s *Store) OrderMusicPlaylist(ctx context.Context, scope, id string, entryI
 // `first` names, in that order, then the rest in the order they had. moved says whether any
 // entry's place changed.
 func renumberPlaylist(ctx context.Context, tx *sql.Tx, id string, first []int64) (moved bool, err error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id, position FROM music_playlist_tracks WHERE playlist_id = ? ORDER BY position, id`, id)
+	rows, err := tx.QueryContext(ctx, `SELECT e.id, e.position, t.missing_since IS NOT NULL FROM music_playlist_tracks e
+		JOIN music_tracks t ON t.id = e.track_id WHERE e.playlist_id = ? ORDER BY e.position, e.id`, id)
 	if err != nil {
 		return false, err
 	}
-	var have []int64
+	// An entry whose song is hidden (its file is gone, for now) is in no list a client
+	// was given, so no order names it. It keeps its place: behind the entry it followed.
+	// Counted among "the rest", it went to the end at any change of order, and was there
+	// when its file came back.
+	var shown []int64
 	in := map[int64]bool{}
 	was := map[int64]int{}
+	behind := map[int64][]int64{} // hidden entries, by the shown entry they follow (0: none, the front)
+	var last int64
+	n := 0
 	for rows.Next() {
 		var e int64
 		var pos int
-		if err := rows.Scan(&e, &pos); err != nil {
+		var hidden bool
+		if err := rows.Scan(&e, &pos, &hidden); err != nil {
 			rows.Close()
 			return false, err
 		}
-		have = append(have, e)
-		in[e] = true
 		was[e] = pos
+		n++
+		if hidden {
+			behind[last] = append(behind[last], e)
+			continue
+		}
+		shown = append(shown, e)
+		in[e] = true
+		last = e
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
 		return false, err
 	}
 	rows.Close()
-	order := make([]int64, 0, len(have))
+	order := append(make([]int64, 0, n), behind[0]...)
 	placed := map[int64]bool{}
+	put := func(e int64) {
+		placed[e] = true
+		order = append(order, e)
+		order = append(order, behind[e]...)
+	}
 	for _, e := range first {
 		if in[e] && !placed[e] {
-			placed[e] = true
-			order = append(order, e)
+			put(e)
 		}
 	}
-	for _, e := range have {
+	for _, e := range shown {
 		if !placed[e] {
-			order = append(order, e)
+			put(e)
 		}
 	}
 	// Only the entries whose place changes are written (one moved a few places changes a

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math/rand"
 	"net/http"
@@ -249,14 +250,19 @@ func (s *Server) musicHome(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, err)
 		return
 	}
-	out := map[string]any{"counts": counts, "scanning": s.music.Status().Scanning, "version": version, "marks": marks}
+	// The three lists are always there: a client with typed answers reads the server
+	// with no music too (it is the answer that tells it to show no Music at all).
+	out := map[string]any{"counts": counts, "scanning": s.music.Status().Scanning, "version": version, "marks": marks,
+		"recentlyAdded": []musicEntry{}, "recentlyPlayed": []model.MusicTrack{}, "mostPlayed": []model.MusicTrack{}}
 	if counts.Tracks > 0 {
 		added, err := s.recentlyAdded(ctx, p.ScopeID)
 		if err != nil {
 			serverError(w, r, err)
 			return
 		}
-		out["recentlyAdded"] = added
+		if added != nil {
+			out["recentlyAdded"] = added
+		}
 		for name, q := range map[string]store.MusicTrackQuery{
 			"recentlyPlayed": {Sort: "recent", Limit: 20},
 			"mostPlayed":     {Sort: "plays", Played: true, Limit: 20},
@@ -308,11 +314,16 @@ func (s *Server) musicTracks(w http.ResponseWriter, r *http.Request) {
 		Genre: musicGenre(r), YearFrom: queryInt(r, "yearFrom", 0), YearTo: queryInt(r, "yearTo", 0),
 		Limit: limit, Offset: offset,
 	}
-	if ids := q.Get("ids"); ids != "" {
-		for _, id := range strings.Split(ids, ",") {
+	if q.Has("ids") {
+		for _, id := range strings.Split(q.Get("ids"), ",") {
 			if id = strings.TrimSpace(id); id != "" {
 				query.IDs = append(query.IDs, id)
 			}
+		}
+		// "Which of these are still there?" asked with none to name is answered "none":
+		// ids= with nothing in it was no filter, and the whole library came back.
+		if len(query.IDs) == 0 {
+			query.IDs = []string{""} // (an id no song has)
 		}
 		// More than a page of them is said, not cut short: a client that asked for 1200
 		// songs and was given the first 1000 would take the other 200 for removed.
@@ -542,7 +553,11 @@ func (s *Server) sendSong(w http.ResponseWriter, r *http.Request, download bool)
 		validator, changed = fmt.Sprintf("%x-%x", fi.ModTime().UnixNano(), fi.Size()), fi.ModTime()
 	}
 	w.Header().Set("ETag", `"`+validator+`"`)
-	w.Header().Set("Cache-Control", "private, max-age=3600")
+	// Asked again each time, and answered "the same" from the validator: the address
+	// names the song, and a song's file can be replaced by another copy. Kept for an
+	// hour unasked, a browser played the old file against the new one's facts (its
+	// measured length among them, which the player goes by).
+	w.Header().Set("Cache-Control", "private, no-cache")
 	if download {
 		w.Header().Set("Content-Disposition", contentDisposition("attachment", name))
 	} else {
@@ -608,7 +623,12 @@ func (s *Server) musicPlayed(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		At int64 `json:"at"`
 	}
-	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&b)
+	// No body is "now". A body that cannot be read is said to be so: taken as "now" too,
+	// the same report sent again (after a lost answer) was a second listen each time.
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&b); err != nil && !errors.Is(err, io.EOF) {
+		writeError(w, 400, "invalid request body")
+		return
+	}
 	now := time.Now()
 	at := now
 	if b.At > 0 {
@@ -663,6 +683,10 @@ func (s *Server) musicPlaying(w http.ResponseWriter, r *http.Request) {
 			s.board.StopMusic(p.DeviceID)
 		}
 		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if body.TrackID == "" {
+		writeError(w, 400, "trackId is needed")
 		return
 	}
 	t, err := s.store.GetMusicTrack(r.Context(), p.ScopeID, body.TrackID)
@@ -843,7 +867,10 @@ func (s *Server) musicArtist(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, err)
 		return
 	}
-	albums, _, err := s.store.ListMusicAlbums(ctx, p.ScopeID, store.MusicAlbumQuery{ArtistID: a.ID, Sort: "year", Limit: musicPageMax})
+	// Albums of one song are listed among the songs of whoever leads them. One who leads
+	// none has only their albums: all of them are listed (the page was there, and empty,
+	// when every album of theirs had one song).
+	albums, _, err := s.store.ListMusicAlbums(ctx, p.ScopeID, store.MusicAlbumQuery{ArtistID: a.ID, Sort: "year", Singles: a.TrackCount == 0, Limit: musicPageMax})
 	if err != nil {
 		serverError(w, r, err)
 		return
@@ -951,11 +978,31 @@ func (s *Server) musicRadio(w http.ResponseWriter, r *http.Request) {
 		if len(led) == 0 {
 			led = on
 		}
+		lead := artist
+		if len(led) == 0 {
+			// One who only is an album's artist ("Various Artists") has a page and a menu
+			// on it: their radio starts from what their albums hold.
+			theirs, _, err := s.store.ListMusicAlbums(r.Context(), p.ScopeID, store.MusicAlbumQuery{ArtistID: artist, Singles: true, Limit: musicPageMax})
+			if err != nil {
+				serverError(w, r, err)
+				return
+			}
+			of := map[string]bool{}
+			for _, a := range theirs {
+				of[a.ID] = true
+			}
+			for _, song := range pool {
+				if of[song.Album] {
+					led = append(led, song)
+				}
+			}
+			lead = "" // (nobody's songs: the artists on those albums are each their own)
+		}
 		if len(led) == 0 {
 			writeError(w, 404, "artist not found")
 			return
 		}
-		seed = music.SeedOfSongs(led, artist, "")
+		seed = music.SeedOfSongs(led, lead, "")
 	default:
 		var songs []music.RadioSong
 		for _, song := range pool {
@@ -1366,7 +1413,12 @@ func (s *Server) musicScan(w http.ResponseWriter, r *http.Request) {
 
 // musicScanNow reads the music folders and then measures what is new for loudness.
 func (s *Server) musicScanNow(force bool) {
-	ctx := context.Background()
+	// Until the server stops, as the pass that runs by itself: on a context of its own
+	// it went on reading, measuring and writing into a database being closed.
+	ctx := s.base
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := s.music.Scan(ctx, force); err != nil {
 		slog.Warn("music: scan failed", "err", err)
 	}

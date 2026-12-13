@@ -241,7 +241,7 @@ func TestMusicAPI(t *testing.T) {
 		MostPlayed []model.MusicTrack `json:"mostPlayed"`
 	}
 	w.get("/v1/music", w.aliceTok, 200, &home)
-	if home.Counts.Tracks != 0 || home.RecentlyAdded != nil {
+	if home.Counts.Tracks != 0 || len(home.RecentlyAdded) != 0 {
 		t.Fatalf("an empty server: %+v", home)
 	}
 
@@ -1159,7 +1159,11 @@ func TestMusicLyricsJunkAndOnline(t *testing.T) {
 		t.Fatalf("lyrics of a song that has only an address: %d %s", rec.Code, rec.Body.String())
 	}
 	// Found online (the pass that asks is the music package's; here it is its result).
-	if err := w.st.SetMusicOnlineLyrics(context.Background(), tr.ID, "[00:01.00]Found\n[00:03.00]online", time.Now().Unix()); err != nil {
+	var identity string
+	if err := w.st.DB().QueryRow(`SELECT identity FROM music_tracks WHERE id = ?`, tr.ID).Scan(&identity); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.st.SetMusicOnlineLyrics(context.Background(), tr.ID, identity, "[00:01.00]Found\n[00:03.00]online", time.Now().Unix()); err != nil {
 		t.Fatal(err)
 	}
 	if got := listed().Lyrics; got != "online" {

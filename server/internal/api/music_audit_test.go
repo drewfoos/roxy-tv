@@ -1,0 +1,364 @@
+package api
+
+import (
+	"archive/zip"
+	"bytes"
+	"compress/flate"
+	"encoding/binary"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// What an audit of the music API found (2026-12-13), each as the request that showed it.
+
+// A genre's name made only of what a genre's key leaves out ("-", a space) is a genre
+// nothing has. It was "no filter", and the whole library came back as that genre's.
+func TestMusicGenreThatFoldsToNothingIsNoFilterForEverything(t *testing.T) {
+	w := browseWorld(t)
+	for _, g := range []string{"-", "%20", "_", "-%20_"} {
+		for _, list := range []string{"tracks", "albums", "artists"} {
+			var got musicList
+			w.get("/v1/music/"+list+"?genre="+g, w.aliceTok, 200, &got)
+			if got.Total != 0 || len(got.Tracks)+len(got.Albums)+len(got.Artists) != 0 {
+				t.Errorf("%s?genre=%s: %d in all, %d listed; want none", list, g, got.Total, len(got.Tracks)+len(got.Albums)+len(got.Artists))
+			}
+		}
+	}
+	var rock musicList
+	w.get("/v1/music/tracks?genre=rock", w.aliceTok, 200, &rock)
+	if rock.Total != 3 {
+		t.Errorf("a genre that is one: %d songs, want 3", rock.Total)
+	}
+}
+
+// "Which of these songs are still there?", asked about none, is answered "none".
+func TestMusicIdsNamedWithNoneInThemListNothing(t *testing.T) {
+	w := browseWorld(t)
+	for _, q := range []string{"ids=", "ids=,", "ids=%20", "ids=nope"} {
+		var got musicList
+		w.get("/v1/music/tracks?"+q, w.aliceTok, 200, &got)
+		if got.Total != 0 || len(got.Tracks) != 0 {
+			t.Errorf("tracks?%s: %d in all, %d listed; want none", q, got.Total, len(got.Tracks))
+		}
+	}
+	var all musicList
+	w.get("/v1/music/tracks", w.aliceTok, 200, &all)
+	if all.Total != 6 {
+		t.Errorf("without ids: %d songs, want 6", all.Total)
+	}
+}
+
+// A listen is named by the time its player gave. A body that cannot be read was taken as
+// "no time given", and every sending of it was one more listen.
+func TestMusicPlayedBodyThatCannotBeReadIsRefused(t *testing.T) {
+	w := browseWorld(t)
+	id := w.songIDs()["Apple"]
+	post := func(raw string) *httptest.ResponseRecorder {
+		t.Helper()
+		return w.do("POST", "/v1/music/tracks/"+id+"/played", w.aliceTok, nil, func(r *http.Request) { r.Body = io.NopCloser(strings.NewReader(raw)) })
+	}
+	for _, raw := range []string{`{"at": 1796000000000.5}`, `{"at": "1796000000000"}`, `not json at all`, `{"at":`} {
+		for i := 0; i < 2; i++ {
+			if rec := post(raw); rec.Code != 400 {
+				t.Errorf("%s: %d %s, want 400", raw, rec.Code, rec.Body.String())
+			}
+		}
+	}
+	var got struct {
+		PlayCount int  `json:"playCount"`
+		Counted   bool `json:"counted"`
+	}
+	// No body at all is a listen now, as it was.
+	rec := w.do("POST", "/v1/music/tracks/"+id+"/played", w.aliceTok, nil)
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != 200 || !got.Counted || got.PlayCount != 1 {
+		t.Errorf("no body: %d %s (the refused ones must not have counted)", rec.Code, rec.Body.String())
+	}
+}
+
+// Every file of an archive has a name of its own, also when a song is called what a
+// second copy of another would be called.
+func TestMusicArchiveNamesAreEachTheirOwn(t *testing.T) {
+	w := browseWorld(t)
+	w.song("Ann/Twins/a.mp3", nil, "title", "Same", "artist", "Ann", "album", "Twins", "track", "1")
+	w.song("Ann/Twins/b.mp3", nil, "title", "Same", "artist", "Ann", "album", "Twins", "track", "1", "comment", "another file")
+	w.song("Ann/Twins/c.mp3", nil, "title", "Same (2)", "artist", "Ann", "album", "Twins", "track", "1")
+	w.song("Ann/Twins/d.mp3", nil, "title", "Same", "artist", "Ann", "album", "Twins", "track", "1", "comment", "a third")
+	w.do("POST", "/v1/music/scan", w.adminTok, nil)
+	w.scanned()
+	var albums musicList
+	w.get("/v1/music/albums", w.aliceTok, 200, &albums)
+	for _, a := range albums.Albums {
+		if a.Title != "Twins" {
+			continue
+		}
+		names, _, _ := unzip(t, w.do("GET", "/v1/music/albums/"+a.ID+"/download", w.aliceTok, nil).Body.Bytes())
+		seen := map[string]bool{}
+		for _, n := range names {
+			if seen[strings.ToLower(n)] {
+				t.Errorf("two files named %q in one archive: %q", n, names)
+			}
+			seen[strings.ToLower(n)] = true
+		}
+		if len(names) != 4 {
+			t.Errorf("four songs, %d files: %q", len(names), names)
+		}
+		return
+	}
+	t.Fatal("the album is not listed")
+}
+
+// An archive is written before its files' sizes are known. A reader that unpacks it as it
+// arrives must find each file's end in the data: it can for a deflated file, and cannot
+// for one stored plainly with its size after it. The songs are not packed again for it.
+func TestMusicArchiveCanBeUnpackedAsItArrives(t *testing.T) {
+	w := browseWorld(t)
+	var albums musicList
+	w.get("/v1/music/albums", w.aliceTok, 200, &albums)
+	var id string
+	for _, a := range albums.Albums {
+		if a.Title == "Red" {
+			id = a.ID
+		}
+	}
+	// A song that could be packed to next to nothing, were it packed.
+	sung := strings.Repeat("la ", 4000)
+	if err := os.WriteFile(filepath.Join(w.root, "Ann", "Red", "01 - Apple.mp3"), []byte(sung), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	body := w.do("GET", "/v1/music/albums/"+id+"/download", w.aliceTok, nil).Body.Bytes()
+	// The first file, read from the front with nothing but what stands there.
+	if len(body) < 30 || binary.LittleEndian.Uint32(body) != 0x04034b50 {
+		t.Fatalf("not a ZIP's first file: % x", body[:min(len(body), 8)])
+	}
+	method := binary.LittleEndian.Uint16(body[8:])
+	nameLen, extraLen := int(binary.LittleEndian.Uint16(body[26:])), int(binary.LittleEndian.Uint16(body[28:]))
+	if method != zip.Deflate {
+		t.Fatalf("the first file is written by method %d: one that is stored (0) with its size after it cannot be read from the front", method)
+	}
+	data := body[30+nameLen+extraLen:]
+	song, err := io.ReadAll(flate.NewReader(bytes.NewReader(data)))
+	if err != nil || string(song) != sung {
+		t.Errorf("read from the front: %d bytes of %d, %v", len(song), len(sung), err)
+	}
+	// Not packed again: as long as the song, and a few bytes for the blocks.
+	zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range zr.File {
+		if f.CompressedSize64 < f.UncompressedSize64 || f.CompressedSize64 > f.UncompressedSize64+64 {
+			t.Errorf("%s: %d bytes written for %d: songs go in as they are", f.Name, f.CompressedSize64, f.UncompressedSize64)
+		}
+	}
+}
+
+// An archive that is refused (two are being written for its asker) is refused before
+// anything is read for it, and is counted against the rate limit like any request: it
+// was refused after its whole list had been read, on a route that was never counted.
+func TestMusicRefusedArchiveCostsNothing(t *testing.T) {
+	w := browseWorld(t)
+	var albums musicList
+	w.get("/v1/music/albums", w.aliceTok, 200, &albums)
+	path := "/v1/music/albums/" + albums.Albums[0].ID + "/download"
+	release := make(chan struct{})
+	var done sync.WaitGroup
+	for i := 0; i < zipPerPerson; i++ {
+		slow := &heldWriter{header: http.Header{}, started: make(chan struct{}), release: release}
+		done.Add(1)
+		go func() {
+			defer done.Done()
+			r := httptest.NewRequest("GET", path, nil)
+			r.RemoteAddr = "192.168.1.50:5000"
+			r.Header.Set("Authorization", "Bearer "+w.aliceTok)
+			w.h.ServeHTTP(slow, r)
+		}()
+		<-slow.started
+	}
+	defer func() { close(release); done.Wait() }()
+	// An album that is not there: found out only by reading. Refused first, it is not read.
+	if rec := w.do("GET", "/v1/music/albums/nothing/download", w.aliceTok, nil); rec.Code != 429 {
+		t.Errorf("a third archive, of an album that is not there: %d %s; want 429 before anything is looked up", rec.Code, rec.Body.String())
+	}
+	if rec := w.do("GET", "/v1/music/playlists/nothing/download", w.aliceTok, nil); rec.Code != 429 {
+		t.Errorf("a third archive, of a playlist: %d", rec.Code)
+	}
+	for _, route := range []string{"GET /v1/music/albums/{id}/download", "GET /v1/music/playlists/{id}/download"} {
+		if unmeteredRoutes[route] {
+			t.Errorf("%s is not counted against the rate limit", route)
+		}
+	}
+}
+
+// The first screen of a server with no music has its lists, empty: it is the answer that
+// tells a client to show no Music, and one with typed answers has to be able to read it.
+func TestMusicAnswersOfAnEmptyServerHaveTheirLists(t *testing.T) {
+	w := newMusicWorld(t)
+	var home map[string]json.RawMessage
+	w.get("/v1/music", w.aliceTok, 200, &home)
+	for _, list := range []string{"recentlyAdded", "recentlyPlayed", "mostPlayed"} {
+		if string(home[list]) != "[]" {
+			t.Errorf("%s on a server with no music: %s, want []", list, home[list])
+		}
+	}
+	var scan map[string]json.RawMessage
+	rec := w.do("GET", "/v1/music/scan", w.adminTok, nil)
+	if err := json.Unmarshal(rec.Body.Bytes(), &scan); err != nil || string(scan["folders"]) != "[]" {
+		t.Errorf("the scan's folders before any pass: %s", rec.Body.String())
+	}
+}
+
+// One who only is an album's artist ("Various Artists" over a compilation) has a page
+// since the last sweep. Its heart and its radio answered "not found", the page was empty
+// when their albums had one song each, and what was liked was never listed.
+func TestMusicAlbumOnlyArtistIsAnArtistAllTheWay(t *testing.T) {
+	w := newMusicWorld(t)
+	w.song("Mix/1.mp3", nil, "title", "One", "artist", "Ann", "album", "Hits", "album_artist", "Various Artists")
+	w.song("Mix/2.mp3", nil, "title", "Two", "artist", "Bob", "album", "Hits", "album_artist", "Various Artists")
+	w.song("Mix/3.mp3", nil, "title", "Lone", "artist", "Cy", "album", "Single", "album_artist", "Sampler Makers")
+	if rec := w.do("POST", "/v1/music/folders", w.adminTok, map[string]string{"path": w.root}); rec.Code != 201 {
+		t.Fatalf("adding the folder: %d", rec.Code)
+	}
+	w.scanned()
+	var albums musicList
+	w.get("/v1/music/albums?singles=1", w.aliceTok, 200, &albums)
+	artistOf := map[string]string{}
+	albumID := map[string]string{}
+	for _, a := range albums.Albums {
+		artistOf[a.Title], albumID[a.Title] = a.ArtistID, a.ID
+	}
+	va, makers := artistOf["Hits"], artistOf["Single"]
+	if va == "" || makers == "" {
+		t.Fatalf("the albums: %+v", albums.Albums)
+	}
+	// The radio of one who leads no song: from what their albums hold.
+	var radio musicList
+	rec := w.do("GET", "/v1/music/radio?artist="+va, w.aliceTok, nil)
+	if err := json.Unmarshal(rec.Body.Bytes(), &radio); err != nil || rec.Code != 200 || len(radio.Tracks) == 0 {
+		t.Errorf("the radio of an album's artist: %d %s", rec.Code, rec.Body.String())
+	}
+	// The heart on their page.
+	if rec := w.do("POST", "/v1/music/favorites/artist/"+va, w.aliceTok, nil); rec.Code >= 300 {
+		t.Errorf("liking an album's artist: %d %s", rec.Code, rec.Body.String())
+	}
+	var liked musicList
+	w.get("/v1/music/artists?favorite=1", w.aliceTok, 200, &liked)
+	if len(liked.Artists) != 1 || liked.Artists[0].ID != va {
+		t.Errorf("the liked artists: %+v, want the album's artist", liked.Artists)
+	}
+	// An album of one song can be liked from its page, and is then among the liked albums.
+	if rec := w.do("POST", "/v1/music/favorites/album/"+albumID["Single"], w.aliceTok, nil); rec.Code >= 300 {
+		t.Fatalf("liking an album of one song: %d", rec.Code)
+	}
+	w.get("/v1/music/albums?favorite=1", w.aliceTok, 200, &liked)
+	if len(liked.Albums) != 1 || liked.Albums[0].Title != "Single" {
+		t.Errorf("the liked albums: %+v, want the album of one song", liked.Albums)
+	}
+	// The page of one whose albums have one song each is not an empty page.
+	var page struct {
+		Albums []struct {
+			Title string `json:"title"`
+		} `json:"albums"`
+	}
+	w.get("/v1/music/artists/"+makers, w.aliceTok, 200, &page)
+	if len(page.Albums) != 1 || page.Albums[0].Title != "Single" {
+		t.Errorf("the page of an artist with one album of one song: %+v", page.Albums)
+	}
+}
+
+// A song's address names the song; its file can be replaced. The stream is asked for
+// again each time (and answered "the same" by its validator), not kept unasked.
+func TestMusicStreamIsAskedAgain(t *testing.T) {
+	w := browseWorld(t)
+	rec := w.do("GET", "/v1/music/tracks/"+w.songIDs()["Apple"]+"/stream", w.aliceTok, nil)
+	if cc := rec.Header().Get("Cache-Control"); rec.Code != 200 || !strings.Contains(cc, "no-cache") || strings.Contains(cc, "max-age") {
+		t.Errorf("the stream: %d, Cache-Control %q", rec.Code, cc)
+	}
+	if rec.Header().Get("ETag") == "" {
+		t.Error("the stream has no validator to be asked again by")
+	}
+}
+
+// An album's genres are spelled as the list of genres spells them: by what most songs of
+// the library say, not by what the album's own files say.
+func TestMusicAlbumGenresAreSpelledAsTheGenreListSpellsThem(t *testing.T) {
+	w := newMusicWorld(t)
+	for i, name := range []string{"a", "b", "c"} {
+		w.song("Many/Big/"+name+".mp3", nil, "title", "Big "+name, "artist", "Many", "album", "Big", "track", string(rune('1'+i)), "genre", "Hip-Hop")
+	}
+	w.song("Few/Small/1.mp3", nil, "title", "Small one", "artist", "Few", "album", "Small", "track", "1", "genre", "Hip Hop")
+	w.song("Few/Small/2.mp3", nil, "title", "Small two", "artist", "Few", "album", "Small", "track", "2", "genre", "Hip Hop")
+	if rec := w.do("POST", "/v1/music/folders", w.adminTok, map[string]string{"path": w.root}); rec.Code != 201 {
+		t.Fatalf("adding the folder: %d", rec.Code)
+	}
+	w.scanned()
+	var albums musicList
+	w.get("/v1/music/albums", w.aliceTok, 200, &albums)
+	for _, a := range albums.Albums {
+		if len(a.Genres) != 1 || a.Genres[0] != "Hip-Hop" {
+			t.Errorf("%s: genres %q, want the library's spelling, Hip-Hop", a.Title, a.Genres)
+		}
+	}
+	if len(albums.Albums) != 2 {
+		t.Fatalf("the albums: %+v", albums.Albums)
+	}
+}
+
+// A playlist's song whose file is gone for now is hidden and keeps its place. A change of
+// order names only the entries a client was shown: the hidden one stays behind the entry
+// it followed, and is there again when its file comes back (it went to the end).
+func TestMusicPlaylistOrderLeavesAHiddenSongInItsPlace(t *testing.T) {
+	w := browseWorld(t)
+	id := w.songIDs()
+	var made struct {
+		ID string `json:"id"`
+	}
+	rec := w.do("POST", "/v1/music/playlists", w.aliceTok, map[string]any{"name": "four", "trackIds": []string{id["Apple"], id["Berry"], id["Elder"], id["Fig"]}})
+	if err := json.Unmarshal(rec.Body.Bytes(), &made); err != nil || made.ID == "" {
+		t.Fatalf("making the playlist: %d %s", rec.Code, rec.Body.String())
+	}
+	read := func() (titles []string, entries map[string]int64) {
+		t.Helper()
+		var got struct {
+			Tracks []struct {
+				EntryID int64  `json:"entryId"`
+				Title   string `json:"title"`
+			} `json:"tracks"`
+		}
+		w.get("/v1/music/playlists/"+made.ID, w.aliceTok, 200, &got)
+		entries = map[string]int64{}
+		for _, e := range got.Tracks {
+			titles = append(titles, e.Title)
+			entries[e.Title] = e.EntryID
+		}
+		return titles, entries
+	}
+	// Berry's file goes.
+	berry := filepath.Join(w.root, "Ann", "Red", "02 - Berry.mp3")
+	for _, f := range []string{berry, berry + ".probe", berry + ".pic"} {
+		os.Remove(f)
+	}
+	w.do("POST", "/v1/music/scan", w.adminTok, nil)
+	w.scanned()
+	titles, entries := read()
+	if strings.Join(titles, " ") != "Apple Elder Fig" {
+		t.Fatalf("with Berry's file gone: %v", titles)
+	}
+	// The last two change places.
+	if rec := w.do("PUT", "/v1/music/playlists/"+made.ID+"/order", w.aliceTok, map[string]any{"entryIds": []int64{entries["Apple"], entries["Fig"], entries["Elder"]}}); rec.Code != 200 {
+		t.Fatalf("the new order: %d %s", rec.Code, rec.Body.String())
+	}
+	// Berry's file is back.
+	w.song("Ann/Red/02 - Berry.mp3", smallPNG(t), "title", "Berry", "artist", "Ann", "album", "Red", "track", "2", "date", "1999", "genre", "rock; Indie", "__duration", "300")
+	w.do("POST", "/v1/music/scan", w.adminTok, nil)
+	w.scanned()
+	if titles, _ := read(); strings.Join(titles, " ") != "Apple Berry Fig Elder" {
+		t.Errorf("after Berry came back: %v, want Apple Berry Fig Elder (Berry behind Apple, where it was)", titles)
+	}
+}

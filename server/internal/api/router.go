@@ -46,6 +46,7 @@ import (
 var startingUp sync.WaitGroup
 
 type Server struct {
+	base         context.Context // ends when the server stops: background work started by a request runs on it
 	cfg          *config.Config
 	store        *store.Store
 	lib          *library.Library
@@ -83,7 +84,7 @@ func NewRouter(cfg *config.Config, st *store.Store, lib *library.Library, ff *ff
 // ends: the server passes the context it shuts down with, so none of it is still asking
 // Sonarr or writing to the database while that is being closed.
 func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, lib *library.Library, ff *ffmpeg.FFmpeg, authSvc *auth.Service, meta *metadata.Service, trick *trickplay.Service, segs *segments.Service) http.Handler {
-	s := &Server{cfg: cfg, store: st, lib: lib, ff: ff, authSvc: authSvc, meta: meta, trick: trick, segs: segs, start: time.Now()}
+	s := &Server{cfg: cfg, store: st, lib: lib, ff: ff, authSvc: authSvc, meta: meta, trick: trick, segs: segs, start: time.Now(), base: ctx}
 	s.hooks = arrhook.New(st, lib)
 	s.hub = sessions.New()
 	s.board = activity.New()

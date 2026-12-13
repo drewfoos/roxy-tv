@@ -195,8 +195,10 @@ func loud(lufs, peak string, blocks ...float64) []byte {
 		}
 	}
 	var b strings.Builder
+	// As the meter prints: a reading every tenth of a second from the first tenth on,
+	// each with its own peak (here every reading reaches the song's).
 	for i, m := range blocks {
-		fmt.Fprintf(&b, "[Parsed_ebur128_0 @ 0x1] t: %-10.6g TARGET:-23 LUFS    M:%6.1f S:-120.7     I: -70.0 LUFS       LRA:   0.0 LU  FTPK:  -5.3  -5.7 dBFS  TPK:  -3.8  -5.7 dBFS\n", 0.4+float64(i)/10, m)
+		fmt.Fprintf(&b, "[Parsed_ebur128_0 @ 0x1] t: %-10.6g TARGET:-23 LUFS    M:%6.1f S:-120.7     I: -70.0 LUFS       LRA:   0.0 LU  FTPK: %5s %5s dBFS  TPK: %5s %5s dBFS\n", 0.1+float64(i)/10, m, peak, peak, peak, peak)
 	}
 	b.WriteString("[Parsed_ebur128_0 @ 0x1] Summary:\n\n  Integrated loudness:\n    I:         " + lufs + " LUFS\n  True peak:\n    Peak:        " + peak + " dBFS\n")
 	return []byte(b.String())

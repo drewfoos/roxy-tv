@@ -271,7 +271,12 @@ func (s *Store) SaveMusicTrack(ctx context.Context, t *MusicTrackRow) error {
 			-- other song's words for good, or was not asked about for a month.
 			lyrics_online = CASE WHEN music_tracks.identity <> excluded.identity THEN '' ELSE music_tracks.lyrics_online END,
 			lyrics_online_at = CASE WHEN music_tracks.identity <> excluded.identity THEN 0 ELSE music_tracks.lyrics_online_at END,
-			loudness_tries = CASE WHEN music_tracks.mtime <> excluded.mtime OR music_tracks.size <> excluded.size THEN 0 ELSE music_tracks.loudness_tries END`,
+			loudness_tries = CASE WHEN music_tracks.mtime <> excluded.mtime OR music_tracks.size <> excluded.size THEN 0 ELSE music_tracks.loudness_tries END,
+			-- A measurement is of the file as it was. Whether it still holds went by the
+			-- file's date alone: a file replaced by one of another size with the same date
+			-- on it (a converter or a sync that keeps dates) kept the old file's loudness
+			-- and, worse, its measured length, which players trust.
+			loudness_mtime = CASE WHEN music_tracks.size <> excluded.size THEN 0 ELSE music_tracks.loudness_mtime END`,
 		t.ID, t.FolderID, t.Path, t.Size, t.Mtime, t.Identity, t.Title, t.SortTitle, t.Artist, t.Credits[0].ID, albumID, t.Album.title(), t.AlbumArtist,
 		t.Disc, t.Track, t.Year, genres, t.DurationMs, t.Container, t.Codec, t.Bitrate, t.SampleRate, t.BitDepth, t.Channels,
 		t.Art, t.Lyrics, t.LyricsText, t.MBRecording, t.MBAlbum, nullF(t.GainTrack), nullF(t.PeakTrack), nullF(t.GainAlbum), nullF(t.PeakAlbum), t.Search,
@@ -345,6 +350,7 @@ func (s *Store) SetMusicTrackLyrics(ctx context.Context, id, kind string) error 
 // MusicLyricsWanted is a song with no lyrics of its own, to be looked up.
 type MusicLyricsWanted struct {
 	ID         string
+	Identity   string // which song the row was when it was listed (see SetMusicOnlineLyrics)
 	Title      string
 	Artist     string // the artist the song is filed under
 	Album      string
@@ -354,7 +360,7 @@ type MusicLyricsWanted struct {
 // MusicTracksWantingLyrics lists the songs that have no lyrics of their own and none
 // found online, and were not asked about since `since` (Unix seconds): newest first.
 func (s *Store) MusicTracksWantingLyrics(ctx context.Context, since int64) ([]MusicLyricsWanted, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT t.id, t.title, COALESCE(NULLIF(ar.name, ''), t.artist), t.album, t.duration_ms
+	rows, err := s.db.QueryContext(ctx, `SELECT t.id, t.identity, t.title, COALESCE(NULLIF(ar.name, ''), t.artist), t.album, t.duration_ms
 		FROM music_tracks t LEFT JOIN music_artists ar ON ar.id = t.artist_id
 		WHERE t.missing_since IS NULL AND t.lyrics = '' AND t.lyrics_online = '' AND t.lyrics_online_at < ?
 		ORDER BY t.added_at DESC, t.id`, since)
@@ -365,7 +371,7 @@ func (s *Store) MusicTracksWantingLyrics(ctx context.Context, since int64) ([]Mu
 	var out []MusicLyricsWanted
 	for rows.Next() {
 		var w MusicLyricsWanted
-		if err := rows.Scan(&w.ID, &w.Title, &w.Artist, &w.Album, &w.DurationMs); err != nil {
+		if err := rows.Scan(&w.ID, &w.Identity, &w.Title, &w.Artist, &w.Album, &w.DurationMs); err != nil {
 			return nil, err
 		}
 		out = append(out, w)
@@ -374,9 +380,12 @@ func (s *Store) MusicTracksWantingLyrics(ctx context.Context, since int64) ([]Mu
 }
 
 // SetMusicOnlineLyrics keeps what a look-up found for a song ("" = nothing found) and
-// when it was made.
-func (s *Store) SetMusicOnlineLyrics(ctx context.Context, id, text string, at int64) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE music_tracks SET lyrics_online = ?, lyrics_online_at = ? WHERE id = ?`, text, at, id)
+// when it was made. identity is the song the row was when it was asked about: a look-up
+// walks a list read once, at a song every second or so, and a scan may have put the row's
+// file right as another song meanwhile. The answer is then the old song's, and is dropped
+// (it was kept, under a fresh date, and the row never asked about again).
+func (s *Store) SetMusicOnlineLyrics(ctx context.Context, id, identity, text string, at int64) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE music_tracks SET lyrics_online = ?, lyrics_online_at = ? WHERE id = ? AND identity = ?`, text, at, id, identity)
 	return err
 }
 
@@ -516,7 +525,7 @@ func setFolderArt(ctx context.Context, tx *sql.Tx, folderID int64, albumArt, art
 				changes = append(changes, change{id, want})
 			}
 		}
-		if err := rows.Close(); err != nil {
+		if err := endRows(rows); err != nil {
 			return err
 		}
 		for _, c := range changes {
@@ -792,7 +801,7 @@ func (s *Store) ListMusicTracks(ctx context.Context, scope string, q MusicTrackQ
 		where = append(where, `t.search LIKE ? ESCAPE '\'`)
 		args = append(args, "%"+likeEscape(word)+"%")
 	}
-	if key := GenreKey(q.Genre); key != "" {
+	if key := GenreKey(q.Genre); q.Genre != "" { // (a name that folds to nothing, "-", is a genre nothing has: not "no filter")
 		where = append(where, `t.id IN (SELECT track_id FROM music_track_genres WHERE genre_key = ?)`)
 		args = append(args, key)
 	}
@@ -997,7 +1006,12 @@ var musicArtistOrders = map[string]musicOrder{
 func (s *Store) ListMusicArtists(ctx context.Context, scope string, q MusicArtistQuery) ([]model.MusicArtist, int, error) {
 	where := []string{}
 	args := []any{scope, scope}
-	if q.Guests {
+	if q.Favorite {
+		// Whoever can be liked (MusicPresent): one who leads a song, is credited on one,
+		// or only is an album's artist.
+		where = append(where, `(EXISTS (SELECT 1 FROM music_track_artists ta JOIN music_tracks t ON t.id = ta.track_id WHERE ta.artist_id = a.id AND t.missing_since IS NULL)
+			OR EXISTS (SELECT 1 FROM music_albums al JOIN music_tracks t ON t.album_id = al.id WHERE al.artist_id = a.id AND t.missing_since IS NULL))`)
+	} else if q.Guests {
 		where = append(where, `EXISTS (SELECT 1 FROM music_track_artists ta JOIN music_tracks t ON t.id = ta.track_id WHERE ta.artist_id = a.id AND t.missing_since IS NULL)`)
 	} else {
 		where = append(where, `EXISTS (SELECT 1 FROM music_tracks t WHERE t.artist_id = a.id AND t.missing_since IS NULL)`)
@@ -1009,7 +1023,7 @@ func (s *Store) ListMusicArtists(ctx context.Context, scope string, q MusicArtis
 		where = append(where, `a.name_key LIKE ? ESCAPE '\'`)
 		args = append(args, "%"+likeEscape(word)+"%")
 	}
-	if key := GenreKey(q.Genre); key != "" {
+	if key := GenreKey(q.Genre); q.Genre != "" { // (a name that folds to nothing, "-", is a genre nothing has: not "no filter")
 		where = append(where, `EXISTS (SELECT 1 FROM music_track_artists ta JOIN music_track_genres g ON g.track_id = ta.track_id
 			JOIN music_tracks t ON t.id = ta.track_id WHERE ta.artist_id = a.id AND g.genre_key = ? AND t.missing_since IS NULL)`)
 		args = append(args, key)
@@ -1136,34 +1150,90 @@ func (s *Store) fillAlbumGenres(ctx context.Context, albums []model.MusicAlbum) 
 	}
 	for len(ids) > 0 {
 		n := min(len(ids), 500)
-		rows, err := s.db.QueryContext(ctx, `SELECT t.album_id, MIN(g.genre) FROM music_track_genres g
+		rows, err := s.db.QueryContext(ctx, `SELECT t.album_id, g.genre_key FROM music_track_genres g
 			JOIN music_tracks t ON t.id = g.track_id AND t.missing_since IS NULL
 			WHERE t.album_id IN (`+placeholders(n)+`) GROUP BY t.album_id, g.genre_key ORDER BY COUNT(*) DESC, g.genre_key`, anys(ids[:n])...)
 		if err != nil {
 			return err
 		}
 		for rows.Next() {
-			var album, genre string
-			if err := rows.Scan(&album, &genre); err != nil {
+			var album, key string
+			if err := rows.Scan(&album, &key); err != nil {
 				rows.Close()
 				return err
 			}
 			if i, ok := at[album]; ok {
-				albums[i].Genres = append(albums[i].Genres, genre)
+				albums[i].Genres = append(albums[i].Genres, key)
 			}
 		}
-		if err := rows.Close(); err != nil {
+		if err := endRows(rows); err != nil {
 			return err
 		}
 		ids = ids[n:]
 	}
+	// By name, as the list of genres names them (the spelling most songs of the whole
+	// library use): the album's own songs' spelling made an album say "Hip Hop" beside a
+	// list that says "Hip-Hop".
+	keys := map[string]bool{}
+	for i := range albums {
+		for _, k := range albums[i].Genres {
+			keys[k] = true
+		}
+	}
+	names, err := s.musicGenreNames(ctx, keys)
+	if err != nil {
+		return err
+	}
+	for i := range albums {
+		for j, k := range albums[i].Genres {
+			albums[i].Genres[j] = names[k]
+		}
+	}
 	return nil
+}
+
+// musicGenreNames says what each of these genres is called: the spelling most of the
+// songs that are there use, the one that sorts first among equals (ListMusicGenres' rule).
+func (s *Store) musicGenreNames(ctx context.Context, keys map[string]bool) (map[string]string, error) {
+	names := make(map[string]string, len(keys))
+	most := map[string]int{}
+	list := make([]string, 0, len(keys))
+	for k := range keys {
+		list = append(list, k)
+	}
+	for len(list) > 0 {
+		n := min(len(list), 500)
+		rows, err := s.db.QueryContext(ctx, `SELECT g.genre_key, g.genre, COUNT(*) FROM music_track_genres g
+			JOIN music_tracks t ON t.id = g.track_id AND t.missing_since IS NULL
+			WHERE g.genre_key IN (`+placeholders(n)+`) GROUP BY g.genre_key, g.genre`, anys(list[:n])...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var key, name string
+			var count int
+			if err := rows.Scan(&key, &name, &count); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if cur, ok := names[key]; !ok || count > most[key] || count == most[key] && name < cur {
+				names[key], most[key] = name, count
+			}
+		}
+		if err := endRows(rows); err != nil {
+			return nil, err
+		}
+		list = list[n:]
+	}
+	return names, nil
 }
 
 // ListMusicAlbums lists albums, and how many the query chooses in all.
 func (s *Store) ListMusicAlbums(ctx context.Context, scope string, q MusicAlbumQuery) ([]model.MusicAlbum, int, error) {
 	minTracks := albumMinTracks
-	if q.Singles {
+	// An album of one song can be liked from its page; the list of liked albums then
+	// has it (it was liked and never seen again).
+	if q.Singles || q.Favorite {
 		minTracks = 1
 	}
 	where := []string{`al.track_count >= ?`}
@@ -1183,7 +1253,7 @@ func (s *Store) ListMusicAlbums(ctx context.Context, scope string, q MusicAlbumQ
 		where = append(where, `(al.album_key LIKE ? ESCAPE '\')`)
 		args = append(args, "%"+likeEscape(word)+"%")
 	}
-	if key := GenreKey(q.Genre); key != "" {
+	if key := GenreKey(q.Genre); q.Genre != "" { // (a name that folds to nothing, "-", is a genre nothing has: not "no filter")
 		where = append(where, `al.id IN (SELECT t.album_id FROM music_track_genres g JOIN music_tracks t ON t.id = g.track_id
 			WHERE g.genre_key = ? AND t.missing_since IS NULL AND t.album_id IS NOT NULL)`)
 		args = append(args, key)
@@ -1564,7 +1634,7 @@ func (s *Store) SetMusicAlbumLoudness(ctx context.Context, byAlbum map[string]Mu
 				clear = append(clear, id)
 			}
 		}
-		if err := rows.Close(); err != nil {
+		if err := endRows(rows); err != nil {
 			return err
 		}
 		for _, id := range clear {

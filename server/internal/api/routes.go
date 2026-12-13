@@ -47,13 +47,11 @@ var unmeteredRoutes = map[string]bool{
 	"GET /v1/music/art/{hash}":                 true,
 	"GET /v1/music/tracks/{id}/stream":         true,
 	"HEAD /v1/music/tracks/{id}/stream":        true,
-	// A song saved as a file is the stream's bytes, read in ranges by whatever saves it;
-	// an album's or a playlist's archive is one request, with a limit of its own on how
-	// many are written at once (music_download.go).
-	"GET /v1/music/tracks/{id}/download":    true,
-	"HEAD /v1/music/tracks/{id}/download":   true,
-	"GET /v1/music/albums/{id}/download":    true,
-	"GET /v1/music/playlists/{id}/download": true,
+	// A song saved as a file is the stream's bytes, read in ranges by whatever saves it.
+	// (An album's or a playlist's archive is one request and is counted like any other:
+	// left out, an archive that was refused could be asked for without end.)
+	"GET /v1/music/tracks/{id}/download":  true,
+	"HEAD /v1/music/tracks/{id}/download": true,
 }
 
 type routeKey struct{}

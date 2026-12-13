@@ -222,7 +222,11 @@ func TestOnlineLyricsDoNotOutliveARetag(t *testing.T) {
 	x, y, z := l.track("Wrong Name"), l.track("Mistyped"), l.track("Stays")
 	now := time.Now().Unix()
 	for id, text := range map[string]string{x.ID: "[00:01.00]words of Wrong Name", y.ID: "", z.ID: "[00:01.00]words of Stays"} {
-		if err := l.st.SetMusicOnlineLyrics(l.ctx, id, text, now); err != nil {
+		var identity string
+		if err := l.st.DB().QueryRowContext(l.ctx, `SELECT identity FROM music_tracks WHERE id = ?`, id).Scan(&identity); err != nil {
+			t.Fatal(err)
+		}
+		if err := l.st.SetMusicOnlineLyrics(l.ctx, id, identity, text, now); err != nil {
 			t.Fatal(err)
 		}
 	}

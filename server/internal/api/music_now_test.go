@@ -156,7 +156,7 @@ func TestMusicInNowPlaying(t *testing.T) {
 	say(w.aliceTok, map[string]any{"trackId": berry.ID, "state": "dancing"}, 400)
 	say(w.aliceTok, map[string]any{"trackId": "nothing", "state": "playing"}, 404)
 	say(w.aliceTok, map[string]any{"trackId": apple.ID, "state": "playing"}, 404) // its file is gone
-	say(w.aliceTok, map[string]any{"state": "playing"}, 404)
+	say(w.aliceTok, map[string]any{"state": "playing"}, 400)
 	say("", map[string]any{"trackId": berry.ID, "state": "playing"}, 401)
 	if rec := w.do("POST", "/v1/music/playing", w.aliceTok, nil); rec.Code != 400 {
 		t.Errorf("no body: %d", rec.Code)

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,9 +36,11 @@ import (
 
 // Loudness is one song's measurement.
 type Loudness struct {
-	LUFS   float64 // integrated loudness
-	Peak   float64 // true peak, dBTP (0 = full scale)
-	Blocks Blocks  // how loud its 400 ms blocks are
+	LUFS float64 // integrated loudness
+	// Peak is the highest the song's sound reaches: its true peak, dBTP (0 = full
+	// scale), without what is damage in the file (see songPeak).
+	Peak   float64
+	Blocks Blocks // how loud its 400 ms blocks are
 	// Frames is how many readings the meter gave: one for every 100 ms of sound that
 	// came out of the file, silence included. It is the file's real length, counted
 	// while decoding it, where its header only states one (see Milliseconds).
@@ -46,7 +49,9 @@ type Loudness struct {
 
 // Milliseconds is how long the measured sound was: what the file holds, whatever its
 // header says, to the tenth of a second (the meter reads every 100 ms; an end shorter
-// than that gets no reading).
+// than that gets no reading). Readings are counted, not the meter's own clock read: that
+// clock follows the file's time stamps, which jump where a frame is damaged, and what a
+// player needs is how much sound comes out.
 func (l Loudness) Milliseconds() int64 { return int64(l.Frames) * 100 }
 
 // silentLUFS: at or under this a "song" is silence, and there is nothing to level. It is
@@ -197,6 +202,95 @@ type loudnessReader struct {
 	l       Loudness
 	summary bool // past the "Summary:" line
 	sawI    bool
+	// The highest peaks of single readings (100 ms each), highest first: peakFrames of
+	// them at most. What the song's peak is told from (songPeak).
+	top []float64
+}
+
+// A song's peak says how far it can be turned up before it clips, and how far it has to
+// be turned down not to. One reading far over full scale that the rest of the song comes
+// nowhere near is not sound to protect: it is a damaged frame decoding to a spike (an MP3
+// with one bad frame peaked at +10.5 dBTP in one tenth of a second and at +1.6 in the
+// other 2864), and going by it the whole song, and its album, played 5 dB under
+// everything else. So: a reading more than damageOver over full scale (no master
+// reaches that) and more than damageApart over the song's tenth-highest reading (what it
+// reaches for a second in all) is left out. A file that is over full scale throughout is
+// not damage, and keeps its peak.
+const (
+	peakFrames  = 10
+	damageOver  = 4.0 // dBTP
+	damageApart = 3.0 // dB
+	// peakCeiling is the highest peak kept: a sample that is not a number at all (a
+	// float file's infinity) reads as an infinite peak.
+	peakCeiling = 30.0
+)
+
+// frame notes one reading's peak.
+func (r *loudnessReader) frame(peak float64) {
+	i := sort.Search(len(r.top), func(i int) bool { return r.top[i] < peak })
+	if i >= peakFrames {
+		return
+	}
+	r.top = append(r.top, 0)
+	copy(r.top[i+1:], r.top[i:])
+	r.top[i] = peak
+	if len(r.top) > peakFrames {
+		r.top = r.top[:peakFrames]
+	}
+}
+
+// songPeak is the song's peak from its readings' peaks; ok is false when the meter gave
+// none (the summary's own figure is then all there is).
+func (r *loudnessReader) songPeak() (peak float64, ok bool) {
+	if len(r.top) == 0 {
+		return 0, false
+	}
+	if len(r.top) < peakFrames {
+		return r.top[0], true // under a second of sound: nothing to tell damage from
+	}
+	reached := r.top[peakFrames-1]
+	for _, p := range r.top {
+		if p > damageOver && p > reached+damageApart {
+			continue
+		}
+		return p, true
+	}
+	return reached, true
+}
+
+// framePeak reads a reading's own peak, the highest of its channels ("FTPK: -3.8 -7.1
+// dBFS"); ok is false when the line has none.
+func framePeak(b []byte) (peak float64, ok bool) {
+	i := bytes.Index(b, markFTPK)
+	if i < 0 {
+		return 0, false
+	}
+	peak = math.Inf(-1)
+	for _, f := range bytes.Fields(b[i+len(markFTPK):]) {
+		v, isLevel := peakLevel(string(f))
+		if !isLevel {
+			break // "dBFS", and what follows is the running peak
+		}
+		ok = true
+		peak = math.Max(peak, v)
+	}
+	return peak, ok
+}
+
+// peakLevel reads one peak figure: a number, "-inf" for digital silence, "inf" for a
+// sample that is no number.
+func peakLevel(s string) (float64, bool) {
+	switch s {
+	case "-inf":
+		return silentLUFS, true
+	case "inf":
+		return math.Inf(1), true
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsNaN(v) {
+		return 0, false
+	}
+	return v, true
 }
 
 var (
@@ -204,6 +298,7 @@ var (
 	markSummary = []byte("Summary:")
 	markI       = []byte("I:")
 	markPeak    = []byte("Peak:")
+	markFTPK    = []byte(" FTPK:")
 )
 
 // The meter's lines begin with its name ("[Parsed_ebur128_0 @ 0x...]"), and so does the
@@ -225,6 +320,9 @@ func (r *loudnessReader) line(b []byte) {
 			if m, ok := leadingLevel(b[i+len(markM):]); ok {
 				r.l.Blocks.Add(m)
 			}
+			if p, ok := framePeak(b); ok {
+				r.frame(p)
+			}
 			return
 		}
 		if bytes.Contains(b, markSummary) {
@@ -243,8 +341,10 @@ func (r *loudnessReader) line(b []byte) {
 			r.l.LUFS, r.sawI = v, true
 		}
 	case bytes.HasPrefix(t, markPeak):
-		if v, ok := leadingLevel(t[len(markPeak):]); ok {
-			r.l.Peak = v
+		if f := bytes.Fields(t[len(markPeak):]); len(f) > 0 {
+			if v, ok := peakLevel(string(f[0])); ok {
+				r.l.Peak = v
+			}
 		}
 	}
 }
@@ -275,6 +375,12 @@ func (r *loudnessReader) result() (Loudness, error) {
 	if r.l.LUFS < silentLUFS {
 		r.l.LUFS = silentLUFS
 	}
+	// The readings' own peaks, when they account for the summary's figure (it is the
+	// highest of them; were readings lost, the summary is all that can be gone by).
+	if p, ok := r.songPeak(); ok && r.top[0] >= r.l.Peak-0.15 {
+		r.l.Peak = p
+	}
+	r.l.Peak = math.Min(math.Max(r.l.Peak, silentLUFS), peakCeiling)
 	return r.l, nil
 }
 

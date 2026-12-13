@@ -484,7 +484,7 @@ func TestMusicDownloads(t *testing.T) {
 	if strings.Join(names, " | ") != "Ann - Red (1999)/01 - Apple.mp3 | Ann - Red (1999)/02 - Berry.mp3" {
 		t.Errorf("in the archive: %v", names)
 	}
-	if files["Ann - Red (1999)/02 - Berry.mp3"] != "the bytes of Ann/Red/02 - Berry.mp3" || methods["Ann - Red (1999)/01 - Apple.mp3"] != zip.Store {
+	if files["Ann - Red (1999)/02 - Berry.mp3"] != "the bytes of Ann/Red/02 - Berry.mp3" || methods["Ann - Red (1999)/01 - Apple.mp3"] != zip.Deflate { // (deflate that packs nothing: music_audit_test.go)
 		t.Errorf("the songs as they are, not packed again: %v %v", files, methods)
 	}
 	// Two songs of one name are two files.
