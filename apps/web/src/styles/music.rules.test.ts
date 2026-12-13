@@ -1,0 +1,43 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+
+// Rules of the music's stylesheet that no test with a made-up page can see (it draws
+// nothing), each found wrong by an audit (2026-12-13) and held here as written.
+const css = readFileSync(join(__dirname, 'music.css'), 'utf8')
+const block = (from: string) => {
+  const at = css.indexOf(from)
+  if (at < 0) return ''
+  let depth = 0
+  for (let i = css.indexOf('{', at); i < css.length; i++) {
+    if (css[i] === '{') depth++
+    if (css[i] === '}' && --depth === 0) return css.slice(at, i + 1)
+  }
+  return ''
+}
+
+describe('the music stylesheet', () => {
+  it('shows a note where less motion is asked for (it is shown by its animation, which is cut there)', () => {
+    const less = block('@media (prefers-reduced-motion: reduce)')
+    expect(less).toMatch(/\.mtoast--in\s*\{[^}]*animation:\s*none[^}]*opacity:\s*1/)
+    // And is not in the list of what is cut to nothing.
+    expect(less).not.toMatch(/\.mtoast\s*[,{]/)
+  })
+
+  it("shows a row's heart where there is no pointer to hover with (unseen, it was still pressed)", () => {
+    const touch = block('@media (hover: none)')
+    expect(touch).toMatch(/[\s,]\.trow__heart\s*[,{][^}]*opacity:\s*1/)
+  })
+
+  it('keeps the look of the tile that plays under the pointer', () => {
+    expect(css).toMatch(/\.mtile--current \.mtile__name,\s*\.mtile--current a\.mtile__name:hover\s*\{\s*color:\s*var\(--accent\)/)
+  })
+
+  it('shows the settings button of "now playing" where the bar hides its own, and nowhere else', () => {
+    const phone = css.slice(css.lastIndexOf('@media (max-width: 600px)'))
+    expect(phone).toMatch(/\.mnow__settings\s*\{\s*display:\s*grid/)
+    expect(css).toMatch(/\.mnow__settings\s*\{\s*display:\s*none/)
+    // (It hides the bar's own there, with every other button of the bar's right side.)
+    expect(phone).toContain(".mbar__rest .micon:not([aria-label='Queue'])")
+  })
+})

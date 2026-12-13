@@ -196,7 +196,12 @@ function onEngine(e: EngineEvent) {
       // its start, it was still "the play that was counted", and however often the last
       // song of a queue (or a queue of one) was heard again, it was one listen.
       load(state.queue.index, false)
+      // What the queue was started from (an album's tile, a playlist's page) has played
+      // to its end: it is not "the one playing" any more. Still marked so, its Play was
+      // a "go on", and played the last song once more where the album should start.
+      if (state.from) set({ from: null })
       mediaState()
+      saveNow()
       break
     }
     case 'error':
@@ -420,6 +425,8 @@ export const player = {
    * any yet). A song the queue holds is gone to; another is put after the one that was
    * current, and the rest of the queue stays as it was.
    */
+  /** Whether this profile's kept queue has been brought back (or found to be none). */
+  queueSettled: () => settledFor === storageKey(),
   cue(track: MusicTrack) {
     failures = 0
     const at = state.queue.tracks.findIndex((t) => t.id === track.id)
@@ -733,9 +740,12 @@ connection.onBack(() => void sendPlays())
 
 // ---- the keyboard's media keys and the system's "now playing" ----
 
+/** A video has the screen (and the keys): the system is told nothing of the music meanwhile. */
+let aside = false
+
 function mediaTrack(track: MusicTrack | null) {
   const ms = typeof navigator !== 'undefined' ? navigator.mediaSession : undefined
-  if (!ms || typeof MediaMetadata === 'undefined') return
+  if (!ms || typeof MediaMetadata === 'undefined' || aside) return
   if (!track) {
     ms.metadata = null
     ms.playbackState = 'none'
@@ -751,14 +761,14 @@ function mediaTrack(track: MusicTrack | null) {
 
 function mediaState() {
   const ms = typeof navigator !== 'undefined' ? navigator.mediaSession : undefined
-  if (!ms) return
+  if (!ms || aside) return
   ms.playbackState = currentTrack() ? (state.playing ? 'playing' : 'paused') : 'none'
   mediaPosition()
 }
 
 function mediaPosition() {
   const ms = typeof navigator !== 'undefined' ? navigator.mediaSession : undefined
-  if (!ms?.setPositionState || !(progress.duration > 0)) return
+  if (!ms?.setPositionState || !(progress.duration > 0) || aside) return
   try {
     ms.setPositionState({ duration: progress.duration, position: Math.min(progress.position, progress.duration), playbackRate: 1 })
   } catch {
@@ -766,10 +776,40 @@ function mediaPosition() {
   }
 }
 
+const MEDIA_ACTIONS: MediaSessionAction[] = ['play', 'pause', 'previoustrack', 'nexttrack', 'seekto', 'seekbackward', 'seekforward']
+
+/**
+ * Gives the media keys and the system's "now playing" up: a video is playing in this tab,
+ * and they are its. Kept, the keyboard's play/pause key did nothing to the video (the
+ * music's handler took it and had nothing to pause), started the music under the video
+ * once the video was paused, and the system showed the song's name all the while.
+ */
+export function releaseMediaKeys() {
+  const ms = typeof navigator !== 'undefined' ? navigator.mediaSession : undefined
+  aside = true
+  if (!ms) return
+  mediaKeys = false
+  for (const action of MEDIA_ACTIONS) {
+    try {
+      ms.setActionHandler(action, null)
+    } catch {
+      /* an action this browser does not know */
+    }
+  }
+  ms.metadata = null
+  ms.playbackState = 'none'
+}
+
 let mediaKeys = false
 /** Takes the media keys (play/pause, next, previous) while there is a queue. Called by the bar. */
 export function claimMediaKeys() {
   const ms = typeof navigator !== 'undefined' ? navigator.mediaSession : undefined
+  // Back from a video: the system is told of the song again.
+  if (aside) {
+    aside = false
+    const track = currentTrack()
+    if (track) mediaTrack(track)
+  }
   if (!ms || mediaKeys) return
   mediaKeys = true
   const on = (action: MediaSessionAction, handler: MediaSessionActionHandler) => {
@@ -1083,6 +1123,8 @@ export function resetPlayerForTests() {
   plainOnly.clear()
   stalled = null
   resumeWhenBack = false
+  aside = false
+  mediaKeys = false
   heldPlays.clear()
   asLeft.clear()
   clearTimeout(restoreAgain)

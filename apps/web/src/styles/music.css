@@ -199,7 +199,8 @@ body.has-mbar .page--fill { min-height: calc(100vh - var(--mbar-h)); }
 .mtile__more:hover { background: rgba(0, 0, 0, 0.8); }
 .mtile:hover .mtile__more, .mtile--open .mtile__more, .mtile__more:focus-visible { opacity: 1; }
 .mtile__name { margin-top: 12px; font-size: 14px; font-weight: 700; line-height: 19px; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: color 140ms; }
-.mtile--current .mtile__name { color: var(--accent); }
+/* (With its own :hover named: alone, the look of what plays lost to the plain link's hover.) */
+.mtile--current .mtile__name, .mtile--current a.mtile__name:hover { color: var(--accent); }
 a.mtile__name:hover { color: var(--accent-light); }
 .mtile__sub { margin-top: 3px; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mtile__sub a { transition: color 140ms; }
@@ -457,6 +458,7 @@ button.mbar__quality--hires:hover { background: rgba(62, 166, 255, 0.28); color:
 .qrow--played .qrow__art, .qrow--played .qrow__main, .qrow--played .qrow__time { opacity: 0.5; }
 .qrow__grip { width: 22px; }
 .qrow__art { position: relative; display: block; }
+button.qrow__art { padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; border-radius: 4px; }
 .qrow__eq { position: absolute; inset: 0; display: grid; place-items: center; border-radius: 6px; background: rgba(0, 0, 0, 0.6); }
 .qrow__main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .qrow__title { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -485,6 +487,7 @@ button.mbar__quality--hires:hover { background: rgba(62, 166, 255, 0.28); color:
 @media (min-width: 2160px) and (min-height: 1200px) { .mnow { --now: 1.5; } }
 @media (min-width: 3200px) and (min-height: 1800px) { .mnow { --now: 2.1; } }
 /* The button that closes it is at the corner of what is shown (the middle of an ultrawide window), not a screen away in the window's own corner. */
+.mnow__settings { display: none; position: absolute; top: 16px; right: 68px; z-index: 2; width: 44px; height: 44px; }
 .mnow__close { position: absolute; top: calc(16px * var(--now)); right: calc(16px * var(--now) + max(0px, (100% - 1900px * var(--now)) / 2)); z-index: 2; width: calc(44px * var(--now)); height: calc(44px * var(--now)); }
 .mnow__close svg { width: calc(26px * var(--now)); height: calc(26px * var(--now)); }
 .mnow__body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 48px; height: 100%; max-width: calc(1900px * var(--now)); margin: 0 auto; padding: 48px 64px 32px; }
@@ -580,7 +583,7 @@ html.music-now body { padding-right: var(--music-sbw, 0px); }
   /* Whatever of the music interface is not named below: nothing glides, slides or
      scrolls by itself. (Things that leave are taken away by a timer, not by their
      animation's end, so they still leave.) */
-  .music *, .mbar *, .mqueue *, .mnow *, .mmenu *, .mdialog *, .mset *, .mtoast, .mtile *, .trow * {
+  .music *, .mbar *, .mqueue *, .mnow *, .mmenu *, .mdialog *, .mdialog__scrim, .mset *, .mtile *, .trow * {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
@@ -589,6 +592,10 @@ html.music-now body { padding-right: var(--music-sbw, 0px); }
   .trow:hover .mcover, .mtile:hover .mtile__art { transform: none; }
   .meq--on i { animation: none; height: 70%; }
   .mbar, .mqueue, .mnow, .mnow__cover, .mnow__back, .music__tab, .mhero, .mmenu, .mdialog, .mheart--on svg, .mempty, .mempty__icon { animation: none; }
+  /* A note is shown by its animation (it rests unseen, and the animation ends unseen):
+     cut to nothing with the rest, every note was invisible, "that was not saved" among
+     them. It is simply there until it is taken away. */
+  .mtoast--in { animation: none; opacity: 1; transform: translate(-50%, 0); }
   .mempty__ring { animation: none; opacity: 0.25; transform: scale(1.3); }
   .mempty__ring:nth-child(2) { transform: scale(1.65); opacity: 0.14; }
   .mempty__ring:nth-child(3) { display: none; }
@@ -597,7 +604,9 @@ html.music-now body { padding-right: var(--music-sbw, 0px); }
 }
 /* Where there is no pointer to hover with, what hover reveals is there to be pressed. */
 @media (hover: none) {
-  .mtile__more, .trow__heart.mheart--on, .trow__menu > .micon, .qrow__menu > .micon, .trow__grip, .qrow__grip, .mviz__tools { opacity: 1; }
+  /* (The heart of a song that is not liked too: unseen, it was still there to be pressed,
+     and a tap between a row's mark and its time liked the song instead of playing it.) */
+  .mtile__more, .trow__heart, .trow__menu > .micon, .qrow__menu > .micon, .trow__grip, .qrow__grip, .mviz__tools { opacity: 1; }
   .mtile:hover .mtile__art { transform: none; box-shadow: none; }
   .mtile:hover .mcover img { transform: none; filter: none; }
   .mtile__play { display: none; }
@@ -668,6 +677,8 @@ html.music-now body { padding-right: var(--music-sbw, 0px); }
   .mbar__buttons { gap: 0; }
   .mbar__buttons .micon:nth-child(2) { display: none; }
   .mbar__rest .micon:not([aria-label='Queue']), .mbar__volume { display: none; }
+  /* (The settings are in "now playing" here: its own button for them.) */
+  .mnow__settings { display: grid; }
   .mqueue { top: 0; width: 100vw; border-left: 0; }
   .trow { padding: 0 4px; gap: 10px; grid-template-columns: 40px minmax(0, 1fr) 44px 32px; min-height: 60px; }
   .tlist--noalbum .trow { grid-template-columns: 40px minmax(0, 1fr) 44px 32px; }

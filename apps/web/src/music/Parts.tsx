@@ -10,7 +10,7 @@ import { MoreButton, SongsMenu, useMenu, type MenuItem } from './Menus'
 import { player, type PlayedFrom, type PlayerState } from './player'
 import { useReorder } from './Reorder'
 import { toast } from './toast'
-import { useCurrentTrackId, usePlayer, usePlayingFrom } from './usePlayer'
+import { useCurrentTrackId, usePlayerPart, usePlaying, usePlayingFrom } from './usePlayer'
 
 // ---- favourites ----
 
@@ -186,9 +186,9 @@ export function playingRow(tracks: MusicTrack[], state: PlayerState, from?: Play
  * button anywhere on the row) act on that one song.
  */
 export function TrackList({ tracks, numbers = 'index', hideAlbum = false, hideCover = false, hideArtist, plays = false, header = false, onMove, rowMenu, rowKey, from }: TrackListProps) {
-  const state = usePlayer()
-  const playing = state.playing
-  const currentRow = playingRow(tracks, state, from)
+  // What a list goes by, and nothing else of the player (not its volume, not its time).
+  const playing = usePlaying()
+  const currentRow = usePlayerPart((s) => playingRow(tracks, s, from))
   const discs = new Set(tracks.map((t) => t.disc ?? 0)).size
   // The line of column names is a row to look at, not one of the rows that move.
   const reorder = useReorder(tracks.length, onMove ?? (() => undefined), '.trow:not(.trow--head)')
@@ -307,7 +307,7 @@ export function TrackList({ tracks, numbers = 'index', hideAlbum = false, hideCo
 /** A song as a square tile: a press plays `list` from it. */
 export function TrackTile({ track, list, index }: { track: MusicTrack; list: MusicTrack[]; index: number }) {
   const currentId = useCurrentTrackId()
-  const playing = usePlayer().playing
+  const playing = usePlaying()
   const current = currentId === track.id
   const menu = useMenu()
   return (
