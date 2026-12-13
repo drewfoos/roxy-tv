@@ -250,3 +250,44 @@ describe('a conversion that failed once', () => {
     expect(sounding()?.src).toContain('format=')
   })
 })
+
+describe('the media keys and the system\'s "now playing"', () => {
+  it('are given up while a video has the screen, and taken again after it', async () => {
+    const { claimMediaKeys, releaseMediaKeys } = await import('./player')
+    const handlers = new Map<string, unknown>()
+    const ms = { metadata: null as unknown, playbackState: 'none', setActionHandler: (a: string, h: unknown) => void handlers.set(a, h), setPositionState: () => {} }
+    vi.stubGlobal('navigator', { ...navigator, mediaSession: ms, onLine: true })
+    vi.stubGlobal('MediaMetadata', class { constructor(public init: { title: string }) {} })
+    player.playTracks(library, 0, { shuffle: false })
+    claimMediaKeys()
+    expect(typeof handlers.get('play')).toBe('function')
+    expect((ms.metadata as { init: { title: string } }).init.title).toBe('Song a')
+    expect(ms.playbackState).toBe('playing')
+    // A video starts in this tab: the music is paused, and the keys are the video's.
+    player.pause()
+    releaseMediaKeys()
+    for (const action of ['play', 'pause', 'nexttrack', 'previoustrack', 'seekto']) expect(handlers.get(action), action).toBeNull()
+    expect(ms.metadata).toBeNull()
+    expect(ms.playbackState).toBe('none')
+    // Nothing of the music reaches the system meanwhile.
+    player.next()
+    expect(ms.metadata).toBeNull()
+    expect(ms.playbackState).toBe('none')
+    // Back on a page with the bar.
+    claimMediaKeys()
+    expect(typeof handlers.get('play')).toBe('function')
+    expect((ms.metadata as { init: { title: string } }).init.title).toBe('Song b')
+  })
+})
+
+describe('an album that has played to its end', () => {
+  it('is not "the one playing" any more: its Play starts it again from the top', () => {
+    player.playTracks(songs('m', 'n', 'o'), 0, { shuffle: false, from: { kind: 'album', id: 'al' } })
+    expect(player.get().from).toEqual({ kind: 'album', id: 'al' })
+    for (let i = 0; i < 3; i++) sounding()!.finish()
+    expect(currentTrack()?.id).toBe('o') // stopped on the last song
+    expect(player.get().playing).toBe(false)
+    expect(player.get().from).toBeNull()
+    expect(JSON.parse(localStorage.getItem('roxy.music.p') ?? '{}').from).toBeUndefined()
+  })
+})

@@ -4,7 +4,7 @@ import { useSession } from '../app/useSession'
 import { lazyPage } from '../app/lazyPage'
 import { music } from '../api/music'
 import { useAsync } from '../hooks/useAsync'
-import { player, restorePlayer } from './player'
+import { claimMediaKeys, player, releaseMediaKeys, restorePlayer } from './player'
 import { usePlayer } from './usePlayer'
 
 // The bar itself (with the queue, the lyrics and its styles) is fetched when there is
@@ -33,7 +33,13 @@ export function MusicBarHost() {
     if (profile) void restorePlayer()
   }, [profile])
   useEffect(() => {
-    if (video) player.pause()
+    if (!video) return
+    player.pause()
+    // The keyboard's media keys and the system's "now playing" are the video's too.
+    releaseMediaKeys()
+    return () => {
+      if (player.get().queue.index >= 0) claimMediaKeys()
+    }
   }, [video])
   useEffect(() => {
     document.body.classList.toggle('has-mbar', show)

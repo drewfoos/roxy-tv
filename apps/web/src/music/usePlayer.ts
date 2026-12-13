@@ -7,6 +7,26 @@ export function usePlayer(): PlayerState {
 }
 
 /**
+ * One thing of the player's state: whoever reads it is drawn again when that thing is
+ * another, and not when anything else of the state is. A list of eight hundred songs
+ * read the whole state, and was drawn again, every row of it, at each step of the volume
+ * being dragged. (`pick` gives the same value back for the same state: a number, a word,
+ * or a part of the state as it is, never something made anew.)
+ */
+export function usePlayerPart<T>(pick: (s: PlayerState) => T): T {
+  return useSyncExternalStore(
+    player.subscribe,
+    () => pick(player.get()),
+    () => pick(player.get()),
+  )
+}
+
+/** Whether a song is playing now. */
+export function usePlaying(): boolean {
+  return usePlayerPart((s) => s.playing)
+}
+
+/**
  * Where the song is, a few times a second. Its own hook, so that only what draws the
  * time (the seek bar, the lyrics) is drawn again as it moves.
  */

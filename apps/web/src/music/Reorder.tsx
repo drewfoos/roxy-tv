@@ -216,6 +216,12 @@ export function useReorder(count: number, onMove: (from: number, to: number) => 
       s.settling = setTimeout(finish, SLIDE_MS)
     },
     onPointerCancel: end,
+    // The pointer was taken away without a release (another window came over the page,
+    // the browser took the gesture): the carrying ends. Left as it was, every other row
+    // stayed pushed aside and deaf to presses until this row's own handle was pressed.
+    onLostPointerCapture: () => {
+      if (state.current && state.current.settling === undefined) end()
+    },
     onKeyDown: (e: ReactKeyboardEvent) => {
       const by = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0
       if (!by) return

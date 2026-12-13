@@ -69,6 +69,25 @@ export function FloatingMenu({ at, onClose, wide = false, children }: { at: Menu
     entered.current = true
     focusable(ref.current)[0]?.focus({ preventScroll: true })
   }, [pos])
+  // What is in the menu was changed for something else ("Add to playlist…" for the list
+  // of playlists, the settings for the equalizer): the button that was pressed is gone,
+  // and the keyboard with it, to nowhere. It goes to the first of what is there now.
+  useEffect(() => {
+    if (!entered.current || !ref.current) return
+    const on = document.activeElement
+    if (on && on !== document.body && on.isConnected) return
+    focusable(ref.current)[0]?.focus({ preventScroll: true })
+  })
+  // The button this menu was opened by (the one that is where the menu was asked for).
+  const own = useRef<Element | null>(null)
+  useEffect(() => {
+    const box = at.box
+    if (!box) return
+    for (const el of document.querySelectorAll('[aria-expanded="true"]')) {
+      const b = el.getBoundingClientRect()
+      if (Math.abs(b.left - box.left) < 1 && Math.abs(b.top - box.top) < 1 && Math.abs(b.width - box.width) < 1) own.current = el
+    }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
     return () => {
@@ -84,7 +103,8 @@ export function FloatingMenu({ at, onClose, wide = false, children }: { at: Menu
     if (!items.length || (!by && e.key !== 'Home' && e.key !== 'End')) return
     // (A slider or a list in the menu keeps its own arrows.)
     const on = document.activeElement
-    if (on instanceof HTMLInputElement || on instanceof HTMLSelectElement) return
+    // (So does a box that is written in: the arrows, Home and End move in the text.)
+    if (on instanceof HTMLInputElement || on instanceof HTMLSelectElement || on instanceof HTMLTextAreaElement || (on instanceof HTMLElement && on.isContentEditable)) return
     e.preventDefault()
     const at = items.indexOf(on as HTMLElement)
     const to = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : (at + by + items.length) % items.length
@@ -94,7 +114,10 @@ export function FloatingMenu({ at, onClose, wide = false, children }: { at: Menu
     const away = (e: Event) => {
       const t = e.target as Element | null
       // The button that opened it closes it by its own press (it would open it again here).
-      if (ref.current?.contains(t) || t?.closest?.('[aria-expanded="true"]')) return
+      // Its own button: any button that had something open was taken for it, and a press
+      // on the bar's Queue button with the drawer open left a page's menu standing.
+      const opener = t?.closest?.('[aria-expanded="true"]')
+      if (ref.current?.contains(t) || (opener != null && (own.current == null || opener === own.current))) return
       onClose()
     }
     const key = (e: KeyboardEvent) => {

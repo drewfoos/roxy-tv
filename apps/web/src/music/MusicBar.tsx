@@ -17,7 +17,7 @@ import { lyricIndexAt } from './queue'
 import { useReorder } from './Reorder'
 import { inAlbumRun, levelGain } from './stream'
 import { toast } from './toast'
-import { usePlayer, useProgress } from './usePlayer'
+import { usePlayer, usePlayerPart, usePlaying, useProgress } from './usePlayer'
 import { usePrefs } from './usePrefs'
 import { addressLent, addressReturned, isSongPath, onOpenNowPlaying, songPath } from './links'
 import { animates } from './motion'
@@ -193,7 +193,9 @@ export function MusicBar() {
   const repeatLabel = state.repeat === 'off' ? 'Repeat' : state.repeat === 'all' ? 'Repeat one' : 'Repeat off'
   return (
     <>
-      {(open === 'now' || leaving === 'now') && <NowPlaying track={track} state={state} tab={tab} onTab={setTab} onClose={() => setOpen('none')} closing={open !== 'now'} />}
+      {(open === 'now' || leaving === 'now') && (
+        <NowPlaying track={track} state={state} tab={tab} onTab={setTab} onClose={() => setOpen('none')} closing={open !== 'now'} onSettings={(box) => setSettings((s) => (s ? null : { x: 0, y: 0, box }))} settingsOpen={!!settings} />
+      )}
       {(open === 'queue' || leaving === 'queue') && <QueueDrawer onClose={() => setOpen('none')} closing={open !== 'queue'} />}
       <div className={'mbar' + (open !== 'none' ? ' mbar--open' : '') + (open === 'now' ? ' mbar--now' : '')} role="region" aria-label="Music player">
         {/* Said to a screen reader when the song changes; the names below are read only when gone to. */}
@@ -320,7 +322,9 @@ function Slider({ value, max, onChange, onCommit, label, text, step, className =
     return Math.max(0, Math.min(1, (e.clientX - box.left) / Math.max(1, box.width))) * max
   }
   const down = (e: ReactPointerEvent) => {
-    if (!(max > 0)) return
+    // The main button only: a right-click on the line moved the song there, and where the
+    // menu it opens takes the release, the line went on following the pointer.
+    if (!(max > 0) || e.button > 0) return
     ref.current!.setPointerCapture?.(e.pointerId)
     const v = at(e)
     setDrag(v)
@@ -339,10 +343,13 @@ function Slider({ value, max, onChange, onCommit, label, text, step, className =
     onCommit(v)
   }
   const key = (e: ReactKeyboardEvent) => {
-    const by = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? step : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -step : 0
-    if (!by) return
+    // The keys of a slider: the arrows a step, Page Up and Down a tenth of the line,
+    // Home and End its ends.
+    const by = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? step : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -step : e.key === 'PageUp' ? max / 10 : e.key === 'PageDown' ? -max / 10 : 0
+    const to = e.key === 'Home' ? 0 : e.key === 'End' ? max : by ? value + by : null
+    if (to == null) return
     e.preventDefault()
-    onCommit(Math.max(0, Math.min(max, value + by)))
+    onCommit(Math.max(0, Math.min(max, to)))
   }
   const pct = max > 0 ? Math.max(0, Math.min(100, (shown / max) * 100)) : 0
   return (
@@ -599,8 +606,9 @@ function PlaybackSettings({ at, track, state, onClose }: { at: MenuAt; track: Mu
 // ---- the queue ----
 
 function QueueList({ scale = 1 }: { scale?: number }) {
-  const state = usePlayer()
-  const { tracks, index } = state.queue
+  // The queue and whether it plays: nothing else of the player draws the list again.
+  const { tracks, index } = usePlayerPart((s) => s.queue)
+  const playing = usePlaying()
   const box = useRef<HTMLDivElement | null>(null)
   const reorder = useReorder(tracks.length, (from, to) => player.move(from, to), '.qrow')
   // An open menu is one entry's: remembered with the song it was opened on, and closed
@@ -650,6 +658,7 @@ function QueueList({ scale = 1 }: { scale?: number }) {
             key={t.id + ':' + i}
             className={'qrow' + (i === index ? ' qrow--current' : '') + (i < index ? ' qrow--played' : '') + (menu?.index === i ? ' qrow--open' : '') + reorder.rowClass(i)}
             onClick={() => (i === index ? player.toggle() : player.jump(i))}
+            aria-current={i === index ? 'true' : undefined}
             onContextMenu={(e) => {
               e.preventDefault()
               setMenu({ index: i, track: t, at: { x: e.clientX, y: e.clientY } })
@@ -658,14 +667,17 @@ function QueueList({ scale = 1 }: { scale?: number }) {
             <button type="button" className="qrow__grip" data-reorder-handle aria-label={'Move ' + t.title} title="Drag to move" {...reorder.handle(i)}>
               <IconDrag size={18} />
             </button>
-            <span className="qrow__art">
+            {/* The row's own press, for the keyboard (as a song list's number is): a row
+                is no button, and its song could be moved and removed with the keys, and
+                not played. */}
+            <button type="button" className="qrow__art" aria-label={(i === index && playing ? 'Pause ' : 'Play ') + t.title}>
               <Cover art={t.art} size={Math.round(40 * scale)} />
               {i === index && (
                 <span className="qrow__eq">
-                  <Equalizer moving={state.playing} />
+                  <Equalizer moving={playing} />
                 </span>
               )}
-            </span>
+            </button>
             <span className="qrow__main">
               <span className="qrow__title">{t.title}</span>
               <span className="qrow__artist">{t.artist}</span>
@@ -726,7 +738,7 @@ function QueueDrawer({ onClose, closing = false }: { onClose: () => void; closin
 
 // ---- now playing ----
 
-function NowPlaying({ track, state, tab, onTab, onClose, closing = false }: { track: MusicTrack; state: PlayerState; tab: NowTab; onTab: (t: NowTab) => void; onClose: () => void; closing?: boolean }) {
+function NowPlaying({ track, state, tab, onTab, onClose, closing = false, onSettings, settingsOpen = false }: { track: MusicTrack; state: PlayerState; tab: NowTab; onTab: (t: NowTab) => void; onClose: () => void; closing?: boolean; onSettings?: (box: DOMRect) => void; settingsOpen?: boolean }) {
   const art = music.artUrl(track.art, 640)
   const [menu, setMenu] = useState<MenuAt | null>(null)
   const repeatLabel = state.repeat === 'off' ? 'Repeat' : state.repeat === 'all' ? 'Repeat one' : 'Repeat off'
@@ -748,6 +760,13 @@ function NowPlaying({ track, state, tab, onTab, onClose, closing = false }: { tr
       <button type="button" className="micon mnow__close" onClick={onClose} aria-label="Close">
         <IconClose size={26} />
       </button>
+      {/* A narrow screen's bar has no room for the settings button (music.css): here it
+          is, or the quality, the levelling and the equalizer could not be reached there. */}
+      {onSettings && (
+        <button type="button" className="micon mnow__settings" onClick={(e) => onSettings(e.currentTarget.getBoundingClientRect())} aria-label="Playback settings" title="Playback settings" aria-expanded={settingsOpen}>
+          <IconTune size={22} />
+        </button>
+      )}
       <div className="mnow__body">
         <div className={'mnow__song' + (shaped ? ' mnow__song--wave' : '')}>
           <Cover art={track.art} size={nowCoverSize()} className="mnow__cover" key={track.art ?? track.id} />
@@ -843,7 +862,13 @@ function LyricsView({ track }: { track: MusicTrack }) {
     if (!line) return
     el.scrollTo({ top: line.offsetTop - el.clientHeight / 2 + line.clientHeight / 2, behavior: animates() ? 'smooth' : 'auto' })
   }, [active])
+  // Another song: from the top. (Not when the view is only drawn again for the same song,
+  // coming back from the queue or opening "now playing" again: it went to the line being
+  // sung, and then here to the top, where it stayed until the next line began.)
+  const shown = useRef(track.id)
   useEffect(() => {
+    if (shown.current === track.id) return
+    shown.current = track.id
     box.current?.scrollTo({ top: 0 })
     handsOff.current = 0
   }, [track.id])

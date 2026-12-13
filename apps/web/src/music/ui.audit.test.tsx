@@ -1,0 +1,271 @@
+// @vitest-environment jsdom
+// What an audit of the music's pages and parts found (2026-12-13), each as the case that showed it.
+import { act, Profiler } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { MemoryRouter } from 'react-router'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { MusicTrack } from '../api/music'
+import { session } from '../api/session'
+import { clearAsyncCache } from '../hooks/useAsync'
+import { FakeAudio } from './fakeAudio'
+import { musicPrefs } from './prefs'
+import { forgetShapes, MusicBar } from './MusicBar'
+import { TrackList } from './Parts'
+import { player, resetPlayerForTests } from './player'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const S = { token: 't', userId: 'u', userName: 'drew', isAdmin: false, profileId: 'p', profileName: 'Drew', profileHasAvatar: false, profileAvatarKey: '' }
+const song = (id: string, over: Partial<MusicTrack> = {}): MusicTrack => ({
+  id, title: 'Song ' + id, artist: 'Artist ' + id, artistId: 'artist-' + id, artists: [{ id: 'artist-' + id, name: 'Artist ' + id }],
+  durationMs: 200000, container: 'mp3', codec: 'mp3', bitrate: 320000, lossless: false, size: 1, favorite: false, playCount: 0, addedAt: '', ...over,
+})
+const withLyrics = song('ly', { lyrics: 'lrc' })
+const list = [song('a'), song('b'), withLyrics]
+
+let host: HTMLDivElement
+let root: Root
+const $ = (sel: string) => document.body.querySelector<HTMLElement>(sel)
+const $$ = (sel: string) => Array.from(document.body.querySelectorAll<HTMLElement>(sel))
+const item = (text: string) => $$('.menu [role="menuitem"]').find((b) => b.textContent!.trim().startsWith(text)) ?? null
+const button = (label: string) => $$('button').find((b) => b.getAttribute('aria-label') === label) ?? null
+const byText = (text: string) => $$('button').find((b) => b.textContent!.trim().startsWith(text)) ?? null
+const click = (el: Element | null) => act(async () => { el!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })) })
+const settle = async () => { for (let i = 0; i < 6; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)) }) }
+const key = async (el: Element, k: string) => {
+  const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })
+  await act(async () => { el.dispatchEvent(e) })
+  return e
+}
+
+let scrolls: { top?: number; behavior?: string }[] = []
+
+beforeEach(() => {
+  FakeAudio.made = []
+  FakeAudio.broken = false
+  vi.stubGlobal('Audio', FakeAudio)
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+  vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockReturnValue('probably')
+  musicPrefs.reset()
+  forgetShapes()
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((url: string, init?: { method?: string; body?: string }) => {
+      const method = init?.method ?? 'GET'
+      const body = url.endsWith('/lyrics')
+        ? { source: 'lrc', synced: true, lines: [{ ms: 0, text: 'First line' }, { ms: 30000, text: 'Second line' }, { ms: 60000, text: 'Third line' }] }
+        : url === '/v1/music'
+          ? { counts: { tracks: 3, albums: 0, artists: 3 }, scanning: false }
+          : url === '/v1/music/playlists'
+            ? { playlists: [{ id: 'pl1', name: 'Morning', trackCount: 4, durationMs: 1, art: [] }] }
+            : url.endsWith('/waveform')
+              ? { levels: [0, 255, 128, 64] }
+              : {}
+      return Promise.resolve({ ok: true, status: method === 'GET' ? 200 : 204, headers: { get: () => 'application/json' }, json: async () => body, text: async () => (method === 'GET' ? JSON.stringify(body) : '') })
+    }),
+  )
+  localStorage.clear()
+  session.set(S)
+  clearAsyncCache()
+  resetPlayerForTests()
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+  scrolls = []
+  Element.prototype.scrollIntoView = vi.fn()
+  Element.prototype.scrollTo = function (this: Element, o: { top?: number; behavior?: string }) {
+    if (this.classList.contains('mlyrics')) scrolls.push({ top: o?.top, behavior: o?.behavior })
+  } as unknown as typeof Element.prototype.scrollTo
+})
+
+afterEach(async () => {
+  await act(async () => root.unmount())
+  host.remove()
+  document.body.className = ''
+  document.querySelectorAll('.mtoast').forEach((t) => t.remove())
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+const renderBar = () => act(async () => root.render(<MemoryRouter><MusicBar /></MemoryRouter>))
+
+describe('the keyboard in a menu', () => {
+  it('leaves a box that is written in its own arrows, Home and End', async () => {
+    await act(async () => player.playTracks(list, 0, { shuffle: false }))
+    await renderBar()
+    await click(button('Playback settings'))
+    await settle()
+    await click(byText('Equalizer'))
+    await settle()
+    await click(byText('Paste a setting'))
+    await settle()
+    const area = $('.mequal__paste textarea') as HTMLTextAreaElement
+    expect(area).not.toBeNull()
+    for (const k of ['ArrowDown', 'ArrowUp', 'Home', 'End']) {
+      area.focus()
+      const e = await key(area, k)
+      expect(e.defaultPrevented, k).toBe(false)
+      expect(document.activeElement, k).toBe(area)
+    }
+  })
+
+  it('stays in the menu when what is in it is changed for something else', async () => {
+    await act(async () => root.render(<MemoryRouter><TrackList tracks={list} /></MemoryRouter>))
+    const opener = button('More for Song b')!
+    opener.focus()
+    await click(opener)
+    await settle()
+    const add = item('Add to playlist')!
+    add.focus()
+    await click(add)
+    await settle()
+    expect($('.mmenu')?.contains(document.activeElement), 'the keyboard is in the list of playlists').toBe(true)
+    const before = document.activeElement
+    await key(document.activeElement!, 'ArrowDown')
+    expect(document.activeElement).not.toBe(before)
+    expect($('.mmenu')?.contains(document.activeElement)).toBe(true)
+  })
+
+  it('is closed by a press on another open thing\'s button (it was taken for the menu\'s own)', async () => {
+    await act(async () => player.playTracks(list, 0, { shuffle: false }))
+    await act(async () => root.render(<MemoryRouter><TrackList tracks={list} /><MusicBar /></MemoryRouter>))
+    await click(button('Queue'))
+    await settle()
+    expect(button('Queue')!.getAttribute('aria-expanded')).toBe('true')
+    const more = $$('.tlist .trow__menu button')[1]
+    more.getBoundingClientRect = () => ({ left: 300, right: 330, width: 30, top: 80, bottom: 110, height: 30, x: 300, y: 80, toJSON: () => ({}) }) as DOMRect
+    await click(more)
+    await settle()
+    expect(item('Add to queue')).not.toBeNull()
+    await act(async () => { button('Queue')!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true })) })
+    await settle()
+    expect(item('Add to queue'), 'the row\'s menu').toBeNull()
+    // Its own button still closes it by its own press (and does not open it again).
+    await click(more)
+    await settle()
+    expect(item('Add to queue')).not.toBeNull()
+    await act(async () => { more.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true })) })
+    await click(more)
+    await settle()
+    expect(item('Add to queue')).toBeNull()
+  })
+})
+
+describe('the lyrics', () => {
+  it('stay on the line being sung when the view is drawn again for the same song', async () => {
+    await act(async () => player.playTracks(list, 2, { shuffle: false }))
+    await renderBar()
+    // 45 s in: the second line is being sung.
+    await act(async () => { FakeAudio.made.forEach((a) => { (a as unknown as { currentTime: number }).currentTime = 45 }); player.seek(45) })
+    await click(button('Lyrics'))
+    await settle()
+    expect($('.mlyrics__line.on')?.textContent).toBe('Second line')
+    scrolls = []
+    // To the queue view and back: the lyrics view is made anew, its lyrics kept.
+    await click($$('.mnow__switch button').find((b) => b.getAttribute('aria-label') === 'Queue')!)
+    await settle()
+    await click($$('.mnow__switch button').find((b) => b.getAttribute('aria-label') === 'Lyrics')!)
+    await settle()
+    expect($('.mlyrics__line.on')?.textContent).toBe('Second line')
+    // (To the line: asked for with a way of moving. To the top: asked for without one.)
+    expect(scrolls.length).toBeGreaterThan(0)
+    expect(scrolls.filter((s) => s.behavior === undefined), 'sent to the top after going to the line').toEqual([])
+  })
+})
+
+describe('the lines that are dragged', () => {
+  it('answer the main button only: a right-click on the seek line does not move the song', async () => {
+    await act(async () => player.playTracks(list, 0, { shuffle: false }))
+    await renderBar()
+    await act(async () => { FakeAudio.made.forEach((a) => { (a as unknown as { duration: number }).duration = 200 }) })
+    await settle()
+    const seek = $$('[role="slider"]').find((s) => s.getAttribute('aria-label') === 'Seek')!
+    seek.getBoundingClientRect = () => ({ left: 0, right: 200, width: 200, top: 0, bottom: 20, height: 20, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect
+    const before = player.progress().position
+    await act(async () => { seek.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, clientX: 150, button: 2 })) })
+    expect(seek.className).not.toContain('mslider--drag')
+    await act(async () => { seek.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, cancelable: true, clientX: 150, button: 2 })) })
+    expect(player.progress().position).toBe(before)
+    // The main button does.
+    await act(async () => { seek.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, clientX: 150, button: 0 })) })
+    await act(async () => { seek.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, cancelable: true, clientX: 150, button: 0 })) })
+    expect(player.progress().position).toBe(150)
+  })
+})
+
+describe('a line that is dragged, with the keyboard', () => {
+  it("has a slider's keys: Home and End its ends, Page Up and Down a tenth", async () => {
+    await act(async () => player.playTracks(list, 0, { shuffle: false }))
+    await renderBar()
+    const volume = $$('[role="slider"]').find((s) => s.getAttribute('aria-label') === 'Volume')!
+    await key(volume, 'Home')
+    expect(player.get().volume).toBe(0)
+    await key(volume, 'End')
+    expect(player.get().volume).toBe(1)
+    await key(volume, 'PageDown')
+    expect(player.get().volume).toBeCloseTo(0.9, 5)
+    const e = await key(volume, 'PageUp')
+    expect(player.get().volume).toBe(1)
+    expect(e.defaultPrevented).toBe(true)
+  })
+})
+
+describe('the queue, with the keyboard', () => {
+  it('says which song plays, and has a button to play each song by', async () => {
+    await act(async () => player.playTracks(list, 0, { shuffle: false }))
+    await renderBar()
+    await click(button('Queue'))
+    await settle()
+    const rows = $$('.qrow')
+    expect(rows.map((r) => r.getAttribute('aria-current'))).toEqual(['true', null, null])
+    expect(rows[0].querySelector('button.qrow__art')?.getAttribute('aria-label')).toBe('Pause Song a')
+    const play = rows[1].querySelector('button.qrow__art')!
+    expect(play.getAttribute('aria-label')).toBe('Play Song b')
+    await click(play)
+    await settle()
+    expect(player.get().queue.index).toBe(1)
+    expect($$('.qrow').map((r) => r.getAttribute('aria-current'))).toEqual([null, 'true', null])
+  })
+})
+
+describe('what is drawn again when the volume is dragged', () => {
+  it('is not a list of songs, nor the queue: they go by the song that plays, not by the whole player', async () => {
+    const many = Array.from({ length: 300 }, (_, i) => song('s' + i))
+    let draws = 0
+    await act(async () => player.playTracks(many, 0, { shuffle: false }))
+    await act(async () =>
+      root.render(
+        <MemoryRouter>
+          <Profiler id="list" onRender={() => { draws++ }}>
+            <TrackList tracks={many} header />
+          </Profiler>
+        </MemoryRouter>,
+      ),
+    )
+    draws = 0
+    for (let v = 0; v < 20; v++) await act(async () => player.setVolume(0.2 + v / 100))
+    expect(draws, 'times the list was drawn for twenty steps of the volume').toBe(0)
+    // What it does go by still draws it: another song, and playing or not.
+    await act(async () => player.next())
+    expect(draws).toBeGreaterThan(0)
+    expect($$('.trow--current .trow__title')[0]?.textContent).toBe('Song s1')
+    draws = 0
+    await act(async () => player.pause())
+    expect(draws).toBeGreaterThan(0)
+  })
+})
+
+describe('"now playing" on a narrow screen', () => {
+  it('has the playback settings (the bar has no room for their button there)', async () => {
+    await act(async () => player.playTracks(list, 0, { shuffle: false }))
+    await renderBar()
+    await click($('.mbar__cover'))
+    await settle()
+    const settings = $('.mnow .mnow__settings')
+    expect(settings?.getAttribute('aria-label')).toBe('Playback settings')
+    await click(settings)
+    await settle()
+    expect($('.mset')).not.toBeNull()
+    expect(settings!.getAttribute('aria-expanded')).toBe('true')
+  })
+})

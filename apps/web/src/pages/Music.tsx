@@ -95,16 +95,22 @@ export function Music() {
     sent.current = query
     setTyped(query)
   }, [query])
+  // The address as it is now, also for what was set going a moment ago (the search's wait).
+  const now = useRef({ params, setParams })
+  now.current = { params, setParams }
   const change = (set: (p: URLSearchParams) => void) => {
-    const next = new URLSearchParams(params)
+    const next = new URLSearchParams(now.current.params)
     set(next)
-    setParams(next, { replace: true })
+    now.current.setParams(next, { replace: true })
   }
   // The search follows the typing, a moment behind it.
   useEffect(() => {
     if (typed.trim() === query) return
     const t = setTimeout(() => {
       sent.current = typed.trim()
+      // Into the address as it is when the moment is over, not as it was when the key
+      // was pressed (change() goes by the address of now): a tab pressed within that
+      // moment was dropped from the address again.
       change((p) => (typed.trim() ? p.set('q', typed.trim()) : p.delete('q')))
     }, 250)
     return () => clearTimeout(t)
@@ -1000,8 +1006,17 @@ function SongByItsLink() {
     // opens). A song that answered before it was put into an empty queue and saved over
     // the kept one: opening a song's link could cost the queue of the last visit.
     let left = false
-    void restorePlayer().then(() => {
+    let wait: ReturnType<typeof setTimeout> | undefined
+    const open = () => {
       if (left) return
+      // The kept queue could not be read just now (the server answered with a failure, or
+      // not at all): it is read again by itself, and the song waits for that. Put into the
+      // empty queue meanwhile, the song was written down over the queue that was kept:
+      // the very loss this waiting is for.
+      if (!player.queueSettled()) {
+        wait = setTimeout(open, 500)
+        return
+      }
       const state = player.get()
       const current = state.queue.tracks[state.queue.index]
       if (current?.id === found.id) return openNowPlaying()
@@ -1017,9 +1032,11 @@ function SongByItsLink() {
       }
       player.cue(found)
       openNowPlaying()
-    })
+    }
+    void restorePlayer().then(open)
     return () => {
       left = true
+      clearTimeout(wait)
     }
   }, [found?.id, missing]) // eslint-disable-line react-hooks/exhaustive-deps
   return <Music />

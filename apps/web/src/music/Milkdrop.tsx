@@ -123,6 +123,14 @@ export function Milkdrop({ onName }: { onName?: (name: string) => void }) {
       } catch {
         /* the sound output went first: nothing is connected any more */
       }
+      // The drawing context is given back: a browser keeps about sixteen alive, and every
+      // showing of this view (each switch to it, each opening of "now playing") made one.
+      try {
+        const gl = canvas.current?.getContext('webgl2')
+        gl?.getExtension('WEBGL_lose_context')?.loseContext()
+      } catch {
+        /* no context was made */
+      }
     }
   }, [ready]) // eslint-disable-line react-hooks/exhaustive-deps
 
