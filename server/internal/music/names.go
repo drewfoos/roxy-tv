@@ -111,7 +111,8 @@ var strongSeps = []string{";", " / ", " feat. ", " feat ", " ft. ", " ft ", " fe
 // Tags join artists in many ways: "A feat. B", "A, B & C", "A; B", "A • B". Splitting at
 // every comma or ampersand would cut real names in two ("Tyler, The Creator", "Simon &
 // Garfunkel"), so a name is kept whole when the library knows it (known: the folded names
-// of its artist folders and of artists tagged alone) or it is one of the famous ones
+// of its artist folders and of artists tagged alone under a plain name, one without a
+// comma, an ampersand or an " x ") or it is one of the famous ones
 // above, and an ampersand or " x " only separates the last name of a comma list or two
 // names of which one is known.
 //

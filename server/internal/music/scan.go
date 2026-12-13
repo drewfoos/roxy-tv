@@ -66,6 +66,7 @@ type Service struct {
 
 	unreadMu sync.Mutex
 	unread   map[string]unreadFile // files that could not be read as they are, by path
+	picOwed  map[string]int        // files whose own picture could not be kept, and how often that was tried (see readOne)
 }
 
 // unreadFile is a file that could not be read as a song, as it was then. It has no
@@ -202,7 +203,14 @@ func EnsureFolders(ctx context.Context, st *store.Store, roots []string) error {
 	}
 	for _, root := range roots {
 		root = filepath.Clean(root)
-		if have[root] || removed[root] {
+		if have[root] {
+			continue
+		}
+		if removed[root] {
+			// Said: the setting names a folder and no music folder is made of it, which
+			// looked like the setting not being read. (The list of what was removed in
+			// the app is one for music and video folders.)
+			slog.Info("music: a folder of ROXY_MUSIC_ROOTS was removed in the app and is not made again", "root", root)
 			continue
 		}
 		// One inside another (or around it) would read the same files twice, and a file
@@ -489,6 +497,14 @@ func walkMusic(ctx context.Context, root string, holdsLyrics func(path string, s
 			if strings.HasPrefix(name, ".") || skippedDirs[strings.ToLower(name)] {
 				continue
 			}
+			// A name with a line break (or another control character) in it is not read,
+			// file or folder. ffmpeg prints the name of what it opens among the lines the
+			// loudness meter's are read from, and what follows a line break in a name is a
+			// line of its own there: a file named to look like the meter's readings was
+			// measured as whatever its name said, and its album levelled by that.
+			if strings.IndexFunc(name, unicode.IsControl) >= 0 {
+				continue
+			}
 			full := filepath.Join(dir, name)
 			if e.IsDir() {
 				sub := top
@@ -580,10 +596,26 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 		}
 	}
 	var toRead []diskFile
+	// Whether a picture is still in the picture store, asked once a picture.
+	kept := map[string]bool{}
+	pictureLost := func(hash string) bool {
+		if hash == "" {
+			return false
+		}
+		there, asked := kept[hash]
+		if !asked {
+			there = s.art.Has(hash)
+			kept[hash] = there
+		}
+		return !there
+	}
 	for _, f := range files {
 		onDisk[f.path] = true
 		st, seen := byPath[f.path]
-		if !seen && !force {
+		changed := !seen || st.Missing || st.Size != f.size || st.Mtime != f.mtime
+		if changed && !force {
+			// (Also a file the library knows, that was changed into something that
+			// cannot be read: it was read again, and failed again, at every pass.)
 			if why, ok := s.wasUnread(f); ok {
 				// It could not be read, and it is the same file: said again, not read again.
 				res.Failed++
@@ -593,7 +625,12 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 				continue
 			}
 		}
-		if !seen || force || st.Missing || st.Size != f.size || st.Mtime != f.mtime {
+		// A file that has not changed is not read again, with two exceptions. Its own
+		// picture is gone from the picture store (the store is a cache: it is not in a
+		// backup, and a restored server had every song's cover as a name for a picture
+		// that was nowhere, for good). Or its picture could not be copied out last time
+		// (tried a few times, not for ever).
+		if changed || force || pictureLost(st.Art) || s.pictureOwed(f.path) {
 			toRead = append(toRead, f)
 			continue
 		}
@@ -654,7 +691,12 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 					knownNames[Fold(e.Name())] = true
 				}
 			}
-			if len(toRead) > 0 {
+			// Only from a folder that is there. One whose drive is away (an empty folder
+			// stands in its place) is left alone by its own pass; here every one of its
+			// files "was gone", and a new copy of a song arriving in this folder took the
+			// row of the copy on the drive: when the drive came back, the file that had
+			// never moved was a new song, without its plays, out of its playlists.
+			if len(toRead) > 0 && len(entries) > 0 {
 				rows, rerr := s.store.MusicFileStates(ctx, other.ID)
 				if rerr != nil {
 					return res, rerr
@@ -962,13 +1004,54 @@ func (s *Service) readOne(ctx context.Context, f diskFile) read {
 	if r.info.PictureStream >= 0 {
 		// A picture that cannot be copied out or is not an image is no picture: the song
 		// is still a song.
-		if data, err := EmbeddedPicture(ctx, s.ff, f.path, r.info.PictureStream); err == nil {
-			if hash, err := s.art.Put(data); err == nil {
+		data, err := EmbeddedPicture(ctx, s.ff, f.path, r.info.PictureStream)
+		if err == nil {
+			var hash string
+			if hash, err = s.art.Put(data); err == nil {
 				r.art = hash
 			}
 		}
+		// Said, and tried again at the next passes: a picture that could not be copied
+		// out once (ffmpeg was killed, the disk of the cache was full) was gone for good
+		// and without a word, since a file that has not changed is not read again. One
+		// that is no picture (ErrNotAPicture) is simply none.
+		if err != nil && !errors.Is(err, ErrNotAPicture) && ctx.Err() == nil {
+			slog.Warn("music: a song's picture could not be kept", "file", f.path, "err", err)
+			s.pictureFailed(f.path)
+		} else {
+			s.pictureDone(f.path)
+		}
 	}
 	return r
+}
+
+// pictureTries is how often a picture that could not be copied out is tried again.
+const pictureTries = 3
+
+// pictureFailed notes that a file's picture could not be kept; pictureOwed says whether
+// it is still to be tried again; pictureDone that it is settled.
+func (s *Service) pictureFailed(path string) {
+	s.unreadMu.Lock()
+	defer s.unreadMu.Unlock()
+	if s.picOwed == nil {
+		s.picOwed = map[string]int{}
+	}
+	if len(s.picOwed) < maxUnread {
+		s.picOwed[path]++
+	}
+}
+
+func (s *Service) pictureOwed(path string) bool {
+	s.unreadMu.Lock()
+	defer s.unreadMu.Unlock()
+	n := s.picOwed[path]
+	return n > 0 && n < pictureTries
+}
+
+func (s *Service) pictureDone(path string) {
+	s.unreadMu.Lock()
+	defer s.unreadMu.Unlock()
+	delete(s.picOwed, path)
 }
 
 // Identity says which song a file is: its main artist and its title, folded. Two files

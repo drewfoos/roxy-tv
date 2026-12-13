@@ -426,10 +426,30 @@ func loudnessWorkers() int {
 const unreachableLimit = 20
 
 // failingLimit: this many songs in a row whose measuring failed, with none measured between,
-// is ffmpeg that cannot measure anything (it cannot start, it is killed), not that many bad
-// files. The pass stops and the tries are given back. Every failure was charged to its song,
-// and three such passes (half an hour) gave up a whole backlog for good.
+// may be ffmpeg that cannot measure anything (it cannot start, it is killed) and not that
+// many bad files. Every failure was charged to its song, and three such passes (half an
+// hour) gave up a whole backlog for good. So the meter is tried on a tone it makes itself
+// (meterWorks). It fails there too: the pass stops and the tries are given back. It
+// measures the tone: the files are at fault, they stay charged, and the pass goes on.
+// (Without that question the pass stopped either way, and a folder of twenty files that
+// cannot be decoded, anywhere in the list, ended every pass at the same place for good:
+// nothing behind it was ever measured.)
 const failingLimit = 20
+
+// meterTone is what the meter is tried on: a second of a tone ffmpeg makes itself.
+var meterTone = "sine=frequency=997:sample_rate=48000:duration=1"
+
+// meterWorks reports whether ffmpeg measures anything at all here and now.
+func meterWorks(ctx context.Context, ff *ffmpeg.FFmpeg) bool {
+	var r loudnessReader
+	err := ff.RunLinesLow(ctx, r.line, append(append([]string{"-hide_banner", "-nostats", "-v", "info"}, toneInput(meterTone)...),
+		"-af", "ebur128=peak=true:dualmono=true:framelog=info", "-f", "null", "-")...)
+	if err != nil {
+		return false
+	}
+	_, err = r.result()
+	return err == nil
+}
 
 // busyPoll is how often a pass that is waiting for the server to be free looks again.
 var busyPoll = 2 * time.Second
@@ -508,6 +528,7 @@ func (s *Service) MeasureLoudness(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	started := time.Now()
+	asked := ctx // what the caller may end; the pass also ends itself (below)
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 
@@ -521,7 +542,8 @@ func (s *Service) MeasureLoudness(ctx context.Context) (int, error) {
 		lastRefresh = time.Now()
 		waited      atomic.Bool
 		streak      []string // the songs charged a try since the last success
-		broken      bool     // failingLimit was reached: nothing is charged any more
+		broken      bool     // failingLimit was reached and the meter measures nothing: nothing is charged any more
+		works       bool     // failingLimit was reached and the meter does measure: the files are at fault
 	)
 	var folders []*folderReach
 	if roots, ferr := s.store.MusicFolders(ctx); ferr == nil {
@@ -577,7 +599,11 @@ func (s *Service) MeasureLoudness(ctx context.Context) (int, error) {
 						continue
 					}
 				}
-				if f, err := os.Open(t.Path); err != nil {
+				// Asked about, not opened: where the song's file was there is, by now, perhaps
+				// a pipe, and opening one waits for somebody to write into it, for good. The
+				// pass stood there, and "measuring" with it, until the server was restarted.
+				fi, err := os.Stat(t.Path)
+				if err != nil {
 					mu.Lock()
 					skipped++
 					mu.Unlock()
@@ -585,11 +611,14 @@ func (s *Service) MeasureLoudness(ctx context.Context) (int, error) {
 						slog.Warn("music: loudness left for later in one folder: its files cannot be opened (a drive that is not there?)", "folder", reach.root)
 					}
 					continue
-				} else {
-					f.Close()
 				}
 				reach.missed.Store(0)
-				l, err := MeasureFile(ctx, s.ff, t.Path)
+				var l Loudness
+				if !fi.Mode().IsRegular() {
+					err = fmt.Errorf("%s is not a file", filepath.Base(t.Path))
+				} else {
+					l, err = MeasureFile(ctx, s.ff, t.Path)
+				}
 				if err != nil {
 					if ctx.Err() != nil {
 						continue // stopped, not failed: the file is measured next time
@@ -601,18 +630,24 @@ func (s *Service) MeasureLoudness(ctx context.Context) (int, error) {
 						continue
 					}
 					streak = append(streak, t.ID)
-					if len(streak) >= failingLimit {
-						broken = true
+					if len(streak) >= failingLimit && !works {
 						given := streak
 						streak = nil
-						mu.Unlock()
-						slog.Warn("music: loudness measuring stopped: every song failed, so ffmpeg is not measuring anything; nothing was given up on", "songs", len(given), "err", err)
-						if ferr := s.store.MusicLoudnessForgiven(context.WithoutCancel(ctx), given[:len(given)-1]); ferr != nil {
-							fail(ferr)
+						// The meter itself is asked (once a pass: when it works, it works).
+						if meterWorks(ctx, s.ff) {
+							works = true
+							slog.Warn("music: many songs in a row could not be measured; ffmpeg measures, so it is the files", "songs", len(given), "err", err)
+						} else {
+							broken = true
+							mu.Unlock()
+							slog.Warn("music: loudness measuring stopped: every song failed, and ffmpeg does not measure a tone of its own making either; nothing was given up on", "songs", len(given), "err", err)
+							if ferr := s.store.MusicLoudnessForgiven(context.WithoutCancel(ctx), given[:len(given)-1]); ferr != nil {
+								fail(ferr)
+								continue
+							}
+							stop()
 							continue
 						}
-						stop()
-						continue
 					}
 					mu.Unlock()
 					if err := s.store.MusicLoudnessFailed(ctx, t.ID); err != nil {
@@ -664,7 +699,9 @@ feed:
 	if err != nil {
 		return done, err
 	}
-	return done, ctx.Err()
+	// (The caller's own ending, not the pass's: a pass that stopped itself has said why,
+	// and was then also reported as "failed: context canceled".)
+	return done, asked.Err()
 }
 
 // Measuring reports whether a loudness pass is running.

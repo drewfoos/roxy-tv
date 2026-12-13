@@ -106,8 +106,14 @@ func (f AudioFormat) Mime() string {
 // is mixed down to stereo; a sample rate the format cannot carry is brought down.
 func (f AudioFormat) args(in, out string, sampleRate, channels int) []string {
 	a := append(append([]string{"-v", "error", "-y"}, songInput(in)...), "-map", "0:a:0", "-vn", "-sn", "-dn", "-map_metadata", "-1")
-	if channels > 2 {
+	switch {
+	case channels > 2:
 		a = append(a, "-ac", "2")
+	case channels <= 0:
+		// How many channels the file has is not known (its row says none): one or two
+		// stay as they are, anything else becomes stereo. Nothing was said then, and a
+		// file of six channels came out with six.
+		a = append(a, "-af", "aformat=channel_layouts=mono|stereo")
 	}
 	rate := func(max int) {
 		if sampleRate > max {
@@ -174,6 +180,11 @@ type conversion struct {
 	waiters int    // requests waiting for it now
 	started bool   // ffmpeg runs: it is finished whoever is left
 	dropped bool   // nobody waited any more before its turn came: it never ran
+	// gone is closed when it is dropped: what waits for its turn stops waiting. (It
+	// waited on, out of the count of what is pending: a client asking for conversions
+	// and leaving at once left one more waiter behind each time, with nothing to bound
+	// how many while the slots were held.)
+	gone chan struct{}
 }
 
 // ErrCannotConvert: this file, as it is, was tried a while ago and could not be converted.
@@ -247,7 +258,7 @@ func (t *Transcoder) File(ctx context.Context, client string, src Source, f Audi
 			t.mu.Unlock()
 			return "", ErrBusy
 		}
-		c = &conversion{done: make(chan struct{}), client: client}
+		c = &conversion{done: make(chan struct{}), gone: make(chan struct{}), client: client}
 		t.calls[key] = c
 		go func() {
 			c.err = t.convert(c, src, f, path)
@@ -277,6 +288,7 @@ func (t *Transcoder) File(ctx context.Context, client string, src Source, f Audi
 			// Its turn has not come and nobody wants it: it is not converted, and it
 			// leaves the queue now (the next request for the song starts afresh).
 			c.dropped = true
+			close(c.gone)
 			if t.calls[key] == c {
 				delete(t.calls, key)
 			}
@@ -294,7 +306,11 @@ func (t *Transcoder) Pending() int {
 }
 
 func (t *Transcoder) convert(c *conversion, src Source, f AudioFormat, path string) error {
-	t.slots <- struct{}{}
+	select {
+	case t.slots <- struct{}{}:
+	case <-c.gone:
+		return errDropped
+	}
 	defer func() { <-t.slots }()
 	t.mu.Lock()
 	if c.dropped {

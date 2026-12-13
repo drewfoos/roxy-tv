@@ -53,9 +53,15 @@ signed-in user; plays, favourites and playlists belong to the profile named by
   why it is the owner's to turn on. A song's own lyrics are always the ones shown.
 - **Loudness.** After a scan the server measures each song it has not measured yet (EBU
   R 128 / BS.1770, from the audio itself, a few songs at a time beside the scan: about a
-  second a song): its integrated loudness and its true peak. A file that changes is
-  measured again; one that cannot be decoded is given up on after three tries, until it
-  changes. A file that cannot be *opened* is not counted as a try: a drive that is away
+  second a song): its integrated loudness and its true peak. The peak is what the
+  song's sound reaches, without damage in the file: one reading (a tenth of a second)
+  more than 4 dB over full scale that stands more than 3 dB over the song's tenth-highest
+  is a damaged frame decoding to a spike, and is left out (gone by, the clipping guard
+  of a player turned the whole song, and its album, down by it). A file that changes
+  (its date or its size) is measured again; one that cannot be decoded is given up on
+  after three tries, until it changes. Twenty such files in a row make the server try
+  the meter on a tone of its own: if that fails too, nothing is given up on and the
+  measuring stops until the next pass. A file that cannot be *opened* is not counted as a try: a drive that is away
   costs no song anything, and twenty such files in a row leave that music folder for
   the next pass. Each folder is judged by itself: the songs on another drive are
   measured all the same. Nobody waits for a measurement, so it gives way: its ffmpeg
@@ -91,7 +97,7 @@ signed-in user; plays, favourites and playlists belong to the profile named by
 | `art` | hash of the picture to show (the file's own, else its album's); absent for none |
 | `lyrics` | `"lrc"`, `"txt"`, `"embedded"` or `"online"` (found online, the song having none of its own); absent when there are none |
 | `gainTrack`, `gainAlbum` | ReplayGain in dB, as tagged; absent when not tagged |
-| `loudness`, `peak` | measured by the server: integrated loudness in LUFS and true peak in dBTP; absent until measured |
+| `loudness`, `peak` | measured by the server: integrated loudness in LUFS and true peak in dBTP (see "Loudness" for what is left out of the peak); absent until measured |
 | `albumLoudness`, `albumPeak` | the loudness (LUFS) and true peak (dBTP) of the song's album measured as one; absent until every song of it is measured |
 | `measuredMs` | how long the song really is, in ms: the sound the server got out of the file when it measured it. `durationMs` is what the file states of itself, and a file can state anything. Absent until the file as it is now has been measured. **A player that decodes a whole song into memory goes by this length, and decodes none without it.** |
 | `favorite`, `playCount`, `lastPlayedAt` | the profile's |
@@ -107,10 +113,12 @@ albums), `favorite`, `playCount` and `lastPlayedAt` (the profile's listens to th
 artist is credited on).
 
 **Genre**: `name`, `trackCount`, `albumCount` (listed albums with a song of it). A genre
-is known by its name without regard to capitals, spaces, hyphens and underscores:
-"Hip-Hop", "hip hop" and "HipHop" are one genre, named by the spelling most of its songs
-use. Nothing else is folded ("R&B" and "RnB" are two). `genre=` on the lists takes any of
-the spellings.
+is known by its name without regard to capitals (the letters A to Z; an accented letter
+is its own), spaces, hyphens and underscores: "Hip-Hop", "hip hop" and "HipHop" are one
+genre, named by the spelling most of its songs use, on the genre list and on an album
+alike. Nothing else is folded ("R&B" and "RnB" are two). `genre=` on the lists takes any
+of the spellings; a name with nothing left after folding ("-") is a genre nothing has,
+not "every genre".
 
 **Playlist**: `id`, `name`, `trackCount` and `durationMs` (of the songs whose files are
 there), `art` (the pictures of its first songs, up to four different ones, for a cover),
@@ -123,12 +131,12 @@ be in a playlist more than once; removing and ordering go by `entryId`, never by
 
 | Method | Path | Result |
 |---|---|---|
-| GET | `/v1/music` | `{counts: {tracks, albums, artists}, scanning, version, marks, recentlyAdded, recentlyPlayed, mostPlayed}`. `version` and `marks` are the two counters of "Keeping what was read" below. `counts.tracks` is 0 on a server with no music: a client then shows no Music section. `recentlyAdded` is a list of `{album}` or `{track}` (an album that came in is one entry, not one per song); the other two are tracks. |
+| GET | `/v1/music` | `{counts: {tracks, albums, artists}, scanning, version, marks, recentlyAdded, recentlyPlayed, mostPlayed}`. `version` and `marks` are the two counters of "Keeping what was read" below. `counts.tracks` is 0 on a server with no music: a client then shows no Music section (the three lists are there then too, empty). `recentlyAdded` is a list of `{album}` or `{track}` (an album that came in is one entry, not one per song); the other two are tracks. |
 | GET | `/v1/music/version` | `{version, marks, scanning}`: the library's counter and the caller's profile's (see "Keeping what was read"). |
-| GET | `/v1/music/tracks` | `{total, tracks, version}`. `sort`: `title` (default), `artist`, `album` (by album, then disc and track), `added`, `plays`, `recent` (last played; only played songs), `favorited`, `duration`, `year`, `random`. Filters: `q`, `artist` (everything the artist is credited on), `album`, `genre`, `yearFrom`, `yearTo`, `favorite=1`, `played=1`, `ids=a,b` (those songs, in that order when no sort is given; a song that is not there is simply not in the answer; more ids than a page holds is 400). `limit`, `offset` (see "Pages"). |
+| GET | `/v1/music/tracks` | `{total, tracks, version}`. `sort`: `title` (default), `artist`, `album` (by album, then disc and track), `added`, `plays`, `recent` (last played; only played songs), `favorited`, `duration`, `year`, `random`. Filters: `q`, `artist` (everything the artist is credited on), `album`, `genre`, `yearFrom`, `yearTo`, `favorite=1`, `played=1`, `ids=a,b` (those songs, in that order when no sort is given; a song that is not there is simply not in the answer, an id named twice comes once, `ids=` with no id in it lists nothing; more ids than a page holds is 400). `limit`, `offset` (see "Pages"). |
 | GET | `/v1/music/tracks/{id}` | a track |
 | GET | `/v1/music/artists` | `{total, artists, version}`: the artists who lead at least one song. `guests=1` adds those who only appear on others' songs. `sort`: `name` (default), `plays`, `recent`, `tracks`, `albums`, `favorited`, `random`. `q`, `genre` (credited on a song of it), `favorite=1`, `limit`, `offset`. |
-| GET | `/v1/music/artists/{id}` | `{artist, tracks, albums}`: the songs the artist is credited on (most played first, then by title) and their albums, newest first. A page of each at most: when `tracks` came full, `/v1/music/tracks?artist=<id>&sort=plays` reads on. |
+| GET | `/v1/music/artists/{id}` | `{artist, tracks, albums}`: the songs the artist is credited on (most played first, then last played, then by title) and their albums, newest first. One who leads no song and only is an album's artist ("Various Artists") has their albums listed, those of one song too. A page of each at most: when `tracks` came full, `/v1/music/tracks?artist=<id>&sort=plays` reads on. |
 | GET | `/v1/music/albums` | `{total, albums, version}`. `sort`: `title` (default), `added`, `year`, `artist`, `plays`, `recent`, `duration`, `tracks`, `favorited`, `random`. `q`, `artist`, `genre` (has a song of it), `yearFrom`, `yearTo`, `favorite=1`, `singles=1` (also albums only one song of which is there), `limit`, `offset`. |
 | GET | `/v1/music/genres` | `{genres, version}`, by name: every genre the songs that are there name. |
 | GET | `/v1/music/radio` | `{tracks, seed}`: songs that go with one thing, named by exactly one of `track=<id>`, `artist=<id>`, `album=<id>` (none or two is 400; one that is not there 404). `limit` (default 50, at most 200), `seed`. See "Radio". |
@@ -164,10 +172,13 @@ then years (within 3, within 10), then the same album. The closest come first wi
 mixed in, so a radio is not the same list every time: `seed` is the number the mixing
 went by, the same number gives the same radio (while the library does not change), and a
 request without one draws a number and names it in the answer. A song's radio starts
-with that song. No artist gets more than a fifth of the run (three songs at least), so a
-radio from one song of a band with two hundred is not that band's catalog, and one
-artist's songs do not follow each other where that can be helped. Songs with nothing in
-common fill up the end only when there are not enough of the others. The
+with that song. No artist gets more than a fifth of the run (three songs at least) while
+other songs that go with the seed are left, so a radio from one song of a band with two
+hundred is not that band's catalog, and one artist's songs do not follow each other
+where that can be helped. When what goes with the seed runs out, the songs held back for
+that share come next, and songs with nothing in common fill up the end only after them:
+in a library where little else is like the seed, a radio is mostly the seed's artist. An
+artist who only is an album's artist has a radio too, from the songs of their albums. The
 songs come as the caller's profile sees them (`favorite`, `playCount`).
 
 **Pages.** Songs, albums and artists are all read the same way. A request lists at most
@@ -175,7 +186,11 @@ songs come as the caller's profile sees them (`favorite`, `playCount`).
 `offset` is where the page starts, and `total` how many rows the whole list has: a client
 reads pages until it holds `total` rows or a page comes empty. Each page carries
 `version` (below). When it differs between two pages of one read the library changed in
-between, a row may have been skipped or have come twice, and the read is started over.
+between, a row may have been skipped or have come twice, and the read is started over:
+twice at most, then what was read is taken (and read again when `version` next moves).
+The counter also moves for every song that is measured or has lyrics found, several
+times a second while a large library is first read, and a client that starts over
+without end would not finish before the server has.
 
 ## Keeping what was read
 
@@ -193,8 +208,10 @@ three ways to learn that what it holds is still right, from the cheapest to ask.
   profile's marks never move another's.
 
 Both where they were: nothing the client keeps has changed. `version` alone moved: the
-library's lists are to be read again. `marks` alone moved: only what the profile sees of
-them (`favorite`, `playCount`, `lastPlayedAt`, the playlists). The numbers only grow, but
+library's lists are to be read again, and with them what the profile made of them (a
+playlist or the favourites lose a song whose file went, and get it back, with `marks`
+standing still). `marks` alone moved: only what the profile sees of the lists
+(`favorite`, `playCount`, `lastPlayedAt`, the playlists). The numbers only grow, but
 mean nothing else: compare them for equality. A database restored from a backup can go
 back to a number seen before with other contents; a client that must be right after that
 too goes by the validators below.
@@ -216,25 +233,31 @@ that do not are gone.
 
 | Method | Path | Result |
 |---|---|---|
-| GET, HEAD | `/v1/music/tracks/{id}/stream` | the audio file as it is, with HTTP ranges: a FLAC is sent as the FLAC it is. Roxy Web's `<audio>` asks with the media cookie. |
-| GET, HEAD | `/v1/music/tracks/{id}/stream?format=&bitrate=` | the song converted, with HTTP ranges like a file. `format`: `opus` (Ogg, default 128), `mp3` (192), `aac` (MP4, 192) or `flac` (16 bits, 48 kHz at most: for a lossless file the player has no decoder for). `bitrate` in kbit/s is taken to the nearest of 64, 96, 128, 160, 192, 256, 320 (Opus stops at 256). More than two channels become stereo. Anything else is 400. |
+| GET, HEAD | `/v1/music/tracks/{id}/stream` | the audio file as it is, with HTTP ranges: a FLAC is sent as the FLAC it is. Roxy Web's `<audio>` asks with the media cookie. `Cache-Control: private, no-cache` with an `ETag`: the address names the song, whose file can be replaced, so a kept copy is asked about before it is used. `format=original` (or `format=` with nothing) is the file as it is too. |
+| GET, HEAD | `/v1/music/tracks/{id}/stream?format=&bitrate=` | the song converted, with HTTP ranges like a file. `format`: `opus` (Ogg, default 128), `mp3` (192), `aac` (MP4, 192) or `flac` (16 bits, 48 kHz at most: for a lossless file the player has no decoder for). `bitrate` in kbit/s is taken to the nearest of 64, 96, 128, 160, 192, 256, 320 (Opus stops at 256). More than two channels become stereo. Any other `format` is 400. |
 | GET, HEAD | `/v1/music/tracks/{id}/download` | the same bytes as the stream (`format` and `bitrate` as there), sent to be kept: `Content-Disposition: attachment` with a name made from the song (`Artist - Title.flac`), not from the file it is on the server. |
 | GET | `/v1/music/albums/{id}/download` | the album as one ZIP archive: its songs as they are on the server, in a folder named for the album (`Artist - Album (2019)/03 - Title.flac`; `2-03 - ` on an album of several discs). |
 | GET | `/v1/music/playlists/{id}/download` | the playlist as one ZIP: its songs in its order, each with its place (`Name/001 - Artist - Title.mp3`). Found among the profiles of whoever asks, whichever profile the request names. |
-| POST | `/v1/music/tracks/{id}/played` | body `{at}` -> `{playCount, counted}`. Counts one listen. A player sends it **once per play, when half the song or four minutes has been heard** (time skipped over is not heard), with `at` = the time it counted it, Unix ms. |
+| POST | `/v1/music/tracks/{id}/played` | body `{at}` -> `{playCount, counted}` (no body: now; a body that cannot be read, or an `at` that is no whole number, is 400). Counts one listen. A player sends it **once per play, when half the song or four minutes has been heard** (time skipped over is not heard), with `at` = the time it counted it, Unix ms. |
 | GET | `/v1/music/plays` | `{plays: [{at, track}], next?}`: the profile's listening log, the latest listen first; every listen that was counted, with its time (a song heard five times is there five times). `limit` as the lists; `before=<next>` is the page after the one that gave `next` (the log is read by place, so listens made meanwhile do not shift it; no `next`: that was the last page); `since=<time>` (RFC 3339) bounds it to listens at or after it; `track=<id>` to one song. Listens of songs whose files went are left out. |
-| POST | `/v1/music/playing` | body `{trackId, state, positionMs}` -> 204. `state` is `playing`, `paused` or `stopped`: what the player is doing, for the owner's "Now playing" page and nothing else (it counts no listen and keeps no place). 404 for a song that is not there. `stopped` needs no `trackId`. See "Saying what plays". |
-| POST, DELETE | `/v1/music/favorites/{kind}/{id}` | 204. `kind` is `track`, `album` or `artist`. 404 for what is not there to be shown: an id nothing has, a song whose file went, an album or an artist with no song left. An album all of whose songs are given another album name (or an artist respelled on all of theirs) takes its mark along to the new id. |
+| POST | `/v1/music/playing` | body `{trackId, state, positionMs}` -> 204. `state` is `playing`, `paused` or `stopped`: what the player is doing, for the owner's "Now playing" page and nothing else (it counts no listen and keeps no place). 404 for a song that is not there; 400 for `playing` or `paused` with no `trackId`. `stopped` needs no `trackId`. See "Saying what plays". |
+| POST, DELETE | `/v1/music/favorites/{kind}/{id}` | 204. `kind` is `track`, `album` or `artist`. 404 for what is not there to be shown: an id nothing has, a song whose file went, an album or an artist with no song left (an artist who only is an album's artist is there while the album has a song). What is marked is listed by `favorite=1`, an album of one song and a guest-only artist too. An album all of whose songs are given another album name (or an artist respelled on all of theirs) takes its mark along to the new id. |
 
 **Saving as files.** A browser saves by going to the address, so the three download
 routes open with the media cookie as the stream does. An archive is written as it is
 read: its first bytes go out at once and it takes no room on the server, which also
-means its size is not known beforehand (`Content-Length` is absent). Songs are stored in
-it as they are, not compressed. A song whose file cannot be read when its turn comes is
-left out and named in `not included.txt` inside the archive. Names are made safe for
-every file system (no `/ \ : * ? " < > |`, no more than 120 bytes); two songs that would
-have one name are `Name.mp3` and `Name (2).mp3`. A person has two archives being written
-at most and the server six; past that the answer is `429` with `Retry-After`.
+means its size is not known beforehand (`Content-Length` is absent). Songs go into it
+as they are, not compressed: each is written as "deflated" in blocks that hold it
+unpacked (a few bytes more than the file), because a reader that unpacks an archive as
+it arrives can find the end of a deflated file from the data and of a plainly stored one,
+whose size comes after it, not at all. A song whose file cannot be read when its turn
+comes is left out and named in `not included.txt` inside the archive. Names are made
+safe for every file system (no `/ \ : * ? " < > |`, no more than 120 bytes); two songs
+that would have one name are `Name.mp3` and `Name (2).mp3` (or the first number no file
+of the archive has yet). A person has two archives being written at most and the server
+six; past that the answer is `429` with `Retry-After`, given before anything is read
+for the archive. The two archive routes are counted against the rate limit like any
+request (a song's download and stream are not).
 
 **Conversions have a queue with an end:** two run at a time, 32 may be waiting or
 running, and one person (on however many devices) may have asked for 6 of those. Past either the answer
@@ -247,8 +270,12 @@ until the whole file is converted (a few seconds), every later one is served fro
 copy, so seeking in a converted song is as exact as in a file. The copies are a cache (2
 GiB, the longest unused go first) and are made again when the song's file changes.
 A song that cannot be converted answers `500 {"error", "code": "cannot_convert", "ref"}`:
-the file's doing, so asking again gets the same answer (the server does not try again
-for a while either), and a player goes on with the file as it is. `ref` finds the reason
+as a rule the file's doing, so asking again gets the same answer (the server does not
+try again for a while either), and a player goes on with the file as it is. (The same
+answer is given when the server itself could not keep the copy, its cache not being
+writable, or ran out of time; those are not remembered, and the next request tries
+again.) A file whose number of channels the library does not know is still brought to
+stereo at most. `ref` finds the reason
 in the server's log.
 
 **A listen is counted once.** `at` is what tells one report from another: a report sent

@@ -73,8 +73,9 @@ page proposed it.)
 
 The cookie now holds a value of its own:
 
-- it opens six routes, for reading: an item's pictures, a profile's avatar, a
-  seek-preview sheet, a music cover and a song. Which request is one of them is decided
+- it opens a short list of routes, for reading: an item's pictures, a profile's avatar,
+  a seek-preview sheet, a music cover, a song, and a song, an album or a playlist saved
+  as a file (a browser saves by going to an address). Which request is one of them is decided
   by the route the router matched, not by the look of the path. Films are not among
   them: a video's address carries a media token for that one file;
 - it is not accepted as a token anywhere, and cannot be turned into one or renewed by
@@ -86,7 +87,8 @@ The cookie now holds a value of its own:
   the browser would send along.
 
 What is left: another service at the same address still sees the cookie, and could use
-it to read those six kinds of thing until the device is signed out. Giving Roxy a host
+it to read those kinds of thing (whole albums among them, and a playlist whose id it
+knows) until the device is signed out. Giving Roxy a host
 name of its own (a reverse proxy) ends that too.
 
 A browser that still holds the old cookie is told to drop it at its first request, and

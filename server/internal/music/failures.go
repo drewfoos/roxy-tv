@@ -45,7 +45,8 @@ func (f *failures) add(key string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if len(f.at) >= f.max {
-		// Full: the oldest go first (the ones past their time, then as many again).
+		// Full: room is made. The ones past their time go, and a quarter of the rest,
+		// whichever the walk meets (not the oldest: nothing here is kept in order).
 		now, drop := f.now(), len(f.at)/4+1
 		for k, at := range f.at {
 			if now.Sub(at) > f.forget || drop > 0 {

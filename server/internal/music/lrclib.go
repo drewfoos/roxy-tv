@@ -100,6 +100,9 @@ func plainTitle(title string) string {
 	return t
 }
 
+// lrclibMaxSeconds is the longest song the service can be asked about by its length.
+const lrclibMaxSeconds = 3600
+
 // ErrLyricsBusy: the service asked to be left alone for now (or cannot be reached).
 var ErrLyricsBusy = errors.New("the lyrics service is not answering")
 
@@ -118,8 +121,14 @@ func (f *LyricsFinder) get(ctx context.Context, path string, q url.Values, out a
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
 		return false, nil
-	case resp.StatusCode != http.StatusOK:
+	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
 		return false, fmt.Errorf("%w: HTTP %d", ErrLyricsBusy, resp.StatusCode)
+	case resp.StatusCode != http.StatusOK:
+		// The question was refused as it is (a 400): that is about this song, and the
+		// service is there. Taken for "not answering", such a song was never marked as
+		// asked about, was asked again at every pass, and four of them side by side
+		// ended every pass before any older song had its turn.
+		return false, nil
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxLyricsAnswer))
 	if err != nil {
@@ -146,7 +155,9 @@ func (f *LyricsFinder) Find(ctx context.Context, q LyricsQuery) (text string, fo
 	if q.Album != "" {
 		exact.Set("album_name", q.Album)
 	}
-	if q.DurationSec > 0 {
+	// (The service takes a length of an hour at most, and refuses the question with a
+	// longer one: a mix or a concert is asked about by its names.)
+	if q.DurationSec > 0 && q.DurationSec <= lrclibMaxSeconds {
 		exact.Set("duration", strconv.Itoa(q.DurationSec))
 	}
 	var one lrclibSong
@@ -177,6 +188,7 @@ func (f *LyricsFinder) Find(ctx context.Context, q LyricsQuery) (text string, fo
 		// The same recording is the same length, give or take the silence at its ends;
 		// another version of the song would be sung at other times.
 		off := 0.0
+		score := 10.0
 		if q.DurationSec > 0 && s.Duration > 0 {
 			if off = s.Duration - float64(q.DurationSec); off < 0 {
 				off = -off
@@ -184,8 +196,13 @@ func (f *LyricsFinder) Find(ctx context.Context, q LyricsQuery) (text string, fo
 			if off > 3 {
 				continue
 			}
+			score -= off
+		} else if q.DurationSec > 0 {
+			// An entry that states no length cannot be told to be this recording: taken
+			// only when no entry of the right length is there (it came before one that
+			// was a second off).
+			score = 5
 		}
-		score := 10 - off
 		if strings.TrimSpace(s.Synced) != "" {
 			score += 100
 		}
