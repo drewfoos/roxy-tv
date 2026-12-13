@@ -31,8 +31,9 @@ beforeEach(() => {
     'fetch',
     vi.fn((url: string, init?: { method?: string }) => {
       calls.push({ method: init?.method ?? 'GET', url })
-      const body = url.startsWith('/v1/music/tracks?') ? { total: library.length, tracks: library.filter((t) => decodeURIComponent(url).includes(t.id)) } : { playCount: 1 }
-      return Promise.resolve({ ok: true, status: 200, headers: { get: () => 'application/json' }, text: async () => JSON.stringify(body) })
+      // (The server is there: asked, it says so.)
+      const body = url === '/healthz' ? { status: 'ok' } : url.startsWith('/v1/music/tracks?') ? { total: library.length, tracks: library.filter((t) => decodeURIComponent(url).includes(t.id)) } : { playCount: 1 }
+      return Promise.resolve({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => body, text: async () => JSON.stringify(body) })
     }),
   )
   localStorage.clear()
@@ -595,15 +596,29 @@ describe('reports of a listen', () => {
     // The first was sent first at every pass, for good, and the two behind it never went.
     expect(counted()).toEqual(['poison', 'b', 'c'])
     expect(kept()).toEqual(['poison:1'])
+    // A pass in which the server took another report says it is this report's doing.
+    const another = (id: string) => localStorage.setItem('roxy.music.plays.p', JSON.stringify([...JSON.parse(localStorage.getItem('roxy.music.plays.p') ?? '[]'), { id, at: Date.now() }]))
     for (let pass = 2; pass <= 4; pass++) {
+      another('later' + pass)
       await sendPlays()
       expect(kept()).toEqual(['poison:' + pass])
     }
+    another('last')
     await sendPlays()
     expect(kept()).toEqual([])
     expect(counted().filter((id) => id === 'poison')).toHaveLength(5)
     await sendPlays()
     expect(counted().filter((id) => id === 'poison')).toHaveLength(5)
+  })
+
+  it('gives nothing up while the server fails every report: that is the server, not the reports', async () => {
+    keep('a', 'b')
+    answering(() => 500)
+    for (let pass = 0; pass < 8; pass++) await sendPlays()
+    expect(kept()).toEqual(['a', 'b'])
+    answering(() => 200)
+    await sendPlays()
+    expect(kept()).toEqual([])
   })
 
   it('keeps every report, and stops asking, when the server says "not now"', async () => {

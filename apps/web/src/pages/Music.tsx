@@ -2,7 +2,7 @@
 // artist, an album, a playlist. Songs come first: most libraries are single songs, so a
 // song is listed by itself and an album appears once two of its songs are there.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Link, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router'
+import { Link, Navigate, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router'
 import { clock, longDuration, music, type AlbumSort, type ArtistSort, type MusicAlbum, type MusicHome, type MusicTrack, type PlaylistEntry, type SortDir, type TrackSort, type TracksQuery } from '../api/music'
 import { ApiError } from '../api/client'
 import { CONFIRM_ARM_MS } from '../components/Form'
@@ -16,7 +16,7 @@ import { IconAdd, IconAlbum, IconClose, IconHeart, IconMusicNote, IconPause, Ico
 import { playlistsChanged, usePlaylistsVersion } from '../music/changes'
 import { MoreButton, NameDialog, SongsMenu, useMenu } from '../music/Menus'
 import { AlbumTile, ArtistTile, Cover, Empty, HeartButton, ListSkeleton, PlaylistCover, PlaylistTile, TileSkeleton, TrackList, TrackTile } from '../music/Parts'
-import { openNowPlaying } from '../music/links'
+import { openNowPlaying, ownAddress } from '../music/links'
 import { player, restorePlayer, type PlayedFrom } from '../music/player'
 import { usePlayingFrom } from '../music/usePlayer'
 import { toast } from '../music/toast'
@@ -958,6 +958,16 @@ export function MusicAlbumPage() {
  * else playing, the link does not take the player over: the song is put next.
  */
 export function MusicSongPage() {
+  // Come back to by Back or Forward: an entry of the browser's history that was left with
+  // "now playing" open still holds the song's address (it was lent it, see music/links.ts),
+  // and is another page's. That page is shown, and the entry has its address again. (It
+  // was taken for a song's link: the page that had been there was gone from the history.)
+  const own = ownAddress()
+  if (own != null) return <Navigate to={own} replace />
+  return <SongByItsLink />
+}
+
+function SongByItsLink() {
   const { id = '' } = useParams()
   const nav = useNavigate()
   const how = useNavigationType()

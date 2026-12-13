@@ -154,7 +154,10 @@ export function curveFrequencies(count = 160): number[] {
 /** The most the filters add anywhere that is heard, in dB (0 when they only take away). */
 export function peakDb(filters: EqFilter[], rate: number): number {
   let top = 0
-  for (const hz of curveFrequencies(400)) if (hz < rate / 2) top = Math.max(top, filtersDb(filters, hz, rate))
+  // Across the range, and at every filter's own frequency: a narrow peak (Q 50 is 2% of
+  // its frequency wide) stands between two of the frequencies looked at, which are 1.75%
+  // apart, and a setting with one was given 5 dB less room than it takes.
+  for (const hz of [...curveFrequencies(400), ...filters.map((f) => f.hz)]) if (hz < rate / 2) top = Math.max(top, filtersDb(filters, hz, rate))
   return top
 }
 
@@ -163,7 +166,9 @@ export function peakDb(filters: EqFilter[], rate: number): number {
  * their highest, to a tenth of a dB (never up).
  */
 export function safePreamp(filters: EqFilter[], rate = 48000): number {
-  return -Math.ceil(peakDb(filters, rate) * 10) / 10 || 0
+  // (Less a millionth: at a filter's own frequency its gain is exactly what it says, give
+  // or take the last digit of a float, and 6.000000000000001 dB was given 6.1 of room.)
+  return -Math.ceil(peakDb(filters, rate) * 10 - 1e-6) / 10 || 0
 }
 
 /**

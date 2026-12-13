@@ -866,10 +866,18 @@ export class Engine {
       this.next = null
       this.nextTrack = null
     }
+    // The song that was playing, started again (Previous past its first seconds): what
+    // follows it still follows it, and both stay decoded. Treated as any other song, both
+    // were let go here, and fetched and decoded again.
+    const again = old != null && old.track.url === track.url
     this.current = null
     this.release(old)
     if (!voice) {
-      this.setNext(null)
+      if (!again) this.setNext(null)
+      const ready = this.readyBuffers.get(track.url)
+      if (again && ready && this.ctx && this.canDecode(track)) voice = this.bufferVoice(track, ready)
+    }
+    if (!voice) {
       const el = this.element()
       this.quiet(el)
       if (!el.src.endsWith(track.url) || el.error) {
@@ -909,7 +917,10 @@ export class Engine {
       this.nextTrack = track
       if (this.next) {
         this.next.track = track
-        if (!this.joined) this.setVoiceGain(this.next)
+        // (A decoded song has a level control of its own and does not sound before its
+        // turn: set also when it is on the clock already. Left as it was scheduled, a
+        // song whose level changed with its neighbours played its whole length at the old one.)
+        if (!this.joined || this.next.kind === 'buffer') this.setVoiceGain(this.next)
       }
       return
     }
@@ -1081,6 +1092,10 @@ export class Engine {
         this.startBuffer(up, to, this.ctx!.currentTime)
         this.heardNow.open(to)
         this.join()
+        // Said, as a load and a play say it: the element the song came from may have
+        // been waiting for its file, and nothing it says is heard any more. The spinner
+        // stayed on over a song that was sounding.
+        this.emit({ type: 'playing' })
       }
     } else {
       try {
