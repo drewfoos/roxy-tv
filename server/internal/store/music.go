@@ -1577,18 +1577,44 @@ func (s *Store) GetMusicAlbum(ctx context.Context, scope, id string) (*model.Mus
 // genre's name is the spelling most of its songs use ("Hip-Hop" when a hundred files say
 // that and twenty say "Hip Hop"); among equals, the one that sorts first.
 func (s *Store) ListMusicGenres(ctx context.Context) ([]model.MusicGenre, error) {
+	list, _, _, err := s.ListMusicGenresAt(ctx)
+	return list, err
+}
+
+// ListMusicGenresAt is ListMusicGenres with the state of the library the list is of
+// (MusicVersions): while the library keeps changing, the list can be a little behind it
+// (see musicGenres), and a client that keeps what it read must be told which state it has.
+func (s *Store) ListMusicGenresAt(ctx context.Context) (list []model.MusicGenre, version, shape int64, err error) {
 	g, err := s.musicGenres(ctx)
 	if err != nil {
-		return nil, err
+		return nil, 0, 0, err
 	}
-	return append([]model.MusicGenre{}, g.list...), nil
+	return append([]model.MusicGenre{}, g.list...), g.version, g.shape, nil
 }
 
 // musicGenreList is the library's genres as they were at one count of its changes.
 type musicGenreList struct {
-	version int64
-	list    []model.MusicGenre
-	names   map[string]string // a genre's key to its name
+	version, shape int64
+	at             time.Time     // when they were worked out,
+	took           time.Duration // and how long that took
+	list           []model.MusicGenre
+	names          map[string]string // a genre's key to its name
+}
+
+// musicGenresGoodFor is how long a working-out of the genres that took this long is used
+// while the library goes on changing. Worked out for each state of the library, they
+// were worked out at every look for as long as a scan or a measuring pass ran (each song
+// saved is another state): every album's page, which names its genres from this, took the
+// third of a second the whole working-out takes in a library of a hundred thousand, all
+// through a scan. Where it is quick (a library of thousands: a few milliseconds) it is
+// done at every look, as it was; where it is slow, at most a hundredth of the time goes
+// into it, and the list is that far behind a library that is still changing. (A variable
+// for the tests.)
+var musicGenresGoodFor = func(took time.Duration) time.Duration {
+	if took < 20*time.Millisecond {
+		return 0
+	}
+	return 100 * took
 }
 
 // musicGenres is the genres of the library as it is, worked out once for each state of
@@ -1597,16 +1623,17 @@ type musicGenreList struct {
 // album's page and every page of a list of albums: a walk over every song of the album's
 // genres, a quarter of a second in a library of a hundred thousand.
 func (s *Store) musicGenres(ctx context.Context) (*musicGenreList, error) {
-	version, err := s.MusicVersion(ctx)
+	version, shape, err := s.MusicVersions(ctx)
 	if err != nil {
 		return nil, err
 	}
 	s.genreMu.Lock()
 	had := s.genres
 	s.genreMu.Unlock()
-	if had != nil && had.version == version {
+	if had != nil && (had.version == version || time.Since(had.at) < musicGenresGoodFor(had.took)) {
 		return had, nil
 	}
+	began := time.Now()
 	// One walk over the songs' genres, added up by genre, spelling and album, and put
 	// together here. (The database did it in three: the songs joined to their albums and
 	// counted twice over, each time apart, and then a walk of each genre's songs again to
@@ -1681,7 +1708,7 @@ func (s *Store) musicGenres(ctx context.Context) (*musicGenreList, error) {
 		}
 		return all[i].key < all[j].key
 	})
-	now := &musicGenreList{version: version, list: make([]model.MusicGenre, len(all)), names: make(map[string]string, len(all))}
+	now := &musicGenreList{version: version, shape: shape, at: time.Now(), took: time.Since(began), list: make([]model.MusicGenre, len(all)), names: make(map[string]string, len(all))}
 	for i, n := range all {
 		now.list[i] = n.MusicGenre
 		now.names[n.key] = n.Name

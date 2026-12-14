@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // planOf is how the database goes about a question: the lines of EXPLAIN QUERY PLAN.
@@ -245,6 +246,7 @@ func TestAListReadInPagesIsTheListReadWhole(t *testing.T) {
 // every change to a song): they were worked out at every look at them, and their names
 // again for every album's page.
 func TestGenresAreWorkedOutOncePerStateOfTheLibrary(t *testing.T) {
+
 	st, ctx, _ := bigMusic(t, 60, 0, 0)
 	names := func() []string {
 		t.Helper()
@@ -424,5 +426,66 @@ func TestAProfilesPlaylistsHoldOnlySoManySongsTogether(t *testing.T) {
 	}
 	if n, _, err := st.AddToMusicPlaylist(ctx, "p1", full.ID, ids[6:7]); err != nil || n != 1 {
 		t.Errorf("after one was taken out: %d, %v", n, err)
+	}
+}
+
+// While the library goes on changing (a scan saving songs, a pass measuring them), the
+// genres are not worked out anew at every look: each look was a walk over every song's
+// genres, and every album's page asks for it. The list says which state of the library
+// it is of, so that a client that keeps it asks again; once the working-out is old
+// enough, the next look has the library as it is.
+func TestGenresAreNotWorkedOutAtEveryLookWhileTheLibraryChanges(t *testing.T) {
+	// (As in a library large enough for the working-out to be slow.)
+	old := musicGenresGoodFor
+	musicGenresGoodFor = func(time.Duration) time.Duration { return time.Hour }
+	t.Cleanup(func() { musicGenresGoodFor = old })
+	st, ctx, _ := bigMusic(t, 60, 0, 0)
+	first, version, shape, err := st.ListMusicGenresAt(ctx)
+	if err != nil || len(first) == 0 {
+		t.Fatalf("%d genres, %v", len(first), err)
+	}
+	if v, s, _ := st.MusicVersions(ctx); v != version || s != shape {
+		t.Fatalf("the first list is of state %d/%d, the library is at %d/%d", version, shape, v, s)
+	}
+	// A scan saves a song of a genre nothing had.
+	if _, err := st.DB().ExecContext(ctx, `INSERT INTO music_tracks (id, folder_id, path, size, mtime, identity, title, sort_title, artist, artist_id, added_at, updated_at)
+		VALUES ('new', 1, '/m/new.mp3', 1, 1, 'i-new', 'New', 'new', 'Artist 0', 'ar0', 'now', 'now')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB().ExecContext(ctx, `INSERT INTO music_track_genres (track_id, genre_key, genre, position) VALUES ('new', 'zydeco', 'Zydeco', 0)`); err != nil {
+		t.Fatal(err)
+	}
+	now, _, _ := st.MusicVersions(ctx)
+	if now == version {
+		t.Fatal("the library's counter did not move: this test would prove nothing")
+	}
+	again, v2, s2, err := st.ListMusicGenresAt(ctx)
+	if err != nil || len(again) != len(first) {
+		t.Errorf("a look while the library changes worked the genres out anew: %d genres, were %d (%v)", len(again), len(first), err)
+	}
+	if v2 != version || s2 != shape {
+		t.Errorf("the list is the one of state %d/%d and says it is of %d/%d", version, shape, v2, s2)
+	}
+	// Old enough: the next look has the library as it is, and says so.
+	musicGenresGoodFor = func(time.Duration) time.Duration { return 0 }
+	fresh, v3, _, err := st.ListMusicGenresAt(ctx)
+	if err != nil || len(fresh) != len(first)+1 || v3 != now {
+		t.Errorf("after its time: %d genres (were %d), of state %d (the library is at %d), %v", len(fresh), len(first), v3, now, err)
+	}
+}
+
+// How long a working-out is good for goes by what it cost: a quick one (a library of
+// thousands) is done at every look, a slow one at most a hundredth of the time.
+func TestGenresGoodForWhatTheyCost(t *testing.T) {
+	for took, want := range map[time.Duration]time.Duration{
+		0:                      0,
+		3 * time.Millisecond:   0,
+		19 * time.Millisecond:  0,
+		20 * time.Millisecond:  2 * time.Second,
+		350 * time.Millisecond: 35 * time.Second,
+	} {
+		if got := musicGenresGoodFor(took); got != want {
+			t.Errorf("a working-out of %v is good for %v, want %v", took, got, want)
+		}
 	}
 }
