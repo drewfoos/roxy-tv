@@ -230,6 +230,48 @@ func TestReadingRows(t *testing.T) {
 	if err == nil || got != nil {
 		t.Fatalf("a read cut short after %d rows answered %d rows and err %v", read, len(got), err)
 	}
+	// each: every row in order; an error of the row's stops it and is its answer; a read
+	// cut short is an error; errEnough stops it with none.
+	var seen []string
+	note := func(r row) error {
+		k, err := value[string](r)
+		seen = append(seen, k)
+		return err
+	}
+	if err := each(ctx, st.db, note, `SELECT key FROM settings WHERE key LIKE 'tx.%' ORDER BY key`); err != nil || len(seen) != 500 || seen[499] != "tx.499" {
+		t.Fatalf("each read %d rows, err %v", len(seen), err)
+	}
+	if err := each(ctx, st.db, func(row) error { return bad }, `SELECT key FROM settings`); !errors.Is(err, bad) {
+		t.Fatalf("each with a row that could not be read: %v", err)
+	}
+	seen = nil
+	if err := each(ctx, st.db, func(r row) error {
+		if err := note(r); err != nil {
+			return err
+		}
+		if len(seen) == 3 {
+			return errEnough
+		}
+		return nil
+	}, `SELECT key FROM settings WHERE key LIKE 'tx.%' ORDER BY key`); err != nil || len(seen) != 3 {
+		t.Fatalf("each told it had enough after 3 rows read %d and answered %v", len(seen), err)
+	}
+	gone, cancel = context.WithCancel(ctx)
+	seen = nil
+	// The caller leaves after a row was read whole: the row's function has no error to
+	// give, and only the look at how the reading ended can say that it was cut short.
+	if err := each(gone, st.db, func(r row) error {
+		if err := note(r); err != nil {
+			return err
+		}
+		if len(seen) == 2 {
+			cancel()
+			time.Sleep(50 * time.Millisecond) // (the rows are closed for the caller who left)
+		}
+		return nil
+	}, `SELECT key FROM settings WHERE key LIKE 'tx.%' ORDER BY key`); err == nil || len(seen) != 2 {
+		t.Fatalf("each answered %v for a read cut short after %d rows", err, len(seen))
+	}
 }
 
 // What the helpers cost: a one-row read through one() against the same read written out.
