@@ -28,6 +28,11 @@ type databaseAnswer struct {
 	Statistics struct {
 		GatheredAt string `json:"gatheredAt"`
 	} `json:"statistics"`
+	Prepared struct {
+		On                        bool
+		Kept                      int
+		Prepared, Reused, Evicted uint64
+	} `json:"prepared"`
 	SlowFromMs float64             `json:"slowFromMs"`
 	BucketsMs  []float64           `json:"bucketsMs"`
 	Top        []databaseStatement `json:"top"`
@@ -83,6 +88,9 @@ func TestDatabaseInfoIsTheAdminsAndSaysWhatTheDatabaseDoes(t *testing.T) {
 	}
 	if at, err := time.Parse(time.RFC3339, got.Statistics.GatheredAt); err != nil || time.Since(at) > time.Minute {
 		t.Errorf("the planner's statistics of a database made a moment ago were gathered at %q", got.Statistics.GatheredAt)
+	}
+	if !got.Prepared.On || got.Prepared.Kept == 0 || got.Prepared.Reused == 0 || got.Prepared.Prepared < uint64(got.Prepared.Kept) {
+		t.Errorf("the statements kept prepared after a scan and its pages: %+v", got.Prepared)
 	}
 	if len(got.BucketsMs) != 7 || got.SlowFromMs <= 0 {
 		t.Errorf("the buckets %v, slow from %v ms", got.BucketsMs, got.SlowFromMs)

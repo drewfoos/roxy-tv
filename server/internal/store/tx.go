@@ -13,7 +13,9 @@ import (
 // (docs/DATABASE.md). They are helpers, not a builder: the statement is always written
 // out by the caller, as SQL.
 
-// inTx marks a context that was handed to a function running inside write or view.
+// inTx marks a context that was handed to a function running inside a transaction of
+// the store's. Its value is an *inTransaction (prepared.go): the store's kept statements
+// as that transaction uses them.
 type inTx struct{}
 
 // errOutsideTx is what a statement answers when it is run on the database from inside a
@@ -70,7 +72,7 @@ func (s *Store) begin(ctx context.Context) (context.Context, *sql.Tx, error) {
 	if err != nil {
 		return ctx, nil, err
 	}
-	return context.WithValue(ctx, inTx{}, true), tx, nil
+	return context.WithValue(ctx, inTx{}, &inTransaction{kept: s.stmts, tx: tx}), tx, nil
 }
 
 func (s *Store) inTx(ctx context.Context, opts *sql.TxOptions, fn func(ctx context.Context, tx *sql.Tx) error) (err error) {
@@ -89,7 +91,7 @@ func (s *Store) inTx(ctx context.Context, opts *sql.TxOptions, fn func(ctx conte
 			_ = tx.Rollback()
 		}
 	}()
-	if err := fn(context.WithValue(ctx, inTx{}, true), tx); err != nil {
+	if err := fn(context.WithValue(ctx, inTx{}, &inTransaction{kept: s.stmts, tx: tx}), tx); err != nil {
 		return err
 	}
 	done = true

@@ -92,7 +92,11 @@ func (s *Server) databaseInfo(w http.ResponseWriter, r *http.Request) {
 			"max": info.Connections, "open": info.ConnectionsOpen, "busy": info.ConnectionsBusy,
 			"waits": info.Waits, "waitedMs": ms(info.Waited),
 		},
-		"statistics":   map[string]any{"gatheredAt": isoOrEmpty(info.StatisticsAt)},
+		"statistics": map[string]any{"gatheredAt": isoOrEmpty(info.StatisticsAt)},
+		// Statements run again are prepared once and kept: how many are, and how often
+		// one was run without being parsed again.
+		"prepared": map[string]any{"on": info.PreparedOn, "kept": info.Prepared.Kept, "prepared": info.Prepared.Prepared,
+			"reused": info.Prepared.Reused, "evicted": info.Prepared.Evicted, "failed": info.Prepared.Failed},
 		"statements":   snap.Statements,
 		"errors":       snap.Errors,
 		"texts":        snap.Texts,

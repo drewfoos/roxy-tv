@@ -41,6 +41,9 @@ func execSQL(ctx context.Context, r runner, q SQL, args ...any) (sql.Result, err
 	if outsideTx(ctx, r) {
 		return nil, errOutsideTx
 	}
+	if stmt := keptStmt(ctx, r, q); stmt != nil {
+		return stmt.ExecContext(ctx, args...)
+	}
 	return r.ExecContext(ctx, string(q), args...)
 }
 
@@ -48,6 +51,9 @@ func execSQL(ctx context.Context, r runner, q SQL, args ...any) (sql.Result, err
 func querySQL(ctx context.Context, r runner, q SQL, args ...any) (*sql.Rows, error) {
 	if outsideTx(ctx, r) {
 		return nil, errOutsideTx
+	}
+	if stmt := keptStmt(ctx, r, q); stmt != nil {
+		return stmt.QueryContext(ctx, args...)
 	}
 	return r.QueryContext(ctx, string(q), args...)
 }
@@ -60,6 +66,8 @@ func queryRowSQL(ctx context.Context, r runner, q SQL, args ...any) *sql.Row {
 		over, cancel := context.WithCancel(ctx)
 		cancel()
 		ctx = over
+	} else if stmt := keptStmt(ctx, r, q); stmt != nil {
+		return stmt.QueryRowContext(ctx, args...)
 	}
 	return r.QueryRowContext(ctx, string(q), args...)
 }
