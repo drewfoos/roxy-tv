@@ -40,9 +40,11 @@ import (
 	"modernc.org/sqlite"
 )
 
-// startingUp is the work routers have left running since they were made (finding the
-// encoder runs ffmpeg). Only tests wait for it: one that ends at once would otherwise
-// take its folders away while that ffmpeg, a stand-in that keeps notes there, still runs.
+// startingUp is the work routers have left running in the background: finding the
+// encoder when one is made, and a music scan a request began with the passes that
+// follow it (both run ffmpeg). Only tests wait for it: one that ends at once would
+// otherwise take its folders away while that ffmpeg, a stand-in that keeps notes there,
+// still runs.
 var startingUp sync.WaitGroup
 
 type Server struct {
