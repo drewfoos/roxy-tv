@@ -1104,6 +1104,7 @@ func (s *Service) folderPictures(ctx context.Context, folder model.MusicFolder, 
 	albumsIn := map[string]map[string]bool{}  // folder -> the albums of the songs directly in it
 	albumDirs := map[string]map[string]bool{} // album -> the folders its songs are in
 	leaders := map[string]map[string]bool{}   // top folder -> the artists leading its songs
+	topAlbums := map[string]map[string]bool{} // top folder -> the albums of every song under it ("" for none)
 	for _, t := range tracks {
 		if t.Missing || !within(t.Path, folder.Root) {
 			continue
@@ -1122,24 +1123,57 @@ func (s *Service) folderPictures(ctx context.Context, folder model.MusicFolder, 
 		if top := topDir(folder.Root, t.Path); top != "" {
 			if leaders[top] == nil {
 				leaders[top] = map[string]bool{}
+				topAlbums[top] = map[string]bool{}
 			}
 			leaders[top][t.ArtistID] = true
+			topAlbums[top][t.AlbumID] = true
 		}
 	}
 	albumArt, artistArt = map[string]string{}, map[string]string{}
+	root := filepath.Clean(folder.Root)
+	// Whether a folder directly under the music folder is one album's and nothing else's
+	// ("Artist - Album/"): as a rule such a folder is an artist's, with loose songs.
+	wholeTop := func(dir, album string) bool {
+		albums := topAlbums[filepath.Base(dir)]
+		return filepath.Dir(dir) == root && len(albums) == 1 && albums[album]
+	}
 	for album, dirs := range albumDirs {
-		if len(dirs) != 1 {
-			continue
-		}
-		for dir := range dirs {
-			// The folder is the album's own: nothing else is in it, and it is not an
-			// artist's folder with loose songs (whose picture would be the artist's).
-			if len(albumsIn[dir]) != 1 || filepath.Dir(dir) == filepath.Clean(folder.Root) || dir == filepath.Clean(folder.Root) {
-				continue
+		// Where the album's cover file is looked for.
+		var look []string
+		if len(dirs) == 1 {
+			for dir := range dirs {
+				// The folder is the album's own: nothing else is in it, and it is not an
+				// artist's folder with loose songs (whose picture would be the artist's).
+				if len(albumsIn[dir]) == 1 && dir != root && (filepath.Dir(dir) != root || wholeTop(dir, album)) {
+					look = []string{dir}
+				}
 			}
+		} else {
+			// An album kept in a folder a disc ("Album/CD1", "Album/CD2"): the folder the
+			// discs are in, when that is the album's own, and then the discs themselves.
+			// (Songs in two folders were no album's folder at all, and such an album had
+			// no cover unless its files carried one.)
+			parent, discs, own := "", make([]string, 0, len(dirs)), true
+			for dir := range dirs {
+				if parent == "" {
+					parent = filepath.Dir(dir)
+				}
+				own = own && filepath.Dir(dir) == parent && len(albumsIn[dir]) == 1
+				discs = append(discs, dir)
+			}
+			if inParent := albumsIn[parent]; len(inParent) > 1 || (len(inParent) == 1 && !inParent[album]) {
+				own = false // other songs lie beside the discs
+			}
+			if own && parent != root && (filepath.Dir(parent) != root || wholeTop(parent, album)) {
+				sort.Strings(discs)
+				look = append([]string{parent}, discs...)
+			}
+		}
+		for _, dir := range look {
 			if name := pickFolderArt(dirNames[dir]); name != "" {
 				if hash := s.pictureHash(filepath.Join(dir, name)); hash != "" {
 					albumArt[album] = hash
+					break
 				}
 			}
 		}
