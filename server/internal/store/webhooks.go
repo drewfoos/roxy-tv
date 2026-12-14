@@ -38,20 +38,13 @@ func (s *Store) ListWebhookEvents(ctx context.Context, limit int) ([]WebhookEven
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	rows, err := querySQL(ctx, s.db, `SELECT id, at, source, event_type, title, path, result FROM webhook_events ORDER BY id DESC LIMIT ?`, limit)
-	if err != nil {
-		return nil, err
+	out, err := all(ctx, s.db, func(r row) (e WebhookEvent, err error) {
+		return e, r.Scan(&e.ID, &e.At, &e.Source, &e.EventType, &e.Title, &e.Path, &e.Result)
+	}, `SELECT id, at, source, event_type, title, path, result FROM webhook_events ORDER BY id DESC LIMIT ?`, limit)
+	if out == nil && err == nil {
+		out = []WebhookEvent{} // (an empty list, not none: the API answers [] )
 	}
-	defer rows.Close()
-	out := []WebhookEvent{}
-	for rows.Next() {
-		var e WebhookEvent
-		if err := rows.Scan(&e.ID, &e.At, &e.Source, &e.EventType, &e.Title, &e.Path, &e.Result); err != nil {
-			return nil, err
-		}
-		out = append(out, e)
-	}
-	return out, rows.Err()
+	return out, err
 }
 
 // DeleteSourcesUnder removes every media source whose first part lives under dir
@@ -61,20 +54,8 @@ func (s *Store) DeleteSourcesUnder(ctx context.Context, dir string) (int, error)
 	if dir == "" {
 		return 0, errors.New("refusing to delete everything under the filesystem root")
 	}
-	rows, err := querySQL(ctx, s.db, `SELECT DISTINCT source_id FROM media_parts WHERE `+underDir, underDirArgs(dir)...)
+	ids, err := all(ctx, s.db, value[string], `SELECT DISTINCT source_id FROM media_parts WHERE `+underDir, underDirArgs(dir)...)
 	if err != nil {
-		return 0, err
-	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return 0, err
-		}
-		ids = append(ids, id)
-	}
-	if err := endRows(rows); err != nil {
 		return 0, err
 	}
 	for _, id := range ids {

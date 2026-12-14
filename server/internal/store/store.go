@@ -86,20 +86,12 @@ func (s *Store) migrateCounting(ctx context.Context, last string, ran *int) erro
 		return err
 	}
 	applied := map[string]bool{}
-	rows, err := querySQL(ctx, s.db, `SELECT version FROM schema_migrations`)
+	versions, err := all(ctx, s.db, value[string], `SELECT version FROM schema_migrations`)
 	if err != nil {
 		return err
 	}
-	for rows.Next() {
-		var v string
-		if err := rows.Scan(&v); err != nil {
-			rows.Close()
-			return err
-		}
+	for _, v := range versions {
 		applied[v] = true
-	}
-	if err := endRows(rows); err != nil {
-		return err
 	}
 
 	entries, err := fs.ReadDir(migrationFS, "migrations")
