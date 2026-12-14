@@ -16,26 +16,24 @@ type SeasonCount struct {
 // SeasonAvailability counts, per aired season number, how many of a series' episodes
 // have a file and how many are known at all (provider placeholders included).
 func (s *Store) SeasonAvailability(ctx context.Context, seriesID string) (map[int]SeasonCount, error) {
-	rows, err := querySQL(ctx, s.db, `
+	out := map[int]SeasonCount{}
+	if err := each(ctx, s.db, func(rows row) error {
+		var n int
+		var c SeasonCount
+		if err := rows.Scan(&n, &c.Total, &c.Have); err != nil {
+			return err
+		}
+		out[n] = c
+		return nil
+	}, `
 		SELECT COALESCE(e.season_aired, 0), COUNT(*),
 		       SUM(CASE WHEN EXISTS (SELECT 1 FROM media_sources ms WHERE ms.item_id = e.id) THEN 1 ELSE 0 END)
 		FROM items e JOIN items sn ON e.parent_id = sn.id
 		WHERE sn.parent_id = ? AND e.type = 'episode'
-		GROUP BY COALESCE(e.season_aired, 0)`, seriesID)
-	if err != nil {
+		GROUP BY COALESCE(e.season_aired, 0)`, seriesID); err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := map[int]SeasonCount{}
-	for rows.Next() {
-		var n int
-		var c SeasonCount
-		if err := rows.Scan(&n, &c.Total, &c.Have); err != nil {
-			return nil, err
-		}
-		out[n] = c
-	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // Request is a Discover request row.
@@ -113,20 +111,18 @@ func (s *Store) GetRequestByID(ctx context.Context, id string) (*Request, error)
 
 // ListRequests returns every request, newest first (all users: the household sees what was asked for).
 func (s *Store) ListRequests(ctx context.Context) ([]Request, error) {
-	rows, err := querySQL(ctx, s.db, `SELECT `+requestCols+` FROM requests r LEFT JOIN users u ON u.id = r.user_id ORDER BY r.created_at DESC`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	var out []Request
-	for rows.Next() {
+	if err := each(ctx, s.db, func(rows row) error {
 		r, err := scanRequest(rows)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		out = append(out, *r)
+		return nil
+	}, `SELECT `+requestCols+` FROM requests r LEFT JOIN users u ON u.id = r.user_id ORDER BY r.created_at DESC`); err != nil {
+		return nil, err
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // RequestsByTMDB maps "type:tmdbId" to the request for a batch of ids.
@@ -199,27 +195,25 @@ func itoa(n int) string {
 
 // EpisodeFiles lists, per aired season, the episode numbers that have a file, for a series.
 func (s *Store) EpisodeFiles(ctx context.Context, seriesID string) (map[int]map[int]bool, error) {
-	rows, err := querySQL(ctx, s.db, `
-		SELECT COALESCE(e.season_aired, 0), COALESCE(e.index_aired, 0)
-		FROM items e JOIN items sn ON e.parent_id = sn.id
-		WHERE sn.parent_id = ? AND e.type = 'episode'
-		  AND EXISTS (SELECT 1 FROM media_sources ms WHERE ms.item_id = e.id)`, seriesID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	out := map[int]map[int]bool{}
-	for rows.Next() {
+	if err := each(ctx, s.db, func(rows row) error {
 		var sn, ep int
 		if err := rows.Scan(&sn, &ep); err != nil {
-			return nil, err
+			return err
 		}
 		if out[sn] == nil {
 			out[sn] = map[int]bool{}
 		}
 		out[sn][ep] = true
+		return nil
+	}, `
+		SELECT COALESCE(e.season_aired, 0), COALESCE(e.index_aired, 0)
+		FROM items e JOIN items sn ON e.parent_id = sn.id
+		WHERE sn.parent_id = ? AND e.type = 'episode'
+		  AND EXISTS (SELECT 1 FROM media_sources ms WHERE ms.item_id = e.id)`, seriesID); err != nil {
+		return nil, err
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // SpecialFile is a special (aired season 0) the library has a file of.
@@ -233,26 +227,24 @@ type SpecialFile struct {
 // which special each one is: a catalogue that counts specials differently (TMDB) cannot
 // go by the number (see EpisodeFiles for the regular seasons, where it can).
 func (s *Store) SpecialFiles(ctx context.Context, seriesID string) ([]SpecialFile, error) {
-	rows, err := querySQL(ctx, s.db, `
-		SELECT COALESCE(e.index_aired, 0), e.title, COALESCE(e.premiere_date, '')
-		FROM items e JOIN items sn ON e.parent_id = sn.id
-		WHERE sn.parent_id = ? AND e.type = 'episode' AND COALESCE(e.season_aired, 0) = 0
-		  AND EXISTS (SELECT 1 FROM media_sources ms WHERE ms.item_id = e.id)
-		ORDER BY 1`, seriesID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	var out []SpecialFile
-	for rows.Next() {
+	if err := each(ctx, s.db, func(rows row) error {
 		var f SpecialFile
 		if err := rows.Scan(&f.Number, &f.Title, &f.AirDate); err != nil {
-			return nil, err
+			return err
 		}
 		if len(f.AirDate) > 10 {
 			f.AirDate = f.AirDate[:10]
 		}
 		out = append(out, f)
+		return nil
+	}, `
+		SELECT COALESCE(e.index_aired, 0), e.title, COALESCE(e.premiere_date, '')
+		FROM items e JOIN items sn ON e.parent_id = sn.id
+		WHERE sn.parent_id = ? AND e.type = 'episode' AND COALESCE(e.season_aired, 0) = 0
+		  AND EXISTS (SELECT 1 FROM media_sources ms WHERE ms.item_id = e.id)
+		ORDER BY 1`, seriesID); err != nil {
+		return nil, err
 	}
-	return out, rows.Err()
+	return out, nil
 }

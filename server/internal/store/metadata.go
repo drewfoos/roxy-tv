@@ -119,21 +119,19 @@ func (s *Store) ProviderID(ctx context.Context, itemID, provider string) (string
 // ShowcasePosters picks up to limit random series and movies that have a poster (the
 // sign-in page's poster wall).
 func (s *Store) ShowcasePosters(ctx context.Context, limit int) ([]string, error) {
-	rows, err := querySQL(ctx, s.db, `SELECT i.id FROM items i JOIN item_images im ON im.item_id = i.id AND im.type = 'poster'
-		WHERE i.type IN ('series', 'movie') AND i.is_virtual = 0 ORDER BY random() LIMIT ?`, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	ids := []string{}
-	for rows.Next() {
+	if err := each(ctx, s.db, func(rows row) error {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			return nil, err
+			return err
 		}
 		ids = append(ids, id)
+		return nil
+	}, `SELECT i.id FROM items i JOIN item_images im ON im.item_id = i.id AND im.type = 'poster'
+		WHERE i.type IN ('series', 'movie') AND i.is_virtual = 0 ORDER BY random() LIMIT ?`, limit); err != nil {
+		return nil, err
 	}
-	return ids, rows.Err()
+	return ids, nil
 }
 
 // ItemImage is one cached image file for an item.
@@ -161,20 +159,18 @@ func (s *Store) SetItemImage(ctx context.Context, img ItemImage) error {
 // media source (subtitles, fonts, seek previews).
 func (s *Store) CacheOwnerIDs(ctx context.Context) (items, sources map[string]bool, err error) {
 	read := func(query SQL) (map[string]bool, error) {
-		rows, err := querySQL(ctx, s.db, query)
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
 		ids := map[string]bool{}
-		for rows.Next() {
+		if err := each(ctx, s.db, func(rows row) error {
 			var id string
 			if err := rows.Scan(&id); err != nil {
-				return nil, err
+				return err
 			}
 			ids[id] = true
+			return nil
+		}, query); err != nil {
+			return nil, err
 		}
-		return ids, rows.Err()
+		return ids, nil
 	}
 	if items, err = read(`SELECT id FROM items`); err != nil {
 		return nil, nil, err
@@ -189,20 +185,18 @@ func (s *Store) CacheOwnerIDs(ctx context.Context) (items, sources map[string]bo
 // stills.Grab) and returns their files. Called when the file was replaced: the frame is
 // the old file's.
 func (s *Store) DropFrameThumbs(ctx context.Context, sourceID string) ([]string, error) {
-	rows, err := querySQL(ctx, s.db, `DELETE FROM item_images WHERE type = 'thumb' AND locked = 0 AND source_url = ? RETURNING path`, "frame://"+sourceID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	var paths []string
-	for rows.Next() {
+	if err := each(ctx, s.db, func(rows row) error {
 		var p string
 		if err := rows.Scan(&p); err != nil {
-			return nil, err
+			return err
 		}
 		paths = append(paths, p)
+		return nil
+	}, `DELETE FROM item_images WHERE type = 'thumb' AND locked = 0 AND source_url = ? RETURNING path`, "frame://"+sourceID); err != nil {
+		return nil, err
 	}
-	return paths, rows.Err()
+	return paths, nil
 }
 
 func (s *Store) GetItemImage(ctx context.Context, itemID, imageType string) (*ItemImage, error) {
@@ -318,18 +312,16 @@ func (s *Store) SetMetadataAttempted(ctx context.Context, id string, t time.Time
 
 // TopLevelItemIDs lists every series and movie id (for the post-scan metadata sweep).
 func (s *Store) TopLevelItemIDs(ctx context.Context) ([]string, error) {
-	rows, err := querySQL(ctx, s.db, `SELECT id FROM items WHERE type IN ('series', 'movie') ORDER BY date_created DESC`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	var out []string
-	for rows.Next() {
+	if err := each(ctx, s.db, func(rows row) error {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			return nil, err
+			return err
 		}
 		out = append(out, id)
+		return nil
+	}, `SELECT id FROM items WHERE type IN ('series', 'movie') ORDER BY date_created DESC`); err != nil {
+		return nil, err
 	}
-	return out, rows.Err()
+	return out, nil
 }

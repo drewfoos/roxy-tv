@@ -47,25 +47,23 @@ func (s *Store) ReplaceRelations(ctx context.Context, itemID string, rels []Item
 
 // RelationsFor lists an item's relations.
 func (s *Store) RelationsFor(ctx context.Context, itemID string) ([]ItemRelation, error) {
-	rows, err := querySQL(ctx, s.db, `SELECT provider, provider_id, relation, title, format, year, poster_url, episodes, story FROM item_relations WHERE item_id = ? ORDER BY year, title`, itemID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	var out []ItemRelation
-	for rows.Next() {
+	if err := each(ctx, s.db, func(rows row) error {
 		var r ItemRelation
 		var format, poster sql.NullString
 		var year, eps sql.NullInt64
 		var story int
 		if err := rows.Scan(&r.Provider, &r.ProviderID, &r.Relation, &r.Title, &format, &year, &poster, &eps, &story); err != nil {
-			return nil, err
+			return err
 		}
 		r.Story = story != 0
 		r.Format, r.PosterURL, r.Year, r.Episodes = format.String, poster.String, int(year.Int64), int(eps.Int64)
 		out = append(out, r)
+		return nil
+	}, `SELECT provider, provider_id, relation, title, format, year, poster_url, episodes, story FROM item_relations WHERE item_id = ? ORDER BY year, title`, itemID); err != nil {
+		return nil, err
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // ItemsByProviderIDs resolves (provider, id) pairs to top-level library items (series or
@@ -80,26 +78,23 @@ func (s *Store) ItemsByProviderIDs(ctx context.Context, provider string, ids []s
 	for _, id := range ids {
 		args = append(args, id)
 	}
-	rows, err := querySQL(ctx, s.db, `SELECT `+itemColsFor("i")+`, p.value FROM item_provider_ids p JOIN items i ON i.id = p.item_id
-		WHERE p.provider = ? AND p.value IN (`+ph+`) AND i.type IN ('series', 'movie')`, args...)
-	if err != nil {
-		return nil, err
-	}
+
 	var items []model.Item
 	var keys []string
-	for rows.Next() {
+	if err := each(ctx, s.db, func(rows row) error {
 		var val string
 		it, err := scanItem(rows, &val)
 		if err != nil {
-			rows.Close()
-			return nil, err
+			return err
 		}
 		items = append(items, *it)
 		keys = append(keys, provider+":"+val)
-	}
-	if err := endRows(rows); err != nil {
+		return nil
+	}, `SELECT `+itemColsFor("i")+`, p.value FROM item_provider_ids p JOIN items i ON i.id = p.item_id
+		WHERE p.provider = ? AND p.value IN (`+ph+`) AND i.type IN ('series', 'movie')`, args...); err != nil {
 		return nil, err
 	}
+
 	if err := s.fillItemExtras(ctx, items); err != nil {
 		return nil, err
 	}
@@ -112,22 +107,18 @@ func (s *Store) ItemsByProviderIDs(ctx context.Context, provider string, ids []s
 // ParentsByRelation finds items that list (provider, id) as a relation: the reverse
 // link a movie page uses to show "part of <series>".
 func (s *Store) ParentsByRelation(ctx context.Context, provider, providerID string) ([]model.Item, error) {
-	rows, err := querySQL(ctx, s.db, `SELECT `+itemColsFor("i")+` FROM item_relations r JOIN items i ON i.id = r.item_id
-		WHERE r.provider = ? AND r.provider_id = ? ORDER BY i.type, i.title`, provider, providerID)
-	if err != nil {
-		return nil, err
-	}
 	var items []model.Item
-	for rows.Next() {
+	if err := each(ctx, s.db, func(rows row) error {
 		it, err := scanItem(rows)
 		if err != nil {
-			rows.Close()
-			return nil, err
+			return err
 		}
 		items = append(items, *it)
-	}
-	if err := endRows(rows); err != nil {
+		return nil
+	}, `SELECT `+itemColsFor("i")+` FROM item_relations r JOIN items i ON i.id = r.item_id
+		WHERE r.provider = ? AND r.provider_id = ? ORDER BY i.type, i.title`, provider, providerID); err != nil {
 		return nil, err
 	}
+
 	return items, s.fillItemExtras(ctx, items)
 }

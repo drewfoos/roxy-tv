@@ -28,25 +28,23 @@ type SeriesCharacter struct {
 // characters up by and have not been looked up, or failed before retryBefore with fewer
 // than three tries. limit keeps each pass small however many shows arrive at once.
 func (s *Store) SeriesNeedingCharacters(ctx context.Context, limit int, retryBefore time.Time) ([]string, error) {
-	rows, err := querySQL(ctx, s.db, `SELECT i.id FROM items i
+	var ids []string
+	if err := each(ctx, s.db, func(rows row) error {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		ids = append(ids, id)
+		return nil
+	}, `SELECT i.id FROM items i
 		LEFT JOIN series_characters_state st ON st.series_id = i.id
 		WHERE i.type = 'series'
 		  AND (st.series_id IS NULL OR (st.ok = 0 AND st.attempts < 3 AND st.fetched_at < ?))
 		  AND EXISTS (SELECT 1 FROM item_provider_ids p WHERE p.item_id = i.id AND p.provider IN ('anilist', 'tmdb'))
-		ORDER BY i.date_created DESC LIMIT ?`, retryBefore.UTC().Format(TimeFormat), limit)
-	if err != nil {
+		ORDER BY i.date_created DESC LIMIT ?`, retryBefore.UTC().Format(TimeFormat), limit); err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
+	return ids, nil
 }
 
 // SaveSeriesCharacters records a lookup: on success the series' characters are replaced
@@ -79,29 +77,27 @@ func (s *Store) SaveSeriesCharacters(ctx context.Context, seriesID string, chars
 // SuggestedCharacters is "From your library": up to perSeries characters of each series,
 // newest series first, at most max in all, each character once.
 func (s *Store) SuggestedCharacters(ctx context.Context, perSeries, max int) ([]SeriesCharacter, error) {
-	rows, err := querySQL(ctx, s.db, `SELECT c.source, c.char_id, c.name, c.image, c.series_title FROM series_characters c
-		JOIN items i ON i.id = c.series_id
-		WHERE c.pos < ?
-		  -- Saved before animated shows were skipped: those are voice actors, not characters.
-		  AND NOT (c.source = 'tmdb' AND COALESCE(i.genres, '') LIKE '%"Animation"%')
-		ORDER BY i.date_created DESC, c.series_id, c.pos LIMIT ?`, perSeries, max*2)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	out := []SeriesCharacter{}
 	seen := map[int]bool{}
-	for rows.Next() {
+	if err := each(ctx, s.db, func(rows row) error {
 		var c SeriesCharacter
 		if err := rows.Scan(&c.Source, &c.ID, &c.Name, &c.Image, &c.Series); err != nil {
-			return nil, err
+			return err
 		}
 		if seen[c.ID] || len(out) >= max {
-			continue
+			return nil
 		}
 		c.Name = CleanCharacterName(c.Name)
 		seen[c.ID] = true
 		out = append(out, c)
+		return nil
+	}, `SELECT c.source, c.char_id, c.name, c.image, c.series_title FROM series_characters c
+		JOIN items i ON i.id = c.series_id
+		WHERE c.pos < ?
+		  -- Saved before animated shows were skipped: those are voice actors, not characters.
+		  AND NOT (c.source = 'tmdb' AND COALESCE(i.genres, '') LIKE '%"Animation"%')
+		ORDER BY i.date_created DESC, c.series_id, c.pos LIMIT ?`, perSeries, max*2); err != nil {
+		return nil, err
 	}
-	return out, rows.Err()
+	return out, nil
 }

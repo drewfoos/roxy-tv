@@ -99,6 +99,32 @@ func (s *Store) inTx(ctx context.Context, opts *sql.TxOptions, fn func(ctx conte
 // row is one row of an answer: what a scan function reads from (*sql.Rows or *sql.Row).
 type row interface{ Scan(dest ...any) error }
 
+// errEnough is what a row function returns to stop the reading because it has what it
+// was looking for: each then answers nil.
+var errEnough = errors.New("store: enough rows were read")
+
+// each runs a statement and calls fn for every row of its answer, in order. fn reads the
+// row (rows.Scan, or a scan function) and does with it what it will; an error it returns
+// stops the reading and is each's answer (errEnough stops it with no error). How the
+// reading ended is looked at here, once, for every caller: a read cut short is an error,
+// never a shorter answer.
+func each(ctx context.Context, r runner, fn func(rows row) error, q SQL, args ...any) error {
+	rows, err := querySQL(ctx, r, q, args...)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		if err := fn(rows); err != nil {
+			rows.Close()
+			if errors.Is(err, errEnough) {
+				return nil
+			}
+			return err
+		}
+	}
+	return endRows(rows)
+}
+
 // all runs a statement and reads every row of its answer with scan. How the reading
 // ended is looked at here, once, for every caller (a read cut short is an error, never
 // a shorter answer). The mapping of a row stays written out, in scan.

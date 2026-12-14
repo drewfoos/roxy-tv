@@ -46,27 +46,24 @@ func (s *Store) ContinueItems(ctx context.Context, scopeID string, limit int) ([
 		for _, it := range resume {
 			args = append(args, it.ID)
 		}
-		rows, err := querySQL(ctx, s.db, `SELECT i.id, COALESCE(u.last_played_at, ''), COALESCE(se.parent_id, '')
-			FROM items i JOIN user_item_data u ON u.item_guid = i.guid AND u.scope_id = ?
-			LEFT JOIN items se ON se.id = i.parent_id AND i.type = 'episode'
-			WHERE i.id IN (`+placeholders(len(resume))+`)`, args...)
-		if err != nil {
-			return nil, err
-		}
+
 		type played struct{ at, series string }
 		when := map[string]played{}
-		for rows.Next() {
+		if err := each(ctx, s.db, func(rows row) error {
 			var id string
 			var p played
 			if err := rows.Scan(&id, &p.at, &p.series); err != nil {
-				rows.Close()
-				return nil, err
+				return err
 			}
 			when[id] = p
-		}
-		if err := endRows(rows); err != nil {
+			return nil
+		}, `SELECT i.id, COALESCE(u.last_played_at, ''), COALESCE(se.parent_id, '')
+			FROM items i JOIN user_item_data u ON u.item_guid = i.guid AND u.scope_id = ?
+			LEFT JOIN items se ON se.id = i.parent_id AND i.type = 'episode'
+			WHERE i.id IN (`+placeholders(len(resume))+`)`, args...); err != nil {
 			return nil, err
 		}
+
 		for _, it := range resume {
 			p := when[it.ID]
 			entries = append(entries, entry{it, p.at, p.series})
@@ -80,7 +77,23 @@ func (s *Store) ContinueItems(ctx context.Context, scopeID string, limit int) ([
 	// limit over all finished episodes first let one long show (a 300-episode series
 	// marked watched) fill the window and hide every other show's next episode. Episodes
 	// finished at the same moment (one "mark all") give the last in order.
-	rows, err := querySQL(ctx, s.db, `SELECT series, item, at, marked FROM (
+
+	type finished struct {
+		series, item string
+		at           string
+		marked       bool // the latest thing done to it was a "mark as watched", not a viewing
+	}
+	var done []finished
+	if err := each(ctx, s.db, func(rows row) error {
+		var f finished
+		var marked string
+		if err := rows.Scan(&f.series, &f.item, &f.at, &marked); err != nil {
+			return err
+		}
+		f.marked = marked != "" && marked >= f.at
+		done = append(done, f)
+		return nil
+	}, `SELECT series, item, at, marked FROM (
 			SELECT se.parent_id AS series, i.id AS item,
 				u.last_played_at AS at, COALESCE(u.marked_at, '') AS marked,
 				ROW_NUMBER() OVER (PARTITION BY se.parent_id
@@ -89,27 +102,7 @@ func (s *Store) ContinueItems(ctx context.Context, scopeID string, limit int) ([
 			JOIN items i ON i.guid = u.item_guid AND i.type = 'episode'
 			JOIN items se ON se.id = i.parent_id
 			WHERE u.scope_id = ? AND u.played = 1 AND u.last_played_at IS NOT NULL AND u.last_played_at <> ''
-		) WHERE rn = 1 ORDER BY at DESC LIMIT 300`, scopeID)
-	if err != nil {
-		return nil, err
-	}
-	type finished struct {
-		series, item string
-		at           string
-		marked       bool // the latest thing done to it was a "mark as watched", not a viewing
-	}
-	var done []finished
-	for rows.Next() {
-		var f finished
-		var marked string
-		if err := rows.Scan(&f.series, &f.item, &f.at, &marked); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		f.marked = marked != "" && marked >= f.at
-		done = append(done, f)
-	}
-	if err := endRows(rows); err != nil {
+		) WHERE rn = 1 ORDER BY at DESC LIMIT 300`, scopeID); err != nil {
 		return nil, err
 	}
 
@@ -207,19 +200,15 @@ func (s *Store) itemsByID(ctx context.Context, ids []string) (map[string]model.I
 		for i, id := range part {
 			args[i] = id
 		}
-		rows, err := querySQL(ctx, s.db, `SELECT `+itemCols+` FROM items WHERE id IN (`+placeholders(len(part))+`)`, args...)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
+
+		if err := each(ctx, s.db, func(rows row) error {
 			it, err := scanItem(rows)
 			if err != nil {
-				rows.Close()
-				return nil, err
+				return err
 			}
 			items = append(items, *it)
-		}
-		if err := endRows(rows); err != nil {
+			return nil
+		}, `SELECT `+itemCols+` FROM items WHERE id IN (`+placeholders(len(part))+`)`, args...); err != nil {
 			return nil, err
 		}
 	}
@@ -264,23 +253,14 @@ func (s *Store) watchEpisodesOf(ctx context.Context, scopeID string, seriesIDs [
 		for _, id := range part {
 			args = append(args, id)
 		}
-		rows, err := querySQL(ctx, s.db, `SELECT se.parent_id, i.id, se.id, se.index_aired, COALESCE(i.index_aired, i.index_absolute, 0),
-			COALESCE(i.title, ''), COALESCE(i.premiere_date, ''), COALESCE(i.runtime_ms, 0), i.is_virtual,
-			i.airs_before_season, i.airs_before_episode, i.airs_after_season, COALESCE(u.played, 0)
-			FROM `+seriesEpisodes+`
-			LEFT JOIN user_item_data u ON u.item_guid = i.guid AND u.scope_id = ?
-			WHERE se.parent_id IN (`+placeholders(len(part))+`) AND i.type = 'episode'`, args...)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
+
+		if err := each(ctx, s.db, func(rows row) error {
 			var e watchEpisode
 			var series string
 			var season, bs, be, as sql.NullInt64
 			var virtual, played int
 			if err := rows.Scan(&series, &e.ID, &e.SeasonID, &season, &e.Number, &e.Title, &e.Date, &e.RuntimeMs, &virtual, &bs, &be, &as, &played); err != nil {
-				rows.Close()
-				return nil, err
+				return err
 			}
 			e.Season = seasonlist.Unnumbered
 			if season.Valid {
@@ -289,8 +269,13 @@ func (s *Store) watchEpisodesOf(ctx context.Context, scopeID string, seriesIDs [
 			e.Virtual, e.played = virtual == 1, played == 1
 			e.BeforeSeason, e.BeforeEpisode, e.AfterSeason = ptrInt(bs), ptrInt(be), ptrInt(as)
 			out[series] = append(out[series], e)
-		}
-		if err := endRows(rows); err != nil {
+			return nil
+		}, `SELECT se.parent_id, i.id, se.id, se.index_aired, COALESCE(i.index_aired, i.index_absolute, 0),
+			COALESCE(i.title, ''), COALESCE(i.premiere_date, ''), COALESCE(i.runtime_ms, 0), i.is_virtual,
+			i.airs_before_season, i.airs_before_episode, i.airs_after_season, COALESCE(u.played, 0)
+			FROM `+seriesEpisodes+`
+			LEFT JOIN user_item_data u ON u.item_guid = i.guid AND u.scope_id = ?
+			WHERE se.parent_id IN (`+placeholders(len(part))+`) AND i.type = 'episode'`, args...); err != nil {
 			return nil, err
 		}
 	}

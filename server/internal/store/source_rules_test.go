@@ -84,7 +84,9 @@ func TestEveryReadOfRowsChecksHowItEnded(t *testing.T) {
 			}
 		}
 	})
-	if loops < 80 {
+	// (The store's reads go through each, all and one since stage 4, which look at the end
+	// themselves; the loops left are theirs. A loop written out anywhere is still held to it.)
+	if loops < 2 {
 		t.Fatalf("only %d row loops found in the store: the check is not reading what it should", loops)
 	}
 }
@@ -98,7 +100,7 @@ func databaseCall(e ast.Expr) string {
 	}
 	switch fun := c.Fun.(type) {
 	case *ast.Ident:
-		if runsSQL[fun.Name] {
+		if runsSQL[fun.Name] || readsRows[fun.Name] {
 			return fun.Name
 		}
 	case *ast.SelectorExpr:
@@ -115,6 +117,9 @@ func databaseCall(e ast.Expr) string {
 
 // runsSQL are the three functions every statement of the store goes through.
 var runsSQL = map[string]bool{"execSQL": true, "querySQL": true, "queryRowSQL": true}
+
+// readsRows are the helpers that run a statement through them and read its rows.
+var readsRows = map[string]bool{"each": true, "all": true, "one": true}
 
 // No error of the database's is thrown away. Four functions did (`_ = …Scan(…)`,
 // `_, _ = …ExecContext(…)`): a count that could not be read was shown as 0, a write that
@@ -358,7 +363,7 @@ func TestStatementTextIsTyped(t *testing.T) {
 						}
 					}
 				case *ast.Ident:
-					if runsSQL[fun.Name] {
+					if runsSQL[fun.Name] || readsRows[fun.Name] {
 						statements++
 					}
 					if fun.Name == "SQL" && len(c.Args) == 1 {

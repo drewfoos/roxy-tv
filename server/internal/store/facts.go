@@ -30,26 +30,16 @@ func (s *Store) ItemMediaFacts(ctx context.Context, itemID string) (*MediaFacts,
 		Scan(&f.Files, &f.Bytes); err != nil {
 		return nil, err
 	}
-	rows, err := querySQL(ctx, s.db, `
-		SELECT ms.type, ms.codec, COALESCE(ms.bit_depth, 0), COALESCE(ms.width, 0), COALESCE(ms.height, 0), COALESCE(ms.range_type, ''),
-		       lower(COALESCE(NULLIF(ms.detected_language, ''), ms.language, '')), COALESCE(ms.is_external, 0)
-		FROM media_streams ms
-		JOIN media_sources src ON ms.source_id = src.id
-		JOIN items e ON src.item_id = e.id
-		WHERE e.id = ? OR e.parent_id = ? OR e.parent_id IN (SELECT id FROM items WHERE parent_id = ?)`, itemID, itemID, itemID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
+
 	video := map[string]int{}
 	audio := map[string]int{}
 	subs := map[string]int{}
 	subFmt := map[string]int{}
-	for rows.Next() {
+	if err := each(ctx, s.db, func(rows row) error {
 		var typ, codec, rng, lang string
 		var depth, w, h, ext int
 		if err := rows.Scan(&typ, &codec, &depth, &w, &h, &rng, &lang, &ext); err != nil {
-			return nil, err
+			return err
 		}
 		switch typ {
 		case "video":
@@ -64,12 +54,21 @@ func (s *Store) ItemMediaFacts(ctx context.Context, itemID string) (*MediaFacts,
 			}
 			subFmt[subFormat(codec)]++
 		}
+		return nil
+	}, `
+		SELECT ms.type, ms.codec, COALESCE(ms.bit_depth, 0), COALESCE(ms.width, 0), COALESCE(ms.height, 0), COALESCE(ms.range_type, ''),
+		       lower(COALESCE(NULLIF(ms.detected_language, ''), ms.language, '')), COALESCE(ms.is_external, 0)
+		FROM media_streams ms
+		JOIN media_sources src ON ms.source_id = src.id
+		JOIN items e ON src.item_id = e.id
+		WHERE e.id = ? OR e.parent_id = ? OR e.parent_id IN (SELECT id FROM items WHERE parent_id = ?)`, itemID, itemID, itemID); err != nil {
+		return nil, err
 	}
 	f.Video = keysByCount(video)
 	f.Audio = keysByCount(audio)
 	f.Subtitles = keysByCount(subs)
 	f.SubFormats = keysByCount(subFmt)
-	return f, rows.Err()
+	return f, nil
 }
 
 func videoLabel(codec string, depth, w, h int, rng string) string {

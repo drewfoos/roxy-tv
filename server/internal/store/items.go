@@ -141,14 +141,9 @@ func (s *Store) fillItemExtras(ctx context.Context, items []model.Item) error {
 			args[i] = id
 		}
 
-		rows, err := querySQL(ctx, s.db, `SELECT item_id, provider, value FROM item_provider_ids WHERE item_id IN (`+ph+`)`, args...)
-		if err != nil {
-			return err
-		}
-		for rows.Next() {
+		if err := each(ctx, s.db, func(rows row) error {
 			var id, p, v string
 			if err := rows.Scan(&id, &p, &v); err != nil {
-				rows.Close()
 				return err
 			}
 			for _, i := range byID[id] {
@@ -157,19 +152,14 @@ func (s *Store) fillItemExtras(ctx context.Context, items []model.Item) error {
 				}
 				items[i].ProviderIDs[p] = v
 			}
-		}
-		if err := endRows(rows); err != nil {
+			return nil
+		}, `SELECT item_id, provider, value FROM item_provider_ids WHERE item_id IN (`+ph+`)`, args...); err != nil {
 			return err
 		}
 
-		rows, err = querySQL(ctx, s.db, `SELECT item_id, type, fetched_at FROM item_images WHERE item_id IN (`+ph+`)`, args...)
-		if err != nil {
-			return err
-		}
-		for rows.Next() {
+		if err := each(ctx, s.db, func(rows row) error {
 			var id, t, fetched string
 			if err := rows.Scan(&id, &t, &fetched); err != nil {
-				rows.Close()
 				return err
 			}
 			for _, i := range byID[id] {
@@ -178,26 +168,21 @@ func (s *Store) fillItemExtras(ctx context.Context, items []model.Item) error {
 				}
 				items[i].Images[t] = ImageURLAt(id, t, fetched)
 			}
-		}
-		if err := endRows(rows); err != nil {
+			return nil
+		}, `SELECT item_id, type, fetched_at FROM item_images WHERE item_id IN (`+ph+`)`, args...); err != nil {
 			return err
 		}
 
-		rows, err = querySQL(ctx, s.db, `SELECT DISTINCT item_id FROM media_sources WHERE item_id IN (`+ph+`)`, args...)
-		if err != nil {
-			return err
-		}
-		for rows.Next() {
+		if err := each(ctx, s.db, func(rows row) error {
 			var id string
 			if err := rows.Scan(&id); err != nil {
-				rows.Close()
 				return err
 			}
 			for _, i := range byID[id] {
 				items[i].HasMedia = true
 			}
-		}
-		if err := endRows(rows); err != nil {
+			return nil
+		}, `SELECT DISTINCT item_id FROM media_sources WHERE item_id IN (`+ph+`)`, args...); err != nil {
 			return err
 		}
 	}
@@ -352,23 +337,18 @@ func (s *Store) ListItems(ctx context.Context, q ItemQuery) ([]model.Item, int, 
 	// and a page boundary between them repeated one item and skipped another.
 	query := `SELECT ` + itemCols + ` FROM ` + from + sqlWhere + ` ORDER BY ` + order + dir + `, id` + dir +
 		` LIMIT ` + sqlInt(int64(limit)) + ` OFFSET ` + sqlInt(int64(q.Offset))
-	rows, err := querySQL(ctx, s.db, query, args...)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
+
 	var out []model.Item
-	for rows.Next() {
+	if err := each(ctx, s.db, func(rows row) error {
 		it, err := scanItem(rows)
 		if err != nil {
-			return nil, 0, err
+			return err
 		}
 		out = append(out, *it)
-	}
-	if err := rows.Err(); err != nil {
+		return nil
+	}, query, args...); err != nil {
 		return nil, 0, err
 	}
-	rows.Close()
 	if err := s.fillItemExtras(ctx, out); err != nil {
 		return nil, 0, err
 	}
@@ -493,24 +473,20 @@ func (s *Store) SyncChildLibrary(ctx context.Context, seriesID string) (int, err
 // DeleteVirtualChildren removes placeholder episodes/seasons under a series that the
 // providers no longer list (e.g. after a provider correction). Real items are untouched.
 func (s *Store) DeleteVirtualChildren(ctx context.Context, seriesID string, keepGUIDs map[string]bool) (int, error) {
-	rows, err := querySQL(ctx, s.db, `SELECT id, guid FROM items WHERE is_virtual = 1 AND (parent_id = ? OR parent_id IN (SELECT id FROM items WHERE parent_id = ?))`, seriesID, seriesID)
-	if err != nil {
-		return 0, err
-	}
 	var drop []string
-	for rows.Next() {
+	if err := each(ctx, s.db, func(rows row) error {
 		var id, guid string
 		if err := rows.Scan(&id, &guid); err != nil {
-			rows.Close()
-			return 0, err
+			return err
 		}
 		if !keepGUIDs[guid] {
 			drop = append(drop, id)
 		}
-	}
-	if err := endRows(rows); err != nil {
+		return nil
+	}, `SELECT id, guid FROM items WHERE is_virtual = 1 AND (parent_id = ? OR parent_id IN (SELECT id FROM items WHERE parent_id = ?))`, seriesID, seriesID); err != nil {
 		return 0, err
 	}
+
 	for _, id := range drop {
 		if _, err := execSQL(ctx, s.db, `DELETE FROM items WHERE id = ? AND is_virtual = 1 AND NOT EXISTS (SELECT 1 FROM items c WHERE c.parent_id = items.id AND c.is_virtual = 0)`, id); err != nil {
 			return 0, err
@@ -583,24 +559,19 @@ func (s *Store) PruneOrphans(ctx context.Context) (int, error) {
 // Extras lists the extras of a film or show (trailers, featurettes, ...), by kind then
 // title, with their files.
 func (s *Store) Extras(ctx context.Context, ownerID string) ([]model.Item, error) {
-	rows, err := querySQL(ctx, s.db, `SELECT `+itemCols+` FROM items WHERE parent_id = ? AND type = 'extra'
-		ORDER BY CASE extra_type WHEN 'trailer' THEN 0 ELSE 1 END, extra_type, title COLLATE NOCASE`, ownerID)
-	if err != nil {
-		return nil, err
-	}
 	var out []model.Item
-	for rows.Next() {
+	if err := each(ctx, s.db, func(rows row) error {
 		it, err := scanItem(rows)
 		if err != nil {
-			rows.Close()
-			return nil, err
+			return err
 		}
 		out = append(out, *it)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+		return nil
+	}, `SELECT `+itemCols+` FROM items WHERE parent_id = ? AND type = 'extra'
+		ORDER BY CASE extra_type WHEN 'trailer' THEN 0 ELSE 1 END, extra_type, title COLLATE NOCASE`, ownerID); err != nil {
 		return nil, err
 	}
+
 	return out, s.fillItemExtras(ctx, out)
 }
 
@@ -608,22 +579,21 @@ func (s *Store) Extras(ctx context.Context, ownerID string) ([]model.Item, error
 // sit at or below dir, with the file paths, extras left out.
 func (s *Store) ItemsWithMediaUnder(ctx context.Context, dir string) (map[string]string, error) {
 	dir = strings.TrimRight(dir, `\/`)
-	rows, err := querySQL(ctx, s.db, `SELECT mp.path, ms.item_id FROM media_parts mp JOIN media_sources ms ON ms.id = mp.source_id
-		JOIN items i ON i.id = ms.item_id WHERE i.type <> 'extra' AND `+underDirOf("mp.path"), underDirArgs(dir)...)
-	if err != nil {
-		return nil, err
-	}
+
 	out := map[string]string{} // path -> item id
-	for rows.Next() {
+	if err := each(ctx, s.db, func(rows row) error {
 		var p, id string
 		if err := rows.Scan(&p, &id); err != nil {
-			rows.Close()
-			return nil, err
+			return err
 		}
 		out[p] = id
+		return nil
+	}, `SELECT mp.path, ms.item_id FROM media_parts mp JOIN media_sources ms ON ms.id = mp.source_id
+		JOIN items i ON i.id = ms.item_id WHERE i.type <> 'extra' AND `+underDirOf("mp.path"), underDirArgs(dir)...); err != nil {
+		return nil, err
 	}
-	rows.Close()
-	return out, rows.Err()
+
+	return out, nil
 }
 
 // SetAirDateIfUnset records an episode's air date when it has none (a file named by its
@@ -691,20 +661,19 @@ func (s *Store) SeriesForSeasons(ctx context.Context, seasonIDs []string) (map[s
 	for i, id := range seasonIDs {
 		args[i] = id
 	}
-	rows, err := querySQL(ctx, s.db, `SELECT s.id, sr.id, sr.title FROM items s JOIN items sr ON sr.id = s.parent_id WHERE s.id IN (`+ph+`)`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
+
+	if err := each(ctx, s.db, func(rows row) error {
 		var seasonID string
 		var ref SeriesRef
 		if err := rows.Scan(&seasonID, &ref.ID, &ref.Title); err != nil {
-			return nil, err
+			return err
 		}
 		out[seasonID] = ref
+		return nil
+	}, `SELECT s.id, sr.id, sr.title FROM items s JOIN items sr ON sr.id = s.parent_id WHERE s.id IN (`+ph+`)`, args...); err != nil {
+		return nil, err
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // RecentEpisodes returns the newest episodes (by date_created) with SeriesID and
@@ -713,28 +682,22 @@ func (s *Store) RecentEpisodes(ctx context.Context, limit int) ([]model.Item, er
 	if limit <= 0 {
 		limit = 50
 	}
-	rows, err := querySQL(ctx, s.db, `SELECT `+itemColsFor("e")+`, sr.id, sr.title FROM items e
-		JOIN items se ON se.id = e.parent_id JOIN items sr ON sr.id = se.parent_id
-		WHERE e.type = 'episode' AND EXISTS (SELECT 1 FROM media_sources ms WHERE ms.item_id = e.id)
-		ORDER BY e.date_created DESC, e.season_aired DESC, e.index_aired DESC LIMIT ?`, limit)
-	if err != nil {
-		return nil, err
-	}
+
 	var out []model.Item
-	for rows.Next() {
+	if err := each(ctx, s.db, func(rows row) error {
 		var seriesID, seriesTitle string
 		it, err := scanItem(rows, &seriesID, &seriesTitle)
 		if err != nil {
-			rows.Close()
-			return nil, err
+			return err
 		}
 		it.SeriesID, it.SeriesTitle = seriesID, seriesTitle
 		out = append(out, *it)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
+		return nil
+	}, `SELECT `+itemColsFor("e")+`, sr.id, sr.title FROM items e
+		JOIN items se ON se.id = e.parent_id JOIN items sr ON sr.id = se.parent_id
+		WHERE e.type = 'episode' AND EXISTS (SELECT 1 FROM media_sources ms WHERE ms.item_id = e.id)
+		ORDER BY e.date_created DESC, e.season_aired DESC, e.index_aired DESC LIMIT ?`, limit); err != nil {
 		return nil, err
 	}
-	rows.Close()
 	return out, s.fillItemExtras(ctx, out)
 }
