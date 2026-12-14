@@ -1159,7 +1159,11 @@ func buildRow(folderID int64, r read, known func(string) bool) *store.MusicTrack
 // folder all of whose songs that artist leads). It also gives each artist the spelling of
 // their folder ("Bring Me the Horizon"), whatever the tags of single files say.
 func (s *Service) folderPictures(ctx context.Context, folder model.MusicFolder, dirNames map[string][]string) (albumArt, artistArt map[string]string, err error) {
-	tracks, _, err := s.store.ListMusicTracks(ctx, "", store.MusicTrackQuery{})
+	// This folder's songs, and of each only where it is, its album and who leads it. (Every
+	// song of the whole library was read for it, in full and in title order: a second and
+	// a half of the database, in a library of a hundred thousand, at every pass of every
+	// folder, with nothing changed.)
+	tracks, err := s.store.MusicFileStates(ctx, folder.ID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1167,7 +1171,7 @@ func (s *Service) folderPictures(ctx context.Context, folder model.MusicFolder, 
 	albumDirs := map[string]map[string]bool{} // album -> the folders its songs are in
 	leaders := map[string]map[string]bool{}   // top folder -> the artists leading its songs
 	for _, t := range tracks {
-		if !within(t.Path, folder.Root) {
+		if t.Missing || !within(t.Path, folder.Root) {
 			continue
 		}
 		dir := filepath.Dir(t.Path)
