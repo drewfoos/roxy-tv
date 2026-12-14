@@ -82,7 +82,7 @@ func (s *Store) MusicFolderTrackCounts(ctx context.Context) (map[int64]int, erro
 // DeleteMusicFolder forgets a folder and the songs read from it (the files stay on disk).
 // Albums and artists nothing names any more go with them.
 func (s *Store) DeleteMusicFolder(ctx context.Context, id int64) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	ctx, tx, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -240,7 +240,7 @@ func (s *Store) SaveMusicTrack(ctx context.Context, t *MusicTrackRow) error {
 	if len(t.Credits) == 0 {
 		return errors.New("a track needs an artist")
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	ctx, tx, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -450,7 +450,7 @@ func (s *Store) MarkMusicMissing(ctx context.Context, ids []string) error {
 // PurgeMusicMissing removes the rows of files gone since before `before`, with what
 // profiles noted about them, and returns how many went.
 func (s *Store) PurgeMusicMissing(ctx context.Context, folderID int64, before time.Time) (int, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	ctx, tx, err := s.begin(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -472,7 +472,7 @@ func (s *Store) PurgeMusicMissing(ctx context.Context, folderID int64, before ti
 // replaced by another file of the same song while both were there): plays are added,
 // a favourite stays a favourite. The first track's notes are removed.
 func (s *Store) MoveMusicUserData(ctx context.Context, fromID, toID string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	ctx, tx, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -529,7 +529,7 @@ func (s *Store) RenameMusicArtist(ctx context.Context, id, name, sortName string
 // the pictures found in that folder's own folders (album id / artist id to hash): they
 // come before a song's own picture.
 func (s *Store) RefreshMusicCatalog(ctx context.Context, folderID int64, albumArt, artistArt map[string]string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	ctx, tx, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -1797,7 +1797,7 @@ func (s *Store) TrimMusicPlays(ctx context.Context, keep int) (int64, error) {
 
 func (s *Store) RecordMusicPlay(ctx context.Context, scope, trackID string, at time.Time, reported int64) (counted bool, err error) {
 	stamp := at.UTC().Format(TimeFormat)
-	tx, err := s.db.BeginTx(ctx, nil)
+	ctx, tx, err := s.begin(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -1982,7 +1982,7 @@ type MusicAlbumLevel struct {
 // SetMusicAlbumLoudness sets the albums named. With others set, every other album loses
 // its figures (they were worked out for all, and those not named have none).
 func (s *Store) SetMusicAlbumLoudness(ctx context.Context, byAlbum map[string]MusicAlbumLevel, others bool) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	ctx, tx, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}

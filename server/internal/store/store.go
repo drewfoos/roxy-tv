@@ -125,7 +125,7 @@ func (s *Store) migrateCounting(ctx context.Context, last string, ran *int) erro
 		if err != nil {
 			return err
 		}
-		tx, err := s.db.BeginTx(ctx, nil)
+		_, tx, err := s.begin(ctx)
 		if err != nil {
 			return err
 		}
@@ -201,7 +201,7 @@ func (s *Store) ensureExtraType(ctx context.Context) error {
 		return nil
 	}
 	fixed := sqlText[:m[5]] + ", 'extra'" + sqlText[m[5]:]
-	tx, err := s.db.BeginTx(ctx, nil)
+	_, tx, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}

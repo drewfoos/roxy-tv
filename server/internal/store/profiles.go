@@ -47,7 +47,7 @@ func (s *Store) GetProfile(ctx context.Context, id string) (*model.Profile, erro
 // used to each see no profile and each create a default. The partial unique index from
 // migration 0028 backs this up if anything else ever races it.
 func (s *Store) DefaultProfileID(ctx context.Context, userID string) (string, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	ctx, tx, err := s.begin(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -78,7 +78,7 @@ func (s *Store) DefaultProfileID(ctx context.Context, userID string) (string, er
 // so two concurrent creates can neither pass the limit nor both become the default.
 func (s *Store) CreateProfile(ctx context.Context, userID, name, avatarURL, avatarName string) (*model.Profile, error) {
 	defer s.signInsChanged()
-	tx, err := s.db.BeginTx(ctx, nil)
+	ctx, tx, err := s.begin(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +146,7 @@ func (s *Store) SetProfileAvatarPath(ctx context.Context, id, url, path string) 
 // count two and delete both.
 func (s *Store) DeleteProfile(ctx context.Context, id string) error {
 	defer s.signInsChanged()
-	tx, err := s.db.BeginTx(ctx, nil)
+	ctx, tx, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}

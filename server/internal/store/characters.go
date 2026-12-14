@@ -52,7 +52,7 @@ func (s *Store) SeriesNeedingCharacters(ctx context.Context, limit int, retryBef
 // SaveSeriesCharacters records a lookup: on success the series' characters are replaced
 // with chars (possibly none); on failure only the attempt is counted.
 func (s *Store) SaveSeriesCharacters(ctx context.Context, seriesID string, chars []SeriesCharacter, ok bool) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	ctx, tx, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}

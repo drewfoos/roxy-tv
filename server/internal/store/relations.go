@@ -23,7 +23,7 @@ type ItemRelation struct {
 
 // ReplaceRelations rewrites an item's relation list.
 func (s *Store) ReplaceRelations(ctx context.Context, itemID string, rels []ItemRelation) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	ctx, tx, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}

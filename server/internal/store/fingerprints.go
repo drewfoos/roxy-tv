@@ -165,7 +165,7 @@ func (s *Store) DeleteSegmentTypes(ctx context.Context, sourceID, origin string,
 // Segments of other origins (chapters, manual) are left alone; a conflict on type keeps
 // the existing row (chapters beat fingerprints).
 func (s *Store) ReplaceSegmentsByOrigin(ctx context.Context, sourceID, origin string, segs []model.MediaSegment) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	ctx, tx, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}

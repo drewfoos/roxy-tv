@@ -344,6 +344,12 @@ func TestStatementTextIsTyped(t *testing.T) {
 				}
 				switch fun := c.Fun.(type) {
 				case *ast.SelectorExpr:
+					// A transaction is begun in tx.go only (write, view, begin), so that
+					// one place owns them and marks what runs inside them.
+					if fun.Sel.Name == "BeginTx" && file != "tx.go" {
+						t.Errorf("%s: %s begins a transaction by the database's own BeginTx: use s.write, s.view (or s.begin, for the older form)",
+							fset.Position(c.Pos()), fn.Name.Name)
+					}
 					if raw[fun.Sel.Name] {
 						runsRaw = true
 						if file != "sqltext.go" {
