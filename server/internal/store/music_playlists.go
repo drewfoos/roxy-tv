@@ -30,47 +30,107 @@ const MaxPlaylists = 500
 // ErrTooManyPlaylists: the profile has MaxPlaylists already.
 var ErrTooManyPlaylists = errors.New("too many playlists")
 
-const playlistCols = `p.id, p.name, p.created_at, p.updated_at,
-	(SELECT COUNT(*) FROM music_playlist_tracks e JOIN music_tracks t ON t.id = e.track_id WHERE e.playlist_id = p.id AND t.missing_since IS NULL),
-	(SELECT COALESCE(SUM(t.duration_ms), 0) FROM music_playlist_tracks e JOIN music_tracks t ON t.id = e.track_id WHERE e.playlist_id = p.id AND t.missing_since IS NULL)`
+// MaxPlaylistEntriesInAll is the most entries all of one profile's playlists hold
+// together. The two limits above allow five million: the list of a profile's playlists
+// says of each how many songs it has and how long it plays, which is a look at every
+// entry, and with that many it held the one database connection for a minute (any
+// account could make it so). (A variable for the tests, which make it small.)
+var MaxPlaylistEntriesInAll = 100000
+
+// ErrTooManyPlaylistEntries: adding these songs would take the profile's playlists past
+// MaxPlaylistEntriesInAll.
+var ErrTooManyPlaylistEntries = errors.New("the profile's playlists are full")
+
+const playlistCols = `p.id, p.name, p.created_at, p.updated_at`
 
 func scanPlaylist(row interface{ Scan(...any) error }) (model.MusicPlaylist, error) {
 	var p model.MusicPlaylist
 	var created, updated string
-	err := row.Scan(&p.ID, &p.Name, &created, &updated, &p.TrackCount, &p.DurationMs)
+	err := row.Scan(&p.ID, &p.Name, &created, &updated)
 	p.CreatedAt, p.UpdatedAt = ParseTime(created), ParseTime(updated)
 	p.Art = []string{}
 	return p, err
 }
 
-// playlistArt fills in each playlist's cover pictures: those of its first songs, one of
-// each, four at most.
-func (s *Store) playlistArt(ctx context.Context, lists []model.MusicPlaylist) error {
+// playlistFigures fills in how many songs each playlist has and how long it plays (the
+// songs whose files are there): one walk over the entries for all of them. (Each list
+// was walked twice, once for each figure, and once more for its cover.) lists are all of
+// one profile's playlists, or one of them.
+func (s *Store) playlistFigures(ctx context.Context, scope string, lists []model.MusicPlaylist) error {
+	if len(lists) == 0 {
+		return nil
+	}
+	query, arg := `SELECT e.playlist_id, COUNT(*), COALESCE(SUM(t.duration_ms), 0)
+		FROM music_playlists p CROSS JOIN music_playlist_tracks e ON e.playlist_id = p.id CROSS JOIN music_tracks t ON t.id = e.track_id
+		WHERE p.scope_id = ? AND t.missing_since IS NULL GROUP BY e.playlist_id`, scope
+	if len(lists) == 1 {
+		query, arg = `SELECT e.playlist_id, COUNT(*), COALESCE(SUM(t.duration_ms), 0)
+			FROM music_playlist_tracks e CROSS JOIN music_tracks t ON t.id = e.track_id
+			WHERE e.playlist_id = ? AND t.missing_since IS NULL GROUP BY e.playlist_id`, lists[0].ID
+	}
+	at := make(map[string]int, len(lists))
 	for i := range lists {
-		rows, err := s.db.QueryContext(ctx, `SELECT art FROM (
-				SELECT CASE WHEN t.art <> '' THEN t.art ELSE COALESCE(al.art, '') END AS art, MIN(e.position) AS first
-				FROM music_playlist_tracks e JOIN music_tracks t ON t.id = e.track_id LEFT JOIN music_albums al ON al.id = t.album_id
-				WHERE e.playlist_id = ? AND t.missing_since IS NULL GROUP BY 1)
-			WHERE art <> '' ORDER BY first LIMIT 4`, lists[i].ID)
-		if err != nil {
-			return err
-		}
-		for rows.Next() {
-			var h string
-			if err := rows.Scan(&h); err != nil {
-				rows.Close()
-				return err
-			}
-			lists[i].Art = append(lists[i].Art, h)
-		}
-		if err := rows.Err(); err != nil {
+		at[lists[i].ID] = i
+	}
+	rows, err := s.db.QueryContext(ctx, query, arg)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var id string
+		var songs int
+		var ms int64
+		if err := rows.Scan(&id, &songs, &ms); err != nil {
 			rows.Close()
 			return err
 		}
-		rows.Close()
+		if i, ok := at[id]; ok {
+			lists[i].TrackCount, lists[i].DurationMs = songs, ms
+		}
+	}
+	return endRows(rows)
+}
+
+// playlistArt fills in each playlist's cover pictures: those of its first songs, one of
+// each, four at most. The list is read from its start only as far as that takes, and no
+// further than its first playlistArtFrom songs (every entry of every list was grouped by
+// its picture to find the first four).
+func (s *Store) playlistArt(ctx context.Context, lists []model.MusicPlaylist) error {
+	for i := range lists {
+		seen := map[string]bool{}
+		for offset, n := 0, 40; len(lists[i].Art) < 4 && offset < playlistArtFrom; offset, n = offset+n, playlistArtFrom-offset-n {
+			rows, err := s.db.QueryContext(ctx, `SELECT CASE WHEN t.art <> '' THEN t.art ELSE COALESCE(al.art, '') END
+				FROM music_playlist_tracks e CROSS JOIN music_tracks t ON t.id = e.track_id LEFT JOIN music_albums al ON al.id = t.album_id
+				WHERE e.playlist_id = ? AND t.missing_since IS NULL ORDER BY e.position, e.id LIMIT ? OFFSET ?`, lists[i].ID, n, offset)
+			if err != nil {
+				return err
+			}
+			read := 0
+			for rows.Next() {
+				var h string
+				if err := rows.Scan(&h); err != nil {
+					rows.Close()
+					return err
+				}
+				read++
+				if h != "" && !seen[h] && len(lists[i].Art) < 4 {
+					seen[h] = true
+					lists[i].Art = append(lists[i].Art, h)
+				}
+			}
+			if err := endRows(rows); err != nil {
+				return err
+			}
+			if read < n {
+				break // the end of the list
+			}
+		}
 	}
 	return nil
 }
+
+// playlistArtFrom is how many of a playlist's first songs its cover is made from.
+const playlistArtFrom = 400
 
 // ListMusicPlaylists lists a profile's playlists, the one changed last first.
 func (s *Store) ListMusicPlaylists(ctx context.Context, scope string) ([]model.MusicPlaylist, error) {
@@ -87,11 +147,12 @@ func (s *Store) ListMusicPlaylists(ctx context.Context, scope string) ([]model.M
 		}
 		out = append(out, p)
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
+	if err := endRows(rows); err != nil {
 		return nil, err
 	}
-	rows.Close()
+	if err := s.playlistFigures(ctx, scope, out); err != nil {
+		return nil, err
+	}
 	return out, s.playlistArt(ctx, out)
 }
 
@@ -105,6 +166,9 @@ func (s *Store) GetMusicPlaylist(ctx context.Context, scope, id string) (*model.
 		return nil, err
 	}
 	one := []model.MusicPlaylist{p}
+	if err := s.playlistFigures(ctx, scope, one); err != nil {
+		return nil, err
+	}
 	if err := s.playlistArt(ctx, one); err != nil {
 		return nil, err
 	}
@@ -197,6 +261,17 @@ func appendPlaylistTracks(ctx context.Context, tx *sql.Tx, playlistID string, tr
 	}
 	if have+len(add) > MaxPlaylistEntries {
 		return 0, ErrPlaylistFull
+	}
+	// ... and the profile's playlists together only so many.
+	if len(add) > 0 {
+		var inAll int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM music_playlists p CROSS JOIN music_playlist_tracks e ON e.playlist_id = p.id
+			WHERE p.scope_id = (SELECT scope_id FROM music_playlists WHERE id = ?)`, playlistID).Scan(&inAll); err != nil {
+			return 0, err
+		}
+		if inAll+len(add) > MaxPlaylistEntriesInAll {
+			return 0, ErrTooManyPlaylistEntries
+		}
 	}
 	const rowsAtOnce = 200
 	for start := 0; start < len(add); start += rowsAtOnce {
@@ -422,8 +497,10 @@ func (s *Store) MusicPlaylistProfile(ctx context.Context, userID, id string) (st
 // MusicPlaylistEntries lists a profile's playlist in its order: the songs whose files
 // are there, each with its entry id. Nil when the profile has no playlist with this id.
 func (s *Store) MusicPlaylistEntries(ctx context.Context, scope, id string) ([]model.PlaylistEntry, error) {
-	p, err := s.GetMusicPlaylist(ctx, scope, id)
-	if err != nil || p == nil {
+	// (Is it this profile's: asked as such. The whole playlist was read for it, its songs
+	// counted, their lengths added up and its cover found, to be thrown away.)
+	var there int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM music_playlists WHERE id = ? AND scope_id = ?`, id, scope).Scan(&there); err != nil || there == 0 {
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT e.id, `+musicTrackCols+musicTrackFrom+`

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -21,6 +22,9 @@ var migrationFS embed.FS
 
 type Store struct {
 	db *sql.DB
+
+	genreMu sync.Mutex
+	genres  *musicGenreList // the music's genres as last worked out (music.go: musicGenres)
 }
 
 func Open(path string) (*Store, error) { return openUpTo(path, "") }

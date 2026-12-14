@@ -271,8 +271,9 @@ limits that keep one file or one caller from taking the server down:
   anything is decoded; smaller copies are made two at a time, each once however many
   ask together, and a picture that cannot be made smaller is not tried again;
 - a search is looked for by its first 200 bytes and 8 words;
-- a profile has at most 500 playlists of at most 10,000 songs each, and the log of
-  listens keeps a profile's newest 100,000.
+- a profile has at most 500 playlists of at most 10,000 songs each and of 100,000
+  songs together (the list of a profile's playlists looks at every entry of them),
+  and the log of listens keeps a profile's newest 100,000.
 
 - a file that could not be read as a song, converted, or drawn as a waveform is not
   tried again at every pass and every request (each try is an ffmpeg run): it is left

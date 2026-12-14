@@ -77,6 +77,10 @@ func (s *Server) musicCreatePlaylist(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "that is more songs than a playlist holds ("+strconv.Itoa(store.MaxPlaylistEntries)+")")
 		return
 	}
+	if errors.Is(err, store.ErrTooManyPlaylistEntries) {
+		writeError(w, 400, playlistsFull)
+		return
+	}
 	if err != nil {
 		serverError(w, r, err)
 		return
@@ -112,11 +116,16 @@ func (s *Server) musicPlaylist(w http.ResponseWriter, r *http.Request) {
 	writeTagged(w, r, map[string]any{"playlist": list, "tracks": entries})
 }
 
+// playlistsFull is said when a profile's playlists hold as many songs as they may together.
+var playlistsFull = "that is more songs than a profile's playlists hold together (" + strconv.Itoa(store.MaxPlaylistEntriesInAll) + "); take some out first"
+
 // playlistChanged answers a change to a playlist with the playlist as it is now.
 func (s *Server) playlistChanged(w http.ResponseWriter, r *http.Request, scope, id string, found bool, err error) {
 	switch {
 	case errors.Is(err, store.ErrPlaylistFull):
 		writeError(w, 400, "that is more songs than a playlist holds ("+strconv.Itoa(store.MaxPlaylistEntries)+")")
+	case errors.Is(err, store.ErrTooManyPlaylistEntries):
+		writeError(w, 400, playlistsFull)
 	case err != nil:
 		serverError(w, r, err)
 	case !found:

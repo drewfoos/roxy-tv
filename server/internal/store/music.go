@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -867,9 +868,9 @@ func scanMusicTrack(rows interface{ Scan(...any) error }) (model.MusicTrack, err
 	return t, nil
 }
 
-// ListMusicTracks lists the tracks a query chooses, for one profile, and how many there
-// are in all (before Limit and Offset).
-func (s *Store) ListMusicTracks(ctx context.Context, scope string, q MusicTrackQuery) ([]model.MusicTrack, int, error) {
+// musicTrackList is the two questions a list of songs asks: how many songs the query
+// chooses in all, and which are on its page (their ids, in its order).
+func musicTrackList(scope string, q MusicTrackQuery) (count string, countArgs []any, page string, pageArgs []any) {
 	where := []string{`t.missing_since IS NULL`}
 	args := []any{scope}
 	if len(q.IDs) > 0 {
@@ -910,14 +911,11 @@ func (s *Store) ListMusicTracks(ctx context.Context, scope string, q MusicTrackQ
 	}
 	cond := ` WHERE ` + strings.Join(where, ` AND `)
 
-	var total int
 	countFrom, countArgs := musicTrackCountFrom(q.Favorite || q.Played || q.Sort == "recent"), args
 	if !(q.Favorite || q.Played || q.Sort == "recent") {
 		countArgs = args[1:] // (the first is the profile, for the marks that are not asked about)
 	}
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*)`+countFrom+cond, countArgs...).Scan(&total); err != nil {
-		return nil, 0, err
-	}
+	count = `SELECT COUNT(*)` + countFrom + cond
 	var order string
 	switch o, known := musicTrackOrders[q.Sort]; {
 	case q.Sort == "random":
@@ -933,52 +931,119 @@ func (s *Store) ListMusicTracks(ctx context.Context, scope string, q MusicTrackQ
 	default:
 		order = musicTrackOrders["title"].sql(q.Dir)
 	}
-	query := `SELECT ` + musicTrackCols + musicTrackFrom + cond + ` ORDER BY ` + order
-	// Songs asked for by their ids, in no sort: in the order asked, and the page cut from
-	// that order (it was cut in title order, and only then put in the order asked).
-	byIDs := len(q.IDs) > 0 && q.Sort == ""
-	if q.Limit > 0 && !byIDs {
-		query += ` LIMIT ? OFFSET ?`
-		args = append(args, q.Limit, q.Offset)
+	// (Songs asked for by their ids, in no sort, are put in the order asked by the caller,
+	// and the page is cut from that order.)
+	page = `SELECT t.id` + musicTrackFrom + cond
+	if byIDs := len(q.IDs) > 0 && q.Sort == ""; !byIDs {
+		page += ` ORDER BY ` + order
+		if q.Limit > 0 {
+			page += ` LIMIT ? OFFSET ?`
+			args = append(args, q.Limit, q.Offset)
+		}
 	}
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	return count, countArgs, page, args
+}
+
+// ListMusicTracks lists the tracks a query chooses, for one profile, and how many there
+// are in all (before Limit and Offset).
+func (s *Store) ListMusicTracks(ctx context.Context, scope string, q MusicTrackQuery) ([]model.MusicTrack, int, error) {
+	count, countArgs, page, pageArgs := musicTrackList(scope, q)
+	var total int
+	if err := s.db.QueryRowContext(ctx, count, countArgs...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	// The ids of the page first, then the page's rows. Whole rows were sorted: a song's
+	// thirty-odd columns, with its album, its artist and the profile's mark looked up for
+	// every song of the library, and for a page far down the list the sorter held every
+	// row before it (a page from the middle of a hundred thousand songs took three times
+	// as long as the first).
+	ids, err := s.musicIDs(ctx, page, pageArgs...)
 	if err != nil {
 		return nil, 0, err
 	}
-	defer rows.Close()
-	var out []model.MusicTrack
-	for rows.Next() {
-		t, err := scanMusicTrack(rows)
-		if err != nil {
-			return nil, 0, err
+	// Songs asked for by their ids, in no sort: in the order asked, and the page cut from
+	// that order (it was cut in title order, and only then put in the order asked).
+	if byIDs := len(q.IDs) > 0 && q.Sort == ""; byIDs {
+		found := make(map[string]bool, len(ids))
+		for _, id := range ids {
+			found[id] = true
 		}
-		out = append(out, t)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, 0, err
-	}
-	rows.Close()
-	if len(q.IDs) > 0 && q.Sort == "" {
-		byID := make(map[string]model.MusicTrack, len(out))
-		for _, t := range out {
-			byID[t.ID] = t
-		}
-		out = out[:0]
+		ids = ids[:0]
 		for _, id := range q.IDs {
-			if t, ok := byID[id]; ok {
-				out = append(out, t)
-				delete(byID, id)
+			if found[id] {
+				ids = append(ids, id)
+				delete(found, id)
 			}
 		}
 		if q.Limit > 0 {
-			from := min(q.Offset, len(out))
-			out = out[from:min(from+q.Limit, len(out))]
+			from := min(q.Offset, len(ids))
+			ids = ids[from:min(from+q.Limit, len(ids))]
 		}
+	}
+	out, err := s.musicTracksByID(ctx, scope, ids)
+	if err != nil {
+		return nil, 0, err
 	}
 	if err := s.fillMusicCredits(ctx, out); err != nil {
 		return nil, 0, err
 	}
 	return out, total, nil
+}
+
+// musicIDs runs a question whose answer is ids, in its order.
+func (s *Store) musicIDs(ctx context.Context, query string, args ...any) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, endRows(rows)
+}
+
+// musicRowsAtOnce is how many rows are asked for by their ids in one statement.
+const musicRowsAtOnce = 500
+
+// musicTrackRowsSQL asks for n songs by their ids, whole.
+func musicTrackRowsSQL(n int) string {
+	return `SELECT ` + musicTrackCols + musicTrackFrom + ` WHERE t.id IN (` + placeholders(n) + `)`
+}
+
+// musicTracksByID reads the songs named, for a profile, in the order they are named.
+func (s *Store) musicTracksByID(ctx context.Context, scope string, ids []string) ([]model.MusicTrack, error) {
+	byID := make(map[string]model.MusicTrack, len(ids))
+	for start := 0; start < len(ids); start += musicRowsAtOnce {
+		part := ids[start:min(len(ids), start+musicRowsAtOnce)]
+		rows, err := s.db.QueryContext(ctx, musicTrackRowsSQL(len(part)), append([]any{scope}, anys(part)...)...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			t, err := scanMusicTrack(rows)
+			if err != nil {
+				rows.Close()
+				return nil, err
+			}
+			byID[t.ID] = t
+		}
+		if err := endRows(rows); err != nil {
+			return nil, err
+		}
+	}
+	out := make([]model.MusicTrack, 0, len(ids))
+	for _, id := range ids {
+		if t, ok := byID[id]; ok {
+			out = append(out, t)
+		}
+	}
+	return out, nil
 }
 
 // fillMusicCredits sets each track's Artists (everyone credited, in order).
@@ -1070,14 +1135,65 @@ var musicArtistAlbums = `(SELECT COUNT(*) FROM music_albums al WHERE al.artist_i
 var musicArtistCols = `a.id, a.name, a.art, ` + musicArtistTracks + `, ` + musicArtistAlbums + `,
 	COALESCE(u.is_favorite, 0), COALESCE(ap.plays, 0), ap.last`
 
-// An artist's listens are those of every song they are credited on, by this profile:
-// added up once for the profile's played songs, not song by song for every artist.
-const musicArtistFrom = ` FROM music_artists a
-	LEFT JOIN (SELECT ta.artist_id AS aid, SUM(pu.play_count) AS plays, MAX(pu.last_played_at) AS last
+// An artist's listens are those of every song they are credited on, by this profile.
+//
+// They were added up over all the songs the profile has played, for every question about
+// artists: one artist's page waited for the whole of it (a quarter of a second for a
+// profile that has played fifty thousand songs, nothing for one that has played none),
+// and a list of artists paid for it twice, once only to be counted. Now a list finds its
+// page first (the ids, in order: musicArtistPlays is part of that only when the order is
+// by listens), and the page's rows have the listens of those artists' songs alone
+// (musicArtistRowsSQL).
+const musicArtistPlays = ` LEFT JOIN (SELECT ta.artist_id AS aid, SUM(pu.play_count) AS plays, MAX(pu.last_played_at) AS last
 		FROM music_user_data pu JOIN music_track_artists ta ON ta.track_id = pu.ref_id
 		JOIN music_tracks pt ON pt.id = pu.ref_id AND pt.missing_since IS NULL
-		WHERE pu.scope_id = ? AND pu.kind = 'track' AND pu.play_count > 0 GROUP BY ta.artist_id) ap ON ap.aid = a.id
-	LEFT JOIN music_user_data u ON u.scope_id = ? AND u.kind = 'artist' AND u.ref_id = a.id`
+		WHERE pu.scope_id = ? AND pu.kind = 'track' AND pu.play_count > 0 GROUP BY ta.artist_id) ap ON ap.aid = a.id`
+
+const musicArtistMark = ` LEFT JOIN music_user_data u ON u.scope_id = ? AND u.kind = 'artist' AND u.ref_id = a.id`
+
+// musicArtistRowsSQL asks for n artists by their ids, whole. Its values: the profile,
+// the ids, the profile, the ids. (CROSS JOIN is the order to go in: from the artists'
+// songs to the profile's marks on them, never from all the marks.)
+func musicArtistRowsSQL(n int) string {
+	in := placeholders(n)
+	return `SELECT ` + musicArtistCols + ` FROM music_artists a
+	LEFT JOIN (SELECT ta.artist_id AS aid, SUM(pu.play_count) AS plays, MAX(pu.last_played_at) AS last
+		FROM music_track_artists ta CROSS JOIN music_user_data pu ON pu.scope_id = ? AND pu.kind = 'track' AND pu.ref_id = ta.track_id
+		CROSS JOIN music_tracks pt ON pt.id = ta.track_id
+		WHERE ta.artist_id IN (` + in + `) AND pu.play_count > 0 AND pt.missing_since IS NULL GROUP BY ta.artist_id) ap ON ap.aid = a.id` +
+		musicArtistMark + ` WHERE a.id IN (` + in + `)`
+}
+
+// musicArtistsByID reads the artists named, for a profile, in the order they are named.
+func (s *Store) musicArtistsByID(ctx context.Context, scope string, ids []string) ([]model.MusicArtist, error) {
+	byID := make(map[string]model.MusicArtist, len(ids))
+	for start := 0; start < len(ids); start += musicRowsAtOnce {
+		part := anys(ids[start:min(len(ids), start+musicRowsAtOnce)])
+		args := append(append(append([]any{scope}, part...), scope), part...)
+		rows, err := s.db.QueryContext(ctx, musicArtistRowsSQL(len(part)), args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			a, err := scanMusicArtist(rows)
+			if err != nil {
+				rows.Close()
+				return nil, err
+			}
+			byID[a.ID] = a
+		}
+		if err := endRows(rows); err != nil {
+			return nil, err
+		}
+	}
+	out := make([]model.MusicArtist, 0, len(ids))
+	for _, id := range ids {
+		if a, ok := byID[id]; ok {
+			out = append(out, a)
+		}
+	}
+	return out, nil
+}
 
 func scanMusicArtist(rows interface{ Scan(...any) error }) (model.MusicArtist, error) {
 	var a model.MusicArtist
@@ -1101,10 +1217,11 @@ var musicArtistOrders = map[string]musicOrder{
 	"favorited": {[]string{`u.favorited_at`}, true, `a.sort_name, a.id`},
 }
 
-// ListMusicArtists lists artists by name, and how many the query chooses in all.
-func (s *Store) ListMusicArtists(ctx context.Context, scope string, q MusicArtistQuery) ([]model.MusicArtist, int, error) {
+// musicArtistList is the two questions a list of artists asks: how many the query
+// chooses in all, and which are on its page (their ids, in its order).
+func musicArtistList(scope string, q MusicArtistQuery) (count string, countArgs []any, page string, pageArgs []any) {
 	where := []string{}
-	args := []any{scope, scope}
+	var args []any // of the conditions
 	if q.Favorite {
 		// Whoever can be liked (MusicPresent): one who leads a song, is credited on one,
 		// or only is an album's artist.
@@ -1128,10 +1245,13 @@ func (s *Store) ListMusicArtists(ctx context.Context, scope string, q MusicArtis
 		args = append(args, key)
 	}
 	cond := ` WHERE ` + strings.Join(where, ` AND `)
-	var total int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*)`+musicArtistFrom+cond, args...).Scan(&total); err != nil {
-		return nil, 0, err
+	// Counted over the artists alone, with the profile's marks only where the list is
+	// chosen by them.
+	countFrom, countArgs := ` FROM music_artists a`, args
+	if q.Favorite {
+		countFrom, countArgs = countFrom+musicArtistMark, append([]any{scope}, args...)
 	}
+	count = `SELECT COUNT(*)` + countFrom + cond
 	var order string
 	switch o, known := musicArtistOrders[q.Sort]; {
 	case q.Sort == "random":
@@ -1145,37 +1265,41 @@ func (s *Store) ListMusicArtists(ctx context.Context, scope string, q MusicArtis
 	default:
 		order = musicArtistOrders["name"].sql(q.Dir)
 	}
-	query := `SELECT ` + musicArtistCols + musicArtistFrom + cond + ` ORDER BY ` + order
-	if q.Limit > 0 {
-		query += ` LIMIT ? OFFSET ?`
-		args = append(args, q.Limit, q.Offset)
+	from, fromArgs := ` FROM music_artists a`, []any{}
+	if q.Sort == "plays" || q.Sort == "recent" {
+		from, fromArgs = from+musicArtistPlays, append(fromArgs, scope)
 	}
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	from, fromArgs = from+musicArtistMark, append(fromArgs, scope)
+	page, pageArgs = `SELECT a.id`+from+cond+` ORDER BY `+order, append(fromArgs, args...)
+	if q.Limit > 0 {
+		page += ` LIMIT ? OFFSET ?`
+		pageArgs = append(pageArgs, q.Limit, q.Offset)
+	}
+	return count, countArgs, page, pageArgs
+}
+
+// ListMusicArtists lists artists by name, and how many the query chooses in all.
+func (s *Store) ListMusicArtists(ctx context.Context, scope string, q MusicArtistQuery) ([]model.MusicArtist, int, error) {
+	count, countArgs, page, pageArgs := musicArtistList(scope, q)
+	var total int
+	if err := s.db.QueryRowContext(ctx, count, countArgs...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	ids, err := s.musicIDs(ctx, page, pageArgs...)
 	if err != nil {
 		return nil, 0, err
 	}
-	defer rows.Close()
-	var out []model.MusicArtist
-	for rows.Next() {
-		a, err := scanMusicArtist(rows)
-		if err != nil {
-			return nil, 0, err
-		}
-		out = append(out, a)
-	}
-	return out, total, rows.Err()
+	out, err := s.musicArtistsByID(ctx, scope, ids)
+	return out, total, err
 }
 
 // GetMusicArtist is one artist (nil when there is none).
 func (s *Store) GetMusicArtist(ctx context.Context, scope, id string) (*model.MusicArtist, error) {
-	a, err := scanMusicArtist(s.db.QueryRowContext(ctx, `SELECT `+musicArtistCols+musicArtistFrom+` WHERE a.id = ?`, scope, scope, id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
+	list, err := s.musicArtistsByID(ctx, scope, []string{id})
+	if err != nil || len(list) == 0 {
 		return nil, err
 	}
-	return &a, nil
+	return &list[0], nil
 }
 
 // MusicAlbumQuery chooses and orders albums.
@@ -1201,13 +1325,57 @@ type MusicAlbumQuery struct {
 const musicAlbumCols = `al.id, al.title, al.artist_id, COALESCE(ar.name, al.artist), al.year, al.art, al.track_count, al.duration_ms, al.added_at,
 	COALESCE(u.is_favorite, 0), COALESCE(ap.plays, 0), ap.last`
 
-// An album's listens are those of its songs, by this profile (added up once, for the
-// profile's played songs).
-const musicAlbumFrom = ` FROM music_albums al LEFT JOIN music_artists ar ON ar.id = al.artist_id
-	LEFT JOIN (SELECT pt.album_id AS aid, SUM(pu.play_count) AS plays, MAX(pu.last_played_at) AS last
+// An album's listens are those of its songs, by this profile. As for artists (see
+// musicArtistPlays): added up over everything the profile has played only for a list in
+// the order of listens, and for a page's rows over those albums' songs alone.
+const musicAlbumPlays = ` LEFT JOIN (SELECT pt.album_id AS aid, SUM(pu.play_count) AS plays, MAX(pu.last_played_at) AS last
 		FROM music_user_data pu JOIN music_tracks pt ON pt.id = pu.ref_id AND pt.missing_since IS NULL
-		WHERE pu.scope_id = ? AND pu.kind = 'track' AND pu.play_count > 0 AND pt.album_id IS NOT NULL GROUP BY pt.album_id) ap ON ap.aid = al.id
-	LEFT JOIN music_user_data u ON u.scope_id = ? AND u.kind = 'album' AND u.ref_id = al.id`
+		WHERE pu.scope_id = ? AND pu.kind = 'track' AND pu.play_count > 0 AND pt.album_id IS NOT NULL GROUP BY pt.album_id) ap ON ap.aid = al.id`
+
+const musicAlbumMark = ` LEFT JOIN music_user_data u ON u.scope_id = ? AND u.kind = 'album' AND u.ref_id = al.id`
+
+// musicAlbumRowsSQL asks for n albums by their ids, whole. Its values: the profile, the
+// ids, the profile, the ids.
+func musicAlbumRowsSQL(n int) string {
+	in := placeholders(n)
+	return `SELECT ` + musicAlbumCols + ` FROM music_albums al LEFT JOIN music_artists ar ON ar.id = al.artist_id
+	LEFT JOIN (SELECT pt.album_id AS aid, SUM(pu.play_count) AS plays, MAX(pu.last_played_at) AS last
+		FROM music_tracks pt CROSS JOIN music_user_data pu ON pu.scope_id = ? AND pu.kind = 'track' AND pu.ref_id = pt.id
+		WHERE pt.album_id IN (` + in + `) AND pt.missing_since IS NULL AND pu.play_count > 0 GROUP BY pt.album_id) ap ON ap.aid = al.id` +
+		musicAlbumMark + ` WHERE al.id IN (` + in + `)`
+}
+
+// musicAlbumsByID reads the albums named, for a profile, in the order they are named,
+// with their genres.
+func (s *Store) musicAlbumsByID(ctx context.Context, scope string, ids []string) ([]model.MusicAlbum, error) {
+	byID := make(map[string]model.MusicAlbum, len(ids))
+	for start := 0; start < len(ids); start += musicRowsAtOnce {
+		part := anys(ids[start:min(len(ids), start+musicRowsAtOnce)])
+		args := append(append(append([]any{scope}, part...), scope), part...)
+		rows, err := s.db.QueryContext(ctx, musicAlbumRowsSQL(len(part)), args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			a, err := scanMusicAlbum(rows)
+			if err != nil {
+				rows.Close()
+				return nil, err
+			}
+			byID[a.ID] = a
+		}
+		if err := endRows(rows); err != nil {
+			return nil, err
+		}
+	}
+	out := make([]model.MusicAlbum, 0, len(ids))
+	for _, id := range ids {
+		if a, ok := byID[id]; ok {
+			out = append(out, a)
+		}
+	}
+	return out, s.fillAlbumGenres(ctx, out)
+}
 
 func scanMusicAlbum(rows interface{ Scan(...any) error }) (model.MusicAlbum, error) {
 	var a model.MusicAlbum
@@ -1294,41 +1462,22 @@ func (s *Store) fillAlbumGenres(ctx context.Context, albums []model.MusicAlbum) 
 // musicGenreNames says what each of these genres is called: the spelling most of the
 // songs that are there use, the one that sorts first among equals (ListMusicGenres' rule).
 func (s *Store) musicGenreNames(ctx context.Context, keys map[string]bool) (map[string]string, error) {
-	names := make(map[string]string, len(keys))
-	most := map[string]int{}
-	list := make([]string, 0, len(keys))
-	for k := range keys {
-		list = append(list, k)
+	g, err := s.musicGenres(ctx)
+	if err != nil {
+		return nil, err
 	}
-	for len(list) > 0 {
-		n := min(len(list), 500)
-		rows, err := s.db.QueryContext(ctx, `SELECT g.genre_key, g.genre, COUNT(*) FROM music_track_genres g
-			JOIN music_tracks t ON t.id = g.track_id AND t.missing_since IS NULL
-			WHERE g.genre_key IN (`+placeholders(n)+`) GROUP BY g.genre_key, g.genre`, anys(list[:n])...)
-		if err != nil {
-			return nil, err
+	names := make(map[string]string, len(keys))
+	for k := range keys {
+		if name, ok := g.names[k]; ok {
+			names[k] = name
 		}
-		for rows.Next() {
-			var key, name string
-			var count int
-			if err := rows.Scan(&key, &name, &count); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			if cur, ok := names[key]; !ok || count > most[key] || count == most[key] && name < cur {
-				names[key], most[key] = name, count
-			}
-		}
-		if err := endRows(rows); err != nil {
-			return nil, err
-		}
-		list = list[n:]
 	}
 	return names, nil
 }
 
-// ListMusicAlbums lists albums, and how many the query chooses in all.
-func (s *Store) ListMusicAlbums(ctx context.Context, scope string, q MusicAlbumQuery) ([]model.MusicAlbum, int, error) {
+// musicAlbumList is the two questions a list of albums asks: how many the query chooses
+// in all, and which are on its page (their ids, in its order).
+func musicAlbumList(scope string, q MusicAlbumQuery) (count string, countArgs []any, page string, pageArgs []any) {
 	minTracks := albumMinTracks
 	// An album of one song can be liked from its page; the list of liked albums then
 	// has it (it was liked and never seen again).
@@ -1336,7 +1485,7 @@ func (s *Store) ListMusicAlbums(ctx context.Context, scope string, q MusicAlbumQ
 		minTracks = 1
 	}
 	where := []string{`al.track_count >= ?`}
-	args := []any{scope, scope, minTracks}
+	args := []any{minTracks} // of the conditions
 	if len(q.IDs) > 0 {
 		where = append(where, `al.id IN (`+placeholders(len(q.IDs))+`)`)
 		args = append(args, anys(q.IDs)...)
@@ -1366,10 +1515,11 @@ func (s *Store) ListMusicAlbums(ctx context.Context, scope string, q MusicAlbumQ
 		args = append(args, q.YearTo)
 	}
 	cond := ` WHERE ` + strings.Join(where, ` AND `)
-	var total int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*)`+musicAlbumFrom+cond, args...).Scan(&total); err != nil {
-		return nil, 0, err
+	countFrom, countArgs := ` FROM music_albums al`, args
+	if q.Favorite {
+		countFrom, countArgs = countFrom+musicAlbumMark, append([]any{scope}, args...)
 	}
+	count = `SELECT COUNT(*)` + countFrom + cond
 	var order string
 	switch o, known := musicAlbumOrders[q.Sort]; {
 	case q.Sort == "random":
@@ -1385,48 +1535,41 @@ func (s *Store) ListMusicAlbums(ctx context.Context, scope string, q MusicAlbumQ
 	default:
 		order = musicAlbumOrders["title"].sql(q.Dir)
 	}
-	query := `SELECT ` + musicAlbumCols + musicAlbumFrom + cond + ` ORDER BY ` + order
-	if q.Limit > 0 {
-		query += ` LIMIT ? OFFSET ?`
-		args = append(args, q.Limit, q.Offset)
+	from, fromArgs := ` FROM music_albums al LEFT JOIN music_artists ar ON ar.id = al.artist_id`, []any{}
+	if q.Sort == "plays" || q.Sort == "recent" {
+		from, fromArgs = from+musicAlbumPlays, append(fromArgs, scope)
 	}
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	from, fromArgs = from+musicAlbumMark, append(fromArgs, scope)
+	page, pageArgs = `SELECT al.id`+from+cond+` ORDER BY `+order, append(fromArgs, args...)
+	if q.Limit > 0 {
+		page += ` LIMIT ? OFFSET ?`
+		pageArgs = append(pageArgs, q.Limit, q.Offset)
+	}
+	return count, countArgs, page, pageArgs
+}
+
+// ListMusicAlbums lists albums, and how many the query chooses in all.
+func (s *Store) ListMusicAlbums(ctx context.Context, scope string, q MusicAlbumQuery) ([]model.MusicAlbum, int, error) {
+	count, countArgs, page, pageArgs := musicAlbumList(scope, q)
+	var total int
+	if err := s.db.QueryRowContext(ctx, count, countArgs...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	ids, err := s.musicIDs(ctx, page, pageArgs...)
 	if err != nil {
 		return nil, 0, err
 	}
-	defer rows.Close()
-	var out []model.MusicAlbum
-	for rows.Next() {
-		a, err := scanMusicAlbum(rows)
-		if err != nil {
-			return nil, 0, err
-		}
-		out = append(out, a)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, 0, err
-	}
-	rows.Close()
-	if err := s.fillAlbumGenres(ctx, out); err != nil {
-		return nil, 0, err
-	}
-	return out, total, nil
+	out, err := s.musicAlbumsByID(ctx, scope, ids)
+	return out, total, err
 }
 
 // GetMusicAlbum is one album (nil when there is none or none of its songs is there).
 func (s *Store) GetMusicAlbum(ctx context.Context, scope, id string) (*model.MusicAlbum, error) {
-	a, err := scanMusicAlbum(s.db.QueryRowContext(ctx, `SELECT `+musicAlbumCols+musicAlbumFrom+` WHERE al.id = ? AND al.track_count >= 1`, scope, scope, id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
+	list, err := s.musicAlbumsByID(ctx, scope, []string{id})
+	if err != nil || len(list) == 0 || list[0].TrackCount < 1 {
 		return nil, err
 	}
-	one := []model.MusicAlbum{a}
-	if err := s.fillAlbumGenres(ctx, one); err != nil {
-		return nil, err
-	}
-	return &one[0], nil
+	return &list[0], nil
 }
 
 // ListMusicGenres lists the genres the songs that are there name, by name: how many
@@ -1434,26 +1577,131 @@ func (s *Store) GetMusicAlbum(ctx context.Context, scope, id string) (*model.Mus
 // genre's name is the spelling most of its songs use ("Hip-Hop" when a hundred files say
 // that and twenty say "Hip Hop"); among equals, the one that sorts first.
 func (s *Store) ListMusicGenres(ctx context.Context) ([]model.MusicGenre, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT (SELECT g2.genre FROM music_track_genres g2
-				JOIN music_tracks t2 ON t2.id = g2.track_id AND t2.missing_since IS NULL
-				WHERE g2.genre_key = g.genre_key GROUP BY g2.genre ORDER BY COUNT(*) DESC, g2.genre LIMIT 1) AS name,
-			COUNT(DISTINCT t.id), COUNT(DISTINCT CASE WHEN al.track_count >= ? THEN al.id END)
-		FROM music_track_genres g JOIN music_tracks t ON t.id = g.track_id AND t.missing_since IS NULL
-		LEFT JOIN music_albums al ON al.id = t.album_id
-		GROUP BY g.genre_key ORDER BY name COLLATE NOCASE, g.genre_key`, albumMinTracks)
+	g, err := s.musicGenres(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []model.MusicGenre{}
+	return append([]model.MusicGenre{}, g.list...), nil
+}
+
+// musicGenreList is the library's genres as they were at one count of its changes.
+type musicGenreList struct {
+	version int64
+	list    []model.MusicGenre
+	names   map[string]string // a genre's key to its name
+}
+
+// musicGenres is the genres of the library as it is, worked out once for each state of
+// it (MusicVersion counts every change to a song, and to an album's count of songs).
+// They were worked out at every look at the list of genres, and the names again at every
+// album's page and every page of a list of albums: a walk over every song of the album's
+// genres, a quarter of a second in a library of a hundred thousand.
+func (s *Store) musicGenres(ctx context.Context) (*musicGenreList, error) {
+	version, err := s.MusicVersion(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.genreMu.Lock()
+	had := s.genres
+	s.genreMu.Unlock()
+	if had != nil && had.version == version {
+		return had, nil
+	}
+	// One walk over the songs' genres, added up by genre, spelling and album, and put
+	// together here. (The database did it in three: the songs joined to their albums and
+	// counted twice over, each time apart, and then a walk of each genre's songs again to
+	// find its name.)
+	rows, err := s.db.QueryContext(ctx, `SELECT g.genre_key, g.genre, COALESCE(t.album_id, ''), COUNT(*)
+		FROM music_tracks t CROSS JOIN music_track_genres g ON g.track_id = t.id
+		WHERE t.missing_since IS NULL GROUP BY g.genre_key, g.genre, t.album_id`)
+	if err != nil {
+		return nil, err
+	}
+	type genre struct {
+		key      string
+		songs    int
+		spelled  map[string]int  // how many songs spell it so
+		onAlbums map[string]bool // the albums that have a song of it
+	}
+	byKey := map[string]*genre{}
 	for rows.Next() {
-		var g model.MusicGenre
-		if err := rows.Scan(&g.Name, &g.TrackCount, &g.AlbumCount); err != nil {
+		var key, name, album string
+		var n int
+		if err := rows.Scan(&key, &name, &album, &n); err != nil {
+			rows.Close()
 			return nil, err
 		}
-		out = append(out, g)
+		g := byKey[key]
+		if g == nil {
+			g = &genre{key: key, spelled: map[string]int{}, onAlbums: map[string]bool{}}
+			byKey[key] = g
+		}
+		g.songs += n
+		g.spelled[name] += n
+		if album != "" {
+			g.onAlbums[album] = true
+		}
 	}
-	return out, rows.Err()
+	if err := endRows(rows); err != nil {
+		return nil, err
+	}
+	// The albums that are listed as albums.
+	listed := map[string]bool{}
+	ids, err := s.musicIDs(ctx, `SELECT id FROM music_albums WHERE track_count >= ?`, albumMinTracks)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		listed[id] = true
+	}
+	type named struct {
+		model.MusicGenre
+		key string
+	}
+	all := make([]named, 0, len(byKey))
+	for _, g := range byKey {
+		n := named{key: g.key}
+		n.TrackCount = g.songs
+		most := -1
+		for name, songs := range g.spelled {
+			if songs > most || (songs == most && name < n.Name) {
+				n.Name, most = name, songs
+			}
+		}
+		for album := range g.onAlbums {
+			if listed[album] {
+				n.AlbumCount++
+			}
+		}
+		all = append(all, n)
+	}
+	sort.Slice(all, func(i, j int) bool {
+		if a, b := asciiLower(all[i].Name), asciiLower(all[j].Name); a != b {
+			return a < b
+		}
+		return all[i].key < all[j].key
+	})
+	now := &musicGenreList{version: version, list: make([]model.MusicGenre, len(all)), names: make(map[string]string, len(all))}
+	for i, n := range all {
+		now.list[i] = n.MusicGenre
+		now.names[n.key] = n.Name
+	}
+	s.genreMu.Lock()
+	s.genres = now
+	s.genreMu.Unlock()
+	return now, nil
+}
+
+// asciiLower is a name as the database's NOCASE order reads it: A to Z as a to z, every
+// other character as it is.
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b)
 }
 
 // ---- what a profile does ----

@@ -351,11 +351,11 @@ A profile's own. Another profile's playlist is `404`, as one that does not exist
 | Method | Path | Result |
 |---|---|---|
 | GET | `/v1/music/playlists` | `{playlists}`, the one changed last first |
-| POST | `/v1/music/playlists` | `{name, trackIds}` -> 201, the playlist. `trackIds` is optional (the songs it starts with, in that order). A name is at most 120 characters; one that is empty is 400. A profile has at most 500 playlists (400 past that). |
+| POST | `/v1/music/playlists` | `{name, trackIds}` -> 201, the playlist. `trackIds` is optional (the songs it starts with, in that order). A name is at most 120 characters; one that is empty is 400. A profile has at most 500 playlists (400 past that), and they hold at most 100 000 entries together (400 past that, here and when adding). |
 | GET | `/v1/music/playlists/{id}` | `{playlist, tracks}`: its entries in its order. Songs whose files are gone are left out, and come back with their file. |
 | PATCH | `/v1/music/playlists/{id}` | `{name}` -> the playlist |
 | DELETE | `/v1/music/playlists/{id}` | 204. The songs stay. |
-| POST | `/v1/music/playlists/{id}/tracks` | `{trackIds}` -> the playlist. Added at the end, in that order; a song already there is added again. A playlist holds at most 10 000 entries (400 past that). |
+| POST | `/v1/music/playlists/{id}/tracks` | `{trackIds}` -> the playlist. Added at the end, in that order; a song already there is added again. A playlist holds at most 10 000 entries (400 past that). A playlist's cover (`art`) is made from its first 400 songs. |
 | POST | `/v1/music/playlists/{id}/remove` | `{entryIds}` -> the playlist. Entries that are not in the list are ignored. |
 | PUT | `/v1/music/playlists/{id}/order` | `{entryIds}` -> the playlist: the list in its new order. Entries not named keep their order, after the named ones. |
 
