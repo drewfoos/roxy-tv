@@ -1,8 +1,10 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/roxy-media/roxy/server/internal/auth"
 )
@@ -23,14 +25,33 @@ var maxUnderWay = 64
 // worth, not one.
 var maxUnderWayAccount = 3 * 64
 
+// underWayWait is how long a request that finds its caller at the limit waits for one of
+// the caller's others to end before it is refused. Refused at once, as it was, a page of
+// more pictures than the limit asked for all at once (over HTTP/2, behind a proxy that
+// speaks it: a browser's own six connections never get there) lost every picture past
+// the limit, though each of the ones before it took a few milliseconds. The limit is on
+// how many are worked on at once; the ones that wait cost a goroutine each, for this
+// long at most, and only maxWaitingUnderWay of them wait at all. Variables so tests can
+// lower them.
+var (
+	underWayWait       = 2 * time.Second
+	maxWaitingUnderWay = 4 * 64
+)
+
 // underWay counts the requests in progress of each signed-in caller: of each device, and
 // of each account.
 type underWay struct {
-	mu sync.Mutex
-	n  map[string]int
+	mu      sync.Mutex
+	n       map[string]int
+	waiting map[string]int // requests of a caller waiting for one of its others to end
+	freed   *sync.Cond     // a request ended (or a wait's time is up: see middleware)
 }
 
-func newUnderWay() *underWay { return &underWay{n: map[string]int{}} }
+func newUnderWay() *underWay {
+	u := &underWay{n: map[string]int{}, waiting: map[string]int{}}
+	u.freed = sync.NewCond(&u.mu)
+	return u
+}
 
 // middleware goes after the sign-in check: a device's requests count with the device
 // (a media token's and the media cookie's with the device they belong to), and with
@@ -44,8 +65,33 @@ func (u *underWay) middleware(next http.Handler) http.Handler {
 		if account == who {
 			account = "" // a caller known only by its account is counted once
 		}
+		full := func() bool {
+			return u.n[who] >= maxUnderWay || (account != "" && u.n[account] >= maxUnderWayAccount)
+		}
 		u.mu.Lock()
-		if u.n[who] >= maxUnderWay || (account != "" && u.n[account] >= maxUnderWayAccount) {
+		if full() && u.waiting[who] < maxWaitingUnderWay {
+			// Woken when one of them ends, when the time is up and when the asker leaves
+			// (each takes the lock to say so: a word said between the look below and the
+			// wait would otherwise be missed).
+			wake := func() {
+				u.mu.Lock()
+				u.freed.Broadcast()
+				u.mu.Unlock()
+			}
+			until := time.Now().Add(underWayWait)
+			timer := time.AfterFunc(underWayWait, wake)
+			left := context.AfterFunc(r.Context(), wake)
+			u.waiting[who]++
+			for full() && time.Now().Before(until) && r.Context().Err() == nil {
+				u.freed.Wait()
+			}
+			if u.waiting[who]--; u.waiting[who] <= 0 {
+				delete(u.waiting, who)
+			}
+			timer.Stop()
+			left()
+		}
+		if full() {
 			u.mu.Unlock()
 			w.Header().Set("Retry-After", "1")
 			writeError(w, http.StatusTooManyRequests, "too many requests at once; wait for some to finish")
@@ -66,6 +112,7 @@ func (u *underWay) middleware(next http.Handler) http.Handler {
 					delete(u.n, k)
 				}
 			}
+			u.freed.Broadcast()
 			u.mu.Unlock()
 		}()
 		next.ServeHTTP(w, r)
