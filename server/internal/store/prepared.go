@@ -53,6 +53,7 @@ type statements struct {
 	kept    map[SQL]*keptStatement
 	seen    map[SQL]struct{} // run once, not yet asked for
 	waiting map[SQL]struct{} // asked for, not yet prepared (or could not be)
+	inLine  int              // put in line and not yet out of the worker's hands (settled)
 	clock   uint64           // counts uses, for "used longest ago"
 	closed  bool
 
@@ -122,6 +123,7 @@ func (p *statements) of(q SQL) *sql.Stmt {
 	case p.want <- q:
 		delete(p.seen, q)
 		p.waiting[q] = struct{}{}
+		p.inLine++
 	default: // the line is full: asked for again at its next run
 	}
 	return nil
@@ -142,6 +144,7 @@ func (p *statements) prepare(ctx context.Context) {
 		stmt, err := p.db.PrepareContext(one, string(q))
 		cancel()
 		p.mu.Lock()
+		p.inLine--
 		if err != nil || p.closed {
 			// Could not be prepared (or the store is closing). It stays among the
 			// "asked for", so it is not asked for at every run: it goes on being run
@@ -227,17 +230,10 @@ func (p *statements) counts() StatementsKept {
 func (p *statements) settled(ctx context.Context) {
 	for ctx.Err() == nil {
 		p.mu.Lock()
-		waiting := len(p.want)
+		inLine := p.inLine
 		p.mu.Unlock()
-		if waiting == 0 {
-			// (one may be in the worker's hands: give it the connection)
-			time.Sleep(2 * time.Millisecond)
-			p.mu.Lock()
-			waiting = len(p.want)
-			p.mu.Unlock()
-			if waiting == 0 {
-				return
-			}
+		if inLine == 0 {
+			return
 		}
 		time.Sleep(time.Millisecond)
 	}

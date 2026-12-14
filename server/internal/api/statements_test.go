@@ -17,8 +17,13 @@ func TestStatementsPerRequest(t *testing.T) {
 	id := w.songIDs()
 	var albums musicList
 	w.get("/v1/music/albums", w.aliceTok, 200, &albums)
-	// The least of a few goes: a pass in the background (loudness, lyrics) may add its own
-	// statements to one of them, never take any away.
+	// The scan's passes (loudness, lyrics) are over before anything is counted: their
+	// statements are not a request's. (With read-only connections they run beside the
+	// requests, not between them, and one fell into all three goes of a route.)
+	startingUp.Wait()
+	// And the least of a few goes, for whatever else writes in the background ("last
+	// seen" once a minute): it may add its own statements to one of them, never take
+	// any away.
 	count := func(method, path string, body any) int64 {
 		best := int64(1 << 60)
 		for i := 0; i < 3; i++ { // (three: the rate limit lets a token ask 60 times in a burst)

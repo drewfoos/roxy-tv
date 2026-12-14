@@ -100,8 +100,11 @@ func newMusicWorld(t *testing.T) *musicWorld {
 	w.apiKey = key.Token
 	ff := &ffmpeg.FFmpeg{FFmpeg: mpeg, FFprobe: probe}
 	w.h = NewRouter(cfg, st, library.New(st, nil, cfg), ff, authSvc, nil, trickplay.New(st, ff, cfg), nil)
-	// The router looks for its encoder in the background, with this world's stand-in
-	// ffmpeg, which writes in this world's folder: done before the folder is taken away.
+	// The router looks for its encoder in the background, and a scan a test asked for
+	// goes on measuring after it is called finished: both with this world's stand-in
+	// ffmpeg, which writes in this world's folder. Done before the folder is taken away
+	// (with read-only connections beside the one that writes, the measuring was still
+	// calling it one run in six).
 	t.Cleanup(startingUp.Wait)
 	return w
 }

@@ -1468,6 +1468,7 @@ func (s *Server) musicAddFolder(w http.ResponseWriter, r *http.Request) {
 	_ = s.store.SetRootRemoved(r.Context(), root, false)
 	library.GuardMediaRoots(r.Context(), s.store, s.cfg.MediaRoots)
 	slog.Info("music folder added", "name", f.Name, "root", root)
+	startingUp.Add(1)
 	go s.musicScanNow(false)
 	writeJSON(w, 201, f)
 }
@@ -1522,12 +1523,15 @@ func (s *Server) musicScan(w http.ResponseWriter, r *http.Request) {
 		Force bool `json:"force"`
 	}
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&b)
+	startingUp.Add(1)
 	go s.musicScanNow(b.Force)
 	w.WriteHeader(http.StatusAccepted)
 }
 
-// musicScanNow reads the music folders and then measures what is new for loudness.
+// musicScanNow reads the music folders and then measures what is new for loudness. (Its
+// caller counts it in startingUp before it starts it.)
 func (s *Server) musicScanNow(force bool) {
+	defer startingUp.Done()
 	// Until the server stops, as the pass that runs by itself: on a context of its own
 	// it went on reading, measuring and writing into a database being closed.
 	ctx := s.base
