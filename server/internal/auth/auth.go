@@ -392,6 +392,12 @@ func (s *Service) Middleware(required bool) func(http.Handler) http.Handler {
 			token, _ := TokenFromRequest(r)
 			p, err := s.ResolveFrom(r.Context(), token, RemoteIP(r))
 			if err != nil {
+				// The asker left while it was looked up (a page scrolled on, its pictures no
+				// longer wanted): there is nobody to answer and nothing is wrong here. Each
+				// such request was written down as an error of the server's.
+				if r.Context().Err() != nil {
+					return
+				}
 				slog.Error("auth: the caller could not be looked up", "path", r.URL.Path, "err", err)
 				refuseJSON(w, http.StatusInternalServerError, `{"error":"The server could not check who is asking. Its log says why."}`)
 				return
@@ -452,6 +458,9 @@ func (s *Service) Middleware(required bool) func(http.Handler) http.Handler {
 						return
 					}
 					if err != nil {
+						if r.Context().Err() != nil {
+							return // (the asker left: see above)
+						}
 						slog.Error("auth: the profile could not be read", "path", r.URL.Path, "err", err)
 						refuseJSON(w, http.StatusInternalServerError, `{"error":"The server could not read the profile. Its log says why."}`)
 						return

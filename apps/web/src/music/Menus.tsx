@@ -146,7 +146,55 @@ export function FloatingMenu({ at, onClose, wide = false, children }: { at: Menu
 
 /** What the keyboard can stand on inside a menu, in its order. */
 function focusable(menu: HTMLElement | null): HTMLElement[] {
-  return Array.from(menu?.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])') ?? [])
+  return Array.from(menu?.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])') ?? [])
+}
+
+/**
+ * The keyboard, for something that lies over the page while it is open (a dialog, "now
+ * playing", the queue): it goes in when the thing opens and back to where it was when the
+ * thing closes; and where the thing is all there is to use (`hold`), Tab goes round what
+ * is in it and not on into the page behind. These things said they were windows of their
+ * own and left the keyboard on the page under them: Tab walked through rows that could
+ * not be seen, and after closing, the keyboard was nowhere.
+ *
+ * `open` false is "closing": the keyboard goes back at once, not when the thing is gone.
+ */
+export function useKeyboardInside(box: { current: HTMLElement | null }, { open = true, hold = false }: { open?: boolean; hold?: boolean } = {}) {
+  useEffect(() => {
+    if (!open) return
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    if (box.current && !box.current.contains(document.activeElement)) focusable(box.current)[0]?.focus({ preventScroll: true })
+    const key = (e: KeyboardEvent) => {
+      const here = box.current
+      if (!hold || e.key !== 'Tab' || !here) return
+      const on = document.activeElement
+      // (Something of its own that lies over it in turn, a menu or a dialog, has the keyboard to itself.)
+      if (on instanceof Element && !here.contains(on) && on.closest('.mmenu, .mset, .mdialog')) return
+      // (What is in it and not shown, a button of another screen size, cannot take the keyboard.)
+      const all = focusable(here).filter((el) => el === on || typeof el.checkVisibility !== 'function' || el.checkVisibility())
+      if (!all.length) return
+      const first = all[0]
+      const last = all[all.length - 1]
+      if (!here.contains(on)) {
+        e.preventDefault()
+        first.focus({ preventScroll: true })
+      } else if (e.shiftKey && on === first) {
+        e.preventDefault()
+        last.focus({ preventScroll: true })
+      } else if (!e.shiftKey && on === last) {
+        e.preventDefault()
+        first.focus({ preventScroll: true })
+      }
+    }
+    document.addEventListener('keydown', key, true)
+    return () => {
+      document.removeEventListener('keydown', key, true)
+      // Back to where it was, unless the keyboard went somewhere of its own meanwhile.
+      const now = document.activeElement
+      const inside = !!box.current && box.current.contains(now)
+      if (opener?.isConnected && (inside || !now || now === document.body || !now.isConnected)) opener.focus({ preventScroll: true })
+    }
+  }, [open, hold]) // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 function Items({ items, onClose }: { items: MenuItem[]; onClose: () => void }) {
@@ -374,6 +422,8 @@ export function NameDialog({ title, action, initial = '', onSubmit, onClose }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const input = useRef<HTMLInputElement>(null)
+  const form = useRef<HTMLFormElement>(null)
+  useKeyboardInside(form, { hold: true })
   // The name is taken up (focused, all of it selected) once, when the window opens. It was
   // done again whenever the window's owner was drawn anew, since every owner hands over a
   // new onClose with each draw: with music playing a list is drawn at every song change,
@@ -407,7 +457,7 @@ export function NameDialog({ title, action, initial = '', onSubmit, onClose }: {
   }
   return createPortal(
     <div className="mdialog__scrim" onPointerDown={(e) => e.target === e.currentTarget && onClose()} onClick={(e) => e.stopPropagation()}>
-      <form className="mdialog" onSubmit={submit} role="dialog" aria-modal="true" aria-label={title}>
+      <form ref={form} className="mdialog" onSubmit={submit} role="dialog" aria-modal="true" aria-label={title}>
         <h2>{title}</h2>
         <input ref={input} value={name} onChange={(e) => setName(e.target.value)} maxLength={120} placeholder="Name" aria-label="Name" />
         {error && <div className="mdialog__error">{error}</div>}

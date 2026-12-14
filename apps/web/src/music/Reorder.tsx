@@ -84,12 +84,43 @@ interface Live {
   pointerY: number
   /** The rows as they lay when the drag began (they do not lie there while it lasts). */
   els: HTMLElement[]
+  /** What the list scrolls in (null: the page). */
+  scroller: HTMLElement | null
   boxes: { top: number; bottom: number }[]
   /** The carried row's height with the gap to its neighbour: what the others step aside by. */
   slot: number
   scroll: number
   raf: number
   settling: ReturnType<typeof setTimeout> | undefined
+}
+
+/**
+ * What a list scrolls in: the list itself where it scrolls (the queue's drawer), the
+ * nearest thing around it that does, or the page (null). A playlist's rows are in a list
+ * that does not scroll, on a page that does: gone by the list alone, a row could not be
+ * carried past what was in view, and the page scrolled under it by the wheel left the
+ * row behind the pointer by as much.
+ */
+function scrollerOf(el: HTMLElement | null): HTMLElement | null {
+  for (let n = el; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+    const way = getComputedStyle(n).overflowY
+    if ((way === 'auto' || way === 'scroll') && n.scrollHeight > n.clientHeight) return n
+  }
+  return null
+}
+const scrollTopOf = (scroller: HTMLElement | null) => (scroller ? scroller.scrollTop : window.scrollY || document.documentElement.scrollTop || 0)
+const scrollBy = (scroller: HTMLElement | null, by: number) => {
+  if (scroller) scroller.scrollTop += by
+  else window.scrollBy(0, by)
+}
+/** The part of the window rows can be seen in: the scrolling thing's box, or the window down to the player bar. */
+function viewOf(scroller: HTMLElement | null): { top: number; bottom: number } {
+  if (scroller) {
+    const b = scroller.getBoundingClientRect()
+    return { top: b.top, bottom: b.bottom }
+  }
+  const bar = document.querySelector('.mbar')?.getBoundingClientRect().top
+  return { top: 0, bottom: bar != null && bar > 0 ? bar : window.innerHeight }
 }
 
 /** Whether things may glide here (not where less motion was asked for, nor where that cannot be asked). */
@@ -115,6 +146,7 @@ export function useReorder(count: number, onMove: (from: number, to: number) => 
   const release = (s: Live) => {
     cancelAnimationFrame(s.raf)
     clearTimeout(s.settling)
+    window.removeEventListener('scroll', scrolled, true)
     for (const r of s.els) {
       r.style.transform = ''
       r.style.transition = ''
@@ -126,9 +158,15 @@ export function useReorder(count: number, onMove: (from: number, to: number) => 
     setDrag(null)
   }, [])
 
+  /** What the list scrolls in moved under the carried row (the wheel, the keyboard): the row stays with the pointer. */
+  const scrolled = useCallback(() => {
+    const s = state.current
+    if (s && s.settling === undefined) place(s)
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
   /** Draws the rows for where the pointer is now. */
   const place = (s: Live) => {
-    const scrolled = (list.current?.scrollTop ?? 0) - s.startScroll
+    const scrolled = scrollTopOf(s.scroller) - s.startScroll
     const offset = dragOffset(s.boxes, s.from, s.pointerY - s.startY + scrolled)
     const over = dropIndex(s.boxes, s.from, offset)
     rowShifts(s.els.length, s.from, over, offset, s.slot).forEach((by, i) => {
@@ -163,9 +201,11 @@ export function useReorder(count: number, onMove: (from: number, to: number) => 
         // The carried row is where the pointer is, at once; the others slide.
         r.style.transition = i === index || !smooth ? 'none' : `transform ${SLIDE_MS}ms cubic-bezier(0.2, 0.8, 0.2, 1)`
       })
+      const scroller = scrollerOf(list.current)
+      window.addEventListener('scroll', scrolled, true)
       state.current = {
-        from: index, over: index, startY: e.clientY, pointerY: e.clientY, startScroll: list.current?.scrollTop ?? 0,
-        els, boxes, slot: boxes[index].bottom - boxes[index].top + Math.max(0, near), scroll: 0, raf: 0, settling: undefined,
+        from: index, over: index, startY: e.clientY, pointerY: e.clientY, startScroll: scrollTopOf(scroller),
+        els, scroller, boxes, slot: boxes[index].bottom - boxes[index].top + Math.max(0, near), scroll: 0, raf: 0, settling: undefined,
       }
       setDrag({ from: index, over: index })
     },
@@ -176,9 +216,8 @@ export function useReorder(count: number, onMove: (from: number, to: number) => 
       place(s)
       // Near the top or bottom of the list it scrolls, faster the nearer the edge, and
       // the row is carried along with the pointer over what scrolls by.
-      const el = list.current
-      if (!el) return
-      const box = el.getBoundingClientRect()
+      if (!list.current) return
+      const box = viewOf(s.scroller)
       const edge = 48
       s.scroll = e.clientY < box.top + edge ? -(box.top + edge - e.clientY) / 3 : e.clientY > box.bottom - edge ? (e.clientY - (box.bottom - edge)) / 3 : 0
       if (s.scroll && !s.raf) {
@@ -188,7 +227,7 @@ export function useReorder(count: number, onMove: (from: number, to: number) => 
             if (now) now.raf = 0
             return
           }
-          list.current.scrollTop += now.scroll
+          scrollBy(now.scroller, now.scroll)
           place(now)
           now.raf = requestAnimationFrame(step)
         }
