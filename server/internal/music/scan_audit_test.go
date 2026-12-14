@@ -156,3 +156,97 @@ func TestANameWithALineBreakIsNotRead(t *testing.T) {
 		t.Errorf("read: %q, want only the plainly named file", titles)
 	}
 }
+
+// Which song a file is goes by who leads it, read from its artist tag with what the
+// library knows of names at the time. A better copy of a song, read after one of its
+// artists became known, read as another song than the copy it replaced: the song was new,
+// and its history stayed on a hidden row, to be dropped. The tags as written say it is
+// the same file's song.
+func TestABetterCopyIsItsSongWhateverIsKnownOfNamesByThen(t *testing.T) {
+	l := newTestLib(t)
+	l.put("Misc/duet.mp3", song{tags: tags("title", "Duet", "artist", "Alpha & Beta")})
+	l.put("Misc/keep.mp3", song{tags: tags("title", "Keep", "artist", "Gamma")})
+	l.scan(false)
+	duet := l.track("Duet")
+	l.markHeard(duet.ID, 4)
+	l.put("Alpha/solo.mp3", song{tags: tags("title", "Solo", "artist", "Alpha")})
+	l.scan(false)
+	// The MP3 is replaced by a FLAC.
+	l.remove("Misc/duet.mp3")
+	l.put("Misc/duet.flac", song{codec: "flac", tags: tags("title", "Duet", "artist", "Alpha & Beta")})
+	l.scan(false)
+	got := l.track("Duet")
+	if got.ID != duet.ID || got.PlayCount != 4 {
+		t.Errorf("the better copy is another song: same id %v, plays %d", got.ID == duet.ID, got.PlayCount)
+	}
+}
+
+// A file moved from one music folder to another, where a row of the same song had left
+// earlier, took that row, and the row with the history, of this very file, was left
+// hidden in the folder it came from.
+func TestAFileMovedBetweenFoldersKeepsItsOwnHistory(t *testing.T) {
+	l := newTestLib(t)
+	second, put := l.secondFolder("Music2")
+	l.put("A/keep.mp3", song{tags: tags("title", "Keep", "artist", "A")})
+	l.put("A/song.flac", song{codec: "flac", tags: tags("title", "Song", "artist", "A"), contents: "the flac's bytes"})
+	put("A/stay.mp3", song{tags: tags("title", "Stay", "artist", "A")})
+	old := put("A/song.mp3", song{tags: tags("title", "Song", "artist", "A")})
+	l.scanAll()
+	var flacID string
+	for _, tr := range l.tracks() {
+		if strings.HasSuffix(tr.Path, "song.flac") {
+			flacID = tr.ID
+		}
+	}
+	// The MP3 in the second folder is deleted (its row is kept, hidden).
+	os.Remove(old)
+	os.Remove(old + ".probe")
+	l.scanAll()
+	l.markHeard(flacID, 7)
+	// Later the FLAC is moved from the first folder to the second.
+	for _, ext := range []string{"", ".probe"} {
+		if err := os.Rename(filepath.Join(l.root, "A", "song.flac"+ext), filepath.Join(second.Root, "A", "song.flac"+ext)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l.scanAll()
+	got := l.track("Song")
+	var hidden int
+	l.st.DB().QueryRow(`SELECT COUNT(*) FROM music_tracks WHERE missing_since IS NOT NULL`).Scan(&hidden)
+	// The row that is this very file's: its id (what was kept under it is where it was)
+	// and its plays, at once, and no row of the song left behind.
+	if got.PlayCount != 7 || got.ID != flacID || hidden != 0 {
+		t.Errorf("same row %v, plays %d (want 7), hidden rows left: %d", got.ID == flacID, got.PlayCount, hidden)
+	}
+}
+
+// A song's copy in one music folder is deleted while its copy in another stays: the one
+// that stays has the plays, the favourite and the playlist places (as it does when both
+// are in one folder).
+func TestTheCopyThatStaysInAnotherFolderInheritsTheHistory(t *testing.T) {
+	l := newTestLib(t)
+	_, put := l.secondFolder("FLAC")
+	l.put("A/song.mp3", song{tags: tags("title", "Song", "artist", "A")})
+	l.put("A/keep.mp3", song{tags: tags("title", "Keep", "artist", "A")})
+	put("A/song.flac", song{codec: "flac", tags: tags("title", "Song", "artist", "A")})
+	l.scanAll()
+	var mp3, flac string
+	for _, tr := range l.tracks() {
+		if tr.Title == "Song" && tr.Codec == "flac" {
+			flac = tr.ID
+		} else if tr.Title == "Song" {
+			mp3 = tr.ID
+		}
+	}
+	l.markHeard(mp3, 4)
+	list, _ := l.st.CreateMusicPlaylist(l.ctx, l.scope, "Mix", []string{mp3})
+	l.remove("A/song.mp3")
+	l.scanAll()
+	got, _ := l.st.GetMusicTrack(l.ctx, l.scope, flac)
+	entries, _ := l.st.MusicPlaylistEntries(l.ctx, l.scope, list.ID)
+	var hidden int
+	l.st.DB().QueryRow(`SELECT COUNT(*) FROM music_tracks WHERE missing_since IS NOT NULL`).Scan(&hidden)
+	if got.PlayCount != 4 || len(entries) != 1 || hidden != 0 {
+		t.Errorf("the copy that stayed has %d plays, the playlist shows %d songs", got.PlayCount, len(entries))
+	}
+}
