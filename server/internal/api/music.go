@@ -1157,16 +1157,15 @@ func (s *Server) musicGenres(w http.ResponseWriter, r *http.Request) {
 	if userFrom(w, r) == nil {
 		return
 	}
-	version, ok := s.musicVersion(w, r)
-	if !ok {
-		return
-	}
-	genres, err := s.store.ListMusicGenres(r.Context())
+	// With the state of the library the list is of, which is not always the state it is in
+	// now (store.ListMusicGenresAt): a client that kept the list under today's count would
+	// not ask again when the list catches up.
+	genres, version, shape, err := s.store.ListMusicGenresAt(r.Context())
 	if err != nil {
 		serverError(w, r, err)
 		return
 	}
-	writeTagged(w, r, map[string]any{"genres": genres, "version": version.n, "shape": version.shape})
+	writeTagged(w, r, map[string]any{"genres": genres, "version": version, "shape": shape})
 }
 
 // GET /v1/music/albums/{id} -> {album, tracks} in disc and track order.
