@@ -25,6 +25,10 @@ import (
 //go:embed migrations/*.sql
 var migrationFS embed.FS
 
+// migrations is where the migrations are read from: the files built into the program.
+// (A variable for the tests' sake only: one of them has a migration fail.)
+var migrations fs.FS = migrationFS
+
 type Store struct {
 	db    *sql.DB
 	path  string         // the database's file
@@ -33,6 +37,7 @@ type Store struct {
 	signIns atomic.Uint64 // changes to users, devices, profiles and API keys (signins.go)
 	stats   statistics    // when the planner's statistics were gathered (statistics.go)
 	stmts   *statements   // the statements kept prepared (prepared.go)
+	copied  string        // the copy made before this start's migrations, if one was (premigrate.go)
 	rd      *readers      // the read-only connections, when ROXY_DB_READERS asked for some (readers.go)
 
 	genreMu sync.Mutex
@@ -124,7 +129,18 @@ func openUpTo(path, last string) (*Store, error) {
 	migrated := 0
 	if err := s.migrateCounting(context.Background(), last, &migrated); err != nil {
 		db.Close()
-		return nil, err
+		if s.copied == "" {
+			return nil, err
+		}
+		// What this start did to the database is undone: the copy made before its first
+		// migration is put back (premigrate.go).
+		if back := putBack(path, s.copied); back != nil {
+			return nil, fmt.Errorf("%w; and the database could NOT be put back as it was before this start (%v): the copy made before migrating is %s", err, back, s.copied)
+		}
+		return nil, fmt.Errorf("%w; the database was put back as it was before this start (the copy made before migrating is kept at %s)", err, s.copied)
+	}
+	if s.copied != "" {
+		forgetOldCopies(path)
 	}
 	s.statisticsAtStart(migrated > 0)
 	// From here on a statement that is run again is kept prepared (prepared.go): not
@@ -182,7 +198,7 @@ func (s *Store) migrateCounting(ctx context.Context, last string, ran *int) erro
 		applied[v] = true
 	}
 
-	entries, err := fs.ReadDir(migrationFS, "migrations")
+	entries, err := fs.ReadDir(migrations, "migrations")
 	if err != nil {
 		return fmt.Errorf("reading embedded migrations: %w", err)
 	}
@@ -201,9 +217,20 @@ func (s *Store) migrateCounting(ctx context.Context, last string, ran *int) erro
 		if applied[name] {
 			continue
 		}
-		body, err := fs.ReadFile(migrationFS, "migrations/"+name)
+		body, err := fs.ReadFile(migrations, "migrations/"+name)
 		if err != nil {
 			return err
+		}
+		// Before the first migration applied to a database that holds something: a copy
+		// of it as it stands (premigrate.go). A start that cannot make one goes on
+		// without, as every start did before there were copies.
+		if *ran == 0 && len(applied) > 0 && s.copied == "" {
+			if s.copied, err = s.copyBeforeMigrating(ctx, name); err != nil {
+				slog.Warn("store: no copy of the database could be made before migrating it; migrating without one", "err", err)
+				s.copied = ""
+			} else {
+				slog.Info("store: the database was copied before migrating it", "copy", s.copied, "first", name)
+			}
 		}
 		_, tx, err := s.begin(ctx)
 		if err != nil {
