@@ -58,6 +58,20 @@ database, cache or monitoring service.
   removed (then nothing is touched, and the refusal says where the copy is). The last
   two copies are kept. A new database is not copied; a start that cannot make the copy
   (no room) migrates without one and says so in the log.
+- **A look at the database's health, when a person asks for one** (`store/doctor.go`,
+  `Store.Examine`): SQLite's own check of its pages (`quick_check`, or
+  `integrity_check` when every index is to be read against its table), the rows that
+  point at rows that are not there (`foreign_key_check`), the migrations applied, the
+  schema held against `schema.sql`, the search index's structure, and rows of the
+  library that cannot be (a film with no file, a file or an identity there twice). It
+  changes nothing, each check says what it found, and one that could not be made is a
+  finding of its own. With readers it is asked of one of them, so it holds no write
+  back. The server never runs it by itself: the Database page has a button
+  (`POST /v1/system/database/check`, admins, one at a time), and **`roxy doctor [file]`**
+  asks the same of a database with no server on it: the server's own (no argument), a
+  copy, or the `roxy.db` inside a backup archive. The command opens for reading only,
+  makes nothing beside a file that stands alone, and ends with status 1 when something
+  is wrong.
 - **The whole schema is one file**, `store/schema.sql`: what the migrations together
   leave, written by a test (`ROXY_WRITE_SCHEMA=1 go test ./internal/store -run
   TestTheSchemaFileIsWhatTheMigrationsMake`) and held to them by the same test. Nothing
@@ -209,7 +223,7 @@ ones above it are in.**
 | 6 | Bounded writes | done 2026-12-14 (below) |
 | 7 | One writer and four read-only connections | in, behind `ROXY_DB_READERS`, off by default (below) |
 | 8 | Migrations the server can undo by itself | done 2026-12-14 (below) |
-| 9 | Integrity diagnostics, and a doctor command to consider | not started |
+| 9 | Integrity diagnostics, and a doctor command | done 2026-12-14 (below) |
 
 ### Stage 2, as done
 
@@ -544,7 +558,28 @@ server), and the time to write it once an upgrade.
   no `WHERE` fail the test unless the file says why on a line of its own
   (`-- roxy:destructive: …`). Nothing destructive is generated or applied automatically.
 
-### Stage 9: integrity diagnostics
+### Stage 9, as done
+
+- **What is looked at** is in "How it works today". On the owner's database (109 MB,
+  5,271 items, 816 songs) the whole look with every index takes 185 ms; it found
+  nothing wrong, there and in the night's backup archive.
+- **The doctor command was built**, because it can do two things the page cannot: look
+  at a database no server is running on (one that will not start, the copy a failed
+  upgrade left: stage 8), and look at a backup before it is put back, straight out of
+  its archive. In a container: `docker exec -u 1000:1000 roxy roxy doctor`, or with a
+  file. It reads nothing else of an archive.
+- **The search index (`items_fts`) is only checked for its structure.** It has been
+  empty and unread since migration 0044 (search goes by the titles themselves); held
+  against the titles it "fails" by design, which the first try of this check did, on a
+  database with nothing wrong. A rebuild of it, which the plan had the doctor offer,
+  would fill what nothing reads: not built.
+- **Rows of the library**: the same questions the tests and drills ask
+  (`CheckIntegrity`), but for the history no item shows, which a real library keeps on
+  purpose (a file deleted for good may come back).
+- A database of another build is said to be one and not called wrong: an older one is
+  what a backup is, and the schema is then not compared.
+
+#### Stage 9 as planned: integrity diagnostics
 
 - `PRAGMA quick_check` and `foreign_key_check`, and the search index's own integrity
   check, run on request from the Database admin page (and after a restore), never by

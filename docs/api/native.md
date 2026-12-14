@@ -186,6 +186,15 @@ as-is (MP4 `mov_text` becomes SRT), so it plays like direct play at a lower bitr
 - `GET /v1/system/transcoding` -> `{encoder, ffmpeg, fenced}`: the encoder in use (`nvenc`,
   `qsv`, `vaapi`, `amf` or `software`), ffmpeg's version (signed in only: the public
   `/v1/system/info` does not give it), and whether ffmpeg runs inside the fence.
+- `GET /v1/system/database` (admin) -> what the database is doing since the server
+  started: its size and files, the connections and the waits for them, the statements by
+  what they cost (their text only, never a value given to one). `docs/DATABASE.md`.
+- `POST /v1/system/database/check` (admin; `?deep=1` to read every index against its
+  table as well) -> `{ok, deep, tookMs, checks: [{name, ok, skipped, detail, ms}]}`: a look at the
+  database's health (its pages, rows that point at rows that are not there, the
+  migrations applied, the schema, rows of the library that cannot be). It changes
+  nothing, and is only ever run when asked for. One at a time: a second while one runs is
+  `409 {"error": "...", "code": "check_running"}`.
 
 ### Transcoding settings (admin)
 

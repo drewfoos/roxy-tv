@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/roxy-media/roxy/server/internal/dbwatch"
@@ -115,4 +116,35 @@ func (s *Server) databaseInfo(w http.ResponseWriter, r *http.Request) {
 		"top":          top,
 		"slowest":      slowest,
 	})
+}
+
+// databaseChecking holds one look at the database at a time: it reads every page.
+var databaseChecking sync.Mutex
+
+// POST /v1/system/database/check (admin; ?deep=1 for the look that reads every index
+// against its table too) -> what a look at the database's health found: SQLite's own
+// check of its pages, the rows that point at rows that are not there, the migrations
+// applied, the schema held against what the migrations make, the search index's
+// structure, and rows of the library that cannot be. It changes nothing. Asked for by a
+// person, from the Database page; the server never runs it by itself.
+func (s *Server) databaseCheck(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdmin(w, r) {
+		return
+	}
+	if !databaseChecking.TryLock() {
+		writeErrorCode(w, http.StatusConflict, "check_running", "A check of the database is already running.")
+		return
+	}
+	defer databaseChecking.Unlock()
+	deep := r.URL.Query().Get("deep") == "1"
+	found, err := s.store.Examine(r.Context(), deep)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	checks := make([]map[string]any, 0, len(found.Checks))
+	for _, c := range found.Checks {
+		checks = append(checks, map[string]any{"name": c.Name, "ok": c.OK, "skipped": c.Skipped, "detail": c.Detail, "ms": ms(c.Took)})
+	}
+	writeJSON(w, 200, map[string]any{"ok": found.OK(), "deep": deep, "tookMs": ms(found.Took), "checks": checks})
 }

@@ -295,6 +295,7 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 			r.Get("/sources/{id}/remux/start", s.remuxStart)
 			r.Get("/system/transcoding", s.transcodingInfo)
 			r.Get("/system/database", s.databaseInfo)
+			r.Post("/system/database/check", s.databaseCheck)
 			// Music (music.go, docs/api/music.md).
 			r.Get("/music", s.musicHome)
 			r.Get("/music/version", s.musicVersionOf)

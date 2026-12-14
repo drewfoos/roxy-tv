@@ -38,7 +38,9 @@ type Store struct {
 	stats   statistics    // when the planner's statistics were gathered (statistics.go)
 	stmts   *statements   // the statements kept prepared (prepared.go)
 	copied  string        // the copy made before this start's migrations, if one was (premigrate.go)
-	rd      *readers      // the read-only connections, when ROXY_DB_READERS asked for some (readers.go)
+
+	onlyRead bool     // opened to be looked at, for reading only (doctor.go: OpenToExamine)
+	rd       *readers // the read-only connections, when ROXY_DB_READERS asked for some (readers.go)
 
 	genreMu sync.Mutex
 	genres  *musicGenreList // the music's genres as last worked out (music.go: musicGenres)

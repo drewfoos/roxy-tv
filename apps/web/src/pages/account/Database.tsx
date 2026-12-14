@@ -1,7 +1,8 @@
+import { useState } from 'react'
 import { api } from '../../api/client'
-import type { DatabaseInfo, DatabaseStatement } from '../../api/admin'
+import type { DatabaseExamination, DatabaseInfo, DatabaseStatement } from '../../api/admin'
 import { useAsync, usePoll } from '../../hooks/useAsync'
-import { Notice, PanelHead, SectionHead } from '../../components/Form'
+import { ActionButton, Notice, PanelHead, SectionHead, errorText } from '../../components/Form'
 import { Spinner } from '../../components/Skeleton'
 import { bytesText, countText, msText, sinceText, slowRuns, timesText } from './database'
 
@@ -22,7 +23,63 @@ export function DatabasePage() {
       <PanelHead title="Database" sub="What the server's own database is doing: its size, the waits for it, and the statements that cost the most since the server started." />
       {error && <Notice kind="error">{error}</Notice>}
       {!data && (loading || !error) ? <Spinner /> : data ? <Figures d={data} /> : null}
+      {data && <Health />}
     </section>
+  )
+}
+
+/**
+ * A look at the database's health, when the owner asks for one: the server reads the
+ * whole database and says what it found. Nothing is changed by it, and the server never
+ * runs it by itself.
+ */
+function Health() {
+  const [found, setFound] = useState<DatabaseExamination | null>(null)
+  const [error, setError] = useState('')
+  const look = async (deep: boolean) => {
+    setError('')
+    try {
+      setFound(await api.databaseCheck(deep))
+    } catch (e) {
+      setFound(null)
+      setError(errorText(e))
+      return false
+    }
+  }
+  const wrong = found ? found.checks.filter((c) => !c.ok).length : 0
+  return (
+    <>
+      <SectionHead>Check the database</SectionHead>
+      <p className="acc-foot">The server reads the whole database and says whether anything in it is wrong. Nothing is changed by it. Reading every index as well takes about twice as long.</p>
+      <div className="acc-actions">
+        <ActionButton onClick={() => look(false)}>Check now</ActionButton>
+        <ActionButton kind="grey" onClick={() => look(true)}>
+          Check every index too
+        </ActionButton>
+      </div>
+      {error && <Notice kind="error">{error}</Notice>}
+      {found && (
+        <>
+          <Notice kind={found.ok ? 'ok' : 'error'}>
+            {found.ok
+              ? `Nothing is wrong. Looked at in ${msText(found.tookMs)}${found.deep ? ', every index included' : ''}.`
+              : `${wrong === 1 ? 'One thing is' : `${countText(wrong)} things are`} wrong. A copy of the database from before it went wrong is the way back: see the server's backups.`}
+          </Notice>
+          <ul className="dbq dbq--checks">
+            {found.checks.map((c) => (
+              <li key={c.name} className="dbq__row">
+                <span className="dbq__figures">
+                  <b>{c.name}</b>
+                  <span className={c.ok ? undefined : 'dbq__warn'}>{!c.ok ? 'Wrong' : c.skipped ? 'Not looked at' : 'Fine'}</span>
+                  <span>{msText(c.ms)}</span>
+                </span>
+                <span className="dbq__found">{c.detail}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </>
   )
 }
 

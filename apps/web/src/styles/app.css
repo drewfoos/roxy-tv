@@ -899,6 +899,7 @@ button.setup__back:hover { background: rgba(255,255,255,0.08); }
 .dbq__figures { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; line-height: 18px; color: #a0a0a0; font-variant-numeric: tabular-nums; }
 .dbq__figures b { color: #fff; font-weight: 700; }
 .dbq__warn { color: #ffb454; }
+.dbq__found { font-size: 13px; line-height: 19px; color: #d6d6d6; overflow-wrap: anywhere; }
 .acc-links { display: flex; flex-direction: column; }
 .acc-links a { display: flex; flex-direction: column; gap: 3px; padding: 12px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.1); color: #fff; font-size: 16px; font-weight: 600; }
 .acc-links a small { font-size: 13px; color: #a0a0a0; font-weight: 400; }
