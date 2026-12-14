@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -34,57 +33,18 @@ func itemRow(r row) (*model.Item, error) { return scanItem(r) }
 // scanItem reads one item row; extra receives any columns selected after itemCols.
 func scanItem(sc interface{ Scan(...any) error }, extra ...any) (*model.Item, error) {
 	var it model.Item
-	var parent, sortTitle, overview, tagline, genres, official, premiered, status, studio, refreshed, advisories, extraType sql.NullString
-	var year, idxAired, seasonAired, idxAbs, runtime, seasonCount, relatedCount, idxEnd, beforeSeason, beforeEp, afterSeason, ratingCount sql.NullInt64
-	var rating sql.NullFloat64
-	var created, modified string
-	var virtual int
-	dest := []any{&it.ID, &it.GUID, &it.LibraryID, &it.Type, &parent, &it.Title, &sortTitle, &year, &overview,
-		&idxAired, &seasonAired, &idxAbs, &runtime, &created, &modified,
-		&tagline, &genres, &rating, &official, &premiered, &status, &studio, &refreshed, &virtual, &seasonCount, &relatedCount, &advisories, &idxEnd, &beforeSeason, &beforeEp, &afterSeason, &extraType, &ratingCount}
+	dest := []any{&it.ID, &it.GUID, &it.LibraryID, &it.Type, textOrNone(&it.ParentID), &it.Title, text(&it.SortTitle), numberOrNone(&it.Year), text(&it.Overview),
+		numberOrNone(&it.IndexAired), numberOrNone(&it.SeasonAired), numberOrNone(&it.IndexAbsolute), bigOrNone(&it.RuntimeMs), timeOf(&it.DateCreated), timeOf(&it.DateModified),
+		text(&it.Tagline), list(&it.Genres), realOrNone(&it.CommunityRating), text(&it.OfficialRating), text(&it.Premiered), text(&it.Status), text(&it.Studio),
+		timeOrNone(&it.MetadataRefreshedAt), flag(&it.IsVirtual), numberOrNone(&it.SeasonCount), number(&it.RelatedCount), list(&it.Advisories),
+		numberOrNone(&it.IndexAiredEnd), numberOrNone(&it.AirsBeforeSeason), numberOrNone(&it.AirsBeforeEpisode), numberOrNone(&it.AirsAfterSeason),
+		text(&it.ExtraType), numberOrNone(&it.RatingCount)}
 	dest = append(dest, extra...)
 	if err := sc.Scan(dest...); err != nil {
 		return nil, err
 	}
-	it.ParentID = ptrStr(parent)
-	it.SortTitle = sortTitle.String
-	it.Overview = overview.String
-	it.Year = ptrInt(year)
-	it.IndexAired = ptrInt(idxAired)
-	it.SeasonAired = ptrInt(seasonAired)
-	it.IndexAbsolute = ptrInt(idxAbs)
-	it.IndexAiredEnd = ptrInt(idxEnd)
-	it.AirsBeforeSeason, it.AirsBeforeEpisode, it.AirsAfterSeason = ptrInt(beforeSeason), ptrInt(beforeEp), ptrInt(afterSeason)
-	it.ExtraType = extraType.String
-	it.RuntimeMs = ptrInt64(runtime)
-	it.DateCreated = ParseTime(created)
-	it.DateModified = ParseTime(modified)
-	it.Tagline = tagline.String
-	if genres.Valid && genres.String != "" {
-		_ = json.Unmarshal([]byte(genres.String), &it.Genres)
-	}
-	if advisories.Valid && advisories.String != "" {
-		_ = json.Unmarshal([]byte(advisories.String), &it.Advisories)
-	}
-	if rating.Valid {
-		r := rating.Float64
-		it.CommunityRating = &r
-	}
-	it.RatingCount = ptrInt(ratingCount)
-	it.OfficialRating = official.String
-	it.Premiered = premiered.String
 	if it.Type == model.TypeEpisode {
-		it.AirDate = premiered.String
-	}
-	it.Status = status.String
-	it.Studio = studio.String
-	it.IsVirtual = virtual == 1
-	it.SeasonCount = ptrInt(seasonCount)
-	it.RelatedCount = int(relatedCount.Int64)
-	if refreshed.Valid {
-		if t := ParseTime(refreshed.String); !t.IsZero() {
-			it.MetadataRefreshedAt = &t
-		}
+		it.AirDate = it.Premiered
 	}
 	return &it, nil
 }

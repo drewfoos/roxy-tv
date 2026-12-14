@@ -173,14 +173,8 @@ type rowScanner interface{ Scan(dest ...any) error }
 
 func scanProfile(r rowScanner) (*model.Profile, error) {
 	var p model.Profile
-	var url, path, aname sql.NullString
-	var def int
-	var created string
-	if err := r.Scan(&p.ID, &p.UserID, &p.Name, &url, &path, &aname, &def, &created); err != nil {
+	if err := r.Scan(&p.ID, &p.UserID, &p.Name, text(&p.AvatarURL), text(&p.AvatarPath), text(&p.AvatarName), flag(&p.IsDefault), timeOf(&p.CreatedAt)); err != nil {
 		return nil, err
 	}
-	p.AvatarURL, p.AvatarPath, p.AvatarName = url.String, path.String, aname.String
-	p.IsDefault = def == 1
-	p.CreatedAt = ParseTime(created)
 	return &p, nil
 }
