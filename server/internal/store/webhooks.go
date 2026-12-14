@@ -104,6 +104,7 @@ func underDirArgs(dir string) []any {
 
 // DeleteAPIKeyByID removes an API key (the admin's Webhooks page).
 func (s *Store) DeleteAPIKeyByID(ctx context.Context, id string) error {
+	defer s.signInsChanged()
 	_, err := s.db.ExecContext(ctx, `DELETE FROM api_keys WHERE id = ?`, id)
 	return err
 }

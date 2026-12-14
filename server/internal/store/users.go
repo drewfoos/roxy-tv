@@ -16,6 +16,7 @@ func (s *Store) CountUsers(ctx context.Context) (int, error) {
 }
 
 func (s *Store) CreateUser(ctx context.Context, u *model.User) error {
+	defer s.signInsChanged()
 	now := Now()
 	if u.Role == "" {
 		u.Role = model.RoleRequester
@@ -84,6 +85,7 @@ func (s *Store) ListUsers(ctx context.Context) ([]model.User, error) {
 // ---- devices (sessions) ----
 
 func (s *Store) CreateDevice(ctx context.Context, d *model.Device) error {
+	defer s.signInsChanged()
 	now := Now()
 	_, err := s.db.ExecContext(ctx, `INSERT INTO devices (id, user_id, name, client, client_version, device_id, token_hash, last_seen, created_at, last_ip) VALUES (?,?,?,?,?,?,?,?,?,?)`,
 		d.ID, d.UserID, nullStr(d.Name), nullStr(d.Client), nullStr(d.ClientVersion), nullStr(d.DeviceID), d.TokenHash, now, now, nullStr(d.LastIP))
@@ -152,6 +154,7 @@ func (s *Store) ListDevices(ctx context.Context, userID string) ([]model.Device,
 
 // DeleteUserDevice signs one of the user's devices out; false when it isn't theirs.
 func (s *Store) DeleteUserDevice(ctx context.Context, userID, id string) (bool, error) {
+	defer s.signInsChanged()
 	res, err := s.db.ExecContext(ctx, `DELETE FROM devices WHERE id = ? AND user_id = ?`, id, userID)
 	if err != nil {
 		return false, err
@@ -168,6 +171,7 @@ func (s *Store) TouchDevice(ctx context.Context, id, ip string) error {
 }
 
 func (s *Store) DeleteDevice(ctx context.Context, id string) error {
+	defer s.signInsChanged()
 	_, err := s.db.ExecContext(ctx, `DELETE FROM devices WHERE id = ?`, id)
 	return err
 }
@@ -182,6 +186,7 @@ func (s *Store) DeviceSignedIn(ctx context.Context, userID, deviceID string) (bo
 // ---- API keys ----
 
 func (s *Store) CreateAPIKey(ctx context.Context, k *model.APIKey) error {
+	defer s.signInsChanged()
 	now := Now()
 	_, err := s.db.ExecContext(ctx, `INSERT INTO api_keys (id, name, token_hash, created_at) VALUES (?,?,?,?)`, k.ID, k.Name, k.TokenHash, now)
 	if err == nil {
@@ -231,12 +236,14 @@ func (s *Store) AcceptedTerms(ctx context.Context, userID string) (string, error
 }
 
 func (s *Store) SetAcceptedTerms(ctx context.Context, userID, version string) error {
+	defer s.signInsChanged()
 	_, err := s.db.ExecContext(ctx, `UPDATE users SET accepted_terms = ? WHERE id = ?`, version, userID)
 	return err
 }
 
 // SetPasswordHash replaces a user's password hash (a cost upgrade, or a new password).
 func (s *Store) SetPasswordHash(ctx context.Context, userID, hash string) error {
+	defer s.signInsChanged()
 	_, err := s.db.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ?`, hash, userID)
 	return err
 }
@@ -253,6 +260,7 @@ var (
 // failed sign-out reported an error while the password had already changed and the other
 // devices stayed signed in.
 func (s *Store) ChangePassword(ctx context.Context, userID, hash, keepDevice string) error {
+	defer s.signInsChanged()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -277,6 +285,7 @@ func (s *Store) ChangePassword(ctx context.Context, userID, hash, keepDevice str
 // The last-admin rule is checked inside the same transaction (a check before it could
 // pass for two admins demoting each other at once).
 func (s *Store) SaveUserChanges(ctx context.Context, u *model.User, passwordHash string, signOut bool) error {
+	defer s.signInsChanged()
 	u.IsAdmin = u.Role == model.RoleAdmin
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -317,6 +326,7 @@ func (s *Store) SaveUserChanges(ctx context.Context, u *model.User, passwordHash
 
 // UpdateUser saves a user's name, level and disabled flag (is_admin follows the level).
 func (s *Store) UpdateUser(ctx context.Context, u *model.User) error {
+	defer s.signInsChanged()
 	u.IsAdmin = u.Role == model.RoleAdmin
 	_, err := s.db.ExecContext(ctx, `UPDATE users SET name = ?, role = ?, is_admin = ?, is_disabled = ? WHERE id = ?`,
 		u.Name, u.Role, boolInt(u.IsAdmin), boolInt(u.IsDisabled), u.ID)
@@ -327,6 +337,7 @@ func (s *Store) UpdateUser(ctx context.Context, u *model.User) error {
 // (cascade). Its requests would too, so they move to heir (the admin deleting it) first,
 // still showing the name of whoever asked.
 func (s *Store) DeleteUser(ctx context.Context, id, heir string) error {
+	defer s.signInsChanged()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

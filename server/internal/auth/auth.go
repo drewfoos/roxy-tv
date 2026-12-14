@@ -26,6 +26,7 @@ type Service struct {
 	store    *store.Store
 	throttle *loginThrottle
 	mk       mediaKey
+	who      *who // what is remembered of who a token is (who.go)
 	// CookieRoute says whether a request is for one of the routes the media cookie
 	// opens (the router knows them by the route it matched, not by the look of the
 	// path). Nil, the default, means the cookie opens nothing.
@@ -36,7 +37,7 @@ func New(st *store.Store) *Service {
 	// Ready before the first sign-in: made at that moment, a name nobody has would take
 	// twice as long as a wrong password, once, and say so.
 	go dummyHash()
-	return &Service{store: st, throttle: newLoginThrottle()}
+	return &Service{store: st, throttle: newLoginThrottle(), who: newWho()}
 }
 
 // PasswordCost is bcrypt's work factor (2^12 rounds, ~250 ms on a desktop CPU). bcrypt
@@ -175,6 +176,17 @@ func (s *Service) ResolveFrom(ctx context.Context, token, ip string) (*model.Pri
 		return nil, nil
 	}
 	hash := HashToken(token)
+	// The store's count of changes is read BEFORE anything else: an answer read while a
+	// sign-out or a disabling was under way is then one from an earlier count, never used.
+	key, gen := "t\x00"+hash, s.store.SignInGeneration()
+	if k, ok := s.who.get(key, gen); ok {
+		// Remembered: the device was signed in and its user allowed a moment ago, and
+		// nothing about any user, device, profile or key has been written since. (Each
+		// request gets its own copy of the user: a handler may not change another's.)
+		u := k.user
+		s.noteSeen(ctx, k.device.ID, ip)
+		return &model.Principal{UserID: u.ID, User: &u, DeviceID: k.device.ID, IsAdmin: u.IsAdmin, Token: token}, nil
+	}
 	if d, err := s.store.GetDeviceByTokenHash(ctx, hash); err != nil {
 		return nil, err
 	} else if d != nil {
@@ -187,11 +199,8 @@ func (s *Service) ResolveFrom(ctx context.Context, token, ip string) (*model.Pri
 			_ = s.store.DeleteDevice(ctx, d.ID)
 			return nil, nil
 		}
-		// The note of when the device was last seen is not what the request came for: a
-		// failure to write it is said, and the request goes on.
-		if err := s.store.TouchDevice(ctx, d.ID, ip); err != nil && ctx.Err() == nil {
-			slog.Warn("auth: when the device was last seen could not be written", "device", d.ID, "err", err)
-		}
+		s.noteSeen(ctx, d.ID, ip)
+		s.who.put(key, gen, known{device: *d, user: *u})
 		return &model.Principal{UserID: u.ID, User: u, DeviceID: d.ID, IsAdmin: u.IsAdmin, Token: token}, nil
 	}
 	if k, err := s.store.GetAPIKeyByHash(ctx, hash); err != nil {
@@ -347,6 +356,30 @@ const ProfileGoneHeader = "X-Roxy-Profile-Gone"
 // deleted profile went on showing its name while reading and writing the default
 // profile's watch state. Only where anyProfile is set does it still mean the default.
 func (s *Service) resolveScope(ctx context.Context, userID, requested string, anyProfile bool) (string, error) {
+	// Remembered like who the token is (who.go), and forgotten with it: a profile
+	// removed or made on another device is a write the store counts.
+	key, gen := "p\x00"+userID+"\x00"+requested, s.store.SignInGeneration()
+	if anyProfile {
+		key += "\x00any"
+	}
+	if k, ok := s.who.get(key, gen); ok {
+		if k.gone {
+			return "", ErrProfileGone
+		}
+		return k.scope, nil
+	}
+	scope, err := s.readScope(ctx, userID, requested, anyProfile)
+	switch {
+	case err == nil:
+		s.who.put(key, gen, known{scope: scope})
+	case errors.Is(err, ErrProfileGone):
+		s.who.put(key, gen, known{gone: true})
+	}
+	return scope, err
+}
+
+// readScope is resolveScope asked of the database.
+func (s *Service) readScope(ctx context.Context, userID, requested string, anyProfile bool) (string, error) {
 	if requested != "" {
 		p, err := s.store.GetProfile(ctx, requested)
 		if err != nil {
@@ -422,7 +455,7 @@ func (s *Service) Middleware(required bool) func(http.Handler) http.Handler {
 				}
 				if mt != "" {
 					if src, uid, dev, err := s.verifyMediaToken(r.Context(), mt); err == nil && mediaPathFor(r.URL.Path, src) {
-						if u, err := s.store.GetUser(r.Context(), uid); err == nil && u != nil && !u.IsDisabled {
+						if u, err := s.deviceUser(r.Context(), uid, dev); err == nil && u != nil && !u.IsDisabled {
 							p = &model.Principal{UserID: u.ID, User: u, MediaSource: src, MediaDevice: dev}
 						}
 					}
@@ -434,7 +467,7 @@ func (s *Service) Middleware(required bool) func(http.Handler) http.Handler {
 			if p == nil && (r.Method == http.MethodGet || r.Method == http.MethodHead) && s.CookieRoute != nil {
 				if c, err := r.Cookie(MediaCookie); err == nil && c.Value != "" && s.CookieRoute(r) {
 					if uid, dev, err := s.verifyMediaCookie(r.Context(), c.Value); err == nil {
-						if u, err := s.store.GetUser(r.Context(), uid); err == nil && u != nil && !u.IsDisabled {
+						if u, err := s.deviceUser(r.Context(), uid, dev); err == nil && u != nil && !u.IsDisabled {
 							p = &model.Principal{UserID: u.ID, User: u, MediaDevice: dev, MediaCookie: true}
 						}
 					}

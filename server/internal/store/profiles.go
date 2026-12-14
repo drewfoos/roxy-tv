@@ -68,12 +68,16 @@ func (s *Store) DefaultProfileID(ctx context.Context, userID string) (string, er
 	if err != nil {
 		return "", err
 	}
+	// (Counted here and not at every call: this is asked at every sign-in that is not
+	// remembered, and writes only for a login that has no profile yet.)
+	defer s.signInsChanged()
 	return p.ID, tx.Commit()
 }
 
 // CreateProfile adds a profile to a login. The count and the insert share a transaction
 // so two concurrent creates can neither pass the limit nor both become the default.
 func (s *Store) CreateProfile(ctx context.Context, userID, name, avatarURL, avatarName string) (*model.Profile, error) {
+	defer s.signInsChanged()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -103,6 +107,7 @@ func insertProfile(ctx context.Context, tx *sql.Tx, userID, name, avatarURL, ava
 // UpdateProfile changes the name and/or avatar source; an empty avatarURL keeps the
 // current one, "-" clears it.
 func (s *Store) UpdateProfile(ctx context.Context, id, name, avatarURL, avatarName string) error {
+	defer s.signInsChanged()
 	if name != "" {
 		if _, err := s.db.ExecContext(ctx, `UPDATE profiles SET name = ? WHERE id = ?`, name, id); err != nil {
 			return err
@@ -124,6 +129,7 @@ func (s *Store) UpdateProfile(ctx context.Context, id, name, avatarURL, avatarNa
 // still the picture the profile has chosen (checked in the same statement). False when it
 // is not: a newer choice came in while this one was downloading.
 func (s *Store) SetProfileAvatarPath(ctx context.Context, id, url, path string) (bool, error) {
+	defer s.signInsChanged()
 	res, err := s.db.ExecContext(ctx, `UPDATE profiles SET avatar_path = ? WHERE id = ? AND avatar_url = ?`, path, id, url)
 	if err != nil {
 		return false, err
@@ -137,6 +143,7 @@ func (s *Store) SetProfileAvatarPath(ctx context.Context, id, url, path string) 
 // share a transaction: two concurrent deletes on a two-profile login could otherwise each
 // count two and delete both.
 func (s *Store) DeleteProfile(ctx context.Context, id string) error {
+	defer s.signInsChanged()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

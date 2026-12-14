@@ -9,6 +9,9 @@ import (
 // cost today: a change that adds a statement to every request, or brings back one that
 // was taken out, fails here and has to say so. (Lower a ceiling when a route gets
 // cheaper; raise one only with the reason beside it.)
+//
+// Until 2026-12-14 every figure here was four higher: the device by its token, its user,
+// a write of when it was last seen and the profile, asked at every request (auth/who.go).
 func TestStatementsPerRequest(t *testing.T) {
 	w := browseWorld(t)
 	id := w.songIDs()
@@ -34,22 +37,22 @@ func TestStatementsPerRequest(t *testing.T) {
 		body         any
 		ceiling      int64
 	}{
-		{"GET", "/v1/auth/me", nil, 6},
-		{"GET", "/v1/music/version", nil, 6},
-		{"GET", "/v1/music", nil, 20},
-		{"GET", "/v1/music/tracks?limit=100", nil, 9},
-		{"GET", "/v1/music/albums", nil, 10},
-		{"GET", "/v1/music/albums/" + albums.Albums[0].ID, nil, 11},
-		{"GET", "/v1/music/artists/" + albums.Albums[0].ArtistID, nil, 14},
-		{"GET", "/v1/music/genres", nil, 5},
-		{"GET", "/v1/music/playlists", nil, 5},
-		{"GET", "/v1/music/tracks/" + id["Apple"], nil, 7},
-		{"GET", "/v1/music/search?q=apple", nil, 13},
-		{"GET", "/v1/items", nil, 7},
-		{"GET", "/v1/home", nil, 13},
-		{"GET", "/v1/me/resume", nil, 5},
-		{"POST", "/v1/music/tracks/" + id["Apple"] + "/played", map[string]any{"at": time.Now().Unix()}, 12},
-		{"POST", "/v1/music/favorites/track/" + id["Apple"], nil, 7},
+		{"GET", "/v1/auth/me", nil, 2},
+		{"GET", "/v1/music/version", nil, 2},
+		{"GET", "/v1/music", nil, 16},
+		{"GET", "/v1/music/tracks?limit=100", nil, 5},
+		{"GET", "/v1/music/albums", nil, 6},
+		{"GET", "/v1/music/albums/" + albums.Albums[0].ID, nil, 7},
+		{"GET", "/v1/music/artists/" + albums.Albums[0].ArtistID, nil, 10},
+		{"GET", "/v1/music/genres", nil, 1},
+		{"GET", "/v1/music/playlists", nil, 1},
+		{"GET", "/v1/music/tracks/" + id["Apple"], nil, 3},
+		{"GET", "/v1/music/search?q=apple", nil, 9},
+		{"GET", "/v1/items", nil, 3},
+		{"GET", "/v1/home", nil, 9},
+		{"GET", "/v1/me/resume", nil, 1},
+		{"POST", "/v1/music/tracks/" + id["Apple"] + "/played", map[string]any{"at": time.Now().Unix()}, 8},
+		{"POST", "/v1/music/favorites/track/" + id["Apple"], nil, 3},
 	} {
 		got := count(r.method, r.path, r.body)
 		t.Logf("%-4s %-52s %3d statements (ceiling %d)", r.method, r.path, got, r.ceiling)

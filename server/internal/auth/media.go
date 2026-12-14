@@ -113,7 +113,7 @@ func (s *Service) verifyMediaToken(ctx context.Context, tok string) (sourceID, u
 	}
 	// The device that asked must still be signed in, and for the token's user (logout,
 	// Device Management's sign out and a password change all end its streams too).
-	if ok, err := s.store.DeviceSignedIn(ctx, parts[1], parts[2]); err != nil || !ok {
+	if u, err := s.deviceUser(ctx, parts[1], parts[2]); err != nil || u == nil {
 		return "", "", "", errBadMediaToken
 	}
 	return parts[0], parts[1], parts[2], nil

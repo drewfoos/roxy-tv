@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"modernc.org/sqlite"
@@ -26,6 +27,8 @@ type Store struct {
 	db    *sql.DB
 	path  string         // the database's file
 	watch *dbwatch.Watch // times every statement and transaction (watch.go)
+
+	signIns atomic.Uint64 // changes to users, devices, profiles and API keys (signins.go)
 
 	genreMu sync.Mutex
 	genres  *musicGenreList // the music's genres as last worked out (music.go: musicGenres)
