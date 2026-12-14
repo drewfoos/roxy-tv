@@ -25,11 +25,16 @@ func (s *Store) LibraryInfos(ctx context.Context) ([]LibraryInfo, error) {
 	out := make([]LibraryInfo, 0, len(libs))
 	for _, l := range libs {
 		li := LibraryInfo{Library: l}
-		_ = s.db.QueryRowContext(ctx, `SELECT
+		// (A count that could not be read used to be shown as 0: a library that looked empty.)
+		if err := s.db.QueryRowContext(ctx, `SELECT
 			COALESCE(SUM(type = 'series'), 0), COALESCE(SUM(type = 'movie' AND is_virtual = 0), 0)
-			FROM items WHERE library_id = ?`, l.ID).Scan(&li.Series, &li.Movies)
-		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM media_parts mp JOIN media_sources ms ON ms.id = mp.source_id
-			JOIN items i ON i.id = ms.item_id WHERE i.library_id = ?`, l.ID).Scan(&li.Files)
+			FROM items WHERE library_id = ?`, l.ID).Scan(&li.Series, &li.Movies); err != nil {
+			return nil, err
+		}
+		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM media_parts mp JOIN media_sources ms ON ms.id = mp.source_id
+			JOIN items i ON i.id = ms.item_id WHERE i.library_id = ?`, l.ID).Scan(&li.Files); err != nil {
+			return nil, err
+		}
 		out = append(out, li)
 	}
 	return out, nil

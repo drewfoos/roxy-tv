@@ -107,7 +107,9 @@ func (s *Store) migrate(ctx context.Context, last string) error {
 		}
 		applied[v] = true
 	}
-	rows.Close()
+	if err := endRows(rows); err != nil {
+		return err
+	}
 
 	entries, err := fs.ReadDir(migrationFS, "migrations")
 	if err != nil {

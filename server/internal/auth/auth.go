@@ -187,7 +187,11 @@ func (s *Service) ResolveFrom(ctx context.Context, token, ip string) (*model.Pri
 			_ = s.store.DeleteDevice(ctx, d.ID)
 			return nil, nil
 		}
-		s.store.TouchDevice(ctx, d.ID, ip)
+		// The note of when the device was last seen is not what the request came for: a
+		// failure to write it is said, and the request goes on.
+		if err := s.store.TouchDevice(ctx, d.ID, ip); err != nil && ctx.Err() == nil {
+			slog.Warn("auth: when the device was last seen could not be written", "device", d.ID, "err", err)
+		}
 		return &model.Principal{UserID: u.ID, User: u, DeviceID: d.ID, IsAdmin: u.IsAdmin, Token: token}, nil
 	}
 	if k, err := s.store.GetAPIKeyByHash(ctx, hash); err != nil {

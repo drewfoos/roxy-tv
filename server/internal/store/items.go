@@ -156,7 +156,9 @@ func (s *Store) fillItemExtras(ctx context.Context, items []model.Item) error {
 				items[i].ProviderIDs[p] = v
 			}
 		}
-		rows.Close()
+		if err := endRows(rows); err != nil {
+			return err
+		}
 
 		rows, err = s.db.QueryContext(ctx, `SELECT item_id, type, fetched_at FROM item_images WHERE item_id IN (`+ph+`)`, args...)
 		if err != nil {
@@ -175,7 +177,9 @@ func (s *Store) fillItemExtras(ctx context.Context, items []model.Item) error {
 				items[i].Images[t] = ImageURLAt(id, t, fetched)
 			}
 		}
-		rows.Close()
+		if err := endRows(rows); err != nil {
+			return err
+		}
 
 		rows, err = s.db.QueryContext(ctx, `SELECT DISTINCT item_id FROM media_sources WHERE item_id IN (`+ph+`)`, args...)
 		if err != nil {
@@ -191,7 +195,9 @@ func (s *Store) fillItemExtras(ctx context.Context, items []model.Item) error {
 				items[i].HasMedia = true
 			}
 		}
-		rows.Close()
+		if err := endRows(rows); err != nil {
+			return err
+		}
 	}
 	// An extra with a file and no picture (no provider has one of a trailer, an opening, a
 	// short) offers a thumb anyway: asked for, it is made from a frame of the file
@@ -496,7 +502,9 @@ func (s *Store) DeleteVirtualChildren(ctx context.Context, seriesID string, keep
 			drop = append(drop, id)
 		}
 	}
-	rows.Close()
+	if err := endRows(rows); err != nil {
+		return 0, err
+	}
 	for _, id := range drop {
 		if _, err := s.db.ExecContext(ctx, `DELETE FROM items WHERE id = ? AND is_virtual = 1 AND NOT EXISTS (SELECT 1 FROM items c WHERE c.parent_id = items.id AND c.is_virtual = 0)`, id); err != nil {
 			return 0, err

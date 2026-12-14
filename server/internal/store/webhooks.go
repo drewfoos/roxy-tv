@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"context"
+	"fmt"
 	"strings"
 )
 
@@ -24,7 +25,9 @@ func (s *Store) AddWebhookEvent(ctx context.Context, e WebhookEvent) error {
 		return err
 	}
 	// Keep the table small: the last 500 are plenty for debugging a deploy.
-	_, _ = s.db.ExecContext(ctx, `DELETE FROM webhook_events WHERE id NOT IN (SELECT id FROM webhook_events ORDER BY id DESC LIMIT 500)`)
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM webhook_events WHERE id NOT IN (SELECT id FROM webhook_events ORDER BY id DESC LIMIT 500)`); err != nil {
+		return fmt.Errorf("the event is written down, the older ones could not be cleared: %w", err)
+	}
 	return nil
 }
 
@@ -68,7 +71,9 @@ func (s *Store) DeleteSourcesUnder(ctx context.Context, dir string) (int, error)
 		}
 		ids = append(ids, id)
 	}
-	rows.Close()
+	if err := endRows(rows); err != nil {
+		return 0, err
+	}
 	for _, id := range ids {
 		if err := s.DeleteSource(ctx, id); err != nil {
 			return 0, err
