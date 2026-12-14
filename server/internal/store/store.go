@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"os"
 	"regexp"
 	"sort"
 	"strings"
@@ -30,6 +31,7 @@ type Store struct {
 
 	signIns atomic.Uint64 // changes to users, devices, profiles and API keys (signins.go)
 	stats   statistics    // when the planner's statistics were gathered (statistics.go)
+	stmts   *statements   // the statements kept prepared (prepared.go)
 
 	genreMu sync.Mutex
 	genres  *musicGenreList // the music's genres as last worked out (music.go: musicGenres)
@@ -61,6 +63,15 @@ func openUpTo(path, last string) (*Store, error) {
 		return nil, err
 	}
 	s.statisticsAtStart(migrated > 0)
+	// From here on a statement that is run again is kept prepared (prepared.go): not
+	// before, the migrations and the first statistics change what a plan would be made for.
+	// ROXY_DB_PREPARED=0 turns it off: every statement is then handed over as text, as it
+	// was before 2026-12-14 (the way back without another build, and the "before" of a
+	// measurement).
+	if os.Getenv("ROXY_DB_PREPARED") != "0" {
+		s.stmts = newStatements(db)
+		statementsOf.Store(db, s.stmts)
+	}
 	// The counting starts here: the migrations' files are not what the running server does.
 	watch.Reset()
 	return s, nil
@@ -69,6 +80,8 @@ func openUpTo(path, last string) (*Store, error) {
 // Close closes the database. (It used to let SQLite look at the tables once more first,
 // PRAGMA optimize: a short look that would now write over the full one. statistics.go.)
 func (s *Store) Close() error {
+	statementsOf.Delete(s.db)
+	s.stmts.close()
 	return s.db.Close()
 }
 

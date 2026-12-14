@@ -49,6 +49,11 @@ function Figures({ d }: { d: DatabaseInfo }) {
           {d.transactions.count > 0 ? `${countText(d.transactions.count)}, the longest open ${msText(d.transactions.maxMs)}` : 'None yet'}
         </Fact>
         <Fact name="Planner statistics">{d.statistics?.gatheredAt ? `Gathered ${sinceText(d.statistics.gatheredAt)} ago` : 'Not gathered yet'}</Fact>
+        {d.prepared && (
+          <Fact name="Statements kept prepared">
+            {d.prepared.on ? `${countText(d.prepared.kept)}, run ${countText(d.prepared.reused)} times without being read again` : 'Turned off (ROXY_DB_PREPARED=0)'}
+          </Fact>
+        )}
         <Fact name="Statement texts kept">{countText(d.texts)}</Fact>
       </dl>
 

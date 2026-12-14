@@ -267,6 +267,8 @@ export interface DatabaseInfo {
   transactions: { count: number; totalMs: number; maxMs: number }
   /** When the query planner's statistics were last gathered in full (ISO); "" for never. */
   statistics: { gatheredAt: string }
+  /** Statements run again are prepared once and kept: how many, and how often one was reused. */
+  prepared?: { on: boolean; kept: number; prepared: number; reused: number; evicted: number; failed?: number }
   /** From how long a statement counts as slow. */
   slowFromMs: number
   bucketsMs: number[]

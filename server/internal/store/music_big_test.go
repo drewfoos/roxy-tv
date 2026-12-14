@@ -21,7 +21,7 @@ func bigMusic(t *testing.T, songs, lists, entries int) (*Store, context.Context,
 }
 
 // bigMusicInto is bigMusic's library put into st (the mixed load fills a file it keeps).
-func bigMusicInto(t *testing.T, st *Store, ctx context.Context, songs, lists, entries int) []string {
+func bigMusicInto(t testing.TB, st *Store, ctx context.Context, songs, lists, entries int) []string {
 	t.Helper()
 	tx, err := st.DB().BeginTx(ctx, nil)
 	if err != nil {

@@ -71,6 +71,19 @@ database, cache or monitoring service.
   connection it would wait for ever for the connection the transaction holds, and the
   whole server behind it. Inside `write` and `view` every statement is run on `tx`, with
   the `ctx` the function was handed.
+- **A statement that is run again is prepared once and kept** (`store/prepared.go`), and
+  from then on only run: SQLite parses and plans a statement's text at every run, which
+  for a server's small statements is most of what they cost. The three typed functions
+  look a statement's text up there; no place that runs a statement changed. Kept are
+  reads and writes of rows only (never a PRAGMA, an ANALYZE or a change of the schema),
+  256 at most (the one used longest ago makes room), and not a statement seen once.
+  **It is never prepared on the path of the caller that runs it**: preparing asks for a
+  connection, the store has one, and a caller inside a transaction holds it. One
+  goroutine prepares what was asked for, waiting its turn like anybody; the runs after
+  that use it. Inside a transaction a kept statement is used through `tx.Stmt`, bound
+  once a transaction. SQLite plans a kept statement again by itself when the schema or
+  the statistics change. `ROXY_DB_PREPARED=0` turns all of it off (the way back without
+  another build); the Database page says how many are kept and how often one was reused.
 - **Queries**: written by hand. A list finds its page's ids first and reads the rows
   after; the plans of the queries that matter are asserted in tests (`plans_test.go`,
   `music_lists_test.go`); a few name their index with `INDEXED BY`.
@@ -120,6 +133,12 @@ database, cache or monitoring service.
 - An id list is a value an id (`placeholders(n)`), cut into parts of 500 when it can be
   long: binding it as one JSON value was measured slower for one id and walked whole
   tables for many (stage 4's notes).
+- Nothing in `prepared.go` may wait for the database while a caller waits for it: no
+  `Prepare` on the path of a statement's run, and no `Stmt.Close` while the statements'
+  lock is held (a close waits for a run under way, which may wait for a connection, which
+  a transaction may hold that waits for the lock). Both were written wrong once and hung
+  the test suite; `TestStatementsAreKeptAcrossTransactionsAndNeverPreparedInsideOne` and
+  `TestKeptStatementsUnderManyCallers` are what caught them.
 - Statistics are gathered through `Store.Analyze` only; a scanner says
   `StatisticsStale()` when it changed the library and calls `MaintainStatistics` when its
   passes are over.
@@ -138,7 +157,7 @@ ones above it are in.**
 | 2 | The certain fixes the audit found | done 2026-12-14 (below) |
 | 3 | Typed SQL text and its lint | done 2026-12-14 (below) |
 | 4 | The helpers: reads, write transactions, read snapshots, column types | done 2026-12-14 (below) |
-| 5 | Statements kept prepared | not started |
+| 5 | Statements kept prepared | done 2026-12-14 (below) |
 | 6 | Bounded writes | not started |
 | 7 | One writer and four read-only connections | not started |
 | 8 | Migrations the server can undo by itself | not started |
@@ -263,7 +282,32 @@ Moved one file of the store at a time, each move leaving the tests untouched.
 - The prototype of all of this was 165 lines and ran within 4% of the store's speed (11%
   on one read whose cause was not isolated: measure the real one against the store).
 
-### Stage 5: statements kept prepared
+### Stage 5, as done
+
+Medians of five runs in a library of 5,000 songs
+(`go test ./internal/store -run XXX -bench PointReadsAndSaves -benchmem -count 5`, with
+`ROXY_DB_PREPARED=0` for the first column):
+
+| | as text | kept prepared | |
+|---|---:|---:|---:|
+| a song for a profile | 190 µs | 112 µs | 0.59x |
+| one album / one artist | 229 / 203 µs | 149 / 146 µs | 0.65x / 0.72x |
+| an album's songs | 451 µs | 353 µs | 0.78x |
+| one item | 77 µs | 30 µs | 0.39x |
+| the two counters; a setting | 8.7; 8.3 µs | 4.7; 4.6 µs | 0.55x |
+| a place in a film written | 44 µs | 10.5 µs | 0.24x |
+| a song saved (new; again) | 474; 455 µs | 158; 140 µs | 0.32x |
+| an item saved again | 179 µs | 100 µs | 0.56x |
+
+Under the mixed load (one connection, whole requests, three runs each) the median write
+went from 0.67 to 0.25 ms; the reads' percentiles did not move outside the runs' spread
+(p50 62 and 56 ms, p95 796 and 925 ms): what a request waits for there is still the
+long statements ahead of it on the one connection (stages 6 and 7).
+
+An id list stays a value an id (stage 4's notes), so a statement with a list has a text
+a length: the lengths that come again (one id, a page of 100) are each kept.
+
+### Stage 5 as planned: statements kept prepared
 
 The largest gain per statement found: a point read 133 to 39 µs, a song's whole save 465
 to 127 µs, 5,000 saves 2.31 to 0.64 s.
@@ -343,6 +387,9 @@ Measured under a mixed load at 100,000 songs: reads p95 381 to 73 ms, writes p95
   `ROXY_BIG_MUSIC=1 go test ./internal/store -run BigMusicLibrary -v`.
 - The video pages at 29,000 items, each question timed and its statements counted:
   `ROXY_BIG_VIDEO=1 go test ./internal/store -run BigVideoLibrary -v`.
+- The small reads and saves one at a time, with and without kept statements:
+  `go test ./internal/store -run XXX -bench PointReadsAndSaves -benchmem -count 5`
+  (`ROXY_DB_PREPARED=0` in front for "without").
 - **The mixed load**: many callers at once on 100,000 songs (8 browsing clients, two
   players, favourites, a scan saving 200 songs a second, a loudness pass), with the
   percentiles of every kind of request, the waits for the connection and the costliest
