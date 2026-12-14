@@ -234,9 +234,9 @@ func TestRealWaveform(t *testing.T) {
 // The reading's time starts when its turn has come; running out of it is not "the file
 // gives nothing" (that is remembered for hours); a file longer than it says is drawn whole.
 func TestWaveTimeAndLongFiles(t *testing.T) {
-	old := waveLimit
-	waveLimit = 150 * time.Millisecond
-	defer func() { waveLimit = old }()
+	old := WaveLimit
+	WaveLimit = 150 * time.Millisecond
+	defer func() { WaveLimit = old }()
 	slow := true
 	reads := 0
 	w := NewWavesWith(t.TempDir(), func(ctx context.Context, path string, bucket int) ([]float64, error) {
@@ -247,6 +247,8 @@ func TestWaveTimeAndLongFiles(t *testing.T) {
 		}
 		return []float64{-10, -20, -30}, nil
 	})
+	at := time.Now()
+	w.slow.now = func() time.Time { return at }
 	// Both places taken for most of the limit: the next song's own reading still has all of it.
 	w.sem <- struct{}{}
 	w.sem <- struct{}{}
@@ -255,20 +257,76 @@ func TestWaveTimeAndLongFiles(t *testing.T) {
 		<-w.sem
 	}()
 	start := time.Now()
-	if _, err := w.Of(context.Background(), "s1", "/f", 1, 1, 1000); err == nil {
-		t.Fatal("a reading that ran out of time gave a shape")
+	// Out of time is "not now", not "this song has no shape".
+	if _, err := w.Of(context.Background(), "s1", "/f", 1, 1, 1000); !errors.Is(err, ErrWaveBusy) {
+		t.Fatalf("a reading that ran out of time: %v, want ErrWaveBusy", err)
 	}
 	if took := time.Since(start); took < 240*time.Millisecond {
 		t.Errorf("the reading had %v in all: its own time began before its turn", took)
 	}
 	<-w.sem
-	// It ran out of time: that is not remembered, and the next look reads the file.
+	// It is left alone for a while (it cost its two minutes again at every look at the
+	// song), and that while is not the hours of a file that gave nothing.
 	slow = false
-	if out, err := w.Of(context.Background(), "s1", "/f", 1, 1, 1000); err != nil || len(out) != WaveBuckets {
-		t.Errorf("after a reading that ran out of time: %v, %d levels", err, len(out))
+	if _, err := w.Of(context.Background(), "s1", "/f", 1, 1, 1000); !errors.Is(err, ErrWaveBusy) || reads != 1 {
+		t.Errorf("the look right after a reading that ran out of time: %v, %d readings (want ErrWaveBusy, and 1)", err, reads)
 	}
-	if reads != 2 {
-		t.Errorf("reads: %d", reads)
+	at = at.Add(rememberSlowWaves + time.Minute)
+	if out, err := w.Of(context.Background(), "s1", "/f", 1, 1, 1000); err != nil || len(out) != WaveBuckets || reads != 2 {
+		t.Errorf("half an hour after a reading that ran out of time: %v, %d levels, %d readings", err, len(out), reads)
+	}
+
+	// A wait for a turn that never comes is "not now" too, and nothing is remembered of
+	// it: the file was not read at all.
+	w.sem <- struct{}{}
+	w.sem <- struct{}{}
+	if _, err := w.Of(context.Background(), "s2", "/g", 1, 1, 1000); !errors.Is(err, ErrWaveBusy) || reads != 2 {
+		t.Errorf("no turn within the limit: %v, %d readings", err, reads)
+	}
+	<-w.sem
+	<-w.sem
+	if out, err := w.Of(context.Background(), "s2", "/g", 1, 1, 1000); err != nil || len(out) != WaveBuckets || reads != 3 {
+		t.Errorf("the look after a wait that ran out: %v, %d levels, %d readings", err, len(out), reads)
+	}
+}
+
+// A file far longer than it says gives more levels than were reckoned: they are brought
+// together two by two as the reading goes on. The readings after that went in one each
+// beside levels of two and four, and a shape made by spreading the levels evenly had its
+// time bent: the loud last third of a file was drawn from a quarter of the way along.
+func TestALongFilesShapeKeepsItsTime(t *testing.T) {
+	var run levelRun
+	total := levelRunMax * 3
+	for i := 0; i < total; i++ {
+		v := -40.0
+		if i >= total*2/3 {
+			v = -6 // the loud last third
+		}
+		run.add(v)
+	}
+	levels := run.done()
+	if len(levels) >= levelRunMax || len(levels) < levelRunMax/4 {
+		t.Fatalf("%d levels kept of %d readings (at most %d are)", len(levels), total, levelRunMax)
+	}
+	shape := shapeWave(levels, WaveBuckets)
+	loudFrom := -1
+	for i, v := range shape {
+		if v > 200 {
+			loudFrom = i
+			break
+		}
+	}
+	want := WaveBuckets * 2 / 3
+	if loudFrom < want-WaveBuckets/50 || loudFrom > want+WaveBuckets/50 {
+		t.Errorf("the loud last third is drawn from %d of %d along the bar, want about %d", loudFrom, WaveBuckets, want)
+	}
+	// A last level of fewer readings than the others is still there.
+	var short levelRun
+	for i := 0; i < levelRunMax+3; i++ {
+		short.add(-10)
+	}
+	if got := short.done(); len(got) != levelRunMax/2+2 {
+		t.Errorf("%d levels of %d readings, want %d (two readings each after the halving, and one of one)", len(got), levelRunMax+3, levelRunMax/2+2)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"compress/flate"
 	"encoding/binary"
 	"encoding/json"
+	"github.com/roxy-media/roxy/server/internal/music"
 	"github.com/roxy-media/roxy/server/internal/store"
 	"io"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // What an audit of the music API found (2026-12-13), each as the request that showed it.
@@ -686,5 +688,83 @@ func TestMusicRefusalsHaveACode(t *testing.T) {
 	w.get("/v1/music/tracks?sort=random&seed=77", w.aliceTok, 200, &list)
 	if list.Seed != 77 {
 		t.Errorf("a seed of 77 is said back as %d", list.Seed)
+	}
+}
+
+// A song's shape that cannot be made now (its reading ran out of time, or no reading got
+// its turn) is "not now", with when to ask again, and not "this song has no shape"; and a
+// reading that ran out of time is not started again at the next look.
+func TestMusicWaveformNotNowIsNotNoShape(t *testing.T) {
+	old := music.WaveLimit
+	music.WaveLimit = 200 * time.Millisecond
+	t.Cleanup(func() { music.WaveLimit = old })
+	w := browseWorld(t)
+	id := w.songIDs()
+	song := filepath.Join(w.root, "Ann", "Red", "01 - Apple.mp3")
+	for name, body := range map[string]string{".wave": "frame:0 pts:0\nlavfi.astats.Overall.RMS_level=-6.000000\n", ".slowwave": ""} {
+		if err := os.WriteFile(song+name, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runs := func() int {
+		b, _ := os.ReadFile(filepath.Join(filepath.Dir(w.root), "ffmpeg.calls"))
+		return strings.Count(string(b), "\n")
+	}
+	path := "/v1/music/tracks/" + id["Apple"] + "/waveform"
+	rec := w.do("GET", path, w.aliceTok, nil)
+	if rec.Code != 503 || rec.Header().Get("Retry-After") == "" || !strings.Contains(rec.Body.String(), `"code":"waveform_busy"`) {
+		t.Fatalf("a reading that ran out of time: %d (Retry-After %q) %s", rec.Code, rec.Header().Get("Retry-After"), rec.Body.String())
+	}
+	before := runs()
+	os.Remove(song + ".slowwave")
+	if rec := w.do("GET", path, w.aliceTok, nil); rec.Code != 503 || runs() != before {
+		t.Errorf("the look right after: %d, %d more readings started", rec.Code, runs()-before)
+	}
+	// A file that gives no shape is still "no shape".
+	if rec := w.do("GET", "/v1/music/tracks/"+id["Berry"]+"/waveform", w.aliceTok, nil); rec.Code != 404 {
+		t.Errorf("a file that gives no shape: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// A converted copy is known by the file it was made from as that file is now. It went by
+// what the library last read of the file: a file replaced since was converted and kept
+// under the old file's name (or the old copy was sent for it), and a player that held
+// part of the old copy and asked for the rest of "the same" was given a range of other
+// bytes.
+func TestMusicConvertedCopyGoesByTheFileAsItIs(t *testing.T) {
+	w := browseWorld(t)
+	id := w.songIDs()
+	song := filepath.Join(w.root, "Ann", "Red", "01 - Apple.mp3")
+	path := "/v1/music/tracks/" + id["Apple"] + "/stream?format=opus"
+	runs := func() int {
+		b, _ := os.ReadFile(filepath.Join(filepath.Dir(w.root), "ffmpeg.calls"))
+		return strings.Count(string(b), "\n")
+	}
+	first := w.do("GET", path, w.aliceTok, nil)
+	etag := first.Header().Get("ETag")
+	if first.Code != 200 || etag == "" {
+		t.Fatalf("the first conversion: %d, ETag %q", first.Code, etag)
+	}
+	made := runs()
+	if again := w.do("GET", path, w.aliceTok, nil); again.Header().Get("ETag") != etag || runs() != made {
+		t.Fatalf("the same file asked for again: ETag %q (was %q), %d more conversions", again.Header().Get("ETag"), etag, runs()-made)
+	}
+	// The file is replaced; the library has not looked at the folder since.
+	if err := os.WriteFile(song, []byte("another recording of the song, longer than the one before"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(song, later, later); err != nil {
+		t.Fatal(err)
+	}
+	rest := w.do("GET", path, w.aliceTok, nil, func(r *http.Request) {
+		r.Header.Set("Range", "bytes=4-")
+		r.Header.Set("If-Range", etag)
+	})
+	if rest.Code != 200 || rest.Header().Get("ETag") == etag || rest.Header().Get("ETag") == "" {
+		t.Errorf("the rest of the old copy, asked of the new file: %d, ETag %q (the old copy's was %q); want the whole of another copy", rest.Code, rest.Header().Get("ETag"), etag)
+	}
+	if runs() != made+1 {
+		t.Errorf("the replaced file was converted %d times, want once", runs()-made)
 	}
 }

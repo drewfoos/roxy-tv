@@ -491,7 +491,13 @@ func (s *Server) musicWaveform(w http.ResponseWriter, r *http.Request) {
 	}
 	levels, err := s.musicWaves.Of(r.Context(), t.ID, real, st.Size(), st.ModTime().Unix(), t.DurationMs)
 	if err != nil {
-		if r.Context().Err() == nil {
+		switch {
+		case r.Context().Err() != nil:
+		case errors.Is(err, music.ErrWaveBusy):
+			// Not "this song has no shape": there is none now, and may be one later.
+			w.Header().Set("Retry-After", "60")
+			writeErrorCode(w, http.StatusServiceUnavailable, "waveform_busy", "the song's shape cannot be made right now; try again in a while")
+		default:
 			writeError(w, 404, "no shape for this song")
 		}
 		return
@@ -579,7 +585,15 @@ func (s *Server) sendSong(w http.ResponseWriter, r *http.Request, download bool)
 		if !ok {
 			return
 		}
-		converted, err := s.musicTC.File(r.Context(), songClient(r), music.Source{TrackID: t.ID, Path: path, Size: t.Size, Mtime: t.Mtime, SampleRate: t.SampleRate, Channels: t.Channels}, f)
+		// The file as it is now, not as the library last read it. Until the next look at
+		// the folders a replaced file was converted and kept under the old file's name
+		// (or the old file's copy was sent for it), and a player holding part of the old
+		// copy asked for the rest of "the same" and was given a range of other bytes.
+		src := music.Source{TrackID: t.ID, Path: path, Size: t.Size, Mtime: t.Mtime, SampleRate: t.SampleRate, Channels: t.Channels}
+		if fi, serr := os.Stat(path); serr == nil {
+			src.Size, src.Mtime = fi.Size(), fi.ModTime().UnixNano()
+		}
+		converted, err := s.musicTC.File(r.Context(), songClient(r), src, f)
 		if err != nil {
 			if r.Context().Err() != nil {
 				return // the player left; a conversion that had begun goes on for the next request
@@ -607,7 +621,7 @@ func (s *Server) sendSong(w http.ResponseWriter, r *http.Request, download bool)
 		if file, err = os.Open(converted); err != nil {
 			// Taken out of the cache in the moment between being handed over and being
 			// opened: asked for once more (it is made again, or found again).
-			if again, aerr := s.musicTC.File(r.Context(), songClient(r), music.Source{TrackID: t.ID, Path: path, Size: t.Size, Mtime: t.Mtime, SampleRate: t.SampleRate, Channels: t.Channels}, f); aerr == nil {
+			if again, aerr := s.musicTC.File(r.Context(), songClient(r), src, f); aerr == nil {
 				converted = again
 				file, err = os.Open(converted)
 			}
@@ -623,7 +637,7 @@ func (s *Server) sendSong(w http.ResponseWriter, r *http.Request, download bool)
 		// with every request, and a player that asked for the rest of a song it had half
 		// of was sent the whole song again.
 		validator = strings.TrimSuffix(filepath.Base(converted), filepath.Ext(converted))
-		changed = time.Unix(0, t.Mtime)
+		changed = time.Unix(0, src.Mtime)
 	} else {
 		// The song's own file: opened and then checked, so that what is sent is what was
 		// checked (see safefs.OpenMedia).
