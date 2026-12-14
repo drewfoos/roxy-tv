@@ -31,6 +31,15 @@ jobs:
       - run: | # the runner has a C compiler, which -race needs
           set -o pipefail
           go test -race ./... 2>&1 | tee "$RUNNER_TEMP/test.log"
+      # The suites that reach the database once more with read-only connections beside
+      # the one that writes (ROXY_DB_READERS, docs/DATABASE.md stage 7). They are off by
+      # default, so nothing above ran a statement through one.
+      - name: With read-only connections (ROXY_DB_READERS=4)
+        run: |
+          set -o pipefail
+          go test -race -count=1 ./internal/store ./internal/api ./internal/music ./internal/library ./internal/auth 2>&1 | tee -a "$RUNNER_TEMP/test.log"
+        env:
+          ROXY_DB_READERS: "4"
       # The failing lines as annotations: the public API serves those without a login,
       # unlike the job's log (so they can be read where there is no GitHub token). When a
       # package ran out of time, the test it was in is named too ("running tests:" and

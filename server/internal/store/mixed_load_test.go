@@ -79,6 +79,13 @@ func copyFile(t *testing.T, from, to string) {
 	if _, err := io.Copy(out, in); err != nil {
 		t.Fatal(err)
 	}
+	// On the disk before the clock starts: on a slow one (3 MB a second) the copy was
+	// still being written out for the whole run, and the first write that asked the disk
+	// to make the database's file safe waited for all 64 MB of it: 23 s, with every
+	// request behind it. That measured the copying, not the server.
+	if err := out.Sync(); err != nil {
+		t.Fatal(err)
+	}
 	if err := out.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -96,6 +103,12 @@ func TestMixedWorkload(t *testing.T) {
 	dir := t.TempDir()
 	base := filepath.Join(dir, "base.db")
 	signInEach := os.Getenv("ROXY_MIXED_SIGNIN") == "each"
+	// ROXY_MIXED_LOG_MB: the size past which the write-ahead log is emptied on purpose
+	// (32 MB in the server), to see emptyings and what they hold back in a short run.
+	if mb := envInt("ROXY_MIXED_LOG_MB", 0); mb > 0 {
+		during(t, &walEmptiedPast, int64(mb)<<20)
+		during(t, &walLookedAtEvery, time.Second)
+	}
 	// ROXY_MIXED_BASE: a library made by an earlier run, kept for the next.
 	made := false
 	if kept := os.Getenv("ROXY_MIXED_BASE"); kept != "" {
@@ -422,6 +435,7 @@ func TestMixedWorkload(t *testing.T) {
 		}
 		pool := st.db.Stats()
 		seen := st.watch.Snapshot()
+		rd := st.readersInfo()
 
 		classes := make([]string, 0, len(l.d))
 		for c := range l.d {
@@ -452,6 +466,10 @@ func TestMixedWorkload(t *testing.T) {
 		t.Logf("errors %d (%v); cpu %.1fs over %.1fs; heap in use %d MB; rss %d MB; wal max %d MB", failed.Load(), firstErr.Load(), cpu.Seconds(), ran.Seconds()+2, m.HeapInuse>>20, rss, walMax.Load()>>20)
 		t.Logf("the connection: %d waits, %v waited in all; %d statements, %d failed; %d transactions, the longest open %v",
 			pool.WaitCount, pool.WaitDuration.Round(time.Millisecond), seen.Statements, seen.Errors, seen.Tx, seen.TxMax.Round(time.Millisecond))
+		if rd.Readers > 0 {
+			t.Logf("the %d read-only connections: %d waits, %v waited in all; the log emptied %d times (given up %d), last at %d MB with reads held %v",
+				rd.Readers, rd.Waits, rd.Waited.Round(time.Millisecond), rd.Emptied, rd.GaveUp, rd.LastBytes>>20, rd.LastPaused.Round(time.Millisecond))
+		}
 		for i, s := range seen.Stats {
 			if i == 8 {
 				break

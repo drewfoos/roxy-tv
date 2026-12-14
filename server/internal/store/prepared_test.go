@@ -10,12 +10,35 @@ import (
 	"time"
 )
 
+// keptOn is the statements kept prepared, on the connection that writes and on the
+// read-only ones together: these tests hold whichever side a statement goes to (the
+// suite is run with ROXY_DB_READERS set as well).
+func keptOn(st *Store) StatementsKept {
+	n := st.stmts.counts()
+	if st.rd != nil {
+		r := st.rd.stmts.counts()
+		n.Kept, n.Prepared, n.Reused, n.Evicted, n.Failed = n.Kept+r.Kept, n.Prepared+r.Prepared, n.Reused+r.Reused, n.Evicted+r.Evicted, n.Failed+r.Failed
+	}
+	return n
+}
+
+// reads is the statements kept on the side a read goes to.
+func reads(st *Store) *statements {
+	if st.rd != nil {
+		return st.rd.stmts
+	}
+	return st.stmts
+}
+
 // settle waits for the statements in line to be prepared.
 func settle(t testing.TB, st *Store) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	st.stmts.settled(ctx)
+	if st.rd != nil {
+		st.rd.stmts.settled(ctx)
+	}
 	if ctx.Err() != nil {
 		t.Fatal("statements are still waiting to be prepared after ten seconds")
 	}
@@ -26,7 +49,7 @@ func settle(t testing.TB, st *Store) {
 func TestAStatementRunAgainIsKeptPrepared(t *testing.T) {
 	st, _, ctx := openTest(t)
 	settle(t, st)
-	start := st.stmts.counts()
+	start := keptOn(st)
 	const q = `SELECT COUNT(*) FROM settings WHERE key = ?`
 	count := func(key string) int {
 		t.Helper()
@@ -38,12 +61,12 @@ func TestAStatementRunAgainIsKeptPrepared(t *testing.T) {
 	}
 	count("a") // seen once: nothing is prepared for it
 	settle(t, st)
-	if got := st.stmts.counts(); got.Prepared != start.Prepared {
+	if got := keptOn(st); got.Prepared != start.Prepared {
 		t.Fatalf("a statement run once was prepared (%+v, was %+v)", got, start)
 	}
 	count("a") // run again: put in line, prepared behind this run
 	settle(t, st)
-	after := st.stmts.counts()
+	after := keptOn(st)
 	if after.Prepared != start.Prepared+1 || after.Kept != start.Kept+1 {
 		t.Fatalf("a statement run twice: %+v, was %+v", after, start)
 	}
@@ -58,11 +81,11 @@ func TestAStatementRunAgainIsKeptPrepared(t *testing.T) {
 	if count("a") != 1 || count("b") != 0 {
 		t.Fatal("the kept statement does not see what was written, or does not take its value")
 	}
-	if got := st.stmts.counts(); got.Reused < after.Reused+7 || got.Prepared != after.Prepared+0 && got.Prepared > after.Prepared+2 {
+	if got := keptOn(st); got.Reused < after.Reused+7 || got.Prepared != after.Prepared+0 && got.Prepared > after.Prepared+2 {
 		t.Fatalf("seven more runs reused the statement %d times (%+v)", got.Reused-after.Reused, got)
 	}
 	// Not kept, however often they are run: what is not a read or a write of rows.
-	before := st.stmts.counts()
+	before := keptOn(st)
 	for i := 0; i < 5; i++ {
 		var n int
 		if err := queryRowSQL(ctx, st.db, `PRAGMA page_count`).Scan(&n); err != nil || n == 0 {
@@ -73,7 +96,7 @@ func TestAStatementRunAgainIsKeptPrepared(t *testing.T) {
 		}
 		settle(t, st)
 	}
-	if got := st.stmts.counts(); got.Prepared != before.Prepared || got.Kept != before.Kept {
+	if got := keptOn(st); got.Prepared != before.Prepared || got.Kept != before.Kept {
 		t.Fatalf("a PRAGMA or an ANALYZE run five times was kept prepared: %+v, was %+v", got, before)
 	}
 	for _, q := range []SQL{`PRAGMA page_count`, `ANALYZE settings`, `  pragma freelist_count`, ``, `VACUUM`} {
@@ -123,7 +146,7 @@ func TestStatementsAreKeptAcrossTransactionsAndNeverPreparedInsideOne(t *testing
 		t.Fatal("a transaction that ran a statement twice is still waiting: the statement was prepared on its own path")
 	}
 	settle(t, st)
-	kept := st.stmts.counts()
+	kept := keptOn(st)
 	if kept.Prepared < 2 {
 		t.Fatalf("the two statements the transaction ran again and again were not prepared behind it: %+v", kept)
 	}
@@ -147,7 +170,7 @@ func TestStatementsAreKeptAcrossTransactionsAndNeverPreparedInsideOne(t *testing
 	}
 	// Each of the two was asked of the store once for the whole transaction, however
 	// often it ran in it.
-	if got := st.stmts.counts(); got.Reused != kept.Reused+2 {
+	if got := keptOn(st); got.Reused != kept.Reused+2 {
 		t.Fatalf("the second transaction asked for the kept statements %d times, want once each of the 2: %+v, was %+v", got.Reused-kept.Reused, got, kept)
 	}
 	// A transaction that fails takes back what it wrote through a kept statement.
@@ -181,8 +204,7 @@ func TestStatementsAreKeptAcrossTransactionsAndNeverPreparedInsideOne(t *testing
 
 // What is kept is bounded: the statement used longest ago makes room, and still runs.
 func TestTheStatementsKeptAreBounded(t *testing.T) {
-	defer func(was int) { statementsKept = was }(statementsKept)
-	statementsKept = 8
+	during(t, &statementsKept, 8)
 	st, _, ctx := openTest(t)
 	settle(t, st)
 	run := func(i int) {
@@ -199,7 +221,7 @@ func TestTheStatementsKeptAreBounded(t *testing.T) {
 			settle(t, st)
 		}
 	}
-	got := st.stmts.counts()
+	got := keptOn(st)
 	if got.Kept > 8 || got.Evicted == 0 || got.Prepared < 30 {
 		t.Fatalf("with room for 8: %+v", got)
 	}
@@ -210,18 +232,18 @@ func TestTheStatementsKeptAreBounded(t *testing.T) {
 func TestAStatementThatCannotBePreparedIsStillRun(t *testing.T) {
 	st, _, ctx := openTest(t)
 	settle(t, st)
-	start := st.stmts.counts()
+	start := keptOn(st)
 	for i := 0; i < 6; i++ {
 		if _, _, err := one(ctx, st.db, value[int], `SELECT COUNT(*) FROM no_such_table WHERE x = ?`, 1); err == nil {
 			t.Fatal("a statement on a table that is not there went through")
 		}
 		settle(t, st)
 	}
-	if got := st.stmts.counts(); got.Prepared != start.Prepared || got.Kept != start.Kept {
+	if got := keptOn(st); got.Prepared != start.Prepared || got.Kept != start.Kept {
 		t.Fatalf("a statement that cannot be prepared was kept: %+v, was %+v", got, start)
 	}
-	if got := st.stmts.counts(); len(st.stmts.waiting) != 1 || got.Failed != start.Failed+1 {
-		t.Fatalf("a statement that cannot be prepared was tried %d times in six runs, want once (%d noted as asked for)", got.Failed-start.Failed, len(st.stmts.waiting))
+	if got := keptOn(st); len(reads(st).waiting) != 1 || got.Failed != start.Failed+1 {
+		t.Fatalf("a statement that cannot be prepared was tried %d times in six runs, want once (%d noted as asked for)", got.Failed-start.Failed, len(reads(st).waiting))
 	}
 }
 
@@ -254,7 +276,7 @@ func TestAKeptStatementFollowsTheSchemaAndTheStatistics(t *testing.T) {
 	count()
 	count()
 	settle(t, st)
-	kept := st.stmts.counts()
+	kept := keptOn(st)
 	if count() != 10 {
 		t.Fatal("the kept statement answers wrongly")
 	}
@@ -272,7 +294,7 @@ func TestAKeptStatementFollowsTheSchemaAndTheStatistics(t *testing.T) {
 	if count() != 10 {
 		t.Fatal("after the statistics were gathered the kept statement answers wrongly")
 	}
-	if got := st.stmts.counts(); got.Reused < kept.Reused+5 {
+	if got := keptOn(st); got.Reused < kept.Reused+5 {
 		t.Fatalf("the statement was not the kept one through the changes: %+v, was %+v", got, kept)
 	}
 }
@@ -280,8 +302,7 @@ func TestAKeptStatementFollowsTheSchemaAndTheStatistics(t *testing.T) {
 // Many callers and transactions at once, with little room (run with the race detector);
 // and closing the store stops the preparing.
 func TestKeptStatementsUnderManyCallers(t *testing.T) {
-	defer func(was int) { statementsKept = was }(statementsKept)
-	statementsKept = 6
+	during(t, &statementsKept, 6)
 	st, err := Open(t.TempDir() + "/k.db")
 	if err != nil {
 		t.Fatal(err)

@@ -17,6 +17,19 @@ database, cache or monitoring service.
 
 - **One connection** for everything (`SetMaxOpenConns(1)`), in WAL mode, foreign keys on,
   a 5 s busy timeout, `synchronous=NORMAL` (`store.Open`).
+- **With `ROXY_DB_READERS=4` (0, the default: none), four more connections that only
+  read** (`store/readers.go`). A statement that asks (a `SELECT`, or a `WITH` in which
+  no word that writes stands) run on the store's database goes to one of them; every
+  write, every `PRAGMA`, and everything run on a transaction stays where it was. `view`
+  is then a transaction on a reader. The readers are opened read-only and with
+  `query_only`: a write sent to one fails, it cannot write. A write that was committed
+  is seen by the next read on any connection. They keep prepared statements of their
+  own. The write-ahead log is emptied on purpose past 32 MB (the connection that writes
+  is taken first, the log moved over while reads go on, and only then every reader
+  taken for the cut: reads are held for that last step alone); after the planner's
+  statistics are gathered each reader is closed and opened again (a connection reads
+  them once); when the store closes every reader is taken and closed before the
+  connection that writes, so SQLite removes the log with the last one.
 - **Who a token is, is remembered** (`auth/who.go`): the device, its user, the profile a
   request names, and the user behind a media token or the media cookie, for ten seconds
   and only while nothing they were read from has changed. The store counts every write
@@ -139,6 +152,14 @@ database, cache or monitoring service.
   a transaction may hold that waits for the lock). Both were written wrong once and hung
   the test suite; `TestStatementsAreKeptAcrossTransactionsAndNeverPreparedInsideOne` and
   `TestKeptStatementsUnderManyCallers` are what caught them.
+- **Which connection a statement uses is decided in `sqltext.go` and `readers.go`, by
+  what the statement is, never by a caller.** A function that must read what it has not
+  committed yet reads on its transaction. Rows are asked for with `querySQL` /
+  `queryRowSQL` (`each`, `all`, `one`); `execSQL` never goes to a reader. Nothing but
+  `readers.go` takes a connection out of either pool (`Conn`), and what takes every
+  reader (the log's emptying, the statistics, the closing) holds no reader while it
+  waits for something else: closing a kept statement with the readers held hung the
+  suite once (a run of it waits for a reader, the close waits for the run).
 - **No write holds the database for long.** A change to many rows that can be worked out
   again from what it reads goes in pieces of a few hundred rows, each a write of its own
   (`RefreshMusicCatalog`); what it has to read first, it reads before its transaction
@@ -164,7 +185,7 @@ ones above it are in.**
 | 4 | The helpers: reads, write transactions, read snapshots, column types | done 2026-12-14 (below) |
 | 5 | Statements kept prepared | done 2026-12-14 (below) |
 | 6 | Bounded writes | done 2026-12-14 (below) |
-| 7 | One writer and four read-only connections | not started |
+| 7 | One writer and four read-only connections | in, behind `ROXY_DB_READERS`, off by default (below) |
 | 8 | Migrations the server can undo by itself | not started |
 | 9 | Integrity diagnostics, and a doctor command to consider | not started |
 
@@ -368,7 +389,80 @@ writes are over.
 - No background writer runs during a scan (Navidrome's lock trouble came from exactly
   that, and from one `ANALYZE` holding the write lock for 26 minutes).
 
-### Stage 7: one writer and four read-only connections
+### Stage 7, as done (2026-12-14): in, behind the switch, off by default
+
+`ROXY_DB_READERS=4` in the server's environment turns it on (16 at most; 0 or unset is
+the one connection). "How it works today" says what it does. Nothing else changes with
+it: no schema, no file format; taking the line out again is the way back.
+
+**The mixed load, whole requests, three runs each (medians), 100,000 songs:**
+
+| This machine (NVMe, 16 cores) | one connection | four readers |
+|---|---|---|
+| Reads: p50 / p95 / p99 | 73 / 565 / 711 ms | 1.4 / 205 / 331 ms |
+| Reads served a second | 22 | 35 |
+| Writes: p50 / p95 / p99 | 0.26 / 126 / 336 ms | 0.26 / 1.7 / 5.7 ms |
+| Writes served a second | 93 | 192 |
+| Waits for a connection | 3,400, 1 min 49 s in all | 610 to write (0.9 s), 160 to read (1.2 s) |
+| Memory (RSS) / largest log | 37 MB / 4 MB | 46 MB / 17 MB |
+
+**On a small machine with a slow disk** (a container held to one core, 512 MB and a disk
+of 3 MB and 150 writes a second; `~/ops/roxy-itest/slowdisk.sh` on the owner's server):
+
+| One core, 512 MB, 3 MB/s | one connection | four readers |
+|---|---|---|
+| Reads: p50 / p95 / p99 | 891 / 3,163 / 3,320 ms | 2.5 / 519 / 936 ms |
+| Reads served a second | 6.5 | 27 |
+| Writes: p50 / p95 / p99 | 0.76 / 1,603 / 3,076 ms | 0.53 / 995 / 1,590 ms |
+| Memory (RSS) / largest log | 34 MB / 3 MB | 66 MB / 19 MB |
+
+Two cores, same disk (one run each): reads p50 831 to 1.4 ms, p95 3,246 to 211 ms;
+writes p95 1,588 to 1,199 ms. One core, 160 MB and a disk of 1 MB and 60 writes a
+second (two runs each): reads p50 5.1 s to 2 ms, p95 8.8 s to 0.45 s, 2 to 28 served a
+second; writes p95 5.7 to 4.4 s, p99 8.6 to 8.0 s; 55 to 67 MB of the 160, nothing
+killed. **No statement failed in any run, with or without readers**: no "database is
+locked", no wait that ran out. The one figure that is worse with readers is the longest
+single write (5.4 to 9.5 s on the first machine, 11.5 to 17 s on the last): it is the
+catalog refresh, which is many short writes by design (stage 6) and takes its turns
+among more callers; every other kind of write was at most 1.8 s where it was 3.2 s.
+
+The log's emptying on the slow machine (made to happen at 6 MB): seven in 45 seconds,
+none given up, reads held for 200 ms at the last.
+
+**What the plan had wrong, or did not know:**
+
+- "Each reader runs `ANALYZE sqlite_schema`" cannot be: it asks for a write, and a
+  read-only connection refuses it. The readers are closed and opened again instead
+  (every one taken first, so each is; a test asks all of them for their plan).
+- With STAT4 in this build the planner goes by the value asked for as well as by the
+  statistics: a test of "which index" must ask with the same value before and after.
+- A store closed while reads still came left files beside its database: a read that had
+  been given a connection not opened yet opened it after the writer had closed and taken
+  the log with it. Every reader is taken before any is closed. (Found by the API's suite
+  run with readers on, one run in six.)
+- Closing the readers' kept statements while holding the readers waits for ever (a run
+  of one waits for a reader, the close for the run): the database is closed first.
+- Emptying the log by "take every reader, then checkpoint" holds every read for as long
+  as the connection that writes is busy, which on a slow disk is seconds. The writer is
+  taken first, and the bulk moved over (PASSIVE) with reads going on.
+- `wal_checkpoint(TRUNCATE)` answers 0 pages when it succeeds: what an emptying moved is
+  told by the log's size before it.
+- The mixed-load tool copied its library right before the clock started; on the slow
+  disk the copy was still being written out for the whole run, and the first write
+  waited 23 s for it. The copy is synced first.
+
+**Before it is on by default** (the conditions of the plan):
+
+| Condition | State |
+|---|---|
+| The store's, the API's, the music's, the library's and the sign-in's suites with readers on, under the race detector, in CI | a named step of the Go job |
+| What a route writes is read back through the readers | the API's suite 16 times with four readers: no failure |
+| The mixed load on slow storage and on a constrained machine | done, above |
+| A week on a real server with the Database page watched ("Waited to read", "Write-ahead log emptied … given up") | not yet |
+
+The plan as it was written:
+
+#### Stage 7 as planned: one writer and four read-only connections
 
 Measured under a mixed load at 100,000 songs: reads p95 381 to 73 ms, writes p95 143 to
 1.1 ms, reads served 41 to 69 a second, for 13 MB more memory.
@@ -430,13 +524,21 @@ Measured under a mixed load at 100,000 songs: reads p95 381 to 73 ms, writes p95
   players, favourites, a scan saving 200 songs a second, a loudness pass), with the
   percentiles of every kind of request, the waits for the connection and the costliest
   statements: `ROXY_MIXED=1 go test ./internal/store -run MixedWorkload -v -timeout 60m`
-  (the file's header lists its settings). Run it before and after any change to this
-  layer, on the same machine in the same hour, three times each: its figures compare,
+  (the file's header lists its settings; `ROXY_DB_READERS=4` in front for the readers,
+  `ROXY_MIXED_LOG_MB=6` to see the log emptied in a short run). Run it before and after
+  any change to this layer, on the same machine in the same hour, three times each: its figures compare,
   they are not absolute, and one run's percentiles move by a third. It times each
   request whole. The study's own figures (research folder, section 5.1) timed "who is
   asking" apart from the page, so its one-connection baseline reads p50 16 ms where a
   whole request is 58 ms: compare a later stage with this tool's figures, not with
   those.
+- A test's database starts as a copy of one made once in the life of its test binary
+  (`store.NewDatabasesStartAsCopies`, called from `store_copy_test.go` in each package
+  that opens one: add the file to a new package's tests). Making each through sixty
+  migrations took the store's suite past go test's ten minutes under the race detector.
+  A test about a database's first start makes its own (`newDatabase` in the store's
+  tests). A test that changes one of the store's variables does it with `during`,
+  before it opens its store.
 - The baseline figures of the study are in `docs/research/database-2026-12/PROPOSAL.md`,
   section 5.
 

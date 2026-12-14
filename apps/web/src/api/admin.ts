@@ -261,6 +261,23 @@ export interface DatabaseInfo {
   /** bytes: the database's size; freeBytes: of it unused; the two files on disk. */
   file: { bytes: number; freeBytes: number; fileBytes: number; logBytes: number }
   connections: { max: number; open: number; busy: number; waits: number; waitedMs: number }
+  /**
+   * The connections that only read, beside the one above (count 0: there are none).
+   * logEmptied: times the write-ahead log was emptied on purpose, new reads held back
+   * for lastPausedMs the last time.
+   */
+  readers?: {
+    count: number
+    open: number
+    busy: number
+    waits: number
+    waitedMs: number
+    logEmptied: number
+    logEmptiedAt: string
+    gaveUp: number
+    lastLogBytes: number
+    lastPausedMs: number
+  }
   statements: number
   errors: number
   texts: number

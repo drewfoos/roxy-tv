@@ -3,7 +3,7 @@ import type { DatabaseInfo, DatabaseStatement } from '../../api/admin'
 import { useAsync, usePoll } from '../../hooks/useAsync'
 import { Notice, PanelHead, SectionHead } from '../../components/Form'
 import { Spinner } from '../../components/Skeleton'
-import { bytesText, countText, msText, sinceText, slowRuns } from './database'
+import { bytesText, countText, msText, sinceText, slowRuns, timesText } from './database'
 
 /** How often the figures are asked for again while the page is in view. */
 const REFRESH_MS = 10000
@@ -28,6 +28,8 @@ export function DatabasePage() {
 
 function Figures({ d }: { d: DatabaseInfo }) {
   const waitedShare = d.statements > 0 ? d.connections.waits / d.statements : 0
+  // The connections that only read, when the server was started with some.
+  const readers = d.readers && d.readers.count > 0 ? d.readers : null
   return (
     <>
       <div className="np-stats">
@@ -37,14 +39,31 @@ function Figures({ d }: { d: DatabaseInfo }) {
       </div>
       <dl className="facts">
         <Fact name="Connections">
-          {d.connections.max === 1 ? 'One, shared by everything' : `${d.connections.open} open of ${d.connections.max}`}
-          {d.connections.busy > 0 ? `, ${d.connections.busy} in use now` : ''}
+          {readers
+            ? `One that writes, ${countText(readers.count)} that only read`
+            : d.connections.max === 1
+              ? 'One, shared by everything'
+              : `${d.connections.open} open of ${d.connections.max}`}
+          {d.connections.busy + (readers?.busy ?? 0) > 0 ? `, ${d.connections.busy + (readers?.busy ?? 0)} in use now` : ''}
         </Fact>
-        <Fact name="Waited for a connection">
+        <Fact name={readers ? 'Waited to write' : 'Waited for a connection'}>
           {d.connections.waits > 0
             ? `${countText(d.connections.waits)} times, ${msText(d.connections.waitedMs)} in all (${msText(d.connections.waitedMs / d.connections.waits)} a wait${waitedShare >= 0.01 ? `, ${Math.round(waitedShare * 100)}% of statements` : ''})`
             : 'Never'}
         </Fact>
+        {readers && (
+          <Fact name="Waited to read">
+            {readers.waits > 0 ? `${countText(readers.waits)} times, ${msText(readers.waitedMs)} in all (${msText(readers.waitedMs / readers.waits)} a wait)` : 'Never'}
+          </Fact>
+        )}
+        {readers && (
+          <Fact name="Write-ahead log emptied">
+            {readers.logEmptied > 0
+              ? `${timesText(readers.logEmptied)}, last ${sinceText(readers.logEmptiedAt)} ago (${bytesText(readers.lastLogBytes)}, reads held ${msText(readers.lastPausedMs)})`
+              : 'Not yet (it is emptied past 32 MB, and when the server stops)'}
+            {readers.gaveUp > 0 ? `; given up ${timesText(readers.gaveUp)} with a read under way` : ''}
+          </Fact>
+        )}
         <Fact name="Transactions">
           {d.transactions.count > 0 ? `${countText(d.transactions.count)}, the longest open ${msText(d.transactions.maxMs)}` : 'None yet'}
         </Fact>

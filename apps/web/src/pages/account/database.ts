@@ -28,6 +28,11 @@ export function countText(n: number): string {
   return Math.round(n).toLocaleString('en-US')
 }
 
+/** How often, in words: "once", "twice", "1,200 times". */
+export function timesText(n: number): string {
+  return n === 1 ? 'once' : n === 2 ? 'twice' : `${countText(n)} times`
+}
+
 /** How long ago an ISO time was, in words: "4 minutes", "3 hours", "2 days". */
 export function sinceText(iso: string, now = Date.now()): string {
   const at = Date.parse(iso)

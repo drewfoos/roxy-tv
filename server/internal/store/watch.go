@@ -68,8 +68,12 @@ type DatabaseInfo struct {
 
 	StatisticsAt time.Time // when the planner's statistics were last gathered in full (statistics.go)
 
-	Prepared   StatementsKept // the statements kept prepared (prepared.go)
+	Prepared   StatementsKept // the statements kept prepared (prepared.go), on both sides
 	PreparedOn bool           // false when ROXY_DB_PREPARED=0 turned them off
+
+	// The read-only connections beside the one above (readers.go); Readers.Readers is 0
+	// when there are none.
+	Readers ReadersInfo
 
 	Watch dbwatch.Snapshot
 }
@@ -96,6 +100,15 @@ func (s *Store) DatabaseInfo(ctx context.Context) (DatabaseInfo, error) {
 	info.Waited = pool.WaitDuration
 	info.StatisticsAt = s.StatisticsAt()
 	info.Prepared, info.PreparedOn = s.stmts.counts(), s.stmts != nil
+	info.Readers = s.readersInfo()
+	if r := s.rd; r != nil {
+		theirs := r.stmts.counts()
+		info.Prepared.Kept += theirs.Kept
+		info.Prepared.Prepared += theirs.Prepared
+		info.Prepared.Reused += theirs.Reused
+		info.Prepared.Evicted += theirs.Evicted
+		info.Prepared.Failed += theirs.Failed
+	}
 	info.Watch = s.watch.Snapshot()
 	return info, nil
 }

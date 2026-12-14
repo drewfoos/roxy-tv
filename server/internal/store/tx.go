@@ -55,6 +55,10 @@ func (s *Store) write(ctx context.Context, fn func(ctx context.Context, tx *sql.
 // agree with each other (the ids of a page and then its rows; a counter and the list it
 // describes). fn must not write.
 func (s *Store) view(ctx context.Context, fn func(ctx context.Context, tx *sql.Tx) error) error {
+	if r := s.rd; r != nil {
+		// One moment of the database, on a read-only connection: no write waits for it.
+		return inTxOn(ctx, r.db, r.stmts, &sql.TxOptions{ReadOnly: true}, fn)
+	}
 	return s.inTx(ctx, &sql.TxOptions{ReadOnly: true}, fn)
 }
 
@@ -75,12 +79,17 @@ func (s *Store) begin(ctx context.Context) (context.Context, *sql.Tx, error) {
 	return context.WithValue(ctx, inTx{}, &inTransaction{kept: s.stmts, tx: tx}), tx, nil
 }
 
-func (s *Store) inTx(ctx context.Context, opts *sql.TxOptions, fn func(ctx context.Context, tx *sql.Tx) error) (err error) {
+func (s *Store) inTx(ctx context.Context, opts *sql.TxOptions, fn func(ctx context.Context, tx *sql.Tx) error) error {
+	return inTxOn(ctx, s.db, s.stmts, opts, fn)
+}
+
+// inTxOn is a transaction on db, whose kept statements are kept.
+func inTxOn(ctx context.Context, db *sql.DB, kept *statements, opts *sql.TxOptions, fn func(ctx context.Context, tx *sql.Tx) error) (err error) {
 	if ctx.Value(inTx{}) != nil {
 		// A transaction inside a transaction would wait for the one connection as well.
 		return errors.New("store: a transaction was begun inside another; hand the open one down instead")
 	}
-	tx, err := s.db.BeginTx(ctx, opts)
+	tx, err := db.BeginTx(ctx, opts)
 	if err != nil {
 		return err
 	}
@@ -91,7 +100,7 @@ func (s *Store) inTx(ctx context.Context, opts *sql.TxOptions, fn func(ctx conte
 			_ = tx.Rollback()
 		}
 	}()
-	if err := fn(context.WithValue(ctx, inTx{}, &inTransaction{kept: s.stmts, tx: tx}), tx); err != nil {
+	if err := fn(context.WithValue(ctx, inTx{}, &inTransaction{kept: kept, tx: tx}), tx); err != nil {
 		return err
 	}
 	done = true

@@ -110,6 +110,12 @@ func (s *Store) Analyze(ctx context.Context) error {
 			return err
 		}
 	}
+	// The read-only connections read the statistics once, when they are opened: they
+	// are opened again (readers.go). One that could not be had goes on with the old
+	// figures until the next gathering; that is worth a line and not a failed one.
+	if err := s.syncStatistics(ctx); err != nil {
+		slog.Warn("store: planner statistics", "err", err)
+	}
 	took := time.Since(start)
 	now := time.Now().UTC().Truncate(time.Millisecond) // (as it is written down and read back)
 	s.stats.state.Lock()

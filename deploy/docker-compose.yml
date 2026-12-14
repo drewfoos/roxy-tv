@@ -54,6 +54,10 @@ services:
       # turned on: the look-up tells that service each such song's name, artist, album
       # and length.
       # ROXY_LYRICS_ONLINE: "1"
+      # Four connections that only read, beside the one that writes: pages no longer
+      # wait for a scan's writes or for each other. Off unless turned on (it is new:
+      # docs/DATABASE.md, stage 7); about 30 MB more memory.
+      # ROXY_DB_READERS: "4"
       # auto tries NVENC, Quick Sync, VAAPI, AMF, then software x264 with a 1 s test
       # encode at startup. Force one with nvenc | qsv | vaapi | amf | none.
       ROXY_HWACCEL: "auto"

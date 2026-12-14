@@ -33,6 +33,7 @@ type Store struct {
 	signIns atomic.Uint64 // changes to users, devices, profiles and API keys (signins.go)
 	stats   statistics    // when the planner's statistics were gathered (statistics.go)
 	stmts   *statements   // the statements kept prepared (prepared.go)
+	rd      *readers      // the read-only connections, when ROXY_DB_READERS asked for some (readers.go)
 
 	genreMu sync.Mutex
 	genres  *musicGenreList // the music's genres as last worked out (music.go: musicGenres)
@@ -135,6 +136,14 @@ func openUpTo(path, last string) (*Store, error) {
 		s.stmts = newStatements(db)
 		statementsOf.Store(db, s.stmts)
 	}
+	// Read-only connections beside the one that writes, when asked for (readers.go):
+	// opened last, so the migrations and the first statistics are what they find.
+	if n := readersWanted(); n > 0 {
+		if err := s.openReaders(n); err != nil {
+			s.Close()
+			return nil, err
+		}
+	}
 	// The counting starts here: the migrations' files are not what the running server does.
 	watch.Reset()
 	return s, nil
@@ -143,6 +152,9 @@ func openUpTo(path, last string) (*Store, error) {
 // Close closes the database. (It used to let SQLite look at the tables once more first,
 // PRAGMA optimize: a short look that would now write over the full one. statistics.go.)
 func (s *Store) Close() error {
+	// The read-only side first: the connection that writes is then the last one, and
+	// SQLite empties the write-ahead log when the last one closes.
+	s.closeReaders()
 	statementsOf.Delete(s.db)
 	s.stmts.close()
 	return s.db.Close()
