@@ -19,8 +19,8 @@ func TestMusicVersionKnowsEveryColumn(t *testing.T) {
 	notCounted := map[string][]string{
 		"music_tracks": {"updated_at", "loudness_tries", "lyrics_online_at"},
 		// Where a picture comes from; what is shown (art) is counted.
-		"music_albums":  {"folder_art"},
-		"music_artists": {"folder_art"},
+		"music_albums":  {"folder_art", "folder_art_from"},
+		"music_artists": {"folder_art", "folder_art_from"},
 	}
 	triggers := map[string]string{"music_tracks": "music_version_track_update", "music_albums": "music_version_album_update", "music_artists": "music_version_artist_update"}
 	for table, skip := range notCounted {

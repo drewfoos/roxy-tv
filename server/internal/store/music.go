@@ -280,6 +280,21 @@ func (s *Store) SaveMusicTrack(ctx context.Context, t *MusicTrackRow) error {
 	if !t.AddedAt.IsZero() {
 		added = t.AddedAt.UTC().Format(TimeFormat)
 	}
+	// The album and the lead artist the song had until now: when they are others from
+	// here on, that is written down with the song (see CarryPendingMusicMarks).
+	var wasAlbum, wasArtist string
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(album_id, ''), artist_id FROM music_tracks WHERE id = ?`, t.ID).Scan(&wasAlbum, &wasArtist); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	for _, move := range [][3]string{{"album", wasAlbum, albumID.String}, {"artist", wasArtist, t.Credits[0].ID}} {
+		if move[1] == "" || move[2] == "" || move[1] == move[2] {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO music_pending_moves (kind, from_id, to_id, noted_at) VALUES (?, ?, ?, ?)
+			ON CONFLICT(kind, from_id, to_id) DO NOTHING`, move[0], move[1], move[2], now); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO music_tracks (
 			id, folder_id, path, size, mtime, identity, title, sort_title, artist, artist_id, album_id, album, album_artist,
 			disc, track, year, genres, duration_ms, container, codec, bitrate, sample_rate, bit_depth, channels,
@@ -493,8 +508,19 @@ func (s *Store) DeleteMusicTrack(ctx context.Context, id string) error {
 }
 
 // RenameMusicArtist sets the spelling an artist is shown with (the artist folder's).
-func (s *Store) RenameMusicArtist(ctx context.Context, id, name, sortName string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE music_artists SET name = ?, sort_name = ? WHERE id = ? AND (name <> ? OR sort_name <> ?)`, name, sortName, id, name, sortName)
+// RenameMusicArtist spells an artist as their folder is spelled. keep is every spelling
+// that is as good (the names of all the folders that are this artist's): an artist spelled
+// as one of them is left so. With two folders for one artist ("Beyonce" and "Beyoncé", or
+// one in each of two music folders) the artist was respelled to each in turn at every
+// pass, and the library's counter moved with nothing changed.
+func (s *Store) RenameMusicArtist(ctx context.Context, id, name, sortName string, keep ...string) error {
+	q := `UPDATE music_artists SET name = ?, sort_name = ? WHERE id = ? AND (name <> ? OR sort_name <> ?)`
+	args := []any{name, sortName, id, name, sortName}
+	if len(keep) > 0 {
+		q += ` AND (name = ? OR name NOT IN (` + placeholders(len(keep)) + `))`
+		args = append(append(args, name), anys(keep)...)
+	}
+	_, err := s.db.ExecContext(ctx, q, args...)
 	return err
 }
 
@@ -522,6 +548,11 @@ func (s *Store) RefreshMusicCatalog(ctx context.Context, folderID int64, albumAr
 // albums and artists that have songs in that folder, and takes away the ones it no longer
 // found (the cover file was removed). Albums and artists of other folders are not its
 // business; each row is written only when it differs.
+//
+// An album (or an artist) with songs in several music folders can have a cover file in
+// each. The picture is the one of the music folder added first that has one, and a folder
+// takes away only what it gave (folder_art_from): each folder wrote its own over the
+// other's, and the cover, with the library's counter, changed at every pass.
 func setFolderArt(ctx context.Context, tx *sql.Tx, folderID int64, albumArt, artistArt map[string]string) error {
 	for _, kind := range []struct {
 		table, own, elsewhere string
@@ -533,34 +564,50 @@ func setFolderArt(ctx context.Context, tx *sql.Tx, folderID int64, albumArt, art
 			UNION SELECT ta.artist_id FROM music_track_artists ta JOIN music_tracks t ON t.id = ta.track_id WHERE t.folder_id = ?1`,
 			`SELECT 1 FROM music_tracks t WHERE t.artist_id = x.id AND t.folder_id <> ?1`, artistArt},
 	} {
-		rows, err := tx.QueryContext(ctx, `SELECT x.id, x.folder_art, EXISTS (`+kind.elsewhere+`) FROM `+kind.table+` x WHERE x.id IN (`+kind.own+`)`, folderID)
+		// (A folder that is no longer a music folder gave nothing: 0.)
+		rows, err := tx.QueryContext(ctx, `SELECT x.id, x.folder_art,
+			CASE WHEN x.folder_art_from IN (SELECT id FROM music_folders) THEN x.folder_art_from ELSE 0 END,
+			EXISTS (`+kind.elsewhere+`) FROM `+kind.table+` x WHERE x.id IN (`+kind.own+`)`, folderID)
 		if err != nil {
 			return err
 		}
-		type change struct{ id, art string }
+		type change struct {
+			id, art string
+			from    int64
+		}
 		var changes []change
 		for rows.Next() {
 			var id, has string
+			var from int64
 			var elsewhere bool
-			if err := rows.Scan(&id, &has, &elsewhere); err != nil {
+			if err := rows.Scan(&id, &has, &from, &elsewhere); err != nil {
 				rows.Close()
 				return err
 			}
 			want := kind.found[id]
-			// One with songs in another folder too may have its picture from there: this
-			// folder having none says nothing about that one.
-			if want == "" && elsewhere {
-				continue
-			}
-			if want != has {
-				changes = append(changes, change{id, want})
+			switch {
+			case want != "":
+				// A music folder added earlier gave one: it stays.
+				if from != 0 && from < folderID {
+					continue
+				}
+				if want != has || from != folderID {
+					changes = append(changes, change{id, want, folderID})
+				}
+			case from == folderID:
+				changes = append(changes, change{id, "", 0}) // what this folder gave is gone from it
+			case from == 0 && has != "" && !elsewhere:
+				// (Written before it was kept where a picture came from: it can only have
+				// come from here, where the songs are. One with songs in another folder
+				// too may have it from there: this folder having none says nothing.)
+				changes = append(changes, change{id, "", 0})
 			}
 		}
 		if err := endRows(rows); err != nil {
 			return err
 		}
 		for _, c := range changes {
-			if _, err := tx.ExecContext(ctx, `UPDATE `+kind.table+` SET folder_art = ? WHERE id = ?`, c.art, c.id); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE `+kind.table+` SET folder_art = ?, folder_art_from = NULLIF(?, 0) WHERE id = ?`, c.art, c.from, c.id); err != nil {
 				return err
 			}
 		}

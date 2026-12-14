@@ -62,7 +62,8 @@ func (s *Store) MusicPresent(ctx context.Context, kind, id string) (bool, error)
 // the mark stayed with an id nothing has any more.
 //
 // kind is "album" or "artist". Call it before RefreshMusicCatalog, which removes what no
-// song names.
+// song names. (The scan calls CarryPendingMusicMarks, which reads the moves that were
+// written down with the songs.)
 func (s *Store) CarryMusicMarks(ctx context.Context, kind string, moves map[string]map[string]bool) error {
 	if len(moves) == 0 {
 		return nil
@@ -269,5 +270,62 @@ func endRows(rows *sql.Rows) error {
 	if cerr := rows.Close(); err == nil {
 		err = cerr
 	}
+	return err
+}
+
+// pendingMovesKept is how long a move that could not be settled is kept: an album that
+// goes on holding songs of its own never is.
+const pendingMovesKept = 30 * 24 * time.Hour
+
+// CarryPendingMusicMarks carries the marks of the albums and artists whose songs were
+// given others (CarryMusicMarks), from the moves SaveMusicTrack wrote down, and lets go
+// of the moves that are settled: an old one with nothing left under it has been carried
+// (or its songs went several ways, and nobody can say which is "it"). Moves of an album
+// that still holds songs wait: the rest of its songs may be read at a later pass. Call
+// it before RefreshMusicCatalog.
+func (s *Store) CarryPendingMusicMarks(ctx context.Context) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT kind, from_id, to_id FROM music_pending_moves`)
+	if err != nil {
+		return err
+	}
+	moves := map[string]map[string]map[string]bool{"album": {}, "artist": {}}
+	for rows.Next() {
+		var kind, from, to string
+		if err := rows.Scan(&kind, &from, &to); err != nil {
+			rows.Close()
+			return err
+		}
+		if moves[kind] == nil {
+			continue
+		}
+		if moves[kind][from] == nil {
+			moves[kind][from] = map[string]bool{}
+		}
+		moves[kind][from][to] = true
+	}
+	if err := endRows(rows); err != nil {
+		return err
+	}
+	if len(moves["album"])+len(moves["artist"]) == 0 {
+		return nil
+	}
+	for _, kind := range []string{"album", "artist"} {
+		if err := s.CarryMusicMarks(ctx, kind, moves[kind]); err != nil {
+			return err
+		}
+	}
+	for _, q := range []string{
+		`DELETE FROM music_pending_moves WHERE kind = 'album'
+			AND NOT EXISTS (SELECT 1 FROM music_tracks t WHERE t.album_id = music_pending_moves.from_id AND t.missing_since IS NULL)`,
+		`DELETE FROM music_pending_moves WHERE kind = 'artist'
+			AND NOT EXISTS (SELECT 1 FROM music_tracks t WHERE t.artist_id = music_pending_moves.from_id AND t.missing_since IS NULL)
+			AND NOT EXISTS (SELECT 1 FROM music_track_artists ta JOIN music_tracks t ON t.id = ta.track_id
+				WHERE ta.artist_id = music_pending_moves.from_id AND t.missing_since IS NULL)`,
+	} {
+		if _, err := s.db.ExecContext(ctx, q); err != nil {
+			return err
+		}
+	}
+	_, err = s.db.ExecContext(ctx, `DELETE FROM music_pending_moves WHERE noted_at < ?`, time.Now().Add(-pendingMovesKept).UTC().Format(TimeFormat))
 	return err
 }
