@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -228,6 +229,173 @@ func TestEveryWriteToASignInTableIsCounted(t *testing.T) {
 	}
 }
 
+// waysRound is the ways round the two rules of typed statement text that are not a call
+// inside a function, found in one file of the store:
+//
+//   - one of the database's own methods taken as a value (run := db.ExecContext), which
+//     is then called with any string;
+//   - SQL made out of something that is no constant outside a function (a variable of the
+//     package, a function kept in one);
+//   - another name for SQL (type query = SQL, type query SQL): a conversion to it is a
+//     conversion to SQL that is not looked for by that name;
+//   - a pointer to SQL made out of a pointer to a string ((*SQL)(&s)), the same;
+//   - a function over "any kind of string", which can make a T out of a text for T = SQL;
+//   - the packages that reach under the types (unsafe, reflect).
+//
+// sqltext.go may do the first four: it is where they are done, and its functions are
+// held to a list by name.
+func waysRound(fset *token.FileSet, file string, f *ast.File, raw, consts map[string]bool) []string {
+	var found []string
+	say := func(at token.Pos, format string, a ...any) {
+		found = append(found, fmt.Sprintf("%s: ", fset.Position(at))+fmt.Sprintf(format, a...))
+	}
+	for _, imp := range f.Imports {
+		if path := strings.Trim(imp.Path.Value, `"`); path == "unsafe" || path == "reflect" {
+			say(imp.Pos(), "the store imports %q: with it a string is made SQL (or a statement run) past every check here", path)
+		}
+	}
+	if file == "sqltext.go" {
+		return found
+	}
+	called := map[ast.Expr]bool{} // the selectors that are called where they stand
+	inFunc := map[ast.Node]bool{} // the nodes inside a function's body
+	for _, d := range f.Decls {
+		if fn, ok := d.(*ast.FuncDecl); ok && fn.Body != nil {
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				if n != nil {
+					inFunc[n] = true
+				}
+				return true
+			})
+		}
+	}
+	isSQL := func(e ast.Expr) bool {
+		id, ok := e.(*ast.Ident)
+		return ok && id.Name == "SQL"
+	}
+	holdsString := func(e ast.Expr) bool {
+		yes := false
+		ast.Inspect(e, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok && id.Name == "string" {
+				yes = true
+			}
+			return true
+		})
+		return yes
+	}
+	var constant func(e ast.Expr) bool
+	constant = func(e ast.Expr) bool {
+		switch x := e.(type) {
+		case *ast.BasicLit:
+			return x.Kind == token.STRING
+		case *ast.Ident:
+			return consts[x.Name]
+		case *ast.ParenExpr:
+			return constant(x.X)
+		case *ast.BinaryExpr:
+			return x.Op == token.ADD && constant(x.X) && constant(x.Y)
+		}
+		return false
+	}
+	typeParams := func(at token.Pos, name string, list *ast.FieldList) {
+		if list == nil {
+			return
+		}
+		for _, p := range list.List {
+			if holdsString(p.Type) {
+				say(at, "%s is written for any kind of string: it can make SQL out of a text. Take SQL itself", name)
+			}
+		}
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.CallExpr:
+			called[x.Fun] = true
+			fun := x.Fun
+			for {
+				p, ok := fun.(*ast.ParenExpr)
+				if !ok {
+					break
+				}
+				fun = p.X
+			}
+			if star, ok := fun.(*ast.StarExpr); ok && isSQL(star.X) {
+				say(x.Pos(), "a pointer to SQL is made out of something else: that is a string made SQL without a look at it")
+			}
+			if isSQL(fun) && len(x.Args) == 1 && !inFunc[x] && !constant(x.Args[0]) {
+				say(x.Pos(), "something that is not a constant is converted to SQL outside any function")
+			}
+		case *ast.TypeSpec:
+			if isSQL(x.Type) {
+				say(x.Pos(), "%s is another name for SQL: a conversion to it is a conversion to SQL that is not looked for", x.Name.Name)
+			}
+			typeParams(x.Pos(), "the type "+x.Name.Name, x.TypeParams)
+		case *ast.FuncDecl:
+			typeParams(x.Pos(), x.Name.Name, x.Type.TypeParams)
+		}
+		return true
+	})
+	if file == "prepared.go" {
+		return found // (it runs statements in their prepared form: see above)
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		if sel, ok := n.(*ast.SelectorExpr); ok && raw[sel.Sel.Name] && !called[sel] {
+			say(sel.Pos(), "%s, which takes its statement as a string, is taken as a value: it is then called with any text. Use execSQL, querySQL or queryRowSQL", sel.Sel.Name)
+		}
+		return true
+	})
+	return found
+}
+
+// What waysRound is for, each written out as it would stand in the store: found. And
+// what the store does write is not taken for one of them.
+func TestTheWaysRoundTypedStatementTextAreFound(t *testing.T) {
+	raw := map[string]bool{"ExecContext": true, "QueryContext": true, "QueryRowContext": true, "PrepareContext": true,
+		"Exec": true, "Query": true, "QueryRow": true, "Prepare": true}
+	consts := map[string]bool{"fixed": true}
+	look := func(src string) []string {
+		t.Helper()
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, "made_up.go", "package store\n"+src, 0)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, src)
+		}
+		return waysRound(fset, "made_up.go", f, raw, consts)
+	}
+	for name, src := range map[string]string{
+		"a method taken as a value":             `func f(s *Store, q string) { run := s.db.ExecContext; run(nil, q) }`,
+		"a method handed on":                    `func f(s *Store) { g(s.db.QueryContext) }`,
+		"a method kept in a variable":           `var run = (*sql.DB).QueryRowContext`,
+		"SQL made in a variable of the package": `var late = SQL(os.Getenv("ROXY_ORDER"))`,
+		"SQL made in a function kept in one":    `var make = func(s string) SQL { return SQL(s) }` + "\nvar x = SQL(os.Args[0])",
+		"another name for SQL":                  `type query = SQL`,
+		"a type of SQL":                         `type query SQL`,
+		"a pointer to SQL out of a string's":    `func f(s string) SQL { return *(*SQL)(&s) }`,
+		"the same in brackets":                  `func f(s string) SQL { return *((*SQL))(&s) }`,
+		"a function over any kind of string":    `func conv[T ~string](s string) T { return T(s) }`,
+		"over a string or bytes":                `func conv[T string | []byte](s T) SQL { return "" }`,
+		"a type over any kind of string":        `type box[T ~string] struct{ v T }`,
+		"unsafe":                                `import "unsafe"` + "\nvar _ = unsafe.Sizeof(0)",
+		"reflect":                               `import "reflect"` + "\nvar _ = reflect.TypeOf(0)",
+	} {
+		if got := look(src); len(got) == 0 {
+			t.Errorf("%s is not found:\n%s", name, src)
+		}
+	}
+	for name, src := range map[string]string{
+		"a statement run the typed way":        `func f(ctx context.Context, s *Store) { execSQL(ctx, s.db, "DELETE FROM t WHERE id = ?", 1) }`,
+		"a constant begun as SQL":              `var order = SQL("ORDER BY name")` + "\nvar both = SQL(fixed + \" DESC\")",
+		"a table of fragments":                 `var orders = map[string]SQL{"name": "ORDER BY name"}`,
+		"a function over anything":             `func all[T any](v T) []T { return []T{v} }`,
+		"a list and a pointer that hold SQL":   `type list struct{ parts []SQL; q map[SQL]*int }`,
+		"something else called by those names": `func f(c *exec.Cmd, m map[string]int) { _ = c.Run(); _ = m["Query"] }`,
+	} {
+		if got := look(src); len(got) != 0 {
+			t.Errorf("%s is taken for a way round: %v\n%s", name, got, src)
+		}
+	}
+}
+
 // Statement text is typed (sqltext.go). Three things keep it so, and each is checked
 // here by reading the source, in CI with every other test:
 //
@@ -391,6 +559,14 @@ func TestStatementTextIsTyped(t *testing.T) {
 	}
 	if statements < 300 || conversions < 10 {
 		t.Fatalf("%d statements and %d conversions found in the store: the check is not reading what it should", statements, conversions)
+	}
+	// The same two rules have ways round them that are not a call inside a function, and
+	// each is closed here by name: a text made at run time has one way in (the functions
+	// of sqltext.go) and a statement one way out (the three typed functions).
+	for file, f := range parsed {
+		for _, problem := range waysRound(fset, file, f, raw, consts) {
+			t.Error(problem)
+		}
 	}
 	// The three functions take SQL, not string.
 	want := reflect.TypeOf(SQL(""))

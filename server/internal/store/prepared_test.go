@@ -233,7 +233,7 @@ func TestAStatementThatCannotBePreparedIsStillRun(t *testing.T) {
 	st, _, ctx := openTest(t)
 	settle(t, st)
 	start := keptOn(st)
-	for i := 0; i < 6; i++ {
+	for i := 0; i < 20; i++ {
 		if _, _, err := one(ctx, st.db, value[int], `SELECT COUNT(*) FROM no_such_table WHERE x = ?`, 1); err == nil {
 			t.Fatal("a statement on a table that is not there went through")
 		}
@@ -242,8 +242,110 @@ func TestAStatementThatCannotBePreparedIsStillRun(t *testing.T) {
 	if got := keptOn(st); got.Prepared != start.Prepared || got.Kept != start.Kept {
 		t.Fatalf("a statement that cannot be prepared was kept: %+v, was %+v", got, start)
 	}
-	if got := keptOn(st); len(reads(st).waiting) != 1 || got.Failed != start.Failed+1 {
-		t.Fatalf("a statement that cannot be prepared was tried %d times in six runs, want once (%d noted as asked for)", got.Failed-start.Failed, len(reads(st).waiting))
+	// Tried a few times (the first failure may have been the moment's), then left alone
+	// however often it is run.
+	if got := keptOn(st); len(reads(st).waiting) != 1 || got.Failed != start.Failed+prepareTries || len(reads(st).tried) != 0 {
+		t.Fatalf("a statement that cannot be prepared was tried %d times in twenty runs, want %d (%d noted as asked for, %d as to be tried again)",
+			got.Failed-start.Failed, prepareTries, len(reads(st).waiting), len(reads(st).tried))
+	}
+}
+
+// A statement that could not be prepared once (the connection was held for longer than
+// the preparing waits, say) is prepared at a later run, and kept from then on.
+func TestAStatementThatCouldNotBePreparedOnceIsTriedAgain(t *testing.T) {
+	st, _, ctx := openTest(t)
+	settle(t, st)
+	const q = `SELECT COUNT(*) FROM made_later WHERE x = ?`
+	run := func() error {
+		_, _, err := one(ctx, st.db, value[int], q, 1)
+		settle(t, st)
+		return err
+	}
+	start := keptOn(st)
+	for i := 0; i < 2; i++ { // (seen, then put in line: its table is not there yet)
+		if run() == nil {
+			t.Fatal("a statement on a table that is not there went through")
+		}
+	}
+	if got := keptOn(st); got.Failed != start.Failed+1 {
+		t.Fatalf("after two runs it was tried %d times", got.Failed-start.Failed)
+	}
+	if _, err := st.db.ExecContext(ctx, `CREATE TABLE made_later (x)`); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := run(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := keptOn(st)
+	if got.Prepared != start.Prepared+1 || got.Kept != start.Kept+1 {
+		t.Fatalf("what could not be prepared once was not prepared at a later run: %+v, was %+v", got, start)
+	}
+	if err := run(); err != nil || keptOn(st).Reused != got.Reused+1 {
+		t.Fatalf("and is not run as the kept one after: %v, %+v", err, keptOn(st))
+	}
+}
+
+// A statement is not closed under a run that has it. Between a run's looking a statement
+// up and running it, the statement may have to make room for another: the run then found
+// it closed, and a write that had nothing wrong with it failed. It is closed when the
+// run that has it lets it go.
+func TestAStatementIsNotClosedUnderARunThatHasIt(t *testing.T) {
+	during(t, &statementsKept, 2)
+	st, _, ctx := openTest(t)
+	settle(t, st)
+	run := func(q SQL) {
+		t.Helper()
+		for i := 0; i < 2; i++ {
+			if _, _, err := one(ctx, st.db, value[int], q, "a"); err != nil {
+				t.Fatal(err)
+			}
+			settle(t, st)
+		}
+	}
+	const q = `SELECT COUNT(*) FROM settings WHERE key = ? AND value <> 'held by a run'`
+	run(q)
+	p := reads(st)
+	// A run has looked it up and not yet run it.
+	held := p.take(q)
+	if held == nil {
+		t.Fatal("a statement run twice is not kept")
+	}
+	before := p.counts()
+	run(`SELECT COUNT(*) FROM settings WHERE key = ? AND value <> 'second'`)
+	run(`SELECT COUNT(*) FROM settings WHERE key = ? AND value <> 'third'`)
+	if got := p.counts(); got.Evicted != before.Evicted+1 || got.Kept != 2 {
+		t.Fatalf("two more statements in a room for two: %+v, was %+v", got, before)
+	}
+	if p.take(q) != nil {
+		t.Fatal("the statement that made room is still handed out")
+	}
+	var n int
+	if err := held.stmt.QueryRowContext(ctx, "a").Scan(&n); err != nil {
+		t.Fatalf("the statement was closed under the run that had it: %v", err)
+	}
+	p.release(held)
+	// The run is over: now it is closed (it is not left open for good).
+	if err := held.stmt.QueryRowContext(ctx, "a").Scan(&n); err == nil {
+		t.Fatal("the statement that made room was never closed")
+	}
+	// The same when the store closes with a run under way: closed when that run is over.
+	run(q)
+	held = p.take(q)
+	if held == nil {
+		t.Fatal("not kept again")
+	}
+	p.close()
+	if held.users != 1 || !held.gone {
+		t.Fatalf("a statement a run has, at the store's closing: %+v", held)
+	}
+	if err := held.stmt.QueryRowContext(ctx, "a").Scan(&n); err != nil {
+		t.Fatalf("the statement was closed under the run that had it when the store's statements were closed: %v", err)
+	}
+	p.release(held)
+	if err := held.stmt.QueryRowContext(ctx, "a").Scan(&n); err == nil {
+		t.Fatal("after the store closed and its run was over the statement is still open")
 	}
 }
 
@@ -347,7 +449,7 @@ func TestKeptStatementsUnderManyCallers(t *testing.T) {
 		t.Fatal("closing the store is still waiting for the statements' goroutine")
 	}
 	// After it, nothing is prepared and a statement is refused by the closed database.
-	if st.stmts.of(`SELECT 1 + ?`) != nil {
+	if st.stmts.take(`SELECT 1 + ?`) != nil {
 		t.Fatal("a closed store hands out a prepared statement")
 	}
 }

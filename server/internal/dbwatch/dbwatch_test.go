@@ -3,11 +3,13 @@ package dbwatch
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -427,5 +429,107 @@ func TestManyCallersAtOnce(t *testing.T) {
 	wg.Wait()
 	if got := w.Snapshot().Statements; got < 400 {
 		t.Errorf("%d statements counted of 400 and more", got)
+	}
+}
+
+// counting counts the connections a connector opens.
+type counting struct {
+	driver.Connector
+	opened *atomic.Int64
+}
+
+func (c counting) Connect(ctx context.Context) (driver.Conn, error) {
+	c.opened.Add(1)
+	return c.Connector.Connect(ctx)
+}
+
+// A pool's connections that were told they are old are not used for another statement:
+// each is closed when it is next taken out or put back, and another opened. A statement
+// under way on one runs to its end; nothing waits and nothing is held.
+func TestConnectionsToldTheyAreOldAreNotUsedAgain(t *testing.T) {
+	c, err := sqlite.NewConnector("file:" + filepath.Join(t.TempDir(), "age.db") + "?_pragma=journal_mode(WAL)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var opened atomic.Int64
+	var age Age
+	w := New(64)
+	db := sql.OpenDB(w.AgingConnector(counting{c, &opened}, &age))
+	db.SetMaxOpenConns(3)
+	db.SetMaxIdleConns(3)
+	defer db.Close()
+	ctx := context.Background()
+	if _, err := db.Exec(`CREATE TABLE t (n INTEGER)`); err != nil {
+		t.Fatal(err)
+	}
+	// all takes every connection of the pool at once and runs a statement on each.
+	all := func() {
+		t.Helper()
+		var held []*sql.Conn
+		for i := 0; i < 3; i++ {
+			conn, err := db.Conn(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			held = append(held, conn)
+			var n int
+			if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM t`).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, conn := range held {
+			conn.Close()
+		}
+	}
+	all()
+	all()
+	if got := opened.Load(); got != 3 {
+		t.Fatalf("three connections used twice were opened %d times", got)
+	}
+
+	// One has a statement under way when they are told.
+	busy, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := busy.QueryContext(ctx, `SELECT 1 UNION ALL SELECT 2`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	age.Old()
+	n := 0
+	for rows.Next() {
+		n++
+	}
+	if err := rows.Err(); err != nil || n != 2 {
+		t.Fatalf("the statement that was under way when its connection was made old: %d rows, %v", n, err)
+	}
+	rows.Close()
+	busy.Close() // (put back: closed, being old)
+	if got := db.Stats().OpenConnections; got != 2 {
+		t.Fatalf("after an old connection was put back the pool holds %d", got)
+	}
+	all()
+	if got := opened.Load(); got != 6 {
+		t.Fatalf("after being told they are old, %d connections were opened in all, want the three again (6)", got)
+	}
+	// From then on they are kept as before.
+	all()
+	if got := opened.Load(); got != 6 {
+		t.Fatalf("connections that are not old were opened again: %d in all", got)
+	}
+	// A pool that was given no age is never old.
+	plain := sql.OpenDB(w.Connector(counting{c, &opened}))
+	plain.SetMaxOpenConns(1)
+	defer plain.Close()
+	before := opened.Load()
+	for i := 0; i < 3; i++ {
+		if _, err := plain.Exec(`INSERT INTO t (n) VALUES (1)`); err != nil {
+			t.Fatal(err)
+		}
+		age.Old()
+	}
+	if got := opened.Load(); got != before+1 {
+		t.Fatalf("a pool with no age opened %d connections for three statements", got-before)
 	}
 }

@@ -51,6 +51,26 @@ func TestColumnsReadWhatTheDatabaseHolds(t *testing.T) {
 	if g := read(`SELECT '', '', 2, 0, 0, 0, 3, 'not a time', '', ''`); g.Flag || !g.Time.IsZero() || g.TimeNone != nil || g.List != nil {
 		t.Errorf("a 2 read as a yes, or a time or list out of nothing: %+v", g)
 	}
+	// A list of which only some entries are texts is no list: not its texts with gaps.
+	for _, kept := range []string{`["a", 5, "b"]`, `{"a": "b"}`, `["a", ["b"]]`, `"a"`, `["a", "b"`} {
+		if g := read(SQL(`SELECT '', '', 0, 0, 0, 0, 0, '', '', '` + kept + `'`)); g.List != nil {
+			t.Errorf("the list kept as %s was read as %q", kept, g.List)
+		}
+	}
+	if g := read(`SELECT '', '', 0, 0, 0, 0, 0, '', '', '["a", "", "b"]'`); !reflect.DeepEqual(g.List, []string{"a", "", "b"}) {
+		t.Errorf("a list with an empty text in it: %q", g.List)
+	}
+	// A number that an int of the build cannot hold is an error, not another number.
+	for n, bits := range map[int64]int{1 << 31: 32, -(1 << 31) - 1: 32, 1 << 40: 32} {
+		if fitsInt(n, bits) == nil {
+			t.Errorf("%d was let into an int of %d bits", n, bits)
+		}
+	}
+	for n, bits := range map[int64]int{1<<31 - 1: 32, -(1 << 31): 32, 1 << 40: 64, -1 << 62: 64, 0: 32} {
+		if err := fitsInt(n, bits); err != nil {
+			t.Errorf("%d in an int of %d bits: %v", n, bits, err)
+		}
+	}
 	// A column of another kind is an error, not a wrong value quietly.
 	var g got
 	for q, dest := range map[SQL]any{

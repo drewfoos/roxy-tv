@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"log/slog"
 	"strconv"
 	"strings"
 )
@@ -38,13 +40,29 @@ type runner interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
+// refused is why a statement must not be run where it was asked to be, nil when it may:
+// on the database from inside a transaction (it would wait for ever for the connection
+// the transaction holds), or a write inside a view.
+func refused(ctx context.Context, r runner, q SQL, rows bool) error {
+	if outsideTx(ctx, r) {
+		return errOutsideTx
+	}
+	if tx, ok := r.(*sql.Tx); ok {
+		if t, ok := ctx.Value(inTx{}).(*inTransaction); ok && t.tx == tx && t.onlyReads && !(rows && viewMayRun(q)) {
+			return errViewWrites
+		}
+	}
+	return nil
+}
+
 // execSQL runs a statement that answers no rows.
 func execSQL(ctx context.Context, r runner, q SQL, args ...any) (sql.Result, error) {
-	if outsideTx(ctx, r) {
-		return nil, errOutsideTx
+	if err := refused(ctx, r, q, false); err != nil {
+		return nil, err
 	}
 	// (Never sent to a reader: what is run for no rows is a write.)
-	if stmt := keptStmt(ctx, r, q); stmt != nil {
+	if stmt, done := keptStmt(ctx, r, q); stmt != nil {
+		defer done()
 		return stmt.ExecContext(ctx, args...)
 	}
 	return r.ExecContext(ctx, string(q), args...)
@@ -52,11 +70,14 @@ func execSQL(ctx context.Context, r runner, q SQL, args ...any) (sql.Result, err
 
 // querySQL runs a statement and answers its rows (end the reading with endRows).
 func querySQL(ctx context.Context, r runner, q SQL, args ...any) (*sql.Rows, error) {
-	if outsideTx(ctx, r) {
-		return nil, errOutsideTx
+	if err := refused(ctx, r, q, true); err != nil {
+		return nil, err
 	}
 	r = readerFor(r, q)
-	if stmt := keptStmt(ctx, r, q); stmt != nil {
+	if stmt, done := keptStmt(ctx, r, q); stmt != nil {
+		// (Its hold is let go when the statement has been run: the rows it answered are
+		// read to their end whatever becomes of the statement after.)
+		defer done()
 		return stmt.QueryContext(ctx, args...)
 	}
 	return r.QueryContext(ctx, string(q), args...)
@@ -64,17 +85,20 @@ func querySQL(ctx context.Context, r runner, q SQL, args ...any) (*sql.Rows, err
 
 // queryRowSQL runs a statement of one row.
 func queryRowSQL(ctx context.Context, r runner, q SQL, args ...any) *sql.Row {
-	if outsideTx(ctx, r) {
+	if err := refused(ctx, r, q, true); err != nil {
 		// A row cannot be made to carry an error of our own: it is asked for with a
 		// context that is over, and its Scan says so (the log says why).
+		if errors.Is(err, errViewWrites) {
+			slog.Error("store: a statement that writes was run inside a view (it was not run): use s.write", "statement", OneLine(string(q), 120))
+		}
 		over, cancel := context.WithCancel(ctx)
 		cancel()
-		ctx = over
-	} else {
-		r = readerFor(r, q)
-		if stmt := keptStmt(ctx, r, q); stmt != nil {
-			return stmt.QueryRowContext(ctx, args...)
-		}
+		return r.QueryRowContext(over, string(q), args...)
+	}
+	r = readerFor(r, q)
+	if stmt, done := keptStmt(ctx, r, q); stmt != nil {
+		defer done()
+		return stmt.QueryRowContext(ctx, args...)
 	}
 	return r.QueryRowContext(ctx, string(q), args...)
 }

@@ -237,19 +237,45 @@ func (w *Watch) Statements() int64 { return w.statements.Load() }
 // ---- the driver around the driver ----
 
 // Connector wraps a connector so that every connection it opens is watched.
-func (w *Watch) Connector(c driver.Connector) driver.Connector { return &connector{c, w} }
+func (w *Watch) Connector(c driver.Connector) driver.Connector { return &connector{c, w, nil} }
+
+// Age lets the connections of a pool be told that they are old. After Old, a connection
+// opened before it is not used for another statement: database/sql asks a connection
+// whether it is still good each time it takes one out of the pool and each time it puts
+// one back, and an old one answers no, is closed, and another is opened in its place.
+// Nothing waits for it and nothing is held: a statement under way on an old connection
+// runs to its end.
+//
+// For what a connection reads once, when it is opened, and would go on by for good: the
+// store's read-only connections and the planner's statistics.
+type Age struct{ n atomic.Uint64 }
+
+// Old makes every connection opened so far an old one.
+func (a *Age) Old() { a.n.Add(1) }
+
+// AgingConnector is Connector for a pool whose connections can be told they are old.
+func (w *Watch) AgingConnector(c driver.Connector, age *Age) driver.Connector {
+	return &connector{c, w, age}
+}
 
 type connector struct {
 	driver.Connector
-	w *Watch
+	w   *Watch
+	age *Age
 }
 
 func (c *connector) Connect(ctx context.Context) (driver.Conn, error) {
+	// (Its age is read before it is opened: one that was being opened when the others
+	// were made old counts as old, and is opened again after its first use.)
+	var born uint64
+	if c.age != nil {
+		born = c.age.n.Load()
+	}
 	conn, err := c.Connector.Connect(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return &watched{Conn: conn, w: c.w}, nil
+	return &watched{Conn: conn, w: c.w, age: c.age, born: born}, nil
 }
 
 // Unwrap is the driver's own connection under a watched one (what sql.Conn.Raw hands
@@ -267,8 +293,13 @@ func Unwrap(c any) any {
 // through a prepared statement, which is watched too.
 type watched struct {
 	driver.Conn
-	w *Watch
+	w    *Watch
+	age  *Age   // nil: a connection that is never old
+	born uint64 // its pool's age when it was opened
 }
+
+// old: the connections of its pool were made old after it was opened.
+func (c *watched) old() bool { return c.age != nil && c.age.n.Load() != c.born }
 
 func (c *watched) ExecContext(ctx context.Context, q string, args []driver.NamedValue) (driver.Result, error) {
 	e, ok := c.Conn.(driver.ExecerContext)
@@ -338,6 +369,11 @@ func (c *watched) Ping(ctx context.Context) error {
 }
 
 func (c *watched) ResetSession(ctx context.Context) error {
+	// (Asked when a connection is taken out of the pool to be used again: an old one is
+	// handed back as bad, which closes it and has another opened.)
+	if c.old() {
+		return driver.ErrBadConn
+	}
 	if r, ok := c.Conn.(driver.SessionResetter); ok {
 		return r.ResetSession(ctx)
 	}
@@ -345,6 +381,10 @@ func (c *watched) ResetSession(ctx context.Context) error {
 }
 
 func (c *watched) IsValid() bool {
+	// (Asked when a connection is put back into the pool: an old one is closed instead.)
+	if c.old() {
+		return false
+	}
 	if v, ok := c.Conn.(driver.Validator); ok {
 		return v.IsValid()
 	}

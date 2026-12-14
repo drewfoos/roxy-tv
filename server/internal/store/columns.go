@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"time"
 )
 
@@ -87,8 +88,21 @@ type numberCol struct{ at *int }
 
 func (c numberCol) Scan(src any) error {
 	n, _, err := intOf(src, "a whole number")
+	if err == nil {
+		err = fitsInt(n, strconv.IntSize)
+	}
 	*c.at = int(n)
 	return err
+}
+
+// fitsInt: n can be held in an int of that many bits. (An int is 64 bits where the
+// server is built today; on a 32-bit build a number past two thousand million would be
+// cut to another number without a word.)
+func fitsInt(n int64, bits int) error {
+	if bits < 64 && (n >= 1<<(bits-1) || n < -(1<<(bits-1))) {
+		return fmt.Errorf("store: the number %d does not fit an int of %d bits", n, bits)
+	}
+	return nil
 }
 
 // numberOrNone reads a whole-number column into an *int: nil for NULL.
@@ -98,6 +112,9 @@ type numberOrNoneCol struct{ at **int }
 
 func (c numberOrNoneCol) Scan(src any) error {
 	n, null, err := intOf(src, "a whole number")
+	if err == nil && !null {
+		err = fitsInt(n, strconv.IntSize)
+	}
 	if null || err != nil {
 		*c.at = nil
 		return err
@@ -171,7 +188,8 @@ func (c timeOrNoneCol) Scan(src any) error {
 
 // list reads a list of texts kept as JSON in a text column into a []string: nil for NULL,
 // ” and a text that is no such list (as the store has always read them: a list that
-// cannot be read is no list, not an error of the whole row).
+// cannot be read is no list, not an error of the whole row). No such list at all: a
+// list of which only some entries are texts is not read as its texts with gaps.
 func list(at *[]string) listCol { return listCol{at} }
 
 type listCol struct{ at *[]string }
@@ -180,7 +198,9 @@ func (c listCol) Scan(src any) error {
 	s, err := textOf(src, "a list")
 	*c.at = nil
 	if s != "" {
-		_ = json.Unmarshal([]byte(s), c.at)
+		if json.Unmarshal([]byte(s), c.at) != nil {
+			*c.at = nil
+		}
 	}
 	return err
 }
