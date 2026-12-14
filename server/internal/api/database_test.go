@@ -200,6 +200,10 @@ func TestDatabaseCheckIsTheAdminsAndSaysWhatItFound(t *testing.T) {
 		if !got.OK || got.Deep != deep || len(got.Checks) != 6 || got.TookMs <= 0 {
 			t.Fatalf("deep %v: %s", deep, rec.Body.String())
 		}
+		// (Whose build the database is, said also when it is this one's.)
+		if !strings.Contains(rec.Body.String(), `"build":""`) {
+			t.Errorf("deep %v: the answer does not say whose build the database is: %s", deep, rec.Body.String())
+		}
 		for _, c := range got.Checks {
 			if !c.OK || c.Name == "" || c.Detail == "" {
 				t.Errorf("deep %v: %+v", deep, c)

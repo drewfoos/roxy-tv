@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -77,7 +78,7 @@ func TestTheDoctorLooksAndChangesNothing(t *testing.T) {
 			t.Fatalf("%s: %v\n%s", name, err, out.String())
 		}
 		said := out.String()
-		for _, want := range []string{path + "\n", "fine   The database's pages", "fine   Migrations", "all ", "fine   The schema", "Nothing is wrong (looked at in "} {
+		for _, want := range []string{path + "\n", "fine   The database's pages", "fine   Migrations", "all ", "fine   The schema", "Nothing is wrong in what was looked at (in ", "1 of 6 could not be looked at here"} {
 			if !strings.Contains(said, want) {
 				t.Errorf("%s: the doctor does not say %q:\n%s", name, want, said)
 			}
@@ -103,6 +104,16 @@ func TestTheDoctorLooksAndChangesNothing(t *testing.T) {
 	if said := out.String(); !strings.Contains(said, backup+" (the roxy.db inside it)") || !strings.Contains(said, "Nothing is wrong") || strings.Contains(said, "not to be read") {
 		t.Errorf("a backup:\n%s", said)
 	}
+	// It says what it did not look at: the rest of the archive, and the one check that
+	// cannot be made on a database opened for reading.
+	for _, want := range []string{"Only the database in the archive was looked at, not the other files in it.", "  -    The search index's structure", "1 of 6 could not be looked at here"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("a backup: the doctor does not say %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "Nothing is wrong (looked at") {
+		t.Errorf("with a check it could not make, the doctor says nothing is wrong without saying so:\n%s", out.String())
+	}
 
 	// Something wrong: said, and the doctor ends badly.
 	st, err := store.Open(path)
@@ -119,6 +130,47 @@ func TestTheDoctorLooksAndChangesNothing(t *testing.T) {
 	}
 	if said := out.String(); !strings.Contains(said, "WRONG  The schema") || !strings.Contains(said, "made_by_hand") || !strings.Contains(said, "1 of 6 wrong") {
 		t.Errorf("what is wrong is not said:\n%s", said)
+	}
+
+	// An archive that says its database is larger than there is room to unpack it is
+	// not unpacked.
+	if free, known := roomIn(t.TempDir()); known {
+		huge := filepath.Join(t.TempDir(), "huge.tar.gz")
+		f, err := os.Create(huge)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gz := gzip.NewWriter(f)
+		tw := tar.NewWriter(gz)
+		if err := tw.WriteHeader(&tar.Header{Name: "./roxy.db", Mode: 0o600, Size: free + 1<<30, Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		tw.Write([]byte("only the beginning of it"))
+		gz.Close() // (cut short: the header alone says how large it is)
+		f.Close()
+		out.Reset()
+		if err := doctor(path, []string{huge}, &out); !errors.Is(err, errUnwell) || !strings.Contains(out.String(), "has room for") {
+			t.Errorf("an archive larger than the room there is: %v\n%s", err, out.String())
+		}
+	}
+
+	// A database of an older build (what a backup made before an upgrade is) is said to
+	// be one, and that is not something wrong with it.
+	older := filepath.Join(t.TempDir(), "older.db")
+	if err := os.WriteFile(older, was, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", "file:"+older)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`DELETE FROM schema_migrations WHERE version = (SELECT MAX(version) FROM schema_migrations)`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	out.Reset()
+	if err := doctor(path, []string{older}, &out); err != nil || !strings.Contains(out.String(), "of an older build than this program") {
+		t.Errorf("a database of an older build: %v\n%s", err, out.String())
 	}
 
 	// What cannot be looked at at all is said as that, and ends badly too.

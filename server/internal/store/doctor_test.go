@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/roxy-media/roxy/server/internal/model"
 )
 
 func check(t *testing.T, e Examination, name string) Check {
@@ -263,6 +265,54 @@ func TestALookAtEveryPageHoldsNoWriteBack(t *testing.T) {
 	}
 }
 
+// The checks that read see one moment of the database: a write made while they run is
+// in none of them or (were it made before) in all, never in some.
+func TestTheChecksSeeOneMoment(t *testing.T) {
+	for _, readers := range []int{0, 2} {
+		st, ctx := withReaders(t, readers)
+		lib := &model.Library{Name: "Films", Kind: "movies", Root: t.TempDir()}
+		if err := st.CreateLibrary(ctx, lib); err != nil {
+			t.Fatal(err)
+		}
+		// Between two of the checks a film is written that has no file, which the last
+		// check would call wrong. (With the one connection the write waits for the look
+		// to end; with readers it is made while the look runs.)
+		wrote := make(chan error, 1)
+		was := betweenChecks
+		betweenChecks = func(after string) {
+			if after != "Migrations" {
+				return
+			}
+			go func() {
+				_, err := st.db.ExecContext(ctx, `INSERT INTO items (id, guid, library_id, type, title, date_created, date_modified) VALUES ('late', 'g:late', `+sqlIntText(lib.ID)+`, 'movie', 'Late', 'x', 'x')`)
+				wrote <- err
+			}()
+			if readers > 0 {
+				if err := <-wrote; err != nil {
+					t.Error(err)
+				}
+				wrote <- nil
+			}
+		}
+		e, err := st.Examine(ctx, false)
+		betweenChecks = was
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := <-wrote; err != nil {
+			t.Fatal(err)
+		}
+		if !e.OK() {
+			t.Fatalf("%d readers: a write made while the look ran is in one of its checks and not the others: %+v", readers, e.Checks)
+		}
+		// The next look sees it.
+		if e, err = st.Examine(ctx, false); err != nil || e.OK() {
+			t.Fatalf("%d readers: the look after: %+v, %v", readers, e.Checks, err)
+		}
+		st.Close()
+	}
+}
+
 // A check that cannot be made at all is a finding, not a clean answer and not the end
 // of the look: each of them is still made and says why it could not be.
 func TestAStoreThatCannotBeAskedIsNotCalledWhole(t *testing.T) {
@@ -313,6 +363,9 @@ func TestADatabaseOfAnotherBuildIsSaidToBeOne(t *testing.T) {
 	if c := check(t, e, "Migrations"); !strings.Contains(c.Detail, "58 of 60 applied") || !strings.Contains(c.Detail, "0059_music_moves_and_folder_art.sql, 0060_music_shape.sql") {
 		t.Errorf("an older database's migrations: %q", c.Detail)
 	}
+	if e.Build != "older" {
+		t.Errorf("an older database is said to be of %q build", e.Build)
+	}
 	if c := check(t, e, "The schema"); !c.Skipped || !c.OK || !strings.HasPrefix(c.Detail, "not looked at") {
 		t.Errorf("an older database's schema: %+v", c)
 	}
@@ -329,6 +382,13 @@ func TestADatabaseOfAnotherBuildIsSaidToBeOne(t *testing.T) {
 	}
 	if c := check(t, e, "Migrations"); !strings.Contains(c.Detail, "1 this build does not know") || !strings.Contains(c.Detail, "0099_of_a_later_build.sql") {
 		t.Errorf("a newer database's migrations: %q", c.Detail)
+	}
+	if e.Build != "newer" {
+		t.Errorf("a newer database is said to be of %q build", e.Build)
+	}
+	mine, _, _ := openTest(t)
+	if e, err := mine.Examine(ctx, false); err != nil || e.Build != "" {
+		t.Errorf("this build's own database is said to be of %q build (%v)", e.Build, err)
 	}
 }
 
@@ -383,6 +443,32 @@ func TestALookChangesNothing(t *testing.T) {
 	}
 	if err := look.SetSetting(ctx, "written", "through a look"); err == nil {
 		t.Fatal("a database in use, opened to be looked at, was written to")
+	}
+	look.Close()
+
+	// Right after the server has emptied its log the log is there and empty: the
+	// database is in use all the same, and is read with what the server writes next.
+	// (Taken for a file that stands alone, it was read without its log and without the
+	// locks that make reading a file in use safe.)
+	if _, err := live.Checkpoint(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if size := sizeOfFile(live.path + "-wal"); size != 0 || standsAlone(live.path) {
+		t.Fatalf("after its log was emptied: the log is %d bytes, stands alone: %v (the test would prove nothing)", size, standsAlone(live.path))
+	}
+	look, err = OpenToExamine(live.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := live.SetSetting(ctx, "after", "the look was opened"); err != nil {
+		t.Fatal(err)
+	}
+	var after string
+	if ok, err := look.GetSetting(ctx, "after", &after); err != nil || !ok || after != "the look was opened" {
+		t.Fatalf("a look opened right after the server emptied its log does not read what the server wrote next: %q, %v, %v", after, ok, err)
+	}
+	if e, err := look.Examine(ctx, true); err != nil || !e.OK() {
+		t.Fatalf("a look at a database in use, its log just emptied: %+v, %v", e, err)
 	}
 	look.Close()
 	if err := live.SetSetting(ctx, "and", "on"); err != nil {

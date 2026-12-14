@@ -3,8 +3,11 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -29,6 +32,12 @@ type Check struct {
 type Examination struct {
 	Checks []Check
 	Took   time.Duration
+	// Build says whose database this is by its migrations: "" for this build's, "older"
+	// for one this build would bring up to date (a backup is one), "newer" for one a
+	// later build has migrated. Neither is something wrong with the database; it is
+	// what the program asked can and cannot say about it (the schema is then not
+	// compared).
+	Build string
 }
 
 // OK: nothing is wrong.
@@ -44,6 +53,9 @@ func (e Examination) OK() bool {
 // notAsked begins what a check says when it could not be asked of this database.
 const notAsked = "not looked at"
 
+// betweenChecks is for the tests' sake only: called after each of the checks that read.
+var betweenChecks func(after string)
+
 // shownOfAKind is how many problems of one kind are spelled out.
 const shownOfAKind = 5
 
@@ -56,7 +68,14 @@ func OpenToExamine(path string) (*Store, error) {
 		return nil, fmt.Errorf("%s: there is no database there", path)
 	}
 	dsn := fmt.Sprintf("file:%s?mode=ro&_pragma=query_only(ON)&_pragma=busy_timeout(5000)", path)
-	if sizeOfFile(path+"-wal") == 0 {
+	// "Nothing will change this file while it is read" (immutable: no locks taken, no
+	// log read, nothing made beside it) is only said of a file that stands alone. A log
+	// or its index beside it, even an empty one, means a server has it open or was
+	// stopped hard: that one is read as any reader reads it. (It went by the log being
+	// empty, which it also is right after a running server has emptied it: the look
+	// then read a file the server went on changing, without the locks that make that
+	// safe to do.)
+	if standsAlone(path) {
 		dsn += "&immutable=1"
 	}
 	connector, err := sqlite.NewConnector(dsn)
@@ -73,15 +92,82 @@ func OpenToExamine(path string) (*Store, error) {
 	return &Store{db: db, path: path, watch: watch, onlyRead: true}, nil
 }
 
+// standsAlone: no write-ahead log and no index of one is beside the database's file.
+func standsAlone(path string) bool {
+	for _, name := range []string{path + "-wal", path + "-shm"} {
+		if _, err := os.Stat(name); err == nil || !errors.Is(err, fs.ErrNotExist) {
+			return false
+		}
+	}
+	return true
+}
+
 // Examine looks at the database's health. deep reads every page and every index against
 // its table (SQLite's integrity_check); otherwise the quicker form, which leaves the
 // indexes' contents out. It changes nothing.
+//
+// The checks that read see one moment of the database, the same for all of them (a
+// view): a write that lands between two of them cannot make them disagree. With
+// connections that only read it is asked of one of those, and holds no write back; with
+// the one connection it holds that for as long as the look takes.
 func (s *Store) Examine(ctx context.Context, deep bool) (Examination, error) {
 	began := time.Now()
 	var out Examination
-	// What only reads is asked of a reader when there are some: a look at every page
-	// should not hold the writes back.
-	reading := s.forReading()
+	had := false // the moment was had: the checks ran in it
+	err := s.view(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		had = true
+		return s.examineReads(ctx, tx, deep, &out)
+	})
+	if ctx.Err() != nil {
+		return out, ctx.Err()
+	}
+	if !had {
+		// No moment to be had at all (the database cannot be asked anything): each check
+		// is made on its own, and says why it could not be. (When the moment was had, how
+		// it ended is not a finding: a database that is broken may not end it cleanly.)
+		slog.Debug("store: the checks of the database are made without one moment for all of them", "err", err)
+		out.Checks = nil
+		if err := s.examineReads(ctx, s.forReading(), deep, &out); err != nil {
+			return out, err
+		}
+	}
+
+	// The search index of titles (items_fts) has been empty and unread since migration
+	// 0044; only its own structure is looked at. (Compared with the titles it would
+	// "fail" by design, and filling it again would fill what nothing reads.) It is a
+	// statement that writes, so it is not part of the moment the others see.
+	index := Check{Name: "The search index's structure"}
+	start := time.Now()
+	ok, detail, err := func() (bool, string, error) {
+		if s.onlyRead {
+			return true, notAsked + ": the database is opened for reading only, and this check is a statement that writes", nil
+		}
+		if _, err := execSQL(ctx, s.db, `INSERT INTO items_fts (items_fts) VALUES ('integrity-check')`); err != nil {
+			return false, err.Error(), nil
+		}
+		return true, "nothing wrong", nil
+	}()
+	if err != nil {
+		if ctx.Err() != nil {
+			return out, ctx.Err()
+		}
+		ok, detail = false, "could not be looked at: "+err.Error()
+	}
+	index.OK, index.Skipped, index.Detail, index.Took = ok, ok && strings.HasPrefix(detail, notAsked), detail, time.Since(start)
+	// (In its place: before the library's rows.)
+	at := len(out.Checks)
+	for i, c := range out.Checks {
+		if c.Name == "The library's rows" {
+			at = i
+		}
+	}
+	out.Checks = append(out.Checks[:at], append([]Check{index}, out.Checks[at:]...)...)
+	out.Took = time.Since(began)
+	return out, nil
+}
+
+// examineReads makes the checks that only read, on reading (the view's transaction).
+func (s *Store) examineReads(ctx context.Context, reading runner, deep bool, out *Examination) error {
 	look := func(name string, f func() (ok bool, detail string, err error)) error {
 		start := time.Now()
 		ok, detail, err := f()
@@ -93,6 +179,9 @@ func (s *Store) Examine(ctx context.Context, deep bool) (Examination, error) {
 			ok, detail = false, "could not be looked at: "+err.Error()
 		}
 		out.Checks = append(out.Checks, Check{Name: name, OK: ok, Skipped: ok && strings.HasPrefix(detail, notAsked), Detail: detail, Took: time.Since(start)})
+		if betweenChecks != nil {
+			betweenChecks(name)
+		}
 		return nil
 	}
 
@@ -113,7 +202,7 @@ func (s *Store) Examine(ctx context.Context, deep bool) (Examination, error) {
 		}
 		return false, some(found, "; "), nil
 	}); err != nil {
-		return out, err
+		return err
 	}
 
 	if err := look("Rows that point at other rows", func() (bool, string, error) {
@@ -141,7 +230,7 @@ func (s *Store) Examine(ctx context.Context, deep bool) (Examination, error) {
 		sort.Strings(kinds)
 		return false, fmt.Sprintf("%d rows point at a row that is not there: %s", n, some(kinds, ", ")), nil
 	}); err != nil {
-		return out, err
+		return err
 	}
 
 	if err := look("Migrations", func() (bool, string, error) {
@@ -164,14 +253,16 @@ func (s *Store) Examine(ctx context.Context, deep bool) (Examination, error) {
 		sort.Strings(unknown)
 		switch {
 		case len(unknown) > 0:
+			out.Build = "newer"
 			// (An older build runs on a newer database; it is said, not counted as wrong.)
 			return true, fmt.Sprintf("%d applied, and %d this build does not know (a newer build made them): %s", len(applied)-len(unknown), len(unknown), some(unknown, ", ")), nil
 		case len(missing) > 0:
+			out.Build = "older"
 			return true, fmt.Sprintf("%d of %d applied; the server applies the rest at its next start: %s", len(applied), len(known), some(missing, ", ")), nil
 		}
 		return true, fmt.Sprintf("all %d applied", len(known)), nil
 	}); err != nil {
-		return out, err
+		return err
 	}
 
 	if err := look("The schema", func() (bool, string, error) {
@@ -210,25 +301,10 @@ func (s *Store) Examine(ctx context.Context, deep bool) (Examination, error) {
 		}
 		return false, "differs from what the migrations make", nil
 	}); err != nil {
-		return out, err
+		return err
 	}
 
-	// The search index of titles (items_fts) has been empty and unread since migration
-	// 0044; only its own structure is looked at. (Compared with the titles it would
-	// "fail" by design, and filling it again would fill what nothing reads.)
-	if err := look("The search index's structure", func() (bool, string, error) {
-		if s.onlyRead {
-			return true, notAsked + ": the database is opened for reading only, and this check is a statement that writes", nil
-		}
-		if _, err := execSQL(ctx, s.db, `INSERT INTO items_fts (items_fts) VALUES ('integrity-check')`); err != nil {
-			return false, err.Error(), nil
-		}
-		return true, "nothing wrong", nil
-	}); err != nil {
-		return out, err
-	}
-
-	if err := look("The library's rows", func() (bool, string, error) {
+	return look("The library's rows", func() (bool, string, error) {
 		var wrong []string
 		for _, q := range libraryChecks {
 			if q.kept {
@@ -246,12 +322,7 @@ func (s *Store) Examine(ctx context.Context, deep bool) (Examination, error) {
 			return true, "every film and episode has its file, no file or identity is there twice", nil
 		}
 		return false, strings.Join(wrong, "; "), nil
-	}); err != nil {
-		return out, err
-	}
-
-	out.Took = time.Since(began)
-	return out, nil
+	})
 }
 
 // some is the first few of many, with how many more there are.
