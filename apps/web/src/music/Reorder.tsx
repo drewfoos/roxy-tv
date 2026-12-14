@@ -5,9 +5,8 @@
 import { useCallback, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 
 export interface Reorder {
-  /** The row being dragged, and the place it would land (null when nothing is dragged). */
+  /** The row being dragged (null when nothing is dragged). */
   dragging: number | null
-  over: number | null
   /** Put on the element that holds the rows (it is what scrolls while dragging near an edge). */
   listRef: (el: HTMLElement | null) => void
   /** Spread on a row's handle. */
@@ -137,7 +136,9 @@ function glides(): boolean {
  */
 export function useReorder(count: number, onMove: (from: number, to: number) => void, rowSelector: string): Reorder {
   const list = useRef<HTMLElement | null>(null)
-  const [drag, setDrag] = useState<{ from: number; over: number } | null>(null)
+  // (Which row is carried is all a list is drawn again for. Where it would land was kept
+  // here too, read by nobody: every row it crossed drew the whole list again.)
+  const [drag, setDrag] = useState<{ from: number } | null>(null)
   const state = useRef<Live | null>(null)
 
   const rows = () => Array.from(list.current?.querySelectorAll<HTMLElement>(rowSelector) ?? [])
@@ -172,10 +173,7 @@ export function useReorder(count: number, onMove: (from: number, to: number) => 
     rowShifts(s.els.length, s.from, over, offset, s.slot).forEach((by, i) => {
       s.els[i].style.transform = by ? `translateY(${by}px)` : ''
     })
-    if (over !== s.over) {
-      s.over = over
-      setDrag({ from: s.from, over })
-    }
+    s.over = over
   }
 
   const handle = (index: number) => ({
@@ -207,7 +205,7 @@ export function useReorder(count: number, onMove: (from: number, to: number) => 
         from: index, over: index, startY: e.clientY, pointerY: e.clientY, startScroll: scrollTopOf(scroller),
         els, scroller, boxes, slot: boxes[index].bottom - boxes[index].top + Math.max(0, near), scroll: 0, raf: 0, settling: undefined,
       }
-      setDrag({ from: index, over: index })
+      setDrag({ from: index })
     },
     onPointerMove: (e: ReactPointerEvent) => {
       const s = state.current
@@ -283,7 +281,6 @@ export function useReorder(count: number, onMove: (from: number, to: number) => 
 
   return {
     dragging: drag?.from ?? null,
-    over: drag?.over ?? null,
     listRef: (el) => {
       list.current = el
     },

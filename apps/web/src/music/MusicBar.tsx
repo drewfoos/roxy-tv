@@ -14,6 +14,7 @@ import { playlistsChanged } from './changes'
 import { claimMediaKeys, currentTrack, player, type PlayerState } from './player'
 import { musicPrefs, QUALITIES } from './prefs'
 import { entryKey, lyricIndexAt } from './queue'
+import { tabStripKeys } from './tabs'
 import { useReorder } from './Reorder'
 import { inAlbumRun, levelGain } from './stream'
 import { toast } from './toast'
@@ -190,14 +191,14 @@ export function MusicBar() {
     setOpen((o) => (o === 'now' && tab === t ? 'none' : 'now'))
   }
   const first: NowTab = track.lyrics ? 'lyrics' : 'visualizer'
-  const repeatLabel = state.repeat === 'off' ? 'Repeat' : state.repeat === 'all' ? 'Repeat one' : 'Repeat off'
+  const repeatLabel = repeatSays(state.repeat)
   return (
     <>
       {(open === 'now' || leaving === 'now') && (
         <NowPlaying track={track} state={state} tab={tab} onTab={setTab} onClose={() => setOpen('none')} closing={open !== 'now'} onSettings={(box) => setSettings((s) => (s ? null : { x: 0, y: 0, box }))} settingsOpen={!!settings} />
       )}
       {(open === 'queue' || leaving === 'queue') && <QueueDrawer onClose={() => setOpen('none')} closing={open !== 'queue'} />}
-      <div className={'mbar' + (open !== 'none' ? ' mbar--open' : '') + (open === 'now' ? ' mbar--now' : '')} role="region" aria-label="Music player">
+      <div className={'mbar' + (open === 'now' ? ' mbar--now' : '')} role="region" aria-label="Music player">
         {/* Said to a screen reader when the song changes; the names below are read only when gone to. */}
         <div className="msr" role="status" aria-live="polite">
           {nowPlayingLine(track)}
@@ -262,11 +263,11 @@ export function MusicBar() {
             <IconTune size={20} />
           </button>
           {track.lyrics && (
-            <button type="button" className={'micon' + (open === 'now' && tab === 'lyrics' ? ' micon--on' : '')} onClick={() => showNow('lyrics')} aria-label="Lyrics" title="Lyrics">
+            <button type="button" className={'micon' + (open === 'now' && tab === 'lyrics' ? ' micon--on' : '')} onClick={() => showNow('lyrics')} aria-label="Lyrics" title="Lyrics" aria-pressed={open === 'now' && tab === 'lyrics'}>
               <IconLyrics size={20} />
             </button>
           )}
-          <button type="button" className={'micon mbar__viz' + (open === 'now' && tab === 'visualizer' ? ' micon--on' : '')} onClick={() => showNow('visualizer')} aria-label="Visualizer" title="Visualizer">
+          <button type="button" className={'micon mbar__viz' + (open === 'now' && tab === 'visualizer' ? ' micon--on' : '')} onClick={() => showNow('visualizer')} aria-label="Visualizer" title="Visualizer" aria-pressed={open === 'now' && tab === 'visualizer'}>
             <IconSpectrum size={20} />
           </button>
           <button type="button" className={'micon' + (open === 'queue' ? ' micon--on' : '')} onClick={() => setOpen((o) => (o === 'queue' ? 'none' : 'queue'))} aria-label="Queue" title="Queue" aria-expanded={open === 'queue'}>
@@ -289,6 +290,13 @@ export function MusicBar() {
 }
 
 /** Shuffle, previous, play or pause, next, repeat. */
+/**
+ * What repeat is set to, in words. The button's name was what a press would do next
+ * ("Repeat one" while everything repeated), and what it was set to was a colour and an
+ * icon: nothing a screen reader says.
+ */
+export const repeatSays = (repeat: PlayerState['repeat']) => (repeat === 'off' ? 'Repeat: off' : repeat === 'all' ? 'Repeat: all songs' : 'Repeat: this song')
+
 function Transport({ state, repeatLabel, large = false }: { state: PlayerState; repeatLabel: string; large?: boolean }) {
   const big = large ? 34 : 26
   return (
@@ -744,7 +752,7 @@ function QueueDrawer({ onClose, closing = false }: { onClose: () => void; closin
 function NowPlaying({ track, state, tab, onTab, onClose, closing = false, onSettings, settingsOpen = false }: { track: MusicTrack; state: PlayerState; tab: NowTab; onTab: (t: NowTab) => void; onClose: () => void; closing?: boolean; onSettings?: (box: DOMRect) => void; settingsOpen?: boolean }) {
   const art = music.artUrl(track.art, 640)
   const [menu, setMenu] = useState<MenuAt | null>(null)
-  const repeatLabel = state.repeat === 'off' ? 'Repeat' : state.repeat === 'all' ? 'Repeat one' : 'Repeat off'
+  const repeatLabel = repeatSays(state.repeat)
   // The line to seek on drawn as the song's shape (a setting of this browser's).
   const shaped = usePrefs().waveform
   const wave = useWave(track.id, shaped)
@@ -805,7 +813,7 @@ function NowPlaying({ track, state, tab, onTab, onClose, closing = false, onSett
         </div>
         <div className="mnow__side">
           {/* What is beside the song fills its panel; it is chosen from a few icons in the panel's corner. */}
-          <div className="mnow__panel" key={tab}>
+          <div className="mnow__panel" key={tab} role="tabpanel" id="mnow-tabpanel" aria-labelledby={'mnow-tab-' + tab}>
             {tab === 'lyrics' && <LyricsView track={track} />}
             {tab === 'visualizer' && <VisualizerPanel wide={wide} onWide={setWide} caption={filled ? `${track.title} · ${track.artist}` : undefined} />}
             {tab === 'queue' && (
@@ -814,9 +822,9 @@ function NowPlaying({ track, state, tab, onTab, onClose, closing = false, onSett
               </div>
             )}
           </div>
-          <div className="mnow__switch" role="tablist" aria-label="Beside the song">
+          <div className="mnow__switch" role="tablist" aria-label="Beside the song" onKeyDown={(e) => tabStripKeys(e, (i) => onTab(tabs[i][0]))}>
             {tabs.map(([id, label, Icon]) => (
-              <button key={id} type="button" role="tab" aria-selected={tab === id} aria-label={label} title={label} className={tab === id ? 'on' : ''} onClick={() => onTab(id)}>
+              <button key={id} type="button" role="tab" id={'mnow-tab-' + id} aria-controls="mnow-tabpanel" aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} aria-label={label} title={label} className={tab === id ? 'on' : ''} onClick={() => onTab(id)}>
                 <Icon size={22} />
               </button>
             ))}
@@ -832,16 +840,16 @@ function NowPlaying({ track, state, tab, onTab, onClose, closing = false, onSett
  * One line of the words. Kept apart and remembered: the view is drawn again several
  * times a second while a song plays, and only the line being sung and the one before it
  * change between two of those; every line was made anew each time, which for long
- * lyrics is thousands of elements a draw. `place`: 0 still to come, 1 being sung, 2 sung.
+ * lyrics is thousands of elements a draw. `on`: the line being sung.
  */
 /** How often a line of lyrics has been drawn (for the test that it is not drawn for nothing). */
 export const lyricDraws = { count: 0 }
 
-const LyricLine = memo(function LyricLine({ index, ms, text, synced, place }: { index: number; ms: number; text: string; synced: boolean; place: 0 | 1 | 2 }) {
+const LyricLine = memo(function LyricLine({ index, ms, text, synced, on }: { index: number; ms: number; text: string; synced: boolean; on: boolean }) {
   lyricDraws.count++
   if (!synced) return <p className="mlyrics__line">{text || ' '}</p>
   return (
-    <button type="button" data-line={index} className={'mlyrics__line' + (place === 1 ? ' on' : '') + (place === 2 ? ' sung' : '')} aria-current={place === 1 ? 'true' : undefined} onClick={() => player.seek(ms / 1000)}>
+    <button type="button" data-line={index} className={'mlyrics__line' + (on ? ' on' : '')} aria-current={on ? 'true' : undefined} onClick={() => player.seek(ms / 1000)}>
       {text || '♪'}
     </button>
   )
@@ -894,7 +902,7 @@ function LyricsView({ track }: { track: MusicTrack }) {
   return (
     <div className={'mlyrics' + (synced ? ' mlyrics--synced' : '')} ref={box} onWheel={touched} onTouchMove={touched}>
       {lines.map((l, i) => (
-        <LyricLine key={i} index={i} ms={l.ms} text={l.text} synced={synced} place={!synced ? 0 : i === active ? 1 : i < active ? 2 : 0} />
+        <LyricLine key={i} index={i} ms={l.ms} text={l.text} synced={synced} on={synced && i === active} />
       ))}
       {lyrics.data?.cut && <p className="mlyrics__from">The lyrics go on: only the start is shown.</p>}
       {/* Not the song's own: said, with where they are from. */}

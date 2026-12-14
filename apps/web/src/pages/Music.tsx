@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, Navigate, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router'
 import { clock, longDuration, music, type AlbumSort, type ArtistSort, type MusicAlbum, type MusicHome, type MusicTrack, type PlaylistEntry, type SortDir, type TrackSort, type TracksQuery } from '../api/music'
 import { ApiError } from '../api/client'
-import { CONFIRM_ARM_MS } from '../components/Form'
+import { ConfirmButton } from '../components/Form'
 import { useAsync, usePoll, type AsyncState } from '../hooks/useAsync'
 import { useSession } from '../app/useSession'
 import { TopBar } from '../components/TopBar'
@@ -20,6 +20,7 @@ import { openNowPlaying, ownAddress } from '../music/links'
 import { player, restorePlayer, type PlayedFrom } from '../music/player'
 import { usePlayingFrom } from '../music/usePlayer'
 import { toast } from '../music/toast'
+import { tabStripKeys } from '../music/tabs'
 import '../styles/music.css'
 
 type Tab = 'home' | 'songs' | 'artists' | 'albums' | 'genres' | 'playlists' | 'liked'
@@ -141,6 +142,16 @@ export function Music() {
     const to = tabStripScroll(bar.scrollLeft, bar.clientWidth, on.offsetLeft, on.offsetWidth)
     if (to !== bar.scrollLeft) bar.scrollLeft = to
   }, [tab, empty, query])
+  // A tab opens as itself: the order, the direction and the genre chosen in another are
+  // that tab's (carried along, the artists were asked for in the songs' order, and
+  // "Genres" led back into the genre left open).
+  const openTab = (id: string) =>
+    change((p) => {
+      if (id === 'home') p.delete('tab')
+      else p.set('tab', id)
+      for (const own of ['sort', 'dir', 'genre']) p.delete(own)
+    })
+
   return (
     <Page>
       <div className="music__head music__pad">
@@ -175,29 +186,23 @@ export function Music() {
         </>
       ) : (
         <>
-          <div className="mtabs music__pad" role="tablist" ref={strip}>
+          <div className="mtabs music__pad" role="tablist" aria-label="The library" ref={strip} onKeyDown={(e) => tabStripKeys(e, (i) => openTab(TABS[i].id))}>
             {TABS.map((t) => (
               <button
                 key={t.id}
                 role="tab"
+                id={'music-tab-' + t.id}
+                aria-controls="music-tabpanel"
                 aria-selected={tab === t.id}
+                tabIndex={tab === t.id ? 0 : -1}
                 className={tab === t.id ? 'on' : ''}
-                onClick={() =>
-                  // A tab opens as itself: the order, the direction and the genre chosen in
-                  // another are that tab's (carried along, the artists were asked for in
-                  // the songs' order, and "Genres" led back into the genre left open).
-                  change((p) => {
-                    if (t.id === 'home') p.delete('tab')
-                    else p.set('tab', t.id)
-                    for (const own of ['sort', 'dir', 'genre']) p.delete(own)
-                  })
-                }
+                onClick={() => openTab(t.id)}
               >
                 {t.label}
               </button>
             ))}
           </div>
-          <div className="music__tab" key={tab}>
+          <div className="music__tab" key={tab} role="tabpanel" id="music-tabpanel" aria-labelledby={'music-tab-' + tab}>
             {tab === 'home' && <HomeTab home={home} />}
             {tab === 'songs' && <SongsTab />}
             {tab === 'artists' && <ArtistsTab />}
@@ -1042,38 +1047,6 @@ function SongByItsLink() {
   return <Music />
 }
 
-/**
- * "Delete", then "Delete it for good" in its place. The second press does it: but not a
- * press that comes right after the first (the armed button stands where "Delete" stood, so
- * a double-click deleted at once), and not twice (two presses before the server answered
- * sent two requests, and the second one's "not found" was reported as a failure).
- * Pressing elsewhere takes the question back.
- */
-function DeleteButton({ onDelete, now = Date.now }: { onDelete: () => Promise<unknown>; now?: () => number }) {
-  const [armedAt, setArmedAt] = useState<number | null>(null)
-  const [busy, setBusy] = useState(false)
-  if (armedAt == null)
-    return (
-      <button className="btn btn--grey" onClick={() => setArmedAt(now())}>
-        Delete
-      </button>
-    )
-  const press = async () => {
-    if (busy || now() - armedAt < CONFIRM_ARM_MS) return
-    setBusy(true)
-    try {
-      await onDelete()
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <button className="btn btn--danger" disabled={busy} aria-busy={busy} onClick={() => void press()} onBlur={() => !busy && setArmedAt(null)}>
-      Delete it for good
-    </button>
-  )
-}
-
 export function MusicPlaylistPage() {
   const { id = '' } = useParams()
   const nav = useNavigate()
@@ -1164,9 +1137,15 @@ export function MusicPlaylistPage() {
               <button className="btn btn--grey" onClick={() => setRenaming(true)}>
                 Rename
               </button>
-              <DeleteButton
+              {/* "Delete", then "Delete it for good" in its place: the second press does it, and a press elsewhere takes the question back. */}
+              <ConfirmButton
                 key={p.id}
-                onDelete={() =>
+                label="Delete"
+                confirm="Delete it for good"
+                working="Delete it for good"
+                kind="grey"
+                takesBack
+                onConfirm={() =>
                   music
                     .deletePlaylist(p.id)
                     .then(() => {

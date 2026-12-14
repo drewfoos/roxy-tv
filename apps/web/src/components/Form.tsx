@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { IconCheck, IconClose, IconExpand } from './Icons'
 
 /*
@@ -218,16 +218,53 @@ export const CONFIRM_ARM_MS = 600
  * after arming are ignored. One removal at a time: the button is disabled while it runs
  * (a second request found nothing to delete and left its error on the page).
  */
-export function ConfirmButton({ label, confirm, onConfirm, onArmed, now = Date.now }: { label: string; confirm: string; onConfirm: () => Promise<unknown> | unknown; onArmed?: () => void; now?: () => number }) {
+export function ConfirmButton({
+  label, confirm, onConfirm, onArmed, now = Date.now, kind = 'outline', working = 'Working…', takesBack = false,
+}: {
+  label: string
+  confirm: string
+  onConfirm: () => Promise<unknown> | unknown
+  onArmed?: () => void
+  now?: () => number
+  /** How it looks before it is armed. */
+  kind?: 'outline' | 'grey'
+  /** What it says while it runs. */
+  working?: string
+  /**
+   * A press anywhere else, or Escape, takes the question back. (Done by the presses
+   * themselves, not by the button losing the keyboard: Safari gives a clicked button no
+   * focus, so there it never lost it, and the question stood for good.)
+   */
+  takesBack?: boolean
+}) {
   const [armedAt, setArmedAt] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
+  const button = useRef<HTMLButtonElement>(null)
+  const asked = armedAt != null
+  useEffect(() => {
+    if (!asked || !takesBack || busy) return
+    const elsewhere = (e: Event) => {
+      if (!button.current?.contains(e.target as Node)) setArmedAt(null)
+    }
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setArmedAt(null)
+    }
+    document.addEventListener('pointerdown', elsewhere, true)
+    document.addEventListener('focusin', elsewhere)
+    document.addEventListener('keydown', key)
+    return () => {
+      document.removeEventListener('pointerdown', elsewhere, true)
+      document.removeEventListener('focusin', elsewhere)
+      document.removeEventListener('keydown', key)
+    }
+  }, [asked, takesBack, busy])
   const press = async () => {
     if (armedAt == null) {
       setArmedAt(now())
       onArmed?.()
       return
     }
-    if (now() - armedAt < CONFIRM_ARM_MS) return
+    if (busy || now() - armedAt < CONFIRM_ARM_MS) return
     setBusy(true)
     try {
       await onConfirm()
@@ -236,8 +273,8 @@ export function ConfirmButton({ label, confirm, onConfirm, onArmed, now = Date.n
     }
   }
   return (
-    <button type="button" className={'btn ' + (armedAt != null ? 'btn--danger' : 'btn--outline')} disabled={busy} onClick={() => void press()}>
-      {busy ? 'Working…' : armedAt != null ? confirm : label}
+    <button ref={button} type="button" className={'btn ' + (asked ? 'btn--danger' : 'btn--' + kind)} disabled={busy} aria-busy={busy || undefined} onClick={() => void press()}>
+      {busy ? working : asked ? confirm : label}
     </button>
   )
 }

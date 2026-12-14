@@ -245,6 +245,61 @@ describe('the queue, with the keyboard', () => {
   })
 })
 
+describe('a strip of tabs, with the keyboard', () => {
+  const key = async (name: string) => {
+    await act(async () => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }))
+    })
+    await settle()
+  }
+  it('is one stop for Tab, with the arrows, Home and End to go along it; the tab gone to is the tab chosen', async () => {
+    await act(async () => player.playTracks(list, 2, { shuffle: false }))
+    await renderBar()
+    await click(button('Lyrics'))
+    await settle()
+    const tabs = () => $$('.mnow__switch [role="tab"]')
+    const chosen = () => tabs().find((t) => t.getAttribute('aria-selected') === 'true')!.getAttribute('aria-label')
+    expect(tabs().map((t) => t.getAttribute('aria-label'))).toEqual(['Lyrics', 'Visualizer', 'Queue'])
+    expect(chosen()).toBe('Lyrics')
+    // Only the chosen tab is a stop for the Tab key.
+    expect(tabs().map((t) => t.tabIndex)).toEqual([0, -1, -1])
+    // What it shows says which tab it belongs to.
+    const panel = $('.mnow__panel')!
+    expect(panel.getAttribute('role')).toBe('tabpanel')
+    expect(panel.getAttribute('aria-labelledby')).toBe(tabs()[0].id)
+    expect(tabs()[0].getAttribute('aria-controls')).toBe(panel.id)
+    tabs()[0].focus()
+    await key('ArrowRight')
+    expect(chosen()).toBe('Visualizer')
+    expect(document.activeElement).toBe(tabs()[1])
+    expect(tabs().map((t) => t.tabIndex)).toEqual([-1, 0, -1])
+    await key('End')
+    expect(chosen()).toBe('Queue')
+    await key('ArrowRight') // round to the first
+    expect(chosen()).toBe('Lyrics')
+    await key('ArrowLeft') // and back round to the last
+    expect(chosen()).toBe('Queue')
+    await key('Home')
+    expect(chosen()).toBe('Lyrics')
+    expect(document.activeElement).toBe(tabs()[0])
+    // Any other key is the page's own.
+    await key('a')
+    expect(chosen()).toBe('Lyrics')
+  })
+
+  it('says of the two buttons that open "now playing" which of them is on', async () => {
+    await act(async () => player.playTracks(list, 2, { shuffle: false }))
+    await renderBar()
+    const pressed = () => [button('Lyrics'), button('Visualizer')].map((b) => b!.getAttribute('aria-pressed'))
+    expect(pressed()).toEqual(['false', 'false'])
+    await click(button('Visualizer'))
+    await settle()
+    // (Inside "now playing" the same names are its tabs; the bar's own buttons are the ones outside it.)
+    const bar = (label: string) => $$('.mbar button').find((b) => b.getAttribute('aria-label') === label && !b.closest('.mnow'))!
+    expect([bar('Lyrics'), bar('Visualizer')].map((b) => b.getAttribute('aria-pressed'))).toEqual(['false', 'true'])
+  })
+})
+
 describe('what is drawn again when the volume is dragged', () => {
   it('is not a list of songs, nor the queue: they go by the song that plays, not by the whole player', async () => {
     const many = Array.from({ length: 300 }, (_, i) => song('s' + i))
@@ -298,6 +353,33 @@ describe('a row carried in a list that does not scroll itself (a playlist on its
     return rows
   }
   const pointer = (el: Element, type: string, y: number) => act(async () => { el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientY: y, button: 0 })) })
+
+  it('is carried over the other rows without the list being drawn again at each of them', async () => {
+    const many = Array.from({ length: 60 }, (_, i) => song('s' + i))
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
+    let draws = 0
+    const moved: [number, number][] = []
+    await act(async () =>
+      root.render(
+        <MemoryRouter>
+          <Profiler id="list" onRender={() => { draws++ }}>
+            <TrackList tracks={many} onMove={(from, to) => void moved.push([from, to])} />
+          </Profiler>
+        </MemoryRouter>,
+      ),
+    )
+    const rows = laidOut(many)
+    const grip = button('Move Song s0')!
+    await pointer(grip, 'pointerdown', 320)
+    draws = 0
+    // Down over five rows, a row at a time.
+    for (let y = 376; y <= 320 + 5 * 56; y += 56) await pointer(grip, 'pointermove', y)
+    expect(rows[1].style.transform, 'the rows it passed have moved out of its way').toBe('translateY(-56px)')
+    expect(draws, 'times the whole list was drawn while a row was carried over five others').toBe(0)
+    await pointer(grip, 'pointerup', 320 + 5 * 56)
+    await settle()
+    expect(moved).toEqual([[0, 5]])
+  })
 
   it('scrolls the page when it comes to the window\'s edge', async () => {
     const many = Array.from({ length: 60 }, (_, i) => song('s' + i))
