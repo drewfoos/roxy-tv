@@ -275,9 +275,9 @@ const RESTARTS = 2
 
 /**
  * A whole list, read in pages. Each page says which state of the library it was read from
- * (`version`); when that moves between two pages a row may have been skipped or have come
- * twice, so the read starts over. A few times at most: a library being read from disk
- * keeps moving, and then the list as it came is better than none.
+ * (`version` here: see `pageState`); when that moves between two pages a row may have been
+ * skipped or have come twice, so the read starts over. A few times at most: a library
+ * being read from disk keeps moving, and then the list as it came is better than none.
  */
 export async function wholeList<T>(page: (offset: number, seed?: number) => Promise<{ rows: T[]; total: number; version?: number; seed?: number }>, key?: (row: T) => string): Promise<T[]> {
   for (let attempt = 0; ; attempt++) {
@@ -312,12 +312,21 @@ export async function wholeList<T>(page: (offset: number, seed?: number) => Prom
   }
 }
 
+/**
+ * What a page of a list is compared by: the server's count of what can change which rows a
+ * list has and their order (`shape`). Its count of every change (`version`) also moves
+ * with each song a measuring pass finishes, several a second for as long as a library is
+ * being measured: compared between pages, every long list was read three times over while
+ * that ran. (`version` from a server that says no `shape`.)
+ */
+export const pageState = (r: { version?: number; shape?: number }): number | undefined => r.shape ?? r.version
+
 /** How many ids one request names (see tracksByIds). */
 export const IDS_AT_ONCE = 150
 
 export const music = {
   home: () => get<MusicHome>('/v1/music'),
-  tracks: (p: TracksQuery = {}) => get<{ total: number; tracks: MusicTrack[]; seed?: number; version?: number }>('/v1/music/tracks' + q({ ...p })),
+  tracks: (p: TracksQuery = {}) => get<{ total: number; tracks: MusicTrack[]; seed?: number; version?: number; shape?: number }>('/v1/music/tracks' + q({ ...p })),
   /**
    * The songs of these ids that are there (in no order of its own). Asked for a part at a
    * time: an id is 35 characters of an address, and five hundred of them were one address
@@ -330,17 +339,17 @@ export const music = {
     return found.flatMap((r) => r.tracks)
   },
   /** Every song a query finds, read in pages (see wholeList). */
-  allTracks: (p: TracksQuery = {}) => wholeList(async (offset, seed) => { const r = await music.tracks({ ...p, ...(seed != null ? { seed } : {}), limit: PAGE, offset }); return { rows: r.tracks, total: r.total, version: r.version, seed: r.seed } }, (t) => t.id),
+  allTracks: (p: TracksQuery = {}) => wholeList(async (offset, seed) => { const r = await music.tracks({ ...p, ...(seed != null ? { seed } : {}), limit: PAGE, offset }); return { rows: r.tracks, total: r.total, version: pageState(r), seed: r.seed } }, (t) => t.id),
   track: (id: string) => get<MusicTrack>('/v1/music/tracks/' + encodeURIComponent(id)),
-  artists: (p: ArtistsQuery = {}) => get<{ total: number; artists: MusicArtist[]; seed?: number; version?: number }>('/v1/music/artists' + q({ ...p })),
-  allArtists: (p: ArtistsQuery = {}) => wholeList(async (offset, seed) => { const r = await music.artists({ ...p, ...(seed != null ? { seed } : {}), limit: PAGE, offset }); return { rows: r.artists, total: r.total, version: r.version, seed: r.seed } }, (a) => a.id),
+  artists: (p: ArtistsQuery = {}) => get<{ total: number; artists: MusicArtist[]; seed?: number; version?: number; shape?: number }>('/v1/music/artists' + q({ ...p })),
+  allArtists: (p: ArtistsQuery = {}) => wholeList(async (offset, seed) => { const r = await music.artists({ ...p, ...(seed != null ? { seed } : {}), limit: PAGE, offset }); return { rows: r.artists, total: r.total, version: pageState(r), seed: r.seed } }, (a) => a.id),
   /** An artist's page. It comes with a page of songs at most: when it came full, the rest is read too. */
   artist: async (id: string) => {
     const r = await get<{ artist: MusicArtist; tracks: MusicTrack[]; albums: MusicAlbum[] }>('/v1/music/artists/' + encodeURIComponent(id))
     return r.tracks.length < PAGE ? r : { ...r, tracks: await music.allTracks({ artist: id, sort: 'plays' }) }
   },
-  albums: (p: AlbumsQuery = {}) => get<{ total: number; albums: MusicAlbum[]; seed?: number; version?: number }>('/v1/music/albums' + q({ ...p })),
-  allAlbums: (p: AlbumsQuery = {}) => wholeList(async (offset, seed) => { const r = await music.albums({ ...p, ...(seed != null ? { seed } : {}), limit: PAGE, offset }); return { rows: r.albums, total: r.total, version: r.version, seed: r.seed } }, (a) => a.id),
+  albums: (p: AlbumsQuery = {}) => get<{ total: number; albums: MusicAlbum[]; seed?: number; version?: number; shape?: number }>('/v1/music/albums' + q({ ...p })),
+  allAlbums: (p: AlbumsQuery = {}) => wholeList(async (offset, seed) => { const r = await music.albums({ ...p, ...(seed != null ? { seed } : {}), limit: PAGE, offset }); return { rows: r.albums, total: r.total, version: pageState(r), seed: r.seed } }, (a) => a.id),
   /**
    * A run of songs that go with a song, an artist or an album, made by the server from the
    * library's own tags (a song's radio starts with that song). Another one each time it

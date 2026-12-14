@@ -397,3 +397,46 @@ func TestMusicPlaylistsHoldOnlySoManySongsTogether(t *testing.T) {
 		t.Errorf("the playlist that was refused is there: %d, %v", n, err)
 	}
 }
+
+// A list read in pages compares a counter between its pages to know they were read from
+// one state of the library. The one counter there was also counts every song a measuring
+// pass finishes: a paged read started over for as long as such a pass ran. Lists carry a
+// second one, shape, that moves only with what can change a list's rows or their order.
+func TestMusicListsCarryTheCounterPagesCompare(t *testing.T) {
+	w := browseWorld(t)
+	type counters struct {
+		Version int64 `json:"version"`
+		Shape   int64 `json:"shape"`
+	}
+	var first counters
+	for _, path := range []string{"/v1/music/tracks?limit=2", "/v1/music/albums", "/v1/music/artists", "/v1/music/genres", "/v1/music/version", "/v1/music"} {
+		var got counters
+		w.get(path, w.aliceTok, 200, &got)
+		if got.Shape == 0 || got.Version == 0 {
+			t.Errorf("%s: version %d, shape %d", path, got.Version, got.Shape)
+		}
+		if first == (counters{}) {
+			first = got
+		} else if got != first {
+			t.Errorf("%s: %+v, the list before it said %+v", path, got, first)
+		}
+	}
+	// A song is measured between two pages.
+	if _, err := w.st.DB().Exec(`UPDATE music_tracks SET loudness = -9.5, true_peak = -0.2, loudness_blocks = x'00', loudness_mtime = mtime, measured_ms = 100 WHERE title = 'Apple'`); err != nil {
+		t.Fatal(err)
+	}
+	var second counters
+	w.get("/v1/music/tracks?limit=2&offset=2", w.aliceTok, 200, &second)
+	if second.Shape != first.Shape || second.Version == first.Version {
+		t.Errorf("a song was measured: version %d to %d (it moves), shape %d to %d (it stands still)", first.Version, second.Version, first.Shape, second.Shape)
+	}
+	// A song's file goes: the rows of the list are others now.
+	if _, err := w.st.DB().Exec(`UPDATE music_tracks SET missing_since = 'now' WHERE title = 'Fig'`); err != nil {
+		t.Fatal(err)
+	}
+	var third counters
+	w.get("/v1/music/tracks?limit=2&offset=4", w.aliceTok, 200, &third)
+	if third.Shape == second.Shape {
+		t.Errorf("a song went and the shape stood still at %d", third.Shape)
+	}
+}

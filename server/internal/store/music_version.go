@@ -18,6 +18,22 @@ func (s *Store) MusicVersion(ctx context.Context) (int64, error) {
 	return n, err
 }
 
+// MusicShape counts every change to which songs, albums and artists there are and to what
+// chooses and orders them in a list: all that MusicVersion counts but what is filled in
+// later about a row (a picture, a loudness, lyrics found online). A list read in pages
+// compares it between pages; it stands still while a library is being measured.
+func (s *Store) MusicShape(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.db.QueryRowContext(ctx, `SELECT shape FROM music_version WHERE id = 1`).Scan(&n)
+	return n, err
+}
+
+// MusicVersions is MusicVersion and MusicShape read together.
+func (s *Store) MusicVersions(ctx context.Context) (version, shape int64, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT n, shape FROM music_version WHERE id = 1`).Scan(&version, &shape)
+	return
+}
+
 // MusicMarksVersion counts every change to what one profile noted about the music: its
 // favourites, its plays, its playlists and what is in them. 0 for a profile that noted
 // nothing yet.

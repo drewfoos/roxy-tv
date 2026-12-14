@@ -59,22 +59,29 @@ func musicPage(r *http.Request) (limit, offset int) {
 	return limit, queryInt(r, "offset", 0)
 }
 
-// musicVersion reads the library's change counter for a list about to be read. Before the
+// musicCount is the library's two counters as they were before something was read: n
+// moves with every change to the music, shape only with what can change which rows a list
+// has and their order (store.MusicShape).
+type musicCount struct{ n, shape int64 }
+
+// musicVersion reads the library's counters for a list about to be read. Before the
 // list, never after: a change made while the page is read then shows as a move by the next
 // page (the client reads again), and never the other way round.
-func (s *Server) musicVersion(w http.ResponseWriter, r *http.Request) (int64, bool) {
-	v, err := s.store.MusicVersion(r.Context())
+func (s *Server) musicVersion(w http.ResponseWriter, r *http.Request) (musicCount, bool) {
+	n, shape, err := s.store.MusicVersions(r.Context())
 	if err != nil {
 		serverError(w, r, err)
-		return 0, false
+		return musicCount{}, false
 	}
-	return v, true
+	return musicCount{n, shape}, true
 }
 
-// GET /v1/music/version -> {version, marks, scanning}: the two counters a client that
+// GET /v1/music/version -> {version, shape, marks, scanning}: the counters a client that
 // keeps what it read compares before reading again. version moves with every change to
-// the songs, albums and artists; marks with every change to what the caller's profile
-// noted (favourites, plays, playlists). Both where they were: nothing to read.
+// the songs, albums and artists; shape with those of them that can change which rows a
+// list has or their order (what a paged read compares between its pages); marks with
+// every change to what the caller's profile noted (favourites, plays, playlists).
+// version and marks where they were: nothing to read.
 func (s *Server) musicVersionOf(w http.ResponseWriter, r *http.Request) {
 	p := userFrom(w, r)
 	if p == nil {
@@ -89,7 +96,7 @@ func (s *Server) musicVersionOf(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, err)
 		return
 	}
-	writeTagged(w, r, map[string]any{"version": version, "marks": marks, "scanning": s.music.Status().Scanning})
+	writeTagged(w, r, map[string]any{"version": version.n, "shape": version.shape, "marks": marks, "scanning": s.music.Status().Scanning})
 }
 
 func queryInt(r *http.Request, name string, def int) int {
@@ -252,7 +259,7 @@ func (s *Server) musicHome(w http.ResponseWriter, r *http.Request) {
 	}
 	// The three lists are always there: a client with typed answers reads the server
 	// with no music too (it is the answer that tells it to show no Music at all).
-	out := map[string]any{"counts": counts, "scanning": s.music.Status().Scanning, "version": version, "marks": marks,
+	out := map[string]any{"counts": counts, "scanning": s.music.Status().Scanning, "version": version.n, "shape": version.shape, "marks": marks,
 		"recentlyAdded": []musicEntry{}, "recentlyPlayed": []model.MusicTrack{}, "mostPlayed": []model.MusicTrack{}}
 	if counts.Tracks > 0 {
 		added, err := s.recentlyAdded(ctx, p.ScopeID)
@@ -341,7 +348,7 @@ func (s *Server) musicTracks(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, err)
 		return
 	}
-	writeTagged(w, r, withSeed(r, query.Seed, map[string]any{"total": total, "tracks": orEmptyTracks(tracks), "version": version}))
+	writeTagged(w, r, withSeed(r, query.Seed, map[string]any{"total": total, "tracks": orEmptyTracks(tracks), "version": version.n, "shape": version.shape}))
 }
 
 // musicTrackFromURL finds the track a request names, for the caller's profile.
@@ -826,7 +833,7 @@ func (s *Server) musicArtists(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, err)
 		return
 	}
-	writeTagged(w, r, withSeed(r, seed, map[string]any{"total": total, "artists": orEmptyArtists(artists), "version": version}))
+	writeTagged(w, r, withSeed(r, seed, map[string]any{"total": total, "artists": orEmptyArtists(artists), "version": version.n, "shape": version.shape}))
 }
 
 // GET /v1/music/artists/{id} -> {artist, tracks, albums}: every song the artist is
@@ -900,7 +907,7 @@ func (s *Server) musicAlbums(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, err)
 		return
 	}
-	writeTagged(w, r, withSeed(r, seed, map[string]any{"total": total, "albums": orEmptyAlbums(albums), "version": version}))
+	writeTagged(w, r, withSeed(r, seed, map[string]any{"total": total, "albums": orEmptyAlbums(albums), "version": version.n, "shape": version.shape}))
 }
 
 // How many songs a radio is: what one asked for without a number gets, and the most.
@@ -1050,7 +1057,7 @@ func (s *Server) musicGenres(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, err)
 		return
 	}
-	writeTagged(w, r, map[string]any{"genres": genres, "version": version})
+	writeTagged(w, r, map[string]any{"genres": genres, "version": version.n, "shape": version.shape})
 }
 
 // GET /v1/music/albums/{id} -> {album, tracks} in disc and track order.
