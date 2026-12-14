@@ -9,18 +9,29 @@ import (
 	"github.com/roxy-media/roxy/server/internal/seasonlist"
 )
 
+// continueChunk is how many shows' "what comes next" is worked out in one go. A variable
+// so that a test can show the answer does not depend on it.
+var continueChunk = 40
+
 // ContinueItems is Home's Continue Watching: one entry per show, most recent first.
 // A show whose latest activity is a half-watched episode offers that episode (the
 // resume list); a show whose latest activity is a finished episode offers the next
 // unwatched episode after it, as Crunchyroll does, so finishing E3 brings up E4 rather
 // than dropping the show. Films appear while half-watched.
+//
+// What it asks of the database does not grow with how much was watched: the shows are
+// taken a chunk at a time, most recent first (their episodes in one read, the episodes
+// that come next in another), and it stops as soon as the list is full of entries more
+// recent than every show not yet looked at. It asked five times and more for each of up
+// to 300 shows before (1,515 statements for a profile with 600 series behind it).
 func (s *Store) ContinueItems(ctx context.Context, scopeID string, limit int) ([]model.Item, error) {
 	if limit <= 0 {
 		limit = 20
 	}
 	type entry struct {
-		item model.Item
-		at   string
+		item   model.Item
+		at     string
+		series string // the show it is an episode of; "" for a film
 	}
 	var entries []entry
 	seriesAt := map[string]string{} // series id -> latest activity already represented
@@ -30,15 +41,38 @@ func (s *Store) ContinueItems(ctx context.Context, scopeID string, limit int) ([
 	if err != nil {
 		return nil, err
 	}
-	for _, it := range resume {
-		var at, series string
-		_ = s.db.QueryRowContext(ctx, `SELECT COALESCE(u.last_played_at, ''), COALESCE(se.parent_id, '')
+	if len(resume) > 0 {
+		args := []any{scopeID}
+		for _, it := range resume {
+			args = append(args, it.ID)
+		}
+		rows, err := s.db.QueryContext(ctx, `SELECT i.id, COALESCE(u.last_played_at, ''), COALESCE(se.parent_id, '')
 			FROM items i JOIN user_item_data u ON u.item_guid = i.guid AND u.scope_id = ?
 			LEFT JOIN items se ON se.id = i.parent_id AND i.type = 'episode'
-			WHERE i.id = ?`, scopeID, it.ID).Scan(&at, &series)
-		entries = append(entries, entry{it, at})
-		if series != "" {
-			seriesAt[series] = at
+			WHERE i.id IN (`+placeholders(len(resume))+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		type played struct{ at, series string }
+		when := map[string]played{}
+		for rows.Next() {
+			var id string
+			var p played
+			if err := rows.Scan(&id, &p.at, &p.series); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			when[id] = p
+		}
+		if err := endRows(rows); err != nil {
+			return nil, err
+		}
+		for _, it := range resume {
+			p := when[it.ID]
+			entries = append(entries, entry{it, p.at, p.series})
+			if p.series != "" {
+				seriesAt[p.series] = p.at
+			}
 		}
 	}
 
@@ -46,8 +80,8 @@ func (s *Store) ContinueItems(ctx context.Context, scopeID string, limit int) ([
 	// limit over all finished episodes first let one long show (a 300-episode series
 	// marked watched) fill the window and hide every other show's next episode. Episodes
 	// finished at the same moment (one "mark all") give the last in order.
-	rows, err := s.db.QueryContext(ctx, `SELECT series, item, season, ep, at, marked FROM (
-			SELECT se.parent_id AS series, i.id AS item, se.index_aired AS season, i.index_aired AS ep,
+	rows, err := s.db.QueryContext(ctx, `SELECT series, item, at, marked FROM (
+			SELECT se.parent_id AS series, i.id AS item,
 				u.last_played_at AS at, COALESCE(u.marked_at, '') AS marked,
 				ROW_NUMBER() OVER (PARTITION BY se.parent_id
 					ORDER BY u.last_played_at DESC, COALESCE(se.index_aired, 0) DESC, COALESCE(i.index_aired, 0) DESC, i.id DESC) AS rn
@@ -60,93 +94,140 @@ func (s *Store) ContinueItems(ctx context.Context, scopeID string, limit int) ([
 		return nil, err
 	}
 	type finished struct {
-		series, item  string
-		season, epNum int
-		at            string
-		marked        bool // the latest thing done to it was a "mark as watched", not a viewing
+		series, item string
+		at           string
+		marked       bool // the latest thing done to it was a "mark as watched", not a viewing
 	}
 	var done []finished
 	for rows.Next() {
 		var f finished
-		var season, ep *int
 		var marked string
-		if err := rows.Scan(&f.series, &f.item, &season, &ep, &f.at, &marked); err != nil {
+		if err := rows.Scan(&f.series, &f.item, &f.at, &marked); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		f.marked = marked != "" && marked >= f.at
-		if season != nil {
-			f.season = *season
-		}
-		if ep != nil {
-			f.epNum = *ep
-		}
 		done = append(done, f)
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	if err := endRows(rows); err != nil {
 		return nil, err
 	}
 
-	// 3. For each, the next episode not yet watched, when the finish is the series' latest activity.
-	var nextUp []model.Item
-	for _, f := range done {
-		if at, ok := seriesAt[f.series]; ok && at >= f.at {
-			continue // a half-watched episode of this show is more recent
+	// 3. For each, the next episode not yet watched, when the finish is the series' latest
+	// activity. The shows come most recent first, so once the list holds limit entries
+	// more recent than the next show's finish, no later show can change it: its entry
+	// would come after them, and a half-watched episode it replaced is older still.
+	full := func(nextAt string) bool {
+		n := 0
+		for _, e := range entries {
+			if e.at > nextAt {
+				n++
+			}
 		}
-		it, err := s.nextEpisodeAfter(ctx, scopeID, f.series, f.item, true)
-		if err != nil || it == nil {
+		return n >= limit
+	}
+	chunk := continueChunk
+	if chunk < 1 {
+		chunk = 1
+	}
+	for start := 0; start < len(done) && !full(done[start].at); start += chunk {
+		part := done[start:min(len(done), start+chunk)]
+		var ask []string
+		for _, f := range part {
+			if at, ok := seriesAt[f.series]; ok && at >= f.at {
+				continue // a half-watched episode of this show is more recent
+			}
+			ask = append(ask, f.series)
+		}
+		episodes, err := s.watchEpisodesOf(ctx, scopeID, ask)
+		if err != nil {
+			return nil, err
+		}
+		next := map[string]string{} // series -> the episode that comes up
+		var ids []string
+		for _, f := range part {
+			eps, asked := episodes[f.series]
+			if !asked {
+				continue
+			}
+			id := nextIn(eps, f.item, true)
 			// Nothing unwatched after it. On a rewatch (every episode already watched)
 			// the next one in order still comes up; otherwise this was the last there is.
 			// A rewatch is a viewing: an episode that was only marked watched ("mark all
 			// as watched" on a series) is not one, and used to bring up an episode the
 			// profile had just marked.
-			if f.marked {
-				continue
+			if id == "" && !f.marked && allPlayedIn(eps) {
+				id = nextIn(eps, f.item, false)
 			}
-			if all, err2 := s.allEpisodesPlayed(ctx, scopeID, f.series); err2 == nil && all {
-				it, err = s.nextEpisodeAfter(ctx, scopeID, f.series, f.item, false)
-			}
-			if err != nil || it == nil {
-				continue
+			if id != "" {
+				next[f.series] = id
+				ids = append(ids, id)
 			}
 		}
-		// Replaces an older half-watched episode of the same show.
-		if _, ok := seriesAt[f.series]; ok {
-			for i := range entries {
-				var series string
-				_ = s.db.QueryRowContext(ctx, `SELECT COALESCE(se.parent_id, '') FROM items i LEFT JOIN items se ON se.id = i.parent_id WHERE i.id = ?`, entries[i].item.ID).Scan(&series)
-				if series == f.series {
-					entries = append(entries[:i], entries[i+1:]...)
-					break
-				}
-			}
-		}
-		seriesAt[f.series] = f.at
-		entries = append(entries, entry{*it, f.at})
-		nextUp = append(nextUp, *it)
-	}
-	if len(nextUp) > 0 {
-		if err := s.fillItemExtras(ctx, nextUp); err != nil {
+		items, err := s.itemsByID(ctx, ids)
+		if err != nil {
 			return nil, err
 		}
-		filled := map[string]model.Item{}
-		for _, it := range nextUp {
-			filled[it.ID] = it
-		}
-		for i := range entries {
-			if it, ok := filled[entries[i].item.ID]; ok {
-				entries[i].item = it
+		for _, f := range part {
+			it, ok := items[next[f.series]]
+			if !ok {
+				continue
 			}
+			// Replaces an older half-watched episode of the same show.
+			if _, had := seriesAt[f.series]; had {
+				for i := range entries {
+					if entries[i].series == f.series {
+						entries = append(entries[:i], entries[i+1:]...)
+						break
+					}
+				}
+			}
+			seriesAt[f.series] = f.at
+			entries = append(entries, entry{it, f.at, f.series})
 		}
 	}
 	sort.SliceStable(entries, func(a, b int) bool { return entries[a].at > entries[b].at })
-	out := make([]model.Item, 0, len(entries))
+	out := make([]model.Item, 0, min(len(entries), limit))
 	for _, e := range entries {
 		if len(out) == limit {
 			break
 		}
 		out = append(out, e.item)
+	}
+	return out, nil
+}
+
+// itemsByID reads items by their ids, with what a card shows of them (fillItemExtras).
+func (s *Store) itemsByID(ctx context.Context, ids []string) (map[string]model.Item, error) {
+	out := make(map[string]model.Item, len(ids))
+	var items []model.Item
+	for start := 0; start < len(ids); start += 500 {
+		part := ids[start:min(len(ids), start+500)]
+		args := make([]any, len(part))
+		for i, id := range part {
+			args[i] = id
+		}
+		rows, err := s.db.QueryContext(ctx, `SELECT `+itemCols+` FROM items WHERE id IN (`+placeholders(len(part))+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			it, err := scanItem(rows)
+			if err != nil {
+				rows.Close()
+				return nil, err
+			}
+			items = append(items, *it)
+		}
+		if err := endRows(rows); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.fillItemExtras(ctx, items); err != nil {
+		return nil, err
+	}
+	for _, it := range items {
+		out[it.ID] = it
 	}
 	return out, nil
 }
@@ -166,33 +247,54 @@ type watchEpisode struct {
 // when its first episode came out, held or not), with whether the profile watched it
 // ("" for nobody's).
 func (s *Store) watchEpisodes(ctx context.Context, scopeID, seriesID string) ([]watchEpisode, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT i.id, se.id, se.index_aired, COALESCE(i.index_aired, i.index_absolute, 0),
-		COALESCE(i.title, ''), COALESCE(i.premiere_date, ''), COALESCE(i.runtime_ms, 0), i.is_virtual,
-		i.airs_before_season, i.airs_before_episode, i.airs_after_season, COALESCE(u.played, 0)
-		FROM `+seriesEpisodes+`
-		LEFT JOIN user_item_data u ON u.item_guid = i.guid AND u.scope_id = ?
-		WHERE se.parent_id = ? AND i.type = 'episode'`, scopeID, seriesID)
-	if err != nil {
-		return nil, err
+	of, err := s.watchEpisodesOf(ctx, scopeID, []string{seriesID})
+	return of[seriesID], err
+}
+
+// watchEpisodesOf is watchEpisodes for several series in one read. Every series asked
+// for has an entry, an empty one when it has no episodes.
+func (s *Store) watchEpisodesOf(ctx context.Context, scopeID string, seriesIDs []string) (map[string][]watchEpisode, error) {
+	out := make(map[string][]watchEpisode, len(seriesIDs))
+	for _, id := range seriesIDs {
+		out[id] = nil
 	}
-	defer rows.Close()
-	var out []watchEpisode
-	for rows.Next() {
-		var e watchEpisode
-		var season, bs, be, as sql.NullInt64
-		var virtual, played int
-		if err := rows.Scan(&e.ID, &e.SeasonID, &season, &e.Number, &e.Title, &e.Date, &e.RuntimeMs, &virtual, &bs, &be, &as, &played); err != nil {
+	for start := 0; start < len(seriesIDs); start += 500 {
+		part := seriesIDs[start:min(len(seriesIDs), start+500)]
+		args := []any{scopeID}
+		for _, id := range part {
+			args = append(args, id)
+		}
+		rows, err := s.db.QueryContext(ctx, `SELECT se.parent_id, i.id, se.id, se.index_aired, COALESCE(i.index_aired, i.index_absolute, 0),
+			COALESCE(i.title, ''), COALESCE(i.premiere_date, ''), COALESCE(i.runtime_ms, 0), i.is_virtual,
+			i.airs_before_season, i.airs_before_episode, i.airs_after_season, COALESCE(u.played, 0)
+			FROM `+seriesEpisodes+`
+			LEFT JOIN user_item_data u ON u.item_guid = i.guid AND u.scope_id = ?
+			WHERE se.parent_id IN (`+placeholders(len(part))+`) AND i.type = 'episode'`, args...)
+		if err != nil {
 			return nil, err
 		}
-		e.Season = seasonlist.Unnumbered
-		if season.Valid {
-			e.Season = int(season.Int64)
+		for rows.Next() {
+			var e watchEpisode
+			var series string
+			var season, bs, be, as sql.NullInt64
+			var virtual, played int
+			if err := rows.Scan(&series, &e.ID, &e.SeasonID, &season, &e.Number, &e.Title, &e.Date, &e.RuntimeMs, &virtual, &bs, &be, &as, &played); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			e.Season = seasonlist.Unnumbered
+			if season.Valid {
+				e.Season = int(season.Int64)
+			}
+			e.Virtual, e.played = virtual == 1, played == 1
+			e.BeforeSeason, e.BeforeEpisode, e.AfterSeason = ptrInt(bs), ptrInt(be), ptrInt(as)
+			out[series] = append(out[series], e)
 		}
-		e.Virtual, e.played = virtual == 1, played == 1
-		e.BeforeSeason, e.BeforeEpisode, e.AfterSeason = ptrInt(bs), ptrInt(be), ptrInt(as)
-		out = append(out, e)
+		if err := endRows(rows); err != nil {
+			return nil, err
+		}
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func watchKeys(eps []watchEpisode) map[string]seasonlist.Key {
@@ -213,17 +315,13 @@ func (s *Store) WatchKeys(ctx context.Context, seriesID string) (map[string]seas
 	return watchKeys(eps), nil
 }
 
-// nextEpisodeAfter is the first real episode of a series after the one just finished
-// (afterID) in the order of watching: the season list read from the top, so the OVAs
-// that came out between two seasons come between them (seasonlist.Keys; it went by the
-// seasons' numbers before, and after a season's last episode came the next season's
-// first). With unplayedOnly, the first the profile has not watched. The extras at the
-// list's foot never come up; after one of them, what is next is counted from the top.
-func (s *Store) nextEpisodeAfter(ctx context.Context, scopeID, seriesID, afterID string, unplayedOnly bool) (*model.Item, error) {
-	eps, err := s.watchEpisodes(ctx, scopeID, seriesID)
-	if err != nil {
-		return nil, err
-	}
+// nextIn is the first real episode of a series after the one just finished (afterID) in
+// the order of watching: the season list read from the top, so the OVAs that came out
+// between two seasons come between them (seasonlist.Keys; it went by the seasons'
+// numbers before, and after a season's last episode came the next season's first). With
+// unplayedOnly, the first the profile has not watched. The extras at the list's foot
+// never come up; after one of them, what is next is counted from the top. "" for none.
+func nextIn(eps []watchEpisode, afterID string, unplayedOnly bool) string {
 	keys := watchKeys(eps)
 	after := int64(-1)
 	if k, ok := keys[afterID]; ok && !k.Extra {
@@ -239,19 +337,17 @@ func (s *Store) nextEpisodeAfter(ctx context.Context, scopeID, seriesID, afterID
 			best, bestAt = e.ID, k.Order
 		}
 	}
-	if best == "" {
-		return nil, nil
-	}
-	return s.GetItem(ctx, best)
+	return best
 }
 
-// allEpisodesPlayed reports whether the profile has watched every real regular episode
-// of a series (so finishing one again is a rewatch).
-func (s *Store) allEpisodesPlayed(ctx context.Context, scopeID, seriesID string) (bool, error) {
-	var unplayed int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+seriesEpisodes+`
-		LEFT JOIN user_item_data u ON u.item_guid = i.guid AND u.scope_id = ?
-		WHERE se.parent_id = ? AND i.type = 'episode' AND i.is_virtual = 0
-		  AND COALESCE(se.index_aired, 0) > 0 AND COALESCE(u.played, 0) = 0`, scopeID, seriesID).Scan(&unplayed)
-	return unplayed == 0, err
+// allPlayedIn reports whether the profile has watched every real regular episode of a
+// series (so finishing one again is a rewatch): the episodes of its numbered seasons,
+// the specials' season (0) and one without a number left out.
+func allPlayedIn(eps []watchEpisode) bool {
+	for _, e := range eps {
+		if !e.Virtual && e.Season > 0 && e.Season != seasonlist.Unnumbered && !e.played {
+			return false
+		}
+	}
+	return true
 }

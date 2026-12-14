@@ -180,3 +180,17 @@ func TestNextUpFollowsTheSeasonList(t *testing.T) {
 }
 
 func strp(s string) *string { return &s }
+
+// nextEpisodeAfter is what comes up after an episode of a series, as Continue Watching
+// works it out: the series' episodes read, the next among them picked (nextIn).
+func (s *Store) nextEpisodeAfter(ctx context.Context, scopeID, seriesID, afterID string, unplayedOnly bool) (*model.Item, error) {
+	eps, err := s.watchEpisodes(ctx, scopeID, seriesID)
+	if err != nil {
+		return nil, err
+	}
+	id := nextIn(eps, afterID, unplayedOnly)
+	if id == "" {
+		return nil, nil
+	}
+	return s.GetItem(ctx, id)
+}
