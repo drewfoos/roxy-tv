@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"database/sql/driver"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -14,6 +13,8 @@ import (
 	"time"
 
 	"modernc.org/sqlite"
+
+	"github.com/roxy-media/roxy/server/internal/dbwatch"
 )
 
 // One writer and a few read-only connections (docs/DATABASE.md, stage 7).
@@ -38,13 +39,15 @@ import (
 // The cost is the write-ahead log. SQLite starts the log over when nobody is reading
 // from it, and with readers always at work that moment may not come: the log grows.
 // The store empties it on purpose when it is past walEmptiedPast (Checkpoint says how,
-// and what waits for it); if a reader cannot be had in time it gives up and tries at
-// the next look. When the store closes the readers close first, and SQLite empties the
+// and what waits for it); if a reader cannot be had in time it gives up and tries again
+// later, and later still each time it gives up. That size is where the emptying begins,
+// not a ceiling: while a read that does not end keeps the log from being emptied, it
+// grows, and the server's log says so. When the store closes the readers close first, and SQLite empties the
 // log with the last connection.
 //
 // The planner's statistics are read by a connection once, with the schema. After they
-// are gathered on the writer, each reader is closed and opened again (syncStatistics):
-// it would go on planning by the old ones. (SQLite's own way to have a connection read
+// are gathered on the writer, the readers' connections are told they are old and are
+// not used again (syncStatistics): each would go on planning by the old ones. (SQLite's own way to have a connection read
 // them again, "ANALYZE sqlite_schema", asks for a write and is refused on a read-only
 // connection: tried.)
 
@@ -57,9 +60,13 @@ var (
 	// readersTakenWithin is how long the closing of the store, and the statistics, wait
 	// to have every reader.
 	readersTakenWithin = 10 * time.Second
-	// logEmptiedWithin is how long an emptying of the log waits for them: shorter, the
-	// connection that writes being held meanwhile.
-	logEmptiedWithin = 3 * time.Second
+	// logEmptiedWithin is how long an emptying of the log waits for them: short, the
+	// connection that writes being held meanwhile (every write waits that long when a
+	// read does not end in it).
+	logEmptiedWithin = time.Second
+	// emptiedAgainAtMost is the longest an emptying that keeps giving up waits before
+	// its next try.
+	emptiedAgainAtMost = 5 * time.Minute
 )
 
 // readersAtMost bounds ROXY_DB_READERS.
@@ -70,6 +77,7 @@ type readers struct {
 	db    *sql.DB
 	n     int
 	stmts *statements
+	age   *dbwatch.Age // made old when the planner's statistics were gathered anew
 
 	stop    context.CancelFunc
 	watcher sync.WaitGroup
@@ -81,6 +89,7 @@ type readers struct {
 	gaveUp     int       // times a reader could not be had in time
 	lastMoved  int64     // how large the log was when it last was
 	lastPaused time.Duration
+	again      time.Duration // how long an emptying that gave up waits for its next try (0: it did not)
 }
 
 // readersOf: the read-only side of each database a store has open with readers.
@@ -105,7 +114,9 @@ func (s *Store) openReaders(n int) error {
 	if err != nil {
 		return err
 	}
-	db := sql.OpenDB(s.watch.Connector(connector))
+	// (Their connections can be told they are old: syncStatistics.)
+	age := &dbwatch.Age{}
+	db := sql.OpenDB(s.watch.AgingConnector(connector, age))
 	db.SetMaxOpenConns(n)
 	db.SetMaxIdleConns(n)
 	if err := db.Ping(); err != nil {
@@ -113,7 +124,7 @@ func (s *Store) openReaders(n int) error {
 		return fmt.Errorf("opening the read-only connections: %w", err)
 	}
 	ctx, stop := context.WithCancel(context.Background())
-	r := &readers{db: db, n: n, stop: stop}
+	r := &readers{db: db, n: n, stop: stop, age: age}
 	if s.stmts != nil {
 		r.stmts = newStatements(db)
 		statementsOf.Store(db, r.stmts)
@@ -129,14 +140,39 @@ func (s *Store) openReaders(n int) error {
 		defer r.watcher.Done()
 		tick := time.NewTicker(walLookedAtEvery)
 		defer tick.Stop()
+		// An emptying that gave up is tried again later and later (twice the wait each
+		// time, up to emptiedAgainAtMost): while a read that does not end keeps it from
+		// succeeding, each try holds the writes back for nothing.
+		var wait time.Duration
+		var notBefore time.Time
+		tries := 0
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case <-tick.C:
-				if sizeOfFile(s.path+"-wal") > walEmptiedPast {
-					if _, err := s.Checkpoint(ctx); err != nil && ctx.Err() == nil {
-						slog.Warn("store: the write-ahead log was not emptied", "err", err)
+			case now := <-tick.C:
+				size := sizeOfFile(s.path + "-wal")
+				if size <= walEmptiedPast || now.Before(notBefore) {
+					continue
+				}
+				if _, err := s.Checkpoint(ctx); err == nil {
+					wait, tries, notBefore = 0, 0, time.Time{}
+					r.mu.Lock()
+					r.again = 0
+					r.mu.Unlock()
+				} else if ctx.Err() == nil {
+					tries++
+					wait = min(max(2*wait, 2*walLookedAtEvery), emptiedAgainAtMost)
+					notBefore = time.Now().Add(wait)
+					r.mu.Lock()
+					r.again = wait
+					r.mu.Unlock()
+					// Said at the first failure, and from then on only at the longest
+					// wait: once every five minutes for as long as it lasts. The log goes
+					// on growing meanwhile: the size it is emptied at is not a ceiling.
+					if tries == 1 || wait == emptiedAgainAtMost {
+						slog.Warn("store: the write-ahead log was not emptied and goes on growing", "err", err,
+							"megabytes", size>>20, "tries", tries, "again in", wait.String())
 					}
 				}
 			}
@@ -210,7 +246,9 @@ func readsOnly(q SQL) bool {
 	}
 	head := strings.ToUpper(s[:6])
 	if head == "SELECT" {
-		return true
+		// (The word itself, not the beginning of a longer one.)
+		c := s[6]
+		return !(c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z')
 	}
 	if !strings.HasPrefix(head, "WITH") || !(s[4] == ' ' || s[4] == '\n' || s[4] == '\t' || s[4] == '\r') {
 		return false
@@ -222,6 +260,27 @@ func readsOnly(q SQL) bool {
 		}
 	}
 	return true
+}
+
+// readingPragmas are the PRAGMAs that only look: the ones a view may run.
+var readingPragmas = map[string]bool{"quick_check": true, "integrity_check": true, "foreign_key_check": true,
+	"table_info": true, "index_list": true, "page_count": true, "page_size": true, "freelist_count": true}
+
+// viewMayRun: q only reads, by what a view is held to: what readsOnly lets through, and
+// a PRAGMA that only looks (named above, and given no value).
+func viewMayRun(q SQL) bool {
+	if readsOnly(q) {
+		return true
+	}
+	s := strings.TrimLeft(string(q), " \t\r\n")
+	if len(s) < 8 || !strings.EqualFold(s[:7], "PRAGMA ") || strings.Contains(s, "=") {
+		return false
+	}
+	name := strings.ToLower(strings.TrimSpace(s[7:]))
+	if i := strings.IndexAny(name, "( ;"); i >= 0 {
+		name = name[:i]
+	}
+	return readingPragmas[name]
 }
 
 // forReading is where a long look that only reads is run: on the read-only connections
@@ -331,36 +390,19 @@ func (s *Store) Checkpoint(ctx context.Context) (Checkpointed, error) {
 }
 
 // syncStatistics has every read-only connection plan by the statistics just gathered on
-// the writer: each is closed, and the one opened in its place reads them with the
-// schema. (The statements kept prepared for the readers are prepared again on the new
-// connections by themselves.)
-func (s *Store) syncStatistics(ctx context.Context) error {
-	r := s.rd
-	if r == nil {
-		return nil
+// the writer. A connection reads them once, when it is opened, so the connections that
+// are open are told they are old: none of them is used for another statement, and the
+// ones opened in their place read the new figures. Nothing is waited for and nothing is
+// held (the statements kept prepared for the readers are prepared again on the new
+// connections by themselves).
+//
+// (It first took every reader and closed it: that could run out of time with a read
+// under way, leaving some on the old figures, and it held the other reads back while it
+// waited.)
+func (s *Store) syncStatistics() {
+	if r := s.rd; r != nil {
+		r.age.Old()
 	}
-	took, cancel := context.WithTimeout(ctx, readersTakenWithin)
-	defer cancel()
-	// Every one of them is taken before any is closed: taken one at a time and given
-	// back, the same connection could be had n times and the others never.
-	held := make([]*sql.Conn, 0, r.n)
-	defer func() {
-		for _, c := range held {
-			// (driver.ErrBadConn is how a connection is handed back to be closed and
-			// not used again.)
-			if err := c.Raw(func(any) error { return driver.ErrBadConn }); err != nil && !errors.Is(err, driver.ErrBadConn) {
-				slog.Warn("store: a read-only connection could not be closed for the new statistics", "err", err)
-			}
-		}
-	}()
-	for i := 0; i < r.n; i++ {
-		c, err := r.db.Conn(took)
-		if err != nil {
-			return fmt.Errorf("a read-only connection goes on planning by the old statistics (a read was still under way after %v): %w", readersTakenWithin, err)
-		}
-		held = append(held, c)
-	}
-	return nil
 }
 
 // ReadersInfo is how the read-only side stands.
@@ -372,7 +414,8 @@ type ReadersInfo struct {
 	Emptied    int // times the write-ahead log was emptied on purpose
 	EmptiedAt  time.Time
 	GaveUp     int
-	LastBytes  int64 // how large the log was at the last emptying
+	TriesAgain time.Duration // how long an emptying that gave up waits before its next try (0: the last one went through)
+	LastBytes  int64         // how large the log was at the last emptying
 	LastPaused time.Duration
 }
 
@@ -385,5 +428,5 @@ func (s *Store) readersInfo() ReadersInfo {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return ReadersInfo{Readers: r.n, Open: pool.OpenConnections, Busy: pool.InUse, Waits: pool.WaitCount, Waited: pool.WaitDuration,
-		Emptied: r.emptied, EmptiedAt: r.emptiedAt, GaveUp: r.gaveUp, LastBytes: r.lastMoved, LastPaused: r.lastPaused}
+		Emptied: r.emptied, EmptiedAt: r.emptiedAt, GaveUp: r.gaveUp, TriesAgain: r.again, LastBytes: r.lastMoved, LastPaused: r.lastPaused}
 }

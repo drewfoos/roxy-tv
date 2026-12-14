@@ -44,6 +44,11 @@ const (
 	// statementsWaiting is how many statements may wait to be prepared; one more is
 	// simply run as text again, and asked for at its next run.
 	statementsWaiting = 64
+	// prepareTries is how often a statement that could not be prepared is tried in all.
+	// The first failure may have been the moment's (the connection held for the half
+	// minute the preparing waits); one that fails three times is left to be run as text,
+	// which says itself what is wrong with it.
+	prepareTries = 3
 )
 
 type statements struct {
@@ -53,6 +58,7 @@ type statements struct {
 	kept    map[SQL]*keptStatement
 	seen    map[SQL]struct{} // run once, not yet asked for
 	waiting map[SQL]struct{} // asked for, not yet prepared (or could not be)
+	tried   map[SQL]int      // times it could not be prepared, while it may still be tried again
 	inLine  int              // put in line and not yet out of the worker's hands (settled)
 	clock   uint64           // counts uses, for "used longest ago"
 	closed  bool
@@ -67,11 +73,18 @@ type statements struct {
 type keptStatement struct {
 	stmt *sql.Stmt
 	used uint64
+	// users is the runs of it that are under way (take, release). A statement is never
+	// closed under one: when it has to go (gone: it made room for another, or the store
+	// is closing) while a run has it, it is closed when its last run lets it go. Without
+	// that a run could find the statement closed between looking it up and running it,
+	// and a write would fail with "statement is closed" that had nothing wrong with it.
+	users int
+	gone  bool
 }
 
 func newStatements(db *sql.DB) *statements {
 	ctx, stop := context.WithCancel(context.Background())
-	p := &statements{db: db, kept: map[SQL]*keptStatement{}, seen: map[SQL]struct{}{}, waiting: map[SQL]struct{}{},
+	p := &statements{db: db, kept: map[SQL]*keptStatement{}, seen: map[SQL]struct{}{}, waiting: map[SQL]struct{}{}, tried: map[SQL]int{},
 		want: make(chan SQL, statementsWaiting), stop: stop}
 	p.worker.Add(1)
 	go p.prepare(ctx)
@@ -91,10 +104,11 @@ func keepable(q SQL) bool {
 	return strings.EqualFold(s[:4], "WITH") && (s[4] == ' ' || s[4] == '\n' || s[4] == '\t' || s[4] == '\r')
 }
 
-// of answers q's prepared form, or nil when it has none (yet): the caller then hands its
-// text over as before. A statement asked for a second time is put in line to be
-// prepared; nothing here waits for the database.
-func (p *statements) of(q SQL) *sql.Stmt {
+// take answers q's prepared form with a hold on it, or nil when it has none (yet): the
+// caller then hands its text over as before. A statement asked for a second time is put
+// in line to be prepared; nothing here waits for the database. What is taken is given
+// back with release when its run is over.
+func (p *statements) take(q SQL) *keptStatement {
 	if p == nil || !keepable(q) {
 		return nil
 	}
@@ -106,8 +120,9 @@ func (p *statements) of(q SQL) *sql.Stmt {
 	p.clock++
 	if k := p.kept[q]; k != nil {
 		k.used = p.clock
+		k.users++
 		p.reused++
-		return k.stmt
+		return k
 	}
 	if _, asked := p.waiting[q]; asked {
 		return nil
@@ -151,6 +166,16 @@ func (p *statements) prepare(ctx context.Context) {
 			// as text, which says itself what is wrong with it.
 			if err != nil {
 				p.failed++
+				// Tried again at a later run, a few times in all: the text is no longer
+				// among the "asked for", so its next two runs put it in line again.
+				if p.tried[q]++; p.tried[q] < prepareTries {
+					delete(p.waiting, q)
+				} else {
+					delete(p.tried, q)
+				}
+				if len(p.tried) > statementsSeen {
+					p.tried = map[SQL]int{}
+				}
 			}
 			p.mu.Unlock()
 			if err == nil {
@@ -167,11 +192,16 @@ func (p *statements) prepare(ctx context.Context) {
 					oldest, at = text, k.used
 				}
 			}
-			out = p.kept[oldest].stmt
+			old := p.kept[oldest]
 			delete(p.kept, oldest)
 			p.evicted++
+			// Closed here only when no run has it; otherwise by the last run that does.
+			if old.gone = true; old.users == 0 {
+				out = old.stmt
+			}
 		}
 		delete(p.waiting, q)
+		delete(p.tried, q)
 		p.kept[q] = &keptStatement{stmt: stmt, used: p.clock}
 		p.prepared++
 		if len(p.waiting) > statementsSeen {
@@ -188,7 +218,19 @@ func (p *statements) prepare(ctx context.Context) {
 	}
 }
 
-// close stops the preparing and closes every statement kept.
+// release gives back what take answered: the run that held it is over.
+func (p *statements) release(k *keptStatement) {
+	p.mu.Lock()
+	k.users--
+	last := k.gone && k.users == 0
+	p.mu.Unlock()
+	if last {
+		k.stmt.Close() // (with the lock let go: see prepare)
+	}
+}
+
+// close stops the preparing and closes every statement kept (one that a run still has,
+// when that run is over).
 func (p *statements) close() {
 	if p == nil {
 		return
@@ -199,11 +241,16 @@ func (p *statements) close() {
 	p.stop()
 	p.worker.Wait()
 	p.mu.Lock()
-	kept := p.kept
+	var now []*sql.Stmt
+	for _, k := range p.kept {
+		if k.gone = true; k.users == 0 {
+			now = append(now, k.stmt)
+		}
+	}
 	p.kept = map[SQL]*keptStatement{}
 	p.mu.Unlock()
-	for _, k := range kept { // (with the lock let go: see prepare)
-		k.stmt.Close()
+	for _, stmt := range now { // (with the lock let go: see prepare)
+		stmt.Close()
 	}
 }
 
@@ -249,6 +296,8 @@ type inTransaction struct {
 
 	mu    sync.Mutex
 	bound map[SQL]*sql.Stmt
+
+	onlyReads bool // a view: a statement that would write is refused (sqltext.go)
 }
 
 // stmt is q's prepared form bound to this transaction, nil when q is not kept.
@@ -261,11 +310,14 @@ func (t *inTransaction) stmt(ctx context.Context, q SQL) *sql.Stmt {
 	if s := t.bound[q]; s != nil {
 		return s
 	}
-	kept := t.kept.of(q)
+	kept := t.kept.take(q)
 	if kept == nil {
 		return nil
 	}
-	s := t.tx.StmtContext(ctx, kept)
+	// (Held while it is bound: from then on the transaction's own statement keeps what
+	// it needs of it alive, whatever becomes of the kept one.)
+	s := t.tx.StmtContext(ctx, kept.stmt)
+	t.kept.release(kept)
 	if t.bound == nil {
 		t.bound = map[SQL]*sql.Stmt{}
 	}
@@ -276,18 +328,27 @@ func (t *inTransaction) stmt(ctx context.Context, q SQL) *sql.Stmt {
 // statementsOf: the statements kept for each database a store has open.
 var statementsOf sync.Map // *sql.DB -> *statements
 
+// nothingHeld is the "done" of a statement that needed no hold (a transaction's own).
+func nothingHeld() {}
+
 // keptStmt is q's prepared form for a runner, nil when it has none: the store's own for
-// its database, the transaction's for a transaction.
-func keptStmt(ctx context.Context, r runner, q SQL) *sql.Stmt {
+// its database, the transaction's for a transaction. done is called when the statement
+// has been run.
+func keptStmt(ctx context.Context, r runner, q SQL) (stmt *sql.Stmt, done func()) {
 	switch x := r.(type) {
 	case *sql.DB:
 		if p, ok := statementsOf.Load(x); ok {
-			return p.(*statements).of(q)
+			kept := p.(*statements)
+			if k := kept.take(q); k != nil {
+				return k.stmt, func() { kept.release(k) }
+			}
 		}
 	case *sql.Tx:
 		if t, ok := ctx.Value(inTx{}).(*inTransaction); ok && t.tx == x {
-			return t.stmt(ctx, q)
+			if s := t.stmt(ctx, q); s != nil {
+				return s, nothingHeld
+			}
 		}
 	}
-	return nil
+	return nil, nil
 }

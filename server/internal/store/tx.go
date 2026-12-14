@@ -100,7 +100,8 @@ func inTxOn(ctx context.Context, db *sql.DB, kept *statements, opts *sql.TxOptio
 			_ = tx.Rollback()
 		}
 	}()
-	if err := fn(context.WithValue(ctx, inTx{}, &inTransaction{kept: kept, tx: tx}), tx); err != nil {
+	onlyReads := opts != nil && opts.ReadOnly
+	if err := fn(context.WithValue(ctx, inTx{}, &inTransaction{kept: kept, tx: tx, onlyReads: onlyReads}), tx); err != nil {
 		return err
 	}
 	done = true
@@ -109,6 +110,12 @@ func inTxOn(ctx context.Context, db *sql.DB, kept *statements, opts *sql.TxOptio
 
 // row is one row of an answer: what a scan function reads from (*sql.Rows or *sql.Row).
 type row interface{ Scan(dest ...any) error }
+
+// errViewWrites is what a statement that would write answers inside a view. A view is
+// held to reading by the store itself, the same with one connection and with readers:
+// on the one connection SQLite would let the write through (the transaction would turn
+// into a writing one), on a reader it would refuse it.
+var errViewWrites = errors.New("store: a statement that writes was run inside a view; a view only reads (use s.write)")
 
 // errEnough is what a row function returns to stop the reading because it has what it
 // was looking for: each then answers nil.
@@ -124,6 +131,10 @@ func each(ctx context.Context, r runner, fn func(rows row) error, q SQL, args ..
 	if err != nil {
 		return err
 	}
+	// Whatever happens: a row function that panics would otherwise leave the rows open,
+	// and with them the connection they are read on, which with one connection is the
+	// whole server waiting for ever behind a request that was long given up.
+	defer rows.Close()
 	for rows.Next() {
 		if err := fn(rows); err != nil {
 			rows.Close()
@@ -144,6 +155,7 @@ func all[T any](ctx context.Context, r runner, scan func(row) (T, error), q SQL,
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close() // (also when scan panics: see each)
 	var out []T
 	for rows.Next() {
 		v, err := scan(rows)
@@ -162,12 +174,22 @@ func all[T any](ctx context.Context, r runner, scan func(row) (T, error), q SQL,
 // one runs a statement of at most one row and reads it with scan; found is false, and
 // err nil, when there is none.
 func one[T any](ctx context.Context, r runner, scan func(row) (T, error), q SQL, args ...any) (v T, found bool, err error) {
-	v, err = scan(queryRowSQL(ctx, r, q, args...))
-	if errors.Is(err, sql.ErrNoRows) {
-		var none T
-		return none, false, nil
+	// Read as rows, of which the first is taken, and not as the database's "one row"
+	// (QueryRow): that one is only closed by being scanned, so a scan function that
+	// panicked or left before it scanned kept its connection for good.
+	rows, err := querySQL(ctx, r, q, args...)
+	if err != nil {
+		return v, false, err
 	}
-	return v, err == nil, err
+	defer rows.Close() // (also when scan panics: see each)
+	if !rows.Next() {
+		var none T
+		return none, false, endRows(rows)
+	}
+	if v, err = scan(rows); err != nil {
+		return v, false, err
+	}
+	return v, true, endRows(rows)
 }
 
 // value is the scan function of an answer with a single column.

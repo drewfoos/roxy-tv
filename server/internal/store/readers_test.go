@@ -71,6 +71,8 @@ func TestThereAreNoReadersUnlessAskedFor(t *testing.T) {
 func TestWhichStatementsOnlyRead(t *testing.T) {
 	for q, want := range map[SQL]bool{
 		`SELECT 1`:                               true,
+		`SELECT*FROM items`:                      true,
+		`SELECT(1)`:                              true,
 		"\n\t\tSELECT id FROM items":             true,
 		`select id from items`:                   true,
 		`WITH x AS (SELECT 1) SELECT * FROM x`:   true,
@@ -97,6 +99,85 @@ func TestWhichStatementsOnlyRead(t *testing.T) {
 		if got := readsOnly(q); got != want {
 			t.Errorf("readsOnly(%q) = %v, want %v", q, got, want)
 		}
+	}
+	// The telling apart is by the words of the text, and errs to one side only: what it
+	// is not sure of stays on the connection that writes, where every statement is
+	// right. So these, which do only read, are not sent to a reader, and no harm is done:
+	for _, q := range []SQL{
+		"-- a comment first\nSELECT 1",
+		"/* a comment first */ SELECT 1",
+		`WITH t AS (SELECT key, updated_at FROM settings) SELECT key FROM t`, // ("updated_at" holds the word UPDATE)
+		`WITH t AS (SELECT 'DELETE' AS word) SELECT word FROM t`,
+		`VALUES (1), (2)`,
+		`(SELECT 1)`,
+	} {
+		if readsOnly(q) {
+			t.Errorf("readsOnly(%q): a text it cannot be sure of was called a read", q)
+		}
+	}
+	// And nothing that writes is ever called a read, however it is written out.
+	for _, q := range []SQL{
+		"WITH\tgone AS (SELECT id FROM items)\nDELETE\nFROM items",
+		"with gone as (select 1)\n\tdelete from items",
+		`WITH x AS (SELECT 1) INSERT OR REPLACE INTO settings (key, value) VALUES ('a', 'b')`,
+		`WITH x AS (SELECT 1) REPLACE INTO settings (key, value) VALUES ('a', 'b')`,
+		`  UPDATE settings SET value = (SELECT 1)`,
+		`INSERT INTO t SELECT * FROM u`,
+		`DELETE FROM t WHERE id IN (SELECT id FROM u)`,
+		`ALTER TABLE t ADD COLUMN c`,
+		`DROP TABLE t`,
+		`REINDEX`,
+		`ATTACH 'x' AS y`,
+		`PRAGMA journal_mode = DELETE`,
+		`BEGIN IMMEDIATE`,
+		`SELECTED`,
+	} {
+		if readsOnly(q) {
+			t.Errorf("readsOnly(%q): a statement that writes was called a read", q)
+		}
+	}
+	// What a view may run besides: the PRAGMAs that only look, given no value.
+	for q, want := range map[SQL]bool{
+		`PRAGMA quick_check`:              true,
+		`pragma integrity_check`:          true,
+		`PRAGMA foreign_key_check`:        true,
+		`PRAGMA table_info(items)`:        true,
+		" PRAGMA\tpage_count":             false, // (written as nothing in the store writes it: not known)
+		`PRAGMA page_count`:               true,
+		`PRAGMA user_version = 7`:         false,
+		`PRAGMA quick_check = 1`:          false,
+		`PRAGMA wal_checkpoint`:           false,
+		`PRAGMA wal_checkpoint(TRUNCATE)`: false,
+		`PRAGMA optimize`:                 false,
+		`PRAGMA journal_mode`:             false,
+		`PRAGMA writable_schema = ON`:     false,
+		`SELECT 1`:                        true,
+		`DELETE FROM settings`:            false,
+		`PRAGMA`:                          false,
+	} {
+		if got := viewMayRun(q); got != want {
+			t.Errorf("viewMayRun(%q) = %v, want %v", q, got, want)
+		}
+	}
+}
+
+// What is called a read can still be a text of two statements, the second a write
+// ("SELECT 1; DELETE ..."). Nothing in the store is written so; if something were, the
+// reader it is sent to refuses the write, and nothing is written.
+func TestAReadWithAWriteBehindItWritesNothing(t *testing.T) {
+	st, ctx := withReaders(t, 1)
+	fillTable(t, st, ctx)
+	if _, err := execSQL(ctx, st.db, `INSERT INTO fill_t (k, v) VALUES ('kept', '1')`); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := querySQL(ctx, st.db, `SELECT k FROM fill_t; DELETE FROM fill_t`)
+	if err == nil {
+		for rows.Next() {
+		}
+		err = endRows(rows)
+	}
+	if n, _, cerr := one(ctx, st.db, value[int], `SELECT COUNT(*) FROM fill_t`); cerr != nil || n != 1 {
+		t.Fatalf("a write hidden behind a read was run: %d rows left (%v; the read answered %v)", n, cerr, err)
 	}
 }
 
@@ -642,6 +723,203 @@ func TestReadersPlanByTheNewStatistics(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+	}
+}
+
+// New statistics wait for no read and hold none back: a read that is under way when they
+// are gathered goes on, the gathering does not wait for it, and from the next statement
+// on every reader plans by the new figures (the one that was busy too, once it is free).
+func TestNewStatisticsWaitForNoRead(t *testing.T) {
+	st, ctx := withReaders(t, 3)
+	for _, q := range []string{
+		`CREATE TABLE plan_t (id INTEGER PRIMARY KEY, a TEXT, b TEXT)`,
+		`CREATE INDEX plan_a ON plan_t (a)`,
+		`CREATE INDEX plan_b ON plan_t (b)`,
+		`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000)
+			INSERT INTO plan_t (a, b) SELECT 'a' || i, 'same' FROM n`,
+	} {
+		if _, err := st.db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.Analyze(ctx); err != nil {
+		t.Fatal(err)
+	}
+	const q = `SELECT id FROM plan_t WHERE a = 'a7' AND b = 'same'`
+	if plans := readerPlans(t, st, ctx, q); !every(plans, "plan_a") {
+		t.Fatalf("to begin with the readers plan %q", plans)
+	}
+	if _, err := st.db.ExecContext(ctx, `UPDATE plan_t SET a = 'same', b = 'b' || id`); err != nil {
+		t.Fatal(err)
+	}
+	// A read is under way on one reader, and stays so.
+	rows, err := querySQL(ctx, st.db, `SELECT id FROM plan_t ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rows.Next() {
+		t.Fatal("no rows")
+	}
+	began := time.Now()
+	if err := st.Analyze(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(began); took > 3*time.Second {
+		t.Fatalf("the statistics waited %v for a read that was under way", took)
+	}
+	// The read that was under way reads on to its end.
+	n := 1
+	for rows.Next() {
+		n++
+	}
+	if err := endRows(rows); err != nil || n != 3000 {
+		t.Fatalf("the read that was under way: %d rows, %v", n, err)
+	}
+	if plans := readerPlans(t, st, ctx, q); len(plans) != 3 || !every(plans, "plan_b") {
+		t.Fatalf("after the statistics were gathered with a read under way the readers plan %q", plans)
+	}
+}
+
+// A log that cannot be emptied (a read that does not end keeps it) is tried again later
+// and later: each try holds every write back for as long as it waits for that read, so
+// trying at every look would hold them back most of the time, for nothing.
+func TestALogThatCannotBeEmptiedIsTriedLessAndLess(t *testing.T) {
+	during(t, &walEmptiedPast, 64<<10)
+	during(t, &walLookedAtEvery, 5*time.Millisecond)
+	during(t, &logEmptiedWithin, 20*time.Millisecond)
+	during(t, &emptiedAgainAtMost, 400*time.Millisecond)
+	st, ctx := withReaders(t, 2)
+	fillTable(t, st, ctx)
+	// The read that does not end.
+	if _, err := execSQL(ctx, st.db, `INSERT INTO fill_t (k, v) VALUES ('first', 'x')`); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := querySQL(ctx, st.db, `SELECT k FROM fill_t`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rows.Next() {
+		t.Fatal("no rows")
+	}
+	write := func(i int) time.Duration {
+		t.Helper()
+		began := time.Now()
+		if _, err := execSQL(ctx, st.db, `INSERT OR REPLACE INTO fill_t (k, v) VALUES (?, ?)`, fmt.Sprintf("k%d", i%40), strings.Repeat("w", 4000)); err != nil {
+			t.Fatal(err)
+		}
+		return time.Since(began)
+	}
+	var slowest, held time.Duration
+	until := time.Now().Add(1500 * time.Millisecond)
+	for i := 0; time.Now().Before(until); i++ {
+		took := write(i)
+		slowest = max(slowest, took)
+		if took > 10*time.Millisecond {
+			held += took
+		}
+		time.Sleep(time.Millisecond)
+	}
+	info := st.readersInfo()
+	if info.Emptied != 0 || info.GaveUp < 2 {
+		t.Fatalf("with a read that does not end: emptied %d times, given up %d times (the test would prove nothing)", info.Emptied, info.GaveUp)
+	}
+	// Tried at every look it would have given up some fifty times in that second and a
+	// half (a look every 5 ms, 20 ms waited each time); tried less and less: 10, 20, 40,
+	// 80, 160, 320, 400 ms apart, some eight times.
+	if info.GaveUp > 20 {
+		t.Fatalf("the emptying gave up %d times in a second and a half: it is tried at every look", info.GaveUp)
+	}
+	if held > 750*time.Millisecond {
+		t.Fatalf("writes were held back for %v of a second and a half (the slowest %v)", held, slowest)
+	}
+	if got := st.readersInfo().TriesAgain; got < 100*time.Millisecond {
+		t.Fatalf("after %d tries that gave up the next is %v away: it is not tried later and later", info.GaveUp, got)
+	}
+	// The read ends: the log is emptied soon, and the waiting starts over. The next
+	// time one gives up it is tried again as soon as the first time, not as late as the
+	// last.
+	rows.Close()
+	for waited := 0; st.readersInfo().Emptied == 0; waited++ {
+		if waited > 600 {
+			t.Fatalf("the log was not emptied within three seconds of the read's end: %+v", st.readersInfo())
+		}
+		write(waited)
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := st.readersInfo().TriesAgain; got != 0 {
+		t.Fatalf("after an emptying that went through the next try is said to be %v away", got)
+	}
+	rows, err = querySQL(ctx, st.db, `SELECT k FROM fill_t`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		t.Fatal("no rows")
+	}
+	gaveUp := st.readersInfo().GaveUp
+	for waited := 0; st.readersInfo().GaveUp == gaveUp; waited++ {
+		if waited > 600 {
+			t.Fatalf("with a read that does not end again, the emptying never gave up: %+v", st.readersInfo())
+		}
+		write(waited)
+		time.Sleep(2 * time.Millisecond)
+	}
+	if got := st.readersInfo().TriesAgain; got == 0 || got > 100*time.Millisecond {
+		t.Fatalf("the first try to give up after one that went through waits %v for the next: the waiting did not start over", got)
+	}
+}
+
+// A store whose reader is busy with a read that does not end still closes: it waits for
+// it only so long, says so, and refuses what comes after.
+func TestClosingDoesNotWaitForEverForAReadThatDoesNotEnd(t *testing.T) {
+	during(t, &readersTakenWithin, 150*time.Millisecond)
+	t.Setenv("ROXY_DB_READERS", "2")
+	ctx := context.Background()
+	st, err := Open(filepath.Join(t.TempDir(), "c.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetSetting(ctx, "k", 1); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := querySQL(ctx, st.db, `SELECT key FROM settings`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rows.Next() {
+		t.Fatal("no rows")
+	}
+	closed := make(chan error, 1)
+	began := time.Now()
+	go func() { closed <- st.Close() }()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("closing the store is still waiting for a read that does not end")
+	}
+	if took := time.Since(began); took < 100*time.Millisecond {
+		t.Fatalf("closing took %v: it did not wait for the read at all", took)
+	}
+	// Nothing new is begun on a store that is closed, on either side.
+	if _, _, err := one(ctx, st.db, value[int], `SELECT COUNT(*) FROM settings`); err == nil {
+		t.Fatal("a read was begun on a store that is closed")
+	}
+	if err := st.SetSetting(ctx, "k", 2); err == nil {
+		t.Fatal("a write was begun on a store that is closed")
+	}
+	if got := st.readersInfo(); got.Open > 1 {
+		t.Fatalf("after closing, %d read-only connections are open (the one that was busy may be)", got.Open)
+	}
+	// The read that was under way ends without harm, and its connection goes with it.
+	for rows.Next() {
+	}
+	rows.Close()
+	if got := st.readersInfo(); got.Open != 0 {
+		t.Fatalf("after the last read ended %d read-only connections are still open", got.Open)
 	}
 }
 

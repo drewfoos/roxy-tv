@@ -210,6 +210,11 @@ func TestReadingRows(t *testing.T) {
 	if v, found, err := one(ctx, st.db, value[string], `SELECT value FROM settings WHERE key = ?`, "nobody"); err != nil || found || v != "" {
 		t.Fatalf("no row: %q %v %v", v, found, err)
 	}
+	// A row that could not be read is an error, not "no row" (the statement fails at its
+	// first row: there is no whole number of that size).
+	if _, found, err := one(ctx, st.db, value[int], `SELECT abs(-9223372036854775807 - 1)`); err == nil || found {
+		t.Fatalf("a row that could not be read was answered as found %v, err %v", found, err)
+	}
 	if _, found, err := one(ctx, st.db, value[string], `SELECT value FROM no_such_table`); err == nil || found {
 		t.Fatalf("a statement that fails: found %v, err %v", found, err)
 	}
@@ -349,5 +354,145 @@ func TestAnOlderTransactionRefusesAStatementOutsideIt(t *testing.T) {
 	}
 	if n := settingsCount(t, ctx, st.db); n != 1 {
 		t.Fatalf("%d rows after the transaction, want the 1 it wrote", n)
+	}
+}
+
+// A row function that panics leaves no rows open. They were: and with them the
+// connection they were read on, which with the store's one connection is every request
+// after it waiting for ever (the server recovers a request's panic and goes on).
+func TestRowsAreClosedWhenARowFunctionPanics(t *testing.T) {
+	for _, readers := range []string{"0", "1"} {
+		t.Setenv("ROXY_DB_READERS", readers)
+		st, _, ctx := openTest(t)
+		for i := 0; i < 5; i++ {
+			if err := st.SetSetting(ctx, fmt.Sprintf("k%d", i), i); err != nil {
+				t.Fatal(err)
+			}
+		}
+		panics := func(what string, f func()) {
+			t.Helper()
+			defer func() {
+				if recover() == nil {
+					t.Fatalf("%s did not panic: the test would prove nothing", what)
+				}
+			}()
+			f()
+		}
+		// The rows are read under a context that stays as it is until the test is over (a
+		// pass in the background has one like it: nothing ever cancels it, so nothing
+		// but the reading itself closes what it left open). After each panic the
+		// connection must be free again: a read and a write go through at once.
+		long, over := context.WithTimeout(ctx, time.Minute)
+		t.Cleanup(over)
+		free := func(after string) {
+			t.Helper()
+			soon, cancel := context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+			if n, _, err := one(soon, st.db, value[int], `SELECT COUNT(*) FROM settings`); err != nil || n < 5 {
+				t.Fatalf("%s readers: a read after %s: %d, %v (the rows it was reading are still open, and their connection with them)", readers, after, n, err)
+			}
+			if err := st.SetSetting(soon, "after", after); err != nil {
+				t.Fatalf("%s readers: a write after %s: %v", readers, after, err)
+			}
+		}
+		for round := 0; round < 2; round++ {
+			panics("each", func() {
+				_ = each(long, st.db, func(r row) error { panic("a row function went wrong") }, `SELECT key FROM settings`)
+			})
+			free("a row function of each panicked")
+			panics("all", func() {
+				_, _ = all(long, st.db, func(r row) (string, error) { panic("a scan went wrong") }, `SELECT key FROM settings`)
+			})
+			free("a scan of all panicked")
+			panics("one", func() {
+				_, _, _ = one(long, st.db, func(r row) (string, error) { panic("a scan went wrong") }, `SELECT key FROM settings LIMIT 1`)
+			})
+			free("a scan of one panicked")
+		}
+		// And in a transaction: the rows are closed, the transaction rolled back, the
+		// connection free.
+		panics("a row function in a write", func() {
+			_ = st.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+				if _, err := execSQL(ctx, tx, `UPDATE settings SET value = '"written"' WHERE key = 'k1'`); err != nil {
+					return err
+				}
+				return each(ctx, tx, func(r row) error { panic("a row function went wrong") }, `SELECT key FROM settings`)
+			})
+		})
+		soon, cancel := context.WithTimeout(ctx, 3*time.Second)
+		var k1 int
+		if _, err := st.GetSetting(soon, "k1", &k1); err != nil || k1 != 1 {
+			t.Fatalf("%s readers: after a write whose row function panicked: k1 is %d, %v (want 1: nothing of it stays)", readers, k1, err)
+		}
+		cancel()
+		st.Close()
+	}
+}
+
+// A view only reads, and the store holds it to that itself: with the one connection
+// SQLite would let a write inside it through (the transaction would become a writing
+// one), with readers it would refuse. Either way the statement is not run.
+func TestAViewOnlyReads(t *testing.T) {
+	for _, readers := range []string{"0", "2"} {
+		t.Setenv("ROXY_DB_READERS", readers)
+		st, _, ctx := openTest(t)
+		if err := st.SetSetting(ctx, "k", 1); err != nil {
+			t.Fatal(err)
+		}
+		err := st.view(ctx, func(ctx context.Context, tx *sql.Tx) error {
+			// What reads goes through: a SELECT, a WITH that only reads, a PRAGMA that only looks.
+			if n, _, err := one(ctx, tx, value[int], `SELECT COUNT(*) FROM settings`); err != nil || n < 1 {
+				return fmt.Errorf("a SELECT in a view: %d, %w", n, err)
+			}
+			if _, err := all(ctx, tx, value[string], `WITH s AS (SELECT key FROM settings) SELECT key FROM s`); err != nil {
+				return fmt.Errorf("a WITH that reads, in a view: %w", err)
+			}
+			if _, err := all(ctx, tx, value[string], `PRAGMA quick_check`); err != nil {
+				return fmt.Errorf("a PRAGMA that looks, in a view: %w", err)
+			}
+			// What would write is refused, however it is run.
+			for _, q := range []SQL{
+				`UPDATE settings SET value = '2' WHERE key = 'k'`,
+				`DELETE FROM settings`,
+				`INSERT INTO settings (key, value, updated_at) VALUES ('new', '1', 'x')`,
+				`PRAGMA user_version = 7`,
+				`PRAGMA wal_checkpoint(TRUNCATE)`,
+				`CREATE TABLE made_in_a_view (x)`,
+			} {
+				if _, err := execSQL(ctx, tx, q); !errors.Is(err, errViewWrites) {
+					return fmt.Errorf("%q run in a view: %v", q, err)
+				}
+				if _, err := querySQL(ctx, tx, q); !errors.Is(err, errViewWrites) {
+					return fmt.Errorf("%q asked for rows in a view: %v", q, err)
+				}
+			}
+			var k string
+			if err := queryRowSQL(ctx, tx, `UPDATE settings SET value = '3' WHERE key = 'k' RETURNING key`).Scan(&k); err == nil {
+				return errors.New("a write that answers a row went through in a view")
+			}
+			// (A SELECT run for no rows is not what a view is for either.)
+			if _, err := execSQL(ctx, tx, `SELECT 1`); !errors.Is(err, errViewWrites) {
+				return fmt.Errorf("a statement run for no rows in a view: %v", err)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("%s readers: %v", readers, err)
+		}
+		var k int
+		if _, err := st.GetSetting(ctx, "k", &k); err != nil || k != 1 {
+			t.Fatalf("%s readers: after the view k is %d, %v: something was written", readers, k, err)
+		}
+		if n, _, err := one(ctx, st.db, value[int], `SELECT COUNT(*) FROM sqlite_schema WHERE name = 'made_in_a_view'`); err != nil || n != 0 {
+			t.Fatalf("%s readers: a table was made in a view (%v)", readers, err)
+		}
+		// A write goes through its own way, as before.
+		if err := st.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+			_, err := execSQL(ctx, tx, `UPDATE settings SET value = '2' WHERE key = 'k'`)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		st.Close()
 	}
 }
