@@ -19,13 +19,13 @@ type WebhookEvent struct {
 }
 
 func (s *Store) AddWebhookEvent(ctx context.Context, e WebhookEvent) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO webhook_events (at, source, event_type, title, path, result) VALUES (?,?,?,?,?,?)`,
+	_, err := execSQL(ctx, s.db, `INSERT INTO webhook_events (at, source, event_type, title, path, result) VALUES (?,?,?,?,?,?)`,
 		Now(), e.Source, e.EventType, e.Title, e.Path, e.Result)
 	if err != nil {
 		return err
 	}
 	// Keep the table small: the last 500 are plenty for debugging a deploy.
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM webhook_events WHERE id NOT IN (SELECT id FROM webhook_events ORDER BY id DESC LIMIT 500)`); err != nil {
+	if _, err := execSQL(ctx, s.db, `DELETE FROM webhook_events WHERE id NOT IN (SELECT id FROM webhook_events ORDER BY id DESC LIMIT 500)`); err != nil {
 		return fmt.Errorf("the event is written down, the older ones could not be cleared: %w", err)
 	}
 	return nil
@@ -35,7 +35,7 @@ func (s *Store) ListWebhookEvents(ctx context.Context, limit int) ([]WebhookEven
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, at, source, event_type, title, path, result FROM webhook_events ORDER BY id DESC LIMIT ?`, limit)
+	rows, err := querySQL(ctx, s.db, `SELECT id, at, source, event_type, title, path, result FROM webhook_events ORDER BY id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +58,7 @@ func (s *Store) DeleteSourcesUnder(ctx context.Context, dir string) (int, error)
 	if dir == "" {
 		return 0, errors.New("refusing to delete everything under the filesystem root")
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT source_id FROM media_parts WHERE `+underDir, underDirArgs(dir)...)
+	rows, err := querySQL(ctx, s.db, `SELECT DISTINCT source_id FROM media_parts WHERE `+underDir, underDirArgs(dir)...)
 	if err != nil {
 		return 0, err
 	}
@@ -88,14 +88,19 @@ func (s *Store) DeleteSourcesUnder(ctx context.Context, dir string) (int, error)
 func (s *Store) CountSourcesUnder(ctx context.Context, dir string) (int, error) {
 	dir = strings.TrimRight(dir, `\/`)
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT source_id) FROM media_parts WHERE `+underDir, underDirArgs(dir)...).Scan(&n)
+	err := queryRowSQL(ctx, s.db, `SELECT COUNT(DISTINCT source_id) FROM media_parts WHERE `+underDir, underDirArgs(dir)...).Scan(&n)
 	return n, err
 }
 
 // underDir matches a part at dir or anywhere below it, case-sensitively and on whole
 // path components: the prefix compared is dir plus a separator. LIKE was used before,
 // which ignores ASCII case, so deleting /TV/Avatar also dropped /TV/avatar/.
-const underDir = `(path = ? OR substr(path, 1, length(?)) = ? OR substr(path, 1, length(?)) = ?)`
+var underDir = underDirOf("path")
+
+// underDirOf is underDir for a path column of another name (a join's "mp.path").
+func underDirOf(col SQL) SQL {
+	return `(` + col + ` = ? OR substr(` + col + `, 1, length(?)) = ? OR substr(` + col + `, 1, length(?)) = ?)`
+}
 
 func underDirArgs(dir string) []any {
 	slash, back := dir+"/", dir+`\`
@@ -105,6 +110,6 @@ func underDirArgs(dir string) []any {
 // DeleteAPIKeyByID removes an API key (the admin's Webhooks page).
 func (s *Store) DeleteAPIKeyByID(ctx context.Context, id string) error {
 	defer s.signInsChanged()
-	_, err := s.db.ExecContext(ctx, `DELETE FROM api_keys WHERE id = ?`, id)
+	_, err := execSQL(ctx, s.db, `DELETE FROM api_keys WHERE id = ?`, id)
 	return err
 }

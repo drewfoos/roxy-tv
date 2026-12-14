@@ -13,7 +13,7 @@ import (
 // GetSetting decodes the JSON document stored under key into out; ok is false when none is saved.
 func (s *Store) GetSetting(ctx context.Context, key string, out any) (bool, error) {
 	var raw string
-	err := s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, key).Scan(&raw)
+	err := queryRowSQL(ctx, s.db, `SELECT value FROM settings WHERE key = ?`, key).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -29,7 +29,7 @@ func (s *Store) SetSetting(ctx context.Context, key string, v any) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO settings (key, value, updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, key, string(b), Now())
+	_, err = execSQL(ctx, s.db, `INSERT INTO settings (key, value, updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, key, string(b), Now())
 	return err
 }
 
@@ -40,7 +40,7 @@ func (s *Store) ClaimSetting(ctx context.Context, key string, v any) (bool, erro
 	if err != nil {
 		return false, err
 	}
-	res, err := s.db.ExecContext(ctx, `INSERT INTO settings (key, value, updated_at) VALUES (?,?,?) ON CONFLICT(key) DO NOTHING`, key, string(b), Now())
+	res, err := execSQL(ctx, s.db, `INSERT INTO settings (key, value, updated_at) VALUES (?,?,?) ON CONFLICT(key) DO NOTHING`, key, string(b), Now())
 	if err != nil {
 		return false, err
 	}
@@ -50,7 +50,7 @@ func (s *Store) ClaimSetting(ctx context.Context, key string, v any) (bool, erro
 
 // DeleteSetting removes key (a claim given back).
 func (s *Store) DeleteSetting(ctx context.Context, key string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, key)
+	_, err := execSQL(ctx, s.db, `DELETE FROM settings WHERE key = ?`, key)
 	return err
 }
 

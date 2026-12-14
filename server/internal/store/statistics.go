@@ -91,7 +91,7 @@ func (s *Store) Analyze(ctx context.Context) error {
 	start := time.Now()
 	// The tables that hold rows of the library (SQLite's own and the search index's
 	// shadow tables are looked at with the table they belong to, or not at all).
-	rows, err := s.db.QueryContext(ctx, `SELECT name FROM sqlite_schema WHERE type = 'table'
+	rows, err := querySQL(ctx, s.db, `SELECT name FROM sqlite_schema WHERE type = 'table'
 		AND name NOT LIKE 'sqlite\_%' ESCAPE '\' AND name NOT LIKE 'items\_fts%' ESCAPE '\' ORDER BY name`)
 	if err != nil {
 		return err
@@ -110,15 +110,15 @@ func (s *Store) Analyze(ctx context.Context) error {
 	}
 	// No limit on how much of an index is read: the limited look is what wrote wrong
 	// figures. (The setting is the connection's, and the store has one connection.)
-	if _, err := s.db.ExecContext(ctx, `PRAGMA analysis_limit = 0`); err != nil {
+	if _, err := execSQL(ctx, s.db, `PRAGMA analysis_limit = 0`); err != nil {
 		return err
 	}
 	for _, name := range tables {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		// A table's name cannot be bound; these come from the schema itself, quoted.
-		if _, err := s.db.ExecContext(ctx, `ANALYZE "`+quoteName(name)+`"`); err != nil {
+		// A table's name cannot be bound; these come from the schema itself (sqlName).
+		if _, err := execSQL(ctx, s.db, `ANALYZE `+sqlName(name)); err != nil {
 			return err
 		}
 	}
@@ -131,18 +131,6 @@ func (s *Store) Analyze(ctx context.Context) error {
 		slog.Info("store: planner statistics gathered", "tables", len(tables), "took", took.Round(time.Millisecond).String())
 	}
 	return s.SetSetting(ctx, statisticsKey, statisticsNote{At: now.Format(TimeFormat), Tables: len(tables), TookMs: took.Milliseconds()})
-}
-
-// quoteName is an identifier for use between double quotes.
-func quoteName(name string) string {
-	out := make([]byte, 0, len(name))
-	for i := 0; i < len(name); i++ {
-		if name[i] == '"' {
-			out = append(out, '"')
-		}
-		out = append(out, name[i])
-	}
-	return string(out)
 }
 
 // statisticsAtStart reads when the statistics were last gathered and gathers them now if

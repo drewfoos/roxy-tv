@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/roxy-media/roxy/server/internal/model"
@@ -29,7 +28,7 @@ func (s *Store) GetUserItemData(ctx context.Context, userID, guid string) (*User
 	var played, fav int
 	var last sql.NullString
 	var audio, sub sql.NullInt64
-	err := s.db.QueryRowContext(ctx, `SELECT scope_id, item_guid, position_ms, play_count, played, is_favorite, last_played_at, audio_stream_index, subtitle_stream_index
+	err := queryRowSQL(ctx, s.db, `SELECT scope_id, item_guid, position_ms, play_count, played, is_favorite, last_played_at, audio_stream_index, subtitle_stream_index
 		FROM user_item_data WHERE scope_id = ? AND item_guid = ?`, userID, guid).
 		Scan(&d.UserID, &d.ItemGUID, &d.PositionMs, &d.PlayCount, &played, &fav, &last, &audio, &sub)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -136,7 +135,7 @@ func (s *Store) setProgress(ctx context.Context, userID, guid string, positionMs
 	if positionMs < unwatchedMin {
 		newPos, newStamp = 0, nil
 	}
-	res, err := s.db.ExecContext(ctx, `INSERT INTO user_item_data (scope_id, item_guid, position_ms, last_played_at, audio_stream_index, subtitle_stream_index)
+	res, err := execSQL(ctx, s.db, `INSERT INTO user_item_data (scope_id, item_guid, position_ms, last_played_at, audio_stream_index, subtitle_stream_index)
 		VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT(scope_id, item_guid) DO UPDATE SET
 			position_ms = CASE WHEN user_item_data.played = 1 AND excluded.position_ms < ? THEN user_item_data.position_ms
@@ -173,7 +172,7 @@ func (s *Store) FinishPlayAsOf(ctx context.Context, userID, guid string, at time
 }
 
 func (s *Store) finishPlay(ctx context.Context, userID, guid, asOf string) (bool, error) {
-	res, err := s.db.ExecContext(ctx, `INSERT INTO user_item_data (scope_id, item_guid, position_ms, play_count, played, last_played_at)
+	res, err := execSQL(ctx, s.db, `INSERT INTO user_item_data (scope_id, item_guid, position_ms, play_count, played, last_played_at)
 		VALUES (?, ?, 0, 1, 1, ?)
 		ON CONFLICT(scope_id, item_guid) DO UPDATE SET
 			play_count = user_item_data.play_count + CASE WHEN user_item_data.played = 1 AND user_item_data.position_ms = 0 THEN 0 ELSE 1 END,
@@ -197,7 +196,7 @@ func (s *Store) MarkPlayed(ctx context.Context, userID, guid string, played bool
 // was not applied.
 func (s *Store) MarkPlayedAsOf(ctx context.Context, userID, guid string, at time.Time) (bool, error) {
 	asOf := asOfStamp(at)
-	res, err := s.db.ExecContext(ctx, `INSERT INTO user_item_data (scope_id, item_guid, position_ms, play_count, played, last_played_at, marked_at)
+	res, err := execSQL(ctx, s.db, `INSERT INTO user_item_data (scope_id, item_guid, position_ms, play_count, played, last_played_at, marked_at)
 		VALUES (?, ?, 0, 1, 1, ?, ?)
 		ON CONFLICT(scope_id, item_guid) DO UPDATE SET position_ms = 0,
 			play_count = user_item_data.play_count + CASE WHEN user_item_data.played = 1 THEN 0 ELSE 1 END,
@@ -211,25 +210,21 @@ func (s *Store) MarkPlayedAsOf(ctx context.Context, userID, guid string, at time
 // applies only if nothing newer was recorded for the item meanwhile.
 func (s *Store) UnmarkPlayedAsOf(ctx context.Context, userID, guid string, at time.Time) (bool, error) {
 	asOf := asOfStamp(at)
-	res, err := s.db.ExecContext(ctx, `INSERT INTO user_item_data (scope_id, item_guid, position_ms, played, marked_at) VALUES (?, ?, 0, 0, ?)
+	res, err := execSQL(ctx, s.db, `INSERT INTO user_item_data (scope_id, item_guid, position_ms, played, marked_at) VALUES (?, ?, 0, 0, ?)
 		ON CONFLICT(scope_id, item_guid) DO UPDATE SET position_ms = 0, played = 0, marked_at = excluded.marked_at`+unlessNewer,
 		userID, guid, asOf, asOf, asOf, asOf)
 	return applied(res, err)
 }
 
-type execer interface {
-	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-}
-
-func markPlayed(ctx context.Context, db execer, userID, guid string, played bool) error {
+func markPlayed(ctx context.Context, db runner, userID, guid string, played bool) error {
 	return markPlayedAt(ctx, db, userID, guid, played, Now())
 }
 
 // markPlayedAt is markPlayed with the time given, so one "mark all" stamps every episode
 // alike (see MarkPlayedUnder).
-func markPlayedAt(ctx context.Context, db execer, userID, guid string, played bool, now string) error {
+func markPlayedAt(ctx context.Context, db runner, userID, guid string, played bool, now string) error {
 	if played {
-		_, err := db.ExecContext(ctx, `INSERT INTO user_item_data (scope_id, item_guid, position_ms, play_count, played, last_played_at, marked_at)
+		_, err := execSQL(ctx, db, `INSERT INTO user_item_data (scope_id, item_guid, position_ms, play_count, played, last_played_at, marked_at)
 			VALUES (?, ?, 0, 1, 1, ?, ?)
 			ON CONFLICT(scope_id, item_guid) DO UPDATE SET position_ms = 0,
 				play_count = user_item_data.play_count + CASE WHEN user_item_data.played = 1 THEN 0 ELSE 1 END,
@@ -240,7 +235,7 @@ func markPlayedAt(ctx context.Context, db execer, userID, guid string, played bo
 	}
 	// The time of the unmark is kept (marked_at): an offline report older than it does
 	// not mark the item watched again.
-	_, err := db.ExecContext(ctx, `INSERT INTO user_item_data (scope_id, item_guid, position_ms, played, marked_at) VALUES (?, ?, 0, 0, ?)
+	_, err := execSQL(ctx, db, `INSERT INTO user_item_data (scope_id, item_guid, position_ms, played, marked_at) VALUES (?, ?, 0, 0, ?)
 		ON CONFLICT(scope_id, item_guid) DO UPDATE SET position_ms = 0, played = 0, marked_at = excluded.marked_at`, userID, guid, now)
 	return err
 }
@@ -254,12 +249,12 @@ func markPlayedAt(ctx context.Context, db execer, userID, guid string, played bo
 // Every episode gets the same time: with a time of its own each, whichever happened to
 // be written last looked like the episode finished most recently.
 func (s *Store) MarkPlayedUnder(ctx context.Context, userID, itemID string, played bool) error {
-	q := `WITH RECURSIVE tree(id) AS (
+	q := SQL(`WITH RECURSIVE tree(id) AS (
 			SELECT id FROM items WHERE id = ?
 			UNION ALL
 			SELECT i.id FROM items i JOIN tree t ON i.parent_id = t.id
 		)
-		SELECT guid FROM items WHERE type = 'episode' AND id IN (SELECT id FROM tree)`
+		SELECT guid FROM items WHERE type = 'episode' AND id IN (SELECT id FROM tree)`)
 	if played {
 		q += ` AND is_virtual = 0`
 	}
@@ -268,7 +263,7 @@ func (s *Store) MarkPlayedUnder(ctx context.Context, userID, itemID string, play
 		return err
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, q, itemID)
+	rows, err := querySQL(ctx, tx, q, itemID)
 	if err != nil {
 		return err
 	}
@@ -296,7 +291,7 @@ func (s *Store) MarkPlayedUnder(ctx context.Context, userID, itemID string, play
 }
 
 func (s *Store) SetFavorite(ctx context.Context, userID, guid string, fav bool) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO user_item_data (scope_id, item_guid, is_favorite) VALUES (?, ?, ?)
+	_, err := execSQL(ctx, s.db, `INSERT INTO user_item_data (scope_id, item_guid, is_favorite) VALUES (?, ?, ?)
 		ON CONFLICT(scope_id, item_guid) DO UPDATE SET is_favorite = excluded.is_favorite`, userID, guid, boolInt(fav))
 	return err
 }
@@ -311,7 +306,7 @@ func (s *Store) ResumeItems(ctx context.Context, userID string, limit int) ([]mo
 	}
 	// One entry per show: for episodes, keep only the most recently played episode of
 	// each series (grouped by the season's parent); movies stand on their own.
-	rows, err := s.db.QueryContext(ctx, `SELECT `+itemCols+` FROM items i
+	rows, err := querySQL(ctx, s.db, `SELECT `+itemCols+` FROM items i
 		JOIN user_item_data u ON u.item_guid = i.guid AND u.scope_id = ?
 		WHERE u.position_ms > 0 AND i.type IN ('movie', 'episode') AND i.is_virtual = 0
 		  AND NOT EXISTS (
@@ -351,7 +346,7 @@ func (s *Store) HistoryItems(ctx context.Context, userID string, limit int) ([]m
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+itemCols+` FROM items i
+	rows, err := querySQL(ctx, s.db, `SELECT `+itemCols+` FROM items i
 		JOIN user_item_data u ON u.item_guid = i.guid AND u.scope_id = ?
 		WHERE (u.position_ms > 0 OR u.played = 1) AND u.last_played_at IS NOT NULL AND u.last_played_at <> ''
 		  AND i.type IN ('movie', 'episode') AND i.is_virtual = 0
@@ -388,13 +383,13 @@ func (s *Store) UserDataForItems(ctx context.Context, userID string, guids []str
 			end = len(guids)
 		}
 		part := guids[start:end]
-		ph := strings.TrimSuffix(strings.Repeat("?,", len(part)), ",")
+		ph := placeholders(len(part))
 		args := make([]any, 0, len(part)+1)
 		args = append(args, userID)
 		for _, g := range part {
 			args = append(args, g)
 		}
-		rows, err := s.db.QueryContext(ctx, `SELECT scope_id, item_guid, position_ms, play_count, played, is_favorite, last_played_at, audio_stream_index, subtitle_stream_index
+		rows, err := querySQL(ctx, s.db, `SELECT scope_id, item_guid, position_ms, play_count, played, is_favorite, last_played_at, audio_stream_index, subtitle_stream_index
 			FROM user_item_data WHERE scope_id = ? AND item_guid IN (`+ph+`)`, args...)
 		if err != nil {
 			return nil, err

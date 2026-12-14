@@ -11,7 +11,7 @@ import (
 
 func (s *Store) CountUsers(ctx context.Context) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&n)
+	err := queryRowSQL(ctx, s.db, `SELECT COUNT(*) FROM users`).Scan(&n)
 	return n, err
 }
 
@@ -25,7 +25,7 @@ func (s *Store) CreateUser(ctx context.Context, u *model.User) error {
 		}
 	}
 	u.IsAdmin = u.Role == model.RoleAdmin
-	_, err := s.db.ExecContext(ctx, `INSERT INTO users (id, name, password_hash, is_admin, is_disabled, created_at, role) VALUES (?,?,?,?,?,?,?)`,
+	_, err := execSQL(ctx, s.db, `INSERT INTO users (id, name, password_hash, is_admin, is_disabled, created_at, role) VALUES (?,?,?,?,?,?,?)`,
 		u.ID, u.Name, nullStr(u.PasswordHash), boolInt(u.IsAdmin), boolInt(u.IsDisabled), now, u.Role)
 	if err == nil {
 		u.CreatedAt = ParseTime(now)
@@ -50,7 +50,7 @@ func scanUser(sc interface{ Scan(...any) error }) (*model.User, error) {
 }
 
 func (s *Store) GetUser(ctx context.Context, id string) (*model.User, error) {
-	u, err := scanUser(s.db.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE id = ?`, id))
+	u, err := scanUser(queryRowSQL(ctx, s.db, `SELECT `+userCols+` FROM users WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -58,7 +58,7 @@ func (s *Store) GetUser(ctx context.Context, id string) (*model.User, error) {
 }
 
 func (s *Store) GetUserByName(ctx context.Context, name string) (*model.User, error) {
-	u, err := scanUser(s.db.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE name = ? COLLATE NOCASE`, name))
+	u, err := scanUser(queryRowSQL(ctx, s.db, `SELECT `+userCols+` FROM users WHERE name = ? COLLATE NOCASE`, name))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -66,7 +66,7 @@ func (s *Store) GetUserByName(ctx context.Context, name string) (*model.User, er
 }
 
 func (s *Store) ListUsers(ctx context.Context) ([]model.User, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+userCols+` FROM users ORDER BY name COLLATE NOCASE`)
+	rows, err := querySQL(ctx, s.db, `SELECT `+userCols+` FROM users ORDER BY name COLLATE NOCASE`)
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +87,7 @@ func (s *Store) ListUsers(ctx context.Context) ([]model.User, error) {
 func (s *Store) CreateDevice(ctx context.Context, d *model.Device) error {
 	defer s.signInsChanged()
 	now := Now()
-	_, err := s.db.ExecContext(ctx, `INSERT INTO devices (id, user_id, name, client, client_version, device_id, token_hash, last_seen, created_at, last_ip) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+	_, err := execSQL(ctx, s.db, `INSERT INTO devices (id, user_id, name, client, client_version, device_id, token_hash, last_seen, created_at, last_ip) VALUES (?,?,?,?,?,?,?,?,?,?)`,
 		d.ID, d.UserID, nullStr(d.Name), nullStr(d.Client), nullStr(d.ClientVersion), nullStr(d.DeviceID), d.TokenHash, now, now, nullStr(d.LastIP))
 	if err == nil {
 		d.CreatedAt, d.LastSeen = ParseTime(now), ParseTime(now)
@@ -99,7 +99,7 @@ func (s *Store) GetDeviceByTokenHash(ctx context.Context, hash string) (*model.D
 	var d model.Device
 	var name, client, ver, devID, seen sql.NullString
 	var created string
-	err := s.db.QueryRowContext(ctx, `SELECT id, user_id, name, client, client_version, device_id, token_hash, last_seen, created_at FROM devices WHERE token_hash = ?`, hash).
+	err := queryRowSQL(ctx, s.db, `SELECT id, user_id, name, client, client_version, device_id, token_hash, last_seen, created_at FROM devices WHERE token_hash = ?`, hash).
 		Scan(&d.ID, &d.UserID, &name, &client, &ver, &devID, &d.TokenHash, &seen, &created)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -117,7 +117,7 @@ func (s *Store) GetDevice(ctx context.Context, id string) (*model.Device, error)
 	var d model.Device
 	var name, client, ver, devID, seen, ip sql.NullString
 	var created string
-	err := s.db.QueryRowContext(ctx, `SELECT id, user_id, name, client, client_version, device_id, last_seen, created_at, last_ip FROM devices WHERE id = ?`, id).
+	err := queryRowSQL(ctx, s.db, `SELECT id, user_id, name, client, client_version, device_id, last_seen, created_at, last_ip FROM devices WHERE id = ?`, id).
 		Scan(&d.ID, &d.UserID, &name, &client, &ver, &devID, &seen, &created, &ip)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -132,7 +132,7 @@ func (s *Store) GetDevice(ctx context.Context, id string) (*model.Device, error)
 
 // ListDevices: every device signed in with the user's login, most recently seen first.
 func (s *Store) ListDevices(ctx context.Context, userID string) ([]model.Device, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, user_id, name, client, client_version, device_id, last_seen, created_at, last_ip FROM devices WHERE user_id = ? ORDER BY last_seen DESC`, userID)
+	rows, err := querySQL(ctx, s.db, `SELECT id, user_id, name, client, client_version, device_id, last_seen, created_at, last_ip FROM devices WHERE user_id = ? ORDER BY last_seen DESC`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +155,7 @@ func (s *Store) ListDevices(ctx context.Context, userID string) ([]model.Device,
 // DeleteUserDevice signs one of the user's devices out; false when it isn't theirs.
 func (s *Store) DeleteUserDevice(ctx context.Context, userID, id string) (bool, error) {
 	defer s.signInsChanged()
-	res, err := s.db.ExecContext(ctx, `DELETE FROM devices WHERE id = ? AND user_id = ?`, id, userID)
+	res, err := execSQL(ctx, s.db, `DELETE FROM devices WHERE id = ? AND user_id = ?`, id, userID)
 	if err != nil {
 		return false, err
 	}
@@ -166,20 +166,20 @@ func (s *Store) DeleteUserDevice(ctx context.Context, userID, id string) (bool, 
 // TouchDevice marks a device seen now, from ip when known (empty keeps the last one).
 // TouchDevice notes that a device was just seen, and from where.
 func (s *Store) TouchDevice(ctx context.Context, id, ip string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE devices SET last_seen = ?, last_ip = COALESCE(NULLIF(?, ''), last_ip) WHERE id = ?`, Now(), ip, id)
+	_, err := execSQL(ctx, s.db, `UPDATE devices SET last_seen = ?, last_ip = COALESCE(NULLIF(?, ''), last_ip) WHERE id = ?`, Now(), ip, id)
 	return err
 }
 
 func (s *Store) DeleteDevice(ctx context.Context, id string) error {
 	defer s.signInsChanged()
-	_, err := s.db.ExecContext(ctx, `DELETE FROM devices WHERE id = ?`, id)
+	_, err := execSQL(ctx, s.db, `DELETE FROM devices WHERE id = ?`, id)
 	return err
 }
 
 // DeviceSignedIn: deviceID is a device of userID that is still signed in.
 func (s *Store) DeviceSignedIn(ctx context.Context, userID, deviceID string) (bool, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM devices WHERE id = ? AND user_id = ?`, deviceID, userID).Scan(&n)
+	err := queryRowSQL(ctx, s.db, `SELECT COUNT(*) FROM devices WHERE id = ? AND user_id = ?`, deviceID, userID).Scan(&n)
 	return n > 0, err
 }
 
@@ -188,7 +188,7 @@ func (s *Store) DeviceSignedIn(ctx context.Context, userID, deviceID string) (bo
 func (s *Store) CreateAPIKey(ctx context.Context, k *model.APIKey) error {
 	defer s.signInsChanged()
 	now := Now()
-	_, err := s.db.ExecContext(ctx, `INSERT INTO api_keys (id, name, token_hash, created_at) VALUES (?,?,?,?)`, k.ID, k.Name, k.TokenHash, now)
+	_, err := execSQL(ctx, s.db, `INSERT INTO api_keys (id, name, token_hash, created_at) VALUES (?,?,?,?)`, k.ID, k.Name, k.TokenHash, now)
 	if err == nil {
 		k.CreatedAt = ParseTime(now)
 	}
@@ -198,7 +198,7 @@ func (s *Store) CreateAPIKey(ctx context.Context, k *model.APIKey) error {
 func (s *Store) GetAPIKeyByHash(ctx context.Context, hash string) (*model.APIKey, error) {
 	var k model.APIKey
 	var created string
-	err := s.db.QueryRowContext(ctx, `SELECT id, name, token_hash, created_at FROM api_keys WHERE token_hash = ?`, hash).Scan(&k.ID, &k.Name, &k.TokenHash, &created)
+	err := queryRowSQL(ctx, s.db, `SELECT id, name, token_hash, created_at FROM api_keys WHERE token_hash = ?`, hash).Scan(&k.ID, &k.Name, &k.TokenHash, &created)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -210,7 +210,7 @@ func (s *Store) GetAPIKeyByHash(ctx context.Context, hash string) (*model.APIKey
 }
 
 func (s *Store) ListAPIKeys(ctx context.Context) ([]model.APIKey, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, token_hash, created_at FROM api_keys ORDER BY created_at`)
+	rows, err := querySQL(ctx, s.db, `SELECT id, name, token_hash, created_at FROM api_keys ORDER BY created_at`)
 	if err != nil {
 		return nil, err
 	}
@@ -231,20 +231,20 @@ func (s *Store) ListAPIKeys(ctx context.Context) ([]model.APIKey, error) {
 // AcceptedTerms is the terms version this user accepted ("" = never).
 func (s *Store) AcceptedTerms(ctx context.Context, userID string) (string, error) {
 	var v sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT accepted_terms FROM users WHERE id = ?`, userID).Scan(&v)
+	err := queryRowSQL(ctx, s.db, `SELECT accepted_terms FROM users WHERE id = ?`, userID).Scan(&v)
 	return v.String, err
 }
 
 func (s *Store) SetAcceptedTerms(ctx context.Context, userID, version string) error {
 	defer s.signInsChanged()
-	_, err := s.db.ExecContext(ctx, `UPDATE users SET accepted_terms = ? WHERE id = ?`, version, userID)
+	_, err := execSQL(ctx, s.db, `UPDATE users SET accepted_terms = ? WHERE id = ?`, version, userID)
 	return err
 }
 
 // SetPasswordHash replaces a user's password hash (a cost upgrade, or a new password).
 func (s *Store) SetPasswordHash(ctx context.Context, userID, hash string) error {
 	defer s.signInsChanged()
-	_, err := s.db.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ?`, hash, userID)
+	_, err := execSQL(ctx, s.db, `UPDATE users SET password_hash = ? WHERE id = ?`, hash, userID)
 	return err
 }
 
@@ -266,10 +266,10 @@ func (s *Store) ChangePassword(ctx context.Context, userID, hash, keepDevice str
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ?`, hash, userID); err != nil {
+	if _, err := execSQL(ctx, tx, `UPDATE users SET password_hash = ? WHERE id = ?`, hash, userID); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM devices WHERE user_id = ? AND id <> ?`, userID, keepDevice); err != nil {
+	if _, err := execSQL(ctx, tx, `DELETE FROM devices WHERE user_id = ? AND id <> ?`, userID, keepDevice); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -294,17 +294,17 @@ func (s *Store) SaveUserChanges(ctx context.Context, u *model.User, passwordHash
 	defer tx.Rollback()
 	if !u.IsAdmin || u.IsDisabled {
 		var wasActiveAdmin, others int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE id = ? AND role = 'admin' AND is_disabled = 0`, u.ID).Scan(&wasActiveAdmin); err != nil {
+		if err := queryRowSQL(ctx, tx, `SELECT COUNT(*) FROM users WHERE id = ? AND role = 'admin' AND is_disabled = 0`, u.ID).Scan(&wasActiveAdmin); err != nil {
 			return err
 		}
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE id <> ? AND role = 'admin' AND is_disabled = 0`, u.ID).Scan(&others); err != nil {
+		if err := queryRowSQL(ctx, tx, `SELECT COUNT(*) FROM users WHERE id <> ? AND role = 'admin' AND is_disabled = 0`, u.ID).Scan(&others); err != nil {
 			return err
 		}
 		if wasActiveAdmin == 1 && others == 0 {
 			return ErrLastAdmin
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE users SET name = ?, role = ?, is_admin = ?, is_disabled = ? WHERE id = ?`,
+	if _, err := execSQL(ctx, tx, `UPDATE users SET name = ?, role = ?, is_admin = ?, is_disabled = ? WHERE id = ?`,
 		u.Name, u.Role, boolInt(u.IsAdmin), boolInt(u.IsDisabled), u.ID); err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed: users.name") {
 			return ErrNameTaken
@@ -312,12 +312,12 @@ func (s *Store) SaveUserChanges(ctx context.Context, u *model.User, passwordHash
 		return err
 	}
 	if passwordHash != "" {
-		if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ?`, passwordHash, u.ID); err != nil {
+		if _, err := execSQL(ctx, tx, `UPDATE users SET password_hash = ? WHERE id = ?`, passwordHash, u.ID); err != nil {
 			return err
 		}
 	}
 	if signOut {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM devices WHERE user_id = ?`, u.ID); err != nil {
+		if _, err := execSQL(ctx, tx, `DELETE FROM devices WHERE user_id = ?`, u.ID); err != nil {
 			return err
 		}
 	}
@@ -328,7 +328,7 @@ func (s *Store) SaveUserChanges(ctx context.Context, u *model.User, passwordHash
 func (s *Store) UpdateUser(ctx context.Context, u *model.User) error {
 	defer s.signInsChanged()
 	u.IsAdmin = u.Role == model.RoleAdmin
-	_, err := s.db.ExecContext(ctx, `UPDATE users SET name = ?, role = ?, is_admin = ?, is_disabled = ? WHERE id = ?`,
+	_, err := execSQL(ctx, s.db, `UPDATE users SET name = ?, role = ?, is_admin = ?, is_disabled = ? WHERE id = ?`,
 		u.Name, u.Role, boolInt(u.IsAdmin), boolInt(u.IsDisabled), u.ID)
 	return err
 }
@@ -343,10 +343,10 @@ func (s *Store) DeleteUser(ctx context.Context, id, heir string) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `UPDATE requests SET requested_by = COALESCE(NULLIF(requested_by, ''), (SELECT name FROM users WHERE id = ?)), user_id = ? WHERE user_id = ?`, id, heir, id); err != nil {
+	if _, err := execSQL(ctx, tx, `UPDATE requests SET requested_by = COALESCE(NULLIF(requested_by, ''), (SELECT name FROM users WHERE id = ?)), user_id = ? WHERE user_id = ?`, id, heir, id); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, id); err != nil {
+	if _, err := execSQL(ctx, tx, `DELETE FROM users WHERE id = ?`, id); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -355,6 +355,6 @@ func (s *Store) DeleteUser(ctx context.Context, id, heir string) error {
 // CountActiveAdmins counts admins who can sign in (the server must always keep one).
 func (s *Store) CountActiveAdmins(ctx context.Context) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE role = 'admin' AND is_disabled = 0`).Scan(&n)
+	err := queryRowSQL(ctx, s.db, `SELECT COUNT(*) FROM users WHERE role = 'admin' AND is_disabled = 0`).Scan(&n)
 	return n, err
 }

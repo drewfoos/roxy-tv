@@ -24,7 +24,7 @@ func (s *Store) ReplaceSource(ctx context.Context, src *model.MediaSource, _ str
 	defer tx.Rollback()
 
 	now := Now()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO media_sources (id, item_id, name, container, size, duration_ms, bitrate, version_label, is_primary, probed_at)
+	if _, err := execSQL(ctx, tx, `INSERT INTO media_sources (id, item_id, name, container, size, duration_ms, bitrate, version_label, is_primary, probed_at)
 		VALUES (?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET item_id=excluded.item_id, name=excluded.name, container=excluded.container, size=excluded.size,
 		duration_ms=excluded.duration_ms, bitrate=excluded.bitrate, version_label=excluded.version_label, is_primary=excluded.is_primary,
@@ -41,7 +41,7 @@ func (s *Store) ReplaceSource(ctx context.Context, src *model.MediaSource, _ str
 		}
 	}
 	if next > 0 {
-		if _, err := tx.ExecContext(ctx, `UPDATE media_sources SET sidecar_next_index = MAX(sidecar_next_index, ?) WHERE id = ?`, next, src.ID); err != nil {
+		if _, err := execSQL(ctx, tx, `UPDATE media_sources SET sidecar_next_index = MAX(sidecar_next_index, ?) WHERE id = ?`, next, src.ID); err != nil {
 			return err
 		}
 	}
@@ -53,17 +53,17 @@ func (s *Store) ReplaceSource(ctx context.Context, src *model.MediaSource, _ str
 		return err
 	}
 	if !same {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM audio_fingerprints WHERE source_id = ?`, src.ID); err != nil {
+		if _, err := execSQL(ctx, tx, `DELETE FROM audio_fingerprints WHERE source_id = ?`, src.ID); err != nil {
 			return err
 		}
 	}
-	for _, t := range []string{"media_parts", "media_streams", "attachments", "media_segments", "segment_detection"} {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM `+t+` WHERE source_id = ?`, src.ID); err != nil {
+	for _, t := range []SQL{"media_parts", "media_streams", "attachments", "media_segments", "segment_detection"} {
+		if _, err := execSQL(ctx, tx, `DELETE FROM `+t+` WHERE source_id = ?`, src.ID); err != nil {
 			return err
 		}
 	}
 	for _, p := range src.Parts {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO media_parts (id, source_id, part_index, path, size, mtime, duration_ms) VALUES (?,?,?,?,?,?,?)`,
+		if _, err := execSQL(ctx, tx, `INSERT INTO media_parts (id, source_id, part_index, path, size, mtime, duration_ms) VALUES (?,?,?,?,?,?,?)`,
 			p.ID, src.ID, p.Index, p.Path, p.Size, p.ModTime.UTC().Format(TimeFormat), nullInt64(p.DurationMs)); err != nil {
 			return err
 		}
@@ -73,7 +73,7 @@ func (s *Store) ReplaceSource(ctx context.Context, src *model.MediaSource, _ str
 		if st.IsExternal && !st.ExternalModTime.IsZero() {
 			extSize, extMtime = st.ExternalSize, st.ExternalModTime.UTC().Format(TimeFormat)
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO media_streams (source_id, stream_index, type, codec, profile, level, bit_depth, pix_fmt, width, height, fps,
+		if _, err := execSQL(ctx, tx, `INSERT INTO media_streams (source_id, stream_index, type, codec, profile, level, bit_depth, pix_fmt, width, height, fps,
 			color_primaries, color_transfer, color_space, range_type, dv_profile, channels, channel_layout, sample_rate, bitrate, language, title,
 			is_default, is_forced, is_hearing_impaired, is_external, external_path, is_text_format, detected_language, external_size, external_mtime, external_index)
 			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -88,13 +88,13 @@ func (s *Store) ReplaceSource(ctx context.Context, src *model.MediaSource, _ str
 		if a.ExtractedAt != nil {
 			at = nullStr(a.ExtractedAt.UTC().Format(TimeFormat))
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO attachments (source_id, stream_index, filename, mime, extracted_path, extracted_at) VALUES (?,?,?,?,?,?)`,
+		if _, err := execSQL(ctx, tx, `INSERT INTO attachments (source_id, stream_index, filename, mime, extracted_path, extracted_at) VALUES (?,?,?,?,?,?)`,
 			src.ID, a.Index, a.Filename, nullStr(a.Mime), nullStr(a.ExtractedPath), at); err != nil {
 			return err
 		}
 	}
 	for _, sg := range src.Segments {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO media_segments (source_id, type, start_ms, end_ms, origin) VALUES (?,?,?,?,?)
+		if _, err := execSQL(ctx, tx, `INSERT INTO media_segments (source_id, type, start_ms, end_ms, origin) VALUES (?,?,?,?,?)
 			ON CONFLICT(source_id, type) DO UPDATE SET start_ms = excluded.start_ms, end_ms = excluded.end_ms, origin = excluded.origin`,
 			src.ID, sg.Type, sg.StartMs, sg.EndMs, sg.Origin); err != nil {
 			return err
@@ -137,8 +137,8 @@ func (s *Store) SourcesForItems(ctx context.Context, itemIDs []string) (map[stri
 const sourceCols = `id, item_id, name, container, size, duration_ms, bitrate, version_label, is_primary`
 
 // querySources reads media_sources rows (sourceCols, in order) and loads their children.
-func (s *Store) querySources(ctx context.Context, query string, args ...any) ([]model.MediaSource, error) {
-	rows, err := s.db.QueryContext(ctx, query, args...)
+func (s *Store) querySources(ctx context.Context, query SQL, args ...any) ([]model.MediaSource, error) {
+	rows, err := querySQL(ctx, s.db, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -184,8 +184,6 @@ func chunks(ids []string) [][]string {
 	return out
 }
 
-func placeholders(n int) string { return strings.TrimSuffix(strings.Repeat("?,", n), ",") }
-
 func anys(ids []string) []any {
 	out := make([]any, len(ids))
 	for i, id := range ids {
@@ -197,7 +195,7 @@ func anys(ids []string) []any {
 // FindSourceByPathStem returns the source whose first part's file name (without
 // extension) equals stem. Used by the /stream/{name} convenience route.
 func (s *Store) FindSourceByPathStem(ctx context.Context, stem string) (*model.MediaSource, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT source_id, path FROM media_parts WHERE part_index = 0`)
+	rows, err := querySQL(ctx, s.db, `SELECT source_id, path FROM media_parts WHERE part_index = 0`)
 	if err != nil {
 		return nil, err
 	}
@@ -220,7 +218,7 @@ func (s *Store) FindSourceByPathStem(ctx context.Context, stem string) (*model.M
 // file is not in the library.
 func (s *Store) ItemGUIDForPath(ctx context.Context, path string) (string, error) {
 	var guid string
-	err := s.db.QueryRowContext(ctx, `SELECT i.guid FROM media_parts mp JOIN media_sources ms ON ms.id = mp.source_id
+	err := queryRowSQL(ctx, s.db, `SELECT i.guid FROM media_parts mp JOIN media_sources ms ON ms.id = mp.source_id
 		JOIN items i ON i.id = ms.item_id WHERE mp.path = ? LIMIT 1`, path).Scan(&guid)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
@@ -234,7 +232,7 @@ func (s *Store) ItemGUIDForPath(ctx context.Context, path string) (string, error
 // as the version labels go by (resolutionClass): by height, a 720x576 DVD beat a
 // 1280x536 widescreen 720p encode, so the apps played the version labelled lower.
 func (s *Store) RankVersions(ctx context.Context, itemID string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE media_sources SET is_primary = CASE WHEN id = (
+	_, err := execSQL(ctx, s.db, `UPDATE media_sources SET is_primary = CASE WHEN id = (
 			SELECT ms.id FROM media_sources ms
 			LEFT JOIN media_streams st ON st.source_id = ms.id AND st.type = 'video'
 			WHERE ms.item_id = ?
@@ -247,7 +245,7 @@ func (s *Store) GetPartByPath(ctx context.Context, path string) (*model.MediaPar
 	var p model.MediaPart
 	var mtime string
 	var dur sql.NullInt64
-	err := s.db.QueryRowContext(ctx, `SELECT id, source_id, part_index, path, size, mtime, duration_ms FROM media_parts WHERE path = ?`, path).
+	err := queryRowSQL(ctx, s.db, `SELECT id, source_id, part_index, path, size, mtime, duration_ms FROM media_parts WHERE path = ?`, path).
 		Scan(&p.ID, &p.SourceID, &p.Index, &p.Path, &p.Size, &mtime, &dur)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -261,7 +259,7 @@ func (s *Store) GetPartByPath(ctx context.Context, path string) (*model.MediaPar
 }
 
 func (s *Store) ListPartPaths(ctx context.Context, libraryID int64) (map[string]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT mp.path, mp.source_id FROM media_parts mp
+	rows, err := querySQL(ctx, s.db, `SELECT mp.path, mp.source_id FROM media_parts mp
 		JOIN media_sources ms ON ms.id = mp.source_id JOIN items i ON i.id = ms.item_id WHERE i.library_id = ?`, libraryID)
 	if err != nil {
 		return nil, err
@@ -289,7 +287,7 @@ type SidecarStat struct {
 // so a scan can tell when sidecars were added, removed, renamed or replaced beside a
 // video that did not change itself.
 func (s *Store) ListSidecarStats(ctx context.Context, libraryID int64) (map[string]map[string]SidecarStat, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT st.source_id, st.external_path, COALESCE(st.external_size, 0), COALESCE(st.external_mtime, '') FROM media_streams st
+	rows, err := querySQL(ctx, s.db, `SELECT st.source_id, st.external_path, COALESCE(st.external_size, 0), COALESCE(st.external_mtime, '') FROM media_streams st
 		JOIN media_sources ms ON ms.id = st.source_id JOIN items i ON i.id = ms.item_id
 		WHERE i.library_id = ? AND st.is_external = 1 AND st.external_path IS NOT NULL AND st.external_path <> ''`, libraryID)
 	if err != nil {
@@ -314,7 +312,7 @@ func (s *Store) ListSidecarStats(ctx context.Context, libraryID int64) (map[stri
 // SourceProbedAt is when each of a library's sources was last ingested (source id ->
 // time).
 func (s *Store) SourceProbedAt(ctx context.Context, libraryID int64) (map[string]time.Time, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT ms.id, COALESCE(ms.probed_at, '') FROM media_sources ms JOIN items i ON i.id = ms.item_id
+	rows, err := querySQL(ctx, s.db, `SELECT ms.id, COALESCE(ms.probed_at, '') FROM media_sources ms JOIN items i ON i.id = ms.item_id
 		WHERE i.library_id = ?`, libraryID)
 	if err != nil {
 		return nil, err
@@ -340,7 +338,7 @@ func (s *Store) RemapSubtitleChoices(ctx context.Context, guid string, moved map
 		return err
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, `SELECT scope_id, subtitle_stream_index FROM user_item_data WHERE item_guid = ? AND subtitle_stream_index IS NOT NULL`, guid)
+	rows, err := querySQL(ctx, tx, `SELECT scope_id, subtitle_stream_index FROM user_item_data WHERE item_guid = ? AND subtitle_stream_index IS NOT NULL`, guid)
 	if err != nil {
 		return err
 	}
@@ -366,7 +364,7 @@ func (s *Store) RemapSubtitleChoices(ctx context.Context, guid string, moved map
 		return err
 	}
 	for _, c := range changes {
-		if _, err := tx.ExecContext(ctx, `UPDATE user_item_data SET subtitle_stream_index = ? WHERE scope_id = ? AND item_guid = ?`, c.to, c.scope, guid); err != nil {
+		if _, err := execSQL(ctx, tx, `UPDATE user_item_data SET subtitle_stream_index = ? WHERE scope_id = ? AND item_guid = ?`, c.to, c.scope, guid); err != nil {
 			return err
 		}
 	}
@@ -376,7 +374,7 @@ func (s *Store) RemapSubtitleChoices(ctx context.Context, guid string, moved map
 // RecordSidecarStat fills in a sidecar's size and modification time where none is
 // recorded (rows from before they were kept), without re-ingesting its video.
 func (s *Store) RecordSidecarStat(ctx context.Context, sourceID, path string, size int64, modTime time.Time) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE media_streams SET external_size = ?, external_mtime = ?
+	_, err := execSQL(ctx, s.db, `UPDATE media_streams SET external_size = ?, external_mtime = ?
 		WHERE source_id = ? AND external_path = ? AND is_external = 1 AND external_mtime IS NULL`,
 		size, modTime.UTC().Truncate(time.Millisecond).Format(TimeFormat), sourceID, path)
 	return err
@@ -391,7 +389,7 @@ type ItemPath struct {
 // PathsUnder lists the media files of an item: a movie's own, or every episode's under a
 // series (for reading .nfo files and artwork next to them).
 func (s *Store) PathsUnder(ctx context.Context, itemID string) ([]ItemPath, error) {
-	rows, err := s.db.QueryContext(ctx, `WITH RECURSIVE tree(id) AS (
+	rows, err := querySQL(ctx, s.db, `WITH RECURSIVE tree(id) AS (
 			SELECT id FROM items WHERE id = ?
 			UNION ALL
 			SELECT i.id FROM items i JOIN tree t ON i.parent_id = t.id
@@ -415,7 +413,7 @@ func (s *Store) PathsUnder(ctx context.Context, itemID string) ([]ItemPath, erro
 
 // SourceIDsUnder lists the media source ids of an item and everything under it.
 func (s *Store) SourceIDsUnder(ctx context.Context, itemID string) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `WITH RECURSIVE tree(id) AS (
+	rows, err := querySQL(ctx, s.db, `WITH RECURSIVE tree(id) AS (
 			SELECT id FROM items WHERE id = ?
 			UNION ALL
 			SELECT i.id FROM items i JOIN tree t ON i.parent_id = t.id
@@ -438,7 +436,7 @@ func (s *Store) SourceIDsUnder(ctx context.Context, itemID string) ([]string, er
 
 // AllSourceIDs lists every media source id, newest items first.
 func (s *Store) AllSourceIDs(ctx context.Context) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT ms.id FROM media_sources ms JOIN items i ON i.id = ms.item_id ORDER BY i.date_created DESC`)
+	rows, err := querySQL(ctx, s.db, `SELECT ms.id FROM media_sources ms JOIN items i ON i.id = ms.item_id ORDER BY i.date_created DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -459,7 +457,7 @@ func (s *Store) AllSourceIDs(ctx context.Context) ([]string, error) {
 // saved subtitle choice is a stream number, so a number is never reused for another file.
 func (s *Store) SidecarNextIndex(ctx context.Context, sourceID string) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT sidecar_next_index FROM media_sources WHERE id = ?`, sourceID).Scan(&n)
+	err := queryRowSQL(ctx, s.db, `SELECT sidecar_next_index FROM media_sources WHERE id = ?`, sourceID).Scan(&n)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}
@@ -467,7 +465,7 @@ func (s *Store) SidecarNextIndex(ctx context.Context, sourceID string) (int, err
 }
 
 func (s *Store) DeleteSource(ctx context.Context, id string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM media_sources WHERE id = ?`, id)
+	_, err := execSQL(ctx, s.db, `DELETE FROM media_sources WHERE id = ?`, id)
 	return err
 }
 
@@ -565,8 +563,8 @@ func (s *Store) loadSourcesChildren(ctx context.Context, srcs []*model.MediaSour
 }
 
 // eachRow runs query and calls fn for every row, closing the rows whatever happens.
-func (s *Store) eachRow(ctx context.Context, query string, args []any, fn func(*sql.Rows) error) error {
-	rows, err := s.db.QueryContext(ctx, query, args...)
+func (s *Store) eachRow(ctx context.Context, query SQL, args []any, fn func(*sql.Rows) error) error {
+	rows, err := querySQL(ctx, s.db, query, args...)
 	if err != nil {
 		return err
 	}
@@ -596,7 +594,7 @@ func (s *Store) SetAttachmentsExtracted(ctx context.Context, sourceID string, at
 		if a.ExtractedAt != nil {
 			at = nullStr(a.ExtractedAt.UTC().Format(TimeFormat))
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE attachments SET extracted_path = ?, extracted_at = ? WHERE source_id = ? AND stream_index = ?`,
+		if _, err := execSQL(ctx, tx, `UPDATE attachments SET extracted_path = ?, extracted_at = ? WHERE source_id = ? AND stream_index = ?`,
 			a.ExtractedPath, at, sourceID, a.Index); err != nil {
 			return err
 		}
@@ -607,7 +605,7 @@ func (s *Store) SetAttachmentsExtracted(ctx context.Context, sourceID string, at
 // sameFiles reports whether src's parts are the files recorded for the source now: the
 // same paths, sizes and modification times, in order.
 func sameFiles(ctx context.Context, tx *sql.Tx, src *model.MediaSource) (bool, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT path, size, mtime FROM media_parts WHERE source_id = ? ORDER BY part_index`, src.ID)
+	rows, err := querySQL(ctx, tx, `SELECT path, size, mtime FROM media_parts WHERE source_id = ? ORDER BY part_index`, src.ID)
 	if err != nil {
 		return false, err
 	}

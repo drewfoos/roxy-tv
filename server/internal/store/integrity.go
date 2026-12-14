@@ -26,13 +26,13 @@ func (s *Store) CheckIntegrity(ctx context.Context) ([]string, error) {
 	add := func(format string, a ...any) { problems = append(problems, fmt.Sprintf(format, a...)) }
 
 	var ic string
-	if err := s.db.QueryRowContext(ctx, `PRAGMA integrity_check`).Scan(&ic); err != nil {
+	if err := queryRowSQL(ctx, s.db, `PRAGMA integrity_check`).Scan(&ic); err != nil {
 		return nil, err
 	}
 	if ic != "ok" {
 		add("integrity_check: %s", ic)
 	}
-	rows, err := s.db.QueryContext(ctx, `PRAGMA foreign_key_check`)
+	rows, err := querySQL(ctx, s.db, `PRAGMA foreign_key_check`)
 	if err != nil {
 		return nil, err
 	}
@@ -48,7 +48,10 @@ func (s *Store) CheckIntegrity(ctx context.Context) ([]string, error) {
 	if n > 0 {
 		add("foreign_key_check: %d rows point at nothing", n)
 	}
-	for _, q := range []struct{ what, sql string }{
+	for _, q := range []struct {
+		what string
+		sql  SQL
+	}{
 		{"films, episodes or extras with no file", `SELECT COUNT(*) FROM items WHERE type IN ('movie','episode','extra') AND is_virtual = 0
 			AND NOT EXISTS (SELECT 1 FROM media_sources ms WHERE ms.item_id = items.id)`},
 		{"extras with no title above them", `SELECT COUNT(*) FROM items WHERE type = 'extra' AND (parent_id IS NULL OR parent_id NOT IN (SELECT id FROM items))`},
@@ -69,7 +72,7 @@ func (s *Store) CheckIntegrity(ctx context.Context) ([]string, error) {
 				SELECT 1 FROM walk w JOIN items i ON i.id = w.cur WHERE w.start = ro.old_id)`},
 	} {
 		var c int
-		if err := s.db.QueryRowContext(ctx, q.sql).Scan(&c); err != nil {
+		if err := queryRowSQL(ctx, s.db, q.sql).Scan(&c); err != nil {
 			return nil, fmt.Errorf("%s: %w", q.what, err)
 		}
 		if c > 0 {
@@ -82,7 +85,7 @@ func (s *Store) CheckIntegrity(ctx context.Context) ([]string, error) {
 // LostWatchData lists the identities whose watch data no item holds (see CheckIntegrity),
 // for a test or drill to say which.
 func (s *Store) LostWatchData(ctx context.Context) (string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT item_guid FROM user_item_data u
+	rows, err := querySQL(ctx, s.db, `SELECT DISTINCT item_guid FROM user_item_data u
 		WHERE (u.position_ms > 0 OR u.played = 1 OR u.is_favorite = 1)
 		AND NOT EXISTS (SELECT 1 FROM items i WHERE i.guid = u.item_guid) LIMIT 20`)
 	if err != nil {

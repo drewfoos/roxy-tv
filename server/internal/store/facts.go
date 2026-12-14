@@ -22,7 +22,7 @@ type MediaFacts struct {
 func (s *Store) ItemMediaFacts(ctx context.Context, itemID string) (*MediaFacts, error) {
 	f := &MediaFacts{}
 	// Files and bytes.
-	if err := s.db.QueryRowContext(ctx, `
+	if err := queryRowSQL(ctx, s.db, `
 		SELECT COUNT(DISTINCT src.id), COALESCE(SUM(src.size), 0)
 		FROM media_sources src
 		JOIN items e ON src.item_id = e.id
@@ -30,7 +30,7 @@ func (s *Store) ItemMediaFacts(ctx context.Context, itemID string) (*MediaFacts,
 		Scan(&f.Files, &f.Bytes); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := querySQL(ctx, s.db, `
 		SELECT ms.type, ms.codec, COALESCE(ms.bit_depth, 0), COALESCE(ms.width, 0), COALESCE(ms.height, 0), COALESCE(ms.range_type, ''),
 		       lower(COALESCE(NULLIF(ms.detected_language, ''), ms.language, '')), COALESCE(ms.is_external, 0)
 		FROM media_streams ms

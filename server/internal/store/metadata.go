@@ -54,7 +54,7 @@ func (s *Store) UpdateItemMetadata(ctx context.Context, id string, m ItemMetadat
 		advisories = nullStr(string(b))
 	}
 	now := Now()
-	_, err := s.db.ExecContext(ctx, `UPDATE items SET
+	_, err := execSQL(ctx, s.db, `UPDATE items SET
 		title = COALESCE(?, title), sort_title = CASE WHEN ? THEN NULLIF(?, '') ELSE sort_title END, year = COALESCE(?, year), overview = COALESCE(?, overview), tagline = COALESCE(?, tagline),
 		genres = COALESCE(?, genres), community_rating = COALESCE(?, community_rating), rating_count = CASE WHEN ? IS NULL THEN rating_count ELSE ? END, official_rating = COALESCE(?, official_rating),
 		premiere_date = COALESCE(?, premiere_date), status = COALESCE(?, status), studio = COALESCE(?, studio),
@@ -68,7 +68,7 @@ func (s *Store) UpdateItemMetadata(ctx context.Context, id string, m ItemMetadat
 		if v == "" {
 			continue
 		}
-		if _, err := s.db.ExecContext(ctx, `INSERT INTO item_provider_ids (item_id, provider, value) VALUES (?,?,?)
+		if _, err := execSQL(ctx, s.db, `INSERT INTO item_provider_ids (item_id, provider, value) VALUES (?,?,?)
 			ON CONFLICT(item_id, provider) DO UPDATE SET value = excluded.value`, id, p, v); err != nil {
 			return err
 		}
@@ -82,7 +82,7 @@ func (s *Store) SetProviderIDs(ctx context.Context, itemID string, ids map[strin
 		if v == "" {
 			continue
 		}
-		if _, err := s.db.ExecContext(ctx, `INSERT INTO item_provider_ids (item_id, provider, value) VALUES (?,?,?)
+		if _, err := execSQL(ctx, s.db, `INSERT INTO item_provider_ids (item_id, provider, value) VALUES (?,?,?)
 			ON CONFLICT(item_id, provider) DO UPDATE SET value = excluded.value`, itemID, p, v); err != nil {
 			return err
 		}
@@ -93,7 +93,7 @@ func (s *Store) SetProviderIDs(ctx context.Context, itemID string, ids map[strin
 // DeleteProviderIDs removes the named provider ids from an item.
 func (s *Store) DeleteProviderIDs(ctx context.Context, itemID string, providers ...string) error {
 	for _, p := range providers {
-		if _, err := s.db.ExecContext(ctx, `DELETE FROM item_provider_ids WHERE item_id = ? AND provider = ?`, itemID, p); err != nil {
+		if _, err := execSQL(ctx, s.db, `DELETE FROM item_provider_ids WHERE item_id = ? AND provider = ?`, itemID, p); err != nil {
 			return err
 		}
 	}
@@ -103,7 +103,7 @@ func (s *Store) DeleteProviderIDs(ctx context.Context, itemID string, providers 
 // ProviderID is one provider id of an item ("" when it has none).
 func (s *Store) ProviderID(ctx context.Context, itemID, provider string) (string, error) {
 	var v string
-	err := s.db.QueryRowContext(ctx, `SELECT value FROM item_provider_ids WHERE item_id = ? AND provider = ?`, itemID, provider).Scan(&v)
+	err := queryRowSQL(ctx, s.db, `SELECT value FROM item_provider_ids WHERE item_id = ? AND provider = ?`, itemID, provider).Scan(&v)
 	if err == sql.ErrNoRows {
 		return "", nil
 	}
@@ -113,7 +113,7 @@ func (s *Store) ProviderID(ctx context.Context, itemID, provider string) (string
 // ShowcasePosters picks up to limit random series and movies that have a poster (the
 // sign-in page's poster wall).
 func (s *Store) ShowcasePosters(ctx context.Context, limit int) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT i.id FROM items i JOIN item_images im ON im.item_id = i.id AND im.type = 'poster'
+	rows, err := querySQL(ctx, s.db, `SELECT i.id FROM items i JOIN item_images im ON im.item_id = i.id AND im.type = 'poster'
 		WHERE i.type IN ('series', 'movie') AND i.is_virtual = 0 ORDER BY random() LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
@@ -144,7 +144,7 @@ type ItemImage struct {
 }
 
 func (s *Store) SetItemImage(ctx context.Context, img ItemImage) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO item_images (item_id, type, path, width, height, source_url, fetched_at, locked) VALUES (?,?,?,?,?,?,?,?)
+	_, err := execSQL(ctx, s.db, `INSERT INTO item_images (item_id, type, path, width, height, source_url, fetched_at, locked) VALUES (?,?,?,?,?,?,?,?)
 		ON CONFLICT(item_id, type) DO UPDATE SET path = excluded.path, width = excluded.width, height = excluded.height,
 		source_url = excluded.source_url, fetched_at = excluded.fetched_at, locked = excluded.locked`,
 		img.ItemID, img.Type, img.Path, nullInt(img.Width), nullInt(img.Height), nullStr(img.SourceURL), Now(), boolInt(img.Locked))
@@ -154,8 +154,8 @@ func (s *Store) SetItemImage(ctx context.Context, img ItemImage) error {
 // CacheOwnerIDs returns the ids the caches are kept under: every item (images) and every
 // media source (subtitles, fonts, seek previews).
 func (s *Store) CacheOwnerIDs(ctx context.Context) (items, sources map[string]bool, err error) {
-	read := func(query string) (map[string]bool, error) {
-		rows, err := s.db.QueryContext(ctx, query)
+	read := func(query SQL) (map[string]bool, error) {
+		rows, err := querySQL(ctx, s.db, query)
 		if err != nil {
 			return nil, err
 		}
@@ -183,7 +183,7 @@ func (s *Store) CacheOwnerIDs(ctx context.Context) (items, sources map[string]bo
 // stills.Grab) and returns their files. Called when the file was replaced: the frame is
 // the old file's.
 func (s *Store) DropFrameThumbs(ctx context.Context, sourceID string) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `DELETE FROM item_images WHERE type = 'thumb' AND locked = 0 AND source_url = ? RETURNING path`, "frame://"+sourceID)
+	rows, err := querySQL(ctx, s.db, `DELETE FROM item_images WHERE type = 'thumb' AND locked = 0 AND source_url = ? RETURNING path`, "frame://"+sourceID)
 	if err != nil {
 		return nil, err
 	}
@@ -200,7 +200,7 @@ func (s *Store) DropFrameThumbs(ctx context.Context, sourceID string) ([]string,
 }
 
 func (s *Store) GetItemImage(ctx context.Context, itemID, imageType string) (*ItemImage, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT item_id, type, path, width, height, source_url, fetched_at, locked FROM item_images WHERE item_id = ? AND type = ?`, itemID, imageType)
+	row := queryRowSQL(ctx, s.db, `SELECT item_id, type, path, width, height, source_url, fetched_at, locked FROM item_images WHERE item_id = ? AND type = ?`, itemID, imageType)
 	img, err := scanImage(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -229,7 +229,7 @@ func (s *Store) TopLevelID(ctx context.Context, itemID string) (string, error) {
 	for depth := 0; depth < 4; depth++ {
 		var parent sql.NullString
 		var typ string
-		err := s.db.QueryRowContext(ctx, `SELECT type, parent_id FROM items WHERE id = ?`, id).Scan(&typ, &parent)
+		err := queryRowSQL(ctx, s.db, `SELECT type, parent_id FROM items WHERE id = ?`, id).Scan(&typ, &parent)
 		if err != nil {
 			return "", err
 		}
@@ -272,7 +272,7 @@ func (s *Store) EpisodesOf(ctx context.Context, seriesID string) ([]model.Item, 
 // uses it to decide whether a recently refreshed series has new episodes to fill in,
 // without re-trying the ones the last attempt already could not fill.
 func (s *Store) CountUnrefreshedEpisodes(ctx context.Context, seriesID string, since *time.Time) (int, error) {
-	q := `SELECT COUNT(*) FROM items e JOIN items se ON se.id = e.parent_id
+	var q SQL = `SELECT COUNT(*) FROM items e JOIN items se ON se.id = e.parent_id
 		WHERE se.parent_id = ? AND e.type = 'episode' AND e.is_virtual = 0 AND e.metadata_refreshed_at IS NULL
 		AND COALESCE(e.index_aired, e.index_absolute) IS NOT NULL`
 	args := []any{seriesID}
@@ -284,14 +284,14 @@ func (s *Store) CountUnrefreshedEpisodes(ctx context.Context, seriesID string, s
 		args = append(args, at, at)
 	}
 	var n int
-	err := s.db.QueryRowContext(ctx, q, args...).Scan(&n)
+	err := queryRowSQL(ctx, s.db, q, args...).Scan(&n)
 	return n, err
 }
 
 // MetadataAttemptedAt is when the metadata service last tried the item (nil = never).
 func (s *Store) MetadataAttemptedAt(ctx context.Context, id string) (*time.Time, error) {
 	var v sql.NullString
-	if err := s.db.QueryRowContext(ctx, `SELECT metadata_attempted_at FROM items WHERE id = ?`, id).Scan(&v); err != nil {
+	if err := queryRowSQL(ctx, s.db, `SELECT metadata_attempted_at FROM items WHERE id = ?`, id).Scan(&v); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
 		}
@@ -306,13 +306,13 @@ func (s *Store) MetadataAttemptedAt(ctx context.Context, id string) (*time.Time,
 
 // SetMetadataAttempted records a finished lookup attempt that started at t.
 func (s *Store) SetMetadataAttempted(ctx context.Context, id string, t time.Time) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE items SET metadata_attempted_at = ? WHERE id = ?`, t.UTC().Format(TimeFormat), id)
+	_, err := execSQL(ctx, s.db, `UPDATE items SET metadata_attempted_at = ? WHERE id = ?`, t.UTC().Format(TimeFormat), id)
 	return err
 }
 
 // TopLevelItemIDs lists every series and movie id (for the post-scan metadata sweep).
 func (s *Store) TopLevelItemIDs(ctx context.Context) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM items WHERE type IN ('series', 'movie') ORDER BY date_created DESC`)
+	rows, err := querySQL(ctx, s.db, `SELECT id FROM items WHERE type IN ('series', 'movie') ORDER BY date_created DESC`)
 	if err != nil {
 		return nil, err
 	}

@@ -74,12 +74,12 @@ type DatabaseInfo struct {
 // DatabaseInfo reads the database's sizes and what the watch has counted.
 func (s *Store) DatabaseInfo(ctx context.Context) (DatabaseInfo, error) {
 	var info DatabaseInfo
-	for q, at := range map[string]*int64{
+	for q, at := range map[SQL]*int64{
 		`PRAGMA page_size`:      &info.PageBytes,
 		`PRAGMA page_count`:     &info.Pages,
 		`PRAGMA freelist_count`: &info.FreePages,
 	} {
-		if err := s.db.QueryRowContext(ctx, q).Scan(at); err != nil {
+		if err := queryRowSQL(ctx, s.db, q).Scan(at); err != nil {
 			return info, err
 		}
 	}

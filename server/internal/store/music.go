@@ -5,9 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -19,7 +17,7 @@ import (
 // ---- folders ----
 
 func (s *Store) MusicFolders(ctx context.Context) ([]model.MusicFolder, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, root, created_at FROM music_folders ORDER BY id`)
+	rows, err := querySQL(ctx, s.db, `SELECT id, name, root, created_at FROM music_folders ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -40,7 +38,7 @@ func (s *Store) MusicFolders(ctx context.Context) ([]model.MusicFolder, error) {
 func (s *Store) GetMusicFolder(ctx context.Context, id int64) (*model.MusicFolder, error) {
 	var f model.MusicFolder
 	var created string
-	err := s.db.QueryRowContext(ctx, `SELECT id, name, root, created_at FROM music_folders WHERE id = ?`, id).Scan(&f.ID, &f.Name, &f.Root, &created)
+	err := queryRowSQL(ctx, s.db, `SELECT id, name, root, created_at FROM music_folders WHERE id = ?`, id).Scan(&f.ID, &f.Name, &f.Root, &created)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -53,7 +51,7 @@ func (s *Store) GetMusicFolder(ctx context.Context, id int64) (*model.MusicFolde
 
 func (s *Store) CreateMusicFolder(ctx context.Context, f *model.MusicFolder) error {
 	now := Now()
-	res, err := s.db.ExecContext(ctx, `INSERT INTO music_folders (name, root, created_at) VALUES (?, ?, ?)`, f.Name, f.Root, now)
+	res, err := execSQL(ctx, s.db, `INSERT INTO music_folders (name, root, created_at) VALUES (?, ?, ?)`, f.Name, f.Root, now)
 	if err != nil {
 		return err
 	}
@@ -64,7 +62,7 @@ func (s *Store) CreateMusicFolder(ctx context.Context, f *model.MusicFolder) err
 
 // MusicFolderTrackCounts says how many songs (files that are there) each folder holds.
 func (s *Store) MusicFolderTrackCounts(ctx context.Context) (map[int64]int, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT folder_id, COUNT(*) FROM music_tracks WHERE missing_since IS NULL GROUP BY folder_id`)
+	rows, err := querySQL(ctx, s.db, `SELECT folder_id, COUNT(*) FROM music_tracks WHERE missing_since IS NULL GROUP BY folder_id`)
 	if err != nil {
 		return nil, err
 	}
@@ -89,10 +87,10 @@ func (s *Store) DeleteMusicFolder(ctx context.Context, id int64) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM music_user_data WHERE kind = 'track' AND ref_id IN (SELECT id FROM music_tracks WHERE folder_id = ?)`, id); err != nil {
+	if _, err := execSQL(ctx, tx, `DELETE FROM music_user_data WHERE kind = 'track' AND ref_id IN (SELECT id FROM music_tracks WHERE folder_id = ?)`, id); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM music_folders WHERE id = ?`, id); err != nil {
+	if _, err := execSQL(ctx, tx, `DELETE FROM music_folders WHERE id = ?`, id); err != nil {
 		return err
 	}
 	// (The folder pictures of what is left are their own folders' and stay as they are.)
@@ -124,7 +122,7 @@ type MusicFileState struct {
 
 // MusicFileStates lists every track row of a folder, the hidden (missing) ones too.
 func (s *Store) MusicFileStates(ctx context.Context, folderID int64) ([]MusicFileState, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, path, size, mtime, identity, duration_ms, lyrics, lyrics_text <> '', missing_since IS NOT NULL,
+	rows, err := querySQL(ctx, s.db, `SELECT id, path, size, mtime, identity, duration_ms, lyrics, lyrics_text <> '', missing_since IS NOT NULL,
 		COALESCE(album_id, ''), artist_id, art, artist, title
 		FROM music_tracks WHERE folder_id = ?`, folderID)
 	if err != nil {
@@ -149,7 +147,7 @@ func (s *Store) MusicPresentElsewhere(ctx context.Context, folderID int64, ident
 	for len(identities) > 0 {
 		n := min(len(identities), 500)
 		args := append([]any{folderID}, anys(identities[:n])...)
-		rows, err := s.db.QueryContext(ctx, `SELECT identity, MIN(id) FROM music_tracks
+		rows, err := querySQL(ctx, s.db, `SELECT identity, MIN(id) FROM music_tracks
 			WHERE folder_id <> ? AND missing_since IS NULL AND identity IN (`+placeholders(n)+`) GROUP BY identity`, args...)
 		if err != nil {
 			return nil, err
@@ -172,7 +170,7 @@ func (s *Store) MusicPresentElsewhere(ctx context.Context, folderID int64, ident
 
 // MusicArtistNames lists the names of the artists the library has, as they are spelled.
 func (s *Store) MusicArtistNames(ctx context.Context) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT name FROM music_artists`)
+	rows, err := querySQL(ctx, s.db, `SELECT name FROM music_artists`)
 	if err != nil {
 		return nil, err
 	}
@@ -255,16 +253,16 @@ func (s *Store) SaveMusicTrack(ctx context.Context, t *MusicTrackRow) error {
 		ON CONFLICT(id) DO UPDATE SET name = excluded.name, sort_name = excluded.sort_name
 		WHERE music_artists.name <> excluded.name OR music_artists.sort_name <> excluded.sort_name`
 	for _, a := range t.Credits {
-		if _, err := tx.ExecContext(ctx, artistUpsert, a.ID, a.Key, a.Name, a.SortName, now); err != nil {
+		if _, err := execSQL(ctx, tx, artistUpsert, a.ID, a.Key, a.Name, a.SortName, now); err != nil {
 			return err
 		}
 	}
 	var albumID sql.NullString
 	if al := t.Album; al != nil {
-		if _, err := tx.ExecContext(ctx, artistUpsert, al.Artist.ID, al.Artist.Key, al.Artist.Name, al.Artist.SortName, now); err != nil {
+		if _, err := execSQL(ctx, tx, artistUpsert, al.Artist.ID, al.Artist.Key, al.Artist.Name, al.Artist.SortName, now); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO music_albums (id, album_key, title, sort_title, artist_id, artist, added_at, created_at)
+		if _, err := execSQL(ctx, tx, `INSERT INTO music_albums (id, album_key, title, sort_title, artist_id, artist, added_at, created_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET title = excluded.title, sort_title = excluded.sort_title, artist = excluded.artist
 			WHERE music_albums.title <> excluded.title OR music_albums.sort_title <> excluded.sort_title OR music_albums.artist <> excluded.artist`,
 			al.ID, al.Key, al.Title, al.SortTitle, al.Artist.ID, al.Artist.Name, now, now); err != nil {
@@ -284,19 +282,19 @@ func (s *Store) SaveMusicTrack(ctx context.Context, t *MusicTrackRow) error {
 	// The album and the lead artist the song had until now: when they are others from
 	// here on, that is written down with the song (see CarryPendingMusicMarks).
 	var wasAlbum, wasArtist string
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(album_id, ''), artist_id FROM music_tracks WHERE id = ?`, t.ID).Scan(&wasAlbum, &wasArtist); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err := queryRowSQL(ctx, tx, `SELECT COALESCE(album_id, ''), artist_id FROM music_tracks WHERE id = ?`, t.ID).Scan(&wasAlbum, &wasArtist); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	for _, move := range [][3]string{{"album", wasAlbum, albumID.String}, {"artist", wasArtist, t.Credits[0].ID}} {
 		if move[1] == "" || move[2] == "" || move[1] == move[2] {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO music_pending_moves (kind, from_id, to_id, noted_at) VALUES (?, ?, ?, ?)
+		if _, err := execSQL(ctx, tx, `INSERT INTO music_pending_moves (kind, from_id, to_id, noted_at) VALUES (?, ?, ?, ?)
 			ON CONFLICT(kind, from_id, to_id) DO NOTHING`, move[0], move[1], move[2], now); err != nil {
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO music_tracks (
+	if _, err := execSQL(ctx, tx, `INSERT INTO music_tracks (
 			id, folder_id, path, size, mtime, identity, title, sort_title, artist, artist_id, album_id, album, album_artist,
 			disc, track, year, genres, duration_ms, container, codec, bitrate, sample_rate, bit_depth, channels,
 			art, lyrics, lyrics_text, mb_recording, mb_album, gain_track, peak_track, gain_album, peak_album, search,
@@ -330,16 +328,16 @@ func (s *Store) SaveMusicTrack(ctx context.Context, t *MusicTrackRow) error {
 		added, now); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM music_track_artists WHERE track_id = ?`, t.ID); err != nil {
+	if _, err := execSQL(ctx, tx, `DELETE FROM music_track_artists WHERE track_id = ?`, t.ID); err != nil {
 		return err
 	}
 	for i, a := range t.Credits {
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO music_track_artists (track_id, artist_id, position) VALUES (?, ?, ?)`, t.ID, a.ID, i); err != nil {
+		if _, err := execSQL(ctx, tx, `INSERT OR IGNORE INTO music_track_artists (track_id, artist_id, position) VALUES (?, ?, ?)`, t.ID, a.ID, i); err != nil {
 			return err
 		}
 	}
 	// Its genres, a row each: what the list of genres and "songs of this genre" go by.
-	if _, err := tx.ExecContext(ctx, `DELETE FROM music_track_genres WHERE track_id = ?`, t.ID); err != nil {
+	if _, err := execSQL(ctx, tx, `DELETE FROM music_track_genres WHERE track_id = ?`, t.ID); err != nil {
 		return err
 	}
 	for i, g := range t.Genres {
@@ -347,7 +345,7 @@ func (s *Store) SaveMusicTrack(ctx context.Context, t *MusicTrackRow) error {
 		if key == "" {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO music_track_genres (track_id, genre_key, genre, position) VALUES (?, ?, ?, ?)`, t.ID, key, strings.TrimSpace(g), i); err != nil {
+		if _, err := execSQL(ctx, tx, `INSERT OR IGNORE INTO music_track_genres (track_id, genre_key, genre, position) VALUES (?, ?, ?, ?)`, t.ID, key, strings.TrimSpace(g), i); err != nil {
 			return err
 		}
 	}
@@ -390,7 +388,7 @@ func nullF(f *float64) sql.NullFloat64 {
 // SetMusicTrackLyrics records where a track's lyrics are now (a lyrics file appeared
 // beside it, or went).
 func (s *Store) SetMusicTrackLyrics(ctx context.Context, id, kind string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE music_tracks SET lyrics = ? WHERE id = ?`, kind, id)
+	_, err := execSQL(ctx, s.db, `UPDATE music_tracks SET lyrics = ? WHERE id = ?`, kind, id)
 	return err
 }
 
@@ -407,7 +405,7 @@ type MusicLyricsWanted struct {
 // MusicTracksWantingLyrics lists the songs that have no lyrics of their own and none
 // found online, and were not asked about since `since` (Unix seconds): newest first.
 func (s *Store) MusicTracksWantingLyrics(ctx context.Context, since int64) ([]MusicLyricsWanted, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT t.id, t.identity, t.title, COALESCE(NULLIF(ar.name, ''), t.artist), t.album, t.duration_ms
+	rows, err := querySQL(ctx, s.db, `SELECT t.id, t.identity, t.title, COALESCE(NULLIF(ar.name, ''), t.artist), t.album, t.duration_ms
 		FROM music_tracks t LEFT JOIN music_artists ar ON ar.id = t.artist_id
 		WHERE t.missing_since IS NULL AND t.lyrics = '' AND t.lyrics_online = '' AND t.lyrics_online_at < ?
 		ORDER BY t.added_at DESC, t.id`, since)
@@ -432,7 +430,7 @@ func (s *Store) MusicTracksWantingLyrics(ctx context.Context, since int64) ([]Mu
 // file right as another song meanwhile. The answer is then the old song's, and is dropped
 // (it was kept, under a fresh date, and the row never asked about again).
 func (s *Store) SetMusicOnlineLyrics(ctx context.Context, id, identity, text string, at int64) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE music_tracks SET lyrics_online = ?, lyrics_online_at = ? WHERE id = ? AND identity = ?`, text, at, id, identity)
+	_, err := execSQL(ctx, s.db, `UPDATE music_tracks SET lyrics_online = ?, lyrics_online_at = ? WHERE id = ? AND identity = ?`, text, at, id, identity)
 	return err
 }
 
@@ -442,7 +440,7 @@ func (s *Store) SetMusicOnlineLyrics(ctx context.Context, id, identity, text str
 func (s *Store) MarkMusicMissing(ctx context.Context, ids []string) error {
 	now := Now()
 	for _, id := range ids {
-		if _, err := s.db.ExecContext(ctx, `UPDATE music_tracks SET missing_since = ? WHERE id = ? AND missing_since IS NULL`, now, id); err != nil {
+		if _, err := execSQL(ctx, s.db, `UPDATE music_tracks SET missing_since = ? WHERE id = ? AND missing_since IS NULL`, now, id); err != nil {
 			return err
 		}
 	}
@@ -458,11 +456,11 @@ func (s *Store) PurgeMusicMissing(ctx context.Context, folderID int64, before ti
 	}
 	defer tx.Rollback()
 	cut := before.UTC().Format(TimeFormat)
-	if _, err := tx.ExecContext(ctx, `DELETE FROM music_user_data WHERE kind = 'track' AND ref_id IN
+	if _, err := execSQL(ctx, tx, `DELETE FROM music_user_data WHERE kind = 'track' AND ref_id IN
 		(SELECT id FROM music_tracks WHERE folder_id = ? AND missing_since IS NOT NULL AND missing_since < ?)`, folderID, cut); err != nil {
 		return 0, err
 	}
-	res, err := tx.ExecContext(ctx, `DELETE FROM music_tracks WHERE folder_id = ? AND missing_since IS NOT NULL AND missing_since < ?`, folderID, cut)
+	res, err := execSQL(ctx, tx, `DELETE FROM music_tracks WHERE folder_id = ? AND missing_since IS NOT NULL AND missing_since < ?`, folderID, cut)
 	if err != nil {
 		return 0, err
 	}
@@ -479,7 +477,7 @@ func (s *Store) MoveMusicUserData(ctx context.Context, fromID, toID string) erro
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO music_user_data (scope_id, kind, ref_id, play_count, last_played_at, is_favorite, favorited_at)
+	if _, err := execSQL(ctx, tx, `INSERT INTO music_user_data (scope_id, kind, ref_id, play_count, last_played_at, is_favorite, favorited_at)
 		SELECT scope_id, 'track', ?, play_count, last_played_at, is_favorite, favorited_at FROM music_user_data WHERE kind = 'track' AND ref_id = ?
 		ON CONFLICT(scope_id, kind, ref_id) DO UPDATE SET
 			play_count = music_user_data.play_count + excluded.play_count,
@@ -489,14 +487,14 @@ func (s *Store) MoveMusicUserData(ctx context.Context, fromID, toID string) erro
 			favorited_at = COALESCE(music_user_data.favorited_at, excluded.favorited_at)`, toID, fromID); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM music_user_data WHERE kind = 'track' AND ref_id = ?`, fromID); err != nil {
+	if _, err := execSQL(ctx, tx, `DELETE FROM music_user_data WHERE kind = 'track' AND ref_id = ?`, fromID); err != nil {
 		return err
 	}
 	// Playlists that hold the song go on holding it, and its listens are the heir's.
 	if err := movePlaylistEntries(ctx, tx, fromID, toID); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE OR IGNORE music_plays SET track_id = ? WHERE track_id = ?`, toID, fromID); err != nil {
+	if _, err := execSQL(ctx, tx, `UPDATE OR IGNORE music_plays SET track_id = ? WHERE track_id = ?`, toID, fromID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -504,7 +502,7 @@ func (s *Store) MoveMusicUserData(ctx context.Context, fromID, toID string) erro
 
 // DeleteMusicTrack removes one track row (its notes were moved or are not wanted).
 func (s *Store) DeleteMusicTrack(ctx context.Context, id string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM music_tracks WHERE id = ?`, id)
+	_, err := execSQL(ctx, s.db, `DELETE FROM music_tracks WHERE id = ?`, id)
 	return err
 }
 
@@ -515,13 +513,13 @@ func (s *Store) DeleteMusicTrack(ctx context.Context, id string) error {
 // one in each of two music folders) the artist was respelled to each in turn at every
 // pass, and the library's counter moved with nothing changed.
 func (s *Store) RenameMusicArtist(ctx context.Context, id, name, sortName string, keep ...string) error {
-	q := `UPDATE music_artists SET name = ?, sort_name = ? WHERE id = ? AND (name <> ? OR sort_name <> ?)`
+	q := SQL(`UPDATE music_artists SET name = ?, sort_name = ? WHERE id = ? AND (name <> ? OR sort_name <> ?)`)
 	args := []any{name, sortName, id, name, sortName}
 	if len(keep) > 0 {
 		q += ` AND (name = ? OR name NOT IN (` + placeholders(len(keep)) + `))`
 		args = append(append(args, name), anys(keep)...)
 	}
-	_, err := s.db.ExecContext(ctx, q, args...)
+	_, err := execSQL(ctx, s.db, q, args...)
 	return err
 }
 
@@ -560,7 +558,7 @@ const MusicArtAsItIs = "?"
 // other's, and the cover, with the library's counter, changed at every pass.
 func setFolderArt(ctx context.Context, tx *sql.Tx, folderID int64, albumArt, artistArt map[string]string) error {
 	for _, kind := range []struct {
-		table, own, elsewhere string
+		table, own, elsewhere SQL
 		found                 map[string]string
 	}{
 		{"music_albums", `SELECT DISTINCT album_id FROM music_tracks WHERE folder_id = ?1 AND album_id IS NOT NULL`,
@@ -570,7 +568,7 @@ func setFolderArt(ctx context.Context, tx *sql.Tx, folderID int64, albumArt, art
 			`SELECT 1 FROM music_tracks t WHERE t.artist_id = x.id AND t.folder_id <> ?1`, artistArt},
 	} {
 		// (A folder that is no longer a music folder gave nothing: 0.)
-		rows, err := tx.QueryContext(ctx, `SELECT x.id, x.folder_art,
+		rows, err := querySQL(ctx, tx, `SELECT x.id, x.folder_art,
 			CASE WHEN x.folder_art_from IN (SELECT id FROM music_folders) THEN x.folder_art_from ELSE 0 END,
 			EXISTS (`+kind.elsewhere+`) FROM `+kind.table+` x WHERE x.id IN (`+kind.own+`)`, folderID)
 		if err != nil {
@@ -613,7 +611,7 @@ func setFolderArt(ctx context.Context, tx *sql.Tx, folderID int64, albumArt, art
 			return err
 		}
 		for _, c := range changes {
-			if _, err := tx.ExecContext(ctx, `UPDATE `+kind.table+` SET folder_art = ?, folder_art_from = NULLIF(?, 0) WHERE id = ?`, c.art, c.from, c.id); err != nil {
+			if _, err := execSQL(ctx, tx, `UPDATE `+kind.table+` SET folder_art = ?, folder_art_from = NULLIF(?, 0) WHERE id = ?`, c.art, c.from, c.id); err != nil {
 				return err
 			}
 		}
@@ -627,7 +625,7 @@ func setFolderArt(ctx context.Context, tx *sql.Tx, folderID int64, albumArt, art
 // by changes: see migration 0056).
 func refreshMusicCatalog(ctx context.Context, tx *sql.Tx) error {
 	const present = `t.missing_since IS NULL`
-	for _, q := range []string{
+	for _, q := range []SQL{
 		`DELETE FROM music_albums WHERE NOT EXISTS (SELECT 1 FROM music_tracks t WHERE t.album_id = music_albums.id)`,
 		`UPDATE music_albums SET
 			track_count = (SELECT COUNT(*) FROM music_tracks t WHERE t.album_id = music_albums.id AND ` + present + `),
@@ -652,7 +650,7 @@ func refreshMusicCatalog(ctx context.Context, tx *sql.Tx) error {
 				ORDER BY t.added_at DESC, t.id LIMIT 1),
 			'') END`,
 	} {
-		if _, err := tx.ExecContext(ctx, q); err != nil {
+		if _, err := execSQL(ctx, tx, q); err != nil {
 			return err
 		}
 	}
@@ -661,7 +659,7 @@ func refreshMusicCatalog(ctx context.Context, tx *sql.Tx) error {
 
 // MusicArtInUse lists the hashes of every picture a track, album or artist shows.
 func (s *Store) MusicArtInUse(ctx context.Context) (map[string]bool, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT art FROM music_tracks WHERE art <> ''
+	rows, err := querySQL(ctx, s.db, `SELECT art FROM music_tracks WHERE art <> ''
 		UNION SELECT art FROM music_albums WHERE art <> '' UNION SELECT art FROM music_artists WHERE art <> ''`)
 	if err != nil {
 		return nil, err
@@ -694,7 +692,7 @@ const albumMinTracks = 2
 
 func (s *Store) MusicCounts(ctx context.Context) (MusicCounts, error) {
 	var c MusicCounts
-	err := s.db.QueryRowContext(ctx, `SELECT
+	err := queryRowSQL(ctx, s.db, `SELECT
 		(SELECT COUNT(*) FROM music_tracks WHERE missing_since IS NULL),
 		(SELECT COUNT(*) FROM music_albums WHERE track_count >= ?),
 		(SELECT COUNT(*) FROM music_artists a WHERE EXISTS (SELECT 1 FROM music_tracks t WHERE t.artist_id = a.id AND t.missing_since IS NULL))`, albumMinTracks).
@@ -730,15 +728,15 @@ type MusicTrackQuery struct {
 // and what settles the order among equals (always the same way round, and ending in an
 // id, so that a list read in pages has every row once).
 type musicOrder struct {
-	keys []string
+	keys []SQL
 	desc bool
-	ties string
+	ties SQL
 }
 
 // sql writes the ORDER BY. dir ("asc", "desc" or "") turns the keys around; where a key
 // can be unknown (no year, never played) [last] names the unknown ones, which come last
 // whichever way round the rest is.
-func (o musicOrder) sql(dir string, last ...string) string {
+func (o musicOrder) sql(dir string, last ...SQL) SQL {
 	desc := o.desc
 	switch dir {
 	case "asc":
@@ -746,7 +744,7 @@ func (o musicOrder) sql(dir string, last ...string) string {
 	case "desc":
 		desc = true
 	}
-	var parts []string
+	var parts []SQL
 	for _, l := range last {
 		parts = append(parts, `CASE WHEN `+l+` THEN 1 ELSE 0 END`)
 	}
@@ -756,7 +754,7 @@ func (o musicOrder) sql(dir string, last ...string) string {
 		}
 		parts = append(parts, k)
 	}
-	return strings.Join(append(parts, o.ties), `, `)
+	return joinSQL(append(parts, o.ties), `, `)
 }
 
 // randomOrder is "random" for one seed: an order with no meaning that is the same every
@@ -764,7 +762,7 @@ func (o musicOrder) sql(dir string, last ...string) string {
 // random letters (a song's) or of a hash (an album's, an artist's); two stretches of an
 // id, taken from where the seed says, sort rows in a way that has nothing to do with
 // their names.
-func randomOrder(idCol string, seed int64) string {
+func randomOrder(idCol SQL, seed int64) SQL {
 	if seed < 0 {
 		seed = -seed
 	}
@@ -772,26 +770,26 @@ func randomOrder(idCol string, seed int64) string {
 	// (It was two stretches of seven: the first decided every order, so there were 23
 	// "random" orders in all, and a seed of 0 was the order of the ids.)
 	x := uint64(seed)*0x9E3779B97F4A7C15 + 0x632BE59BD9B4E019
-	parts := make([]string, 0, 9)
+	parts := make([]SQL, 0, 9)
 	for i := 0; i < 8; i++ {
 		x ^= x >> 31
 		x *= 0xBF58476D1CE4E5B9
 		x ^= x >> 29
-		parts = append(parts, fmt.Sprintf(`substr(%s, %d, 1)`, idCol, 1+x%32))
+		parts = append(parts, `substr(`+idCol+`, `+sqlInt(int64(1+x%32))+`, 1)`)
 	}
-	return strings.Join(parts, ` || `) + `, ` + idCol
+	return joinSQL(parts, ` || `) + `, ` + idCol
 }
 
 var musicTrackOrders = map[string]musicOrder{
-	"title":     {[]string{`t.sort_title`}, false, `ar.sort_name, t.id`},
-	"artist":    {[]string{`ar.sort_name`}, false, `COALESCE(al.sort_title, ''), t.disc, t.track, t.sort_title, t.id`},
-	"album":     {[]string{`COALESCE(al.sort_title, '')`}, false, `COALESCE(t.album_id, ''), t.disc, t.track, t.sort_title, t.id`},
-	"added":     {[]string{`t.added_at`}, true, `COALESCE(al.sort_title, ''), t.disc, t.track, t.id`},
-	"plays":     {[]string{`COALESCE(u.play_count, 0)`, `u.last_played_at`}, true, `t.sort_title, t.id`},
-	"recent":    {[]string{`u.last_played_at`}, true, `t.id`},
-	"favorited": {[]string{`u.favorited_at`}, true, `t.sort_title, t.id`},
-	"duration":  {[]string{`t.duration_ms`}, false, `t.sort_title, t.id`},
-	"year":      {[]string{`t.year`}, true, `COALESCE(al.sort_title, ''), t.disc, t.track, t.sort_title, t.id`},
+	"title":     {[]SQL{`t.sort_title`}, false, `ar.sort_name, t.id`},
+	"artist":    {[]SQL{`ar.sort_name`}, false, `COALESCE(al.sort_title, ''), t.disc, t.track, t.sort_title, t.id`},
+	"album":     {[]SQL{`COALESCE(al.sort_title, '')`}, false, `COALESCE(t.album_id, ''), t.disc, t.track, t.sort_title, t.id`},
+	"added":     {[]SQL{`t.added_at`}, true, `COALESCE(al.sort_title, ''), t.disc, t.track, t.id`},
+	"plays":     {[]SQL{`COALESCE(u.play_count, 0)`, `u.last_played_at`}, true, `t.sort_title, t.id`},
+	"recent":    {[]SQL{`u.last_played_at`}, true, `t.id`},
+	"favorited": {[]SQL{`u.favorited_at`}, true, `t.sort_title, t.id`},
+	"duration":  {[]SQL{`t.duration_ms`}, false, `t.sort_title, t.id`},
+	"year":      {[]SQL{`t.year`}, true, `COALESCE(al.sort_title, ''), t.disc, t.track, t.sort_title, t.id`},
 }
 
 const musicTrackCols = `t.id, t.title, t.artist, t.artist_id, COALESCE(t.album_id, ''), t.album, t.album_artist, t.disc, t.track, t.year,
@@ -815,7 +813,7 @@ const musicTrackFrom = ` FROM music_tracks t
 // columns come from four tables, and its count was made over all four: the database
 // looked up an album, an artist and a mark for every song only to say how many songs
 // there were (a quarter of a second in a library of a hundred thousand, at every list).
-func musicTrackCountFrom(marks bool) string {
+func musicTrackCountFrom(marks bool) SQL {
 	if marks {
 		return ` FROM music_tracks t LEFT JOIN music_user_data u ON u.scope_id = ? AND u.kind = 'track' AND u.ref_id = t.id`
 	}
@@ -870,8 +868,8 @@ func scanMusicTrack(rows interface{ Scan(...any) error }) (model.MusicTrack, err
 
 // musicTrackList is the two questions a list of songs asks: how many songs the query
 // chooses in all, and which are on its page (their ids, in its order).
-func musicTrackList(scope string, q MusicTrackQuery) (count string, countArgs []any, page string, pageArgs []any) {
-	where := []string{`t.missing_since IS NULL`}
+func musicTrackList(scope string, q MusicTrackQuery) (count SQL, countArgs []any, page SQL, pageArgs []any) {
+	where := []SQL{`t.missing_since IS NULL`}
 	args := []any{scope}
 	if len(q.IDs) > 0 {
 		where = append(where, `t.id IN (`+placeholders(len(q.IDs))+`)`)
@@ -909,14 +907,14 @@ func musicTrackList(scope string, q MusicTrackQuery) (count string, countArgs []
 		where = append(where, `t.year BETWEEN 1 AND ?`)
 		args = append(args, q.YearTo)
 	}
-	cond := ` WHERE ` + strings.Join(where, ` AND `)
+	cond := ` WHERE ` + joinSQL(where, ` AND `)
 
 	countFrom, countArgs := musicTrackCountFrom(q.Favorite || q.Played || q.Sort == "recent"), args
 	if !(q.Favorite || q.Played || q.Sort == "recent") {
 		countArgs = args[1:] // (the first is the profile, for the marks that are not asked about)
 	}
 	count = `SELECT COUNT(*)` + countFrom + cond
-	var order string
+	var order SQL
 	switch o, known := musicTrackOrders[q.Sort]; {
 	case q.Sort == "random":
 		order = randomOrder(`t.id`, q.Seed)
@@ -949,7 +947,7 @@ func musicTrackList(scope string, q MusicTrackQuery) (count string, countArgs []
 func (s *Store) ListMusicTracks(ctx context.Context, scope string, q MusicTrackQuery) ([]model.MusicTrack, int, error) {
 	count, countArgs, page, pageArgs := musicTrackList(scope, q)
 	var total int
-	if err := s.db.QueryRowContext(ctx, count, countArgs...).Scan(&total); err != nil {
+	if err := queryRowSQL(ctx, s.db, count, countArgs...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	// The ids of the page first, then the page's rows. Whole rows were sorted: a song's
@@ -991,8 +989,8 @@ func (s *Store) ListMusicTracks(ctx context.Context, scope string, q MusicTrackQ
 }
 
 // musicIDs runs a question whose answer is ids, in its order.
-func (s *Store) musicIDs(ctx context.Context, query string, args ...any) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, query, args...)
+func (s *Store) musicIDs(ctx context.Context, query SQL, args ...any) ([]string, error) {
+	rows, err := querySQL(ctx, s.db, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1012,7 +1010,7 @@ func (s *Store) musicIDs(ctx context.Context, query string, args ...any) ([]stri
 const musicRowsAtOnce = 500
 
 // musicTrackRowsSQL asks for n songs by their ids, whole.
-func musicTrackRowsSQL(n int) string {
+func musicTrackRowsSQL(n int) SQL {
 	return `SELECT ` + musicTrackCols + musicTrackFrom + ` WHERE t.id IN (` + placeholders(n) + `)`
 }
 
@@ -1021,7 +1019,7 @@ func (s *Store) musicTracksByID(ctx context.Context, scope string, ids []string)
 	byID := make(map[string]model.MusicTrack, len(ids))
 	for start := 0; start < len(ids); start += musicRowsAtOnce {
 		part := ids[start:min(len(ids), start+musicRowsAtOnce)]
-		rows, err := s.db.QueryContext(ctx, musicTrackRowsSQL(len(part)), append([]any{scope}, anys(part)...)...)
+		rows, err := querySQL(ctx, s.db, musicTrackRowsSQL(len(part)), append([]any{scope}, anys(part)...)...)
 		if err != nil {
 			return nil, err
 		}
@@ -1066,7 +1064,7 @@ func (s *Store) fillMusicCredits(ctx context.Context, tracks []model.MusicTrack)
 		for i, id := range chunk {
 			args[i] = id
 		}
-		rows, err := s.db.QueryContext(ctx, `SELECT ta.track_id, a.id, a.name FROM music_track_artists ta JOIN music_artists a ON a.id = ta.artist_id
+		rows, err := querySQL(ctx, s.db, `SELECT ta.track_id, a.id, a.name FROM music_track_artists ta JOIN music_artists a ON a.id = ta.artist_id
 			WHERE ta.track_id IN (`+placeholders(len(chunk))+`) ORDER BY ta.track_id, ta.position`, args...)
 		if err != nil {
 			return err
@@ -1093,7 +1091,7 @@ func (s *Store) fillMusicCredits(ctx context.Context, tracks []model.MusicTrack)
 // GetMusicTrack is one track for a profile (nil when there is none, or its file is gone),
 // with the lyrics the file carries.
 func (s *Store) GetMusicTrack(ctx context.Context, scope, id string) (*model.MusicTrack, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT `+musicTrackCols+musicTrackFrom+` WHERE t.id = ? AND t.missing_since IS NULL`, scope, id)
+	row := queryRowSQL(ctx, s.db, `SELECT `+musicTrackCols+musicTrackFrom+` WHERE t.id = ? AND t.missing_since IS NULL`, scope, id)
 	t, err := scanMusicTrack(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -1101,7 +1099,7 @@ func (s *Store) GetMusicTrack(ctx context.Context, scope, id string) (*model.Mus
 	if err != nil {
 		return nil, err
 	}
-	if err := s.db.QueryRowContext(ctx, `SELECT lyrics_text, lyrics_online FROM music_tracks WHERE id = ?`, id).Scan(&t.LyricsText, &t.LyricsOnline); err != nil {
+	if err := queryRowSQL(ctx, s.db, `SELECT lyrics_text, lyrics_online FROM music_tracks WHERE id = ?`, id).Scan(&t.LyricsText, &t.LyricsOnline); err != nil {
 		return nil, err
 	}
 	one := []model.MusicTrack{t}
@@ -1130,7 +1128,7 @@ type MusicArtistQuery struct {
 
 const musicArtistTracks = `(SELECT COUNT(*) FROM music_track_artists ta JOIN music_tracks t ON t.id = ta.track_id WHERE ta.artist_id = a.id AND t.missing_since IS NULL)`
 
-var musicArtistAlbums = `(SELECT COUNT(*) FROM music_albums al WHERE al.artist_id = a.id AND al.track_count >= ` + strconv.Itoa(albumMinTracks) + `)`
+var musicArtistAlbums = `(SELECT COUNT(*) FROM music_albums al WHERE al.artist_id = a.id AND al.track_count >= ` + sqlInt(albumMinTracks) + `)`
 
 var musicArtistCols = `a.id, a.name, a.art, ` + musicArtistTracks + `, ` + musicArtistAlbums + `,
 	COALESCE(u.is_favorite, 0), COALESCE(ap.plays, 0), ap.last`
@@ -1154,7 +1152,7 @@ const musicArtistMark = ` LEFT JOIN music_user_data u ON u.scope_id = ? AND u.ki
 // musicArtistRowsSQL asks for n artists by their ids, whole. Its values: the profile,
 // the ids, the profile, the ids. (CROSS JOIN is the order to go in: from the artists'
 // songs to the profile's marks on them, never from all the marks.)
-func musicArtistRowsSQL(n int) string {
+func musicArtistRowsSQL(n int) SQL {
 	in := placeholders(n)
 	return `SELECT ` + musicArtistCols + ` FROM music_artists a
 	LEFT JOIN (SELECT ta.artist_id AS aid, SUM(pu.play_count) AS plays, MAX(pu.last_played_at) AS last
@@ -1170,7 +1168,7 @@ func (s *Store) musicArtistsByID(ctx context.Context, scope string, ids []string
 	for start := 0; start < len(ids); start += musicRowsAtOnce {
 		part := anys(ids[start:min(len(ids), start+musicRowsAtOnce)])
 		args := append(append(append([]any{scope}, part...), scope), part...)
-		rows, err := s.db.QueryContext(ctx, musicArtistRowsSQL(len(part)), args...)
+		rows, err := querySQL(ctx, s.db, musicArtistRowsSQL(len(part)), args...)
 		if err != nil {
 			return nil, err
 		}
@@ -1209,18 +1207,18 @@ func scanMusicArtist(rows interface{ Scan(...any) error }) (model.MusicArtist, e
 }
 
 var musicArtistOrders = map[string]musicOrder{
-	"name":      {[]string{`a.sort_name`}, false, `a.id`},
-	"plays":     {[]string{`COALESCE(ap.plays, 0)`, `ap.last`}, true, `a.sort_name, a.id`},
-	"recent":    {[]string{`ap.last`}, true, `a.sort_name, a.id`},
-	"tracks":    {[]string{musicArtistTracks}, true, `a.sort_name, a.id`},
-	"albums":    {[]string{musicArtistAlbums}, true, `a.sort_name, a.id`},
-	"favorited": {[]string{`u.favorited_at`}, true, `a.sort_name, a.id`},
+	"name":      {[]SQL{`a.sort_name`}, false, `a.id`},
+	"plays":     {[]SQL{`COALESCE(ap.plays, 0)`, `ap.last`}, true, `a.sort_name, a.id`},
+	"recent":    {[]SQL{`ap.last`}, true, `a.sort_name, a.id`},
+	"tracks":    {[]SQL{musicArtistTracks}, true, `a.sort_name, a.id`},
+	"albums":    {[]SQL{musicArtistAlbums}, true, `a.sort_name, a.id`},
+	"favorited": {[]SQL{`u.favorited_at`}, true, `a.sort_name, a.id`},
 }
 
 // musicArtistList is the two questions a list of artists asks: how many the query
 // chooses in all, and which are on its page (their ids, in its order).
-func musicArtistList(scope string, q MusicArtistQuery) (count string, countArgs []any, page string, pageArgs []any) {
-	where := []string{}
+func musicArtistList(scope string, q MusicArtistQuery) (count SQL, countArgs []any, page SQL, pageArgs []any) {
+	where := []SQL{}
 	var args []any // of the conditions
 	if q.Favorite {
 		// Whoever can be liked (MusicPresent): one who leads a song, is credited on one,
@@ -1244,15 +1242,15 @@ func musicArtistList(scope string, q MusicArtistQuery) (count string, countArgs 
 			JOIN music_tracks t ON t.id = ta.track_id WHERE ta.artist_id = a.id AND g.genre_key = ? AND t.missing_since IS NULL)`)
 		args = append(args, key)
 	}
-	cond := ` WHERE ` + strings.Join(where, ` AND `)
+	cond := ` WHERE ` + joinSQL(where, ` AND `)
 	// Counted over the artists alone, with the profile's marks only where the list is
 	// chosen by them.
-	countFrom, countArgs := ` FROM music_artists a`, args
+	countFrom, countArgs := SQL(` FROM music_artists a`), args
 	if q.Favorite {
 		countFrom, countArgs = countFrom+musicArtistMark, append([]any{scope}, args...)
 	}
 	count = `SELECT COUNT(*)` + countFrom + cond
-	var order string
+	var order SQL
 	switch o, known := musicArtistOrders[q.Sort]; {
 	case q.Sort == "random":
 		order = randomOrder(`a.id`, q.Seed)
@@ -1265,7 +1263,7 @@ func musicArtistList(scope string, q MusicArtistQuery) (count string, countArgs 
 	default:
 		order = musicArtistOrders["name"].sql(q.Dir)
 	}
-	from, fromArgs := ` FROM music_artists a`, []any{}
+	from, fromArgs := SQL(` FROM music_artists a`), []any{}
 	if q.Sort == "plays" || q.Sort == "recent" {
 		from, fromArgs = from+musicArtistPlays, append(fromArgs, scope)
 	}
@@ -1282,7 +1280,7 @@ func musicArtistList(scope string, q MusicArtistQuery) (count string, countArgs 
 func (s *Store) ListMusicArtists(ctx context.Context, scope string, q MusicArtistQuery) ([]model.MusicArtist, int, error) {
 	count, countArgs, page, pageArgs := musicArtistList(scope, q)
 	var total int
-	if err := s.db.QueryRowContext(ctx, count, countArgs...).Scan(&total); err != nil {
+	if err := queryRowSQL(ctx, s.db, count, countArgs...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	ids, err := s.musicIDs(ctx, page, pageArgs...)
@@ -1336,7 +1334,7 @@ const musicAlbumMark = ` LEFT JOIN music_user_data u ON u.scope_id = ? AND u.kin
 
 // musicAlbumRowsSQL asks for n albums by their ids, whole. Its values: the profile, the
 // ids, the profile, the ids.
-func musicAlbumRowsSQL(n int) string {
+func musicAlbumRowsSQL(n int) SQL {
 	in := placeholders(n)
 	return `SELECT ` + musicAlbumCols + ` FROM music_albums al LEFT JOIN music_artists ar ON ar.id = al.artist_id
 	LEFT JOIN (SELECT pt.album_id AS aid, SUM(pu.play_count) AS plays, MAX(pu.last_played_at) AS last
@@ -1352,7 +1350,7 @@ func (s *Store) musicAlbumsByID(ctx context.Context, scope string, ids []string)
 	for start := 0; start < len(ids); start += musicRowsAtOnce {
 		part := anys(ids[start:min(len(ids), start+musicRowsAtOnce)])
 		args := append(append(append([]any{scope}, part...), scope), part...)
-		rows, err := s.db.QueryContext(ctx, musicAlbumRowsSQL(len(part)), args...)
+		rows, err := querySQL(ctx, s.db, musicAlbumRowsSQL(len(part)), args...)
 		if err != nil {
 			return nil, err
 		}
@@ -1393,15 +1391,15 @@ func scanMusicAlbum(rows interface{ Scan(...any) error }) (model.MusicAlbum, err
 }
 
 var musicAlbumOrders = map[string]musicOrder{
-	"title":     {[]string{`al.sort_title`}, false, `al.id`},
-	"added":     {[]string{`al.added_at`}, true, `al.id`},
-	"year":      {[]string{`al.year`}, true, `al.sort_title, al.id`},
-	"artist":    {[]string{`COALESCE(ar.sort_name, '')`}, false, `al.year, al.sort_title, al.id`},
-	"plays":     {[]string{`COALESCE(ap.plays, 0)`, `ap.last`}, true, `al.sort_title, al.id`},
-	"recent":    {[]string{`ap.last`}, true, `al.sort_title, al.id`},
-	"duration":  {[]string{`al.duration_ms`}, false, `al.sort_title, al.id`},
-	"tracks":    {[]string{`al.track_count`}, true, `al.sort_title, al.id`},
-	"favorited": {[]string{`u.favorited_at`}, true, `al.sort_title, al.id`},
+	"title":     {[]SQL{`al.sort_title`}, false, `al.id`},
+	"added":     {[]SQL{`al.added_at`}, true, `al.id`},
+	"year":      {[]SQL{`al.year`}, true, `al.sort_title, al.id`},
+	"artist":    {[]SQL{`COALESCE(ar.sort_name, '')`}, false, `al.year, al.sort_title, al.id`},
+	"plays":     {[]SQL{`COALESCE(ap.plays, 0)`, `ap.last`}, true, `al.sort_title, al.id`},
+	"recent":    {[]SQL{`ap.last`}, true, `al.sort_title, al.id`},
+	"duration":  {[]SQL{`al.duration_ms`}, false, `al.sort_title, al.id`},
+	"tracks":    {[]SQL{`al.track_count`}, true, `al.sort_title, al.id`},
+	"favorited": {[]SQL{`u.favorited_at`}, true, `al.sort_title, al.id`},
 }
 
 // fillAlbumGenres sets each album's Genres: those of its songs, the one most of them
@@ -1417,7 +1415,7 @@ func (s *Store) fillAlbumGenres(ctx context.Context, albums []model.MusicAlbum) 
 	}
 	for len(ids) > 0 {
 		n := min(len(ids), 500)
-		rows, err := s.db.QueryContext(ctx, `SELECT t.album_id, g.genre_key FROM music_track_genres g
+		rows, err := querySQL(ctx, s.db, `SELECT t.album_id, g.genre_key FROM music_track_genres g
 			JOIN music_tracks t ON t.id = g.track_id AND t.missing_since IS NULL
 			WHERE t.album_id IN (`+placeholders(n)+`) GROUP BY t.album_id, g.genre_key ORDER BY COUNT(*) DESC, g.genre_key`, anys(ids[:n])...)
 		if err != nil {
@@ -1477,14 +1475,14 @@ func (s *Store) musicGenreNames(ctx context.Context, keys map[string]bool) (map[
 
 // musicAlbumList is the two questions a list of albums asks: how many the query chooses
 // in all, and which are on its page (their ids, in its order).
-func musicAlbumList(scope string, q MusicAlbumQuery) (count string, countArgs []any, page string, pageArgs []any) {
+func musicAlbumList(scope string, q MusicAlbumQuery) (count SQL, countArgs []any, page SQL, pageArgs []any) {
 	minTracks := albumMinTracks
 	// An album of one song can be liked from its page; the list of liked albums then
 	// has it (it was liked and never seen again).
 	if q.Singles || q.Favorite {
 		minTracks = 1
 	}
-	where := []string{`al.track_count >= ?`}
+	where := []SQL{`al.track_count >= ?`}
 	args := []any{minTracks} // of the conditions
 	if len(q.IDs) > 0 {
 		where = append(where, `al.id IN (`+placeholders(len(q.IDs))+`)`)
@@ -1514,13 +1512,13 @@ func musicAlbumList(scope string, q MusicAlbumQuery) (count string, countArgs []
 		where = append(where, `al.year BETWEEN 1 AND ?`)
 		args = append(args, q.YearTo)
 	}
-	cond := ` WHERE ` + strings.Join(where, ` AND `)
-	countFrom, countArgs := ` FROM music_albums al`, args
+	cond := ` WHERE ` + joinSQL(where, ` AND `)
+	countFrom, countArgs := SQL(` FROM music_albums al`), args
 	if q.Favorite {
 		countFrom, countArgs = countFrom+musicAlbumMark, append([]any{scope}, args...)
 	}
 	count = `SELECT COUNT(*)` + countFrom + cond
-	var order string
+	var order SQL
 	switch o, known := musicAlbumOrders[q.Sort]; {
 	case q.Sort == "random":
 		order = randomOrder(`al.id`, q.Seed)
@@ -1535,7 +1533,7 @@ func musicAlbumList(scope string, q MusicAlbumQuery) (count string, countArgs []
 	default:
 		order = musicAlbumOrders["title"].sql(q.Dir)
 	}
-	from, fromArgs := ` FROM music_albums al LEFT JOIN music_artists ar ON ar.id = al.artist_id`, []any{}
+	from, fromArgs := SQL(` FROM music_albums al LEFT JOIN music_artists ar ON ar.id = al.artist_id`), []any{}
 	if q.Sort == "plays" || q.Sort == "recent" {
 		from, fromArgs = from+musicAlbumPlays, append(fromArgs, scope)
 	}
@@ -1552,7 +1550,7 @@ func musicAlbumList(scope string, q MusicAlbumQuery) (count string, countArgs []
 func (s *Store) ListMusicAlbums(ctx context.Context, scope string, q MusicAlbumQuery) ([]model.MusicAlbum, int, error) {
 	count, countArgs, page, pageArgs := musicAlbumList(scope, q)
 	var total int
-	if err := s.db.QueryRowContext(ctx, count, countArgs...).Scan(&total); err != nil {
+	if err := queryRowSQL(ctx, s.db, count, countArgs...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	ids, err := s.musicIDs(ctx, page, pageArgs...)
@@ -1638,7 +1636,7 @@ func (s *Store) musicGenres(ctx context.Context) (*musicGenreList, error) {
 	// together here. (The database did it in three: the songs joined to their albums and
 	// counted twice over, each time apart, and then a walk of each genre's songs again to
 	// find its name.)
-	rows, err := s.db.QueryContext(ctx, `SELECT g.genre_key, g.genre, COALESCE(t.album_id, ''), COUNT(*)
+	rows, err := querySQL(ctx, s.db, `SELECT g.genre_key, g.genre, COALESCE(t.album_id, ''), COUNT(*)
 		FROM music_tracks t CROSS JOIN music_track_genres g ON g.track_id = t.id
 		WHERE t.missing_since IS NULL GROUP BY g.genre_key, g.genre, t.album_id`)
 	if err != nil {
@@ -1743,11 +1741,11 @@ func (s *Store) SetMusicFavorite(ctx context.Context, scope, kind, id string, on
 	// the profile's counter). Made again: the time it was first made is kept (it moved to
 	// the head of "recently liked" at every repeat of the request).
 	if !on {
-		_, err := s.db.ExecContext(ctx, `UPDATE music_user_data SET is_favorite = 0, favorited_at = NULL
+		_, err := execSQL(ctx, s.db, `UPDATE music_user_data SET is_favorite = 0, favorited_at = NULL
 			WHERE scope_id = ? AND kind = ? AND ref_id = ? AND is_favorite = 1`, scope, kind, id)
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO music_user_data (scope_id, kind, ref_id, is_favorite, favorited_at) VALUES (?, ?, ?, 1, ?)
+	_, err := execSQL(ctx, s.db, `INSERT INTO music_user_data (scope_id, kind, ref_id, is_favorite, favorited_at) VALUES (?, ?, ?, 1, ?)
 		ON CONFLICT(scope_id, kind, ref_id) DO UPDATE SET is_favorite = 1, favorited_at = excluded.favorited_at
 		WHERE music_user_data.is_favorite = 0`,
 		scope, kind, id, at)
@@ -1766,7 +1764,7 @@ const MaxMusicPlaysKept = 100000
 
 // TrimMusicPlays removes each profile's listens past the newest keep, and says how many went.
 func (s *Store) TrimMusicPlays(ctx context.Context, keep int) (int64, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT scope_id FROM music_plays GROUP BY scope_id HAVING COUNT(*) > ?`, keep)
+	rows, err := querySQL(ctx, s.db, `SELECT scope_id FROM music_plays GROUP BY scope_id HAVING COUNT(*) > ?`, keep)
 	if err != nil {
 		return 0, err
 	}
@@ -1786,7 +1784,7 @@ func (s *Store) TrimMusicPlays(ctx context.Context, keep int) (int64, error) {
 	rows.Close()
 	var removed int64
 	for _, scope := range scopes {
-		res, err := s.db.ExecContext(ctx, `DELETE FROM music_plays WHERE scope_id = ? AND rowid IN (
+		res, err := execSQL(ctx, s.db, `DELETE FROM music_plays WHERE scope_id = ? AND rowid IN (
 			SELECT rowid FROM music_plays WHERE scope_id = ? ORDER BY played_at DESC, reported DESC LIMIT -1 OFFSET ?)`, scope, scope, keep)
 		if err != nil {
 			return removed, err
@@ -1809,7 +1807,7 @@ func (s *Store) RecordMusicPlay(ctx context.Context, scope, trackID string, at t
 		reported = at.UnixMilli()
 	}
 	for tries := 0; ; tries++ {
-		res, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO music_plays (scope_id, track_id, reported, played_at) VALUES (?, ?, ?, ?)`, scope, trackID, reported, stamp)
+		res, err := execSQL(ctx, tx, `INSERT OR IGNORE INTO music_plays (scope_id, track_id, reported, played_at) VALUES (?, ?, ?, ?)`, scope, trackID, reported, stamp)
 		if err != nil {
 			return false, err
 		}
@@ -1823,7 +1821,7 @@ func (s *Store) RecordMusicPlay(ctx context.Context, scope, trackID string, at t
 		}
 		reported++
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO music_user_data (scope_id, kind, ref_id, play_count, last_played_at) VALUES (?, 'track', ?, 1, ?)
+	if _, err := execSQL(ctx, tx, `INSERT INTO music_user_data (scope_id, kind, ref_id, play_count, last_played_at) VALUES (?, 'track', ?, 1, ?)
 		ON CONFLICT(scope_id, kind, ref_id) DO UPDATE SET play_count = music_user_data.play_count + 1,
 			last_played_at = CASE WHEN music_user_data.last_played_at IS NULL OR music_user_data.last_played_at < excluded.last_played_at
 				THEN excluded.last_played_at ELSE music_user_data.last_played_at END`, scope, trackID, stamp); err != nil {
@@ -1835,7 +1833,7 @@ func (s *Store) RecordMusicPlay(ctx context.Context, scope, trackID string, at t
 // MusicPlayCount is how often a profile has listened to a track.
 func (s *Store) MusicPlayCount(ctx context.Context, scope, trackID string) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM music_plays WHERE scope_id = ? AND track_id = ?`, scope, trackID).Scan(&n)
+	err := queryRowSQL(ctx, s.db, `SELECT COUNT(*) FROM music_plays WHERE scope_id = ? AND track_id = ?`, scope, trackID).Scan(&n)
 	return n, err
 }
 
@@ -1860,7 +1858,7 @@ const musicToMeasure = `missing_since IS NULL AND (loudness_mtime <> mtime OR lo
 // came in last first. All of them at once: a pass goes down the list one time, however
 // many there are and however many fail on the way.
 func (s *Store) MusicTracksToMeasure(ctx context.Context) ([]MusicUnmeasured, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, path, mtime, COALESCE(album_id, '') FROM music_tracks WHERE `+musicToMeasure+` ORDER BY added_at DESC, id`, MusicLoudnessMaxTries)
+	rows, err := querySQL(ctx, s.db, `SELECT id, path, mtime, COALESCE(album_id, '') FROM music_tracks WHERE `+musicToMeasure+` ORDER BY added_at DESC, id`, MusicLoudnessMaxTries)
 	if err != nil {
 		return nil, err
 	}
@@ -1885,20 +1883,20 @@ func (s *Store) SetMusicLoudness(ctx context.Context, id string, mtime int64, lu
 	if blocks == nil {
 		blocks = []byte{} // measured, with no blocks (shorter than one): not "never measured"
 	}
-	_, err := s.db.ExecContext(ctx, `UPDATE music_tracks SET loudness = ?, true_peak = ?, loudness_blocks = ?, measured_ms = ?, loudness_mtime = ?, loudness_tries = 0 WHERE id = ?`, lufs, peak, blocks, measuredMs, mtime, id)
+	_, err := execSQL(ctx, s.db, `UPDATE music_tracks SET loudness = ?, true_peak = ?, loudness_blocks = ?, measured_ms = ?, loudness_mtime = ?, loudness_tries = 0 WHERE id = ?`, lufs, peak, blocks, measuredMs, mtime, id)
 	return err
 }
 
 // MusicLoudnessFailed notes a measurement that failed.
 func (s *Store) MusicLoudnessFailed(ctx context.Context, id string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE music_tracks SET loudness_tries = loudness_tries + 1 WHERE id = ?`, id)
+	_, err := execSQL(ctx, s.db, `UPDATE music_tracks SET loudness_tries = loudness_tries + 1 WHERE id = ?`, id)
 	return err
 }
 
 // MusicLoudnessUnreadable drops a song's kept blocks that cannot be read back, so that the
 // song is measured again (the list of what to measure goes by blocks that are not there).
 func (s *Store) MusicLoudnessUnreadable(ctx context.Context, id string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE music_tracks SET loudness_blocks = NULL WHERE id = ?`, id)
+	_, err := execSQL(ctx, s.db, `UPDATE music_tracks SET loudness_blocks = NULL WHERE id = ?`, id)
 	return err
 }
 
@@ -1906,7 +1904,7 @@ func (s *Store) MusicLoudnessUnreadable(ctx context.Context, id string) error {
 // nothing could be measured at all (ffmpeg could not run), not because of the file.
 func (s *Store) MusicLoudnessForgiven(ctx context.Context, ids []string) error {
 	for _, id := range ids {
-		if _, err := s.db.ExecContext(ctx, `UPDATE music_tracks SET loudness_tries = MAX(loudness_tries - 1, 0) WHERE id = ?`, id); err != nil {
+		if _, err := execSQL(ctx, s.db, `UPDATE music_tracks SET loudness_tries = MAX(loudness_tries - 1, 0) WHERE id = ?`, id); err != nil {
 			return err
 		}
 	}
@@ -1916,13 +1914,13 @@ func (s *Store) MusicLoudnessForgiven(ctx context.Context, ids []string) error {
 // MusicLoudnessTries is how many measurements of a track have failed (for tests).
 func (s *Store) MusicLoudnessTries(ctx context.Context, id string) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT loudness_tries FROM music_tracks WHERE id = ?`, id).Scan(&n)
+	err := queryRowSQL(ctx, s.db, `SELECT loudness_tries FROM music_tracks WHERE id = ?`, id).Scan(&n)
 	return n, err
 }
 
 // MusicLoudnessCounts says how many songs are measured as they are now, of how many there are.
 func (s *Store) MusicLoudnessCounts(ctx context.Context) (measured, total int, err error) {
-	err = s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(loudness IS NOT NULL AND loudness_mtime = mtime AND loudness_blocks IS NOT NULL), 0), COUNT(*) FROM music_tracks WHERE missing_since IS NULL`).Scan(&measured, &total)
+	err = queryRowSQL(ctx, s.db, `SELECT COALESCE(SUM(loudness IS NOT NULL AND loudness_mtime = mtime AND loudness_blocks IS NOT NULL), 0), COUNT(*) FROM music_tracks WHERE missing_since IS NULL`).Scan(&measured, &total)
 	return
 }
 
@@ -1940,8 +1938,8 @@ type MusicAlbumTrackLoudness struct {
 // albums named (of every album when none are named), with what was measured of each.
 func (s *Store) MusicAlbumLoudnessInputs(ctx context.Context, albumIDs []string, each func(MusicAlbumTrackLoudness) error) error {
 	const cols = `SELECT id, album_id, loudness IS NOT NULL AND loudness_mtime = mtime AND loudness_blocks IS NOT NULL, loudness_tries >= ?, COALESCE(true_peak, 0), loudness_blocks FROM music_tracks WHERE album_id IS NOT NULL AND missing_since IS NULL`
-	read := func(query string, args ...any) error {
-		rows, err := s.db.QueryContext(ctx, query, args...)
+	read := func(query SQL, args ...any) error {
+		rows, err := querySQL(ctx, s.db, query, args...)
 		if err != nil {
 			return err
 		}
@@ -1993,7 +1991,7 @@ func (s *Store) SetMusicAlbumLoudness(ctx context.Context, byAlbum map[string]Mu
 		// Only the albums that have a figure and are given none here lose it. All of them
 		// were cleared first and written again, which left every figure as it was and was
 		// two changes an album all the same (the library's counter moved with every start).
-		rows, err := tx.QueryContext(ctx, `SELECT id FROM music_albums WHERE loudness IS NOT NULL OR true_peak IS NOT NULL`)
+		rows, err := querySQL(ctx, tx, `SELECT id FROM music_albums WHERE loudness IS NOT NULL OR true_peak IS NOT NULL`)
 		if err != nil {
 			return err
 		}
@@ -2012,7 +2010,7 @@ func (s *Store) SetMusicAlbumLoudness(ctx context.Context, byAlbum map[string]Mu
 			return err
 		}
 		for _, id := range clear {
-			if _, err := tx.ExecContext(ctx, `UPDATE music_albums SET loudness = NULL, true_peak = NULL WHERE id = ?`, id); err != nil {
+			if _, err := execSQL(ctx, tx, `UPDATE music_albums SET loudness = NULL, true_peak = NULL WHERE id = ?`, id); err != nil {
 				return err
 			}
 		}
@@ -2021,7 +2019,7 @@ func (s *Store) SetMusicAlbumLoudness(ctx context.Context, byAlbum map[string]Mu
 		if others && l.Loudness == nil {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE music_albums SET loudness = ?, true_peak = ? WHERE id = ?`, l.Loudness, l.Peak, id); err != nil {
+		if _, err := execSQL(ctx, tx, `UPDATE music_albums SET loudness = ?, true_peak = ? WHERE id = ?`, l.Loudness, l.Peak, id); err != nil {
 			return err
 		}
 	}

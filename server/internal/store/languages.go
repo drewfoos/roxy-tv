@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"strings"
 )
 
 // AniListTagged reports which of the given items are anime: they carry an AniList provider
@@ -13,12 +12,12 @@ func (s *Store) AniListTagged(ctx context.Context, ids []string) (map[string]boo
 	if len(ids) == 0 {
 		return out, nil
 	}
-	ph := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	ph := placeholders(len(ids))
 	args := make([]any, len(ids))
 	for i, id := range ids {
 		args[i] = id
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT item_id FROM item_provider_ids WHERE provider = 'anilist' AND item_id IN (`+ph+`)
+	rows, err := querySQL(ctx, s.db, `SELECT item_id FROM item_provider_ids WHERE provider = 'anilist' AND item_id IN (`+ph+`)
 		UNION SELECT i.id FROM items i JOIN libraries l ON l.id = i.library_id WHERE l.anime_mode = 1 AND i.id IN (`+ph+`)`, append(args, args...)...)
 	if err != nil {
 		return nil, err
@@ -42,7 +41,7 @@ func (s *Store) AudioLanguagesFor(ctx context.Context, ids []string) (map[string
 	if len(ids) == 0 {
 		return out, nil
 	}
-	ph := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	ph := placeholders(len(ids))
 	args := make([]any, 0, 3*len(ids))
 	for n := 0; n < 3; n++ {
 		for _, id := range ids {
@@ -52,7 +51,7 @@ func (s *Store) AudioLanguagesFor(ctx context.Context, ids []string) (map[string
 	// The items that can hold media, listed first: the title itself, its children, its
 	// grandchildren, each found by parent. As one join with ORs this was most of the
 	// time Home took (a subquery per title, and far worse once SQLite has statistics).
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := querySQL(ctx, s.db, `
 		WITH leaf(top, id) AS (
 			SELECT id, id FROM items WHERE id IN (`+ph+`)
 			UNION ALL
@@ -87,14 +86,14 @@ func (s *Store) EpisodeCountsFor(ctx context.Context, seriesIDs []string) (map[s
 	if len(seriesIDs) == 0 {
 		return out, nil
 	}
-	ph := strings.TrimSuffix(strings.Repeat("?,", len(seriesIDs)), ",")
+	ph := placeholders(len(seriesIDs))
 	args := make([]any, 0, 2*len(seriesIDs))
 	for n := 0; n < 2; n++ {
 		for _, id := range seriesIDs {
 			args = append(args, id)
 		}
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := querySQL(ctx, s.db, `
 		SELECT top, COUNT(*) FROM (
 			SELECT c.parent_id AS top FROM items c INDEXED BY items_parent
 				WHERE c.parent_id IN (`+ph+`) AND c.type = 'episode' AND c.is_virtual = 0

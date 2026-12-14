@@ -46,7 +46,7 @@ func (s *Store) ContinueItems(ctx context.Context, scopeID string, limit int) ([
 		for _, it := range resume {
 			args = append(args, it.ID)
 		}
-		rows, err := s.db.QueryContext(ctx, `SELECT i.id, COALESCE(u.last_played_at, ''), COALESCE(se.parent_id, '')
+		rows, err := querySQL(ctx, s.db, `SELECT i.id, COALESCE(u.last_played_at, ''), COALESCE(se.parent_id, '')
 			FROM items i JOIN user_item_data u ON u.item_guid = i.guid AND u.scope_id = ?
 			LEFT JOIN items se ON se.id = i.parent_id AND i.type = 'episode'
 			WHERE i.id IN (`+placeholders(len(resume))+`)`, args...)
@@ -80,7 +80,7 @@ func (s *Store) ContinueItems(ctx context.Context, scopeID string, limit int) ([
 	// limit over all finished episodes first let one long show (a 300-episode series
 	// marked watched) fill the window and hide every other show's next episode. Episodes
 	// finished at the same moment (one "mark all") give the last in order.
-	rows, err := s.db.QueryContext(ctx, `SELECT series, item, at, marked FROM (
+	rows, err := querySQL(ctx, s.db, `SELECT series, item, at, marked FROM (
 			SELECT se.parent_id AS series, i.id AS item,
 				u.last_played_at AS at, COALESCE(u.marked_at, '') AS marked,
 				ROW_NUMBER() OVER (PARTITION BY se.parent_id
@@ -207,7 +207,7 @@ func (s *Store) itemsByID(ctx context.Context, ids []string) (map[string]model.I
 		for i, id := range part {
 			args[i] = id
 		}
-		rows, err := s.db.QueryContext(ctx, `SELECT `+itemCols+` FROM items WHERE id IN (`+placeholders(len(part))+`)`, args...)
+		rows, err := querySQL(ctx, s.db, `SELECT `+itemCols+` FROM items WHERE id IN (`+placeholders(len(part))+`)`, args...)
 		if err != nil {
 			return nil, err
 		}
@@ -264,7 +264,7 @@ func (s *Store) watchEpisodesOf(ctx context.Context, scopeID string, seriesIDs [
 		for _, id := range part {
 			args = append(args, id)
 		}
-		rows, err := s.db.QueryContext(ctx, `SELECT se.parent_id, i.id, se.id, se.index_aired, COALESCE(i.index_aired, i.index_absolute, 0),
+		rows, err := querySQL(ctx, s.db, `SELECT se.parent_id, i.id, se.id, se.index_aired, COALESCE(i.index_aired, i.index_absolute, 0),
 			COALESCE(i.title, ''), COALESCE(i.premiere_date, ''), COALESCE(i.runtime_ms, 0), i.is_virtual,
 			i.airs_before_season, i.airs_before_episode, i.airs_after_season, COALESCE(u.played, 0)
 			FROM `+seriesEpisodes+`

@@ -26,12 +26,12 @@ func (s *Store) LibraryInfos(ctx context.Context) ([]LibraryInfo, error) {
 	for _, l := range libs {
 		li := LibraryInfo{Library: l}
 		// (A count that could not be read used to be shown as 0: a library that looked empty.)
-		if err := s.db.QueryRowContext(ctx, `SELECT
+		if err := queryRowSQL(ctx, s.db, `SELECT
 			COALESCE(SUM(type = 'series'), 0), COALESCE(SUM(type = 'movie' AND is_virtual = 0), 0)
 			FROM items WHERE library_id = ?`, l.ID).Scan(&li.Series, &li.Movies); err != nil {
 			return nil, err
 		}
-		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM media_parts mp JOIN media_sources ms ON ms.id = mp.source_id
+		if err := queryRowSQL(ctx, s.db, `SELECT COUNT(*) FROM media_parts mp JOIN media_sources ms ON ms.id = mp.source_id
 			JOIN items i ON i.id = ms.item_id WHERE i.library_id = ?`, l.ID).Scan(&li.Files); err != nil {
 			return nil, err
 		}
@@ -44,7 +44,7 @@ func (s *Store) LibraryInfos(ctx context.Context) ([]LibraryInfo, error) {
 func (s *Store) GetLibrary(ctx context.Context, id int64) (*model.Library, error) {
 	var l model.Library
 	var anime int
-	err := s.db.QueryRowContext(ctx, `SELECT id, name, kind, root, anime_mode FROM libraries WHERE id = ?`, id).
+	err := queryRowSQL(ctx, s.db, `SELECT id, name, kind, root, anime_mode FROM libraries WHERE id = ?`, id).
 		Scan(&l.ID, &l.Name, &l.Kind, &l.Root, &anime)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -58,7 +58,7 @@ func (s *Store) GetLibrary(ctx context.Context, id int64) (*model.Library, error
 
 // UpdateLibrary changes a library's name, type and anime mode (not its folder).
 func (s *Store) UpdateLibrary(ctx context.Context, l *model.Library) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE libraries SET name = ?, kind = ?, anime_mode = ? WHERE id = ?`,
+	_, err := execSQL(ctx, s.db, `UPDATE libraries SET name = ?, kind = ?, anime_mode = ? WHERE id = ?`,
 		l.Name, l.Kind, boolInt(l.AnimeMode), l.ID)
 	return err
 }
@@ -67,7 +67,7 @@ func (s *Store) UpdateLibrary(ctx context.Context, l *model.Library) error {
 // in it recorded it (empty if none has).
 func (s *Store) LibraryRootIdentity(ctx context.Context, id int64) (string, error) {
 	var v string
-	err := s.db.QueryRowContext(ctx, `SELECT root_identity FROM libraries WHERE id = ?`, id).Scan(&v)
+	err := queryRowSQL(ctx, s.db, `SELECT root_identity FROM libraries WHERE id = ?`, id).Scan(&v)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -76,7 +76,7 @@ func (s *Store) LibraryRootIdentity(ctx context.Context, id int64) (string, erro
 
 // SetLibraryRootIdentity records the library folder's identity.
 func (s *Store) SetLibraryRootIdentity(ctx context.Context, id int64, v string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE libraries SET root_identity = ? WHERE id = ?`, v, id)
+	_, err := execSQL(ctx, s.db, `UPDATE libraries SET root_identity = ? WHERE id = ?`, v, id)
 	return err
 }
 
@@ -84,7 +84,7 @@ func (s *Store) SetLibraryRootIdentity(ctx context.Context, id int64, v string) 
 // cascade). Files on disk are not touched; watch state is keyed by GUID and comes back
 // if the folder is added again.
 func (s *Store) DeleteLibrary(ctx context.Context, id int64) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM libraries WHERE id = ?`, id)
+	_, err := execSQL(ctx, s.db, `DELETE FROM libraries WHERE id = ?`, id)
 	return err
 }
 

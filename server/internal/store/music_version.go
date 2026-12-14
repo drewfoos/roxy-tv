@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strings"
 	"time"
 )
 
@@ -14,7 +13,7 @@ import (
 // What a profile noted (favourites, plays, playlists) does not move it: MusicMarksVersion.
 func (s *Store) MusicVersion(ctx context.Context) (int64, error) {
 	var n int64
-	err := s.db.QueryRowContext(ctx, `SELECT n FROM music_version WHERE id = 1`).Scan(&n)
+	err := queryRowSQL(ctx, s.db, `SELECT n FROM music_version WHERE id = 1`).Scan(&n)
 	return n, err
 }
 
@@ -24,13 +23,13 @@ func (s *Store) MusicVersion(ctx context.Context) (int64, error) {
 // compares it between pages; it stands still while a library is being measured.
 func (s *Store) MusicShape(ctx context.Context) (int64, error) {
 	var n int64
-	err := s.db.QueryRowContext(ctx, `SELECT shape FROM music_version WHERE id = 1`).Scan(&n)
+	err := queryRowSQL(ctx, s.db, `SELECT shape FROM music_version WHERE id = 1`).Scan(&n)
 	return n, err
 }
 
 // MusicVersions is MusicVersion and MusicShape read together.
 func (s *Store) MusicVersions(ctx context.Context) (version, shape int64, err error) {
-	err = s.db.QueryRowContext(ctx, `SELECT n, shape FROM music_version WHERE id = 1`).Scan(&version, &shape)
+	err = queryRowSQL(ctx, s.db, `SELECT n, shape FROM music_version WHERE id = 1`).Scan(&version, &shape)
 	return
 }
 
@@ -39,7 +38,7 @@ func (s *Store) MusicVersions(ctx context.Context) (version, shape int64, err er
 // nothing yet.
 func (s *Store) MusicMarksVersion(ctx context.Context, scope string) (int64, error) {
 	var n int64
-	err := s.db.QueryRowContext(ctx, `SELECT n FROM music_marks_version WHERE scope_id = ?`, scope).Scan(&n)
+	err := queryRowSQL(ctx, s.db, `SELECT n FROM music_marks_version WHERE scope_id = ?`, scope).Scan(&n)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}
@@ -51,7 +50,7 @@ func (s *Store) MusicMarksVersion(ctx context.Context, scope string) (int64, err
 // is kept, hidden, for a while; an album or artist can be left with nothing but those.)
 func (s *Store) MusicPresent(ctx context.Context, kind, id string) (bool, error) {
 	const present = `t.missing_since IS NULL`
-	q := map[string]string{
+	q := map[string]SQL{
 		"track": `SELECT COUNT(*) FROM music_tracks t WHERE t.id = ? AND ` + present,
 		"album": `SELECT COUNT(*) FROM music_albums al WHERE al.id = ?
 			AND EXISTS (SELECT 1 FROM music_tracks t WHERE t.album_id = al.id AND ` + present + `)`,
@@ -65,7 +64,7 @@ func (s *Store) MusicPresent(ctx context.Context, kind, id string) (bool, error)
 		return false, nil
 	}
 	var n int
-	err := s.db.QueryRowContext(ctx, q, id).Scan(&n)
+	err := queryRowSQL(ctx, s.db, q, id).Scan(&n)
 	return n > 0, err
 }
 
@@ -88,12 +87,12 @@ func (s *Store) CarryMusicMarks(ctx context.Context, kind string, moves map[stri
 	// an artist, a song they lead or are credited on. A song whose file went (kept hidden
 	// for a while) does not hold the mark back: with one such song the mark of a renamed
 	// album stayed on the old id, which lists nothing, and was lost when the row was purged.
-	left := map[string]string{
+	left := map[string]SQL{
 		"album": `SELECT (SELECT COUNT(*) FROM music_tracks WHERE album_id = ?1 AND missing_since IS NULL)`,
 		"artist": `SELECT (SELECT COUNT(*) FROM music_tracks WHERE artist_id = ?1 AND missing_since IS NULL)
 			+ (SELECT COUNT(*) FROM music_track_artists ta JOIN music_tracks t ON t.id = ta.track_id WHERE ta.artist_id = ?1 AND t.missing_since IS NULL)`,
 	}[kind]
-	table := map[string]string{"album": "music_albums", "artist": "music_artists"}[kind]
+	table := map[string]SQL{"album": "music_albums", "artist": "music_artists"}[kind]
 	if left == "" {
 		return errors.New("marks are carried for albums and artists")
 	}
@@ -114,19 +113,19 @@ func (s *Store) CarryMusicMarks(ctx context.Context, kind string, moves map[stri
 			continue
 		}
 		var n, there int
-		if err := tx.QueryRowContext(ctx, left, from).Scan(&n); err != nil {
+		if err := queryRowSQL(ctx, tx, left, from).Scan(&n); err != nil {
 			return err
 		}
 		if n > 0 {
 			continue // some of its songs are still its own
 		}
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+table+` WHERE id = ?`, to).Scan(&there); err != nil {
+		if err := queryRowSQL(ctx, tx, `SELECT COUNT(*) FROM `+table+` WHERE id = ?`, to).Scan(&there); err != nil {
 			return err
 		}
 		if there == 0 {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO music_user_data (scope_id, kind, ref_id, play_count, last_played_at, is_favorite, favorited_at)
+		if _, err := execSQL(ctx, tx, `INSERT INTO music_user_data (scope_id, kind, ref_id, play_count, last_played_at, is_favorite, favorited_at)
 			SELECT scope_id, kind, ?, play_count, last_played_at, is_favorite, favorited_at FROM music_user_data WHERE kind = ? AND ref_id = ?
 			ON CONFLICT(scope_id, kind, ref_id) DO UPDATE SET
 				play_count = music_user_data.play_count + excluded.play_count,
@@ -136,7 +135,7 @@ func (s *Store) CarryMusicMarks(ctx context.Context, kind string, moves map[stri
 				favorited_at = COALESCE(music_user_data.favorited_at, excluded.favorited_at)`, to, kind, from); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM music_user_data WHERE kind = ? AND ref_id = ?`, kind, from); err != nil {
+		if _, err := execSQL(ctx, tx, `DELETE FROM music_user_data WHERE kind = ? AND ref_id = ?`, kind, from); err != nil {
 			return err
 		}
 	}
@@ -156,7 +155,7 @@ type MusicRadioRow struct {
 // MusicRadioRows lists every song that is there with its lead artist, album, year, genres
 // and credits: three passes over the tables, not one question a song.
 func (s *Store) MusicRadioRows(ctx context.Context) ([]MusicRadioRow, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, artist_id, COALESCE(album_id, ''), year FROM music_tracks WHERE missing_since IS NULL ORDER BY id`)
+	rows, err := querySQL(ctx, s.db, `SELECT id, artist_id, COALESCE(album_id, ''), year FROM music_tracks WHERE missing_since IS NULL ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -178,13 +177,13 @@ func (s *Store) MusicRadioRows(ctx context.Context) ([]MusicRadioRow, error) {
 		return nil, err
 	}
 	for _, pass := range []struct {
-		query string
+		query SQL
 		add   func(r *MusicRadioRow, v string)
 	}{
 		{`SELECT track_id, genre_key FROM music_track_genres ORDER BY track_id, position`, func(r *MusicRadioRow, v string) { r.Genres = append(r.Genres, v) }},
 		{`SELECT track_id, artist_id FROM music_track_artists ORDER BY track_id, position`, func(r *MusicRadioRow, v string) { r.Credits = append(r.Credits, v) }},
 	} {
-		rows, err := s.db.QueryContext(ctx, pass.query)
+		rows, err := querySQL(ctx, s.db, pass.query)
 		if err != nil {
 			return nil, err
 		}
@@ -233,7 +232,7 @@ type MusicPlaysQuery struct {
 // The list is read by place, not by count: "after this listen", so that listens made
 // while it is being read (which arrive at its head) do not shift the pages.
 func (s *Store) ListMusicPlays(ctx context.Context, scope string, q MusicPlaysQuery) (plays []MusicPlay, more bool, err error) {
-	where := []string{`p.scope_id = ?`, `t.missing_since IS NULL`}
+	where := []SQL{`p.scope_id = ?`, `t.missing_since IS NULL`}
 	args := []any{scope}
 	if !q.Before.At.IsZero() {
 		where = append(where, `(p.played_at, p.reported, p.track_id) < (?, ?, ?)`)
@@ -252,8 +251,8 @@ func (s *Store) ListMusicPlays(ctx context.Context, scope string, q MusicPlaysQu
 		limit = 100
 	}
 	args = append(args, limit+1)
-	rows, err := s.db.QueryContext(ctx, `SELECT p.played_at, p.reported, p.track_id FROM music_plays p JOIN music_tracks t ON t.id = p.track_id
-		WHERE `+strings.Join(where, " AND ")+` ORDER BY p.played_at DESC, p.reported DESC, p.track_id DESC LIMIT ?`, args...)
+	rows, err := querySQL(ctx, s.db, `SELECT p.played_at, p.reported, p.track_id FROM music_plays p JOIN music_tracks t ON t.id = p.track_id
+		WHERE `+joinSQL(where, " AND ")+` ORDER BY p.played_at DESC, p.reported DESC, p.track_id DESC LIMIT ?`, args...)
 	if err != nil {
 		return nil, false, err
 	}
@@ -300,7 +299,7 @@ const pendingMovesKept = 30 * 24 * time.Hour
 // that still holds songs wait: the rest of its songs may be read at a later pass. Call
 // it before RefreshMusicCatalog.
 func (s *Store) CarryPendingMusicMarks(ctx context.Context) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT kind, from_id, to_id FROM music_pending_moves`)
+	rows, err := querySQL(ctx, s.db, `SELECT kind, from_id, to_id FROM music_pending_moves`)
 	if err != nil {
 		return err
 	}
@@ -330,7 +329,7 @@ func (s *Store) CarryPendingMusicMarks(ctx context.Context) error {
 			return err
 		}
 	}
-	for _, q := range []string{
+	for _, q := range []SQL{
 		`DELETE FROM music_pending_moves WHERE kind = 'album'
 			AND NOT EXISTS (SELECT 1 FROM music_tracks t WHERE t.album_id = music_pending_moves.from_id AND t.missing_since IS NULL)`,
 		`DELETE FROM music_pending_moves WHERE kind = 'artist'
@@ -338,10 +337,10 @@ func (s *Store) CarryPendingMusicMarks(ctx context.Context) error {
 			AND NOT EXISTS (SELECT 1 FROM music_track_artists ta JOIN music_tracks t ON t.id = ta.track_id
 				WHERE ta.artist_id = music_pending_moves.from_id AND t.missing_since IS NULL)`,
 	} {
-		if _, err := s.db.ExecContext(ctx, q); err != nil {
+		if _, err := execSQL(ctx, s.db, q); err != nil {
 			return err
 		}
 	}
-	_, err = s.db.ExecContext(ctx, `DELETE FROM music_pending_moves WHERE noted_at < ?`, time.Now().Add(-pendingMovesKept).UTC().Format(TimeFormat))
+	_, err = execSQL(ctx, s.db, `DELETE FROM music_pending_moves WHERE noted_at < ?`, time.Now().Add(-pendingMovesKept).UTC().Format(TimeFormat))
 	return err
 }
