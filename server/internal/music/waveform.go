@@ -32,8 +32,9 @@ const WaveBuckets = 400
 // waveRate: the sample rate the file is read at. Levels need no more.
 const waveRate = 8000
 
-// waveLimit: how long the reading of one file may take.
-var waveLimit = 2 * time.Minute // (a variable for the tests' sake)
+// WaveLimit: how long the reading of one file may take, and how long a file waits for
+// its turn. (A variable for the tests' sake.)
+var WaveLimit = 2 * time.Minute
 
 // Waves makes and keeps songs' shapes.
 type Waves struct {
@@ -46,7 +47,14 @@ type Waves struct {
 	mu      sync.Mutex
 	running map[string]*waveRun
 	failed  *failures // files whose shape could not be made: not read again for a while
+	slow    *failures // files whose reading ran out of time: not read again for a shorter while
 }
+
+// rememberSlowWaves is how long a file whose reading ran out of time is left alone. That
+// says little about the file (the machine may have been busy), so it is not the hours of
+// a file that gave nothing; but with nothing remembered, the same ten-hour file cost two
+// minutes of ffmpeg at every look at it.
+const rememberSlowWaves = 30 * time.Minute
 
 type waveRun struct {
 	done chan struct{}
@@ -56,7 +64,7 @@ type waveRun struct {
 
 // NewWaves keeps shapes in dir.
 func NewWaves(ff *ffmpeg.FFmpeg, dir string) *Waves {
-	w := &Waves{dir: dir, sem: make(chan struct{}, 2), running: map[string]*waveRun{}, failed: newFailures(rememberFailures, 4096)}
+	w := &Waves{dir: dir, sem: make(chan struct{}, 2), running: map[string]*waveRun{}, failed: newFailures(rememberFailures, 4096), slow: newFailures(rememberSlowWaves, 4096)}
 	w.levels = func(ctx context.Context, path string, bucket int) ([]float64, error) {
 		return waveLevels(ctx, ff, path, bucket)
 	}
@@ -65,7 +73,7 @@ func NewWaves(ff *ffmpeg.FFmpeg, dir string) *Waves {
 
 // NewWavesWith is NewWaves with the reading of a file replaced (for tests).
 func NewWavesWith(dir string, levels func(ctx context.Context, path string, bucket int) ([]float64, error)) *Waves {
-	return &Waves{dir: dir, sem: make(chan struct{}, 2), running: map[string]*waveRun{}, levels: levels, failed: newFailures(rememberFailures, 4096)}
+	return &Waves{dir: dir, sem: make(chan struct{}, 2), running: map[string]*waveRun{}, levels: levels, failed: newFailures(rememberFailures, 4096), slow: newFailures(rememberSlowWaves, 4096)}
 }
 
 var reWaveID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -104,23 +112,69 @@ func parseWaveLevel(line []byte) (float64, bool) {
 }
 
 func waveLevels(ctx context.Context, ff *ffmpeg.FFmpeg, path string, bucket int) ([]float64, error) {
-	var out []float64
+	var run levelRun
 	filter := fmt.Sprintf("aresample=%d,aformat=channel_layouts=mono,asetnsamples=n=%d:p=0,astats=metadata=1:reset=1:measure_overall=RMS_level:measure_perchannel=none,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=-", waveRate, bucket)
 	err := ff.RunLines(ctx, func(line []byte) {
 		if v, ok := parseWaveLevel(line); ok {
-			out = append(out, v)
-			// A file far longer than it says gives more levels than were reckoned: they
-			// are brought together two by two and the reading goes on (the levels after a
-			// cap were dropped, and the bar showed the song's first minutes as the whole).
-			if len(out) >= 64*WaveBuckets {
-				out = pairUp(out)
-			}
+			run.add(v)
 		}
 	}, append(append([]string{"-hide_banner", "-nostats", "-v", "error"}, songInput(path)...), "-map", "0:a:0", "-af", filter, "-f", "null", "-")...)
 	if err != nil {
 		return nil, err
 	}
-	return out, nil
+	return run.done(), nil
+}
+
+// levelRun gathers a file's levels as they are read, never more than levelRunMax of
+// them. A file far longer than it says gives more levels than were reckoned: they are
+// brought together two by two and the reading goes on (the levels after a cap were
+// dropped, and the bar showed the song's first minutes as the whole). From then on a
+// level is made of as many readings as the ones brought together stand for: the readings
+// that followed went in one each, beside levels of two, four, eight, and a shape made by
+// spreading the levels evenly had its time bent (the last third of a file, loud, was
+// drawn from a tenth of the way along the bar).
+type levelRun struct {
+	out    []float64
+	stride int       // readings a level is made of (0: one)
+	part   []float64 // the readings of the level being gathered
+}
+
+const levelRunMax = 64 * WaveBuckets
+
+func (r *levelRun) add(db float64) {
+	if r.stride <= 1 {
+		r.out = append(r.out, db)
+	} else if r.part = append(r.part, db); len(r.part) == r.stride {
+		r.out = append(r.out, meanLevel(r.part))
+		r.part = r.part[:0]
+	}
+	if len(r.out) >= levelRunMax {
+		r.out = pairUp(r.out)
+		r.stride = max(r.stride, 1) * 2
+	}
+}
+
+// done is the levels read, the last of them of as many readings as there were left.
+func (r *levelRun) done() []float64 {
+	if len(r.part) > 0 {
+		r.out = append(r.out, meanLevel(r.part))
+		r.part = nil
+	}
+	return r.out
+}
+
+// meanLevel is the level (dB) of stretches of these levels together: the mean of their power.
+func meanLevel(db []float64) float64 {
+	sum := 0.0
+	for _, v := range db {
+		if !math.IsInf(v, -1) {
+			sum += math.Pow(10, v/10)
+		}
+	}
+	if sum == 0 {
+		return math.Inf(-1)
+	}
+	return 10 * math.Log10(sum/float64(len(db)))
 }
 
 // pairUp halves a list of levels (dB): each pair becomes the level of the two together
@@ -215,6 +269,13 @@ func shapeWave(db []float64, n int) []byte {
 // ErrNoWave: the file's shape could not be made (it holds no sound that can be read).
 var ErrNoWave = errors.New("the song's shape could not be read")
 
+// ErrWaveBusy: the shape could not be made now, for a reason that is not the file's: as
+// many files as are read at once were being read for as long as a reading may take, or
+// this file's reading ran out of time. Asking again later may give it. (Both were
+// ErrNoWave, "this song has no shape", and the second cost its two minutes again at every
+// look at the song.)
+var ErrWaveBusy = errors.New("the song's shape cannot be made right now")
+
 // waveRule numbers the way a shape is made from a file's levels. A kept shape carries it
 // in its name: raised here, the shapes made before are made again (and removed).
 const waveRule = 2
@@ -237,6 +298,9 @@ func (w *Waves) Of(ctx context.Context, id, path string, size, mtime, durationMs
 	}
 	if w.failed.has(file) {
 		return nil, ErrNoWave // it could not be read a while ago, and it is the same file
+	}
+	if w.slow.has(file) {
+		return nil, ErrWaveBusy // its reading ran out of time a while ago: not yet again
 	}
 	w.mu.Lock()
 	run := w.running[file]
@@ -261,21 +325,24 @@ func (w *Waves) Of(ctx context.Context, id, path string, size, mtime, durationMs
 }
 
 func (w *Waves) make(id, path, file string, durationMs int64) ([]byte, error) {
-	wait, stopWait := context.WithTimeout(context.Background(), waveLimit)
+	wait, stopWait := context.WithTimeout(context.Background(), WaveLimit)
 	defer stopWait()
 	select {
 	case w.sem <- struct{}{}:
 		defer func() { <-w.sem }()
 	case <-wait.Done():
-		return nil, ErrNoWave
+		return nil, ErrWaveBusy
 	}
 	// The file's own time starts when its turn has come: one whose turn came late had
 	// what was left of the limit, failed, and was remembered as unreadable for hours.
-	ctx, cancel := context.WithTimeout(context.Background(), waveLimit)
+	ctx, cancel := context.WithTimeout(context.Background(), WaveLimit)
 	defer cancel()
 	db, err := w.levels(ctx, path, waveBucket(durationMs))
 	if err != nil && ctx.Err() != nil {
-		return nil, ErrNoWave // out of time, which says nothing about the file: not remembered
+		// Out of time, which says little about the file: left alone for a while, not for
+		// the hours of a file that gave nothing.
+		w.slow.add(file)
+		return nil, ErrWaveBusy
 	}
 	if err != nil || len(db) == 0 {
 		// The file was read and gave nothing: the same file gives nothing the next time

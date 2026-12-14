@@ -144,7 +144,7 @@ be in a playlist more than once; removing and ordering go by `entryId`, never by
 | GET | `/v1/music/albums/{id}` | `{album, tracks}` in disc and track order (a page of songs at most; `/v1/music/tracks?album=<id>&sort=album` reads on) |
 | GET | `/v1/music/search?q=` | `{artists, albums, tracks}`, a few of each. Every word must be found; case and accents do not matter. Of `q` (here and on the lists) the first 200 bytes and 8 words are looked for. |
 | GET | `/v1/music/tracks/{id}/lyrics` | `{source, synced, lines: [{ms, text}]}`; 404 when the song has none. At most 5000 lines and 256 KB of words, a line at most 32 times (what is past that is left out). Synced lines are in time order (`ms` is when a line starts); unsynced lines all have `ms` 0. |
-| GET | `/v1/music/tracks/{id}/waveform` | `{levels: [...]}`: the song's shape, 400 levels from 0 to 255 from its start to its end, for a seek bar drawn as the song. Read from the file the first time it is asked for (a fraction of a second: ffmpeg gives the level of each stretch) and kept under the file's size and time. The loudest stretch is 255 and silence 0; between them the song's own range is spread out (its quiet level is drawn at a quarter of the height), since most music is mastered within a few dB and in proportion every song would be a block. 404 when the file gives none. |
+| GET | `/v1/music/tracks/{id}/waveform` | `{levels: [...]}`: the song's shape, 400 levels from 0 to 255 from its start to its end, for a seek bar drawn as the song. Read from the file the first time it is asked for (a fraction of a second: ffmpeg gives the level of each stretch) and kept under the file's size and time. The loudest stretch is 255 and silence 0; between them the song's own range is spread out (its quiet level is drawn at a quarter of the height), since most music is mastered within a few dB and in proportion every song would be a block. 404 when the file gives none; 503 `waveform_busy` with `Retry-After` when it cannot be made now (too many are being read, or this one's reading ran out of time): ask again later. |
 | GET | `/v1/music/art/{hash}` | the picture. `?w=<px>` resizes (never enlarges) to one of the fixed widths posters use. The address names the picture's bytes, so it is sent `immutable`: keep it for good. |
 
 **Which way round.** Every sort has its own way: names from A, the shortest, and the
@@ -403,6 +403,7 @@ another of the same status; the words are for people and may change, the codes d
 | 400 | `playlist_full` | the playlist would hold more than 10 000 entries |
 | 400 | `playlists_full` | the profile's playlists would hold more than 100 000 entries together |
 | 500 | `cannot_convert` | the song cannot be converted (asking again gets the same answer) |
+| 503 | `waveform_busy` | the song's shape cannot be made now (`Retry-After`): not "this song has none", which is 404 |
 
 ## Folders (admin)
 
