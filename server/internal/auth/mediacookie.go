@@ -78,7 +78,7 @@ func (s *Service) verifyMediaCookie(ctx context.Context, value string) (userID, 
 	if len(parts) != 3 || parts[0] != "c1" || parts[1] == "" || parts[2] == "" {
 		return "", "", errBadMediaCookie
 	}
-	if ok, err := s.store.DeviceSignedIn(ctx, parts[1], parts[2]); err != nil || !ok {
+	if u, err := s.deviceUser(ctx, parts[1], parts[2]); err != nil || u == nil {
 		return "", "", errBadMediaCookie
 	}
 	return parts[1], parts[2], nil

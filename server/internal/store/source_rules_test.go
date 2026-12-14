@@ -5,6 +5,7 @@ import (
 	"go/parser"
 	"go/token"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -141,5 +142,79 @@ func TestNoErrorOfTheDatabaseIsThrownAway(t *testing.T) {
 	})
 	if calls < 150 {
 		t.Fatalf("only %d database calls found in the store: the check is not reading what it should", calls)
+	}
+}
+
+// A write to users, devices, profiles or api_keys is counted (signins.go): the sign-in
+// forgets what it remembered at once, so a sign-out, a disabled account or a changed
+// role holds from the very next request. A function that writes one of them and does not
+// say so would leave the old answer in use for as long as it is remembered.
+func TestEveryWriteToASignInTableIsCounted(t *testing.T) {
+	writes := regexp.MustCompile(`(?i)\b(INSERT\s+(OR\s+\w+\s+)?INTO|UPDATE(\s+OR\s+\w+)?|DELETE\s+FROM)\s+(users|devices|profiles|api_keys)\b`)
+	// TouchDevice writes when and from where a device was last seen, and nothing a
+	// sign-in is decided by: counting it would forget everything at every request.
+	exempt := map[string]string{"TouchDevice": "last_seen"}
+
+	writer := map[string]token.Position{} // functions with such a statement in them
+	counts := map[string]bool{}           // functions that call signInsChanged
+	callers := map[string][]string{}      // function -> the store's functions that call it
+	storeFuncs(t, func(fset *token.FileSet, file string, fn *ast.FuncDecl) {
+		name := fn.Name.Name
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.BasicLit:
+				if x.Kind == token.STRING && writes.MatchString(x.Value) {
+					if _, seen := writer[name]; !seen {
+						writer[name] = fset.Position(x.Pos())
+					}
+					if col, ok := exempt[name]; ok && !strings.Contains(x.Value, col) {
+						t.Errorf("%s: %s is let off counting for a write of %s only, and writes something else", fset.Position(x.Pos()), name, col)
+					}
+				}
+			case *ast.CallExpr:
+				called := ""
+				switch fun := x.Fun.(type) {
+				case *ast.Ident:
+					called = fun.Name
+				case *ast.SelectorExpr:
+					called = fun.Sel.Name
+				}
+				if called == "signInsChanged" {
+					counts[name] = true
+				} else if called != "" {
+					callers[called] = append(callers[called], name)
+				}
+			}
+			return true
+		})
+	})
+	if len(writer) < 15 {
+		t.Fatalf("only %d functions found that write a sign-in table: the check is not reading what it should", len(writer))
+	}
+	// A helper that is handed a transaction is covered when every function that calls it
+	// counts.
+	var covered func(name string, seen map[string]bool) bool
+	covered = func(name string, seen map[string]bool) bool {
+		if counts[name] {
+			return true
+		}
+		if seen[name] || ast.IsExported(name) || len(callers[name]) == 0 {
+			return false
+		}
+		seen[name] = true
+		for _, c := range callers[name] {
+			if !covered(c, seen) {
+				return false
+			}
+		}
+		return true
+	}
+	for name, at := range writer {
+		if _, ok := exempt[name]; ok {
+			continue
+		}
+		if !covered(name, map[string]bool{}) {
+			t.Errorf("%s: %s writes a table the sign-in is read from and does not call s.signInsChanged()", at, name)
+		}
 	}
 }
