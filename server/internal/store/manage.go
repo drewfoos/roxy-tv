@@ -107,7 +107,7 @@ func (s *Store) SetMetadataLocked(ctx context.Context, id string, locked bool) e
 // ReplaceProviderIDs drops every provider id of an item and sets ids instead (Identify:
 // a wrong match's ids must not steer the next lookup).
 func (s *Store) ReplaceProviderIDs(ctx context.Context, id string, ids map[string]string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	ctx, tx, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}

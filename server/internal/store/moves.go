@@ -177,7 +177,7 @@ func playableLeaf(t string) bool {
 // position, watched state and choices; plays added up; on the watchlist if either was),
 // moves hand-picked artwork while the old item still exists, and records the redirect.
 func (s *Store) carryLevel(ctx context.Context, from ChainEntry, to *model.Item) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	ctx, tx, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}

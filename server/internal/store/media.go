@@ -17,7 +17,7 @@ import (
 // ffprobe's own output (the last argument) is no longer kept: it was stored with every
 // source and never read, and had grown to a third of the database (migration 0047).
 func (s *Store) ReplaceSource(ctx context.Context, src *model.MediaSource, _ string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	ctx, tx, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -333,7 +333,7 @@ func (s *Store) SourceProbedAt(ctx context.Context, libraryID int64) (map[string
 // sidecar's old number to its new one (moved: old -> new), in one go (so a chain of
 // moves cannot apply twice).
 func (s *Store) RemapSubtitleChoices(ctx context.Context, guid string, moved map[int]int) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	ctx, tx, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -581,7 +581,7 @@ func (s *Store) eachRow(ctx context.Context, query SQL, args []any, fn func(*sql
 // ones that have a path. Used when a request had to extract them itself: without it every
 // later request for a font found none recorded and went through extraction again.
 func (s *Store) SetAttachmentsExtracted(ctx context.Context, sourceID string, atts []model.Attachment) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	ctx, tx, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}

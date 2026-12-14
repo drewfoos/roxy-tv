@@ -258,7 +258,7 @@ func (s *Store) MarkPlayedUnder(ctx context.Context, userID, itemID string, play
 	if played {
 		q += ` AND is_virtual = 0`
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	ctx, tx, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}

@@ -189,7 +189,7 @@ func CleanPlaylistName(name string) string {
 func (s *Store) CreateMusicPlaylist(ctx context.Context, scope, name string, trackIDs []string) (*model.MusicPlaylist, error) {
 	id := uuid.NewString()
 	now := Now()
-	tx, err := s.db.BeginTx(ctx, nil)
+	_, tx, err := s.begin(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -294,7 +294,7 @@ func appendPlaylistTracks(ctx context.Context, tx *sql.Tx, playlistID string, tr
 // ownPlaylist begins a change to a profile's playlist: a transaction, once the playlist
 // is known to be that profile's (ok is false when it is not).
 func (s *Store) ownPlaylist(ctx context.Context, scope, id string) (tx *sql.Tx, ok bool, err error) {
-	tx, err = s.db.BeginTx(ctx, nil)
+	_, tx, err = s.begin(ctx)
 	if err != nil {
 		return nil, false, err
 	}

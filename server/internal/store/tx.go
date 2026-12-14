@@ -56,6 +56,23 @@ func (s *Store) view(ctx context.Context, fn func(ctx context.Context, tx *sql.T
 	return s.inTx(ctx, &sql.TxOptions{ReadOnly: true}, fn)
 }
 
+// begin opens a writing transaction for a function that ends it itself (defer
+// tx.Rollback(), then tx.Commit()): the form the store's older transactions have. New
+// code uses write. The context it answers is the one to run the transaction's statements
+// with: it marks them as inside it, so that one sent to the database by mistake is
+// refused instead of waiting for ever (outsideTx). A function that goes on after its
+// Commit keeps its own context for what follows.
+func (s *Store) begin(ctx context.Context) (context.Context, *sql.Tx, error) {
+	if ctx.Value(inTx{}) != nil {
+		return ctx, nil, errors.New("store: a transaction was begun inside another; hand the open one down instead")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return ctx, nil, err
+	}
+	return context.WithValue(ctx, inTx{}, true), tx, nil
+}
+
 func (s *Store) inTx(ctx context.Context, opts *sql.TxOptions, fn func(ctx context.Context, tx *sql.Tx) error) (err error) {
 	if ctx.Value(inTx{}) != nil {
 		// A transaction inside a transaction would wait for the one connection as well.

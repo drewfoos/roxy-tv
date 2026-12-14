@@ -261,7 +261,7 @@ var (
 // devices stayed signed in.
 func (s *Store) ChangePassword(ctx context.Context, userID, hash, keepDevice string) error {
 	defer s.signInsChanged()
-	tx, err := s.db.BeginTx(ctx, nil)
+	ctx, tx, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -287,7 +287,7 @@ func (s *Store) ChangePassword(ctx context.Context, userID, hash, keepDevice str
 func (s *Store) SaveUserChanges(ctx context.Context, u *model.User, passwordHash string, signOut bool) error {
 	defer s.signInsChanged()
 	u.IsAdmin = u.Role == model.RoleAdmin
-	tx, err := s.db.BeginTx(ctx, nil)
+	ctx, tx, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -338,7 +338,7 @@ func (s *Store) UpdateUser(ctx context.Context, u *model.User) error {
 // still showing the name of whoever asked.
 func (s *Store) DeleteUser(ctx context.Context, id, heir string) error {
 	defer s.signInsChanged()
-	tx, err := s.db.BeginTx(ctx, nil)
+	ctx, tx, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}
