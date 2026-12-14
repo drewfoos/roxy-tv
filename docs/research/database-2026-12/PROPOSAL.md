@@ -446,6 +446,11 @@ it at 32 MB (five times, 150-270 ms each); reads p95 300 vs 315 ms, p99 473 vs 4
 Reading songs by id, placeholders against `json_each(?)`: 10 ids 155 vs 161 µs, 100 ids
 0.82 vs 0.82 ms, 500 ids 5.6 vs 5.5 ms; 5% fewer allocations (`results/inlist.txt`).
 
+**Not taken, on 2026-12-14** (stage 4): in the store's own reads one id as a one-value
+list cost a point read 13 to 22% more, and a long page made the planner walk whole
+tables in place of looking the ids up. This table never timed one id, nor a statement
+with joins. `docs/DATABASE.md`, stage 4.
+
 ### 5.5 What timing every statement costs
 
 The cheapest statement (two counters): 9.2 → 9.55 µs, one allocation more. A song by id:

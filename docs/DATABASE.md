@@ -109,8 +109,17 @@ database, cache or monitoring service.
   `s.view`) run every statement on `tx` with the `ctx` handed in, never on `s.db`, and
   call no store method that runs its own statements: give such a method a form that takes
   the `tx` (as `carryMusicMarks` is to `CarryMusicMarks`).
-- A new read uses `all` / `one` with a scan function; a new row loop written out still
-  has to end with `endRows`.
+- A read of rows uses `each`, `all` or `one` with the row's mapping written out in the
+  function handed to it (`errEnough` stops an `each` that has what it wanted). A row loop
+  written out by hand has to end with `endRows`, and there should be no reason for one.
+- A transaction is begun by `s.write`, `s.view` or `s.begin`, never by the database's
+  own `BeginTx` (the lint fails on it outside `tx.go`).
+- A new scan function reads its columns with the types of `columns.go`
+  (`text(&x)`, `flag(&b)`, `timeOf(&t)`, `list(&l)`, the "or none" forms for pointers),
+  not through `sql.Null…` and a conversion afterwards.
+- An id list is a value an id (`placeholders(n)`), cut into parts of 500 when it can be
+  long: binding it as one JSON value was measured slower for one id and walked whole
+  tables for many (stage 4's notes).
 - Statistics are gathered through `Store.Analyze` only; a scanner says
   `StatisticsStale()` when it changed the library and calls `MaintainStatistics` when its
   passes are over.
@@ -128,7 +137,7 @@ ones above it are in.**
 | 1 | Measurement: statements and transactions timed, the Database admin page | done 2026-12-14 |
 | 2 | The certain fixes the audit found | done 2026-12-14 (below) |
 | 3 | Typed SQL text and its lint | done 2026-12-14 (below) |
-| 4 | The helpers: reads, write transactions, read snapshots, id lists, column types | in progress (below) |
+| 4 | The helpers: reads, write transactions, read snapshots, column types | done 2026-12-14 (below) |
 | 5 | Statements kept prepared | not started |
 | 6 | Bounded writes | not started |
 | 7 | One writer and four read-only connections | not started |
@@ -189,10 +198,10 @@ Navidrome's idea, taken after it had a real SQL injection through a sort paramet
   handed text made at run time by accident.
 - The convention is written into the project's agent instructions when it lands.
 
-### Stage 4, as far as it is done
+### Stage 4, as done
 
-- `write`, `view`, `all`, `one`, `value` and the refusal of a statement outside its
-  transaction (`store/tx.go`). A one-row read through `one()` costs 9.25 µs against
+- `write`, `view`, `each`, `all`, `one`, `value` and the refusal of a statement outside
+  its transaction (`store/tx.go`). A one-row read through `one()` costs 9.25 µs against
   9.07 µs written out (+2%); the study's prototype was 11% slower there because its
   `one()` went through a row loop.
 - The functions that made several writes with nothing around them are one transaction
@@ -200,16 +209,30 @@ Navidrome's idea, taken after it had a real SQL injection through a sort paramet
   `UpdateItemMetadata`, `SetProviderIDs`, `DeleteProviderIDs`, `ResetEpisodeMetadata`,
   `ResetEpisodeToFile`, `UpdateProfile`, `AddWebhookEvent`, `CarryPendingMusicMarks`.
   A test for each puts a trigger in the way of its last write and finds nothing of the
-  earlier ones left. A save of 29,000 items went from 239 to 219 µs an item.
+  earlier ones left. A save of 29,000 items went from 239 to 217 µs an item.
+- Every transaction is begun in `tx.go` (`write`, `view`, and `begin` for the 25 older
+  ones that end themselves), which marks what runs inside it.
+- Every read of rows goes through `each`, `all` or `one`: the 90 row loops the store
+  had are gone (moved by a script for the shapes it could be sure of, by hand for the
+  rest). The mapping of each row is where it was, written out.
+- Column types (`store/columns.go`): `text`, `flag`, `number`, `timeOf`, `list` and
+  their "or none" forms read a column straight into the value it belongs in. In use for
+  items, users, devices, profiles and API keys; the other scan functions move to them
+  when they are next touched.
 
-Still to do in this stage, in this order:
+**Tried, measured, and not taken: an id list as one value**
+(`IN (SELECT value FROM json_each(?))` in place of `placeholders(n)` and the loops that
+cut a list into parts of 500). The study had timed it equal for 10, 100 and 500 ids in a
+plain statement. In the store's own reads it is not: for ONE id, which is what a song's,
+an album's or an artist's page asks, it costs 13 to 22% more (a song 182 to 205 µs, an
+album 224 to 266 µs); and for a long page the planner walked the whole albums and
+artists tables in place of looking the ids up (the plan test caught it), because it
+cannot know how long the list is. The lists stay a value an id, in parts of 500. If the
+one text matters for a statement kept prepared (stage 5), measure that statement.
 
-1. The store's 27 older transactions (`BeginTx` … `defer Rollback` … `Commit`) through
-   `write`, so that one place owns them and the refusal above covers them.
-2. An id list as one value (`IN (SELECT value FROM json_each(?))`) in place of
-   `placeholders(n)` and the loops that cut a list into parts of 500.
-3. The row loops through `all` / `one`, a file at a time, tests untouched.
-4. Column types for the store's times, JSON lists and nullable texts.
+Nothing an API answers changed in this stage. Checked beyond the suite: the watch order
+and the identities of the 2,914 files of a copy of a live database (0 changed), and the
+timings at 100,000 songs and 29,000 items, which did not move.
 
 ### Stage 4 as planned: the helpers
 
