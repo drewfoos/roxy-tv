@@ -613,12 +613,12 @@ export class Engine {
     return Math.max(length, track.duration) <= exactSeconds(this.ctx?.sampleRate ?? 48000, this.budget, track.channels)
   }
 
-  /** A song found to take more than the budget: let go, and not tried again. */
+  /** A song found to take more than the budget, or that cannot be decoded: let go, and not tried again. */
   private refuse(url: string, why: string): Error {
     this.tooLarge.add(url)
     // Remembered for as long as it is likely to come up again, not for ever.
     if (this.tooLarge.size > 64) this.tooLarge.delete(this.tooLarge.values().next().value as string)
-    return new Error('too large to hold decoded: ' + why)
+    return new Error('not held decoded: ' + why)
   }
 
   /** Whether this browser is not to decode the song at `url` into memory (for tests). */
@@ -688,7 +688,15 @@ export class Engine {
           // Written down before, crossed out after: a decode the tab does not come back
           // from is found at the next start, and that song is not decoded again.
           decodeGuard.begin(url)
-          return ctx.decodeAudioData(bytes).finally(() => decodeGuard.end(url))
+          return ctx
+            .decodeAudioData(bytes)
+            .catch((e: unknown) => {
+              // The browser cannot decode it: that is the file's doing and the same the
+              // next time, so it is not asked for whole again at every asking (it was,
+              // beside the copy the element fetches to play it).
+              throw this.refuse(url, 'it cannot be decoded here (' + (e instanceof Error ? e.message : String(e)) + ')')
+            })
+            .finally(() => decodeGuard.end(url))
         })
         .then((buffer) => {
           // What it really takes: the library's length or channel count may be off, and

@@ -5,6 +5,16 @@ export class FakeAudio {
   static made: FakeAudio[] = []
   /** Files that never start sounding (the server is gone, a format with no decoder). */
   static broken = false
+  /**
+   * Says what it did a moment later, as a browser's element does (its "play", "playing"
+   * and "pause" are told after the call that caused them has returned), and not within
+   * the call. Off unless a test turns it on.
+   */
+  static late = false
+  private say(names: string[]) {
+    if (!FakeAudio.late) return names.forEach((n) => this.emit(n))
+    queueMicrotask(() => names.forEach((n) => this.emit(n)))
+  }
   src = ''
   preload = ''
   currentTime = 0
@@ -41,19 +51,24 @@ export class FakeAudio {
     this.ended = false
     this.paused = true
     this.error = null // as a browser's: a new load starts with no error
+    // ... at the start of a file whose length is not known yet. (This stand-in kept the
+    // place and the length of the file before: code that read them right after a load
+    // got the old song's, here, and nothing in a browser.)
+    this.currentTime = 0
+    this.duration = NaN
+    this.seeking = false
   }
   play() {
     if (this.refuse) return Promise.reject(Object.assign(new Error(this.refuse), { name: this.refuse }))
     this.paused = false
     this.ended = false
-    this.emit('play')
-    if (!FakeAudio.broken) this.emit('playing')
+    this.say(FakeAudio.broken ? ['play'] : ['play', 'playing'])
     return Promise.resolve()
   }
   pause() {
     if (this.paused) return
     this.paused = true
-    this.emit('pause')
+    this.say(['pause'])
   }
   // ---- what a test does to it ----
   /** Time passes by playing: one second at a time up to `to`. */
