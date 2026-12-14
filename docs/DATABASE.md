@@ -139,6 +139,11 @@ database, cache or monitoring service.
   a transaction may hold that waits for the lock). Both were written wrong once and hung
   the test suite; `TestStatementsAreKeptAcrossTransactionsAndNeverPreparedInsideOne` and
   `TestKeptStatementsUnderManyCallers` are what caught them.
+- **No write holds the database for long.** A change to many rows that can be worked out
+  again from what it reads goes in pieces of a few hundred rows, each a write of its own
+  (`RefreshMusicCatalog`); what it has to read first, it reads before its transaction
+  begins. The mixed-load tool prints the longest transaction open: it was 780 ms, it is
+  14 ms, and a change that makes it tens of milliseconds again needs a reason.
 - Statistics are gathered through `Store.Analyze` only; a scanner says
   `StatisticsStale()` when it changed the library and calls `MaintainStatistics` when its
   passes are over.
@@ -158,7 +163,7 @@ ones above it are in.**
 | 3 | Typed SQL text and its lint | done 2026-12-14 (below) |
 | 4 | The helpers: reads, write transactions, read snapshots, column types | done 2026-12-14 (below) |
 | 5 | Statements kept prepared | done 2026-12-14 (below) |
-| 6 | Bounded writes | not started |
+| 6 | Bounded writes | done 2026-12-14 (below) |
 | 7 | One writer and four read-only connections | not started |
 | 8 | Migrations the server can undo by itself | not started |
 | 9 | Integrity diagnostics, and a doctor command to consider | not started |
@@ -322,7 +327,38 @@ to 127 µs, 5,000 saves 2.31 to 0.64 s.
   `ANALYZE` on that connection; a test pins it.
 - The timer of stage 1 already sees prepared statements.
 
-### Stage 6: bounded writes
+### Stage 6, as done
+
+- **The music catalog is brought in line in short writes**, 200 albums (then artists) a
+  write, each a statement of its own. As one transaction it held the database for
+  writing for 0.8 s at 100,000 songs, with every other write behind it. What the pieces
+  write is worked out from the songs each time, so a refresh that stops half-way is
+  finished by the next (the scanner counts the catalog as in line only when the refresh
+  returns nil). It ends up exactly as the one transaction left it, whatever the size of
+  the pieces (`TestTheCatalogInPiecesIsTheCatalogInOneGo`).
+- **The pictures found in a folder's own folders are read before their write begins**:
+  the reading was 0.2 s of that transaction; the write holds the few rows that changed.
+- A music folder's removal still brings the whole catalog in line inside its own
+  transaction (rare, and all or nothing with the removal).
+
+Under the mixed load (three runs each, whole requests), against stage 5: the longest
+transaction open 780 ms to 14 ms; reads p95 925 to 570 ms, p99 1,343 to 863 ms; writes
+p99 487 to 335 ms; the median read unchanged within the runs' spread (56 and 64 ms). The
+refresh itself takes longer by the clock (0.8 to about 1.5 s), which is the point: the
+rest gets its turn between the pieces.
+
+**Measured and not taken: a scan's saves in one transaction a batch.** With statements
+kept prepared a song's save is 155 µs alone and about 100 µs in a transaction of 10 to
+200 (no gain past 10): 5 seconds saved in a first scan of 100,000 songs, whose time is
+the reading of the files. The scanner looks things up between two saves, so batching
+means reworking the part of it that decides which song is which. `saveMusicTrack` takes
+an open transaction, for the day that is worth it.
+
+Not a rule that needed code: the passes that follow a scan (loudness, lyrics, the trim
+of the listens' log, the statistics) write a row at a time and run when the scan's own
+writes are over.
+
+### Stage 6 as planned: bounded writes
 
 - Bringing albums and artists in line with the songs is one transaction of about 0.8 s
   at 100,000 songs; every other write waits behind it (a player's progress report at

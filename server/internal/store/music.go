@@ -226,14 +226,14 @@ type MusicTrackRow struct {
 // SaveMusicTrack writes one file's row (new, or the row with this id), with the artists
 // and the album it names. A row that was hidden as missing is shown again.
 func (s *Store) SaveMusicTrack(ctx context.Context, t *MusicTrackRow) error {
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error { return saveMusicTrack(ctx, tx, t) })
+}
+
+// saveMusicTrack is SaveMusicTrack inside a transaction that is open.
+func saveMusicTrack(ctx context.Context, tx *sql.Tx, t *MusicTrackRow) error {
 	if len(t.Credits) == 0 {
 		return errors.New("a track needs an artist")
 	}
-	ctx, tx, err := s.begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
 	now := Now()
 	// An artist and an album are spelled as the file read last spells them. They kept the
 	// spelling of the first file ever read: tags put right ("the beatles" to "The Beatles",
@@ -338,7 +338,7 @@ func (s *Store) SaveMusicTrack(ctx context.Context, t *MusicTrackRow) error {
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // GenreKey is what a genre is found and counted by: its name with ASCII letters in lower
@@ -516,18 +516,43 @@ func (s *Store) RenameMusicArtist(ctx context.Context, id, name, sortName string
 // the pictures found in that folder's own folders (album id / artist id to hash): they
 // come before a song's own picture.
 func (s *Store) RefreshMusicCatalog(ctx context.Context, folderID int64, albumArt, artistArt map[string]string) error {
-	ctx, tx, err := s.begin(ctx)
+	// In short pieces, each a write of its own. As one transaction this held the database
+	// for writing for as long as every album and every artist took (0.8 s at 100,000
+	// songs), and whatever else wanted to write waited behind it: a player's report of
+	// where it is, a favourite, the scan itself. Nothing is lost by the pieces: what they
+	// write is worked out from the songs each time, so a refresh that stops half-way is
+	// finished by the next one (the scanner counts the catalog as in line only when this
+	// returns nil).
+	changes, err := folderArtChanges(ctx, s.db, folderID, albumArt, artistArt)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
-	if err := setFolderArt(ctx, tx, folderID, albumArt, artistArt); err != nil {
-		return err
+	if len(changes) > 0 {
+		if err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error { return applyFolderArt(ctx, tx, changes) }); err != nil {
+			return err
+		}
 	}
-	if err := refreshMusicCatalog(ctx, tx); err != nil {
-		return err
+	for _, piece := range []struct {
+		gone, figures, ids SQL
+	}{
+		{musicAlbumsGone, musicAlbumFigures, `SELECT id FROM music_albums ORDER BY id`},
+		{musicArtistsGone, musicArtistFigures, `SELECT id FROM music_artists ORDER BY id`},
+	} {
+		if _, err := execSQL(ctx, s.db, piece.gone); err != nil {
+			return err
+		}
+		ids, err := all(ctx, s.db, value[string], piece.ids)
+		if err != nil {
+			return err
+		}
+		for start := 0; start < len(ids); start += musicCatalogAtOnce {
+			part := ids[start:min(len(ids), start+musicCatalogAtOnce)]
+			if _, err := execSQL(ctx, s.db, piece.figures+` WHERE id IN (`+placeholders(len(part))+`)`, anys(part)...); err != nil {
+				return err
+			}
+		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // MusicArtAsItIs, in place of a picture, says that the folder could not be looked into:
@@ -543,7 +568,19 @@ const MusicArtAsItIs = "?"
 // each. The picture is the one of the music folder added first that has one, and a folder
 // takes away only what it gave (folder_art_from): each folder wrote its own over the
 // other's, and the cover, with the library's counter, changed at every pass.
-func setFolderArt(ctx context.Context, tx *sql.Tx, folderID int64, albumArt, artistArt map[string]string) error {
+// folderArtChange is one album's or artist's folder picture to be written.
+type folderArtChange struct {
+	table   SQL
+	id, art string
+	from    int64
+}
+
+// folderArtChanges works out, by reading alone, what setting the pictures found in a
+// folder's own folders would change. (The reading is the slow part, 0.2 s at 100,000
+// songs: it is done before the write begins, so the database is not held for it. One
+// scan of a folder runs at a time, so nothing it read changes before it writes.)
+func folderArtChanges(ctx context.Context, r runner, folderID int64, albumArt, artistArt map[string]string) ([]folderArtChange, error) {
+	var changes []folderArtChange
 	for _, kind := range []struct {
 		table, own, elsewhere SQL
 		found                 map[string]string
@@ -555,13 +592,7 @@ func setFolderArt(ctx context.Context, tx *sql.Tx, folderID int64, albumArt, art
 			`SELECT 1 FROM music_tracks t WHERE t.artist_id = x.id AND t.folder_id <> ?1`, artistArt},
 	} {
 		// (A folder that is no longer a music folder gave nothing: 0.)
-
-		type change struct {
-			id, art string
-			from    int64
-		}
-		var changes []change
-		if err := each(ctx, tx, func(rows row) error {
+		if err := each(ctx, r, func(rows row) error {
 			var id, has string
 			var from int64
 			var elsewhere bool
@@ -577,27 +608,31 @@ func setFolderArt(ctx context.Context, tx *sql.Tx, folderID int64, albumArt, art
 					return nil
 				}
 				if want != has || from != folderID {
-					changes = append(changes, change{id, want, folderID})
+					changes = append(changes, folderArtChange{kind.table, id, want, folderID})
 				}
 			case from == folderID:
-				changes = append(changes, change{id, "", 0}) // what this folder gave is gone from it
+				changes = append(changes, folderArtChange{kind.table, id, "", 0}) // what this folder gave is gone from it
 			case from == 0 && has != "" && !elsewhere:
 				// (Written before it was kept where a picture came from: it can only have
 				// come from here, where the songs are. One with songs in another folder
 				// too may have it from there: this folder having none says nothing.)
-				changes = append(changes, change{id, "", 0})
+				changes = append(changes, folderArtChange{kind.table, id, "", 0})
 			}
 			return nil
 		}, `SELECT x.id, x.folder_art,
 			CASE WHEN x.folder_art_from IN (SELECT id FROM music_folders) THEN x.folder_art_from ELSE 0 END,
 			EXISTS (`+kind.elsewhere+`) FROM `+kind.table+` x WHERE x.id IN (`+kind.own+`)`, folderID); err != nil {
-			return err
+			return nil, err
 		}
+	}
+	return changes, nil
+}
 
-		for _, c := range changes {
-			if _, err := execSQL(ctx, tx, `UPDATE `+kind.table+` SET folder_art = ?, folder_art_from = NULLIF(?, 0) WHERE id = ?`, c.art, c.from, c.id); err != nil {
-				return err
-			}
+// applyFolderArt writes what folderArtChanges found.
+func applyFolderArt(ctx context.Context, tx *sql.Tx, changes []folderArtChange) error {
+	for _, c := range changes {
+		if _, err := execSQL(ctx, tx, `UPDATE `+c.table+` SET folder_art = ?, folder_art_from = NULLIF(?, 0) WHERE id = ?`, c.art, c.from, c.id); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -607,33 +642,49 @@ func setFolderArt(ctx context.Context, tx *sql.Tx, folderID int64, albumArt, art
 // figures and its picture: the folder's own when it has one, else the songs'. One write a
 // row, and a row that is as it should be is not changed by it (the library's counter goes
 // by changes: see migration 0056).
-func refreshMusicCatalog(ctx context.Context, tx *sql.Tx) error {
-	const present = `t.missing_since IS NULL`
-	for _, q := range []SQL{
-		`DELETE FROM music_albums WHERE NOT EXISTS (SELECT 1 FROM music_tracks t WHERE t.album_id = music_albums.id)`,
-		`UPDATE music_albums SET
-			track_count = (SELECT COUNT(*) FROM music_tracks t WHERE t.album_id = music_albums.id AND ` + present + `),
-			duration_ms = (SELECT COALESCE(SUM(t.duration_ms), 0) FROM music_tracks t WHERE t.album_id = music_albums.id AND ` + present + `),
-			year = (SELECT COALESCE(MAX(t.year), 0) FROM music_tracks t WHERE t.album_id = music_albums.id AND ` + present + `),
-			added_at = COALESCE((SELECT MAX(t.added_at) FROM music_tracks t WHERE t.album_id = music_albums.id AND ` + present + `), added_at),
-			art = CASE WHEN folder_art <> '' THEN folder_art ELSE COALESCE((SELECT t.art FROM music_tracks t WHERE t.album_id = music_albums.id AND ` + present + ` AND t.art <> ''
-				GROUP BY t.art ORDER BY COUNT(*) DESC, MIN(t.disc), MIN(t.track) LIMIT 1), '') END`,
-		`DELETE FROM music_artists WHERE
+// musicCatalogAtOnce is how many albums (or artists) one write of RefreshMusicCatalog
+// brings in line: a few milliseconds of the database held for writing at 100,000 songs.
+// A variable for the tests' sake only.
+var musicCatalogAtOnce = 200
+
+const musicPresent = `t.missing_since IS NULL`
+
+// What brings the catalog in line with the songs. The two "figures" statements set every
+// row when they stand alone, and the rows named when ` WHERE id IN (…)` follows them.
+const (
+	musicAlbumsGone SQL = `DELETE FROM music_albums WHERE NOT EXISTS (SELECT 1 FROM music_tracks t WHERE t.album_id = music_albums.id)`
+
+	musicAlbumFigures SQL = `UPDATE music_albums SET
+			track_count = (SELECT COUNT(*) FROM music_tracks t WHERE t.album_id = music_albums.id AND ` + musicPresent + `),
+			duration_ms = (SELECT COALESCE(SUM(t.duration_ms), 0) FROM music_tracks t WHERE t.album_id = music_albums.id AND ` + musicPresent + `),
+			year = (SELECT COALESCE(MAX(t.year), 0) FROM music_tracks t WHERE t.album_id = music_albums.id AND ` + musicPresent + `),
+			added_at = COALESCE((SELECT MAX(t.added_at) FROM music_tracks t WHERE t.album_id = music_albums.id AND ` + musicPresent + `), added_at),
+			art = CASE WHEN folder_art <> '' THEN folder_art ELSE COALESCE((SELECT t.art FROM music_tracks t WHERE t.album_id = music_albums.id AND ` + musicPresent + ` AND t.art <> ''
+				GROUP BY t.art ORDER BY COUNT(*) DESC, MIN(t.disc), MIN(t.track) LIMIT 1), '') END`
+
+	musicArtistsGone SQL = `DELETE FROM music_artists WHERE
 			NOT EXISTS (SELECT 1 FROM music_tracks t WHERE t.artist_id = music_artists.id)
 			AND NOT EXISTS (SELECT 1 FROM music_track_artists ta WHERE ta.artist_id = music_artists.id)
-			AND NOT EXISTS (SELECT 1 FROM music_albums al WHERE al.artist_id = music_artists.id)`,
-		// An artist is pictured by their folder's picture, else by the newest song they lead
-		// that has a picture, else by the newest they are a guest on.
-		`UPDATE music_artists SET art = CASE WHEN folder_art <> '' THEN folder_art ELSE COALESCE(
+			AND NOT EXISTS (SELECT 1 FROM music_albums al WHERE al.artist_id = music_artists.id)`
+
+	// An artist is pictured by their folder's picture, else by the newest song they lead
+	// that has a picture, else by the newest they are a guest on.
+	musicArtistFigures SQL = `UPDATE music_artists SET art = CASE WHEN folder_art <> '' THEN folder_art ELSE COALESCE(
 			(SELECT CASE WHEN t.art <> '' THEN t.art ELSE al.art END FROM music_tracks t LEFT JOIN music_albums al ON al.id = t.album_id
-				WHERE t.artist_id = music_artists.id AND ` + present + ` AND (t.art <> '' OR COALESCE(al.art, '') <> '')
+				WHERE t.artist_id = music_artists.id AND ` + musicPresent + ` AND (t.art <> '' OR COALESCE(al.art, '') <> '')
 				ORDER BY t.added_at DESC, t.id LIMIT 1),
 			(SELECT CASE WHEN t.art <> '' THEN t.art ELSE al.art END FROM music_track_artists ta JOIN music_tracks t ON t.id = ta.track_id
 				LEFT JOIN music_albums al ON al.id = t.album_id
-				WHERE ta.artist_id = music_artists.id AND ` + present + ` AND (t.art <> '' OR COALESCE(al.art, '') <> '')
+				WHERE ta.artist_id = music_artists.id AND ` + musicPresent + ` AND (t.art <> '' OR COALESCE(al.art, '') <> '')
 				ORDER BY t.added_at DESC, t.id LIMIT 1),
-			'') END`,
-	} {
+			'') END`
+)
+
+// refreshMusicCatalog brings the whole catalog in line inside one transaction that is
+// open: for a change that must be all or nothing with it (a music folder removed).
+// RefreshMusicCatalog is the form a scan uses, in short pieces.
+func refreshMusicCatalog(ctx context.Context, tx *sql.Tx) error {
+	for _, q := range []SQL{musicAlbumsGone, musicAlbumFigures, musicArtistsGone, musicArtistFigures} {
 		if _, err := execSQL(ctx, tx, q); err != nil {
 			return err
 		}
