@@ -4,7 +4,7 @@
 import type { CommentSort, CommentsPage } from './comments'
 import { session, deviceName } from './session'
 import { connection, connectionWords } from './connection'
-import type { AccountUser, ActiveSessions, AddressSettings, ApiKeyRow, ArrSettings, ArrTest, AvatarCharacter, BrowseResponse, IdentifyCandidate, LibraryFolder, ManageStatus, MediaRequest, SignedInDevice, TranscodingSettings, WebhookEvent } from './admin'
+import type { AccountUser, ActiveSessions, AddressSettings, ApiKeyRow, ArrSettings, ArrTest, AvatarCharacter, BrowseResponse, DatabaseInfo, IdentifyCandidate, LibraryFolder, ManageStatus, MediaRequest, SignedInDevice, TranscodingSettings, WebhookEvent } from './admin'
 import type { DiscoverDetail, DiscoverEpisode, DiscoverFilms, DiscoverItem, DiscoverResponse, ItemDetails, HomeResponse, Item, ItemsResponse, LegalDoc, RequestRow, LoginResponse, MediaSource, MediaTokenResponse, Profile, ProfilesResponse, RelatedResponse, Section, SetupStatus, SystemInfo, TrickplayManifest, UserData, Me } from './types'
 
 export const APP_VERSION = '0.1.0'
@@ -318,6 +318,7 @@ export const api = {
   tmdb: () => get<{ set: boolean; source?: string }>('/v1/settings/tmdb'),
   saveTmdb: (key: string) => put<{ set: boolean }>('/v1/settings/tmdb', { key }),
   transcoding: () => get<TranscodingSettings>('/v1/settings/transcoding'),
+  database: () => get<DatabaseInfo>('/v1/system/database'),
   saveTranscoding: (hwAccel: string) => put<TranscodingSettings>('/v1/settings/transcoding', { hwAccel }),
   apiKeys: () => get<{ keys: ApiKeyRow[] }>('/v1/auth/keys'),
   createApiKey: (name: string) => post<{ id: string; name: string; token: string }>('/v1/auth/keys', { name }),

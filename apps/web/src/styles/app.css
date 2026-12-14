@@ -891,6 +891,14 @@ button.setup__back:hover { background: rgba(255,255,255,0.08); }
 .facts div { display: flex; justify-content: space-between; gap: 16px; padding: 12px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.1); font-size: 15px; }
 .facts dt { color: #a0a0a0; }
 .facts dd { margin: 0; text-align: right; }
+/* The Database page's statements: the text as the server wrote it (it wraps, it is never cut
+   on the page), its figures under it. */
+.dbq { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border-top: 1px solid rgba(255, 255, 255, 0.1); }
+.dbq__row { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
+.dbq__text { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; line-height: 18px; color: #d6d6d6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dbq__figures { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; line-height: 18px; color: #a0a0a0; font-variant-numeric: tabular-nums; }
+.dbq__figures b { color: #fff; font-weight: 700; }
+.dbq__warn { color: #ffb454; }
 .acc-links { display: flex; flex-direction: column; }
 .acc-links a { display: flex; flex-direction: column; gap: 3px; padding: 12px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.1); color: #fff; font-size: 16px; font-weight: 600; }
 .acc-links a small { font-size: 13px; color: #a0a0a0; font-weight: 400; }

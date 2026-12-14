@@ -241,6 +241,39 @@ export interface ActiveSessions {
   encoder: string
 }
 
+/** One statement of the server's database, as the Database page shows it. */
+export interface DatabaseStatement {
+  /** Its text on one line, with ? where a value was bound. */
+  text: string
+  count: number
+  errors: number
+  totalMs: number
+  meanMs: number
+  maxMs: number
+  /** Its runs by DatabaseInfo.bucketsMs, a last entry for everything slower. */
+  hist: number[]
+}
+
+/** What the server's database is doing (GET /v1/system/database, admins). */
+export interface DatabaseInfo {
+  /** Since when the figures count (ISO): the server's start. */
+  since: string
+  /** bytes: the database's size; freeBytes: of it unused; the two files on disk. */
+  file: { bytes: number; freeBytes: number; fileBytes: number; logBytes: number }
+  connections: { max: number; open: number; busy: number; waits: number; waitedMs: number }
+  statements: number
+  errors: number
+  texts: number
+  transactions: { count: number; totalMs: number; maxMs: number }
+  /** From how long a statement counts as slow. */
+  slowFromMs: number
+  bucketsMs: number[]
+  /** By the time they took in all. */
+  top: DatabaseStatement[]
+  /** By their slowest run. */
+  slowest: DatabaseStatement[]
+}
+
 export interface TranscodingSettings {
   hwAccel: string
   encoder?: string
