@@ -6,6 +6,7 @@ import (
 	"compress/flate"
 	"encoding/binary"
 	"encoding/json"
+	"github.com/roxy-media/roxy/server/internal/store"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -360,5 +361,39 @@ func TestMusicPlaylistOrderLeavesAHiddenSongInItsPlace(t *testing.T) {
 	w.scanned()
 	if titles, _ := read(); strings.Join(titles, " ") != "Apple Berry Fig Elder" {
 		t.Errorf("after Berry came back: %v, want Apple Berry Fig Elder (Berry behind Apple, where it was)", titles)
+	}
+}
+
+// One profile's playlists hold only so many songs together (the list of them is a look at
+// every entry): past that, adding a song and making a playlist with songs are refused in
+// words that say so, and nothing is half done.
+func TestMusicPlaylistsHoldOnlySoManySongsTogether(t *testing.T) {
+	w := browseWorld(t)
+	id := w.songIDs()
+	var made struct {
+		ID string `json:"id"`
+	}
+	rec := w.do("POST", "/v1/music/playlists", w.aliceTok, map[string]any{"name": "Mine", "trackIds": []string{id["Apple"]}})
+	if err := json.Unmarshal(rec.Body.Bytes(), &made); err != nil || made.ID == "" {
+		t.Fatalf("making the playlist: %d %s", rec.Code, rec.Body.String())
+	}
+	// The profile's playlists are full to the brim with one more.
+	old := store.MaxPlaylistEntriesInAll
+	store.MaxPlaylistEntriesInAll = 3
+	t.Cleanup(func() { store.MaxPlaylistEntriesInAll = old })
+	if rec := w.do("POST", "/v1/music/playlists", w.aliceTok, map[string]any{"name": "Fill", "trackIds": []string{id["Berry"], id["Fig"]}}); rec.Code != 201 {
+		t.Fatalf("the playlist that fills them: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = w.do("POST", "/v1/music/playlists/"+made.ID+"/tracks", w.aliceTok, map[string]any{"trackIds": []string{id["Elder"]}})
+	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "hold together") {
+		t.Errorf("a song past what the profile's playlists hold: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = w.do("POST", "/v1/music/playlists", w.aliceTok, map[string]any{"name": "One More", "trackIds": []string{id["Elder"]}})
+	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "hold together") {
+		t.Errorf("a new playlist with a song, past what they hold: %d %s", rec.Code, rec.Body.String())
+	}
+	var n int
+	if err := w.st.DB().QueryRow(`SELECT COUNT(*) FROM music_playlists WHERE name = 'One More'`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("the playlist that was refused is there: %d, %v", n, err)
 	}
 }
