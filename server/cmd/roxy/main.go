@@ -9,6 +9,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/roxy-media/roxy/server/internal/safefs"
 	"log/slog"
@@ -41,7 +42,10 @@ func main() {
 	// (see ffmpeg/fence.go): before anything else, and it does not come back.
 	ffmpeg.RunFenced()
 	if err := run(os.Args[1:]); err != nil {
-		slog.Error("fatal", "err", err)
+		// (The doctor has said what is wrong itself: its ending says only that it did.)
+		if !errors.Is(err, errUnwell) {
+			slog.Error("fatal", "err", err)
+		}
 		os.Exit(1)
 	}
 }
@@ -60,6 +64,11 @@ func run(args []string) error {
 	cmd := "serve"
 	if len(args) > 0 {
 		cmd = args[0]
+	}
+
+	// A look at a database's health (doctor.go): it needs no ffmpeg and starts no server.
+	if cmd == "doctor" {
+		return doctor(cfg.DBPath(), args[1:], os.Stdout)
 	}
 
 	ff, err := ffmpeg.New(cfg.FFmpegPath, cfg.FFprobePath)

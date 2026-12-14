@@ -254,6 +254,25 @@ export interface DatabaseStatement {
   hist: number[]
 }
 
+/** One thing a check of the database looked at (POST /v1/system/database/check). */
+export interface DatabaseCheck {
+  name: string
+  ok: boolean
+  /** It could not be asked of this database; `detail` says why. */
+  skipped?: boolean
+  /** What was found, or what is wrong. */
+  detail: string
+  ms: number
+}
+
+/** What a check of the database found. `deep`: every index was read against its table too. */
+export interface DatabaseExamination {
+  ok: boolean
+  deep: boolean
+  tookMs: number
+  checks: DatabaseCheck[]
+}
+
 /** What the server's database is doing (GET /v1/system/database, admins). */
 export interface DatabaseInfo {
   /** Since when the figures count (ISO): the server's start. */

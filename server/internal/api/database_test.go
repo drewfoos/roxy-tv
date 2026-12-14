@@ -157,3 +157,81 @@ func TestDatabaseInfoSaysItsReaders(t *testing.T) {
 		t.Fatal("no songs are listed through the read-only connections")
 	}
 }
+
+// The check of the database is the admin's alone, says what it looked at and what it
+// found, and finds what is wrong.
+func TestDatabaseCheckIsTheAdminsAndSaysWhatItFound(t *testing.T) {
+	w := browseWorld(t)
+	startingUp.Wait()
+	for name, tok := range map[string]string{"nobody": "", "a user who is no admin": w.aliceTok, "an API key": w.apiKey} {
+		rec := w.do("POST", "/v1/system/database/check", tok, nil)
+		want := 401
+		if tok == w.aliceTok {
+			want = 403
+		}
+		if rec.Code != want || strings.Contains(rec.Body.String(), "checks") {
+			t.Errorf("%s: %d %s, want %d and nothing of the check", name, rec.Code, rec.Body.String(), want)
+		}
+	}
+	type answer struct {
+		OK     bool    `json:"ok"`
+		Deep   bool    `json:"deep"`
+		TookMs float64 `json:"tookMs"`
+		Checks []struct {
+			Name   string  `json:"name"`
+			OK     bool    `json:"ok"`
+			Detail string  `json:"detail"`
+			Ms     float64 `json:"ms"`
+		} `json:"checks"`
+	}
+	for _, deep := range []bool{false, true} {
+		path := "/v1/system/database/check"
+		if deep {
+			path += "?deep=1"
+		}
+		var got answer
+		rec := w.do("POST", path, w.adminTok, nil)
+		if rec.Code != 200 {
+			t.Fatalf("the admin: %d %s", rec.Code, rec.Body.String())
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if !got.OK || got.Deep != deep || len(got.Checks) != 6 || got.TookMs <= 0 {
+			t.Fatalf("deep %v: %s", deep, rec.Body.String())
+		}
+		for _, c := range got.Checks {
+			if !c.OK || c.Name == "" || c.Detail == "" {
+				t.Errorf("deep %v: %+v", deep, c)
+			}
+		}
+	}
+	// Something wrong is found, and said without what a row holds.
+	if _, err := w.st.DB().Exec(`CREATE INDEX made_by_hand ON music_tracks (title)`); err != nil {
+		t.Fatal(err)
+	}
+	var got answer
+	rec := w.do("POST", "/v1/system/database/check", w.adminTok, nil)
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != 200 {
+		t.Fatalf("%d %s %v", rec.Code, rec.Body.String(), err)
+	}
+	wrong := 0
+	for _, c := range got.Checks {
+		if !c.OK {
+			wrong++
+			if c.Name != "The schema" || !strings.Contains(c.Detail, "made_by_hand") {
+				t.Errorf("found wrong: %+v", c)
+			}
+		}
+	}
+	if got.OK || wrong != 1 {
+		t.Fatalf("an index made by hand: ok %v, %d checks wrong: %s", got.OK, wrong, rec.Body.String())
+	}
+	// One at a time: a second asked for while one runs is refused by name.
+	databaseChecking.Lock()
+	rec = w.do("POST", "/v1/system/database/check", w.adminTok, nil)
+	databaseChecking.Unlock()
+	if rec.Code != 409 || !strings.Contains(rec.Body.String(), `"code":"check_running"`) {
+		t.Fatalf("a second check while one runs: %d %s", rec.Code, rec.Body.String())
+	}
+}

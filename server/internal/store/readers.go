@@ -224,6 +224,17 @@ func readsOnly(q SQL) bool {
 	return true
 }
 
+// forReading is where a long look that only reads is run: on the read-only connections
+// when there are some (so it holds no write back), on the store's one connection
+// otherwise. For what the three statement functions would not send there themselves (a
+// PRAGMA that checks the database).
+func (s *Store) forReading() runner {
+	if r := s.rd; r != nil {
+		return r.db
+	}
+	return s.db
+}
+
 // readerFor is the runner a statement goes to: a read-only connection for a read sent to
 // a store's database that has them, the runner it was given otherwise.
 func readerFor(r runner, q SQL) runner {

@@ -28,8 +28,12 @@ const schemaHeader = "-- The whole schema, as every migration in migrations/ tog
 // their indexes and triggers, in the order of the tables' names. SQLite's own tables
 // and the search index's inner tables (made by the index itself) are left out.
 func (s *Store) SchemaText(ctx context.Context) (string, error) {
+	return schemaTextOf(ctx, s.db)
+}
+
+func schemaTextOf(ctx context.Context, on runner) (string, error) {
 	type object struct{ kind, name, table, sql string }
-	objects, err := all(ctx, s.db, func(r row) (object, error) {
+	objects, err := all(ctx, on, func(r row) (object, error) {
 		var o object
 		return o, r.Scan(&o.kind, &o.name, &o.table, &o.sql)
 	}, `SELECT type, name, tbl_name, sql FROM sqlite_schema

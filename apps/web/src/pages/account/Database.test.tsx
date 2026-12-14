@@ -25,7 +25,7 @@ const answer = (): DatabaseInfo => ({
   slowest: [{ text: 'SELECT <b>bold</b> FROM items WHERE id IN (?…)', count: 2, errors: 0, totalMs: 4100, meanMs: 2050, maxMs: 4000, hist: [0, 0, 0, 0, 0, 0, 1, 1] }],
 })
 
-const api = vi.hoisted(() => ({ database: vi.fn() }))
+const api = vi.hoisted(() => ({ database: vi.fn(), databaseCheck: vi.fn() }))
 vi.mock('../../api/client', () => ({ api, ApiError: class extends Error {} }))
 
 import { clearAsyncCache } from '../../hooks/useAsync'
@@ -140,6 +140,62 @@ describe('Database (admin)', () => {
     expect(facts).toContain('ConnectionsOne, shared by everything')
     expect(facts).toContain('Waited for a connection1,200 times')
     expect(facts).not.toContain('Write-ahead log emptied')
+  })
+
+  it('checks the database when asked, and says what was found', async () => {
+    const fine = {
+      ok: true,
+      deep: false,
+      tookMs: 240,
+      checks: [
+        { name: "The database's pages", ok: true, detail: 'every page read, nothing wrong', ms: 115 },
+        { name: 'The schema', ok: true, detail: 'what the migrations make', ms: 1.2 },
+        { name: 'Another', ok: true, skipped: true, detail: 'not looked at: it cannot be here', ms: 0 },
+      ],
+    }
+    api.databaseCheck.mockImplementation(async () => fine)
+    await open()
+    // Nothing is looked at until it is asked for.
+    expect(api.databaseCheck).not.toHaveBeenCalled()
+    expect(host.querySelector('.dbq--checks')).toBeNull()
+    const press = async (label: string) => {
+      const button = Array.from(host.querySelectorAll('button')).find((b) => b.textContent === label)
+      expect(button, label).toBeTruthy()
+      await act(async () => button!.click())
+      await act(async () => {})
+    }
+    await press('Check now')
+    expect(api.databaseCheck).toHaveBeenLastCalledWith(false)
+    const notices = () => Array.from(host.querySelectorAll('.notice')).map((n) => n.textContent ?? '')
+    expect(notices()).toContain('Nothing is wrong. Looked at in 240 ms.')
+    let found = Array.from(host.querySelectorAll('.dbq--checks .dbq__row')).map((r) => r.textContent ?? '')
+    expect(found).toEqual(["The database's pagesFine115 msevery page read, nothing wrong", 'The schemaFine1.2 mswhat the migrations make', 'AnotherNot looked at0 msnot looked at: it cannot be here'])
+    expect(host.querySelector('.dbq--checks .dbq__warn')).toBeNull()
+
+    // Every index too; and something wrong is said as wrong, with what it is.
+    api.databaseCheck.mockImplementation(async () => ({
+      ok: false,
+      deep: true,
+      tookMs: 900,
+      checks: [fine.checks[0], { name: 'The schema', ok: false, detail: 'differs from what the migrations make, first at line 12: <b>made_by_hand</b>', ms: 2 }],
+    }))
+    await press('Check every index too')
+    expect(api.databaseCheck).toHaveBeenLastCalledWith(true)
+    expect(notices().some((n) => n.startsWith('One thing is wrong.'))).toBe(true)
+    expect(notices()).not.toContain('Nothing is wrong. Looked at in 240 ms.')
+    found = Array.from(host.querySelectorAll('.dbq--checks .dbq__row')).map((r) => r.textContent ?? '')
+    expect(found[1]).toBe('The schemaWrong2.0 msdiffers from what the migrations make, first at line 12: <b>made_by_hand</b>')
+    expect(host.querySelector('.dbq--checks .dbq__warn')?.textContent).toBe('Wrong')
+    // (What was found is shown as text, never as markup.)
+    expect(host.querySelector('.dbq--checks b:not(.dbq__figures b)')).toBeNull()
+
+    // A check that could not be made says so, and what was shown before is gone.
+    api.databaseCheck.mockImplementation(async () => {
+      throw new Error('A check of the database is already running.')
+    })
+    await press('Check now')
+    expect(notices()).toContain('A check of the database is already running.')
+    expect(host.querySelector('.dbq--checks')).toBeNull()
   })
 
   it('asks again while it is in view', async () => {
