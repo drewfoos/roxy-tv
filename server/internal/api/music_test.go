@@ -66,7 +66,7 @@ func newMusicWorld(t *testing.T) *musicWorld {
 		"echo \"$out\" >> \"$(dirname \"$0\")/ffmpeg.calls\"\n"+
 		"if [ $loud = 1 ]; then [ -f \"$f.loud\" ] || exit 1; cat \"$f.loud\" >&2; exit 0; fi\n"+
 		"# A song's shape: prints <file>.wave (the levels of its stretches).\n"+
-		"if [ $wave = 1 ]; then [ -f \"$f.slowwave\" ] && sleep 2; [ -f \"$f.wave\" ] || exit 1; cat \"$f.wave\"; exit 0; fi\n"+
+		"if [ $wave = 1 ]; then echo \"$f\" >> \"$(dirname \"$0\")/ffmpeg.waves\"; [ -f \"$f.slowwave\" ] && sleep 2; [ -f \"$f.wave\" ] || exit 1; cat \"$f.wave\"; exit 0; fi\n"+
 		"# Asked about itself (-filters, -encoders: no input): it says nothing, and writes nothing.\n"+
 		"[ -n \"$f\" ] || exit 0\n"+
 		"case \"$out\" in /*) [ -f \"$f.noconvert\" ] && exit 1; while [ -f \"$f.hold\" ]; do sleep 0.02; done; printf 'converted %s' \"$f\" > \"$out\"; exit 0;; esac\n"+

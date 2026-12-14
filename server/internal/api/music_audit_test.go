@@ -706,8 +706,9 @@ func TestMusicWaveformNotNowIsNotNoShape(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// (Readings for a shape alone: the server also measures the songs' loudness meanwhile.)
 	runs := func() int {
-		b, _ := os.ReadFile(filepath.Join(filepath.Dir(w.root), "ffmpeg.calls"))
+		b, _ := os.ReadFile(filepath.Join(filepath.Dir(w.root), "ffmpeg.waves"))
 		return strings.Count(string(b), "\n")
 	}
 	path := "/v1/music/tracks/" + id["Apple"] + "/waveform"
@@ -736,9 +737,16 @@ func TestMusicConvertedCopyGoesByTheFileAsItIs(t *testing.T) {
 	id := w.songIDs()
 	song := filepath.Join(w.root, "Ann", "Red", "01 - Apple.mp3")
 	path := "/v1/music/tracks/" + id["Apple"] + "/stream?format=opus"
-	runs := func() int {
+	// (Conversions alone, which are the runs that write a file: the server also measures
+	// the songs' loudness meanwhile, and each of those is a run too.)
+	runs := func() (n int) {
 		b, _ := os.ReadFile(filepath.Join(filepath.Dir(w.root), "ffmpeg.calls"))
-		return strings.Count(string(b), "\n")
+		for _, out := range strings.Split(string(b), "\n") {
+			if strings.HasPrefix(out, "/") {
+				n++
+			}
+		}
+		return n
 	}
 	first := w.do("GET", path, w.aliceTok, nil)
 	etag := first.Header().Get("ETag")
