@@ -205,3 +205,67 @@ func TestAFileOfAnotherSizeIsMeasuredAgain(t *testing.T) {
 		t.Errorf("the same file saved again: %d songs to measure, want none", len(left))
 	}
 }
+
+// How many songs a list has is counted over the songs: no album, artist or mark is
+// looked up for each of them to say so (it was, for every list).
+func TestSongsAreCountedOverTheSongsAlone(t *testing.T) {
+	st, _, ctx := openTest(t)
+	plan := func(marks bool, args ...any) string {
+		t.Helper()
+		rows, err := st.DB().QueryContext(ctx, `EXPLAIN QUERY PLAN SELECT COUNT(*)`+musicTrackCountFrom(marks)+` WHERE t.missing_since IS NULL`, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var out string
+		for rows.Next() {
+			var id, parent, unused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+				t.Fatal(err)
+			}
+			out += detail + "; "
+		}
+		return out
+	}
+	for _, table := range []string{"music_albums", "music_artists", "music_user_data", " al ", " ar ", " u "} {
+		if p := plan(false); strings.Contains(p, table) {
+			t.Errorf("counting the songs of a list looks into %s: %s", strings.TrimSpace(table), p)
+		}
+	}
+	// A list chosen by the profile's marks is counted with them.
+	if p := plan(true, "scope"); !strings.Contains(p, "music_user_data") && !strings.Contains(p, " u ") {
+		t.Errorf("counting the liked songs does not look at the marks: %s", p)
+	}
+
+	// And the numbers are the lists' own.
+	musicRows(t, st, ctx, 5, 1)
+	u := &model.User{ID: "u", Name: "u"}
+	if err := st.CreateUser(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	p, err := st.CreateProfile(ctx, u.ID, "p", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetMusicFavorite(ctx, p.ID, "track", "t00002", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB().ExecContext(ctx, `UPDATE music_tracks SET missing_since = 'now' WHERE id = 't00005'`); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		q    MusicTrackQuery
+		want int
+	}{
+		"every song that is there": {MusicTrackQuery{}, 4},
+		"a page of them":           {MusicTrackQuery{Limit: 2}, 4},
+		"the liked ones":           {MusicTrackQuery{Favorite: true}, 1},
+		"the played ones":          {MusicTrackQuery{Played: true}, 0},
+	} {
+		_, total, err := st.ListMusicTracks(ctx, p.ID, c.q)
+		if err != nil || total != c.want {
+			t.Errorf("%s: %d in all (%v), want %d", name, total, err, c.want)
+		}
+	}
+}

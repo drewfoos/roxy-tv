@@ -727,6 +727,18 @@ const musicTrackFrom = ` FROM music_tracks t
 	LEFT JOIN music_artists ar ON ar.id = t.artist_id
 	LEFT JOIN music_user_data u ON u.scope_id = ? AND u.kind = 'track' AND u.ref_id = t.id`
 
+// musicTrackCountFrom is what the songs of a list are counted over: the songs alone, and
+// the profile's marks only when the list is chosen by them (liked, played). A list's
+// columns come from four tables, and its count was made over all four: the database
+// looked up an album, an artist and a mark for every song only to say how many songs
+// there were (a quarter of a second in a library of a hundred thousand, at every list).
+func musicTrackCountFrom(marks bool) string {
+	if marks {
+		return ` FROM music_tracks t LEFT JOIN music_user_data u ON u.scope_id = ? AND u.kind = 'track' AND u.ref_id = t.id`
+	}
+	return ` FROM music_tracks t`
+}
+
 func scanMusicTrack(rows interface{ Scan(...any) error }) (model.MusicTrack, error) {
 	var t model.MusicTrack
 	var gt, ga, loud, peak, albumLoud, albumPeak sql.NullFloat64
@@ -817,7 +829,11 @@ func (s *Store) ListMusicTracks(ctx context.Context, scope string, q MusicTrackQ
 	cond := ` WHERE ` + strings.Join(where, ` AND `)
 
 	var total int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*)`+musicTrackFrom+cond, args...).Scan(&total); err != nil {
+	countFrom, countArgs := musicTrackCountFrom(q.Favorite || q.Played || q.Sort == "recent"), args
+	if !(q.Favorite || q.Played || q.Sort == "recent") {
+		countArgs = args[1:] // (the first is the profile, for the marks that are not asked about)
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*)`+countFrom+cond, countArgs...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	var order string
