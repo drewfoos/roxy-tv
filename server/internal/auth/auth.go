@@ -200,6 +200,9 @@ func (s *Service) ResolveFrom(ctx context.Context, token, ip string) (*model.Pri
 			return nil, nil
 		}
 		s.noteSeen(ctx, d.ID, ip)
+		if s.who.looked != nil {
+			s.who.looked()
+		}
 		s.who.put(key, gen, known{device: *d, user: *u})
 		return &model.Principal{UserID: u.ID, User: u, DeviceID: d.ID, IsAdmin: u.IsAdmin, Token: token}, nil
 	}
