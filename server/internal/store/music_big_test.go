@@ -17,6 +17,12 @@ import (
 func bigMusic(t *testing.T, songs, lists, entries int) (*Store, context.Context, []string) {
 	t.Helper()
 	st, _, ctx := openTest(t)
+	return st, ctx, bigMusicInto(t, st, ctx, songs, lists, entries)
+}
+
+// bigMusicInto is bigMusic's library put into st (the mixed load fills a file it keeps).
+func bigMusicInto(t *testing.T, st *Store, ctx context.Context, songs, lists, entries int) []string {
+	t.Helper()
 	tx, err := st.DB().BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -115,7 +121,7 @@ func bigMusic(t *testing.T, songs, lists, entries int) (*Store, context.Context,
 	if _, err := st.DB().ExecContext(ctx, `ANALYZE`); err != nil {
 		t.Fatal(err)
 	}
-	return st, ctx, ids
+	return ids
 }
 
 // TestBigMusicLibrary says how long the music pages' questions take in a library of a

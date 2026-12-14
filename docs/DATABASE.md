@@ -197,6 +197,15 @@ Measured under a mixed load at 100,000 songs: reads p95 381 to 73 ms, writes p95
   Its ceilings are today's figures; a route that got dearer fails it.
 - A made-up library of 100,000 songs, each list timed:
   `ROXY_BIG_MUSIC=1 go test ./internal/store -run BigMusicLibrary -v`.
+- The video pages at 29,000 items, each question timed and its statements counted:
+  `ROXY_BIG_VIDEO=1 go test ./internal/store -run BigVideoLibrary -v`.
+- **The mixed load**: many callers at once on 100,000 songs (8 browsing clients, two
+  players, favourites, a scan saving 200 songs a second, a loudness pass), with the
+  percentiles of every kind of request, the waits for the connection and the costliest
+  statements: `ROXY_MIXED=1 go test ./internal/store -run MixedWorkload -v -timeout 60m`
+  (the file's header lists its settings). Run it before and after any change to this
+  layer, on the same machine in the same hour: its figures compare, they are not
+  absolute.
 - The baseline figures of the study are in `docs/research/database-2026-12/PROPOSAL.md`,
   section 5.
 
