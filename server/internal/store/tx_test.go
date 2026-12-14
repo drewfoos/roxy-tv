@@ -270,3 +270,42 @@ func BenchmarkOneRow(b *testing.B) {
 		}
 	})
 }
+
+// The older form of a transaction (begin, a deferred Rollback, Commit) refuses a
+// statement sent to the database from inside it just the same.
+func TestAnOlderTransactionRefusesAStatementOutsideIt(t *testing.T) {
+	st, _, ctx := openTest(t)
+	done := make(chan error, 1)
+	go func() {
+		txCtx, tx, err := st.begin(ctx)
+		if err != nil {
+			done <- err
+			return
+		}
+		defer tx.Rollback()
+		if _, err := execSQL(txCtx, st.db, `DELETE FROM settings`); !errors.Is(err, errOutsideTx) {
+			done <- fmt.Errorf("a statement on the database inside the transaction: %v", err)
+			return
+		}
+		if _, _, err := st.begin(txCtx); err == nil {
+			done <- errors.New("a transaction inside a transaction went through")
+			return
+		}
+		if _, err := execSQL(txCtx, tx, `INSERT INTO settings (key, value, updated_at) VALUES ('tx.old', '1', 'now')`); err != nil {
+			done <- err
+			return
+		}
+		done <- tx.Commit()
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a statement on the database from inside a transaction is still waiting for the connection")
+	}
+	if n := settingsCount(t, ctx, st.db); n != 1 {
+		t.Fatalf("%d rows after the transaction, want the 1 it wrote", n)
+	}
+}
