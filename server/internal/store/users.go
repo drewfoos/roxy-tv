@@ -37,15 +37,9 @@ const userCols = `id, name, password_hash, is_admin, is_disabled, created_at, ro
 
 func scanUser(sc interface{ Scan(...any) error }) (*model.User, error) {
 	var u model.User
-	var hash sql.NullString
-	var admin, disabled int
-	var created string
-	if err := sc.Scan(&u.ID, &u.Name, &hash, &admin, &disabled, &created, &u.Role); err != nil {
+	if err := sc.Scan(&u.ID, &u.Name, text(&u.PasswordHash), flag(&u.IsAdmin), flag(&u.IsDisabled), timeOf(&u.CreatedAt), &u.Role); err != nil {
 		return nil, err
 	}
-	u.PasswordHash = hash.String
-	u.IsAdmin, u.IsDisabled = admin == 1, disabled == 1
-	u.CreatedAt = ParseTime(created)
 	return &u, nil
 }
 
@@ -86,35 +80,22 @@ func (s *Store) CreateDevice(ctx context.Context, d *model.Device) error {
 }
 
 func (s *Store) GetDeviceByTokenHash(ctx context.Context, hash string) (*model.Device, error) {
-	var d model.Device
-	var name, client, ver, devID, seen sql.NullString
-	var created string
-	err := queryRowSQL(ctx, s.db, `SELECT id, user_id, name, client, client_version, device_id, token_hash, last_seen, created_at FROM devices WHERE token_hash = ?`, hash).
-		Scan(&d.ID, &d.UserID, &name, &client, &ver, &devID, &d.TokenHash, &seen, &created)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
+	d, found, err := one(ctx, s.db, func(r row) (d model.Device, err error) {
+		return d, r.Scan(&d.ID, &d.UserID, text(&d.Name), text(&d.Client), text(&d.ClientVersion), text(&d.DeviceID), &d.TokenHash,
+			timeOf(&d.LastSeen), timeOf(&d.CreatedAt))
+	}, `SELECT id, user_id, name, client, client_version, device_id, token_hash, last_seen, created_at FROM devices WHERE token_hash = ?`, hash)
+	if err != nil || !found {
 		return nil, err
 	}
-	d.Name, d.Client, d.ClientVersion, d.DeviceID = name.String, client.String, ver.String, devID.String
-	d.LastSeen, d.CreatedAt = ParseTime(seen.String), ParseTime(created)
 	return &d, nil
 }
 
 // deviceCols are a device's columns as scanDevice reads them (the token's hash left out).
 const deviceCols = `id, user_id, name, client, client_version, device_id, last_seen, created_at, last_ip`
 
-func scanDevice(r row) (model.Device, error) {
-	var d model.Device
-	var name, client, ver, devID, seen, ip sql.NullString
-	var created string
-	if err := r.Scan(&d.ID, &d.UserID, &name, &client, &ver, &devID, &seen, &created, &ip); err != nil {
-		return d, err
-	}
-	d.Name, d.Client, d.ClientVersion, d.DeviceID, d.LastIP = name.String, client.String, ver.String, devID.String, ip.String
-	d.LastSeen, d.CreatedAt = ParseTime(seen.String), ParseTime(created)
-	return d, nil
+func scanDevice(r row) (d model.Device, err error) {
+	return d, r.Scan(&d.ID, &d.UserID, text(&d.Name), text(&d.Client), text(&d.ClientVersion), text(&d.DeviceID),
+		timeOf(&d.LastSeen), timeOf(&d.CreatedAt), text(&d.LastIP))
 }
 
 // GetDevice: one signed-in device by its id, or nil.
@@ -193,14 +174,8 @@ func (s *Store) GetAPIKeyByHash(ctx context.Context, hash string) (*model.APIKey
 }
 
 func (s *Store) ListAPIKeys(ctx context.Context) ([]model.APIKey, error) {
-	return all(ctx, s.db, func(r row) (model.APIKey, error) {
-		var k model.APIKey
-		var created string
-		if err := r.Scan(&k.ID, &k.Name, &k.TokenHash, &created); err != nil {
-			return k, err
-		}
-		k.CreatedAt = ParseTime(created)
-		return k, nil
+	return all(ctx, s.db, func(r row) (k model.APIKey, err error) {
+		return k, r.Scan(&k.ID, &k.Name, &k.TokenHash, timeOf(&k.CreatedAt))
 	}, `SELECT id, name, token_hash, created_at FROM api_keys ORDER BY created_at`)
 }
 
