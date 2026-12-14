@@ -57,6 +57,11 @@ type Report struct {
 	// Paused is nil when the player does not say (older apps): the session then counts as
 	// playing while its reports keep coming.
 	Paused *bool
+	// Player and Seq put a music player's reports in the order it made them: which player
+	// of the device says so (a browser tab has its own), and a number that grows with each
+	// of its reports. "" and 0 when the player does not say.
+	Player string
+	Seq    int64
 }
 
 // Stream is one way the server is sending an item to a device.
@@ -104,19 +109,32 @@ type Session struct {
 
 type session struct {
 	Session
-	saidPaused bool // the last report carried Paused
+	saidPaused bool   // the last report carried Paused
+	player     string // the player that reported last (music), and
+	seq        int64  // the number of that report
 }
+
+// stopMark is the number of the report in which a music player said it had stopped, and
+// when that came.
+type stopMark struct {
+	seq  int64
+	seen time.Time
+}
+
+// stopsKept is how long a player's stop is remembered against its late reports.
+const stopsKept = 10 * time.Minute
 
 // Board holds the sessions and streams.
 type Board struct {
 	mu       sync.Mutex
 	sessions map[string]*session // by device and kind (sessionKey)
 	streams  map[string]*Stream  // by device + item
+	stopped  map[string]stopMark // by device and player: its last "stopped" (music)
 	now      func() time.Time
 }
 
 func New() *Board {
-	return &Board{sessions: map[string]*session{}, streams: map[string]*Stream{}, now: time.Now}
+	return &Board{sessions: map[string]*session{}, streams: map[string]*Stream{}, stopped: map[string]stopMark{}, now: time.Now}
 }
 
 func streamKey(deviceID, itemID string) string { return deviceID + "\x00" + itemID }
@@ -145,6 +163,19 @@ func (b *Board) Report(deviceID string, r Report) {
 	now := b.now()
 	key := sessionKey(deviceID, r.Music)
 	s := b.sessions[key]
+	// A music player's reports are taken in the order it made them, not the order they
+	// came in. A page that closes sends "stopped" while its last report is still on its
+	// way: when that one came second the song was back on the page of what is playing,
+	// for minutes; and the last report of one song overtaking the first of the next
+	// showed the song before.
+	if r.Music && r.Seq > 0 {
+		if m, ok := b.stopped[deviceID+"\x00"+r.Player]; ok && r.Seq <= m.seq && now.Sub(m.seen) < stopsKept {
+			return
+		}
+		if s != nil && s.player == r.Player && s.seq > r.Seq {
+			return
+		}
+	}
 	if s == nil || s.ItemID != r.ItemID || b.gone(s, now) {
 		s = &session{Session: Session{Music: r.Music, DeviceID: deviceID, ItemID: r.ItemID, StartedAt: now}}
 		b.sessions[key] = s
@@ -169,6 +200,7 @@ func (b *Board) Report(deviceID string, r Report) {
 	s.ReportedAt = now
 	s.saidPaused = r.Paused != nil
 	s.Paused = r.Paused != nil && *r.Paused
+	s.player, s.seq = r.Player, r.Seq
 }
 
 // SetState records that a player paused or went on, when it has no new position to give.
@@ -207,13 +239,37 @@ func (b *Board) Stop(deviceID, itemID string) {
 }
 
 // StopMusic ends whatever a device listens to (its queue was emptied, its page closed).
-func (b *Board) StopMusic(deviceID string) {
+// player and seq are the Report's: a stop that names its player ends only what that
+// player plays (with two tabs of one browser, one tab's stop took the other's song off
+// the page of what is playing until its next report), and one made before that player's
+// last report is the older word and ends nothing.
+func (b *Board) StopMusic(deviceID, player string, seq int64) {
 	if b == nil {
 		return
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	delete(b.sessions, sessionKey(deviceID, true))
+	now := b.now()
+	if seq > 0 {
+		for k, m := range b.stopped {
+			if now.Sub(m.seen) >= stopsKept {
+				delete(b.stopped, k)
+			}
+		}
+		if m, ok := b.stopped[deviceID+"\x00"+player]; !ok || seq > m.seq {
+			b.stopped[deviceID+"\x00"+player] = stopMark{seq: seq, seen: now}
+		}
+	}
+	key := sessionKey(deviceID, true)
+	if s := b.sessions[key]; s != nil {
+		if player != "" && s.player != "" && s.player != player {
+			return
+		}
+		if seq > 0 && s.player == player && s.seq > seq {
+			return
+		}
+	}
+	delete(b.sessions, key)
 }
 
 // Forget drops everything about a device (it was signed out).

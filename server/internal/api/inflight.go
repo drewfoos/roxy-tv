@@ -94,7 +94,7 @@ func (u *underWay) middleware(next http.Handler) http.Handler {
 		if full() {
 			u.mu.Unlock()
 			w.Header().Set("Retry-After", "1")
-			writeError(w, http.StatusTooManyRequests, "too many requests at once; wait for some to finish")
+			writeErrorCode(w, http.StatusTooManyRequests, "too_many_at_once", "too many requests at once; wait for some to finish")
 			return
 		}
 		u.n[who]++

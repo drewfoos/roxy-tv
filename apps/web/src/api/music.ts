@@ -321,6 +321,16 @@ export async function wholeList<T>(page: (offset: number, seed?: number) => Prom
  */
 export const pageState = (r: { version?: number; shape?: number }): number | undefined => r.shape ?? r.version
 
+/**
+ * This page's player, by a name of its own, and how many reports it has made. The server
+ * takes a player's reports in the order they were made, and a stop as that player's
+ * alone: the last report of a closing page can arrive after its "stopped" (the song was
+ * back on the page of what is playing, for minutes), and with two tabs open one tab's
+ * stop took the other's song off that page.
+ */
+const thisPlayer = Math.random().toString(36).slice(2, 12) + Date.now().toString(36)
+let reports = 0
+
 /** How many ids one request names (see tracksByIds). */
 export const IDS_AT_ONCE = 150
 
@@ -377,7 +387,7 @@ export const music = {
    * `last`: sent as the page closes, so it may have to outlive the page.
    */
   playing: (trackId: string | null, state: 'playing' | 'paused' | 'stopped', positionMs = 0, last = false) =>
-    (last && call.postLast ? call.postLast : call.post)<void>('/v1/music/playing', trackId ? { trackId, state, positionMs } : { state }),
+    (last && call.postLast ? call.postLast : call.post)<void>('/v1/music/playing', { ...(trackId ? { trackId, state, positionMs } : { state }), player: thisPlayer, seq: ++reports }),
   played: (id: string, at: number) => post<{ playCount: number; counted: boolean }>('/v1/music/tracks/' + encodeURIComponent(id) + '/played', { at }),
   /** The audio file itself, or (with a format) converted: the browser asks for it with its cookie. */
   streamUrl: (id: string, convert?: { format: string; bitrate?: number }) =>

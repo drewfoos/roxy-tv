@@ -204,7 +204,7 @@ func (s *Store) CreateMusicPlaylist(ctx context.Context, scope, name string, tra
 	if _, err := tx.ExecContext(ctx, `INSERT INTO music_playlists (id, scope_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`, id, scope, name, now, now); err != nil {
 		return nil, err
 	}
-	if _, err := appendPlaylistTracks(ctx, tx, id, trackIDs, now); err != nil {
+	if _, _, err := appendPlaylistTracks(ctx, tx, id, trackIDs, now); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -213,15 +213,18 @@ func (s *Store) CreateMusicPlaylist(ctx context.Context, scope, name string, tra
 	return s.GetMusicPlaylist(ctx, scope, id)
 }
 
-// appendPlaylistTracks adds songs at the end of a playlist and says how many went in.
-func appendPlaylistTracks(ctx context.Context, tx *sql.Tx, playlistID string, trackIDs []string, now string) (int, error) {
+// appendPlaylistTracks adds songs at the end of a playlist and says how many went in, and
+// from which place on.
+func appendPlaylistTracks(ctx context.Context, tx *sql.Tx, playlistID string, trackIDs []string, now string) (from, added int, err error) {
 	if len(trackIDs) == 0 {
-		return 0, nil
+		return 0, 0, nil
 	}
+	fail := func(err error) (int, int, error) { return 0, 0, err }
 	var next, have int
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(position), -1) + 1, COUNT(*) FROM music_playlist_tracks WHERE playlist_id = ?`, playlistID).Scan(&next, &have); err != nil {
-		return 0, err
+		return fail(err)
 	}
+	first := next
 	// A few statements for the whole list, not two for each song: the database has one
 	// connection, and ten thousand songs added one at a time held it for a fifth of a
 	// second while every other request waited.
@@ -237,19 +240,19 @@ func appendPlaylistTracks(ctx context.Context, tx *sql.Tx, playlistID string, tr
 		// nor taken out until the file came back.)
 		rows, err := tx.QueryContext(ctx, `SELECT id FROM music_tracks WHERE missing_since IS NULL AND id IN (?`+strings.Repeat(",?", len(part)-1)+`)`, args...)
 		if err != nil {
-			return 0, err
+			return fail(err)
 		}
 		for rows.Next() {
 			var id string
 			if err := rows.Scan(&id); err != nil {
 				rows.Close()
-				return 0, err
+				return fail(err)
 			}
 			songs[id] = true
 		}
 		if err := rows.Err(); err != nil {
 			rows.Close()
-			return 0, err
+			return fail(err)
 		}
 		rows.Close()
 	}
@@ -260,17 +263,17 @@ func appendPlaylistTracks(ctx context.Context, tx *sql.Tx, playlistID string, tr
 		}
 	}
 	if have+len(add) > MaxPlaylistEntries {
-		return 0, ErrPlaylistFull
+		return fail(ErrPlaylistFull)
 	}
 	// ... and the profile's playlists together only so many.
 	if len(add) > 0 {
 		var inAll int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM music_playlists p CROSS JOIN music_playlist_tracks e ON e.playlist_id = p.id
 			WHERE p.scope_id = (SELECT scope_id FROM music_playlists WHERE id = ?)`, playlistID).Scan(&inAll); err != nil {
-			return 0, err
+			return fail(err)
 		}
 		if inAll+len(add) > MaxPlaylistEntriesInAll {
-			return 0, ErrTooManyPlaylistEntries
+			return fail(ErrTooManyPlaylistEntries)
 		}
 	}
 	const rowsAtOnce = 200
@@ -282,10 +285,10 @@ func appendPlaylistTracks(ctx context.Context, tx *sql.Tx, playlistID string, tr
 			next++
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO music_playlist_tracks (playlist_id, track_id, position, added_at) VALUES (?, ?, ?, ?)`+strings.Repeat(", (?, ?, ?, ?)", len(part)-1), args...); err != nil {
-			return 0, err
+			return fail(err)
 		}
 	}
-	return len(add), nil
+	return first, len(add), nil
 }
 
 // ownPlaylist begins a change to a profile's playlist: a transaction, once the playlist
@@ -337,20 +340,45 @@ func (s *Store) DeleteMusicPlaylist(ctx context.Context, scope, id string) (bool
 // went in (ids that are not songs are left out). ok is false when the profile has no
 // playlist with this id.
 func (s *Store) AddToMusicPlaylist(ctx context.Context, scope, id string, trackIDs []string) (added int, ok bool, err error) {
+	places, ok, err := s.AddToMusicPlaylistPlaces(ctx, scope, id, trackIDs)
+	return len(places), ok, err
+}
+
+// AddToMusicPlaylistPlaces is AddToMusicPlaylist that says where each song went: the new
+// entries, in order. (A client learned its new entries' ids only by reading the whole
+// playlist again, and adding songs none of which was there was a silent success.)
+func (s *Store) AddToMusicPlaylistPlaces(ctx context.Context, scope, id string, trackIDs []string) (places []model.PlaylistPlace, ok bool, err error) {
 	tx, ok, err := s.ownPlaylist(ctx, scope, id)
 	if err != nil || !ok {
-		return 0, ok, err
+		return nil, ok, err
 	}
 	defer tx.Rollback()
-	if added, err = appendPlaylistTracks(ctx, tx, id, trackIDs, Now()); err != nil {
-		return 0, true, err
+	from, added, err := appendPlaylistTracks(ctx, tx, id, trackIDs, Now())
+	if err != nil {
+		return nil, true, err
 	}
+	places = []model.PlaylistPlace{}
 	if added > 0 {
 		if err := touchPlaylist(ctx, tx, id); err != nil {
-			return 0, true, err
+			return nil, true, err
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT id, track_id FROM music_playlist_tracks WHERE playlist_id = ? AND position >= ? ORDER BY position, id`, id, from)
+		if err != nil {
+			return nil, true, err
+		}
+		for rows.Next() {
+			var p model.PlaylistPlace
+			if err := rows.Scan(&p.EntryID, &p.TrackID); err != nil {
+				rows.Close()
+				return nil, true, err
+			}
+			places = append(places, p)
+		}
+		if err := endRows(rows); err != nil {
+			return nil, true, err
 		}
 	}
-	return added, true, tx.Commit()
+	return places, true, tx.Commit()
 }
 
 // RemoveFromMusicPlaylist takes entries out of a profile's playlist (entries that are
@@ -497,15 +525,25 @@ func (s *Store) MusicPlaylistProfile(ctx context.Context, userID, id string) (st
 // MusicPlaylistEntries lists a profile's playlist in its order: the songs whose files
 // are there, each with its entry id. Nil when the profile has no playlist with this id.
 func (s *Store) MusicPlaylistEntries(ctx context.Context, scope, id string) ([]model.PlaylistEntry, error) {
+	return s.MusicPlaylistPage(ctx, scope, id, 0, 0)
+}
+
+// MusicPlaylistPage is MusicPlaylistEntries a page at a time: limit entries from offset
+// (limit 0: all of them).
+func (s *Store) MusicPlaylistPage(ctx context.Context, scope, id string, limit, offset int) ([]model.PlaylistEntry, error) {
 	// (Is it this profile's: asked as such. The whole playlist was read for it, its songs
 	// counted, their lengths added up and its cover found, to be thrown away.)
 	var there int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM music_playlists WHERE id = ? AND scope_id = ?`, id, scope).Scan(&there); err != nil || there == 0 {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT e.id, `+musicTrackCols+musicTrackFrom+`
+	query, args := `SELECT e.id, `+musicTrackCols+musicTrackFrom+`
 		JOIN music_playlist_tracks e ON e.track_id = t.id
-		WHERE e.playlist_id = ? AND t.missing_since IS NULL ORDER BY e.position, e.id`, scope, id)
+		WHERE e.playlist_id = ? AND t.missing_since IS NULL ORDER BY e.position, e.id`, []any{scope, id}
+	if limit > 0 {
+		query, args = query+` LIMIT ? OFFSET ?`, append(args, limit, max(offset, 0))
+	}
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

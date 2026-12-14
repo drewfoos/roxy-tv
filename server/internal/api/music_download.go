@@ -242,7 +242,7 @@ func (s *Server) zipSlot(w http.ResponseWriter, r *http.Request, p *model.Princi
 	release, ok = s.zips.take(who)
 	if !ok {
 		w.Header().Set("Retry-After", "30")
-		writeError(w, http.StatusTooManyRequests, "too many downloads are under way; try again when one has finished")
+		writeErrorCode(w, http.StatusTooManyRequests, "downloads_busy", "too many downloads are under way; try again when one has finished")
 	}
 	return release, ok
 }

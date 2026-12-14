@@ -134,6 +134,7 @@ be in a playlist more than once; removing and ordering go by `entryId`, never by
 | GET | `/v1/music` | `{counts: {tracks, albums, artists}, scanning, version, shape, marks, recentlyAdded, recentlyPlayed, mostPlayed}`. `version`, `shape` and `marks` are the counters of "Keeping what was read" below. `counts.tracks` is 0 on a server with no music: a client then shows no Music section (the three lists are there then too, empty). `recentlyAdded` is a list of `{album}` or `{track}` (an album that came in is one entry, not one per song); the other two are tracks. |
 | GET | `/v1/music/version` | `{version, shape, marks, scanning}`: the library's two counters and the caller's profile's (see "Keeping what was read"). |
 | GET | `/v1/music/tracks` | `{total, tracks, version, shape}`. `sort`: `title` (default), `artist`, `album` (by album, then disc and track), `added`, `plays`, `recent` (last played; only played songs), `favorited`, `duration`, `year`, `random`. Filters: `q`, `artist` (everything the artist is credited on), `album`, `genre`, `yearFrom`, `yearTo`, `favorite=1`, `played=1`, `ids=a,b` (those songs, in that order when no sort is given; a song that is not there is simply not in the answer, an id named twice comes once, `ids=` with no id in it lists nothing; more ids than a page holds is 400). `limit`, `offset` (see "Pages"). |
+| POST | `/v1/music/tracks/lookup` | body `{ids: [...]}` -> `{total, tracks, version, shape}`: the songs of these ids that are there, in the order asked (what `ids=` answers), for a client whose ids do not fit an address: a thousand ids are 37 KB of one, and a proxy in front of the server may take 8. At most 1000 ids (400 `too_many_ids` past that); none is no songs. |
 | GET | `/v1/music/tracks/{id}` | a track |
 | GET | `/v1/music/artists` | `{total, artists, version, shape}`: the artists who lead at least one song. `guests=1` adds those who only appear on others' songs. `sort`: `name` (default), `plays`, `recent`, `tracks`, `albums`, `favorited`, `random`. `q`, `genre` (credited on a song of it), `favorite=1`, `limit`, `offset`. |
 | GET | `/v1/music/artists/{id}` | `{artist, tracks, albums}`: the songs the artist is credited on (most played first, then last played, then by title) and their albums, newest first. One who leads no song and only is an album's artist ("Various Artists") has their albums listed, those of one song too. A page of each at most: when `tracks` came full, `/v1/music/tracks?artist=<id>&sort=plays` reads on. |
@@ -156,8 +157,10 @@ the library does not change between the pages).
 
 **Random.** `sort=random` is an order with no meaning that is the same every time it is
 asked for with the same `seed` (a whole number), so it can be read in pages. Without a
-seed one is drawn; the answer names it (`seed`) for the next page. It is not a shuffle to
-gamble on: it is made from the ids.
+seed one is drawn; the answer names it (`seed`) for the next page. A seed is a number of
+at most 53 bits, which every client can hold as a JSON number: a larger one is cut to
+that, and the answer says the seed that was used. It is not a shuffle to gamble on: it
+is made from the ids.
 
 **Years.** `yearFrom` and `yearTo` bound the year (either or both). A song or an album
 with no year is in no range.
@@ -248,7 +251,7 @@ that do not are gone.
 | GET | `/v1/music/playlists/{id}/download` | the playlist as one ZIP: its songs in its order, each with its place (`Name/001 - Artist - Title.mp3`). Found among the profiles of whoever asks, whichever profile the request names. |
 | POST | `/v1/music/tracks/{id}/played` | body `{at}` -> `{playCount, counted}` (no body: now; a body that cannot be read, or an `at` that is no whole number, is 400). Counts one listen. A player sends it **once per play, when half the song or four minutes has been heard** (time skipped over is not heard), with `at` = the time it counted it, Unix ms. |
 | GET | `/v1/music/plays` | `{plays: [{at, track}], next?}`: the profile's listening log, the latest listen first; every listen that was counted, with its time (a song heard five times is there five times). `limit` as the lists; `before=<next>` is the page after the one that gave `next` (the log is read by place, so listens made meanwhile do not shift it; no `next`: that was the last page); `since=<time>` (RFC 3339) bounds it to listens at or after it; `track=<id>` to one song. Listens of songs whose files went are left out. |
-| POST | `/v1/music/playing` | body `{trackId, state, positionMs}` -> 204. `state` is `playing`, `paused` or `stopped`: what the player is doing, for the owner's "Now playing" page and nothing else (it counts no listen and keeps no place). 404 for a song that is not there; 400 for `playing` or `paused` with no `trackId`. `stopped` needs no `trackId`. See "Saying what plays". |
+| POST | `/v1/music/playing` | body `{trackId, state, positionMs, player?, seq?}` -> 204. `state` is `playing`, `paused` or `stopped`: what the player is doing, for the owner's "Now playing" page and nothing else (it counts no listen and keeps no place). 404 for a song that is not there; 400 for `playing` or `paused` with no `trackId`. `stopped` needs no `trackId`. See "Saying what plays". |
 | POST, DELETE | `/v1/music/favorites/{kind}/{id}` | 204. `kind` is `track`, `album` or `artist`. 404 for what is not there to be shown: an id nothing has, a song whose file went, an album or an artist with no song left (an artist who only is an album's artist is there while the album has a song). What is marked is listed by `favorite=1`, an album of one song and a guest-only artist too. An album all of whose songs are given another album name (or an artist respelled on all of theirs) takes its mark along to the new id. |
 
 **Saving as files.** A browser saves by going to the address, so the three download
@@ -303,6 +306,14 @@ paused after 35 seconds and dropped after 3 minutes; one that said it paused sta
 minutes. A queue that was only put back when the app opened, and not played since, is
 nobody listening: say nothing until something plays. A device has one music session and
 one for what it watches, so music in one tab does not end a film left paused in another.
+
+Reports can arrive out of order: a page that closes sends `stopped` while its last report
+is still on its way. A player that sends `player` (a name of its own, at most 64
+characters: a browser tab has one, an app one a start) and `seq` (a number that grows
+with each of its reports) has them taken in the order it made them: a report older than
+that player's last, or made before its `stopped`, is ignored, and a `stopped` ends only
+what that player plays (another tab of the same browser goes on). Without them a report
+is taken as it comes.
 
 **Levelling.** A player that wants songs as loud as each other turns each one by
 `target - loudness` dB (Roxy Web's target is -14 LUFS), but never up by more than
@@ -360,14 +371,38 @@ A profile's own. Another profile's playlist is `404`, as one that does not exist
 |---|---|---|
 | GET | `/v1/music/playlists` | `{playlists}`, the one changed last first |
 | POST | `/v1/music/playlists` | `{name, trackIds}` -> 201, the playlist. `trackIds` is optional (the songs it starts with, in that order). A name is at most 120 characters; one that is empty is 400. A profile has at most 500 playlists (400 past that), and they hold at most 100 000 entries together (400 past that, here and when adding). |
-| GET | `/v1/music/playlists/{id}` | `{playlist, tracks}`: its entries in its order. Songs whose files are gone are left out, and come back with their file. |
+| GET | `/v1/music/playlists/{id}` | `{playlist, tracks, total}`: its entries in its order. Songs whose files are gone are left out, and come back with their file. All of them, or with `limit` (at most 1000) and `offset` a page of them; `total` is how many it has. |
 | PATCH | `/v1/music/playlists/{id}` | `{name}` -> the playlist |
 | DELETE | `/v1/music/playlists/{id}` | 204. The songs stay. |
-| POST | `/v1/music/playlists/{id}/tracks` | `{trackIds}` -> the playlist. Added at the end, in that order; a song already there is added again. A playlist holds at most 10 000 entries (400 past that). A playlist's cover (`art`) is made from its first 400 songs. |
+| POST | `/v1/music/playlists/{id}/tracks` | `{trackIds}` -> the playlist, with `added`: the entries that were made, in order, each `{entryId, trackId}` (fewer than asked when some of the songs are not there; none of them there is `added: []`, not an error). Added at the end, in that order; a song already there is added again. A playlist holds at most 10 000 entries (400 past that). A playlist's cover (`art`) is made from its first 400 songs. |
 | POST | `/v1/music/playlists/{id}/remove` | `{entryIds}` -> the playlist. Entries that are not in the list are ignored. |
 | PUT | `/v1/music/playlists/{id}/order` | `{entryIds}` -> the playlist: the list in its new order. Entries not named keep their order, after the named ones. |
 
+**What a write answers.** Every write of what a profile noted (a favourite, a listen, and
+each of the playlist writes above) answers with the header `Roxy-Music-Marks`: the
+profile's `marks` (see "Keeping what was read") as they are after the write. A client that
+keeps lists and finds `marks` there the next time it looks knows the change was its own.
+
 A song whose file is replaced by another copy of the same song stays in its playlists.
+
+## Refusals by name
+
+An error is `{"error": "...", "code": "..."}` where a client may want to tell it from
+another of the same status; the words are for people and may change, the codes do not.
+
+| Status | `code` | What |
+|---|---|---|
+| 429 | `rate_limited` | more API calls than the limit a second (`Retry-After`) |
+| 429 | `too_many_at_once` | the device (or the account) has as many requests under way as it may, and none ended while this one waited |
+| 429 | `too_many_conversions` | the device starts conversions faster than a player does |
+| 429 | `conversions_busy` | as many conversions are waiting as may wait |
+| 429 | `downloads_busy` | as many archives are being sent as may be |
+| 400 | `too_many_ids` | more than 1000 ids in one request |
+| 400 | `too_many_songs` | more songs in one playlist request than a playlist holds |
+| 400 | `too_many_playlists` | the profile has 500 playlists |
+| 400 | `playlist_full` | the playlist would hold more than 10 000 entries |
+| 400 | `playlists_full` | the profile's playlists would hold more than 100 000 entries together |
+| 500 | `cannot_convert` | the song cannot be converted (asking again gets the same answer) |
 
 ## Folders (admin)
 

@@ -152,5 +152,5 @@ func takeSlot(ctx context.Context, slots chan struct{}, wait bool) bool {
 // tooManyConversions answers a client that starts conversions faster than a player does.
 func tooManyConversions(w http.ResponseWriter) {
 	w.Header().Set("Retry-After", "2")
-	writeError(w, http.StatusTooManyRequests, "too many conversions started; slow down")
+	writeErrorCode(w, http.StatusTooManyRequests, "too_many_conversions", "too many conversions started; slow down")
 }

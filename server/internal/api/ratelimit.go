@@ -132,7 +132,7 @@ func (rl *rateLimiter) middleware(next http.Handler) http.Handler {
 		// per request doesn't escape the limit.
 		if !rl.allowBoth(key, "ip|"+ip) {
 			w.Header().Set("Retry-After", "1")
-			writeError(w, http.StatusTooManyRequests, "too many requests; slow down")
+			writeErrorCode(w, http.StatusTooManyRequests, "rate_limited", "too many requests; slow down")
 			return
 		}
 		next.ServeHTTP(w, r)
