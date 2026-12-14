@@ -127,3 +127,27 @@ describe('the lists of the library, whole', () => {
     expect(queries('/v1/music/tracks')).toEqual([0, 1000].map((offset) => ({ album: 'y', sort: 'album', limit: '1000', offset: String(offset) })))
   })
 })
+
+// Found by an audit (2026-12-13).
+describe('a whole list read in pages, at its last try', () => {
+  it('has a row once, also when the library moved and a row slid onto the next page', async () => {
+    // Every read finds the library moved (it is being read from disk): after two fresh
+    // starts the list is taken as it comes, with "b" on two pages.
+    let version = 0
+    const pages: Record<number, string[]> = { 0: ['a', 'b'], 2: ['b', 'c'] }
+    const got = await wholeList(
+      async (offset) => ({ rows: (pages[offset] ?? []).map((id) => ({ id })), total: 4, version: ++version }),
+      (r) => r.id,
+    )
+    expect(got.map((r) => r.id)).toEqual(['a', 'b', 'c'])
+  })
+
+  it('asks for every page of a random list in the order the first page was drawn in', async () => {
+    const asked: (number | undefined)[] = []
+    await wholeList(async (offset, seed) => {
+      asked.push(seed)
+      return { rows: offset < 4 ? [{ id: 'r' + offset }, { id: 'r' + (offset + 1) }] : [], total: 4, version: 1, seed: 777 }
+    }, (r) => r.id)
+    expect(asked).toEqual([undefined, 777])
+  })
+})

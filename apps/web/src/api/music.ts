@@ -279,20 +279,34 @@ const RESTARTS = 2
  * twice, so the read starts over. A few times at most: a library being read from disk
  * keeps moving, and then the list as it came is better than none.
  */
-export async function wholeList<T>(page: (offset: number) => Promise<{ rows: T[]; total: number; version?: number }>): Promise<T[]> {
+export async function wholeList<T>(page: (offset: number, seed?: number) => Promise<{ rows: T[]; total: number; version?: number; seed?: number }>, key?: (row: T) => string): Promise<T[]> {
   for (let attempt = 0; ; attempt++) {
     const out: T[] = []
+    // A row once: the last try takes the list as it comes, moved library or not, and a
+    // row that slid from one page onto the next came twice (two rows of one key in a list).
+    const seen = new Set<string>()
+    let asked = 0
     let version: number | undefined
+    // The order a random list was drawn in, named by the first page: asked for again
+    // without it, every page was a page of another order.
+    let seed: number | undefined
     let moved = false
     for (;;) {
-      const r = await page(out.length)
-      if (out.length > 0 && attempt < RESTARTS && r.version !== version) {
+      const r = await page(asked, seed)
+      if (asked > 0 && attempt < RESTARTS && r.version !== version) {
         moved = true
         break
       }
       version = r.version
-      out.push(...r.rows)
-      if (!r.rows.length || out.length >= r.total) return out
+      seed ??= r.seed
+      asked += r.rows.length
+      for (const row of r.rows) {
+        const k = key?.(row)
+        if (k != null && seen.has(k)) continue
+        if (k != null) seen.add(k)
+        out.push(row)
+      }
+      if (!r.rows.length || asked >= r.total) return out
     }
     if (!moved) return out
   }
@@ -316,17 +330,17 @@ export const music = {
     return found.flatMap((r) => r.tracks)
   },
   /** Every song a query finds, read in pages (see wholeList). */
-  allTracks: (p: TracksQuery = {}) => wholeList(async (offset) => { const r = await music.tracks({ ...p, limit: PAGE, offset }); return { rows: r.tracks, total: r.total, version: r.version } }),
+  allTracks: (p: TracksQuery = {}) => wholeList(async (offset, seed) => { const r = await music.tracks({ ...p, ...(seed != null ? { seed } : {}), limit: PAGE, offset }); return { rows: r.tracks, total: r.total, version: r.version, seed: r.seed } }, (t) => t.id),
   track: (id: string) => get<MusicTrack>('/v1/music/tracks/' + encodeURIComponent(id)),
   artists: (p: ArtistsQuery = {}) => get<{ total: number; artists: MusicArtist[]; seed?: number; version?: number }>('/v1/music/artists' + q({ ...p })),
-  allArtists: (p: ArtistsQuery = {}) => wholeList(async (offset) => { const r = await music.artists({ ...p, limit: PAGE, offset }); return { rows: r.artists, total: r.total, version: r.version } }),
+  allArtists: (p: ArtistsQuery = {}) => wholeList(async (offset, seed) => { const r = await music.artists({ ...p, ...(seed != null ? { seed } : {}), limit: PAGE, offset }); return { rows: r.artists, total: r.total, version: r.version, seed: r.seed } }, (a) => a.id),
   /** An artist's page. It comes with a page of songs at most: when it came full, the rest is read too. */
   artist: async (id: string) => {
     const r = await get<{ artist: MusicArtist; tracks: MusicTrack[]; albums: MusicAlbum[] }>('/v1/music/artists/' + encodeURIComponent(id))
     return r.tracks.length < PAGE ? r : { ...r, tracks: await music.allTracks({ artist: id, sort: 'plays' }) }
   },
   albums: (p: AlbumsQuery = {}) => get<{ total: number; albums: MusicAlbum[]; seed?: number; version?: number }>('/v1/music/albums' + q({ ...p })),
-  allAlbums: (p: AlbumsQuery = {}) => wholeList(async (offset) => { const r = await music.albums({ ...p, limit: PAGE, offset }); return { rows: r.albums, total: r.total, version: r.version } }),
+  allAlbums: (p: AlbumsQuery = {}) => wholeList(async (offset, seed) => { const r = await music.albums({ ...p, ...(seed != null ? { seed } : {}), limit: PAGE, offset }); return { rows: r.albums, total: r.total, version: r.version, seed: r.seed } }, (a) => a.id),
   /**
    * A run of songs that go with a song, an artist or an album, made by the server from the
    * library's own tags (a song's radio starts with that song). Another one each time it
