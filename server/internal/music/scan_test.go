@@ -51,7 +51,7 @@ func newTestLib(t *testing.T) *testLib {
 	probe := filepath.Join(base, "ffprobe")
 	mpeg := filepath.Join(base, "ffmpeg")
 	// ffprobe: the file is the last argument. ffmpeg: the file follows -i.
-	if err := os.WriteFile(probe, []byte("#!/bin/sh\nfor a; do f=\"$a\"; done\n[ -f \"$f.killed\" ] && kill -9 $$\n[ -f \"$f.probe\" ] || { echo \"$f: Invalid data found when processing input\" >&2; exit 1; }\ncat \"$f.probe\"\n"), 0o755); err != nil {
+	if err := os.WriteFile(probe, []byte("#!/bin/sh\nfor a; do f=\"$a\"; done\n[ -f \"$f.killed\" ] && kill -9 $$\n[ -f \"$f.slow\" ] && sleep 0.5\n[ -f \"$f.probe\" ] || { echo \"$f: Invalid data found when processing input\" >&2; exit 1; }\ncat \"$f.probe\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(mpeg, []byte("#!/bin/sh\n"+
