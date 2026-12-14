@@ -21,9 +21,34 @@ func (w *musicWorld) asked(path, tok string, set ...func(*http.Request)) int {
 	return w.do("GET", path, tok, nil, set...).Code
 }
 
-// remembered asks a page a few times, each answered: after it the sign-in holds an answer
-// for the token (the first request of a new login also makes its default profile, a
-// write that the remembering rightly forgets everything for: one request is not enough).
+// tokenLookups is how many times the store was asked whose a token is: the read that a
+// request makes when its sign-in is NOT remembered, and that nothing else makes (the
+// passes in the background run their own statements at any moment, so a count of every
+// statement says nothing here).
+func (w *musicWorld) tokenLookups() int64 {
+	return w.ran("FROM devices WHERE token_hash = ?")
+}
+
+// ran is how many times the store ran a statement with these words in it.
+func (w *musicWorld) ran(words string) int64 {
+	w.t.Helper()
+	info, err := w.st.DatabaseInfo(context.Background())
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	var n int64
+	for _, s := range info.Watch.Stats {
+		if strings.Contains(s.Text, words) {
+			n += s.Count
+		}
+	}
+	return n
+}
+
+// remembered asks a page a few times, each answered, and makes sure that by the last the
+// sign-in holds an answer for the token: one request is not enough (the first request of
+// a new login also makes its default profile, a write that the remembering rightly
+// forgets everything for).
 func (w *musicWorld) remembered(path, tok string, set ...func(*http.Request)) {
 	w.t.Helper()
 	for i := 0; i < 3; i++ {
@@ -31,13 +56,12 @@ func (w *musicWorld) remembered(path, tok string, set ...func(*http.Request)) {
 			w.t.Fatalf("GET %s while signed in: %d", path, got)
 		}
 	}
-	before := w.st.Statements()
-	w.asked(path, tok, set...)
-	first := w.st.Statements() - before
-	before = w.st.Statements()
-	w.asked(path, tok, set...)
-	if again := w.st.Statements() - before; again != first {
-		w.t.Fatalf("GET %s costs %d statements, then %d: the sign-in is not settled", path, first, again)
+	before := w.tokenLookups()
+	if got := w.asked(path, tok, set...); got != 200 {
+		w.t.Fatalf("GET %s while signed in: %d", path, got)
+	}
+	if n := w.tokenLookups() - before; n != 0 {
+		w.t.Fatalf("GET %s asked the store whose the token is %d times after three requests: the sign-in is not remembered, and what follows would prove nothing", path, n)
 	}
 }
 
@@ -235,7 +259,9 @@ func TestTheMediaCookieEndsWithTheSignIn(t *testing.T) {
 }
 
 // What it is all for: a request that was just answered costs the database nothing to
-// know who is asking, with a token and with the cookie.
+// know who is asking, with a token and with the cookie. (Counted by the statements the
+// sign-in itself runs: a count of every statement would also see what the passes in the
+// background do meanwhile.)
 func TestARememberedSignInAsksTheDatabaseNothing(t *testing.T) {
 	w := browseWorld(t)
 	id := w.songIDs()
@@ -249,29 +275,43 @@ func TestARememberedSignInAsksTheDatabaseNothing(t *testing.T) {
 	if cookie == nil {
 		t.Fatal("no cookie")
 	}
-	least := func(f func() int) int64 {
-		best := int64(1 << 60)
-		for i := 0; i < 3; i++ {
-			before := w.st.Statements()
-			if got := f(); got != 200 {
-				t.Fatalf("answered %d", got)
-			}
-			if n := w.st.Statements() - before; n < best {
-				best = n
-			}
-		}
-		return best
+	// What a sign-in asks when it is not remembered: the device by its token, the user,
+	// the profile, a write of when the device was last seen; by cookie, whether the
+	// device is still signed in, and the user.
+	signIn := []string{
+		"FROM devices WHERE token_hash = ?",
+		"FROM users WHERE id = ?",
+		"FROM profiles WHERE user_id = ? ORDER BY is_default DESC",
+		"UPDATE devices SET last_seen = ?",
+		"SELECT COUNT(*) FROM devices WHERE id = ? AND user_id = ?",
 	}
-	// GET /v1/auth/me reads the user's terms and the comments setting: two of its own.
-	if got := least(func() int { return w.asked("/v1/auth/me", w.aliceTok) }); got != 2 {
-		t.Errorf("GET /v1/auth/me costs %d statements, want its own 2 and none for the sign-in", got)
+	asks := func() (n int64) {
+		for _, words := range signIn {
+			n += w.ran(words)
+		}
+		return n
 	}
 	song := "/v1/music/tracks/" + id["Apple"] + "/stream"
-	withToken := least(func() int { return w.asked(song, w.aliceTok) })
-	withCookie := least(func() int {
+	byCookie := func() int {
 		return w.do("GET", song, "", nil, func(r *http.Request) { r.AddCookie(cookie) }).Code
-	})
-	if withCookie != withToken {
-		t.Errorf("a song costs %d statements by cookie and %d by token: the cookie's sign-in is not remembered", withCookie, withToken)
+	}
+	w.remembered("/v1/music/version", w.aliceTok)
+	if asks() == 0 {
+		t.Fatal("the sign-in's own statements are not found among those the store ran: the test would prove nothing")
+	}
+	if got := byCookie(); got != 200 { // (the cookie's first use is a lookup of its own)
+		t.Fatalf("a song by cookie: %d", got)
+	}
+	before := asks()
+	for i := 0; i < 5; i++ {
+		if got := w.asked("/v1/music/version", w.aliceTok); got != 200 {
+			t.Fatalf("by token: %d", got)
+		}
+		if got := byCookie(); got != 200 {
+			t.Fatalf("by cookie: %d", got)
+		}
+	}
+	if n := asks() - before; n != 0 {
+		t.Fatalf("ten requests whose sign-in was remembered ran %d of the sign-in's statements, want none", n)
 	}
 }
