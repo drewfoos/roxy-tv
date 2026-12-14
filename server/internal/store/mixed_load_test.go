@@ -229,19 +229,27 @@ func TestMixedWorkload(t *testing.T) {
 		// ---- browsing clients ----
 		for c := 0; c < clients; c++ {
 			every(think, func(r *rand.Rand, _ int) {
-				// Who is asking (see ROXY_MIXED_SIGNIN at the top).
-				if signInEach {
-					do("sign-in", func() error {
-						d, err := st.GetDeviceByTokenHash(ctx, "hash-of-a-token")
-						if err != nil || d == nil {
-							return err
+				// A request is timed whole: knowing who is asking (see ROXY_MIXED_SIGNIN at
+				// the top), then its own questions. Timed apart, the first of the two takes
+				// the wait for the connection and the second looks quick.
+				do := func(class string, page func() error) {
+					do(class, func() error {
+						if signInEach {
+							d, err := st.GetDeviceByTokenHash(ctx, "hash-of-a-token")
+							if err != nil || d == nil {
+								return err
+							}
+							if _, err := st.GetUser(ctx, d.UserID); err != nil {
+								return err
+							}
+							if _, err := st.DB().ExecContext(ctx, `UPDATE devices SET last_seen = ?, last_ip = COALESCE(NULLIF(?, ''), last_ip) WHERE id = ?`, Now(), "192.0.2.1", d.ID); err != nil {
+								return err
+							}
+							if _, err := st.DefaultProfileID(ctx, d.UserID); err != nil {
+								return err
+							}
 						}
-						if _, err := st.GetUser(ctx, d.UserID); err != nil {
-							return err
-						}
-						_, _ = st.DB().ExecContext(ctx, `UPDATE devices SET last_seen = ?, last_ip = COALESCE(NULLIF(?, ''), last_ip) WHERE id = ?`, Now(), "192.0.2.1", d.ID)
-						_, err = st.DefaultProfileID(ctx, d.UserID)
-						return err
+						return page()
 					})
 				}
 				scope := "p1"

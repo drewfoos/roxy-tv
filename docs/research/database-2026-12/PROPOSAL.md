@@ -400,6 +400,12 @@ saving 200 songs a second and bringing the catalog in line every 5 s; a loudness
 | a scan's save | 0.6 | 17.5 | 240 | 0.7 | 1.1 | 1.7 |
 | a player's progress | 24.9 | 247 | 567 | 0.2 | 795 | 834 |
 
+- **Read this table as steps, not requests** (found on 2026-12-14, when the tool went
+  into the repository): "signing a request in" and the page that followed were timed
+  apart, and the first of the two took the wait for the connection. Timed whole, the
+  one-connection baseline is p50 58 ms, p95 943 ms, p99 1,412 ms. The two configurations
+  were measured the same way, so the comparison stands in direction; the split has to
+  be measured again with whole requests before its size is quoted (stage 7).
 - Requests served: reads 41 → 69 a second, writes 87 → 162 a second (the scan asked for
   200 and got 73 → 146).
 - Time spent waiting for a connection: 1 min 54 s → 13 s (writer) + 0.9 s (readers).
