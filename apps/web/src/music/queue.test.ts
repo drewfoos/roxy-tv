@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { MusicTrack } from '../api/music'
-import { append, emptyQueue, heardEnough, insertNext, lyricIndexAt, moveItem, nextIndex, previousIndex, removeAt, replaceTrack, setShuffle, shuffled, startQueue, type Queue } from './queue'
+import { append, asEntries, emptyQueue, entryKey, heardEnough, insertNext, lyricIndexAt, moveItem, nextIndex, previousIndex, removeAt, setShuffle, shuffled, startQueue, type Queue } from './queue'
 
 const song = (id: string): MusicTrack => ({ id, title: 'Song ' + id, artist: 'A', artistId: 'a', durationMs: 180000, container: 'mp3', codec: 'mp3', lossless: false, size: 1, favorite: false, playCount: 0, addedAt: '' })
 const songs = (...ids: string[]) => ids.map(song)
@@ -106,11 +106,40 @@ describe('the queue', () => {
     expect(removeAt(q, 9).queue).toBe(q)
   })
 
-  it('swaps in a song that changed', () => {
-    const q = startQueue(songs('a', 'b'), 0, false)
-    const liked = { ...song('b'), favorite: true }
-    expect(replaceTrack(q, liked).tracks[1].favorite).toBe(true)
-    expect(replaceTrack(q, song('zz'))).toBe(q) // not in the queue: the same queue
+  // Each entry of a queue has a name of its own that stays with it. The queue's rows were
+  // named by song and place: every row after a song that was moved or taken out was
+  // made anew, cover and all, and the menu that had asked for it had no button left to
+  // give the keyboard back to.
+  it('names every entry, and the name stays with the entry wherever it goes', () => {
+    const same = song('a')
+    let q = startQueue([same, song('b'), same, song('c')], 1, false)
+    const names = () => q.tracks.map((t) => t.id + entryKey(t))
+    const before = names()
+    expect(new Set(before.map((n) => n.slice(1))).size).toBe(4) // also the song that is in it twice
+    const [a1, b, a2, c] = before
+    q = moveItem(q, 3, 0)
+    expect(names()).toEqual([c, a1, b, a2])
+    q = removeAt(q, 1).queue
+    expect(names()).toEqual([c, b, a2])
+    q = insertNext(q, [song('x')])
+    q = append(q, [song('y'), song('y')])
+    expect(names().filter((n) => !n.startsWith('x') && !n.startsWith('y'))).toEqual([c, b, a2])
+    expect(new Set(names()).size).toBe(6)
+    // Shuffled and put back: the same entries.
+    const shuffledAndBack = setShuffle(setShuffle(q, true, () => 0.3), false)
+    expect(shuffledAndBack.tracks.map((t) => t.id + entryKey(t)).sort()).toEqual(names().sort())
+    q = setShuffle(q, true, () => 0.3)
+    expect(q.unshuffled!.map((t) => t.id + entryKey(t)).sort()).toEqual(names().sort())
+    // The songs handed in are not the entries: a list keeps its own objects.
+    expect(q.tracks.includes(same)).toBe(false)
+  })
+
+  it('says an order in the entries of another list of the same songs', () => {
+    const q = startQueue(songs('a', 'b', 'a'), 0, false)
+    const order = asEntries(q.tracks, songs('b', 'a', 'a'))!
+    expect(order.map((t) => entryKey(t))).toEqual([q.tracks[1], q.tracks[0], q.tracks[2]].map((t) => entryKey(t)))
+    expect(asEntries(q.tracks, songs('a', 'b'))).toBeNull()
+    expect(asEntries(q.tracks, songs('a', 'b', 'c'))).toBeNull()
   })
 
   it('shuffles without losing or repeating anything', () => {

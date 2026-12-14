@@ -5,7 +5,53 @@ import { call } from './client'
 
 // Read from the client when a call is made, not when this file loads: a test that stands
 // in for the client need not know about music to load a page that links to it.
-const get = <T>(path: string) => call.get<T>(path)
+let ticks = 0
+/**
+ * A count that grows with every question put to the server and every answer taken note
+ * of: which of two words about the same thing is the later one.
+ */
+export const tick = () => ++ticks
+
+type RowsSeen = (asked: number, kind: FavoriteKind, rows: { id: string; favorite: boolean }[]) => void
+const rowsSeen = new Set<RowsSeen>()
+/**
+ * Told of the songs, albums and artists in every answer read from the server, and of
+ * when the answer was asked for (`tick`). For what holds a word of its own about some of
+ * them (a favourite just pressed) and must know when the server's word is the later.
+ */
+export function onRowsSeen(l: RowsSeen) {
+  rowsSeen.add(l)
+  return () => {
+    rowsSeen.delete(l)
+  }
+}
+
+/** Where an answer keeps rows of which kind. */
+const ROWS: Record<string, FavoriteKind> = { tracks: 'track', track: 'track', recentlyPlayed: 'track', mostPlayed: 'track', albums: 'album', album: 'album', artists: 'artist', artist: 'artist' }
+
+function tell(asked: number, answer: unknown, depth = 0) {
+  if (!answer || typeof answer !== 'object' || depth > 2) return
+  for (const [key, value] of Object.entries(answer)) {
+    if (!value || typeof value !== 'object') continue
+    const kind = ROWS[key]
+    const list = Array.isArray(value) ? value : [value]
+    if (kind) {
+      const rows = list.filter((r) => r && typeof r.id === 'string' && typeof r.favorite === 'boolean')
+      if (rows.length) rowsSeen.forEach((l) => l(asked, kind, rows))
+    } else if (key === 'recentlyAdded') {
+      list.forEach((entry) => tell(asked, entry, depth + 1)) // each an album or a song
+    }
+  }
+}
+
+const get = <T>(path: string) => {
+  if (!rowsSeen.size) return call.get<T>(path)
+  const asked = tick()
+  return call.get<T>(path).then((answer) => {
+    tell(asked, answer)
+    return answer
+  })
+}
 const post = <T>(path: string, body?: unknown) => call.post<T>(path, body)
 const del = <T>(path: string) => call.del<T>(path)
 const q = (params: Record<string, string | number | boolean | undefined>) => call.q(params)
@@ -350,7 +396,13 @@ export const music = {
   },
   /** Every song a query finds, read in pages (see wholeList). */
   allTracks: (p: TracksQuery = {}) => wholeList(async (offset, seed) => { const r = await music.tracks({ ...p, ...(seed != null ? { seed } : {}), limit: PAGE, offset }); return { rows: r.tracks, total: r.total, version: pageState(r), seed: r.seed } }, (t) => t.id),
-  track: (id: string) => get<MusicTrack>('/v1/music/tracks/' + encodeURIComponent(id)),
+  track: (id: string) => {
+    const asked = tick()
+    return call.get<MusicTrack>('/v1/music/tracks/' + encodeURIComponent(id)).then((track) => {
+      tell(asked, { track })
+      return track
+    })
+  },
   artists: (p: ArtistsQuery = {}) => get<{ total: number; artists: MusicArtist[]; seed?: number; version?: number; shape?: number }>('/v1/music/artists' + q({ ...p })),
   allArtists: (p: ArtistsQuery = {}) => wholeList(async (offset, seed) => { const r = await music.artists({ ...p, ...(seed != null ? { seed } : {}), limit: PAGE, offset }); return { rows: r.artists, total: r.total, version: pageState(r), seed: r.seed } }, (a) => a.id),
   /** An artist's page. It comes with a page of songs at most: when it came full, the rest is read too. */
