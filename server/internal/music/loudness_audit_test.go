@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // What an audit found in the loudness pass (2026-12-13).
@@ -69,5 +70,55 @@ func TestAPassThatStopsItselfDoesNotFail(t *testing.T) {
 	l.scan(false)
 	if _, err := l.svc.MeasureLoudness(l.ctx); err != nil {
 		t.Errorf("a pass that stopped itself: %v", err)
+	}
+}
+
+// The albums' loudness is worked out from what their songs measure, by a scan that found
+// something (for every album) and by a measuring pass (for the albums it has finished).
+// The two ran beside each other: the first read an album while one of its songs was yet
+// to be measured, the pass measured it and wrote the album's figure, and the first wrote
+// "none" over it. Whichever is second waits for the first to have written.
+func TestAnAlbumsLoudnessIsNotClearedByAWorkingOutThatReadEarlier(t *testing.T) {
+	l := newTestLib(t)
+	a := l.put("A/Album/1.mp3", song{tags: tags("title", "One", "artist", "A", "album", "Album", "track", "1")})
+	b := l.put("A/Album/2.mp3", song{tags: tags("title", "Two", "artist", "A", "album", "Album", "track", "2")})
+	os.WriteFile(a+".loud", loud("-8.0", "-0.1"), 0o644)
+	l.scan(false)
+	// The first song is measured; the second cannot be yet.
+	if n, err := l.svc.MeasureLoudness(l.ctx); n != 1 || err != nil {
+		t.Fatalf("measured %d: %v", n, err)
+	}
+	if l.track("One").AlbumLoudness != nil {
+		t.Fatal("the album has a figure with a song still to measure: this test would prove nothing")
+	}
+	os.WriteFile(b+".loud", loud("-12.0", "-1.0"), 0o644)
+	// A working-out for every album has read its songs (one still to measure) when the
+	// measuring pass finishes the second song and works the album out.
+	passDone := make(chan error, 1)
+	l.svc.albumsRead = func() {
+		l.svc.albumsRead = nil
+		go func() {
+			_, err := l.svc.MeasureLoudness(l.ctx)
+			passDone <- err
+		}()
+		// (Long enough for the pass to have written, were it not made to wait.)
+		for i := 0; i < 100; i++ {
+			var measured int
+			l.st.DB().QueryRow(`SELECT COUNT(*) FROM music_tracks WHERE loudness IS NOT NULL`).Scan(&measured)
+			if measured == 2 {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	if err := l.svc.RefreshAlbumLoudness(l.ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-passDone; err != nil {
+		t.Fatal(err)
+	}
+	if got := l.track("One"); got.AlbumLoudness == nil {
+		t.Error("every song of the album is measured and the album has no loudness: the earlier reading was written over the later figure")
 	}
 }

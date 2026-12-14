@@ -504,3 +504,104 @@ func TestNothingIsRememberedOfAPassThatCouldReadNoFile(t *testing.T) {
 		t.Fatalf("the pass after the program was put right: %+v", res)
 	}
 }
+
+// A drive mounted on a folder inside the music folder, when it is away, leaves an empty
+// folder among the others, with no error. Its songs were "gone": hidden, and dropped a
+// month later with their plays. A folder that was seen on another drive than the folder
+// it is in, and is now empty on that folder's own drive, is a drive that is away: its
+// songs and their covers are kept. A folder emptied by hand is no such thing.
+func TestADriveMountedInsideTheMusicFolderThatIsAway(t *testing.T) {
+	l := newTestLib(t)
+	archive := filepath.Join(l.root, "Archive")
+	mounted := true
+	l.svc.device = func(path string) (uint64, bool) {
+		if _, err := os.Stat(path); err != nil {
+			return 0, false
+		}
+		if mounted && (path == archive || within(path, archive)) {
+			return 2, true
+		}
+		return 1, true
+	}
+	fill := func() {
+		l.put("Archive/Old/Record/01.mp3", song{tags: tags("title", "Old One", "artist", "Old", "album", "Record", "track", "1"), contents: "the first old song"})
+		l.put("Archive/Old/Record/02.mp3", song{tags: tags("title", "Old Two", "artist", "Old", "album", "Record", "track", "2"), contents: "the second old song"})
+		l.write("Archive/Old/Record/cover.png", testPicture(t, 100))
+	}
+	fill()
+	l.put("Band/Album/01.mp3", song{tags: tags("title", "Here", "artist", "Band", "album", "Album", "track", "1")})
+	l.put("Band/Album/02.mp3", song{tags: tags("title", "Here Too", "artist", "Band", "album", "Album", "track", "2")})
+	l.put("Tidied/Album/01.mp3", song{tags: tags("title", "Thrown Away", "artist", "Tidied", "album", "Emptied", "track", "1")})
+	l.put("Tidied/Album/02.mp3", song{tags: tags("title", "Thrown Away Too", "artist", "Tidied", "album", "Emptied", "track", "2")})
+	l.scan(false)
+	old := l.track("Old One")
+	l.markHeard(old.ID, 3)
+	cover := l.album("Record").Art
+	if cover == "" {
+		t.Fatal("the album on the mounted drive has no cover to begin with")
+	}
+	hidden := func() (n int) {
+		t.Helper()
+		if err := l.st.DB().QueryRow(`SELECT COUNT(*) FROM music_tracks WHERE missing_since IS NOT NULL`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	// The drive goes away: what is left is an empty folder on the music folder's drive.
+	// An ordinary folder is emptied by hand, and left there.
+	if err := os.RemoveAll(archive); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(archive, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mounted = false
+	l.remove("Tidied/Album/01.mp3")
+	l.remove("Tidied/Album/02.mp3")
+	for pass := 1; pass <= 2; pass++ {
+		res := l.scan(false)
+		if hidden() != 2 {
+			t.Fatalf("pass %d with the drive away: %d songs hidden, want the 2 thrown away (%+v)", pass, hidden(), res)
+		}
+		said := false
+		for _, p := range res.Problems {
+			said = said || strings.Contains(p, "Archive is empty where a drive was mounted")
+		}
+		if !said {
+			t.Errorf("pass %d: nothing said of the drive that is away: %v", pass, res.Problems)
+		}
+		if got := l.track("Old One"); got.ID != old.ID || got.PlayCount != 3 {
+			t.Errorf("pass %d: the song on the drive that is away: same %v, plays %d", pass, got.ID == old.ID, got.PlayCount)
+		}
+		if got := l.album("Record").Art; got != cover {
+			t.Errorf("pass %d: the cover of an album on the drive that is away is %q, was %q", pass, got, cover)
+		}
+	}
+
+	// The drive is back: nothing happened to its songs.
+	mounted = true
+	fill()
+	if res := l.scan(false); res.Added+res.Missing+res.Moved != 0 || l.track("Old One").ID != old.ID {
+		t.Errorf("the drive back: %+v", res)
+	}
+
+	// The folder becomes an ordinary one (it holds other music, on the music folder's own
+	// drive): what was on the drive is gone like anything else.
+	mounted = false
+	if err := os.RemoveAll(filepath.Join(archive, "Old")); err != nil {
+		t.Fatal(err)
+	}
+	l.put("Archive/New/01.mp3", song{tags: tags("title", "New", "artist", "New")})
+	l.scan(false)
+	if hidden() != 4 {
+		t.Errorf("the folder is an ordinary one now: %d songs hidden, want 4 (the 2 that were on the drive too)", hidden())
+	}
+	// And, emptied after that, it is an emptied folder.
+	l.remove("Archive/New/01.mp3")
+	os.Remove(filepath.Join(archive, "New"))
+	l.scan(false)
+	if hidden() != 5 {
+		t.Errorf("an ordinary folder, emptied: %d songs hidden, want 5", hidden())
+	}
+}

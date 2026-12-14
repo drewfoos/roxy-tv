@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"time"
 	// The formats a cover comes in: without these here, a picture is only recognised when
 	// some other package happens to have loaded its decoder.
 	_ "image/jpeg"
@@ -140,15 +141,48 @@ func (a *ArtStore) Sweep(keep map[string]bool, sure bool) (removed int, err erro
 			gone++
 		}
 	}
+	waits := filepath.Join(a.dir, sweepWaits)
 	if !sure && len(hashes) >= 20 && gone*2 > len(hashes) {
-		return 0, fmt.Errorf("%d of %d pictures look unused: left alone", gone, len(hashes))
+		// Since when it has looked so is written down. Held back at every pass for as
+		// long as most pictures looked unused, it held back for good where they really
+		// were (covers put anew into most files; a newer ffmpeg that copies a picture out
+		// as other bytes), with a warning every ten minutes. What has looked unused for a
+		// day is unused; and were it not, a picture is copied out of its file again.
+		held := &SweepHeld{Unused: gone, Of: len(hashes)}
+		if fi, err := os.Stat(waits); err != nil {
+			held.First, held.Since = true, time.Now()
+			_ = safefs.WriteFileAtomic(waits, nil, 0o644)
+			return 0, held
+		} else if held.Since = fi.ModTime(); time.Since(held.Since) < sweepWaitsFor {
+			return 0, held
+		}
 	}
 	for _, f := range unused {
 		if safefs.Remove(f.path) == nil {
 			removed++
 		}
 	}
+	_ = safefs.Remove(waits)
 	return removed, nil
+}
+
+// sweepWaits is the file, among the pictures, whose time is when the sweep first held
+// back; sweepWaitsFor is for how long it does.
+const (
+	sweepWaits    = ".sweep-waits"
+	sweepWaitsFor = 24 * time.Hour
+)
+
+// SweepHeld is the sweep's answer when most pictures look unused and nothing said that
+// they should: it has left them alone since Since (First: this is the first time).
+type SweepHeld struct {
+	Unused, Of int
+	Since      time.Time
+	First      bool
+}
+
+func (e *SweepHeld) Error() string {
+	return fmt.Sprintf("%d of %d pictures look unused: left alone", e.Unused, e.Of)
 }
 
 // EmbeddedPicture copies the cover picture out of an audio file (stream is the index of
