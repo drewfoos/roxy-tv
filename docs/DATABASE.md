@@ -60,6 +60,17 @@ database, cache or monitoring service.
   small functions in that one file are the only places where something that is not a
   constant becomes `SQL` (`placeholders`, `sqlInt`, `sqlName`, `joinSQL`, `repeatSQL`,
   `migrationSQL`), each with the reason its output cannot hold a caller's text.
+- **Several statements as one** (`store/tx.go`): `s.write(ctx, func(ctx, tx) error)` is
+  one writing transaction (everything `fn` writes, or nothing, on an error, a panic or a
+  caller who left); `s.view(ctx, fn)` is one reading transaction (every statement in it
+  sees one moment). The connections are opened with `_txlock=immediate`, so a writing
+  transaction begins as a writer and never has to turn from reading to writing half-way;
+  a view begins plainly. `all` and `one` read rows through a scan function that stays
+  written out (`value[T]` for a single column).
+- **A statement on the database from inside a transaction is refused at once**: with one
+  connection it would wait for ever for the connection the transaction holds, and the
+  whole server behind it. Inside `write` and `view` every statement is run on `tx`, with
+  the `ctx` the function was handed.
 - **Queries**: written by hand. A list finds its page's ids first and reads the rows
   after; the plans of the queries that matter are asserted in tests (`plans_test.go`,
   `music_lists_test.go`); a few name their index with `INDEXED BY`.
@@ -94,6 +105,12 @@ database, cache or monitoring service.
   open the database would be one the Database page does not see.
 - What a request costs in statements is pinned (`TestStatementsPerRequest`): lower a
   ceiling when a route gets cheaper, raise one only with the reason beside it.
+- **Two or more writes that belong together go in one `s.write`.** Inside it (and inside
+  `s.view`) run every statement on `tx` with the `ctx` handed in, never on `s.db`, and
+  call no store method that runs its own statements: give such a method a form that takes
+  the `tx` (as `carryMusicMarks` is to `CarryMusicMarks`).
+- A new read uses `all` / `one` with a scan function; a new row loop written out still
+  has to end with `endRows`.
 - Statistics are gathered through `Store.Analyze` only; a scanner says
   `StatisticsStale()` when it changed the library and calls `MaintainStatistics` when its
   passes are over.
@@ -111,7 +128,7 @@ ones above it are in.**
 | 1 | Measurement: statements and transactions timed, the Database admin page | done 2026-12-14 |
 | 2 | The certain fixes the audit found | done 2026-12-14 (below) |
 | 3 | Typed SQL text and its lint | done 2026-12-14 (below) |
-| 4 | The helpers: reads, write transactions, read snapshots, id lists, column types | not started |
+| 4 | The helpers: reads, write transactions, read snapshots, id lists, column types | in progress (below) |
 | 5 | Statements kept prepared | not started |
 | 6 | Bounded writes | not started |
 | 7 | One writer and four read-only connections | not started |
@@ -172,7 +189,29 @@ Navidrome's idea, taken after it had a real SQL injection through a sort paramet
   handed text made at run time by accident.
 - The convention is written into the project's agent instructions when it lands.
 
-### Stage 4: the helpers
+### Stage 4, as far as it is done
+
+- `write`, `view`, `all`, `one`, `value` and the refusal of a statement outside its
+  transaction (`store/tx.go`). A one-row read through `one()` costs 9.25 µs against
+  9.07 µs written out (+2%); the study's prototype was 11% slower there because its
+  `one()` went through a row loop.
+- The functions that made several writes with nothing around them are one transaction
+  each: `UpsertItem` (which also reads the item it replaces in the same transaction),
+  `UpdateItemMetadata`, `SetProviderIDs`, `DeleteProviderIDs`, `ResetEpisodeMetadata`,
+  `ResetEpisodeToFile`, `UpdateProfile`, `AddWebhookEvent`, `CarryPendingMusicMarks`.
+  A test for each puts a trigger in the way of its last write and finds nothing of the
+  earlier ones left. A save of 29,000 items went from 239 to 219 µs an item.
+
+Still to do in this stage, in this order:
+
+1. The store's 27 older transactions (`BeginTx` … `defer Rollback` … `Commit`) through
+   `write`, so that one place owns them and the refusal above covers them.
+2. An id list as one value (`IN (SELECT value FROM json_each(?))`) in place of
+   `placeholders(n)` and the loops that cut a list into parts of 500.
+3. The row loops through `all` / `one`, a file at a time, tests untouched.
+4. Column types for the store's times, JSON lists and nullable texts.
+
+### Stage 4 as planned: the helpers
 
 Moved one file of the store at a time, each move leaving the tests untouched.
 
