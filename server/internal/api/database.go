@@ -146,5 +146,7 @@ func (s *Server) databaseCheck(w http.ResponseWriter, r *http.Request) {
 	for _, c := range found.Checks {
 		checks = append(checks, map[string]any{"name": c.Name, "ok": c.OK, "skipped": c.Skipped, "detail": c.Detail, "ms": ms(c.Took)})
 	}
-	writeJSON(w, 200, map[string]any{"ok": found.OK(), "deep": deep, "tookMs": ms(found.Took), "checks": checks})
+	// build: whose database it is by its migrations ("": this build's; "newer": a later
+	// build migrated it, and only what this one knows of was looked at).
+	writeJSON(w, 200, map[string]any{"ok": found.OK(), "deep": deep, "tookMs": ms(found.Took), "build": found.Build, "checks": checks})
 }

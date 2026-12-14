@@ -167,7 +167,8 @@ describe('Database (admin)', () => {
     await press('Check now')
     expect(api.databaseCheck).toHaveBeenLastCalledWith(false)
     const notices = () => Array.from(host.querySelectorAll('.notice')).map((n) => n.textContent ?? '')
-    expect(notices()).toContain('Nothing is wrong. Looked at in 240 ms.')
+    // (One of the three could not be made: said beside "nothing is wrong".)
+    expect(notices()).toContain('Nothing is wrong in what was looked at. Looked at in 240 ms; one check could not be made, marked below.')
     let found = Array.from(host.querySelectorAll('.dbq--checks .dbq__row')).map((r) => r.textContent ?? '')
     expect(found).toEqual(["The database's pagesFine115 msevery page read, nothing wrong", 'The schemaFine1.2 mswhat the migrations make', 'AnotherNot looked at0 msnot looked at: it cannot be here'])
     expect(host.querySelector('.dbq--checks .dbq__warn')).toBeNull()
@@ -182,12 +183,19 @@ describe('Database (admin)', () => {
     await press('Check every index too')
     expect(api.databaseCheck).toHaveBeenLastCalledWith(true)
     expect(notices().some((n) => n.startsWith('One thing is wrong.'))).toBe(true)
-    expect(notices()).not.toContain('Nothing is wrong. Looked at in 240 ms.')
+    expect(notices().some((n) => n.startsWith('Nothing is wrong'))).toBe(false)
+    expect(notices().some((n) => n.startsWith('A newer build'))).toBe(false)
     found = Array.from(host.querySelectorAll('.dbq--checks .dbq__row')).map((r) => r.textContent ?? '')
     expect(found[1]).toBe('The schemaWrong2.0 msdiffers from what the migrations make, first at line 12: <b>made_by_hand</b>')
     expect(host.querySelector('.dbq--checks .dbq__warn')?.textContent).toBe('Wrong')
     // (What was found is shown as text, never as markup.)
     expect(host.querySelector('.dbq--checks b:not(.dbq__figures b)')).toBeNull()
+
+    // Every check made and fine: said plainly. A database a newer build migrated: said too.
+    api.databaseCheck.mockImplementation(async () => ({ ok: true, deep: true, tookMs: 300, build: 'newer', checks: [fine.checks[0], fine.checks[1]] }))
+    await press('Check every index too')
+    expect(notices()).toContain('Nothing is wrong. Looked at in 300 ms, every index included.')
+    expect(notices()).toContain('A newer build of the server has migrated this database: only what this build knows of was looked at.')
 
     // A check that could not be made says so, and what was shown before is gone.
     api.databaseCheck.mockImplementation(async () => {

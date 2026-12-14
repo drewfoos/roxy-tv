@@ -190,10 +190,12 @@ as-is (MP4 `mov_text` becomes SRT), so it plays like direct play at a lower bitr
   started: its size and files, the connections and the waits for them, the statements by
   what they cost (their text only, never a value given to one). `docs/DATABASE.md`.
 - `POST /v1/system/database/check` (admin; `?deep=1` to read every index against its
-  table as well) -> `{ok, deep, tookMs, checks: [{name, ok, skipped, detail, ms}]}`: a look at the
+  table as well) -> `{ok, deep, tookMs, build, checks: [{name, ok, skipped, detail, ms}]}`: a look at the
   database's health (its pages, rows that point at rows that are not there, the
-  migrations applied, the schema, rows of the library that cannot be). It changes
-  nothing, and is only ever run when asked for. One at a time: a second while one runs is
+  migrations applied, the schema, rows of the library that cannot be). `skipped` marks
+  a check that could not be made (it is `ok` then, and `detail` says why); `build` is
+  `"newer"` when a later build migrated the database (the schema is then not compared).
+  It changes nothing, and is only ever run when asked for. One at a time: a second while one runs is
   `409 {"error": "...", "code": "check_running"}`.
 
 ### Transcoding settings (admin)

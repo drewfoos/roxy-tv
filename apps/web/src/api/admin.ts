@@ -270,6 +270,8 @@ export interface DatabaseExamination {
   ok: boolean
   deep: boolean
   tookMs: number
+  /** Whose database it is by its migrations: "" this build's, "newer" a later build's (or "older"). */
+  build?: string
   checks: DatabaseCheck[]
 }
 

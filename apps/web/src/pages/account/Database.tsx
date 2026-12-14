@@ -47,6 +47,8 @@ function Health() {
     }
   }
   const wrong = found ? found.checks.filter((c) => !c.ok).length : 0
+  // What could not be looked at is said beside "nothing is wrong", not hidden by it.
+  const skipped = found ? found.checks.filter((c) => c.ok && c.skipped).length : 0
   return (
     <>
       <SectionHead>Check the database</SectionHead>
@@ -62,9 +64,10 @@ function Health() {
         <>
           <Notice kind={found.ok ? 'ok' : 'error'}>
             {found.ok
-              ? `Nothing is wrong. Looked at in ${msText(found.tookMs)}${found.deep ? ', every index included' : ''}.`
+              ? `Nothing is wrong${skipped > 0 ? ' in what was looked at' : ''}. Looked at in ${msText(found.tookMs)}${found.deep ? ', every index included' : ''}${skipped > 0 ? `; ${skipped === 1 ? 'one check' : `${countText(skipped)} checks`} could not be made, marked below` : ''}.`
               : `${wrong === 1 ? 'One thing is' : `${countText(wrong)} things are`} wrong. A copy of the database from before it went wrong is the way back: see the server's backups.`}
           </Notice>
+          {found.build === 'newer' && <Notice>A newer build of the server has migrated this database: only what this build knows of was looked at.</Notice>}
           <ul className="dbq dbq--checks">
             {found.checks.map((c) => (
               <li key={c.name} className="dbq__row">
