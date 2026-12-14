@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -680,11 +679,13 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 	// The rows of the other music folders: a file that is new here may have come from one
 	// of them (see takeElsewhere).
 	var elsewhere []store.MusicFileState
+	several := false // there are other music folders
 	if folders, ferr := s.store.MusicFolders(ctx); ferr == nil {
 		for _, other := range folders {
 			if other.ID == folder.ID {
 				continue
 			}
+			several = true
 			entries, _ := os.ReadDir(other.Root)
 			for _, e := range entries {
 				if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
@@ -713,12 +714,13 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 	isKnown := func(folded string) bool { return knownNames[folded] }
 
 	// Rows whose file is not where it was: a new file of the same song takes one over.
-	gone := map[string][]store.MusicFileState{}
+	var left []store.MusicFileState
 	for _, st := range states {
 		if !onDisk[st.Path] {
-			gone[st.Identity] = append(gone[st.Identity], st)
+			left = append(left, st)
 		}
 	}
+	gone, others := newDeparted(left, false), newDeparted(elsewhere, true)
 	// The songs that are there, by identity (for a row that leaves while another file of
 	// the same song stays).
 	here := map[string]string{}
@@ -776,17 +778,34 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 				res.Updated++
 			}
 		default:
-			old, ok := takeGone(gone, row.Identity, r.file.size, row.DurationMs)
+			// Whose row a new file takes over, the surest first:
+			// the same song's, of this size (the file itself, moved);
+			old, ok := gone.sameFile(row.Identity, r.file.size)
 			if !ok {
-				// The same bytes with the same date under another name: a file whose song
+				// the same bytes with the same date under another name: a file whose song
 				// is told by its place (no title tag: the file's name; an artist tag of
-				// two: the folder's artist leads) was moved, and reads as another song.
-				old, ok = takeSame(gone, r.file.size, r.file.mtime)
+				// two: the folder's artist leads) was moved, and reads as another song;
+				old, ok = gone.bytes(r.file.size, r.file.mtime)
 			}
 			if !ok {
-				// Moved here from another music folder: each folder's scan saw only its
-				// own rows, so the song was new here and lost there, with its history.
-				old, ok = takeElsewhere(elsewhere, row.Identity, r.file.size, r.file.mtime)
+				// another copy of the same song that left here (an MP3 for the FLAC);
+				old, ok = gone.song(row.Identity, row.DurationMs)
+			}
+			if !ok {
+				// a file tagged the same that was read as another song: which song a file
+				// is goes by what the library knew of names when it was read, and a better
+				// copy read later, with more names known, did not match its own song;
+				old, ok = gone.tagged(TagKey(row.Artist, row.Title), row.DurationMs)
+			}
+			if !ok {
+				// moved here from another music folder (each folder's scan saw only its own
+				// rows, so the song was new here and lost there, with its history): the
+				// same bytes whatever they read as here,
+				old, ok = others.bytes(r.file.size, r.file.mtime)
+			}
+			if !ok {
+				// or another copy of the song that left another music folder.
+				old, ok = others.song(row.Identity, row.DurationMs)
 			}
 			if ok {
 				row.ID = old.ID
@@ -817,21 +836,40 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 	// there, it inherits the plays and the favourite mark, and the row goes; otherwise the
 	// row is hidden and kept for a while.
 	var missing []string
-	for identity, list := range gone {
-		for _, st := range list {
-			if heir, ok := here[identity]; ok && heir != st.ID {
-				if err := s.store.MoveMusicUserData(ctx, st.ID, heir); err != nil {
-					return res, err
-				}
-				if err := s.store.DeleteMusicTrack(ctx, st.ID); err != nil {
-					return res, err
-				}
-				res.Moved++
-				continue
+	leftover := gone.left()
+	// The copy that stays may be in another music folder: asked once for all that left.
+	// (Each folder knew only its own rows: a song's MP3 deleted from one folder, with its
+	// FLAC in another, was hidden with its plays, its favourite and its playlist places,
+	// and dropped a month later.)
+	var heirsElsewhere map[string]string
+	if several && len(leftover) > 0 {
+		identities := make([]string, 0, len(leftover))
+		for _, st := range leftover {
+			if _, ok := here[st.Identity]; !ok {
+				identities = append(identities, st.Identity)
 			}
-			if !st.Missing {
-				missing = append(missing, st.ID)
+		}
+		if heirsElsewhere, err = s.store.MusicPresentElsewhere(ctx, folder.ID, identities); err != nil {
+			return res, err
+		}
+	}
+	for _, st := range leftover {
+		heir, ok := here[st.Identity]
+		if !ok {
+			heir, ok = heirsElsewhere[st.Identity]
+		}
+		if ok && heir != st.ID {
+			if err := s.store.MoveMusicUserData(ctx, st.ID, heir); err != nil {
+				return res, err
 			}
+			if err := s.store.DeleteMusicTrack(ctx, st.ID); err != nil {
+				return res, err
+			}
+			res.Moved++
+			continue
+		}
+		if !st.Missing {
+			missing = append(missing, st.ID)
 		}
 	}
 	if err := s.store.MarkMusicMissing(ctx, missing); err != nil {
@@ -868,92 +906,6 @@ func plainName(tag string) bool {
 		return false
 	}
 	return !strings.Contains(tag, ", ") && !strings.Contains(tag, " & ") && !strings.Contains(strings.ToLower(tag), " x ")
-}
-
-// takeElsewhere picks, among the rows of the other music folders, the one a file that is
-// new in this folder takes over: a row whose own file is not there any more, of these very
-// bytes (the same size, written at the same time) when there is one, else of the same song.
-// A row whose file is still where it was is another copy, not a move, and is left. The row
-// taken is marked in the list (Missing, with no path) so that it is taken once.
-func takeElsewhere(rows []store.MusicFileState, identity string, size, mtime int64) (store.MusicFileState, bool) {
-	pick := -1
-	for i, st := range rows {
-		if st.Path == "" {
-			continue // taken already
-		}
-		same := size > 0 && st.Size == size && st.Mtime == mtime
-		if !same && st.Identity != identity {
-			continue
-		}
-		if !st.Missing {
-			if _, err := os.Lstat(st.Path); !errors.Is(err, fs.ErrNotExist) {
-				continue
-			}
-		}
-		if same {
-			pick = i
-			break
-		}
-		if pick < 0 {
-			pick = i
-		}
-	}
-	if pick < 0 {
-		return store.MusicFileState{}, false
-	}
-	st := rows[pick]
-	rows[pick].Path = ""
-	return st, true
-}
-
-// takeSame picks, among the rows of files that left, one whose file was these very bytes
-// (the same size, written at the same time): a move, whatever the song reads as now.
-func takeSame(gone map[string][]store.MusicFileState, size, mtime int64) (store.MusicFileState, bool) {
-	// (In the order of the identities, so that two candidates are not chosen between by chance.)
-	ids := make([]string, 0, len(gone))
-	for identity := range gone {
-		ids = append(ids, identity)
-	}
-	sort.Strings(ids)
-	for _, identity := range ids {
-		list := gone[identity]
-		for i, st := range list {
-			if st.Size != size || st.Mtime != mtime || size == 0 {
-				continue
-			}
-			gone[identity] = append(list[:i:i], list[i+1:]...)
-			if len(gone[identity]) == 0 {
-				delete(gone, identity)
-			}
-			return st, true
-		}
-	}
-	return store.MusicFileState{}, false
-}
-
-// takeGone picks, among the rows of files that left, the one a new file of the same song
-// takes over: the same bytes when there is one (a move), else the closest in length.
-func takeGone(gone map[string][]store.MusicFileState, identity string, size, durationMs int64) (store.MusicFileState, bool) {
-	list := gone[identity]
-	if len(list) == 0 {
-		return store.MusicFileState{}, false
-	}
-	best := 0
-	for i, st := range list {
-		if st.Size == size {
-			best = i
-			break
-		}
-		if abs64(st.DurationMs-durationMs) < abs64(list[best].DurationMs-durationMs) {
-			best = i
-		}
-	}
-	st := list[best]
-	gone[identity] = append(list[:best:best], list[best+1:]...)
-	if len(gone[identity]) == 0 {
-		delete(gone, identity)
-	}
-	return st, true
 }
 
 func abs64(n int64) int64 {

@@ -117,12 +117,14 @@ type MusicFileState struct {
 	AlbumID    string // the album the row is on ("" for none) and the artist who leads it,
 	ArtistID   string // as they were before this scan (see CarryMusicMarks)
 	Art        string // the file's own picture (its hash; "" for none)
+	Artist     string // the artist tag as written, and the title: what the file said,
+	Title      string // whatever the library made of it (see music.TagKey)
 }
 
 // MusicFileStates lists every track row of a folder, the hidden (missing) ones too.
 func (s *Store) MusicFileStates(ctx context.Context, folderID int64) ([]MusicFileState, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, path, size, mtime, identity, duration_ms, lyrics, lyrics_text <> '', missing_since IS NOT NULL,
-		COALESCE(album_id, ''), artist_id, art
+		COALESCE(album_id, ''), artist_id, art, artist, title
 		FROM music_tracks WHERE folder_id = ?`, folderID)
 	if err != nil {
 		return nil, err
@@ -131,12 +133,40 @@ func (s *Store) MusicFileStates(ctx context.Context, folderID int64) ([]MusicFil
 	var out []MusicFileState
 	for rows.Next() {
 		var f MusicFileState
-		if err := rows.Scan(&f.ID, &f.Path, &f.Size, &f.Mtime, &f.Identity, &f.DurationMs, &f.Lyrics, &f.HasText, &f.Missing, &f.AlbumID, &f.ArtistID, &f.Art); err != nil {
+		if err := rows.Scan(&f.ID, &f.Path, &f.Size, &f.Mtime, &f.Identity, &f.DurationMs, &f.Lyrics, &f.HasText, &f.Missing, &f.AlbumID, &f.ArtistID, &f.Art, &f.Artist, &f.Title); err != nil {
 			return nil, err
 		}
 		out = append(out, f)
 	}
 	return out, rows.Err()
+}
+
+// MusicPresentElsewhere says, for each of these songs (by identity), the row of it that is
+// there in ANOTHER music folder: the copy that stays when this folder's copy goes.
+func (s *Store) MusicPresentElsewhere(ctx context.Context, folderID int64, identities []string) (map[string]string, error) {
+	out := map[string]string{}
+	for len(identities) > 0 {
+		n := min(len(identities), 500)
+		args := append([]any{folderID}, anys(identities[:n])...)
+		rows, err := s.db.QueryContext(ctx, `SELECT identity, MIN(id) FROM music_tracks
+			WHERE folder_id <> ? AND missing_since IS NULL AND identity IN (`+placeholders(n)+`) GROUP BY identity`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var identity, id string
+			if err := rows.Scan(&identity, &id); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[identity] = id
+		}
+		if err := endRows(rows); err != nil {
+			return nil, err
+		}
+		identities = identities[n:]
+	}
+	return out, nil
 }
 
 // MusicArtistNames lists the names of the artists the library has, as they are spelled.
