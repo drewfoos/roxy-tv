@@ -1,8 +1,10 @@
 package music
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -309,7 +311,8 @@ func TestAnAlbumWithACoverInEachOfTwoMusicFoldersKeepsOne(t *testing.T) {
 	}
 	// It is the cover of the music folder that was added first; when that one is taken
 	// away, the other folder's is shown.
-	first, second := l.svc.pictureHash(filepath.Join(l.root, "Band", "Album", "cover.png")), l.svc.pictureHash(filepath.Join(filepath.Dir(l.root), "Music2", "Band", "Album", "cover.png"))
+	other := filepath.Join(filepath.Dir(l.root), "Music2")
+	first, second := l.svc.pictureHash(l.root, filepath.Join(l.root, "Band", "Album", "cover.png")), l.svc.pictureHash(other, filepath.Join(other, "Band", "Album", "cover.png"))
 	if got := l.album("Album").Art; got != first || first == second {
 		t.Errorf("the album's cover is %q; the first folder's is %q, the second's %q", got, first, second)
 	}
@@ -379,7 +382,9 @@ func TestCoverFilesOfAlbumsKeptInOtherShapes(t *testing.T) {
 	l.put("Mixed/Box/extra2.mp3", song{tags: tags("title", "Fourteen", "artist", "Mixed", "album", "Extras", "track", "2")})
 	l.write("Mixed/Box/cover.png", testPicture(t, 150))
 	l.scan(false)
-	hash := func(rel string) string { return l.svc.pictureHash(filepath.Join(l.root, filepath.FromSlash(rel))) }
+	hash := func(rel string) string {
+		return l.svc.pictureHash(l.root, filepath.Join(l.root, filepath.FromSlash(rel)))
+	}
 	for album, want := range map[string]string{
 		"Album":   hash("Band/Album/cover.png"),
 		"Other":   hash("Band/Other/Disc 1/cover.png"),
@@ -392,5 +397,110 @@ func TestCoverFilesOfAlbumsKeptInOtherShapes(t *testing.T) {
 		if got := l.album(album).Art; got != want {
 			t.Errorf("%s: cover %q, want %q", album, got, want)
 		}
+	}
+}
+
+// A cover file is looked at by its name (a link is no cover) and opened a moment later.
+// The open followed a link: a name swapped in between for a link to any picture the
+// server can read had that picture kept and shown as the album's. What is opened is
+// checked to be inside the music folder.
+func TestACoverIsReadOnlyFromInsideItsMusicFolder(t *testing.T) {
+	l := newTestLib(t)
+	outside := filepath.Join(t.TempDir(), "private.png")
+	if err := os.WriteFile(outside, testPicture(t, 90), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	l.write("Band/Album/cover.png", testPicture(t, 100))
+	inside := filepath.Join(l.root, "Band", "Album", "cover.png")
+	if b, err := readPicture(inside, l.root); err != nil || len(b) == 0 {
+		t.Fatalf("a cover in the music folder: %d bytes, %v", len(b), err)
+	}
+	// The name as it stands once swapped.
+	link := filepath.Join(l.root, "Band", "Album", "folder.png")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skip("no links here:", err)
+	}
+	if b, err := readPicture(link, l.root); err == nil {
+		t.Errorf("a name that leads outside the music folder was read: %d bytes", len(b))
+	} else if !errors.Is(err, ErrNotAPicture) {
+		t.Errorf("a name that leads outside the music folder: %v, want it to be no picture", err)
+	}
+	// A music folder that is itself reached through a link is still read.
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(l.root, alias); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := readPicture(filepath.Join(alias, "Band", "Album", "cover.png"), alias); err != nil || len(b) == 0 {
+		t.Errorf("a cover in a music folder reached through a link: %d bytes, %v", len(b), err)
+	}
+}
+
+// readableUntouched makes a file ffprobe could not read readable without changing its
+// size or its time (what ffprobe says of a file is kept beside it in these tests): a pass
+// that reads it again adds it, one that remembers it as unreadable does not.
+func (l *testLib) readableUntouched(rel, title string) {
+	l.t.Helper()
+	path := filepath.Join(l.root, filepath.FromSlash(rel))
+	body, err := os.ReadFile(path)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	fi, _ := os.Stat(path)
+	os.Remove(path + ".killed")
+	l.put(rel, song{tags: tags("title", title, "artist", "A"), contents: string(body)})
+	os.Chtimes(path, fi.ModTime(), fi.ModTime())
+}
+
+// A file that could not be read is left alone for some hours, not for as long as the
+// server runs: its rights put right, or the machine no longer out of memory, changes
+// neither its size nor its time. One whose reading was stopped or killed (which says
+// little about the file) is tried again sooner than one the program itself gave up on.
+func TestAFileThatCouldNotBeReadIsTriedAgainLater(t *testing.T) {
+	l := newTestLib(t)
+	at := time.Now()
+	l.svc.clock = func() time.Time { return at }
+	l.put("A/good.mp3", song{tags: tags("title", "Good", "artist", "A")})
+	l.put("A/broken.mp3", song{noProbe: true})
+	killed := l.put("A/killed.mp3", song{noProbe: true})
+	if err := os.WriteFile(killed+".killed", nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if res := l.scan(false); res.Added != 1 || res.Failed != 2 {
+		t.Fatalf("the first pass: %+v", res)
+	}
+	l.readableUntouched("A/broken.mp3", "Broken Once")
+	l.readableUntouched("A/killed.mp3", "Killed Once")
+	if res := l.scan(false); res.Added != 0 || res.Failed != 2 {
+		t.Fatalf("the pass right after: they were read again: %+v", res)
+	}
+	at = at.Add(unreadKeptStopped + time.Minute)
+	if res := l.scan(false); res.Added != 1 || res.Failed != 1 || l.track("Killed Once").ID == "" {
+		t.Fatalf("after an hour the file whose reading was killed is read, the other not yet: %+v", res)
+	}
+	at = at.Add(unreadKept)
+	if res := l.scan(false); res.Added != 1 || res.Failed != 0 || l.track("Broken Once").ID == "" {
+		t.Fatalf("after six hours the file that could not be read is tried again: %+v", res)
+	}
+}
+
+// A pass in which not one file could be read, and many could not, says something about
+// the program that reads them. Nothing is remembered of it: every file is tried again at
+// the next pass (remembered, the whole folder stayed unread for hours after the program
+// was put right).
+func TestNothingIsRememberedOfAPassThatCouldReadNoFile(t *testing.T) {
+	l := newTestLib(t)
+	names := make([]string, unreadAllFailed)
+	for i := range names {
+		names[i] = "A/" + strconv.Itoa(100+i) + ".mp3"
+		l.put(names[i], song{noProbe: true})
+	}
+	if res := l.scan(false); res.Failed != len(names) || res.Added != 0 {
+		t.Fatalf("the first pass: %+v", res)
+	}
+	for i, name := range names {
+		l.readableUntouched(name, "Song "+strconv.Itoa(i))
+	}
+	if res := l.scan(false); res.Added != len(names) || res.Failed != 0 {
+		t.Fatalf("the pass after the program was put right: %+v", res)
 	}
 }

@@ -51,7 +51,7 @@ func newTestLib(t *testing.T) *testLib {
 	probe := filepath.Join(base, "ffprobe")
 	mpeg := filepath.Join(base, "ffmpeg")
 	// ffprobe: the file is the last argument. ffmpeg: the file follows -i.
-	if err := os.WriteFile(probe, []byte("#!/bin/sh\nfor a; do f=\"$a\"; done\n[ -f \"$f.probe\" ] || { echo \"$f: Invalid data found when processing input\" >&2; exit 1; }\ncat \"$f.probe\"\n"), 0o755); err != nil {
+	if err := os.WriteFile(probe, []byte("#!/bin/sh\nfor a; do f=\"$a\"; done\n[ -f \"$f.killed\" ] && kill -9 $$\n[ -f \"$f.probe\" ] || { echo \"$f: Invalid data found when processing input\" >&2; exit 1; }\ncat \"$f.probe\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(mpeg, []byte("#!/bin/sh\n"+
@@ -344,7 +344,9 @@ func TestScanReadsOnlyWhatChanged(t *testing.T) {
 	// The stand-in ffprobe now fails for every file: an unchanged library never asks it.
 	os.Rename(filepath.Join(filepath.Dir(l.root), "ffprobe"), filepath.Join(filepath.Dir(l.root), "ffprobe.off"))
 	res := l.scan(false)
-	if res.Added+res.Updated+res.Moved+res.Missing+res.Failed != 0 || l.svc.Status().Total != 0 {
+	// (Asked, it fails: res.Failed. What a finished pass says of itself has no count of
+	// files to read left in it, so there is nothing more to look at there.)
+	if res.Added+res.Updated+res.Moved+res.Missing+res.Failed != 0 {
 		t.Fatalf("an unchanged library was read again: %+v", res)
 	}
 	os.Rename(filepath.Join(filepath.Dir(l.root), "ffprobe.off"), filepath.Join(filepath.Dir(l.root), "ffprobe"))

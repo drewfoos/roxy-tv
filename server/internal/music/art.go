@@ -195,9 +195,13 @@ func pickFolderArt(names []string, bases ...string) string {
 // readPicture reads a picture file from a music folder, refusing one that is too large.
 // A pipe or a device with a picture's name is not one either (opening a pipe would
 // hold the scan for good).
-func readPicture(path string) ([]byte, error) {
-	b, err := safefs.ReadRegular(path, maxArtBytes)
-	if errors.Is(err, safefs.ErrNotAFile) || errors.Is(err, safefs.ErrTooLarge) {
+func readPicture(path, root string) ([]byte, error) {
+	// What is opened is inside the music folder the scan found it in. The scan looks at
+	// the name first (a link is no cover) and the name was then opened as it stood, a
+	// link followed: swapped in between, whatever picture the server can read was kept
+	// and shown as the album's cover.
+	b, err := safefs.ReadUnder(path, maxArtBytes, root)
+	if errors.Is(err, safefs.ErrNotAFile) || errors.Is(err, safefs.ErrTooLarge) || errors.Is(err, safefs.ErrEscapes) {
 		return nil, ErrNotAPicture
 	}
 	return b, err

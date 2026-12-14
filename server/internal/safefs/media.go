@@ -157,6 +157,36 @@ func ReadMedia(path string, max int64) ([]byte, error) {
 	return readAll(f, fi, max)
 }
 
+// OpenUnder opens a file that was found by walking one of roots (a cover beside the
+// songs): a regular file whose real place is inside one of them. As with OpenMedia the
+// file is opened first and what was opened is checked: a name looked at with Lstat and
+// opened a moment later can have been swapped for a link in between.
+func OpenUnder(path string, roots ...string) (*os.File, os.FileInfo, error) {
+	real, err := ResolveUnder(path, roots...)
+	if err != nil {
+		return nil, nil, err
+	}
+	f, fi, err := OpenRegular(real)
+	if err != nil {
+		return nil, nil, err
+	}
+	if at, ok := openedPath(f); ok && !underAny(at, roots) {
+		_ = f.Close()
+		return nil, nil, fmt.Errorf("%w: %s", ErrEscapes, real)
+	}
+	return f, fi, nil
+}
+
+// ReadUnder is OpenUnder for a small file read whole: no larger than max.
+func ReadUnder(path string, max int64, roots ...string) ([]byte, error) {
+	f, fi, err := OpenUnder(path, roots...)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return readAll(f, fi, max)
+}
+
 // underAny reports whether real (a path with no symlink left in it) is inside one of roots.
 func underAny(real string, roots []string) bool {
 	real = filepath.Clean(real)

@@ -66,6 +66,7 @@ type Service struct {
 	unreadMu sync.Mutex
 	unread   map[string]unreadFile // files that could not be read as they are, by path
 	picOwed  map[string]int        // files whose own picture could not be kept, and how often that was tried (see readOne)
+	clock    func() time.Time      // tests: the time, when it is not the real one
 }
 
 // unreadFile is a file that could not be read as a song, as it was then. It has no
@@ -77,6 +78,27 @@ type Service struct {
 type unreadFile struct {
 	size, mtime int64
 	why         string
+	until       time.Time
+}
+
+// How long a file that could not be read is left alone. It was for as long as the server
+// ran, whatever the reason: a file whose reading was stopped once (the machine was busy,
+// or out of memory) or that could not be opened then (its rights were put right later,
+// which changes neither its size nor its time) was never tried again.
+const (
+	unreadKept        = 6 * time.Hour // the program read it and said it cannot
+	unreadKeptStopped = time.Hour     // the program was stopped or killed: that says little about the file
+	// unreadAllFailed: a pass in which not one file could be read and this many could not
+	// says something about the program, not about the files. Nothing is remembered of it.
+	unreadAllFailed = 20
+)
+
+// now is the time (tests move it).
+func (s *Service) now() time.Time {
+	if s.clock != nil {
+		return s.clock()
+	}
+	return time.Now()
 }
 
 // maxUnread is how many such files are remembered (past it they are read again each pass).
@@ -90,10 +112,14 @@ func (s *Service) wasUnread(f diskFile) (why string, ok bool) {
 	if !had || u.size != f.size || u.mtime != f.mtime {
 		return "", false
 	}
+	if !s.now().Before(u.until) {
+		delete(s.unread, f.path)
+		return "", false
+	}
 	return u.why, true
 }
 
-func (s *Service) noteUnread(f diskFile, why string) {
+func (s *Service) noteUnread(f diskFile, why string, keep time.Duration) {
 	s.unreadMu.Lock()
 	defer s.unreadMu.Unlock()
 	if s.unread == nil {
@@ -102,7 +128,7 @@ func (s *Service) noteUnread(f diskFile, why string) {
 	if _, had := s.unread[f.path]; !had && len(s.unread) >= maxUnread {
 		return
 	}
-	s.unread[f.path] = unreadFile{size: f.size, mtime: f.mtime, why: why}
+	s.unread[f.path] = unreadFile{size: f.size, mtime: f.mtime, why: why, until: s.now().Add(keep)}
 }
 
 // forgetUnread lets go of what is remembered of files under root that are no longer
@@ -732,6 +758,21 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 		}
 	}
 
+	// Could anything be read at all? When not one file could and many could not, that is
+	// the program's doing (it is missing, or shut out of the folder), and remembering it
+	// of each file would leave the whole folder unread for hours after it is put right.
+	couldRead, couldNot := 0, 0
+	for _, r := range reads {
+		if r.err != nil {
+			couldNot++
+		} else {
+			couldRead++
+		}
+	}
+	remember := couldRead > 0 || couldNot < unreadAllFailed
+	if !remember && ctx.Err() == nil {
+		slog.Warn("music: not one file could be read: is ffprobe working? (they are tried again at the next pass)", "folder", folder.Name, "files", couldNot)
+	}
 	now := time.Now()
 	for _, r := range reads {
 		if r.err != nil {
@@ -742,9 +783,13 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 			slog.Warn("music: file not read", "file", r.file.path, "err", r.err)
 			// Remembered when it is the file's own doing: it is there and can be opened,
 			// and reading it failed. A drive that went away mid-pass is not.
-			if ctx.Err() == nil {
+			if ctx.Err() == nil && remember {
 				if fi, err := os.Stat(r.file.path); err == nil && fi.Mode().IsRegular() {
-					s.noteUnread(r.file, r.err.Error())
+					keep := unreadKept
+					if errors.Is(r.err, ffmpeg.ErrStopped) {
+						keep = unreadKeptStopped
+					}
+					s.noteUnread(r.file, r.err.Error(), keep)
 				}
 			}
 			continue
@@ -1171,7 +1216,7 @@ func (s *Service) folderPictures(ctx context.Context, folder model.MusicFolder, 
 		}
 		for _, dir := range look {
 			if name := pickFolderArt(dirNames[dir]); name != "" {
-				if hash := s.pictureHash(filepath.Join(dir, name)); hash != "" {
+				if hash := s.pictureHash(folder.Root, filepath.Join(dir, name)); hash != "" {
 					albumArt[album] = hash
 					break
 				}
@@ -1206,7 +1251,7 @@ func (s *Service) folderPictures(ctx context.Context, folder model.MusicFolder, 
 				}
 			}
 			if name := pickFolderArt(dirNames[dir], "artist"); name != "" {
-				if hash := s.pictureHash(filepath.Join(dir, name)); hash != "" {
+				if hash := s.pictureHash(folder.Root, filepath.Join(dir, name)); hash != "" {
 					artistArt[artistID] = hash
 				}
 			}
@@ -1229,7 +1274,7 @@ func plainSpelling(name string) bool {
 
 // pictureHash keeps a picture file from a music folder and returns its hash ("" when it
 // is not a picture). A file that has not changed since it was last read is not read again.
-func (s *Service) pictureHash(path string) string {
+func (s *Service) pictureHash(root, path string) string {
 	fi, err := os.Lstat(path)
 	if err != nil || !fi.Mode().IsRegular() {
 		return ""
@@ -1241,7 +1286,7 @@ func (s *Service) pictureHash(path string) string {
 	}
 	s.picMu.Unlock()
 	hash := ""
-	if data, err := readPicture(path); err == nil {
+	if data, err := readPicture(path, root); err == nil {
 		hash, _ = s.art.Put(data)
 	}
 	s.picMu.Lock()

@@ -353,16 +353,31 @@ func runBinMax(ctx context.Context, bin, dir string, max int, args ...string) ([
 	}
 	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
-			return stdout.Bytes(), fmt.Errorf("%s: stopped after running too long: %s", filepath.Base(bin), tail(stderr.String(), 2000))
+			return stdout.Bytes(), stopped{fmt.Errorf("%s: stopped after running too long: %s", filepath.Base(bin), tail(stderr.String(), 2000))}
 		}
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
-			return stdout.Bytes(), fmt.Errorf("%s exited %d: %s", filepath.Base(bin), exitErr.ExitCode(), tail(stderr.String(), 2000))
+			err = fmt.Errorf("%s exited %d: %s", filepath.Base(bin), exitErr.ExitCode(), tail(stderr.String(), 2000))
+			if exitErr.ExitCode() < 0 {
+				err = stopped{err} // ended by a signal, not by itself
+			}
+			return stdout.Bytes(), err
 		}
-		return stdout.Bytes(), fmt.Errorf("%s: %w: %s", filepath.Base(bin), err, tail(stderr.String(), 2000))
+		return stdout.Bytes(), stopped{fmt.Errorf("%s: %w: %s", filepath.Base(bin), err, tail(stderr.String(), 2000))}
 	}
 	return stdout.Bytes(), nil
 }
+
+// ErrStopped: the program did not end by itself. It ran too long and was stopped, was
+// killed (the machine was out of memory), or could not be started at all. Such a failure
+// says nothing certain about the file the program was given: errors.Is(err, ErrStopped)
+// tells it from the program's own "I cannot read this".
+var ErrStopped = errors.New("the program did not finish by itself")
+
+type stopped struct{ error }
+
+func (stopped) Is(target error) bool { return target == ErrStopped }
+func (s stopped) Unwrap() error      { return s.error }
 
 func tail(s string, n int) string {
 	s = strings.TrimSpace(s)
