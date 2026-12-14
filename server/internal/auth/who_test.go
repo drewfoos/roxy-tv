@@ -2,8 +2,13 @@ package auth
 
 import (
 	"context"
+	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/roxy-media/roxy/server/internal/model"
 )
 
 // An answer is used only at the store's count it was read at, and only for a few
@@ -249,5 +254,180 @@ func TestNoRememberedYesOutlivesADisablingUnderLoad(t *testing.T) {
 	close(stop)
 	for g := 0; g < askers; g++ {
 		<-done
+	}
+}
+
+// With connections that only read, who a token is gets looked up on one connection while
+// the change that ends it is written on another. Whatever the lookups under way read and
+// remember, no look that STARTS after a change returned is answered as before it: for an
+// account disabled, a role taken away, a device signed out, a profile removed and a
+// password changed, with looks coming all the while. (Run with the race detector.)
+func TestWhatEndsASignInHoldsUnderLoadWithReaders(t *testing.T) {
+	t.Setenv("ROXY_DB_READERS", "4")
+	s, st, u, d, tok := credFixture(t)
+	ctx := context.Background()
+	if info, err := st.DatabaseInfo(ctx); err != nil || info.Readers.Readers != 4 {
+		t.Fatalf("the store has %d read-only connections (%v): the test would prove nothing", info.Readers.Readers, err)
+	}
+	// (Her own profile first: the store does not remove a login's last one.)
+	if _, err := st.DefaultProfileID(ctx, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	kid, err := st.CreateProfile(ctx, u.ID, "Kid", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// (Another admin: the store does not take the role from the only one.)
+	if err := st.CreateUser(ctx, &model.User{ID: "boss", Name: "boss", Role: model.RoleAdmin, IsAdmin: true}); err != nil {
+		t.Fatal(err)
+	}
+	// The looks that never stop: the token, the profile it names, and the device a media
+	// token or the cookie goes by. Their answers are whatever the moment holds; they are
+	// there to be under way, and remembering, when each change is made.
+	stop := make(chan struct{})
+	var looks sync.WaitGroup
+	current := atomic.Pointer[string]{}
+	current.Store(&tok)
+	// (The profile is removed and made again below: the looks go by its id of the moment.)
+	profile := atomic.Pointer[string]{}
+	profile.Store(&kid.ID)
+	for g := 0; g < 8; g++ {
+		looks.Add(1)
+		go func(g int) {
+			defer looks.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				var err error
+				switch g % 3 {
+				case 0:
+					_, err = s.ResolveFrom(ctx, *current.Load(), "192.0.2.1")
+				case 1:
+					if _, err = s.resolveScope(ctx, u.ID, *profile.Load(), false); errors.Is(err, ErrProfileGone) {
+						err = nil
+					}
+				default:
+					_, err = s.deviceUser(ctx, u.ID, d.ID)
+				}
+				if err != nil {
+					t.Errorf("a look under load: %v", err)
+					return
+				}
+			}
+		}(g)
+	}
+	defer func() {
+		close(stop)
+		looks.Wait()
+	}()
+	who := func(tok string) *model.Principal {
+		t.Helper()
+		p, err := s.ResolveFrom(ctx, tok, "192.0.2.1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	for round := 0; round < 25; round++ {
+		// An account disabled, and enabled again.
+		u.IsDisabled = true
+		if err := st.UpdateUser(ctx, u); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 3; i++ {
+			if p := who(tok); p != nil {
+				t.Fatalf("round %d: a look after the account was disabled was answered %+v", round, p)
+			}
+			if du, err := s.deviceUser(ctx, u.ID, d.ID); err != nil || (du != nil && !du.IsDisabled) {
+				t.Fatalf("round %d: the device's user after the account was disabled: %+v, %v", round, du, err)
+			}
+		}
+		u.IsDisabled = false
+		if err := st.UpdateUser(ctx, u); err != nil {
+			t.Fatal(err)
+		}
+		if p := who(tok); p == nil {
+			t.Fatalf("round %d: a look after the account was enabled again was refused", round)
+		}
+
+		// A role given and taken away.
+		u.Role, u.IsAdmin = model.RoleAdmin, true
+		if err := st.UpdateUser(ctx, u); err != nil {
+			t.Fatal(err)
+		}
+		if p := who(tok); p == nil || !p.IsAdmin {
+			t.Fatalf("round %d: a look after she was made an admin: %+v", round, p)
+		}
+		u.Role, u.IsAdmin = model.RoleBasic, false
+		if err := st.SaveUserChanges(ctx, u, "", false); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 3; i++ {
+			if p := who(tok); p == nil || p.IsAdmin {
+				t.Fatalf("round %d: a look after her role was taken away: %+v", round, p)
+			}
+		}
+
+		// A profile removed, and made again.
+		if _, err := s.resolveScope(ctx, u.ID, kid.ID, false); err != nil {
+			t.Fatalf("round %d: her profile: %v", round, err)
+		}
+		if err := st.DeleteProfile(ctx, kid.ID); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 3; i++ {
+			if scope, err := s.resolveScope(ctx, u.ID, kid.ID, false); !errors.Is(err, ErrProfileGone) {
+				t.Fatalf("round %d: a look after the profile was removed: %q, %v", round, scope, err)
+			}
+		}
+		if kid, err = st.CreateProfile(ctx, u.ID, "Kid", "", ""); err != nil {
+			t.Fatal(err)
+		}
+		profile.Store(&kid.ID)
+		if _, err := s.resolveScope(ctx, u.ID, kid.ID, false); err != nil {
+			t.Fatalf("round %d: the profile made again: %v", round, err)
+		}
+
+		// A second device signed out by the first, and one by a password change.
+		_, second, err := s.IssueToken(ctx, u, ClientInfo{Client: "test", DeviceID: "tablet"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		current.Store(&second)
+		p := who(second)
+		if p == nil {
+			t.Fatalf("round %d: a device just signed in was refused", round)
+		}
+		if ok, err := st.DeleteUserDevice(ctx, u.ID, p.DeviceID); err != nil || !ok {
+			t.Fatalf("round %d: signing the second device out: %v, %v", round, ok, err)
+		}
+		for i := 0; i < 3; i++ {
+			if p := who(second); p != nil {
+				t.Fatalf("round %d: a look after the device was signed out was answered %+v", round, p)
+			}
+		}
+		_, third, err := s.IssueToken(ctx, u, ClientInfo{Client: "test", DeviceID: "tv"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		current.Store(&third)
+		if who(third) == nil {
+			t.Fatalf("round %d: a third device just signed in was refused", round)
+		}
+		if err := st.ChangePassword(ctx, u.ID, "a-new-hash", d.ID); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 3; i++ {
+			if p := who(third); p != nil {
+				t.Fatalf("round %d: another device's look after the password was changed was answered %+v", round, p)
+			}
+		}
+		if who(tok) == nil {
+			t.Fatalf("round %d: the device the password was changed on was signed out with the others", round)
+		}
+		current.Store(&tok)
 	}
 }

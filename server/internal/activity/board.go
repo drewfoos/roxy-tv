@@ -169,6 +169,7 @@ func (b *Board) Report(deviceID string, r Report) {
 	// for minutes; and the last report of one song overtaking the first of the next
 	// showed the song before.
 	if r.Music && r.Seq > 0 {
+		b.forgetOldStops(now)
 		if m, ok := b.stopped[deviceID+"\x00"+r.Player]; ok && r.Seq <= m.seq && now.Sub(m.seen) < stopsKept {
 			return
 		}
@@ -251,11 +252,7 @@ func (b *Board) StopMusic(deviceID, player string, seq int64) {
 	defer b.mu.Unlock()
 	now := b.now()
 	if seq > 0 {
-		for k, m := range b.stopped {
-			if now.Sub(m.seen) >= stopsKept {
-				delete(b.stopped, k)
-			}
-		}
+		b.forgetOldStops(now)
 		if m, ok := b.stopped[deviceID+"\x00"+player]; !ok || seq > m.seq {
 			b.stopped[deviceID+"\x00"+player] = stopMark{seq: seq, seen: now}
 		}
@@ -285,6 +282,24 @@ func (b *Board) Forget(deviceID string) {
 	for k := range b.streams {
 		if len(k) > len(deviceID) && k[:len(deviceID)+1] == deviceID+"\x00" {
 			delete(b.streams, k)
+		}
+	}
+	// (Its players' stops too: a device that is signed out reports nothing more.)
+	for k := range b.stopped {
+		if len(k) > len(deviceID) && k[:len(deviceID)+1] == deviceID+"\x00" {
+			delete(b.stopped, k)
+		}
+	}
+}
+
+// forgetOldStops drops the stops that are too old to be held against a late report.
+// Called under the lock, wherever the board is looked at or told something: they were
+// only dropped when another player stopped, so the last ones of an evening stayed until
+// the server was started again.
+func (b *Board) forgetOldStops(now time.Time) {
+	for k, m := range b.stopped {
+		if now.Sub(m.seen) >= stopsKept {
+			delete(b.stopped, k)
 		}
 	}
 }
@@ -332,8 +347,10 @@ func (b *Board) gone(s *session, now time.Time) bool {
 	return quiet > QuietFor
 }
 
-// prune forgets streams nobody reads and no session points at. Called under the lock.
+// prune forgets streams nobody reads and no session points at, and the stops that are
+// too old to matter. Called under the lock.
 func (b *Board) prune(now time.Time) {
+	b.forgetOldStops(now)
 	for k, st := range b.streams {
 		if st.Open == 0 && now.Sub(st.LastAt) > streamKept {
 			delete(b.streams, k)
@@ -349,6 +366,7 @@ func (b *Board) List() []Session {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.now()
+	b.forgetOldStops(now)
 	out := []Session{}
 	for key, s := range b.sessions {
 		if b.gone(s, now) {

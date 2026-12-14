@@ -360,3 +360,60 @@ func TestMusicReportsAreTakenInTheOrderTheyWereMade(t *testing.T) {
 		t.Errorf("a report long after a stop: %q is playing", now())
 	}
 }
+
+// A player's stop is kept for a while against its late reports, and then forgotten,
+// whatever happens next on the board. The stops were only forgotten when another player
+// stopped: the last ones of an evening stayed until the server was started again, and a
+// device that was signed out left its own behind.
+func TestStopsAreForgottenWhenTheyAreTooOldToMatter(t *testing.T) {
+	stops := func(b *Board) int {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		return len(b.stopped)
+	}
+	yes := false
+	for name, next := range map[string]func(b *Board){
+		"the page of what is playing is looked at": func(b *Board) { b.List() },
+		"another player reports": func(b *Board) {
+			b.Report("tv", Report{Music: true, UserID: "u", ItemID: "song-z", Paused: &yes, Player: "tab-9", Seq: 1})
+		},
+		"a film is opened": func(b *Board) { b.Opened("tv", Stream{ItemID: "film"})() },
+	} {
+		b := New()
+		at := time.Date(2026, 12, 14, 20, 0, 0, 0, time.UTC)
+		b.now = func() time.Time { return at }
+		for i := 0; i < 50; i++ {
+			b.StopMusic("pc", "tab-"+string(rune('a'+i%26))+string(rune('a'+i/26)), int64(i+1))
+		}
+		if got := stops(b); got != 50 {
+			t.Fatalf("%s: fifty players stopped, %d stops kept", name, got)
+		}
+		// While they are young they are kept: a late report is still held against them.
+		at = at.Add(stopsKept - time.Second)
+		next(b)
+		if got := stops(b); got != 50 {
+			t.Errorf("%s: before they were old, %d of 50 stops are kept", name, got)
+		}
+		at = at.Add(2 * time.Second)
+		next(b)
+		if got := stops(b); got != 0 {
+			t.Errorf("%s: %d stops are still kept after they were too old to matter", name, got)
+		}
+	}
+	// A device that is signed out takes its stops with it, and leaves the others'.
+	b := New()
+	b.StopMusic("pc", "tab-1", 5)
+	b.StopMusic("pc", "tab-2", 6)
+	b.StopMusic("phone", "app", 7)
+	b.Forget("pc")
+	if got := stops(b); got != 1 {
+		t.Errorf("after the pc was signed out %d stops are kept, want the phone's alone", got)
+	}
+	// (And a report with the number of a report already taken is taken again: the same
+	// news twice, which changes nothing but when it was last heard.)
+	b.Report("phone", Report{Music: true, UserID: "u", ItemID: "song", Paused: &yes, Player: "app", Seq: 9})
+	b.Report("phone", Report{Music: true, UserID: "u", ItemID: "song", Paused: &yes, Player: "app", Seq: 9})
+	if got := b.List(); len(got) != 1 || got[0].ItemID != "song" {
+		t.Errorf("the same report come twice: %+v", got)
+	}
+}
