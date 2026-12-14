@@ -77,12 +77,18 @@ func TestASlowStatementIsLogged(t *testing.T) {
 	out.Reset()
 	const secret = 31337421
 	var n int
-	// A statement that takes its time whatever the machine: counting to a few million.
+	// A statement that takes its time whatever the machine: counting to a few million
+	// (0.9 s where 20 ms is slow). Under the race detector that was 45 s: a twentieth of
+	// the count is as slow there.
+	upTo := 3000000
+	if underRace {
+		upTo = 150000
+	}
 	err = st.db.QueryRowContext(context.Background(), `WITH RECURSIVE c(x) AS (
-			SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 3000000
+			SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ?
 		)
-		SELECT COUNT(*) + ? - ? FROM c`, secret, secret).Scan(&n)
-	if err != nil || n != 3000000 {
+		SELECT COUNT(*) + ? - ? FROM c`, upTo, secret, secret).Scan(&n)
+	if err != nil || n != upTo {
 		t.Fatalf("counted %d, err %v", n, err)
 	}
 	said := out.String()

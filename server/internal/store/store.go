@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -37,7 +38,69 @@ type Store struct {
 	genres  *musicGenreList // the music's genres as last worked out (music.go: musicGenres)
 }
 
-func Open(path string) (*Store, error) { return openUpTo(path, "") }
+// Open opens the database at path, making it if it is not there and bringing it up to
+// date.
+func Open(path string) (*Store, error) {
+	if madeBefore != nil {
+		startAsCopy(path)
+	}
+	return openUpTo(path, "")
+}
+
+// madeBefore is nil in the server: the bytes of a database that was made and brought up
+// to date before (NewDatabasesStartAsCopies).
+var madeBefore func() []byte
+
+// NewDatabasesStartAsCopies is for test binaries, and the server never calls it. From
+// then on a database that Open finds missing starts as a copy of one that was made the
+// real way, once in the life of the program, instead of being brought through every
+// migration again.
+//
+// Every test opens a database of its own, and making one is 40 ms, and more than a
+// second under the race detector (SQLite is Go code here, and every row it touches is
+// watched). The store's suite opens some 250: under the race detector that was five of
+// its six minutes, and on CI's runner the suite went past the ten minutes go test gives
+// a package (2026-12-14, with nothing hung). A copy lacks nothing but the making itself
+// (the migrations run, the first statistics gathered); a test about that opens its
+// database another way (the store's newDatabase).
+//
+// A package's tests call it from an init of their own (store_copy_test.go in each).
+func NewDatabasesStartAsCopies() { madeBefore = sync.OnceValue(databaseMadeOnce) }
+
+func databaseMadeOnce() []byte {
+	dir, err := os.MkdirTemp("", "roxy-store-made-once")
+	if err != nil {
+		return nil
+	}
+	defer os.RemoveAll(dir)
+	path := dir + "/made.db"
+	st, err := openUpTo(path, "")
+	if err != nil {
+		slog.Warn("store: the tests' first database could not be made: each test makes its own", "err", err)
+		return nil
+	}
+	if err := st.Close(); err != nil {
+		return nil
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	return body
+}
+
+// startAsCopy writes the database made before to path, if nothing is there yet.
+func startAsCopy(path string) {
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	if body := madeBefore(); len(body) > 0 {
+		// (If it cannot be written the database is made the ordinary way.)
+		if err := os.WriteFile(path, body, 0o600); err != nil {
+			os.Remove(path)
+		}
+	}
+}
 
 // openUpTo is Open applying only the migrations up to and including last ("" for all):
 // tests build a database as an older version of Roxy left it, then upgrade it.
