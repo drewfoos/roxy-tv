@@ -192,6 +192,13 @@ func TestPlannerStatisticsAreGathered(t *testing.T) {
 	if ran, _ := st.MaintainStatistics(ctx); ran {
 		t.Fatal("gathered twice for one change")
 	}
+	// An hour on with nothing changed: a scan's asking still gathers nothing.
+	st.stats.state.Lock()
+	st.stats.at = time.Now().Add(-statisticsApart - time.Minute)
+	st.stats.state.Unlock()
+	if ran, _ := st.MaintainStatistics(ctx); ran {
+		t.Fatal("gathered an hour later though nothing had changed")
+	}
 }
 
 // A day-old gathering is done again at a start, and so is one before a migration.

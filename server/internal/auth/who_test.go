@@ -180,6 +180,29 @@ func TestOnlyAYesIsRemembered(t *testing.T) {
 	}
 }
 
+// An account disabled WHILE a request's lookup is under way: that request may still be
+// answered (it began before), but its answer is not remembered. The store's count is
+// read before the lookup, so an answer read across a change belongs to no count that
+// will ever be asked for again. (Read after, it would be remembered as good, and the
+// disabled account would go on being let in for as long as answers are kept.)
+func TestAnAnswerReadAcrossAChangeIsNotRemembered(t *testing.T) {
+	s, st, u, _, tok := credFixture(t)
+	ctx := context.Background()
+	s.who.looked = func() {
+		s.who.looked = nil
+		u.IsDisabled = true
+		if err := st.UpdateUser(ctx, u); err != nil {
+			t.Error(err)
+		}
+	}
+	if p, err := s.ResolveFrom(ctx, tok, "192.0.2.1"); err != nil || p == nil {
+		t.Fatalf("the request that began before the account was disabled: %+v %v", p, err)
+	}
+	if p, err := s.ResolveFrom(ctx, tok, "192.0.2.1"); err != nil || p != nil {
+		t.Fatalf("the request after the account was disabled was answered %+v (%v)", p, err)
+	}
+}
+
 // Many requests at once while an account is disabled and enabled again and again: no
 // look that STARTS after the disabling returned may be answered "yes", however the
 // lookups in flight and what they remember fall. (Run with the race detector.)
@@ -188,7 +211,8 @@ func TestNoRememberedYesOutlivesADisablingUnderLoad(t *testing.T) {
 	ctx := context.Background()
 	stop := make(chan struct{})
 	done := make(chan struct{})
-	for g := 0; g < 6; g++ {
+	const askers = 6
+	for g := 0; g < askers; g++ {
 		go func() {
 			defer func() { done <- struct{}{} }()
 			for {
@@ -223,7 +247,7 @@ func TestNoRememberedYesOutlivesADisablingUnderLoad(t *testing.T) {
 		}
 	}
 	close(stop)
-	for g := 0; g < 6; g++ {
+	for g := 0; g < askers; g++ {
 		<-done
 	}
 }

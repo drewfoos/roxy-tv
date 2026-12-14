@@ -54,6 +54,9 @@ type who struct {
 	known map[string]known
 	seen  map[string]seen
 	now   func() time.Time // (tests move it)
+	// looked, when set, is called once a lookup has read the database and before its
+	// answer is remembered (tests: something changes while a lookup is under way).
+	looked func()
 }
 
 func newWho() *who {
