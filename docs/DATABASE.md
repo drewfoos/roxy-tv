@@ -21,6 +21,20 @@ database, cache or monitoring service.
   start, each one's hash pinned in `migrations.lock` (a shipped migration is never
   edited); `-- roxy:vacuum` marks one that frees space. An upgrade from a real old
   release and a restore drill are tested.
+- **Every statement and transaction is timed** where it passes the driver, by a wrapper
+  around the driver (`server/internal/dbwatch`; the store opens its connections through
+  it in `store.Open`). No place that makes a statement had to change, and a prepared
+  statement is timed under the text it was prepared from. Kept in memory, bounded: per
+  statement text (512 at most, the rest under one name; a list of placeholders of any
+  length is one text) how often it ran, its total and slowest time, its errors and a
+  histogram of eight buckets; the transactions' count and how long they were open. The
+  counting starts when the migrations are done. **No value bound to a statement is ever
+  read**: the driver is handed the text and the values separately.
+- **A statement slower than 250 ms is written to the log**: its text on one line and its
+  time, once a minute a statement at most.
+- **The admin's Database page** (`GET /v1/system/database`, admins only) shows it: the
+  database's size and its two files on disk, how often and how long callers waited for
+  the connection, and the statements by what they cost in all and by their slowest run.
 - **Queries**: written by hand. A list finds its page's ids first and reads the rows
   after; the plans of the queries that matter are asserted in tests (`plans_test.go`,
   `music_lists_test.go`); a few name their index with `INDEXED BY`.
@@ -178,6 +192,9 @@ Measured under a mixed load at 100,000 songs: reads p95 381 to 73 ms, writes p95
 
 ## Measuring
 
+- The Database page of a running server (above): what really costs time there.
+- What a request costs in statements: `go test ./internal/api -run StatementsPerRequest -v`.
+  Its ceilings are today's figures; a route that got dearer fails it.
 - A made-up library of 100,000 songs, each list timed:
   `ROXY_BIG_MUSIC=1 go test ./internal/store -run BigMusicLibrary -v`.
 - The baseline figures of the study are in `docs/research/database-2026-12/PROPOSAL.md`,

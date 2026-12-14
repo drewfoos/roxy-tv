@@ -14,14 +14,18 @@ import (
 	"sync"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+
+	"github.com/roxy-media/roxy/server/internal/dbwatch"
 )
 
 //go:embed migrations/*.sql
 var migrationFS embed.FS
 
 type Store struct {
-	db *sql.DB
+	db    *sql.DB
+	path  string         // the database's file
+	watch *dbwatch.Watch // times every statement and transaction (watch.go)
 
 	genreMu sync.Mutex
 	genres  *musicGenreList // the music's genres as last worked out (music.go: musicGenres)
@@ -33,18 +37,25 @@ func Open(path string) (*Store, error) { return openUpTo(path, "") }
 // tests build a database as an older version of Roxy left it, then upgrade it.
 func openUpTo(path, last string) (*Store, error) {
 	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)", path)
-	db, err := sql.Open("sqlite", dsn)
+	// The driver is reached through a connector of its own so that every connection is
+	// one the watch sees (watch.go): the statements are timed where they pass, and no
+	// place that makes one had to change.
+	connector, err := sqlite.NewConnector(dsn)
 	if err != nil {
 		return nil, err
 	}
+	watch := newWatch()
+	db := sql.OpenDB(watch.Connector(connector))
 	// SQLite is happiest with one writer; the pool just serialises for us.
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db}
+	s := &Store{db: db, path: path, watch: watch}
 	if err := s.migrate(context.Background(), last); err != nil {
 		db.Close()
 		return nil, err
 	}
 	s.optimize(true)
+	// The counting starts here: the migrations' files are not what the running server does.
+	watch.Reset()
 	return s, nil
 }
 
