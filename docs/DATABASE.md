@@ -1,0 +1,194 @@
+# The database layer: how it works, its rules, and the roadmap
+
+Why it is built this way: ADR-0009. The research behind it (Jellyfin, Navidrome, eight
+ways of writing the same six operations, the benchmarks): `docs/research/database-2026-12/`.
+This file is kept current: when a stage lands, its section moves from "Roadmap" to "How it
+works today" and its conventions are added to "Rules".
+
+## The decisions in one paragraph
+
+Go, SQLite through `modernc.org/sqlite` (no cgo), handwritten SQL in
+`server/internal/store` and nowhere else, plain SQL migrations with a hash lock. No ORM,
+no query builder, no mapper library. A small layer of our own inside the store, grown in
+the order of the roadmap. One self-contained binary and one database file: no external
+database, cache or monitoring service.
+
+## How it works today
+
+- **One connection** for everything (`SetMaxOpenConns(1)`), in WAL mode, foreign keys on,
+  a 5 s busy timeout, `synchronous=NORMAL` (`store.Open`).
+- **Migrations**: plain SQL files embedded from `store/migrations`, applied in order at
+  start, each one's hash pinned in `migrations.lock` (a shipped migration is never
+  edited); `-- roxy:vacuum` marks one that frees space. An upgrade from a real old
+  release and a restore drill are tested.
+- **Queries**: written by hand. A list finds its page's ids first and reads the rows
+  after; the plans of the queries that matter are asserted in tests (`plans_test.go`,
+  `music_lists_test.go`); a few name their index with `INDEXED BY`.
+
+## Rules
+
+- All SQL lives in `server/internal/store`. Nothing outside it runs a statement.
+- Values are bound (`?`), never written into a statement's text. Text chosen at run time
+  (a sort order, a filter) comes from tables and builders of constants in the store.
+- A multi-row read checks how it ended (`endRows(rows)` or `rows.Err()`): `rows.Close`
+  alone answers nil for a read that a cancelled context or a failing disk cut short.
+- A shipped migration is never edited; a new one gets its line in `migrations.lock`.
+
+## Roadmap
+
+Each stage ships by itself, is measured before and after with the tools under
+"Measuring", and is undone by reverting it. Stages 1 to 7 change no schema, so an older
+build runs on the same file. **The order is deliberate: do not start a stage before the
+ones above it are in.**
+
+| # | Stage | State |
+|---|---|---|
+| 1 | Measurement: statements and transactions timed, the Database admin page | in progress |
+| 2 | The certain fixes the audit found | in progress |
+| 3 | Typed SQL text and its lint | not started |
+| 4 | The helpers: reads, write transactions, read snapshots, id lists, column types | not started |
+| 5 | Statements kept prepared | not started |
+| 6 | Bounded writes | not started |
+| 7 | One writer and four read-only connections | not started |
+| 8 | Migrations the server can undo by itself | not started |
+| 9 | Integrity diagnostics, and a doctor command to consider | not started |
+
+### Stage 3: typed SQL text and its lint (before any query is moved)
+
+Navidrome's idea, taken after it had a real SQL injection through a sort parameter.
+
+- `type SQL string` in the store. A string constant converts to it by itself; a string
+  variable does not. A value that comes from a request can then reach a statement only as
+  a bound `?`.
+- **A static check in CI** (a test over the store's source, or a small analyzer run by
+  `go vet`): a conversion `SQL(x)` is refused unless `x` is a constant, and so is building
+  `SQL` from `fmt.Sprintf`, `+` with a non-`SQL` operand, or `strings.Join` of strings.
+  The few places that must build text at run time (placeholders for a count, an index
+  name from a fixed table) go through named functions that the check knows, each with a
+  comment saying why its output cannot hold a caller's text.
+- **Trusted fragments for what is chosen at run time.** Filters, sort orders and paging
+  are composed from `SQL` fragments only: an order table is `map[string]SQL` (a sort key
+  from a request picks an entry or is refused; it is never written into the statement), a
+  filter adds a fixed fragment and binds its value, a list builder (`musicTrackList` and
+  its kin) joins fragments with a function that takes and returns `SQL`. That function
+  and the order tables are the whole of it: no conditions DSL, no fluent chain.
+- The helpers of stage 4 take `SQL`, never `string`, so a query moved to them cannot be
+  handed text made at run time by accident.
+- The convention is written into the project's agent instructions when it lands.
+
+### Stage 4: the helpers
+
+Moved one file of the store at a time, each move leaving the tests untouched.
+
+- **Reads with explicit row mapping**: `all[T](ctx, q, scan, args…)` and `one[T](…)`.
+  The row's mapping stays a `scan` function per row type, written out (as
+  `scanMusicTrack` is): no reflection, no mapping by column name. Reading by name gave
+  wrong values without an error on the store's own select lists (two columns of one
+  name, expressions with no alias).
+- **Consistent error propagation**: a read cannot forget to check how it ended (the
+  helper does it once), "not found" is one typed error, no function throws a database
+  error away. The source checks of stage 2 stay as guards.
+- **Explicit write transactions**: `write(ctx, func(tx) error)`. `BEGIN IMMEDIATE`, so
+  nothing upgrades from reading to writing mid-way; rolled back on error and on panic; a
+  bounded retry only at `BEGIN` and only on "busy", so a function is never run twice by
+  surprise. The functions that make several writes with no transaction today
+  (`UpsertItem`, `UpdateProfile`, `SetMusicFavorite`, `UpdateItemMetadata`,
+  `ResetEpisodeMetadata`, `ResetEpisodeToFile`, `CarryPendingMusicMarks`,
+  `AddWebhookEvent`) become transactions as they move.
+- **Explicit read snapshots**: `view(ctx, func(q) error)` for reads that must agree with
+  each other (a page's ids and then its rows; a counter and the list it describes).
+- **One way to write an id list**: `IN (SELECT value FROM json_each(?))`. One statement
+  text for any count, no cutting into parts of 500. Measured the same speed as a
+  placeholder an id.
+- **Column types** for the store's times (ISO text), JSON lists and nullable texts
+  (`Scan`/`Value`), declared once.
+- The prototype of all of this was 165 lines and ran within 4% of the store's speed (11%
+  on one read whose cause was not isolated: measure the real one against the store).
+
+### Stage 5: statements kept prepared
+
+The largest gain per statement found: a point read 133 to 39 µs, a song's whole save 465
+to 127 µs, 5,000 saves 2.31 to 0.64 s.
+
+- For **fixed-shape statements run often**: the point reads, the counters, the saves.
+  Lists whose text is put together at run time are prepared only if measured to pay.
+- **Bounded**: a map from a statement's text to its prepared form with a fixed ceiling
+  and eviction; an id list as one value (stage 4) keeps one text for every length.
+- **Lifetimes**: prepared on the store's handle (`database/sql` prepares per connection
+  as needed), used inside a transaction through `tx.Stmt`, closed when the store closes.
+  SQLite plans a prepared statement again by itself after a schema change or an
+  `ANALYZE` on that connection; a test pins it.
+- The timer of stage 1 already sees prepared statements.
+
+### Stage 6: bounded writes
+
+- Bringing albums and artists in line with the songs is one transaction of about 0.8 s
+  at 100,000 songs; every other write waits behind it (a player's progress report at
+  p95 800 ms). In bounded pieces: what a pass touched, or a few hundred at a time.
+- A scan's saves in one transaction a batch (the batch exists; the transaction is one a
+  song today).
+- No background writer runs during a scan (Navidrome's lock trouble came from exactly
+  that, and from one `ANALYZE` holding the write lock for 26 minutes).
+
+### Stage 7: one writer and four read-only connections
+
+Measured under a mixed load at 100,000 songs: reads p95 381 to 73 ms, writes p95 143 to
+1.1 ms, reads served 41 to 69 a second, for 13 MB more memory.
+
+- **Behind a switch** (`ROXY_DB_READERS`, 0 = today's single connection), off by default
+  at first.
+- Readers are opened read-only with `query_only`: a write sent to one by mistake fails
+  loudly. Which connection a function uses is decided in the store, never by a caller.
+- **The write-ahead log is emptied on purpose** (past 32 MB and at shutdown: take every
+  reader, `wal_checkpoint(TRUNCATE)`, let them go), with `journal_size_limit` between.
+  Left alone it grew to 201 MB in a 20 s stress run.
+- **Statistics are synchronised**: after an `ANALYZE` on the writer each reader runs
+  `ANALYZE sqlite_schema`, which reads them again and gathers nothing. Checked with two
+  connections: without it the second kept its old plan.
+- Migrations and the statistics at start run on the writer before the readers open.
+- **Before it is on by default**: the store's and the API's suites and the race detector
+  with readers on, in CI; read-after-write through the API for every write route with
+  readers picked at random; **the mixed load on slow storage and on a constrained machine**
+  (a throttled disk, one or two cores, half a gigabyte of memory: Navidrome's lock
+  trouble showed on a NAS, and it shipped a read/write split in v0.53 and took it back
+  six months later without saying why); then a week on a real server with the Database
+  page watched.
+
+### Stage 8: migrations the server can undo by itself
+
+- **A copy before migrating, made by the server**: when a start finds migrations to
+  apply, empty the log, copy the database file, migrate, and on failure put the copy back
+  and refuse to start with the reason (but never put a copy back over a log that could
+  not be retired). Keep the last two. **Recovery is tested**: a migration made to fail in
+  a test must leave the old database in place and readable.
+- The whole schema as one generated file in the repository (`store/schema.sql`), with a
+  test that fails when it differs from what the migrations produce.
+- A check on new migrations: `DROP TABLE`, `DROP COLUMN`, and a `DELETE` or `UPDATE` with
+  no `WHERE` fail the test unless the file says why on a line of its own
+  (`-- roxy:destructive: …`). Nothing destructive is generated or applied automatically.
+
+### Stage 9: integrity diagnostics
+
+- `PRAGMA quick_check` and `foreign_key_check`, and the search index's own integrity
+  check, run on request from the Database admin page (and after a restore), never by
+  themselves on a large database at start.
+- **A doctor command to consider** (`roxy doctor`, as Navidrome has): integrity, foreign
+  keys, a rebuild of the search index, a check that a backup can be opened. Decide when
+  the page exists whether a command adds anything to it.
+
+## Measuring
+
+- A made-up library of 100,000 songs, each list timed:
+  `ROXY_BIG_MUSIC=1 go test ./internal/store -run BigMusicLibrary -v`.
+- The baseline figures of the study are in `docs/research/database-2026-12/PROPOSAL.md`,
+  section 5.
+
+## What not to do
+
+- No ORM, no query builder library, no mapper library (ADR-0009 has the measurements).
+- No builder of our own either: the layer is helpers. If a helper starts to take
+  conditions or joins as arguments, stop.
+- No second place for SQL: every statement is in `server/internal/store`.
+- No statement text made from a value that came from outside the program.
+- No migration edited after it shipped; no destructive statement without its marker.
+- No external database, cache or monitoring service.
