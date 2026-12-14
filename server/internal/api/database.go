@@ -31,6 +31,14 @@ type databaseStatement struct {
 
 func ms(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
 
+// isoOrEmpty is a time as the API writes one, "" for none.
+func isoOrEmpty(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
 func databaseStatementOf(s dbwatch.Stat) databaseStatement {
 	out := databaseStatement{Text: store.OneLine(s.Text, databaseTextShown), Count: s.Count, Errors: s.Errors,
 		TotalMs: ms(s.Total), MaxMs: ms(s.Max), Hist: s.Hist}
@@ -84,6 +92,7 @@ func (s *Server) databaseInfo(w http.ResponseWriter, r *http.Request) {
 			"max": info.Connections, "open": info.ConnectionsOpen, "busy": info.ConnectionsBusy,
 			"waits": info.Waits, "waitedMs": ms(info.Waited),
 		},
+		"statistics":   map[string]any{"gatheredAt": isoOrEmpty(info.StatisticsAt)},
 		"statements":   snap.Statements,
 		"errors":       snap.Errors,
 		"texts":        snap.Texts,

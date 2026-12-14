@@ -66,6 +66,8 @@ type DatabaseInfo struct {
 	Waits           int64         // times a caller had to wait for a connection
 	Waited          time.Duration // and for how long, in all
 
+	StatisticsAt time.Time // when the planner's statistics were last gathered in full (statistics.go)
+
 	Watch dbwatch.Snapshot
 }
 
@@ -89,6 +91,7 @@ func (s *Store) DatabaseInfo(ctx context.Context) (DatabaseInfo, error) {
 	info.ConnectionsBusy = pool.InUse
 	info.Waits = pool.WaitCount
 	info.Waited = pool.WaitDuration
+	info.StatisticsAt = s.StatisticsAt()
 	info.Watch = s.watch.Snapshot()
 	return info, nil
 }

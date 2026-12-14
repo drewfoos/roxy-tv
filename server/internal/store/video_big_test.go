@@ -79,7 +79,9 @@ func TestBigVideoLibrary(t *testing.T) {
 			}
 		}
 	}
-	st.optimize(true)
+	if err := st.Analyze(ctx); err != nil {
+		t.Fatal(err)
+	}
 	t.Logf("%d items saved in %v (%.0f µs an item, as the store saves them today)", n, saved.Round(time.Millisecond), float64(saved.Microseconds())/float64(n))
 	timed := func(what string, f func() error) {
 		t.Helper()

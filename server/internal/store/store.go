@@ -29,6 +29,7 @@ type Store struct {
 	watch *dbwatch.Watch // times every statement and transaction (watch.go)
 
 	signIns atomic.Uint64 // changes to users, devices, profiles and API keys (signins.go)
+	stats   statistics    // when the planner's statistics were gathered (statistics.go)
 
 	genreMu sync.Mutex
 	genres  *musicGenreList // the music's genres as last worked out (music.go: musicGenres)
@@ -52,48 +53,33 @@ func openUpTo(path, last string) (*Store, error) {
 	// SQLite is happiest with one writer; the pool just serialises for us.
 	db.SetMaxOpenConns(1)
 	s := &Store{db: db, path: path, watch: watch}
-	if err := s.migrate(context.Background(), last); err != nil {
+	migrated := 0
+	if err := s.migrateCounting(context.Background(), last, &migrated); err != nil {
 		db.Close()
 		return nil, err
 	}
-	s.optimize(true)
+	s.statisticsAtStart(migrated > 0)
 	// The counting starts here: the migrations' files are not what the running server does.
 	watch.Reset()
 	return s, nil
 }
 
-// Close closes the database. Before that SQLite looks once more at the tables this run
-// read (see optimize): what it learns is there for the next start.
+// Close closes the database. (It used to let SQLite look at the tables once more first,
+// PRAGMA optimize: a short look that would now write over the full one. statistics.go.)
 func (s *Store) Close() error {
-	s.optimize(false)
 	return s.db.Close()
-}
-
-// optimize lets SQLite gather the statistics its query planner chooses indexes by
-// (PRAGMA optimize). Without them it guesses from the schema alone, and a guess that
-// suits a small library can be the slow plan for a large one. atOpen looks at every table
-// (a database that never had statistics gets them at its first start); at close only the
-// tables that were read are looked at. Each look reads a bounded part of an index
-// (analysis_limit), and a table whose statistics still fit is skipped, so this costs
-// milliseconds. A failure is logged and nothing else: the planner goes on guessing.
-func (s *Store) optimize(atOpen bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	q := `PRAGMA optimize`
-	if atOpen {
-		q = `PRAGMA optimize = 0x10002`
-	}
-	for _, stmt := range []string{`PRAGMA analysis_limit = 400`, q} {
-		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
-			slog.Warn("store: gathering planner statistics", "stmt", stmt, "err", err)
-			return
-		}
-	}
 }
 
 func (s *Store) DB() *sql.DB { return s.db }
 
+// migrate applies the migrations not yet applied.
 func (s *Store) migrate(ctx context.Context, last string) error {
+	var ran int
+	return s.migrateCounting(ctx, last, &ran)
+}
+
+// migrateCounting is migrate's work; *ran is how many migrations it applied.
+func (s *Store) migrateCounting(ctx context.Context, last string, ran *int) error {
 	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
 		return err
 	}
@@ -166,6 +152,7 @@ func (s *Store) migrate(ctx context.Context, last string) error {
 			return err
 		}
 		slog.Info("applied migration", "name", name)
+		*ran++
 		vacuum = vacuum || strings.Contains(string(body), vacuumMark)
 	}
 	// A migration that emptied a large part of the database: its pages are free but the

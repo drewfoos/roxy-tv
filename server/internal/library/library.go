@@ -622,6 +622,14 @@ func (l *Library) scan(ctx context.Context, lib model.Library, force bool) error
 	} else if n > 0 {
 		slog.Info("pruned orphaned items", "count", n)
 	}
+	// The scan is over: if it changed the library, the planner's statistics may be looked
+	// at again (store/statistics.go; an hour apart at the least, never during a scan).
+	if added+updated+removed > 0 {
+		l.store.StatisticsStale()
+	}
+	if _, err := l.store.MaintainStatistics(ctx); err != nil && ctx.Err() == nil {
+		slog.Warn("gathering planner statistics after the scan", "err", err)
+	}
 	slog.Info("scan complete", "library", lib.Name, "added", added, "updated", updated, "unchanged", skipped, "removed", removed, "forced", force, "took", time.Since(start).Round(time.Millisecond))
 	// One line for the library (the admin screens show a line per library): unreadable
 	// folders, then files that failed, each with its own count, so one odd file reads as

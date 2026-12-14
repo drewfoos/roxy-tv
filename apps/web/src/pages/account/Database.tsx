@@ -48,6 +48,7 @@ function Figures({ d }: { d: DatabaseInfo }) {
         <Fact name="Transactions">
           {d.transactions.count > 0 ? `${countText(d.transactions.count)}, the longest open ${msText(d.transactions.maxMs)}` : 'None yet'}
         </Fact>
+        <Fact name="Planner statistics">{d.statistics?.gatheredAt ? `Gathered ${sinceText(d.statistics.gatheredAt)} ago` : 'Not gathered yet'}</Fact>
         <Fact name="Statement texts kept">{countText(d.texts)}</Fact>
       </dl>
 

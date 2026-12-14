@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
 
 type databaseAnswer struct {
@@ -24,6 +25,9 @@ type databaseAnswer struct {
 		TotalMs float64
 		MaxMs   float64
 	} `json:"transactions"`
+	Statistics struct {
+		GatheredAt string `json:"gatheredAt"`
+	} `json:"statistics"`
 	SlowFromMs float64             `json:"slowFromMs"`
 	BucketsMs  []float64           `json:"bucketsMs"`
 	Top        []databaseStatement `json:"top"`
@@ -76,6 +80,9 @@ func TestDatabaseInfoIsTheAdminsAndSaysWhatTheDatabaseDoes(t *testing.T) {
 	if got.Statements < 50 || got.Texts < 10 || got.Transactions.Count < 1 || got.Since == "" {
 		t.Errorf("little was counted of a scan and its pages: %d statements, %d texts, %d transactions, since %q",
 			got.Statements, got.Texts, got.Transactions.Count, got.Since)
+	}
+	if at, err := time.Parse(time.RFC3339, got.Statistics.GatheredAt); err != nil || time.Since(at) > time.Minute {
+		t.Errorf("the planner's statistics of a database made a moment ago were gathered at %q", got.Statistics.GatheredAt)
 	}
 	if len(got.BucketsMs) != 7 || got.SlowFromMs <= 0 {
 		t.Errorf("the buckets %v, slow from %v ms", got.BucketsMs, got.SlowFromMs)

@@ -324,6 +324,9 @@ func (s *Service) Run(ctx context.Context, interval time.Duration, now, again bo
 func (s *Service) AfterScan(ctx context.Context, background, all bool) {
 	work := func() {
 		if changed := s.takeChanged(); all || changed {
+			if changed {
+				s.store.StatisticsStale() // (gathered again below, when the passes are over)
+			}
 			if err := s.RefreshAlbumLoudness(ctx, nil); err != nil && ctx.Err() == nil {
 				slog.Warn("music: album loudness not worked out", "err", err)
 				// Not done: still to be done after the next scan.
@@ -344,6 +347,11 @@ func (s *Service) AfterScan(ctx context.Context, background, all bool) {
 			slog.Warn("music: the log of listens was not trimmed", "err", err)
 		} else if n > 0 {
 			slog.Info("music: old listens removed from the log", "listens", n)
+		}
+		// Last, when every pass that writes is over: the planner's statistics, if the
+		// library changed (store/statistics.go).
+		if _, err := s.store.MaintainStatistics(ctx); err != nil && ctx.Err() == nil {
+			slog.Warn("music: planner statistics not gathered", "err", err)
 		}
 	}
 	if background {
