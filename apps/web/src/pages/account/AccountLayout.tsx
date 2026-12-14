@@ -17,6 +17,7 @@ import { UsersPage } from './Users'
 import { LibraryPage } from './Library'
 import { ArrPage } from './Arr'
 import { TranscodingPage } from './Transcoding'
+import { DatabasePage } from './Database'
 import { NowPlayingPage } from './NowPlaying'
 import { KeysPage } from './Keys'
 import { WebhooksPage } from './Webhooks'
@@ -43,6 +44,7 @@ const SERVER: NavItem[] = [
   { to: 'library', label: 'Library' },
   { to: 'arr', label: 'Sonarr & Radarr' },
   { to: 'transcoding', label: 'Transcoding' },
+  { to: 'database', label: 'Database' },
   { to: 'keys', label: 'TMDB, fanart.tv & Trakt' },
   { to: 'webhooks', label: 'Webhooks' },
   { to: 'addresses', label: 'Server addresses' },
@@ -121,6 +123,7 @@ export function AccountSection() {
                   <Route path="library" element={<LibraryPage />} />
                   <Route path="arr" element={<ArrPage />} />
                   <Route path="transcoding" element={<TranscodingPage />} />
+                  <Route path="database" element={<DatabasePage />} />
                   <Route path="keys" element={<KeysPage />} />
                   <Route path="webhooks" element={<WebhooksPage />} />
                   <Route path="addresses" element={<AddressesPage />} />
