@@ -342,3 +342,55 @@ func TestAnArtistWithAPictureInEachOfTwoMusicFoldersKeepsOne(t *testing.T) {
 		t.Errorf("idle passes moved the version by %d", l.version()-before)
 	}
 }
+
+// A cover file is an album's picture where the folder is the album's own. An album kept
+// in a folder a disc had its songs in two folders, and so no folder of its own and no
+// cover; a folder at the top of the music folder was always taken for an artist's.
+func TestCoverFilesOfAlbumsKeptInOtherShapes(t *testing.T) {
+	l := newTestLib(t)
+	l.put("Band/Album/CD1/01.mp3", song{tags: tags("title", "One", "artist", "Band", "album", "Album", "track", "1", "disc", "1")})
+	l.put("Band/Album/CD2/01.mp3", song{tags: tags("title", "Two", "artist", "Band", "album", "Album", "track", "1", "disc", "2")})
+	l.write("Band/Album/cover.png", testPicture(t, 100))
+	l.write("Band/Album/CD1/cover.png", testPicture(t, 110))
+	// Only the first disc's folder has one.
+	l.put("Band/Other/Disc 1/01.mp3", song{tags: tags("title", "Five", "artist", "Band", "album", "Other", "track", "1", "disc", "1")})
+	l.put("Band/Other/Disc 2/01.mp3", song{tags: tags("title", "Six", "artist", "Band", "album", "Other", "track", "1", "disc", "2")})
+	l.write("Band/Other/Disc 1/cover.png", testPicture(t, 130))
+	// A folder at the top that is one album, and one that is an artist's with loose songs.
+	l.put("Solo - Record/01.mp3", song{tags: tags("title", "Three", "artist", "Solo", "album", "Record", "track", "1")})
+	l.put("Solo - Record/02.mp3", song{tags: tags("title", "Four", "artist", "Solo", "album", "Record", "track", "2")})
+	l.write("Solo - Record/cover.png", testPicture(t, 120))
+	l.put("Loose/a.mp3", song{tags: tags("title", "Seven", "artist", "Loose", "album", "First", "track", "1")})
+	l.put("Loose/b.mp3", song{tags: tags("title", "Eight", "artist", "Loose", "album", "First", "track", "2")})
+	l.put("Loose/c.mp3", song{tags: tags("title", "Nine", "artist", "Loose", "album", "Second", "track", "1")})
+	l.put("Loose/d.mp3", song{tags: tags("title", "Ten", "artist", "Loose", "album", "Second", "track", "2")})
+	l.write("Loose/cover.png", testPicture(t, 140))
+	// An artist's folder with one album's songs loose in it and another album in a folder
+	// of its own: the picture in the artist's folder is not the loose album's.
+	l.put("Both/a.mp3", song{tags: tags("title", "Fifteen", "artist", "Both", "album", "Loosely", "track", "1")})
+	l.put("Both/b.mp3", song{tags: tags("title", "Sixteen", "artist", "Both", "album", "Loosely", "track", "2")})
+	l.put("Both/Kept/c.mp3", song{tags: tags("title", "Seventeen", "artist", "Both", "album", "Kept", "track", "1")})
+	l.put("Both/Kept/d.mp3", song{tags: tags("title", "Eighteen", "artist", "Both", "album", "Kept", "track", "2")})
+	l.write("Both/cover.png", testPicture(t, 160))
+	// Discs of one album beside another album's songs: that folder is not the album's own.
+	l.put("Mixed/Box/CD1/01.mp3", song{tags: tags("title", "Eleven", "artist", "Mixed", "album", "Box", "track", "1", "disc", "1")})
+	l.put("Mixed/Box/CD2/01.mp3", song{tags: tags("title", "Twelve", "artist", "Mixed", "album", "Box", "track", "1", "disc", "2")})
+	l.put("Mixed/Box/extra1.mp3", song{tags: tags("title", "Thirteen", "artist", "Mixed", "album", "Extras", "track", "1")})
+	l.put("Mixed/Box/extra2.mp3", song{tags: tags("title", "Fourteen", "artist", "Mixed", "album", "Extras", "track", "2")})
+	l.write("Mixed/Box/cover.png", testPicture(t, 150))
+	l.scan(false)
+	hash := func(rel string) string { return l.svc.pictureHash(filepath.Join(l.root, filepath.FromSlash(rel))) }
+	for album, want := range map[string]string{
+		"Album":   hash("Band/Album/cover.png"),
+		"Other":   hash("Band/Other/Disc 1/cover.png"),
+		"Record":  hash("Solo - Record/cover.png"),
+		"First":   "",
+		"Second":  "",
+		"Box":     "",
+		"Loosely": "",
+	} {
+		if got := l.album(album).Art; got != want {
+			t.Errorf("%s: cover %q, want %q", album, got, want)
+		}
+	}
+}
