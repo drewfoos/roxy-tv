@@ -78,45 +78,36 @@ type SeasonEpisode struct {
 // SeasonEpisodes lists a season's episodes that have a primary file, in aired order,
 // with the segments known so far.
 func (s *Store) SeasonEpisodes(ctx context.Context, seasonID string) ([]SeasonEpisode, error) {
-	rows, err := querySQL(ctx, s.db, `
+	var out []SeasonEpisode
+	if err := each(ctx, s.db, func(rows row) error {
+		var e SeasonEpisode
+		var mal sql.NullString
+		if err := rows.Scan(&e.ItemID, &e.Index, &e.SourceID, &e.DurationMs, &e.Path, &e.DetectVersion, &mal, &e.FailedPasses); err != nil {
+			return err
+		}
+		e.AniSkipMal, e.AniSkipAsked = mal.String, mal.Valid
+		out = append(out, e)
+		return nil
+	}, `
 		SELECT i.id, COALESCE(i.index_aired, 0), ms.id, ms.duration_ms, mp.path, COALESCE(sd.version, 0), sd.aniskip_mal, COALESCE(sd.failed_passes, 0)
 		FROM items i
 		JOIN media_sources ms ON ms.item_id = i.id AND ms.is_primary = 1
 		JOIN media_parts mp ON mp.source_id = ms.id AND mp.part_index = 0
 		LEFT JOIN segment_detection sd ON sd.source_id = ms.id
 		WHERE i.parent_id = ? AND i.type = 'episode'
-		ORDER BY COALESCE(i.index_aired, 0), i.id`, seasonID)
-	if err != nil {
+		ORDER BY COALESCE(i.index_aired, 0), i.id`, seasonID); err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []SeasonEpisode
-	for rows.Next() {
-		var e SeasonEpisode
-		var mal sql.NullString
-		if err := rows.Scan(&e.ItemID, &e.Index, &e.SourceID, &e.DurationMs, &e.Path, &e.DetectVersion, &mal, &e.FailedPasses); err != nil {
-			return nil, err
-		}
-		e.AniSkipMal, e.AniSkipAsked = mal.String, mal.Valid
-		out = append(out, e)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
+
 	for i := range out {
-		segs, err := querySQL(ctx, s.db, `SELECT type, start_ms, end_ms, origin FROM media_segments WHERE source_id = ? ORDER BY start_ms`, out[i].SourceID)
-		if err != nil {
-			return nil, err
-		}
-		for segs.Next() {
+		if err := each(ctx, s.db, func(segs row) error {
 			var sg model.MediaSegment
 			if err := segs.Scan(&sg.Type, &sg.StartMs, &sg.EndMs, &sg.Origin); err != nil {
-				segs.Close()
-				return nil, err
+				return err
 			}
 			out[i].Segments = append(out[i].Segments, sg)
-		}
-		if err := endRows(segs); err != nil {
+			return nil
+		}, `SELECT type, start_ms, end_ms, origin FROM media_segments WHERE source_id = ? ORDER BY start_ms`, out[i].SourceID); err != nil {
 			return nil, err
 		}
 	}
@@ -125,20 +116,18 @@ func (s *Store) SeasonEpisodes(ctx context.Context, seasonID string) ([]SeasonEp
 
 // SeasonIDs lists every season id (for sweeps).
 func (s *Store) SeasonIDs(ctx context.Context) ([]string, error) {
-	rows, err := querySQL(ctx, s.db, `SELECT id FROM items WHERE type = 'season' ORDER BY id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	var ids []string
-	for rows.Next() {
+	if err := each(ctx, s.db, func(rows row) error {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			return nil, err
+			return err
 		}
 		ids = append(ids, id)
+		return nil
+	}, `SELECT id FROM items WHERE type = 'season' ORDER BY id`); err != nil {
+		return nil, err
 	}
-	return ids, rows.Err()
+	return ids, nil
 }
 
 // SeasonOfSource returns the season (parent) id of the episode a source belongs to, or "".
@@ -216,23 +205,13 @@ type SegmentSource struct {
 // SourcesWithSegments lists every media source that has a file, with the file's path and
 // the source's segments of every origin (often none).
 func (s *Store) SourcesWithSegments(ctx context.Context) ([]SegmentSource, error) {
-	rows, err := querySQL(ctx, s.db, `
-		SELECT ms.id, mp.path, ms.duration_ms, sg.type, sg.start_ms, sg.end_ms, sg.origin
-		FROM media_sources ms
-		JOIN media_parts mp ON mp.source_id = ms.id AND mp.part_index = 0
-		LEFT JOIN media_segments sg ON sg.source_id = ms.id
-		ORDER BY mp.path, ms.id, sg.start_ms, sg.type`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	var out []SegmentSource
-	for rows.Next() {
+	if err := each(ctx, s.db, func(rows row) error {
 		var src SegmentSource
 		var kind, origin sql.NullString
 		var start, end sql.NullInt64
 		if err := rows.Scan(&src.SourceID, &src.Path, &src.DurationMs, &kind, &start, &end, &origin); err != nil {
-			return nil, err
+			return err
 		}
 		if n := len(out); n == 0 || out[n-1].SourceID != src.SourceID {
 			out = append(out, src)
@@ -241,6 +220,14 @@ func (s *Store) SourcesWithSegments(ctx context.Context) ([]SegmentSource, error
 			out[len(out)-1].Segments = append(out[len(out)-1].Segments,
 				model.MediaSegment{Type: kind.String, StartMs: start.Int64, EndMs: end.Int64, Origin: origin.String})
 		}
+		return nil
+	}, `
+		SELECT ms.id, mp.path, ms.duration_ms, sg.type, sg.start_ms, sg.end_ms, sg.origin
+		FROM media_sources ms
+		JOIN media_parts mp ON mp.source_id = ms.id AND mp.part_index = 0
+		LEFT JOIN media_segments sg ON sg.source_id = ms.id
+		ORDER BY mp.path, ms.id, sg.start_ms, sg.type`); err != nil {
+		return nil, err
 	}
-	return out, rows.Err()
+	return out, nil
 }

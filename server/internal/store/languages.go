@@ -17,20 +17,19 @@ func (s *Store) AniListTagged(ctx context.Context, ids []string) (map[string]boo
 	for i, id := range ids {
 		args[i] = id
 	}
-	rows, err := querySQL(ctx, s.db, `SELECT item_id FROM item_provider_ids WHERE provider = 'anilist' AND item_id IN (`+ph+`)
-		UNION SELECT i.id FROM items i JOIN libraries l ON l.id = i.library_id WHERE l.anime_mode = 1 AND i.id IN (`+ph+`)`, append(args, args...)...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
+
+	if err := each(ctx, s.db, func(rows row) error {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			return nil, err
+			return err
 		}
 		out[id] = true
+		return nil
+	}, `SELECT item_id FROM item_provider_ids WHERE provider = 'anilist' AND item_id IN (`+ph+`)
+		UNION SELECT i.id FROM items i JOIN libraries l ON l.id = i.library_id WHERE l.anime_mode = 1 AND i.id IN (`+ph+`)`, append(args, args...)...); err != nil {
+		return nil, err
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // AudioLanguagesFor returns, per top-level item (series or movie), the distinct audio
@@ -51,7 +50,15 @@ func (s *Store) AudioLanguagesFor(ctx context.Context, ids []string) (map[string
 	// The items that can hold media, listed first: the title itself, its children, its
 	// grandchildren, each found by parent. As one join with ORs this was most of the
 	// time Home took (a subquery per title, and far worse once SQLite has statistics).
-	rows, err := querySQL(ctx, s.db, `
+
+	if err := each(ctx, s.db, func(rows row) error {
+		var id, lang string
+		if err := rows.Scan(&id, &lang); err != nil {
+			return err
+		}
+		out[id] = append(out[id], lang)
+		return nil
+	}, `
 		WITH leaf(top, id) AS (
 			SELECT id, id FROM items WHERE id IN (`+ph+`)
 			UNION ALL
@@ -63,19 +70,10 @@ func (s *Store) AudioLanguagesFor(ctx context.Context, ids []string) (map[string
 		FROM leaf
 		JOIN media_sources src ON src.item_id = leaf.id
 		JOIN media_streams ms ON ms.source_id = src.id AND ms.type = 'audio' AND ms.language IS NOT NULL AND ms.language <> ''
-		ORDER BY 1, 2`, args...)
-	if err != nil {
+		ORDER BY 1, 2`, args...); err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var id, lang string
-		if err := rows.Scan(&id, &lang); err != nil {
-			return nil, err
-		}
-		out[id] = append(out[id], lang)
-	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // EpisodeCountsFor returns, per series, how many of its episodes are in the library:
@@ -93,7 +91,16 @@ func (s *Store) EpisodeCountsFor(ctx context.Context, seriesIDs []string) (map[s
 			args = append(args, id)
 		}
 	}
-	rows, err := querySQL(ctx, s.db, `
+
+	if err := each(ctx, s.db, func(rows row) error {
+		var id string
+		var n int
+		if err := rows.Scan(&id, &n); err != nil {
+			return err
+		}
+		out[id] = n
+		return nil
+	}, `
 		SELECT top, COUNT(*) FROM (
 			SELECT c.parent_id AS top FROM items c INDEXED BY items_parent
 				WHERE c.parent_id IN (`+ph+`) AND c.type = 'episode' AND c.is_virtual = 0
@@ -101,18 +108,8 @@ func (s *Store) EpisodeCountsFor(ctx context.Context, seriesIDs []string) (map[s
 			SELECT s.parent_id FROM items s INDEXED BY items_parent
 				JOIN items e INDEXED BY items_parent ON e.parent_id = s.id
 				WHERE s.parent_id IN (`+ph+`) AND s.type = 'season' AND e.type = 'episode' AND e.is_virtual = 0)
-		GROUP BY top`, args...)
-	if err != nil {
+		GROUP BY top`, args...); err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var id string
-		var n int
-		if err := rows.Scan(&id, &n); err != nil {
-			return nil, err
-		}
-		out[id] = n
-	}
-	return out, rows.Err()
+	return out, nil
 }

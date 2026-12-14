@@ -263,24 +263,18 @@ func (s *Store) MarkPlayedUnder(ctx context.Context, userID, itemID string, play
 		return err
 	}
 	defer tx.Rollback()
-	rows, err := querySQL(ctx, tx, q, itemID)
-	if err != nil {
-		return err
-	}
+
 	var guids []string
-	for rows.Next() {
+	if err := each(ctx, tx, func(rows row) error {
 		var g string
 		if err := rows.Scan(&g); err != nil {
-			rows.Close()
 			return err
 		}
 		guids = append(guids, g)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
+		return nil
+	}, q, itemID); err != nil {
 		return err
 	}
-	rows.Close()
 	now := Now()
 	for _, g := range guids {
 		if err := markPlayedAt(ctx, tx, userID, g, played, now); err != nil {
@@ -306,7 +300,16 @@ func (s *Store) ResumeItems(ctx context.Context, userID string, limit int) ([]mo
 	}
 	// One entry per show: for episodes, keep only the most recently played episode of
 	// each series (grouped by the season's parent); movies stand on their own.
-	rows, err := querySQL(ctx, s.db, `SELECT `+itemCols+` FROM items i
+
+	var out []model.Item
+	if err := each(ctx, s.db, func(rows row) error {
+		it, err := scanItem(rows)
+		if err != nil {
+			return err
+		}
+		out = append(out, *it)
+		return nil
+	}, `SELECT `+itemCols+` FROM items i
 		JOIN user_item_data u ON u.item_guid = i.guid AND u.scope_id = ?
 		WHERE u.position_ms > 0 AND i.type IN ('movie', 'episode') AND i.is_virtual = 0
 		  AND NOT EXISTS (
@@ -319,23 +322,9 @@ func (s *Store) ResumeItems(ctx context.Context, userID string, limit int) ([]mo
 		      AND u2.position_ms > 0
 		      AND (u2.last_played_at > u.last_played_at OR (u2.last_played_at = u.last_played_at AND i2.id > i.id))
 		  )
-		ORDER BY u.last_played_at DESC LIMIT ?`, userID, limit)
-	if err != nil {
+		ORDER BY u.last_played_at DESC LIMIT ?`, userID, limit); err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []model.Item
-	for rows.Next() {
-		it, err := scanItem(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, *it)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	rows.Close()
 	return out, s.fillItemExtras(ctx, out)
 }
 
@@ -346,27 +335,22 @@ func (s *Store) HistoryItems(ctx context.Context, userID string, limit int) ([]m
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	rows, err := querySQL(ctx, s.db, `SELECT `+itemCols+` FROM items i
+
+	var out []model.Item
+	if err := each(ctx, s.db, func(rows row) error {
+		it, err := scanItem(rows)
+		if err != nil {
+			return err
+		}
+		out = append(out, *it)
+		return nil
+	}, `SELECT `+itemCols+` FROM items i
 		JOIN user_item_data u ON u.item_guid = i.guid AND u.scope_id = ?
 		WHERE (u.position_ms > 0 OR u.played = 1) AND u.last_played_at IS NOT NULL AND u.last_played_at <> ''
 		  AND i.type IN ('movie', 'episode') AND i.is_virtual = 0
-		ORDER BY u.last_played_at DESC, i.id DESC LIMIT ?`, userID, limit)
-	if err != nil {
+		ORDER BY u.last_played_at DESC, i.id DESC LIMIT ?`, userID, limit); err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []model.Item
-	for rows.Next() {
-		it, err := scanItem(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, *it)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	rows.Close()
 	return out, s.fillItemExtras(ctx, out)
 }
 
@@ -389,31 +373,25 @@ func (s *Store) UserDataForItems(ctx context.Context, userID string, guids []str
 		for _, g := range part {
 			args = append(args, g)
 		}
-		rows, err := querySQL(ctx, s.db, `SELECT scope_id, item_guid, position_ms, play_count, played, is_favorite, last_played_at, audio_stream_index, subtitle_stream_index
-			FROM user_item_data WHERE scope_id = ? AND item_guid IN (`+ph+`)`, args...)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
+
+		if err := each(ctx, s.db, func(rows row) error {
 			var d UserItemData
 			var played, fav int
 			var last sql.NullString
 			var audio, sub sql.NullInt64
 			if err := rows.Scan(&d.UserID, &d.ItemGUID, &d.PositionMs, &d.PlayCount, &played, &fav, &last, &audio, &sub); err != nil {
-				rows.Close()
-				return nil, err
+				return err
 			}
 			d.Played, d.IsFavorite = played == 1, fav == 1
 			d.LastPlayedAt = ParseTime(last.String)
 			d.AudioStreamIndex, d.SubtitleStreamIndex = ptrInt(audio), ptrInt(sub)
 			dd := d
 			out[d.ItemGUID] = &dd
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
+			return nil
+		}, `SELECT scope_id, item_guid, position_ms, play_count, played, is_favorite, last_played_at, audio_stream_index, subtitle_stream_index
+			FROM user_item_data WHERE scope_id = ? AND item_guid IN (`+ph+`)`, args...); err != nil {
 			return nil, err
 		}
-		rows.Close()
 	}
 	return out, nil
 }

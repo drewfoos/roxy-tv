@@ -72,23 +72,22 @@ func (s *Store) playlistFigures(ctx context.Context, scope string, lists []model
 	for i := range lists {
 		at[lists[i].ID] = i
 	}
-	rows, err := querySQL(ctx, s.db, query, arg)
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
+
+	if err := each(ctx, s.db, func(rows row) error {
 		var id string
 		var songs int
 		var ms int64
 		if err := rows.Scan(&id, &songs, &ms); err != nil {
-			rows.Close()
 			return err
 		}
 		if i, ok := at[id]; ok {
 			lists[i].TrackCount, lists[i].DurationMs = songs, ms
 		}
+		return nil
+	}, query, arg); err != nil {
+		return err
 	}
-	return endRows(rows)
+	return nil
 }
 
 // playlistArt fills in each playlist's cover pictures: those of its first songs, one of
@@ -99,17 +98,10 @@ func (s *Store) playlistArt(ctx context.Context, lists []model.MusicPlaylist) er
 	for i := range lists {
 		seen := map[string]bool{}
 		for offset, n := 0, 40; len(lists[i].Art) < 4 && offset < playlistArtFrom; offset, n = offset+n, playlistArtFrom-offset-n {
-			rows, err := querySQL(ctx, s.db, `SELECT CASE WHEN t.art <> '' THEN t.art ELSE COALESCE(al.art, '') END
-				FROM music_playlist_tracks e CROSS JOIN music_tracks t ON t.id = e.track_id LEFT JOIN music_albums al ON al.id = t.album_id
-				WHERE e.playlist_id = ? AND t.missing_since IS NULL ORDER BY e.position, e.id LIMIT ? OFFSET ?`, lists[i].ID, n, offset)
-			if err != nil {
-				return err
-			}
 			read := 0
-			for rows.Next() {
+			if err := each(ctx, s.db, func(rows row) error {
 				var h string
 				if err := rows.Scan(&h); err != nil {
-					rows.Close()
 					return err
 				}
 				read++
@@ -117,10 +109,13 @@ func (s *Store) playlistArt(ctx context.Context, lists []model.MusicPlaylist) er
 					seen[h] = true
 					lists[i].Art = append(lists[i].Art, h)
 				}
-			}
-			if err := endRows(rows); err != nil {
+				return nil
+			}, `SELECT CASE WHEN t.art <> '' THEN t.art ELSE COALESCE(al.art, '') END
+				FROM music_playlist_tracks e CROSS JOIN music_tracks t ON t.id = e.track_id LEFT JOIN music_albums al ON al.id = t.album_id
+				WHERE e.playlist_id = ? AND t.missing_since IS NULL ORDER BY e.position, e.id LIMIT ? OFFSET ?`, lists[i].ID, n, offset); err != nil {
 				return err
 			}
+
 			if read < n {
 				break // the end of the list
 			}
@@ -134,22 +129,18 @@ const playlistArtFrom = 400
 
 // ListMusicPlaylists lists a profile's playlists, the one changed last first.
 func (s *Store) ListMusicPlaylists(ctx context.Context, scope string) ([]model.MusicPlaylist, error) {
-	rows, err := querySQL(ctx, s.db, `SELECT `+playlistCols+` FROM music_playlists p WHERE p.scope_id = ? ORDER BY p.updated_at DESC, p.id`, scope)
-	if err != nil {
-		return nil, err
-	}
 	out := []model.MusicPlaylist{}
-	for rows.Next() {
+	if err := each(ctx, s.db, func(rows row) error {
 		p, err := scanPlaylist(rows)
 		if err != nil {
-			rows.Close()
-			return nil, err
+			return err
 		}
 		out = append(out, p)
-	}
-	if err := endRows(rows); err != nil {
+		return nil
+	}, `SELECT `+playlistCols+` FROM music_playlists p WHERE p.scope_id = ? ORDER BY p.updated_at DESC, p.id`, scope); err != nil {
 		return nil, err
 	}
+
 	if err := s.playlistFigures(ctx, scope, out); err != nil {
 		return nil, err
 	}
@@ -238,23 +229,17 @@ func appendPlaylistTracks(ctx context.Context, tx *sql.Tx, playlistID string, tr
 		}
 		// (Songs that are there: one whose file went could be added and then neither seen
 		// nor taken out until the file came back.)
-		rows, err := querySQL(ctx, tx, `SELECT id FROM music_tracks WHERE missing_since IS NULL AND id IN (`+placeholders(len(part))+`)`, args...)
-		if err != nil {
-			return fail(err)
-		}
-		for rows.Next() {
+
+		if err := each(ctx, tx, func(rows row) error {
 			var id string
 			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return fail(err)
+				return err
 			}
 			songs[id] = true
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
+			return nil
+		}, `SELECT id FROM music_tracks WHERE missing_since IS NULL AND id IN (`+placeholders(len(part))+`)`, args...); err != nil {
 			return fail(err)
 		}
-		rows.Close()
 	}
 	var add []string
 	for _, id := range trackIDs {
@@ -362,19 +347,15 @@ func (s *Store) AddToMusicPlaylistPlaces(ctx context.Context, scope, id string, 
 		if err := touchPlaylist(ctx, tx, id); err != nil {
 			return nil, true, err
 		}
-		rows, err := querySQL(ctx, tx, `SELECT id, track_id FROM music_playlist_tracks WHERE playlist_id = ? AND position >= ? ORDER BY position, id`, id, from)
-		if err != nil {
-			return nil, true, err
-		}
-		for rows.Next() {
+
+		if err := each(ctx, tx, func(rows row) error {
 			var p model.PlaylistPlace
 			if err := rows.Scan(&p.EntryID, &p.TrackID); err != nil {
-				rows.Close()
-				return nil, true, err
+				return err
 			}
 			places = append(places, p)
-		}
-		if err := endRows(rows); err != nil {
+			return nil
+		}, `SELECT id, track_id FROM music_playlist_tracks WHERE playlist_id = ? AND position >= ? ORDER BY position, id`, id, from); err != nil {
 			return nil, true, err
 		}
 	}
@@ -439,11 +420,6 @@ func (s *Store) OrderMusicPlaylist(ctx context.Context, scope, id string, entryI
 // `first` names, in that order, then the rest in the order they had. moved says whether any
 // entry's place changed.
 func renumberPlaylist(ctx context.Context, tx *sql.Tx, id string, first []int64) (moved bool, err error) {
-	rows, err := querySQL(ctx, tx, `SELECT e.id, e.position, t.missing_since IS NOT NULL FROM music_playlist_tracks e
-		JOIN music_tracks t ON t.id = e.track_id WHERE e.playlist_id = ? ORDER BY e.position, e.id`, id)
-	if err != nil {
-		return false, err
-	}
 	// An entry whose song is hidden (its file is gone, for now) is in no list a client
 	// was given, so no order names it. It keeps its place: behind the entry it followed.
 	// Counted among "the rest", it went to the end at any change of order, and was there
@@ -454,29 +430,27 @@ func renumberPlaylist(ctx context.Context, tx *sql.Tx, id string, first []int64)
 	behind := map[int64][]int64{} // hidden entries, by the shown entry they follow (0: none, the front)
 	var last int64
 	n := 0
-	for rows.Next() {
+	if err := each(ctx, tx, func(rows row) error {
 		var e int64
 		var pos int
 		var hidden bool
 		if err := rows.Scan(&e, &pos, &hidden); err != nil {
-			rows.Close()
-			return false, err
+			return err
 		}
 		was[e] = pos
 		n++
 		if hidden {
 			behind[last] = append(behind[last], e)
-			continue
+			return nil
 		}
 		shown = append(shown, e)
 		in[e] = true
 		last = e
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
+		return nil
+	}, `SELECT e.id, e.position, t.missing_since IS NOT NULL FROM music_playlist_tracks e
+		JOIN music_tracks t ON t.id = e.track_id WHERE e.playlist_id = ? ORDER BY e.position, e.id`, id); err != nil {
 		return false, err
 	}
-	rows.Close()
 	order := append(make([]int64, 0, n), behind[0]...)
 	placed := map[int64]bool{}
 	put := func(e int64) {
@@ -543,27 +517,21 @@ func (s *Store) MusicPlaylistPage(ctx context.Context, scope, id string, limit, 
 	if limit > 0 {
 		query, args = query+` LIMIT ? OFFSET ?`, append(args, limit, max(offset, 0))
 	}
-	rows, err := querySQL(ctx, s.db, query, args...)
-	if err != nil {
-		return nil, err
-	}
+
 	out := []model.PlaylistEntry{}
 	var tracks []model.MusicTrack
-	for rows.Next() {
+	if err := each(ctx, s.db, func(rows row) error {
 		var entry int64
 		t, err := scanMusicTrack(prefixed{rows: rows, first: &entry})
 		if err != nil {
-			rows.Close()
-			return nil, err
+			return err
 		}
 		out = append(out, model.PlaylistEntry{EntryID: entry})
 		tracks = append(tracks, t)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
+		return nil
+	}, query, args...); err != nil {
 		return nil, err
 	}
-	rows.Close()
 	// A song that is in the list twice is filled in once per place.
 	if err := s.fillMusicCreditsEach(ctx, tracks); err != nil {
 		return nil, err
@@ -576,7 +544,7 @@ func (s *Store) MusicPlaylistPage(ctx context.Context, scope, id string, limit, 
 
 // prefixed scans one more column in front of the ones a row scanner asks for.
 type prefixed struct {
-	rows  *sql.Rows
+	rows  row
 	first any
 }
 

@@ -21,22 +21,15 @@ type TitleStatus struct {
 
 // LibraryTitles lists every series and movie that has files, unmatched ones first.
 func (s *Store) LibraryTitles(ctx context.Context) ([]TitleStatus, error) {
-	rows, err := querySQL(ctx, s.db, `SELECT id, type, title, year, metadata_locked,
-		(SELECT fetched_at FROM item_images im WHERE im.item_id = items.id AND im.type = 'poster') FROM items
-		WHERE type IN ('series', 'movie') AND is_virtual = 0 ORDER BY title COLLATE NOCASE`)
-	if err != nil {
-		return nil, err
-	}
 	var out []TitleStatus
 	idx := map[string]int{}
-	for rows.Next() {
+	if err := each(ctx, s.db, func(rows row) error {
 		var t TitleStatus
 		var year sql.NullInt64
 		var locked int
 		var poster sql.NullString
 		if err := rows.Scan(&t.ID, &t.Type, &t.Title, &year, &locked, &poster); err != nil {
-			rows.Close()
-			return nil, err
+			return err
 		}
 		if year.Valid {
 			y := int(year.Int64)
@@ -49,25 +42,25 @@ func (s *Store) LibraryTitles(ctx context.Context) ([]TitleStatus, error) {
 		t.ProviderIDs = map[string]string{}
 		idx[t.ID] = len(out)
 		out = append(out, t)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+		return nil
+	}, `SELECT id, type, title, year, metadata_locked,
+		(SELECT fetched_at FROM item_images im WHERE im.item_id = items.id AND im.type = 'poster') FROM items
+		WHERE type IN ('series', 'movie') AND is_virtual = 0 ORDER BY title COLLATE NOCASE`); err != nil {
 		return nil, err
 	}
-	pr, err := querySQL(ctx, s.db, `SELECT p.item_id, p.provider, p.value FROM item_provider_ids p
-		JOIN items i ON i.id = p.item_id WHERE i.type IN ('series', 'movie')`)
-	if err != nil {
-		return nil, err
-	}
-	defer pr.Close()
-	for pr.Next() {
+
+	if err := each(ctx, s.db, func(pr row) error {
 		var id, p, v string
 		if err := pr.Scan(&id, &p, &v); err != nil {
-			return nil, err
+			return err
 		}
 		if i, ok := idx[id]; ok {
 			out[i].ProviderIDs[p] = v
 		}
+		return nil
+	}, `SELECT p.item_id, p.provider, p.value FROM item_provider_ids p
+		JOIN items i ON i.id = p.item_id WHERE i.type IN ('series', 'movie')`); err != nil {
+		return nil, err
 	}
 	for i := range out {
 		ids := out[i].ProviderIDs
@@ -85,7 +78,7 @@ func (s *Store) LibraryTitles(ctx context.Context) ([]TitleStatus, error) {
 			sorted = append(sorted, t)
 		}
 	}
-	return sorted, pr.Err()
+	return sorted, nil
 }
 
 // MetadataLocked reports whether an item's details were set by hand.

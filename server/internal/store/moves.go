@@ -70,21 +70,19 @@ func (s *Store) HasMediaUnder(ctx context.Context, id string) (bool, error) {
 // ItemChain is the item and its parents, nearest first.
 // PathsForGUID lists the files recorded under the item with that identity.
 func (s *Store) PathsForGUID(ctx context.Context, guid string) ([]string, error) {
-	rows, err := querySQL(ctx, s.db, `SELECT mp.path FROM media_parts mp JOIN media_sources ms ON ms.id = mp.source_id
-		JOIN items i ON i.id = ms.item_id WHERE i.guid = ?`, guid)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	var out []string
-	for rows.Next() {
+	if err := each(ctx, s.db, func(rows row) error {
 		var p string
 		if err := rows.Scan(&p); err != nil {
-			return nil, err
+			return err
 		}
 		out = append(out, p)
+		return nil
+	}, `SELECT mp.path FROM media_parts mp JOIN media_sources ms ON ms.id = mp.source_id
+		JOIN items i ON i.id = ms.item_id WHERE i.guid = ?`, guid); err != nil {
+		return nil, err
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func (s *Store) ItemChain(ctx context.Context, id string) ([]ChainEntry, error) {
@@ -182,7 +180,7 @@ func (s *Store) carryLevel(ctx context.Context, from ChainEntry, to *model.Item)
 		return err
 	}
 	defer tx.Rollback()
-	type row struct {
+	type kept struct {
 		pos, plays  int64
 		played, fav bool
 		last        string
@@ -190,31 +188,29 @@ func (s *Store) carryLevel(ctx context.Context, from ChainEntry, to *model.Item)
 		audio, sub  sql.NullInt64
 	}
 	// activity is the row's latest time: played, or marked watched / unwatched.
-	activity := func(r row) string {
+	activity := func(r kept) string {
 		if r.marked > r.last {
 			return r.marked
 		}
 		return r.last
 	}
-	read := func(guid string) (map[string]row, error) {
-		rows, err := querySQL(ctx, tx, `SELECT scope_id, position_ms, play_count, played, is_favorite, COALESCE(last_played_at, ''),
-			COALESCE(marked_at, ''), audio_stream_index, subtitle_stream_index FROM user_item_data WHERE item_guid = ?`, guid)
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
-		out := map[string]row{}
-		for rows.Next() {
+	read := func(guid string) (map[string]kept, error) {
+		out := map[string]kept{}
+		if err := each(ctx, tx, func(rows row) error {
 			var scope string
-			var r row
+			var r kept
 			var played, fav int
 			if err := rows.Scan(&scope, &r.pos, &r.plays, &played, &fav, &r.last, &r.marked, &r.audio, &r.sub); err != nil {
-				return nil, err
+				return err
 			}
 			r.played, r.fav = played == 1, fav == 1
 			out[scope] = r
+			return nil
+		}, `SELECT scope_id, position_ms, play_count, played, is_favorite, COALESCE(last_played_at, ''),
+			COALESCE(marked_at, ''), audio_stream_index, subtitle_stream_index FROM user_item_data WHERE item_guid = ?`, guid); err != nil {
+			return nil, err
 		}
-		return out, rows.Err()
+		return out, nil
 	}
 	olds, err := read(from.GUID)
 	if err != nil {
@@ -292,23 +288,20 @@ func (s *Store) RecordDeparture(ctx context.Context, path string) error {
 		return err
 	}
 	topIDs := map[string]string{}
-	rows, err := querySQL(ctx, s.db, `SELECT provider, value FROM item_provider_ids WHERE item_id = ?`, chain[len(chain)-1].ID)
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
+
+	if err := each(ctx, s.db, func(rows row) error {
 		var p, v string
 		if err := rows.Scan(&p, &v); err != nil {
-			rows.Close()
 			return err
 		}
 		if v != "" {
 			topIDs[p] = v
 		}
-	}
-	if err := endRows(rows); err != nil {
+		return nil
+	}, `SELECT provider, value FROM item_provider_ids WHERE item_id = ?`, chain[len(chain)-1].ID); err != nil {
 		return err
 	}
+
 	var season, episode any
 	if it.Type == model.TypeEpisode && it.IndexAired != nil && len(chain) > 1 {
 		if sea, err := s.GetItem(ctx, chain[1].ID); err == nil && sea != nil && sea.IndexAired != nil {
@@ -328,22 +321,19 @@ func (s *Store) RecordDeparture(ctx context.Context, path string) error {
 // RecordDeparturesUnder is RecordDeparture for every file at or below dir.
 func (s *Store) RecordDeparturesUnder(ctx context.Context, dir string) error {
 	dir = strings.TrimRight(dir, `\/`)
-	rows, err := querySQL(ctx, s.db, `SELECT path FROM media_parts WHERE `+underDir, underDirArgs(dir)...)
-	if err != nil {
-		return err
-	}
+
 	var paths []string
-	for rows.Next() {
+	if err := each(ctx, s.db, func(rows row) error {
 		var p string
 		if err := rows.Scan(&p); err != nil {
-			rows.Close()
 			return err
 		}
 		paths = append(paths, p)
-	}
-	if err := endRows(rows); err != nil {
+		return nil
+	}, `SELECT path FROM media_parts WHERE `+underDir, underDirArgs(dir)...); err != nil {
 		return err
 	}
+
 	for _, p := range paths {
 		if err := s.RecordDeparture(ctx, p); err != nil {
 			return err
@@ -366,26 +356,25 @@ func (s *Store) pendingDepartures(ctx context.Context) ([]departure, error) {
 	if _, err := execSQL(ctx, s.db, `DELETE FROM departures WHERE departed_at < ?`, time.Now().Add(-departureKeep).UTC().Format(TimeFormat)); err != nil {
 		return nil, err
 	}
-	rows, err := querySQL(ctx, s.db, `SELECT id, path, ext, stem, size, duration_ms, chain, top_ids, season, episode, departed_at FROM departures ORDER BY id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
+
 	var out []departure
-	for rows.Next() {
+	if err := each(ctx, s.db, func(rows row) error {
 		var d departure
 		var cj, ij, at string
 		if err := rows.Scan(&d.id, &d.path, &d.ext, &d.stem, &d.size, &d.duration, &cj, &ij, &d.season, &d.episode, &at); err != nil {
-			return nil, err
+			return err
 		}
 		if json.Unmarshal([]byte(cj), &d.chain) != nil || len(d.chain) == 0 {
-			continue
+			return nil
 		}
 		_ = json.Unmarshal([]byte(ij), &d.topIDs)
 		d.departedAt = ParseTime(at)
 		out = append(out, d)
+		return nil
+	}, `SELECT id, path, ext, stem, size, duration_ms, chain, top_ids, season, episode, departed_at FROM departures ORDER BY id`); err != nil {
+		return nil, err
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // settled reports whether a departure needs nothing more: its item's identity has a file
@@ -505,22 +494,18 @@ func (s *Store) SettleDepartures(ctx context.Context) (int, error) {
 	}
 	// Extras are not arrivals: history is never carried to one (a trailer of exactly the
 	// departed file's size used to take the match, and the departure was dropped).
-	rows, err := querySQL(ctx, s.db, `SELECT mp.path, ms.item_id, mp.size, COALESCE(mp.duration_ms, 0) FROM media_parts mp
-		JOIN media_sources ms ON ms.id = mp.source_id JOIN items i ON i.id = ms.item_id
-		WHERE ms.probed_at >= ? AND i.type != 'extra'`, oldest.Add(-arrivalBefore).UTC().Format(TimeFormat))
-	if err != nil {
-		return 0, err
-	}
+
 	var arrivals []arrival
-	for rows.Next() {
+	if err := each(ctx, s.db, func(rows row) error {
 		var a arrival
 		if err := rows.Scan(&a.path, &a.itemID, &a.size, &a.dur); err != nil {
-			rows.Close()
-			return 0, err
+			return err
 		}
 		arrivals = append(arrivals, a)
-	}
-	if err := endRows(rows); err != nil {
+		return nil
+	}, `SELECT mp.path, ms.item_id, mp.size, COALESCE(mp.duration_ms, 0) FROM media_parts mp
+		JOIN media_sources ms ON ms.id = mp.source_id JOIN items i ON i.id = ms.item_id
+		WHERE ms.probed_at >= ? AND i.type != 'extra'`, oldest.Add(-arrivalBefore).UTC().Format(TimeFormat)); err != nil {
 		return 0, err
 	}
 
@@ -621,23 +606,20 @@ func (s *Store) SettleByProvider(ctx context.Context, topID string) (int, error)
 		return 0, err
 	}
 	ids := map[string]string{}
-	rows, err := querySQL(ctx, s.db, `SELECT provider, value FROM item_provider_ids WHERE item_id = ?`, topID)
-	if err != nil {
-		return 0, err
-	}
-	for rows.Next() {
+
+	if err := each(ctx, s.db, func(rows row) error {
 		var p, v string
 		if err := rows.Scan(&p, &v); err != nil {
-			rows.Close()
-			return 0, err
+			return err
 		}
 		if v != "" {
 			ids[p] = v
 		}
-	}
-	if err := endRows(rows); err != nil {
+		return nil
+	}, `SELECT provider, value FROM item_provider_ids WHERE item_id = ?`, topID); err != nil {
 		return 0, err
 	}
+
 	if len(ids) == 0 {
 		return 0, nil
 	}

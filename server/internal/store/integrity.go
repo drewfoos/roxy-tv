@@ -32,17 +32,12 @@ func (s *Store) CheckIntegrity(ctx context.Context) ([]string, error) {
 	if ic != "ok" {
 		add("integrity_check: %s", ic)
 	}
-	rows, err := querySQL(ctx, s.db, `PRAGMA foreign_key_check`)
-	if err != nil {
-		return nil, err
-	}
+
 	n := 0
-	for rows.Next() {
+	if err := each(ctx, s.db, func(rows row) error {
 		n++
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
+		return nil
+	}, `PRAGMA foreign_key_check`); err != nil {
 		return nil, err
 	}
 	if n > 0 {
@@ -85,20 +80,18 @@ func (s *Store) CheckIntegrity(ctx context.Context) ([]string, error) {
 // LostWatchData lists the identities whose watch data no item holds (see CheckIntegrity),
 // for a test or drill to say which.
 func (s *Store) LostWatchData(ctx context.Context) (string, error) {
-	rows, err := querySQL(ctx, s.db, `SELECT DISTINCT item_guid FROM user_item_data u
-		WHERE (u.position_ms > 0 OR u.played = 1 OR u.is_favorite = 1)
-		AND NOT EXISTS (SELECT 1 FROM items i WHERE i.guid = u.item_guid) LIMIT 20`)
-	if err != nil {
-		return "", err
-	}
-	defer rows.Close()
 	var out []string
-	for rows.Next() {
+	if err := each(ctx, s.db, func(rows row) error {
 		var g string
 		if err := rows.Scan(&g); err != nil {
-			return "", err
+			return err
 		}
 		out = append(out, g)
+		return nil
+	}, `SELECT DISTINCT item_guid FROM user_item_data u
+		WHERE (u.position_ms > 0 OR u.played = 1 OR u.is_favorite = 1)
+		AND NOT EXISTS (SELECT 1 FROM items i WHERE i.guid = u.item_guid) LIMIT 20`); err != nil {
+		return "", err
 	}
-	return strings.Join(out, ", "), rows.Err()
+	return strings.Join(out, ", "), nil
 }
