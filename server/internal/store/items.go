@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strconv"
 	"strings"
 
@@ -14,19 +13,19 @@ import (
 
 // itemColNames lists the item columns scanItem reads, in order. itemCols is the
 // unqualified SELECT list; itemColsFor(alias) qualifies them for joins.
-var itemColNames = []string{"id", "guid", "library_id", "type", "parent_id", "title", "sort_title", "year", "overview",
+var itemColNames = []SQL{"id", "guid", "library_id", "type", "parent_id", "title", "sort_title", "year", "overview",
 	"index_aired", "season_aired", "index_absolute", "runtime_ms", "date_created", "date_modified",
 	"tagline", "genres", "community_rating", "official_rating", "premiere_date", "status", "studio", "metadata_refreshed_at", "is_virtual",
 	"season_count", "related_count", "advisories", "index_aired_end", "airs_before_season", "airs_before_episode", "airs_after_season", "extra_type", "rating_count"}
 
-var itemCols = strings.Join(itemColNames, ", ")
+var itemCols = joinSQL(itemColNames, ", ")
 
-func itemColsFor(alias string) string {
-	q := make([]string, len(itemColNames))
+func itemColsFor(alias SQL) SQL {
+	q := make([]SQL, len(itemColNames))
 	for i, c := range itemColNames {
 		q[i] = alias + "." + c
 	}
-	return strings.Join(q, ", ")
+	return joinSQL(q, ", ")
 }
 
 // scanItem reads one item row; extra receives any columns selected after itemCols.
@@ -88,7 +87,7 @@ func scanItem(sc interface{ Scan(...any) error }, extra ...any) (*model.Item, er
 }
 
 func (s *Store) GetItem(ctx context.Context, id string) (*model.Item, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT `+itemCols+` FROM items WHERE id = ?`, id)
+	row := queryRowSQL(ctx, s.db, `SELECT `+itemCols+` FROM items WHERE id = ?`, id)
 	it, err := scanItem(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -104,7 +103,7 @@ func (s *Store) GetItem(ctx context.Context, id string) (*model.Item, error) {
 }
 
 func (s *Store) GetItemByGUID(ctx context.Context, guid string) (*model.Item, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT `+itemCols+` FROM items WHERE guid = ?`, guid)
+	row := queryRowSQL(ctx, s.db, `SELECT `+itemCols+` FROM items WHERE guid = ?`, guid)
 	it, err := scanItem(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -133,13 +132,13 @@ func (s *Store) fillItemExtras(ctx context.Context, items []model.Item) error {
 			end = len(ids)
 		}
 		part := ids[start:end]
-		ph := strings.TrimSuffix(strings.Repeat("?,", len(part)), ",")
+		ph := placeholders(len(part))
 		args := make([]any, len(part))
 		for i, id := range part {
 			args[i] = id
 		}
 
-		rows, err := s.db.QueryContext(ctx, `SELECT item_id, provider, value FROM item_provider_ids WHERE item_id IN (`+ph+`)`, args...)
+		rows, err := querySQL(ctx, s.db, `SELECT item_id, provider, value FROM item_provider_ids WHERE item_id IN (`+ph+`)`, args...)
 		if err != nil {
 			return err
 		}
@@ -160,7 +159,7 @@ func (s *Store) fillItemExtras(ctx context.Context, items []model.Item) error {
 			return err
 		}
 
-		rows, err = s.db.QueryContext(ctx, `SELECT item_id, type, fetched_at FROM item_images WHERE item_id IN (`+ph+`)`, args...)
+		rows, err = querySQL(ctx, s.db, `SELECT item_id, type, fetched_at FROM item_images WHERE item_id IN (`+ph+`)`, args...)
 		if err != nil {
 			return err
 		}
@@ -181,7 +180,7 @@ func (s *Store) fillItemExtras(ctx context.Context, items []model.Item) error {
 			return err
 		}
 
-		rows, err = s.db.QueryContext(ctx, `SELECT DISTINCT item_id FROM media_sources WHERE item_id IN (`+ph+`)`, args...)
+		rows, err = querySQL(ctx, s.db, `SELECT DISTINCT item_id FROM media_sources WHERE item_id IN (`+ph+`)`, args...)
 		if err != nil {
 			return err
 		}
@@ -244,7 +243,7 @@ const (
 // Changes to what items carry from other tables (media sources, user data) do not move it.
 func (s *Store) ItemsVersion(ctx context.Context) (int64, error) {
 	var n int64
-	err := s.db.QueryRowContext(ctx, `SELECT n FROM items_version WHERE id = 1`).Scan(&n)
+	err := queryRowSQL(ctx, s.db, `SELECT n FROM items_version WHERE id = 1`).Scan(&n)
 	return n, err
 }
 
@@ -273,20 +272,18 @@ const (
 )
 
 func (s *Store) ListItems(ctx context.Context, q ItemQuery) ([]model.Item, int, error) {
-	from := "items"
-	var where []string
+	from := SQL("items")
+	var where []SQL
 	var args []any
 	if q.LibraryID != 0 {
 		where = append(where, "library_id = ?")
 		args = append(args, q.LibraryID)
 	}
 	if len(q.Types) > 0 {
-		ph := make([]string, len(q.Types))
-		for i, t := range q.Types {
-			ph[i] = "?"
+		for _, t := range q.Types {
 			args = append(args, string(t))
 		}
-		where = append(where, "type IN ("+strings.Join(ph, ",")+")")
+		where = append(where, "type IN ("+placeholders(len(q.Types))+")")
 	} else {
 		// Extras are listed only when asked for (ItemsExtras); never with a title's
 		// children or a library's items.
@@ -316,22 +313,22 @@ func (s *Store) ListItems(ctx context.Context, q ItemQuery) ([]model.Item, int, 
 		where = append(where, "EXISTS (SELECT 1 FROM user_item_data u WHERE u.item_guid = items.guid AND u.scope_id = ? AND u.is_favorite = 1)")
 		args = append(args, q.FavoriteOf)
 	}
-	sqlWhere := ""
+	sqlWhere := SQL("")
 	if len(where) > 0 {
-		sqlWhere = " WHERE " + strings.Join(where, " AND ")
+		sqlWhere = " WHERE " + joinSQL(where, " AND ")
 	}
 	var total int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+from+sqlWhere, args...).Scan(&total); err != nil {
+	if err := queryRowSQL(ctx, s.db, `SELECT COUNT(*) FROM `+from+sqlWhere, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	order := "date_created"
+	order := SQL("date_created")
 	switch q.SortBy {
 	case "title":
 		order = "COALESCE(sort_title, title) COLLATE NOCASE"
 	case "index":
 		order = "season_aired, index_aired, index_absolute"
 	}
-	dir := " ASC"
+	dir := SQL(" ASC")
 	if q.Desc {
 		dir = " DESC"
 	}
@@ -350,8 +347,9 @@ func (s *Store) ListItems(ctx context.Context, q ItemQuery) ([]model.Item, int, 
 	// id last: items equal on the sort (two files of one episode number, unnumbered ones,
 	// a scan's batch created in the same millisecond) otherwise came back in any order,
 	// and a page boundary between them repeated one item and skipped another.
-	query := fmt.Sprintf(`SELECT %s FROM %s%s ORDER BY %s%s, id%s LIMIT %d OFFSET %d`, itemCols, from, sqlWhere, order, dir, dir, limit, q.Offset)
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	query := `SELECT ` + itemCols + ` FROM ` + from + sqlWhere + ` ORDER BY ` + order + dir + `, id` + dir +
+		` LIMIT ` + sqlInt(int64(limit)) + ` OFFSET ` + sqlInt(int64(q.Offset))
+	rows, err := querySQL(ctx, s.db, query, args...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -396,15 +394,15 @@ func (s *Store) UpsertItem(ctx context.Context, it *model.Item) error {
 		it.ID = existing.ID
 		it.DateCreated = existing.DateCreated
 		if existing.IsVirtual && !it.IsVirtual {
-			if _, err := s.db.ExecContext(ctx, `UPDATE items SET metadata_refreshed_at = NULL, overview = NULL, premiere_date = NULL, date_created = ? WHERE id = ?`, now, it.ID); err != nil {
+			if _, err := execSQL(ctx, s.db, `UPDATE items SET metadata_refreshed_at = NULL, overview = NULL, premiere_date = NULL, date_created = ? WHERE id = ?`, now, it.ID); err != nil {
 				return err
 			}
-			if _, err := s.db.ExecContext(ctx, `DELETE FROM item_images WHERE item_id = ? AND type = 'thumb' AND locked = 0`, it.ID); err != nil {
+			if _, err := execSQL(ctx, s.db, `DELETE FROM item_images WHERE item_id = ? AND type = 'thumb' AND locked = 0`, it.ID); err != nil {
 				return err
 			}
 			it.DateCreated = ParseTime(now)
 		}
-		_, err = s.db.ExecContext(ctx, `UPDATE items SET library_id=?, type=?, parent_id=?,
+		_, err = execSQL(ctx, s.db, `UPDATE items SET library_id=?, type=?, parent_id=?,
 			title = CASE WHEN metadata_refreshed_at IS NULL THEN ? ELSE title END,
 			sort_title = COALESCE(?, sort_title),
 			year = CASE WHEN metadata_refreshed_at IS NULL THEN ? ELSE COALESCE(year, ?) END,
@@ -419,7 +417,7 @@ func (s *Store) UpsertItem(ctx context.Context, it *model.Item) error {
 			return errors.New("UpsertItem: new item needs an ID")
 		}
 		it.DateCreated = ParseTime(now)
-		_, err = s.db.ExecContext(ctx, `INSERT INTO items (id, guid, library_id, type, parent_id, title, sort_title, year, overview,
+		_, err = execSQL(ctx, s.db, `INSERT INTO items (id, guid, library_id, type, parent_id, title, sort_title, year, overview,
 			index_aired, season_aired, index_absolute, index_aired_end, runtime_ms, is_virtual, extra_type, date_created, date_modified) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			it.ID, it.GUID, it.LibraryID, it.Type, strPtrNull(it.ParentID), it.Title, nullStr(it.SortTitle), intPtrNull(it.Year), nullStr(it.Overview),
 			intPtrNull(it.IndexAired), intPtrNull(it.SeasonAired), intPtrNull(it.IndexAbsolute), intPtrNull(it.IndexAiredEnd), int64PtrNull(it.RuntimeMs), boolInt(it.IsVirtual),
@@ -430,7 +428,7 @@ func (s *Store) UpsertItem(ctx context.Context, it *model.Item) error {
 	}
 	it.DateModified = ParseTime(now)
 	for p, v := range it.ProviderIDs {
-		if _, err := s.db.ExecContext(ctx, `INSERT INTO item_provider_ids (item_id, provider, value) VALUES (?,?,?)
+		if _, err := execSQL(ctx, s.db, `INSERT INTO item_provider_ids (item_id, provider, value) VALUES (?,?,?)
 			ON CONFLICT(item_id, provider) DO UPDATE SET value = excluded.value`, it.ID, p, v); err != nil {
 			return err
 		}
@@ -450,7 +448,7 @@ func (s *Store) EnsureVirtualItem(ctx context.Context, it *model.Item) (*model.I
 	}
 	if existing != nil {
 		if existing.IsVirtual && it.LibraryID != 0 && existing.LibraryID != it.LibraryID {
-			if _, err := s.db.ExecContext(ctx, `UPDATE items SET library_id = ? WHERE id = ? AND is_virtual = 1`, it.LibraryID, existing.ID); err != nil {
+			if _, err := execSQL(ctx, s.db, `UPDATE items SET library_id = ? WHERE id = ? AND is_virtual = 1`, it.LibraryID, existing.ID); err != nil {
 				return nil, false, err
 			}
 			existing.LibraryID = it.LibraryID
@@ -468,13 +466,13 @@ func (s *Store) EnsureVirtualItem(ctx context.Context, it *model.Item) (*model.I
 // (placeholders included). Returns how many rows changed.
 func (s *Store) SyncChildLibrary(ctx context.Context, seriesID string) (int, error) {
 	total := 0
-	for _, q := range []string{
+	for _, q := range []SQL{
 		`UPDATE items SET library_id = (SELECT library_id FROM items WHERE id = ?) WHERE parent_id = ? AND type = 'season'
 			AND library_id != (SELECT library_id FROM items WHERE id = ?)`,
 		`UPDATE items SET library_id = (SELECT library_id FROM items WHERE id = ?) WHERE type = 'episode'
 			AND parent_id IN (SELECT id FROM items WHERE parent_id = ?) AND library_id != (SELECT library_id FROM items WHERE id = ?)`,
 	} {
-		res, err := s.db.ExecContext(ctx, q, seriesID, seriesID, seriesID)
+		res, err := execSQL(ctx, s.db, q, seriesID, seriesID, seriesID)
 		if err != nil {
 			return total, err
 		}
@@ -487,7 +485,7 @@ func (s *Store) SyncChildLibrary(ctx context.Context, seriesID string) (int, err
 // DeleteVirtualChildren removes placeholder episodes/seasons under a series that the
 // providers no longer list (e.g. after a provider correction). Real items are untouched.
 func (s *Store) DeleteVirtualChildren(ctx context.Context, seriesID string, keepGUIDs map[string]bool) (int, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, guid FROM items WHERE is_virtual = 1 AND (parent_id = ? OR parent_id IN (SELECT id FROM items WHERE parent_id = ?))`, seriesID, seriesID)
+	rows, err := querySQL(ctx, s.db, `SELECT id, guid FROM items WHERE is_virtual = 1 AND (parent_id = ? OR parent_id IN (SELECT id FROM items WHERE parent_id = ?))`, seriesID, seriesID)
 	if err != nil {
 		return 0, err
 	}
@@ -506,7 +504,7 @@ func (s *Store) DeleteVirtualChildren(ctx context.Context, seriesID string, keep
 		return 0, err
 	}
 	for _, id := range drop {
-		if _, err := s.db.ExecContext(ctx, `DELETE FROM items WHERE id = ? AND is_virtual = 1 AND NOT EXISTS (SELECT 1 FROM items c WHERE c.parent_id = items.id AND c.is_virtual = 0)`, id); err != nil {
+		if _, err := execSQL(ctx, s.db, `DELETE FROM items WHERE id = ? AND is_virtual = 1 AND NOT EXISTS (SELECT 1 FROM items c WHERE c.parent_id = items.id AND c.is_virtual = 0)`, id); err != nil {
 			return 0, err
 		}
 	}
@@ -530,7 +528,7 @@ const shadowedPlaceholders = `is_virtual = 1 AND type = 'episode' AND EXISTS (
 
 // SetIndexEnd records the last episode a multi-episode file covers (nil: a single one).
 func (s *Store) SetIndexEnd(ctx context.Context, itemID string, end *int) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE items SET index_aired_end = ? WHERE id = ?`, intPtrNull(end), itemID)
+	_, err := execSQL(ctx, s.db, `UPDATE items SET index_aired_end = ? WHERE id = ?`, intPtrNull(end), itemID)
 	return err
 }
 
@@ -538,13 +536,13 @@ func (s *Store) SetIndexEnd(ctx context.Context, itemID string, end *int) error 
 // season already stands for (see shadowedPlaceholders); seriesID limits it to one show,
 // "" means the whole library.
 func (s *Store) DeleteShadowedPlaceholders(ctx context.Context, seriesID string) (int, error) {
-	q := `DELETE FROM items WHERE ` + shadowedPlaceholders
+	q := SQL(`DELETE FROM items WHERE ` + shadowedPlaceholders)
 	var args []any
 	if seriesID != "" {
 		q += ` AND parent_id IN (SELECT id FROM items WHERE parent_id = ?)`
 		args = append(args, seriesID)
 	}
-	res, err := s.db.ExecContext(ctx, q, args...)
+	res, err := execSQL(ctx, s.db, q, args...)
 	if err != nil {
 		return 0, err
 	}
@@ -558,13 +556,13 @@ func (s *Store) DeleteShadowedPlaceholders(ctx context.Context, seriesID string)
 // showing.
 func (s *Store) PruneOrphans(ctx context.Context) (int, error) {
 	total := 0
-	for _, q := range []string{
+	for _, q := range []SQL{
 		`DELETE FROM items WHERE type IN ('episode','movie','extra') AND is_virtual = 0 AND NOT EXISTS (SELECT 1 FROM media_sources ms WHERE ms.item_id = items.id)`,
 		`DELETE FROM items WHERE ` + shadowedPlaceholders,
 		`DELETE FROM items WHERE type = 'season' AND NOT EXISTS (SELECT 1 FROM items c WHERE c.parent_id = items.id)`,
 		`DELETE FROM items WHERE type = 'series' AND NOT EXISTS (SELECT 1 FROM items c WHERE c.parent_id = items.id)`,
 	} {
-		res, err := s.db.ExecContext(ctx, q)
+		res, err := execSQL(ctx, s.db, q)
 		if err != nil {
 			return total, err
 		}
@@ -577,7 +575,7 @@ func (s *Store) PruneOrphans(ctx context.Context) (int, error) {
 // Extras lists the extras of a film or show (trailers, featurettes, ...), by kind then
 // title, with their files.
 func (s *Store) Extras(ctx context.Context, ownerID string) ([]model.Item, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+itemCols+` FROM items WHERE parent_id = ? AND type = 'extra'
+	rows, err := querySQL(ctx, s.db, `SELECT `+itemCols+` FROM items WHERE parent_id = ? AND type = 'extra'
 		ORDER BY CASE extra_type WHEN 'trailer' THEN 0 ELSE 1 END, extra_type, title COLLATE NOCASE`, ownerID)
 	if err != nil {
 		return nil, err
@@ -602,8 +600,8 @@ func (s *Store) Extras(ctx context.Context, ownerID string) ([]model.Item, error
 // sit at or below dir, with the file paths, extras left out.
 func (s *Store) ItemsWithMediaUnder(ctx context.Context, dir string) (map[string]string, error) {
 	dir = strings.TrimRight(dir, `\/`)
-	rows, err := s.db.QueryContext(ctx, `SELECT mp.path, ms.item_id FROM media_parts mp JOIN media_sources ms ON ms.id = mp.source_id
-		JOIN items i ON i.id = ms.item_id WHERE i.type <> 'extra' AND `+strings.ReplaceAll(underDir, "path", "mp.path"), underDirArgs(dir)...)
+	rows, err := querySQL(ctx, s.db, `SELECT mp.path, ms.item_id FROM media_parts mp JOIN media_sources ms ON ms.id = mp.source_id
+		JOIN items i ON i.id = ms.item_id WHERE i.type <> 'extra' AND `+underDirOf("mp.path"), underDirArgs(dir)...)
 	if err != nil {
 		return nil, err
 	}
@@ -623,13 +621,13 @@ func (s *Store) ItemsWithMediaUnder(ctx context.Context, dir string) (map[string
 // SetAirDateIfUnset records an episode's air date when it has none (a file named by its
 // date), without marking its metadata as looked up.
 func (s *Store) SetAirDateIfUnset(ctx context.Context, id, date string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE items SET premiere_date = ? WHERE id = ? AND (premiere_date IS NULL OR premiere_date = '')`, date, id)
+	_, err := execSQL(ctx, s.db, `UPDATE items SET premiere_date = ? WHERE id = ? AND (premiere_date IS NULL OR premiere_date = '')`, date, id)
 	return err
 }
 
 // SetSpecialPlacement records where a special belongs in story order (nil clears each).
 func (s *Store) SetSpecialPlacement(ctx context.Context, id string, beforeSeason, beforeEpisode, afterSeason *int) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE items SET airs_before_season = ?, airs_before_episode = ?, airs_after_season = ? WHERE id = ?`,
+	_, err := execSQL(ctx, s.db, `UPDATE items SET airs_before_season = ?, airs_before_episode = ?, airs_after_season = ? WHERE id = ?`,
 		intPtrNull(beforeSeason), intPtrNull(beforeEpisode), intPtrNull(afterSeason), id)
 	return err
 }
@@ -638,11 +636,11 @@ func (s *Store) SetSpecialPlacement(ctx context.Context, id string, beforeSeason
 // to "Episode N", overview/air date/thumb dropped) so a corrected provider can refill
 // them. Used on forced refresh when a season's earlier data is known to be wrong.
 func (s *Store) ResetEpisodeMetadata(ctx context.Context, seasonID string) error {
-	if _, err := s.db.ExecContext(ctx, `UPDATE items SET title = 'Episode ' || COALESCE(index_aired, index_absolute, 0), overview = NULL,
+	if _, err := execSQL(ctx, s.db, `UPDATE items SET title = 'Episode ' || COALESCE(index_aired, index_absolute, 0), overview = NULL,
 		premiere_date = NULL, metadata_refreshed_at = NULL WHERE parent_id = ? AND type = 'episode'`, seasonID); err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `DELETE FROM item_images WHERE type = 'thumb' AND item_id IN (SELECT id FROM items WHERE parent_id = ? AND type = 'episode')`, seasonID)
+	_, err := execSQL(ctx, s.db, `DELETE FROM item_images WHERE type = 'thumb' AND item_id IN (SELECT id FROM items WHERE parent_id = ? AND type = 'episode')`, seasonID)
 	return err
 }
 
@@ -651,16 +649,16 @@ func (s *Store) ResetEpisodeMetadata(ctx context.Context, seasonID string) error
 // Used when an earlier lookup gave it another episode's data.
 func (s *Store) ResetEpisodeToFile(ctx context.Context, id, title string) error {
 	now := Now()
-	if _, err := s.db.ExecContext(ctx, `UPDATE items SET title = ?, overview = NULL, premiere_date = NULL, metadata_refreshed_at = ?, date_modified = ?
+	if _, err := execSQL(ctx, s.db, `UPDATE items SET title = ?, overview = NULL, premiere_date = NULL, metadata_refreshed_at = ?, date_modified = ?
 		WHERE id = ? AND type = 'episode'`, title, now, now, id); err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `DELETE FROM item_images WHERE item_id = ? AND type = 'thumb' AND locked = 0 AND source_url LIKE 'http%'`, id)
+	_, err := execSQL(ctx, s.db, `DELETE FROM item_images WHERE item_id = ? AND type = 'thumb' AND locked = 0 AND source_url LIKE 'http%'`, id)
 	return err
 }
 
 func (s *Store) DeleteItem(ctx context.Context, id string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM items WHERE id = ?`, id)
+	_, err := execSQL(ctx, s.db, `DELETE FROM items WHERE id = ?`, id)
 	return err
 }
 
@@ -676,12 +674,12 @@ func (s *Store) SeriesForSeasons(ctx context.Context, seasonIDs []string) (map[s
 	if len(seasonIDs) == 0 {
 		return out, nil
 	}
-	ph := strings.TrimSuffix(strings.Repeat("?,", len(seasonIDs)), ",")
+	ph := placeholders(len(seasonIDs))
 	args := make([]any, len(seasonIDs))
 	for i, id := range seasonIDs {
 		args[i] = id
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT s.id, sr.id, sr.title FROM items s JOIN items sr ON sr.id = s.parent_id WHERE s.id IN (`+ph+`)`, args...)
+	rows, err := querySQL(ctx, s.db, `SELECT s.id, sr.id, sr.title FROM items s JOIN items sr ON sr.id = s.parent_id WHERE s.id IN (`+ph+`)`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -703,7 +701,7 @@ func (s *Store) RecentEpisodes(ctx context.Context, limit int) ([]model.Item, er
 	if limit <= 0 {
 		limit = 50
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+itemColsFor("e")+`, sr.id, sr.title FROM items e
+	rows, err := querySQL(ctx, s.db, `SELECT `+itemColsFor("e")+`, sr.id, sr.title FROM items e
 		JOIN items se ON se.id = e.parent_id JOIN items sr ON sr.id = se.parent_id
 		WHERE e.type = 'episode' AND EXISTS (SELECT 1 FROM media_sources ms WHERE ms.item_id = e.id)
 		ORDER BY e.date_created DESC, e.season_aired DESC, e.index_aired DESC LIMIT ?`, limit)

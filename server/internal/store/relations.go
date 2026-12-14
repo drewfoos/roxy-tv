@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"strings"
 
 	"github.com/roxy-media/roxy/server/internal/model"
 )
@@ -29,18 +28,18 @@ func (s *Store) ReplaceRelations(ctx context.Context, itemID string, rels []Item
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM item_relations WHERE item_id = ?`, itemID); err != nil {
+	if _, err := execSQL(ctx, tx, `DELETE FROM item_relations WHERE item_id = ?`, itemID); err != nil {
 		return err
 	}
 	for _, r := range rels {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO item_relations (item_id, provider, provider_id, relation, title, format, year, poster_url, episodes, story) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+		if _, err := execSQL(ctx, tx, `INSERT INTO item_relations (item_id, provider, provider_id, relation, title, format, year, poster_url, episodes, story) VALUES (?,?,?,?,?,?,?,?,?,?)`,
 			itemID, r.Provider, r.ProviderID, r.Relation, r.Title, nullStr(r.Format), nullInt(r.Year), nullStr(r.PosterURL), nullInt(r.Episodes), boolInt(r.Story)); err != nil {
 			return err
 		}
 	}
 	// The count rides on the item row so a list item can say whether a title page gets
 	// a "Movies & OVAs" tab without a second request.
-	if _, err := tx.ExecContext(ctx, `UPDATE items SET related_count = ? WHERE id = ?`, len(rels), itemID); err != nil {
+	if _, err := execSQL(ctx, tx, `UPDATE items SET related_count = ? WHERE id = ?`, len(rels), itemID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -48,7 +47,7 @@ func (s *Store) ReplaceRelations(ctx context.Context, itemID string, rels []Item
 
 // RelationsFor lists an item's relations.
 func (s *Store) RelationsFor(ctx context.Context, itemID string) ([]ItemRelation, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT provider, provider_id, relation, title, format, year, poster_url, episodes, story FROM item_relations WHERE item_id = ? ORDER BY year, title`, itemID)
+	rows, err := querySQL(ctx, s.db, `SELECT provider, provider_id, relation, title, format, year, poster_url, episodes, story FROM item_relations WHERE item_id = ? ORDER BY year, title`, itemID)
 	if err != nil {
 		return nil, err
 	}
@@ -76,12 +75,12 @@ func (s *Store) ItemsByProviderIDs(ctx context.Context, provider string, ids []s
 	if len(ids) == 0 {
 		return out, nil
 	}
-	ph := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	ph := placeholders(len(ids))
 	args := []any{provider}
 	for _, id := range ids {
 		args = append(args, id)
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+itemColsFor("i")+`, p.value FROM item_provider_ids p JOIN items i ON i.id = p.item_id
+	rows, err := querySQL(ctx, s.db, `SELECT `+itemColsFor("i")+`, p.value FROM item_provider_ids p JOIN items i ON i.id = p.item_id
 		WHERE p.provider = ? AND p.value IN (`+ph+`) AND i.type IN ('series', 'movie')`, args...)
 	if err != nil {
 		return nil, err
@@ -113,7 +112,7 @@ func (s *Store) ItemsByProviderIDs(ctx context.Context, provider string, ids []s
 // ParentsByRelation finds items that list (provider, id) as a relation: the reverse
 // link a movie page uses to show "part of <series>".
 func (s *Store) ParentsByRelation(ctx context.Context, provider, providerID string) ([]model.Item, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+itemColsFor("i")+` FROM item_relations r JOIN items i ON i.id = r.item_id
+	rows, err := querySQL(ctx, s.db, `SELECT `+itemColsFor("i")+` FROM item_relations r JOIN items i ON i.id = r.item_id
 		WHERE r.provider = ? AND r.provider_id = ? ORDER BY i.type, i.title`, provider, providerID)
 	if err != nil {
 		return nil, err

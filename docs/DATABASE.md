@@ -50,15 +50,35 @@ database, cache or monitoring service.
 - **The admin's Database page** (`GET /v1/system/database`, admins only) shows it: the
   database's size and its two files on disk, how often and how long callers waited for
   the connection, and the statements by what they cost in all and by their slowest run.
+- **Statement text has a type of its own** (`store/sqltext.go`: `type SQL string`). A
+  string constant converts to it by itself, a string variable does not, and every
+  statement of the store is run by `execSQL`, `querySQL` or `queryRowSQL`, which take
+  `SQL`: a value that came from a request cannot be passed as statement text, the
+  compiler refuses it. Text chosen at run time is put together from `SQL` fragments: an
+  order table is a map of `SQL` (a sort key picks an entry or is refused), a filter adds
+  a fixed fragment and binds its value, fragments are joined with `+` or `joinSQL`. Six
+  small functions in that one file are the only places where something that is not a
+  constant becomes `SQL` (`placeholders`, `sqlInt`, `sqlName`, `joinSQL`, `repeatSQL`,
+  `migrationSQL`), each with the reason its output cannot hold a caller's text.
 - **Queries**: written by hand. A list finds its page's ids first and reads the rows
   after; the plans of the queries that matter are asserted in tests (`plans_test.go`,
   `music_lists_test.go`); a few name their index with `INDEXED BY`.
 
 ## Rules
 
-- All SQL lives in `server/internal/store`. Nothing outside it runs a statement.
-- Values are bound (`?`), never written into a statement's text. Text chosen at run time
-  (a sort order, a filter) comes from tables and builders of constants in the store.
+- All SQL lives in `server/internal/store`. Nothing outside it runs a statement, or
+  takes the store's database handle.
+- **A statement is run by `execSQL`, `querySQL` or `queryRowSQL`**, never by the
+  database's own `ExecContext` / `QueryContext` / `QueryRowContext` (those take a string).
+- **Nothing but a constant is converted to `SQL`** outside `sqltext.go`. A value is bound
+  (`?`). A sort key, a kind, a column chosen by a request picks an entry of a
+  `map[string]SQL` or a `switch` of constants; it is never written into the text. A new
+  function that makes `SQL` out of something else goes into `sqltext.go` with a comment
+  saying why its output cannot hold a caller's text, and into the list in
+  `TestStatementTextIsTyped`. No `fmt.Sprintf`, `strings.Join` or `strings.Replace` for
+  statement text: the compiler refuses their result.
+- These are checked by `TestStatementTextIsTyped` (reads the source of the store and of
+  every other package of the server) and by a named step of the CI's Go job.
 - A multi-row read checks how it ended (`endRows(rows)` or `rows.Err()`): `rows.Close`
   alone answers nil for a read that a cancelled context or a failing disk cut short.
   `TestEveryReadOfRowsChecksHowItEnded` reads the store's source and fails on one that
@@ -90,7 +110,7 @@ ones above it are in.**
 |---|---|---|
 | 1 | Measurement: statements and transactions timed, the Database admin page | done 2026-12-14 |
 | 2 | The certain fixes the audit found | done 2026-12-14 (below) |
-| 3 | Typed SQL text and its lint | not started |
+| 3 | Typed SQL text and its lint | done 2026-12-14 (below) |
 | 4 | The helpers: reads, write transactions, read snapshots, id lists, column types | not started |
 | 5 | Statements kept prepared | not started |
 | 6 | Bounded writes | not started |
@@ -119,7 +139,17 @@ Left from stage 2 for later stages: the multi-write functions are still not
 transactions (stage 4); `ResumeItems` and the "latest finished episode a series" read
 still walk a profile's whole history (12 and about 25 ms at 29,000 items).
 
-### Stage 3: typed SQL text and its lint (before any query is moved)
+### Stage 3, as done
+
+All 346 statements of the store go through the three typed functions; 72 of them had
+text put together at run time and were typed by hand (the item and music lists' filters
+and orders, the placeholders, three `fmt.Sprintf`s, a `strings.ReplaceAll`, tables named
+by kind). The audit had found no statement built from a request's text, and typing them
+found none either: this stage makes the next one impossible to write, it fixed no hole.
+Nothing an API answers changed, and the timings did not move (a song saved 239 µs, as
+before). What was written before the stage follows as it was planned.
+
+### Stage 3 as planned: typed SQL text and its lint (before any query is moved)
 
 Navidrome's idea, taken after it had a real SQL injection through a sort parameter.
 

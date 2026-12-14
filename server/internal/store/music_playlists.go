@@ -60,9 +60,9 @@ func (s *Store) playlistFigures(ctx context.Context, scope string, lists []model
 	if len(lists) == 0 {
 		return nil
 	}
-	query, arg := `SELECT e.playlist_id, COUNT(*), COALESCE(SUM(t.duration_ms), 0)
+	query, arg := SQL(`SELECT e.playlist_id, COUNT(*), COALESCE(SUM(t.duration_ms), 0)
 		FROM music_playlists p CROSS JOIN music_playlist_tracks e ON e.playlist_id = p.id CROSS JOIN music_tracks t ON t.id = e.track_id
-		WHERE p.scope_id = ? AND t.missing_since IS NULL GROUP BY e.playlist_id`, scope
+		WHERE p.scope_id = ? AND t.missing_since IS NULL GROUP BY e.playlist_id`), scope
 	if len(lists) == 1 {
 		query, arg = `SELECT e.playlist_id, COUNT(*), COALESCE(SUM(t.duration_ms), 0)
 			FROM music_playlist_tracks e CROSS JOIN music_tracks t ON t.id = e.track_id
@@ -72,7 +72,7 @@ func (s *Store) playlistFigures(ctx context.Context, scope string, lists []model
 	for i := range lists {
 		at[lists[i].ID] = i
 	}
-	rows, err := s.db.QueryContext(ctx, query, arg)
+	rows, err := querySQL(ctx, s.db, query, arg)
 	if err != nil {
 		return err
 	}
@@ -99,7 +99,7 @@ func (s *Store) playlistArt(ctx context.Context, lists []model.MusicPlaylist) er
 	for i := range lists {
 		seen := map[string]bool{}
 		for offset, n := 0, 40; len(lists[i].Art) < 4 && offset < playlistArtFrom; offset, n = offset+n, playlistArtFrom-offset-n {
-			rows, err := s.db.QueryContext(ctx, `SELECT CASE WHEN t.art <> '' THEN t.art ELSE COALESCE(al.art, '') END
+			rows, err := querySQL(ctx, s.db, `SELECT CASE WHEN t.art <> '' THEN t.art ELSE COALESCE(al.art, '') END
 				FROM music_playlist_tracks e CROSS JOIN music_tracks t ON t.id = e.track_id LEFT JOIN music_albums al ON al.id = t.album_id
 				WHERE e.playlist_id = ? AND t.missing_since IS NULL ORDER BY e.position, e.id LIMIT ? OFFSET ?`, lists[i].ID, n, offset)
 			if err != nil {
@@ -134,7 +134,7 @@ const playlistArtFrom = 400
 
 // ListMusicPlaylists lists a profile's playlists, the one changed last first.
 func (s *Store) ListMusicPlaylists(ctx context.Context, scope string) ([]model.MusicPlaylist, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+playlistCols+` FROM music_playlists p WHERE p.scope_id = ? ORDER BY p.updated_at DESC, p.id`, scope)
+	rows, err := querySQL(ctx, s.db, `SELECT `+playlistCols+` FROM music_playlists p WHERE p.scope_id = ? ORDER BY p.updated_at DESC, p.id`, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -158,7 +158,7 @@ func (s *Store) ListMusicPlaylists(ctx context.Context, scope string) ([]model.M
 
 // GetMusicPlaylist is one of a profile's playlists (nil when it has none with this id).
 func (s *Store) GetMusicPlaylist(ctx context.Context, scope, id string) (*model.MusicPlaylist, error) {
-	p, err := scanPlaylist(s.db.QueryRowContext(ctx, `SELECT `+playlistCols+` FROM music_playlists p WHERE p.id = ? AND p.scope_id = ?`, id, scope))
+	p, err := scanPlaylist(queryRowSQL(ctx, s.db, `SELECT `+playlistCols+` FROM music_playlists p WHERE p.id = ? AND p.scope_id = ?`, id, scope))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -195,13 +195,13 @@ func (s *Store) CreateMusicPlaylist(ctx context.Context, scope, name string, tra
 	}
 	defer tx.Rollback()
 	var have int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM music_playlists WHERE scope_id = ?`, scope).Scan(&have); err != nil {
+	if err := queryRowSQL(ctx, tx, `SELECT COUNT(*) FROM music_playlists WHERE scope_id = ?`, scope).Scan(&have); err != nil {
 		return nil, err
 	}
 	if have >= MaxPlaylists {
 		return nil, ErrTooManyPlaylists
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO music_playlists (id, scope_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`, id, scope, name, now, now); err != nil {
+	if _, err := execSQL(ctx, tx, `INSERT INTO music_playlists (id, scope_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`, id, scope, name, now, now); err != nil {
 		return nil, err
 	}
 	if _, _, err := appendPlaylistTracks(ctx, tx, id, trackIDs, now); err != nil {
@@ -221,7 +221,7 @@ func appendPlaylistTracks(ctx context.Context, tx *sql.Tx, playlistID string, tr
 	}
 	fail := func(err error) (int, int, error) { return 0, 0, err }
 	var next, have int
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(position), -1) + 1, COUNT(*) FROM music_playlist_tracks WHERE playlist_id = ?`, playlistID).Scan(&next, &have); err != nil {
+	if err := queryRowSQL(ctx, tx, `SELECT COALESCE(MAX(position), -1) + 1, COUNT(*) FROM music_playlist_tracks WHERE playlist_id = ?`, playlistID).Scan(&next, &have); err != nil {
 		return fail(err)
 	}
 	first := next
@@ -238,7 +238,7 @@ func appendPlaylistTracks(ctx context.Context, tx *sql.Tx, playlistID string, tr
 		}
 		// (Songs that are there: one whose file went could be added and then neither seen
 		// nor taken out until the file came back.)
-		rows, err := tx.QueryContext(ctx, `SELECT id FROM music_tracks WHERE missing_since IS NULL AND id IN (?`+strings.Repeat(",?", len(part)-1)+`)`, args...)
+		rows, err := querySQL(ctx, tx, `SELECT id FROM music_tracks WHERE missing_since IS NULL AND id IN (`+placeholders(len(part))+`)`, args...)
 		if err != nil {
 			return fail(err)
 		}
@@ -268,7 +268,7 @@ func appendPlaylistTracks(ctx context.Context, tx *sql.Tx, playlistID string, tr
 	// ... and the profile's playlists together only so many.
 	if len(add) > 0 {
 		var inAll int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM music_playlists p CROSS JOIN music_playlist_tracks e ON e.playlist_id = p.id
+		if err := queryRowSQL(ctx, tx, `SELECT COUNT(*) FROM music_playlists p CROSS JOIN music_playlist_tracks e ON e.playlist_id = p.id
 			WHERE p.scope_id = (SELECT scope_id FROM music_playlists WHERE id = ?)`, playlistID).Scan(&inAll); err != nil {
 			return fail(err)
 		}
@@ -284,7 +284,7 @@ func appendPlaylistTracks(ctx context.Context, tx *sql.Tx, playlistID string, tr
 			args = append(args, playlistID, id, next, now)
 			next++
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO music_playlist_tracks (playlist_id, track_id, position, added_at) VALUES (?, ?, ?, ?)`+strings.Repeat(", (?, ?, ?, ?)", len(part)-1), args...); err != nil {
+		if _, err := execSQL(ctx, tx, `INSERT INTO music_playlist_tracks (playlist_id, track_id, position, added_at) VALUES (?, ?, ?, ?)`+repeatSQL(", (?, ?, ?, ?)", len(part)-1), args...); err != nil {
 			return fail(err)
 		}
 	}
@@ -299,7 +299,7 @@ func (s *Store) ownPlaylist(ctx context.Context, scope, id string) (tx *sql.Tx, 
 		return nil, false, err
 	}
 	var n int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM music_playlists WHERE id = ? AND scope_id = ?`, id, scope).Scan(&n); err != nil {
+	if err := queryRowSQL(ctx, tx, `SELECT COUNT(*) FROM music_playlists WHERE id = ? AND scope_id = ?`, id, scope).Scan(&n); err != nil {
 		tx.Rollback()
 		return nil, false, err
 	}
@@ -311,24 +311,24 @@ func (s *Store) ownPlaylist(ctx context.Context, scope, id string) (tx *sql.Tx, 
 }
 
 func touchPlaylist(ctx context.Context, tx *sql.Tx, id string) error {
-	_, err := tx.ExecContext(ctx, `UPDATE music_playlists SET updated_at = ? WHERE id = ?`, Now(), id)
+	_, err := execSQL(ctx, tx, `UPDATE music_playlists SET updated_at = ? WHERE id = ?`, Now(), id)
 	return err
 }
 
 // RenameMusicPlaylist renames a profile's playlist; false when it has none with this id.
 func (s *Store) RenameMusicPlaylist(ctx context.Context, scope, id, name string) (bool, error) {
 	// The same name again changes nothing (it moved the list to the head of "changed last").
-	if _, err := s.db.ExecContext(ctx, `UPDATE music_playlists SET name = ?, updated_at = ? WHERE id = ? AND scope_id = ? AND name <> ?`, name, Now(), id, scope, name); err != nil {
+	if _, err := execSQL(ctx, s.db, `UPDATE music_playlists SET name = ?, updated_at = ? WHERE id = ? AND scope_id = ? AND name <> ?`, name, Now(), id, scope, name); err != nil {
 		return false, err
 	}
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM music_playlists WHERE id = ? AND scope_id = ?`, id, scope).Scan(&n)
+	err := queryRowSQL(ctx, s.db, `SELECT COUNT(*) FROM music_playlists WHERE id = ? AND scope_id = ?`, id, scope).Scan(&n)
 	return n > 0, err
 }
 
 // DeleteMusicPlaylist removes a profile's playlist; false when it has none with this id.
 func (s *Store) DeleteMusicPlaylist(ctx context.Context, scope, id string) (bool, error) {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM music_playlists WHERE id = ? AND scope_id = ?`, id, scope)
+	res, err := execSQL(ctx, s.db, `DELETE FROM music_playlists WHERE id = ? AND scope_id = ?`, id, scope)
 	if err != nil {
 		return false, err
 	}
@@ -362,7 +362,7 @@ func (s *Store) AddToMusicPlaylistPlaces(ctx context.Context, scope, id string, 
 		if err := touchPlaylist(ctx, tx, id); err != nil {
 			return nil, true, err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT id, track_id FROM music_playlist_tracks WHERE playlist_id = ? AND position >= ? ORDER BY position, id`, id, from)
+		rows, err := querySQL(ctx, tx, `SELECT id, track_id FROM music_playlist_tracks WHERE playlist_id = ? AND position >= ? ORDER BY position, id`, id, from)
 		if err != nil {
 			return nil, true, err
 		}
@@ -391,7 +391,7 @@ func (s *Store) RemoveFromMusicPlaylist(ctx context.Context, scope, id string, e
 	defer tx.Rollback()
 	removed := false
 	for _, e := range entryIDs {
-		res, err := tx.ExecContext(ctx, `DELETE FROM music_playlist_tracks WHERE id = ? AND playlist_id = ?`, e, id)
+		res, err := execSQL(ctx, tx, `DELETE FROM music_playlist_tracks WHERE id = ? AND playlist_id = ?`, e, id)
 		if err != nil {
 			return true, err
 		}
@@ -439,7 +439,7 @@ func (s *Store) OrderMusicPlaylist(ctx context.Context, scope, id string, entryI
 // `first` names, in that order, then the rest in the order they had. moved says whether any
 // entry's place changed.
 func renumberPlaylist(ctx context.Context, tx *sql.Tx, id string, first []int64) (moved bool, err error) {
-	rows, err := tx.QueryContext(ctx, `SELECT e.id, e.position, t.missing_since IS NOT NULL FROM music_playlist_tracks e
+	rows, err := querySQL(ctx, tx, `SELECT e.id, e.position, t.missing_since IS NOT NULL FROM music_playlist_tracks e
 		JOIN music_tracks t ON t.id = e.track_id WHERE e.playlist_id = ? ORDER BY e.position, e.id`, id)
 	if err != nil {
 		return false, err
@@ -500,7 +500,7 @@ func renumberPlaylist(ctx context.Context, tx *sql.Tx, id string, first []int64)
 		if was[e] == pos {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE music_playlist_tracks SET position = ? WHERE id = ?`, pos, e); err != nil {
+		if _, err := execSQL(ctx, tx, `UPDATE music_playlist_tracks SET position = ? WHERE id = ?`, pos, e); err != nil {
 			return false, err
 		}
 		moved = true
@@ -514,7 +514,7 @@ func renumberPlaylist(ctx context.Context, tx *sql.Tx, id string, first []int64)
 // goes there with the login's cookie and no header.
 func (s *Store) MusicPlaylistProfile(ctx context.Context, userID, id string) (string, error) {
 	var scope string
-	err := s.db.QueryRowContext(ctx, `SELECT p.scope_id FROM music_playlists p JOIN profiles pr ON pr.id = p.scope_id
+	err := queryRowSQL(ctx, s.db, `SELECT p.scope_id FROM music_playlists p JOIN profiles pr ON pr.id = p.scope_id
 		WHERE p.id = ? AND pr.user_id = ?`, id, userID).Scan(&scope)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
@@ -534,16 +534,16 @@ func (s *Store) MusicPlaylistPage(ctx context.Context, scope, id string, limit, 
 	// (Is it this profile's: asked as such. The whole playlist was read for it, its songs
 	// counted, their lengths added up and its cover found, to be thrown away.)
 	var there int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM music_playlists WHERE id = ? AND scope_id = ?`, id, scope).Scan(&there); err != nil || there == 0 {
+	if err := queryRowSQL(ctx, s.db, `SELECT COUNT(*) FROM music_playlists WHERE id = ? AND scope_id = ?`, id, scope).Scan(&there); err != nil || there == 0 {
 		return nil, err
 	}
-	query, args := `SELECT e.id, `+musicTrackCols+musicTrackFrom+`
+	query, args := SQL(`SELECT e.id, `+musicTrackCols+musicTrackFrom+`
 		JOIN music_playlist_tracks e ON e.track_id = t.id
-		WHERE e.playlist_id = ? AND t.missing_since IS NULL ORDER BY e.position, e.id`, []any{scope, id}
+		WHERE e.playlist_id = ? AND t.missing_since IS NULL ORDER BY e.position, e.id`), []any{scope, id}
 	if limit > 0 {
 		query, args = query+` LIMIT ? OFFSET ?`, append(args, limit, max(offset, 0))
 	}
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := querySQL(ctx, s.db, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -607,6 +607,6 @@ func (s *Store) fillMusicCreditsEach(ctx context.Context, tracks []model.MusicTr
 // MovePlaylistEntries points every playlist entry of one track at another (the first
 // track's row is about to go: another file of the same song stays).
 func movePlaylistEntries(ctx context.Context, tx *sql.Tx, fromID, toID string) error {
-	_, err := tx.ExecContext(ctx, `UPDATE music_playlist_tracks SET track_id = ? WHERE track_id = ?`, toID, fromID)
+	_, err := execSQL(ctx, tx, `UPDATE music_playlist_tracks SET track_id = ? WHERE track_id = ?`, toID, fromID)
 	return err
 }

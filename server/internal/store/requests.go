@@ -16,7 +16,7 @@ type SeasonCount struct {
 // SeasonAvailability counts, per aired season number, how many of a series' episodes
 // have a file and how many are known at all (provider placeholders included).
 func (s *Store) SeasonAvailability(ctx context.Context, seriesID string) (map[int]SeasonCount, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := querySQL(ctx, s.db, `
 		SELECT COALESCE(e.season_aired, 0), COUNT(*),
 		       SUM(CASE WHEN EXISTS (SELECT 1 FROM media_sources ms WHERE ms.item_id = e.id) THEN 1 ELSE 0 END)
 		FROM items e JOIN items sn ON e.parent_id = sn.id
@@ -95,7 +95,7 @@ type filmScope struct {
 }
 
 func (s *Store) GetRequest(ctx context.Context, mediaType string, tmdbID int) (*Request, error) {
-	r, err := scanRequest(s.db.QueryRowContext(ctx, `SELECT `+requestCols+` FROM requests r LEFT JOIN users u ON u.id = r.user_id WHERE r.media_type = ? AND r.tmdb_id = ?`, mediaType, tmdbID))
+	r, err := scanRequest(queryRowSQL(ctx, s.db, `SELECT `+requestCols+` FROM requests r LEFT JOIN users u ON u.id = r.user_id WHERE r.media_type = ? AND r.tmdb_id = ?`, mediaType, tmdbID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -104,7 +104,7 @@ func (s *Store) GetRequest(ctx context.Context, mediaType string, tmdbID int) (*
 
 // GetRequestByID returns one request, or nil.
 func (s *Store) GetRequestByID(ctx context.Context, id string) (*Request, error) {
-	r, err := scanRequest(s.db.QueryRowContext(ctx, `SELECT `+requestCols+` FROM requests r LEFT JOIN users u ON u.id = r.user_id WHERE r.id = ?`, id))
+	r, err := scanRequest(queryRowSQL(ctx, s.db, `SELECT `+requestCols+` FROM requests r LEFT JOIN users u ON u.id = r.user_id WHERE r.id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -113,7 +113,7 @@ func (s *Store) GetRequestByID(ctx context.Context, id string) (*Request, error)
 
 // ListRequests returns every request, newest first (all users: the household sees what was asked for).
 func (s *Store) ListRequests(ctx context.Context) ([]Request, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+requestCols+` FROM requests r LEFT JOIN users u ON u.id = r.user_id ORDER BY r.created_at DESC`)
+	rows, err := querySQL(ctx, s.db, `SELECT `+requestCols+` FROM requests r LEFT JOIN users u ON u.id = r.user_id ORDER BY r.created_at DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +163,7 @@ func (s *Store) UpsertRequest(ctx context.Context, r *Request) error {
 		b, _ := json.Marshal(filmScope{Auto: r.FilmAuto, Seasons: r.FilmSeasons})
 		films = string(b)
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO requests (id, media_type, tmdb_id, title, year, poster_path, user_id, status, arr_id, error, created_at, updated_at, seasons, requested_by, episodes, film_scope)
+	_, err := execSQL(ctx, s.db, `INSERT INTO requests (id, media_type, tmdb_id, title, year, poster_path, user_id, status, arr_id, error, created_at, updated_at, seasons, requested_by, episodes, film_scope)
 		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(media_type, tmdb_id) DO UPDATE SET status = excluded.status, arr_id = excluded.arr_id, error = excluded.error, updated_at = excluded.updated_at, seasons = excluded.seasons, episodes = excluded.episodes, film_scope = excluded.film_scope`,
 		r.ID, r.MediaType, r.TMDBID, r.Title, nullInt(r.Year), nullStr(r.PosterPath), r.UserID, r.Status, nullInt(r.ArrID), nullStr(r.Error), r.CreatedAt, r.UpdatedAt, seasons, nullStr(r.UserName), episodes, films)
@@ -171,7 +171,7 @@ func (s *Store) UpsertRequest(ctx context.Context, r *Request) error {
 }
 
 func (s *Store) DeleteRequest(ctx context.Context, id string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM requests WHERE id = ?`, id)
+	_, err := execSQL(ctx, s.db, `DELETE FROM requests WHERE id = ?`, id)
 	return err
 }
 
@@ -199,7 +199,7 @@ func itoa(n int) string {
 
 // EpisodeFiles lists, per aired season, the episode numbers that have a file, for a series.
 func (s *Store) EpisodeFiles(ctx context.Context, seriesID string) (map[int]map[int]bool, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := querySQL(ctx, s.db, `
 		SELECT COALESCE(e.season_aired, 0), COALESCE(e.index_aired, 0)
 		FROM items e JOIN items sn ON e.parent_id = sn.id
 		WHERE sn.parent_id = ? AND e.type = 'episode'
@@ -233,7 +233,7 @@ type SpecialFile struct {
 // which special each one is: a catalogue that counts specials differently (TMDB) cannot
 // go by the number (see EpisodeFiles for the regular seasons, where it can).
 func (s *Store) SpecialFiles(ctx context.Context, seriesID string) ([]SpecialFile, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := querySQL(ctx, s.db, `
 		SELECT COALESCE(e.index_aired, 0), e.title, COALESCE(e.premiere_date, '')
 		FROM items e JOIN items sn ON e.parent_id = sn.id
 		WHERE sn.parent_id = ? AND e.type = 'episode' AND COALESCE(e.season_aired, 0) = 0

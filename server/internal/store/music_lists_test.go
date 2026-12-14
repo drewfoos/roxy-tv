@@ -10,9 +10,9 @@ import (
 )
 
 // planOf is how the database goes about a question: the lines of EXPLAIN QUERY PLAN.
-func planOf(t *testing.T, st *Store, ctx context.Context, query string, args ...any) []string {
+func planOf(t *testing.T, st *Store, ctx context.Context, query SQL, args ...any) []string {
 	t.Helper()
-	rows, err := st.DB().QueryContext(ctx, `EXPLAIN QUERY PLAN `+query, args...)
+	rows, err := querySQL(ctx, st.DB(), `EXPLAIN QUERY PLAN `+query, args...)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, query)
 	}
@@ -94,7 +94,7 @@ func TestListsAskOnlyForWhatChoosesAndOrdersThem(t *testing.T) {
 		}
 		return false
 	}
-	marks := func(query string) bool { return strings.Contains(query, "music_user_data") }
+	marks := func(query SQL) bool { return strings.Contains(string(query), "music_user_data") }
 	for _, sort := range []string{"", "title", "added", "year", "artist", "duration", "tracks", "favorited", "random", "plays", "recent"} {
 		for _, liked := range []bool{false, true} {
 			count, countArgs, page, pageArgs := musicAlbumList("p", MusicAlbumQuery{Sort: sort, Favorite: liked, Search: "a b", Genre: "rock", YearFrom: 1990, Limit: 50, Offset: 100})
@@ -106,7 +106,7 @@ func TestListsAskOnlyForWhatChoosesAndOrdersThem(t *testing.T) {
 			if got := listens(planOf(t, st, ctx, page, pageArgs...)); got != byListens {
 				t.Errorf("albums by %q: the page adds up the profile's listens: %v, want %v", sort, got, byListens)
 			}
-			if !strings.HasPrefix(page, "SELECT al.id FROM") {
+			if !strings.HasPrefix(string(page), "SELECT al.id FROM") {
 				t.Errorf("albums by %q: the page asks for more than ids: %.60s", sort, page)
 			}
 		}
@@ -122,7 +122,7 @@ func TestListsAskOnlyForWhatChoosesAndOrdersThem(t *testing.T) {
 			if got := listens(planOf(t, st, ctx, page, pageArgs...)); got != byListens {
 				t.Errorf("artists by %q: the page adds up the profile's listens: %v, want %v", sort, got, byListens)
 			}
-			if !strings.HasPrefix(page, "SELECT a.id FROM") {
+			if !strings.HasPrefix(string(page), "SELECT a.id FROM") {
 				t.Errorf("artists by %q: the page asks for more than ids: %.60s", sort, page)
 			}
 		}
@@ -131,7 +131,7 @@ func TestListsAskOnlyForWhatChoosesAndOrdersThem(t *testing.T) {
 	// each, and a page far down the list held every row before it in the sorter).
 	for _, sort := range []string{"", "title", "artist", "album", "added", "plays", "recent", "favorited", "duration", "year", "random"} {
 		_, _, page, pageArgs := musicTrackList("p", MusicTrackQuery{Sort: sort, Search: "a", Limit: 50, Offset: 100})
-		if !strings.HasPrefix(page, "SELECT t.id FROM") {
+		if !strings.HasPrefix(string(page), "SELECT t.id FROM") {
 			t.Errorf("songs by %q: the page asks for more than ids: %.60s", sort, page)
 		}
 		planOf(t, st, ctx, page, pageArgs...)

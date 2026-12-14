@@ -15,7 +15,7 @@ import (
 // profile id, which the API calls the "scope".
 
 func (s *Store) ListProfiles(ctx context.Context, userID string) ([]model.Profile, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, user_id, name, avatar_url, avatar_path, avatar_name, is_default, created_at
+	rows, err := querySQL(ctx, s.db, `SELECT id, user_id, name, avatar_url, avatar_path, avatar_name, is_default, created_at
 		FROM profiles WHERE user_id = ? ORDER BY is_default DESC, created_at ASC`, userID)
 	if err != nil {
 		return nil, err
@@ -33,7 +33,7 @@ func (s *Store) ListProfiles(ctx context.Context, userID string) ([]model.Profil
 }
 
 func (s *Store) GetProfile(ctx context.Context, id string) (*model.Profile, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT id, user_id, name, avatar_url, avatar_path, avatar_name, is_default, created_at FROM profiles WHERE id = ?`, id)
+	row := queryRowSQL(ctx, s.db, `SELECT id, user_id, name, avatar_url, avatar_path, avatar_name, is_default, created_at FROM profiles WHERE id = ?`, id)
 	p, err := scanProfile(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -53,7 +53,7 @@ func (s *Store) DefaultProfileID(ctx context.Context, userID string) (string, er
 	}
 	defer tx.Rollback()
 	var id string
-	err = tx.QueryRowContext(ctx, `SELECT id FROM profiles WHERE user_id = ? ORDER BY is_default DESC, created_at ASC LIMIT 1`, userID).Scan(&id)
+	err = queryRowSQL(ctx, tx, `SELECT id FROM profiles WHERE user_id = ? ORDER BY is_default DESC, created_at ASC LIMIT 1`, userID).Scan(&id)
 	if err == nil {
 		return id, tx.Commit()
 	}
@@ -61,7 +61,7 @@ func (s *Store) DefaultProfileID(ctx context.Context, userID string) (string, er
 		return "", err
 	}
 	var name string
-	if err := tx.QueryRowContext(ctx, `SELECT name FROM users WHERE id = ?`, userID).Scan(&name); err != nil {
+	if err := queryRowSQL(ctx, tx, `SELECT name FROM users WHERE id = ?`, userID).Scan(&name); err != nil {
 		return "", err
 	}
 	p, err := insertProfile(ctx, tx, userID, name, "", "", true)
@@ -84,7 +84,7 @@ func (s *Store) CreateProfile(ctx context.Context, userID, name, avatarURL, avat
 	}
 	defer tx.Rollback()
 	var n int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM profiles WHERE user_id = ?`, userID).Scan(&n); err != nil {
+	if err := queryRowSQL(ctx, tx, `SELECT COUNT(*) FROM profiles WHERE user_id = ?`, userID).Scan(&n); err != nil {
 		return nil, err
 	}
 	if n >= model.MaxProfilesPerUser {
@@ -99,7 +99,7 @@ func (s *Store) CreateProfile(ctx context.Context, userID, name, avatarURL, avat
 
 func insertProfile(ctx context.Context, tx *sql.Tx, userID, name, avatarURL, avatarName string, isDefault bool) (*model.Profile, error) {
 	p := &model.Profile{ID: uuid.NewString(), UserID: userID, Name: name, AvatarURL: avatarURL, AvatarName: avatarName, IsDefault: isDefault, CreatedAt: time.Now().UTC()}
-	_, err := tx.ExecContext(ctx, `INSERT INTO profiles (id, user_id, name, avatar_url, avatar_name, is_default, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+	_, err := execSQL(ctx, tx, `INSERT INTO profiles (id, user_id, name, avatar_url, avatar_name, is_default, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		p.ID, p.UserID, p.Name, nullStr(p.AvatarURL), nullStr(p.AvatarName), boolInt(p.IsDefault), p.CreatedAt.Format(TimeFormat))
 	return p, err
 }
@@ -109,17 +109,17 @@ func insertProfile(ctx context.Context, tx *sql.Tx, userID, name, avatarURL, ava
 func (s *Store) UpdateProfile(ctx context.Context, id, name, avatarURL, avatarName string) error {
 	defer s.signInsChanged()
 	if name != "" {
-		if _, err := s.db.ExecContext(ctx, `UPDATE profiles SET name = ? WHERE id = ?`, name, id); err != nil {
+		if _, err := execSQL(ctx, s.db, `UPDATE profiles SET name = ? WHERE id = ?`, name, id); err != nil {
 			return err
 		}
 	}
 	switch avatarURL {
 	case "":
 	case "-":
-		_, err := s.db.ExecContext(ctx, `UPDATE profiles SET avatar_url = NULL, avatar_path = NULL, avatar_name = NULL WHERE id = ?`, id)
+		_, err := execSQL(ctx, s.db, `UPDATE profiles SET avatar_url = NULL, avatar_path = NULL, avatar_name = NULL WHERE id = ?`, id)
 		return err
 	default:
-		_, err := s.db.ExecContext(ctx, `UPDATE profiles SET avatar_url = ?, avatar_name = ?, avatar_path = NULL WHERE id = ?`, avatarURL, nullStr(avatarName), id)
+		_, err := execSQL(ctx, s.db, `UPDATE profiles SET avatar_url = ?, avatar_name = ?, avatar_path = NULL WHERE id = ?`, avatarURL, nullStr(avatarName), id)
 		return err
 	}
 	return nil
@@ -130,7 +130,7 @@ func (s *Store) UpdateProfile(ctx context.Context, id, name, avatarURL, avatarNa
 // is not: a newer choice came in while this one was downloading.
 func (s *Store) SetProfileAvatarPath(ctx context.Context, id, url, path string) (bool, error) {
 	defer s.signInsChanged()
-	res, err := s.db.ExecContext(ctx, `UPDATE profiles SET avatar_path = ? WHERE id = ? AND avatar_url = ?`, path, id, url)
+	res, err := execSQL(ctx, s.db, `UPDATE profiles SET avatar_path = ? WHERE id = ? AND avatar_url = ?`, path, id, url)
 	if err != nil {
 		return false, err
 	}
@@ -149,7 +149,7 @@ func (s *Store) DeleteProfile(ctx context.Context, id string) error {
 		return err
 	}
 	defer tx.Rollback()
-	p, err := scanProfile(tx.QueryRowContext(ctx, `SELECT id, user_id, name, avatar_url, avatar_path, avatar_name, is_default, created_at FROM profiles WHERE id = ?`, id))
+	p, err := scanProfile(queryRowSQL(ctx, tx, `SELECT id, user_id, name, avatar_url, avatar_path, avatar_name, is_default, created_at FROM profiles WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -157,17 +157,17 @@ func (s *Store) DeleteProfile(ctx context.Context, id string) error {
 		return err
 	}
 	var n int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM profiles WHERE user_id = ?`, p.UserID).Scan(&n); err != nil {
+	if err := queryRowSQL(ctx, tx, `SELECT COUNT(*) FROM profiles WHERE user_id = ?`, p.UserID).Scan(&n); err != nil {
 		return err
 	}
 	if n <= 1 {
 		return errors.New("the last profile cannot be deleted")
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM profiles WHERE id = ?`, id); err != nil {
+	if _, err := execSQL(ctx, tx, `DELETE FROM profiles WHERE id = ?`, id); err != nil {
 		return err
 	}
 	if p.IsDefault {
-		if _, err := tx.ExecContext(ctx, `UPDATE profiles SET is_default = 1 WHERE id = (SELECT id FROM profiles WHERE user_id = ? ORDER BY created_at ASC LIMIT 1)`, p.UserID); err != nil {
+		if _, err := execSQL(ctx, tx, `UPDATE profiles SET is_default = 1 WHERE id = (SELECT id FROM profiles WHERE user_id = ? ORDER BY created_at ASC LIMIT 1)`, p.UserID); err != nil {
 			return err
 		}
 	}

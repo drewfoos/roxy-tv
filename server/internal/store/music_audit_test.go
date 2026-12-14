@@ -212,7 +212,7 @@ func TestSongsAreCountedOverTheSongsAlone(t *testing.T) {
 	st, _, ctx := openTest(t)
 	plan := func(marks bool, args ...any) string {
 		t.Helper()
-		rows, err := st.DB().QueryContext(ctx, `EXPLAIN QUERY PLAN SELECT COUNT(*)`+musicTrackCountFrom(marks)+` WHERE t.missing_since IS NULL`, args...)
+		rows, err := querySQL(ctx, st.DB(), `EXPLAIN QUERY PLAN SELECT COUNT(*)`+musicTrackCountFrom(marks)+` WHERE t.missing_since IS NULL`, args...)
 		if err != nil {
 			t.Fatal(err)
 		}

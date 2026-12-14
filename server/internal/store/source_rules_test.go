@@ -5,6 +5,7 @@ import (
 	"go/parser"
 	"go/token"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -89,28 +90,31 @@ func TestEveryReadOfRowsChecksHowItEnded(t *testing.T) {
 }
 
 // databaseCall names what a call asks of the database, "" when it asks nothing:
-// a statement run, or a single row scanned.
+// a statement run (execSQL, querySQL, queryRowSQL: sqltext.go), or a single row scanned.
 func databaseCall(e ast.Expr) string {
 	c, ok := e.(*ast.CallExpr)
 	if !ok {
 		return ""
 	}
-	s, ok := c.Fun.(*ast.SelectorExpr)
-	if !ok {
-		return ""
-	}
-	switch s.Sel.Name {
-	case "ExecContext", "Exec", "QueryContext", "Query", "QueryRowContext", "QueryRow":
-		return s.Sel.Name
-	case "Scan":
-		if in, ok := s.X.(*ast.CallExpr); ok {
-			if is, ok := in.Fun.(*ast.SelectorExpr); ok && (is.Sel.Name == "QueryRowContext" || is.Sel.Name == "QueryRow") {
-				return "the Scan of a " + is.Sel.Name
+	switch fun := c.Fun.(type) {
+	case *ast.Ident:
+		if runsSQL[fun.Name] {
+			return fun.Name
+		}
+	case *ast.SelectorExpr:
+		if fun.Sel.Name == "Scan" {
+			if in, ok := fun.X.(*ast.CallExpr); ok {
+				if id, ok := in.Fun.(*ast.Ident); ok && id.Name == "queryRowSQL" {
+					return "the Scan of a queryRowSQL"
+				}
 			}
 		}
 	}
 	return ""
 }
+
+// runsSQL are the three functions every statement of the store goes through.
+var runsSQL = map[string]bool{"execSQL": true, "querySQL": true, "queryRowSQL": true}
 
 // No error of the database's is thrown away. Four functions did (`_ = …Scan(…)`,
 // `_, _ = …ExecContext(…)`): a count that could not be read was shown as 0, a write that
@@ -216,5 +220,214 @@ func TestEveryWriteToASignInTableIsCounted(t *testing.T) {
 		if !covered(name, map[string]bool{}) {
 			t.Errorf("%s: %s writes a table the sign-in is read from and does not call s.signInsChanged()", at, name)
 		}
+	}
+}
+
+// Statement text is typed (sqltext.go). Three things keep it so, and each is checked
+// here by reading the source, in CI with every other test:
+//
+//  1. Every statement goes through execSQL, querySQL or queryRowSQL, which take SQL: no
+//     file of the store calls the database's own methods, which take a string, and no
+//     other package of the server runs a statement at all.
+//  2. Outside sqltext.go nothing but a CONSTANT is converted to SQL. (A constant needs no
+//     conversion where SQL is expected; `x := SQL("…")` is how a variable of it is begun.)
+//  3. In sqltext.go the functions that make SQL out of something else are the few listed
+//     below, each with its reason in its comment. A new one has to be added here, by
+//     someone who read that reason.
+func TestStatementTextIsTyped(t *testing.T) {
+	// The database's own ways of running a statement: every one takes its text as a string.
+	raw := map[string]bool{"ExecContext": true, "QueryContext": true, "QueryRowContext": true, "PrepareContext": true,
+		"Exec": true, "Query": true, "QueryRow": true, "Prepare": true}
+	makers := map[string]bool{"placeholders": true, "sqlInt": true, "sqlName": true, "joinSQL": true, "repeatSQL": true, "migrationSQL": true}
+
+	// The package's constants, by name: an expression made of them and of literals is one.
+	consts := map[string]bool{}
+	fset := token.NewFileSet()
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed := map[string]*ast.File{}
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, file, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed[file] = f
+		for _, d := range f.Decls {
+			if g, ok := d.(*ast.GenDecl); ok && g.Tok == token.CONST {
+				for _, sp := range g.Specs {
+					for _, n := range sp.(*ast.ValueSpec).Names {
+						consts[n.Name] = true
+					}
+				}
+			}
+		}
+	}
+	// constant: e is made of string literals and constants only. local is the function's
+	// own constants; shadowed the names it uses for variables.
+	var constant func(e ast.Expr, local, shadowed map[string]bool) bool
+	constant = func(e ast.Expr, local, shadowed map[string]bool) bool {
+		switch x := e.(type) {
+		case *ast.BasicLit:
+			return x.Kind == token.STRING
+		case *ast.Ident:
+			return local[x.Name] || (consts[x.Name] && !shadowed[x.Name])
+		case *ast.ParenExpr:
+			return constant(x.X, local, shadowed)
+		case *ast.BinaryExpr:
+			return x.Op == token.ADD && constant(x.X, local, shadowed) && constant(x.Y, local, shadowed)
+		}
+		return false
+	}
+
+	statements, conversions := 0, 0
+	for file, f := range parsed {
+		for _, d := range f.Decls {
+			fn, ok := d.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			// Constants declared inside the function count as constants too; a name the
+			// function declares as a variable (or takes as a parameter) never does, even
+			// when a constant of the package has the same name.
+			local := map[string]bool{}
+			var variables []*ast.Ident
+			if fn.Type.Params != nil {
+				for _, p := range fn.Type.Params.List {
+					variables = append(variables, p.Names...)
+				}
+			}
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				switch x := n.(type) {
+				case *ast.GenDecl:
+					for _, sp := range x.Specs {
+						if v, ok := sp.(*ast.ValueSpec); ok {
+							if x.Tok == token.CONST {
+								for _, name := range v.Names {
+									local[name.Name] = true
+								}
+							} else {
+								variables = append(variables, v.Names...)
+							}
+						}
+					}
+				case *ast.AssignStmt:
+					if x.Tok == token.DEFINE {
+						for _, l := range x.Lhs {
+							if id, ok := l.(*ast.Ident); ok {
+								variables = append(variables, id)
+							}
+						}
+					}
+				case *ast.RangeStmt:
+					for _, e := range []ast.Expr{x.Key, x.Value} {
+						if id, ok := e.(*ast.Ident); ok && x.Tok == token.DEFINE {
+							variables = append(variables, id)
+						}
+					}
+				}
+				return true
+			})
+			shadowed := map[string]bool{}
+			for _, v := range variables {
+				shadowed[v.Name] = true
+			}
+			converts, runsRaw := false, false
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				c, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				switch fun := c.Fun.(type) {
+				case *ast.SelectorExpr:
+					if raw[fun.Sel.Name] {
+						runsRaw = true
+						if file != "sqltext.go" {
+							t.Errorf("%s: %s runs a statement by %s, which takes its text as a string: use execSQL, querySQL or queryRowSQL",
+								fset.Position(c.Pos()), fn.Name.Name, fun.Sel.Name)
+						}
+					}
+				case *ast.Ident:
+					if runsSQL[fun.Name] {
+						statements++
+					}
+					if fun.Name == "SQL" && len(c.Args) == 1 {
+						conversions++
+						converts = true
+						if file != "sqltext.go" && !constant(c.Args[0], local, shadowed) {
+							t.Errorf("%s: %s converts something that is not a constant to SQL: text made at run time comes from the functions of sqltext.go, and a value is bound with ?",
+								fset.Position(c.Pos()), fn.Name.Name)
+						}
+					}
+				}
+				return true
+			})
+			if file == "sqltext.go" {
+				if converts && !makers[fn.Name.Name] {
+					t.Errorf("sqltext.go: %s makes SQL out of something else and is not among the functions this test knows: add it here once its comment says why its output cannot hold a caller's text", fn.Name.Name)
+				}
+				if runsRaw && !runsSQL[fn.Name.Name] {
+					t.Errorf("sqltext.go: %s runs a statement by the database's own method", fn.Name.Name)
+				}
+			}
+		}
+	}
+	if statements < 300 || conversions < 10 {
+		t.Fatalf("%d statements and %d conversions found in the store: the check is not reading what it should", statements, conversions)
+	}
+	// The three functions take SQL, not string.
+	want := reflect.TypeOf(SQL(""))
+	for name, f := range map[string]any{"execSQL": execSQL, "querySQL": querySQL, "queryRowSQL": queryRowSQL} {
+		if got := reflect.TypeOf(f).In(2); got != want {
+			t.Errorf("%s takes its statement as a %v, want %v", name, got, want)
+		}
+	}
+
+	// No other package of the server runs a statement, or reaches for the store's handle.
+	others := 0
+	for _, pattern := range []string{"../*/*.go", "../../cmd/*/*.go"} {
+		paths, err := filepath.Glob(pattern)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range paths {
+			dir := filepath.Base(filepath.Dir(path))
+			if strings.HasSuffix(path, "_test.go") || dir == "store" || dir == "dbwatch" {
+				continue
+			}
+			f, err := parser.ParseFile(fset, path, nil, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			others++
+			ast.Inspect(f, func(n ast.Node) bool {
+				c, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				s, ok := c.Fun.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				// (http's and exec's own Query, Exec and the like are not the database's:
+				// only the forms with a context, and the store's handle, are looked for.)
+				if s.Sel.Name == "ExecContext" || s.Sel.Name == "QueryContext" || s.Sel.Name == "QueryRowContext" || s.Sel.Name == "PrepareContext" || s.Sel.Name == "BeginTx" {
+					t.Errorf("%s: a statement is run outside the store (%s)", fset.Position(c.Pos()), s.Sel.Name)
+				}
+				if s.Sel.Name == "DB" && len(c.Args) == 0 {
+					if id, ok := s.X.(*ast.SelectorExpr); ok && id.Sel.Name == "store" {
+						t.Errorf("%s: the store's database handle is taken outside the store", fset.Position(c.Pos()))
+					}
+				}
+				return true
+			})
+		}
+	}
+	if others < 100 {
+		t.Fatalf("only %d files of the server's other packages were read", others)
 	}
 }

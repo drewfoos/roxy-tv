@@ -46,7 +46,7 @@ type ChainEntry struct {
 // the library.
 func (s *Store) ItemForPath(ctx context.Context, path string) (*model.Item, error) {
 	var id string
-	err := s.db.QueryRowContext(ctx, `SELECT ms.item_id FROM media_parts mp JOIN media_sources ms ON ms.id = mp.source_id
+	err := queryRowSQL(ctx, s.db, `SELECT ms.item_id FROM media_parts mp JOIN media_sources ms ON ms.id = mp.source_id
 		WHERE mp.path = ? LIMIT 1`, path).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -61,7 +61,7 @@ func (s *Store) ItemForPath(ctx context.Context, path string) (*model.Item, erro
 // (placeholders for missing episodes do not count).
 func (s *Store) HasMediaUnder(ctx context.Context, id string) (bool, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `WITH RECURSIVE tree(id) AS (
+	err := queryRowSQL(ctx, s.db, `WITH RECURSIVE tree(id) AS (
 			SELECT ? UNION ALL SELECT i.id FROM items i JOIN tree t ON i.parent_id = t.id)
 		SELECT COUNT(*) FROM media_sources ms WHERE ms.item_id IN (SELECT id FROM tree)`, id).Scan(&n)
 	return n > 0, err
@@ -70,7 +70,7 @@ func (s *Store) HasMediaUnder(ctx context.Context, id string) (bool, error) {
 // ItemChain is the item and its parents, nearest first.
 // PathsForGUID lists the files recorded under the item with that identity.
 func (s *Store) PathsForGUID(ctx context.Context, guid string) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT mp.path FROM media_parts mp JOIN media_sources ms ON ms.id = mp.source_id
+	rows, err := querySQL(ctx, s.db, `SELECT mp.path FROM media_parts mp JOIN media_sources ms ON ms.id = mp.source_id
 		JOIN items i ON i.id = ms.item_id WHERE i.guid = ?`, guid)
 	if err != nil {
 		return nil, err
@@ -112,7 +112,7 @@ func (s *Store) GetItemOrMoved(ctx context.Context, id string) (*model.Item, err
 			return it, err
 		}
 		var next string
-		err = s.db.QueryRowContext(ctx, `SELECT new_id FROM item_redirects WHERE old_id = ?`, id).Scan(&next)
+		err = queryRowSQL(ctx, s.db, `SELECT new_id FROM item_redirects WHERE old_id = ?`, id).Scan(&next)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
 		}
@@ -197,7 +197,7 @@ func (s *Store) carryLevel(ctx context.Context, from ChainEntry, to *model.Item)
 		return r.last
 	}
 	read := func(guid string) (map[string]row, error) {
-		rows, err := tx.QueryContext(ctx, `SELECT scope_id, position_ms, play_count, played, is_favorite, COALESCE(last_played_at, ''),
+		rows, err := querySQL(ctx, tx, `SELECT scope_id, position_ms, play_count, played, is_favorite, COALESCE(last_played_at, ''),
 			COALESCE(marked_at, ''), audio_stream_index, subtitle_stream_index FROM user_item_data WHERE item_guid = ?`, guid)
 		if err != nil {
 			return nil, err
@@ -227,7 +227,7 @@ func (s *Store) carryLevel(ctx context.Context, from ChainEntry, to *model.Item)
 	for scope, o := range olds {
 		n, both := news[scope]
 		if !both {
-			if _, err := tx.ExecContext(ctx, `UPDATE user_item_data SET item_guid = ? WHERE scope_id = ? AND item_guid = ?`, to.GUID, scope, from.GUID); err != nil {
+			if _, err := execSQL(ctx, tx, `UPDATE user_item_data SET item_guid = ? WHERE scope_id = ? AND item_guid = ?`, to.GUID, scope, from.GUID); err != nil {
 				return err
 			}
 			continue
@@ -250,26 +250,26 @@ func (s *Store) carryLevel(ctx context.Context, from ChainEntry, to *model.Item)
 		if !sub.Valid {
 			sub = other.sub
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE user_item_data SET position_ms = ?, play_count = ?, played = ?, is_favorite = ?,
+		if _, err := execSQL(ctx, tx, `UPDATE user_item_data SET position_ms = ?, play_count = ?, played = ?, is_favorite = ?,
 			last_played_at = NULLIF(?, ''), marked_at = NULLIF(?, ''), audio_stream_index = ?, subtitle_stream_index = ? WHERE scope_id = ? AND item_guid = ?`,
 			latest.pos, o.plays+n.plays, boolInt(latest.played), boolInt(o.fav || n.fav), last, marked, audio, sub, scope, to.GUID); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM user_item_data WHERE scope_id = ? AND item_guid = ?`, scope, from.GUID); err != nil {
+		if _, err := execSQL(ctx, tx, `DELETE FROM user_item_data WHERE scope_id = ? AND item_guid = ?`, scope, from.GUID); err != nil {
 			return err
 		}
 	}
 	// Artwork picked by hand (locked) wins over whatever the new item fetched on its own
 	// (only while the old item exists: pruning takes its artwork with it).
-	if _, err := tx.ExecContext(ctx, `DELETE FROM item_images WHERE item_id = ? AND locked = 0
+	if _, err := execSQL(ctx, tx, `DELETE FROM item_images WHERE item_id = ? AND locked = 0
 		AND type IN (SELECT type FROM item_images WHERE item_id = ? AND locked = 1)`, to.ID, from.ID); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE item_images SET item_id = ? WHERE item_id = ? AND locked = 1
+	if _, err := execSQL(ctx, tx, `UPDATE item_images SET item_id = ? WHERE item_id = ? AND locked = 1
 		AND type NOT IN (SELECT type FROM item_images WHERE item_id = ?)`, to.ID, from.ID, to.ID); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO item_redirects (old_id, new_id, created_at) VALUES (?, ?, ?)
+	if _, err := execSQL(ctx, tx, `INSERT INTO item_redirects (old_id, new_id, created_at) VALUES (?, ?, ?)
 		ON CONFLICT(old_id) DO UPDATE SET new_id = excluded.new_id, created_at = excluded.created_at`, from.ID, to.ID, Now()); err != nil {
 		return err
 	}
@@ -292,7 +292,7 @@ func (s *Store) RecordDeparture(ctx context.Context, path string) error {
 		return err
 	}
 	topIDs := map[string]string{}
-	rows, err := s.db.QueryContext(ctx, `SELECT provider, value FROM item_provider_ids WHERE item_id = ?`, chain[len(chain)-1].ID)
+	rows, err := querySQL(ctx, s.db, `SELECT provider, value FROM item_provider_ids WHERE item_id = ?`, chain[len(chain)-1].ID)
 	if err != nil {
 		return err
 	}
@@ -319,7 +319,7 @@ func (s *Store) RecordDeparture(ctx context.Context, path string) error {
 	ij, _ := json.Marshal(topIDs)
 	name := filepath.Base(path)
 	ext := strings.ToLower(filepath.Ext(name))
-	_, err = s.db.ExecContext(ctx, `INSERT INTO departures (path, ext, stem, size, duration_ms, chain, top_ids, season, episode, departed_at)
+	_, err = execSQL(ctx, s.db, `INSERT INTO departures (path, ext, stem, size, duration_ms, chain, top_ids, season, episode, departed_at)
 		VALUES (?,?,?,?,?,?,?,?,?,?)`, path, ext, strings.ToLower(strings.TrimSuffix(name, filepath.Ext(name))), part.Size, part.DurationMs,
 		string(cj), string(ij), season, episode, Now())
 	return err
@@ -328,7 +328,7 @@ func (s *Store) RecordDeparture(ctx context.Context, path string) error {
 // RecordDeparturesUnder is RecordDeparture for every file at or below dir.
 func (s *Store) RecordDeparturesUnder(ctx context.Context, dir string) error {
 	dir = strings.TrimRight(dir, `\/`)
-	rows, err := s.db.QueryContext(ctx, `SELECT path FROM media_parts WHERE `+underDir, underDirArgs(dir)...)
+	rows, err := querySQL(ctx, s.db, `SELECT path FROM media_parts WHERE `+underDir, underDirArgs(dir)...)
 	if err != nil {
 		return err
 	}
@@ -363,10 +363,10 @@ type departure struct {
 }
 
 func (s *Store) pendingDepartures(ctx context.Context) ([]departure, error) {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM departures WHERE departed_at < ?`, time.Now().Add(-departureKeep).UTC().Format(TimeFormat)); err != nil {
+	if _, err := execSQL(ctx, s.db, `DELETE FROM departures WHERE departed_at < ?`, time.Now().Add(-departureKeep).UTC().Format(TimeFormat)); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, path, ext, stem, size, duration_ms, chain, top_ids, season, episode, departed_at FROM departures ORDER BY id`)
+	rows, err := querySQL(ctx, s.db, `SELECT id, path, ext, stem, size, duration_ms, chain, top_ids, season, episode, departed_at FROM departures ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -417,7 +417,7 @@ func (s *Store) redirectRecreated(ctx context.Context, d departure) {
 		if old, err := s.GetItem(ctx, e.ID); err != nil || old != nil {
 			continue // the old id is still an item of its own
 		}
-		if _, err := s.db.ExecContext(ctx, `INSERT INTO item_redirects (old_id, new_id, created_at) VALUES (?, ?, ?)
+		if _, err := execSQL(ctx, s.db, `INSERT INTO item_redirects (old_id, new_id, created_at) VALUES (?, ?, ?)
 			ON CONFLICT(old_id) DO UPDATE SET new_id = excluded.new_id, created_at = excluded.created_at`, e.ID, it.ID, Now()); err != nil {
 			slog.Warn("moves: redirecting a recreated item", "old", e.ID, "new", it.ID, "err", err)
 			continue
@@ -433,7 +433,7 @@ func (s *Store) redirectRecreated(ctx context.Context, d departure) {
 // A file recorded again at that path since (a re-download) is not this one.
 func (s *Store) stillLeaving(ctx context.Context, d departure) bool {
 	var probed string
-	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(ms.probed_at, '') FROM media_parts mp JOIN media_sources ms ON ms.id = mp.source_id
+	err := queryRowSQL(ctx, s.db, `SELECT COALESCE(ms.probed_at, '') FROM media_parts mp JOIN media_sources ms ON ms.id = mp.source_id
 		WHERE mp.path = ?`, d.path).Scan(&probed)
 	return err == nil && probed <= d.departedAt.UTC().Format(TimeFormat)
 }
@@ -441,7 +441,7 @@ func (s *Store) stillLeaving(ctx context.Context, d departure) bool {
 // episodeNumbers is an episode's season and episode number, as its season and episode
 // items hold them.
 func (s *Store) episodeNumbers(ctx context.Context, itemID string) (season, episode int64, ok bool) {
-	err := s.db.QueryRowContext(ctx, `SELECT sea.index_aired, e.index_aired FROM items e JOIN items sea ON sea.id = e.parent_id
+	err := queryRowSQL(ctx, s.db, `SELECT sea.index_aired, e.index_aired FROM items e JOIN items sea ON sea.id = e.parent_id
 		WHERE e.id = ? AND e.type = 'episode' AND sea.type = 'season' AND e.index_aired IS NOT NULL AND sea.index_aired IS NOT NULL`, itemID).Scan(&season, &episode)
 	return season, episode, err == nil
 }
@@ -456,7 +456,7 @@ func (s *Store) sameSeriesEpisode(ctx context.Context, d departure) string {
 		return ""
 	}
 	var id string
-	err := s.db.QueryRowContext(ctx, `SELECT e.id FROM items ser JOIN items sea ON sea.parent_id = ser.id JOIN items e ON e.parent_id = sea.id
+	err := queryRowSQL(ctx, s.db, `SELECT e.id FROM items ser JOIN items sea ON sea.parent_id = ser.id JOIN items e ON e.parent_id = sea.id
 		WHERE ser.guid = ? AND sea.type = 'season' AND sea.index_aired = ? AND e.type = 'episode' AND e.index_aired = ? AND e.guid != ?
 		AND EXISTS (SELECT 1 FROM media_sources ms WHERE ms.item_id = e.id) LIMIT 1`,
 		top.GUID, d.season.Int64, d.episode.Int64, d.chain[0].GUID).Scan(&id)
@@ -467,7 +467,7 @@ func (s *Store) sameSeriesEpisode(ctx context.Context, d departure) string {
 }
 
 func (s *Store) dropDeparture(ctx context.Context, id int64) {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM departures WHERE id = ?`, id); err != nil {
+	if _, err := execSQL(ctx, s.db, `DELETE FROM departures WHERE id = ?`, id); err != nil {
 		slog.Warn("moved: dropping a settled departure", "err", err)
 	}
 }
@@ -505,7 +505,7 @@ func (s *Store) SettleDepartures(ctx context.Context) (int, error) {
 	}
 	// Extras are not arrivals: history is never carried to one (a trailer of exactly the
 	// departed file's size used to take the match, and the departure was dropped).
-	rows, err := s.db.QueryContext(ctx, `SELECT mp.path, ms.item_id, mp.size, COALESCE(mp.duration_ms, 0) FROM media_parts mp
+	rows, err := querySQL(ctx, s.db, `SELECT mp.path, ms.item_id, mp.size, COALESCE(mp.duration_ms, 0) FROM media_parts mp
 		JOIN media_sources ms ON ms.id = mp.source_id JOIN items i ON i.id = ms.item_id
 		WHERE ms.probed_at >= ? AND i.type != 'extra'`, oldest.Add(-arrivalBefore).UTC().Format(TimeFormat))
 	if err != nil {
@@ -621,7 +621,7 @@ func (s *Store) SettleByProvider(ctx context.Context, topID string) (int, error)
 		return 0, err
 	}
 	ids := map[string]string{}
-	rows, err := s.db.QueryContext(ctx, `SELECT provider, value FROM item_provider_ids WHERE item_id = ?`, topID)
+	rows, err := querySQL(ctx, s.db, `SELECT provider, value FROM item_provider_ids WHERE item_id = ?`, topID)
 	if err != nil {
 		return 0, err
 	}
@@ -669,7 +669,7 @@ func (s *Store) SettleByProvider(ctx context.Context, topID string) (int, error)
 			if !d.season.Valid || !d.episode.Valid {
 				continue
 			}
-			err := s.db.QueryRowContext(ctx, `SELECT e.id FROM items e JOIN items sea ON sea.id = e.parent_id
+			err := queryRowSQL(ctx, s.db, `SELECT e.id FROM items e JOIN items sea ON sea.id = e.parent_id
 				WHERE sea.parent_id = ? AND sea.type = 'season' AND sea.index_aired = ? AND e.type = 'episode' AND e.index_aired = ?
 				AND EXISTS (SELECT 1 FROM media_sources ms WHERE ms.item_id = e.id) LIMIT 1`, top.ID, d.season.Int64, d.episode.Int64).Scan(&target)
 			if errors.Is(err, sql.ErrNoRows) {

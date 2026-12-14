@@ -19,6 +19,15 @@ jobs:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
       - run: go vet ./...
+      # The database layer's rules, read out of the source (docs/DATABASE.md, "Rules"):
+      # statement text is typed and nothing but a constant is converted to it, every
+      # statement goes through the three typed functions, a read of rows says how it
+      # ended, no database error is thrown away, a write to a sign-in table is counted.
+      # They run again with everything below; here they fail by name, in seconds.
+      - name: Database source rules (typed SQL text and its lint)
+        run: |
+          set -o pipefail
+          go test -count=1 -run 'TestStatementTextIsTyped|TestEveryReadOfRowsChecksHowItEnded|TestNoErrorOfTheDatabaseIsThrownAway|TestEveryWriteToASignInTableIsCounted' ./internal/store 2>&1 | tee "$RUNNER_TEMP/test.log"
       - run: | # the runner has a C compiler, which -race needs
           set -o pipefail
           go test -race ./... 2>&1 | tee "$RUNNER_TEMP/test.log"

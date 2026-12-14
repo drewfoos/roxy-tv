@@ -21,7 +21,7 @@ type TitleStatus struct {
 
 // LibraryTitles lists every series and movie that has files, unmatched ones first.
 func (s *Store) LibraryTitles(ctx context.Context) ([]TitleStatus, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, type, title, year, metadata_locked,
+	rows, err := querySQL(ctx, s.db, `SELECT id, type, title, year, metadata_locked,
 		(SELECT fetched_at FROM item_images im WHERE im.item_id = items.id AND im.type = 'poster') FROM items
 		WHERE type IN ('series', 'movie') AND is_virtual = 0 ORDER BY title COLLATE NOCASE`)
 	if err != nil {
@@ -54,7 +54,7 @@ func (s *Store) LibraryTitles(ctx context.Context) ([]TitleStatus, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	pr, err := s.db.QueryContext(ctx, `SELECT p.item_id, p.provider, p.value FROM item_provider_ids p
+	pr, err := querySQL(ctx, s.db, `SELECT p.item_id, p.provider, p.value FROM item_provider_ids p
 		JOIN items i ON i.id = p.item_id WHERE i.type IN ('series', 'movie')`)
 	if err != nil {
 		return nil, err
@@ -91,7 +91,7 @@ func (s *Store) LibraryTitles(ctx context.Context) ([]TitleStatus, error) {
 // MetadataLocked reports whether an item's details were set by hand.
 func (s *Store) MetadataLocked(ctx context.Context, id string) (bool, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT metadata_locked FROM items WHERE id = ?`, id).Scan(&n)
+	err := queryRowSQL(ctx, s.db, `SELECT metadata_locked FROM items WHERE id = ?`, id).Scan(&n)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
@@ -100,7 +100,7 @@ func (s *Store) MetadataLocked(ctx context.Context, id string) (bool, error) {
 
 // SetMetadataLocked locks or unlocks an item's details.
 func (s *Store) SetMetadataLocked(ctx context.Context, id string, locked bool) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE items SET metadata_locked = ? WHERE id = ?`, boolInt(locked), id)
+	_, err := execSQL(ctx, s.db, `UPDATE items SET metadata_locked = ? WHERE id = ?`, boolInt(locked), id)
 	return err
 }
 
@@ -112,14 +112,14 @@ func (s *Store) ReplaceProviderIDs(ctx context.Context, id string, ids map[strin
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM item_provider_ids WHERE item_id = ?`, id); err != nil {
+	if _, err := execSQL(ctx, tx, `DELETE FROM item_provider_ids WHERE item_id = ?`, id); err != nil {
 		return err
 	}
 	for p, v := range ids {
 		if v == "" {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO item_provider_ids (item_id, provider, value) VALUES (?,?,?)`, id, p, v); err != nil {
+		if _, err := execSQL(ctx, tx, `INSERT INTO item_provider_ids (item_id, provider, value) VALUES (?,?,?)`, id, p, v); err != nil {
 			return err
 		}
 	}
@@ -152,7 +152,7 @@ func (s *Store) EditItemMetadata(ctx context.Context, id string, m ManualMetadat
 		genres = nullStr(string(b))
 	}
 	now := Now()
-	_, err := s.db.ExecContext(ctx, `UPDATE items SET title = ?, year = ?, overview = ?, genres = ?, studio = ?, premiere_date = ?,
+	_, err := execSQL(ctx, s.db, `UPDATE items SET title = ?, year = ?, overview = ?, genres = ?, studio = ?, premiere_date = ?,
 		metadata_locked = ?, metadata_refreshed_at = COALESCE(metadata_refreshed_at, ?), date_modified = ? WHERE id = ?`,
 		strings.TrimSpace(m.Title), intPtrNull(m.Year), nullStr(strings.TrimSpace(m.Overview)), genres, nullStr(strings.TrimSpace(m.Studio)),
 		nullStr(strings.TrimSpace(m.Premiered)), boolInt(m.Locked), now, now, id)

@@ -80,11 +80,11 @@ func (s *Store) migrate(ctx context.Context, last string) error {
 
 // migrateCounting is migrate's work; *ran is how many migrations it applied.
 func (s *Store) migrateCounting(ctx context.Context, last string, ran *int) error {
-	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
+	if _, err := execSQL(ctx, s.db, `CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
 		return err
 	}
 	applied := map[string]bool{}
-	rows, err := s.db.QueryContext(ctx, `SELECT version FROM schema_migrations`)
+	rows, err := querySQL(ctx, s.db, `SELECT version FROM schema_migrations`)
 	if err != nil {
 		return err
 	}
@@ -127,7 +127,7 @@ func (s *Store) migrateCounting(ctx context.Context, last string, ran *int) erro
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, string(body)); err != nil {
+		if _, err := execSQL(ctx, tx, migrationSQL(body)); err != nil {
 			tx.Rollback()
 			return fmt.Errorf("migration %s: %w", name, err)
 		}
@@ -135,16 +135,16 @@ func (s *Store) migrateCounting(ctx context.Context, last string, ran *int) erro
 		// schema cookie, or connections keep using the schema they parsed before it.
 		if strings.Contains(string(body), "writable_schema") {
 			var v int
-			if err := tx.QueryRowContext(ctx, `PRAGMA schema_version`).Scan(&v); err != nil {
+			if err := queryRowSQL(ctx, tx, `PRAGMA schema_version`).Scan(&v); err != nil {
 				tx.Rollback()
 				return fmt.Errorf("migration %s: %w", name, err)
 			}
-			if _, err := tx.ExecContext(ctx, fmt.Sprintf(`PRAGMA schema_version = %d`, v+1)); err != nil {
+			if _, err := execSQL(ctx, tx, `PRAGMA schema_version = `+sqlInt(int64(v+1))); err != nil {
 				tx.Rollback()
 				return fmt.Errorf("migration %s: %w", name, err)
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, name, Now()); err != nil {
+		if _, err := execSQL(ctx, tx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, name, Now()); err != nil {
 			tx.Rollback()
 			return err
 		}
@@ -160,7 +160,7 @@ func (s *Store) migrateCounting(ctx context.Context, last string, ran *int) erro
 	// so it runs here, once, after the migration is recorded. If it fails (no room for the
 	// copy it makes) the data is whole and only the space is not given back.
 	if vacuum {
-		if _, err := s.db.ExecContext(ctx, `VACUUM`); err != nil {
+		if _, err := execSQL(ctx, s.db, `VACUUM`); err != nil {
 			slog.Warn("store: the database was not made smaller after a migration", "err", err)
 		} else {
 			slog.Info("store: database rebuilt to give back freed space")
@@ -188,7 +188,7 @@ var reTypeCheck = regexp.MustCompile(`(?is)(CHECK\s*\(\s*"?type"?\s+IN\s*\()([^)
 // opening the database fails rather than running without extras.
 func (s *Store) ensureExtraType(ctx context.Context) error {
 	var sqlText string
-	if err := s.db.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'items'`).Scan(&sqlText); err != nil {
+	if err := queryRowSQL(ctx, s.db, `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'items'`).Scan(&sqlText); err != nil {
 		return err
 	}
 	m := reTypeCheck.FindStringSubmatchIndex(sqlText)
@@ -205,28 +205,28 @@ func (s *Store) ensureExtraType(ctx context.Context) error {
 	}
 	defer tx.Rollback()
 	var v int
-	if err := tx.QueryRowContext(ctx, `PRAGMA schema_version`).Scan(&v); err != nil {
+	if err := queryRowSQL(ctx, tx, `PRAGMA schema_version`).Scan(&v); err != nil {
 		return err
 	}
-	for _, q := range []string{`PRAGMA writable_schema = ON`} {
-		if _, err := tx.ExecContext(ctx, q); err != nil {
+	for _, q := range []SQL{`PRAGMA writable_schema = ON`} {
+		if _, err := execSQL(ctx, tx, q); err != nil {
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE sqlite_master SET sql = ? WHERE type = 'table' AND name = 'items'`, fixed); err != nil {
+	if _, err := execSQL(ctx, tx, `UPDATE sqlite_master SET sql = ? WHERE type = 'table' AND name = 'items'`, fixed); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `PRAGMA writable_schema = OFF`); err != nil {
+	if _, err := execSQL(ctx, tx, `PRAGMA writable_schema = OFF`); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`PRAGMA schema_version = %d`, v+1)); err != nil {
+	if _, err := execSQL(ctx, tx, `PRAGMA schema_version = `+sqlInt(int64(v+1))); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
 	var ic string
-	if err := s.db.QueryRowContext(ctx, `PRAGMA integrity_check`).Scan(&ic); err != nil || ic != "ok" {
+	if err := queryRowSQL(ctx, s.db, `PRAGMA integrity_check`).Scan(&ic); err != nil || ic != "ok" {
 		return fmt.Errorf("after letting the items table accept extras: integrity_check %q %v", ic, err)
 	}
 	slog.Warn("the items table did not accept extras (migration 0034 found a different table text): fixed")
