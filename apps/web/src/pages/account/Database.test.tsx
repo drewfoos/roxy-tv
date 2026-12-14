@@ -14,6 +14,7 @@ const answer = (): DatabaseInfo => ({
   errors: 3,
   texts: 212,
   transactions: { count: 880, totalMs: 9000, maxMs: 812 },
+  statistics: { gatheredAt: new Date(Date.now() - 40 * 60 * 1000).toISOString() },
   slowFromMs: 250,
   bucketsMs: [0.1, 1, 5, 25, 100, 500, 2000],
   top: [
@@ -63,6 +64,7 @@ describe('Database (admin)', () => {
     expect(facts).toContain('One, shared by everything')
     expect(facts).toContain('1,200 times, 1 min 54 s in all (95.0 ms a wait, 2% of statements)')
     expect(facts).toContain('880, the longest open 812 ms')
+    expect(facts).toContain('Planner statisticsGathered 40 minutes ago')
   })
 
   it('lists the statements with their figures, the slow and the failed ones marked', async () => {
@@ -95,12 +97,13 @@ describe('Database (admin)', () => {
     act(() => root.unmount())
     clearAsyncCache()
     root = createRoot(host)
-    api.database.mockImplementation(async () => ({ ...answer(), statements: 0, errors: 0, top: [], slowest: [], connections: { max: 1, open: 1, busy: 0, waits: 0, waitedMs: 0 }, transactions: { count: 0, totalMs: 0, maxMs: 0 } }))
+    api.database.mockImplementation(async () => ({ ...answer(), statistics: { gatheredAt: '' }, statements: 0, errors: 0, top: [], slowest: [], connections: { max: 1, open: 1, busy: 0, waits: 0, waitedMs: 0 }, transactions: { count: 0, totalMs: 0, maxMs: 0 } }))
     await open()
     expect(Array.from(host.querySelectorAll('.notice')).map((n) => n.textContent)).toEqual(['Nothing has run yet.', 'Nothing has run yet.'])
     const facts = host.querySelector('.facts')?.textContent ?? ''
     expect(facts).toContain('Waited for a connectionNever')
     expect(facts).toContain('TransactionsNone yet')
+    expect(facts).toContain('Planner statisticsNot gathered yet')
   })
 
   it('asks again while it is in view', async () => {

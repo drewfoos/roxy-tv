@@ -265,6 +265,8 @@ export interface DatabaseInfo {
   errors: number
   texts: number
   transactions: { count: number; totalMs: number; maxMs: number }
+  /** When the query planner's statistics were last gathered in full (ISO); "" for never. */
+  statistics: { gatheredAt: string }
   /** From how long a statement counts as slow. */
   slowFromMs: number
   bucketsMs: number[]
