@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bytesText, countText, msText, sinceText, slowRuns } from './database'
+import { bytesText, countText, msText, sinceText, slowRuns, timesText } from './database'
 
 describe('the Database page says its figures in words a person reads', () => {
   it('a size in the unit that fits', () => {
@@ -34,6 +34,7 @@ describe('the Database page says its figures in words a person reads', () => {
     expect(sinceText('2026-12-14T09:00:00Z', now)).toBe('3 hours')
     expect(sinceText('2026-12-10T12:00:00Z', now)).toBe('4 days')
     expect(sinceText('not a time', now)).toBe('')
+    expect([timesText(1), timesText(2), timesText(3), timesText(1200)]).toEqual(['once', 'twice', '3 times', '1,200 times'])
   })
 
   it('counts the runs that lie wholly above the slow mark', () => {

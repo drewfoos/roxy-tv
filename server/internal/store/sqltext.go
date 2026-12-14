@@ -29,7 +29,9 @@ import (
 // sort parameter; the builder that came with it there is not taken.
 type SQL string
 
-// runner is what runs a statement: the store's database, or a transaction.
+// runner is what runs a statement: the store's database, or a transaction. (A read run
+// on the store's database goes to one of its read-only connections when it has some:
+// readers.go.)
 type runner interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
@@ -41,6 +43,7 @@ func execSQL(ctx context.Context, r runner, q SQL, args ...any) (sql.Result, err
 	if outsideTx(ctx, r) {
 		return nil, errOutsideTx
 	}
+	// (Never sent to a reader: what is run for no rows is a write.)
 	if stmt := keptStmt(ctx, r, q); stmt != nil {
 		return stmt.ExecContext(ctx, args...)
 	}
@@ -52,6 +55,7 @@ func querySQL(ctx context.Context, r runner, q SQL, args ...any) (*sql.Rows, err
 	if outsideTx(ctx, r) {
 		return nil, errOutsideTx
 	}
+	r = readerFor(r, q)
 	if stmt := keptStmt(ctx, r, q); stmt != nil {
 		return stmt.QueryContext(ctx, args...)
 	}
@@ -66,8 +70,11 @@ func queryRowSQL(ctx context.Context, r runner, q SQL, args ...any) *sql.Row {
 		over, cancel := context.WithCancel(ctx)
 		cancel()
 		ctx = over
-	} else if stmt := keptStmt(ctx, r, q); stmt != nil {
-		return stmt.QueryRowContext(ctx, args...)
+	} else {
+		r = readerFor(r, q)
+		if stmt := keptStmt(ctx, r, q); stmt != nil {
+			return stmt.QueryRowContext(ctx, args...)
+		}
 	}
 	return r.QueryRowContext(ctx, string(q), args...)
 }

@@ -92,6 +92,15 @@ func (s *Server) databaseInfo(w http.ResponseWriter, r *http.Request) {
 			"max": info.Connections, "open": info.ConnectionsOpen, "busy": info.ConnectionsBusy,
 			"waits": info.Waits, "waitedMs": ms(info.Waited),
 		},
+		// The read-only connections beside the one above (ROXY_DB_READERS); count is 0
+		// when there are none. logEmptied: times the write-ahead log was emptied on
+		// purpose, which holds new reads back for lastPausedMs.
+		"readers": map[string]any{
+			"count": info.Readers.Readers, "open": info.Readers.Open, "busy": info.Readers.Busy,
+			"waits": info.Readers.Waits, "waitedMs": ms(info.Readers.Waited),
+			"logEmptied": info.Readers.Emptied, "logEmptiedAt": isoOrEmpty(info.Readers.EmptiedAt), "gaveUp": info.Readers.GaveUp,
+			"lastLogBytes": info.Readers.LastBytes, "lastPausedMs": ms(info.Readers.LastPaused),
+		},
 		"statistics": map[string]any{"gatheredAt": isoOrEmpty(info.StatisticsAt)},
 		// Statements run again are prepared once and kept: how many are, and how often
 		// one was run without being parsed again.

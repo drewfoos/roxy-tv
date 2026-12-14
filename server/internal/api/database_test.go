@@ -2,6 +2,8 @@ package api
 
 import (
 	"encoding/json"
+	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -33,6 +35,12 @@ type databaseAnswer struct {
 		Kept                      int
 		Prepared, Reused, Evicted uint64
 	} `json:"prepared"`
+	Readers struct {
+		Count, Open, Busy  int
+		Waits              int64
+		LogEmptied, GaveUp int
+		LogEmptiedAt       string
+	} `json:"readers"`
 	SlowFromMs float64             `json:"slowFromMs"`
 	BucketsMs  []float64           `json:"bucketsMs"`
 	Top        []databaseStatement `json:"top"`
@@ -43,6 +51,8 @@ type databaseAnswer struct {
 // doing: its sizes, the waits for it, and the statements by what they cost.
 func TestDatabaseInfoIsTheAdminsAndSaysWhatTheDatabaseDoes(t *testing.T) {
 	w := browseWorld(t)
+	// (The scan's passes are over: the last of them gathers the planner's statistics.)
+	startingUp.Wait()
 	for name, tok := range map[string]string{"nobody": "", "a made-up token": "nope", "a user who is no admin": w.aliceTok, "an API key": w.apiKey} {
 		rec := w.do("GET", "/v1/system/database", tok, nil)
 		want := 401
@@ -82,6 +92,12 @@ func TestDatabaseInfoIsTheAdminsAndSaysWhatTheDatabaseDoes(t *testing.T) {
 	if got.Connections.Max != 1 || got.Connections.Open < 1 {
 		t.Errorf("the connections: %+v", got.Connections)
 	}
+	// The read-only connections are those the server was started with (the suite is run
+	// with ROXY_DB_READERS set as well): none unless asked for.
+	wantReaders, _ := strconv.Atoi(os.Getenv("ROXY_DB_READERS"))
+	if got.Readers.Count != wantReaders || (wantReaders > 0 && got.Readers.Open < 1) || got.Readers.GaveUp != 0 {
+		t.Errorf("the read-only connections, with ROXY_DB_READERS=%q: %+v", os.Getenv("ROXY_DB_READERS"), got.Readers)
+	}
 	if got.Statements < 50 || got.Texts < 10 || got.Transactions.Count < 1 || got.Since == "" {
 		t.Errorf("little was counted of a scan and its pages: %d statements, %d texts, %d transactions, since %q",
 			got.Statements, got.Texts, got.Transactions.Count, got.Since)
@@ -119,5 +135,25 @@ func TestDatabaseInfoIsTheAdminsAndSaysWhatTheDatabaseDoes(t *testing.T) {
 		if i > 0 && s.MaxMs > got.Slowest[i-1].MaxMs {
 			t.Errorf("the slowest are not in order: %v after %v", s.MaxMs, got.Slowest[i-1].MaxMs)
 		}
+	}
+}
+
+// Started with read-only connections, the server says so: how many, and that pages are
+// read through them.
+func TestDatabaseInfoSaysItsReaders(t *testing.T) {
+	t.Setenv("ROXY_DB_READERS", "3")
+	w := browseWorld(t)
+	startingUp.Wait()
+	var got databaseAnswer
+	w.get("/v1/system/database", w.adminTok, 200, &got)
+	if got.Readers.Count != 3 || got.Readers.Open < 1 || got.Readers.Open > 3 || got.Connections.Max != 1 {
+		t.Fatalf("three read-only connections beside the one that writes: %+v, %+v", got.Readers, got.Connections)
+	}
+	if got.Readers.LogEmptied != 0 || got.Readers.LogEmptiedAt != "" {
+		t.Errorf("a log that was never emptied on purpose: %+v", got.Readers)
+	}
+	// What a page reads is what was written a moment before, through them.
+	if got := w.titles("?sort=title"); got == "" {
+		t.Fatal("no songs are listed through the read-only connections")
 	}
 }

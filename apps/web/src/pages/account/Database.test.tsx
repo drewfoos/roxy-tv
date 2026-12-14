@@ -109,6 +109,39 @@ describe('Database (admin)', () => {
     expect(facts).toContain('Statements kept preparedTurned off (ROXY_DB_PREPARED=0)')
   })
 
+  it('says so when the server reads through connections of their own', async () => {
+    const readers = { count: 4, open: 4, busy: 1, waits: 30, waitedMs: 600, logEmptied: 3, logEmptiedAt: new Date(Date.now() - 5 * 60 * 1000).toISOString(), gaveUp: 1, lastLogBytes: 33 * 1024 * 1024, lastPausedMs: 42 }
+    api.database.mockImplementation(async () => ({ ...answer(), readers }))
+    await open()
+    let facts = host.querySelector('.facts')?.textContent ?? ''
+    expect(facts).toContain('ConnectionsOne that writes, 4 that only read, 1 in use now')
+    expect(facts).toContain('Waited to write1,200 times, 1 min 54 s in all')
+    expect(facts).toContain('Waited to read30 times, 600 ms in all (20.0 ms a wait)')
+    expect(facts).toContain('Write-ahead log emptied3 times, last 5 minutes ago (33.0 MB, reads held 42.0 ms); given up once with a read under way')
+    expect(facts).not.toContain('Waited for a connection')
+
+    // Never emptied yet, and none of them waited for: said plainly. With none at all
+    // (the server as it is started by default) the page is the one it was.
+    act(() => root.unmount())
+    clearAsyncCache()
+    root = createRoot(host)
+    api.database.mockImplementation(async () => ({ ...answer(), readers: { ...readers, busy: 0, waits: 0, waitedMs: 0, logEmptied: 0, logEmptiedAt: '', gaveUp: 0 } }))
+    await open()
+    facts = host.querySelector('.facts')?.textContent ?? ''
+    expect(facts).toContain('ConnectionsOne that writes, 4 that only read')
+    expect(facts).toContain('Waited to readNever')
+    expect(facts).toContain('Write-ahead log emptiedNot yet (it is emptied past 32 MB, and when the server stops)')
+    act(() => root.unmount())
+    clearAsyncCache()
+    root = createRoot(host)
+    api.database.mockImplementation(async () => ({ ...answer(), readers: { ...readers, count: 0, open: 0 } }))
+    await open()
+    facts = host.querySelector('.facts')?.textContent ?? ''
+    expect(facts).toContain('ConnectionsOne, shared by everything')
+    expect(facts).toContain('Waited for a connection1,200 times')
+    expect(facts).not.toContain('Write-ahead log emptied')
+  })
+
   it('asks again while it is in view', async () => {
     vi.useFakeTimers()
     await act(async () => root.render(<DatabasePage />))
