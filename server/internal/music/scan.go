@@ -679,7 +679,8 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 	// The rows of the other music folders: a file that is new here may have come from one
 	// of them (see takeElsewhere).
 	var elsewhere []store.MusicFileState
-	several := false // there are other music folders
+	var otherTops []string // the folders at the top of the other music folders
+	several := false       // there are other music folders
 	if folders, ferr := s.store.MusicFolders(ctx); ferr == nil {
 		for _, other := range folders {
 			if other.ID == folder.ID {
@@ -690,6 +691,7 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 			for _, e := range entries {
 				if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
 					knownNames[Fold(e.Name())] = true
+					otherTops = append(otherTops, e.Name())
 				}
 			}
 			// Only from a folder that is there. One whose drive is away (an empty folder
@@ -730,19 +732,6 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 		}
 	}
 
-	// Where the songs that were read again are now, for those that changed album or lead
-	// artist: old id to the new ids (see store.CarryMusicMarks).
-	albumMoves, artistMoves := map[string]map[string]bool{}, map[string]map[string]bool{}
-	moved := func(moves map[string]map[string]bool, from, to string) {
-		if from == "" || to == "" || from == to {
-			return
-		}
-		if moves[from] == nil {
-			moves[from] = map[string]bool{}
-		}
-		moves[from][to] = true
-	}
-
 	now := time.Now()
 	for _, r := range reads {
 		if r.err != nil {
@@ -762,7 +751,6 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 		}
 		row := buildRow(folder.ID, r, isKnown)
 		st, seen := byPath[r.file.path]
-		was := st // the row this file's song had before, if it had one
 		switch {
 		case seen:
 			row.ID = st.ID
@@ -809,7 +797,6 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 			}
 			if ok {
 				row.ID = old.ID
-				was = old
 				res.Moved++
 			} else {
 				row.ID = uuid.NewString()
@@ -826,10 +813,6 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 			return res, fmt.Errorf("saving %s: %w", filepath.Base(r.file.path), err)
 		}
 		here[row.Identity] = row.ID
-		if row.Album != nil {
-			moved(albumMoves, was.AlbumID, row.Album.ID)
-		}
-		moved(artistMoves, was.ArtistID, row.Credits[0].ID)
 	}
 
 	// What is left of `gone` has no file any more. Where another file of the same song is
@@ -882,16 +865,15 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 		res.Removed = n
 	}
 
-	albumArt, artistArt, err := s.folderPictures(ctx, folder, dirNames)
+	albumArt, artistArt, err := s.folderPictures(ctx, folder, dirNames, otherTops)
 	if err != nil {
 		return res, err
 	}
 	// An album or an artist all of whose songs were renamed to another keeps what the
 	// profiles noted about it (before the catalog drops what no song names any more).
-	if err := s.store.CarryMusicMarks(ctx, "album", albumMoves); err != nil {
-		return res, err
-	}
-	if err := s.store.CarryMusicMarks(ctx, "artist", artistMoves); err != nil {
+	// Which became which was written down as each song was saved, at this pass or at one
+	// that did not get this far.
+	if err := s.store.CarryPendingMusicMarks(ctx); err != nil {
 		return res, err
 	}
 	if err := s.store.RefreshMusicCatalog(ctx, folder.ID, albumArt, artistArt); err != nil {
@@ -1110,7 +1092,7 @@ func buildRow(folderID int64, r read, known func(string) bool) *store.MusicTrack
 // folder that holds that album and nothing else) and an artist's ("artist.jpg" in a top
 // folder all of whose songs that artist leads). It also gives each artist the spelling of
 // their folder ("Bring Me the Horizon"), whatever the tags of single files say.
-func (s *Service) folderPictures(ctx context.Context, folder model.MusicFolder, dirNames map[string][]string) (albumArt, artistArt map[string]string, err error) {
+func (s *Service) folderPictures(ctx context.Context, folder model.MusicFolder, dirNames map[string][]string, otherTops []string) (albumArt, artistArt map[string]string, err error) {
 	// This folder's songs, and of each only where it is, its album and who leads it. (Every
 	// song of the whole library was read for it, in full and in title order: a second and
 	// a half of the database, in a library of a hundred thousand, at every pass of every
@@ -1167,14 +1149,25 @@ func (s *Service) folderPictures(ctx context.Context, folder model.MusicFolder, 
 		tops = append(tops, top)
 	}
 	sort.Strings(tops)
+	// How each artist's folders are spelled, here and in the other music folders: an
+	// artist is given their folder's spelling once, and left alone when they have one of
+	// them already (see store.RenameMusicArtist).
+	spelled := map[string][]string{}
+	for _, top := range append(append([]string(nil), tops...), otherTops...) {
+		if plainSpelling(top) {
+			spelled[ArtistID(top)] = append(spelled[ArtistID(top)], top)
+		}
+	}
+	named := map[string]bool{}
 	for _, top := range tops {
 		if len(leaders[top]) != 1 {
 			continue
 		}
 		dir := filepath.Join(folder.Root, top)
 		for artistID := range leaders[top] {
-			if artistID == ArtistID(top) && plainSpelling(top) {
-				if err := s.store.RenameMusicArtist(ctx, artistID, top, SortName(top)); err != nil {
+			if artistID == ArtistID(top) && plainSpelling(top) && !named[artistID] {
+				named[artistID] = true
+				if err := s.store.RenameMusicArtist(ctx, artistID, top, SortName(top), spelled[artistID]...); err != nil {
 					return nil, nil, err
 				}
 			}

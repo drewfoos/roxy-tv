@@ -250,3 +250,95 @@ func TestTheCopyThatStaysInAnotherFolderInheritsTheHistory(t *testing.T) {
 		t.Errorf("the copy that stayed has %d plays, the playlist shows %d songs", got.PlayCount, len(entries))
 	}
 }
+
+// A pass that finds nothing changed changes nothing, and the library's counter stands
+// still (clients read their lists again when it moves). It moved at every pass, for good,
+// where two folders disagreed about one artist's spelling or one album's cover: each was
+// written over the other, in turn.
+func TestTwoFoldersOfOneArtistDoNotMoveTheCounter(t *testing.T) {
+	l := newTestLib(t)
+	l.put("Beyonce/a.mp3", song{tags: tags("title", "One", "artist", "Beyonce")})
+	l.put("Beyoncé/b.mp3", song{tags: tags("title", "Two", "artist", "Beyoncé")})
+	l.scan(false)
+	l.scan(false)
+	before := l.version()
+	for i := 0; i < 3; i++ {
+		res := l.scan(false)
+		if res.Added+res.Updated+res.Moved+res.Missing+res.Removed != 0 {
+			t.Fatalf("found something: %+v", res)
+		}
+	}
+	if l.version() != before {
+		t.Errorf("idle scans moved the version by %d", l.version()-before)
+	}
+}
+
+func TestAnArtistSpelledTwoWaysInTwoMusicFoldersDoesNotMoveTheCounter(t *testing.T) {
+	l := newTestLib(t)
+	_, put := l.secondFolder("Music2")
+	l.put("Bring Me the Horizon/a.mp3", song{tags: tags("title", "One", "artist", "Bring Me The Horizon")})
+	put("Bring Me The Horizon/b.mp3", song{tags: tags("title", "Two", "artist", "Bring Me The Horizon")})
+	l.scanAll()
+	l.scanAll()
+	before := l.version()
+	for i := 0; i < 3; i++ {
+		l.scanAll()
+	}
+	if l.version() != before {
+		t.Errorf("idle passes moved the version by %d", l.version()-before)
+	}
+}
+
+func TestAnAlbumWithACoverInEachOfTwoMusicFoldersKeepsOne(t *testing.T) {
+	l := newTestLib(t)
+	_, put := l.secondFolder("Music2")
+	l.put("Band/Album/01.mp3", song{tags: tags("title", "One", "artist", "Band", "album", "Album", "track", "1")})
+	l.write("Band/Album/cover.png", testPicture(t, 100))
+	put("Band/Album/02.mp3", song{tags: tags("title", "Two", "artist", "Band", "album", "Album", "track", "2")})
+	if err := os.WriteFile(filepath.Join(filepath.Dir(l.root), "Music2", "Band", "Album", "cover.png"), testPicture(t, 200), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	l.scanAll()
+	l.scanAll()
+	before := l.version()
+	for i := 0; i < 3; i++ {
+		l.scanAll()
+	}
+	if l.version() != before {
+		t.Errorf("idle passes moved the version by %d", l.version()-before)
+	}
+	// It is the cover of the music folder that was added first; when that one is taken
+	// away, the other folder's is shown.
+	first, second := l.svc.pictureHash(filepath.Join(l.root, "Band", "Album", "cover.png")), l.svc.pictureHash(filepath.Join(filepath.Dir(l.root), "Music2", "Band", "Album", "cover.png"))
+	if got := l.album("Album").Art; got != first || first == second {
+		t.Errorf("the album's cover is %q; the first folder's is %q, the second's %q", got, first, second)
+	}
+	if err := os.Remove(filepath.Join(l.root, "Band", "Album", "cover.png")); err != nil {
+		t.Fatal(err)
+	}
+	l.scanAll()
+	l.scanAll()
+	if got := l.album("Album").Art; got != second {
+		t.Errorf("with the first folder's cover gone the album shows %q, want the second folder's %q", got, second)
+	}
+}
+
+func TestAnArtistWithAPictureInEachOfTwoMusicFoldersKeepsOne(t *testing.T) {
+	l := newTestLib(t)
+	_, put := l.secondFolder("Music2")
+	l.put("Band/a.mp3", song{tags: tags("title", "One", "artist", "Band")})
+	l.write("Band/artist.png", testPicture(t, 100))
+	put("Band/b.mp3", song{tags: tags("title", "Two", "artist", "Band")})
+	if err := os.WriteFile(filepath.Join(filepath.Dir(l.root), "Music2", "Band", "artist.png"), testPicture(t, 200), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	l.scanAll()
+	l.scanAll()
+	before := l.version()
+	for i := 0; i < 3; i++ {
+		l.scanAll()
+	}
+	if l.version() != before {
+		t.Errorf("idle passes moved the version by %d", l.version()-before)
+	}
+}

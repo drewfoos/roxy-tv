@@ -269,3 +269,80 @@ func TestSongsAreCountedOverTheSongsAlone(t *testing.T) {
 		}
 	}
 }
+
+// An album whose songs are all given another album's name takes its favourite along.
+// Which became which is written down with the songs, so it is still known to a pass that
+// comes after one that stopped between saving the songs and carrying the marks (it was
+// known only to that pass, and the favourite stayed on an id nothing has).
+func TestAlbumMovesOutliveThePassThatSawThem(t *testing.T) {
+	st, _, ctx := openTest(t)
+	if _, err := st.DB().ExecContext(ctx, `INSERT INTO music_folders (id, name, root, created_at) VALUES (1, 'M', '/m', 'now')`); err != nil {
+		t.Fatal(err)
+	}
+	u := &model.User{ID: "u", Name: "u"}
+	if err := st.CreateUser(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	p, err := st.CreateProfile(ctx, u.ID, "p", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	artist := MusicArtistRow{ID: "ar", Key: "a", Name: "A", SortName: "A"}
+	album := func(id string) *MusicAlbumRow {
+		return &MusicAlbumRow{ID: id, Key: "key-" + id, Title: id, SortTitle: id, Artist: artist}
+	}
+	save := func(id, albumID string) {
+		t.Helper()
+		row := MusicTrackRow{ID: id, FolderID: 1, Path: "/m/" + id + ".mp3", Size: 1, Mtime: 1, Identity: "i-" + id, Title: id, SortTitle: id,
+			Artist: "A", Credits: []MusicArtistRow{artist}, Album: album(albumID)}
+		if err := st.SaveMusicTrack(ctx, &row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pending := func() (n int) {
+		t.Helper()
+		if err := st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM music_pending_moves`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	likedAlbum := func() (id string) {
+		t.Helper()
+		st.DB().QueryRowContext(ctx, `SELECT ref_id FROM music_user_data WHERE kind = 'album' AND is_favorite = 1`).Scan(&id)
+		return id
+	}
+	save("one", "old")
+	save("two", "old")
+	if err := st.SetMusicFavorite(ctx, p.ID, "album", "old", true); err != nil {
+		t.Fatal(err)
+	}
+	// A pass reads the first song again, under the album's new name, and stops there.
+	save("one", "new")
+	if pending() != 1 {
+		t.Fatalf("a song given another album: %d moves written down, want 1", pending())
+	}
+	// The next pass: the old album still has a song of its own. Nothing is carried, and
+	// the move waits.
+	if err := st.CarryPendingMusicMarks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if likedAlbum() != "old" || pending() != 1 {
+		t.Fatalf("with a song still on the old album: liked %q, %d moves waiting", likedAlbum(), pending())
+	}
+	// A later pass reads the second song. Whichever pass carries, it knows where from.
+	save("two", "new")
+	if err := st.CarryPendingMusicMarks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if likedAlbum() != "new" {
+		t.Errorf("the favourite is on %q, want the album its songs are on now", likedAlbum())
+	}
+	if pending() != 0 {
+		t.Errorf("%d moves are still written down after they were settled", pending())
+	}
+	// A song saved again with nothing different writes nothing down.
+	save("two", "new")
+	if pending() != 0 {
+		t.Errorf("a song saved as it was: %d moves written down", pending())
+	}
+}
