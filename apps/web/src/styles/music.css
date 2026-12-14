@@ -274,7 +274,7 @@ button.trow__n { width: 100%; padding: 0; border: 0; background: none; font: inh
 .trow__menu > .micon { opacity: 0; }
 .trow:hover .trow__menu > .micon, .trow:focus-within .trow__menu > .micon, .trow--open .trow__menu > .micon { opacity: 1; }
 
-/* Rows moved by their handle: the one lifted fades, a line shows where it will land. */
+/* Rows moved by their handle. */
 .trow__grip, .qrow__grip { display: grid; place-items: center; width: 24px; height: 36px; color: var(--muted); cursor: grab; opacity: 0.35; touch-action: none; transition: opacity 140ms, color 140ms; }
 .trow:hover .trow__grip, .qrow:hover .qrow__grip, .trow__grip:focus-visible, .qrow__grip:focus-visible { opacity: 1; color: #fff; }
 .trow__grip:active, .qrow__grip:active { cursor: grabbing; }

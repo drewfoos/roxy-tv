@@ -500,6 +500,16 @@ describe('a playlist', () => {
     expect(button('Delete it for good')).not.toBeNull() // still asked: a press in earnest answers it
   })
 
+  it('is not asked about any more once something else is pressed', async () => {
+    await open('/music/playlist/pl1')
+    await click(button('Delete'))
+    expect(button('Delete it for good')).not.toBeNull()
+    await act(async () => { document.querySelector('.mhero__title')!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })) })
+    expect(button('Delete it for good')).toBeNull()
+    expect(button('Delete')).not.toBeNull()
+    expect(server.calls.some((c) => c.method === 'DELETE')).toBe(false)
+  })
+
   it('is deleted once, however often the answer is pressed before the server has answered', async () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000_000)
     await open('/music/playlist/pl1')

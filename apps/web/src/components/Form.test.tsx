@@ -78,6 +78,51 @@ describe('ConfirmButton', () => {
     expect(onConfirm).toHaveBeenCalledTimes(1)
   })
 
+  // "Pressing elsewhere takes the question back" was a page's own button doing so when it
+  // lost the keyboard. Safari gives a clicked button no focus: there it never lost it.
+  it('takes the question back at a press elsewhere or Escape, when it is told to', async () => {
+    const onConfirm = vi.fn(async () => {})
+    const outside = document.createElement('p')
+    document.body.appendChild(outside)
+    const down = (el: Element) => act(async () => { el.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })) })
+    act(() => root.render(<ConfirmButton label="Delete" confirm="Delete it for good" working="Delete it for good" kind="grey" takesBack onConfirm={onConfirm} now={now} />))
+    expect(button().className).toContain('btn--grey')
+    await press()
+    expect(button().textContent).toBe('Delete it for good')
+    // A press on the button itself is the answer, not "elsewhere".
+    await down(button())
+    expect(button().textContent).toBe('Delete it for good')
+    await down(outside)
+    expect(button().textContent).toBe('Delete')
+    await press()
+    await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+    expect(button().textContent).toBe('Delete')
+    // Asked again and answered: while it runs it keeps its words, and nothing takes it back.
+    let done = () => {}
+    onConfirm.mockImplementation(() => new Promise<void>((r) => (done = r)))
+    await press()
+    clock += CONFIRM_ARM_MS + 1
+    await press()
+    expect(button().textContent).toBe('Delete it for good')
+    expect(button().disabled).toBe(true)
+    await down(outside)
+    expect(button().disabled).toBe(true)
+    await act(async () => done())
+    expect(onConfirm).toHaveBeenCalledTimes(1)
+    expect(button().textContent, 'a press elsewhere while it ran took nothing back').toBe('Delete it for good')
+    outside.remove()
+  })
+
+  it('keeps the question where nobody said a press elsewhere takes it back', async () => {
+    const outside = document.createElement('p')
+    document.body.appendChild(outside)
+    act(() => root.render(<ConfirmButton label="Delete profile" confirm="Tap again to delete" onConfirm={async () => {}} now={now} />))
+    await press()
+    await act(async () => { outside.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })) })
+    expect(button().textContent).toBe('Tap again to delete')
+    outside.remove()
+  })
+
   it('takes a double-click for one press', async () => {
     const onConfirm = vi.fn(async () => {})
     act(() => root.render(<ConfirmButton label="Delete" confirm="Tap again to delete" onConfirm={onConfirm} now={now} />))

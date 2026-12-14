@@ -168,13 +168,15 @@ describe('the player bar', () => {
     await click(button('Shuffle'))
     expect(button('Shuffle')!.getAttribute('aria-pressed')).toBe('true')
     expect(currentTrack()!.id).toBe('a') // the song playing stays
-    // The repeat button says what a press will do.
-    await click(button('Repeat'))
+    // The repeat button says what repeat is set to (it said what a press would do next,
+    // and what it was set to was a colour).
+    await click(button('Repeat: off'))
     expect(player.get().repeat).toBe('all')
-    await click(button('Repeat one'))
+    await click(button('Repeat: all songs'))
     expect(player.get().repeat).toBe('one')
-    await click(button('Repeat off'))
+    await click(button('Repeat: this song'))
     expect(player.get().repeat).toBe('off')
+    expect(button('Repeat: off')).not.toBeNull()
   })
 
   it('shows the time gone and the length, and mutes', async () => {
@@ -350,7 +352,7 @@ describe('the player bar', () => {
     await click(document.body.querySelector('.mbar__title'))
     expect(document.body.querySelector('.mnow')).not.toBeNull()
     // The sheet has the whole transport (the narrow bar has only play and next).
-    expect(Array.from(document.body.querySelectorAll('.mnow__controls button')).map((b) => b.getAttribute('aria-label'))).toEqual(['Shuffle', 'Previous', 'Pause', 'Next', 'Repeat'])
+    expect(Array.from(document.body.querySelectorAll('.mnow__controls button')).map((b) => b.getAttribute('aria-label'))).toEqual(['Shuffle', 'Previous', 'Pause', 'Next', 'Repeat: off'])
     expect(document.body.querySelector('.mnow__controls .mslider')!.getAttribute('aria-label')).toBe('Seek')
   })
 
@@ -774,7 +776,7 @@ describe('the player bar', () => {
     expect(lyricDraws.count - drawn).toBe(2) // the line that was being sung, and the one that is
     expect($$('.mlyrics__line')).toEqual([first, second, third])
     expect(second.className).toContain('on')
-    expect(first.className).toContain('sung')
+    expect(first.className).toBe('mlyrics__line') // (a line that was sung is a line like those to come)
   })
 
   it('draws lyrics that go on without end only so far, and says so', async () => {

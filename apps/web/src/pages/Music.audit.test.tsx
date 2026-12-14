@@ -140,3 +140,47 @@ describe('the search box', () => {
     expect(at, 'the tab that was pressed').toContain('tab=albums')
   })
 })
+
+describe("the library's tabs, with the keyboard", () => {
+  it('are one stop for Tab; the arrows, Home and End go along them, and the tab gone to opens', async () => {
+    let at = ''
+    function Where() {
+      at = useLocation().search
+      return null
+    }
+    await act(async () =>
+      root.render(
+        <MemoryRouter initialEntries={['/music?tab=songs&sort=year']}>
+          <Routes>
+            <Route path="/music" element={<><Music /><Where /></>} />
+          </Routes>
+        </MemoryRouter>,
+      ),
+    )
+    await settle()
+    const tabs = () => Array.from(document.body.querySelectorAll<HTMLElement>('.mtabs [role="tab"]'))
+    const chosen = () => tabs().find((t) => t.getAttribute('aria-selected') === 'true')!
+    const key = async (name: string) => {
+      await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true })) })
+      await settle()
+    }
+    expect(chosen().textContent!.trim()).toBe('Songs')
+    expect(tabs().filter((t) => t.tabIndex === 0)).toEqual([chosen()])
+    const panel = document.body.querySelector('[role="tabpanel"]')!
+    expect(panel.getAttribute('aria-labelledby')).toBe(chosen().id)
+    expect(chosen().getAttribute('aria-controls')).toBe(panel.id)
+    chosen().focus()
+    await key('ArrowRight')
+    // The tab gone to opens as itself: the order chosen in the one before is not carried along.
+    expect(chosen().textContent!.trim()).toBe('Artists')
+    expect(document.activeElement).toBe(chosen())
+    expect(at).toBe('?tab=artists')
+    await key('Home')
+    expect(chosen().textContent!.trim()).toBe('Home')
+    expect(at).toBe('')
+    await key('ArrowLeft')
+    expect(chosen()).toBe(tabs().at(-1))
+    await key('End')
+    expect(chosen()).toBe(tabs().at(-1))
+  })
+})
