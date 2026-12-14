@@ -237,7 +237,7 @@ func TestMusicIsASessionOfItsOwn(t *testing.T) {
 		t.Fatalf("after the video player closed: %+v", got)
 	}
 	b.Report("pc", Report{UserID: "u", ItemID: "film-3"})
-	b.StopMusic("pc")
+	b.StopMusic("pc", "", 0)
 	if got = b.List(); len(got) != 1 || got[0].Music {
 		t.Fatalf("after the music stopped: %+v", got)
 	}
@@ -280,5 +280,83 @@ func TestASongsStream(t *testing.T) {
 	// Converting a song is not converting a video: the count of transcodes is not moved.
 	if n := b.Converting(); n != 0 {
 		t.Errorf("transcodes counted while a song is converted: %d", n)
+	}
+}
+
+// A music player's reports are taken in the order the player made them. They were taken
+// as they came in: a page that closes sends "stopped" while its last report is still on
+// its way, and when that one came second the song was back, for minutes; the last report
+// of one song overtaking the first of the next showed the song before. And a stop ends
+// only what its own player plays: one tab's stop took another tab's song away.
+func TestMusicReportsAreTakenInTheOrderTheyWereMade(t *testing.T) {
+	b := New()
+	yes := false
+	playing := func(player, song string, at int64) {
+		b.Report("pc", Report{Music: true, UserID: "u", ItemID: song, Paused: &yes, Player: player, Seq: at})
+	}
+	now := func() string {
+		got := b.List()
+		if len(got) == 0 {
+			return ""
+		}
+		if len(got) > 1 {
+			t.Fatalf("more than one song on one device: %+v", got)
+		}
+		return got[0].ItemID
+	}
+	// The page closes: its stop overtakes its last report.
+	playing("tab-1", "song-a", 1000)
+	b.StopMusic("pc", "tab-1", 3000)
+	playing("tab-1", "song-a", 2000)
+	if now() != "" {
+		t.Errorf("a report made before its player stopped, come after the stop: %q is playing", now())
+	}
+	// The player goes on later: that is news.
+	playing("tab-1", "song-a", 4000)
+	if now() != "song-a" {
+		t.Errorf("a report made after the stop: %q is playing", now())
+	}
+	// The next song's first report is overtaken by the last of the song before.
+	playing("tab-1", "song-b", 6000)
+	playing("tab-1", "song-a", 5000)
+	if now() != "song-b" {
+		t.Errorf("the song before, reported late: %q is playing", now())
+	}
+	// A stop made before the last report ends nothing; one made after it does.
+	b.StopMusic("pc", "tab-1", 5500)
+	if now() != "song-b" {
+		t.Errorf("a stop made before the last report: %q is playing", now())
+	}
+	// Another tab of the same browser takes over; the first tab's stop is not its stop.
+	playing("tab-2", "song-c", 1) // (its own count)
+	b.StopMusic("pc", "tab-1", 9000)
+	if now() != "song-c" {
+		t.Errorf("one tab's stop, with another tab playing: %q is playing", now())
+	}
+	b.StopMusic("pc", "tab-2", 2)
+	if now() != "" {
+		t.Errorf("the playing tab's own stop: %q is playing", now())
+	}
+	// A player that says neither who it is nor when (an older client) is taken as it comes.
+	b.Report("pc", Report{Music: true, UserID: "u", ItemID: "song-d", Paused: &yes})
+	if now() != "song-d" {
+		t.Errorf("a report with no player and no time: %q is playing", now())
+	}
+	b.StopMusic("pc", "", 0)
+	if now() != "" {
+		t.Errorf("a stop with no player and no time: %q is playing", now())
+	}
+	b.Report("pc", Report{Music: true, UserID: "u", ItemID: "song-d", Paused: &yes})
+	if now() != "song-d" {
+		t.Errorf("after it, a report with no player and no time: %q is playing", now())
+	}
+	// A stop is remembered against late reports for a while, not for good.
+	at := time.Now()
+	b.now = func() time.Time { return at }
+	b.StopMusic("pc", "tab-3", 50000)
+	at = at.Add(stopsKept + time.Second)
+	playing("tab-3", "song-e", 40000)
+	if now() != "song-e" {
+		t.Errorf("a report long after a stop: %q is playing", now())
 	}
 }

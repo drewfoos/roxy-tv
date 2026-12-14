@@ -166,3 +166,40 @@ func TestMusicInNowPlaying(t *testing.T) {
 		t.Errorf("Now playing for someone who is not an admin: %d", rec.Code)
 	}
 }
+
+// A player that names itself and numbers its reports has them taken in the order it made
+// them: the last report of a closing page, come after its "stopped", does not bring the
+// song back, and another tab's stop does not end this tab's song.
+func TestMusicPlayingReportsInTheOrderTheyWereMade(t *testing.T) {
+	w := browseWorld(t)
+	id := w.songIDs()
+	say := func(body map[string]any, want int) {
+		t.Helper()
+		if rec := w.do("POST", "/v1/music/playing", w.aliceTok, body); rec.Code != want {
+			t.Fatalf("POST /v1/music/playing %v: %d, want %d: %s", body, rec.Code, want, rec.Body.String())
+		}
+	}
+	playing := func() string {
+		t.Helper()
+		var a nowAnswer
+		w.get("/v1/sessions/active", w.adminTok, 200, &a)
+		if len(a.Sessions) == 0 {
+			return ""
+		}
+		return a.Sessions[0].Track.Title
+	}
+	say(map[string]any{"trackId": id["Apple"], "state": "playing", "player": "tab-1", "seq": 1}, 204)
+	say(map[string]any{"state": "stopped", "player": "tab-1", "seq": 3}, 204)
+	say(map[string]any{"trackId": id["Apple"], "state": "playing", "player": "tab-1", "seq": 2}, 204)
+	if got := playing(); got != "" {
+		t.Errorf("a report made before the stop, come after it: %q is playing", got)
+	}
+	say(map[string]any{"trackId": id["Berry"], "state": "playing", "player": "tab-2", "seq": 1}, 204)
+	say(map[string]any{"state": "stopped", "player": "tab-1", "seq": 4}, 204)
+	if got := playing(); got != "Berry" {
+		t.Errorf("one tab's stop with another tab playing: %q is playing", got)
+	}
+	// What is no name and no number is refused, not guessed at.
+	say(map[string]any{"trackId": id["Apple"], "state": "playing", "player": strings.Repeat("x", 65), "seq": 1}, 400)
+	say(map[string]any{"trackId": id["Apple"], "state": "playing", "player": "tab-2", "seq": -1}, 400)
+}

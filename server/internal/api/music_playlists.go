@@ -30,7 +30,7 @@ func readPlaylistBody(w http.ResponseWriter, r *http.Request) (playlistBody, boo
 		return b, false
 	}
 	if len(b.TrackIDs) > store.MaxPlaylistEntries || len(b.EntryIDs) > store.MaxPlaylistEntries {
-		writeError(w, 400, "too many songs for one request")
+		writeErrorCode(w, 400, "too_many_songs", "too many songs for one request")
 		return b, false
 	}
 	return b, true
@@ -70,15 +70,15 @@ func (s *Server) musicCreatePlaylist(w http.ResponseWriter, r *http.Request) {
 	}
 	list, err := s.store.CreateMusicPlaylist(r.Context(), p.ScopeID, name, b.TrackIDs)
 	if errors.Is(err, store.ErrTooManyPlaylists) {
-		writeError(w, 400, "that is as many playlists as a profile has ("+strconv.Itoa(store.MaxPlaylists)+"); delete one first")
+		writeErrorCode(w, 400, "too_many_playlists", "that is as many playlists as a profile has ("+strconv.Itoa(store.MaxPlaylists)+"); delete one first")
 		return
 	}
 	if errors.Is(err, store.ErrPlaylistFull) {
-		writeError(w, 400, "that is more songs than a playlist holds ("+strconv.Itoa(store.MaxPlaylistEntries)+")")
+		writeErrorCode(w, 400, "playlist_full", "that is more songs than a playlist holds ("+strconv.Itoa(store.MaxPlaylistEntries)+")")
 		return
 	}
 	if errors.Is(err, store.ErrTooManyPlaylistEntries) {
-		writeError(w, 400, playlistsFull)
+		writeErrorCode(w, 400, "playlists_full", playlistsFull)
 		return
 	}
 	if err != nil {
@@ -88,8 +88,9 @@ func (s *Server) musicCreatePlaylist(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 201, list)
 }
 
-// GET /v1/music/playlists/{id} -> {playlist, tracks}: the songs in the list's order,
-// each with its entryId.
+// GET /v1/music/playlists/{id}?limit=&offset= -> {playlist, tracks, total}: the songs in
+// the list's order, each with its entryId. All of them, or with limit a page (a full list
+// is ten thousand songs: megabytes in one answer); total is how many the list has.
 func (s *Server) musicPlaylist(w http.ResponseWriter, r *http.Request) {
 	p := userFrom(w, r)
 	if p == nil {
@@ -105,7 +106,8 @@ func (s *Server) musicPlaylist(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "playlist not found")
 		return
 	}
-	entries, err := s.store.MusicPlaylistEntries(r.Context(), p.ScopeID, id)
+	limit := min(max(queryInt(r, "limit", 0), 0), musicPageMax)
+	entries, err := s.store.MusicPlaylistPage(r.Context(), p.ScopeID, id, limit, queryInt(r, "offset", 0))
 	if err != nil {
 		serverError(w, r, err)
 		return
@@ -113,19 +115,21 @@ func (s *Server) musicPlaylist(w http.ResponseWriter, r *http.Request) {
 	if entries == nil {
 		entries = []model.PlaylistEntry{}
 	}
-	writeTagged(w, r, map[string]any{"playlist": list, "tracks": entries})
+	writeTagged(w, r, map[string]any{"playlist": list, "tracks": entries, "total": list.TrackCount})
 }
 
 // playlistsFull is said when a profile's playlists hold as many songs as they may together.
 var playlistsFull = "that is more songs than a profile's playlists hold together (" + strconv.Itoa(store.MaxPlaylistEntriesInAll) + "); take some out first"
 
-// playlistChanged answers a change to a playlist with the playlist as it is now.
-func (s *Server) playlistChanged(w http.ResponseWriter, r *http.Request, scope, id string, found bool, err error) {
+// playlistChanged answers a change to a playlist with the playlist as it is now; after
+// songs were added, also with `added`: the new entries in order, each `{entryId, trackId}`
+// (none when no song asked for is there).
+func (s *Server) playlistChanged(w http.ResponseWriter, r *http.Request, scope, id string, found bool, err error, added ...model.PlaylistPlace) {
 	switch {
 	case errors.Is(err, store.ErrPlaylistFull):
-		writeError(w, 400, "that is more songs than a playlist holds ("+strconv.Itoa(store.MaxPlaylistEntries)+")")
+		writeErrorCode(w, 400, "playlist_full", "that is more songs than a playlist holds ("+strconv.Itoa(store.MaxPlaylistEntries)+")")
 	case errors.Is(err, store.ErrTooManyPlaylistEntries):
-		writeError(w, 400, playlistsFull)
+		writeErrorCode(w, 400, "playlists_full", playlistsFull)
 	case err != nil:
 		serverError(w, r, err)
 	case !found:
@@ -138,6 +142,13 @@ func (s *Server) playlistChanged(w http.ResponseWriter, r *http.Request, scope, 
 		}
 		if list == nil { // deleted (from another device) between the adding and this reading
 			writeError(w, 404, "playlist not found")
+			return
+		}
+		if added != nil {
+			writeJSON(w, 200, struct {
+				*model.MusicPlaylist
+				Added []model.PlaylistPlace `json:"added"`
+			}{list, added})
 			return
 		}
 		writeJSON(w, 200, list)
@@ -198,8 +209,8 @@ func (s *Server) musicPlaylistAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := chi.URLParam(r, "id")
-	_, found, err := s.store.AddToMusicPlaylist(r.Context(), p.ScopeID, id, b.TrackIDs)
-	s.playlistChanged(w, r, p.ScopeID, id, found, err)
+	places, found, err := s.store.AddToMusicPlaylistPlaces(r.Context(), p.ScopeID, id, b.TrackIDs)
+	s.playlistChanged(w, r, p.ScopeID, id, found, err, places...)
 }
 
 // POST /v1/music/playlists/{id}/remove {entryIds} -> playlist: those entries are taken out.

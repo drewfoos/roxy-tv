@@ -228,7 +228,7 @@ describe('what the server is told is playing', () => {
     player.playTracks(library, 0, { shuffle: false })
     sounding()!.playTo(180, 200)
     player.next()
-    expect(said().at(-1)).toEqual({ trackId: 'b', state: 'playing', positionMs: 0 })
+    expect(said().at(-1)).toMatchObject({ trackId: 'b', state: 'playing', positionMs: 0 })
     const second = sounding()!
     second.playTo(199, 200)
     second.finish()

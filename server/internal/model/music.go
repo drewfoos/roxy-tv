@@ -10,6 +10,12 @@ type MusicFolder struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
+// PlaylistPlace is an entry of a playlist by its ids alone: which entry, of which song.
+type PlaylistPlace struct {
+	EntryID int64  `json:"entryId"`
+	TrackID string `json:"trackId"`
+}
+
 // ArtistRef names an artist a track credits.
 type ArtistRef struct {
 	ID   string `json:"id"`

@@ -118,7 +118,7 @@ describe('the player, wired to it', () => {
 
   it('tells the server the song that starts, a pause, the next song and the end of the queue', () => {
     player.playTracks([song('a'), song('b')], 0, { shuffle: false })
-    expect(playing()).toEqual([{ trackId: 'a', state: 'playing', positionMs: 0 }])
+    expect(playing()).toMatchObject([{ trackId: 'a', state: 'playing', positionMs: 0 }])
     player.toggle()
     expect(playing().at(-1)).toMatchObject({ trackId: 'a', state: 'paused' })
     player.toggle()
@@ -126,17 +126,28 @@ describe('the player, wired to it', () => {
     player.next()
     expect(playing().at(-1)).toMatchObject({ trackId: 'b', state: 'playing' })
     player.clear()
-    expect(playing().at(-1)).toEqual({ state: 'stopped' })
+    expect(playing().at(-1)).toMatchObject({ state: 'stopped' })
+    expect(playing().at(-1)).not.toHaveProperty('trackId')
     const n = playing().length
     player.clear()
     expect(playing().length).toBe(n)
+    // Each says which player it is and its place among that player's reports: the server
+    // takes them in the order they were made, not the order they arrive in (the last
+    // report of a closing page came after its "stopped", and the song was back).
+    const all = playing() as { player: string; seq: number }[]
+    expect(new Set(all.map((r) => r.player)).size).toBe(1)
+    expect(all[0].player.length).toBeGreaterThan(8)
+    const seqs = all.map((r) => r.seq)
+    expect(seqs).toEqual([...seqs].sort((x, y) => x - y))
+    expect(new Set(seqs).size).toBe(seqs.length)
   })
 
   it('says it stopped as the page closes, in a call that outlives the page', () => {
     player.playTracks([song('a')], 0, { shuffle: false })
     window.dispatchEvent(new Event('pagehide'))
     const last = posts.filter((p) => p.url === '/v1/music/playing').at(-1)!
-    expect(last.body).toEqual({ state: 'stopped' })
+    expect(last.body).toMatchObject({ state: 'stopped' })
+    expect(last.body).not.toHaveProperty('trackId')
     expect(last.keepalive).toBe(true)
   })
 

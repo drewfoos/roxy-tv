@@ -99,6 +99,47 @@ func (s *Server) musicVersionOf(w http.ResponseWriter, r *http.Request) {
 	writeTagged(w, r, map[string]any{"version": version.n, "shape": version.shape, "marks": marks, "scanning": s.music.Status().Scanning})
 }
 
+// musicMarksHeader names the header a write of what a profile noted is answered with: the
+// profile's marks counter (GET /v1/music/version) as it is after the write. A client that
+// keeps lists sees marks move after its own favourite or playlist change, and could not
+// tell that from another device's change without asking again.
+const musicMarksHeader = "Roxy-Music-Marks"
+
+// sayMarks answers a music write with the profile's marks as they are after it.
+func (s *Server) sayMarks(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		next(&marksWriter{ResponseWriter: w, r: r, s: s}, r)
+	}
+}
+
+type marksWriter struct {
+	http.ResponseWriter
+	r    *http.Request
+	s    *Server
+	said bool
+}
+
+func (m *marksWriter) WriteHeader(code int) {
+	if !m.said {
+		m.said = true
+		if p := auth.PrincipalFrom(m.r.Context()); code < 300 && p != nil && p.ScopeID != "" {
+			if n, err := m.s.store.MusicMarksVersion(m.r.Context(), p.ScopeID); err == nil {
+				m.Header().Set(musicMarksHeader, strconv.FormatInt(n, 10))
+			}
+		}
+	}
+	m.ResponseWriter.WriteHeader(code)
+}
+
+func (m *marksWriter) Write(b []byte) (int, error) {
+	if !m.said {
+		m.WriteHeader(http.StatusOK)
+	}
+	return m.ResponseWriter.Write(b)
+}
+
+func (m *marksWriter) Unwrap() http.ResponseWriter { return m.ResponseWriter }
+
 func queryInt(r *http.Request, name string, def int) int {
 	n, err := strconv.Atoi(r.URL.Query().Get(name))
 	if err != nil || n < 0 {
@@ -160,7 +201,10 @@ func musicGenre(r *http.Request) string {
 func musicSeed(r *http.Request) int64 {
 	if v := r.URL.Query().Get("seed"); v != "" {
 		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n >= 0 {
-			return n
+			// No larger than a number every client can hold: the seed is said back as a
+			// JSON number, and one past 2^53 came back to a JavaScript client as another
+			// number, which named another order for its second page.
+			return n & (1<<53 - 1)
 		}
 	}
 	return rand.Int63n(1 << 31)
@@ -306,6 +350,47 @@ func orEmptyArtists(a []model.MusicArtist) []model.MusicArtist {
 	return a
 }
 
+// POST /v1/music/tracks/lookup {ids} -> {total, tracks, version, shape}: the songs of
+// these ids that are there, in the order asked (what GET /v1/music/tracks?ids= answers).
+// Ids in a body: a thousand of them in an address are 37 KB of it, more than a proxy in
+// front of the server may take.
+func (s *Server) musicTracksLookup(w http.ResponseWriter, r *http.Request) {
+	p := userFrom(w, r)
+	if p == nil {
+		return
+	}
+	var body struct {
+		IDs []string `json:"ids"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
+		writeError(w, 400, "invalid request body")
+		return
+	}
+	query := store.MusicTrackQuery{}
+	for _, id := range body.IDs {
+		if id = strings.TrimSpace(id); id != "" {
+			query.IDs = append(query.IDs, id)
+		}
+	}
+	if len(query.IDs) > musicPageMax {
+		writeErrorCode(w, 400, "too_many_ids", "too many ids: at most "+strconv.Itoa(musicPageMax)+" a request")
+		return
+	}
+	if len(query.IDs) == 0 {
+		query.IDs = []string{""} // (an id no song has: none asked for, none answered)
+	}
+	version, ok := s.musicVersion(w, r)
+	if !ok {
+		return
+	}
+	tracks, total, err := s.store.ListMusicTracks(r.Context(), p.ScopeID, query)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"total": total, "tracks": orEmptyTracks(tracks), "version": version.n, "shape": version.shape})
+}
+
 // GET /v1/music/tracks?sort=&q=&artist=&album=&favorite=1&played=1&ids=a,b&limit=&offset=
 // -> {total, tracks, version}
 func (s *Server) musicTracks(w http.ResponseWriter, r *http.Request) {
@@ -335,7 +420,7 @@ func (s *Server) musicTracks(w http.ResponseWriter, r *http.Request) {
 		// More than a page of them is said, not cut short: a client that asked for 1200
 		// songs and was given the first 1000 would take the other 200 for removed.
 		if len(query.IDs) > musicPageMax {
-			writeError(w, 400, "too many ids: at most "+strconv.Itoa(musicPageMax)+" a request")
+			writeErrorCode(w, 400, "too_many_ids", "too many ids: at most "+strconv.Itoa(musicPageMax)+" a request")
 			return
 		}
 	}
@@ -502,7 +587,7 @@ func (s *Server) sendSong(w http.ResponseWriter, r *http.Request, download bool)
 			if errors.Is(err, music.ErrBusy) {
 				// More songs asked for at once than a player asks for (see Transcoder.MaxPending).
 				w.Header().Set("Retry-After", "3")
-				writeError(w, http.StatusTooManyRequests, "too many songs are being converted; try again in a moment")
+				writeErrorCode(w, http.StatusTooManyRequests, "conversions_busy", "too many songs are being converted; try again in a moment")
 				return
 			}
 			// The file's doing, not a passing one: asking again gets the same answer, and
@@ -661,12 +746,14 @@ func (s *Server) musicPlayed(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"playCount": count, "counted": counted})
 }
 
-// POST /v1/music/playing {trackId, state: playing | paused | stopped, positionMs} -> 204.
+// POST /v1/music/playing {trackId, state: playing | paused | stopped, positionMs, player?, seq?} -> 204.
 // What a music player is doing, for the owner's "Now playing" page and nothing else (a
 // listen is counted by .../played). A player says so when a song starts, when it is
 // paused or goes on, when it stops, and every quarter of a minute while it plays (one
 // that falls silent is shown paused after 35 seconds and dropped after 3 minutes).
-// "stopped" needs no trackId: it ends whatever the device was listening to.
+// "stopped" needs no trackId: it ends whatever the device was listening to. A player that
+// names itself (player) and numbers its reports (seq) has them taken in the order it made
+// them, and its stop ends only what it plays itself (activity.Board).
 func (s *Server) musicPlaying(w http.ResponseWriter, r *http.Request) {
 	p := userFrom(w, r)
 	if p == nil {
@@ -676,9 +763,17 @@ func (s *Server) musicPlaying(w http.ResponseWriter, r *http.Request) {
 		TrackID    string `json:"trackId"`
 		State      string `json:"state"`
 		PositionMs int64  `json:"positionMs"`
+		// Player and Seq put a player's reports in the order it made them (optional: see
+		// activity.Report).
+		Player string `json:"player"`
+		Seq    int64  `json:"seq"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
 		writeError(w, 400, "invalid request body")
+		return
+	}
+	if len(body.Player) > 64 || body.Seq < 0 {
+		writeError(w, 400, "player is at most 64 characters, and seq a number that grows")
 		return
 	}
 	if body.State != "playing" && body.State != "paused" && body.State != "stopped" {
@@ -687,7 +782,7 @@ func (s *Server) musicPlaying(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.State == "stopped" {
 		if p.DeviceID != "" {
-			s.board.StopMusic(p.DeviceID)
+			s.board.StopMusic(p.DeviceID, body.Player, body.Seq)
 		}
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -708,7 +803,7 @@ func (s *Server) musicPlaying(w http.ResponseWriter, r *http.Request) {
 	if p.DeviceID != "" { // (an API key plays nothing)
 		paused := body.State == "paused"
 		at := min(max(body.PositionMs, 0), max(t.DurationMs, 0))
-		s.board.Report(p.DeviceID, activity.Report{Music: true, UserID: p.UserID, ScopeID: p.ScopeID, ItemID: t.ID, PositionMs: at, Paused: &paused})
+		s.board.Report(p.DeviceID, activity.Report{Music: true, UserID: p.UserID, ScopeID: p.ScopeID, ItemID: t.ID, PositionMs: at, Paused: &paused, Player: body.Player, Seq: body.Seq})
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

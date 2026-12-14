@@ -297,6 +297,7 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 			r.Get("/music/version", s.musicVersionOf)
 			r.Get("/music/search", s.musicSearch)
 			r.Get("/music/tracks", s.musicTracks)
+			r.Post("/music/tracks/lookup", s.musicTracksLookup)
 			r.Get("/music/tracks/{id}", s.musicTrack)
 			r.Get("/music/tracks/{id}/lyrics", s.musicLyrics)
 			r.Get("/music/tracks/{id}/waveform", s.musicWaveform)
@@ -304,7 +305,7 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 			r.Head("/music/tracks/{id}/stream", s.musicStream)
 			r.Get("/music/tracks/{id}/download", s.musicDownload)
 			r.Head("/music/tracks/{id}/download", s.musicDownload)
-			r.Post("/music/tracks/{id}/played", s.musicPlayed)
+			r.Post("/music/tracks/{id}/played", s.sayMarks(s.musicPlayed))
 			r.Post("/music/playing", s.musicPlaying)
 			r.Get("/music/plays", s.musicPlays)
 			r.Get("/music/artists", s.musicArtists)
@@ -315,17 +316,17 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 			r.Get("/music/genres", s.musicGenres)
 			r.Get("/music/radio", s.musicRadio)
 			r.Get("/music/art/{hash}", s.musicArt)
-			r.Post("/music/favorites/{kind}/{id}", s.musicFavorite)
-			r.Delete("/music/favorites/{kind}/{id}", s.musicFavorite)
+			r.Post("/music/favorites/{kind}/{id}", s.sayMarks(s.musicFavorite))
+			r.Delete("/music/favorites/{kind}/{id}", s.sayMarks(s.musicFavorite))
 			r.Get("/music/playlists", s.musicPlaylists)
-			r.Post("/music/playlists", s.musicCreatePlaylist)
+			r.Post("/music/playlists", s.sayMarks(s.musicCreatePlaylist))
 			r.Get("/music/playlists/{id}", s.musicPlaylist)
 			r.Get("/music/playlists/{id}/download", s.musicPlaylistDownload)
-			r.Patch("/music/playlists/{id}", s.musicRenamePlaylist)
-			r.Delete("/music/playlists/{id}", s.musicDeletePlaylist)
-			r.Post("/music/playlists/{id}/tracks", s.musicPlaylistAdd)
-			r.Post("/music/playlists/{id}/remove", s.musicPlaylistRemove)
-			r.Put("/music/playlists/{id}/order", s.musicPlaylistOrder)
+			r.Patch("/music/playlists/{id}", s.sayMarks(s.musicRenamePlaylist))
+			r.Delete("/music/playlists/{id}", s.sayMarks(s.musicDeletePlaylist))
+			r.Post("/music/playlists/{id}/tracks", s.sayMarks(s.musicPlaylistAdd))
+			r.Post("/music/playlists/{id}/remove", s.sayMarks(s.musicPlaylistRemove))
+			r.Put("/music/playlists/{id}/order", s.sayMarks(s.musicPlaylistOrder))
 			r.Get("/music/folders", s.musicFolders)
 			r.Post("/music/folders", s.musicAddFolder)
 			r.Delete("/music/folders/{id}", s.musicRemoveFolder)
@@ -376,6 +377,13 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]any{"error": cleanError(msg)})
+}
+
+// writeErrorCode is writeError with a name for the refusal: what a client goes by to tell
+// one refusal from another (four different answers are 429, and the words are for people
+// and may change). The codes are listed in docs/api/native.md.
+func writeErrorCode(w http.ResponseWriter, status int, code, msg string) {
+	writeJSON(w, status, map[string]any{"error": cleanError(msg), "code": code})
 }
 
 // serverError answers a failure that is the server's own: the database, the disk, a

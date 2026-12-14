@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -266,8 +267,14 @@ func TestARequestAtTheLimitWaitsForOneToEnd(t *testing.T) {
 	third, fourth := ask(context.Background()), ask(context.Background())
 	waiters(2)
 	began := time.Now()
-	if code := <-ask(context.Background()); code != http.StatusTooManyRequests || time.Since(began) > time.Second {
-		t.Fatalf("a request past those that may wait: %d after %v, want 429 at once", code, time.Since(began))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/music/art/x", nil).WithContext(auth.WithPrincipal(context.Background(), phone)))
+	if rec.Code != http.StatusTooManyRequests || time.Since(began) > time.Second {
+		t.Fatalf("a request past those that may wait: %d after %v, want 429 at once", rec.Code, time.Since(began))
+	}
+	// (By name: this is one of four answers that are 429.)
+	if !strings.Contains(rec.Body.String(), `"code":"too_many_at_once"`) || rec.Header().Get("Retry-After") == "" {
+		t.Errorf("the refusal: %s (Retry-After %q)", rec.Body.String(), rec.Header().Get("Retry-After"))
 	}
 	// One of the first two ends: one of the waiting is let in (at once, not when its
 	// wait is over), the other waits on.

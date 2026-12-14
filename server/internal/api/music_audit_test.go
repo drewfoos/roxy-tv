@@ -12,6 +12,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -438,5 +440,251 @@ func TestMusicListsCarryTheCounterPagesCompare(t *testing.T) {
 	w.get("/v1/music/tracks?limit=2&offset=4", w.aliceTok, 200, &third)
 	if third.Shape == second.Shape {
 		t.Errorf("a song went and the shape stood still at %d", third.Shape)
+	}
+}
+
+// A write of what a profile noted is answered with the profile's marks as they are after
+// it (a header): a client that keeps lists sees marks move after its own change and could
+// not tell that from another device's without asking again.
+func TestMusicWritesSayTheMarks(t *testing.T) {
+	w := browseWorld(t)
+	id := w.songIDs()
+	marks := func() string {
+		t.Helper()
+		var v struct {
+			Marks int64 `json:"marks"`
+		}
+		w.get("/v1/music/version", w.aliceTok, 200, &v)
+		return strconv.FormatInt(v.Marks, 10)
+	}
+	var playlist string
+	said := func(what, method, path string, body any, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		before := marks()
+		rec := w.do(method, path, w.aliceTok, body)
+		if rec.Code != want {
+			t.Fatalf("%s: %d %s", what, rec.Code, rec.Body.String())
+		}
+		got := rec.Header().Get(musicMarksHeader)
+		if got == "" || got != marks() || got == before {
+			t.Errorf("%s: answered marks %q; they were %s and are %s", what, got, before, marks())
+		}
+		return rec
+	}
+	said("a favourite", "POST", "/v1/music/favorites/track/"+id["Apple"], nil, 204)
+	said("a favourite taken back", "DELETE", "/v1/music/favorites/track/"+id["Apple"], nil, 204)
+	said("a listen", "POST", "/v1/music/tracks/"+id["Apple"]+"/played", map[string]any{"at": 1765600000000}, 200)
+	rec := said("a playlist made", "POST", "/v1/music/playlists", map[string]any{"name": "Mine", "trackIds": []string{id["Apple"], id["Berry"]}}, 201)
+	var made struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &made); err != nil || made.ID == "" {
+		t.Fatal(rec.Body.String())
+	}
+	playlist = "/v1/music/playlists/" + made.ID
+	said("a song added", "POST", playlist+"/tracks", map[string]any{"trackIds": []string{id["Fig"]}}, 200)
+	said("a playlist renamed", "PATCH", playlist, map[string]any{"name": "Ours"}, 200)
+	var read struct {
+		Tracks []struct {
+			EntryID int64 `json:"entryId"`
+		} `json:"tracks"`
+	}
+	w.get(playlist, w.aliceTok, 200, &read)
+	said("a new order", "PUT", playlist+"/order", map[string]any{"entryIds": []int64{read.Tracks[2].EntryID, read.Tracks[0].EntryID, read.Tracks[1].EntryID}}, 200)
+	said("a song taken out", "POST", playlist+"/remove", map[string]any{"entryIds": []int64{read.Tracks[0].EntryID}}, 200)
+	said("a playlist deleted", "DELETE", playlist, nil, 204)
+	// A write that was refused changed nothing, and says nothing of marks.
+	if rec := w.do("POST", "/v1/music/favorites/track/nothing", w.aliceTok, nil); rec.Code != 404 || rec.Header().Get(musicMarksHeader) != "" {
+		t.Errorf("a refused write: %d, marks %q", rec.Code, rec.Header().Get(musicMarksHeader))
+	}
+}
+
+// Adding songs to a playlist answers with the entries that were made, in order: a client
+// learned them only by reading the whole playlist again, and adding songs none of which
+// is there was a success like any other.
+func TestMusicPlaylistAddSaysWhatWasAdded(t *testing.T) {
+	w := browseWorld(t)
+	id := w.songIDs()
+	rec := w.do("POST", "/v1/music/playlists", w.aliceTok, map[string]any{"name": "Mine", "trackIds": []string{id["Elder"]}})
+	var made struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &made); err != nil || made.ID == "" {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+	type place struct {
+		EntryID int64  `json:"entryId"`
+		TrackID string `json:"trackId"`
+	}
+	var answer struct {
+		ID         string  `json:"id"`
+		TrackCount int     `json:"trackCount"`
+		Added      []place `json:"added"`
+	}
+	rec = w.do("POST", "/v1/music/playlists/"+made.ID+"/tracks", w.aliceTok, map[string]any{"trackIds": []string{id["Apple"], "no-such-song", id["Berry"], id["Apple"]}})
+	if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil || rec.Code != 200 {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+	var read struct {
+		Tracks []struct {
+			EntryID int64  `json:"entryId"`
+			ID      string `json:"id"`
+		} `json:"tracks"`
+	}
+	w.get("/v1/music/playlists/"+made.ID, w.aliceTok, 200, &read)
+	if answer.ID != made.ID || answer.TrackCount != 4 || len(answer.Added) != 3 || len(read.Tracks) != 4 {
+		t.Fatalf("the answer: %+v; the playlist has %d songs", answer, len(read.Tracks))
+	}
+	for i, want := range []string{id["Apple"], id["Berry"], id["Apple"]} {
+		if got := answer.Added[i]; got.TrackID != want || got.EntryID != read.Tracks[i+1].EntryID || read.Tracks[i+1].ID != want {
+			t.Errorf("added %d: %+v; the playlist has entry %d of song %s there", i, got, read.Tracks[i+1].EntryID, read.Tracks[i+1].ID)
+		}
+	}
+	// None of the songs asked for is there: said, by an empty list.
+	rec = w.do("POST", "/v1/music/playlists/"+made.ID+"/tracks", w.aliceTok, map[string]any{"trackIds": []string{"no-such-song"}})
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"added":[]`) {
+		t.Errorf("adding a song that is not there: %d %s", rec.Code, rec.Body.String())
+	}
+	// A change that adds nothing does not speak of added songs.
+	rec = w.do("PATCH", "/v1/music/playlists/"+made.ID, w.aliceTok, map[string]any{"name": "Other"})
+	if rec.Code != 200 || strings.Contains(rec.Body.String(), `"added"`) {
+		t.Errorf("a rename: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// A playlist can be read a page at a time (a full one is ten thousand songs in one
+// answer), with how many it has in all; asked for with no limit it comes whole.
+func TestMusicPlaylistIsReadInPages(t *testing.T) {
+	w := browseWorld(t)
+	id := w.songIDs()
+	order := []string{id["Fig"], id["Apple"], id["Elder"], id["Berry"], id["Cherry"]}
+	rec := w.do("POST", "/v1/music/playlists", w.aliceTok, map[string]any{"name": "Mine", "trackIds": order})
+	var made struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &made); err != nil || made.ID == "" {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+	type page struct {
+		Total  int `json:"total"`
+		Tracks []struct {
+			ID string `json:"id"`
+		} `json:"tracks"`
+	}
+	read := func(query string) (ids []string, total int) {
+		t.Helper()
+		var p page
+		w.get("/v1/music/playlists/"+made.ID+query, w.aliceTok, 200, &p)
+		for _, tr := range p.Tracks {
+			ids = append(ids, tr.ID)
+		}
+		return ids, p.Total
+	}
+	if got, total := read(""); !reflect.DeepEqual(got, order) || total != 5 {
+		t.Errorf("read whole: %v, total %d", got, total)
+	}
+	var paged []string
+	for offset := 0; offset < 6; offset += 2 {
+		got, total := read("?limit=2&offset=" + strconv.Itoa(offset))
+		if total != 5 || len(got) > 2 {
+			t.Errorf("from %d: %d songs, total %d", offset, len(got), total)
+		}
+		paged = append(paged, got...)
+	}
+	if !reflect.DeepEqual(paged, order) {
+		t.Errorf("read in pages: %v, want %v", paged, order)
+	}
+	if got, _ := read("?limit=2&offset=40"); len(got) != 0 {
+		t.Errorf("a page past the end: %v", got)
+	}
+}
+
+// Songs can be asked for by their ids in a request's body: a thousand ids in an address
+// are 37 KB of it, more than a proxy in front of the server may take.
+func TestMusicTracksLookedUpByIDsInABody(t *testing.T) {
+	w := browseWorld(t)
+	id := w.songIDs()
+	var list musicList
+	ask := func(ids []string, want int) string {
+		t.Helper()
+		rec := w.do("POST", "/v1/music/tracks/lookup", w.aliceTok, map[string]any{"ids": ids})
+		if rec.Code != want {
+			t.Fatalf("looking up %d ids: %d %s", len(ids), rec.Code, rec.Body.String())
+		}
+		list = musicList{}
+		json.Unmarshal(rec.Body.Bytes(), &list)
+		return rec.Body.String()
+	}
+	ask([]string{id["Fig"], "no-such-song", id["Apple"], id["Fig"]}, 200)
+	if got := trackTitles(list.Tracks); got != "Fig | Apple" || list.Total != 2 {
+		t.Errorf("looked up: %s (total %d)", got, list.Total)
+	}
+	if body := ask(nil, 200); len(list.Tracks) != 0 || !strings.Contains(body, `"tracks":[]`) {
+		t.Errorf("no ids: %s", body)
+	}
+	many := make([]string, musicPageMax+1)
+	for i := range many {
+		many[i] = "id-" + strconv.Itoa(i)
+	}
+	if body := ask(many, 400); !strings.Contains(body, `"code":"too_many_ids"`) {
+		t.Errorf("more ids than a page: %s", body)
+	}
+	if rec := w.do("POST", "/v1/music/tracks/lookup", "", map[string]any{"ids": []string{id["Fig"]}}); rec.Code != 401 {
+		t.Errorf("not signed in: %d", rec.Code)
+	}
+}
+
+// A refusal a client may want to tell from another has a name beside its words: the
+// words are for people, and four different answers are 429.
+func TestMusicRefusalsHaveACode(t *testing.T) {
+	w := browseWorld(t)
+	id := w.songIDs()
+	code := func(rec *httptest.ResponseRecorder) string {
+		var e struct {
+			Code string `json:"code"`
+		}
+		json.Unmarshal(rec.Body.Bytes(), &e)
+		return e.Code
+	}
+	oldAll := store.MaxPlaylistEntriesInAll
+	t.Cleanup(func() { store.MaxPlaylistEntriesInAll = oldAll })
+	store.MaxPlaylistEntriesInAll = 2
+	rec := w.do("POST", "/v1/music/playlists", w.aliceTok, map[string]any{"name": "Mine", "trackIds": []string{id["Apple"], id["Fig"]}})
+	var made struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &made); err != nil || made.ID == "" {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+	if rec := w.do("POST", "/v1/music/playlists/"+made.ID+"/tracks", w.aliceTok, map[string]any{"trackIds": []string{id["Elder"]}}); rec.Code != 400 || code(rec) != "playlists_full" {
+		t.Errorf("past what a profile's playlists hold: %d %s", rec.Code, rec.Body.String())
+	}
+	// (The profile is given as many playlists as it may have.)
+	if _, err := w.st.DB().Exec(`WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+		INSERT INTO music_playlists (id, scope_id, name, created_at, updated_at) SELECT 'fill' || i, (SELECT id FROM profiles WHERE user_id = 'alice'), 'Fill ' || i, 'now', 'now' FROM n`, store.MaxPlaylists); err != nil {
+		t.Fatal(err)
+	}
+	if rec := w.do("POST", "/v1/music/playlists", w.aliceTok, map[string]any{"name": "Another"}); rec.Code != 400 || code(rec) != "too_many_playlists" {
+		t.Errorf("one playlist too many: %d %s", rec.Code, rec.Body.String())
+	}
+	many := make([]string, store.MaxPlaylistEntries+1)
+	for i := range many {
+		many[i] = "x"
+	}
+	if rec := w.do("POST", "/v1/music/playlists/"+made.ID+"/tracks", w.aliceTok, map[string]any{"trackIds": many}); rec.Code != 400 || code(rec) != "too_many_songs" {
+		t.Errorf("more songs than one request takes: %d %s", rec.Code, code(rec))
+	}
+	// A seed is said back as a number every client can hold: one past 2^53 came back to a
+	// JavaScript client as another number, and its second page was of another order.
+	var list struct {
+		Seed int64 `json:"seed"`
+	}
+	w.get("/v1/music/tracks?sort=random&seed=9007199254740993", w.aliceTok, 200, &list)
+	if list.Seed != 1 {
+		t.Errorf("a seed of 2^53+1 is said back as %d, want what is left of it under 2^53 (1)", list.Seed)
+	}
+	w.get("/v1/music/tracks?sort=random&seed=77", w.aliceTok, 200, &list)
+	if list.Seed != 77 {
+		t.Errorf("a seed of 77 is said back as %d", list.Seed)
 	}
 }
