@@ -116,7 +116,9 @@ func (s *Store) SeasonEpisodes(ctx context.Context, seasonID string) ([]SeasonEp
 			}
 			out[i].Segments = append(out[i].Segments, sg)
 		}
-		segs.Close()
+		if err := endRows(segs); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }

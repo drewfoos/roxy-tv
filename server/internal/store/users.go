@@ -161,8 +161,10 @@ func (s *Store) DeleteUserDevice(ctx context.Context, userID, id string) (bool, 
 }
 
 // TouchDevice marks a device seen now, from ip when known (empty keeps the last one).
-func (s *Store) TouchDevice(ctx context.Context, id, ip string) {
-	_, _ = s.db.ExecContext(ctx, `UPDATE devices SET last_seen = ?, last_ip = COALESCE(NULLIF(?, ''), last_ip) WHERE id = ?`, Now(), ip, id)
+// TouchDevice notes that a device was just seen, and from where.
+func (s *Store) TouchDevice(ctx context.Context, id, ip string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE devices SET last_seen = ?, last_ip = COALESCE(NULLIF(?, ''), last_ip) WHERE id = ?`, Now(), ip, id)
+	return err
 }
 
 func (s *Store) DeleteDevice(ctx context.Context, id string) error {

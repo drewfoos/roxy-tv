@@ -98,7 +98,9 @@ func (s *Store) ItemsByProviderIDs(ctx context.Context, provider string, ids []s
 		items = append(items, *it)
 		keys = append(keys, provider+":"+val)
 	}
-	rows.Close()
+	if err := endRows(rows); err != nil {
+		return nil, err
+	}
 	if err := s.fillItemExtras(ctx, items); err != nil {
 		return nil, err
 	}
@@ -125,6 +127,8 @@ func (s *Store) ParentsByRelation(ctx context.Context, provider, providerID stri
 		}
 		items = append(items, *it)
 	}
-	rows.Close()
+	if err := endRows(rows); err != nil {
+		return nil, err
+	}
 	return items, s.fillItemExtras(ctx, items)
 }

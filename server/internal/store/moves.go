@@ -306,7 +306,9 @@ func (s *Store) RecordDeparture(ctx context.Context, path string) error {
 			topIDs[p] = v
 		}
 	}
-	rows.Close()
+	if err := endRows(rows); err != nil {
+		return err
+	}
 	var season, episode any
 	if it.Type == model.TypeEpisode && it.IndexAired != nil && len(chain) > 1 {
 		if sea, err := s.GetItem(ctx, chain[1].ID); err == nil && sea != nil && sea.IndexAired != nil {
@@ -339,7 +341,9 @@ func (s *Store) RecordDeparturesUnder(ctx context.Context, dir string) error {
 		}
 		paths = append(paths, p)
 	}
-	rows.Close()
+	if err := endRows(rows); err != nil {
+		return err
+	}
 	for _, p := range paths {
 		if err := s.RecordDeparture(ctx, p); err != nil {
 			return err
@@ -516,7 +520,9 @@ func (s *Store) SettleDepartures(ctx context.Context) (int, error) {
 		}
 		arrivals = append(arrivals, a)
 	}
-	rows.Close()
+	if err := endRows(rows); err != nil {
+		return 0, err
+	}
 
 	carried := 0
 	for _, d := range deps {
@@ -629,7 +635,9 @@ func (s *Store) SettleByProvider(ctx context.Context, topID string) (int, error)
 			ids[p] = v
 		}
 	}
-	rows.Close()
+	if err := endRows(rows); err != nil {
+		return 0, err
+	}
 	if len(ids) == 0 {
 		return 0, nil
 	}
