@@ -15,21 +15,14 @@ import (
 // profile id, which the API calls the "scope".
 
 func (s *Store) ListProfiles(ctx context.Context, userID string) ([]model.Profile, error) {
-	rows, err := querySQL(ctx, s.db, `SELECT id, user_id, name, avatar_url, avatar_path, avatar_name, is_default, created_at
-		FROM profiles WHERE user_id = ? ORDER BY is_default DESC, created_at ASC`, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []model.Profile
-	for rows.Next() {
-		p, err := scanProfile(rows)
+	return all(ctx, s.db, func(r row) (model.Profile, error) {
+		p, err := scanProfile(r)
 		if err != nil {
-			return nil, err
+			return model.Profile{}, err
 		}
-		out = append(out, *p)
-	}
-	return out, rows.Err()
+		return *p, nil
+	}, `SELECT id, user_id, name, avatar_url, avatar_path, avatar_name, is_default, created_at
+		FROM profiles WHERE user_id = ? ORDER BY is_default DESC, created_at ASC`, userID)
 }
 
 func (s *Store) GetProfile(ctx context.Context, id string) (*model.Profile, error) {

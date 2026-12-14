@@ -91,21 +91,9 @@ func (s *Store) Analyze(ctx context.Context) error {
 	start := time.Now()
 	// The tables that hold rows of the library (SQLite's own and the search index's
 	// shadow tables are looked at with the table they belong to, or not at all).
-	rows, err := querySQL(ctx, s.db, `SELECT name FROM sqlite_schema WHERE type = 'table'
+	tables, err := all(ctx, s.db, value[string], `SELECT name FROM sqlite_schema WHERE type = 'table'
 		AND name NOT LIKE 'sqlite\_%' ESCAPE '\' AND name NOT LIKE 'items\_fts%' ESCAPE '\' ORDER BY name`)
 	if err != nil {
-		return err
-	}
-	var tables []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			rows.Close()
-			return err
-		}
-		tables = append(tables, name)
-	}
-	if err := endRows(rows); err != nil {
 		return err
 	}
 	// No limit on how much of an index is read: the limited look is what wrote wrong

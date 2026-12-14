@@ -9,22 +9,13 @@ import (
 )
 
 func (s *Store) ListLibraries(ctx context.Context) ([]model.Library, error) {
-	rows, err := querySQL(ctx, s.db, `SELECT id, name, kind, root, anime_mode FROM libraries ORDER BY id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []model.Library
-	for rows.Next() {
+	return all(ctx, s.db, func(r row) (model.Library, error) {
 		var l model.Library
 		var anime int
-		if err := rows.Scan(&l.ID, &l.Name, &l.Kind, &l.Root, &anime); err != nil {
-			return nil, err
-		}
+		err := r.Scan(&l.ID, &l.Name, &l.Kind, &l.Root, &anime)
 		l.AnimeMode = anime == 1
-		out = append(out, l)
-	}
-	return out, rows.Err()
+		return l, err
+	}, `SELECT id, name, kind, root, anime_mode FROM libraries ORDER BY id`)
 }
 
 func (s *Store) GetLibraryByRoot(ctx context.Context, root string) (*model.Library, error) {
