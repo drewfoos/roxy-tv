@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/roxy-media/roxy/server/internal/safefs"
 )
@@ -109,5 +110,64 @@ func TestPickFolderArt(t *testing.T) {
 	}
 	if got := pickFolderArt([]string{"back.jpg", "cover.txt"}); got != "" {
 		t.Errorf("%q", got)
+	}
+}
+
+// Most pictures looking unused is not believed at once (a drive that is away looks so).
+// It was not believed ever: where they really were unused the sweep held back at every
+// pass for good, with a warning each time. It holds back for a day, says so once, and
+// then takes them; a sweep that runs lets go of the time it had written down.
+func TestTheSweepHoldsBackForADayNotForGood(t *testing.T) {
+	a := newArtStore(t)
+	var hashes []string
+	for i := 0; i < 30; i++ {
+		h, err := a.Put(testPicture(t, uint8(40+i)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		hashes = append(hashes, h)
+	}
+	keep := map[string]bool{hashes[0]: true}
+	var held *SweepHeld
+	if n, err := a.Sweep(keep, false); n != 0 || !errors.As(err, &held) || !held.First || held.Unused != 29 || held.Of != 30 {
+		t.Fatalf("the first sweep: %d, %v (%+v)", n, err, held)
+	}
+	if n, err := a.Sweep(keep, false); n != 0 || !errors.As(err, &held) || held.First {
+		t.Fatalf("the second sweep held back as if for the first time, or did not: %d, %v (%+v)", n, err, held)
+	}
+	// A day on, it still looks so.
+	waits := filepath.Join(a.dir, sweepWaits)
+	long := time.Now().Add(-sweepWaitsFor - time.Minute)
+	if err := os.Chtimes(waits, long, long); err != nil {
+		t.Fatal(err)
+	}
+	n, err := a.Sweep(keep, false)
+	if err != nil || n != 29 {
+		t.Fatalf("after a day: removed %d, %v", n, err)
+	}
+	if !a.Has(hashes[0]) || a.Has(hashes[1]) {
+		t.Error("the picture in use went, or one that is not stayed")
+	}
+	if _, err := os.Stat(waits); err == nil {
+		t.Error("the time the sweep first held back is still written down after it ran")
+	}
+	// Held back, then right again by itself (the drive is back): the next time it holds
+	// back starts a day of its own.
+	for i := 1; i < 30; i++ {
+		if _, err := a.Put(testPicture(t, uint8(40+i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.Sweep(keep, false)
+	os.Chtimes(waits, long, long)
+	all := map[string]bool{}
+	for _, h := range hashes {
+		all[h] = true
+	}
+	if n, err := a.Sweep(all, false); n != 0 || err != nil {
+		t.Fatalf("a sweep with everything in use: %d, %v", n, err)
+	}
+	if n, err := a.Sweep(keep, false); n != 0 || !errors.As(err, &held) || !held.First {
+		t.Fatalf("held back anew, it did not start a day of its own: %d, %v (%+v)", n, err, held)
 	}
 }

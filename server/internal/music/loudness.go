@@ -736,6 +736,13 @@ func (a *albumMeasure) loudness() (lufs, peak float64, ok bool) {
 // song of it that is there is measured as its file is now. A song that cannot be measured
 // (given up on) is left out and does not hold the album back.
 func (s *Service) RefreshAlbumLoudness(ctx context.Context, albumIDs []string) error {
+	// One at a time, from reading what the songs measure to writing the albums' figures.
+	// A scan that found something works them out for every album while a measuring pass
+	// does so for the albums it has just finished: the first read "this album has a song
+	// to measure yet", the pass measured it and wrote the album's figure, and the first
+	// then wrote "none" over it, which stayed until something else changed.
+	s.albumMu.Lock()
+	defer s.albumMu.Unlock()
 	out := map[string]store.MusicAlbumLevel{}
 	var cur *albumMeasure
 	curID := ""
@@ -777,6 +784,9 @@ func (s *Service) RefreshAlbumLoudness(ctx context.Context, albumIDs []string) e
 		return err
 	}
 	finish()
+	if s.albumsRead != nil {
+		s.albumsRead()
+	}
 	for _, id := range unreadable {
 		if err := s.store.MusicLoudnessUnreadable(ctx, id); err != nil {
 			return err

@@ -67,6 +67,12 @@ type Service struct {
 	unread   map[string]unreadFile // files that could not be read as they are, by path
 	picOwed  map[string]int        // files whose own picture could not be kept, and how often that was tried (see readOne)
 	clock    func() time.Time      // tests: the time, when it is not the real one
+
+	// device says which drive a folder is on (tests; nil: the system's answer, see mounts.go).
+	device func(path string) (uint64, bool)
+
+	albumMu    sync.Mutex // one working-out of albums' loudness at a time (RefreshAlbumLoudness)
+	albumsRead func()     // tests: called between its reading and its writing
 }
 
 // unreadFile is a file that could not be read as a song, as it was then. It has no
@@ -421,7 +427,12 @@ func (s *Service) scanAll(ctx context.Context, force bool) error {
 		sure := s.sweepSure
 		s.mu.Unlock()
 		if keep, kerr := s.store.MusicArtInUse(ctx); kerr == nil {
-			if n, serr := s.art.Sweep(keep, sure); serr != nil {
+			var held *SweepHeld
+			if n, serr := s.art.Sweep(keep, sure); errors.As(serr, &held) {
+				if held.First { // said once, not at every pass
+					slog.Warn("music: pictures not cleaned up for now", "why", serr, "until", "it has stayed so for "+sweepWaitsFor.String())
+				}
+			} else if serr != nil {
 				slog.Warn("music: pictures not cleaned up", "err", serr)
 			} else {
 				s.mu.Lock()
@@ -608,6 +619,16 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 	// went as the scan ran) was not found: that is not "its file is gone". Those songs
 	// stay as they are, as a whole music folder that cannot be read does. They were
 	// hidden, and purged a month later with their plays and playlist places.
+	// So is a folder in it that a drive was mounted on, when the drive is away.
+	away, err := s.mountsAway(ctx, folder, dirNames)
+	if err != nil {
+		return res, err
+	}
+	driveAway := map[string]bool{}
+	for _, dir := range away {
+		driveAway[dir] = true
+		unread = append(unread, dir)
+	}
 	for _, dir := range unread {
 		kept := 0
 		for _, st := range states {
@@ -617,7 +638,11 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 			}
 		}
 		if kept > 0 && len(res.Problems) < 5 {
-			res.Problems = append(res.Problems, fmt.Sprintf("%s cannot be read: its %d songs were kept as they are", filepath.Base(dir), kept))
+			if driveAway[dir] {
+				res.Problems = append(res.Problems, fmt.Sprintf("%s is empty where a drive was mounted: its %d songs were kept as they are (is the drive mounted?)", filepath.Base(dir), kept))
+			} else {
+				res.Problems = append(res.Problems, fmt.Sprintf("%s cannot be read: its %d songs were kept as they are", filepath.Base(dir), kept))
+			}
 		}
 	}
 	var toRead []diskFile
@@ -910,7 +935,7 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 		res.Removed = n
 	}
 
-	albumArt, artistArt, err := s.folderPictures(ctx, folder, dirNames, otherTops)
+	albumArt, artistArt, err := s.folderPictures(ctx, folder, dirNames, otherTops, unread)
 	if err != nil {
 		return res, err
 	}
@@ -1137,7 +1162,7 @@ func buildRow(folderID int64, r read, known func(string) bool) *store.MusicTrack
 // folder that holds that album and nothing else) and an artist's ("artist.jpg" in a top
 // folder all of whose songs that artist leads). It also gives each artist the spelling of
 // their folder ("Bring Me the Horizon"), whatever the tags of single files say.
-func (s *Service) folderPictures(ctx context.Context, folder model.MusicFolder, dirNames map[string][]string, otherTops []string) (albumArt, artistArt map[string]string, err error) {
+func (s *Service) folderPictures(ctx context.Context, folder model.MusicFolder, dirNames map[string][]string, otherTops, unread []string) (albumArt, artistArt map[string]string, err error) {
 	// This folder's songs, and of each only where it is, its album and who leads it. (Every
 	// song of the whole library was read for it, in full and in title order: a second and
 	// a half of the database, in a library of a hundred thousand, at every pass of every
@@ -1182,7 +1207,26 @@ func (s *Service) folderPictures(ctx context.Context, folder model.MusicFolder, 
 		albums := topAlbums[filepath.Base(dir)]
 		return filepath.Dir(dir) == root && len(albums) == 1 && albums[album]
 	}
+	// A folder that could not be looked into (see scanFolder) says nothing about its
+	// pictures either: what its albums and artists show stays as it is. (Their songs were
+	// kept and their covers taken away, until the folder could be read again.)
+	notSeen := func(dir string) bool {
+		for _, u := range unread {
+			if dir == u || within(dir, u) {
+				return true
+			}
+		}
+		return false
+	}
 	for album, dirs := range albumDirs {
+		for dir := range dirs {
+			if notSeen(dir) {
+				albumArt[album] = store.MusicArtAsItIs
+			}
+		}
+		if albumArt[album] != "" {
+			continue
+		}
 		// Where the album's cover file is looked for.
 		var look []string
 		if len(dirs) == 1 {
@@ -1243,6 +1287,14 @@ func (s *Service) folderPictures(ctx context.Context, folder model.MusicFolder, 
 			continue
 		}
 		dir := filepath.Join(folder.Root, top)
+		if notSeen(dir) {
+			for artistID := range leaders[top] {
+				if artistArt[artistID] == "" {
+					artistArt[artistID] = store.MusicArtAsItIs
+				}
+			}
+			continue
+		}
 		for artistID := range leaders[top] {
 			if artistID == ArtistID(top) && plainSpelling(top) && !named[artistID] {
 				named[artistID] = true

@@ -553,6 +553,10 @@ func (s *Store) RefreshMusicCatalog(ctx context.Context, folderID int64, albumAr
 // each. The picture is the one of the music folder added first that has one, and a folder
 // takes away only what it gave (folder_art_from): each folder wrote its own over the
 // other's, and the cover, with the library's counter, changed at every pass.
+// MusicArtAsItIs, in place of a picture, says that the folder could not be looked into:
+// what the album or artist shows is left as it is.
+const MusicArtAsItIs = "?"
+
 func setFolderArt(ctx context.Context, tx *sql.Tx, folderID int64, albumArt, artistArt map[string]string) error {
 	for _, kind := range []struct {
 		table, own, elsewhere string
@@ -586,6 +590,7 @@ func setFolderArt(ctx context.Context, tx *sql.Tx, folderID int64, albumArt, art
 			}
 			want := kind.found[id]
 			switch {
+			case want == MusicArtAsItIs:
 			case want != "":
 				// A music folder added earlier gave one: it stays.
 				if from != 0 && from < folderID {
