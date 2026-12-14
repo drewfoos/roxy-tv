@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +22,7 @@ func TestOneCallerCannotHoldRequestsWithoutEnd(t *testing.T) {
 	old := maxUnderWay
 	maxUnderWay = 3
 	t.Cleanup(func() { maxUnderWay = old })
+	shortWaits(t)
 	u := newUnderWay()
 	release := make(chan struct{})
 	entered := make(chan struct{}, 16)
@@ -89,6 +91,7 @@ func TestTheRouterCountsSignedInRequests(t *testing.T) {
 	old := maxUnderWay
 	maxUnderWay = 0
 	t.Cleanup(func() { maxUnderWay = old })
+	shortWaits(t)
 	for _, p := range []string{"/v1/auth/me", "/v1/items", "/v1/stream/src1", "/v1/items/item1/images/poster"} {
 		if rec := w.do(http.MethodGet, p, bearer(w.aliceTok)); rec.Code != http.StatusTooManyRequests {
 			t.Errorf("GET %s with nothing allowed under way: %d, want 429", p, rec.Code)
@@ -113,6 +116,7 @@ func TestOneAccountCannotHoldRequestsOnManyDevices(t *testing.T) {
 	oldDevice, oldAccount := maxUnderWay, maxUnderWayAccount
 	maxUnderWay, maxUnderWayAccount = 3, 5
 	t.Cleanup(func() { maxUnderWay, maxUnderWayAccount = oldDevice, oldAccount })
+	shortWaits(t)
 	u := newUnderWay()
 	release := make(chan struct{})
 	entered := make(chan struct{}, 32)
@@ -206,4 +210,116 @@ func TestTheFenceIsReportedToTheAdmin(t *testing.T) {
 	if rec := w.do(http.MethodGet, "/v1/settings/transcoding", bearer(w.aliceTok)); rec.Code != 403 {
 		t.Errorf("somebody who is no admin: %d", rec.Code)
 	}
+}
+
+// shortWaits: a request at the limit is refused after a moment, not after seconds.
+func shortWaits(t *testing.T) {
+	old := underWayWait
+	underWayWait = 20 * time.Millisecond
+	t.Cleanup(func() { underWayWait = old })
+}
+
+// A request that finds its caller at the limit waits a moment for one of the caller's
+// others to end, and is refused only when none does. Refused at once, a page that asked
+// for more pictures than the limit at the same time (over HTTP/2) lost all of them past
+// the limit, though each before it was a few milliseconds' work.
+func TestARequestAtTheLimitWaitsForOneToEnd(t *testing.T) {
+	oldMax, oldWait, oldWaiting := maxUnderWay, underWayWait, maxWaitingUnderWay
+	maxUnderWay, underWayWait, maxWaitingUnderWay = 2, 5*time.Second, 2
+	t.Cleanup(func() { maxUnderWay, underWayWait, maxWaitingUnderWay = oldMax, oldWait, oldWaiting })
+	u := newUnderWay()
+	release := make(chan struct{}, 16)
+	entered := make(chan struct{}, 16)
+	h := u.middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		entered <- struct{}{}
+		<-release
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	phone := &model.Principal{UserID: "alice", DeviceID: "alice-phone"}
+	ask := func(ctx context.Context) chan int {
+		done := make(chan int, 1)
+		go func() {
+			r := httptest.NewRequest(http.MethodGet, "/v1/music/art/x", nil)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, r.WithContext(auth.WithPrincipal(ctx, phone)))
+			done <- rec.Code
+		}()
+		return done
+	}
+	waiters := func(n int) {
+		t.Helper()
+		for i := 0; i < 500; i++ {
+			u.mu.Lock()
+			got := u.waiting["device|alice-phone"]
+			u.mu.Unlock()
+			if got == n {
+				return
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+		t.Fatalf("not %d waiting", n)
+	}
+	first, second := ask(context.Background()), ask(context.Background())
+	<-entered
+	<-entered
+	// Two more wait; a third past them is refused at once (only so many wait).
+	third, fourth := ask(context.Background()), ask(context.Background())
+	waiters(2)
+	began := time.Now()
+	if code := <-ask(context.Background()); code != http.StatusTooManyRequests || time.Since(began) > time.Second {
+		t.Fatalf("a request past those that may wait: %d after %v, want 429 at once", code, time.Since(began))
+	}
+	// One of the first two ends: one of the waiting is let in (at once, not when its
+	// wait is over), the other waits on.
+	release <- struct{}{}
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("room was made and nobody waiting was let in")
+	}
+	waiters(1)
+	// The rest end; everybody was answered, and nobody is counted any more.
+	for i := 0; i < 3; i++ {
+		release <- struct{}{}
+	}
+	for i, done := range []chan int{first, second, third, fourth} {
+		select {
+		case code := <-done:
+			if code != http.StatusNoContent {
+				t.Errorf("request %d: %d, want 204", i+1, code)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("request %d was never answered", i+1)
+		}
+	}
+	if len(u.n) != 0 || len(u.waiting) != 0 {
+		t.Errorf("after they ended: under way %v, waiting %v", u.n, u.waiting)
+	}
+
+	// One that waits and whose asker leaves is let go at once.
+	for len(entered) > 0 {
+		<-entered // (the last of the four above said it was in, and nobody was listening)
+	}
+	a, b := ask(context.Background()), ask(context.Background())
+	<-entered
+	<-entered
+	ctx, leave := context.WithCancel(context.Background())
+	gone := ask(ctx)
+	waiters(1)
+	leave()
+	select {
+	case <-gone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("a waiting request whose asker left went on waiting")
+	}
+	// And one nobody makes room for is refused when its wait is over.
+	underWayWait = 30 * time.Millisecond
+	began = time.Now()
+	if code := <-ask(context.Background()); code != http.StatusTooManyRequests || time.Since(began) < 25*time.Millisecond {
+		t.Errorf("a request nobody made room for: %d after %v, want 429 after its wait", code, time.Since(began))
+	}
+	release <- struct{}{}
+	release <- struct{}{}
+	<-a
+	<-b
 }

@@ -255,7 +255,9 @@ most a request can cost. They have limits of their own, apart from the API's rat
   again from where it was);
 - one device has at most 64 requests under way at a time, whatever they are for, and
   one account at most 192 on all its devices together (by device alone it was no limit
-  for somebody with a password: every sign-in is a new device).
+  for somebody with a password: every sign-in is a new device). A request past that
+  waits up to two seconds for one to end before it is refused, and at most 256 of a
+  device's wait: what is bounded is the work under way, and a wait costs a goroutine.
 
 ## What a hostile file or request can cost
 

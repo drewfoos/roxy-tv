@@ -28,7 +28,9 @@ the Sonarr / Radarr webhooks all use this API.
 - A failure of the server's own is `500 {"error": "...", "ref": "<8 hex>"}`: the text names the
   reference and nothing of what failed, which is in the server's log under `ref=`.
 - A device with 64 requests already under way, or an account with 192 on all its devices,
-  gets `429` with `Retry-After` for the next.
+  has the next wait for one of them to end, up to two seconds (a page that asks for more
+  pictures than that at once loses none of them), and then gets `429` with `Retry-After`.
+  At most 256 of a device's requests wait; one more is `429` at once.
 
 - The token is an opaque 64-hex device token, stored hashed (SHA-256).
 - Send it as `Authorization: Bearer <token>`. Media URLs a player fetches on its own carry
