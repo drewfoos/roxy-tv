@@ -26,10 +26,15 @@ database, cache or monitoring service.
   is seen by the next read on any connection. They keep prepared statements of their
   own. The write-ahead log is emptied on purpose past 32 MB (the connection that writes
   is taken first, the log moved over while reads go on, and only then every reader
-  taken for the cut: reads are held for that last step alone); after the planner's
-  statistics are gathered each reader is closed and opened again (a connection reads
-  them once); when the store closes every reader is taken and closed before the
-  connection that writes, so SQLite removes the log with the last one.
+  taken for the cut: reads are held for that last step alone, and writes for one second
+  at most when a read does not end in it). **32 MB is where the emptying begins, not a
+  ceiling**: while a read that does not end keeps the log from being emptied it grows,
+  the emptying is tried again later and later (up to five minutes apart), and the
+  server's log says so. After the planner's statistics are gathered the readers'
+  connections are told they are old and none is used for another statement (a
+  connection reads the statistics once; `dbwatch.Age`: nothing is waited for or held);
+  when the store closes every reader is taken and closed before the connection that
+  writes, so SQLite removes the log with the last one.
 - **Who a token is, is remembered** (`auth/who.go`): the device, its user, the profile a
   request names, and the user behind a media token or the media cookie, for ten seconds
   and only while nothing they were read from has changed. The store counts every write
@@ -54,10 +59,22 @@ database, cache or monitoring service.
   writing, the file copied byte for byte to `<file>.before-<number of the first
   migration>` beside it. **If a migration fails the copy is put back and the start is
   refused with the reason**: the database is exactly what it was before that start,
-  and yesterday's build runs on it. Never over a write-ahead log that could not be
-  removed (then nothing is touched, and the refusal says where the copy is). The last
-  two copies are kept. A new database is not copied; a start that cannot make the copy
-  (no room) migrates without one and says so in the log.
+  and yesterday's build runs on it. Never while something else has the database open,
+  or over a write-ahead log that could not be retired (then nothing is touched, and the
+  refusal says where the copy is). The last two copies are kept. A new database is not
+  copied. **A start that cannot make the copy does not migrate** (no room, a folder the
+  disk will not make safe): what keeps a copy from being made is what makes a migration
+  fail half-way. `ROXY_MIGRATE_WITHOUT_COPY=1` is the owner's word to go on without.
+- **An upgrade that is stopped with no error** (the power goes, the process is killed)
+  has its first migrations in. A start that begins an upgrade therefore writes a note
+  beside the database (`<file>.upgrading`) naming the copy from before it, and takes
+  the note away when the upgrade is done. A start that finds the note goes on with the
+  upgrade and keeps that first copy as it is: it copies the database as it found it
+  under another name (`<file>.resuming`), puts THAT back if a migration fails (of the
+  first copy it cannot know that nothing was written since: an older build may have
+  run in between), and says in the log and in its refusal where the copy from before
+  the upgrade is. However often an upgrade is stopped, the copy kept when it is done is
+  the one from before it began.
 - **A look at the database's health, when a person asks for one** (`store/doctor.go`,
   `Store.Examine`): SQLite's own check of its pages (`quick_check`, or
   `integrity_check` when every index is to be read against its table), the rows that
@@ -196,6 +213,18 @@ database, cache or monitoring service.
   or applied by a tool.
 - **A migration changes `schema.sql` in the same commit**: the test names the first
   line that differs and the command that writes the file again.
+- **Rows are read through `each`, `all` and `one`, which close them whatever the row
+  function does.** A panic in a row function used to leave the rows open and with them
+  their connection: with one connection, every request after it waiting for ever (the
+  server recovers a request's panic and goes on). `one` reads as rows too, not through
+  the database's "one row", which is only closed by being scanned.
+- **A view only reads, and the store holds it to that**: a statement that is not a read
+  (`readsOnly`, or one of the PRAGMAs that only look) is refused inside `s.view`, with
+  one connection as with readers. Without that, the one connection let a write inside a
+  view through.
+- **A kept statement is held while it is run** (`take` / `release` in `prepared.go`,
+  done by the three statement functions): it is never closed under a run, only when its
+  last run lets it go.
 - **No write holds the database for long.** A change to many rows that can be worked out
   again from what it reads goes in pieces of a few hundred rows, each a write of its own
   (`RefreshMusicCatalog`); what it has to read first, it reads before its transaction
@@ -621,6 +650,69 @@ server), and the time to write it once an upgrade.
   before it opens its store.
 - The baseline figures of the study are in `docs/research/database-2026-12/PROPOSAL.md`,
   section 5.
+
+## The review of 2026-12-14
+
+An outside review of stages 5 to 9 (31 points) was gone through point by point, each
+checked against the code before anything was changed. What was real and is changed
+(each with a test seen failing without it):
+
+- **The doctor took a database in use for one that stands alone** when its log was
+  empty, which it also is right after a running server has emptied it: the look then
+  read, without locks, a file the server went on changing. It goes by whether a log or
+  its index is there at all.
+- **A kept statement could be closed between being looked up and being run** (it had
+  made room for another): the run failed with "statement is closed". Statements are
+  held while they are run.
+- **A start that could not copy the database migrated it anyway.** It is refused now,
+  unless the owner says otherwise (above).
+- **An upgrade stopped by a kill or a power cut** made the next start take the
+  half-upgraded database for the one to keep. The note of an upgrade under way (above).
+- **Rows left open when a row function panicked**, in `each`, `all` and `one`.
+- A statement that could not be prepared was never tried again; it is tried three times.
+- The checks of the doctor each saw the database at their own moment; they see one.
+- An error from making a folder safe on the disk was thrown away; it fails the copy now
+  (a file system with no such thing to offer is still not an error).
+- The log's emptying held every write for up to three seconds at every look while a
+  read that does not end kept it from succeeding: one second, and tried again later
+  and later.
+- New statistics took every reader at once, which could run out of time and held other
+  reads back: connections are told they are old instead.
+- Putting a copy back removed the log's files by hand: SQLite retires the log itself
+  now, which it only does when nothing else has the database open.
+- A view could write on the one connection. Old stop marks of music players stayed
+  until another player stopped. A list of which only some entries were texts was read
+  with gaps. A number too large for a 32-bit int would have been cut to another.
+- The lint of statement text had ways round it that were not a call inside a function
+  (a method taken as a value, another name for `SQL`, a pointer conversion, a function
+  over any kind of string, a conversion outside any function, `unsafe` and `reflect`):
+  each is found now, and the lint is tested on each written out.
+- The doctor says what it did not look at (the rest of an archive, a check that cannot
+  be made read-only, a database of another build) beside "nothing is wrong", and does
+  not unpack an archive there is no room for.
+
+What was looked at and left, with the reason:
+
+- *Requests of several statements may see different moments* (with readers): they could
+  before, with one connection (other requests' statements ran between two of one
+  request's). Each new statement sees every write committed before it, so a later read
+  is never older than an earlier one. The one place where the order matters, a list
+  and the library's counters, reads the counters first and says why (`musicVersion`).
+- *The window between a change to a sign-in and the counter moving*: the counter moves
+  after the commit and before the change's caller is answered; an answer read before
+  the commit is kept under the old count and never used. Tested under load with four
+  readers for a disabled account, a role, a device, a profile and a password
+  (`TestWhatEndsASignInHoldsUnderLoadWithReaders`).
+- *"Last seen" bookkeeping under concurrent requests*: one mutex around the look and the
+  note; two requests at once write once.
+- *A report with the number of one already taken is taken again*: it is the same news,
+  and a stop wins a tie.
+- *A flag that holds a 2 is false, a text that is no time is no time*: as the store has
+  always read them, and tested; one bad value should not make a page unreadable.
+- *The unused search index stays in the schema*: an older build put back on this
+  database still writes to it (migration 0044 says so).
+- *Missing or unknown migrations are not "wrong"*: an older database is what a backup
+  is. The doctor now says whose build the database is, apart from its health.
 
 ## What not to do
 
