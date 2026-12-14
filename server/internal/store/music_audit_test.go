@@ -53,8 +53,13 @@ func TestMusicRadioRowsSaysWhenTheReadWasCutShort(t *testing.T) {
 	if err != nil || len(whole) != 1500 || credits(whole) != 30000 {
 		t.Fatalf("the whole pool: %d songs, %d credits, %v", len(whole), credits(whole), err)
 	}
-	// The same read, given up at every point along its way.
-	for i := 0; i <= 120; i++ {
+	// The same read, given up at every point along its way (at every eighth under the
+	// race detector, where each read takes fifty times as long: 83 s of the suite).
+	step := 1
+	if underRace {
+		step = 8
+	}
+	for i := 0; i <= 120; i += step {
 		c, cancel := context.WithTimeout(ctx, took*time.Duration(i)/100)
 		rows, err := st.MusicRadioRows(c)
 		cancel()

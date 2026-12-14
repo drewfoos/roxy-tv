@@ -32,9 +32,12 @@ jobs:
           set -o pipefail
           go test -race ./... 2>&1 | tee "$RUNNER_TEMP/test.log"
       # The failing lines as annotations: the public API serves those without a login,
-      # unlike the job's log (so they can be read where there is no GitHub token).
+      # unlike the job's log (so they can be read where there is no GitHub token). When a
+      # package ran out of time, the test it was in is named too ("running tests:" and
+      # the line after it): a suite that grew too slow and a test that hangs look the
+      # same without it.
       - if: failure()
-        run: grep -E -- '--- FAIL|_test\.go:[0-9]+:|DATA RACE|^panic:|^FAIL' "$RUNNER_TEMP/test.log" | head -40 | sed 's/^/::error::/'
+        run: grep -E -- '--- FAIL|_test\.go:[0-9]+:|DATA RACE|^panic:|^FAIL|running tests:|^[[:space:]]+Test[A-Za-z0-9_/]+ \([0-9]' "$RUNNER_TEMP/test.log" | head -40 | sed 's/^/::error::/'
       - run: CGO_ENABLED=0 go build -trimpath -o /tmp/roxy ./cmd/roxy
 
   integration:

@@ -111,10 +111,8 @@ func TestPlannerStatisticsAreGathered(t *testing.T) {
 			}
 		}
 	}
-	st, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// (Made here, through the migrations: a copy would bring its note with it.)
+	st := newDatabase(t, path)
 	if st.StatisticsAt().IsZero() {
 		t.Fatal("a new database's statistics are not noted as gathered")
 	}
@@ -132,7 +130,7 @@ func TestPlannerStatisticsAreGathered(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	st, err = Open(path)
+	st, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,10 +205,9 @@ func TestPlannerStatisticsAtAStart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "roxy.db")
 	reopen := func(change func(st *Store)) time.Time {
 		t.Helper()
-		st, err := Open(path)
-		if err != nil {
-			t.Fatal(err)
-		}
+		// (The first of these makes the database here, through the migrations: a copy
+		// would bring the note of its own gathering with it.)
+		st := newDatabase(t, path)
 		at := st.StatisticsAt()
 		if change != nil {
 			change(st)
