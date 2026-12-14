@@ -44,60 +44,66 @@ func sortTitleArg(p *string) string {
 // UpdateItemMetadata applies provider metadata and stamps metadata_refreshed_at. A new
 // rating brings its own count (or none): a count is never left over from another rating.
 func (s *Store) UpdateItemMetadata(ctx context.Context, id string, m ItemMetadata) error {
-	var genres, advisories sql.NullString
-	if len(m.Genres) > 0 {
-		b, _ := json.Marshal(m.Genres)
-		genres = nullStr(string(b))
-	}
-	if len(m.Advisories) > 0 {
-		b, _ := json.Marshal(m.Advisories)
-		advisories = nullStr(string(b))
-	}
-	now := Now()
-	_, err := execSQL(ctx, s.db, `UPDATE items SET
-		title = COALESCE(?, title), sort_title = CASE WHEN ? THEN NULLIF(?, '') ELSE sort_title END, year = COALESCE(?, year), overview = COALESCE(?, overview), tagline = COALESCE(?, tagline),
-		genres = COALESCE(?, genres), community_rating = COALESCE(?, community_rating), rating_count = CASE WHEN ? IS NULL THEN rating_count ELSE ? END, official_rating = COALESCE(?, official_rating),
-		premiere_date = COALESCE(?, premiere_date), status = COALESCE(?, status), studio = COALESCE(?, studio),
-		season_count = COALESCE(?, season_count), advisories = COALESCE(?, advisories), metadata_refreshed_at = ?, date_modified = ? WHERE id = ?`,
-		nullStr(m.Title), m.SortTitle != nil, sortTitleArg(m.SortTitle), intPtrNull(m.Year), nullStr(m.Overview), nullStr(m.Tagline), genres, nullFloat(m.CommunityRating), nullFloat(m.CommunityRating), nullInt(m.RatingCount),
-		nullStr(m.OfficialRating), nullStr(m.Premiered), nullStr(m.Status), nullStr(m.Studio), nullInt(m.SeasonCount), advisories, now, now, id)
-	if err != nil {
-		return err
-	}
-	for p, v := range m.ProviderIDs {
-		if v == "" {
-			continue
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		var genres, advisories sql.NullString
+		if len(m.Genres) > 0 {
+			b, _ := json.Marshal(m.Genres)
+			genres = nullStr(string(b))
 		}
-		if _, err := execSQL(ctx, s.db, `INSERT INTO item_provider_ids (item_id, provider, value) VALUES (?,?,?)
-			ON CONFLICT(item_id, provider) DO UPDATE SET value = excluded.value`, id, p, v); err != nil {
+		if len(m.Advisories) > 0 {
+			b, _ := json.Marshal(m.Advisories)
+			advisories = nullStr(string(b))
+		}
+		now := Now()
+		_, err := execSQL(ctx, tx, `UPDATE items SET
+			title = COALESCE(?, title), sort_title = CASE WHEN ? THEN NULLIF(?, '') ELSE sort_title END, year = COALESCE(?, year), overview = COALESCE(?, overview), tagline = COALESCE(?, tagline),
+			genres = COALESCE(?, genres), community_rating = COALESCE(?, community_rating), rating_count = CASE WHEN ? IS NULL THEN rating_count ELSE ? END, official_rating = COALESCE(?, official_rating),
+			premiere_date = COALESCE(?, premiere_date), status = COALESCE(?, status), studio = COALESCE(?, studio),
+			season_count = COALESCE(?, season_count), advisories = COALESCE(?, advisories), metadata_refreshed_at = ?, date_modified = ? WHERE id = ?`,
+			nullStr(m.Title), m.SortTitle != nil, sortTitleArg(m.SortTitle), intPtrNull(m.Year), nullStr(m.Overview), nullStr(m.Tagline), genres, nullFloat(m.CommunityRating), nullFloat(m.CommunityRating), nullInt(m.RatingCount),
+			nullStr(m.OfficialRating), nullStr(m.Premiered), nullStr(m.Status), nullStr(m.Studio), nullInt(m.SeasonCount), advisories, now, now, id)
+		if err != nil {
 			return err
 		}
-	}
-	return nil
+		for p, v := range m.ProviderIDs {
+			if v == "" {
+				continue
+			}
+			if _, err := execSQL(ctx, tx, `INSERT INTO item_provider_ids (item_id, provider, value) VALUES (?,?,?)
+				ON CONFLICT(item_id, provider) DO UPDATE SET value = excluded.value`, id, p, v); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // SetProviderIDs upserts an item's provider ids; empty values are skipped.
 func (s *Store) SetProviderIDs(ctx context.Context, itemID string, ids map[string]string) error {
-	for p, v := range ids {
-		if v == "" {
-			continue
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		for p, v := range ids {
+			if v == "" {
+				continue
+			}
+			if _, err := execSQL(ctx, tx, `INSERT INTO item_provider_ids (item_id, provider, value) VALUES (?,?,?)
+				ON CONFLICT(item_id, provider) DO UPDATE SET value = excluded.value`, itemID, p, v); err != nil {
+				return err
+			}
 		}
-		if _, err := execSQL(ctx, s.db, `INSERT INTO item_provider_ids (item_id, provider, value) VALUES (?,?,?)
-			ON CONFLICT(item_id, provider) DO UPDATE SET value = excluded.value`, itemID, p, v); err != nil {
-			return err
-		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // DeleteProviderIDs removes the named provider ids from an item.
 func (s *Store) DeleteProviderIDs(ctx context.Context, itemID string, providers ...string) error {
-	for _, p := range providers {
-		if _, err := execSQL(ctx, s.db, `DELETE FROM item_provider_ids WHERE item_id = ? AND provider = ?`, itemID, p); err != nil {
-			return err
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		for _, p := range providers {
+			if _, err := execSQL(ctx, tx, `DELETE FROM item_provider_ids WHERE item_id = ? AND provider = ?`, itemID, p); err != nil {
+				return err
+			}
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // ProviderID is one provider id of an item ("" when it has none).

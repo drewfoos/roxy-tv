@@ -108,21 +108,23 @@ func insertProfile(ctx context.Context, tx *sql.Tx, userID, name, avatarURL, ava
 // current one, "-" clears it.
 func (s *Store) UpdateProfile(ctx context.Context, id, name, avatarURL, avatarName string) error {
 	defer s.signInsChanged()
-	if name != "" {
-		if _, err := execSQL(ctx, s.db, `UPDATE profiles SET name = ? WHERE id = ?`, name, id); err != nil {
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if name != "" {
+			if _, err := execSQL(ctx, tx, `UPDATE profiles SET name = ? WHERE id = ?`, name, id); err != nil {
+				return err
+			}
+		}
+		switch avatarURL {
+		case "":
+		case "-":
+			_, err := execSQL(ctx, tx, `UPDATE profiles SET avatar_url = NULL, avatar_path = NULL, avatar_name = NULL WHERE id = ?`, id)
+			return err
+		default:
+			_, err := execSQL(ctx, tx, `UPDATE profiles SET avatar_url = ?, avatar_name = ?, avatar_path = NULL WHERE id = ?`, avatarURL, nullStr(avatarName), id)
 			return err
 		}
-	}
-	switch avatarURL {
-	case "":
-	case "-":
-		_, err := execSQL(ctx, s.db, `UPDATE profiles SET avatar_url = NULL, avatar_path = NULL, avatar_name = NULL WHERE id = ?`, id)
-		return err
-	default:
-		_, err := execSQL(ctx, s.db, `UPDATE profiles SET avatar_url = ?, avatar_name = ?, avatar_path = NULL WHERE id = ?`, avatarURL, nullStr(avatarName), id)
-		return err
-	}
-	return nil
+		return nil
+	})
 }
 
 // SetProfileAvatarPath records the cached file for the profile's picture, only if url is

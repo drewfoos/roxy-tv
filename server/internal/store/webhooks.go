@@ -1,8 +1,9 @@
 package store
 
 import (
-	"errors"
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -19,16 +20,18 @@ type WebhookEvent struct {
 }
 
 func (s *Store) AddWebhookEvent(ctx context.Context, e WebhookEvent) error {
-	_, err := execSQL(ctx, s.db, `INSERT INTO webhook_events (at, source, event_type, title, path, result) VALUES (?,?,?,?,?,?)`,
-		Now(), e.Source, e.EventType, e.Title, e.Path, e.Result)
-	if err != nil {
-		return err
-	}
-	// Keep the table small: the last 500 are plenty for debugging a deploy.
-	if _, err := execSQL(ctx, s.db, `DELETE FROM webhook_events WHERE id NOT IN (SELECT id FROM webhook_events ORDER BY id DESC LIMIT 500)`); err != nil {
-		return fmt.Errorf("the event is written down, the older ones could not be cleared: %w", err)
-	}
-	return nil
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		_, err := execSQL(ctx, tx, `INSERT INTO webhook_events (at, source, event_type, title, path, result) VALUES (?,?,?,?,?,?)`,
+			Now(), e.Source, e.EventType, e.Title, e.Path, e.Result)
+		if err != nil {
+			return err
+		}
+		// Keep the table small: the last 500 are plenty for debugging a deploy.
+		if _, err := execSQL(ctx, tx, `DELETE FROM webhook_events WHERE id NOT IN (SELECT id FROM webhook_events ORDER BY id DESC LIMIT 500)`); err != nil {
+			return fmt.Errorf("the event is written down, the older ones could not be cleared: %w", err)
+		}
+		return nil
+	})
 }
 
 func (s *Store) ListWebhookEvents(ctx context.Context, limit int) ([]WebhookEvent, error) {

@@ -28,6 +28,9 @@ func itemColsFor(alias SQL) SQL {
 	return joinSQL(q, ", ")
 }
 
+// itemRow is scanItem as all and one take it: an item of the itemCols columns.
+func itemRow(r row) (*model.Item, error) { return scanItem(r) }
+
 // scanItem reads one item row; extra receives any columns selected after itemCols.
 func scanItem(sc interface{ Scan(...any) error }, extra ...any) (*model.Item, error) {
 	var it model.Item
@@ -385,55 +388,60 @@ func (s *Store) ListItems(ctx context.Context, q ItemQuery) ([]model.Item, int, 
 // provider still (its air date too), as a newly added episode; the next metadata pass
 // fills it again.
 func (s *Store) UpsertItem(ctx context.Context, it *model.Item) error {
-	now := Now()
-	existing, err := s.GetItemByGUID(ctx, it.GUID)
-	if err != nil {
-		return err
-	}
-	if existing != nil {
-		it.ID = existing.ID
-		it.DateCreated = existing.DateCreated
-		if existing.IsVirtual && !it.IsVirtual {
-			if _, err := execSQL(ctx, s.db, `UPDATE items SET metadata_refreshed_at = NULL, overview = NULL, premiere_date = NULL, date_created = ? WHERE id = ?`, now, it.ID); err != nil {
-				return err
-			}
-			if _, err := execSQL(ctx, s.db, `DELETE FROM item_images WHERE item_id = ? AND type = 'thumb' AND locked = 0`, it.ID); err != nil {
-				return err
-			}
-			it.DateCreated = ParseTime(now)
-		}
-		_, err = execSQL(ctx, s.db, `UPDATE items SET library_id=?, type=?, parent_id=?,
-			title = CASE WHEN metadata_refreshed_at IS NULL THEN ? ELSE title END,
-			sort_title = COALESCE(?, sort_title),
-			year = CASE WHEN metadata_refreshed_at IS NULL THEN ? ELSE COALESCE(year, ?) END,
-			overview = COALESCE(overview, ?),
-			index_aired=?, season_aired=?, index_absolute=?, index_aired_end=?, runtime_ms=COALESCE(?, runtime_ms), is_virtual=?,
-			extra_type=COALESCE(?, extra_type), date_modified=? WHERE id=?`,
-			it.LibraryID, it.Type, strPtrNull(it.ParentID), it.Title, nullStr(it.SortTitle), intPtrNull(it.Year), intPtrNull(it.Year), nullStr(it.Overview),
-			intPtrNull(it.IndexAired), intPtrNull(it.SeasonAired), intPtrNull(it.IndexAbsolute), intPtrNull(it.IndexAiredEnd), int64PtrNull(it.RuntimeMs), boolInt(it.IsVirtual),
-			nullStr(it.ExtraType), now, it.ID)
-	} else {
-		if it.ID == "" {
-			return errors.New("UpsertItem: new item needs an ID")
-		}
-		it.DateCreated = ParseTime(now)
-		_, err = execSQL(ctx, s.db, `INSERT INTO items (id, guid, library_id, type, parent_id, title, sort_title, year, overview,
-			index_aired, season_aired, index_absolute, index_aired_end, runtime_ms, is_virtual, extra_type, date_created, date_modified) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			it.ID, it.GUID, it.LibraryID, it.Type, strPtrNull(it.ParentID), it.Title, nullStr(it.SortTitle), intPtrNull(it.Year), nullStr(it.Overview),
-			intPtrNull(it.IndexAired), intPtrNull(it.SeasonAired), intPtrNull(it.IndexAbsolute), intPtrNull(it.IndexAiredEnd), int64PtrNull(it.RuntimeMs), boolInt(it.IsVirtual),
-			nullStr(it.ExtraType), now, now)
-	}
-	if err != nil {
-		return err
-	}
-	it.DateModified = ParseTime(now)
-	for p, v := range it.ProviderIDs {
-		if _, err := execSQL(ctx, s.db, `INSERT INTO item_provider_ids (item_id, provider, value) VALUES (?,?,?)
-			ON CONFLICT(item_id, provider) DO UPDATE SET value = excluded.value`, it.ID, p, v); err != nil {
+	// An item and its provider ids are saved together or not at all: they were up to
+	// five writes of their own, and a save cut short between them left an item without
+	// the ids it is found by.
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		now := Now()
+		existing, found, err := one(ctx, tx, itemRow, `SELECT `+itemCols+` FROM items WHERE guid = ?`, it.GUID)
+		if err != nil {
 			return err
 		}
-	}
-	return nil
+		if found {
+			it.ID = existing.ID
+			it.DateCreated = existing.DateCreated
+			if existing.IsVirtual && !it.IsVirtual {
+				if _, err := execSQL(ctx, tx, `UPDATE items SET metadata_refreshed_at = NULL, overview = NULL, premiere_date = NULL, date_created = ? WHERE id = ?`, now, it.ID); err != nil {
+					return err
+				}
+				if _, err := execSQL(ctx, tx, `DELETE FROM item_images WHERE item_id = ? AND type = 'thumb' AND locked = 0`, it.ID); err != nil {
+					return err
+				}
+				it.DateCreated = ParseTime(now)
+			}
+			_, err = execSQL(ctx, tx, `UPDATE items SET library_id=?, type=?, parent_id=?,
+				title = CASE WHEN metadata_refreshed_at IS NULL THEN ? ELSE title END,
+				sort_title = COALESCE(?, sort_title),
+				year = CASE WHEN metadata_refreshed_at IS NULL THEN ? ELSE COALESCE(year, ?) END,
+				overview = COALESCE(overview, ?),
+				index_aired=?, season_aired=?, index_absolute=?, index_aired_end=?, runtime_ms=COALESCE(?, runtime_ms), is_virtual=?,
+				extra_type=COALESCE(?, extra_type), date_modified=? WHERE id=?`,
+				it.LibraryID, it.Type, strPtrNull(it.ParentID), it.Title, nullStr(it.SortTitle), intPtrNull(it.Year), intPtrNull(it.Year), nullStr(it.Overview),
+				intPtrNull(it.IndexAired), intPtrNull(it.SeasonAired), intPtrNull(it.IndexAbsolute), intPtrNull(it.IndexAiredEnd), int64PtrNull(it.RuntimeMs), boolInt(it.IsVirtual),
+				nullStr(it.ExtraType), now, it.ID)
+		} else {
+			if it.ID == "" {
+				return errors.New("UpsertItem: new item needs an ID")
+			}
+			it.DateCreated = ParseTime(now)
+			_, err = execSQL(ctx, tx, `INSERT INTO items (id, guid, library_id, type, parent_id, title, sort_title, year, overview,
+				index_aired, season_aired, index_absolute, index_aired_end, runtime_ms, is_virtual, extra_type, date_created, date_modified) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+				it.ID, it.GUID, it.LibraryID, it.Type, strPtrNull(it.ParentID), it.Title, nullStr(it.SortTitle), intPtrNull(it.Year), nullStr(it.Overview),
+				intPtrNull(it.IndexAired), intPtrNull(it.SeasonAired), intPtrNull(it.IndexAbsolute), intPtrNull(it.IndexAiredEnd), int64PtrNull(it.RuntimeMs), boolInt(it.IsVirtual),
+				nullStr(it.ExtraType), now, now)
+		}
+		if err != nil {
+			return err
+		}
+		it.DateModified = ParseTime(now)
+		for p, v := range it.ProviderIDs {
+			if _, err := execSQL(ctx, tx, `INSERT INTO item_provider_ids (item_id, provider, value) VALUES (?,?,?)
+				ON CONFLICT(item_id, provider) DO UPDATE SET value = excluded.value`, it.ID, p, v); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // EnsureVirtualItem inserts a placeholder item unless an item with the same GUID already
@@ -636,25 +644,29 @@ func (s *Store) SetSpecialPlacement(ctx context.Context, id string, beforeSeason
 // to "Episode N", overview/air date/thumb dropped) so a corrected provider can refill
 // them. Used on forced refresh when a season's earlier data is known to be wrong.
 func (s *Store) ResetEpisodeMetadata(ctx context.Context, seasonID string) error {
-	if _, err := execSQL(ctx, s.db, `UPDATE items SET title = 'Episode ' || COALESCE(index_aired, index_absolute, 0), overview = NULL,
-		premiere_date = NULL, metadata_refreshed_at = NULL WHERE parent_id = ? AND type = 'episode'`, seasonID); err != nil {
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if _, err := execSQL(ctx, tx, `UPDATE items SET title = 'Episode ' || COALESCE(index_aired, index_absolute, 0), overview = NULL,
+			premiere_date = NULL, metadata_refreshed_at = NULL WHERE parent_id = ? AND type = 'episode'`, seasonID); err != nil {
+			return err
+		}
+		_, err := execSQL(ctx, tx, `DELETE FROM item_images WHERE type = 'thumb' AND item_id IN (SELECT id FROM items WHERE parent_id = ? AND type = 'episode')`, seasonID)
 		return err
-	}
-	_, err := execSQL(ctx, s.db, `DELETE FROM item_images WHERE type = 'thumb' AND item_id IN (SELECT id FROM items WHERE parent_id = ? AND type = 'episode')`, seasonID)
-	return err
+	})
 }
 
 // ResetEpisodeToFile puts an episode back on what its file says: the file's title, no
 // provider overview, air date or still (frame grabs and artwork next to the media stay).
 // Used when an earlier lookup gave it another episode's data.
 func (s *Store) ResetEpisodeToFile(ctx context.Context, id, title string) error {
-	now := Now()
-	if _, err := execSQL(ctx, s.db, `UPDATE items SET title = ?, overview = NULL, premiere_date = NULL, metadata_refreshed_at = ?, date_modified = ?
-		WHERE id = ? AND type = 'episode'`, title, now, now, id); err != nil {
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		now := Now()
+		if _, err := execSQL(ctx, tx, `UPDATE items SET title = ?, overview = NULL, premiere_date = NULL, metadata_refreshed_at = ?, date_modified = ?
+			WHERE id = ? AND type = 'episode'`, title, now, now, id); err != nil {
+			return err
+		}
+		_, err := execSQL(ctx, tx, `DELETE FROM item_images WHERE item_id = ? AND type = 'thumb' AND locked = 0 AND source_url LIKE 'http%'`, id)
 		return err
-	}
-	_, err := execSQL(ctx, s.db, `DELETE FROM item_images WHERE item_id = ? AND type = 'thumb' AND locked = 0 AND source_url LIKE 'http%'`, id)
-	return err
+	})
 }
 
 func (s *Store) DeleteItem(ctx context.Context, id string) error {
