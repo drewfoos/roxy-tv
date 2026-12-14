@@ -49,6 +49,20 @@ database, cache or monitoring service.
   start, each one's hash pinned in `migrations.lock` (a shipped migration is never
   edited); `-- roxy:vacuum` marks one that frees space. An upgrade from a real old
   release and a restore drill are tested.
+- **A start that has migrations to apply copies the database first**
+  (`store/premigrate.go`): the log emptied into the file, the database held for
+  writing, the file copied byte for byte to `<file>.before-<number of the first
+  migration>` beside it. **If a migration fails the copy is put back and the start is
+  refused with the reason**: the database is exactly what it was before that start,
+  and yesterday's build runs on it. Never over a write-ahead log that could not be
+  removed (then nothing is touched, and the refusal says where the copy is). The last
+  two copies are kept. A new database is not copied; a start that cannot make the copy
+  (no room) migrates without one and says so in the log.
+- **The whole schema is one file**, `store/schema.sql`: what the migrations together
+  leave, written by a test (`ROXY_WRITE_SCHEMA=1 go test ./internal/store -run
+  TestTheSchemaFileIsWhatTheMigrationsMake`) and held to them by the same test. Nothing
+  makes a database from it; the program carries it to tell whether a database's schema
+  is the one it expects.
 - **Every statement and transaction is timed** where it passes the driver, by a wrapper
   around the driver (`server/internal/dbwatch`; the store opens its connections through
   it in `store.Open`). No place that makes a statement had to change, and a prepared
@@ -160,6 +174,14 @@ database, cache or monitoring service.
   reader (the log's emptying, the statistics, the closing) holds no reader while it
   waits for something else: closing a kept statement with the readers held hung the
   suite once (a run of it waits for a reader, the close waits for the run).
+- **A migration that drops a table or a column, or deletes or rewrites rows with no
+  `WHERE` of its own, says why** on a line of its own: `-- roxy:destructive: <why it is
+  right to lose this>`. `TestDestructiveMigrationsSayWhy` fails a new migration that
+  does not (a `WHERE` inside brackets is a sub-question's, not the statement's). The
+  four shipped before the rule are logged by the test. Nothing destructive is generated
+  or applied by a tool.
+- **A migration changes `schema.sql` in the same commit**: the test names the first
+  line that differs and the command that writes the file again.
 - **No write holds the database for long.** A change to many rows that can be worked out
   again from what it reads goes in pieces of a few hundred rows, each a write of its own
   (`RefreshMusicCatalog`); what it has to read first, it reads before its transaction
@@ -186,7 +208,7 @@ ones above it are in.**
 | 5 | Statements kept prepared | done 2026-12-14 (below) |
 | 6 | Bounded writes | done 2026-12-14 (below) |
 | 7 | One writer and four read-only connections | in, behind `ROXY_DB_READERS`, off by default (below) |
-| 8 | Migrations the server can undo by itself | not started |
+| 8 | Migrations the server can undo by itself | done 2026-12-14 (below) |
 | 9 | Integrity diagnostics, and a doctor command to consider | not started |
 
 ### Stage 2, as done
@@ -486,7 +508,30 @@ Measured under a mixed load at 100,000 songs: reads p95 381 to 73 ms, writes p95
   six months later without saying why); then a week on a real server with the Database
   page watched.
 
-### Stage 8: migrations the server can undo by itself
+### Stage 8, as done
+
+- **The copy and the way back** are in "How it works today". Tested on real upgrades
+  (`store/premigrate_test.go`): an upgrade of two migrations whose second fails leaves
+  the database's file with the checksum it had before the start, no log beside it, the
+  copy kept, the older build opening it with the owner's rows and a clean integrity
+  check, the same start failing the same way again, and the upgrade going through once
+  the migration is right; a copy is made before the first migration of a start and at
+  no other time, and the last two are kept; a server stopped hard has its last writes
+  in the log, and the copy holds them; a copy that cannot be made does not stop the
+  start; nothing is put back over a log that would not go.
+- **Why the file and not `VACUUM INTO`**: that writes the database out anew, and
+  "exactly what it was" is the point (a rebuilt file may also number rows afresh).
+- `store/schema.sql`: 673 lines, 100 objects. A database upgraded from migration 0036
+  has the schema of one made today (a test), and so has the owner's, which came from
+  0001 over months (checked on a copy).
+- The destructive check found, in the sixty shipped: three dropped tables
+  (0007, 0019, 0021) and two rewrites of every row (0021, and a counter's trigger in
+  0060). They stand as they are.
+
+What a copy costs: the database's size on disk, twice (109 MB each on the owner's
+server), and the time to write it once an upgrade.
+
+#### Stage 8 as planned: migrations the server can undo by itself
 
 - **A copy before migrating, made by the server**: when a start finds migrations to
   apply, empty the log, copy the database file, migrate, and on failure put the copy back
