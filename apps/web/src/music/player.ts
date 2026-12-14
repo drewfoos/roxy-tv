@@ -6,7 +6,7 @@ import { session } from '../api/session'
 import { connection } from '../api/connection'
 import { Engine, type EngineEvent, type EngineTrack } from './engine'
 import { musicPrefs } from './prefs'
-import { append, emptyQueue, heardEnough, insertNext, moveItem, nextIndex, previousIndex, removeAt, replaceTrack, setShuffle, startQueue, type Queue, type Repeat } from './queue'
+import { append, asEntries, emptyQueue, entered, heardEnough, insertNext, moveItem, nextIndex, previousIndex, removeAt, setShuffle, startQueue, type Queue, type Repeat } from './queue'
 import { makePresence } from './presence'
 import { chooseStream, inAlbumRun, levelGain, runsOn, type Stream } from './stream'
 
@@ -551,11 +551,6 @@ export const player = {
     engine.setVolume(state.volume, state.muted)
     save()
   },
-  /** A song's favourite mark changed (here or on a page): the queue shows it too. */
-  updateTrack(track: MusicTrack) {
-    const queue = replaceTrack(state.queue, track)
-    if (queue !== state.queue) set({ queue })
-  },
   dismissError() {
     if (state.error) set({ error: null })
   },
@@ -1006,7 +1001,7 @@ async function restore(key: string, again = 0): Promise<void> {
   // that was in it twice in it twice, a song that is gone left out.
   const byId = new Map(found.map((t) => [t.id, t]))
   const inOrder = (ids: string[]) => ids.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []))
-  const tracks = inOrder(saved.ids)
+  const tracks = entered(inOrder(saved.ids))
   // Something was started while the saved queue was being read: that wins.
   if (currentTrack() || storageKey() !== key || !tracks.length) return settled()
   const wanted = saved.ids[saved.index]
@@ -1017,8 +1012,7 @@ async function restore(key: string, again = 0): Promise<void> {
   // The order from before shuffle: the same songs (the ones that are still there).
   let unshuffled: MusicTrack[] | null = null
   if (saved.shuffle && saved.unshuffled) {
-    const order = inOrder(saved.unshuffled)
-    if (order.length === tracks.length) unshuffled = order
+    unshuffled = asEntries(tracks, inOrder(saved.unshuffled)) // (the same entries, in the order from before)
   }
   set({ queue: { tracks, index: at, unshuffled }, stream: null, from: saved.from ?? null })
   setProgress({ position: same ? saved.position : 0, duration: tracks[at].durationMs / 1000 })

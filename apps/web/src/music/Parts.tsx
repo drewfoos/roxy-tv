@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { px } from '../api/client'
-import { clock, music, qualityLabel, qualityMark, type FavoriteKind, type MusicAlbum, type MusicArtist, type MusicPlaylist, type MusicTrack } from '../api/music'
+import { clock, music, onRowsSeen, qualityLabel, qualityMark, tick, type FavoriteKind, type MusicAlbum, type MusicArtist, type MusicPlaylist, type MusicTrack } from '../api/music'
 import { session } from '../api/session'
 import { IconAlbum, IconDrag, IconHeart, IconHeartOutline, IconMusicNote, IconPause, IconPerson, IconPlay, IconPlaylist } from '../components/Icons'
 import { MoreButton, SongsMenu, useMenu, type MenuItem } from './Menus'
@@ -17,7 +17,14 @@ import { useCurrentTrackId, usePlayerPart, usePlaying, usePlayingFrom } from './
 // A favourite mark is shown in many places at once (a row, the bar, the queue). What the
 // person just pressed is kept here and wins over what a list was loaded with, so every
 // one of them changes together and at once.
-const marks = new Map<string, boolean>()
+//
+// It wins until the server says otherwise in an answer that was asked for after the
+// press was saved: then the server's word is the later one (the mark was changed on
+// another device), and it is kept here in the pressed word's place, so that the places
+// drawn from older lists follow it too. A pressed mark won for the rest of the visit: a
+// like taken back on the phone stayed a like here whatever was read.
+type Mark = { on: boolean; saved: number | null } // saved: when the server had it (tick); null while it is being told
+const marks = new Map<string, Mark>()
 const markListeners = new Set<() => void>()
 let markVersion = 0
 // They are a profile's: gone when the profile is another (or nobody is signed in). Not at
@@ -35,6 +42,20 @@ session.subscribe(() => {
   markListeners.forEach((l) => l())
 })
 
+onRowsSeen((asked, kind, rows) => {
+  if (!marks.size) return
+  let changed = false
+  for (const row of rows) {
+    const mark = marks.get(kind + ':' + row.id)
+    if (!mark || mark.saved == null || asked < mark.saved) continue // asked before the press was saved: the older word
+    if (mark.on !== row.favorite) changed = true
+    mark.on = row.favorite
+  }
+  if (!changed) return
+  markVersion++
+  markListeners.forEach((l) => l())
+})
+
 function subscribeMarks(l: () => void) {
   markListeners.add(l)
   return () => {
@@ -46,18 +67,26 @@ function subscribeMarks(l: () => void) {
 export function useFavorite(kind: FavoriteKind, id: string, loaded: boolean): [boolean, () => void] {
   useSyncExternalStore(subscribeMarks, () => markVersion)
   const key = kind + ':' + id
-  const on = marks.get(key) ?? loaded
+  const on = marks.get(key)?.on ?? loaded
   const toggle = () => {
-    const next = !on
-    marks.set(key, next)
+    const before = marks.get(key)
+    const mine: Mark = { on: !on, saved: null }
+    marks.set(key, mine)
     markVersion++
     markListeners.forEach((l) => l())
-    music.favorite(kind, id, next).catch(() => {
-      // Not saved: back to what it was.
-      marks.set(key, on)
-      markVersion++
-      markListeners.forEach((l) => l())
-    })
+    music.favorite(kind, id, mine.on).then(
+      () => {
+        mine.saved = tick()
+      },
+      () => {
+        // Not saved: back to what it was (unless it was pressed again since).
+        if (marks.get(key) !== mine) return
+        if (before) marks.set(key, before)
+        else marks.set(key, { on, saved: tick() })
+        markVersion++
+        markListeners.forEach((l) => l())
+      },
+    )
   }
   return [on, toggle]
 }

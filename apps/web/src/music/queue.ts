@@ -15,6 +15,49 @@ export interface Queue {
 
 export const emptyQueue: Queue = { tracks: [], index: -1, unshuffled: null }
 
+/**
+ * Songs as they enter a queue: each entry an object of its own (a song can be in a queue
+ * twice, and a list of songs can hold one object twice), which it stays wherever it is
+ * moved. See entryKey.
+ */
+export const entered = (tracks: MusicTrack[]): MusicTrack[] => tracks.map((t) => ({ ...t }))
+
+const entryKeys = new WeakMap<MusicTrack, number>()
+let lastEntryKey = 0
+
+/**
+ * A name for an entry of the queue that stays its own for as long as the entry is in it.
+ * The queue's rows were named by song and place: every row after a song that was moved
+ * or taken out got another name, and was made anew, cover and all; and the menu that had
+ * asked for the change had no button left to give the keyboard back to.
+ */
+export function entryKey(entry: MusicTrack): number {
+  let key = entryKeys.get(entry)
+  if (key == null) {
+    key = ++lastEntryKey
+    entryKeys.set(entry, key)
+  }
+  return key
+}
+
+/**
+ * `order` (the same songs in another order) as the entries of `entries`: the nth of a
+ * song in the one is the nth of it in the other. null when the two do not hold the same
+ * songs.
+ */
+export function asEntries(entries: MusicTrack[], order: MusicTrack[]): MusicTrack[] | null {
+  if (entries.length !== order.length) return null
+  const left = new Map<string, MusicTrack[]>()
+  for (const e of entries) left.set(e.id, [...(left.get(e.id) ?? []), e])
+  const out: MusicTrack[] = []
+  for (const t of order) {
+    const e = left.get(t.id)?.shift()
+    if (!e) return null
+    out.push(e)
+  }
+  return out
+}
+
 /** A stand-in for Math.random in tests. */
 export type Random = () => number
 
@@ -32,8 +75,9 @@ export function shuffled<T>(list: T[], random: Random = Math.random): T[] {
  * A new queue: `tracks` starting at `start`. With shuffle the chosen song still plays
  * first and the rest follow in a random order.
  */
-export function startQueue(tracks: MusicTrack[], start: number, shuffle: boolean, random: Random = Math.random): Queue {
-  if (!tracks.length) return emptyQueue
+export function startQueue(songs: MusicTrack[], start: number, shuffle: boolean, random: Random = Math.random): Queue {
+  if (!songs.length) return emptyQueue
+  const tracks = entered(songs)
   const at = Math.min(Math.max(start, 0), tracks.length - 1)
   if (!shuffle) return { tracks, index: at, unshuffled: null }
   const rest = tracks.filter((_, i) => i !== at)
@@ -83,16 +127,18 @@ export function previousIndex(q: Queue, repeat: Repeat): number | null {
 }
 
 /** Songs put right after the one playing ("Play next"), or as the queue when there is none. */
-export function insertNext(q: Queue, tracks: MusicTrack[]): Queue {
-  if (!tracks.length) return q
+export function insertNext(q: Queue, songs: MusicTrack[]): Queue {
+  if (!songs.length) return q
+  const tracks = entered(songs)
   if (q.index < 0) return { tracks, index: 0, unshuffled: null }
   const next = [...q.tracks.slice(0, q.index + 1), ...tracks, ...q.tracks.slice(q.index + 1)]
   return { tracks: next, index: q.index, unshuffled: q.unshuffled ? [...q.unshuffled, ...tracks] : null }
 }
 
 /** Songs put at the end ("Add to queue"). */
-export function append(q: Queue, tracks: MusicTrack[]): Queue {
-  if (!tracks.length) return q
+export function append(q: Queue, songs: MusicTrack[]): Queue {
+  if (!songs.length) return q
+  const tracks = entered(songs)
   if (q.index < 0) return { tracks, index: 0, unshuffled: null }
   return { tracks: [...q.tracks, ...tracks], index: q.index, unshuffled: q.unshuffled ? [...q.unshuffled, ...tracks] : null }
 }
@@ -152,14 +198,6 @@ export function moveItem(q: Queue, from: number, to: number): Queue {
   else if (from > q.index && to <= q.index) index = q.index + 1
   // An order made by hand is the order: there is no "before shuffle" to go back to.
   return { tracks, index, unshuffled: null }
-}
-
-/** A song in the queue replaced by its newer self (its favourite mark changed). */
-export function replaceTrack(q: Queue, track: MusicTrack): Queue {
-  const swap = (list: MusicTrack[]) => (list.some((t) => t.id === track.id) ? list.map((t) => (t.id === track.id ? track : t)) : list)
-  const tracks = swap(q.tracks)
-  const unshuffled = q.unshuffled ? swap(q.unshuffled) : null
-  return tracks === q.tracks && unshuffled === q.unshuffled ? q : { tracks, index: q.index, unshuffled }
 }
 
 /**

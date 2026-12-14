@@ -4,7 +4,7 @@ import { act, Profiler } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { MusicTrack } from '../api/music'
+import { music, type MusicTrack } from '../api/music'
 import { session } from '../api/session'
 import { clearAsyncCache } from '../hooks/useAsync'
 import { FakeAudio } from './fakeAudio'
@@ -226,6 +226,23 @@ describe('the queue, with the keyboard', () => {
     expect(player.get().queue.index).toBe(1)
     expect($$('.qrow').map((r) => r.getAttribute('aria-current'))).toEqual([null, 'true', null])
   })
+
+  it('keeps the rows it has when a song before them is moved or taken out (each was made anew, cover and all)', async () => {
+    await act(async () => player.playTracks(list, 0, { shuffle: false }))
+    await renderBar()
+    await click(button('Queue'))
+    await settle()
+    const [a, b, c] = $$('.qrow')
+    await act(async () => player.move(0, 2))
+    await settle()
+    const moved = $$('.qrow')
+    expect(moved.length).toBe(3)
+    expect([moved[0] === b, moved[1] === c, moved[2] === a]).toEqual([true, true, true])
+    await act(async () => player.remove(0))
+    await settle()
+    const left = $$('.qrow')
+    expect([left.length, left[0] === c, left[1] === a]).toEqual([2, true, true])
+  })
 })
 
 describe('what is drawn again when the volume is dragged', () => {
@@ -331,6 +348,59 @@ describe('a heart that was just pressed', () => {
     // Another profile: its hearts are its own.
     await act(async () => session.set({ ...S, profileId: 'q', profileName: 'Other' }))
     expect(heart().getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it("gives way to the server's later word: a like taken back on another device is no like here", async () => {
+    // The server's list of songs says of the song what `says` holds, when `gate` lets it answer.
+    let says = false
+    let gate: Promise<void> | null = null
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: { method?: string }) => {
+        const method = init?.method ?? 'GET'
+        const answer = () => {
+          const body = method === 'GET' && url.startsWith('/v1/music/tracks') ? { total: 1, tracks: [song('liked-there', { favorite: says })] } : {}
+          return { ok: true, status: method === 'GET' ? 200 : 204, headers: { get: () => 'application/json' }, json: async () => body, text: async () => (method === 'GET' ? JSON.stringify(body) : '') }
+        }
+        return method === 'GET' && gate ? gate.then(answer) : Promise.resolve(answer())
+      }),
+    )
+    // The same song's heart in two places, both drawn from lists read a while ago.
+    await act(async () =>
+      root.render(
+        <MemoryRouter>
+          <HeartButton kind="track" id="liked-there" loaded={false} />
+          <HeartButton kind="track" id="liked-there" loaded={false} />
+        </MemoryRouter>,
+      ),
+    )
+    const hearts = () => $$('.mheart').map((h) => h.getAttribute('aria-pressed'))
+    // A list is asked for, and is on its way while the heart is pressed and saved.
+    let open = () => {}
+    gate = new Promise<void>((r) => (open = r))
+    const early = music.tracks()
+    gate = null
+    await click($$('.mheart')[0])
+    await settle()
+    expect(hearts()).toEqual(['true', 'true'])
+    // It answers as the server was before the press: the older word.
+    await act(async () => {
+      open()
+      await early
+    })
+    expect(hearts(), 'an answer asked for before the press was saved').toEqual(['true', 'true'])
+    // A list asked for after it says the same as the press: nothing changes.
+    says = true
+    await act(async () => { await music.tracks() })
+    expect(hearts()).toEqual(['true', 'true'])
+    // The like is taken back on another device; a list read here afterwards says so.
+    says = false
+    await act(async () => { await music.tracks() })
+    expect(hearts(), 'the server said otherwise, later').toEqual(['false', 'false'])
+    // Pressed again here, it is a like again, in both places.
+    await click($$('.mheart')[1])
+    await settle()
+    expect(hearts()).toEqual(['true', 'true'])
   })
 })
 

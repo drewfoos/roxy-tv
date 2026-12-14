@@ -13,7 +13,7 @@ import { ArtistLinks, Cover, Empty, Equalizer, HeartButton } from './Parts'
 import { playlistsChanged } from './changes'
 import { claimMediaKeys, currentTrack, player, type PlayerState } from './player'
 import { musicPrefs, QUALITIES } from './prefs'
-import { lyricIndexAt } from './queue'
+import { entryKey, lyricIndexAt } from './queue'
 import { useReorder } from './Reorder'
 import { inAlbumRun, levelGain } from './stream'
 import { toast } from './toast'
@@ -655,7 +655,7 @@ function QueueList({ scale = 1 }: { scale?: number }) {
       >
         {tracks.map((t, i) => (
           <div
-            key={t.id + ':' + i}
+            key={entryKey(t)}
             className={'qrow' + (i === index ? ' qrow--current' : '') + (i < index ? ' qrow--played' : '') + (menu?.index === i ? ' qrow--open' : '') + reorder.rowClass(i)}
             onClick={() => (i === index ? player.toggle() : player.jump(i))}
             aria-current={i === index ? 'true' : undefined}
