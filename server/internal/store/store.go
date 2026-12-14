@@ -37,7 +37,7 @@ type Store struct {
 	signIns atomic.Uint64 // changes to users, devices, profiles and API keys (signins.go)
 	stats   statistics    // when the planner's statistics were gathered (statistics.go)
 	stmts   *statements   // the statements kept prepared (prepared.go)
-	copied  string        // the copy made before this start's migrations, if one was (premigrate.go)
+	up      *upgrade      // the upgrade this start made, if it had migrations to apply (premigrate.go)
 
 	onlyRead bool     // opened to be looked at, for reading only (doctor.go: OpenToExamine)
 	rd       *readers // the read-only connections, when ROXY_DB_READERS asked for some (readers.go)
@@ -131,19 +131,11 @@ func openUpTo(path, last string) (*Store, error) {
 	migrated := 0
 	if err := s.migrateCounting(context.Background(), last, &migrated); err != nil {
 		db.Close()
-		if s.copied == "" {
-			return nil, err
-		}
-		// What this start did to the database is undone: the copy made before its first
-		// migration is put back (premigrate.go).
-		if back := putBack(path, s.copied); back != nil {
-			return nil, fmt.Errorf("%w; and the database could NOT be put back as it was before this start (%v): the copy made before migrating is %s", err, back, s.copied)
-		}
-		return nil, fmt.Errorf("%w; the database was put back as it was before this start (the copy made before migrating is kept at %s)", err, s.copied)
+		// What this start did to the database is undone: the copy it made before its
+		// first migration is put back (premigrate.go).
+		return nil, s.upgradeFailed(err)
 	}
-	if s.copied != "" {
-		forgetOldCopies(path)
-	}
+	s.upgradeDone()
 	s.statisticsAtStart(migrated > 0)
 	// From here on a statement that is run again is kept prepared (prepared.go): not
 	// before, the migrations and the first statistics change what a plan would be made for.
@@ -224,14 +216,15 @@ func (s *Store) migrateCounting(ctx context.Context, last string, ran *int) erro
 			return err
 		}
 		// Before the first migration applied to a database that holds something: a copy
-		// of it as it stands (premigrate.go). A start that cannot make one goes on
-		// without, as every start did before there were copies.
-		if *ran == 0 && len(applied) > 0 && s.copied == "" {
-			if s.copied, err = s.copyBeforeMigrating(ctx, name); err != nil {
-				slog.Warn("store: no copy of the database could be made before migrating it; migrating without one", "err", err)
-				s.copied = ""
-			} else {
-				slog.Info("store: the database was copied before migrating it", "copy", s.copied, "first", name)
+		// of it as it stands, and a note of the upgrade begun (premigrate.go). A start
+		// that cannot make its copy does not migrate, unless the owner said to.
+		if *ran == 0 && len(applied) > 0 && s.up == nil {
+			if s.up, err = s.beginUpgrade(ctx, name, newest(applied)); err != nil {
+				if os.Getenv(withoutCopy) != "1" {
+					return fmt.Errorf("the database was not migrated: no copy of it could be made first (%w). Make room beside it for a copy of its size, or set %s=1 to migrate without one", err, withoutCopy)
+				}
+				slog.Warn("store: no copy of the database could be made before migrating it; migrating without one, as "+withoutCopy+" says", "err", err)
+				s.up = &upgrade{}
 			}
 		}
 		_, tx, err := s.begin(ctx)
@@ -263,6 +256,9 @@ func (s *Store) migrateCounting(ctx context.Context, last string, ran *int) erro
 			return err
 		}
 		slog.Info("applied migration", "name", name)
+		if afterMigration != nil {
+			afterMigration(name)
+		}
 		*ran++
 		vacuum = vacuum || strings.Contains(string(body), vacuumMark)
 	}
@@ -283,6 +279,17 @@ func (s *Store) migrateCounting(ctx context.Context, last string, ran *int) erro
 		}
 	}
 	return nil
+}
+
+// newest is the last of the migrations applied, by name.
+func newest(applied map[string]bool) string {
+	last := ""
+	for name := range applied {
+		if name > last {
+			last = name
+		}
+	}
+	return last
 }
 
 // vacuumMark in a migration asks for the database file to be rebuilt once it has run.

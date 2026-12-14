@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -321,65 +322,365 @@ func TestTheCopyHoldsWhatWasStillInTheLog(t *testing.T) {
 	}
 }
 
-// A start that cannot make its copy migrates all the same, as every start did before
-// there were copies, and says so.
-func TestAStartThatCannotCopyMigratesAnyway(t *testing.T) {
-	path := olderDatabase(t, "0058_music_audit.sql")
-	var said bytes.Buffer
-	old := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&said, nil)))
-	t.Cleanup(func() { slog.SetDefault(old) })
-	during(t, &copyWhole, func(from, to string) error { return errors.New("no room on the disk") })
-	st, err := Open(path)
-	if err != nil {
-		t.Fatalf("a start that could not copy the database first: %v", err)
-	}
-	defer st.Close()
-	var last string
-	if err := st.db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&last); err != nil || last != "0060_music_shape.sql" {
-		t.Fatalf("migrated up to %s, %v", last, err)
-	}
-	if !strings.Contains(said.String(), "no copy of the database could be made") || !strings.Contains(said.String(), "no room on the disk") {
-		t.Fatalf("the log does not say that no copy was made, and why:\n%s", said.String())
-	}
-	for _, name := range beside(t, path) {
-		if strings.Contains(name, ".before-") {
-			t.Fatalf("a copy that could not be made is there: %s", name)
-		}
+// A start that cannot make its copy does not migrate: what keeps a copy from being made
+// (no room, a disk that answers with errors) is what makes a migration fail half-way.
+// The database is left as it was, and the refusal says what to do. The owner can say to
+// go on without a copy.
+func TestAStartThatCannotCopyDoesNotMigrate(t *testing.T) {
+	for name, broken := range map[string]func(t *testing.T){
+		"no room for the copy": func(t *testing.T) {
+			during(t, &copyWhole, func(from, to string) error { return errors.New("no room on the disk") })
+		},
+		"a folder the disk will not make safe": func(t *testing.T) {
+			during(t, &syncFolder, func(dir string) error { return errors.New("input/output error") })
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := olderDatabase(t, "0058_music_audit.sql")
+			was := sumOf(t, path)
+			broken(t)
+			st, err := Open(path)
+			if err == nil {
+				st.Close()
+				t.Fatal("a start that could not copy the database migrated it")
+			}
+			for _, want := range []string{"was not migrated", "no copy of it could be made first", "ROXY_MIGRATE_WITHOUT_COPY=1"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("the refusal does not say %q: %v", want, err)
+				}
+			}
+			if got := appliedIn(t, path); got[len(got)-1] != "0058_music_audit.sql" {
+				t.Fatalf("the database was migrated up to %s", got[len(got)-1])
+			}
+			if got := sumOf(t, path); got != was && name == "no room for the copy" {
+				t.Fatal("the database's file was changed by a start that was refused")
+			}
+			for _, left := range beside(t, path) {
+				if strings.HasSuffix(left, ".upgrading") || strings.HasSuffix(left, ".part") {
+					t.Fatalf("a start that was refused left %s", left)
+				}
+			}
+
+			// The owner says to go on: it migrates, and the log says there is no copy.
+			var said bytes.Buffer
+			old := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&said, nil)))
+			defer slog.SetDefault(old)
+			t.Setenv("ROXY_MIGRATE_WITHOUT_COPY", "1")
+			st, err = Open(path)
+			if err != nil {
+				t.Fatalf("with the owner's word to go on without a copy: %v", err)
+			}
+			defer st.Close()
+			var last string
+			if err := st.db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&last); err != nil || last != "0060_music_shape.sql" {
+				t.Fatalf("migrated up to %s, %v", last, err)
+			}
+			if !strings.Contains(said.String(), "migrating without one") {
+				t.Fatalf("the log does not say that it migrated without a copy:\n%s", said.String())
+			}
+		})
 	}
 }
 
-// A copy is never put back over a write-ahead log that could not be removed: SQLite
-// would lay that log's pages over it. Nothing is touched then, and the refusal says
-// where the copy is.
-func TestNoCopyIsPutBackOverALogThatWouldNotGo(t *testing.T) {
+// What a file system that has no folders to sync answers is not an error; what a disk
+// that fails answers is.
+func TestAFolderThatCannotBeSyncedAtAllIsNotAnError(t *testing.T) {
+	for _, err := range []error{syscall.EINVAL, syscall.ENOTSUP, &os.PathError{Op: "sync", Path: "/x", Err: syscall.EINVAL}, errors.ErrUnsupported} {
+		if !noSuchThing(err) {
+			t.Errorf("%v is taken for a failing disk", err)
+		}
+	}
+	for _, err := range []error{syscall.EIO, syscall.ENOSPC, syscall.EROFS, &os.PathError{Op: "sync", Path: "/x", Err: syscall.EIO}, errors.New("anything else")} {
+		if noSuchThing(err) {
+			t.Errorf("%v is taken for a file system with nothing to sync", err)
+		}
+	}
+	if err := syncDir(t.TempDir()); err != nil {
+		t.Errorf("a folder that is there: %v", err)
+	}
+	if err := syncDir(filepath.Join(t.TempDir(), "not-there")); err == nil {
+		t.Error("a folder that is not there was called made safe")
+	}
+}
+
+// Nothing is put back while something else has the database open: its file would be
+// changed under that other program. Nothing is touched then, and the refusal says where
+// the copy is.
+func TestNoCopyIsPutBackWhileSomethingElseHasTheDatabaseOpen(t *testing.T) {
 	path := olderDatabase(t, "0058_music_audit.sql")
 	real := migrations
 	migrations = migrationsWith(t, map[string]string{"0060_music_shape.sql": "INSERT INTO no_such_table VALUES (1);\n"})
 	t.Cleanup(func() { migrations = real })
-	during(t, &removeFile, func(name string) error {
-		if strings.HasSuffix(name, "-wal") {
-			return errors.New("the log is held")
-		}
-		return os.Remove(name)
-	})
+	// Another program has it open (and asks it nothing).
+	other, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	held, err := other.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	var n int
+	if err := held.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM settings`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+
 	st, err := Open(path)
 	if err == nil {
 		st.Close()
 		t.Fatal("the start went through")
 	}
-	for _, want := range []string{"0060_music_shape.sql", "could NOT be put back", "the log is held", path + ".before-0059"} {
+	for _, want := range []string{"0060_music_shape.sql", "could NOT be put back", "something else has the database open", path + ".before-0059"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the refusal does not say %q: %v", want, err)
 		}
 	}
-	// What the start did is still there (0059 went through): nothing was laid over it.
-	if got := appliedIn(t, path); got[len(got)-1] != "0059_music_moves_and_folder_art.sql" {
-		t.Fatalf("the database was changed after the log would not go: its last migration is %s", got[len(got)-1])
+	// What the start did is still there (0059 went through): nothing was laid over it,
+	// and the other program reads on.
+	if err := held.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM schema_migrations WHERE version = '0059_music_moves_and_folder_art.sql'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("the other program, after the start that was refused: %d, %v", n, err)
 	}
 	// And the copy is the database as it was.
 	if got := appliedIn(t, path+".before-0059"); got[len(got)-1] != "0058_music_audit.sql" {
 		t.Fatalf("the copy holds a database at %s", got[len(got)-1])
+	}
+	// The upgrade is still under way, by its note. The next start goes on with it as
+	// with one that was stopped: it leaves the database where it finds it (it cannot
+	// know what the other program did meanwhile) and says where the first copy is.
+	held.Close()
+	other.Close()
+	if _, there := noteOf(path); !there {
+		t.Fatalf("after a start that could not put the database back there is no note of the upgrade: %v", beside(t, path))
+	}
+	st, err = Open(path)
+	if err == nil {
+		st.Close()
+		t.Fatal("the second start went through with the migration that fails")
+	}
+	for _, want := range []string{"put back as it was when this start began", path + ".before-0059"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the second refusal does not say %q: %v", want, err)
+		}
+	}
+	if got := appliedIn(t, path); got[len(got)-1] != "0059_music_moves_and_folder_art.sql" {
+		t.Fatalf("after the second start the database is at %s, want where that start found it", got[len(got)-1])
+	}
+	if got := appliedIn(t, path+".before-0059"); got[len(got)-1] != "0058_music_audit.sql" {
+		t.Fatalf("the first copy holds a database at %s", got[len(got)-1])
+	}
+	// With the migration put right, the upgrade is finished.
+	migrations = real
+	if st, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if got := beside(t, path); len(got) != 1 || got[0] != "roxy.db.before-0059" {
+		t.Fatalf("beside the database once the upgrade is done: %v", got)
+	}
+}
+
+// snapshot is every file of a database's folder as the disk holds it this moment, in a
+// folder of its own: what is found when the machine comes back after the power went.
+func snapshot(t *testing.T, path string) string {
+	t.Helper()
+	to := t.TempDir()
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), "-shm") { // (made anew by whoever opens the database next)
+			continue
+		}
+		body, err := os.ReadFile(filepath.Join(filepath.Dir(path), e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(to, e.Name()), body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return filepath.Join(to, filepath.Base(path))
+}
+
+// stoppedAfter upgrades the database at path and answers the disk as it was right after
+// the migration named went through: an upgrade stopped there, with no error at all.
+func stoppedAfter(t *testing.T, path, migration string) string {
+	t.Helper()
+	at := ""
+	was := afterMigration
+	afterMigration = func(name string) {
+		if name == migration && at == "" {
+			at = snapshot(t, path)
+		}
+	}
+	st, err := Open(path)
+	afterMigration = was
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if at == "" {
+		t.Fatalf("%s was never applied", migration)
+	}
+	return at
+}
+
+// An upgrade that is stopped with no error (the power goes, the process is killed) has
+// its first migrations in. The next start goes on with it, and the copy from before the
+// upgrade is still there when it is done, whichever way it ends and however often it is
+// stopped: it is the one that matters, the database the older build ran on.
+func TestAnUpgradeStoppedHalfWayKeepsTheCopyFromBeforeIt(t *testing.T) {
+	path := olderDatabase(t, "0057_music_folder_art.sql")
+	was := sumOf(t, path)
+	stopped := stoppedAfter(t, path, "0058_music_audit.sql")
+	original := stopped + ".before-0058"
+	if got := sumOf(t, original); got != was {
+		t.Fatal("the copy made before the upgrade is not the database as it was")
+	}
+	if note, there := noteOf(stopped); !there || note.Copy != "roxy.db.before-0058" || note.From != "0057_music_folder_art.sql" || note.Started == "" {
+		t.Fatalf("the note of the upgrade under way: %+v, %v", note, there)
+	}
+
+	// Stopped a second time, one migration further on.
+	again := stoppedAfter(t, stopped, "0059_music_moves_and_folder_art.sql")
+	if got := sumOf(t, again+".before-0058"); got != was {
+		t.Fatal("after a second start the copy from before the upgrade is not what it was")
+	}
+	left := beside(t, again)
+	for _, name := range left {
+		if strings.Contains(name, ".before-") && name != "roxy.db.before-0058" {
+			t.Fatalf("a start that went on with an upgrade kept a copy of the half-upgraded database as one to go back to: %v", left)
+		}
+	}
+	if _, there := noteOf(again); !there {
+		t.Fatalf("stopped a second time, the note of the upgrade is gone: %v", left)
+	}
+
+	// The third start finishes it: the note is gone, and the copy from before is there.
+	var said bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&said, nil)))
+	st, err := Open(again)
+	slog.SetDefault(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mine string
+	if ok, err := st.GetSetting(context.Background(), "mine", &mine); err != nil || !ok || mine != "what the owner had" {
+		t.Fatalf("after the upgrade, what the owner had: %q, %v, %v", mine, ok, err)
+	}
+	st.Close()
+	if !strings.Contains(said.String(), "stopped in the middle of an upgrade") || !strings.Contains(said.String(), again+".before-0058") {
+		t.Fatalf("the log does not say that an upgrade was gone on with, and where the copy from before it is:\n%s", said.String())
+	}
+	if got := beside(t, again); len(got) != 1 || got[0] != "roxy.db.before-0058" {
+		t.Fatalf("beside the database once the upgrade is done: %v (want the copy from before it alone)", got)
+	}
+	if got := sumOf(t, again+".before-0058"); got != was {
+		t.Fatal("once the upgrade is done the copy from before it is not the database as it was")
+	}
+	if got := appliedIn(t, again); got[len(got)-1] != "0060_music_shape.sql" {
+		t.Fatalf("the upgrade ended at %s", got[len(got)-1])
+	}
+}
+
+// A start that goes on with an upgrade and then has a migration fail puts the database
+// back as IT found it (it cannot know that nothing was written since the copy from
+// before the upgrade was made), keeps that first copy, and says where it is.
+func TestAResumedUpgradeThatFailsGoesBackToWhereItWasFound(t *testing.T) {
+	path := olderDatabase(t, "0057_music_folder_art.sql")
+	was := sumOf(t, path)
+	stopped := stoppedAfter(t, path, "0058_music_audit.sql")
+	real := migrations
+	migrations = migrationsWith(t, map[string]string{"0060_music_shape.sql": "INSERT INTO no_such_table VALUES (1);\n"})
+	t.Cleanup(func() { migrations = real })
+	st, err := Open(stopped)
+	if err == nil {
+		st.Close()
+		t.Fatal("the start went through")
+	}
+	for _, want := range []string{"0060_music_shape.sql", "put back as it was when this start began", "stopped in the middle of this upgrade", stopped + ".before-0058"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal does not say %q: %v", want, err)
+		}
+	}
+	if got := appliedIn(t, stopped); got[len(got)-1] != "0058_music_audit.sql" {
+		t.Fatalf("the database was put back at %s, want where the start found it (0058)", got[len(got)-1])
+	}
+	if got := sumOf(t, stopped+".before-0058"); got != was {
+		t.Fatal("the copy from before the upgrade is not what it was")
+	}
+	if got := beside(t, stopped); len(got) != 2 || got[0] != "roxy.db.before-0058" || got[1] != "roxy.db.upgrading" {
+		t.Fatalf("beside the database: %v (want the copy from before the upgrade and the note of it)", got)
+	}
+	// Put right, the upgrade is gone on with and finished.
+	migrations = real
+	st, err = Open(stopped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if got := beside(t, stopped); len(got) != 1 || got[0] != "roxy.db.before-0058" {
+		t.Fatalf("beside the database once the upgrade is done: %v", got)
+	}
+}
+
+// An upgrade stopped after its last migration is done: the next start has nothing to
+// apply and takes the note away. And a note whose copy is gone is no note.
+func TestANoteOfAnUpgradeThatIsOverIsTakenAway(t *testing.T) {
+	path := olderDatabase(t, "0058_music_audit.sql")
+	stopped := stoppedAfter(t, path, "0060_music_shape.sql")
+	if _, there := noteOf(stopped); !there {
+		t.Fatal("stopped after the last migration, there is no note: the test would prove nothing")
+	}
+	st, err := Open(stopped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if got := beside(t, stopped); len(got) != 1 || got[0] != "roxy.db.before-0059" {
+		t.Fatalf("beside the database: %v", got)
+	}
+
+	// The copy a note names is gone: the start begins as any upgrade does, with a copy
+	// of its own and a note that names it.
+	path = olderDatabase(t, "0057_music_folder_art.sql")
+	stopped = stoppedAfter(t, path, "0058_music_audit.sql")
+	if err := os.Remove(stopped + ".before-0058"); err != nil {
+		t.Fatal(err)
+	}
+	if _, there := noteOf(stopped); there {
+		t.Fatal("a note whose copy is gone is still taken for one")
+	}
+	st, err = Open(stopped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if got := beside(t, stopped); len(got) != 1 || got[0] != "roxy.db.before-0059" {
+		t.Fatalf("beside the database: %v (want the copy this start made, of the database at 0058)", got)
+	}
+	// A note that is not one (cut short, or naming a file elsewhere, which is there) is
+	// none: a copy is a file beside the database, by its name alone.
+	elsewhere := filepath.Join(filepath.Dir(filepath.Dir(stopped)), "elsewhere")
+	if err := os.MkdirAll(elsewhere, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(elsewhere) })
+	if err := os.WriteFile(filepath.Join(elsewhere, "roxy.db"), []byte("a file that is there"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{``, `{"copy":`, `{"copy":""}`, `{"copy":"../elsewhere/roxy.db"}`, `{"copy":"/etc/passwd"}`, `{"copy":"../` + filepath.Base(filepath.Dir(stopped)) + `/roxy.db"}`} {
+		if err := os.WriteFile(stopped+".upgrading", []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if note, there := noteOf(stopped); there {
+			t.Errorf("the note %q is taken for one: %+v", body, note)
+		}
 	}
 }
 
