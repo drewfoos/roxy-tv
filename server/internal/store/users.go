@@ -50,37 +50,27 @@ func scanUser(sc interface{ Scan(...any) error }) (*model.User, error) {
 }
 
 func (s *Store) GetUser(ctx context.Context, id string) (*model.User, error) {
-	u, err := scanUser(queryRowSQL(ctx, s.db, `SELECT `+userCols+` FROM users WHERE id = ?`, id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
+	u, _, err := one(ctx, s.db, userRow, `SELECT `+userCols+` FROM users WHERE id = ?`, id)
 	return u, err
 }
 
 func (s *Store) GetUserByName(ctx context.Context, name string) (*model.User, error) {
-	u, err := scanUser(queryRowSQL(ctx, s.db, `SELECT `+userCols+` FROM users WHERE name = ? COLLATE NOCASE`, name))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
+	u, _, err := one(ctx, s.db, userRow, `SELECT `+userCols+` FROM users WHERE name = ? COLLATE NOCASE`, name)
 	return u, err
 }
 
 func (s *Store) ListUsers(ctx context.Context) ([]model.User, error) {
-	rows, err := querySQL(ctx, s.db, `SELECT `+userCols+` FROM users ORDER BY name COLLATE NOCASE`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []model.User
-	for rows.Next() {
-		u, err := scanUser(rows)
+	return all(ctx, s.db, func(r row) (model.User, error) {
+		u, err := scanUser(r)
 		if err != nil {
-			return nil, err
+			return model.User{}, err
 		}
-		out = append(out, *u)
-	}
-	return out, rows.Err()
+		return *u, nil
+	}, `SELECT `+userCols+` FROM users ORDER BY name COLLATE NOCASE`)
 }
+
+// userRow is scanUser as all and one take it.
+func userRow(r row) (*model.User, error) { return scanUser(r) }
 
 // ---- devices (sessions) ----
 
@@ -112,44 +102,37 @@ func (s *Store) GetDeviceByTokenHash(ctx context.Context, hash string) (*model.D
 	return &d, nil
 }
 
-// GetDevice: one signed-in device by its id, or nil.
-func (s *Store) GetDevice(ctx context.Context, id string) (*model.Device, error) {
+// deviceCols are a device's columns as scanDevice reads them (the token's hash left out).
+const deviceCols = `id, user_id, name, client, client_version, device_id, last_seen, created_at, last_ip`
+
+func scanDevice(r row) (model.Device, error) {
 	var d model.Device
 	var name, client, ver, devID, seen, ip sql.NullString
 	var created string
-	err := queryRowSQL(ctx, s.db, `SELECT id, user_id, name, client, client_version, device_id, last_seen, created_at, last_ip FROM devices WHERE id = ?`, id).
-		Scan(&d.ID, &d.UserID, &name, &client, &ver, &devID, &seen, &created, &ip)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
+	if err := r.Scan(&d.ID, &d.UserID, &name, &client, &ver, &devID, &seen, &created, &ip); err != nil {
+		return d, err
 	}
 	d.Name, d.Client, d.ClientVersion, d.DeviceID, d.LastIP = name.String, client.String, ver.String, devID.String, ip.String
 	d.LastSeen, d.CreatedAt = ParseTime(seen.String), ParseTime(created)
+	return d, nil
+}
+
+// GetDevice: one signed-in device by its id, or nil.
+func (s *Store) GetDevice(ctx context.Context, id string) (*model.Device, error) {
+	d, found, err := one(ctx, s.db, scanDevice, `SELECT `+deviceCols+` FROM devices WHERE id = ?`, id)
+	if err != nil || !found {
+		return nil, err
+	}
 	return &d, nil
 }
 
 // ListDevices: every device signed in with the user's login, most recently seen first.
 func (s *Store) ListDevices(ctx context.Context, userID string) ([]model.Device, error) {
-	rows, err := querySQL(ctx, s.db, `SELECT id, user_id, name, client, client_version, device_id, last_seen, created_at, last_ip FROM devices WHERE user_id = ? ORDER BY last_seen DESC`, userID)
-	if err != nil {
-		return nil, err
+	out, err := all(ctx, s.db, scanDevice, `SELECT `+deviceCols+` FROM devices WHERE user_id = ? ORDER BY last_seen DESC`, userID)
+	if out == nil && err == nil {
+		out = []model.Device{} // (an empty list, not none: the API answers [] )
 	}
-	defer rows.Close()
-	out := []model.Device{}
-	for rows.Next() {
-		var d model.Device
-		var name, client, ver, devID, seen, ip sql.NullString
-		var created string
-		if err := rows.Scan(&d.ID, &d.UserID, &name, &client, &ver, &devID, &seen, &created, &ip); err != nil {
-			return nil, err
-		}
-		d.Name, d.Client, d.ClientVersion, d.DeviceID, d.LastIP = name.String, client.String, ver.String, devID.String, ip.String
-		d.LastSeen, d.CreatedAt = ParseTime(seen.String), ParseTime(created)
-		out = append(out, d)
-	}
-	return out, rows.Err()
+	return out, err
 }
 
 // DeleteUserDevice signs one of the user's devices out; false when it isn't theirs.
@@ -210,22 +193,15 @@ func (s *Store) GetAPIKeyByHash(ctx context.Context, hash string) (*model.APIKey
 }
 
 func (s *Store) ListAPIKeys(ctx context.Context) ([]model.APIKey, error) {
-	rows, err := querySQL(ctx, s.db, `SELECT id, name, token_hash, created_at FROM api_keys ORDER BY created_at`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []model.APIKey
-	for rows.Next() {
+	return all(ctx, s.db, func(r row) (model.APIKey, error) {
 		var k model.APIKey
 		var created string
-		if err := rows.Scan(&k.ID, &k.Name, &k.TokenHash, &created); err != nil {
-			return nil, err
+		if err := r.Scan(&k.ID, &k.Name, &k.TokenHash, &created); err != nil {
+			return k, err
 		}
 		k.CreatedAt = ParseTime(created)
-		out = append(out, k)
-	}
-	return out, rows.Err()
+		return k, nil
+	}, `SELECT id, name, token_hash, created_at FROM api_keys ORDER BY created_at`)
 }
 
 // AcceptedTerms is the terms version this user accepted ("" = never).
