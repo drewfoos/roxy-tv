@@ -38,16 +38,29 @@ type runner interface {
 
 // execSQL runs a statement that answers no rows.
 func execSQL(ctx context.Context, r runner, q SQL, args ...any) (sql.Result, error) {
+	if outsideTx(ctx, r) {
+		return nil, errOutsideTx
+	}
 	return r.ExecContext(ctx, string(q), args...)
 }
 
 // querySQL runs a statement and answers its rows (end the reading with endRows).
 func querySQL(ctx context.Context, r runner, q SQL, args ...any) (*sql.Rows, error) {
+	if outsideTx(ctx, r) {
+		return nil, errOutsideTx
+	}
 	return r.QueryContext(ctx, string(q), args...)
 }
 
 // queryRowSQL runs a statement of one row.
 func queryRowSQL(ctx context.Context, r runner, q SQL, args ...any) *sql.Row {
+	if outsideTx(ctx, r) {
+		// A row cannot be made to carry an error of our own: it is asked for with a
+		// context that is over, and its Scan says so (the log says why).
+		over, cancel := context.WithCancel(ctx)
+		cancel()
+		ctx = over
+	}
 	return r.QueryRowContext(ctx, string(q), args...)
 }
 
