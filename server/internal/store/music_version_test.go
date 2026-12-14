@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"sort"
 	"strings"
 	"testing"
@@ -23,6 +24,22 @@ func TestMusicVersionKnowsEveryColumn(t *testing.T) {
 		"music_artists": {"folder_art", "folder_art_from"},
 	}
 	triggers := map[string]string{"music_tracks": "music_version_track_update", "music_albums": "music_version_album_update", "music_artists": "music_version_artist_update"}
+	everyColumnIsNamed(t, st, ctx, triggers, notCounted)
+	// The second counter (which rows a list has, and their order) leaves out, besides the
+	// above, what is filled in about a row later.
+	notShape := map[string][]string{
+		"music_tracks":  {"updated_at", "loudness_tries", "lyrics_online_at", "art", "loudness", "true_peak", "loudness_blocks", "loudness_mtime", "lyrics_online", "measured_ms"},
+		"music_albums":  {"folder_art", "folder_art_from", "art", "loudness", "true_peak"},
+		"music_artists": {"folder_art", "folder_art_from", "art"},
+	}
+	shapes := map[string]string{"music_tracks": "music_shape_track_update", "music_albums": "music_shape_album_update", "music_artists": "music_shape_artist_update"}
+	everyColumnIsNamed(t, st, ctx, shapes, notShape)
+}
+
+// everyColumnIsNamed: each column of the tables is compared by the table's trigger (once
+// as OLD, once as NEW) or named in notCounted, and not both.
+func everyColumnIsNamed(t *testing.T, st *Store, ctx context.Context, triggers map[string]string, notCounted map[string][]string) {
+	t.Helper()
 	for table, skip := range notCounted {
 		var sql string
 		if err := st.DB().QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?`, triggers[table]).Scan(&sql); err != nil {
@@ -133,4 +150,69 @@ func TestMusicVersionCountsOnlyChanges(t *testing.T) {
 	moved("a folder removed with two songs", 2, `DELETE FROM music_folders WHERE id = 1`)
 	moved("the album nobody names any more", 1, `DELETE FROM music_albums`)
 	moved("and the artist", 1, `DELETE FROM music_artists`)
+}
+
+// The second counter is for lists read in pages: it moves with what can change which rows
+// a list has or their order, and stands still for what is filled in about a row later (a
+// loudness, a picture, lyrics found online), which the first counter counts too. A paged
+// read compared the first: it started over at every song a measuring pass finished, for
+// as long as the pass ran.
+func TestMusicShapeStandsStillWhileSongsAreMeasured(t *testing.T) {
+	st, _, ctx := openTest(t)
+	musicRows(t, st, ctx, 3, 2)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := st.DB().ExecContext(ctx, q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	exec(`INSERT INTO music_albums (id, album_key, title, sort_title, artist_id, artist, added_at, created_at) VALUES ('al', 'k', 'Album', 'album', 'ar1', 'Artist 1', 'now', 'now')`)
+	both := func() (version, shape int64) {
+		t.Helper()
+		version, shape, err := st.MusicVersions(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if one, err := st.MusicShape(ctx); err != nil || one != shape {
+			t.Fatalf("the shape read alone: %d, %v; with the version: %d", one, err, shape)
+		}
+		return version, shape
+	}
+	for _, c := range [][2]string{
+		{"a song's loudness", `UPDATE music_tracks SET loudness = -9.5, true_peak = -0.3, loudness_blocks = x'01', loudness_mtime = mtime, measured_ms = 1234 WHERE id = 't00001'`},
+		{"lyrics found online", `UPDATE music_tracks SET lyrics_online = 'la la', lyrics_online_at = 5 WHERE id = 't00002'`},
+		{"a song's picture", `UPDATE music_tracks SET art = 'abc' WHERE id = 't00003'`},
+		{"an album's loudness and art", `UPDATE music_albums SET loudness = -8, true_peak = -1, art = 'abc' WHERE id = 'al'`},
+		{"an artist's picture", `UPDATE music_artists SET art = 'abc' WHERE id = 'ar1'`},
+	} {
+		what, q := c[0], c[1]
+		version, shape := both()
+		exec(q)
+		if v, s := both(); v == version || s != shape {
+			t.Errorf("%s: version %d to %d (it is a change), shape %d to %d (it reorders nothing)", what, version, v, shape, s)
+		}
+	}
+	for _, c := range [][2]string{
+		{"a song renamed", `UPDATE music_tracks SET title = 'Other', sort_title = 'other' WHERE id = 't00001'`},
+		{"a song whose file went", `UPDATE music_tracks SET missing_since = 'now' WHERE id = 't00002'`},
+		{"a song given an album", `UPDATE music_tracks SET album_id = 'al' WHERE id = 't00003'`},
+		{"an album's count of songs", `UPDATE music_albums SET track_count = 1 WHERE id = 'al'`},
+		{"an artist respelled", `UPDATE music_artists SET name = 'Artist One' WHERE id = 'ar1'`},
+		{"a song removed", `DELETE FROM music_tracks WHERE id = 't00001'`},
+		{"an artist added", `INSERT INTO music_artists (id, name_key, name, sort_name, created_at) VALUES ('new', 'new', 'New', 'new', 'now')`},
+		{"an album removed", `DELETE FROM music_albums WHERE id = 'al'`},
+	} {
+		what, q := c[0], c[1]
+		version, shape := both()
+		exec(q)
+		if v, s := both(); v == version || s == shape {
+			t.Errorf("%s: version %d to %d, shape %d to %d (both should move)", what, version, v, shape, s)
+		}
+	}
+	// A write of what is there already moves neither.
+	version, shape := both()
+	exec(`UPDATE music_tracks SET title = title, updated_at = 'later'`)
+	if v, s := both(); v != version || s != shape {
+		t.Errorf("a write of the same values: version %d to %d, shape %d to %d", version, v, shape, s)
+	}
 }

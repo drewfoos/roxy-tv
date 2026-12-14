@@ -72,10 +72,13 @@ describe('the lists of the library, whole', () => {
   const song = (i: number) => ({ id: 's' + i, title: 'Song ' + i }) as unknown as MusicTrack
   /** How many songs, albums and artists the stand-in server holds, and how many songs come with an artist's or an album's page. */
   let held: { songs: number; albums: number; artists: number; onPage: number }
+  /** What the stand-in says of the library with each answer (nothing: version 7, and no shape). */
+  let counters: () => { version: number; shape?: number }
 
   beforeEach(() => {
     asked = []
     held = { songs: 0, albums: 0, artists: 0, onPage: 3 }
+    counters = () => ({ version: 7 })
     session.set({ token: 't', userId: 'u', userName: 'n', isAdmin: false, profileId: 'p', profileName: 'P', profileHasAvatar: false, profileAvatarKey: '' })
     vi.stubGlobal(
       'fetch',
@@ -87,9 +90,9 @@ describe('the lists of the library, whole', () => {
         const offset = Number(p.get('offset') ?? 0)
         const slice = (n: number) => numbers(n).slice(offset, offset + limit)
         let body: unknown = {}
-        if (path === '/v1/music/tracks') body = { tracks: slice(held.songs).map(song), total: held.songs, version: 7 }
-        else if (path === '/v1/music/albums') body = { albums: slice(held.albums).map((i) => ({ id: 'al' + i })), total: held.albums, version: 7 }
-        else if (path === '/v1/music/artists') body = { artists: slice(held.artists).map((i) => ({ id: 'ar' + i })), total: held.artists, version: 7 }
+        if (path === '/v1/music/tracks') body = { tracks: slice(held.songs).map(song), total: held.songs, ...counters() }
+        else if (path === '/v1/music/albums') body = { albums: slice(held.albums).map((i) => ({ id: 'al' + i })), total: held.albums, ...counters() }
+        else if (path === '/v1/music/artists') body = { artists: slice(held.artists).map((i) => ({ id: 'ar' + i })), total: held.artists, ...counters() }
         else if (path === '/v1/music/artists/x') body = { artist: { id: 'x', trackCount: held.songs }, tracks: numbers(held.onPage).map(song), albums: [] }
         else if (path === '/v1/music/albums/y') body = { album: { id: 'y', trackCount: held.songs }, tracks: numbers(held.onPage).map(song) }
         return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } }))
@@ -109,6 +112,22 @@ describe('the lists of the library, whole', () => {
     expect(queries('/v1/music/albums').every((q) => q.sort === 'plays' && q.limit === '1000')).toBe(true)
     expect((await music.allArtists()).length).toBe(1000)
     expect(queries('/v1/music/artists')).toEqual([{ limit: '1000', offset: '0' }])
+  })
+
+  it('a library that is being measured (its version moving with every answer, its shape still) is read once', async () => {
+    held = { songs: 2300, albums: 2300, artists: 2300, onPage: 0 }
+    let version = 100
+    counters = () => ({ version: ++version, shape: 40 })
+    expect((await music.allTracks()).length).toBe(2300)
+    expect((await music.allAlbums()).length).toBe(2300)
+    expect((await music.allArtists()).length).toBe(2300)
+    for (const path of ['/v1/music/tracks', '/v1/music/albums', '/v1/music/artists']) expect(queries(path).map((q) => q.offset)).toEqual(['0', '1000', '2000'])
+    // Its shape moving is what starts a read over.
+    asked = []
+    let shape = 40
+    counters = () => ({ version: 100, shape: ++shape })
+    expect((await music.allTracks()).length).toBe(2300)
+    expect(queries('/v1/music/tracks').length).toBeGreaterThan(3)
   })
 
   it("an artist's page that came with fewer songs than a page holds is all of them", async () => {

@@ -131,14 +131,14 @@ be in a playlist more than once; removing and ordering go by `entryId`, never by
 
 | Method | Path | Result |
 |---|---|---|
-| GET | `/v1/music` | `{counts: {tracks, albums, artists}, scanning, version, marks, recentlyAdded, recentlyPlayed, mostPlayed}`. `version` and `marks` are the two counters of "Keeping what was read" below. `counts.tracks` is 0 on a server with no music: a client then shows no Music section (the three lists are there then too, empty). `recentlyAdded` is a list of `{album}` or `{track}` (an album that came in is one entry, not one per song); the other two are tracks. |
-| GET | `/v1/music/version` | `{version, marks, scanning}`: the library's counter and the caller's profile's (see "Keeping what was read"). |
-| GET | `/v1/music/tracks` | `{total, tracks, version}`. `sort`: `title` (default), `artist`, `album` (by album, then disc and track), `added`, `plays`, `recent` (last played; only played songs), `favorited`, `duration`, `year`, `random`. Filters: `q`, `artist` (everything the artist is credited on), `album`, `genre`, `yearFrom`, `yearTo`, `favorite=1`, `played=1`, `ids=a,b` (those songs, in that order when no sort is given; a song that is not there is simply not in the answer, an id named twice comes once, `ids=` with no id in it lists nothing; more ids than a page holds is 400). `limit`, `offset` (see "Pages"). |
+| GET | `/v1/music` | `{counts: {tracks, albums, artists}, scanning, version, shape, marks, recentlyAdded, recentlyPlayed, mostPlayed}`. `version`, `shape` and `marks` are the counters of "Keeping what was read" below. `counts.tracks` is 0 on a server with no music: a client then shows no Music section (the three lists are there then too, empty). `recentlyAdded` is a list of `{album}` or `{track}` (an album that came in is one entry, not one per song); the other two are tracks. |
+| GET | `/v1/music/version` | `{version, shape, marks, scanning}`: the library's two counters and the caller's profile's (see "Keeping what was read"). |
+| GET | `/v1/music/tracks` | `{total, tracks, version, shape}`. `sort`: `title` (default), `artist`, `album` (by album, then disc and track), `added`, `plays`, `recent` (last played; only played songs), `favorited`, `duration`, `year`, `random`. Filters: `q`, `artist` (everything the artist is credited on), `album`, `genre`, `yearFrom`, `yearTo`, `favorite=1`, `played=1`, `ids=a,b` (those songs, in that order when no sort is given; a song that is not there is simply not in the answer, an id named twice comes once, `ids=` with no id in it lists nothing; more ids than a page holds is 400). `limit`, `offset` (see "Pages"). |
 | GET | `/v1/music/tracks/{id}` | a track |
-| GET | `/v1/music/artists` | `{total, artists, version}`: the artists who lead at least one song. `guests=1` adds those who only appear on others' songs. `sort`: `name` (default), `plays`, `recent`, `tracks`, `albums`, `favorited`, `random`. `q`, `genre` (credited on a song of it), `favorite=1`, `limit`, `offset`. |
+| GET | `/v1/music/artists` | `{total, artists, version, shape}`: the artists who lead at least one song. `guests=1` adds those who only appear on others' songs. `sort`: `name` (default), `plays`, `recent`, `tracks`, `albums`, `favorited`, `random`. `q`, `genre` (credited on a song of it), `favorite=1`, `limit`, `offset`. |
 | GET | `/v1/music/artists/{id}` | `{artist, tracks, albums}`: the songs the artist is credited on (most played first, then last played, then by title) and their albums, newest first. One who leads no song and only is an album's artist ("Various Artists") has their albums listed, those of one song too. A page of each at most: when `tracks` came full, `/v1/music/tracks?artist=<id>&sort=plays` reads on. |
-| GET | `/v1/music/albums` | `{total, albums, version}`. `sort`: `title` (default), `added`, `year`, `artist`, `plays`, `recent`, `duration`, `tracks`, `favorited`, `random`. `q`, `artist`, `genre` (has a song of it), `yearFrom`, `yearTo`, `favorite=1`, `singles=1` (also albums only one song of which is there), `limit`, `offset`. |
-| GET | `/v1/music/genres` | `{genres, version}`, by name: every genre the songs that are there name. |
+| GET | `/v1/music/albums` | `{total, albums, version, shape}`. `sort`: `title` (default), `added`, `year`, `artist`, `plays`, `recent`, `duration`, `tracks`, `favorited`, `random`. `q`, `artist`, `genre` (has a song of it), `yearFrom`, `yearTo`, `favorite=1`, `singles=1` (also albums only one song of which is there), `limit`, `offset`. |
+| GET | `/v1/music/genres` | `{genres, version, shape}`, by name: every genre the songs that are there name. |
 | GET | `/v1/music/radio` | `{tracks, seed}`: songs that go with one thing, named by exactly one of `track=<id>`, `artist=<id>`, `album=<id>` (none or two is 400; one that is not there 404). `limit` (default 50, at most 200), `seed`. See "Radio". |
 | GET | `/v1/music/albums/{id}` | `{album, tracks}` in disc and track order (a page of songs at most; `/v1/music/tracks?album=<id>&sort=album` reads on) |
 | GET | `/v1/music/search?q=` | `{artists, albums, tracks}`, a few of each. Every word must be found; case and accents do not matter. Of `q` (here and on the lists) the first 200 bytes and 8 words are looked for. |
@@ -185,29 +185,37 @@ songs come as the caller's profile sees them (`favorite`, `playCount`).
 1000 rows; `limit` asks for fewer, and no `limit` (or 0, or more than 1000) is 1000.
 `offset` is where the page starts, and `total` how many rows the whole list has: a client
 reads pages until it holds `total` rows or a page comes empty. Each page carries
-`version` (below). When it differs between two pages of one read the library changed in
-between, a row may have been skipped or have come twice, and the read is started over:
-twice at most, then what was read is taken (and read again when `version` next moves).
-The counter also moves for every song that is measured or has lyrics found, several
-times a second while a large library is first read, and a client that starts over
-without end would not finish before the server has.
+`shape` (below). When it differs between two pages of one read, the rows of the list or
+their order changed in between, a row may have been skipped or have come twice, and the
+read is started over: twice at most, then what was read is taken (and read again when
+`shape` next moves). `shape` stands still while songs are measured or have lyrics found
+(`version` moves with each of them, several times a second while a large library is
+first read: a read that compared `version` between its pages would not finish before
+the server has). A list in the order of the profile's own listens or favourites can also
+change its order with `marks`; a client for which that matters compares `marks` too.
 
 ## Keeping what was read
 
 A client that keeps lists (a phone app with its own database, a browser's cache) has
 three ways to learn that what it holds is still right, from the cheapest to ask.
 
-**Two counters.** `GET /v1/music/version` answers `{version, marks, scanning}`.
+**Counters.** `GET /v1/music/version` answers `{version, shape, marks, scanning}`.
 
 - `version` counts every change to the songs, albums and artists: a file added, changed,
   gone or back, a loudness measured, lyrics found. It is the same number the lists and
   `/v1/music` carry. Looking at the folders again and finding nothing different does not
   move it.
+- `shape` counts those of them that can change which rows a list has or their order: a
+  song, album or artist that comes or goes, and a change to anything of theirs but what
+  is filled in later (a picture, a loudness, what was measured of a file, lyrics found
+  online). The lists and `/v1/music` carry it beside `version`. It is what a read in
+  pages compares between its pages (see "Pages"); a client that keeps lists still goes
+  by `version` to know that something it shows may have changed.
 - `marks` counts every change to what the caller's profile noted: a favourite, a listen,
   a playlist made, renamed or deleted, a song put in one, taken out or moved. One
   profile's marks never move another's.
 
-Both where they were: nothing the client keeps has changed. `version` alone moved: the
+`version` and `marks` where they were: nothing the client keeps has changed. `version` alone moved: the
 library's lists are to be read again, and with them what the profile made of them (a
 playlist or the favourites lose a song whose file went, and get it back, with `marks`
 standing still). `marks` alone moved: only what the profile sees of the lists
