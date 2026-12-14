@@ -32,3 +32,30 @@ describe('the song playing started again (Previous past 3 s)', () => {
     expect(fetched.length).toBe(2)
   })
 })
+
+describe('a song the browser cannot decode', () => {
+  it('is not fetched whole again at every asking: once is how it is found out', async () => {
+    class Deaf extends Ctx {
+      decodeAudioData(_: ArrayBuffer): Promise<never> { return Promise.reject(new Error('EncodingError')) }
+    }
+    vi.stubGlobal('AudioContext', Deaf)
+    const e = new Engine()
+    e.load(track('a'), true)
+    e.setNext(track('b'))
+    await settle()
+    expect(fetched).toEqual(['/s/b'])
+    expect(e.refused('/s/b')).toBe(true)
+    // The player says what follows again (as it does at every change of the queue).
+    for (let i = 0; i < 3; i++) {
+      e.setNext(null)
+      e.setNext(track('b'))
+      await settle()
+    }
+    expect(fetched, 'asked for again').toEqual(['/s/b'])
+    // A song that could not be fetched is another matter: that is not the file's doing.
+    vi.stubGlobal('fetch', vi.fn((url: string) => (fetched.push(url), Promise.resolve({ ok: false, status: 503, arrayBuffer: async () => new ArrayBuffer(0) }))))
+    e.setNext(track('c'))
+    await settle()
+    expect(e.refused('/s/c')).toBe(false)
+  })
+})
