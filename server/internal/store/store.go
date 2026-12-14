@@ -40,7 +40,9 @@ func Open(path string) (*Store, error) { return openUpTo(path, "") }
 // openUpTo is Open applying only the migrations up to and including last ("" for all):
 // tests build a database as an older version of Roxy left it, then upgrade it.
 func openUpTo(path, last string) (*Store, error) {
-	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)", path)
+	// _txlock=immediate: a transaction begins as a writing one, so it never has to turn
+	// from reading to writing half-way (tx.go). A read-only one (view) begins plainly.
+	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_txlock=immediate", path)
 	// The driver is reached through a connector of its own so that every connection is
 	// one the watch sees (watch.go): the statements are timed where they pass, and no
 	// place that makes one had to change.
