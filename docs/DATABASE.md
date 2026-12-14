@@ -17,6 +17,21 @@ database, cache or monitoring service.
 
 - **One connection** for everything (`SetMaxOpenConns(1)`), in WAL mode, foreign keys on,
   a 5 s busy timeout, `synchronous=NORMAL` (`store.Open`).
+- **Who a token is, is remembered** (`auth/who.go`): the device, its user, the profile a
+  request names, and the user behind a media token or the media cookie, for ten seconds
+  and only while nothing they were read from has changed. The store counts every write
+  to `users`, `devices`, `profiles` and `api_keys` (`store/signins.go`,
+  `SignInGeneration`); an answer is kept with the count read BEFORE it was looked up and
+  is not used at any other. A sign-out, a password change, a disabled or deleted account,
+  a changed role and a removed profile therefore hold from the very next request. Only a
+  "yes" is remembered, under the token's hash. A device's "last seen" is written when it
+  is first seen, then once a minute at most, and at once from a new address.
+- **The planner's statistics are gathered by a full `ANALYZE`**, a table at a time
+  (`store/statistics.go`): at a start when they were never gathered, a migration ran or
+  they are a day old (ten seconds at most are waited for), and after a scan that changed
+  the library, an hour apart at the least and only when the scan's passes are over.
+  Never at close. `PRAGMA optimize` is not used: its limited look writes "401" for every
+  index whose first column has few distinct values.
 - **Migrations**: plain SQL files embedded from `store/migrations`, applied in order at
   start, each one's hash pinned in `migrations.lock` (a shipped migration is never
   edited); `-- roxy:vacuum` marks one that frees space. An upgrade from a real old
@@ -46,6 +61,22 @@ database, cache or monitoring service.
   (a sort order, a filter) comes from tables and builders of constants in the store.
 - A multi-row read checks how it ended (`endRows(rows)` or `rows.Err()`): `rows.Close`
   alone answers nil for a read that a cancelled context or a failing disk cut short.
+  `TestEveryReadOfRowsChecksHowItEnded` reads the store's source and fails on one that
+  does not.
+- No error of the database's is thrown away (`_ = …Scan(…)`, `_, _ = …ExecContext(…)`):
+  `TestNoErrorOfTheDatabaseIsThrownAway`.
+- **A function that writes `users`, `devices`, `profiles` or `api_keys` calls
+  `s.signInsChanged()`** (a deferred call as its first line does), or what the sign-in
+  remembers outlives the change: `TestEveryWriteToASignInTableIsCounted`. The one
+  exception is `TouchDevice` (last seen). A new thing the sign-in remembers must be read
+  after `SignInGeneration()` and kept with that count.
+- Every connection is opened through the statement timer (`store.Open`): a second way to
+  open the database would be one the Database page does not see.
+- What a request costs in statements is pinned (`TestStatementsPerRequest`): lower a
+  ceiling when a route gets cheaper, raise one only with the reason beside it.
+- Statistics are gathered through `Store.Analyze` only; a scanner says
+  `StatisticsStale()` when it changed the library and calls `MaintainStatistics` when its
+  passes are over.
 - A shipped migration is never edited; a new one gets its line in `migrations.lock`.
 
 ## Roadmap
@@ -57,8 +88,8 @@ ones above it are in.**
 
 | # | Stage | State |
 |---|---|---|
-| 1 | Measurement: statements and transactions timed, the Database admin page | in progress |
-| 2 | The certain fixes the audit found | in progress |
+| 1 | Measurement: statements and transactions timed, the Database admin page | done 2026-12-14 |
+| 2 | The certain fixes the audit found | done 2026-12-14 (below) |
 | 3 | Typed SQL text and its lint | not started |
 | 4 | The helpers: reads, write transactions, read snapshots, id lists, column types | not started |
 | 5 | Statements kept prepared | not started |
@@ -66,6 +97,27 @@ ones above it are in.**
 | 7 | One writer and four read-only connections | not started |
 | 8 | Migrations the server can undo by itself | not started |
 | 9 | Integrity diagnostics, and a doctor command to consider | not started |
+
+### Stage 2, as done
+
+| Fix | Before | After |
+|---|---|---|
+| Who a token is, remembered; "last seen" once a minute | 4 statements, one a write, before every request's own (2 for a picture by cookie) | none while remembered: `/v1/auth/me` and `/v1/music/version` 6 to 2, an album's page 11 to 7, Home 13 to 9 |
+| Continue Watching in a few reads | 1,515 statements, 121 ms for a profile with 600 series behind it | 11 statements, 40 ms |
+| Reads that never asked how they ended | 11 functions | 0, and a source check |
+| Database errors thrown away | 4 functions | 0, and a source check |
+| Full `ANALYZE` | 13 indexes with a wrong "401" at 100,000 songs; the liked songs 44 ms | 0; 33 ms. Resume 30 to 12 ms, history 36 to 22 ms at 29,000 items |
+
+Under the mixed load (one connection, each request timed whole, three runs each): the
+median request is unchanged within the runs' spread (58 and 61 ms), the 95th percentile
+943 to 756 ms, the 99th 1,412 to 1,080 ms, statements 18,200 to 16,400, waits for the
+connection 4,300 to 2,560 with the same time waited in all. **What a request waits for
+is the long statements ahead of it on the one connection** (a page of 100,000 songs
+sorted, 250 to 360 ms; the catalog brought in line, 0.8 s): stages 6 and 7.
+
+Left from stage 2 for later stages: the multi-write functions are still not
+transactions (stage 4); `ResumeItems` and the "latest finished episode a series" read
+still walk a profile's whole history (12 and about 25 ms at 29,000 items).
 
 ### Stage 3: typed SQL text and its lint (before any query is moved)
 
@@ -204,8 +256,12 @@ Measured under a mixed load at 100,000 songs: reads p95 381 to 73 ms, writes p95
   percentiles of every kind of request, the waits for the connection and the costliest
   statements: `ROXY_MIXED=1 go test ./internal/store -run MixedWorkload -v -timeout 60m`
   (the file's header lists its settings). Run it before and after any change to this
-  layer, on the same machine in the same hour: its figures compare, they are not
-  absolute.
+  layer, on the same machine in the same hour, three times each: its figures compare,
+  they are not absolute, and one run's percentiles move by a third. It times each
+  request whole. The study's own figures (research folder, section 5.1) timed "who is
+  asking" apart from the page, so its one-connection baseline reads p50 16 ms where a
+  whole request is 58 ms: compare a later stage with this tool's figures, not with
+  those.
 - The baseline figures of the study are in `docs/research/database-2026-12/PROPOSAL.md`,
   section 5.
 
