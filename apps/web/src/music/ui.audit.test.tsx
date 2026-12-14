@@ -10,7 +10,7 @@ import { clearAsyncCache } from '../hooks/useAsync'
 import { FakeAudio } from './fakeAudio'
 import { musicPrefs } from './prefs'
 import { forgetShapes, MusicBar } from './MusicBar'
-import { TrackList } from './Parts'
+import { HeartButton, TrackList } from './Parts'
 import { player, resetPlayerForTests } from './player'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -267,5 +267,139 @@ describe('"now playing" on a narrow screen', () => {
     await settle()
     expect($('.mset')).not.toBeNull()
     expect(settings!.getAttribute('aria-expanded')).toBe('true')
+  })
+})
+
+describe('a row carried in a list that does not scroll itself (a playlist on its page)', () => {
+  const laidOut = (many: MusicTrack[]) => {
+    // The list starts 300 px down the window and is 60 rows of 56 px: it ends far below it.
+    const rows = $$('.trow')
+    expect(rows.length).toBe(many.length)
+    rows.forEach((r, i) => {
+      r.getBoundingClientRect = () => ({ top: 300 + i * 56, bottom: 300 + i * 56 + 56, left: 0, right: 900, width: 900, height: 56, x: 0, y: 300 + i * 56, toJSON: () => ({}) }) as DOMRect
+    })
+    return rows
+  }
+  const pointer = (el: Element, type: string, y: number) => act(async () => { el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientY: y, button: 0 })) })
+
+  it('scrolls the page when it comes to the window\'s edge', async () => {
+    const many = Array.from({ length: 60 }, (_, i) => song('s' + i))
+    let frame: FrameRequestCallback | null = null
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => { frame = cb; return 1 })
+    const scrolledBy: number[] = []
+    vi.stubGlobal('scrollBy', (_x: number, y: number) => void scrolledBy.push(y))
+    await act(async () => root.render(<MemoryRouter><TrackList tracks={many} onMove={() => undefined} /></MemoryRouter>))
+    laidOut(many)
+    const grip = button('Move Song s0')!
+    await pointer(grip, 'pointerdown', 320)
+    await pointer(grip, 'pointermove', window.innerHeight - 2)
+    expect(frame, 'a frame was asked for: the page is to scroll').not.toBeNull()
+    await act(async () => frame!(0))
+    expect(scrolledBy.length).toBeGreaterThan(0)
+    expect(scrolledBy[0]).toBeGreaterThan(0)
+    await pointer(grip, 'pointerup', window.innerHeight - 2)
+  })
+
+  it('stays with the pointer when the page is scrolled under it', async () => {
+    const many = Array.from({ length: 60 }, (_, i) => song('s' + i))
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
+    await act(async () => root.render(<MemoryRouter><TrackList tracks={many} onMove={() => undefined} /></MemoryRouter>))
+    const rows = laidOut(many)
+    const grip = button('Move Song s0')!
+    await pointer(grip, 'pointerdown', 320)
+    await pointer(grip, 'pointermove', 330)
+    expect(rows[0].style.transform).toBe('translateY(10px)')
+    // The wheel turns the page 100 px on; the pointer has not moved.
+    Object.defineProperty(window, 'scrollY', { value: 100, configurable: true })
+    await act(async () => { window.dispatchEvent(new Event('scroll')) })
+    expect(rows[0].style.transform, 'the row is where the pointer is: 100 px further down the list').toBe('translateY(110px)')
+    Object.defineProperty(window, 'scrollY', { value: 0, configurable: true })
+    await pointer(grip, 'pointerup', 330)
+  })
+})
+
+describe('a heart that was just pressed', () => {
+  it('stays pressed when the session says something new about the same person, and goes with the profile', async () => {
+    await act(async () => root.render(<MemoryRouter><HeartButton kind="track" id="heart-song" loaded={false} /></MemoryRouter>))
+    const heart = () => $('.mheart')!
+    expect(heart().getAttribute('aria-pressed')).toBe('false')
+    await click(heart())
+    expect(heart().getAttribute('aria-pressed')).toBe('true')
+    // The server says the person is an owner now (it is asked who is signed in from time to time).
+    await act(async () => session.set({ ...S, isAdmin: true }))
+    expect(heart().getAttribute('aria-pressed'), 'what was pressed is still shown').toBe('true')
+    // Another profile: its hearts are its own.
+    await act(async () => session.set({ ...S, profileId: 'q', profileName: 'Other' }))
+    expect(heart().getAttribute('aria-pressed')).toBe('false')
+  })
+})
+
+describe('the keyboard and what lies over the page', () => {
+  const tab = async (shift = false) => {
+    const e = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: shift, bubbles: true, cancelable: true })
+    await act(async () => { (document.activeElement ?? document.body).dispatchEvent(e) })
+    return e
+  }
+
+  it('goes into "now playing" when it opens, stays in it, and is back on its button when it closes', async () => {
+    await act(async () => player.playTracks(list, 0, { shuffle: false }))
+    await renderBar()
+    const cover = $('.mbar__cover')!
+    cover.focus()
+    await click(cover)
+    await settle()
+    const now = $('.mnow')!
+    expect(now.contains(document.activeElement), 'the keyboard is in "now playing"').toBe(true)
+    // Tab from the last thing in it goes to the first, not on into the page behind.
+    const inside = Array.from(now.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'))
+    inside[inside.length - 1].focus()
+    const e = await tab()
+    expect(e.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(inside[0])
+    await tab(true)
+    expect(document.activeElement).toBe(inside[inside.length - 1])
+    await click(button('Close'))
+    await settle()
+    expect(document.activeElement, 'back on the button that opened it').toBe(cover)
+  })
+
+  it('goes into the queue when it opens and back to its button when it closes, without being held there', async () => {
+    await act(async () => player.playTracks(list, 0, { shuffle: false }))
+    await renderBar()
+    const queue = button('Queue')!
+    queue.focus()
+    await click(queue)
+    await settle()
+    const drawer = $('.mqueue')!
+    expect(drawer.contains(document.activeElement)).toBe(true)
+    // Not held: Tab from its last thing is left to the browser.
+    const inside = Array.from(drawer.querySelectorAll<HTMLElement>('button:not([disabled])'))
+    inside[inside.length - 1].focus()
+    expect((await tab()).defaultPrevented).toBe(false)
+    await click(queue)
+    await settle()
+    expect(document.activeElement).toBe(queue)
+  })
+
+  it('stays in a dialog that asks for a name, and is back where it was after it', async () => {
+    await act(async () => player.playTracks(list, 0, { shuffle: false }))
+    await renderBar()
+    await click(button('Queue'))
+    await settle()
+    const save = button('Save the queue as a playlist')!
+    save.focus()
+    await click(save)
+    await settle()
+    const dialog = $('.mdialog')!
+    expect(dialog.contains(document.activeElement)).toBe(true)
+    const inside = Array.from(dialog.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled])'))
+    inside[inside.length - 1].focus()
+    expect((await tab()).defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(inside[0])
+    // Escape closes it: the keyboard is back on the button that asked.
+    await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) })
+    await settle()
+    expect($('.mdialog')).toBeNull()
+    expect(document.activeElement).toBe(save)
   })
 })

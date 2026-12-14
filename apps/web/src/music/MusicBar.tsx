@@ -8,7 +8,7 @@ import { Link, useLocation, useNavigate } from 'react-router'
 import { clock, codecName, isHiRes, longDuration, music, qualityLabel, type MusicTrack } from '../api/music'
 import { useAsync } from '../hooks/useAsync'
 import { IconClose, IconDrag, IconExpand, IconLyrics, IconPause, IconPlay, IconPlaylistAdd, IconQueue, IconRepeat, IconRepeatOne, IconShuffle, IconSkipNext, IconSkipPrevious, IconSpectrum, IconTune, IconVolume, IconVolumeOff } from '../components/Icons'
-import { FloatingMenu, MoreButton, NameDialog, SongsMenu, type MenuAt } from './Menus'
+import { FloatingMenu, MoreButton, NameDialog, SongsMenu, useKeyboardInside, type MenuAt } from './Menus'
 import { ArtistLinks, Cover, Empty, Equalizer, HeartButton } from './Parts'
 import { playlistsChanged } from './changes'
 import { claimMediaKeys, currentTrack, player, type PlayerState } from './player'
@@ -726,8 +726,11 @@ function QueueList({ scale = 1 }: { scale?: number }) {
 }
 
 function QueueDrawer({ onClose, closing = false }: { onClose: () => void; closing?: boolean }) {
+  // Beside the page, not over all of it: the keyboard goes in and comes back, and is not held.
+  const drawer = useRef<HTMLElement>(null)
+  useKeyboardInside(drawer, { open: !closing })
   return (
-    <aside className={'mqueue' + (closing ? ' mqueue--closing' : '')} aria-label="Queue" aria-hidden={closing || undefined}>
+    <aside ref={drawer} className={'mqueue' + (closing ? ' mqueue--closing' : '')} aria-label="Queue" aria-hidden={closing || undefined}>
       <button type="button" className="micon mqueue__close" onClick={onClose} aria-label="Close the queue">
         <IconClose size={20} />
       </button>
@@ -753,8 +756,11 @@ function NowPlaying({ track, state, tab, onTab, onClose, closing = false, onSett
     ['queue', 'Queue', IconQueue],
   ]
   const filled = wide && tab === 'visualizer'
+  // It lies over the whole page: the keyboard is in it while it is open.
+  const panel = useRef<HTMLDivElement>(null)
+  useKeyboardInside(panel, { open: !closing, hold: true })
   return (
-    <div className={'mnow' + (closing ? ' mnow--closing' : '') + (filled ? ' mnow--wide' : '')} role="dialog" aria-label="Now playing" aria-hidden={closing || undefined}>
+    <div ref={panel} className={'mnow' + (closing ? ' mnow--closing' : '') + (filled ? ' mnow--wide' : '')} role="dialog" aria-label="Now playing" aria-hidden={closing || undefined}>
       {art && <div className="mnow__back" key={art} style={{ backgroundImage: `url("${art}")` }} />}
       <div className="mnow__shade" />
       <button type="button" className="micon mnow__close" onClick={onClose} aria-label="Close">

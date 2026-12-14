@@ -20,7 +20,15 @@ import { useCurrentTrackId, usePlayerPart, usePlaying, usePlayingFrom } from './
 const marks = new Map<string, boolean>()
 const markListeners = new Set<() => void>()
 let markVersion = 0
+// They are a profile's: gone when the profile is another (or nobody is signed in). Not at
+// every change of the session: it also changes when the server says something new about
+// the same person (an owner's flag, whether comments are on), and each such change threw
+// away what had just been pressed, with every heart falling back to its list's old word.
+let marksOf = session.get()?.profileId ?? null
 session.subscribe(() => {
+  const now = session.get()?.profileId ?? null
+  if (now === marksOf) return
+  marksOf = now
   if (!marks.size) return
   marks.clear()
   markVersion++
