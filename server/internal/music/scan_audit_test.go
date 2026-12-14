@@ -1,6 +1,7 @@
 package music
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -265,6 +266,7 @@ func TestTwoFoldersOfOneArtistDoNotMoveTheCounter(t *testing.T) {
 	l.scan(false)
 	before := l.version()
 	for i := 0; i < 3; i++ {
+		l.svc.catalogTouched() // (a pass with nothing to bring in line would prove nothing)
 		res := l.scan(false)
 		if res.Added+res.Updated+res.Moved+res.Missing+res.Removed != 0 {
 			t.Fatalf("found something: %+v", res)
@@ -284,6 +286,7 @@ func TestAnArtistSpelledTwoWaysInTwoMusicFoldersDoesNotMoveTheCounter(t *testing
 	l.scanAll()
 	before := l.version()
 	for i := 0; i < 3; i++ {
+		l.svc.catalogTouched() // (a pass with nothing to bring in line would prove nothing)
 		l.scanAll()
 	}
 	if l.version() != before {
@@ -304,6 +307,7 @@ func TestAnAlbumWithACoverInEachOfTwoMusicFoldersKeepsOne(t *testing.T) {
 	l.scanAll()
 	before := l.version()
 	for i := 0; i < 3; i++ {
+		l.svc.catalogTouched() // (a pass with nothing to bring in line would prove nothing)
 		l.scanAll()
 	}
 	if l.version() != before {
@@ -339,6 +343,7 @@ func TestAnArtistWithAPictureInEachOfTwoMusicFoldersKeepsOne(t *testing.T) {
 	l.scanAll()
 	before := l.version()
 	for i := 0; i < 3; i++ {
+		l.svc.catalogTouched() // (a pass with nothing to bring in line would prove nothing)
 		l.scanAll()
 	}
 	if l.version() != before {
@@ -488,7 +493,35 @@ func TestAFileThatCouldNotBeReadIsTriedAgainLater(t *testing.T) {
 // the next pass (remembered, the whole folder stayed unread for hours after the program
 // was put right).
 func TestNothingIsRememberedOfAPassThatCouldReadNoFile(t *testing.T) {
+	for _, batch := range []int{0, 3} { // in one go, and a few files at a time
+		t.Run(strconv.Itoa(batch), func(t *testing.T) { nothingRememberedWhenNoFileCouldBeRead(t, batch) })
+	}
+}
+
+// Many files that cannot be read among some that can are those files' doing: remembered.
+func TestManyUnreadableFilesAmongReadableOnesAreRemembered(t *testing.T) {
 	l := newTestLib(t)
+	l.svc.batch = 4
+	names := make([]string, unreadAllFailed+2)
+	for i := range names {
+		names[i] = "A/" + strconv.Itoa(100+i) + ".mp3"
+		l.put(names[i], song{noProbe: true})
+	}
+	l.put("A/900.mp3", song{tags: tags("title", "Good", "artist", "A")}) // the last to be read
+	if res := l.scan(false); res.Failed != len(names) || res.Added != 1 {
+		t.Fatalf("the first pass: %+v", res)
+	}
+	for i, name := range names {
+		l.readableUntouched(name, "Song "+strconv.Itoa(i))
+	}
+	if res := l.scan(false); res.Added != 0 || res.Failed != len(names) {
+		t.Fatalf("the pass after: the files that could not be read were read again: %+v", res)
+	}
+}
+
+func nothingRememberedWhenNoFileCouldBeRead(t *testing.T, batch int) {
+	l := newTestLib(t)
+	l.svc.batch = batch
 	names := make([]string, unreadAllFailed)
 	for i := range names {
 		names[i] = "A/" + strconv.Itoa(100+i) + ".mp3"
@@ -603,5 +636,135 @@ func TestADriveMountedInsideTheMusicFolderThatIsAway(t *testing.T) {
 	l.scan(false)
 	if hidden() != 5 {
 		t.Errorf("an ordinary folder, emptied: %d songs hidden, want 5", hidden())
+	}
+}
+
+// The songs of the files that were read are written down a batch at a time. All of a
+// folder was read before any of it was written down: a first scan of a large folder that
+// was stopped before its last file had nothing to show for itself.
+func TestWhatWasReadIsKeptWhenAPassIsStopped(t *testing.T) {
+	l := newTestLib(t)
+	l.svc.batch, l.svc.Workers = 2, 1
+	for i := 1; i <= 6; i++ {
+		p := l.put("A/0"+strconv.Itoa(i)+".mp3", song{tags: tags("title", "Song "+strconv.Itoa(i), "artist", "A")})
+		if i > 2 {
+			os.WriteFile(p+".slow", nil, 0o644) // read slowly: the pass is stopped among these
+		}
+	}
+	ctx, stop := context.WithCancel(l.ctx)
+	defer stop()
+	go func() {
+		// The third file has been read: the first two were written down a while ago, the
+		// fourth is being read.
+		for ctx.Err() == nil {
+			if l.svc.Status().Done >= 3 {
+				stop()
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	if err := l.svc.Scan(ctx, false); err == nil {
+		t.Fatal("the pass was not stopped: this test would prove nothing")
+	}
+	if got := titles(l.tracks()); len(got) != 2 {
+		t.Fatalf("after a pass stopped at its fourth file: %d songs written down (%v), want the 2 of the first batch", len(got), got)
+	}
+	// The next pass reads what is left, and only that.
+	for i := 3; i <= 6; i++ {
+		os.Remove(filepath.Join(l.root, "A", "0"+strconv.Itoa(i)+".mp3.slow"))
+	}
+	if res := l.scan(false); res.Added != 4 || res.Updated != 0 || len(l.tracks()) != 6 {
+		t.Errorf("the pass after it: %+v, %d songs", res, len(l.tracks()))
+	}
+}
+
+// Which artists a tag names can go by which names the library knows, and a pass knows
+// those of its files only at its end. Written down a batch at a time, a tag of two is
+// still read with every name of the pass known: it waits for the end.
+func TestATagOfTwoIsReadWithEveryNameOfThePassKnown(t *testing.T) {
+	l := newTestLib(t)
+	l.svc.batch, l.svc.Workers = 1, 1
+	l.put("A/duet.mp3", song{tags: tags("title", "Duet", "artist", "Alpha & Beta")}) // read first
+	l.put("B/solo.mp3", song{tags: tags("title", "Solo", "artist", "Alpha")})        // names Alpha
+	l.put("Aa/album.mp3", song{tags: tags("title", "On An Album", "artist", "Gamma", "album", "Both", "album_artist", "Alpha & Beta")})
+	l.put("Aa/album2.mp3", song{tags: tags("title", "On An Album Too", "artist", "Gamma", "album", "Both", "album_artist", "Alpha & Beta")})
+	l.scan(false)
+	duet, solo := l.track("Duet"), l.track("Solo")
+	if len(duet.Artists) != 2 || duet.ArtistID != solo.ArtistID {
+		t.Errorf("the duet, read before Alpha was known: artists %+v, led by Alpha: %v", duet.Artists, duet.ArtistID == solo.ArtistID)
+	}
+	if got := l.album("Both").ArtistID; got != solo.ArtistID {
+		t.Errorf("the album of \"Alpha & Beta\", read before Alpha was known: its artist is %q, want Alpha", l.album("Both").Artist)
+	}
+}
+
+// With nothing written since the albums and artists were last brought in line with the
+// songs, and the folders saying what they said then, a pass brings nothing in line: every
+// album and artist was worked out again from every song at every pass of every folder.
+// (What an album says of itself is spoiled by hand here: a working-out puts it right.)
+func TestAnIdlePassDoesNotWorkTheAlbumsOutAgain(t *testing.T) {
+	l := newTestLib(t)
+	l.put("Band/Album/01.mp3", song{tags: tags("title", "One", "artist", "Band", "album", "Album", "track", "1")})
+	l.put("Band/Album/02.mp3", song{tags: tags("title", "Two", "artist", "Band", "album", "Album", "track", "2")})
+	l.scan(false)
+	songs := func() (n int) {
+		t.Helper()
+		if err := l.st.DB().QueryRow(`SELECT track_count FROM music_albums WHERE title = 'Album'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	spoil := func() {
+		t.Helper()
+		if _, err := l.st.DB().Exec(`UPDATE music_albums SET track_count = 99`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	spoil()
+	l.scan(false)
+	if songs() != 99 {
+		t.Errorf("a pass that found nothing worked the albums out again (the album has %d songs)", songs())
+	}
+	// A cover file comes, with no song changed.
+	l.write("Band/Album/cover.png", testPicture(t, 100))
+	l.scan(false)
+	if songs() != 2 || l.album("Album").Art == "" {
+		t.Errorf("a cover file came: the album has %d songs and the cover %q", songs(), l.album("Album").Art)
+	}
+	// A song comes.
+	spoil()
+	l.put("Band/Album/03.mp3", song{tags: tags("title", "Three", "artist", "Band", "album", "Album", "track", "3")})
+	l.scan(false)
+	if songs() != 3 {
+		t.Errorf("a song came: the album has %d songs", songs())
+	}
+	// A pass that fails after it has written a song leaves the working-out owed.
+	if _, err := l.st.DB().Exec(`CREATE TRIGGER no_fifth BEFORE INSERT ON music_tracks WHEN NEW.title = 'Five' BEGIN SELECT RAISE(ABORT, 'not this one'); END`); err != nil {
+		t.Fatal(err)
+	}
+	l.put("Band/Album/04.mp3", song{tags: tags("title", "Four", "artist", "Band", "album", "Album", "track", "4")})
+	l.put("Band/Album/05.mp3", song{tags: tags("title", "Five", "artist", "Band", "album", "Album", "track", "5")})
+	if err := l.svc.Scan(l.ctx, false); err == nil {
+		t.Fatal("the pass did not fail: this test would prove nothing")
+	}
+	if songs() != 3 {
+		t.Fatalf("the failed pass worked the albums out after all (%d songs)", songs())
+	}
+	l.remove("Band/Album/05.mp3")
+	if res := l.scan(false); res.Added != 0 || songs() != 4 {
+		t.Errorf("the pass after a failed one found nothing new (%+v) and left the album with %d songs, want 4", res, songs())
+	}
+	// A folder removed elsewhere, and a server started anew: the first pass works them out.
+	spoil()
+	l.svc.FolderRemoved()
+	l.scan(false)
+	if songs() != 4 {
+		t.Errorf("after a folder was removed: %d songs", songs())
+	}
+	spoil()
+	l.svc = New(l.st, l.svc.ff, filepath.Join(filepath.Dir(l.root), "data", "cache", "music", "art"))
+	l.scan(false)
+	if songs() != 4 {
+		t.Errorf("a server started anew: the album has %d songs", songs())
 	}
 }

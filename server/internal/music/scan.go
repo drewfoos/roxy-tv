@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -70,6 +71,12 @@ type Service struct {
 
 	// device says which drive a folder is on (tests; nil: the system's answer, see mounts.go).
 	device func(path string) (uint64, bool)
+
+	// batch is how many files are read before their songs are written down (0: scanBatch).
+	batch int
+
+	catalogMu sync.Mutex
+	inLine    map[int64]folderLook // see catalogInLine
 
 	albumMu    sync.Mutex // one working-out of albums' loudness at a time (RefreshAlbumLoudness)
 	albumsRead func()     // tests: called between its reading and its writing
@@ -457,6 +464,7 @@ func (s *Service) scanAll(ctx context.Context, force bool) error {
 // FolderRemoved tells the service that a music folder was taken out of the library: the
 // pictures only its songs showed are not "suddenly unused" (see ArtStore.Sweep).
 func (s *Service) FolderRemoved() {
+	s.catalogTouched()
 	s.mu.Lock()
 	s.sweepSure = true
 	s.mu.Unlock()
@@ -700,10 +708,6 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 	s.mu.Lock()
 	s.status.Total += len(toRead)
 	s.mu.Unlock()
-	reads := s.readFiles(ctx, toRead)
-	if err := ctx.Err(); err != nil {
-		return res, err
-	}
 
 	// Names the library knows as one artist: its artist folders, the artists it already
 	// has, and every artist tag of this pass that names one artist plainly.
@@ -712,14 +716,17 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 	// artist, and as an artist it was "known" and never taken apart again, whatever came
 	// later and however often everything was read anew. Artist folders count as they are,
 	// those of every music folder.
-	names, err := s.store.MusicArtistNames(ctx)
-	if err != nil {
-		return res, err
-	}
+	// (Asked only when there is a file to read: it is every artist there is.)
 	knownNames := map[string]bool{}
-	for _, name := range names {
-		if plainName(name) {
-			knownNames[Fold(name)] = true
+	if len(toRead) > 0 {
+		names, err := s.store.MusicArtistNames(ctx)
+		if err != nil {
+			return res, err
+		}
+		for _, name := range names {
+			if plainName(name) {
+				knownNames[Fold(name)] = true
+			}
 		}
 	}
 	for _, f := range files {
@@ -759,11 +766,6 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 			}
 		}
 	}
-	for _, r := range reads {
-		if r.err == nil && r.info.Artist != "" && plainName(r.info.Artist) {
-			knownNames[Fold(r.info.Artist)] = true
-		}
-	}
 	isKnown := func(folded string) bool { return knownNames[folded] }
 
 	// Rows whose file is not where it was: a new file of the same song takes one over.
@@ -783,42 +785,20 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 		}
 	}
 
-	// Could anything be read at all? When not one file could and many could not, that is
-	// the program's doing (it is missing, or shut out of the folder), and remembering it
-	// of each file would leave the whole folder unread for hours after it is put right.
-	couldRead, couldNot := 0, 0
-	for _, r := range reads {
-		if r.err != nil {
-			couldNot++
-		} else {
-			couldRead++
+	// Whether this pass has written anything the albums and artists are worked out from
+	// (see catalogInLine): said at the first such write, so that a pass that fails after
+	// it leaves the working-out owed.
+	wrote := false
+	touch := func() {
+		if !wrote {
+			wrote = true
+			s.catalogTouched()
 		}
-	}
-	remember := couldRead > 0 || couldNot < unreadAllFailed
-	if !remember && ctx.Err() == nil {
-		slog.Warn("music: not one file could be read: is ffprobe working? (they are tried again at the next pass)", "folder", folder.Name, "files", couldNot)
 	}
 	now := time.Now()
-	for _, r := range reads {
-		if r.err != nil {
-			res.Failed++
-			if len(res.Problems) < 5 {
-				res.Problems = append(res.Problems, filepath.Base(r.file.path)+": "+r.err.Error())
-			}
-			slog.Warn("music: file not read", "file", r.file.path, "err", r.err)
-			// Remembered when it is the file's own doing: it is there and can be opened,
-			// and reading it failed. A drive that went away mid-pass is not.
-			if ctx.Err() == nil && remember {
-				if fi, err := os.Stat(r.file.path); err == nil && fi.Mode().IsRegular() {
-					keep := unreadKept
-					if errors.Is(r.err, ffmpeg.ErrStopped) {
-						keep = unreadKeptStopped
-					}
-					s.noteUnread(r.file, r.err.Error(), keep)
-				}
-			}
-			continue
-		}
+	// save writes down the song a file was read as.
+	save := func(r read) error {
+		touch()
 		row := buildRow(folder.ID, r, isKnown)
 		st, seen := byPath[r.file.path]
 		switch {
@@ -880,9 +860,78 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 			}
 		}
 		if err := s.store.SaveMusicTrack(ctx, row); err != nil {
-			return res, fmt.Errorf("saving %s: %w", filepath.Base(r.file.path), err)
+			return fmt.Errorf("saving %s: %w", filepath.Base(r.file.path), err)
 		}
 		here[row.Identity] = row.ID
+		return nil
+	}
+
+	// The files are read, and their songs written down, a batch at a time. All of a folder
+	// was read before any of it was written down: a first scan of a large folder that was
+	// stopped before its last file had nothing to show for itself, and what was read of
+	// every file, lyrics and all, was held at once.
+	//
+	// Which artists a tag names can go by which names are known, and those of this pass
+	// are all known only at its end. A file whose tags hold what may separate two artists
+	// therefore waits for the end; any other (nearly all) is the same song whatever is
+	// known, and is written down with its batch.
+	batch := s.batch
+	if batch < 1 {
+		batch = scanBatch
+	}
+	var waiting, failed []read
+	for at := 0; at < len(toRead); at += batch {
+		reads := s.readFiles(ctx, toRead[at:min(len(toRead), at+batch)])
+		if err := ctx.Err(); err != nil {
+			return res, err
+		}
+		for _, r := range reads {
+			if r.err != nil {
+				failed = append(failed, read{file: r.file, err: r.err})
+				continue
+			}
+			if r.info.Artist != "" && plainName(r.info.Artist) {
+				knownNames[Fold(r.info.Artist)] = true
+			}
+			if !namesSettled(r) {
+				waiting = append(waiting, r)
+				continue
+			}
+			if err := save(r); err != nil {
+				return res, err
+			}
+		}
+	}
+	for _, r := range waiting {
+		if err := save(r); err != nil {
+			return res, err
+		}
+	}
+
+	// Could anything be read at all? When not one file could and many could not, that is
+	// the program's doing (it is missing, or shut out of the folder), and remembering it
+	// of each file would leave the whole folder unread for hours after it is put right.
+	remember := len(failed) < len(toRead) || len(failed) < unreadAllFailed
+	if !remember {
+		slog.Warn("music: not one file could be read: is ffprobe working? (they are tried again at the next pass)", "folder", folder.Name, "files", len(failed))
+	}
+	for _, r := range failed {
+		res.Failed++
+		if len(res.Problems) < 5 {
+			res.Problems = append(res.Problems, filepath.Base(r.file.path)+": "+r.err.Error())
+		}
+		slog.Warn("music: file not read", "file", r.file.path, "err", r.err)
+		// Remembered when it is the file's own doing: it is there and can be opened,
+		// and reading it failed. A drive that went away mid-pass is not.
+		if remember {
+			if fi, err := os.Stat(r.file.path); err == nil && fi.Mode().IsRegular() {
+				keep := unreadKept
+				if errors.Is(r.err, ffmpeg.ErrStopped) {
+					keep = unreadKeptStopped
+				}
+				s.noteUnread(r.file, r.err.Error(), keep)
+			}
+		}
 	}
 
 	// What is left of `gone` has no file any more. Where another file of the same song is
@@ -912,6 +961,7 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 			heir, ok = heirsElsewhere[st.Identity]
 		}
 		if ok && heir != st.ID {
+			touch()
 			if err := s.store.MoveMusicUserData(ctx, st.ID, heir); err != nil {
 				return res, err
 			}
@@ -925,6 +975,9 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 			missing = append(missing, st.ID)
 		}
 	}
+	if len(missing) > 0 {
+		touch()
+	}
 	if err := s.store.MarkMusicMissing(ctx, missing); err != nil {
 		return res, err
 	}
@@ -933,11 +986,33 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 		return res, err
 	} else {
 		res.Removed = n
+		if n > 0 {
+			touch()
+		}
 	}
 
-	albumArt, artistArt, err := s.folderPictures(ctx, folder, dirNames, otherTops, unread)
-	if err != nil {
-		return res, err
+	// What the folder's own folders say of covers and spellings. Its songs are the ones
+	// read at the start when the pass wrote nothing.
+	tracks := states
+	if wrote {
+		if tracks, err = s.store.MusicFileStates(ctx, folder.ID); err != nil {
+			return res, err
+		}
+	}
+	look := s.folderPictures(folder, tracks, dirNames, otherTops, unread)
+	// Nothing was written since the albums and artists were last brought in line with
+	// the songs, and the folders say what they said then: there is nothing to bring in
+	// line. (It was done at every pass of every folder all the same: every album and
+	// every artist worked out again from every song, a second of the one database
+	// connection in a library of a hundred thousand, every ten minutes.)
+	// (A pass that wrote anything is not in line: its first write said so.)
+	if s.catalogInLine(folder.ID, look) {
+		return res, nil
+	}
+	for _, sp := range look.spellings {
+		if err := s.store.RenameMusicArtist(ctx, sp.id, sp.name, SortName(sp.name), sp.keep...); err != nil {
+			return res, err
+		}
 	}
 	// An album or an artist all of whose songs were renamed to another keeps what the
 	// profiles noted about it (before the catalog drops what no song names any more).
@@ -946,10 +1021,71 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 	if err := s.store.CarryPendingMusicMarks(ctx); err != nil {
 		return res, err
 	}
-	if err := s.store.RefreshMusicCatalog(ctx, folder.ID, albumArt, artistArt); err != nil {
+	if err := s.store.RefreshMusicCatalog(ctx, folder.ID, look.albumArt, look.artistArt); err != nil {
 		return res, err
 	}
+	s.catalogBroughtInLine(folder.ID, look)
 	return res, nil
+}
+
+// scanBatch is how many files are read before their songs are written down.
+const scanBatch = 200
+
+// namesSettled reports a file that is the same song whatever names the library knows:
+// neither its artist tag nor its album artist holds what may separate two artists (or
+// the file names each artist by itself).
+func namesSettled(r read) bool {
+	artist := r.info.Artist
+	if artist == "" {
+		artist = r.file.top
+	}
+	if len(r.info.Artists) <= 1 && !plainName(artist) {
+		return false
+	}
+	return r.info.Album == "" || r.info.AlbumArtist == "" || plainName(r.info.AlbumArtist)
+}
+
+// folderLook is what a music folder's own folders say of its albums and artists: the
+// cover files, the artists' pictures, and how the artists' folders are spelled.
+type folderLook struct {
+	albumArt, artistArt map[string]string
+	spellings           []artistSpelling
+}
+
+// artistSpelling is an artist to be spelled as their folder is (see store.RenameMusicArtist).
+type artistSpelling struct {
+	id, name string
+	keep     []string
+}
+
+// catalogInLine reports that the albums and artists were brought in line with the songs
+// (store.RefreshMusicCatalog) after the last write to any song, by a pass of this folder
+// that found its folders saying what they say now. Nothing is kept across a restart: the
+// first pass of each folder brings them in line.
+func (s *Service) catalogInLine(folderID int64, look folderLook) bool {
+	s.catalogMu.Lock()
+	defer s.catalogMu.Unlock()
+	was, ok := s.inLine[folderID]
+	return ok && reflect.DeepEqual(was, look)
+}
+
+func (s *Service) catalogBroughtInLine(folderID int64, look folderLook) {
+	s.catalogMu.Lock()
+	defer s.catalogMu.Unlock()
+	// What this folder's folders say has changed: a cover it no longer gives may be given
+	// by another music folder now, which that folder's next pass sees to.
+	if was, ok := s.inLine[folderID]; s.inLine == nil || (ok && !reflect.DeepEqual(was, look)) {
+		s.inLine = map[int64]folderLook{}
+	}
+	s.inLine[folderID] = look
+}
+
+// catalogTouched: something the albums and artists are worked out from was written (a
+// song saved, hidden or removed, by a pass of any folder; a folder removed).
+func (s *Service) catalogTouched() {
+	s.catalogMu.Lock()
+	s.inLine = nil
+	s.catalogMu.Unlock()
 }
 
 // plainName reports whether an artist tag holds nothing that could separate two artists.
@@ -1162,15 +1298,12 @@ func buildRow(folderID int64, r read, known func(string) bool) *store.MusicTrack
 // folder that holds that album and nothing else) and an artist's ("artist.jpg" in a top
 // folder all of whose songs that artist leads). It also gives each artist the spelling of
 // their folder ("Bring Me the Horizon"), whatever the tags of single files say.
-func (s *Service) folderPictures(ctx context.Context, folder model.MusicFolder, dirNames map[string][]string, otherTops, unread []string) (albumArt, artistArt map[string]string, err error) {
-	// This folder's songs, and of each only where it is, its album and who leads it. (Every
-	// song of the whole library was read for it, in full and in title order: a second and
-	// a half of the database, in a library of a hundred thousand, at every pass of every
-	// folder, with nothing changed.)
-	tracks, err := s.store.MusicFileStates(ctx, folder.ID)
-	if err != nil {
-		return nil, nil, err
-	}
+//
+// tracks are this folder's songs, and of each only where it is, its album and who leads
+// it. (Every song of the whole library was read for it, in full and in title order: a
+// second and a half of the database, in a library of a hundred thousand, at every pass of
+// every folder, with nothing changed.)
+func (s *Service) folderPictures(folder model.MusicFolder, tracks []store.MusicFileState, dirNames map[string][]string, otherTops, unread []string) folderLook {
 	albumsIn := map[string]map[string]bool{}  // folder -> the albums of the songs directly in it
 	albumDirs := map[string]map[string]bool{} // album -> the folders its songs are in
 	leaders := map[string]map[string]bool{}   // top folder -> the artists leading its songs
@@ -1199,7 +1332,8 @@ func (s *Service) folderPictures(ctx context.Context, folder model.MusicFolder, 
 			topAlbums[top][t.AlbumID] = true
 		}
 	}
-	albumArt, artistArt = map[string]string{}, map[string]string{}
+	albumArt, artistArt := map[string]string{}, map[string]string{}
+	var spellings []artistSpelling
 	root := filepath.Clean(folder.Root)
 	// Whether a folder directly under the music folder is one album's and nothing else's
 	// ("Artist - Album/"): as a rule such a folder is an artist's, with loose songs.
@@ -1298,9 +1432,7 @@ func (s *Service) folderPictures(ctx context.Context, folder model.MusicFolder, 
 		for artistID := range leaders[top] {
 			if artistID == ArtistID(top) && plainSpelling(top) && !named[artistID] {
 				named[artistID] = true
-				if err := s.store.RenameMusicArtist(ctx, artistID, top, SortName(top), spelled[artistID]...); err != nil {
-					return nil, nil, err
-				}
+				spellings = append(spellings, artistSpelling{artistID, top, spelled[artistID]})
 			}
 			if name := pickFolderArt(dirNames[dir], "artist"); name != "" {
 				if hash := s.pictureHash(folder.Root, filepath.Join(dir, name)); hash != "" {
@@ -1309,7 +1441,7 @@ func (s *Service) folderPictures(ctx context.Context, folder model.MusicFolder, 
 			}
 		}
 	}
-	return albumArt, artistArt, nil
+	return folderLook{albumArt, artistArt, spellings}
 }
 
 // plainSpelling reports whether a folder's name can be how its artist is spelled. Tools
