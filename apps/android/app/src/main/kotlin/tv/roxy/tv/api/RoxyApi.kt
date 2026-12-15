@@ -121,6 +121,9 @@ class RoxyApi(private val prefs: Prefs) {
 
     val baseUrl: String get() = prefs.session.value.serverUrl.trimEnd('/')
 
+    /** The music half of the API (docs/api/music.md). */
+    val music = MusicApi(this)
+
     /**
      * What an image at [url] is kept under on disk: the server's id and the image's path,
      * not the address it was asked at. Null for anything that is not this server's (or
@@ -787,20 +790,36 @@ class RoxyApi(private val prefs: Prefs) {
 
     private fun request(path: String): Request.Builder = Request.Builder().url(baseUrl + path)
 
-    private suspend inline fun <reified T> execute(req: Request): T {
-        // Cancelled with its caller (see fetch).
-        http.fetch(req).let { resp ->
-            val text = resp.text
-            if (!resp.ok) {
-                Timber.w("HTTP %d %s %s", resp.code, req.method, req.url.encodedPath)
-                throw ApiException(resp.code, serverMessage(text) ?: "HTTP ${resp.code} ${req.method} ${req.url.encodedPath}: ${text.take(200)}", serverCode(text))
-            }
-            // A 200 that is not our JSON (a captive portal, a half-started server) is a
-            // network-style failure, not a bug: an IOException like the rest.
-            return try { parseUnlessCancelled(text) { json.decodeFromString<T>(it) } } catch (e: IllegalArgumentException) { // SerializationException is one
-                throw IOException("Unexpected answer from the server at ${req.url.encodedPath}", e)
-            }
+    private suspend inline fun <reified T> execute(req: Request): T = decoded(req, answered(req)) { json.decodeFromString<T>(it) }
+
+    /** [req]'s answer as text, or the server's refusal as this client names it. Cancelled with its caller (see fetch). */
+    private suspend fun answered(req: Request): String {
+        val resp = http.fetch(req)
+        val text = resp.text
+        if (!resp.ok) {
+            Timber.w("HTTP %d %s %s", resp.code, req.method, req.url.encodedPath)
+            throw ApiException(resp.code, serverMessage(text) ?: "HTTP ${resp.code} ${req.method} ${req.url.encodedPath}: ${text.take(200)}", serverCode(text))
         }
+        return text
+    }
+
+    /**
+     * [text] read by [parse]. A 200 that is not our JSON (a captive portal, a half-started
+     * server) is a network-style failure, not a bug: an IOException like the rest.
+     */
+    private suspend fun <T> decoded(req: Request, text: String, parse: (String) -> T): T =
+        try { parseUnlessCancelled(text, parse) } catch (e: IllegalArgumentException) { // SerializationException is one
+            throw IOException("Unexpected answer from the server at ${req.url.encodedPath}", e)
+        }
+
+    /**
+     * A GET of [path] read as [how] says: the doorway for this package's other files
+     * (MusicApi.kt), whose calls are not written in this class. The same sign-in, the same
+     * errors and the same giving-up as every call here.
+     */
+    internal suspend fun <T> read(path: String, how: kotlinx.serialization.DeserializationStrategy<T>): T = withContext(Dispatchers.IO) {
+        val req = request(path).get().build()
+        decoded(req, answered(req)) { json.decodeFromString(how, it) }
     }
 
     /** The server's `{"error": "..."}` text when the body is one, for messages shown to people. */
