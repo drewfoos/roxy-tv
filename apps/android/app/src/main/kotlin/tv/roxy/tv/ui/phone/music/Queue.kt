@@ -25,6 +25,10 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -58,7 +62,7 @@ import tv.roxy.tv.music.PlayQueue
  */
 
 /** How tall a row of the queue is with the gap under it: a row that is carried moves by whole rows. */
-val QueueRowHeight = 72.dp
+val QueueRowHeight = SongRowHeight + SongRowGap
 
 /**
  * How many places a row carried [offsetPx] from where it lay has moved: it takes a
@@ -103,32 +107,23 @@ fun QueuePage(queue: PlayQueue, now: NowPlaying, hands: PlayerHands, onClose: ()
     var carrying by remember { mutableStateOf<Long?>(null) }
     var offset by remember { mutableFloatStateOf(0f) }
     val rowPx = with(LocalDensity.current) { QueueRowHeight.toPx() }
-    Column(modifier = Modifier.fillMaxSize().background(look.page).statusBarsPadding().navigationBarsPadding().testTag("music-queue")) {
-        Row(modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    // The reference's queue: a sheet with round shoulders that rises over the player (whose top shows above it), and its buttons as pills along its foot.
+    Column(modifier = Modifier.fillMaxSize().statusBarsPadding().padding(top = 10.dp).clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)).background(look.page).navigationBarsPadding().testTag("music-queue")) {
+        Row(modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 12.dp, top = 10.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClose).semantics { contentDescription = "Back to the player" }.testTag("queue-close"),
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = look.text, modifier = Modifier.size(26.dp)) }
             Column(modifier = Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                Text("Queue", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = look.text)
-                Text(queueSays(queue), fontSize = 12.sp, color = look.soft, modifier = Modifier.testTag("queue-says"))
+                Text("Queue", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = look.text)
+                Text(queueSays(queue), fontSize = MusicType.small, color = look.soft, modifier = Modifier.testTag("queue-says"))
             }
-            // The queue as a playlist of its own (its name is asked for).
-            if (menus != null) Box(
-                modifier = Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button) { menus.saveQueue(latest.entries.map { it.track }) }
-                    .semantics { contentDescription = "Save the queue as a playlist" }.testTag("queue-save"),
-                contentAlignment = Alignment.Center,
-            ) { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null, tint = look.text, modifier = Modifier.size(22.dp)) }
-            Text(
-                "Clear", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = look.accent,
-                modifier = Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = hands.clear).padding(horizontal = 14.dp, vertical = 8.dp).testTag("queue-clear"),
-            )
         }
-        LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 20.dp)) {
+        LazyColumn(state = list, modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 12.dp)) {
             itemsIndexed(queue.entries, key = { _, e -> e.key }, contentType = { _, _ -> "song" }) { i, e ->
                 val current = i == queue.index
                 Row(
-                    modifier = Modifier.fillMaxWidth().height(QueueRowHeight).padding(bottom = 8.dp)
+                    modifier = Modifier.fillMaxWidth().height(QueueRowHeight).padding(bottom = SongRowGap)
                         .zIndex(if (carrying == e.key) 1f else 0f)
                         .graphicsLayer { translationY = if (carrying == e.key) offset else 0f }
                         // What was played already steps back; what plays and what is to come do not.
@@ -171,5 +166,24 @@ fun QueuePage(queue: PlayQueue, now: NowPlaying, hands: PlayerHands, onClose: ()
                 }
             }
         }
+        // The queue's own buttons, as pills along its foot: empty it, or keep it as a playlist (its name is asked for).
+        Row(modifier = Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+            if (menus != null) QueuePill("Save as playlist", Icons.AutoMirrored.Filled.PlaylistAdd, "Save the queue as a playlist", "queue-save") { menus.saveQueue(latest.entries.map { it.track }) }
+            QueuePill("Clear", Icons.Filled.Close, "Clear the queue", "queue-clear", onClick = hands.clear)
+        }
+    }
+}
+
+/** A button of the queue's foot: a picture and a word in a rounded frame. */
+@Composable
+private fun QueuePill(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector, says: String, tag: String, onClick: () -> Unit) {
+    val look = LocalMusicLook.current
+    Row(
+        modifier = Modifier.height(36.dp).clip(MusicShape.button).background(look.tint).border(0.5.dp, look.line, MusicShape.button)
+            .clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = says }.padding(horizontal = 14.dp).testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = look.accent, modifier = Modifier.size(18.dp))
+        Text(text, fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = look.mid, modifier = Modifier.padding(start = 7.dp))
     }
 }
