@@ -65,22 +65,38 @@ fun levelGain(t: MusicTrack, amongItsAlbum: Boolean): Double {
 }
 
 /** What the player's service knows of a song for its levelling: which song of which album, and by how much it is turned alone and among its album (dB). */
-data class Level(val id: String, val albumId: String?, val alone: Double, val amongAlbum: Double)
+data class Level(val id: String, val albumId: String?, val alone: Double, val amongAlbum: Double, /** Its place on its album (0: not said). */ val disc: Int = 0, val track: Int = 0)
+
+/**
+ * Whether [next] follows [own] on their album: the next number of the same disc, or the
+ * first of the disc after it. Two such songs belong together as they are (a live album, a
+ * side that runs through): they are not faded into each other.
+ */
+fun followsOnAlbum(own: Level, next: Level?): Boolean {
+    if (next == null || own.albumId == null || next.albumId != own.albumId || own.track <= 0 || next.track <= 0) return false
+    val disc = own.disc.coerceAtLeast(1)
+    val nextDisc = next.disc.coerceAtLeast(1)
+    return (nextDisc == disc && next.track == own.track + 1) || (nextDisc == disc + 1 && next.track == 1)
+}
 
 private const val EXTRA_ALBUM = "roxy.album"
 private const val EXTRA_LEVEL = "roxy.level"
 private const val EXTRA_LEVEL_ALBUM = "roxy.level.album"
+private const val EXTRA_DISC = "roxy.disc"
+private const val EXTRA_TRACK = "roxy.track"
 
 /** What a song's levelling goes by, as it travels with the song to the player ([levelOf] reads it back). */
 fun levelExtras(t: MusicTrack): Bundle = Bundle().apply {
     t.albumId?.takeIf { it.isNotEmpty() }?.let { putString(EXTRA_ALBUM, it) }
     putDouble(EXTRA_LEVEL, levelGain(t, amongItsAlbum = false))
     putDouble(EXTRA_LEVEL_ALBUM, levelGain(t, amongItsAlbum = true))
+    t.disc?.let { putInt(EXTRA_DISC, it) }
+    t.track?.let { putInt(EXTRA_TRACK, it) }
 }
 
 fun levelOf(item: MediaItem): Level {
     val extras = item.mediaMetadata.extras
-    return Level(item.mediaId, extras?.getString(EXTRA_ALBUM), extras?.getDouble(EXTRA_LEVEL) ?: 0.0, extras?.getDouble(EXTRA_LEVEL_ALBUM) ?: 0.0)
+    return Level(item.mediaId, extras?.getString(EXTRA_ALBUM), extras?.getDouble(EXTRA_LEVEL) ?: 0.0, extras?.getDouble(EXTRA_LEVEL_ALBUM) ?: 0.0, extras?.getInt(EXTRA_DISC) ?: 0, extras?.getInt(EXTRA_TRACK) ?: 0)
 }
 
 /**
@@ -119,6 +135,29 @@ fun scaled(sample: Short, factor: Float): Short = (sample * factor).roundToInt()
 class LevelSink(sink: AudioSink) : ForwardingAudioSink(sink) {
     @Volatile var factor: Float = 1f
 
+    /**
+     * What the song AFTER the one that plays is turned by. Where songs run into each other
+     * (SoundPath.kt), the next song's sound comes through here some seconds before it is
+     * heard and before the service knows it began: from the sample where the stream
+     * changes it is turned by this, until the service says the song has begun ([arrived])
+     * and [factor] is that song's.
+     */
+    @Volatile var nextFactor: Float = 1f
+
+    /** The sound coming through is already the next song's (see [nextFactor]). */
+    @Volatile private var ahead = false
+
+    /** Sound was handed in since the last emptying: a stream that changes then is a song running into the next. */
+    private var handed = false
+
+    /** The service saw the next song begin: [factor] is its figure from here. */
+    fun arrived() { ahead = false }
+
+    override fun handleDiscontinuity() {
+        if (handed) ahead = true
+        super.handleDiscontinuity()
+    }
+
     /** How the samples come: C.ENCODING_PCM_16BIT, C.ENCODING_PCM_FLOAT, or nothing this step turns. */
     private var encoding = Format.NO_VALUE
 
@@ -139,7 +178,8 @@ class LevelSink(sink: AudioSink) : ForwardingAudioSink(sink) {
     }
 
     override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
-        val by = factor
+        val by = if (ahead) nextFactor else factor
+        handed = true
         if (of !== buffer) {
             // A new buffer: turned into a copy, unless there is nothing to turn.
             of = buffer
@@ -170,6 +210,8 @@ class LevelSink(sink: AudioSink) : ForwardingAudioSink(sink) {
     override fun flush() {
         turned = null
         of = null
+        ahead = false
+        handed = false
         super.flush()
     }
 
@@ -177,6 +219,8 @@ class LevelSink(sink: AudioSink) : ForwardingAudioSink(sink) {
         turned = null
         of = null
         room = null
+        ahead = false
+        handed = false
         super.reset()
     }
 
