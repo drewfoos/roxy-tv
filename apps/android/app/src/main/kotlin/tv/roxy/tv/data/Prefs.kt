@@ -206,6 +206,33 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
     val dismissedUpdate: StateFlow<Int> get() = _dismissedUpdate
     private val _dismissedUpdate: MutableStateFlow<Int>
 
+    /**
+     * The side of the app last used (ui/phone/Sides.kt: "video", "music"): the app opens on
+     * it. The device's, not a profile's.
+     */
+    val side: StateFlow<String> get() = _side
+    private val _side: MutableStateFlow<String>
+
+    /**
+     * Whether the server signed in to has any music, as it last said. Kept so that the
+     * hat offers the music side from the first frame of the next start, not a moment
+     * later when the server has answered.
+     */
+    val hasMusic: StateFlow<Boolean> get() = _hasMusic
+    private val _hasMusic: MutableStateFlow<Boolean>
+
+    suspend fun setSide(key: String) {
+        if (_side.value == key) return
+        _side.value = key
+        write { it[KEY_SIDE] = key }
+    }
+
+    suspend fun setHasMusic(on: Boolean) {
+        if (_hasMusic.value == on) return
+        _hasMusic.value = on
+        write { it[KEY_HAS_MUSIC] = on }
+    }
+
     private val _serverPins: MutableStateFlow<List<ServerPin>>
 
     /** Remember [id] as the server at [url] called [name]; replaces an older pin for that address or id. */
@@ -244,6 +271,8 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         _downloadsWifiOnly = MutableStateFlow(seed[KEY_DL_WIFI] ?: true)
         _cachedProfiles = MutableStateFlow(seed[KEY_PROFILES_CACHE])
         _dismissedUpdate = MutableStateFlow(seed[KEY_DISMISSED_UPDATE] ?: 0)
+        _side = MutableStateFlow(seed[KEY_SIDE] ?: "video")
+        _hasMusic = MutableStateFlow(seed[KEY_HAS_MUSIC] ?: false)
         _serverPins = MutableStateFlow(seed.toPins())
         scope.launch {
             ds.data.collect { p ->
@@ -252,6 +281,8 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
                 _downloadsWifiOnly.value = p[KEY_DL_WIFI] ?: true
                 _cachedProfiles.value = p[KEY_PROFILES_CACHE]
                 _dismissedUpdate.value = p[KEY_DISMISSED_UPDATE] ?: 0
+                _side.value = p[KEY_SIDE] ?: "video"
+                _hasMusic.value = p[KEY_HAS_MUSIC] ?: false
                 _serverPins.value = p.toPins()
             }
         }
@@ -397,6 +428,8 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         val keepUrl = _session.value.serverUrl
         _session.value = Session(serverUrl = keepUrl)
         _cachedProfiles.value = null
+        // Whether there is music is the server's: the next sign-in may be to one with none.
+        _hasMusic.value = false
         // Everything of the session but the address, so the file says what memory says: keys
         // left behind (admin, the avatar's version and key, setup) came back into memory with
         // the mirror, on a session with no login.
@@ -417,6 +450,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
             it.remove(KEY_ADDRESSES)
             it.remove(KEY_SERVER_ID)
             it.remove(KEY_OWN_ADDRESSES)
+            it.remove(KEY_HAS_MUSIC)
         }
     }
 
@@ -534,6 +568,8 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         val KEY_DL_WIFI = booleanPreferencesKey("downloads_wifi_only")
         val KEY_PROFILES_CACHE = stringPreferencesKey("profiles_cache")
         val KEY_DISMISSED_UPDATE = intPreferencesKey("dismissed_update")
+        val KEY_SIDE = stringPreferencesKey("app_side")
+        val KEY_HAS_MUSIC = booleanPreferencesKey("server_has_music")
         val KEY_SERVER_PINS = stringSetPreferencesKey("server_pins")
         const val PIN_SEP = "\u001f"
         const val MAX_PINS = 8

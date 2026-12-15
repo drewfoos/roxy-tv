@@ -1,0 +1,222 @@
+package tv.roxy.tv.ui.phone.music
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import tv.roxy.tv.RoxyApp
+import tv.roxy.tv.api.MusicTrack
+import tv.roxy.tv.ui.components.RoxyImage
+import tv.roxy.tv.ui.components.widthPx
+import tv.roxy.tv.ui.phone.Bone
+import tv.roxy.tv.ui.phone.PhonePad
+import tv.roxy.tv.ui.phone.Tab
+import tv.roxy.tv.ui.profiles.AvatarCircle
+
+/* The pieces the music side's pages are made of. They take their colours from LocalMusicLook. */
+
+/** "3:07", "1:02:45". */
+fun clock(ms: Long): String {
+    val s = (ms.coerceAtLeast(0) + 500) / 1000
+    val h = s / 3600
+    val m = s % 3600 / 60
+    val sec = s % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
+}
+
+/** "1 song", "816 songs". */
+fun plural(n: Int, one: String): String = "%,d %s".format(n, if (n == 1) one else one + "s")
+
+/**
+ * What every tile of the music side does under a finger: it gives a little, and comes
+ * back. The same on a song, an album, an artist and a playlist, so no kind of tile feels
+ * more alive than another. No [onClick]: the tile is only looked at.
+ */
+fun Modifier.tile(onClick: (() -> Unit)?): Modifier = if (onClick == null) this else composed {
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.96f else 1f, tween(if (pressed) 90 else 180), label = "tile press")
+    graphicsLayer { scaleX = scale; scaleY = scale }.clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick)
+}
+
+/** A cover: the picture when there is one, a note on a card when there is none. [art] is the picture's name (MusicApi.artUrl). */
+@Composable
+fun Cover(art: String?, name: String, size: Dp, modifier: Modifier = Modifier, shape: Shape = MusicShape.cover) {
+    val look = LocalMusicLook.current
+    val url = RoxyApp.get(LocalContext.current).api.music.artUrl(art, widthPx(size))
+    Box(modifier = modifier.size(size).clip(shape).background(look.cardHigh), contentAlignment = Alignment.Center) {
+        if (url == null) Icon(Icons.Outlined.MusicNote, contentDescription = null, tint = look.soft, modifier = Modifier.size(size * 0.42f))
+        else RoxyImage(url, name, modifier = Modifier.fillMaxSize(), placeholderTextSize = 0)
+    }
+}
+
+/**
+ * A playlist's cover, made of the pictures of its first songs: four as a square of four,
+ * fewer as the first one alone (two or three would leave a hole or show one twice).
+ */
+@Composable
+fun Collage(art: List<String>, name: String, size: Dp, modifier: Modifier = Modifier, shape: Shape = MusicShape.cover) {
+    if (art.size < 4) {
+        Cover(art.firstOrNull(), name, size, modifier, shape)
+        return
+    }
+    Column(modifier = modifier.size(size).clip(shape)) {
+        for (row in 0..1) Row {
+            for (col in 0..1) Cover(art[row * 2 + col], name, size / 2, shape = RoundedCornerShape(0.dp))
+        }
+    }
+}
+
+/** A row's heading: a small icon, its name, and "See all" at the right when there is more behind it. */
+@Composable
+fun RowHead(title: String, icon: ImageVector, modifier: Modifier = Modifier, onSeeAll: (() -> Unit)? = null) {
+    val look = LocalMusicLook.current
+    Row(modifier = modifier.fillMaxWidth().padding(start = PhonePad, end = PhonePad, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, contentDescription = null, tint = look.accent, modifier = Modifier.size(20.dp))
+        Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 10.dp))
+        if (onSeeAll != null) Text("See all", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = look.accent, modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onSeeAll).padding(horizontal = 8.dp, vertical = 6.dp))
+    }
+}
+
+/**
+ * A square tile of a sideways row: the cover, a name and a line under it. [round]: an
+ * artist's (a circle, the words in the middle). [cover] draws the picture at the tile's width.
+ */
+@Composable
+fun SquareTile(title: String, subtitle: String, width: Dp, modifier: Modifier = Modifier, round: Boolean = false, onClick: (() -> Unit)? = null, cover: @Composable (Dp) -> Unit) {
+    val look = LocalMusicLook.current
+    Column(modifier = modifier.width(width).tile(onClick), horizontalAlignment = if (round) Alignment.CenterHorizontally else Alignment.Start) {
+        cover(width)
+        Text(title, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = if (round) TextAlign.Center else TextAlign.Start, modifier = Modifier.padding(top = 8.dp))
+        // The second line keeps its place when it is empty, so every tile of a row is as tall.
+        Text(subtitle, fontSize = 12.sp, lineHeight = 16.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = if (round) TextAlign.Center else TextAlign.Start, modifier = Modifier.padding(top = 1.dp))
+    }
+}
+
+/** A small wide tile: a cover at the left and a name, for the things last played at the top of Home. */
+@Composable
+fun QuickTile(title: String, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, cover: @Composable (Dp) -> Unit) {
+    val look = LocalMusicLook.current
+    Row(modifier = modifier.height(QuickTileHeight).tile(onClick).clip(RoundedCornerShape(12.dp)).background(look.card), verticalAlignment = Alignment.CenterVertically) {
+        cover(QuickTileHeight)
+        Text(title, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, color = look.text, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 10.dp))
+    }
+}
+
+val QuickTileHeight = 56.dp
+
+/** A song as a card of a list: cover, title and artist, its length at the right. [lead]: what stands before the cover (a place in a chart). */
+@Composable
+fun TrackCard(track: MusicTrack, modifier: Modifier = Modifier, lead: String? = null, onClick: (() -> Unit)? = null) {
+    val look = LocalMusicLook.current
+    Row(
+        modifier = modifier.fillMaxWidth().tile(onClick).clip(MusicShape.card).background(look.card).padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (lead != null) Text(lead, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = look.soft, textAlign = TextAlign.Center, modifier = Modifier.width(26.dp))
+        Cover(track.art, track.title, 46.dp, shape = MusicShape.smallCover)
+        Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(track.title, fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(track.artist, fontSize = 12.sp, lineHeight = 16.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text(clock(track.measuredMs ?: track.durationMs), fontSize = 12.sp, color = look.soft, modifier = Modifier.padding(end = 4.dp))
+    }
+}
+
+/** What a row of square tiles looks like before it is read: a heading and three and a half squares. */
+@Composable
+fun TileRowSkeleton(width: Dp, modifier: Modifier = Modifier) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        Bone(Modifier.padding(start = PhonePad, bottom = 14.dp).width(150.dp).height(18.dp), shape = RoundedCornerShape(5.dp))
+        Row(modifier = Modifier.padding(start = PhonePad), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            repeat(4) {
+                Column {
+                    Bone(Modifier.size(width), shape = MusicShape.cover)
+                    Bone(Modifier.padding(top = 10.dp).width(width * 0.7f).height(13.dp), shape = RoundedCornerShape(4.dp))
+                    Bone(Modifier.padding(top = 6.dp).width(width * 0.45f).height(11.dp), shape = RoundedCornerShape(4.dp))
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The music side's bottom bar: line icons on the page's own colour, the tab the app is on
+ * marked by a tinted pill behind its icon and by its name. The other tabs are their icon
+ * alone, so the bar stays quiet under a page full of covers.
+ */
+@Composable
+internal fun MusicBottomBar(tabs: List<Tab>, current: Tab?, profileName: String, avatarUrl: String?, modifier: Modifier = Modifier, onSelect: (Tab) -> Unit) {
+    val look = LocalMusicLook.current
+    Row(modifier = modifier.fillMaxWidth().background(look.card).navigationBarsPadding().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+        tabs.forEach { tab ->
+            val on = tab == current
+            Column(
+                modifier = Modifier.weight(1f).fillMaxSize()
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Tab) { onSelect(tab) }
+                    .semantics { contentDescription = tab.label; selected = on }
+                    .testTag("music-tab-" + tab.name),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Box(modifier = Modifier.width(58.dp).height(30.dp).clip(CircleShape).background(if (on) look.pill else androidx.compose.ui.graphics.Color.Transparent), contentAlignment = Alignment.Center) {
+                    if (tab == Tab.Account) AvatarCircle(name = profileName, imageUrl = avatarUrl, size = 24.dp)
+                    else Icon(musicTabIcon(tab), contentDescription = null, tint = if (on) look.accent else look.soft, modifier = Modifier.size(24.dp))
+                }
+                // The name is there for the current tab only; its line is kept for the others so nothing jumps.
+                Text(if (on) tab.label else "", fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold, color = look.text, maxLines = 1, modifier = Modifier.padding(top = 2.dp).height(14.dp))
+            }
+        }
+    }
+}
+
+private fun musicTabIcon(tab: Tab): ImageVector = when (tab) {
+    else -> Icons.Outlined.Home
+}
+
+/** Empty space of a list's own height, for spacing between sections of a lazy list. */
+@Composable
+fun Gap(height: Dp) = Spacer(Modifier.height(height))
