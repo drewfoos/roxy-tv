@@ -27,6 +27,8 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material.icons.outlined.LibraryMusic
@@ -162,19 +164,30 @@ fun QuickTile(title: String, modifier: Modifier = Modifier, onClick: (() -> Unit
 
 val QuickTileHeight = 56.dp
 
-/** A song as a card of a list: cover, title and artist, its length at the right. [lead]: what stands before the cover (a place in a chart). */
+/**
+ * A song as a card of a list: cover, title and artist, its length at the right. [lead]:
+ * what stands before the cover (a place in a chart). [current]: it is the song in the
+ * player (its name takes the look's accent, a mark lies on its cover); [playing]: and it
+ * plays just now.
+ */
 @Composable
-fun TrackCard(track: MusicTrack, modifier: Modifier = Modifier, lead: String? = null, onClick: (() -> Unit)? = null) {
+fun TrackCard(track: MusicTrack, modifier: Modifier = Modifier, lead: String? = null, current: Boolean = false, playing: Boolean = false, onClick: (() -> Unit)? = null) {
     val look = LocalMusicLook.current
     Row(
-        modifier = modifier.fillMaxWidth().tile(onClick).clip(MusicShape.card).background(look.card).padding(horizontal = 10.dp, vertical = 9.dp),
+        modifier = modifier.fillMaxWidth().tile(onClick).clip(MusicShape.card).background(if (current) look.cardHigh else look.card).semantics { selected = current }.padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Wide enough for two figures, wider for three (a song numbered 117 for disc 1, song 17).
         if (lead != null) Text(lead, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = look.soft, textAlign = TextAlign.Center, maxLines = 1, modifier = Modifier.widthIn(min = 26.dp).padding(end = 6.dp))
-        Cover(track.art, track.title, 46.dp, shape = MusicShape.smallCover)
+        Box(contentAlignment = Alignment.Center) {
+            Cover(track.art, track.title, 46.dp, shape = MusicShape.smallCover)
+            if (current) Box(
+                modifier = Modifier.size(46.dp).clip(MusicShape.smallCover).background(look.page.copy(alpha = 0.6f)).semantics { contentDescription = if (playing) "Playing" else "Paused" }.testTag("song-current"),
+                contentAlignment = Alignment.Center,
+            ) { Icon(if (playing) Icons.Filled.GraphicEq else Icons.Filled.Pause, contentDescription = null, tint = look.accent, modifier = Modifier.size(24.dp)) }
+        }
         Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(track.title, fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(track.title, fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold, color = if (current) look.accent else look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(track.artist, fontSize = 12.sp, lineHeight = 16.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Text(clock(track.measuredMs ?: track.durationMs), fontSize = 12.sp, color = look.soft, modifier = Modifier.padding(end = 4.dp))

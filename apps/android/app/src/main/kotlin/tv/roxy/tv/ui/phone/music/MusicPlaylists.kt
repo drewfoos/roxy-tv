@@ -46,6 +46,7 @@ import tv.roxy.tv.api.MusicPlaylist
 import tv.roxy.tv.api.MusicTrack
 import tv.roxy.tv.api.PlaylistDetail
 import tv.roxy.tv.api.TracksQuery
+import tv.roxy.tv.music.PlayedFrom
 import tv.roxy.tv.ui.components.LoadError
 import tv.roxy.tv.ui.components.OnServerBack
 import tv.roxy.tv.ui.phone.Bone
@@ -160,9 +161,12 @@ fun MusicPlaylistPage(playlistId: String, bottomInset: Dp, onBack: () -> Unit) {
 internal fun MusicPlaylistBody(state: Read<PlaylistDetail>, bottomInset: Dp, onBack: () -> Unit = {}, onRetry: () -> Unit = {}) {
     val look = LocalMusicLook.current
     ReadPage(state, onBack, onRetry, skeleton = { PageSkeleton() }) { d ->
+        val from = remember(d.playlist.id) { PlayedFrom.playlist(d.playlist.id) }
+        val marked = rememberMarked(d.tracks, from)
         LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-playlist"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
             item(key = "head") { ListHead(d.playlist.name, holds(d.tracks)) { Collage(d.playlist.art, d.playlist.name, it, shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp)) } }
-            songs(d.tracks) { i, _ -> (i + 1).toString() }
+            item(key = "play") { PlayButtons(d.tracks, from) }
+            songs(d.tracks, from, marked) { i, _ -> (i + 1).toString() }
             if (d.tracks.isEmpty()) item(key = "none") {
                 Text("Nothing in this playlist yet.", fontSize = 14.sp, color = look.soft, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(32.dp))
             }
@@ -187,9 +191,11 @@ fun MusicLikedPage(bottomInset: Dp, onBack: () -> Unit) {
 internal fun MusicLikedBody(state: Read<List<MusicTrack>>, bottomInset: Dp, onBack: () -> Unit = {}, onRetry: () -> Unit = {}) {
     val look = LocalMusicLook.current
     ReadPage(state, onBack, onRetry, skeleton = { PageSkeleton() }) { tracks ->
+        val marked = rememberMarked(tracks, null)
         LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-liked"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
             item(key = "head") { ListHead("Liked songs", holds(tracks)) { LikedCover(it, shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp)) } }
-            songs(tracks)
+            item(key = "play") { PlayButtons(tracks, null) }
+            songs(tracks, null, marked)
             if (tracks.isEmpty()) item(key = "none") {
                 Text("Songs you give a heart show up here.", fontSize = 14.sp, color = look.soft, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(32.dp))
             }

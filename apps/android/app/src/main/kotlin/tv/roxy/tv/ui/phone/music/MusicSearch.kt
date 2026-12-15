@@ -168,6 +168,8 @@ internal fun MusicSearchBody(words: String, found: Found, bottomInset: Dp, onTyp
                     if (r.artists.isEmpty() && r.albums.isEmpty() && r.tracks.isEmpty()) Hint("Nothing found", "No song, artist or album has all of “${found.words}” in its name.")
                     else {
                         val width = (LocalConfiguration.current.screenWidthDp.dp - PhonePad - 12.dp * 2) / 3.3f
+                        // A found song plays the found songs from there.
+                        val marked = rememberMarked(r.tracks, null)
                         LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-search-results"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
                             if (r.artists.isNotEmpty()) item(key = "artists") {
                                 RowHead("Artists", Icons.Outlined.Person)
@@ -183,7 +185,7 @@ internal fun MusicSearchBody(words: String, found: Found, bottomInset: Dp, onTyp
                             }
                             if (r.tracks.isNotEmpty()) {
                                 item(key = "songs-head") { RowHead("Songs", Icons.Outlined.MusicNote) }
-                                songs(r.tracks)
+                                songs(r.tracks, null, marked)
                             }
                         }
                     }

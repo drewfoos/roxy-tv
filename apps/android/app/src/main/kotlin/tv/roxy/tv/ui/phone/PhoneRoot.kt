@@ -201,7 +201,13 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     val musicNote by music.note.collectAsStateWithLifecycle()
     val musicBar = tv.roxy.tv.ui.phone.music.musicBarShown(nowPlaying, videoOpen = dock.isOpen)
     var playerOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    val hands = remember(music) { tv.roxy.tv.ui.phone.music.PlayerHands(toggle = music::toggle, next = music::next, previous = music::previous, seekTo = music::seekTo, position = { music.positionMs }, duration = { music.durationMs }) }
+    val hands = remember(music) {
+        tv.roxy.tv.ui.phone.music.PlayerHands(
+            toggle = music::toggle, next = music::next, previous = music::previous, seekTo = music::seekTo, position = { music.positionMs }, duration = { music.durationMs },
+            play = { tracks, index, from -> music.play(tracks, index, from = from) }, shuffle = music::playShuffled, playNext = music::playNext, playLast = music::playLast,
+            jump = music::jump, move = music::move, remove = music::removeAt, clear = music::stop, setShuffle = music::shuffle, cycleRepeat = music::cycleRepeat,
+        )
+    }
     LaunchedEffect(dock.isOpen) { if (dock.isOpen) { music.pause(); playerOpen = false } }
     LaunchedEffect(nowPlaying.playing) { if (nowPlaying.playing && dock.isOpen) dock.close() }
     LaunchedEffect(nowPlaying.active) { if (!nowPlaying.active) playerOpen = false }
@@ -250,7 +256,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     }
 
     PhoneTheme {
-        androidx.compose.runtime.CompositionLocalProvider(LocalOfflineNav provides offlineNav, LocalSideSwitch provides sideSwitch, tv.roxy.tv.ui.phone.music.LocalPlaySongs provides music::play) {
+        androidx.compose.runtime.CompositionLocalProvider(LocalOfflineNav provides offlineNav, LocalSideSwitch provides sideSwitch, tv.roxy.tv.ui.phone.music.LocalPlayer provides hands, tv.roxy.tv.ui.phone.music.LocalNowPlaying provides nowPlaying) {
         Box(modifier = Modifier.fillMaxSize().background(RoxyColors.background)) {
             // The pages of the side the app is on. Every page there is can be reached on either
             // side (Account leads to the server's settings, a docked video to its title's page),

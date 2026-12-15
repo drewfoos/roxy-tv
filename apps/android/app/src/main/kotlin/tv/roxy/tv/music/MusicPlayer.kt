@@ -29,6 +29,8 @@ data class NowPlaying(
     val count: Int = 0,
     val shuffled: Boolean = false,
     val repeat: Repeat = Repeat.Off,
+    /** What the queue was started from, when it is one thing (see [PlayedFrom]). */
+    val from: PlayedFrom? = null,
 ) {
     /** There is a song in the player, playing or not: the bar shows. */
     val active: Boolean get() = track != null
@@ -39,8 +41,15 @@ data class NowPlaying(
  * is (null: none, or one the app does not know). It is "loading" while it is meant to play
  * and is still fetching: a paused player that buffers is paused, not loading.
  */
-fun nowPlaying(track: MusicTrack?, isPlaying: Boolean, playWhenReady: Boolean, state: Int, index: Int, count: Int, shuffled: Boolean = false, repeat: Repeat = Repeat.Off): NowPlaying =
-    NowPlaying(track = track, playing = isPlaying, loading = playWhenReady && state == Player.STATE_BUFFERING, index = index, count = count, shuffled = shuffled, repeat = repeat)
+fun nowPlaying(track: MusicTrack?, isPlaying: Boolean, playWhenReady: Boolean, state: Int, index: Int, count: Int, shuffled: Boolean = false, repeat: Repeat = Repeat.Off, from: PlayedFrom? = null): NowPlaying =
+    NowPlaying(track = track, playing = isPlaying, loading = playWhenReady && state == Player.STATE_BUFFERING, index = index, count = count, shuffled = shuffled, repeat = repeat, from = from)
+
+/**
+ * What a queue counts as started from once the player is in [state]. A queue that has
+ * played to its end is no longer "the album that plays": still marked so, its page's Play
+ * was a "go on", and played the last song once more where the album should start.
+ */
+fun fromAfter(from: PlayedFrom?, state: Int): PlayedFrom? = if (state == Player.STATE_ENDED) null else from
 
 /** Where a song's sound is asked for: the file as it is. */
 fun streamUrl(baseUrl: String, songId: String): String = baseUrl + "/v1/music/tracks/" + Uri.encode(songId) + "/stream"
@@ -112,6 +121,7 @@ class MusicPlayer(
         _note.value = text
     }
     private var repeat = Repeat.Off
+    private var from: PlayedFrom? = null
 
     /**
      * Where a queue kept from earlier stood, while the player has not been handed it yet
@@ -140,9 +150,10 @@ class MusicPlayer(
         val saved = kept?.read(profile()) ?: return
         _queue.value = saved.queue
         repeat = saved.repeat
+        from = saved.from
         restoredAt = saved.positionMs
         owner = saved.profileId
-        _now.value = NowPlaying(track = saved.queue.current?.track, playing = false, loading = false, index = saved.queue.index, count = saved.queue.entries.size, shuffled = saved.queue.shuffled, repeat = repeat)
+        _now.value = NowPlaying(track = saved.queue.current?.track, playing = false, loading = false, index = saved.queue.index, count = saved.queue.entries.size, shuffled = saved.queue.shuffled, repeat = repeat, from = from)
     }
 
     /**
@@ -201,6 +212,7 @@ class MusicPlayer(
         }
         restoredAt = null
         owner = null
+        from = null
         _queue.value = PlayQueue()
         _now.value = NowPlaying()
     }
@@ -223,27 +235,37 @@ class MusicPlayer(
     }
 
     private fun keep() {
-        kept?.save(owner, _queue.value, repeat, positionMs)
+        kept?.save(owner, _queue.value, repeat, positionMs, from)
     }
 
     // ---- what the pages ask
 
-    /** Plays [tracks] from the one at [index]: they become the queue. With [shuffle] that song plays first and the rest follow in a random order. */
-    fun play(tracks: List<MusicTrack>, index: Int, shuffle: Boolean = false) {
+    /**
+     * Plays [tracks] from the one at [index]: they become the queue, in the order given.
+     * With [shuffle] that song plays first and the rest follow in a random order. [from]:
+     * what the songs are, when they are one thing (an album, an artist, a playlist).
+     */
+    fun play(tracks: List<MusicTrack>, index: Int, shuffle: Boolean = false, from: PlayedFrom? = null) {
         if (tracks.isEmpty()) return
         val q = PlayQueue.start(tracks, index, shuffle)
         restoredAt = null
         owner = profile()
+        this.from = from
         _queue.value = q
         // Said at once, before the service has answered: the bar is there with the press.
-        _now.value = NowPlaying(track = q.current?.track, playing = false, loading = true, index = q.index, count = q.entries.size, shuffled = q.shuffled, repeat = repeat)
-        kept?.save(owner, q, repeat, 0)
+        _now.value = NowPlaying(track = q.current?.track, playing = false, loading = true, index = q.index, count = q.entries.size, shuffled = q.shuffled, repeat = repeat, from = from)
+        kept?.save(owner, q, repeat, 0, from)
         withController { c ->
             c.setMediaItems(items(q.entries), q.index, 0L)
             c.repeatMode = repeat.asPlayerMode()
             c.prepare()
             c.play()
         }
+    }
+
+    /** Plays [tracks] in a random order, a song of them picked by chance first ("Shuffle" on a page). */
+    fun playShuffled(tracks: List<MusicTrack>, from: PlayedFrom? = null) {
+        if (tracks.isNotEmpty()) play(tracks, kotlin.random.Random.nextInt(tracks.size), shuffle = true, from = from)
     }
 
     /** Play when it is paused, pause when it plays. A queue that ran out starts over at the song it is on. */
@@ -433,13 +455,17 @@ class MusicPlayer(
         // The player moved on by itself: the queue follows. (While the queue is being put
         // in another order the two do not have the same songs for a moment: not then.)
         if (p.mediaItemCount == _queue.value.entries.size) _queue.value = _queue.value.at(p.currentMediaItemIndex)
+        if (fromAfter(from, p.playbackState) != from) {
+            from = null
+            keep()
+        }
         say(p)
     }
 
     private fun say(p: Player? = controller) {
         val q = _queue.value
-        _now.value = if (p == null) _now.value.copy(track = q.current?.track, index = q.index, count = q.entries.size, shuffled = q.shuffled, repeat = repeat)
-        else nowPlaying(q.current?.track, p.isPlaying, p.playWhenReady, p.playbackState, q.index, q.entries.size, q.shuffled, repeat)
+        _now.value = if (p == null) _now.value.copy(track = q.current?.track, index = q.index, count = q.entries.size, shuffled = q.shuffled, repeat = repeat, from = from)
+        else nowPlaying(q.current?.track, p.isPlaying, p.playWhenReady, p.playbackState, q.index, q.entries.size, q.shuffled, repeat, from)
     }
 
     private companion object {

@@ -12,6 +12,21 @@ import kotlin.random.Random
 @Serializable
 data class QueueEntry(val key: Long, val track: MusicTrack)
 
+/**
+ * What a queue was started from, when it is one thing: an album, an artist or a playlist.
+ * Its page's Play is then a Pause that goes on instead of starting it again from the top,
+ * and its rows know which of them plays. Songs gathered otherwise (all songs, the liked
+ * ones, a search, a radio) are started from nothing.
+ */
+@Serializable
+data class PlayedFrom(val kind: String, val id: String) {
+    companion object {
+        fun album(id: String) = PlayedFrom("album", id)
+        fun artist(id: String) = PlayedFrom("artist", id)
+        fun playlist(id: String) = PlayedFrom("playlist", id)
+    }
+}
+
 /** What follows a queue's last song: nothing, the queue again, or the same song again. */
 @Serializable
 enum class Repeat {

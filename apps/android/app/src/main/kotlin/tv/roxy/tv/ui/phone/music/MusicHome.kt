@@ -181,9 +181,12 @@ private fun MusicHomeRows(d: MusicHomeData, bottomInset: Dp, onOpenAlbum: (Music
     val width = tileWidth()
     // A song played three times in a row is one tile.
     val quick = d.home.recentlyPlayed.distinctBy { it.id }.take(QUICK_TILES)
-    val play = LocalPlaySongs.current
+    val hands = LocalPlayer.current
+    val play = { tracks: List<MusicTrack>, i: Int -> hands.play(tracks, i, null) }
     // A press on a lone song among what came in plays the lone songs from there on.
     val addedSongs = d.home.recentlyAdded.mapNotNull { it.track }
+    val most = d.home.mostPlayed.take(MOST_PLAYED)
+    val markedMost = rememberMarked(most, null)
     LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-home"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
         // What the library holds, under the page's name: it is what "Music" is here.
         item(key = "counts") {
@@ -227,11 +230,10 @@ private fun MusicHomeRows(d: MusicHomeData, bottomInset: Dp, onOpenAlbum: (Music
                 }
             }
         }
-        val most = d.home.mostPlayed.take(MOST_PLAYED)
         if (most.isNotEmpty()) {
             item(key = "most-head") { RowHead("Most played", Icons.AutoMirrored.Outlined.TrendingUp, modifier = Modifier.padding(top = 30.dp)) }
-            itemsIndexed(most, key = { _, t -> "m" + t.id }) { i, t ->
-                TrackCard(t, lead = (i + 1).toString(), modifier = Modifier.padding(start = PhonePad, end = PhonePad, bottom = 8.dp), onClick = { play(most, i) })
+            itemsIndexed(most, key = { _, t -> "m" + t.id }) { i, _ ->
+                SongRow(most, i, markedMost, null, lead = (i + 1).toString(), modifier = Modifier.padding(start = PhonePad, end = PhonePad, bottom = 8.dp))
             }
         }
     }

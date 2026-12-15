@@ -32,6 +32,13 @@ class KeptQueueTest {
         assertEquals("and what follows its end", Repeat.All, back.repeat)
     }
 
+    @Test fun whatTheQueueWasStartedFromIsKeptWithIt() {
+        files().save("p-1", queue(), Repeat.Off, 0, PlayedFrom.album("al-1"))
+        files().save("p-2", queue(), Repeat.Off, 0)
+        assertEquals("its album's page still says Pause after the app was closed", PlayedFrom.album("al-1"), files().read("p-1")!!.from)
+        assertNull("songs gathered otherwise were started from nothing", files().read("p-2")!!.from)
+    }
+
     @Test fun aShuffledQueueComesBackInTheOrderItPlaysWithTheOrderFromBefore() {
         val shuffled = queue().shuffle(true, kotlin.random.Random(3))
         files().save("p-1", shuffled, Repeat.Off, 0)

@@ -12,10 +12,10 @@ import java.io.File
 data class QueuePlace(val index: Int = 0, val positionMs: Long = 0, val of: Long = 0)
 
 /** The queue as it is kept: whose it is, the queue itself (its order, shuffled or not), what follows its end, and where the player stood. */
-data class SavedQueue(val profileId: String, val queue: PlayQueue, val repeat: Repeat, val positionMs: Long)
+data class SavedQueue(val profileId: String, val queue: PlayQueue, val repeat: Repeat, val positionMs: Long, val from: PlayedFrom? = null)
 
 @Serializable
-private data class QueueOnDisk(val queue: PlayQueue = PlayQueue(), val repeat: Repeat = Repeat.Off, val written: Long = 0)
+private data class QueueOnDisk(val queue: PlayQueue = PlayQueue(), val repeat: Repeat = Repeat.Off, val written: Long = 0, val from: PlayedFrom? = null)
 
 /**
  * The queue on disk, so that it is still there when the app is opened again: paused, where
@@ -61,13 +61,13 @@ class QueueFiles(
     private fun placeFile(profileId: String) = File(dir, PREFIX + name(profileId) + "-at.json")
 
     /** Writes the queue down, and its place: [queue]'s own song, at [positionMs] of it. */
-    @Synchronized fun save(profileId: String?, queue: PlayQueue, repeat: Repeat, positionMs: Long) {
+    @Synchronized fun save(profileId: String?, queue: PlayQueue, repeat: Repeat, positionMs: Long, from: PlayedFrom? = null) {
         if (profileId == null) return
         val number = kotlin.random.Random.nextLong()
         // Not written: the queue from before is still the one on disk, with its own place.
         // No place is written from here on until a queue is: with the old queue's number it
         // would be read as a place in the old queue, which is the fault the numbers are for.
-        if (!write(queueFile(profileId), json.encodeToString(QueueOnDisk.serializer(), QueueOnDisk(queue, repeat, number)), true)) {
+        if (!write(queueFile(profileId), json.encodeToString(QueueOnDisk.serializer(), QueueOnDisk(queue, repeat, number, from)), true)) {
             unwritten += profileId
             return
         }
@@ -96,9 +96,9 @@ class QueueFiles(
         // before, one past the end): the song the queue itself was written on, from its start.
         if (at == null || at.of != kept.written || at.index !in kept.queue.entries.indices) {
             val own = kept.queue.index.takeIf { it in kept.queue.entries.indices } ?: 0
-            return SavedQueue(profileId, kept.queue.copy(index = own), kept.repeat, 0)
+            return SavedQueue(profileId, kept.queue.copy(index = own), kept.repeat, 0, kept.from)
         }
-        return SavedQueue(profileId, kept.queue.at(at.index), kept.repeat, at.positionMs.coerceAtLeast(0))
+        return SavedQueue(profileId, kept.queue.at(at.index), kept.repeat, at.positionMs.coerceAtLeast(0), kept.from)
     }
 
     /** [profileId]'s player was emptied: nothing comes back at the next start. */

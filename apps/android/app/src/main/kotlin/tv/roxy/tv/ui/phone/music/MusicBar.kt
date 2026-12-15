@@ -29,7 +29,6 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -51,27 +50,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
-import tv.roxy.tv.api.MusicTrack
 import tv.roxy.tv.music.NowPlaying
 import tv.roxy.tv.ui.components.LoadingCircle
 import tv.roxy.tv.ui.phone.PhonePad
-
-/**
- * Plays a list of songs from the one at a place in it: what a press on a song does. Set by
- * the phone's shell; a page drawn on its own (a test, a drawing) plays nothing.
- */
-val LocalPlaySongs = compositionLocalOf<(List<MusicTrack>, Int) -> Unit> { { _, _ -> } }
-
-/** What the bar and the now-playing page ask of the player. */
-class PlayerHands(
-    val toggle: () -> Unit = {},
-    val next: () -> Unit = {},
-    val previous: () -> Unit = {},
-    val seekTo: (Long) -> Unit = {},
-    /** Where the song is and how long it is, in ms: asked for while something that shows it is on screen. */
-    val position: () -> Long = { 0 },
-    val duration: () -> Long = { 0 },
-)
 
 /**
  * Only one playback bar is ever on screen: the music's bar gives way while a video's
