@@ -1,0 +1,838 @@
+package tv.roxy.tv.ui.tv
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Lyrics
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.tv.material3.Text
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import tv.roxy.tv.RoxyApp
+import tv.roxy.tv.api.AlbumsQuery
+import tv.roxy.tv.api.ArtistsQuery
+import tv.roxy.tv.api.Lyrics
+import tv.roxy.tv.api.MusicAlbum
+import tv.roxy.tv.api.MusicArtist
+import tv.roxy.tv.api.MusicBrowse
+import tv.roxy.tv.api.MusicGenre
+import tv.roxy.tv.api.MusicPlaylist
+import tv.roxy.tv.api.MusicTrack
+import tv.roxy.tv.api.TracksQuery
+import tv.roxy.tv.music.Hearts
+import tv.roxy.tv.music.NowPlaying
+import tv.roxy.tv.music.PlayQueue
+import tv.roxy.tv.music.PlayedFrom
+import tv.roxy.tv.music.Repeat
+import tv.roxy.tv.ui.components.retryEachFrame
+import tv.roxy.tv.ui.nav.Route
+import tv.roxy.tv.ui.phone.music.Collage
+import tv.roxy.tv.ui.phone.music.Cover
+import tv.roxy.tv.ui.phone.music.MusicMenus
+import tv.roxy.tv.ui.phone.music.NameAsk
+import tv.roxy.tv.ui.phone.music.NameHost
+import tv.roxy.tv.ui.phone.music.PlayerHands
+import tv.roxy.tv.ui.phone.music.SheetAsk
+import tv.roxy.tv.ui.phone.music.SheetEntry
+import tv.roxy.tv.ui.phone.music.SheetHost
+import tv.roxy.tv.ui.phone.music.TOAST_SHOWN_MS
+import tv.roxy.tv.ui.phone.music.ToastHost
+import tv.roxy.tv.ui.phone.music.clock
+import tv.roxy.tv.ui.phone.music.litLine
+import tv.roxy.tv.ui.phone.music.markedRow
+import tv.roxy.tv.ui.phone.music.nameToSend
+import tv.roxy.tv.ui.phone.music.plural
+import tv.roxy.tv.ui.phone.music.press
+import tv.roxy.tv.ui.phone.music.pressCounts
+import tv.roxy.tv.ui.phone.music.queueEntries
+import tv.roxy.tv.ui.phone.music.queueSays
+import tv.roxy.tv.ui.phone.music.repeatSays
+import tv.roxy.tv.ui.theme.RoxyColors
+
+/*
+ * Music on the TV: the music's side of the rail. The player, the queue, the listens, the
+ * hearts and the menus' entries are the phone's own (music/, ui/phone/music/Menus.kt):
+ * only what is drawn and how a remote moves through it is the TV's. On the TV the music is
+ * ONE section of the rail, not a side of its own as on the phone (Drew, 2026-12-15: "we can
+ * just have a section for music"): one page holds all of it (ways of looking at the music
+ * at the left, the search among them, tiles at the right, as Browse is for the shows);
+ * from it open a page for one thing made of songs (an album, an artist, a playlist, the
+ * liked songs) and what plays, with the queue or the lyrics beside it.
+ */
+
+/** What the TV's music pages need from the shell. */
+class TvMusicHands(
+    val player: PlayerHands,
+    val menus: MusicMenus?,
+    val sheet: SheetHost,
+    val hearts: Hearts?,
+    val open: (Route) -> Unit = {},
+)
+
+/**
+ * Does this server have music? What it said last time holds until it answers (Prefs.hasMusic),
+ * so the rail does not gain or lose its way to the music a moment after the app opened.
+ */
+suspend fun askForMusic(app: RoxyApp) {
+    runCatching { app.api.music.home().counts.tracks > 0 }
+        .onSuccess { app.prefs.setHasMusic(it) }
+        .onFailure { timber.log.Timber.i("whether the server has music: %s", it.message) }
+}
+
+// ---------------------------------------------------------------------------------------
+// Tiles and shelves
+
+/**
+ * One tile: a song ([track]: OK plays its list from there), or something that opens a page
+ * ([open]: an album, an artist, a playlist, the liked songs).
+ */
+data class MusicTile(
+    val key: String, val title: String, val line: String,
+    val art: String? = null, val arts: List<String> = emptyList(), val round: Boolean = false,
+    val track: MusicTrack? = null, val open: Route? = null,
+)
+
+fun songTile(t: MusicTrack) = MusicTile("song:" + t.id, t.title, t.artist, t.art, track = t)
+fun albumTile(a: MusicAlbum) = MusicTile("album:" + a.id, a.title, a.artist, a.art, open = Route.MusicAlbum(a.id))
+fun artistTile(a: MusicArtist) = MusicTile("artist:" + a.id, a.name, plural(a.trackCount, "song"), a.art, round = true, open = Route.MusicArtist(a.id))
+fun playlistTile(p: MusicPlaylist) = MusicTile("playlist:" + p.id, p.name, plural(p.trackCount, "song"), arts = p.art, open = Route.MusicPlaylist(p.id))
+val LikedTile = MusicTile("liked", "Liked Songs", "Every song with a heart", open = Route.MusicLiked)
+
+/** A way of looking at the music, in the Library's list. */
+class Shelf(val key: String, val label: String, val icon: ImageVector? = null)
+
+/** The shelf that is no list of its own: a field, and what was found. */
+const val SEARCH_SHELF = "search"
+
+private val SHELVES = listOf(
+    Shelf(SEARCH_SHELF, "Search", Icons.Filled.Search),
+    Shelf("played", "Recently Played", Icons.Filled.History),
+    Shelf("added", "Newly Added", Icons.Filled.Bolt),
+    Shelf("most", "Most Played", Icons.AutoMirrored.Filled.TrendingUp),
+    Shelf("songs", "Songs", Icons.Filled.MusicNote),
+    Shelf("albums", "Albums", Icons.Filled.Album),
+    Shelf("artists", "Artists", Icons.Filled.Person),
+    Shelf("playlists", "Playlists", Icons.AutoMirrored.Filled.QueueMusic),
+)
+
+/** The page's list: the fixed ways first, then every genre the library has, the fullest first. */
+fun shelves(genres: List<MusicGenre>): List<Shelf> =
+    SHELVES + genres.sortedWith(compareByDescending<MusicGenre> { it.trackCount }.thenBy { it.name }).map { Shelf("genre:" + it.name, it.name) }
+
+/**
+ * What a shelf holds. Songs come first in this library (most of its albums hold one song),
+ * so the shelves of what was played and a genre's are songs; the liked songs are a playlist
+ * among the playlists, as on the phone.
+ */
+suspend fun readShelf(key: String, music: MusicBrowse): List<MusicTile> = when {
+    key == "played" -> music.home().recentlyPlayed.map(::songTile)
+    key == "most" -> music.home().mostPlayed.map(::songTile)
+    key == "added" -> music.home().recentlyAdded.mapNotNull { e -> e.album?.let(::albumTile) ?: e.track?.let(::songTile) }
+    key == "songs" -> music.allTracks(TracksQuery(sort = "title")).map(::songTile)
+    key == "albums" -> music.allAlbums(AlbumsQuery(sort = "artist")).map(::albumTile)
+    key == "artists" -> music.allArtists(ArtistsQuery(sort = "name")).map(::artistTile)
+    key == "playlists" -> listOf(LikedTile) + music.playlists().map(::playlistTile)
+    key.startsWith("genre:") -> music.allTracks(TracksQuery(genre = key.removePrefix("genre:"), sort = "artist")).map(::songTile)
+    else -> emptyList()
+}.distinctBy { it.key }
+
+/** What was found, as tiles: the songs first, then the albums, then the artists. */
+fun foundTiles(found: tv.roxy.tv.api.MusicSearch): List<MusicTile> =
+    (found.tracks.map(::songTile) + found.albums.map { albumTile(it).let { t -> t.copy(line = if (t.line.isEmpty()) "Album" else "Album  ·  " + t.line) } } + found.artists.map { artistTile(it).copy(line = "Artist") }).distinctBy { it.key }
+
+/**
+ * OK on a tile: a song plays, with the other songs among [tiles] as its queue, in their
+ * order; anything else opens its page.
+ */
+fun pressTile(tiles: List<MusicTile>, tile: MusicTile, now: NowPlaying, hands: TvMusicHands) {
+    val track = tile.track
+    if (track == null) { tile.open?.let(hands.open); return }
+    val songs = tiles.mapNotNull { it.track }
+    val i = songs.indexOfFirst { it.id == track.id }
+    if (i >= 0) hands.player.press(songs, i, markedRow(songs, now, null), null)
+}
+
+/** Hold OK on a tile: a song's menu. (A tile that opens a page has its menu on that page.) */
+fun holdTile(tile: MusicTile, hands: TvMusicHands) {
+    val track = tile.track ?: return
+    hands.menus?.let { hands.sheet.show(it.song(track)) }
+}
+
+// ---------------------------------------------------------------------------------------
+// What is read, and kept a while
+
+internal sealed interface Shown<out T> {
+    data object Reading : Shown<Nothing>
+    data class Failed(val message: String) : Shown<Nothing>
+    data class Ready<T>(val data: T) : Shown<T>
+}
+
+/** What the Library read, kept a few minutes for one profile of one server: going into an album and back does not read 800 songs again. */
+internal object ShelfCache {
+    const val FRESH_MS = 3 * 60_000L
+    var owner: String? = null
+    val tiles = HashMap<String, Pair<Long, List<MusicTile>>>()
+    var genres: List<MusicGenre>? = null
+    /** The pages of songs read last (an album's, a playlist's), the newest last. */
+    val pages = LinkedHashMap<Route, TvSongs>()
+    const val PAGES_KEPT = 12
+
+    fun of(owner: String) {
+        if (this.owner != owner) { tiles.clear(); pages.clear(); genres = null; this.owner = owner }
+    }
+    fun keep(route: Route, page: TvSongs) {
+        pages.remove(route)
+        pages[route] = page
+        while (pages.size > PAGES_KEPT) pages.remove(pages.keys.first())
+    }
+    fun fresh(key: String, now: Long): List<MusicTile>? = tiles[key]?.takeIf { now - it.first < FRESH_MS }?.second
+}
+
+private const val TILE_COLUMNS = 4
+private val TileSize = 132.dp
+private val ShelfStart = TvDims.RailWidth + 15.dp
+private val ShelfWidth = 230.dp
+
+// ---------------------------------------------------------------------------------------
+// Parts
+
+/** A tile: its cover (a playlist's is made of its songs' covers, an artist's is round), its name and a line under it. */
+@Composable
+fun TvMusicTile(tile: MusicTile, playing: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, size: Dp = TileSize, onLongClick: (() -> Unit)? = null, onFocused: (() -> Unit)? = null) {
+    TvFocusable(onClick = onClick, modifier = modifier.testTag("music-tile"), onFocused = onFocused, onLongClick = onLongClick) { focused ->
+        Column(modifier = Modifier.border(TvDims.FocusBorder, if (focused) RoxyColors.accent else Color.Transparent).padding(TvDims.FocusBorder).width(size)) {
+            val shape = if (tile.round) CircleShape else RoundedCornerShape(6.dp)
+            Box(contentAlignment = Alignment.Center) {
+                when {
+                    tile.arts.isNotEmpty() -> Collage(tile.arts, tile.title, size, shape = shape)
+                    tile.key == LikedTile.key -> Box(modifier = Modifier.size(size).clip(shape).background(RoxyColors.surfaceHigh), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.Favorite, contentDescription = null, tint = RoxyColors.accent, modifier = Modifier.size(size * 0.4f))
+                    }
+                    else -> Cover(tile.art, tile.title, size, shape = shape)
+                }
+                // The song that plays: said on its cover, where the eye already is.
+                if (playing) Box(modifier = Modifier.size(44.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)).testTag("tile-plays"), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.GraphicEq, contentDescription = "Playing", tint = RoxyColors.accent, modifier = Modifier.size(26.dp))
+                }
+            }
+            Text(tile.title, color = if (playing) RoxyColors.accent else RoxyColors.onBackground, fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+            Text(tile.line, color = RoxyColors.muted, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 6.dp))
+        }
+    }
+}
+
+/** A song as a row of a list: its place or the mark of what plays, its name over its artist, its length. */
+@Composable
+fun TvSongRow(track: MusicTrack, place: Int, playing: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null) {
+    TvFocusable(onClick = onClick, modifier = modifier.fillMaxWidth().testTag("music-row"), focusedBackground = RoxyColors.accent, onLongClick = onLongClick) { focused ->
+        val strong = when { focused -> OnAccent; playing -> RoxyColors.accent; else -> RoxyColors.onBackground }
+        val soft = if (focused) OnAccent else RoxyColors.muted
+        Row(modifier = Modifier.fillMaxWidth().height(54.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(modifier = Modifier.width(34.dp), contentAlignment = Alignment.CenterStart) {
+                if (playing) Icon(Icons.Filled.GraphicEq, contentDescription = "Playing", tint = strong, modifier = Modifier.size(20.dp).testTag("row-plays"))
+                else Text(place.toString(), color = soft, fontSize = 15.sp, maxLines = 1)
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(track.title, color = strong, fontSize = 17.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(track.artist, color = soft, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text(clock(track.measuredMs ?: track.durationMs), color = soft, fontSize = 14.sp, modifier = Modifier.padding(start = 12.dp))
+        }
+    }
+}
+
+/** A round button with a picture on it. [on]: what it switches is on (shuffle, a heart). */
+@Composable
+fun TvRoundButton(icon: ImageVector, says: String, onClick: () -> Unit, modifier: Modifier = Modifier, on: Boolean = false, size: Dp = 48.dp) {
+    TvFocusable(onClick = onClick, modifier = modifier.semantics { contentDescription = says }, focusedBackground = RoxyColors.accent, background = RoxyColors.surfaceHigh, shape = CircleShape) { focused ->
+        Box(modifier = Modifier.size(size), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = when { focused -> OnAccent; on -> RoxyColors.accent; else -> Color.White }, modifier = Modifier.size(size * 0.5f))
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// The music's page: the whole of the TV's music in one place
+
+/** How long the remote must rest on a shelf before it is read from the server. */
+const val SHELF_READ_AFTER_MS = 180L
+
+/** A shelf kept from a read a moment ago shows at once; any other waits for the remote to rest on it. */
+fun shelfReadWaits(kept: Boolean): Boolean = !kept
+
+/** A grid goes back to its top when what it shows is another thing than before. */
+fun startsAtTop(before: String?, now: String?): Boolean = now != null && now != before
+
+/** What a page shows after a read: what was read, but a page that is on screen does not give way to a read that failed. */
+internal fun <T> afterRead(shown: Shown<T>, read: Shown<T>): Shown<T> = if (read is Shown.Failed && shown is Shown.Ready) shown else read
+
+@Composable
+fun TvMusicLibrary(now: NowPlaying, hands: TvMusicHands) {
+    val app = RoxyApp.get(LocalContext.current)
+    val scope = rememberCoroutineScope()
+    val session by app.prefs.session.collectAsStateWithLifecycle()
+    val owner = session.serverUrl + "\n" + session.profileId
+    remember(owner) { ShelfCache.of(owner) }
+    var selected by rememberSaveable { mutableStateOf("played") }
+    var genres by remember(owner) { mutableStateOf(ShelfCache.genres.orEmpty()) }
+    var shown by remember(owner) { mutableStateOf<Map<String, Shown<List<MusicTile>>>>(ShelfCache.tiles.mapValues { Shown.Ready(it.value.second) }) }
+    fun read(key: String, again: Boolean = false) {
+        val kept = ShelfCache.fresh(key, System.currentTimeMillis())
+        if (kept != null && !again) { shown = shown + (key to Shown.Ready(kept)); return }
+        // What was read before stays on screen while it is read again; a first read shows that it is one.
+        if (shown[key] !is Shown.Ready) shown = shown + (key to Shown.Reading)
+        scope.launch {
+            val next = try {
+                Shown.Ready(readShelf(key, app.api.music)).also { if (ShelfCache.owner == owner) ShelfCache.tiles[key] = System.currentTimeMillis() to it.data }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Shown.Failed(tv.roxy.tv.data.friendlyError(e, "the music"))
+            }
+            shown = shown + (key to afterRead(shown[key] ?: Shown.Reading, next))
+        }
+    }
+    LaunchedEffect(owner) {
+        if (ShelfCache.genres == null) runCatching { app.api.music.genres() }.onSuccess { if (ShelfCache.owner == owner) ShelfCache.genres = it; genres = it }
+    }
+    // The list is walked with the remote: a shelf only passed over on the way is not read.
+    LaunchedEffect(selected, owner) {
+        if (selected == SEARCH_SHELF) return@LaunchedEffect
+        if (shelfReadWaits(ShelfCache.fresh(selected, System.currentTimeMillis()) != null)) delay(SHELF_READ_AFTER_MS)
+        read(selected)
+    }
+    tv.roxy.tv.ui.components.OnServerBack { if (selected != SEARCH_SHELF) read(selected, again = true) }
+    // The search: asked a moment after the typing stops, and an answer to older words never replaces a newer one's.
+    var words by rememberSaveable { mutableStateOf("") }
+    var found by remember { mutableStateOf<Shown<List<MusicTile>>?>(null) }
+    LaunchedEffect(words) {
+        val asked = words.trim()
+        if (asked.isEmpty()) { found = null; return@LaunchedEffect }
+        delay(350)
+        if (found !is Shown.Ready) found = Shown.Reading
+        found = try {
+            Shown.Ready(foundTiles(app.api.music.search(asked)))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Shown.Failed(tv.roxy.tv.data.friendlyError(e, "the music"))
+        }
+    }
+    TvMusicLibraryBody(shelves(genres), selected, shown[selected] ?: Shown.Reading, now, hands, onShelf = { selected = it }, onRetry = { read(selected, again = true) }, words = words, onWords = { words = it }, found = found)
+}
+
+/**
+ * The page: at the left the ways of looking at the music (the search first, then what was
+ * played and added, the songs, albums, artists and playlists, the genres), with the way to
+ * what plays above them while a song is in the player; at the right what the chosen one holds.
+ */
+@Composable
+internal fun TvMusicLibraryBody(
+    all: List<Shelf>, selected: String, state: Shown<List<MusicTile>>, now: NowPlaying, hands: TvMusicHands, onShelf: (String) -> Unit, onRetry: () -> Unit,
+    words: String = "", onWords: (String) -> Unit = {}, found: Shown<List<MusicTile>>? = null,
+) {
+    val memory = rememberFocusMemory()
+    RegisterPageEntry { memory.restore("shelf/$selected") }
+    val shelfList = rememberLazyListState()
+    val grid = rememberLazyGridState()
+    val foundGrid = rememberLazyGridState()
+    val lastTile = remember { arrayOfNulls<String>(1) }
+    val lastFound = remember { arrayOfNulls<String>(1) }
+    // Which shelf the grid shows: kept with the page, so the shelf come back to (from an album, from what plays) is where it was left.
+    val gridShows = rememberSaveable { mutableStateOf<String?>(selected) }
+    val toShelf = { memory.requester("shelf/$selected") }
+    // Right from the list: into what the chosen shelf shows (the search's field, or a tile).
+    val toPane = { if (selected == SEARCH_SHELF) memory.requester("found/field") else gridTarget(grid, lastTile[0], memory, "tiles") }
+    Column(modifier = Modifier.fillMaxSize()) {
+        PageTitle("Music")
+        Row(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.width(ShelfStart + ShelfWidth).fillMaxHeight()) {
+                // A song in the player: the way to it, over the list and not a row of it (a row
+                // put in at the head of a list that is on screen comes in above what shows).
+                // Choosing a song opens that page by itself; this is the way back to it.
+                if (now.active) TvListRow(
+                    label = "Now Playing", icon = Icons.Filled.GraphicEq, height = 56.dp, startPadding = 22.dp,
+                    onClick = { hands.open(Route.MusicPlaying) },
+                    modifier = Modifier.padding(start = ShelfStart).focusKey(memory, "shelf/playing").testTag("music-playing-row")
+                        .focusProperties { right = toPane(); down = memory.requester("shelf/" + (shelfList.layoutInfo.visibleItemsInfo.firstOrNull()?.key ?: selected)) },
+                )
+                LazyColumn(state = shelfList, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = ShelfStart, bottom = 24.dp)) {
+                    items(all.size, key = { all[it].key }) { n ->
+                        val s = all[n]
+                        TvListRow(
+                            label = s.label, icon = s.icon, selected = s.key == selected, height = if (s.icon != null) 56.dp else 48.dp, startPadding = 22.dp,
+                            onClick = { onShelf(s.key) }, onFocused = { onShelf(s.key) },
+                            modifier = Modifier.focusKey(memory, "shelf/${s.key}").focusProperties { right = toPane(); if (n == 0 && now.active) up = memory.requester("shelf/playing") },
+                        )
+                    }
+                }
+            }
+            if (selected == SEARCH_SHELF) Column(modifier = Modifier.fillMaxSize()) {
+                TvTextField(
+                    words, onWords, placeholder = "Search songs, albums, artists", imeAction = ImeAction.Search,
+                    modifier = Modifier.padding(start = 20.dp + TvDims.FocusBorder, end = 60.dp, bottom = 14.dp).focusKey(memory, "found/field")
+                        .focusProperties { left = toShelf(); down = gridTarget(foundGrid, lastFound[0], memory, "found") },
+                )
+                when (found) {
+                    null -> PageMessage("Type a song's, an album's or an artist's name.")
+                    Shown.Reading -> PageMessage("Searching\u2026")
+                    is Shown.Failed -> PageMessage(found.message)
+                    is Shown.Ready ->
+                        if (found.data.isEmpty()) PageMessage("No matches for \"${words.trim()}\".")
+                        else TvTileGrid(found.data, now, hands, memory, key = "found", columns = TILE_COLUMNS, state = foundGrid, lastTile = lastFound, leftTarget = toShelf, upTarget = { memory.requester("found/field") })
+                }
+            } else when (state) {
+                Shown.Reading -> PageMessage("Reading\u2026", modifier = Modifier.testTag("music-reading"))
+                is Shown.Failed -> tv.roxy.tv.ui.components.TvPageError(state.message, onRetry = onRetry)
+                is Shown.Ready ->
+                    if (state.data.isEmpty()) PageMessage(emptyShelfSays(selected))
+                    else TvTileGrid(state.data, now, hands, memory, key = "tiles", columns = TILE_COLUMNS, state = grid, lastTile = lastTile, shows = gridShows, showing = selected, leftTarget = toShelf)
+            }
+        }
+    }
+}
+
+/** What an empty shelf says. */
+fun emptyShelfSays(key: String): String = when {
+    key == "played" -> "Nothing was played yet."
+    key == "most" -> "Nothing was played yet."
+    key == "playlists" -> "No playlists yet."
+    else -> "Nothing here yet."
+}
+
+/** Where focus goes when it enters a grid of tiles from outside: the tile it was last on while that is on screen, else the first one showing. */
+private fun gridTarget(grid: LazyGridState, last: String?, memory: FocusMemory, key: String): FocusRequester {
+    val onScreen = grid.layoutInfo.visibleItemsInfo.map { "$key/${it.key}" }
+    return memory.requester(last?.takeIf { it in onScreen } ?: onScreen.firstOrNull() ?: "$key/first")
+}
+
+/** [shows] and [showing]: what the grid showed last and what it shows now, for a grid that shows one of several things (the shelves). */
+@Composable
+private fun TvTileGrid(
+    tiles: List<MusicTile>, now: NowPlaying, hands: TvMusicHands, memory: FocusMemory, key: String, columns: Int,
+    state: LazyGridState, lastTile: Array<String?>, shows: MutableState<String?>? = null, showing: String? = null, start: Dp = 20.dp,
+    leftTarget: (() -> FocusRequester)? = null, upTarget: (() -> FocusRequester)? = null,
+) {
+    // Another shelf starts at its top (a lazy grid would keep its place in the list); the
+    // same shelf, come back to from a page it led to, is where it was left.
+    LaunchedEffect(showing) {
+        if (shows == null) return@LaunchedEffect
+        if (startsAtTop(shows.value, showing)) state.scrollToItem(0)
+        shows.value = showing
+    }
+    val plays = now.track?.id
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(columns), state = state,
+        contentPadding = PaddingValues(start = start, end = 40.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.fillMaxSize().testTag("music-tiles"),
+    ) {
+        itemsIndexed(tiles, key = { _, t -> t.key }) { i, tile ->
+            TvMusicTile(
+                tile, playing = tile.track != null && tile.track.id == plays,
+                onClick = { pressTile(tiles, tile, now, hands) }, onLongClick = if (tile.track != null) ({ holdTile(tile, hands) }) else null,
+                modifier = Modifier.focusKey(memory, "$key/${tile.key}")
+                    .onFocusChanged { if (it.isFocused) lastTile[0] = "$key/${tile.key}" }
+                    .then(if (leftTarget != null && i % columns == 0) Modifier.focusProperties { left = leftTarget() } else Modifier)
+                    .then(if (upTarget != null && i < columns) Modifier.focusProperties { up = upTarget() } else Modifier),
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// One thing made of songs
+
+/** A heart that can be pressed: what it is on, and what the server said of it when it was read. */
+class HeartOf(val kind: String, val id: String, val loaded: Boolean)
+
+/** An album, an artist, a playlist, the liked songs, a genre: what its page shows. */
+class TvSongs(
+    val title: String, val line: String, val tracks: List<MusicTrack>,
+    val art: String? = null, val arts: List<String> = emptyList(), val round: Boolean = false,
+    /** What it is, when it is one thing a queue can be said to come from. */
+    val from: PlayedFrom? = null,
+    val heart: HeartOf? = null,
+)
+
+private fun says(vararg parts: String?): String = parts.filter { !it.isNullOrEmpty() }.joinToString("  ·  ")
+private fun lengthOf(tracks: List<MusicTrack>): String = clock(tracks.sumOf { it.measuredMs ?: it.durationMs })
+
+/** Reads what [route] names. Null: a route that is no thing made of songs. */
+suspend fun readSongs(route: Route, music: MusicBrowse): TvSongs? = when (route) {
+    is Route.MusicAlbum -> music.album(route.id).let { d ->
+        TvSongs(d.album.title, says(d.album.artist, d.album.year?.toString(), plural(d.tracks.size, "song"), lengthOf(d.tracks)), d.tracks, art = d.album.art, from = PlayedFrom.album(d.album.id), heart = HeartOf("album", d.album.id, d.album.favorite))
+    }
+    is Route.MusicArtist -> music.artist(route.id).let { d ->
+        TvSongs(d.artist.name, says(plural(d.tracks.size, "song"), lengthOf(d.tracks)), d.tracks, art = d.artist.art, round = true, from = PlayedFrom.artist(d.artist.id), heart = HeartOf("artist", d.artist.id, d.artist.favorite))
+    }
+    is Route.MusicPlaylist -> music.playlist(route.id).let { d ->
+        TvSongs(d.playlist.name, says(plural(d.tracks.size, "song"), lengthOf(d.tracks)), d.tracks, arts = d.playlist.art, from = PlayedFrom.playlist(d.playlist.id))
+    }
+    Route.MusicLiked -> music.allTracks(TracksQuery(favorite = true, sort = "favorited")).let { TvSongs("Liked Songs", says(plural(it.size, "song"), lengthOf(it)), it) }
+    is Route.MusicGenre -> music.allTracks(TracksQuery(genre = route.name, sort = "artist")).let { TvSongs(route.name, says(plural(it.size, "song"), lengthOf(it)), it) }
+    else -> null
+}
+
+@Composable
+fun TvMusicSongs(route: Route, now: NowPlaying, hands: TvMusicHands) {
+    val app = RoxyApp.get(LocalContext.current)
+    val session by app.prefs.session.collectAsStateWithLifecycle()
+    val owner = session.serverUrl + "\n" + session.profileId
+    remember(owner) { ShelfCache.of(owner) }
+    // Come back to (from what plays, which a song chosen here opened): the page as it was
+    // read, at once, with the row it was left on; it is read again behind that.
+    var state by remember(route, owner) { mutableStateOf<Shown<TvSongs>>(ShelfCache.pages[route]?.let { Shown.Ready(it) } ?: Shown.Reading) }
+    var asked by remember(route) { mutableStateOf(0) }
+    LaunchedEffect(route, asked, owner) {
+        val next = try {
+            readSongs(route, app.api.music)?.let { Shown.Ready(it) } ?: Shown.Failed("This page is not there.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Shown.Failed(tv.roxy.tv.data.friendlyError(e, "the music"))
+        }
+        if (next is Shown.Ready && ShelfCache.owner == owner) ShelfCache.keep(route, next.data)
+        state = afterRead(state, next)
+    }
+    tv.roxy.tv.ui.components.OnServerBack { if (state is Shown.Failed) asked++ }
+    when (val s = state) {
+        Shown.Reading -> PageMessage("Reading…", modifier = Modifier.padding(top = 60.dp))
+        is Shown.Failed -> tv.roxy.tv.ui.components.TvPageError(s.message, onRetry = { state = Shown.Reading; asked++ })
+        is Shown.Ready -> TvMusicSongsBody(s.data, now, hands)
+    }
+}
+
+/** Where focus goes when it enters a list of songs from its side: the row it was last on while that shows, else the song that plays, else the first row showing. */
+private fun rowTarget(list: LazyListState, last: Int, marked: Int): Int {
+    val onScreen = list.layoutInfo.visibleItemsInfo.map { it.index }
+    return when {
+        last in onScreen -> last
+        marked in onScreen -> marked
+        else -> onScreen.firstOrNull() ?: 0
+    }
+}
+
+@Composable
+fun TvMusicSongsBody(songs: TvSongs, now: NowPlaying, hands: TvMusicHands) {
+    val memory = rememberFocusMemory()
+    val list = rememberLazyListState()
+    val lastRow = remember { IntArray(1) { -1 } }
+    val marked = markedRow(songs.tracks, now, songs.from)
+    val pauses = songs.from != null && now.from == songs.from && (now.playing || now.loading)
+    // The page's first focus is its Play; coming back to it (from what plays), the row or button it was left on.
+    LaunchedEffect(Unit) { retryEachFrame("music: a page of songs") { memory.restore("play") } }
+    val toList = { memory.requester("row/" + rowTarget(list, lastRow[0], marked)) }
+    Row(modifier = Modifier.fillMaxSize().padding(top = 44.dp)) {
+        Column(modifier = Modifier.width(360.dp).fillMaxHeight().padding(start = 64.dp, end = 28.dp)) {
+            val shape = if (songs.round) CircleShape else RoundedCornerShape(8.dp)
+            if (songs.arts.isNotEmpty()) Collage(songs.arts, songs.title, 190.dp, shape = shape) else Cover(songs.art, songs.title, 190.dp, shape = shape)
+            Text(songs.title, color = RoxyColors.onBackground, fontSize = 26.sp, lineHeight = 31.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 16.dp))
+            Text(songs.line, color = RoxyColors.muted, fontSize = 15.sp, lineHeight = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp, bottom = 16.dp))
+            if (songs.tracks.isNotEmpty()) {
+                TvButton(
+                    if (pauses) "Pause" else "Play", play = !pauses,
+                    onClick = { if (pauses) hands.player.toggle() else hands.player.play(songs.tracks, 0, songs.from) },
+                    modifier = Modifier.focusKey(memory, "play").focusProperties { right = toList(); up = FocusRequester.Cancel }.testTag("songs-play"),
+                )
+                Spacer(Modifier.height(10.dp))
+                TvButton("Shuffle", onClick = { hands.player.shuffle(songs.tracks, songs.from) }, modifier = Modifier.focusKey(memory, "shuffle").focusProperties { right = toList() }.testTag("songs-shuffle"))
+            }
+            val heart = songs.heart
+            if (heart != null && hands.hearts != null) {
+                val version by hands.hearts.version.collectAsStateWithLifecycle()
+                val on = remember(version, heart) { hands.hearts.isOn(heart.kind, heart.id, heart.loaded) }
+                Spacer(Modifier.height(10.dp))
+                TvButton(if (on) "Liked" else "Like", onClick = { hands.hearts.toggle(heart.kind, heart.id, heart.loaded) }, modifier = Modifier.focusKey(memory, "heart").focusProperties { right = toList() }.testTag("songs-heart"))
+            }
+        }
+        if (songs.tracks.isEmpty()) PageMessage("No songs here yet.")
+        else LazyColumn(state = list, modifier = Modifier.fillMaxSize().testTag("songs-list"), contentPadding = PaddingValues(end = 48.dp, bottom = 32.dp)) {
+            itemsIndexed(songs.tracks, key = { i, t -> t.entryId?.let { "e$it" } ?: "$i:${t.id}" }) { i, track ->
+                TvSongRow(
+                    track, place = i + 1, playing = i == marked,
+                    onClick = { hands.player.press(songs.tracks, i, marked, songs.from) },
+                    onLongClick = { hands.menus?.let { hands.sheet.show(it.song(track)) } },
+                    modifier = Modifier.focusKey(memory, "row/$i").onFocusChanged { if (it.isFocused) lastRow[0] = i }.focusProperties { left = memory.requester("play") },
+                )
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// What plays
+
+/** How far a press of the two "ten seconds" buttons moves. */
+const val TV_SEEK_STEP_MS = 10_000L
+
+/** Where a ten-second step from [position] lands in a song of [duration] ms (0: not known). */
+fun steppedTo(position: Long, duration: Long, forward: Boolean): Long {
+    val to = position + if (forward) TV_SEEK_STEP_MS else -TV_SEEK_STEP_MS
+    return if (duration > 0) to.coerceIn(0, duration) else to.coerceAtLeast(0)
+}
+
+@Composable
+fun TvNowPlaying(now: NowPlaying, queue: PlayQueue, note: String?, hands: TvMusicHands, lyrics: suspend (id: String) -> Lyrics) {
+    val track = now.track
+    if (track == null) { PageMessage("Nothing is playing.", modifier = Modifier.padding(top = 60.dp)); return }
+    val memory = rememberFocusMemory()
+    val list = rememberLazyListState()
+    val lastRow = remember { IntArray(1) { -1 } }
+    var showLyrics by rememberSaveable { mutableStateOf(false) }
+    var listHasFocus by remember { mutableStateOf(false) }
+    var position by remember(track.id) { mutableLongStateOf(hands.player.position()) }
+    var duration by remember(track.id) { mutableLongStateOf(track.measuredMs ?: track.durationMs) }
+    LaunchedEffect(track.id) {
+        while (true) {
+            position = hands.player.position()
+            hands.player.duration().takeIf { it > 0 }?.let { duration = it }
+            delay(500)
+        }
+    }
+    LaunchedEffect(Unit) { retryEachFrame("music: what plays") { memory.restore("toggle") } }
+    // The queue follows the song while the hand is not in it.
+    LaunchedEffect(now.index, showLyrics) { if (!showLyrics && !listHasFocus && now.index >= 0) list.animateScrollToItem((now.index - 1).coerceAtLeast(0)) }
+    val toList = { memory.requester("queue/" + rowTarget(list, lastRow[0], now.index)) }
+    Row(modifier = Modifier.fillMaxSize().padding(top = 40.dp).testTag("music-now")) {
+        Column(modifier = Modifier.weight(1f).fillMaxHeight().padding(start = 56.dp, end = 24.dp)) {
+            Cover(track.art, track.title, 230.dp, shape = RoundedCornerShape(10.dp))
+            Text(track.title, color = RoxyColors.onBackground, fontSize = 28.sp, lineHeight = 33.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 16.dp))
+            Text(says(track.artist, track.album), color = TvSubtle, fontSize = 17.sp, lineHeight = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+            // What the player has to say of itself (the server is away, a song was passed over).
+            Text(note.orEmpty(), color = RoxyColors.accent, fontSize = 14.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp).height(18.dp))
+            Row(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(clock(position), color = RoxyColors.muted, fontSize = 13.sp, modifier = Modifier.width(44.dp).testTag("now-position"))
+                Box(modifier = Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.14f))) {
+                    Box(modifier = Modifier.fillMaxWidth(if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f).fillMaxHeight().background(RoxyColors.accent))
+                }
+                Text(clock(duration), color = RoxyColors.muted, fontSize = 13.sp, modifier = Modifier.padding(start = 10.dp))
+            }
+            Row(modifier = Modifier.padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                val p = hands.player
+                TvRoundButton(Icons.Filled.Shuffle, if (now.shuffled) "Shuffle is on" else "Shuffle", { p.setShuffle(!now.shuffled) }, on = now.shuffled, modifier = Modifier.focusKey(memory, "shuffle").focusProperties { left = FocusRequester.Cancel })
+                TvRoundButton(Icons.Filled.SkipPrevious, "Previous", p.previous, modifier = Modifier.focusKey(memory, "previous"))
+                TvRoundButton(Icons.Filled.Replay10, "Back ten seconds", { p.seekTo(steppedTo(p.position(), p.duration(), forward = false)) }, modifier = Modifier.focusKey(memory, "back10"))
+                TvRoundButton(if (now.playing || now.loading) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (now.playing || now.loading) "Pause" else "Play", p.toggle, size = 58.dp, modifier = Modifier.focusKey(memory, "toggle"))
+                TvRoundButton(Icons.Filled.Forward10, "Forward ten seconds", { p.seekTo(steppedTo(p.position(), p.duration(), forward = true)) }, modifier = Modifier.focusKey(memory, "forward10"))
+                TvRoundButton(Icons.Filled.SkipNext, "Next", p.next, modifier = Modifier.focusKey(memory, "next"))
+                TvRoundButton(if (now.repeat == Repeat.One) Icons.Filled.RepeatOne else Icons.Filled.Repeat, repeatSays(now.repeat), p.cycleRepeat, on = now.repeat != Repeat.Off, modifier = Modifier.focusKey(memory, "repeat"))
+                if (hands.hearts != null) {
+                    val version by hands.hearts.version.collectAsStateWithLifecycle()
+                    val on = remember(version, track.id, track.favorite) { hands.hearts.isOn("track", track.id, track.favorite) }
+                    TvRoundButton(if (on) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, if (on) "Liked" else "Like", { hands.hearts.toggle("track", track.id, track.favorite) }, on = on, modifier = Modifier.focusKey(memory, "heart"))
+                }
+                TvRoundButton(Icons.Filled.Lyrics, if (showLyrics) "Show the queue" else "Show the lyrics", { showLyrics = !showLyrics }, on = showLyrics, modifier = Modifier.focusKey(memory, "lyrics").focusProperties { if (!showLyrics) right = toList() })
+            }
+        }
+        Column(modifier = Modifier.width(390.dp).fillMaxHeight().padding(end = 40.dp)) {
+            Text(if (showLyrics) "LYRICS" else "QUEUE  ·  " + queueSays(queue).uppercase(), color = RoxyColors.muted, fontSize = 14.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 14.dp, bottom = 10.dp))
+            if (showLyrics) TvLyrics(track, position, lyrics)
+            else LazyColumn(state = list, modifier = Modifier.fillMaxSize().onFocusChanged { listHasFocus = it.hasFocus }.testTag("now-queue"), contentPadding = PaddingValues(bottom = 32.dp)) {
+                itemsIndexed(queue.entries, key = { _, e -> e.key }) { i, e ->
+                    TvSongRow(
+                        e.track, place = i + 1, playing = i == now.index,
+                        onClick = { if (i == now.index) hands.player.toggle() else hands.player.jump(i) },
+                        onLongClick = { hands.menus?.let { m -> hands.sheet.show(m.song(e.track, extra = queueEntries(e.key, { queue }, hands.player))) } },
+                        modifier = Modifier.focusKey(memory, "queue/$i").onFocusChanged { if (it.isFocused) lastRow[0] = i }.focusProperties { left = memory.requester("lyrics") },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** The song's words beside what plays: the line being sung lit and kept in the middle. Nothing here takes the remote. */
+@Composable
+private fun TvLyrics(track: MusicTrack, position: Long, read: suspend (id: String) -> Lyrics) {
+    var state by remember(track.id) { mutableStateOf<Shown<Lyrics>>(if (track.lyrics == null) Shown.Failed("") else Shown.Reading) }
+    LaunchedEffect(track.id) {
+        if (track.lyrics == null) return@LaunchedEffect
+        state = try {
+            Shown.Ready(read(track.id))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Shown.Failed("The lyrics could not be read.")
+        }
+    }
+    when (val s = state) {
+        Shown.Reading -> PageMessage("Reading…")
+        is Shown.Failed -> Text(s.message.ifEmpty { "No lyrics for this song." }, color = RoxyColors.muted, fontSize = 16.sp, modifier = Modifier.padding(start = 14.dp))
+        is Shown.Ready -> {
+            val lines = s.data.lines
+            if (lines.isEmpty()) { Text("No lyrics for this song.", color = RoxyColors.muted, fontSize = 16.sp, modifier = Modifier.padding(start = 14.dp)); return }
+            val lit = litLine(s.data, position)
+            val list = rememberLazyListState()
+            LaunchedEffect(lit) { if (lit >= 0) list.animateScrollToItem((lit - 3).coerceAtLeast(0)) }
+            LazyColumn(state = list, modifier = Modifier.fillMaxSize().testTag("now-lyrics"), contentPadding = PaddingValues(start = 14.dp, bottom = 200.dp), userScrollEnabled = false) {
+                itemsIndexed(lines) { i, line ->
+                    Text(
+                        line.text.ifEmpty { "♪" }, color = if (i == lit || !s.data.synced) RoxyColors.onBackground else RoxyColors.muted,
+                        fontSize = if (i == lit) 21.sp else 17.sp, lineHeight = if (i == lit) 27.sp else 23.sp, fontWeight = if (i == lit) FontWeight.Bold else FontWeight.Normal,
+                        modifier = Modifier.padding(vertical = 5.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// The menus, as a remote takes them
+
+/** A menu of the music's (a song's, a playlist to add to): the phone's entries, in the TV's window. */
+@Composable
+fun TvMusicMenu(host: SheetHost) {
+    val ask = host.ask ?: return
+    Dialog(onDismissRequest = host::close) { TvMusicMenuBody(ask, onPick = { e -> host.close(); e.onSelect() }) }
+}
+
+@Composable
+fun TvMusicMenuBody(ask: SheetAsk, onPick: (SheetEntry) -> Unit, now: () -> Long = System::currentTimeMillis) {
+    val first = remember(ask) { FocusRequester() }
+    val shownAt = remember(ask) { now() }
+    LaunchedEffect(ask) { retryEachFrame("music: a menu") { runCatching { first.requestFocus() }.getOrDefault(false) } }
+    Column(modifier = Modifier.width(520.dp).background(RoxyColors.surfaceHigh).padding(vertical = 18.dp).testTag("music-menu")) {
+        Text(ask.title, color = RoxyColors.onBackground, fontSize = 20.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 24.dp))
+        if (!ask.subtitle.isNullOrEmpty()) Text(ask.subtitle, color = TvSubtle, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 24.dp))
+        LazyColumn(modifier = Modifier.padding(top = 12.dp).height((ask.entries.size.coerceAtMost(7) * 50).dp)) {
+            itemsIndexed(ask.entries) { i, e ->
+                TvListRow(
+                    label = e.label, icon = e.icon, selected = true, trailing = e.detail,
+                    // The second press of something asked twice is not taken in the moment the question came up.
+                    onClick = { if (pressCounts(e.second, now() - shownAt)) onPick(e) },
+                    modifier = Modifier.fillMaxWidth().then(if (i == 0) Modifier.focusRequester(first) else Modifier),
+                )
+            }
+        }
+    }
+}
+
+/** A name asked for (a new playlist's, another for one): a field and two buttons. */
+@Composable
+fun TvMusicName(host: NameHost, scope: CoroutineScope) {
+    val ask = host.ask ?: return
+    Dialog(onDismissRequest = host::close) { TvMusicNameBody(ask, scope, onDone = { if (host.ask === ask) host.close() }, onCancel = host::close) }
+}
+
+@Composable
+fun TvMusicNameBody(ask: NameAsk, scope: CoroutineScope, onDone: () -> Unit, onCancel: () -> Unit) {
+    var typed by remember(ask) { mutableStateOf(ask.initial) }
+    var refused by remember(ask) { mutableStateOf<String?>(null) }
+    var busy by remember(ask) { mutableStateOf(false) }
+    val name = nameToSend(typed)
+    val send = {
+        if (name != null && !busy) {
+            busy = true
+            refused = null
+            scope.launch {
+                try {
+                    ask.submit(name)
+                    onDone()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    refused = e.message?.takeIf { it.isNotBlank() } ?: "That did not work."
+                } finally {
+                    busy = false
+                }
+            }
+        }
+    }
+    Column(modifier = Modifier.width(520.dp).background(RoxyColors.surfaceHigh).padding(24.dp).testTag("music-name")) {
+        Text(ask.title, color = RoxyColors.onBackground, fontSize = 20.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        TvTextField(typed, { typed = it }, placeholder = "Name", imeAction = ImeAction.Done, onDone = { send() }, editRequest = 1, modifier = Modifier.padding(top = 14.dp))
+        Text(refused.orEmpty(), color = RoxyColors.accent, fontSize = 14.sp, maxLines = 2, modifier = Modifier.padding(top = 6.dp).height(20.dp))
+        Row(modifier = Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            TvButton(ask.action, onClick = { send() }, modifier = Modifier.testTag("name-send"))
+            TvButton("Cancel", onClick = onCancel)
+        }
+    }
+}
+
+/** What the music says in passing ("Playing next"), at the foot of the screen for a moment. */
+@Composable
+fun TvMusicToast(host: ToastHost, modifier: Modifier = Modifier) {
+    val said = host.said ?: return
+    LaunchedEffect(said.first) { delay(TOAST_SHOWN_MS); host.gone(said.first) }
+    Box(modifier = modifier.padding(bottom = 36.dp).clip(RoundedCornerShape(12.dp)).background(RoxyColors.surfaceHigh).border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(12.dp)).padding(horizontal = 22.dp, vertical = 12.dp).testTag("music-toast")) {
+        Text(said.second, color = RoxyColors.onBackground, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
