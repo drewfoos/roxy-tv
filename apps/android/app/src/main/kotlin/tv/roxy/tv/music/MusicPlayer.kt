@@ -55,6 +55,15 @@ fun fromAfter(from: PlayedFrom?, state: Int): PlayedFrom? = if (state == Player.
 fun streamUrl(baseUrl: String, songId: String): String = baseUrl + "/v1/music/tracks/" + Uri.encode(songId) + "/stream"
 
 /**
+ * Where the picture of the song that plays is asked for by what shows it outside the app
+ * (a car's screen, a watch): the app's own cover address (CoverProvider), which what is
+ * connected to the player's session may read. The server's address wants the sign-in: a
+ * car asked there got nothing, and showed the song with no picture. Null for a song with
+ * no picture, or a name that is no cover's.
+ */
+fun coverAddress(packageName: String, art: String?): String? = art?.takeIf(CoverProvider::artName)?.let { CoverProvider.uri(packageName, it).toString() }
+
+/**
  * A song as the player and the system's controls take it: its id (what the app knows it
  * by), where its sound is, and what the notification and the lock screen say of it.
  */
@@ -138,7 +147,7 @@ class MusicPlayer(
     private var connecting: ListenableFuture<MediaController>? = null
     private val waiting = ArrayList<(MediaController) -> Unit>()
 
-    private fun items(entries: List<QueueEntry>): List<MediaItem> = entries.map { songItem(it.track, baseUrl(), music().artUrl(it.track.art, COVER_PX)) }
+    private fun items(entries: List<QueueEntry>): List<MediaItem> = entries.map { songItem(it.track, baseUrl(), coverAddress(context.packageName, it.track.art) ?: music().artUrl(it.track.art, COVER_PX)) }
 
     // ---- the queue kept between starts
 

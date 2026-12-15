@@ -204,7 +204,8 @@ class MusicService : MediaLibraryService() {
             })
             .setSessionActivity(open)
             // Covers come from the server and need the sign-in: the session's own loader has none.
-            .setBitmapLoader(CacheBitmapLoader(CoverLoader(app.api.http).also { covers = it }))
+            // (A queue's song names its picture by the app's own cover address, which a car can read: fetched here from the server it stands for.)
+            .setBitmapLoader(CacheBitmapLoader(CoverLoader(app.api.http) { uri -> if (uri.scheme == "content") CoverProvider.artOf(uri, packageName)?.let { app.api.music.artUrl(it, SESSION_COVER_PX) } else uri.toString() }.also { covers = it }))
             .build()
 
         // The song that plays is turned by its own figure, or by its album's beside another song of that
@@ -492,6 +493,9 @@ internal class SessionPlayer(player: Player, private val restarts: () -> Unit) :
     }
 }
 
+/** The width the picture of the song that plays is asked for at, for the system's own controls (one of the server's widths). */
+const val SESSION_COVER_PX = 640
+
 /** A cover is not larger than this as a file: what says it is, is not read to its end. */
 const val COVER_MOST_BYTES = 8L * 1024 * 1024
 
@@ -527,7 +531,11 @@ fun coverSample(width: Int, height: Int, most: Int): Int {
  * that waited for ever was one more for every start of the player's service.
  */
 @OptIn(UnstableApi::class)
-internal class CoverLoader(private val http: OkHttpClient) : BitmapLoader {
+internal class CoverLoader(
+    private val http: OkHttpClient,
+    /** Where a picture's address is fetched from: itself, unless it is one of the app's own cover addresses, which stand for a picture on the server. Null: no such picture. */
+    private val address: (Uri) -> String? = { it.toString() },
+) : BitmapLoader {
     private val worker = ThreadPoolExecutor(0, 1, 30, TimeUnit.SECONDS, LinkedBlockingQueue()) { r -> Thread(r, "music-cover").apply { isDaemon = true } }
 
     override fun supportsMimeType(mimeType: String): Boolean = mimeType.startsWith("image/")
@@ -535,7 +543,7 @@ internal class CoverLoader(private val http: OkHttpClient) : BitmapLoader {
     override fun decodeBitmap(data: ByteArray): ListenableFuture<Bitmap> = load { decode(data) }
 
     override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> = load {
-        http.newCall(Request.Builder().url(uri.toString()).build()).execute().use { resp ->
+        http.newCall(Request.Builder().url(address(uri) ?: throw IOException("cover: no such picture")).build()).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("cover: HTTP ${resp.code}")
             decode(readAtMost(resp.body.source(), COVER_MOST_BYTES))
         }
