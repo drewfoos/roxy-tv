@@ -21,6 +21,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.outlined.Lyrics
+import tv.roxy.tv.api.Lyrics
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -161,20 +163,26 @@ fun repeatSays(repeat: Repeat): String = when (repeat) {
  * top (or Back) puts it away again.
  */
 @Composable
-fun NowPlayingPage(now: NowPlaying, hands: PlayerHands, note: String? = null, queue: PlayQueue = PlayQueue(), onClose: () -> Unit) {
-    if (now.track == null) return
+fun NowPlayingPage(now: NowPlaying, hands: PlayerHands, note: String? = null, queue: PlayQueue = PlayQueue(), lyrics: (suspend (id: String) -> Lyrics)? = null, onClose: () -> Unit) {
+    val track = now.track ?: return
     var queueOpen by rememberSaveable { mutableStateOf(false) }
+    var lyricsOpen by rememberSaveable { mutableStateOf(false) }
     Box(modifier = Modifier.fillMaxSize()) {
-        NowPlayingBody(now, hands, note, onQueue = { queueOpen = true }, onClose = onClose)
+        NowPlayingBody(now, hands, note, onQueue = { queueOpen = true }, onLyrics = if (lyrics != null) ({ lyricsOpen = true }) else null, onClose = onClose)
         if (queueOpen) {
             BackHandler { queueOpen = false }
             QueuePage(queue, now, hands, onClose = { queueOpen = false })
+        }
+        // The song's words, over the player: asked for when they are looked at, and they stay with the song as it changes.
+        if (lyricsOpen && lyrics != null) {
+            BackHandler { lyricsOpen = false }
+            LyricsPage(track, hands, read = lyrics, onClose = { lyricsOpen = false })
         }
     }
 }
 
 @Composable
-private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, onQueue: () -> Unit, onClose: () -> Unit) {
+private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, onQueue: () -> Unit, onLyrics: (() -> Unit)?, onClose: () -> Unit) {
     val track = now.track ?: return
     val look = LocalMusicLook.current
     val position = rememberPosition(hands, track.id, everyMs = 250)
@@ -225,6 +233,8 @@ private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, o
         // What the queue does next (in a random order or not; again or not), and the queue itself.
         Row(modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
             RoundButton(Icons.Filled.Shuffle, if (now.shuffled) "Shuffle is on" else "Shuffle is off", 48.dp, tag = "now-playing-shuffle", tint = if (now.shuffled) look.accent else look.soft, onClick = { hands.setShuffle(!now.shuffled) })
+            // A song with no words has the button too, stepped back: the page behind it says how a song gets some.
+            if (onLyrics != null) RoundButton(Icons.Outlined.Lyrics, if (track.lyrics != null) "Lyrics" else "Lyrics: this song has none", 48.dp, tag = "now-playing-lyrics", tint = if (track.lyrics != null) look.text else look.soft, onClick = onLyrics)
             RoundButton(Icons.AutoMirrored.Filled.QueueMusic, "The queue", 48.dp, tag = "now-playing-queue", onClick = onQueue)
             RoundButton(if (now.repeat == Repeat.One) Icons.Filled.RepeatOne else Icons.Filled.Repeat, repeatSays(now.repeat), 48.dp, tag = "now-playing-repeat", tint = if (now.repeat == Repeat.Off) look.soft else look.accent, onClick = hands.cycleRepeat)
         }
