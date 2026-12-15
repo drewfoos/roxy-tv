@@ -70,9 +70,19 @@ fun songItem(t: MusicTrack, baseUrl: String, artUrl: String?): MediaItem =
  *
  * Everything here is called on the main thread.
  */
-class MusicPlayer(private val context: Context, private val baseUrl: () -> String, private val music: () -> MusicApi) {
+class MusicPlayer(
+    private val context: Context, private val baseUrl: () -> String, private val music: () -> MusicApi,
+    /** Where the queue is kept between starts of the app, and whose it is now. */
+    private val kept: QueueFiles? = null, private val profile: () -> String? = { null },
+) {
     private val _now = MutableStateFlow(NowPlaying())
     val now: StateFlow<NowPlaying> = _now
+
+    /** A queue kept from earlier that the player has not been handed yet: it is, the first time the player is needed. */
+    private var restored: SavedQueue? = null
+
+    /** The profile whose queue is in the player (or waits to be). */
+    private var owner: String? = null
 
     private var controller: MediaController? = null
     private var connecting: ListenableFuture<MediaController>? = null
@@ -81,12 +91,58 @@ class MusicPlayer(private val context: Context, private val baseUrl: () -> Strin
     /** The songs in the player by their ids: the pages get the song back as they gave it. */
     private val songs = HashMap<String, MusicTrack>()
 
+    /**
+     * Puts back the queue that was kept for the profile in use, paused, where it stood: the
+     * bar is there when the app opens. The player's service is not started for it; it
+     * starts when the queue is first played.
+     */
+    fun restore() {
+        if (_now.value.active) return
+        val saved = kept?.read(profile()) ?: return
+        restored = saved
+        owner = saved.profileId
+        songs.clear()
+        saved.tracks.forEach { songs[it.id] = it }
+        _now.value = NowPlaying(track = saved.tracks[saved.place.index], playing = false, loading = false, index = saved.place.index, count = saved.tracks.size)
+    }
+
+    /**
+     * The profile in use is now [profileId]. Music is a profile's (its listens, its queue):
+     * what another profile was playing ends, and its queue stays kept for when it is back;
+     * the new profile gets its own back.
+     */
+    fun profileIs(profileId: String?) {
+        if ((_now.value.active || restored != null) && owner != profileId) {
+            controller?.run {
+                stop()
+                clearMediaItems()
+            }
+            restored = null
+            songs.clear()
+            _now.value = NowPlaying()
+        }
+        if (profileId != null) restore()
+    }
+
+    /** The kept queue as the player takes it, for a start that does not come from the app's pages (the system's "resume" after a restart, a headset's button). */
+    fun keptItems(): Triple<List<MediaItem>, Int, Long>? {
+        val saved = restored ?: kept?.read(profile()) ?: return null
+        val song = saved.tracks[saved.place.index]
+        return Triple(saved.tracks.map { songItem(it, baseUrl(), music().artUrl(it.art, COVER_PX)) }, saved.place.index, resumeAt(saved.place.positionMs, song.measuredMs ?: song.durationMs))
+    }
+
+    /** The player's service has started: the app follows it from now on, whoever started it. */
+    fun attach() = withController { }
+
     /** Plays [tracks] from the one at [index]: they become the queue. */
     fun play(tracks: List<MusicTrack>, index: Int) {
         if (tracks.isEmpty()) return
         val start = index.coerceIn(tracks.indices)
+        restored = null
+        owner = profile()
         songs.clear()
         tracks.forEach { songs[it.id] = it }
+        kept?.saveSongs(owner, tracks, QueuePlace(start, 0))
         val items = tracks.map { songItem(it, baseUrl(), music().artUrl(it.art, COVER_PX)) }
         // Said at once, before the service has answered: the bar is there with the press.
         _now.value = NowPlaying(track = tracks[start], playing = false, loading = true, index = start, count = tracks.size)
@@ -111,6 +167,12 @@ class MusicPlayer(private val context: Context, private val baseUrl: () -> Strin
 
     fun pause() { controller?.pause() }
 
+    /** Writes down where the player stands (asked for every few seconds while a song plays, and when one ends or pauses). */
+    fun keepPlace() {
+        val c = controller ?: return
+        if (c.mediaItemCount > 0) kept?.savePlace(QueuePlace(c.currentMediaItemIndex, c.currentPosition.coerceAtLeast(0)))
+    }
+
     fun next() = withController { it.seekToNextMediaItem() }
 
     /** Back to the song's start, or to the song before when it has only just begun. */
@@ -125,18 +187,35 @@ class MusicPlayer(private val context: Context, private val baseUrl: () -> Strin
             clearMediaItems()
         }
         songs.clear()
+        restored = null
+        kept?.forget()
         _now.value = NowPlaying()
     }
 
     /** Where the song is, in ms. Asked for by what draws it, while it is on screen. */
-    val positionMs: Long get() = controller?.currentPosition?.coerceAtLeast(0) ?: 0
+    val positionMs: Long get() = restored?.let { resumeAt(it.place.positionMs, it.tracks[it.place.index].let { t -> t.measuredMs ?: t.durationMs }) } ?: controller?.currentPosition?.coerceAtLeast(0) ?: 0
 
     /** How long the song is: what the player found out, else what the library says. */
     val durationMs: Long
         get() = controller?.duration?.takeIf { it != C.TIME_UNSET && it > 0 } ?: _now.value.track?.let { it.measuredMs ?: it.durationMs } ?: 0
 
+    /**
+     * Hands the queue kept from earlier to the player, prepared and paused where it stood.
+     * A player that has songs already (the system resumed it before the app's pages were
+     * there) keeps them: they are that same queue.
+     */
+    private fun handOver(c: MediaController) {
+        if (restored == null) return
+        val items = if (c.mediaItemCount == 0) keptItems() else null
+        restored = null
+        if (items != null) {
+            c.setMediaItems(items.first, items.second, items.third)
+            c.prepare()
+        }
+    }
+
     private fun withController(run: (MediaController) -> Unit) {
-        controller?.let { return run(it) }
+        controller?.let { handOver(it); return run(it) }
         waiting += run
         if (connecting != null) return
         val token = SessionToken(context, ComponentName(context, MusicService::class.java))
@@ -152,13 +231,18 @@ class MusicPlayer(private val context: Context, private val baseUrl: () -> Strin
             }
             controller = c
             c.addListener(listener)
+            handOver(c)
             waiting.toList().also { waiting.clear() }.forEach { it(c) }
             tell(c)
         }, ContextCompat.getMainExecutor(context))
     }
 
     private val listener = object : Player.Listener {
-        override fun onEvents(player: Player, events: Player.Events) = tell(player)
+        override fun onEvents(player: Player, events: Player.Events) {
+            tell(player)
+            // Where the player stands is written down when a song ends or starts and when it pauses.
+            if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_POSITION_DISCONTINUITY)) keepPlace()
+        }
 
         override fun onPlayerError(error: PlaybackException) {
             Timber.w(error, "music: the player gave up on a song (%s)", error.errorCodeName)
@@ -166,6 +250,8 @@ class MusicPlayer(private val context: Context, private val baseUrl: () -> Strin
     }
 
     private fun tell(p: Player) {
+        // Until the player has taken the queue kept from earlier, that queue is what the pages see.
+        if (restored != null) return
         _now.value = nowPlaying(songs[p.currentMediaItem?.mediaId], p.isPlaying, p.playWhenReady, p.playbackState, p.currentMediaItemIndex, p.mediaItemCount)
     }
 

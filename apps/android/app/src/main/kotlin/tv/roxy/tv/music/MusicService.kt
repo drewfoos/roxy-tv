@@ -12,6 +12,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.BitmapLoader
@@ -22,6 +23,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import okhttp3.OkHttpClient
@@ -73,6 +75,13 @@ class MusicService : MediaSessionService() {
                 override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult =
                     if (mayControl(controller.packageName, packageName, trusted = controller.isTrusted || session.isMediaNotificationController(controller))) super.onConnect(session, controller)
                     else MediaSession.ConnectionResult.reject().also { Timber.i("music: a controller that is not the system's was turned away (%s)", controller.packageName) }
+
+                // "Resume" from the system's own controls after a restart, or a headset's play
+                // button with the app closed: the queue that was kept, where it stood.
+                override fun onPlaybackResumption(session: MediaSession, controller: MediaSession.ControllerInfo): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+                    val kept = app.musicPlayer.keptItems() ?: return Futures.immediateFailedFuture(UnsupportedOperationException("no queue was kept"))
+                    return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(kept.first, kept.second, kept.third))
+                }
             })
             .build()
 
@@ -101,6 +110,25 @@ class MusicService : MediaSessionService() {
                 if (timeline.isEmpty) told.stopped()
             }
         })
+
+        // A song the player gave up on (Recovery.kt): tried again, passed over, or the end.
+        val recovery = Recovery()
+        player.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) recovery.played() }
+
+            override fun onPlayerError(error: PlaybackException) {
+                val step = recovery.gaveUp(network = networkFault(error.errorCode), hasNext = player.hasNextMediaItem())
+                Timber.w("music: the player gave up on a song (%s): %s", error.errorCodeName, step)
+                when (step) {
+                    Step.TryAgain -> main.postDelayed({ if (session != null && player.playbackState == Player.STATE_IDLE) player.prepare() }, 2_000)
+                    Step.NextSong -> { player.seekToNextMediaItem(); player.prepare() }
+                    Step.Stop -> Unit
+                }
+            }
+        })
+
+        // Whoever started this service (the app's pages, the system, a headset), the app follows it.
+        app.musicPlayer.attach()
     }
 
     private val everySecond = object : Runnable {
@@ -150,6 +178,13 @@ class MusicService : MediaSessionService() {
          * on the phone is turned away: connected, it could read what plays and work the player.
          */
         fun mayControl(controller: String, own: String, trusted: Boolean): Boolean = controller == own || trusted
+
+        /**
+         * The network's doing (the song may well play at the next try), as against the
+         * song's own (the server says it is gone or will not send it; nothing can read it).
+         */
+        fun networkFault(errorCode: Int): Boolean = errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+            errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT || errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
 
         /** The service outlives the app's window only for a song that plays or is about to. */
         fun staysAfterSwipe(playWhenReady: Boolean, songs: Int): Boolean = playWhenReady && songs > 0
