@@ -36,8 +36,8 @@ class KeptQueuePlayerTest {
     }
 
     /** Profile p-1 left a queue of the three songs, on the second, 42 s in, repeating. */
-    private fun kept(queue: PlayQueue = PlayQueue.start(songs, 1), profileId: String = "p-1", at: Long = 42_000) {
-        files().save(profileId, queue, Repeat.All, 0)
+    private fun kept(queue: PlayQueue = PlayQueue.start(songs, 1), profileId: String = "p-1", at: Long = 42_000, from: PlayedFrom? = null) {
+        files().save(profileId, queue, Repeat.All, 0, from)
         files().savePlace(profileId, QueuePlace(queue.index, at))
     }
 
@@ -140,6 +140,47 @@ class KeptQueuePlayerTest {
         player.play(songs, 0)
         assertEquals("p-2's first queue does not repeat because p-1's did", listOf<Any?>("t1", 0, 3, false, Repeat.Off), shown())
         assertEquals("and is kept as p-2's own, beside p-1's", listOf(Repeat.Off, Repeat.All), listOf(files().read("p-2")!!.repeat, files().read("p-1")!!.repeat))
+    }
+
+    @Test fun whatAQueueWasStartedFromIsToldToThePagesAndKept() {
+        player.play(songs, 1, from = PlayedFrom.album("al-1"))
+        assertEquals(PlayedFrom.album("al-1"), player.now.value.from)
+        assertEquals(PlayedFrom.album("al-1"), files().read("p-1")!!.from)
+        // Songs played from a list that is not one thing take its place: started from nothing.
+        player.play(songs, 0)
+        assertNull(player.now.value.from)
+        assertNull(files().read("p-1")!!.from)
+    }
+
+    @Test fun aQueuePutBackStillKnowsWhatItWasStartedFromAndAnotherProfileDoesNotInheritIt() {
+        kept(from = PlayedFrom.playlist("pl-7"))
+        player.restore()
+        assertEquals(PlayedFrom.playlist("pl-7"), player.now.value.from)
+        runBlocking { player.lookAgain() }
+        assertEquals("also after its songs were asked for again", PlayedFrom.playlist("pl-7"), player.now.value.from)
+        profile = "p-2"
+        player.profileIs("p-2")
+        player.play(songs, 0)
+        assertNull(player.now.value.from)
+    }
+
+    @Test fun shuffleOnAPagePlaysEverySongOnceInARandomOrder() {
+        player.playShuffled(songs, PlayedFrom.artist("ar-1"))
+        val now = player.now.value
+        assertEquals(listOf<Any?>(0, 3, true, PlayedFrom.artist("ar-1")), listOf(now.index, now.count, now.shuffled, now.from))
+        assertEquals(songs.map { it.id }.sorted(), player.queue.value.entries.map { it.track.id }.sorted())
+        assertEquals("and turning shuffle off gives the order of the page", songs, player.queue.value.unshuffled!!.map { it.track })
+        player.playShuffled(emptyList())
+        assertEquals("nothing to shuffle leaves what plays", 3, player.now.value.count)
+    }
+
+    @Test fun aQueueThatHasPlayedToItsEndIsNoLongerTheAlbumThatPlays() {
+        val from = PlayedFrom.album("al-1")
+        assertNull("still marked so, its page's Play was a go-on and played the last song once more", fromAfter(from, androidx.media3.common.Player.STATE_ENDED))
+        assertEquals(from, fromAfter(from, androidx.media3.common.Player.STATE_READY))
+        assertEquals(from, fromAfter(from, androidx.media3.common.Player.STATE_BUFFERING))
+        assertEquals("a song that failed is not the end of the album", from, fromAfter(from, androidx.media3.common.Player.STATE_IDLE))
+        assertNull(fromAfter(null, androidx.media3.common.Player.STATE_READY))
     }
 
     @Test fun signingOutEndsTheMusicAndForgetsEveryProfilesQueue() {

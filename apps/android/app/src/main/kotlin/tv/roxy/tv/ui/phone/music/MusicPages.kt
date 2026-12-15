@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,6 +58,7 @@ import tv.roxy.tv.api.ArtistDetail
 import tv.roxy.tv.api.MusicAlbum
 import tv.roxy.tv.api.MusicTrack
 import tv.roxy.tv.api.TracksQuery
+import tv.roxy.tv.music.PlayedFrom
 import tv.roxy.tv.ui.components.LoadError
 import tv.roxy.tv.ui.components.OnServerBack
 import tv.roxy.tv.ui.phone.BackCircle
@@ -159,12 +161,24 @@ internal fun PageSkeleton(round: Boolean = false) {
     }
 }
 
-/** Songs as cards under a heading of their own. [lead]: what stands before a song's cover (its number on the album). */
-internal fun LazyListScope.songs(tracks: List<MusicTrack>, lead: (Int, MusicTrack) -> String? = { _, _ -> null }) {
+/**
+ * Songs as cards under a heading of their own. A press plays the list from that song; on
+ * the row that plays ([marked], see [markedRow]) it pauses or goes on. [from]: what the
+ * songs are, when they are one thing. [lead]: what stands before a song's cover (its
+ * number on the album).
+ */
+internal fun LazyListScope.songs(tracks: List<MusicTrack>, from: PlayedFrom? = null, marked: Int = -1, lead: (Int, MusicTrack) -> String? = { _, _ -> null }) {
     items(tracks.size, key = { "s" + (tracks[it].entryId ?: tracks[it].id) + ":" + it }, contentType = { "song" }) { i ->
-        val play = LocalPlaySongs.current
-        TrackCard(tracks[i], lead = lead(i, tracks[i]), modifier = Modifier.padding(start = PhonePad, end = PhonePad, bottom = 8.dp), onClick = { play(tracks, i) })
+        SongRow(tracks, i, marked, from, lead(i, tracks[i]), Modifier.padding(start = PhonePad, end = PhonePad, bottom = 8.dp))
     }
+}
+
+/** The song at [i] of [tracks] as a row that plays the list from there (or pauses, on the row that plays). */
+@Composable
+internal fun SongRow(tracks: List<MusicTrack>, i: Int, marked: Int, from: PlayedFrom?, lead: String? = null, modifier: Modifier = Modifier) {
+    val hands = LocalPlayer.current
+    val now = LocalNowPlaying.current
+    TrackCard(tracks[i], modifier = modifier, lead = lead, current = i == marked, playing = i == marked && (now.playing || now.loading), onClick = { hands.press(tracks, i, marked, from) })
 }
 
 /** A sideways row of albums under its heading. */
@@ -201,6 +215,8 @@ internal fun MusicAlbumBody(state: Read<AlbumDetail>, bottomInset: Dp, onBack: (
     ReadPage(state, onBack, onRetry, skeleton = { PageSkeleton() }) { d ->
         val a = d.album
         val discs = d.tracks.mapNotNull { it.disc }.distinct().size > 1
+        val from = remember(a.id) { PlayedFrom.album(a.id) }
+        val marked = rememberMarked(d.tracks, from)
         LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-album"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
             item(key = "head") {
                 PageHead(
@@ -209,12 +225,12 @@ internal fun MusicAlbumBody(state: Read<AlbumDetail>, bottomInset: Dp, onBack: (
                     onSecond = if (a.artistId.isNotEmpty()) ({ onOpenArtist(a.artistId, a.artist) }) else null,
                 )
             }
+            item(key = "play") { PlayButtons(d.tracks, from) }
             d.tracks.forEachIndexed { i, t ->
                 // Where a disc starts, on an album of several.
                 if (discs && (i == 0 || d.tracks[i - 1].disc != t.disc) && t.disc != null) item(key = "disc" + t.disc + ":" + i) { DiscLine(t.disc) }
                 item(key = "t" + t.id + ":" + i, contentType = "song") {
-                    val play = LocalPlaySongs.current
-                    TrackCard(t, lead = t.track?.toString() ?: (i + 1).toString(), modifier = Modifier.padding(start = PhonePad, end = PhonePad, bottom = 8.dp), onClick = { play(d.tracks, i) })
+                    SongRow(d.tracks, i, marked, from, lead = t.track?.toString() ?: (i + 1).toString(), modifier = Modifier.padding(start = PhonePad, end = PhonePad, bottom = 8.dp))
                 }
             }
         }
@@ -242,14 +258,17 @@ fun MusicArtistPage(artistId: String, bottomInset: Dp, onBack: () -> Unit, onOpe
 @Composable
 internal fun MusicArtistBody(state: Read<ArtistDetail>, bottomInset: Dp, onBack: () -> Unit = {}, onRetry: () -> Unit = {}, onOpenAlbum: (MusicAlbum) -> Unit = {}) {
     ReadPage(state, onBack, onRetry, skeleton = { PageSkeleton(round = true) }) { d ->
+        val from = remember(d.artist.id) { PlayedFrom.artist(d.artist.id) }
+        val marked = rememberMarked(d.tracks, from)
         LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-artist"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
             item(key = "head") {
                 PageHead(d.artist.art, d.artist.name, null, round = true, facts = listOfNotNull(plural(d.tracks.size, "song"), d.albums.size.takeIf { it > 0 }?.let { plural(it, "album") }).joinToString("  ·  "))
             }
+            item(key = "play") { PlayButtons(d.tracks, from) }
             if (d.albums.isNotEmpty()) item(key = "albums") { AlbumRow("Albums", d.albums, onOpenAlbum) }
             if (d.tracks.isNotEmpty()) {
                 item(key = "songs-head") { RowHead("Songs", Icons.Outlined.MusicNote) }
-                songs(d.tracks)
+                songs(d.tracks, from, marked)
             }
         }
     }
@@ -289,6 +308,8 @@ internal fun MusicGenreBody(name: String, state: Read<GenreDetail>, bottomInset:
             Column(modifier = Modifier.padding(top = 26.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { repeat(6) { Bone(Modifier.fillMaxWidth().height(64.dp), shape = MusicShape.card) } }
         }
     }) { d ->
+        // A genre is not one thing that plays: its Play always starts its songs from the first.
+        val marked = rememberMarked(d.tracks, null)
         LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-genre"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
             item(key = "head") {
                 Column(modifier = Modifier.padding(start = PhonePad, end = PhonePad, bottom = 22.dp)) {
@@ -296,10 +317,11 @@ internal fun MusicGenreBody(name: String, state: Read<GenreDetail>, bottomInset:
                     Text(listOfNotNull(plural(d.tracks.size, "song"), d.albums.size.takeIf { it > 0 }?.let { plural(it, "album") }).joinToString("  ·  "), fontSize = 13.sp, color = look.soft, modifier = Modifier.padding(top = 4.dp))
                 }
             }
+            item(key = "play") { PlayButtons(d.tracks, null) }
             if (d.albums.isNotEmpty()) item(key = "albums") { AlbumRow("Albums", d.albums, onOpenAlbum) }
             if (d.tracks.isNotEmpty()) {
                 item(key = "songs-head") { RowHead("Songs", Icons.Outlined.MusicNote) }
-                songs(d.tracks)
+                songs(d.tracks, null, marked)
             }
             if (d.tracks.isEmpty() && d.albums.isEmpty()) item(key = "none") {
                 Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {

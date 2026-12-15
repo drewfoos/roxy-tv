@@ -259,10 +259,12 @@ private fun <T> ListFrame(
 @Composable
 private fun SongsList(reader: ListReader<MusicTrack>, bottomInset: Dp) {
     ListFrame(reader, SONG_SORTS, "song", "No songs yet", "Songs show up here once the server has some in its music folder.", skeleton = { CardListSkeleton() }) { songs ->
-        LazyColumn(modifier = Modifier.fillMaxSize().testTag("library-songs"), contentPadding = PaddingValues(start = PhonePad, end = PhonePad, bottom = bottomInset + 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            itemsIndexed(songs, key = { _, t -> t.id }, contentType = { _, _ -> "song" }) { i, t ->
-                val play = LocalPlaySongs.current
-                TrackCard(t, onClick = { play(songs, i) })
+        // The whole library in the order shown is the queue a press starts; it is not one thing that plays.
+        val marked = rememberMarked(songs, null)
+        LazyColumn(modifier = Modifier.fillMaxSize().testTag("library-songs"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
+            item(key = "play") { PlayButtons(songs, null) }
+            itemsIndexed(songs, key = { _, t -> t.id }, contentType = { _, _ -> "song" }) { i, _ ->
+                SongRow(songs, i, marked, null, modifier = Modifier.padding(start = PhonePad, end = PhonePad, bottom = 8.dp))
             }
         }
     }

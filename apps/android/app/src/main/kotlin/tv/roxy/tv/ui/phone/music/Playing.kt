@@ -1,0 +1,132 @@
+package tv.roxy.tv.ui.phone.music
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import tv.roxy.tv.api.MusicTrack
+import tv.roxy.tv.music.NowPlaying
+import tv.roxy.tv.music.PlayedFrom
+import tv.roxy.tv.ui.phone.PhonePad
+
+/*
+ * What the music's pages ask of the player, and what they are told of it. The rules of
+ * what a press plays are the web's (apps/web/src/music/Parts.tsx, pages/Music.tsx).
+ */
+
+/** What the pages, the bar and the now-playing page ask of the player. Set by the phone's shell; a page drawn on its own (a test, a drawing) asks nothing. */
+class PlayerHands(
+    val toggle: () -> Unit = {},
+    val next: () -> Unit = {},
+    val previous: () -> Unit = {},
+    val seekTo: (Long) -> Unit = {},
+    /** Where the song is and how long it is, in ms: asked for while something that shows it is on screen. */
+    val position: () -> Long = { 0 },
+    val duration: () -> Long = { 0 },
+    /** The songs become the queue and play from the one at the index. `from`: what they are, when they are one thing (an album, an artist, a playlist). */
+    val play: (tracks: List<MusicTrack>, index: Int, from: PlayedFrom?) -> Unit = { _, _, _ -> },
+    /** The songs become the queue in a random order, a song picked by chance first. */
+    val shuffle: (tracks: List<MusicTrack>, from: PlayedFrom?) -> Unit = { _, _ -> },
+    val playNext: (List<MusicTrack>) -> Unit = {},
+    val playLast: (List<MusicTrack>) -> Unit = {},
+    /** The queue's own: play its song at a place, move one, take one out, empty it. */
+    val jump: (Int) -> Unit = {},
+    val move: (from: Int, to: Int) -> Unit = { _, _ -> },
+    val remove: (Int) -> Unit = {},
+    val clear: () -> Unit = {},
+    val setShuffle: (Boolean) -> Unit = {},
+    val cycleRepeat: () -> Unit = {},
+)
+
+/** The player's hands, for any page of the music's side. */
+val LocalPlayer = staticCompositionLocalOf { PlayerHands() }
+
+/** What the player is doing (the song, whether it plays, what its queue was started from): the rows and buttons that show it read it here. */
+val LocalNowPlaying = compositionLocalOf { NowPlaying() }
+
+/**
+ * Which row of a list is the song that plays, or -1. One row, never two: where the list
+ * is what plays (it was started [from] this album, artist or playlist, in this order) it
+ * is the queue's own place; else the first row of that song. A song that is in a playlist
+ * twice had both rows marked, and a press on the other one paused it.
+ */
+fun markedRow(tracks: List<MusicTrack>, now: NowPlaying, from: PlayedFrom?): Int {
+    val id = now.track?.id ?: return -1
+    if (from != null && from == now.from && !now.shuffled && now.count == tracks.size && tracks.getOrNull(now.index)?.id == id) return now.index
+    return tracks.indexOfFirst { it.id == id }
+}
+
+@Composable
+fun rememberMarked(tracks: List<MusicTrack>, from: PlayedFrom?): Int {
+    val now = LocalNowPlaying.current
+    return remember(tracks, from, now.track?.id, now.index, now.count, now.shuffled, now.from) { markedRow(tracks, now, from) }
+}
+
+/**
+ * What a press on the row at [i] of a list does: on the row that plays, pause or go on;
+ * on any other, the whole list as shown becomes the queue from that row (in the order
+ * shown: shuffle is off for it).
+ */
+fun PlayerHands.press(tracks: List<MusicTrack>, i: Int, marked: Int, from: PlayedFrom?) {
+    if (i == marked) toggle() else play(tracks, i, from)
+}
+
+/** Whether a page's Play is a Pause: the page is what plays (the queue was started from it), and it is playing or about to. */
+fun pausesHere(now: NowPlaying, from: PlayedFrom?): Boolean = from != null && now.from == from && (now.playing || now.loading)
+
+/**
+ * A page's Play and Shuffle. Play starts the songs from the first, in order; on the page
+ * of what is playing already (its album, its artist, its playlist) it pauses and goes on
+ * instead of starting it again from the top. Shuffle starts them in a random order.
+ * A list that is not one thing (all songs, the liked ones, a genre) always starts anew.
+ */
+@Composable
+fun PlayButtons(tracks: List<MusicTrack>, from: PlayedFrom?, modifier: Modifier = Modifier) {
+    if (tracks.isEmpty()) return
+    val hands = LocalPlayer.current
+    val now = LocalNowPlaying.current
+    val here = from != null && now.from == from
+    val pauses = pausesHere(now, from)
+    Row(modifier = modifier.fillMaxWidth().padding(start = PhonePad, end = PhonePad, bottom = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        PillButton(if (pauses) "Pause" else "Play", if (pauses) Icons.Filled.Pause else Icons.Filled.PlayArrow, filled = true, tag = "page-play", modifier = Modifier.weight(1f)) {
+            if (here) hands.toggle() else hands.play(tracks, 0, from)
+        }
+        PillButton("Shuffle", Icons.Filled.Shuffle, filled = false, tag = "page-shuffle", modifier = Modifier.weight(1f)) { hands.shuffle(tracks, from) }
+    }
+}
+
+@Composable
+private fun PillButton(text: String, icon: ImageVector, filled: Boolean, tag: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val look = LocalMusicLook.current
+    Row(
+        modifier = modifier.height(46.dp).tile(onClick).clip(CircleShape).background(if (filled) look.accent else look.pill).semantics { contentDescription = text }.testTag(tag),
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = if (filled) look.onAccent else look.text, modifier = Modifier.size(20.dp))
+        Text(text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (filled) look.onAccent else look.text, modifier = Modifier.padding(start = 8.dp))
+    }
+}
