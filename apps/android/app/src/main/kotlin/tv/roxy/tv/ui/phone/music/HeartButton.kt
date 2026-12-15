@@ -34,7 +34,7 @@ val LocalHearts = staticCompositionLocalOf<Hearts?> { null }
  * (music/Hearts.kt). A press shows at once, wherever that thing is drawn.
  */
 @Composable
-fun HeartButton(kind: String, id: String, loaded: Boolean, name: String, modifier: Modifier = Modifier, size: Dp = 40.dp) {
+fun HeartButton(kind: String, id: String, loaded: Boolean, name: String, modifier: Modifier = Modifier, size: Dp = 40.dp, glyph: Dp = size * 0.5f) {
     val hearts = LocalHearts.current ?: return
     val look = LocalMusicLook.current
     val version by hearts.version.collectAsState()
@@ -43,5 +43,5 @@ fun HeartButton(kind: String, id: String, loaded: Boolean, name: String, modifie
         modifier = modifier.size(size).clip(CircleShape).clickable(role = Role.Button) { hearts.toggle(kind, id, loaded) }
             .semantics { contentDescription = if (on) "Take the heart from $name" else "Give $name a heart"; selected = on }.testTag("heart"),
         contentAlignment = Alignment.Center,
-    ) { Icon(if (on) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, contentDescription = null, tint = if (on) look.accent else look.soft, modifier = Modifier.size(size * 0.5f)) }
+    ) { Icon(if (on) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, contentDescription = null, tint = if (on) look.accent else look.soft, modifier = Modifier.size(glyph)) }
 }

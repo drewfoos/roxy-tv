@@ -116,8 +116,10 @@ fun longDuration(ms: Long): String {
 
 /** The frame of a page behind a tile: the music's own page with a way back at its top left, and [content] under that. */
 @Composable
-internal fun <T> ReadPage(state: Read<T>, onBack: () -> Unit, onRetry: () -> Unit, skeleton: @Composable () -> Unit, content: @Composable (T) -> Unit) {
-    MusicPage {
+internal fun <T> ReadPage(state: Read<T>, onBack: () -> Unit, onRetry: () -> Unit, skeleton: @Composable () -> Unit, art: String? = null, content: @Composable (T) -> Unit) {
+    // A page about one thing wears that thing's colour while it is open ([art]: its cover), as the
+    // reference's album and artist pages do; until that is known, and for a thing with no cover, the side's own.
+    MusicPage(seed = rememberCoverSeed(art) ?: LocalMusicSeed.current) {
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
             Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp)) { BackCircle(onClick = onBack) }
             when (state) {
@@ -156,7 +158,7 @@ internal fun PageSkeleton(round: Boolean = false) {
         Bone(Modifier.padding(top = 20.dp).width(200.dp).height(22.dp), shape = RoundedCornerShape(5.dp))
         Bone(Modifier.padding(top = 10.dp).width(130.dp).height(14.dp), shape = RoundedCornerShape(4.dp))
         Column(modifier = Modifier.padding(top = 26.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            repeat(5) { Bone(Modifier.fillMaxWidth().height(64.dp), shape = MusicShape.card) }
+            repeat(5) { Bone(Modifier.fillMaxWidth().height(SongRowHeight), shape = androidx.compose.ui.graphics.RectangleShape) }
         }
     }
 }
@@ -174,7 +176,7 @@ internal fun LazyListScope.songs(
     lead: (Int, MusicTrack) -> String? = { _, _ -> null },
 ) {
     items(tracks.size, key = { "s" + (tracks[it].entryId ?: tracks[it].id) + ":" + it }, contentType = { "song" }) { i ->
-        SongRow(tracks, i, marked, from, lead(i, tracks[i]), Modifier.padding(start = PhonePad, end = PhonePad, bottom = 8.dp), extra(i, tracks[i]))
+        SongRow(tracks, i, marked, from, lead(i, tracks[i]), Modifier.songRow(), extra(i, tracks[i]))
     }
 }
 
@@ -230,7 +232,7 @@ fun MusicAlbumPage(albumId: String, bottomInset: Dp, onBack: () -> Unit, onOpenA
 
 @Composable
 internal fun MusicAlbumBody(state: Read<AlbumDetail>, bottomInset: Dp, onBack: () -> Unit = {}, onRetry: () -> Unit = {}, onOpenArtist: (id: String, name: String) -> Unit = { _, _ -> }) {
-    ReadPage(state, onBack, onRetry, skeleton = { PageSkeleton() }) { d ->
+    ReadPage(state, onBack, onRetry, skeleton = { PageSkeleton() }, art = (state as? Read.Ready)?.value?.album?.art) { d ->
         val a = d.album
         val discs = d.tracks.mapNotNull { it.disc }.distinct().size > 1
         val from = remember(a.id) { PlayedFrom.album(a.id) }
@@ -253,7 +255,7 @@ internal fun MusicAlbumBody(state: Read<AlbumDetail>, bottomInset: Dp, onBack: (
                 // Where a disc starts, on an album of several.
                 if (discs && (i == 0 || d.tracks[i - 1].disc != t.disc) && t.disc != null) item(key = "disc" + t.disc + ":" + i) { DiscLine(t.disc) }
                 item(key = "t" + t.id + ":" + i, contentType = "song") {
-                    SongRow(d.tracks, i, marked, from, lead = t.track?.toString() ?: (i + 1).toString(), modifier = Modifier.padding(start = PhonePad, end = PhonePad, bottom = 8.dp))
+                    SongRow(d.tracks, i, marked, from, lead = t.track?.toString() ?: (i + 1).toString(), modifier = Modifier.songRow())
                 }
             }
         }
@@ -280,7 +282,7 @@ fun MusicArtistPage(artistId: String, bottomInset: Dp, onBack: () -> Unit, onOpe
 
 @Composable
 internal fun MusicArtistBody(state: Read<ArtistDetail>, bottomInset: Dp, onBack: () -> Unit = {}, onRetry: () -> Unit = {}, onOpenAlbum: (MusicAlbum) -> Unit = {}) {
-    ReadPage(state, onBack, onRetry, skeleton = { PageSkeleton(round = true) }) { d ->
+    ReadPage(state, onBack, onRetry, skeleton = { PageSkeleton(round = true) }, art = (state as? Read.Ready)?.value?.artist?.art) { d ->
         val from = remember(d.artist.id) { PlayedFrom.artist(d.artist.id) }
         val marked = rememberMarked(d.tracks, from)
         LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-artist"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
@@ -333,7 +335,7 @@ internal fun MusicGenreBody(name: String, state: Read<GenreDetail>, bottomInset:
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = PhonePad).testTag("music-page-loading")) {
             Text(name, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = look.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Bone(Modifier.padding(top = 10.dp).width(150.dp).height(13.dp), shape = RoundedCornerShape(4.dp))
-            Column(modifier = Modifier.padding(top = 26.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { repeat(6) { Bone(Modifier.fillMaxWidth().height(64.dp), shape = MusicShape.card) } }
+            Column(modifier = Modifier.padding(top = 26.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { repeat(6) { Bone(Modifier.fillMaxWidth().height(SongRowHeight), shape = androidx.compose.ui.graphics.RectangleShape) } }
         }
     }) { d ->
         // A genre is not one thing that plays: its Play always starts its songs from the first.

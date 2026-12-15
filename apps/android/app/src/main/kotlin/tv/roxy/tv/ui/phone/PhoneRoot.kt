@@ -117,7 +117,7 @@ private fun AnimatedContentTransitionScope<NavBackStackEntry>.tabToTab() = initi
 private val BarHeight = 56.dp
 
 /** The music's bar over it: its card and the room around the card (MusicBar). */
-private val MusicBarHeight = 72.dp
+private val MusicBarHeight = tv.roxy.tv.ui.phone.music.MusicBarHeight
 
 /**
  * Phone shell: a compact bottom bar (Home, Watchlist, Browse, Account) over a Navigation
@@ -224,6 +224,10 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     // Which songs have their copy on the phone: rows mark them, and the way to their page shows while there are any.
     val keptIndex by app.keptSongs.index.collectAsStateWithLifecycle()
     val keptIds = remember(keptIndex.songs.count { it.value.state == tv.roxy.tv.music.KeptState.Kept }, keptIndex.songs.size) { keptIndex.kept.map { it.track.id }.toSet() }
+    // The side's colour is the cover's of what plays; while nothing plays, or its cover is not read yet, the colour it had (Roxy's blue at first).
+    val coverSeed = tv.roxy.tv.ui.phone.music.rememberCoverSeed(nowPlaying.track?.art)
+    var musicSeed by remember { mutableStateOf(tv.roxy.tv.ui.theme.RoxyColors.accent) }
+    LaunchedEffect(coverSeed, nowPlaying.active) { musicSeed = tv.roxy.tv.ui.phone.music.seedShown(musicSeed, coverSeed, nowPlaying.active) }
     val openKept = remember(side) { { navs.getValue(Side.Music).navigate(Route.MusicKept) { launchSingleTop = true } } }
     LaunchedEffect(musicGoTo) {
         val to = musicGoTo ?: return@LaunchedEffect
@@ -282,7 +286,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     }
 
     PhoneTheme {
-        androidx.compose.runtime.CompositionLocalProvider(LocalOfflineNav provides offlineNav, LocalSideSwitch provides sideSwitch, tv.roxy.tv.ui.phone.music.LocalPlayer provides hands, tv.roxy.tv.ui.phone.music.LocalNowPlaying provides nowPlaying, tv.roxy.tv.ui.phone.music.LocalSheet provides sheet, tv.roxy.tv.ui.phone.music.LocalHearts provides app.hearts, tv.roxy.tv.ui.phone.music.LocalMenus provides menus, tv.roxy.tv.ui.phone.music.LocalToast provides toast, tv.roxy.tv.ui.phone.music.LocalNames provides names, tv.roxy.tv.ui.phone.music.LocalKeptIds provides keptIds, tv.roxy.tv.ui.phone.music.LocalOpenKept provides openKept) {
+        androidx.compose.runtime.CompositionLocalProvider(LocalOfflineNav provides offlineNav, LocalSideSwitch provides sideSwitch, tv.roxy.tv.ui.phone.music.LocalPlayer provides hands, tv.roxy.tv.ui.phone.music.LocalNowPlaying provides nowPlaying, tv.roxy.tv.ui.phone.music.LocalSheet provides sheet, tv.roxy.tv.ui.phone.music.LocalHearts provides app.hearts, tv.roxy.tv.ui.phone.music.LocalMenus provides menus, tv.roxy.tv.ui.phone.music.LocalToast provides toast, tv.roxy.tv.ui.phone.music.LocalNames provides names, tv.roxy.tv.ui.phone.music.LocalKeptIds provides keptIds, tv.roxy.tv.ui.phone.music.LocalOpenKept provides openKept, tv.roxy.tv.ui.phone.music.LocalMusicSeed provides musicSeed) {
         Box(modifier = Modifier.fillMaxSize().background(RoxyColors.background)) {
             // The pages of the side the app is on. Every page there is can be reached on either
             // side (Account leads to the server's settings, a docked video to its title's page),

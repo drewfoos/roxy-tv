@@ -14,6 +14,8 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
@@ -124,11 +126,15 @@ fun PlayButtons(tracks: List<MusicTrack>, from: PlayedFrom?, modifier: Modifier 
 @Composable
 private fun PillButton(text: String, icon: ImageVector, filled: Boolean, tag: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val look = LocalMusicLook.current
+    // Filled: the colour itself, fading a little towards its end, as the player's own play button.
+    // Not filled: a breath of the colour inside a hairline, the reference's everyday button.
     Row(
-        modifier = modifier.height(46.dp).tile(onClick).clip(CircleShape).background(if (filled) look.accent else look.pill).semantics { contentDescription = text }.testTag(tag),
+        modifier = modifier.height(42.dp).tile(onClick).clip(MusicShape.button)
+            .then(if (filled) Modifier.background(Brush.linearGradient(listOf(look.fill, look.fillEnd))) else Modifier.background(look.tint).border(0.5.dp, look.line, MusicShape.button))
+            .semantics { contentDescription = text }.testTag(tag),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = if (filled) look.onAccent else look.text, modifier = Modifier.size(20.dp))
-        Text(text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (filled) look.onAccent else look.text, modifier = Modifier.padding(start = 8.dp))
+        Icon(icon, contentDescription = null, tint = if (filled) look.onFill else look.accent, modifier = Modifier.size(20.dp))
+        Text(text, fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = if (filled) look.onFill else look.text, modifier = Modifier.padding(start = 8.dp))
     }
 }

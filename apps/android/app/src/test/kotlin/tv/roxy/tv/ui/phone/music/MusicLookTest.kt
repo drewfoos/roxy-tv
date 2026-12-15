@@ -1,6 +1,7 @@
 package tv.roxy.tv.ui.phone.music
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import org.junit.Assert.assertEquals
@@ -32,30 +33,41 @@ class MusicLookTest {
         return (hi + 0.05f) / (lo + 0.05f)
     }
 
-    @Test fun thePageAndItsCardsAreDarkWhateverTheCover() {
+    /** Words as they are seen: laid over what they are written on. */
+    private fun on(words: Color, surface: Color) = words.compositeOver(surface)
+
+    @Test fun thePageAndWhatLiesOnItAreDarkWhateverTheCover() {
         for ((name, seed) in seeds) {
             val look = MusicLook(seed)
             assertTrue("$name: the page is nearly black (${look.page.luminance()})", look.page.luminance() < 0.02f)
-            assertTrue("$name: a card is dark (${look.card.luminance()})", look.card.luminance() < 0.05f)
+            for ((what, surface) in listOf("a card" to look.card, "a row" to look.row, "a raised card" to look.cardHigh, "a sheet" to look.sheet)) {
+                assertTrue("$name: $what is dark (${surface.luminance()})", surface.luminance() < 0.06f)
+            }
             assertTrue("$name: so is what is chosen (${look.pill.luminance()})", look.pill.luminance() < 0.12f)
-            val steps = listOf(look.page, look.card, look.cardHigh, look.pill).map { it.luminance() }
+            val steps = listOf(look.page, look.card, look.cardHigh).map { it.luminance() }
             assertEquals("$name: each surface is lighter than the one it lies on", steps.sorted(), steps)
             assertTrue("$name: and can be told from it", steps.zipWithNext().all { (under, over) -> over - under > 0.003f })
+            // What is chosen is told from a card by its colour or by how light it is.
+            fun apart(a: Color, b: Color) = kotlin.math.sqrt(listOf(a.red - b.red, a.green - b.green, a.blue - b.blue).map { it * it * 255f * 255f }.sum())
+            assertTrue("$name: what is chosen stands out from a card (${apart(look.pill, look.card)})", apart(look.pill, look.card) >= 20f)
         }
     }
 
     @Test fun wordsAreReadableOnEverySurfaceWhateverTheCover() {
         for ((name, seed) in seeds) {
             val look = MusicLook(seed)
-            for ((what, surface) in listOf("the page" to look.page, "a card" to look.card, "a raised card" to look.cardHigh)) {
-                assertTrue("$name: a title on $what (${contrast(look.text, surface)})", contrast(look.text, surface) >= 7f)
-                assertTrue("$name: a second line on $what (${contrast(look.soft, surface)})", contrast(look.soft, surface) >= 4.5f)
+            for ((what, surface) in listOf("the page" to look.page, "a card" to look.card, "a row" to look.row, "a raised card" to look.cardHigh, "a sheet" to look.sheet)) {
+                assertTrue("$name: a name on $what (${contrast(on(look.text, surface), surface)})", contrast(on(look.text, surface), surface) >= 7f)
+                assertTrue("$name: a row's first line on $what", contrast(on(look.mid, surface), surface) >= 4.5f)
+                assertTrue("$name: a second line on $what (${contrast(on(look.soft, surface), surface)})", contrast(on(look.soft, surface), surface) >= 4.5f)
                 assertTrue("$name: what stands out on $what (${contrast(look.accent, surface)})", contrast(look.accent, surface) >= 4.5f)
             }
             // A drawing needs less than small words do: 3.
             assertTrue("$name: the current tab's icon on its pill (${contrast(look.accent, look.pill)})", contrast(look.accent, look.pill) >= 3f)
-            assertTrue("$name: its name on the bar", contrast(look.text, look.card) >= 7f)
-            assertTrue("$name: a word on a filled button (${contrast(look.onAccent, look.accent)})", contrast(look.onAccent, look.accent) >= 4.5f)
+            assertTrue("$name: a word on a button filled with the pale tone (${contrast(look.onAccent, look.accent)})", contrast(look.onAccent, look.accent) >= 4.5f)
+            // What is filled with the colour itself (the play button, the row of what plays) is written on in white.
+            assertTrue("$name: a word on the colour itself (${contrast(look.onFill, look.fill)})", contrast(look.onFill, look.fill) >= 5.5f)
+            assertTrue("$name: a second line there", contrast(on(look.onFill.copy(alpha = 0.8f), look.fill), look.fill) >= 3f)
         }
     }
 
@@ -65,15 +77,51 @@ class MusicLookTest {
         val blue = MusicLook(Color(0xFF0000FF))
         assertEquals("a red cover's cards are red", 0f, hue(red.card)[0], 2f)
         assertEquals("a blue cover's are blue", 240f, hue(blue.card)[0], 2f)
-        assertTrue("and they differ", red.card != blue.card && red.accent != blue.accent)
+        assertEquals("and so is what is filled", 240f, hue(blue.fill)[0], 2f)
+        assertTrue("and they differ", red.card != blue.card && red.accent != blue.accent && red.row != blue.row && red.page != blue.page)
         for (seed in listOf(Color.White, Color.Black, Color(0xFF808080))) {
             val look = MusicLook(seed)
-            for (c in listOf(look.page, look.card, look.cardHigh, look.pill, look.accent, look.soft)) assertEquals("no colour to take", 0f, hue(c)[1], 0.001f)
+            for (c in listOf(look.page, look.card, look.row, look.cardHigh, look.pill, look.sheet, look.fill, look.accent)) assertEquals("no colour to take", 0f, hue(c)[1], 0.001f)
         }
+    }
+
+    @Test fun aSurfaceIsALittleOfTheColourOverADarkGrey() {
+        // The figures of the reference, for a blue as it would fill things (#335599 is its own worked example).
+        val look = MusicLook(Color(0xFF335599))
+        assertEquals("the fill is the colour, dark enough as it is", Color(0xFF335599), look.fill)
+        assertEquals("a card: 11.2% over #232323", Color(0xFF252930), look.card)
+        assertEquals("a raised card: 12.8% over #2B2B2B", Color(0xFF2C3039), look.cardHigh)
+        assertEquals("a sheet: 6.4% over #0C0C0C", Color(0xFF0E1115), look.sheet)
+        assertEquals("words are white made less than white, by how much they matter", listOf(0.82f, 0.71f, 0.67f), listOf(look.text, look.mid, look.soft).map { Math.round(it.alpha * 100) / 100f })
+        assertEquals(Color.White, look.text.copy(alpha = 1f))
     }
 
     @Test fun whileNothingPlaysTheLookIsRoxysBlue() {
         assertEquals(MusicLook(RoxyColors.accent), MusicLook.Resting)
         assertEquals("the same colour is the same look", MusicLook(Color(0xFF123456)), MusicLook(Color(0xFF123456)))
+        // The colour shown: the cover's once it is known, the one it had while a cover is read, Roxy's again when nothing plays.
+        val had = Color(0xFF884422)
+        assertEquals(Color(0xFF224488), seedShown(had, Color(0xFF224488), playing = true))
+        assertEquals("no flash of blue between two covers", had, seedShown(had, null, playing = true))
+        assertEquals(RoxyColors.accent, seedShown(had, Color(0xFF224488), playing = false))
+    }
+
+    @Test fun aSongsThirdLineIsItsAlbumAndItsYear() {
+        val song = tv.roxy.tv.api.MusicTrack(id = "t", title = "Blue Hour", artist = "Mara Voss")
+        assertEquals("Tidelands  \u2022  2021", albumLine(song.copy(album = "Tidelands", year = 2021)))
+        assertEquals("Tidelands", albumLine(song.copy(album = "Tidelands")))
+        assertEquals("2021", albumLine(song.copy(year = 2021)))
+        assertEquals("a single has no third line", "", albumLine(song))
+        assertEquals("", albumLine(song.copy(album = "")))
+        assertEquals("an album with no name is no album", "2021", albumLine(song.copy(album = "", year = 2021)))
+    }
+
+    @Test fun aCoversColourIsKeptOnceReadAndTheOldestGoFirst() {
+        CoverSeeds.forget()
+        assertEquals(null, CoverSeeds.of("a"))
+        for (i in 0..CoverSeeds.MOST) CoverSeeds.keep("art$i", i)
+        assertEquals("the first one went to make room", null, CoverSeeds.of("art0"))
+        assertEquals(CoverSeeds.MOST, CoverSeeds.of("art" + CoverSeeds.MOST))
+        CoverSeeds.forget()
     }
 }

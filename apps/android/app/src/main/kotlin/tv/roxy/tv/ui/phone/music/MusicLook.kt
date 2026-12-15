@@ -1,5 +1,7 @@
 package tv.roxy.tv.ui.phone.music
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -8,47 +10,82 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import tv.roxy.tv.music.CoverColour
 import tv.roxy.tv.ui.theme.RoxyColors
 
 /**
  * The music side's colours. Every one of them is made from a single colour, the [seed]:
- * Roxy's blue while nothing plays, and the cover of what plays once there is a player.
- * The whole side takes it, pages and cards and the bar alike, so the place looks like the
- * music in it. The shows-and-movies side keeps its own flat black.
+ * the cover of what plays (of the album, the artist, the playlist a page is about), and
+ * Roxy's blue while nothing plays. The whole side takes it, pages and cards and the bar
+ * alike, so the place looks like the music in it. The shows' side keeps its flat black.
  *
- * Only the seed's hue and how strong it is are taken. How light each surface is, is fixed
- * here, so a white cover does not make a white page and words stay readable on any cover:
- * surfaces are dark, what is written or drawn on them is light.
+ * How each surface is made from the colour was read in the source of the player whose
+ * look the side follows (Namida; its measurements and rules, never its code: the figures
+ * and where each stands are in namida-design-theme.md): a surface is a little of the
+ * colour over a dark grey (a card 11%, a row of a list 14%, a sheet 6% over a darker one),
+ * the page a near-black with the colour's hue, words are white made a little less than
+ * white (82%, 71%, 67% by how much they matter) and never tinted. Ours, on purpose: the
+ * colour things are FILLED with ([fill]) is held dark enough for white words on any cover
+ * (theirs is one lightness for every hue, and a yellow cover gives a fill white cannot be
+ * read on), and a cover that is nearly black or white still gives a fill that can be seen.
  */
 @Immutable
 class MusicLook(val seed: Color) {
-    /** The page: nearly black, with a hint of the colour. */
-    val page: Color = tone(seed, strength = 0.55f, light = 0.075f)
+    /** The colour itself, fit to write on in white: the play button, the row of what plays. */
+    val fill: Color = Color(CoverColour.forWords(seed.toArgb()))
 
-    /** A card on the page: a row of a list, a section. */
-    val card: Color = tone(seed, strength = 0.45f, light = 0.135f)
+    /** The page: nearly black, with the colour's hue. */
+    val page: Color = CoverColour.hsl(seed.toArgb()).let { (h, s, _) -> Color(CoverColour.fromHsl(h, minOf(s * 0.35f, 0.20f), 0.08f)) }
 
-    /** A card on a card, a pressed card, a cover that has no picture. */
-    val cardHigh: Color = tone(seed, strength = 0.42f, light = 0.20f)
+    /** A card on the page: an album's, a chip, a badge. */
+    val card: Color = over(0.112f, 0xFF232323.toInt())
+
+    /** A row of a list (a song): a little more of the colour, and the page showing through. */
+    val row: Color = Color(CoverColour.blend(CoverColour.blend(fill.toArgb(), 0.144f, 0xFF232323.toInt()), 0.9f, page.toArgb()))
+
+    /** A card on a card, a cover that has no picture, a field to type in. */
+    val cardHigh: Color = over(0.128f, 0xFF2B2B2B.toInt())
 
     /** The mark of what is chosen: the bar's current tab, a chip that is on. */
-    val pill: Color = tone(seed, strength = 0.50f, light = 0.30f)
+    val pill: Color = over(0.40f, 0xFF2A2A2A.toInt())
 
-    /** What stands out: the play button, a link, the icon of the tab the app is on. A pale tone of the colour. */
+    /** What rises over a page: a menu, a window that asks. */
+    val sheet: Color = over(0.064f, 0xFF0C0C0C.toInt())
+
+    /** What stands out on a dark surface: a link, the icon of the tab the app is on, the played part of a line. A pale tone of the colour. */
     val accent: Color = tone(seed, strength = 1f, light = 1f, strongest = 0.50f)
 
     /** Words and icons on something filled with [accent]. */
     val onAccent: Color = tone(seed, strength = 0.60f, light = 0.10f)
 
-    val text: Color = RoxyColors.onBackground
+    /** Words and icons on something filled with [fill]. */
+    val onFill: Color = Color.White
 
-    /** Second lines: an artist under a title, a count. */
-    val soft: Color = tone(seed, strength = 0.18f, light = 0.70f)
+    /** Where a fill that fades ends (the row of what plays, from its top left to its bottom right). */
+    val fillEnd: Color = Color(CoverColour.blend(fill.toArgb(), 0.4f, page.toArgb()))
+
+    /** Words, by how much they matter: a name or a head, a row's first line, a second line. Never white, never tinted. */
+    val text: Color = Color.White.copy(alpha = 0.82f)
+    val mid: Color = Color.White.copy(alpha = 0.71f)
+    val soft: Color = Color.White.copy(alpha = 0.67f)
+
+    /** Behind what rises over a page. */
+    val scrim: Color = Color.Black.copy(alpha = 0.45f)
+
+    /** A hairline: the border of a button that is not filled. */
+    val line: Color = accent.copy(alpha = 0.18f)
+
+    /** The inside of a button that is not filled: a breath of the colour. */
+    val tint: Color = accent.copy(alpha = 0.06f)
+
+    private fun over(alpha: Float, base: Int): Color = Color(CoverColour.blend(fill.toArgb(), alpha, base))
 
     override fun equals(other: Any?): Boolean = other is MusicLook && other.seed == seed
     override fun hashCode(): Int = seed.hashCode()
@@ -72,23 +109,52 @@ private fun tone(seed: Color, strength: Float, light: Float, strongest: Float = 
 
 val LocalMusicLook = compositionLocalOf { MusicLook.Resting }
 
-/** How round the music side's cards and covers are. */
+/** The colour the music's side is tinted with just now: the cover of what plays, Roxy's blue while nothing does (see CoverSeed.kt). */
+val LocalMusicSeed = compositionLocalOf { RoxyColors.accent }
+
+/** How long the side takes to change colour when the song does. */
+const val LOOK_CHANGES_MS = 250
+
+/** How round things are: a row of a list is not (it is a band across the page); a cover, a card, a button and what rises are, each by its own amount. */
 object MusicShape {
-    val card = RoundedCornerShape(18.dp)
-    val cover = RoundedCornerShape(12.dp)
-    val smallCover = RoundedCornerShape(9.dp)
+    val card = RoundedCornerShape(12.dp)
+    val cover = RoundedCornerShape(10.dp)
+    val smallCover = RoundedCornerShape(8.dp)
+    val chip = RoundedCornerShape(8.dp)
+    val button = RoundedCornerShape(20.dp)
+    val panel = RoundedCornerShape(20.dp)
+    val sheet = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    val window = RoundedCornerShape(24.dp)
+    val toast = RoundedCornerShape(12.dp)
 }
 
-/** The music side's colours for [content], made from [seed] (see [MusicLook]). */
+/**
+ * The sizes of the side's words. Three roles tell words apart, by weight more than by
+ * size: a head (700), a row's first line and a button (600), a second line (400 to 500).
+ * (The figures are the reference's as it draws them: it writes 17, 15 and 13 and draws
+ * all its words at 0.85.)
+ */
+object MusicType {
+    val head = 14.5.sp
+    val medium = 13.sp
+    val small = 11.5.sp
+    /** A page's own name (an album's, "On this phone"). */
+    val page = 23.sp
+    /** What plays, on its page. */
+    val playing = 17.sp
+}
+
+/** The music side's colours for [content], made from [seed] (see [MusicLook]); a change of colour is a quick fade, not a jump. */
 @Composable
-fun MusicColors(seed: Color = RoxyColors.accent, content: @Composable () -> Unit) {
-    val look = remember(seed) { MusicLook(seed) }
+fun MusicColors(seed: Color = LocalMusicSeed.current, content: @Composable () -> Unit) {
+    val shown by animateColorAsState(seed, tween(LOOK_CHANGES_MS), label = "music colour")
+    val look = remember(shown) { MusicLook(shown) }
     CompositionLocalProvider(LocalMusicLook provides look, content = content)
 }
 
 /** A page of the music side: its colours, and the tinted page itself under [content]. */
 @Composable
-fun MusicPage(seed: Color = RoxyColors.accent, content: @Composable () -> Unit) {
+fun MusicPage(seed: Color = LocalMusicSeed.current, content: @Composable () -> Unit) {
     MusicColors(seed) {
         Box(modifier = Modifier.fillMaxSize().background(LocalMusicLook.current.page)) { content() }
     }

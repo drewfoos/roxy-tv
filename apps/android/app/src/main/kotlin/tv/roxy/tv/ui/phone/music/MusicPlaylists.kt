@@ -182,7 +182,7 @@ fun MusicPlaylistPage(playlistId: String, bottomInset: Dp, onBack: () -> Unit) {
 internal fun MusicPlaylistBody(state: Read<PlaylistDetail>, bottomInset: Dp, onBack: () -> Unit = {}, onRetry: () -> Unit = {}) {
     val look = LocalMusicLook.current
     val menus = LocalMenus.current
-    ReadPage(state, onBack, onRetry, skeleton = { PageSkeleton() }) { d ->
+    ReadPage(state, onBack, onRetry, skeleton = { PageSkeleton() }, art = (state as? Read.Ready)?.value?.playlist?.art?.firstOrNull()) { d ->
         val from = remember(d.playlist.id) { PlayedFrom.playlist(d.playlist.id) }
         // A song taken out is gone from the page at once, before the server has said so (and back if it says no).
         var takenOut by remember(d) { mutableStateOf(setOf<Long>()) }

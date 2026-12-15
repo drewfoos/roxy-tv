@@ -19,6 +19,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.foundation.border
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -93,9 +94,10 @@ fun ToastLayer(host: ToastHost, bottomInset: Dp, modifier: Modifier = Modifier) 
         host.gone(said.first)
     }
     Box(modifier = modifier.fillMaxSize().padding(bottom = bottomInset + 14.dp, start = 24.dp, end = 24.dp), contentAlignment = Alignment.BottomCenter) {
+        // A quiet card with a hairline, not a filled pill: it says something in passing and is gone.
         Text(
-            said.second, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = look.onAccent,
-            modifier = Modifier.clip(CircleShape).background(look.accent).padding(horizontal = 18.dp, vertical = 10.dp).testTag("music-toast"),
+            said.second, fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = look.text,
+            modifier = Modifier.clip(MusicShape.toast).background(look.cardHigh).border(0.5.dp, look.text.copy(alpha = 0.25f), MusicShape.toast).padding(horizontal = 18.dp, vertical = 11.dp).testTag("music-toast"),
         )
     }
 }
@@ -160,34 +162,35 @@ fun NameLayer(host: NameHost, scope: CoroutineScope, modifier: Modifier = Modifi
     androidx.activity.compose.BackHandler { host.close() }
     Box(modifier = modifier.fillMaxSize().testTag("music-name"), contentAlignment = Alignment.Center) {
         Box(
-            modifier = Modifier.fillMaxSize().background(look.page.copy(alpha = 0.72f))
+            modifier = Modifier.fillMaxSize().background(look.scrim)
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { host.close() }.semantics { contentDescription = "Cancel" },
         )
         Column(
-            modifier = Modifier.padding(horizontal = 28.dp).imePadding().navigationBarsPadding().fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(look.card)
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}.padding(20.dp),
+            modifier = Modifier.padding(horizontal = 28.dp).imePadding().navigationBarsPadding().fillMaxWidth().clip(MusicShape.window).background(look.sheet)
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}.padding(22.dp),
         ) {
-            Text(ask.title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = look.text)
+            Text(ask.title, fontSize = MusicType.head, fontWeight = FontWeight.Bold, color = look.text)
             TextField(
                 value = typed, onValueChange = { typed = it.take(NAME_MOST); refused = null }, singleLine = true,
                 placeholder = { Text("Name", color = look.soft) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { send() }),
+                // A field with a frame and nothing inside it (the reference's), not a filled one.
                 colors = TextFieldDefaults.colors(
-                    focusedContainerColor = look.pill, unfocusedContainerColor = look.pill, focusedTextColor = look.text, unfocusedTextColor = look.text,
+                    focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent, focusedTextColor = look.text, unfocusedTextColor = look.text,
                     cursorColor = look.accent, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
                 ),
-                modifier = Modifier.fillMaxWidth().padding(top = 14.dp).clip(RoundedCornerShape(14.dp)).testTag("name-field"),
+                modifier = Modifier.fillMaxWidth().padding(top = 14.dp).clip(RoundedCornerShape(16.dp)).border(1.dp, look.text.copy(alpha = 0.39f), RoundedCornerShape(16.dp)).testTag("name-field"),
             )
             if (refused != null) Text(refused.orEmpty(), fontSize = 13.sp, lineHeight = 17.sp, color = look.accent, modifier = Modifier.padding(top = 10.dp).testTag("name-refused"))
             Row(modifier = Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "Cancel", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = look.soft,
-                    modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { host.close() }.padding(horizontal = 16.dp, vertical = 10.dp).testTag("name-cancel"),
+                    "Cancel", fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = look.soft,
+                    modifier = Modifier.clip(MusicShape.button).clickable(role = Role.Button) { host.close() }.padding(horizontal = 16.dp, vertical = 10.dp).testTag("name-cancel"),
                 )
                 val can = name != null && !busy
                 Text(
-                    ask.action, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (can) look.onAccent else look.soft,
-                    modifier = Modifier.padding(start = 6.dp).clip(CircleShape).background(if (can) look.accent else look.pill)
+                    ask.action, fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = if (can) look.onFill else look.soft,
+                    modifier = Modifier.padding(start = 6.dp).clip(MusicShape.button).background(if (can) look.fill else look.cardHigh)
                         .clickable(enabled = can, role = Role.Button) { send() }.semantics { if (!can) disabled() }.padding(horizontal = 18.dp, vertical = 10.dp).testTag("name-action"),
                 )
             }

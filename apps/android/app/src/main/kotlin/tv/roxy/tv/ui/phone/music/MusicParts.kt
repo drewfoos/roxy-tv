@@ -39,6 +39,14 @@ import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -89,15 +97,25 @@ fun clock(ms: Long): String {
 fun plural(n: Int, one: String): String = "%,d %s".format(n, if (n == 1) one else one + "s")
 
 /**
- * What every tile of the music side does under a finger: it gives a little, and comes
- * back. The same on a song, an album, an artist and a playlist, so no kind of tile feels
- * more alive than another. No [onClick]: the tile is only looked at.
+ * What every tile of the music side does under a finger: it lights up a little, and
+ * goes back. Nothing moves or shrinks and no ring spreads (the reference's way: a flat
+ * light, no ripple). The same on a song, an album, an artist and a playlist, so no kind
+ * of tile feels more alive than another. No [onClick]: the tile is only looked at.
  */
+const val PRESS_LIGHT = 0.08f
+
+/** See [PRESS_LIGHT]. */
 fun Modifier.tile(onClick: (() -> Unit)?): Modifier = if (onClick == null) this else composed {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.96f else 1f, tween(if (pressed) 90 else 180), label = "tile press")
-    graphicsLayer { scaleX = scale; scaleY = scale }.clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick)
+    val lit by animateFloatAsState(if (pressed) 1f else 0f, tween(if (pressed) 60 else 200), label = "tile press")
+    // Lit only where the tile is drawn (its rounded corners stay as they are); the layer of its own is there only while it is lit.
+    graphicsLayer { compositingStrategy = if (lit > 0f) CompositingStrategy.Offscreen else CompositingStrategy.Auto }
+        .drawWithContent {
+            drawContent()
+            if (lit > 0f) drawRect(Color.White.copy(alpha = PRESS_LIGHT * lit), blendMode = BlendMode.SrcAtop)
+        }
+        .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick)
 }
 
 /** A cover: the picture when there is one, a note on a card when there is none. [art] is the picture's name (MusicApi.artUrl). */
@@ -128,14 +146,17 @@ fun Collage(art: List<String>, name: String, size: Dp, modifier: Modifier = Modi
     }
 }
 
-/** A row's heading: a small icon, its name, and "See all" at the right when there is more behind it. */
+/** A row's heading: an icon, its name in the weight of a head, and an arrow at the right when there is more behind it. */
 @Composable
 fun RowHead(title: String, icon: ImageVector, modifier: Modifier = Modifier, onSeeAll: (() -> Unit)? = null) {
     val look = LocalMusicLook.current
-    Row(modifier = modifier.fillMaxWidth().padding(start = PhonePad, end = PhonePad, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, contentDescription = null, tint = look.accent, modifier = Modifier.size(20.dp))
-        Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 10.dp))
-        if (onSeeAll != null) Text("See all", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = look.accent, modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onSeeAll).padding(horizontal = 8.dp, vertical = 6.dp))
+    Row(modifier = modifier.fillMaxWidth().padding(start = PhonePad, end = PhonePad - 8.dp, bottom = 10.dp).heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, contentDescription = null, tint = look.accent.copy(alpha = 0.8f), modifier = Modifier.size(24.dp))
+        Text(title, fontSize = MusicType.head, fontWeight = FontWeight.Bold, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 8.dp))
+        if (onSeeAll != null) Box(
+            modifier = Modifier.size(36.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onSeeAll).semantics { contentDescription = "See all" },
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = look.soft, modifier = Modifier.size(20.dp)) }
     }
 }
 
@@ -146,11 +167,21 @@ fun RowHead(title: String, icon: ImageVector, modifier: Modifier = Modifier, onS
 @Composable
 fun SquareTile(title: String, subtitle: String, width: Dp, modifier: Modifier = Modifier, round: Boolean = false, onClick: (() -> Unit)? = null, cover: @Composable (Dp) -> Unit) {
     val look = LocalMusicLook.current
-    Column(modifier = modifier.width(width).tile(onClick), horizontalAlignment = if (round) Alignment.CenterHorizontally else Alignment.Start) {
+    if (round) {
+        // An artist: no card, the picture in a thin ring, the name under its middle.
+        Column(modifier = modifier.width(width).tile(onClick), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(modifier = Modifier.size(width).clip(CircleShape).background(look.card.copy(alpha = 0.63f)).padding(3.dp)) { cover(width - 6.dp) }
+            Text(title, fontSize = MusicType.small, lineHeight = 15.sp, fontWeight = FontWeight.Medium, color = look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
+            Text(subtitle, fontSize = MusicType.small, lineHeight = 15.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+        }
+        return
+    }
+    // Anything else: a card with the cover across its top and its words inside it.
+    Column(modifier = modifier.width(width).tile(onClick).clip(MusicShape.card).background(look.card)) {
         cover(width)
-        Text(title, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = if (round) TextAlign.Center else TextAlign.Start, modifier = Modifier.padding(top = 8.dp))
+        Text(title, fontSize = MusicType.medium, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp))
         // The second line keeps its place when it is empty, so every tile of a row is as tall.
-        Text(subtitle, fontSize = 12.sp, lineHeight = 16.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = if (round) TextAlign.Center else TextAlign.Start, modifier = Modifier.padding(top = 1.dp))
+        Text(subtitle, fontSize = MusicType.small, lineHeight = 15.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 7.dp))
     }
 }
 
@@ -158,57 +189,81 @@ fun SquareTile(title: String, subtitle: String, width: Dp, modifier: Modifier = 
 @Composable
 fun QuickTile(title: String, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, cover: @Composable (Dp) -> Unit) {
     val look = LocalMusicLook.current
-    Row(modifier = modifier.height(QuickTileHeight).tile(onClick).clip(RoundedCornerShape(12.dp)).background(look.card), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier = modifier.height(QuickTileHeight).tile(onClick).clip(MusicShape.cover).background(look.card), verticalAlignment = Alignment.CenterVertically) {
         cover(QuickTileHeight)
-        Text(title, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, color = look.text, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 10.dp))
+        Text(title, fontSize = MusicType.medium, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, color = look.mid, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 10.dp))
     }
 }
 
 val QuickTileHeight = 56.dp
 
+/** A song's row is this tall (its cover's 70 and 4 over and under it), and rows lie this far apart: the page shows between them. */
+val SongRowHeight = 78.dp
+val SongRowGap = 4.dp
+
+/** A song's row in a list: nothing at its sides, and the gap under it. */
+fun Modifier.songRow(): Modifier = padding(bottom = SongRowGap)
+
+/** A song's third line: its album, and its year when it has one. */
+fun albumLine(track: MusicTrack): String = listOfNotNull(track.album?.takeIf { it.isNotEmpty() }, track.year?.toString()).joinToString("  \u2022  ")
+
 /**
- * A song as a card of a list: cover, title and artist, its length at the right. [lead]:
- * what stands before the cover (a place in a chart). [current]: it is the song in the
- * player (its name takes the look's accent, a mark lies on its cover); [playing]: and it
- * plays just now. Its heart is at the end of the row ([heart]: not where the row has
- * other things there, as in the queue), and after it three dots for its menu, where the
- * row has one ([onMore]).
+ * A song as a row of a list: a band right across the page, not a rounded card (the
+ * reference's way: only covers, cards and buttons are rounded). Its cover fills the
+ * band's height; beside it the title, the artist and the album with its year; at the
+ * end how long it is over its heart ([heart]: not where the row has other things there,
+ * as in the queue), then three dots for its menu where it has one ([onMore]). [lead]:
+ * its place (in an album, in a chart), a small mark in the cover's corner.
+ *
+ * [current]: it is the song in the player. Its whole band takes the colour, fading
+ * towards its end, its words turn white and its cover draws back a little; [playing]:
+ * and it plays just now (said to a screen reader; nothing more is drawn for it).
  */
 @Composable
 fun TrackCard(track: MusicTrack, modifier: Modifier = Modifier, lead: String? = null, current: Boolean = false, playing: Boolean = false, heart: Boolean = true, onMore: (() -> Unit)? = null, onClick: (() -> Unit)? = null) {
     val look = LocalMusicLook.current
+    val strong = if (current) look.onFill else look.mid
+    val soft = if (current) look.onFill.copy(alpha = 0.8f) else look.soft
+    val coverScale by animateFloatAsState(if (current) 0.96f else 1f, tween(400), label = "song cover")
     Row(
-        modifier = modifier.fillMaxWidth().tile(onClick).clip(MusicShape.card).background(if (current) look.cardHigh else look.card).semantics { selected = current }.padding(horizontal = 10.dp, vertical = 9.dp),
+        modifier = modifier.fillMaxWidth().height(SongRowHeight).tile(onClick)
+            .then(if (current) Modifier.background(Brush.linearGradient(0.6f to look.fill, 1f to look.fillEnd)) else Modifier.background(look.row))
+            .semantics { selected = current }.padding(start = 12.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Wide enough for two figures, wider for three (a song numbered 117 for disc 1, song 17).
-        if (lead != null) Text(lead, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = look.soft, textAlign = TextAlign.Center, maxLines = 1, modifier = Modifier.widthIn(min = 26.dp).padding(end = 6.dp))
-        Box(contentAlignment = Alignment.Center) {
-            Cover(track.art, track.title, 46.dp, shape = MusicShape.smallCover)
-            if (current) Box(
-                modifier = Modifier.size(46.dp).clip(MusicShape.smallCover).background(look.page.copy(alpha = 0.6f)).semantics { contentDescription = if (playing) "Playing" else "Paused" }.testTag("song-current"),
-                contentAlignment = Alignment.Center,
-            ) { Icon(if (playing) Icons.Filled.GraphicEq else Icons.Filled.Pause, contentDescription = null, tint = look.accent, modifier = Modifier.size(24.dp)) }
+        Box(modifier = Modifier.graphicsLayer { scaleX = coverScale; scaleY = coverScale }) {
+            Cover(track.art, track.title, 70.dp, shape = MusicShape.smallCover)
+            if (lead != null) Text(
+                lead, fontSize = 10.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold, color = look.text, maxLines = 1,
+                modifier = Modifier.clip(RoundedCornerShape(topStart = 8.dp, bottomEnd = 6.dp)).background(look.card.copy(alpha = 0.86f)).padding(horizontal = 5.dp, vertical = 1.dp),
+            )
+            if (current) Box(modifier = Modifier.size(70.dp).semantics { contentDescription = if (playing) "Playing" else "Paused" }.testTag("song-current"))
         }
-        Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(track.title, fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold, color = if (current) look.accent else look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(track.artist, fontSize = 12.sp, lineHeight = 16.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(modifier = Modifier.weight(1f).padding(start = 12.dp, end = 6.dp)) {
+            Text(track.title, fontSize = MusicType.medium, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = strong, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(track.artist, fontSize = MusicType.small, lineHeight = 15.sp, fontWeight = FontWeight.Medium, color = soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val third = albumLine(track)
+            if (third.isNotEmpty()) Text(third, fontSize = MusicType.small, lineHeight = 15.sp, color = soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        // Its copy is on the phone: it plays with the server away too.
-        if (track.id in LocalKeptIds.current) Icon(Icons.Filled.DownloadDone, contentDescription = "On this phone", tint = look.soft, modifier = Modifier.padding(end = 6.dp).size(15.dp).testTag("song-kept"))
-        Text(clock(track.measuredMs ?: track.durationMs), fontSize = 12.sp, color = look.soft, modifier = Modifier.padding(end = 4.dp))
-        if (heart) HeartButton("track", track.id, track.favorite, track.title, size = 36.dp)
-        if (onMore != null) MoreButton("More for " + track.title, size = 34.dp, tag = "song-more", onClick = onMore)
+        Column(horizontalAlignment = Alignment.End) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = if (heart) 4.dp else 0.dp)) {
+                // Its copy is on the phone: it plays with the server away too.
+                if (track.id in LocalKeptIds.current) Icon(Icons.Filled.DownloadDone, contentDescription = "On this phone", tint = soft, modifier = Modifier.padding(end = 4.dp).size(13.dp).testTag("song-kept"))
+                Text(clock(track.measuredMs ?: track.durationMs), fontSize = MusicType.small, fontWeight = FontWeight.Medium, color = soft)
+            }
+            if (heart) HeartButton("track", track.id, track.favorite, track.title, size = 32.dp, glyph = 20.dp)
+        }
+        if (onMore != null) MoreButton("More for " + track.title, size = 30.dp, tag = "song-more", tint = soft, onClick = onMore) else Spacer(Modifier.width(8.dp))
     }
 }
 
 /** Three dots: what more can be done with the thing they stand beside (its menu). */
 @Composable
-fun MoreButton(says: String, modifier: Modifier = Modifier, size: Dp = 40.dp, tag: String = "more", onClick: () -> Unit) {
+fun MoreButton(says: String, modifier: Modifier = Modifier, size: Dp = 40.dp, tag: String = "more", tint: Color? = null, onClick: () -> Unit) {
     Box(
         modifier = modifier.size(size).clip(CircleShape).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = says }.testTag(tag),
         contentAlignment = Alignment.Center,
-    ) { Icon(Icons.Filled.MoreVert, contentDescription = null, tint = LocalMusicLook.current.soft, modifier = Modifier.size(size * 0.58f)) }
+    ) { Icon(Icons.Filled.MoreVert, contentDescription = null, tint = tint ?: LocalMusicLook.current.soft, modifier = Modifier.size(size * 0.6f)) }
 }
 
 /** What a row of square tiles looks like before it is read: a heading and three and a half squares. */
@@ -247,12 +302,12 @@ internal fun MusicBottomBar(tabs: List<Tab>, current: Tab?, profileName: String,
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Box(modifier = Modifier.width(58.dp).height(30.dp).clip(CircleShape).background(if (on) look.pill else androidx.compose.ui.graphics.Color.Transparent), contentAlignment = Alignment.Center) {
+                Box(modifier = Modifier.width(64.dp).height(30.dp).clip(CircleShape).background(if (on) look.pill else androidx.compose.ui.graphics.Color.Transparent), contentAlignment = Alignment.Center) {
                     if (tab == Tab.Account) AvatarCircle(name = profileName, imageUrl = avatarUrl, size = 24.dp)
                     else Icon(musicTabIcon(tab), contentDescription = null, tint = if (on) look.accent else look.soft, modifier = Modifier.size(24.dp))
                 }
                 // The name is there for the current tab only; its line is kept for the others so nothing jumps.
-                Text(if (on) tab.label else "", fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold, color = look.text, maxLines = 1, modifier = Modifier.padding(top = 2.dp).height(14.dp))
+                Text(if (on) tab.label else "", fontSize = 10.5.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, color = look.text, maxLines = 1, modifier = Modifier.padding(top = 2.dp).height(14.dp))
             }
         }
     }
@@ -268,16 +323,18 @@ private fun musicTabIcon(tab: Tab): ImageVector = when (tab) {
 /** A card's shape and colour: a row of a list, a section. */
 fun Modifier.cardShape(look: MusicLook): Modifier = clip(MusicShape.card).background(look.card)
 
-/** A chip of a row of choices: filled with the look's accent when it is the one chosen. */
+/** A chip of a row of choices: a thin frame, and a breath of the colour inside it when it is the one chosen. */
 @Composable
 fun MusicChip(text: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val look = LocalMusicLook.current
+    val on by animateFloatAsState(if (selected) 1f else 0f, tween(200), label = "chip")
     Box(
-        modifier = modifier.height(36.dp).clip(CircleShape).background(if (selected) look.accent else look.card)
-            .clickable(role = Role.Tab, onClick = onClick).semantics { this.selected = selected }.padding(horizontal = 16.dp),
+        modifier = modifier.height(34.dp).clip(MusicShape.chip).background(look.accent.copy(alpha = 0.18f * on))
+            .border(1.5.dp, look.accent.copy(alpha = 0.30f + 0.40f * on), MusicShape.chip)
+            .clickable(role = Role.Tab, onClick = onClick).semantics { this.selected = selected }.padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (selected) look.onAccent else look.text, maxLines = 1)
+        Text(text, fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = if (selected) look.text else look.mid, maxLines = 1)
     }
 }
 

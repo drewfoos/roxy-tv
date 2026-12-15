@@ -141,6 +141,71 @@ class MusicShots {
     @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi") fun libraryArtists() = library(tv.roxy.tv.ui.phone.music.LibrarySection.Artists, "music-library-artists")
     @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi") fun libraryGenres() = library(tv.roxy.tv.ui.phone.music.LibrarySection.Genres, "music-library-genres")
 
+    /** A cover's colour for the drawings that show the side tinted by a song (no picture loads here). */
+    private val warm = Color(0xFF9A4A32)
+
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun nowPlaying() {
+        val song = track(1, "Blue Hour", "Mara Voss").copy(album = "Tidelands", lyrics = "synced")
+        val hands = tv.roxy.tv.ui.phone.music.PlayerHands(position = { 65_000 }, duration = { 187_000 })
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            PhoneTheme {
+                CompositionLocalProvider(tv.roxy.tv.ui.phone.music.LocalHearts provides tv.roxy.tv.music.Hearts(kotlinx.coroutines.MainScope()) { _, _, _ -> }) {
+                    MusicColors(seed = warm) {
+                        tv.roxy.tv.ui.phone.music.NowPlayingPage(tv.roxy.tv.music.NowPlaying(track = song, playing = true, index = 2, count = 9, shuffled = true), hands, note = null, queue = tv.roxy.tv.music.PlayQueue(), lyrics = { tv.roxy.tv.api.Lyrics() }, playback = emptyList(), onClose = {})
+                    }
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(600)
+        shot("music-now")
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun aSongPlaysFromItsAlbum() {
+        val songs = listOf(track(1, "Blue Hour", "Mara Voss").copy(disc = 1, track = 1, album = "Tidelands", year = 2021), track(2, "Glasshouse", "Mara Voss, Kite").copy(disc = 1, track = 2, album = "Tidelands", year = 2021, favorite = true), track(3, "Lanterns", "Mara Voss").copy(disc = 1, track = 3, album = "Tidelands", year = 2021), track(4, "Northern Line", "Mara Voss").copy(disc = 1, track = 4, album = "Tidelands", year = 2021))
+        val from = tv.roxy.tv.music.PlayedFrom.album("al1")
+        val now = tv.roxy.tv.music.NowPlaying(track = songs[1], playing = true, index = 1, count = 4, from = from)
+        val hands = tv.roxy.tv.ui.phone.music.PlayerHands(position = { 65_000 }, duration = { 187_000 })
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            PhoneTheme {
+                CompositionLocalProvider(
+                    tv.roxy.tv.ui.phone.music.LocalNowPlaying provides now, tv.roxy.tv.ui.phone.music.LocalMusicSeed provides warm, tv.roxy.tv.ui.phone.music.LocalKeptIds provides setOf("t1", "t3"),
+                    tv.roxy.tv.ui.phone.music.LocalHearts provides tv.roxy.tv.music.Hearts(kotlinx.coroutines.MainScope()) { _, _, _ -> },
+                    LocalSideSwitch provides SideSwitch(Side.Music, listOf(Side.Video, Side.Music)) {},
+                ) {
+                    Column(Modifier.fillMaxSize().background(Color.Black)) {
+                        Box(Modifier.weight(1f)) { tv.roxy.tv.ui.phone.music.MusicAlbumBody(tv.roxy.tv.ui.phone.music.Read.Ready(tv.roxy.tv.api.AlbumDetail(album(1, "Tidelands", "Mara Voss").copy(year = 2021, artistId = "ar1"), songs)), bottomInset = 0.dp) }
+                        MusicColors { tv.roxy.tv.ui.phone.music.MusicBar(now, hands, onOpen = {}) }
+                        MusicColors { MusicBottomBar(Side.Music.tabs, Tab.MusicLibrary, profileName = "Drew", avatarUrl = null, onSelect = {}) }
+                    }
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(1200)
+        shot("music-playing-album")
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun aSongsMenu() {
+        val host = tv.roxy.tv.ui.phone.music.SheetHost()
+        host.show(tv.roxy.tv.ui.phone.music.SheetAsk("Blue Hour", "Mara Voss", listOf("Play next", "Add to queue", "Add to playlist\u2026", "Keep on the phone", "Start radio", "Go to artist", "Go to album").map { tv.roxy.tv.ui.phone.music.SheetEntry(it) {} } + tv.roxy.tv.ui.phone.music.SheetEntry("Volume levelling", detail = "On") {}))
+        val toast = tv.roxy.tv.ui.phone.music.ToastHost().apply { show("Playing next") }
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            PhoneTheme {
+                CompositionLocalProvider(tv.roxy.tv.ui.phone.music.LocalMusicSeed provides warm) {
+                    tv.roxy.tv.ui.phone.music.MusicPage { MusicHomeBody(MusicHomeState.Ready(data), bottomInset = 0.dp) }
+                    MusicColors { tv.roxy.tv.ui.phone.music.SheetLayer(host); tv.roxy.tv.ui.phone.music.ToastLayer(toast, bottomInset = 420.dp) }
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(600)
+        shot("music-menu")
+    }
+
     @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
     fun albumPage() {
         val songs = listOf(track(1, "Blue Hour", "Mara Voss").copy(disc = 1, track = 1), track(2, "Glasshouse", "Mara Voss, Kite").copy(disc = 1, track = 2), track(3, "Lanterns", "Mara Voss").copy(disc = 2, track = 1), track(4, "Northern Line", "Mara Voss").copy(disc = 2, track = 2))
