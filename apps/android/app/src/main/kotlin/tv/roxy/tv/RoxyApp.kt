@@ -80,7 +80,11 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         // costly on a TV for the player's logging. Other builds log info and above under one tag.
         if (BuildConfig.DEBUG) Timber.plant(Timber.DebugTree()) else Timber.plant(InfoTree)
         tv.roxy.tv.diagnostics.CrashReports.install(this)
-        fontsDir = Fonts.install(this)
+        // Not in a unit test. Nothing reads them there (libmpv cannot load in a JVM test), and
+        // every test gets an app of its own whose folder is kept until the whole run ends:
+        // on a machine that has the fonts that was 39 MB a test, 12 GB a run, and the run
+        // ended with "Disk quota exceeded" once it no longer fitted (2026-12-14).
+        fontsDir = if (underUnitTest()) File(filesDir, "fonts") else Fonts.install(this)
         prefs = Prefs(this, scope)
         api = RoxyApi(prefs)
         downloads = Downloads(this, prefs, scope)
@@ -108,6 +112,9 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
 
     companion object {
         fun get(context: Context): RoxyApp = context.applicationContext as RoxyApp
+
+        /** Run by Robolectric on a computer, not on a device (it names itself in the build's fingerprint). */
+        fun underUnitTest(): Boolean = android.os.Build.FINGERPRINT == "robolectric"
     }
 }
 
