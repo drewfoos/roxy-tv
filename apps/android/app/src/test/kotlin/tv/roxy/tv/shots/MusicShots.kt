@@ -213,6 +213,25 @@ class MusicShots {
     }
 
     @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun playlistsTab() {
+        val lists = listOf(MusicPlaylist(id = "p1", name = "Late drives", trackCount = 24, durationMs = 5_400_000, art = listOf("a", "b", "c", "d")), MusicPlaylist(id = "p2", name = "Sunday", trackCount = 1, durationMs = 200_000), MusicPlaylist(id = "p3", name = "2020 vibes", trackCount = 36, durationMs = 6_540_000, art = listOf("a", "b", "c", "d")))
+        compose.setContent {
+            PhoneTheme {
+                CompositionLocalProvider(
+                    LocalSideSwitch provides SideSwitch(Side.Music, listOf(Side.Video, Side.Music)) {}, tv.roxy.tv.ui.phone.music.LocalMusicSeed provides warm,
+                    tv.roxy.tv.ui.phone.music.LocalKeptIds provides setOf("t1", "t2", "t3"), tv.roxy.tv.ui.phone.music.LocalOpenKept provides {},
+                ) {
+                    Column(Modifier.fillMaxSize().background(Color.Black)) {
+                        Box(Modifier.weight(1f)) { tv.roxy.tv.ui.phone.music.MusicPlaylistsBody(tv.roxy.tv.ui.phone.music.Read.Ready(tv.roxy.tv.ui.phone.music.PlaylistsData(liked = 12, playlists = lists)), bottomInset = 0.dp) }
+                        MusicColors { MusicBottomBar(Side.Music.tabs, Tab.MusicPlaylists, profileName = "Drew", avatarUrl = null, onSelect = {}) }
+                    }
+                }
+            }
+        }
+        shot("music-playlists")
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
     fun albumPage() {
         val songs = listOf(track(1, "Blue Hour", "Mara Voss").copy(disc = 1, track = 1), track(2, "Glasshouse", "Mara Voss, Kite").copy(disc = 1, track = 2), track(3, "Lanterns", "Mara Voss").copy(disc = 2, track = 1), track(4, "Northern Line", "Mara Voss").copy(disc = 2, track = 2))
         phone(Side.Music, Tab.MusicLibrary) { tv.roxy.tv.ui.phone.music.MusicAlbumBody(tv.roxy.tv.ui.phone.music.Read.Ready(tv.roxy.tv.api.AlbumDetail(album(1, "Tidelands", "Mara Voss").copy(year = 2021, artistId = "ar1"), songs)), bottomInset = 0.dp) }
