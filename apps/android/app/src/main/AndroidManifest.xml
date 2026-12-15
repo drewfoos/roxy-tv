@@ -98,10 +98,26 @@
             android:name=".music.MusicService"
             android:exported="true"
             android:foregroundServiceType="mediaPlayback">
+            <!-- The second and third names are how a car's screen (Android Auto) and other
+                 browsers of media find it: the session lets the library be browsed (music/Browse.kt). -->
             <intent-filter>
                 <action android:name="androidx.media3.session.MediaSessionService" />
+                <action android:name="androidx.media3.session.MediaLibraryService" />
+                <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
         </service>
+
+        <!-- Android Auto lists an app only when it says what it is to a car. -->
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+
+        <!-- Covers for what browses the music without the app's sign-in (a car's screen). Who may
+             read is decided in the provider: the player's own controllers, and nobody else. -->
+        <provider
+            android:name=".music.CoverProvider"
+            android:authorities="${applicationId}.covers"
+            android:exported="true" />
 
         <!-- Watch Next thumbnails for the launcher, which has no network: read-only JPEGs from the cache. -->
         <provider
