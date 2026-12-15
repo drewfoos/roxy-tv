@@ -90,6 +90,8 @@ internal enum class Tab(val label: String, val route: Route) {
     // The music side's tabs (Sides.kt says which side has which, and in what order).
     MusicHome("Home", Route.MusicHome),
     MusicLibrary("Library", Route.MusicLibrary),
+    MusicPlaylists("Playlists", Route.MusicPlaylists),
+    MusicSearch("Search", Route.MusicSearch),
 }
 
 /**
@@ -183,7 +185,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     // The pages behind the music side's tiles (an album, an artist, a genre) keep that side's
     // bar: music is gone through page by page with something playing, and the bar is the
     // way around. The tab they were opened from stays marked, and a press on it goes back to it.
-    val musicPage = dest != null && (dest.hasRoute<Route.MusicAlbum>() || dest.hasRoute<Route.MusicArtist>() || dest.hasRoute<Route.MusicGenre>())
+    val musicPage = dest != null && (dest.hasRoute<Route.MusicAlbum>() || dest.hasRoute<Route.MusicArtist>() || dest.hasRoute<Route.MusicGenre>() || dest.hasRoute<Route.MusicPlaylist>() || dest.hasRoute<Route.MusicLiked>())
     var tabUnderName by androidx.compose.runtime.saveable.rememberSaveable(side.key) { mutableStateOf(side.home.name) }
     LaunchedEffect(currentTab) { if (currentTab != null) tabUnderName = currentTab.name }
     val barTab = barTab(currentTab, keepsBar = musicPage, side = side, tabUnder = tabUnderName)
@@ -332,6 +334,24 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     Page {
                         tv.roxy.tv.ui.phone.music.MusicHomePage(
                             bottomInset = bottomInset,
+                            onOpenAlbum = { nav.navigate(Route.MusicAlbum(it.id)) }, onOpenArtist = { nav.navigate(Route.MusicArtist(it.id)) },
+                            onOpenPlaylist = { nav.navigate(Route.MusicPlaylist(it.id)) },
+                        )
+                    }
+                }
+                composable<Route.MusicPlaylists> {
+                    Page { tv.roxy.tv.ui.phone.music.MusicPlaylistsPage(bottomInset, onOpenPlaylist = { nav.navigate(Route.MusicPlaylist(it.id)) }, onOpenLiked = { nav.navigate(Route.MusicLiked) }) }
+                }
+                composable<Route.MusicPlaylist> { e ->
+                    Page { tv.roxy.tv.ui.phone.music.MusicPlaylistPage(e.toRoute<Route.MusicPlaylist>().id, bottomInset, onBack = { nav.popBackStack() }) }
+                }
+                composable<Route.MusicLiked> {
+                    Page { tv.roxy.tv.ui.phone.music.MusicLikedPage(bottomInset, onBack = { nav.popBackStack() }) }
+                }
+                composable<Route.MusicSearch> {
+                    Page {
+                        tv.roxy.tv.ui.phone.music.MusicSearchPage(
+                            bottomInset,
                             onOpenAlbum = { nav.navigate(Route.MusicAlbum(it.id)) }, onOpenArtist = { nav.navigate(Route.MusicArtist(it.id)) },
                         )
                     }

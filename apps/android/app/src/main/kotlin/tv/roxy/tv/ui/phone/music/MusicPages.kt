@@ -114,7 +114,7 @@ fun longDuration(ms: Long): String {
 
 /** The frame of a page behind a tile: the music's own page with a way back at its top left, and [content] under that. */
 @Composable
-private fun <T> ReadPage(state: Read<T>, onBack: () -> Unit, onRetry: () -> Unit, skeleton: @Composable () -> Unit, content: @Composable (T) -> Unit) {
+internal fun <T> ReadPage(state: Read<T>, onBack: () -> Unit, onRetry: () -> Unit, skeleton: @Composable () -> Unit, content: @Composable (T) -> Unit) {
     MusicPage {
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
             Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp)) { BackCircle(onClick = onBack) }
@@ -147,7 +147,7 @@ private fun PageHead(art: String?, name: String, second: String?, facts: String,
 
 /** A page's head before it is read: the picture's place, a name's and a line's. */
 @Composable
-private fun PageSkeleton(round: Boolean = false) {
+internal fun PageSkeleton(round: Boolean = false) {
     val size = (LocalConfiguration.current.screenWidthDp.dp * 0.56f).coerceAtMost(260.dp)
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = PhonePad).testTag("music-page-loading"), horizontalAlignment = Alignment.CenterHorizontally) {
         Bone(Modifier.size(size), shape = if (round) CircleShape else RoundedCornerShape(18.dp))
@@ -160,7 +160,7 @@ private fun PageSkeleton(round: Boolean = false) {
 }
 
 /** Songs as cards under a heading of their own. [lead]: what stands before a song's cover (its number on the album). */
-private fun LazyListScope.songs(tracks: List<MusicTrack>, lead: (Int, MusicTrack) -> String? = { _, _ -> null }) {
+internal fun LazyListScope.songs(tracks: List<MusicTrack>, lead: (Int, MusicTrack) -> String? = { _, _ -> null }) {
     items(tracks.size, key = { "s" + (tracks[it].entryId ?: tracks[it].id) + ":" + it }, contentType = { "song" }) { i ->
         TrackCard(tracks[i], lead = lead(i, tracks[i]), modifier = Modifier.padding(start = PhonePad, end = PhonePad, bottom = 8.dp))
     }
