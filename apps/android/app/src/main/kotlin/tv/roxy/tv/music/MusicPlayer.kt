@@ -27,6 +27,8 @@ data class NowPlaying(
     val loading: Boolean = false,
     val index: Int = -1,
     val count: Int = 0,
+    val shuffled: Boolean = false,
+    val repeat: Repeat = Repeat.Off,
 ) {
     /** There is a song in the player, playing or not: the bar shows. */
     val active: Boolean get() = track != null
@@ -37,8 +39,8 @@ data class NowPlaying(
  * is (null: none, or one the app does not know). It is "loading" while it is meant to play
  * and is still fetching: a paused player that buffers is paused, not loading.
  */
-fun nowPlaying(track: MusicTrack?, isPlaying: Boolean, playWhenReady: Boolean, state: Int, index: Int, count: Int): NowPlaying =
-    NowPlaying(track = track, playing = isPlaying, loading = playWhenReady && state == Player.STATE_BUFFERING, index = index, count = count)
+fun nowPlaying(track: MusicTrack?, isPlaying: Boolean, playWhenReady: Boolean, state: Int, index: Int, count: Int, shuffled: Boolean = false, repeat: Repeat = Repeat.Off): NowPlaying =
+    NowPlaying(track = track, playing = isPlaying, loading = playWhenReady && state == Player.STATE_BUFFERING, index = index, count = count, shuffled = shuffled, repeat = repeat)
 
 /** Where a song's sound is asked for: the file as it is. */
 fun streamUrl(baseUrl: String, songId: String): String = baseUrl + "/v1/music/tracks/" + Uri.encode(songId) + "/stream"
@@ -62,11 +64,27 @@ fun songItem(t: MusicTrack, baseUrl: String, artUrl: String?): MediaItem =
         )
         .build()
 
+/** The player's own name for what follows the queue's end. */
+fun Repeat.asPlayerMode(): Int = when (this) {
+    Repeat.Off -> Player.REPEAT_MODE_OFF
+    Repeat.All -> Player.REPEAT_MODE_ALL
+    Repeat.One -> Player.REPEAT_MODE_ONE
+}
+
+/**
+ * Previous pressed this far into a song starts the song over; sooner, it goes to the song
+ * before.
+ */
+const val RESTART_AFTER_MS = 3_000L
+
 /**
  * The app's handle on the music: what the pages ask of the player and what they are told
  * of it. It talks to [MusicService] through its media session, as the system's own
  * controls do, so a song started here and paused from a headset are one and the same
  * state. The service is started by the first thing that needs it and not before.
+ *
+ * The queue is kept here ([queue], with the web's rules: PlayQueue) and the player is
+ * handed the same order: what is on screen is what plays.
  *
  * Everything here is called on the main thread.
  */
@@ -78,8 +96,15 @@ class MusicPlayer(
     private val _now = MutableStateFlow(NowPlaying())
     val now: StateFlow<NowPlaying> = _now
 
-    /** A queue kept from earlier that the player has not been handed yet: it is, the first time the player is needed. */
-    private var restored: SavedQueue? = null
+    private val _queue = MutableStateFlow(PlayQueue())
+    val queue: StateFlow<PlayQueue> = _queue
+    private var repeat = Repeat.Off
+
+    /**
+     * Where a queue kept from earlier stood, while the player has not been handed it yet
+     * (it is, the first time the player is needed); null when nothing waits.
+     */
+    private var restoredAt: Long? = null
 
     /** The profile whose queue is in the player (or waits to be). */
     private var owner: String? = null
@@ -88,8 +113,9 @@ class MusicPlayer(
     private var connecting: ListenableFuture<MediaController>? = null
     private val waiting = ArrayList<(MediaController) -> Unit>()
 
-    /** The songs in the player by their ids: the pages get the song back as they gave it. */
-    private val songs = HashMap<String, MusicTrack>()
+    private fun items(entries: List<QueueEntry>): List<MediaItem> = entries.map { songItem(it.track, baseUrl(), music().artUrl(it.track.art, COVER_PX)) }
+
+    // ---- the queue kept between starts
 
     /**
      * Puts back the queue that was kept for the profile in use, paused, where it stood: the
@@ -99,11 +125,11 @@ class MusicPlayer(
     fun restore() {
         if (_now.value.active) return
         val saved = kept?.read(profile()) ?: return
-        restored = saved
+        _queue.value = saved.queue
+        repeat = saved.repeat
+        restoredAt = saved.positionMs
         owner = saved.profileId
-        songs.clear()
-        saved.tracks.forEach { songs[it.id] = it }
-        _now.value = NowPlaying(track = saved.tracks[saved.place.index], playing = false, loading = false, index = saved.place.index, count = saved.tracks.size)
+        _now.value = NowPlaying(track = saved.queue.current?.track, playing = false, loading = false, index = saved.queue.index, count = saved.queue.entries.size, shuffled = saved.queue.shuffled, repeat = repeat)
     }
 
     /**
@@ -112,13 +138,13 @@ class MusicPlayer(
      * the new profile gets its own back.
      */
     fun profileIs(profileId: String?) {
-        if ((_now.value.active || restored != null) && owner != profileId) {
+        if (_now.value.active && owner != profileId) {
             controller?.run {
                 stop()
                 clearMediaItems()
             }
-            restored = null
-            songs.clear()
+            restoredAt = null
+            _queue.value = PlayQueue()
             _now.value = NowPlaying()
         }
         if (profileId != null) restore()
@@ -126,28 +152,40 @@ class MusicPlayer(
 
     /** The kept queue as the player takes it, for a start that does not come from the app's pages (the system's "resume" after a restart, a headset's button). */
     fun keptItems(): Triple<List<MediaItem>, Int, Long>? {
-        val saved = restored ?: kept?.read(profile()) ?: return null
-        val song = saved.tracks[saved.place.index]
-        return Triple(saved.tracks.map { songItem(it, baseUrl(), music().artUrl(it.art, COVER_PX)) }, saved.place.index, resumeAt(saved.place.positionMs, song.measuredMs ?: song.durationMs))
+        val waits = restoredAt
+        val (q, at) = if (waits != null) _queue.value to waits else kept?.read(profile())?.let { it.queue to it.positionMs } ?: return null
+        val song = q.current?.track ?: return null
+        return Triple(items(q.entries), q.index, resumeAt(at, song.measuredMs ?: song.durationMs))
     }
 
     /** The player's service has started: the app follows it from now on, whoever started it. */
     fun attach() = withController { }
 
-    /** Plays [tracks] from the one at [index]: they become the queue. */
-    fun play(tracks: List<MusicTrack>, index: Int) {
+    /** Writes down where the player stands (asked for every few seconds while a song plays, and when one ends or pauses). */
+    fun keepPlace() {
+        val c = controller ?: return
+        if (restoredAt == null && c.mediaItemCount > 0) kept?.savePlace(QueuePlace(c.currentMediaItemIndex, c.currentPosition.coerceAtLeast(0)))
+    }
+
+    private fun keep() {
+        kept?.save(owner, _queue.value, repeat, positionMs)
+    }
+
+    // ---- what the pages ask
+
+    /** Plays [tracks] from the one at [index]: they become the queue. With [shuffle] that song plays first and the rest follow in a random order. */
+    fun play(tracks: List<MusicTrack>, index: Int, shuffle: Boolean = false) {
         if (tracks.isEmpty()) return
-        val start = index.coerceIn(tracks.indices)
-        restored = null
+        val q = PlayQueue.start(tracks, index, shuffle)
+        restoredAt = null
         owner = profile()
-        songs.clear()
-        tracks.forEach { songs[it.id] = it }
-        kept?.saveSongs(owner, tracks, QueuePlace(start, 0))
-        val items = tracks.map { songItem(it, baseUrl(), music().artUrl(it.art, COVER_PX)) }
+        _queue.value = q
         // Said at once, before the service has answered: the bar is there with the press.
-        _now.value = NowPlaying(track = tracks[start], playing = false, loading = true, index = start, count = tracks.size)
+        _now.value = NowPlaying(track = q.current?.track, playing = false, loading = true, index = q.index, count = q.entries.size, shuffled = q.shuffled, repeat = repeat)
+        kept?.save(owner, q, repeat, 0)
         withController { c ->
-            c.setMediaItems(items, start, 0L)
+            c.setMediaItems(items(q.entries), q.index, 0L)
+            c.repeatMode = repeat.asPlayerMode()
             c.prepare()
             c.play()
         }
@@ -167,18 +205,84 @@ class MusicPlayer(
 
     fun pause() { controller?.pause() }
 
-    /** Writes down where the player stands (asked for every few seconds while a song plays, and when one ends or pauses). */
-    fun keepPlace() {
-        val c = controller ?: return
-        if (c.mediaItemCount > 0) kept?.savePlace(QueuePlace(c.currentMediaItemIndex, c.currentPosition.coerceAtLeast(0)))
+    /** The next song (a press always moves on, also on repeat-one), around the end when the queue repeats. */
+    fun next() {
+        val to = _queue.value.nextIndex(repeat, auto = false) ?: return
+        jump(to)
     }
 
-    fun next() = withController { it.seekToNextMediaItem() }
+    /** Back to the song's start once it is [RESTART_AFTER_MS] in; sooner, to the song before (around to the end when the queue repeats). */
+    fun previous() = withController { c ->
+        val before = _queue.value.previousIndex(repeat)
+        if (c.currentPosition > RESTART_AFTER_MS || before == null) c.seekTo(0L) else c.seekTo(before, 0L)
+    }
 
-    /** Back to the song's start, or to the song before when it has only just begun. */
-    fun previous() = withController { it.seekToPrevious() }
+    /** Plays the queue's song at [index] from its start. */
+    fun jump(index: Int) = withController { c ->
+        if (index !in 0 until c.mediaItemCount) return@withController
+        c.seekTo(index, 0L)
+        if (c.playbackState == Player.STATE_IDLE) c.prepare()
+        c.play()
+    }
 
     fun seekTo(ms: Long) = withController { it.seekTo(ms.coerceAtLeast(0)) }
+
+    /** Shuffle on: what is still to come is shuffled. Off: the order from before, at the same song. */
+    fun shuffle(on: Boolean) {
+        val q = _queue.value.shuffle(on)
+        if (q === _queue.value) return
+        _queue.value = q
+        keep()
+        withController { c -> orderAround(c, q) }
+        say()
+    }
+
+    /** What follows the queue's end goes to its next mode: off, all, one. */
+    fun cycleRepeat() {
+        repeat = repeat.next()
+        keep()
+        withController { it.repeatMode = repeat.asPlayerMode() }
+        say()
+    }
+
+    /** [tracks] play right after the song that plays, or are the queue when there is none. */
+    fun playNext(tracks: List<MusicTrack>) = add(tracks) { it.playNext(tracks) }
+
+    /** [tracks] play after everything else. */
+    fun playLast(tracks: List<MusicTrack>) = add(tracks) { it.playLast(tracks) }
+
+    private fun add(tracks: List<MusicTrack>, how: (PlayQueue) -> PlayQueue) {
+        if (tracks.isEmpty()) return
+        val was = _queue.value
+        if (was.index < 0) return play(tracks, 0)
+        val q = how(was)
+        val at = q.entries.indexOfFirst { e -> was.entries.none { it.key == e.key } }
+        _queue.value = q
+        keep()
+        withController { c -> c.addMediaItems(at, items(q.entries.subList(at, at + tracks.size))) }
+        say()
+    }
+
+    /** The queue's entry at [at] is taken out; the last one leaves nothing, and the bar goes. */
+    fun removeAt(at: Int) {
+        val r = _queue.value.removeAt(at)
+        if (r.queue === _queue.value) return
+        if (r.queue.entries.isEmpty()) return stop()
+        _queue.value = r.queue
+        keep()
+        withController { c -> if (at < c.mediaItemCount) c.removeMediaItem(at) }
+        say()
+    }
+
+    /** The queue's entry at [from] goes to [to]. */
+    fun move(from: Int, to: Int) {
+        val q = _queue.value.move(from, to)
+        if (q === _queue.value) return
+        _queue.value = q
+        keep()
+        withController { c -> if (from < c.mediaItemCount && to < c.mediaItemCount) c.moveMediaItem(from, to) }
+        say()
+    }
 
     /** Ends the music: the queue is emptied and the bar goes. */
     fun stop() {
@@ -186,18 +290,33 @@ class MusicPlayer(
             stop()
             clearMediaItems()
         }
-        songs.clear()
-        restored = null
+        restoredAt = null
+        _queue.value = PlayQueue()
         kept?.forget()
         _now.value = NowPlaying()
     }
 
     /** Where the song is, in ms. Asked for by what draws it, while it is on screen. */
-    val positionMs: Long get() = restored?.let { resumeAt(it.place.positionMs, it.tracks[it.place.index].let { t -> t.measuredMs ?: t.durationMs }) } ?: controller?.currentPosition?.coerceAtLeast(0) ?: 0
+    val positionMs: Long
+        get() = restoredAt?.let { at -> resumeAt(at, _queue.value.current?.track?.let { it.measuredMs ?: it.durationMs } ?: 0) } ?: controller?.currentPosition?.coerceAtLeast(0) ?: 0
 
     /** How long the song is: what the player found out, else what the library says. */
     val durationMs: Long
-        get() = controller?.duration?.takeIf { it != C.TIME_UNSET && it > 0 } ?: _now.value.track?.let { it.measuredMs ?: it.durationMs } ?: 0
+        get() = controller?.duration?.takeIf { restoredAt == null && it != C.TIME_UNSET && it > 0 } ?: _now.value.track?.let { it.measuredMs ?: it.durationMs } ?: 0
+
+    // ---- the player behind it
+
+    /**
+     * Brings the player's items into [q]'s order without touching the one that plays:
+     * everything around it is taken out and put back in the new order.
+     */
+    private fun orderAround(c: MediaController, q: PlayQueue) {
+        val at = c.currentMediaItemIndex
+        if (at + 1 < c.mediaItemCount) c.removeMediaItems(at + 1, c.mediaItemCount)
+        if (at > 0) c.removeMediaItems(0, at)
+        c.addMediaItems(0, items(q.entries.take(q.index)))
+        c.addMediaItems(items(q.entries.drop(q.index + 1)))
+    }
 
     /**
      * Hands the queue kept from earlier to the player, prepared and paused where it stood.
@@ -205,9 +324,10 @@ class MusicPlayer(
      * there) keeps them: they are that same queue.
      */
     private fun handOver(c: MediaController) {
-        if (restored == null) return
+        if (restoredAt == null) return
         val items = if (c.mediaItemCount == 0) keptItems() else null
-        restored = null
+        restoredAt = null
+        c.repeatMode = repeat.asPlayerMode()
         if (items != null) {
             c.setMediaItems(items.first, items.second, items.third)
             c.prepare()
@@ -226,7 +346,7 @@ class MusicPlayer(
             val c = runCatching { future.get() }.onFailure { Timber.e(it, "music: the player could not be reached") }.getOrNull()
             if (c == null) {
                 waiting.clear()
-                _now.value = NowPlaying()
+                if (restoredAt == null) _now.value = NowPlaying()
                 return@addListener
             }
             controller = c
@@ -249,10 +369,20 @@ class MusicPlayer(
         }
     }
 
+    /** The pages are told what the player says of itself. */
     private fun tell(p: Player) {
         // Until the player has taken the queue kept from earlier, that queue is what the pages see.
-        if (restored != null) return
-        _now.value = nowPlaying(songs[p.currentMediaItem?.mediaId], p.isPlaying, p.playWhenReady, p.playbackState, p.currentMediaItemIndex, p.mediaItemCount)
+        if (restoredAt != null) return
+        // The player moved on by itself: the queue follows. (While the queue is being put
+        // in another order the two do not have the same songs for a moment: not then.)
+        if (p.mediaItemCount == _queue.value.entries.size) _queue.value = _queue.value.at(p.currentMediaItemIndex)
+        say(p)
+    }
+
+    private fun say(p: Player? = controller) {
+        val q = _queue.value
+        _now.value = if (p == null) _now.value.copy(track = q.current?.track, index = q.index, count = q.entries.size, shuffled = q.shuffled, repeat = repeat)
+        else nowPlaying(q.current?.track, p.isPlaying, p.playWhenReady, p.playbackState, q.index, q.entries.size, q.shuffled, repeat)
     }
 
     private companion object {

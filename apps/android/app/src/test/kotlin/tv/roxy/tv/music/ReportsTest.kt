@@ -36,8 +36,8 @@ class ReportsTest {
         assertTrue("half of a song of 3:20", listenDue(100_000, 200_000))
         assertFalse("a long song: not yet at 3:59", listenDue(239_999, 1_200_000))
         assertTrue("four minutes of it", listenDue(240_000, 1_200_000))
-        assertFalse("a song whose length is not known", listenDue(100_000, 0))
-        assertTrue("counts at four minutes", listenDue(240_000, 0))
+        assertFalse("a song whose length is not known never counts, as on the web", listenDue(100_000, 0))
+        assertFalse(listenDue(3_600_000, 0))
     }
 
     // ---- the reports of one player

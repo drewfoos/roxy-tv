@@ -22,44 +22,56 @@ class KeptQueueTest {
 
     private fun files() = QueueFiles(folder.root)
 
+    private fun queue(at: Int = 0) = PlayQueue.start(songs, at)
+
     @Test fun theQueueComesBackWithItsSongsAndWhereThePlayerStood() {
-        files().saveSongs("p-1", songs, QueuePlace(0, 0))
+        files().save("p-1", queue(), Repeat.All, 0)
         files().savePlace(QueuePlace(1, 42_000))
         val back = files().read("p-1")!!
-        assertEquals("the songs as they were, with what the player needs of them", songs, back.tracks)
-        assertEquals(QueuePlace(1, 42_000), back.place)
+        assertEquals("the songs as they were, with what the player needs of them", songs, back.queue.entries.map { it.track })
+        assertEquals("on the song it stood on, at its place in it", listOf<Any?>(1, 42_000L, "t2"), listOf(back.queue.index, back.positionMs, back.queue.current?.track?.id))
+        assertEquals("and what follows its end", Repeat.All, back.repeat)
+    }
+
+    @Test fun aShuffledQueueComesBackInTheOrderItPlaysWithTheOrderFromBefore() {
+        val shuffled = queue().shuffle(true, kotlin.random.Random(3))
+        files().save("p-1", shuffled, Repeat.Off, 0)
+        val back = files().read("p-1")!!.queue
+        assertEquals(shuffled.entries, back.entries)
+        assertEquals("so turning shuffle off still gives the old order back", songs, back.shuffle(false).entries.map { it.track })
+        assertTrue("and a song added later gets a key nothing has", back.playLast(songs.take(1)).entries.map { it.key }.toSet().size == 4)
     }
 
     @Test fun aQueueIsItsProfilesAndNobodyElses() {
-        files().saveSongs("p-1", songs, QueuePlace(2, 5_000))
+        files().save("p-1", queue(2), Repeat.Off, 5_000)
         assertNull("another profile on the same phone", files().read("p-2"))
         assertNull("nobody chosen yet", files().read(null))
-        assertEquals(2, files().read("p-1")!!.place.index)
+        assertEquals(2 to 5_000L, files().read("p-1")!!.let { it.queue.index to it.positionMs })
     }
 
     @Test fun aNewQueueStartsAtItsOwnPlaceNotAtTheOldOnes() {
-        files().saveSongs("p-1", songs, QueuePlace(0, 0))
+        files().save("p-1", queue(), Repeat.Off, 0)
         files().savePlace(QueuePlace(2, 90_000))
-        files().saveSongs("p-1", songs.take(2), QueuePlace(1, 0))
-        assertEquals(QueuePlace(1, 0), files().read("p-1")!!.place)
+        files().save("p-1", PlayQueue.start(songs.take(2), 1), Repeat.Off, 0)
+        assertEquals(1 to 0L, files().read("p-1")!!.let { it.queue.index to it.positionMs })
     }
 
     @Test fun whatCannotBeReadIsNoQueueAndAPlacePastTheEndIsTheFirstSong() {
         assertNull("nothing was kept", files().read("p-1"))
-        files().saveSongs("p-1", songs, QueuePlace(0, 0))
+        files().save("p-1", queue(), Repeat.Off, 0)
         File(folder.root, "music-queue-at.json").writeText("""{"index":7,"positionMs":3000}""") // written for a longer queue
-        assertEquals(QueuePlace(0, 0), files().read("p-1")!!.place)
+        assertEquals(0 to 0L, files().read("p-1")!!.let { it.queue.index to it.positionMs })
         File(folder.root, "music-queue-at.json").writeText("not json")
-        assertEquals("a place that cannot be read is the start", QueuePlace(0, 0), files().read("p-1")!!.place)
-        File(folder.root, "music-queue.json").writeText("""{"profileId":"p-1","tracks":[{"id":"t1"""")
-        assertNull("songs that cannot be read are no queue, not a crash", files().read("p-1"))
+        assertEquals("a place that cannot be read is the start", 0 to 0L, files().read("p-1")!!.let { it.queue.index to it.positionMs })
+        File(folder.root, "music-queue.json").writeText("""{"profileId":"p-1","queue":{"entries":[{"key":1,"track":{"id":"t1"""")
+        assertNull("a queue that cannot be read is no queue, not a crash", files().read("p-1"))
     }
 
     @Test fun anEmptiedPlayerBringsNothingBack() {
-        files().saveSongs("p-1", songs, QueuePlace(1, 9_000))
+        files().save("p-1", queue(1), Repeat.Off, 9_000)
         files().forget()
         assertNull(files().read("p-1"))
-        files().saveSongs("p-1", emptyList(), QueuePlace())
+        files().save("p-1", PlayQueue(), Repeat.Off, 0)
         assertNull("nor does a queue of no songs", files().read("p-1"))
     }
 
