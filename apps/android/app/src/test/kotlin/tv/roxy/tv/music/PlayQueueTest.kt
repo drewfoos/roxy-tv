@@ -17,7 +17,15 @@ class PlayQueueTest {
     private fun songs(vararg ids: String) = ids.map { MusicTrack(id = it, title = it) }
     private fun ids(q: PlayQueue) = q.entries.joinToString("") { it.track.id }
     private fun playing(q: PlayQueue) = q.current?.track?.id
-    private val random get() = Random(7)
+
+    /**
+     * A "random" that always answers 0, so that a shuffle is the same every run and is never
+     * by chance the order it started from (with a seeded one, four songs once came out as
+     * they went in): shuffled with it, b c d e is c d e b.
+     */
+    private val random = object : Random() {
+        override fun nextBits(bitCount: Int) = 0
+    }
 
     @Test fun startsAtTheChosenSongInOrder() {
         val q = PlayQueue.start(songs("a", "b", "c"), 1)
@@ -60,7 +68,7 @@ class PlayQueueTest {
         assertEquals("what was added goes to the end of the order from before", "x", ids(back).last().toString())
         // Songs added while shuffled go to the end of the order from before, so it can still be put back.
         val five = PlayQueue.start(songs("a", "b", "c", "d", "e"), 0).shuffle(true, random)
-        assertTrue("(the shuffle did change the order)", ids(five) != "abcde")
+        assertEquals("(the shuffle did change the order)", "acdeb", ids(five))
         assertEquals("abcdex", ids(five.playLast(songs("x")).shuffle(false)))
         assertEquals("abcdex", ids(five.playNext(songs("x")).shuffle(false)))
         // The lists disagree: nothing is reordered.
