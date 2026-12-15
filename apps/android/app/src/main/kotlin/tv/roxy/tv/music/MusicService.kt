@@ -18,7 +18,11 @@ import androidx.media3.common.Timeline
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import android.content.Context
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.common.MediaMetadata
 import androidx.media3.session.CacheBitmapLoader
@@ -66,12 +70,21 @@ class MusicService : MediaLibraryService() {
 
     /** The server is being asked about a song that failed, or waited for. */
     private var asking: Job? = null
+
+    /** Follows the levelling setting while the service lives. */
+    private var levelling: Job? = null
     private val main = Handler(Looper.getMainLooper())
 
     override fun onCreate() {
         super.onCreate()
         val app = RoxyApp.get(this)
-        val player = ExoPlayer.Builder(this)
+        // Volume levelling: a step of the sound path whose factor is the gain of the song that plays (Levelling.kt).
+        val gain = GainProcessor()
+        val renderers = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
+                DefaultAudioSink.Builder(context).setEnableFloatOutput(enableFloatOutput).setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams).setAudioProcessors(arrayOf(gain)).build()
+        }
+        val player = ExoPlayer.Builder(this, renderers)
             .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(app.api.http)))
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
@@ -171,6 +184,20 @@ class MusicService : MediaLibraryService() {
             // Covers come from the server and need the sign-in: the session's own loader has none.
             .setBitmapLoader(CacheBitmapLoader(CoverLoader(app.api.http).also { covers = it }))
             .build()
+
+        // The song that plays is turned by its own figure, or by its album's beside another song of that
+        // album: looked at when a song starts, when the queue around it changes, and when the setting does.
+        fun level() {
+            val at = player.currentMediaItemIndex
+            if (at !in 0 until player.mediaItemCount) return
+            fun around(i: Int) = if (i in 0 until player.mediaItemCount) levelOf(player.getMediaItemAt(i)) else null
+            gain.factor = gainFactor(gainFor(levelOf(player.getMediaItemAt(at)), around(at - 1), around(at + 1), on = app.prefs.musicLevelling.value))
+        }
+        player.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(item: MediaItem?, reason: Int) = level()
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) = level()
+        })
+        levelling = app.scope.launch { app.prefs.musicLevelling.collect { level() } }
 
         player.addListener(object : Player.Listener {
             // Another song, or the same one once more (a round of repeat-one): a play of its own.
@@ -319,6 +346,8 @@ class MusicService : MediaLibraryService() {
         main.removeCallbacks(unsay)
         asking?.cancel()
         asking = null
+        levelling?.cancel()
+        levelling = null
         RoxyApp.get(this).musicPlayer.tell(null)
         reports?.stopped()
         reports = null

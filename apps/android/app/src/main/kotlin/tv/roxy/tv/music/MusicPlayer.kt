@@ -70,6 +70,8 @@ fun songItem(t: MusicTrack, baseUrl: String, artUrl: String?): MediaItem =
                 .setArtworkUri(artUrl?.let(Uri::parse))
                 // The library's word on the song's length, for as long as the player has none of its own.
                 .setDurationMs((t.measuredMs ?: t.durationMs).takeIf { it > 0 })
+                // What the player's service levels the song by (Levelling.kt).
+                .setExtras(levelExtras(t))
                 .setIsPlayable(true)
                 .build(),
         )
