@@ -35,6 +35,9 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material3.Icon
 import tv.roxy.tv.api.RadioOf
 import tv.roxy.tv.ui.components.RoxyImage
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -154,27 +157,44 @@ fun MusicHomePage(bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit = {}, onOpe
     val state by vm.state.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
     OnServerBack { vm.load() }
-    MusicHomeBody(state, bottomInset, onRetry = { vm.load() }, onPull = { vm.load(pulled = true) }, onOpenAlbum = onOpenAlbum, onOpenArtist = onOpenArtist, onOpenPlaylist = onOpenPlaylist)
+    // What Home leaves out is the device's own choice. Choosing asks again after each press, so several sections can be turned in one go.
+    val hidden by app.prefs.musicHomeHidden.collectAsStateWithLifecycle()
+    val sheet = LocalSheet.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    fun ask(now: Set<String>): SheetAsk = homeSectionsAsk(now, set = { scope.launch { app.prefs.setMusicHomeHidden(it) } }, again = { sheet.show(ask(it)) })
+    MusicHomeBody(
+        state, bottomInset, onRetry = { vm.load() }, onPull = { vm.load(pulled = true) }, onOpenAlbum = onOpenAlbum, onOpenArtist = onOpenArtist, onOpenPlaylist = onOpenPlaylist,
+        hidden = hidden, onConfigure = { sheet.show(ask(hidden)) },
+    )
 }
 
 /** The page for a [state], with nothing read by itself (the page above reads; a test or a drawing hands a state in). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun MusicHomeBody(state: MusicHomeState, bottomInset: Dp, onRetry: () -> Unit = {}, onPull: () -> Unit = {}, onOpenAlbum: (MusicAlbum) -> Unit = {}, onOpenArtist: (MusicArtist) -> Unit = {}, onOpenPlaylist: (MusicPlaylist) -> Unit = {}) {
+internal fun MusicHomeBody(
+    state: MusicHomeState, bottomInset: Dp, onRetry: () -> Unit = {}, onPull: () -> Unit = {}, onOpenAlbum: (MusicAlbum) -> Unit = {}, onOpenArtist: (MusicArtist) -> Unit = {}, onOpenPlaylist: (MusicPlaylist) -> Unit = {},
+    /** The sections left out (the keys of HOME_SECTIONS). */
+    hidden: Set<String> = emptySet(),
+    /** Opens the choosing of what Home shows; null: there is no such button (a drawing, a test of something else). */
+    onConfigure: (() -> Unit)? = null,
+    nowMs: Long = System.currentTimeMillis(),
+) {
     MusicPage {
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-            // The hat and the side's name, as every tab of the shows has its own.
-            TabHeader("Music", cast = false)
+            // The hat, and the way to the search at the row's end. No name beside the hat here: Home's own head, under
+            // this row, is the app's name, as the reference's Home begins with its own.
+            TabHeader("", onSearch = LocalMusicSearch.current, cast = false)
             when (state) {
-                MusicHomeState.Loading -> MusicHomeSkeleton()
+                MusicHomeState.Loading -> { HomeName(onConfigure); MusicHomeSkeleton() }
                 is MusicHomeState.Failed -> Column(modifier = Modifier.fillMaxSize()) {
+                    HomeName(onConfigure)
                     KeptCard(Modifier.padding(horizontal = PhonePad))
                     LoadError(state.message, onRetry = onRetry)
                 }
                 is MusicHomeState.Ready ->
                     PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = onPull, modifier = Modifier.fillMaxSize()) {
                         if (state.data.home.counts.tracks == 0) NoMusicYet(scanning = state.data.home.scanning, bottomInset = bottomInset)
-                        else MusicHomeRows(state.data, bottomInset, onOpenAlbum, onOpenArtist, onOpenPlaylist)
+                        else MusicHomeRows(state.data, bottomInset, onOpenAlbum, onOpenArtist, onOpenPlaylist, hidden, onConfigure, nowMs)
                     }
             }
         }
@@ -191,7 +211,10 @@ internal val AlbumCardWidth = 106.dp
 private val ArtistCardWidth = 86.dp
 
 @Composable
-private fun MusicHomeRows(d: MusicHomeData, bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit, onOpenArtist: (MusicArtist) -> Unit, onOpenPlaylist: (MusicPlaylist) -> Unit) {
+private fun MusicHomeRows(
+    d: MusicHomeData, bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit, onOpenArtist: (MusicArtist) -> Unit, onOpenPlaylist: (MusicPlaylist) -> Unit,
+    hidden: Set<String> = emptySet(), onConfigure: (() -> Unit)? = null, nowMs: Long = System.currentTimeMillis(),
+) {
     val look = LocalMusicLook.current
     // A song played three times in a row is one card.
     val quick = d.home.recentlyPlayed.distinctBy { it.id }.take(QUICK_TILES)
@@ -202,28 +225,33 @@ private fun MusicHomeRows(d: MusicHomeData, bottomInset: Dp, onOpenAlbum: (Music
     val addedSongs = d.home.recentlyAdded.mapNotNull { it.track }
     val most = d.home.mostPlayed.take(MOST_PLAYED)
     val menus = LocalMenus.current
+    // A section's head has an arrow to the whole of what its row shows a little of, where there is a way there.
+    val go = LocalMusicGoTo.current
+    fun all(place: MusicPlace): (() -> Unit)? = go?.let { { it(place) } }
     // Every section is a sideways row of small cards under its head, as the reference's Home is: nothing on it is a list.
     LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-home"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
+        item(key = "name") { HomeName(onConfigure) }
         // Mixes, as the reference's Home begins: large cards. Each is a radio the server makes from an artist the
         // profile plays most (songs that go with theirs), started by a press; it is not a list kept anywhere.
-        if (menus != null && d.topArtists.isNotEmpty()) item(key = "mixes") {
+        if ("mixes" !in hidden && menus != null && d.topArtists.isNotEmpty()) item(key = "mixes") {
             CardRow("Mixes", Icons.Outlined.AutoAwesome, tag = "music-mixes") {
                 items(d.topArtists.take(MIXES), key = { "mix" + it.id }) { a -> MixCard(a.name + " mix", "Songs that go with " + a.name, a.art) { menus.radio(RadioOf("artist", a.id)) } }
             }
         }
-        if (quick.isNotEmpty()) item(key = "quick") {
-            CardRow("Jump back in", Icons.Outlined.History, tag = "music-quick") {
-                itemsIndexed(quick, key = { _, t -> t.id }) { i, t -> SongCard(t, playing = now.track?.id == t.id, onClick = { play(quick, i) }) }
+        if ("quick" !in hidden && quick.isNotEmpty()) item(key = "quick") {
+            CardRow("Jump back in", Icons.Outlined.History, tag = "music-quick", onSeeAll = all(MusicPlace.History)) {
+                // How long ago it was heard is a mark in its cover's corner, as the reference's "Recent listens" has.
+                itemsIndexed(quick, key = { _, t -> t.id }) { i, t -> SongCard(t, mark = ago(t.lastPlayedAt, nowMs), playing = now.track?.id == t.id, onClick = { play(quick, i) }) }
             }
         }
-        if (most.isNotEmpty()) item(key = "most") {
-            CardRow("Most played", Icons.AutoMirrored.Outlined.TrendingUp, tag = "music-most") {
+        if ("most" !in hidden && most.isNotEmpty()) item(key = "most") {
+            CardRow("Most played", Icons.AutoMirrored.Outlined.TrendingUp, tag = "music-most", onSeeAll = all(MusicPlace.MostPlayed)) {
                 // Its place among them is a mark in the cover's corner.
                 itemsIndexed(most, key = { _, t -> "m" + t.id }) { i, t -> SongCard(t, mark = (i + 1).toString(), playing = now.track?.id == t.id, onClick = { play(most, i) }) }
             }
         }
-        if (d.home.recentlyAdded.isNotEmpty()) item(key = "added") {
-            CardRow("Recently added", Icons.Outlined.LibraryAdd) {
+        if ("added" !in hidden && d.home.recentlyAdded.isNotEmpty()) item(key = "added") {
+            CardRow("Recently added", Icons.Outlined.LibraryAdd, onSeeAll = all(MusicPlace.Added)) {
                 items(d.home.recentlyAdded, key = { it.album?.id?.let { id -> "a$id" } ?: "t" + it.track?.id }) { e ->
                     val album = e.album
                     val track = e.track
@@ -233,26 +261,51 @@ private fun MusicHomeRows(d: MusicHomeData, bottomInset: Dp, onOpenAlbum: (Music
                 }
             }
         }
-        if (d.explore.isNotEmpty()) item(key = "explore") {
-            CardRow("Explore your albums", Icons.Outlined.Album) {
+        if ("explore" !in hidden && d.explore.isNotEmpty()) item(key = "explore") {
+            CardRow("Explore your albums", Icons.Outlined.Album, onSeeAll = all(MusicPlace.Albums)) {
                 items(d.explore, key = { it.id }) { AlbumTile(it, AlbumCardWidth, onOpenAlbum) }
             }
         }
-        if (d.topArtists.isNotEmpty()) item(key = "artists") {
-            CardRow("Top artists", Icons.Outlined.Person) {
+        if ("artists" !in hidden && d.topArtists.isNotEmpty()) item(key = "artists") {
+            CardRow("Top artists", Icons.Outlined.Person, onSeeAll = all(MusicPlace.Artists)) {
                 items(d.topArtists, key = { it.id }) { a ->
                     SquareTile(a.name, plural(a.trackCount, "song"), ArtistCardWidth, round = true, onClick = { onOpenArtist(a) }) { Cover(a.art, a.name, it, shape = CircleShape) }
                 }
             }
         }
-        if (d.playlists.isNotEmpty()) item(key = "playlists") {
-            CardRow("Your playlists", Icons.AutoMirrored.Outlined.QueueMusic) {
+        if ("playlists" !in hidden && d.playlists.isNotEmpty()) item(key = "playlists") {
+            CardRow("Your playlists", Icons.AutoMirrored.Outlined.QueueMusic, onSeeAll = all(MusicPlace.Playlists)) {
                 items(d.playlists, key = { it.id }) { p ->
                     SquareTile(p.name, plural(p.trackCount, "song"), AlbumCardWidth, onClick = { onOpenPlaylist(p) }) { Collage(p.art, p.name, it) }
                 }
             }
         }
     }
+}
+
+/**
+ * The head of Home's own content: the app's name, large, as the reference's Home begins
+ * with its own; at its end the way to the library in figures, and the choosing of what
+ * Home shows. It is there in every state of the page, so nothing moves when the rows come.
+ */
+@Composable
+private fun HomeName(onConfigure: (() -> Unit)?) {
+    val look = LocalMusicLook.current
+    val go = LocalMusicGoTo.current
+    Row(modifier = Modifier.fillMaxWidth().padding(start = PhonePad, end = PhonePad - 10.dp, top = 4.dp).testTag("home-name"), verticalAlignment = Alignment.CenterVertically) {
+        Text("Roxy", fontSize = MusicType.brand, fontWeight = FontWeight.Bold, color = look.text, modifier = Modifier.weight(1f))
+        if (go != null) HeadButton(MusicIcons.Chart, "Your music in figures", "home-stats") { go(MusicPlace.Stats) }
+        if (onConfigure != null) HeadButton(MusicIcons.Sliders, "Choose what Home shows", "home-configure", onConfigure)
+    }
+}
+
+/** A picture to press at the end of a head: a thumb's width, the picture itself small. */
+@Composable
+private fun HeadButton(icon: androidx.compose.ui.graphics.vector.ImageVector, says: String, tag: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier.size(44.dp).clip(CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick).semantics { contentDescription = says }.testTag(tag),
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, contentDescription = null, tint = LocalMusicLook.current.mid, modifier = Modifier.size(24.dp)) }
 }
 
 /** How many mixes Home offers. */
@@ -291,9 +344,9 @@ val MixCardWidth = 172.dp
 
 /** A section of Home: its head, and its cards in a row that scrolls sideways. */
 @Composable
-private fun CardRow(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, tag: String? = null, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
+private fun CardRow(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, tag: String? = null, onSeeAll: (() -> Unit)? = null, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
     Column(modifier = Modifier.fillMaxWidth().padding(top = 14.dp)) {
-        RowHead(title, icon)
+        RowHead(title, icon, onSeeAll = onSeeAll)
         LazyRow(
             modifier = if (tag != null) Modifier.testTag(tag) else Modifier,
             contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), content = content,

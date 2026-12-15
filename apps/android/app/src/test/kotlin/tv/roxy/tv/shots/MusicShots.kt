@@ -89,7 +89,10 @@ class MusicShots {
     private fun phone(side: Side, tab: Tab, page: @androidx.compose.runtime.Composable () -> Unit) {
         compose.setContent {
             PhoneTheme {
-                CompositionLocalProvider(LocalSideSwitch provides SideSwitch(side, listOf(Side.Video, Side.Music)) {}) {
+                CompositionLocalProvider(
+                    LocalSideSwitch provides SideSwitch(side, listOf(Side.Video, Side.Music)) {},
+                    tv.roxy.tv.ui.phone.music.LocalMusicGoTo provides { _: tv.roxy.tv.ui.phone.music.MusicPlace -> }, tv.roxy.tv.ui.phone.music.LocalMusicSearch provides {},
+                ) {
                     Column(Modifier.fillMaxSize().background(Color.Black)) {
                         Box(Modifier.weight(1f)) { page() }
                         MusicColors { MusicBottomBar(Side.Music.tabs, tab, profileName = "Drew", avatarUrl = null, onSelect = {}) }
@@ -101,8 +104,24 @@ class MusicShots {
 
     @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
     fun musicHome() {
-        phone(Side.Music, Tab.MusicHome) { MusicHomeBody(MusicHomeState.Ready(data), bottomInset = 0.dp) }
+        val heard = data.copy(home = data.home.copy(recentlyPlayed = data.home.recentlyPlayed.mapIndexed { i, t -> t.copy(lastPlayedAt = java.time.Instant.ofEpochMilli(1_800_000_000_000L - (i * i * 40L + 3) * 60_000).toString()) }))
+        phone(Side.Music, Tab.MusicHome) { MusicHomeBody(MusicHomeState.Ready(heard), bottomInset = 0.dp, onConfigure = {}, nowMs = 1_800_000_000_000L) }
         shot("music-home")
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun theFigures() {
+        val d = tv.roxy.tv.ui.phone.music.StatsData(songs = 816, albums = 57, artists = 300, genres = 41, playlists = 2, liked = 12, played = 205, most = data.home.mostPlayed.mapIndexed { i, t -> t.copy(playCount = 40 - i * 9) })
+        phone(Side.Music, Tab.MusicHome) { CompositionLocalProvider(tv.roxy.tv.ui.phone.music.LocalKeptIds provides setOf("t1", "t2", "t3")) { tv.roxy.tv.ui.phone.music.MusicStatsBody(tv.roxy.tv.ui.phone.music.Read.Ready(d), bottomInset = 0.dp) } }
+        shot("music-stats")
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun whatWasListenedTo() {
+        val now = java.time.Instant.parse("2026-12-15T12:00:00Z").toEpochMilli()
+        val log = data.home.recentlyPlayed.mapIndexed { i, t -> tv.roxy.tv.api.MusicPlay(java.time.Instant.ofEpochMilli(now - (i * i * 400L + 20) * 60_000).toString(), t) }
+        phone(Side.Music, Tab.MusicPlaylists) { tv.roxy.tv.ui.phone.music.MusicHistoryBody(tv.roxy.tv.ui.phone.music.Read.Ready(log), bottomInset = 0.dp, nowMs = now) }
+        shot("music-history")
     }
 
     @Test @Config(qualifiers = "w412dp-h1900dp-xxhdpi")
@@ -238,9 +257,10 @@ class MusicShots {
                 CompositionLocalProvider(
                     LocalSideSwitch provides SideSwitch(Side.Music, listOf(Side.Video, Side.Music)) {}, tv.roxy.tv.ui.phone.music.LocalMusicSeed provides warm,
                     tv.roxy.tv.ui.phone.music.LocalKeptIds provides setOf("t1", "t2", "t3"), tv.roxy.tv.ui.phone.music.LocalOpenKept provides {},
+                    tv.roxy.tv.ui.phone.music.LocalMusicGoTo provides { _: tv.roxy.tv.ui.phone.music.MusicPlace -> }, tv.roxy.tv.ui.phone.music.LocalMusicSearch provides {},
                 ) {
                     Column(Modifier.fillMaxSize().background(Color.Black)) {
-                        Box(Modifier.weight(1f)) { tv.roxy.tv.ui.phone.music.MusicPlaylistsBody(tv.roxy.tv.ui.phone.music.Read.Ready(tv.roxy.tv.ui.phone.music.PlaylistsData(liked = 12, playlists = lists)), bottomInset = 0.dp) }
+                        Box(Modifier.weight(1f)) { tv.roxy.tv.ui.phone.music.MusicPlaylistsBody(tv.roxy.tv.ui.phone.music.Read.Ready(tv.roxy.tv.ui.phone.music.PlaylistsData(liked = 12, playlists = lists, played = 205)), bottomInset = 0.dp) }
                         MusicColors { MusicBottomBar(Side.Music.tabs, Tab.MusicPlaylists, profileName = "Drew", avatarUrl = null, onSelect = {}) }
                     }
                 }

@@ -497,14 +497,21 @@ fun RatingLine(outOfTen: Double?, count: Int?, modifier: Modifier = Modifier) {
  * leads Home: it is on every tab, so a side is never more than one press away.
  */
 @Composable
-fun TabHeader(title: String, onSearch: (() -> Unit)? = null, modifier: Modifier = Modifier, cast: Boolean = true) {
+fun TabHeader(
+    title: String, onSearch: (() -> Unit)? = null, modifier: Modifier = Modifier, cast: Boolean = true,
+    /** What stands in the name's place, between the hat and what is at the row's end (a tab whose head is a choice of lists). It takes the room itself. */
+    middle: (@Composable androidx.compose.foundation.layout.RowScope.() -> Unit)? = null,
+) {
     Row(modifier = modifier.fillMaxWidth().padding(horizontal = PhonePad, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         if (canSwitchSides()) {
             SideHat(size = 28.dp)
             Spacer(Modifier.size(8.dp))
         }
-        Text(title, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground)
-        Spacer(Modifier.weight(1f))
+        if (middle != null) middle()
+        else {
+            Text(title, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground)
+            Spacer(Modifier.weight(1f))
+        }
         if (cast) CastIcon()
         if (onSearch != null) {
             Spacer(Modifier.size(18.dp))

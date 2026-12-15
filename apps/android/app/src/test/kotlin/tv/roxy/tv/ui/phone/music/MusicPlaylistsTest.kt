@@ -41,7 +41,10 @@ class MusicPlaylistsTest {
 
     @Test fun theLikedSongsLeadThePlaylistsAsTheListTheyAre() {
         tab(Read.Ready(PlaylistsData(liked = 12, playlists = listOf(late, MusicPlaylist(id = "p2", name = "Sunday", trackCount = 1, durationMs = 200_000)))))
-        assertEquals(listOf(1, 1, 1), listOf("Playlists", "Liked songs", "12 songs").map { texts(it) })
+        // The reference's form: how many lists there are, the way to a new one, then the lists that are always there, two across.
+        assertEquals(listOf(1, 1, 1, 1, 1, 1), listOf("Playlists", "2 playlists", "History", "Most played", "Liked songs", "On this phone").map { texts(it) })
+        compose.onNode(hasTestTag("block-count") and hasText("12"), useUnmergedTree = true).assertExists()
+        assertTrue("History and the most played over the liked songs, as theirs stand", top("History") < top("Liked songs") && top("Most played") < top("On this phone"))
         assertEquals("a playlist says how much it holds", 1, texts("24 songs  ·  1 h 12 min"))
         assertEquals(1, texts("1 song  ·  3 min"))
         assertTrue("the liked songs first", top("Liked songs") < top("Late drives") && top("Late drives") < top("Sunday"))
@@ -57,7 +60,7 @@ class MusicPlaylistsTest {
 
     @Test fun aProfileWithNoPlaylistsStillHasItsLikedSongs() {
         tab(Read.Ready(PlaylistsData(liked = 0, playlists = emptyList())))
-        assertEquals(listOf(1, 1), listOf("Liked songs", "0 songs").map { texts(it) })
+        assertEquals(listOf(1, 1), listOf("Liked songs", "0 playlists").map { texts(it) })
         assertEquals(1, texts("No playlists yet. Make one here, or from a song's menu."))
     }
 
@@ -104,5 +107,21 @@ class MusicPlaylistsTest {
         compose.setContent { PhoneTheme { MusicLikedBody(Read.Ready(emptyList()), bottomInset = 0.dp) } }
         compose.waitForIdle()
         assertEquals(1, texts("Songs you give a heart show up here."))
+    }
+
+    @Test fun theListsThatAreAlwaysThereLeadToTheirPages() {
+        val went = ArrayList<MusicPlace>()
+        var kept = 0
+        compose.setContent {
+            PhoneTheme {
+                androidx.compose.runtime.CompositionLocalProvider(LocalMusicGoTo provides { p: MusicPlace -> went += p; Unit }, LocalOpenKept provides { kept++; Unit }, LocalKeptIds provides setOf("a", "b", "c")) {
+                    MusicPlaylistsBody(Read.Ready(PlaylistsData(liked = 12, playlists = listOf(late), played = 205)), bottomInset = 0.dp, onOpenLiked = { liked++ })
+                }
+            }
+        }
+        // How many each holds stands at its card's end.
+        assertEquals(listOf("205", "12", "3"), compose.onAllNodes(hasTestTag("block-count"), useUnmergedTree = true).fetchSemanticsNodes().map { n -> n.config[androidx.compose.ui.semantics.SemanticsProperties.Text].first().text })
+        for (tag in listOf("playlist-history", "playlist-most", "playlist-liked", "playlist-kept")) compose.onNodeWithTag(tag).performClick()
+        assertEquals(listOf<Any>(listOf(MusicPlace.History, MusicPlace.MostPlayed), 1, 1), listOf(went.toList(), liked, kept))
     }
 }

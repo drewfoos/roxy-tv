@@ -209,6 +209,11 @@ class ListBarTest {
         assertEquals(listOf(44f, 44f), listOf((heart.right - heart.left).value, (heart.bottom - heart.top).value))
         compose.onNodeWithTag("song-more").performClick()
         assertEquals(1, opened)
+        // How long it is and its heart are one group in the row's middle: the heart's picture right under the figures.
+        val length = compose.onNodeWithTag("song-length", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val mid = (heart.top + heart.bottom) / 2
+        assertTrue("the heart's picture (20 high) begins within 8 dp of the figures' foot", (mid - 10.dp) - length.bottom in 0.dp..8.dp)
+        assertEquals("and the two are centred on one line down the row", ((length.left + length.right) / 2).value, ((heart.left + heart.right) / 2).value, 1f)
     }
 
     @Test fun aSongHeldDownBringsItsMenuAndTheMenuCanGiveItAHeart() {

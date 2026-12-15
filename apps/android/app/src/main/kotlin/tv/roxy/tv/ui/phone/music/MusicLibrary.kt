@@ -22,6 +22,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -188,6 +190,9 @@ fun MusicLibraryPage(bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit = {}, on
     val vm: MusicLibraryViewModel = viewModel { MusicLibraryViewModel(app.api.music) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.lookAgain() }
     OnServerBack { vm.show(again = true) }
+    // Asked for one of its lists from elsewhere (an arrow on Home's "Top artists"): it turns to it, once.
+    val asks = LocalLibraryAsk.current
+    LaunchedEffect(asks?.value) { asks?.value?.let { vm.section = it; asks.value = null } }
     LaunchedEffect(vm.section) { vm.show() }
 
     LibraryFrame(vm.section, onSection = { vm.section = it }) {
@@ -200,14 +205,20 @@ fun MusicLibraryPage(bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit = {}, on
     }
 }
 
+/** Which of the Library's lists was asked for from another page; the Library takes it and empties it. Null where nothing asks (a drawing, a test). */
+val LocalLibraryAsk = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.runtime.MutableState<LibrarySection?>?> { null }
+
 /** The page around a list: its name, and the chips that say which list it is on. */
 @Composable
 private fun LibraryFrame(section: LibrarySection, onSection: (LibrarySection) -> Unit, list: @Composable () -> Unit) {
     MusicPage {
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-            TabHeader("Library", cast = false)
-            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = PhonePad).padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                LibrarySection.entries.forEach { s -> MusicChip(s.label, selected = s == section, modifier = Modifier.testTag("library-" + s.name)) { onSection(s) } }
+            // Which list the page is on is chosen in the head itself, where a name would stand: the bottom bar says
+            // "Library" already, and the reference's lists begin right under its top bar.
+            TabHeader("Library", onSearch = LocalMusicSearch.current, cast = false) {
+                Row(modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(start = 2.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    LibrarySection.entries.forEach { s -> MusicChip(s.label, selected = s == section, modifier = Modifier.testTag("library-" + s.name)) { onSection(s) } }
+                }
             }
             list()
         }

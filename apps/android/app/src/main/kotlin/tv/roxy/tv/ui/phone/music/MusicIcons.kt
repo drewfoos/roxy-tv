@@ -15,10 +15,37 @@ import androidx.compose.ui.unit.dp
  * not ours to take; these few are drawn here, from nothing but a triangle and two bars).
  */
 object MusicIcons {
-    private fun lines(name: String, draw: PathBuilder.() -> Unit): ImageVector =
+    private fun lines(name: String, width: Float = 1.7f, draw: PathBuilder.() -> Unit): ImageVector =
         ImageVector.Builder(name = name, defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f).apply {
-            path(fill = null, stroke = SolidColor(Color.Black), strokeLineWidth = 1.7f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round, pathBuilder = draw)
+            path(fill = null, stroke = SolidColor(Color.Black), strokeLineWidth = width, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round, pathBuilder = draw)
         }.build()
+
+    /** A ring about ([cx], [cy]). */
+    private fun PathBuilder.ring(cx: Float, cy: Float, r: Float) {
+        moveTo(cx - r, cy); arcToRelative(r, r, 0f, true, true, 2 * r, 0f); arcToRelative(r, r, 0f, true, true, -2 * r, 0f); close()
+    }
+
+    /** A frame with three bars in it: the library in figures. */
+    val Chart: ImageVector by lazy {
+        lines("chart") {
+            moveTo(7f, 3.5f); lineTo(17f, 3.5f); quadTo(20.5f, 3.5f, 20.5f, 7f); lineTo(20.5f, 17f); quadTo(20.5f, 20.5f, 17f, 20.5f); lineTo(7f, 20.5f)
+            quadTo(3.5f, 20.5f, 3.5f, 17f); lineTo(3.5f, 7f); quadTo(3.5f, 3.5f, 7f, 3.5f); close()
+            moveTo(8.2f, 16.4f); lineTo(8.2f, 12.8f); moveTo(12f, 16.4f); lineTo(12f, 7.8f); moveTo(15.8f, 16.4f); lineTo(15.8f, 10.6f)
+        }
+    }
+
+    /** Two lines across, each with a knob at a place of its own: something is chosen. */
+    val Sliders: ImageVector by lazy {
+        lines("sliders") {
+            moveTo(4f, 8f); lineTo(11.2f, 8f); moveTo(16.8f, 8f); lineTo(20f, 8f); ring(14f, 8f, 2.6f)
+            moveTo(4f, 16f); lineTo(7.2f, 16f); moveTo(12.8f, 16f); lineTo(20f, 16f); ring(10f, 16f, 2.6f)
+        }
+    }
+
+    /** Three small rings, one over the other: what more can be done with a row. Light, where three filled dots weigh on every row of a list. */
+    val More: ImageVector by lazy {
+        lines("more", width = 1.3f) { for (cy in listOf(5.4f, 12f, 18.6f)) ring(12f, cy, 1.55f) }
+    }
 
     val Play: ImageVector by lazy {
         lines("play") { moveTo(8.2f, 5.6f); lineTo(18.6f, 12f); lineTo(8.2f, 18.4f); close() }

@@ -234,6 +234,16 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
     val musicLevelling: StateFlow<Boolean> get() = _musicLevelling
     private val _musicLevelling: MutableStateFlow<Boolean>
 
+    /** The sections the music's Home leaves out (the keys of HOME_SECTIONS): the device's own choice, as the levelling is. */
+    val musicHomeHidden: StateFlow<Set<String>> get() = _musicHomeHidden
+    private val _musicHomeHidden: MutableStateFlow<Set<String>>
+
+    suspend fun setMusicHomeHidden(hidden: Set<String>) {
+        if (_musicHomeHidden.value == hidden) return
+        _musicHomeHidden.value = hidden
+        write { it[KEY_MUSIC_HOME_HIDDEN] = hidden }
+    }
+
     suspend fun setMusicLevelling(on: Boolean) {
         if (_musicLevelling.value == on) return
         _musicLevelling.value = on
@@ -287,6 +297,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         _side = MutableStateFlow(seed[KEY_SIDE] ?: "video")
         _hasMusic = MutableStateFlow(seed[KEY_HAS_MUSIC] ?: false)
         _musicLevelling = MutableStateFlow(seed[KEY_MUSIC_LEVELLING] ?: true)
+        _musicHomeHidden = MutableStateFlow(seed[KEY_MUSIC_HOME_HIDDEN] ?: emptySet())
         _serverPins = MutableStateFlow(seed.toPins())
         scope.launch {
             ds.data.collect { p ->
@@ -298,6 +309,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
                 _side.value = p[KEY_SIDE] ?: "video"
                 _hasMusic.value = p[KEY_HAS_MUSIC] ?: false
                 _musicLevelling.value = p[KEY_MUSIC_LEVELLING] ?: true
+                _musicHomeHidden.value = p[KEY_MUSIC_HOME_HIDDEN] ?: emptySet()
                 _serverPins.value = p.toPins()
             }
         }
@@ -586,6 +598,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         val KEY_SIDE = stringPreferencesKey("app_side")
         val KEY_HAS_MUSIC = booleanPreferencesKey("server_has_music")
         val KEY_MUSIC_LEVELLING = booleanPreferencesKey("music_levelling")
+        val KEY_MUSIC_HOME_HIDDEN = androidx.datastore.preferences.core.stringSetPreferencesKey("music_home_hidden")
         val KEY_SERVER_PINS = stringSetPreferencesKey("server_pins")
         const val PIN_SEP = "\u001f"
         const val MAX_PINS = 8
