@@ -12,6 +12,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import androidx.compose.ui.test.onNodeWithTag
+import tv.roxy.tv.ui.theme.RoxyColors
+import androidx.compose.ui.test.onRoot
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -153,6 +155,10 @@ class MusicHomeTest {
         went.clear()
         val arrows = compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("See all"))
         arrows.assertCountEquals(6)
+        // Every arrow stands at its row's end, one under the other, whatever the length of its head's words.
+        val ends = arrows.fetchSemanticsNodes().map { it.boundsInRoot.right }
+        assertEquals("one line down the page", 1, ends.map { Math.round(it) }.distinct().size)
+        assertTrue("at the screen's edge", compose.onRoot().getUnclippedBoundsInRoot().right - arrows[0].getUnclippedBoundsInRoot().right <= 16.dp)
         for (i in 0 until 6) arrows[i].performClick()
         assertEquals(listOf(MusicPlace.History, MusicPlace.MostPlayed, MusicPlace.Added, MusicPlace.Albums, MusicPlace.Artists, MusicPlace.Playlists), went)
     }
@@ -160,6 +166,19 @@ class MusicHomeTest {
     @Test fun theNameIsThereBeforeThePageIsRead() {
         show(MusicHomeState.Loading)
         assertEquals(1, texts("Roxy"))
+    }
+
+    @Test fun theHatsRowIsABarOfItsOwnAndTheNameStandsUnderItsEdge() {
+        show(MusicHomeState.Ready(full))
+        val bar = compose.onNodeWithTag("music-top").getUnclippedBoundsInRoot()
+        val name = compose.onNodeWithTag("home-name").getUnclippedBoundsInRoot()
+        assertEquals("the bar reaches the screen's top and both its sides", listOf(0f, 0f, 412f), listOf(bar.top.value, bar.left.value, bar.right.value))
+        assertTrue("and the app's name begins under the bar's edge, with air between", name.top - bar.bottom >= 8.dp)
+        // The bar is the bottom bar's colour, which is not the page's: that is the edge.
+        for (seed in listOf(RoxyColors.accent, androidx.compose.ui.graphics.Color(0xFF9A4A32), androidx.compose.ui.graphics.Color(0xFF2A6B3F))) {
+            val look = MusicLook(seed)
+            assertTrue(look.bar != look.page)
+        }
     }
 
     @Test fun aSectionLeftOutIsNotThereAndTheLastOneShownStays() {

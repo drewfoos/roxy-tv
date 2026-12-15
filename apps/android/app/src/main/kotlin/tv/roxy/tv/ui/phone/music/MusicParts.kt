@@ -58,6 +58,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -172,9 +173,12 @@ fun RowHead(title: String, icon: ImageVector, modifier: Modifier = Modifier, /**
     val look = LocalMusicLook.current
     Row(modifier = modifier.fillMaxWidth().padding(start = PhonePad, end = PhonePad - 8.dp, bottom = 10.dp).heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, contentDescription = null, tint = look.accent.copy(alpha = 0.8f), modifier = Modifier.size(24.dp))
-        Text(title, fontSize = MusicType.head, fontWeight = FontWeight.Bold, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).padding(start = 8.dp))
-        if (count != null) Text("  \u2022  $count", fontSize = MusicType.head, fontWeight = FontWeight.Bold, color = look.soft, maxLines = 1)
-        Spacer(Modifier.weight(1f))
+        // The words take all the room there is, so the arrow stands at the row's end whatever the words' length.
+        // (The name had half the room at most and a gap the other half: the arrow stood where a short name's half ended.)
+        Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, fontSize = MusicType.head, fontWeight = FontWeight.Bold, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).padding(start = 8.dp))
+            if (count != null) Text("  \u2022  $count", fontSize = MusicType.head, fontWeight = FontWeight.Bold, color = look.soft, maxLines = 1)
+        }
         if (onSeeAll != null) Box(
             modifier = Modifier.size(36.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onSeeAll).semantics { contentDescription = "See all" },
             contentAlignment = Alignment.Center,
@@ -222,6 +226,20 @@ val QuickTileHeight = 56.dp
 /** A song's row is this tall (its cover's 70 and 4 over and under it), and rows lie this far apart: the page shows between them. */
 val SongRowHeight = 78.dp
 val SongRowGap = 4.dp
+
+/**
+ * The head of a tab of the music's side: a bar of its own across the screen's top, in the
+ * bottom bar's colour, with the hat, what the tab puts in the name's place ([middle]) and
+ * the way to the search. The reference's top bar is such a bar: the page under it begins
+ * at a clear edge (its Home's large name stands under that edge, not in the bar).
+ */
+@Composable
+fun MusicTopBar(title: String, search: Boolean = true, middle: (@Composable androidx.compose.foundation.layout.RowScope.() -> Unit)? = null) {
+    val look = LocalMusicLook.current
+    Box(modifier = Modifier.fillMaxWidth().background(look.bar).statusBarsPadding().testTag("music-top")) {
+        tv.roxy.tv.ui.phone.TabHeader(title, onSearch = if (search) LocalMusicSearch.current else null, cast = false, middle = middle)
+    }
+}
 
 /** How far a song row's figures stand over its middle, and its heart's middle under it: the two are one group, 4 dp apart. */
 val HEART_GROUP_UP = (-11).dp

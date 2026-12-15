@@ -180,10 +180,10 @@ internal fun MusicHomeBody(
     nowMs: Long = System.currentTimeMillis(),
 ) {
     MusicPage {
-        Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-            // The hat, and the way to the search at the row's end. No name beside the hat here: Home's own head, under
-            // this row, is the app's name, as the reference's Home begins with its own.
-            TabHeader("", onSearch = LocalMusicSearch.current, cast = false)
+        Column(modifier = Modifier.fillMaxSize()) {
+            // The bar at the top: the hat, and the way to the search at its end. No name beside the hat here: Home's own
+            // head, under the bar's edge, is the app's name, as the reference's Home begins with its own.
+            MusicTopBar("")
             when (state) {
                 MusicHomeState.Loading -> { HomeName(onConfigure); MusicHomeSkeleton() }
                 is MusicHomeState.Failed -> Column(modifier = Modifier.fillMaxSize()) {
@@ -292,7 +292,7 @@ private fun MusicHomeRows(
 private fun HomeName(onConfigure: (() -> Unit)?) {
     val look = LocalMusicLook.current
     val go = LocalMusicGoTo.current
-    Row(modifier = Modifier.fillMaxWidth().padding(start = PhonePad, end = PhonePad - 10.dp, top = 4.dp).testTag("home-name"), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier = Modifier.fillMaxWidth().padding(start = PhonePad, end = PhonePad - 10.dp, top = 12.dp).testTag("home-name"), verticalAlignment = Alignment.CenterVertically) {
         Text("Roxy", fontSize = MusicType.brand, fontWeight = FontWeight.Bold, color = look.text, modifier = Modifier.weight(1f))
         if (go != null) HeadButton(MusicIcons.Chart, "Your music in figures", "home-stats") { go(MusicPlace.Stats) }
         if (onConfigure != null) HeadButton(MusicIcons.Sliders, "Choose what Home shows", "home-configure", onConfigure)
