@@ -41,8 +41,14 @@ class PipLeavingTest {
     private var controlsHidden = 0
 
     @Before fun setUp() {
-        shadowOf(androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().packageManager)
-            .setSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE, true)
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE, true)
+        // Signed out, whatever ran before this class: the store a sign-in is kept in is one
+        // per process, so a test that signed in to its stand-in server leaves the app
+        // signed in to a server that is gone. Its Home then draws a loading circle for
+        // good, and setup() below, which runs the main thread until nothing is left to
+        // do, never came back (seen 2026-12-14: this class after ReachabilityTest).
+        kotlinx.coroutines.runBlocking { tv.roxy.tv.RoxyApp.get(context).prefs.clearSession() }
         controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         activity = controller.get()
         activity.claimPip(page) { controlsHidden++ }
