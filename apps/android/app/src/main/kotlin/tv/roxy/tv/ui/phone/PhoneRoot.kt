@@ -199,6 +199,8 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     val music = app.musicPlayer
     val nowPlaying by music.now.collectAsStateWithLifecycle()
     val musicNote by music.note.collectAsStateWithLifecycle()
+    // The music side's menus rise in one sheet over everything of the app's (music/Sheet.kt).
+    val sheet = remember { tv.roxy.tv.ui.phone.music.SheetHost() }
     val musicBar = tv.roxy.tv.ui.phone.music.musicBarShown(nowPlaying, videoOpen = dock.isOpen)
     var playerOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val hands = remember(music) {
@@ -208,7 +210,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
             jump = music::jump, move = music::move, remove = music::removeAt, clear = music::stop, setShuffle = music::shuffle, cycleRepeat = music::cycleRepeat,
         )
     }
-    LaunchedEffect(dock.isOpen) { if (dock.isOpen) { music.pause(); playerOpen = false } }
+    LaunchedEffect(dock.isOpen) { if (dock.isOpen) { music.pause(); playerOpen = false; sheet.close() } }
     LaunchedEffect(nowPlaying.playing) { if (nowPlaying.playing && dock.isOpen) dock.close() }
     LaunchedEffect(nowPlaying.active) { if (!nowPlaying.active) playerOpen = false }
     // The offline strip sits on the bottom bar, and so does the music's bar: the tab pages end above them.
@@ -256,7 +258,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     }
 
     PhoneTheme {
-        androidx.compose.runtime.CompositionLocalProvider(LocalOfflineNav provides offlineNav, LocalSideSwitch provides sideSwitch, tv.roxy.tv.ui.phone.music.LocalPlayer provides hands, tv.roxy.tv.ui.phone.music.LocalNowPlaying provides nowPlaying) {
+        androidx.compose.runtime.CompositionLocalProvider(LocalOfflineNav provides offlineNav, LocalSideSwitch provides sideSwitch, tv.roxy.tv.ui.phone.music.LocalPlayer provides hands, tv.roxy.tv.ui.phone.music.LocalNowPlaying provides nowPlaying, tv.roxy.tv.ui.phone.music.LocalSheet provides sheet) {
         Box(modifier = Modifier.fillMaxSize().background(RoxyColors.background)) {
             // The pages of the side the app is on. Every page there is can be reached on either
             // side (Account leads to the server's settings, a docked video to its title's page),
@@ -577,8 +579,11 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
             // The music's now-playing page lies over the pages and the bar; Back puts it away.
             if (playerOpen && musicBar) {
                 BackHandler { playerOpen = false }
-                tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.NowPlayingPage(nowPlaying, hands, note = musicNote, onClose = { playerOpen = false }) }
+                // The queue is read only while the page that can show it is open.
+                val queue by music.queue.collectAsStateWithLifecycle()
+                tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.NowPlayingPage(nowPlaying, hands, note = musicNote, queue = queue, onClose = { playerOpen = false }) }
             }
+            tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.SheetLayer(sheet) }
             // The player, over everything: open it covers the pages and the bar; docked it is
             // a small picture above the bar, and the rest of the screen is the app's.
             dock.request?.let { r ->
