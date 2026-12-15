@@ -1,0 +1,105 @@
+package tv.roxy.tv.music
+
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.media3.common.MediaMetadata
+import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import tv.roxy.tv.api.MusicTrack
+
+/**
+ * What a car's screen (Android Auto) needs of the app beside the library's tree
+ * (BrowseTest): to find the player's service, the tree's nodes as the session hands them
+ * out, covers it can read, and its presses taken for what a row's press is on the phone.
+ * There is no car on the machine these tests run on: they hold the parts, the car is the
+ * check of the whole.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class AutoTest {
+    @get:Rule val folder = TemporaryFolder()
+    private val context = ApplicationProvider.getApplicationContext<android.app.Application>()
+
+    @Test fun aCarFindsThePlayersServiceAndIsToldTheAppHasMediaForIt() {
+        val pm = context.packageManager
+        for (name in listOf("android.media.browse.MediaBrowserService", "androidx.media3.session.MediaLibraryService", "androidx.media3.session.MediaSessionService")) {
+            val found = pm.queryIntentServices(Intent(name).setPackage(context.packageName), 0)
+            assertTrue("no service answers to $name", found.any { it.serviceInfo.name == MusicService::class.java.name })
+        }
+        val app = pm.getApplicationInfo(context.packageName, PackageManager.GET_META_DATA)
+        assertTrue("Android Auto lists an app only when it says what it is to a car", app.metaData.getInt("com.google.android.gms.car.application") != 0)
+        assertNotNull("covers have their provider", pm.resolveContentProvider(context.packageName + ".covers", 0))
+    }
+
+    private val cover = { art: String -> CoverProvider.uri("tv.roxy.app", art) }
+
+    @Test fun aNodeIsHandedOutWithItsIdItsNameItsPictureAndWhatItIs() {
+        val song = browseItem(BrowseNode("song:album:al1|2|t9", "Blue Hour", "Mara Voss", "0a1b", playable = true, kind = BrowseNode.Kind.Song), cover)
+        assertEquals("the id is all a browser says back", "song:album:al1|2|t9", song.mediaId)
+        assertNull("it has no address of its own: what it plays is looked up", song.localConfiguration)
+        val m = song.mediaMetadata
+        assertEquals(listOf<Any?>("Blue Hour", "Mara Voss", "Mara Voss", true, false, MediaMetadata.MEDIA_TYPE_MUSIC), listOf(m.title, m.subtitle, m.artist, m.isPlayable, m.isBrowsable, m.mediaType))
+        assertEquals("a picture a browser can read: not the server's address, which wants the sign-in", Uri.parse("content://tv.roxy.app.covers/0a1b"), m.artworkUri)
+
+        val folder = browseItem(BrowseNode(Browse.PLAYLISTS, "Playlists", browsable = true), cover).mediaMetadata
+        assertEquals(listOf<Any?>("Playlists", null, null, false, true, MediaMetadata.MEDIA_TYPE_FOLDER_MIXED), listOf(folder.title, folder.artist, folder.artworkUri, folder.isPlayable, folder.isBrowsable, folder.mediaType))
+        assertEquals(MediaMetadata.MEDIA_TYPE_ALBUM, browseItem(BrowseNode("album:al1", "Tidelands", "Mara Voss", browsable = true, kind = BrowseNode.Kind.Album), cover).mediaMetadata.mediaType)
+        assertEquals(MediaMetadata.MEDIA_TYPE_ARTIST, browseItem(BrowseNode("artist:ar1", "Mara Voss", browsable = true, kind = BrowseNode.Kind.Artist), cover).mediaMetadata.mediaType)
+        assertEquals(MediaMetadata.MEDIA_TYPE_PLAYLIST, browseItem(BrowseNode("playlist:pl1", "Late drives", browsable = true, kind = BrowseNode.Kind.Playlist), cover).mediaMetadata.mediaType)
+        assertNull("no name of a picture, no picture", browseItem(BrowseNode("album:x", "X", art = "", browsable = true), cover).mediaMetadata.artworkUri)
+    }
+
+    @Test fun aLongListIsHandedOutAPageAtATime() {
+        val list = (1..25).toList()
+        assertEquals((1..10).toList(), MusicService.pageOf(list, 0, 10))
+        assertEquals((21..25).toList(), MusicService.pageOf(list, 2, 10))
+        assertEquals(emptyList<Int>(), MusicService.pageOf(list, 3, 10))
+        assertEquals("a browser that asks for everything at once", list, MusicService.pageOf(list, 0, Int.MAX_VALUE))
+        assertEquals(emptyList<Int>(), MusicService.pageOf(list, 1, Int.MAX_VALUE))
+        assertEquals(emptyList<Int>(), MusicService.pageOf(list, -1, 10))
+        assertEquals(emptyList<Int>(), MusicService.pageOf(list, 0, 0))
+    }
+
+    @Test fun onlyThePlayersOwnControllersMayReadCovers() {
+        val connected = setOf("com.google.android.projection.gearhead", "com.android.systemui")
+        assertTrue("the car", CoverProvider.mayRead("com.google.android.projection.gearhead", "tv.roxy.app", connected))
+        assertTrue("the app itself", CoverProvider.mayRead("tv.roxy.app", "tv.roxy.app", emptySet()))
+        assertFalse("any other app on the phone could learn which covers the library has", CoverProvider.mayRead("com.example.curious", "tv.roxy.app", connected))
+        assertFalse("nobody is connected: nobody but the app", CoverProvider.mayRead("com.google.android.projection.gearhead", "tv.roxy.app", emptySet()))
+        assertFalse(CoverProvider.mayRead(null, "tv.roxy.app", connected))
+    }
+
+    @Test fun aCoversNameCannotClimbOutOfItsFolderOrNameAnotherAddress() {
+        assertTrue(CoverProvider.artName("0a1b2c3d4e5f60718293a4b5c6d7e8f901234567"))
+        assertTrue(CoverProvider.artName("cover-a_1"))
+        for (bad in listOf("", "..", "../secret", "a/b", "a?w=1", "a b", "a%2e", "é", "x".repeat(129))) assertFalse("\"$bad\" is no cover's name", CoverProvider.artName(bad))
+        assertEquals("content://tv.roxy.app.covers/0a1b", CoverProvider.uri("tv.roxy.app", "0a1b").toString())
+    }
+
+    @Test fun whatACarAsksToPlayBecomesTheQueueAsARowsPressMakesItOne() {
+        val songs = listOf(MusicTrack(id = "t1", title = "Blue Hour"), MusicTrack(id = "t2", title = "Zero"), MusicTrack(id = "t3", title = "Lanterns"))
+        val files = QueueFiles(folder.root)
+        val player = MusicPlayer(context, baseUrl = { "http://roxy" }, music = { tv.roxy.tv.RoxyApp.get(context).api.music }, kept = files, profile = { "p-1" })
+        val items = player.adopt(songs, 1, PlayedFrom.album("al-1"))
+        assertEquals("the songs as the player takes them, in the list's order", listOf("t1", "t2", "t3"), items.map { it.mediaId })
+        assertEquals("http://roxy/v1/music/tracks/t2/stream", items[1].localConfiguration?.uri.toString())
+        // The app's pages show it at once, and it is the queue that comes back at the next start.
+        val now = player.now.value
+        assertEquals(listOf<Any?>("t2", 1, 3, true, PlayedFrom.album("al-1")), listOf(now.track?.id, now.index, now.count, now.loading, now.from))
+        assertEquals(listOf("t1", "t2", "t3"), player.queue.value.entries.map { it.track.id })
+        assertEquals(listOf<Any?>(1, PlayedFrom.album("al-1")), files.read("p-1")!!.let { listOf(it.queue.index, it.from) })
+        assertEquals("nothing to play changes nothing", emptyList<Any>(), player.adopt(emptyList(), 0, null))
+        assertEquals("t2", player.now.value.track?.id)
+    }
+}

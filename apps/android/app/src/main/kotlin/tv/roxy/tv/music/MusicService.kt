@@ -20,9 +20,12 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.common.MediaMetadata
 import androidx.media3.session.CacheBitmapLoader
+import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
+import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
@@ -56,8 +59,8 @@ import java.util.concurrent.TimeUnit
  * ([MusicPlayer]), as any controller does.
  */
 @OptIn(UnstableApi::class)
-class MusicService : MediaSessionService() {
-    private var session: MediaSession? = null
+class MusicService : MediaLibraryService() {
+    private var session: MediaLibraryService.MediaLibrarySession? = null
     private var reports: PlayReports? = null
     private var covers: CoverLoader? = null
 
@@ -86,14 +89,76 @@ class MusicService : MediaSessionService() {
         reports = told
         app.sendListens()
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        session = MediaSession.Builder(this, SessionPlayer(player, restarts = told::restarted))
-            .setSessionActivity(open)
-            // Covers come from the server and need the sign-in: the session's own loader has none.
-            .setBitmapLoader(CacheBitmapLoader(CoverLoader(app.api.http).also { covers = it }))
-            .setCallback(object : MediaSession.Callback {
+        // The library as a tree, for what browses it through the session (a car's screen): music/Browse.kt.
+        val tree = Browse(app.api.music)
+        val cover = { art: String -> CoverProvider.uri(packageName, art) }
+        session = MediaLibraryService.MediaLibrarySession.Builder(this, SessionPlayer(player, restarts = told::restarted), object : MediaLibraryService.MediaLibrarySession.Callback {
                 override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult =
-                    if (mayControl(controller.packageName, packageName, trusted = controller.isTrusted || session.isMediaNotificationController(controller))) super.onConnect(session, controller)
-                    else MediaSession.ConnectionResult.reject().also { Timber.i("music: a controller that is not the system's was turned away (%s)", controller.packageName) }
+                    if (mayControl(controller.packageName, packageName, trusted = controller.isTrusted || session.isMediaNotificationController(controller))) {
+                        // What is let in may also read covers (CoverProvider).
+                        connected = connected + controller.packageName
+                        super.onConnect(session, controller)
+                    } else MediaSession.ConnectionResult.reject().also { Timber.i("music: a controller that is not the system's was turned away (%s)", controller.packageName) }
+
+                override fun onDisconnected(session: MediaSession, controller: MediaSession.ControllerInfo) {
+                    connected = session.connectedControllers.filter { it != controller }.map { it.packageName }.toSet()
+                    // A browser that comes back later sees the library as it is then.
+                    tree.forget()
+                }
+
+                override fun onGetLibraryRoot(session: MediaLibraryService.MediaLibrarySession, browser: MediaSession.ControllerInfo, params: MediaLibraryService.LibraryParams?): ListenableFuture<LibraryResult<MediaItem>> =
+                    Futures.immediateFuture(LibraryResult.ofItem(browseItem(BrowseNode(Browse.ROOT, "Roxy", browsable = true), cover), params))
+
+                override fun onGetChildren(session: MediaLibraryService.MediaLibrarySession, browser: MediaSession.ControllerInfo, parentId: String, page: Int, pageSize: Int, params: MediaLibraryService.LibraryParams?) =
+                    listed(params, cover) { tree.children(parentId)?.let { pageOf(it, page, pageSize) } }
+
+                // A search is asked for, and its results fetched, in two steps: the browser is told how many there are.
+                override fun onSearch(session: MediaLibraryService.MediaLibrarySession, browser: MediaSession.ControllerInfo, query: String, params: MediaLibraryService.LibraryParams?): ListenableFuture<LibraryResult<Void>> {
+                    app.scope.launch {
+                        val found = runCatching { tree.search(query).size }.getOrDefault(0)
+                        session.notifySearchResultChanged(browser, query, found, params)
+                    }
+                    return Futures.immediateFuture(LibraryResult.ofVoid())
+                }
+
+                override fun onGetSearchResult(session: MediaLibraryService.MediaLibrarySession, browser: MediaSession.ControllerInfo, query: String, page: Int, pageSize: Int, params: MediaLibraryService.LibraryParams?) =
+                    listed(params, cover) { pageOf(tree.search(query), page, pageSize) }
+
+                /**
+                 * Songs to play. The app's own pages hand over whole songs (they are in this
+                 * process) and are taken at their word. A browser names what was pressed by its
+                 * id alone, or says what was asked for aloud: that is looked up in the tree, and
+                 * the list the song was in becomes the queue, as a press on a row makes it one.
+                 */
+                override fun onSetMediaItems(mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: List<MediaItem>, startIndex: Int, startPositionMs: Long): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+                    if (mediaItems.all { it.localConfiguration != null }) return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(mediaItems, startIndex, startPositionMs))
+                    val result = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
+                    app.scope.launch {
+                        try {
+                            val asked = mediaItems.firstOrNull()
+                            val play = when {
+                                asked == null -> null
+                                asked.mediaId.isNotEmpty() -> tree.play(asked.mediaId)
+                                else -> tree.spoken(asked.requestMetadata.searchQuery.orEmpty())
+                            }
+                            if (play == null) result.setException(IllegalArgumentException("nothing to play for what was asked"))
+                            else result.set(MediaSession.MediaItemsWithStartPosition(app.musicPlayer.adopt(play.tracks, play.index, play.from), play.index, 0L))
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            result.cancel(false)
+                            throw e
+                        } catch (e: Exception) {
+                            Timber.i("music: what a browser asked to play could not be read (%s)", e.message)
+                            result.setException(e)
+                        }
+                    }
+                    return result
+                }
+
+                // Songs added to the queue by something that is not the app: only whole songs are
+                // taken (the app's own). A browser's ids are for playing a list, not for adding to one.
+                override fun onAddMediaItems(mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: List<MediaItem>): ListenableFuture<List<MediaItem>> =
+                    if (mediaItems.all { it.localConfiguration != null }) Futures.immediateFuture(mediaItems)
+                    else Futures.immediateFailedFuture(UnsupportedOperationException("songs are added to the queue from the app"))
 
                 // "Resume" from the system's own controls after a restart, or a headset's play
                 // button with the app closed: the queue that was kept, where it stood.
@@ -102,6 +167,9 @@ class MusicService : MediaSessionService() {
                     return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(kept.first, kept.second, kept.third))
                 }
             })
+            .setSessionActivity(open)
+            // Covers come from the server and need the sign-in: the session's own loader has none.
+            .setBitmapLoader(CacheBitmapLoader(CoverLoader(app.api.http).also { covers = it }))
             .build()
 
         player.addListener(object : Player.Listener {
@@ -215,7 +283,26 @@ class MusicService : MediaSessionService() {
 
     private fun meant(p: Player) = meantToPlay(p.playWhenReady, p.playbackState, suppressed = p.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE)
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibraryService.MediaLibrarySession? = session
+
+    /** A list of the tree as the session answers it: its nodes as media items, "no such node" for null, "could not be read" when the server did not answer. */
+    private fun listed(params: MediaLibraryService.LibraryParams?, cover: (String) -> Uri?, read: suspend () -> List<BrowseNode>?): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+        val result = SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
+        RoxyApp.get(this).scope.launch {
+            result.set(
+                try {
+                    read()?.let { nodes -> LibraryResult.ofItemList(nodes.map { browseItem(it, cover) }, params) } ?: LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    result.cancel(false)
+                    throw e
+                } catch (e: Exception) {
+                    Timber.i("music: a list for a browser could not be read (%s)", e.message)
+                    LibraryResult.ofError(LibraryResult.RESULT_ERROR_IO)
+                },
+            )
+        }
+        return result
+    }
 
     /**
      * The app was swiped away. A song that plays (or is about to: one still loading is not
@@ -237,6 +324,7 @@ class MusicService : MediaSessionService() {
         reports = null
         covers?.close()
         covers = null
+        connected = emptySet()
         session?.run {
             player.release()
             release()
@@ -246,6 +334,17 @@ class MusicService : MediaSessionService() {
     }
 
     companion object {
+        /** The packages now connected to the session: what was let in by [mayControl]. They may read covers (CoverProvider). */
+        @Volatile var connected: Set<String> = emptySet()
+            private set
+
+        /** The page [page] of [list], [pageSize] to a page, as a browser asks for a long list. */
+        fun <T> pageOf(list: List<T>, page: Int, pageSize: Int): List<T> {
+            if (page < 0 || pageSize <= 0) return emptyList()
+            val from = page.toLong() * pageSize
+            return if (from >= list.size) emptyList() else list.subList(from.toInt(), minOf(list.size.toLong(), from + pageSize).toInt())
+        }
+
         /**
          * Who may connect to the music's session: the app itself, and what the system
          * vouches for (its notification and lock screen, Bluetooth, a car). Any other app
@@ -290,6 +389,36 @@ class MusicService : MediaSessionService() {
         fun staysAfterSwipe(playWhenReady: Boolean, songs: Int): Boolean = playWhenReady && songs > 0
     }
 }
+
+/**
+ * A node of the library's tree as the session hands it to a browser: its id (which is all
+ * the browser says back when it is pressed), its name and the line under it, its picture
+ * where it has one (asked for through [cover]: a browser cannot ask the server), and what
+ * it is.
+ */
+fun browseItem(node: BrowseNode, cover: (String) -> Uri?): MediaItem =
+    MediaItem.Builder()
+        .setMediaId(node.id)
+        .setMediaMetadata(
+            MediaMetadata.Builder()
+                .setTitle(node.title)
+                .setSubtitle(node.subtitle)
+                .setArtist(node.subtitle.takeIf { node.kind == BrowseNode.Kind.Song || node.kind == BrowseNode.Kind.Album })
+                .setArtworkUri(node.art?.takeIf { it.isNotEmpty() }?.let(cover))
+                .setIsBrowsable(node.browsable)
+                .setIsPlayable(node.playable)
+                .setMediaType(
+                    when (node.kind) {
+                        BrowseNode.Kind.Song -> MediaMetadata.MEDIA_TYPE_MUSIC
+                        BrowseNode.Kind.Album -> MediaMetadata.MEDIA_TYPE_ALBUM
+                        BrowseNode.Kind.Artist -> MediaMetadata.MEDIA_TYPE_ARTIST
+                        BrowseNode.Kind.Playlist -> MediaMetadata.MEDIA_TYPE_PLAYLIST
+                        BrowseNode.Kind.Folder -> MediaMetadata.MEDIA_TYPE_FOLDER_MIXED
+                    },
+                )
+                .build(),
+        )
+        .build()
 
 /**
  * The player as the session hands it to whatever works it (the app's pages, the

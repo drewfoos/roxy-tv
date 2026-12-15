@@ -247,14 +247,7 @@ class MusicPlayer(
      */
     fun play(tracks: List<MusicTrack>, index: Int, shuffle: Boolean = false, from: PlayedFrom? = null) {
         if (tracks.isEmpty()) return
-        val q = PlayQueue.start(tracks, index, shuffle)
-        restoredAt = null
-        owner = profile()
-        this.from = from
-        _queue.value = q
-        // Said at once, before the service has answered: the bar is there with the press.
-        _now.value = NowPlaying(track = q.current?.track, playing = false, loading = true, index = q.index, count = q.entries.size, shuffled = q.shuffled, repeat = repeat, from = from)
-        kept?.save(owner, q, repeat, 0, from)
+        val q = queued(tracks, index, shuffle, from)
         withController { c ->
             c.setMediaItems(items(q.entries), q.index, 0L)
             c.repeatMode = repeat.asPlayerMode()
@@ -262,6 +255,26 @@ class MusicPlayer(
             c.play()
         }
     }
+
+    /** [tracks] become the queue, here and on disk, and the pages are told at once: the bar is there before the player has answered. */
+    private fun queued(tracks: List<MusicTrack>, index: Int, shuffle: Boolean, from: PlayedFrom?): PlayQueue {
+        val q = PlayQueue.start(tracks, index, shuffle)
+        restoredAt = null
+        owner = profile()
+        this.from = from
+        _queue.value = q
+        _now.value = NowPlaying(track = q.current?.track, playing = false, loading = true, index = q.index, count = q.entries.size, shuffled = q.shuffled, repeat = repeat, from = from)
+        kept?.save(owner, q, repeat, 0, from)
+        return q
+    }
+
+    /**
+     * Songs that something other than the app's pages asked the player's session to play (a
+     * car's screen, a spoken request): they become the queue as a press on a row makes them
+     * one, and are handed back as the player takes them. The session puts them into the
+     * player itself; the app's pages and the kept queue follow from here.
+     */
+    fun adopt(tracks: List<MusicTrack>, index: Int, from: PlayedFrom?): List<MediaItem> = if (tracks.isEmpty()) emptyList() else items(queued(tracks, index, shuffle = false, from).entries)
 
     /** Plays [tracks] in a random order, a song of them picked by chance first ("Shuffle" on a page). */
     fun playShuffled(tracks: List<MusicTrack>, from: PlayedFrom? = null) {

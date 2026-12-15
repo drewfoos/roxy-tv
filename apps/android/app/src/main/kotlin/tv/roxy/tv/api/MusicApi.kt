@@ -11,7 +11,7 @@ import kotlinx.serialization.Serializable
  * Fields the server leaves out are null or empty here: a song with no album has no
  * `albumId`, one not measured yet has no `loudness`.
  */
-class MusicApi(private val api: RoxyApi) : MusicActions {
+class MusicApi(private val api: RoxyApi) : MusicActions, MusicBrowse {
 
     /**
      * Told of the songs, albums and artists in every answer read from the server (each as
@@ -45,7 +45,7 @@ class MusicApi(private val api: RoxyApi) : MusicActions {
     }
 
     /** What the music Home shows, and the library's counts: `counts.tracks` is 0 on a server with no music. */
-    suspend fun home(): MusicHome = told(
+    override suspend fun home(): MusicHome = told(
         { api.read("/v1/music", MusicHome.serializer()) },
         tracks = { it.recentlyPlayed + it.mostPlayed + it.recentlyAdded.mapNotNull { e -> e.track } }, albums = { it.recentlyAdded.mapNotNull { e -> e.album } },
     )
@@ -56,7 +56,7 @@ class MusicApi(private val api: RoxyApi) : MusicActions {
     suspend fun tracks(q: TracksQuery = TracksQuery()): TrackPage = told({ api.read("/v1/music/tracks" + q.asQuery(), TrackPage.serializer()) }, tracks = { it.tracks })
 
     /** Every song [q] finds, read in pages (see [wholeList]). */
-    suspend fun allTracks(q: TracksQuery = TracksQuery()): List<MusicTrack> =
+    override suspend fun allTracks(q: TracksQuery): List<MusicTrack> =
         wholeList({ it.id }) { offset, seed -> tracks(q.copy(seed = seed ?: q.seed, limit = PAGE, offset = offset)).let { ListPage(it.tracks, it.total, it.shape ?: it.version, it.seed) } }
 
     /**
@@ -70,25 +70,25 @@ class MusicApi(private val api: RoxyApi) : MusicActions {
 
     suspend fun albums(q: AlbumsQuery = AlbumsQuery()): AlbumPage = told({ api.read("/v1/music/albums" + q.asQuery(), AlbumPage.serializer()) }, albums = { it.albums })
 
-    suspend fun allAlbums(q: AlbumsQuery = AlbumsQuery()): List<MusicAlbum> =
+    override suspend fun allAlbums(q: AlbumsQuery): List<MusicAlbum> =
         wholeList({ it.id }) { offset, seed -> albums(q.copy(seed = seed ?: q.seed, limit = PAGE, offset = offset)).let { ListPage(it.albums, it.total, it.shape ?: it.version, it.seed) } }
 
     suspend fun artists(q: ArtistsQuery = ArtistsQuery()): ArtistPage = told({ api.read("/v1/music/artists" + q.asQuery(), ArtistPage.serializer()) }, artists = { it.artists })
 
-    suspend fun allArtists(q: ArtistsQuery = ArtistsQuery()): List<MusicArtist> =
+    override suspend fun allArtists(q: ArtistsQuery): List<MusicArtist> =
         wholeList({ it.id }) { offset, seed -> artists(q.copy(seed = seed ?: q.seed, limit = PAGE, offset = offset)).let { ListPage(it.artists, it.total, it.shape ?: it.version, it.seed) } }
 
     /** Every genre the songs name, by name. */
     suspend fun genres(): List<MusicGenre> = api.read("/v1/music/genres", GenreList.serializer()).genres
 
     /** An album's page. It comes with a page of songs at most: one that came full is read on. */
-    suspend fun album(id: String): AlbumDetail {
+    override suspend fun album(id: String): AlbumDetail {
         val r = told({ api.read("/v1/music/albums/" + id.inPath(), AlbumDetail.serializer()) }, tracks = { it.tracks }, albums = { listOf(it.album) })
         return if (r.tracks.size < PAGE) r else r.copy(tracks = allTracks(TracksQuery(album = id, sort = "album")))
     }
 
     /** An artist's page: the songs they are credited on, the most played first, and their albums. */
-    suspend fun artist(id: String): ArtistDetail {
+    override suspend fun artist(id: String): ArtistDetail {
         val r = told({ api.read("/v1/music/artists/" + id.inPath(), ArtistDetail.serializer()) }, tracks = { it.tracks }, albums = { it.albums }, artists = { listOf(it.artist) })
         return if (r.tracks.size < PAGE) r else r.copy(tracks = allTracks(TracksQuery(artist = id, sort = "plays")))
     }
@@ -136,10 +136,10 @@ class MusicApi(private val api: RoxyApi) : MusicActions {
         told({ api.read("/v1/music/radio" + query(of.kind to of.id, "limit" to limit), RadioAnswer.serializer()) }, tracks = { it.tracks }).tracks
 
     /** A playlist and its songs in its order; each carries its place ([MusicTrack.entryId]). */
-    suspend fun playlist(id: String): PlaylistDetail = told({ api.read("/v1/music/playlists/" + id.inPath(), PlaylistDetail.serializer()) }, tracks = { it.tracks })
+    override suspend fun playlist(id: String): PlaylistDetail = told({ api.read("/v1/music/playlists/" + id.inPath(), PlaylistDetail.serializer()) }, tracks = { it.tracks })
 
     /** A few artists, albums and songs for [words]: every word must be found. */
-    suspend fun search(words: String): MusicSearch =
+    override suspend fun search(words: String): MusicSearch =
         told({ api.read("/v1/music/search" + query("q" to words), MusicSearch.serializer()) }, tracks = { it.tracks }, albums = { it.albums }, artists = { it.artists })
 
     /**
@@ -297,6 +297,19 @@ const val RADIO_LENGTH = 50
 
 @Serializable
 private data class RadioAnswer(val tracks: List<MusicTrack> = emptyList(), val seed: Long? = null)
+
+/** What the library's tree for a car's screen reads from the server (music/Browse.kt). [MusicApi] does it; a test stands in for it. */
+interface MusicBrowse {
+    suspend fun home(): MusicHome
+    suspend fun playlists(): List<MusicPlaylist>
+    suspend fun playlist(id: String): PlaylistDetail
+    suspend fun allAlbums(q: AlbumsQuery = AlbumsQuery()): List<MusicAlbum>
+    suspend fun album(id: String): AlbumDetail
+    suspend fun allArtists(q: ArtistsQuery = ArtistsQuery()): List<MusicArtist>
+    suspend fun artist(id: String): ArtistDetail
+    suspend fun allTracks(q: TracksQuery = TracksQuery()): List<MusicTrack>
+    suspend fun search(words: String): MusicSearch
+}
 
 /** What the music's menus ask of the server. [MusicApi] does it; a test stands in for it. */
 interface MusicActions {

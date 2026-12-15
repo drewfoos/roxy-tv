@@ -1,0 +1,92 @@
+package tv.roxy.tv.music
+
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.database.Cursor
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import okhttp3.Request
+import timber.log.Timber
+import tv.roxy.tv.RoxyApp
+import java.io.File
+import java.io.FileNotFoundException
+
+/**
+ * Covers for what shows the music without the app's sign-in. A car's screen lists albums
+ * and songs with their pictures, and cannot ask the server for them: it has no token, and
+ * may not be on the server's network at all. It asks this provider instead, by the
+ * picture's name, and the app fetches the picture with its own sign-in and keeps it in its
+ * cache folder.
+ *
+ * Who may read: the app itself, and whatever is connected to the player's session, which
+ * is only what the system vouches for (MusicService.mayControl). Any other app on the
+ * phone is refused: asked by name, it could otherwise learn which covers the library has.
+ */
+class CoverProvider : ContentProvider() {
+    override fun onCreate(): Boolean = true
+
+    override fun getType(uri: Uri): String = "image/*"
+
+    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+        val context = context ?: throw FileNotFoundException("no app")
+        if (!mayRead(callingPackage, context.packageName, MusicService.connected)) throw SecurityException("covers are for the player's own controllers")
+        val art = uri.lastPathSegment?.takeIf(::artName) ?: throw FileNotFoundException("no such cover")
+        val kept = File(File(context.cacheDir, FOLDER), art)
+        if (!kept.isFile) fetch(art, kept)
+        return ParcelFileDescriptor.open(kept, ParcelFileDescriptor.MODE_READ_ONLY)
+    }
+
+    /** Asks the server for the cover and writes it to [to], whole or not at all. Called on a binder thread: it may wait. */
+    private fun fetch(art: String, to: File) {
+        val app = RoxyApp.get(context ?: throw FileNotFoundException("no app"))
+        val url = app.api.music.artUrl(art, COVER_PX) ?: throw FileNotFoundException("no such cover")
+        try {
+            app.api.http.newCall(Request.Builder().url(url).build()).execute().use { resp ->
+                if (!resp.isSuccessful) throw FileNotFoundException("cover: HTTP " + resp.code)
+                val bytes = readAtMost(resp.body.source(), COVER_MOST_BYTES)
+                to.parentFile?.let { dir ->
+                    dir.mkdirs()
+                    // The folder does not grow for ever: with many in it, the ones longest unread go.
+                    dir.listFiles()?.takeIf { it.size >= MOST_KEPT }?.sortedBy { it.lastModified() }?.take(MOST_KEPT / 4)?.forEach { it.delete() }
+                }
+                val part = File(to.path + ".part")
+                part.writeBytes(bytes)
+                if (!part.renameTo(to)) {
+                    part.delete()
+                    throw FileNotFoundException("the cover could not be kept")
+                }
+            }
+        } catch (e: FileNotFoundException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.i("music: a cover for a browser could not be fetched (%s)", e.message)
+            throw FileNotFoundException("the cover could not be fetched")
+        }
+    }
+
+    override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor? = null
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+    override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
+    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+
+    companion object {
+        private const val FOLDER = "music-covers"
+        private const val MOST_KEPT = 400
+
+        /** The width a browser's covers are asked for at: one of the server's own widths. */
+        private const val COVER_PX = 320
+
+        /** Where the cover named [art] is asked for by a browser of the app [packageName]. */
+        fun uri(packageName: String, art: String): Uri = Uri.Builder().scheme("content").authority("$packageName.covers").appendPath(art).build()
+
+        /**
+         * Whether [art] can be a cover's name: letters, digits, dashes and underscores (the
+         * server's are hashes). It becomes a file's name and part of an address: nothing
+         * that could climb out of a folder, or name another address, is one.
+         */
+        fun artName(art: String): Boolean = art.length in 1..128 && art.all { it.isLetterOrDigit() && it.code < 128 || it == '-' || it == '_' }
+
+        /** Whether [caller] may read covers: the app itself ([own]), or a package now connected to the player's session ([connected]). */
+        fun mayRead(caller: String?, own: String, connected: Set<String>): Boolean = caller != null && (caller == own || caller in connected)
+    }
+}
