@@ -221,6 +221,36 @@ class LyricsTest {
             assertTrue("the line sung at $ms ms is ${offMiddle()} dp off the middle", offMiddle() <= 6f)
         }
         assertEquals(20, lineOffset(40))
+        assertEquals("a line 40 high whose top is 100 under the view's start, in a view of 300: 30 too low", 30, offMiddle(100, 40, -150, 150) - 90)
+        assertEquals(0, offMiddle(-20, 40, -150, 150))
+    }
+
+    @Test fun theLineBeingSungComesToTheMiddleInOneEvenMove() {
+        val many = Lyrics(source = "file", synced = true, lines = (0 until 40).map { tv.roxy.tv.api.LyricLine(it * 3_000L, "line $it") })
+        val at = androidx.compose.runtime.mutableStateOf(30_100L)
+        compose.mainClock.autoAdvance = false
+        compose.setContent { PhoneTheme { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.size(320.dp, 300.dp)) { LyricsBody(song, LyricsState.Ready(many), at.value) } } }
+        repeat(4) { drawn(400) }
+        fun off(): Float {
+            val box = compose.onNodeWithTag("lyrics-lines").getUnclippedBoundsInRoot()
+            val line = compose.onAllNodes(hasTestTag("lyrics-line") and hasText("line 11"), useUnmergedTree = true).fetchSemanticsNodes().first().boundsInRoot
+            return ((line.top + line.bottom) / 2 - with(compose.density) { ((box.top + box.bottom) / 2).toPx() })
+        }
+        // The next line begins to be sung: it is one line's height under the middle, and comes up to it.
+        at.value = 33_100L
+        drawn(0)
+        val start = off()
+        assertTrue("it starts a line under the middle ($start)", start > 20f)
+        val path = (1..12).map { drawn(50); off() }
+        assertTrue("it moves towards the middle and never back: $path", (listOf(start) + path).zipWithNext().all { (was, now) -> now <= was + 0.5f })
+        assertTrue("it is on its way at a quarter of the time, not there at once and not still waiting (${path[1]})", path[1] < start - 1f && path[1] > 2f)
+        assertTrue("and there when the time is up (${path.last()})", kotlin.math.abs(path.last()) <= 2f)
+        assertTrue("it is quick at first: more than half way after a third of its time (${path[1]} of $start)", path[1] < start / 2)
+        assertTrue("and there within the glide's time (${path[6]})", kotlin.math.abs(path[6]) <= 2f)
+        // The next line glides; a line far off travels longer, the further the longer.
+        assertEquals(listOf(300, 300, 380, 460, 620, 620), listOf(0, 70, 75, 150, 300, 900).map { lyricsMoveMs(it, 300) })
+        assertEquals(300, lyricsMoveMs(-70, 300))
+        assertEquals(300, lyricsMoveMs(500, 0))
     }
 
     @Test fun aSongWithNoWordsIsNotAskedAboutAndOneThatFailsSaysSo() {
