@@ -351,3 +351,60 @@ func TestAlbumMovesOutliveThePassThatSawThem(t *testing.T) {
 		t.Errorf("a song saved as it was: %d moves written down", pending())
 	}
 }
+
+// A song says which file it is (rev), for a client that keeps a copy of the file: the
+// name changes when the file's size or the time it was written does, and at no other
+// time. A song whose sound was measured, or that was listened to, is the same file.
+func TestASongsRevFollowsItsFileAndNothingElse(t *testing.T) {
+	st, _, ctx := openTest(t)
+	musicRows(t, st, ctx, 3, 1)
+	revs := func() map[string]string {
+		t.Helper()
+		tracks, _, err := st.ListMusicTracks(ctx, "p", MusicTrackQuery{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for _, tr := range tracks {
+			if tr.Rev == "" {
+				t.Fatalf("%s says no rev", tr.ID)
+			}
+			out[tr.ID] = tr.Rev
+		}
+		return out
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := st.DB().ExecContext(ctx, q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	before := revs()
+	if len(before) != 3 {
+		t.Fatalf("%d songs, want 3", len(before))
+	}
+	// Measured, and its lyrics looked for: the same file.
+	exec(`UPDATE music_tracks SET loudness = -9.5, true_peak = -0.3, loudness_mtime = mtime, lyrics_online_at = 7, title = 'Another name' WHERE id = 't00001'`)
+	if after := revs(); after["t00001"] != before["t00001"] {
+		t.Errorf("a song that was measured and renamed says another file: %q, was %q", after["t00001"], before["t00001"])
+	}
+	// Written anew at the same size (tags changed in place): another file.
+	exec(`UPDATE music_tracks SET mtime = mtime + 1 WHERE id = 't00002'`)
+	// Another size at the same time: another file.
+	exec(`UPDATE music_tracks SET size = size + 1 WHERE id = 't00003'`)
+	after := revs()
+	if after["t00002"] == before["t00002"] {
+		t.Errorf("a file written anew at the same size keeps its rev %q", after["t00002"])
+	}
+	if after["t00003"] == before["t00003"] {
+		t.Errorf("a file of another size keeps its rev %q", after["t00003"])
+	}
+	if after["t00001"] != before["t00001"] {
+		t.Errorf("a song nothing was done to says another file")
+	}
+	// Two files that differ in one of the two never share a name, whichever it is.
+	if model.FileRev(10, 20) == model.FileRev(20, 10) || model.FileRev(1, 36) == model.FileRev(36, 1) || model.FileRev(0, 1) == model.FileRev(1, 0) {
+		t.Errorf("two files share a rev")
+	}
+}
+

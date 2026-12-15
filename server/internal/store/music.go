@@ -865,6 +865,7 @@ func scanMusicTrack(rows interface{ Scan(...any) error }) (model.MusicTrack, err
 		&t.Art, &t.Lyrics, &gt, &ga, &added, &t.Path, &t.Mtime, &genres, &loud, &peak, &albumLoud, &albumPeak, &measured, &fav, &t.PlayCount, &last); err != nil {
 		return t, err
 	}
+	t.Rev = model.FileRev(t.Size, t.Mtime)
 	if genres != "" {
 		_ = json.Unmarshal([]byte(genres), &t.Genres) // as the scan wrote it; a list that cannot be read is no genres
 	}

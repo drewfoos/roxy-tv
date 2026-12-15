@@ -1,6 +1,9 @@
 package model
 
-import "time"
+import (
+	"strconv"
+	"time"
+)
 
 // MusicFolder is a folder the server reads music from.
 type MusicFolder struct {
@@ -84,6 +87,12 @@ type MusicTrack struct {
 	Channels    int         `json:"channels,omitempty"`
 	Lossless    bool        `json:"lossless"`
 	Size        int64       `json:"size"`
+	// Rev says which file the song is: it changes when the file behind the song is
+	// another one or was written anew, and at no other time (a song measured, a lyric
+	// found, a tag read again from a file that did not change leave it as it is). A
+	// client that keeps a copy of the file compares it and nothing else to know whether
+	// its copy is still a copy of this file. See FileRev.
+	Rev string `json:"rev,omitempty"`
 	// Art is the picture to show: the file's own, or else its album's.
 	Art string `json:"art,omitempty"`
 	// Lyrics says where lyrics come from ("lrc", "txt", "embedded"); empty when there are none.
@@ -143,4 +152,13 @@ type MusicPlaylist struct {
 type PlaylistEntry struct {
 	EntryID int64 `json:"entryId"`
 	MusicTrack
+}
+
+// FileRev names a file as the scan knows it: by its size and the time it was last
+// written. The scan reads a file again exactly when one of the two is another, so two
+// answers with the same name speak of the same file as far as the server can tell, and
+// a file replaced by one of the same size has another name all the same. It is a name
+// to compare, not to take apart.
+func FileRev(size, mtime int64) string {
+	return strconv.FormatInt(mtime, 36) + "." + strconv.FormatInt(size, 36)
 }
