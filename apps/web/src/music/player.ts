@@ -713,7 +713,9 @@ export async function sendPlays(): Promise<void> {
         failed.push(play)
         continue
       }
-      taken = true
+      // Counted, not just answered for: a report the server refused (its song is gone)
+      // shows a server that answers, not one that can write a listen down.
+      if (status >= 200 && status < 300) taken = true
       storePlays(profile, pendingPlays(profile).filter((p) => !same(p, play)))
     }
     // A report the server failed on is given up after a few passes, so that one it
