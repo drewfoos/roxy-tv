@@ -1,0 +1,180 @@
+package tv.roxy.tv.ui.phone.music
+
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelected
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import tv.roxy.tv.api.LyricLine
+import tv.roxy.tv.api.Lyrics
+import tv.roxy.tv.api.MAX_LYRIC_CHARS
+import tv.roxy.tv.api.MAX_LYRIC_LINES
+import tv.roxy.tv.api.MusicTrack
+import tv.roxy.tv.api.boundedLyrics
+import tv.roxy.tv.music.NowPlaying
+import tv.roxy.tv.ui.phone.PhoneTheme
+import java.io.IOException
+
+/**
+ * A song's words (the web's lyrics view: apps/web/src/music/MusicBar.tsx; the line being
+ * sung: queue.test.ts "the lyrics line being sung").
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w412dp-h2600dp-port-xxhdpi")
+class LyricsTest {
+    @get:Rule val compose = createComposeRule()
+
+    private val song = MusicTrack(id = "t1", title = "Blue Hour", artist = "Mara Voss", lyrics = "lrc", durationMs = 200_000)
+    private val synced = Lyrics(source = "lrc", synced = true, lines = listOf(LyricLine(0, "The light goes down"), LyricLine(4_000, "over the water"), LyricLine(9_000, ""), LyricLine(15_000, "and we stay")))
+
+    // ---- the rules by themselves
+
+    @Test fun theLineBeingSungIsTheLastThatHasStarted() {
+        val lines = synced.lines
+        assertEquals(-1, lyricIndexAt(lines, -1))
+        assertEquals(0, lyricIndexAt(lines, 0))
+        assertEquals(0, lyricIndexAt(lines, 3_999))
+        assertEquals(1, lyricIndexAt(lines, 4_000))
+        assertEquals(3, lyricIndexAt(lines, 99_000))
+        assertEquals(-1, lyricIndexAt(emptyList(), 5_000))
+        assertEquals("before the first line of a song whose words start late", -1, lyricIndexAt(listOf(LyricLine(12_000, "late")), 11_000))
+    }
+
+    @Test fun aLineLightsUpAMomentBeforeItIsSungAndUntimedWordsLightNone() {
+        assertEquals("the eye reads ahead of the ear", 1, litLine(synced, 3_750))
+        assertEquals(0, litLine(synced, 3_749))
+        assertEquals(-1, litLine(synced.copy(synced = false), 20_000))
+    }
+
+    @Test fun theViewIsLeftWhereAHandPutItForAWhile() {
+        assertTrue(lyricsFollow(now = 10_000, handsOffUntil = 0))
+        assertFalse(lyricsFollow(now = 10_000, handsOffUntil = 10_000 + LYRICS_HANDS_OFF_MS))
+        assertTrue(lyricsFollow(now = 10_000 + LYRICS_HANDS_OFF_MS, handsOffUntil = 10_000 + LYRICS_HANDS_OFF_MS))
+    }
+
+    @Test fun wordsLongerThanAPageCanDrawAreCutAndSaySo() {
+        assertSame("what fits is what was sent", synced, boundedLyrics(synced))
+        val many = Lyrics(lines = List(MAX_LYRIC_LINES + 7) { LyricLine(it * 10L, "la") })
+        assertEquals(MAX_LYRIC_LINES to true, boundedLyrics(many).let { it.lines.size to it.cut })
+        val long = Lyrics(lines = List(3) { LyricLine(0, "x".repeat(MAX_LYRIC_CHARS / 2)) })
+        assertEquals("the line that would go past the most is left out, with all after it", 2 to true, boundedLyrics(long).let { it.lines.size to it.cut })
+    }
+
+    // ---- the page
+
+    private var sought = ArrayList<Long>()
+    private var closed = 0
+
+    private fun page(state: LyricsState, positionMs: Long = 0, track: MusicTrack = song) {
+        compose.mainClock.autoAdvance = false
+        compose.setContent { PhoneTheme { LyricsBody(track, state, positionMs, now = { 1_000_000 }, onSeek = { sought += it }, onClose = { closed++ }) } }
+        compose.mainClock.advanceTimeBy(600)
+    }
+
+    @Test fun timedWordsShowTheLineBeingSungAndAPressOnALineGoesToIt() {
+        page(LyricsState.Ready(synced), positionMs = 4_100)
+        compose.onAllNodes(hasTestTag("lyrics-line")).assertCountEquals(4)
+        compose.onAllNodes(hasTestTag("lyrics-line") and isSelected()).assertCountEquals(1)
+        compose.onNode(hasTestTag("lyrics-line") and isSelected() and hasText("over the water")).assertExists()
+        compose.onNode(hasTestTag("lyrics-line") and hasText("♪")).assertExists() // a line with no words: the music plays
+        compose.onNodeWithText("and we stay").performClick()
+        assertEquals(listOf(15_000L), sought)
+        compose.onNodeWithTag("lyrics-close").performClick()
+        assertEquals(1, closed)
+    }
+
+    @Test fun untimedWordsAreJustTheWordsAndAPressGoesNowhere() {
+        page(LyricsState.Ready(synced.copy(synced = false, source = "txt")), positionMs = 4_100)
+        compose.onAllNodes(hasTestTag("lyrics-line")).assertCountEquals(4)
+        compose.onAllNodes(hasTestTag("lyrics-line") and isSelected()).assertCountEquals(0)
+        compose.onNodeWithText("and we stay").performClick()
+        assertEquals(emptyList<Long>(), sought)
+        compose.onAllNodes(hasTestTag("lyrics-from")).assertCountEquals(0)
+    }
+
+    @Test fun wordsThatAreNotTheSongsOwnSayWhereTheyAreFromAndCutOnesSaySo() {
+        page(LyricsState.Ready(synced.copy(source = "online", cut = true)))
+        compose.onNode(hasTestTag("lyrics-from") and hasText("Lyrics from lrclib.net")).assertExists()
+        compose.onNode(hasTestTag("lyrics-from") and hasText("The lyrics go on: only the start is shown.")).assertExists()
+    }
+
+    @Test fun aSongWithNoWordsSaysSoAndHowItGetsSome() {
+        page(LyricsState.None, track = song.copy(lyrics = null))
+        compose.onNodeWithText("No lyrics for this song").assertExists()
+        compose.onNodeWithText("A file named like the song, ending in .lrc or .txt, beside it in the music folder gives it some.").assertExists()
+        compose.onAllNodes(hasTestTag("lyrics-line")).assertCountEquals(0)
+    }
+
+    @Test fun wordsThatCouldNotBeReadSaySoAndEmptyOnesAreNone() {
+        page(LyricsState.Failed)
+        compose.onNodeWithText("The lyrics could not be read.").assertExists()
+    }
+
+    @Test fun wordsWithNoLineAreNoWords() {
+        page(LyricsState.Ready(Lyrics(source = "lrc", synced = true)))
+        compose.onNodeWithText("No lyrics for this song.").assertExists()
+    }
+
+    // ---- reading them, and the way there from the player
+
+    private fun drawn(ms: Long = 300) {
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        compose.mainClock.advanceTimeBy(ms)
+    }
+
+    @Test fun thePlayerOpensTheWordsOfItsSongAndTheServerIsAskedOnce() {
+        val asked = ArrayList<String>()
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            PhoneTheme { NowPlayingPage(NowPlaying(song, playing = true, index = 0, count = 1), PlayerHands(position = { 4_100 }), lyrics = { id -> asked += id; synced }, onClose = { closed++ }) }
+        }
+        compose.mainClock.advanceTimeBy(200)
+        compose.onAllNodes(hasTestTag("music-lyrics")).assertCountEquals(0)
+        assertEquals("not asked for until they are looked at", emptyList<String>(), asked)
+        compose.onNodeWithTag("now-playing-lyrics").performClick()
+        drawn()
+        drawn()
+        compose.onNode(hasTestTag("lyrics-line") and isSelected() and hasText("over the water")).assertExists()
+        assertEquals(listOf("t1"), asked)
+        compose.onNodeWithTag("lyrics-close").performClick()
+        drawn()
+        compose.onAllNodes(hasTestTag("music-lyrics")).assertCountEquals(0)
+        assertEquals("the player itself was not put away", 0, closed)
+    }
+
+    @Test fun aSongWithNoWordsIsNotAskedAboutAndOneThatFailsSaysSo() {
+        val asked = ArrayList<String>()
+        compose.mainClock.autoAdvance = false
+        compose.setContent { PhoneTheme { LyricsPage(song.copy(id = "t2", lyrics = null), PlayerHands(), read = { asked += it; synced }, onClose = {}) } }
+        compose.mainClock.advanceTimeBy(600)
+        compose.onNodeWithText("No lyrics for this song").assertExists()
+        assertEquals(emptyList<String>(), asked)
+    }
+
+    @Test fun wordsTheServerDidNotSendAreSaidToHaveFailed() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent { PhoneTheme { LyricsPage(song, PlayerHands(), read = { throw IOException("no route") }, onClose = {}) } }
+        drawn(600)
+        drawn()
+        compose.onNodeWithText("The lyrics could not be read.").assertExists()
+    }
+
+    @Test fun aPlayerWithNoWayToReadWordsOffersNone() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent { PhoneTheme { NowPlayingPage(NowPlaying(song, playing = true, index = 0, count = 1), PlayerHands(), onClose = {}) } }
+        compose.mainClock.advanceTimeBy(200)
+        compose.onAllNodes(hasTestTag("now-playing-lyrics")).assertCountEquals(0)
+    }
+}

@@ -78,6 +78,8 @@ class MusicApiTest {
             "/v1/music/tracks/t-full/played" -> 200 to (if (r.body.contains("777")) """{"playCount":13,"counted":true}""" else """{"playCount":13,"counted":false}""")
             "/v1/music/tracks/gone/played" -> 404 to """{"error":"No such song.","code":"not_found"}"""
             "/v1/music/playing" -> 204 to ""
+            "/v1/music/tracks/t-full/lyrics" -> 200 to """{"source":"lrc","synced":true,"lines":[{"ms":0,"text":"The light goes down"},{"ms":4000,"text":"over the water"},{"ms":9000,"text":""}]}"""
+            "/v1/music/tracks/t-bare/lyrics" -> 404 to """{"error":"This song has no lyrics.","code":"not_found"}"""
             "/v1/music/radio" -> if (r.query.contains("artist=gone")) 404 to """{"error":"No such artist.","code":"not_found"}""" else 200 to """{"tracks":[$bare,$whole],"seed":42}"""
             "/v1/music/playlists/pl-1/tracks" -> 200 to """{"id":"pl-1","name":"Late drives","trackCount":4,"durationMs":0,"art":[],"added":[{"entryId":33,"trackId":"t-full"},{"entryId":34,"trackId":"t-bare"}]}"""
             "/v1/music/favorites/track/t-full", "/v1/music/favorites/album/al-1" -> 204 to ""
@@ -240,6 +242,13 @@ class MusicApiTest {
         runBlocking { music.radio(RadioOf("track", "t-full"), limit = 20) }
         assertEquals("track=t-full&limit=20", asked("/v1/music/radio").last())
         assertEquals(404, (runCatching { runBlocking { music.radio(RadioOf("artist", "gone")) } }.exceptionOrNull() as ApiException).code)
+    }
+
+    @Test fun aSongsWordsComeWithWhenEachLineStarts() {
+        val words = runBlocking { music.lyrics("t-full") }
+        assertEquals(listOf<Any?>("lrc", true, false), listOf(words.source, words.synced, words.cut))
+        assertEquals(listOf(0L to "The light goes down", 4000L to "over the water", 9000L to ""), words.lines.map { it.ms to it.text })
+        assertEquals("a song that has none is a refusal the caller can tell", 404, (runCatching { runBlocking { music.lyrics("t-bare") } }.exceptionOrNull() as ApiException).code)
     }
 
     @Test fun aHeartIsGivenWithAPostAndTakenBackWithADelete() {

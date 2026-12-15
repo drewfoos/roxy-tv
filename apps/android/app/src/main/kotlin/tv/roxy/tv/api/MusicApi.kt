@@ -110,6 +110,12 @@ class MusicApi(private val api: RoxyApi) : MusicActions {
 
     private fun ids(list: List<String>) = kotlinx.serialization.json.JsonArray(list.map { kotlinx.serialization.json.JsonPrimitive(it) })
 
+    /**
+     * A song's words: `lines`, each with when it starts when they are `synced`. 404 (an
+     * ApiException) when the song has none. No longer than a page can draw ([boundedLyrics]).
+     */
+    suspend fun lyrics(id: String): Lyrics = boundedLyrics(api.read("/v1/music/tracks/" + id.inPath() + "/lyrics", Lyrics.serializer()))
+
     /** A radio: songs that go with one song, album or artist, picked by the server (docs/api/music.md, "Radio"). Not the same list every time. */
     override suspend fun radio(of: RadioOf, limit: Int): List<MusicTrack> =
         told({ api.read("/v1/music/radio" + query(of.kind to of.id, "limit" to limit), RadioAnswer.serializer()) }, tracks = { it.tracks }).tracks
@@ -235,6 +241,37 @@ data class TracksQuery(
     val limit: Int? = null, val offset: Int? = null,
 ) {
     fun asQuery(): String = query("sort" to sort, "dir" to dir, "seed" to seed, "q" to q, "artist" to artist, "album" to album, "genre" to genre, "favorite" to favorite, "played" to played, "ids" to ids, "limit" to limit, "offset" to offset)
+}
+
+/** A line of a song's words; [ms]: when it starts, for words that are timed (0 for those that are not). */
+@Serializable
+data class LyricLine(val ms: Long = 0, val text: String = "")
+
+/**
+ * A song's words. [synced]: each line says when it starts. [source]: `lrc`, `txt`,
+ * `embedded`, or `online` (found online: not the song's own). [cut]: something was left
+ * out here ([boundedLyrics]).
+ */
+@Serializable
+data class Lyrics(val source: String = "", val synced: Boolean = false, val lines: List<LyricLine> = emptyList(), @kotlinx.serialization.Transient val cut: Boolean = false)
+
+/** The most lines of a song's words that are drawn, and the most text (the server's own limits). */
+const val MAX_LYRIC_LINES = 5000
+const val MAX_LYRIC_CHARS = 256 * 1024
+
+/**
+ * Words no longer than a page can draw: every line is drawn, and redrawn as the song plays.
+ * The server bounds what it sends; this holds whatever answers (an older server did not).
+ */
+fun boundedLyrics(l: Lyrics): Lyrics {
+    val lines = ArrayList<LyricLine>()
+    var chars = 0
+    for (line in l.lines) {
+        if (lines.size >= MAX_LYRIC_LINES || chars + line.text.length > MAX_LYRIC_CHARS) break
+        chars += line.text.length
+        lines += line
+    }
+    return if (lines.size == l.lines.size) l else l.copy(lines = lines, cut = true)
 }
 
 /** What a radio is made of: a song, an album or an artist ([kind]: track, album, artist). */

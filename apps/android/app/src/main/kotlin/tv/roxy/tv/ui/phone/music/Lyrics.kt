@@ -1,0 +1,186 @@
+package tv.roxy.tv.ui.phone.music
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
+import tv.roxy.tv.api.LyricLine
+import tv.roxy.tv.api.Lyrics
+import tv.roxy.tv.api.MusicTrack
+
+/*
+ * A song's words, as the web shows them (apps/web/src/music/MusicBar.tsx, "LyricsView").
+ * Synced lyrics follow the song: the line being sung is bright and kept in the middle, and
+ * a press on a line goes to it. Scrolling by hand is left alone for a few seconds before
+ * the view follows the song again.
+ */
+
+/** A line lights up this long before it is sung, as the eye reads ahead of the ear. */
+const val LYRICS_AHEAD_MS = 250L
+
+/** After a scroll by hand the view stays where it was put for this long before it follows the song again. */
+const val LYRICS_HANDS_OFF_MS = 4_000L
+
+/** The line of synced lyrics being sung at [ms]: the last one that has started (-1 before the first). */
+fun lyricIndexAt(lines: List<LyricLine>, ms: Long): Int {
+    var lo = 0
+    var hi = lines.lastIndex
+    var at = -1
+    while (lo <= hi) {
+        val mid = (lo + hi) ushr 1
+        if (lines[mid].ms <= ms) {
+            at = mid
+            lo = mid + 1
+        } else hi = mid - 1
+    }
+    return at
+}
+
+/** Which line is lit for a song at [positionMs]: none for words that are not timed. */
+fun litLine(lyrics: Lyrics, positionMs: Long): Int = if (lyrics.synced) lyricIndexAt(lyrics.lines, positionMs + LYRICS_AHEAD_MS) else -1
+
+/** Whether the view follows the song now, or is left where a hand put it ([handsOffUntil]: until when). */
+fun lyricsFollow(now: Long, handsOffUntil: Long): Boolean = now >= handsOffUntil
+
+/** A song's words, as far as they are read. */
+sealed interface LyricsState {
+    /** The song has none (the library says so; nothing is asked). */
+    data object None : LyricsState
+    data object Reading : LyricsState
+    data object Failed : LyricsState
+    data class Ready(val lyrics: Lyrics) : LyricsState
+}
+
+/** The lyrics of the song in the player, as a page over the now-playing page. [read] asks the server for a song's words. */
+@Composable
+fun LyricsPage(track: MusicTrack, hands: PlayerHands, read: suspend (id: String) -> Lyrics, onClose: () -> Unit) {
+    var state by remember(track.id) { mutableStateOf<LyricsState>(if (track.lyrics == null) LyricsState.None else LyricsState.Reading) }
+    LaunchedEffect(track.id) {
+        if (track.lyrics == null) return@LaunchedEffect
+        state = try {
+            LyricsState.Ready(read(track.id))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LyricsState.Failed
+        }
+    }
+    var position by remember(track.id) { mutableLongStateOf(hands.position()) }
+    LaunchedEffect(track.id) {
+        while (true) {
+            position = hands.position()
+            kotlinx.coroutines.delay(250)
+        }
+    }
+    LyricsBody(track, state, position, onSeek = hands.seekTo, onClose = onClose)
+}
+
+@Composable
+internal fun LyricsBody(track: MusicTrack, state: LyricsState, positionMs: Long, now: () -> Long = System::currentTimeMillis, onSeek: (Long) -> Unit = {}, onClose: () -> Unit = {}) {
+    val look = LocalMusicLook.current
+    Column(modifier = Modifier.fillMaxSize().background(look.page).statusBarsPadding().navigationBarsPadding().testTag("music-lyrics")) {
+        Row(modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 16.dp, top = 6.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClose).semantics { contentDescription = "Back to the player" }.testTag("lyrics-close"),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = look.text, modifier = Modifier.size(26.dp)) }
+            Column(modifier = Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                Text(track.title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(track.artist, fontSize = 12.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        when (state) {
+            LyricsState.None -> Said("No lyrics for this song", "A file named like the song, ending in .lrc or .txt, beside it in the music folder gives it some.")
+            LyricsState.Reading -> Box(modifier = Modifier.fillMaxSize().testTag("lyrics-reading"))
+            LyricsState.Failed -> Said("The lyrics could not be read.", null)
+            is LyricsState.Ready -> if (state.lyrics.lines.isEmpty()) Said("No lyrics for this song.", null) else Lines(track.id, state.lyrics, positionMs, now, onSeek)
+        }
+    }
+}
+
+@Composable
+private fun Said(title: String, more: String?) {
+    val look = LocalMusicLook.current
+    Column(modifier = Modifier.fillMaxSize().padding(36.dp).testTag("lyrics-none"), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center) {
+        Text(title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = look.text, textAlign = TextAlign.Center)
+        if (more != null) Text(more, fontSize = 13.sp, lineHeight = 18.sp, color = look.soft, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
+    }
+}
+
+@Composable
+private fun Lines(songId: String, lyrics: Lyrics, positionMs: Long, now: () -> Long, onSeek: (Long) -> Unit) {
+    val look = LocalMusicLook.current
+    val list = rememberLazyListState()
+    val lit = litLine(lyrics, positionMs)
+    // Left alone for a while after a scroll by hand.
+    var handsOffUntil by remember(songId) { mutableLongStateOf(0L) }
+    LaunchedEffect(list) {
+        list.interactionSource.interactions.collect { if (it is DragInteraction.Start) handsOffUntil = now() + LYRICS_HANDS_OFF_MS }
+    }
+    // The line being sung is kept in the middle. (The list's own scroll, to the line: nothing else on the page moves.)
+    val half = with(LocalDensity.current) { 22.dp.toPx() }.toInt()
+    LaunchedEffect(lit) {
+        if (lit < 0 || !lyricsFollow(now(), handsOffUntil)) return@LaunchedEffect
+        list.animateScrollToItem(lit, scrollOffset = -(list.layoutInfo.viewportSize.height / 2 - half).coerceAtLeast(0))
+    }
+    LazyColumn(state = list, modifier = Modifier.fillMaxSize().testTag("lyrics-lines"), contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 40.dp)) {
+        items(lyrics.lines.size, key = { it }, contentType = { "line" }) { i ->
+            val line = lyrics.lines[i]
+            val on = i == lit
+            if (lyrics.synced) Text(
+                line.text.ifEmpty { "♪" }, fontSize = 20.sp, lineHeight = 27.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, color = if (on) look.text else look.soft,
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { onSeek(line.ms) }.semantics { selected = on }.padding(vertical = 8.dp, horizontal = 4.dp).testTag("lyrics-line"),
+            ) else Text(
+                line.text.ifEmpty { " " }, fontSize = 17.sp, lineHeight = 25.sp, color = look.text,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp, horizontal = 4.dp).testTag("lyrics-line"),
+            )
+        }
+        if (lyrics.cut) item(key = "cut") { From("The lyrics go on: only the start is shown.") }
+        // Not the song's own: said, with where they are from.
+        if (lyrics.source == "online") item(key = "from") { From("Lyrics from lrclib.net") }
+    }
+}
+
+@Composable
+private fun From(text: String) {
+    Text(text, fontSize = 12.sp, color = LocalMusicLook.current.soft, modifier = Modifier.fillMaxWidth().padding(top = 18.dp, start = 4.dp).testTag("lyrics-from"))
+}
