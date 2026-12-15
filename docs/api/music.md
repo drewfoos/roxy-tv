@@ -93,6 +93,7 @@ signed-in user; plays, favourites and playlists belong to the profile named by
 | `disc`, `track`, `year` | absent when unknown |
 | `genres` | the genres the file's tag names, as it spells them (`"Pop, Dance; Disco"` is three); absent when it names none |
 | `durationMs`, `size` | |
+| `rev` | which file the song is, as a name to compare: it changes when the file behind the song is another one or was written anew (its size or the time it was written is another), and at no other time. A song that was measured, had lyrics found or was listened to keeps it. **A client that keeps a copy of a song's file compares `rev` and nothing else** to know whether its copy is still a copy of the library's file; it is not to be taken apart. |
 | `container`, `codec`, `bitrate` (bits/s), `sampleRate`, `bitDepth`, `channels`, `lossless` | how the file is encoded |
 | `art` | hash of the picture to show (the file's own, else its album's); absent for none |
 | `lyrics` | `"lrc"`, `"txt"`, `"embedded"` or `"online"` (found online, the song having none of its own); absent when there are none |
