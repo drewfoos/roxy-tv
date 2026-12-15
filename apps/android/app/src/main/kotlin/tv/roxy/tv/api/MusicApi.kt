@@ -110,6 +110,21 @@ class MusicApi(private val api: RoxyApi) : MusicActions {
 
     private fun ids(list: List<String>) = kotlinx.serialization.json.JsonArray(list.map { kotlinx.serialization.json.JsonPrimitive(it) })
 
+    override suspend fun renamePlaylist(id: String, name: String): MusicPlaylist =
+        api.send("PATCH", "/v1/music/playlists/" + id.inPath(), kotlinx.serialization.json.buildJsonObject { put("name", kotlinx.serialization.json.JsonPrimitive(name)) }.toString(), MusicPlaylist.serializer())!!
+
+    /** Deletes a playlist. Its songs stay in the library. */
+    override suspend fun deletePlaylist(id: String) {
+        api.send<Unit>("DELETE", "/v1/music/playlists/" + id.inPath(), null, null)
+    }
+
+    /** Takes entries out of a playlist, each by its own id ([MusicTrack.entryId]): a song that is in it twice has two. */
+    override suspend fun removeFromPlaylist(id: String, entryIds: List<Long>): MusicPlaylist =
+        api.send(
+            "POST", "/v1/music/playlists/" + id.inPath() + "/remove",
+            kotlinx.serialization.json.buildJsonObject { put("entryIds", kotlinx.serialization.json.JsonArray(entryIds.map { kotlinx.serialization.json.JsonPrimitive(it) })) }.toString(), MusicPlaylist.serializer(),
+        )!!
+
     /**
      * A song's words: `lines`, each with when it starts when they are `synced`. 404 (an
      * ApiException) when the song has none. No longer than a page can draw ([boundedLyrics]).
@@ -288,6 +303,9 @@ interface MusicActions {
     suspend fun playlists(): List<MusicPlaylist>
     suspend fun createPlaylist(name: String, trackIds: List<String> = emptyList()): MusicPlaylist
     suspend fun addToPlaylist(id: String, trackIds: List<String>): MusicPlaylist
+    suspend fun renamePlaylist(id: String, name: String): MusicPlaylist
+    suspend fun deletePlaylist(id: String)
+    suspend fun removeFromPlaylist(id: String, entryIds: List<Long>): MusicPlaylist
     suspend fun radio(of: RadioOf, limit: Int = RADIO_LENGTH): List<MusicTrack>
 }
 

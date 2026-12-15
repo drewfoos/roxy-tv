@@ -1,6 +1,7 @@
 package tv.roxy.tv.ui.phone.music
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,7 +15,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -77,9 +80,22 @@ fun MusicPlaylistsPage(bottomInset: Dp, onOpenPlaylist: (MusicPlaylist) -> Unit,
     MusicPlaylistsBody(state, bottomInset, onRetry = { vm.load() }, onOpenPlaylist, onOpenLiked)
 }
 
+/** The first row under the liked songs: makes a playlist (its name is asked for). */
+@Composable
+private fun NewPlaylistCard(onClick: () -> Unit) {
+    val look = LocalMusicLook.current
+    Row(modifier = Modifier.fillMaxWidth().tile(onClick).cardShape(look).padding(10.dp).testTag("playlist-new"), verticalAlignment = Alignment.CenterVertically) {
+        Box(modifier = Modifier.size(54.dp).clip(MusicShape.smallCover).background(look.pill), contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.Add, contentDescription = null, tint = look.accent, modifier = Modifier.size(26.dp))
+        }
+        Text("New playlist", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = look.text, modifier = Modifier.padding(horizontal = 14.dp))
+    }
+}
+
 @Composable
 internal fun MusicPlaylistsBody(state: Read<PlaylistsData>, bottomInset: Dp, onRetry: () -> Unit = {}, onOpenPlaylist: (MusicPlaylist) -> Unit = {}, onOpenLiked: () -> Unit = {}) {
     val look = LocalMusicLook.current
+    val menus = LocalMenus.current
     MusicPage {
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
             TabHeader("Playlists", cast = false)
@@ -92,12 +108,13 @@ internal fun MusicPlaylistsBody(state: Read<PlaylistsData>, bottomInset: Dp, onR
                     item(key = "liked") {
                         ListCard("Liked songs", plural(state.value.liked, "song"), onClick = onOpenLiked, modifier = Modifier.testTag("playlist-liked")) { LikedCover(it) }
                     }
+                    if (menus != null) item(key = "new") { NewPlaylistCard { menus.newPlaylist(changed = onRetry) } }
                     items(state.value.playlists, key = { it.id }) { p ->
                         ListCard(p.name, listOf(plural(p.trackCount, "song"), longDuration(p.durationMs)).joinToString("  ·  "), onClick = { onOpenPlaylist(p) }) { Collage(p.art, p.name, it, shape = MusicShape.smallCover) }
                     }
                     if (state.value.playlists.isEmpty()) item(key = "none") {
                         Text(
-                            "No playlists yet. A playlist made in Roxy on the web shows up here.",
+                            "No playlists yet. Make one here, or from a song's menu.",
                             fontSize = 14.sp, lineHeight = 20.sp, color = look.soft, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 36.dp),
                         )
                     }
@@ -160,14 +177,32 @@ fun MusicPlaylistPage(playlistId: String, bottomInset: Dp, onBack: () -> Unit) {
 @Composable
 internal fun MusicPlaylistBody(state: Read<PlaylistDetail>, bottomInset: Dp, onBack: () -> Unit = {}, onRetry: () -> Unit = {}) {
     val look = LocalMusicLook.current
+    val menus = LocalMenus.current
     ReadPage(state, onBack, onRetry, skeleton = { PageSkeleton() }) { d ->
         val from = remember(d.playlist.id) { PlayedFrom.playlist(d.playlist.id) }
-        val marked = rememberMarked(d.tracks, from)
+        // A song taken out is gone from the page at once, before the server has said so (and back if it says no).
+        var takenOut by remember(d) { mutableStateOf(setOf<Long>()) }
+        val tracks = remember(d, takenOut) { d.tracks.filter { it.entryId == null || it.entryId !in takenOut } }
+        val marked = rememberMarked(tracks, from)
         LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-playlist"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
-            item(key = "head") { ListHead(d.playlist.name, holds(d.tracks)) { Collage(d.playlist.art, d.playlist.name, it, shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp)) } }
-            item(key = "play") { PlayButtons(d.tracks, from) { PageMore(d.playlist.name, null, from, d.tracks) } }
-            songs(d.tracks, from, marked) { i, _ -> (i + 1).toString() }
-            if (d.tracks.isEmpty()) item(key = "none") {
+            item(key = "head") { ListHead(d.playlist.name, holds(tracks)) { Collage(d.playlist.art, d.playlist.name, it, shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp)) } }
+            item(key = "play") { PlayButtons(tracks, from) { PageMore(d.playlist.name, null, from, tracks) } }
+            // A playlist's own things to do are there with no song in it too.
+            if (menus != null) item(key = "own") {
+                Row(modifier = Modifier.fillMaxWidth().padding(start = PhonePad, end = PhonePad, bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    menus.playlistOwn(d.playlist, changed = onRetry, gone = onBack).forEach { e ->
+                        Text(
+                            e.label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (e.danger) look.accent else look.text,
+                            modifier = Modifier.clip(CircleShape).background(look.pill).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = e.onSelect).padding(horizontal = 16.dp, vertical = 9.dp).testTag("playlist-" + e.label.lowercase()),
+                        )
+                    }
+                }
+            }
+            songs(
+                tracks, from, marked,
+                extra = { _, t -> t.entryId?.let { id -> menus?.takeOut(d.playlist.id, id, removed = { takenOut = takenOut + id }, back = { takenOut = takenOut - id }, changed = onRetry) }?.let(::listOf) ?: emptyList() },
+            ) { i, _ -> (i + 1).toString() }
+            if (tracks.isEmpty()) item(key = "none") {
                 Text("Nothing in this playlist yet.", fontSize = 14.sp, color = look.soft, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(32.dp))
             }
         }

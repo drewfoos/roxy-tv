@@ -10,6 +10,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.foundation.layout.height
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -82,6 +83,20 @@ class MenusTest {
         override suspend fun addToPlaylist(id: String, trackIds: List<String>): MusicPlaylist {
             if ("add" in fails) throw IOException("no route")
             did += "add " + trackIds.joinToString("") + " to $id"
+            return MusicPlaylist(id = id, name = "Late drives")
+        }
+        override suspend fun renamePlaylist(id: String, name: String): MusicPlaylist {
+            if ("rename" in fails) throw ApiException(400, "A playlist needs a name.", null)
+            did += "rename $id to $name"
+            return MusicPlaylist(id = id, name = name)
+        }
+        override suspend fun deletePlaylist(id: String) {
+            if ("delete" in fails) throw IOException("no route")
+            did += "delete $id"
+        }
+        override suspend fun removeFromPlaylist(id: String, entryIds: List<Long>): MusicPlaylist {
+            if ("remove" in fails) throw IOException("no route")
+            did += "remove " + entryIds.joinToString(",") + " from $id"
             return MusicPlaylist(id = id, name = "Late drives")
         }
         override suspend fun radio(of: RadioOf, limit: Int): List<MusicTrack> {
@@ -169,6 +184,151 @@ class MenusTest {
         assertEquals(listOf("New playlist", "Create", ""), listOf(ask!!.title, ask.action, ask.initial))
         kotlinx.coroutines.runBlocking { ask.submit("Morning walks") }
         assertEquals(listOf("create Morning walks with a") to "Added 1 song to Morning walks", did.toList() to said())
+    }
+
+    // ---- a playlist's own: renamed, deleted, a song taken out, made on its tab, the queue saved as one
+
+    private val drives = MusicPlaylist(id = "pl2", name = "Late drives", trackCount = 2)
+
+    @Test fun aPlaylistIsRenamedThroughTheWindowThatAsksForANameWithItsOwnInIt() {
+        val own = menus.playlistOwn(drives, changed = { did += "read again" }, gone = { did += "gone" })
+        assertEquals(listOf("Rename", "Delete"), own.map { it.label })
+        own.first().onSelect()
+        assertEquals(listOf("Rename the playlist", "Rename", "Late drives"), names.ask!!.let { listOf(it.title, it.action, it.initial) })
+        kotlinx.coroutines.runBlocking { names.ask!!.submit("Night drives") }
+        assertEquals(listOf("rename pl2 to Night drives", "read again"), did)
+    }
+
+    @Test fun deletingAPlaylistAsksOnceMoreAndKeepItKeepsIt() {
+        val own = menus.playlistOwn(drives, changed = { did += "read again" }, gone = { did += "gone" })
+        own.last().onSelect()
+        val sure = sheet.ask!!
+        assertEquals(listOf("Delete Late drives?", "Its songs stay in the library."), listOf(sure.title, sure.subtitle))
+        assertEquals("the one that keeps lies last, where Delete lay under the finger", listOf("Delete it for good", "Keep it"), sure.labels())
+        assertEquals(listOf(true, false), sure.entries.map { it.danger })
+        assertEquals("nothing is deleted by asking", emptyList<String>(), did)
+        sure.choose("Keep it")
+        assertEquals(emptyList<String>(), did)
+        sure.choose("Delete it for good")
+        assertEquals("deleted, its page is left", listOf("delete pl2", "gone"), did)
+    }
+
+    @Test fun aPlaylistThatCouldNotBeDeletedIsStillThereAndThatIsSaid() {
+        fails = setOf("delete")
+        menus.playlistOwn(drives, changed = {}, gone = { did += "gone" }).last().onSelect()
+        sheet.ask!!.choose("Delete it for good")
+        assertEquals(emptyList<String>() to "The playlist could not be deleted", did.toList() to said())
+    }
+
+    @Test fun aSongTakenOutOfAPlaylistIsGoneAtOnceAndBackIfTheServerSaysNo() {
+        val steps = ArrayList<String>()
+        val out = menus.takeOut("pl2", 32, removed = { steps += "gone from the page" }, back = { steps += "back" }, changed = { steps += "read again" })
+        assertEquals("Remove from this playlist" to true, out.label to out.danger)
+        out.onSelect()
+        assertEquals(listOf("gone from the page", "read again") to listOf("remove 32 from pl2"), steps.toList() to did.toList())
+        steps.clear()
+        fails = setOf("remove")
+        out.onSelect()
+        assertEquals(listOf("gone from the page", "back") to "That change was not saved", steps.toList() to said())
+    }
+
+    @Test fun aNewPlaylistIsMadeEmptyFromThePlaylistsTabAndTheQueueIsSavedAsOne() {
+        menus.newPlaylist(changed = { did += "read again" })
+        assertEquals(listOf("New playlist", "Create"), names.ask!!.let { listOf(it.title, it.action) })
+        kotlinx.coroutines.runBlocking { names.ask!!.submit("Mornings") }
+        assertEquals(listOf("create Mornings with ", "read again") to "Made Mornings", did.toList() to said())
+        did.clear()
+        names.close()
+        menus.saveQueue(three)
+        assertEquals(listOf("Save the queue as a playlist", "Save"), names.ask!!.let { listOf(it.title, it.action) })
+        kotlinx.coroutines.runBlocking { names.ask!!.submit("Tonight") }
+        assertEquals(listOf("create Tonight with abc") to "Saved as Tonight", did.toList() to said())
+        names.close()
+        menus.saveQueue(emptyList())
+        assertNull("an empty queue is nothing to save", names.ask)
+    }
+
+    @Test fun whatTakesSomethingAwayIsNotPressedByThePressThatOpenedTheSheet() {
+        assertEquals(listOf(false, false, true), listOf(0L, SHEET_ARMS_AFTER_MS - 1, SHEET_ARMS_AFTER_MS).map { pressCounts(second = true, sinceShownMs = it) })
+        assertEquals("anything else is pressed at once", true, pressCounts(second = false, sinceShownMs = 0))
+        // The question a playlist's Delete asks is such a second press; a row's "Remove" is asked once and is not.
+        menus.playlistOwn(drives, changed = {}, gone = {}).last().onSelect()
+        assertEquals(listOf(true, false), sheet.ask!!.entries.map { it.second })
+        assertEquals(false, menus.takeOut("pl2", 1, {}, {}, {}).second)
+        var clock = 1_000L
+        compose.mainClock.autoAdvance = false
+        sheet.show(SheetAsk("Delete Late drives?", null, listOf(SheetEntry("Delete it for good", danger = true, second = true) { did += "deleted" }, SheetEntry("Keep it") { did += "kept" })))
+        compose.setContent { PhoneTheme { SheetLayer(sheet, now = { clock }) } }
+        compose.mainClock.advanceTimeBy(100)
+        clock += 200 // the second press of a double press
+        compose.onNode(hasText("Delete it for good")).performClick()
+        assertEquals("a double press deleted", emptyList<String>(), did)
+        assertNotNull("and the question is still there", sheet.ask)
+        clock += SHEET_ARMS_AFTER_MS
+        compose.onNode(hasText("Delete it for good")).performClick()
+        assertEquals(listOf("deleted"), did)
+    }
+
+    private fun playlistPage(songs: List<MusicTrack>, left: ArrayList<String> = ArrayList()) {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            CompositionLocalProvider(LocalMenus provides menus, LocalPlayer provides hands) {
+                PhoneTheme { MusicPlaylistBody(Read.Ready(tv.roxy.tv.api.PlaylistDetail(drives, songs)), bottomInset = 0.dp, onBack = { left += "left" }, onRetry = { did += "read again" }) }
+            }
+        }
+        compose.mainClock.advanceTimeBy(200)
+    }
+
+    @Test fun aPlaylistsRowTakesItsSongOutAndTheRowGoesAtOnce() {
+        playlistPage(listOf(song("a").copy(entryId = 31), song("b").copy(entryId = 32)))
+        compose.onNode(hasTestTag("song-more") and hasContentDescription("More for Song b")).performClick()
+        assertEquals("Remove from this playlist", sheet.ask!!.labels().last())
+        sheet.ask!!.choose("Remove from this playlist")
+        drawn()
+        compose.onAllNodes(hasTestTag("song-more")).assertCountEquals(1)
+        compose.onAllNodes(hasText("Song b")).assertCountEquals(0)
+        assertEquals(listOf("remove 32 from pl2", "read again"), did)
+    }
+
+    @Test fun aSongThatCouldNotBeTakenOutIsBackOnThePage() {
+        fails = setOf("remove")
+        playlistPage(listOf(song("a").copy(entryId = 31), song("b").copy(entryId = 32)))
+        compose.onNode(hasTestTag("song-more") and hasContentDescription("More for Song b")).performClick()
+        sheet.ask!!.choose("Remove from this playlist")
+        drawn()
+        compose.onAllNodes(hasTestTag("song-more")).assertCountEquals(2)
+        assertEquals("That change was not saved", said())
+    }
+
+    @Test fun aPlaylistWithNoSongCanStillBeRenamedAndDeletedFromItsPage() {
+        val left = ArrayList<String>()
+        playlistPage(emptyList(), left)
+        compose.onNodeWithTag("playlist-rename").performClick()
+        assertEquals("Late drives", names.ask?.initial)
+        compose.onNodeWithTag("playlist-delete").performClick()
+        sheet.ask!!.choose("Delete it for good")
+        assertEquals(listOf("delete pl2") to listOf("left"), did.toList() to left.toList())
+    }
+
+    @Test fun thePlaylistsTabMakesANewOneAndTheQueuesHeadSavesTheQueue() {
+        compose.mainClock.autoAdvance = false
+        val queue = PlayQueue.start(three, 0)
+        compose.setContent {
+            CompositionLocalProvider(LocalMenus provides menus) {
+                PhoneTheme {
+                    androidx.compose.foundation.layout.Column {
+                        androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.height(900.dp)) { MusicPlaylistsBody(Read.Ready(PlaylistsData(liked = 0, playlists = emptyList())), bottomInset = 0.dp, onRetry = { did += "read again" }) }
+                        androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.height(900.dp)) { QueuePage(queue, NowPlaying(three[0], index = 0, count = 3), hands, onClose = {}) }
+                    }
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(200)
+        compose.onNodeWithTag("playlist-new").performClick()
+        assertEquals("New playlist", names.ask?.title)
+        names.close()
+        compose.onNodeWithTag("queue-save").performClick()
+        assertEquals("Save the queue as a playlist", names.ask?.title)
     }
 
     // ---- the menu of a thing made of songs

@@ -167,9 +167,14 @@ internal fun PageSkeleton(round: Boolean = false) {
  * songs are, when they are one thing. [lead]: what stands before a song's cover (its
  * number on the album).
  */
-internal fun LazyListScope.songs(tracks: List<MusicTrack>, from: PlayedFrom? = null, marked: Int = -1, lead: (Int, MusicTrack) -> String? = { _, _ -> null }) {
+internal fun LazyListScope.songs(
+    tracks: List<MusicTrack>, from: PlayedFrom? = null, marked: Int = -1,
+    /** What this place adds to a song's menu (a playlist: "Remove from this playlist"). */
+    extra: (Int, MusicTrack) -> List<SheetEntry> = { _, _ -> emptyList() },
+    lead: (Int, MusicTrack) -> String? = { _, _ -> null },
+) {
     items(tracks.size, key = { "s" + (tracks[it].entryId ?: tracks[it].id) + ":" + it }, contentType = { "song" }) { i ->
-        SongRow(tracks, i, marked, from, lead(i, tracks[i]), Modifier.padding(start = PhonePad, end = PhonePad, bottom = 8.dp))
+        SongRow(tracks, i, marked, from, lead(i, tracks[i]), Modifier.padding(start = PhonePad, end = PhonePad, bottom = 8.dp), extra(i, tracks[i]))
     }
 }
 

@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
@@ -112,6 +113,12 @@ fun QueuePage(queue: PlayQueue, now: NowPlaying, hands: PlayerHands, onClose: ()
                 Text("Queue", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = look.text)
                 Text(queueSays(queue), fontSize = 12.sp, color = look.soft, modifier = Modifier.testTag("queue-says"))
             }
+            // The queue as a playlist of its own (its name is asked for).
+            if (menus != null) Box(
+                modifier = Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button) { menus.saveQueue(latest.entries.map { it.track }) }
+                    .semantics { contentDescription = "Save the queue as a playlist" }.testTag("queue-save"),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null, tint = look.text, modifier = Modifier.size(22.dp)) }
             Text(
                 "Clear", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = look.accent,
                 modifier = Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = hands.clear).padding(horizontal = 14.dp, vertical = 8.dp).testTag("queue-clear"),
