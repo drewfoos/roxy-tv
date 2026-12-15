@@ -141,19 +141,19 @@ class MusicHomeViewModel(private val music: MusicApi, private val seed: Long = R
  * most. Pull down to read it again.
  */
 @Composable
-fun MusicHomePage(bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit = {}, onOpenArtist: (MusicArtist) -> Unit = {}) {
+fun MusicHomePage(bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit = {}, onOpenArtist: (MusicArtist) -> Unit = {}, onOpenPlaylist: (MusicPlaylist) -> Unit = {}) {
     val app = RoxyApp.get(LocalContext.current)
     val vm: MusicHomeViewModel = viewModel { MusicHomeViewModel(app.api.music) }
     val state by vm.state.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
     OnServerBack { vm.load() }
-    MusicHomeBody(state, bottomInset, onRetry = { vm.load() }, onPull = { vm.load(pulled = true) }, onOpenAlbum = onOpenAlbum, onOpenArtist = onOpenArtist)
+    MusicHomeBody(state, bottomInset, onRetry = { vm.load() }, onPull = { vm.load(pulled = true) }, onOpenAlbum = onOpenAlbum, onOpenArtist = onOpenArtist, onOpenPlaylist = onOpenPlaylist)
 }
 
 /** The page for a [state], with nothing read by itself (the page above reads; a test or a drawing hands a state in). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun MusicHomeBody(state: MusicHomeState, bottomInset: Dp, onRetry: () -> Unit = {}, onPull: () -> Unit = {}, onOpenAlbum: (MusicAlbum) -> Unit = {}, onOpenArtist: (MusicArtist) -> Unit = {}) {
+internal fun MusicHomeBody(state: MusicHomeState, bottomInset: Dp, onRetry: () -> Unit = {}, onPull: () -> Unit = {}, onOpenAlbum: (MusicAlbum) -> Unit = {}, onOpenArtist: (MusicArtist) -> Unit = {}, onOpenPlaylist: (MusicPlaylist) -> Unit = {}) {
     MusicPage {
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
             // The hat and the side's name, as every tab of the shows has its own.
@@ -164,7 +164,7 @@ internal fun MusicHomeBody(state: MusicHomeState, bottomInset: Dp, onRetry: () -
                 is MusicHomeState.Ready ->
                     PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = onPull, modifier = Modifier.fillMaxSize()) {
                         if (state.data.home.counts.tracks == 0) NoMusicYet(scanning = state.data.home.scanning, bottomInset = bottomInset)
-                        else MusicHomeRows(state.data, bottomInset, onOpenAlbum, onOpenArtist)
+                        else MusicHomeRows(state.data, bottomInset, onOpenAlbum, onOpenArtist, onOpenPlaylist)
                     }
             }
         }
@@ -176,7 +176,7 @@ internal fun MusicHomeBody(state: MusicHomeState, bottomInset: Dp, onRetry: () -
 private fun tileWidth(): Dp = (LocalConfiguration.current.screenWidthDp.dp - PhonePad - 12.dp * 2) / 2.5f
 
 @Composable
-private fun MusicHomeRows(d: MusicHomeData, bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit, onOpenArtist: (MusicArtist) -> Unit) {
+private fun MusicHomeRows(d: MusicHomeData, bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit, onOpenArtist: (MusicArtist) -> Unit, onOpenPlaylist: (MusicPlaylist) -> Unit) {
     val look = LocalMusicLook.current
     val width = tileWidth()
     // A song played three times in a row is one tile.
@@ -208,7 +208,7 @@ private fun MusicHomeRows(d: MusicHomeData, bottomInset: Dp, onOpenAlbum: (Music
         if (d.playlists.isNotEmpty()) item(key = "playlists") {
             TileRow("Your playlists", Icons.AutoMirrored.Outlined.QueueMusic) {
                 items(d.playlists, key = { it.id }) { p ->
-                    SquareTile(p.name, plural(p.trackCount, "song"), width) { Collage(p.art, p.name, it) }
+                    SquareTile(p.name, plural(p.trackCount, "song"), width, onClick = { onOpenPlaylist(p) }) { Collage(p.art, p.name, it) }
                 }
             }
         }

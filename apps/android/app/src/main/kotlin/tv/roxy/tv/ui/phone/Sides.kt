@@ -58,7 +58,7 @@ import tv.roxy.tv.ui.theme.RoxyColors
  */
 internal enum class Side(val key: String, val label: String, val icon: ImageVector, val tabs: List<Tab>) {
     Video("video", "Shows & Movies", Icons.Outlined.Movie, listOf(Tab.Home, Tab.Discover, Tab.Browse, Tab.Watchlist, Tab.Account)),
-    Music("music", "Music", Icons.Outlined.MusicNote, listOf(Tab.MusicHome, Tab.MusicLibrary, Tab.Account));
+    Music("music", "Music", Icons.Outlined.MusicNote, listOf(Tab.MusicHome, Tab.MusicLibrary, Tab.MusicPlaylists, Tab.MusicSearch, Tab.Account));
 
     /** The side's first page: the foot of its pages, where Back leaves the app. */
     val home: Tab get() = tabs.first()

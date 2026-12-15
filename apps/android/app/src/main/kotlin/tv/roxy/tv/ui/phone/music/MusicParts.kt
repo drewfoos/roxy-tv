@@ -28,7 +28,9 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -228,6 +230,8 @@ internal fun MusicBottomBar(tabs: List<Tab>, current: Tab?, profileName: String,
 
 private fun musicTabIcon(tab: Tab): ImageVector = when (tab) {
     Tab.MusicLibrary -> Icons.Outlined.LibraryMusic
+    Tab.MusicPlaylists -> Icons.AutoMirrored.Outlined.QueueMusic
+    Tab.MusicSearch -> Icons.Outlined.Search
     else -> Icons.Outlined.Home
 }
 

@@ -1,0 +1,204 @@
+package tv.roxy.tv.ui.phone.music
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.Album
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import timber.log.Timber
+import tv.roxy.tv.RoxyApp
+import tv.roxy.tv.api.MusicAlbum
+import tv.roxy.tv.api.MusicApi
+import tv.roxy.tv.api.MusicArtist
+import tv.roxy.tv.api.MusicSearch
+import tv.roxy.tv.ui.phone.Bone
+import tv.roxy.tv.ui.phone.PhonePad
+import tv.roxy.tv.ui.phone.TabHeader
+
+/** What the search page shows under its field. */
+sealed interface Found {
+    /** Nothing asked for yet. */
+    data object Nothing : Found
+    data object Searching : Found
+    data class Failed(val message: String) : Found
+    data class Results(val words: String, val found: MusicSearch) : Found
+}
+
+/**
+ * Searches the library as the words are typed. The server is asked once the typing has
+ * rested for [restMs], not at every letter; an answer to words that have changed
+ * meanwhile is not shown; words taken away again empty the page at once.
+ */
+class MusicSearchViewModel(private val music: MusicApi, private val restMs: Long = 250) : ViewModel() {
+    private val _words = MutableStateFlow("")
+    val words: StateFlow<String> = _words
+    private val _found = MutableStateFlow<Found>(Found.Nothing)
+    val found: StateFlow<Found> = _found
+    private var job: Job? = null
+
+    fun type(text: String) {
+        if (text == _words.value) return
+        _words.value = text
+        search(rest = true)
+    }
+
+    /** Asks again for the words there are (the keyboard's search key, a retry): at once. */
+    fun again() = search(rest = false)
+
+    private fun search(rest: Boolean) {
+        job?.cancel()
+        val asked = _words.value.trim()
+        if (asked.isEmpty()) {
+            _found.value = Found.Nothing
+            return
+        }
+        // The results of other words do not stand under these.
+        if ((_found.value as? Found.Results)?.words != asked) _found.value = Found.Searching
+        job = viewModelScope.launch {
+            try {
+                if (rest) delay(restMs)
+                _found.value = Found.Results(asked, music.search(asked))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.w(e, "music search")
+                _found.value = Found.Failed(tv.roxy.tv.data.friendlyError(e, "the search"))
+            }
+        }
+    }
+}
+
+/** The music side's Search: a field, and under it a few artists, albums and songs for the words in it. */
+@Composable
+fun MusicSearchPage(bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit, onOpenArtist: (MusicArtist) -> Unit) {
+    val app = RoxyApp.get(LocalContext.current)
+    val vm: MusicSearchViewModel = viewModel { MusicSearchViewModel(app.api.music) }
+    val words by vm.words.collectAsStateWithLifecycle()
+    val found by vm.found.collectAsStateWithLifecycle()
+    MusicSearchBody(words, found, bottomInset, onType = vm::type, onAgain = vm::again, onOpenAlbum = onOpenAlbum, onOpenArtist = onOpenArtist)
+}
+
+@Composable
+internal fun MusicSearchBody(words: String, found: Found, bottomInset: Dp, onType: (String) -> Unit = {}, onAgain: () -> Unit = {}, onOpenAlbum: (MusicAlbum) -> Unit = {}, onOpenArtist: (MusicArtist) -> Unit = {}) {
+    val look = LocalMusicLook.current
+    val focus = LocalFocusManager.current
+    MusicPage {
+        Column(modifier = Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
+            TabHeader("Search", cast = false)
+            Row(
+                modifier = Modifier.padding(horizontal = PhonePad).padding(bottom = 14.dp).fillMaxWidth().height(48.dp).clip(CircleShape).background(look.card).padding(start = 16.dp, end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Outlined.Search, contentDescription = null, tint = look.soft, modifier = Modifier.size(22.dp))
+                Box(modifier = Modifier.weight(1f).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
+                    if (words.isEmpty()) Text("Songs, artists, albums", fontSize = 16.sp, color = look.soft, maxLines = 1)
+                    BasicTextField(
+                        value = words, onValueChange = onType, singleLine = true,
+                        textStyle = TextStyle(color = look.text, fontSize = 16.sp), cursorBrush = SolidColor(look.accent),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { onAgain(); focus.clearFocus() }),
+                        modifier = Modifier.fillMaxWidth().testTag("music-search-field"),
+                    )
+                }
+                if (words.isNotEmpty()) Icon(
+                    Icons.Filled.Close, contentDescription = null, tint = look.soft,
+                    modifier = Modifier.size(36.dp).clip(CircleShape).clickable { onType("") }.semantics { contentDescription = "Clear the search" }.padding(8.dp).testTag("music-search-clear"),
+                )
+            }
+            when (found) {
+                Found.Nothing -> Hint("Search your music", "Every word must be found; capitals and accents do not matter.")
+                Found.Searching -> Column(modifier = Modifier.fillMaxSize().padding(horizontal = PhonePad).testTag("music-search-loading"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    repeat(6) { Bone(Modifier.fillMaxWidth().height(64.dp), shape = MusicShape.card) }
+                }
+                is Found.Failed -> tv.roxy.tv.ui.components.LoadError(found.message, onRetry = onAgain)
+                is Found.Results -> {
+                    val r = found.found
+                    if (r.artists.isEmpty() && r.albums.isEmpty() && r.tracks.isEmpty()) Hint("Nothing found", "No song, artist or album has all of “${found.words}” in its name.")
+                    else {
+                        val width = (LocalConfiguration.current.screenWidthDp.dp - PhonePad - 12.dp * 2) / 3.3f
+                        LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-search-results"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
+                            if (r.artists.isNotEmpty()) item(key = "artists") {
+                                RowHead("Artists", Icons.Outlined.Person)
+                                LazyRow(contentPadding = PaddingValues(horizontal = PhonePad), horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(bottom = 24.dp)) {
+                                    items(r.artists, key = { it.id }) { a -> SquareTile(a.name, plural(a.trackCount, "song"), width, round = true, onClick = { onOpenArtist(a) }) { Cover(a.art, a.name, it, shape = CircleShape) } }
+                                }
+                            }
+                            if (r.albums.isNotEmpty()) item(key = "albums") {
+                                RowHead("Albums", Icons.Outlined.Album)
+                                LazyRow(contentPadding = PaddingValues(horizontal = PhonePad), horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(bottom = 24.dp)) {
+                                    items(r.albums, key = { it.id }) { a -> SquareTile(a.title, a.artist, width, onClick = { onOpenAlbum(a) }) { Cover(a.art, a.title, it) } }
+                                }
+                            }
+                            if (r.tracks.isNotEmpty()) {
+                                item(key = "songs-head") { RowHead("Songs", Icons.Outlined.MusicNote) }
+                                songs(r.tracks)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Words in the middle of the page where there is nothing to list. */
+@Composable
+private fun Hint(title: String, body: String) {
+    val look = LocalMusicLook.current
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(title, fontSize = 19.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = look.text, textAlign = TextAlign.Center)
+        Text(body, fontSize = 14.sp, lineHeight = 20.sp, color = look.soft, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
+    }
+}
