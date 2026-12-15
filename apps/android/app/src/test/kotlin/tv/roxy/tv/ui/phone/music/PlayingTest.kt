@@ -66,11 +66,12 @@ class PlayingTest {
         assertEquals(1, markedRow(twice, NowPlaying(song("b"), index = 2, count = 3, from = from), from))
     }
 
-    @Test fun aPressOnTheRowThatPlaysPausesAndOnAnyOtherPlaysTheListFromThere() {
+    @Test fun aPressOnARowPlaysTheListFromThereTheRowThatPlaysToo() {
+        // The song that plays, pressed (in its own list or in another row of Home): it begins again, in that list.
         hands.press(tracks, 1, marked = 1, from = from)
         hands.press(tracks, 2, marked = 1, from = from)
         hands.press(tracks, 0, marked = -1, from = null)
-        assertEquals(listOf("toggle", "play abc from 2 of album:al1", "play abc from 0 of nothing"), did)
+        assertEquals(listOf("play abc from 1 of album:al1", "play abc from 2 of album:al1", "play abc from 0 of nothing"), did)
     }
 
     @Test fun aPagesPlayIsAPauseOnlyOnThePageOfWhatPlays() {
@@ -100,7 +101,8 @@ class PlayingTest {
         // The row that plays pauses too; any other plays the album from there.
         compose.onNodeWithText("Song b").performClick()
         compose.onNodeWithText("Song c").performClick()
-        assertEquals(listOf("toggle", "toggle", "play abc from 2 of album:al1"), did)
+        // (The page's Play is a Pause there; a press on the row that plays begins its song again, as a press on any row does.)
+        assertEquals(listOf("toggle", "play abc from 1 of album:al1", "play abc from 2 of album:al1"), did)
     }
 
     @Test fun onAnAlbumThatDoesNotPlayPlayStartsItFromItsFirstSongAndShuffleMixesIt() {
@@ -127,7 +129,7 @@ class PlayingTest {
         marks().assertCountEquals(1)
         compose.onNode(hasTestTag("page-play") and hasContentDescription("Play")).performClick()
         compose.onNodeWithText("Song c").performClick()
-        assertEquals(listOf("play abc from 0 of nothing", "toggle"), did)
+        assertEquals(listOf("play abc from 0 of nothing", "play abc from 2 of nothing"), did)
     }
 
     @Test fun aPlaylistPlaysAsItselfAndAnEmptyOneHasNothingToPlay() {

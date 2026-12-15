@@ -102,4 +102,25 @@ class AutoTest {
         assertEquals("nothing to play changes nothing", emptyList<Any>(), player.adopt(emptyList(), 0, null))
         assertEquals("t2", player.now.value.track?.id)
     }
+
+    @Test fun theSongThatPlaysHasAPictureACarCanRead() {
+        // What a car shows of the song that plays is fetched by the car: from the app's own cover address, not the server's (which wants the sign-in).
+        assertEquals("content://tv.roxy.app.covers/0a1b", coverAddress("tv.roxy.app", "0a1b"))
+        assertNull("no picture, no address", coverAddress("tv.roxy.app", null))
+        assertNull(coverAddress("tv.roxy.app", ""))
+        assertNull("a name that is no cover's", coverAddress("tv.roxy.app", "../up"))
+        // And the app's own loader (the notification's picture) knows which cover such an address stands for.
+        assertEquals("0a1b", CoverProvider.artOf(Uri.parse("content://tv.roxy.app.covers/0a1b"), "tv.roxy.app"))
+        assertNull("another app's address", CoverProvider.artOf(Uri.parse("content://other.app.covers/0a1b"), "tv.roxy.app"))
+        assertNull(CoverProvider.artOf(Uri.parse("http://roxy.test/v1/music/art/0a1b"), "tv.roxy.app"))
+        assertNull(CoverProvider.artOf(Uri.parse("content://tv.roxy.app.covers/..%2Fup"), "tv.roxy.app"))
+        // It asks where it is told to, for such an address.
+        val asked = java.util.ArrayList<String>()
+        val http = okhttp3.OkHttpClient.Builder().addInterceptor { chain -> asked += chain.request().url.toString(); throw java.io.IOException("no cover here") }.build()
+        val covers = CoverLoader(http) { uri -> CoverProvider.artOf(uri, "tv.roxy.app")?.let { "http://roxy.test/v1/music/art/$it?w=640" } }
+        runCatching { covers.loadBitmap(Uri.parse("content://tv.roxy.app.covers/0a1b")).get(5, java.util.concurrent.TimeUnit.SECONDS) }
+        assertEquals(listOf("http://roxy.test/v1/music/art/0a1b?w=640"), asked.toList())
+        assertTrue("an address that stands for nothing fails, and asks nobody", runCatching { covers.loadBitmap(Uri.parse("content://other.app.covers/0a1b")).get(5, java.util.concurrent.TimeUnit.SECONDS) }.isFailure && asked.size == 1)
+        covers.close()
+    }
 }

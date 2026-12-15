@@ -200,7 +200,8 @@ class TvMusicTest {
         assertEquals(1, did.size)
         // The song that plays: OK holds it, and does not start it over.
         pressTile(tiles, tiles[1], NowPlaying(track = a, playing = true, index = 0, count = 3), hands())
-        assertEquals(listOf("play abc from 1", "toggle"), did)
+        // (OK on the song that plays begins it again in this shelf's songs, as OK on any song does.)
+        assertEquals(listOf("play abc from 1", "play abc from 0"), did)
     }
 
     @Test fun holdingOkOnASongBringsItsMenu() {
@@ -364,7 +365,7 @@ class TvMusicTest {
         compose.onNodeWithTag("songs-play").performClick()
         compose.onNodeWithText("Song c").performClick()
         compose.onNodeWithText("Song a").performClick()
-        assertEquals(listOf("toggle", "toggle", "play abc from 0 of album al1"), did)
+        assertEquals(listOf("toggle", "play abc from 2 of album al1", "play abc from 0 of album al1"), did)
         // The same song, but of another queue (a playlist's): this page did not start it.
         now.value = NowPlaying(track = c, playing = true, index = 0, count = 1, from = PlayedFrom.playlist("pl1"))
         drawn()

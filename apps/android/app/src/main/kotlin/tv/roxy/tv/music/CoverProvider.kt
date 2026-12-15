@@ -79,6 +79,9 @@ class CoverProvider : ContentProvider() {
         /** Where the cover named [art] is asked for by a browser of the app [packageName]. */
         fun uri(packageName: String, art: String): Uri = Uri.Builder().scheme("content").authority("$packageName.covers").appendPath(art).build()
 
+        /** The cover [uri] names, when it is one of the app's own cover addresses (see [uri]); null for any other address. */
+        fun artOf(uri: Uri, packageName: String): String? = if (uri.scheme == "content" && uri.authority == "$packageName.covers") uri.lastPathSegment?.takeIf(::artName) else null
+
         /**
          * Whether [art] can be a cover's name: letters, digits, dashes and underscores (the
          * server's are hashes). It becomes a file's name and part of an address: nothing

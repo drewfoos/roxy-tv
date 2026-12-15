@@ -93,12 +93,16 @@ fun rememberMarked(tracks: List<MusicTrack>, from: PlayedFrom?): Int {
 }
 
 /**
- * What a press on the row at [i] of a list does: on the row that plays, pause or go on;
- * on any other, the whole list as shown becomes the queue from that row (in the order
- * shown: shuffle is off for it).
+ * What a press on the row at [i] of a list does: the whole list as shown becomes the
+ * queue from that row (in the order shown: shuffle is off for it), and that song begins.
+ * The row that plays ([marked]) is drawn as such and is pressed like any other.
  */
-fun PlayerHands.press(tracks: List<MusicTrack>, i: Int, marked: Int, from: PlayedFrom?) {
-    if (i == marked) toggle() else play(tracks, i, from)
+fun PlayerHands.press(tracks: List<MusicTrack>, i: Int, @Suppress("UNUSED_PARAMETER") marked: Int, from: PlayedFrom?) {
+    // Always: the list becomes the queue and the song begins, the song that plays too. (On the row that plays a press
+    // paused it, as the web's rows do. The owner pressed the playing song in another row of Home to hear it from its
+    // start in that row's list, and it stopped: "clicking a song even if its playing should restart it". The pause
+    // is the player's own button.)
+    play(tracks, i, from)
 }
 
 /** Whether a page's Play is a Pause: the page is what plays (the queue was started from it), and it is playing or about to. */
