@@ -57,6 +57,33 @@ class KeptQueueTest {
         assertEquals(listOf<Any?>("t1", 2, 61_000L), files().read("p-1")!!.let { listOf(it.queue.current?.track?.id, it.queue.index, it.positionMs) })
     }
 
+    @Test fun aQueueThatCouldNotBeWrittenDownHasNoPlaceWrittenForIt() {
+        // The disk is full when the next queue is to be written: queues are refused, the few bytes of a place still fit.
+        var full = false
+        val synced = ArrayList<String>()
+        val files = QueueFiles(folder.root) { file, text, sync ->
+            if (sync) synced += file.name
+            if (full && !file.name.endsWith("-at.json")) false else writeWhole(file, text, sync)
+        }
+        files.save("p-1", queue(), Repeat.Off, 0)
+        files.savePlace("p-1", QueuePlace(2, 150_000))
+        full = true
+        files.save("p-1", PlayQueue.start(songs.reversed(), 1), Repeat.Off, 0)
+        files.savePlace("p-1", QueuePlace(1, 99_000)) // where the player stands in the queue that is not on disk
+        val back = files().read("p-1")!!
+        assertEquals(
+            "written with the old queue's number, it was the old queue on its second song, 99 s in",
+            listOf<Any?>(songs.map { it.id }, 2, 150_000L), listOf(back.queue.entries.map { it.track.id }, back.queue.index, back.positionMs),
+        )
+        // Room again: the next queue is written, and its places count from then on.
+        full = false
+        files.save("p-1", PlayQueue.start(songs.reversed(), 1), Repeat.Off, 0)
+        files.savePlace("p-1", QueuePlace(1, 99_000))
+        assertEquals(listOf<Any?>("t2", 1, 99_000L), files().read("p-1")!!.let { listOf(it.queue.current?.track?.id, it.queue.index, it.positionMs) })
+        // Each of the three writings of a queue (the refused one too) asked for the disk itself; none of the places did.
+        assertEquals("the queue is on the disk before it counts; the place in a song is not waited for", listOf(false, false, false), synced.map { it.endsWith("-at.json") })
+    }
+
     @Test fun aPlaceIsNotWrittenForAQueueThatIsNotThere() {
         files().savePlace("p-1", QueuePlace(1, 42_000))
         assertEquals(emptyList<String>(), folder.root.list()!!.toList())
