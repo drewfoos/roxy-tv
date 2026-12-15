@@ -621,6 +621,23 @@ describe('reports of a listen', () => {
     expect(kept()).toEqual([])
   })
 
+  it('takes a report the server refused for no proof that it is taking reports', async () => {
+    // The server can read (it knows a song is gone) and cannot write a listen down: every
+    // pass has a report it refuses and the one it fails on. A refusal counted as "took
+    // another", and the listen was given up after five passes of a server that took none.
+    keep('a')
+    answering((id) => (id.startsWith('gone') ? 404 : 500))
+    for (let pass = 0; pass < 8; pass++) {
+      localStorage.setItem('roxy.music.plays.p', JSON.stringify([...JSON.parse(localStorage.getItem('roxy.music.plays.p') ?? '[]'), { id: 'gone' + pass, at: Date.now() }]))
+      await sendPlays()
+      expect(kept()).toEqual(['a'])
+    }
+    // It writes again: the listen counts.
+    answering(() => 200)
+    await sendPlays()
+    expect(kept()).toEqual([])
+  })
+
   it('keeps every report, and stops asking, when the server says "not now"', async () => {
     keep('a', 'b', 'c')
     answering(() => 429)
