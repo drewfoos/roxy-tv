@@ -13,13 +13,47 @@ import kotlinx.serialization.Serializable
  */
 class MusicApi(private val api: RoxyApi) {
 
+    /**
+     * Told of the songs, albums and artists in every answer read from the server (each as
+     * its id and whether it is a favourite), and of when the answer was asked for ([tick]).
+     * For what holds a word of its own about some of them (a heart just pressed:
+     * music/Hearts.kt) and must know when the server's word is the later one. **A new read
+     * that returns songs, albums or artists goes through [told], or hearts drawn from it
+     * never give way to the server's.**
+     */
+    var rowsSeen: ((asked: Long, kind: String, rows: List<Pair<String, Boolean>>) -> Unit)? = null
+
+    /** The count that puts a question and a saving in order (Hearts.tick). */
+    var tick: () -> Long = { 0 }
+
+    private suspend fun <T> told(
+        read: suspend () -> T,
+        tracks: (T) -> List<MusicTrack> = { emptyList() }, albums: (T) -> List<MusicAlbum> = { emptyList() }, artists: (T) -> List<MusicArtist> = { emptyList() },
+    ): T {
+        val seen = rowsSeen ?: return read()
+        val asked = tick()
+        val answer = read()
+        tracks(answer).takeIf { it.isNotEmpty() }?.let { rows -> seen(asked, "track", rows.map { it.id to it.favorite }) }
+        albums(answer).takeIf { it.isNotEmpty() }?.let { rows -> seen(asked, "album", rows.map { it.id to it.favorite }) }
+        artists(answer).takeIf { it.isNotEmpty() }?.let { rows -> seen(asked, "artist", rows.map { it.id to it.favorite }) }
+        return answer
+    }
+
+    /** Gives a song, an album or an artist ([kind]: track, album, artist) the profile's heart, or takes it back. */
+    suspend fun favorite(kind: String, id: String, on: Boolean) {
+        api.send<Unit>(if (on) "POST" else "DELETE", "/v1/music/favorites/" + kind.inPath() + "/" + id.inPath(), null, null)
+    }
+
     /** What the music Home shows, and the library's counts: `counts.tracks` is 0 on a server with no music. */
-    suspend fun home(): MusicHome = api.read("/v1/music", MusicHome.serializer())
+    suspend fun home(): MusicHome = told(
+        { api.read("/v1/music", MusicHome.serializer()) },
+        tracks = { it.recentlyPlayed + it.mostPlayed + it.recentlyAdded.mapNotNull { e -> e.track } }, albums = { it.recentlyAdded.mapNotNull { e -> e.album } },
+    )
 
     /** The library's counters: compared for equality, they say whether what a page holds is still right. */
     suspend fun version(): MusicVersion = api.read("/v1/music/version", MusicVersion.serializer())
 
-    suspend fun tracks(q: TracksQuery = TracksQuery()): TrackPage = api.read("/v1/music/tracks" + q.asQuery(), TrackPage.serializer())
+    suspend fun tracks(q: TracksQuery = TracksQuery()): TrackPage = told({ api.read("/v1/music/tracks" + q.asQuery(), TrackPage.serializer()) }, tracks = { it.tracks })
 
     /** Every song [q] finds, read in pages (see [wholeList]). */
     suspend fun allTracks(q: TracksQuery = TracksQuery()): List<MusicTrack> =
@@ -34,12 +68,12 @@ class MusicApi(private val api: RoxyApi) {
     suspend fun tracksByIds(ids: List<String>): List<MusicTrack> =
         ids.distinct().chunked(IDS_AT_ONCE).flatMap { part -> tracks(TracksQuery(ids = part.joinToString(","), limit = IDS_AT_ONCE)).tracks }
 
-    suspend fun albums(q: AlbumsQuery = AlbumsQuery()): AlbumPage = api.read("/v1/music/albums" + q.asQuery(), AlbumPage.serializer())
+    suspend fun albums(q: AlbumsQuery = AlbumsQuery()): AlbumPage = told({ api.read("/v1/music/albums" + q.asQuery(), AlbumPage.serializer()) }, albums = { it.albums })
 
     suspend fun allAlbums(q: AlbumsQuery = AlbumsQuery()): List<MusicAlbum> =
         wholeList({ it.id }) { offset, seed -> albums(q.copy(seed = seed ?: q.seed, limit = PAGE, offset = offset)).let { ListPage(it.albums, it.total, it.shape ?: it.version, it.seed) } }
 
-    suspend fun artists(q: ArtistsQuery = ArtistsQuery()): ArtistPage = api.read("/v1/music/artists" + q.asQuery(), ArtistPage.serializer())
+    suspend fun artists(q: ArtistsQuery = ArtistsQuery()): ArtistPage = told({ api.read("/v1/music/artists" + q.asQuery(), ArtistPage.serializer()) }, artists = { it.artists })
 
     suspend fun allArtists(q: ArtistsQuery = ArtistsQuery()): List<MusicArtist> =
         wholeList({ it.id }) { offset, seed -> artists(q.copy(seed = seed ?: q.seed, limit = PAGE, offset = offset)).let { ListPage(it.artists, it.total, it.shape ?: it.version, it.seed) } }
@@ -49,13 +83,13 @@ class MusicApi(private val api: RoxyApi) {
 
     /** An album's page. It comes with a page of songs at most: one that came full is read on. */
     suspend fun album(id: String): AlbumDetail {
-        val r = api.read("/v1/music/albums/" + id.inPath(), AlbumDetail.serializer())
+        val r = told({ api.read("/v1/music/albums/" + id.inPath(), AlbumDetail.serializer()) }, tracks = { it.tracks }, albums = { listOf(it.album) })
         return if (r.tracks.size < PAGE) r else r.copy(tracks = allTracks(TracksQuery(album = id, sort = "album")))
     }
 
     /** An artist's page: the songs they are credited on, the most played first, and their albums. */
     suspend fun artist(id: String): ArtistDetail {
-        val r = api.read("/v1/music/artists/" + id.inPath(), ArtistDetail.serializer())
+        val r = told({ api.read("/v1/music/artists/" + id.inPath(), ArtistDetail.serializer()) }, tracks = { it.tracks }, albums = { it.albums }, artists = { listOf(it.artist) })
         return if (r.tracks.size < PAGE) r else r.copy(tracks = allTracks(TracksQuery(artist = id, sort = "plays")))
     }
 
@@ -63,10 +97,11 @@ class MusicApi(private val api: RoxyApi) {
     suspend fun playlists(): List<MusicPlaylist> = api.read("/v1/music/playlists", PlaylistList.serializer()).playlists
 
     /** A playlist and its songs in its order; each carries its place ([MusicTrack.entryId]). */
-    suspend fun playlist(id: String): PlaylistDetail = api.read("/v1/music/playlists/" + id.inPath(), PlaylistDetail.serializer())
+    suspend fun playlist(id: String): PlaylistDetail = told({ api.read("/v1/music/playlists/" + id.inPath(), PlaylistDetail.serializer()) }, tracks = { it.tracks })
 
     /** A few artists, albums and songs for [words]: every word must be found. */
-    suspend fun search(words: String): MusicSearch = api.read("/v1/music/search" + query("q" to words), MusicSearch.serializer())
+    suspend fun search(words: String): MusicSearch =
+        told({ api.read("/v1/music/search" + query("q" to words), MusicSearch.serializer()) }, tracks = { it.tracks }, albums = { it.albums }, artists = { it.artists })
 
     /**
      * Counts one listen of a song, counted by the player at [at] (Unix ms). Sent again after

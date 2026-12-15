@@ -110,6 +110,7 @@ fun MusicBar(now: NowPlaying, hands: PlayerHands, modifier: Modifier = Modifier,
                     if (note != null) Text(note, fontSize = 12.sp, lineHeight = 16.sp, color = look.accent, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("music-bar-note"))
                     else Text(track.artist, fontSize = 12.sp, lineHeight = 16.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                HeartButton("track", track.id, track.favorite, track.title, size = 40.dp)
                 PlayPause(now, 44.dp, "music-bar", filled = false, onClick = hands.toggle)
                 RoundButton(Icons.Filled.SkipNext, "Next song", 44.dp, tag = "music-bar-next", onClick = hands.next)
             }
@@ -193,8 +194,13 @@ private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, o
             }
         }
         Column(modifier = Modifier.fillMaxWidth().padding(top = 20.dp)) {
-            Text(track.title, fontSize = 22.sp, lineHeight = 27.sp, fontWeight = FontWeight.Bold, color = look.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(track.artist, fontSize = 15.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(track.title, fontSize = 22.sp, lineHeight = 27.sp, fontWeight = FontWeight.Bold, color = look.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(track.artist, fontSize = 15.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                }
+                HeartButton("track", track.id, track.favorite, track.title, size = 48.dp)
+            }
             // Its place is kept while there is nothing to say, so the page does not jump when there is.
             Text(note ?: "", fontSize = 13.sp, lineHeight = 17.sp, color = look.accent, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp).testTag("now-playing-note"))
         }

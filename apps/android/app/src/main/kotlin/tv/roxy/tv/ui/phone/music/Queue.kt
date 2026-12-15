@@ -150,7 +150,7 @@ fun QueuePage(queue: PlayQueue, now: NowPlaying, hands: PlayerHands, onClose: ()
                         contentAlignment = Alignment.Center,
                     ) { Icon(Icons.Filled.DragHandle, contentDescription = null, tint = look.soft, modifier = Modifier.size(22.dp)) }
                     TrackCard(
-                        e.track, modifier = Modifier.weight(1f), current = current, playing = current && (now.playing || now.loading),
+                        e.track, modifier = Modifier.weight(1f), current = current, playing = current && (now.playing || now.loading), heart = false,
                         onClick = { if (current) hands.toggle() else hands.jump(i) },
                     )
                     Box(

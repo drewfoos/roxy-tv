@@ -77,6 +77,8 @@ class MusicApiTest {
             "/v1/music/tracks/t-full/played" -> 200 to (if (r.body.contains("777")) """{"playCount":13,"counted":true}""" else """{"playCount":13,"counted":false}""")
             "/v1/music/tracks/gone/played" -> 404 to """{"error":"No such song.","code":"not_found"}"""
             "/v1/music/playing" -> 204 to ""
+            "/v1/music/favorites/track/t-full", "/v1/music/favorites/album/al-1" -> 204 to ""
+            "/v1/music/favorites/artist/gone" -> 404 to """{"error":"No such artist.","code":"not_found"}"""
             "/v1/music/albums/gone" -> 404 to """{"error":"No such album.","code":"not_found"}"""
             "/v1/music/albums/portal" -> 200 to "<html>Sign in to the hotel's Wi-Fi</html>"
             else -> 404 to """{"error":"not found"}"""
@@ -204,6 +206,52 @@ class MusicApiTest {
         assertEquals("what comes back is what is there", listOf("t-bare", "t-full", "t-bare", "t-full", "t-bare", "t-full"), found.map { it.id })
         assertEquals("asked for nothing, nothing is asked", emptyList<MusicTrack>(), runBlocking { music.tracksByIds(emptyList()) })
         assertEquals(3, asked("/v1/music/tracks").count { it.contains("ids=") })
+    }
+
+    @Test fun aHeartIsGivenWithAPostAndTakenBackWithADelete() {
+        runBlocking { music.favorite("track", "t-full", on = true); music.favorite("album", "al-1", on = false) }
+        assertEquals(listOf("POST /v1/music/favorites/track/t-full", "DELETE /v1/music/favorites/album/al-1"), server.seen.filter { it.path.startsWith("/v1/music/favorites/") }.map { it.method + " " + it.path })
+        val refused = runCatching { runBlocking { music.favorite("artist", "gone", on = true) } }.exceptionOrNull()
+        assertEquals("what is not there to be shown cannot be given a heart: the caller is told", 404, (refused as ApiException).code)
+    }
+
+    @Test fun everyAnswerSaysWhichSongsAlbumsAndArtistsItHoldsAndWhenItWasAskedFor() {
+        var ticks = 100L
+        val seen = ArrayList<String>()
+        val askedSoFar = ArrayList<Int>()
+        music.tick = { askedSoFar += server.seen.size; ++ticks }
+        music.rowsSeen = { asked, kind, rows -> seen += "$asked $kind " + rows.joinToString(",") { (id, on) -> id + (if (on) "+" else "-") } }
+        val before = server.seen.size
+        runBlocking {
+            music.tracks()
+            // The count is taken when the question is put, not when the answer comes: a heart saved in between is the later word.
+            assertEquals(before, askedSoFar.single())
+            music.album("al-1")
+            music.artist("ar-1")
+            music.search("blue")
+            music.home()
+            music.playlist("pl-1")
+            music.albums()
+            music.artists()
+            music.genres() // holds none of them: nothing is said
+        }
+        assertEquals(
+            listOf(
+                "101 track t-full+,t-bare-",
+                "102 track t-full+", "102 album al-1-",
+                "103 track t-full+", "103 album al-1-", "103 artist ar-1+",
+                "104 track t-bare-", "104 artist ar-1+",
+                "105 track t-full+,t-full+,t-bare-,t-bare-", "105 album al-1-",
+                "106 track t-bare-,t-bare-",
+                "107 album al-1-",
+                "108 artist ar-1+",
+            ),
+            seen,
+        )
+        // Nobody listening: nothing is counted or said, and the answers are what they were.
+        music.rowsSeen = null
+        assertEquals(2, runBlocking { music.tracks() }.tracks.size)
+        assertEquals(108L, ticks)
     }
 
     @Test fun aListenKeptFromEarlierGoesToTheProfileThatMadeIt() {
