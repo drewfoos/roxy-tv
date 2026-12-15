@@ -144,6 +144,9 @@ fun songOfStream(pathParts: List<String>, query: String?): String? {
 /** A song kept for its own sake. */
 const val KEPT_ALONE = "song"
 
+/** Up to this many songs, what is asked is written down on the caller's thread at once; a longer list is written behind it. */
+const val NOTE_AT_ONCE = 50
+
 /**
  * What is kept, by song id, in the order it was asked for. [asked]: how many things had
  * been asked of the kept songs when this was the index (see [Asked]).
@@ -231,8 +234,9 @@ class KeptSongs(
         var kept = runCatching { json.decodeFromString(KeptIndex.serializer(), indexFile.readText()) }.getOrDefault(KeptIndex())
         // What was asked after the index was last written down (the app went before the writer had its turn) is done
         // again here, in the order it was asked. A line cut short by the app's end is no line.
-        for (line in runCatching { askedFile.readLines() }.getOrDefault(emptyList())) {
-            val a = runCatching { json.decodeFromString(Asked.serializer(), line) }.getOrNull() ?: continue
+        // (In the order asked, which is not always the order written: a long line is written behind a short one.)
+        val lines = runCatching { askedFile.readLines() }.getOrDefault(emptyList()).mapNotNull { runCatching { json.decodeFromString(Asked.serializer(), it) }.getOrNull() }.sortedBy { it.seq }
+        for (a in lines) {
             // The index holds it already: done twice, a song let go and kept again would lose the copy made since.
             if (a.seq <= kept.asked) continue
             kept = KeptIndex(done(kept.songs, a), a.seq)
@@ -274,12 +278,20 @@ class KeptSongs(
      */
     private fun note(what: String, group: String = "", tracks: List<MusicTrack> = emptyList(), id: String? = null) {
         val a = Asked(++asked, what, group, tracks, id)
-        runCatching {
-            dir.mkdirs()
-            if (written.get() >= listed) askedFile.delete()
-            askedFile.appendText(json.encodeToString(Asked.serializer(), a) + "\n")
-            listed = a.seq
-        }.onFailure { Timber.w(it, "music: what was asked of the kept songs could not be written down") }
+        // The list begins anew when the index, as written down, holds everything in it.
+        if (written.get() >= listed) runCatching { askedFile.delete() }
+        listed = a.seq
+        // A line stands on a line of its own whatever is before it: one the app's end cut short does not take the
+        // next one with it.
+        val write = {
+            runCatching { dir.mkdirs(); askedFile.appendText("\n" + json.encodeToString(Asked.serializer(), a) + "\n") }
+                .onFailure { Timber.w(it, "music: what was asked of the kept songs could not be written down") }
+            Unit
+        }
+        // A long list of songs (a large playlist kept) is a long line, and is written behind the caller as the index
+        // is: the moment between the asking and the writing is there again for it, and the caller's thread is not
+        // held for a third of a megabyte. Anything else is short and is written here, at once.
+        if (tracks.size > NOTE_AT_ONCE) scope.launch(io) { write() } else write()
     }
 
     /** [songs] with [a] done to them: what a call does, and what reading does again for a call the index did not get to hold. */

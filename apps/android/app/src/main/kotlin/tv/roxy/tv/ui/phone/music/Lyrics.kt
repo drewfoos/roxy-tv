@@ -27,6 +27,10 @@ import androidx.compose.ui.platform.LocalContext
 import tv.roxy.tv.RoxyApp
 import tv.roxy.tv.ui.components.RoxyImage
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -230,12 +234,17 @@ private fun Lines(songId: String, lyrics: Lyrics, positionMs: Long, now: () -> L
     val guess = with(LocalDensity.current) { (if (small) 39.dp else 45.dp).toPx() }.toInt()
     LaunchedEffect(lit) {
         if (lit < 0 || !lyricsFollow(now(), handsOffUntil)) return@LaunchedEffect
-        fun tall() = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == lit }?.size
-        val first = tall() ?: guess
-        list.animateScrollToItem(lit, scrollOffset = lineOffset(first))
-        // Not on screen when the scroll began, so its height was a guess: now it is known.
-        val real = tall() ?: return@LaunchedEffect
-        if (real != first) list.animateScrollToItem(lit, scrollOffset = lineOffset(real))
+        fun seen() = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == lit }
+        // Not on screen (the song was moved far, or the list was): it is put there at once, by a guess of its height.
+        if (seen() == null) list.scrollToItem(lit, scrollOffset = lineOffset(guess))
+        // On screen, as the next line nearly always is: one move to the middle, quick at first and slowing in, as the
+        // reference's lines glide (lyricsMoveMs). (The list's own "animate to an item" starts towards a place past a
+        // near line and then corrects itself, and a move that starts slowly reads as late.)
+        val line = seen() ?: return@LaunchedEffect
+        val info = list.layoutInfo
+        val by = offMiddle(line.offset, line.size, info.viewportStartOffset, info.viewportEndOffset)
+        val ms = lyricsMoveMs(by, info.viewportEndOffset - info.viewportStartOffset)
+        if (by != 0) list.animateScrollBy(by.toFloat(), tween(ms, easing = if (ms <= LYRICS_GLIDE_MS) LinearOutSlowInEasing else FastOutSlowInEasing))
     }
     LazyColumn(state = list, modifier = Modifier.fillMaxSize().testTag("lyrics-lines"), contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = middle, bottom = middle)) {
         items(lyrics.lines.size, key = { it }, contentType = { "line" }) { i ->
@@ -260,6 +269,27 @@ private fun Lines(songId: String, lyrics: Lyrics, positionMs: Long, now: () -> L
     }
     }
 }
+
+/** How long the next line takes to come to the middle, and the longest a line far off takes (the reference's figures: 300 and 620 ms). */
+const val LYRICS_GLIDE_MS = 300
+const val LYRICS_TRAVEL_MS = 620
+
+/**
+ * How long the list takes to bring a line to the middle: the next line glides (anything
+ * nearer than a quarter of what is seen), a line further off (the song was moved) travels
+ * longer the further it is.
+ */
+fun lyricsMoveMs(distancePx: Int, viewPx: Int): Int {
+    val far = if (viewPx <= 0) 0f else (kotlin.math.abs(distancePx).toFloat() / viewPx).coerceIn(0f, 1f)
+    return if (far < 0.25f) LYRICS_GLIDE_MS else Math.round(LYRICS_GLIDE_MS + (LYRICS_TRAVEL_MS - LYRICS_GLIDE_MS) * far)
+}
+
+/**
+ * How far the list is to move for a line to stand in the middle of what is seen: the
+ * line's middle less the view's ([lineTop] and the view's two ends are counted from the
+ * same place, as the list counts them).
+ */
+fun offMiddle(lineTop: Int, lineSize: Int, viewStart: Int, viewEnd: Int): Int = lineTop + lineSize / 2 - (viewStart + viewEnd) / 2
 
 /** How far past a line's top the list is scrolled for the line to stand in the middle, when the list's room above its first line is half the box: half the line's own height. */
 fun lineOffset(linePx: Int): Int = linePx / 2

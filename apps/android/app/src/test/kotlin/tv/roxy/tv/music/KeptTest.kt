@@ -71,6 +71,9 @@ class KeptTest {
     }
     private fun writerHasItsTurn() { while (notYet.isNotEmpty()) notYet.removeAt(0).run() }
 
+    /** The lines of the list of what was asked. */
+    private fun asked() = File(folder.root, "index.asked").takeIf { it.isFile }?.readLines().orEmpty().filter { it.isNotBlank() }
+
     @Test fun aKeptSongIsFetchedOnceAndPlayedFromThePhone() {
         assertNull(kept.file("a"))
         kept.keep(listOf(a))
@@ -461,7 +464,7 @@ class KeptTest {
         kept.dropSong("a")
         kept.keep(listOf(a)) // let go and kept again: its copy was made after the last of these
         assertEquals(listOf("a", "a"), fetched)
-        assertEquals("all three are on the list", 3, File(folder.root, "index.asked").readLines().size)
+        assertEquals("all three are on the list", 3, asked().size)
         writerHasItsTurn() // and now the index holds all three, and the copy
         // The next start reads the list of what was asked; all of it is in the index. Done again, the letting go would take the copy.
         io = Dispatchers.Unconfined
@@ -472,9 +475,9 @@ class KeptTest {
         // The list begins anew once the index holds what is in it: it does not grow with every asking.
         val list = File(folder.root, "index.asked")
         next.keep(listOf(b))
-        assertEquals(1, list.readLines().size)
+        assertEquals(1, asked().size)
         next.keep(listOf(c))
-        assertEquals(1, list.readLines().size)
+        assertEquals(1, asked().size)
         // And a line the app's end cut short is no line.
         list.appendText("{\"seq\":99,\"what\":\"cle")
         assertEquals(setOf("a", "b", "c"), store().index.value.songs.keys)
@@ -509,5 +512,44 @@ class KeptTest {
         assertEquals("r7", kept.index.value.songs["b"]!!.of!!.rev)
         kept.settle(mapOf("a" to was, "b" to b.copy(rev = "r8")))
         assertEquals("another file now: fetched anew", listOf("a", "b", "b"), fetched)
+    }
+
+    // ---- the review of the list of what was asked (four rows)
+
+    @Test fun aLineTheAppsEndCutShortDoesNotTakeTheNextAskingWithIt() {
+        kept.keep(listOf(a))
+        // The app ended in the middle of writing a line: the list ends without a line's end.
+        File(folder.root, "index.asked").appendText("{\"seq\":99,\"what\":\"cle")
+        // The next run asks for something more, and ends before its index is written.
+        io = later
+        store().keep(listOf(b))
+        io = Dispatchers.Unconfined
+        assertEquals("what was asked after the damaged line is not lost with it", setOf("a", "b"), store().index.value.songs.keys)
+    }
+
+    @Test fun aLongListIsWrittenDownBehindTheCallerAndAShortOneAtOnce() {
+        io = later
+        val many = (1..NOTE_AT_ONCE + 10).map { song("m$it") }
+        kept.keep(many, "playlist:big")
+        assertEquals("a large playlist's line is not written on the caller's thread", 0, asked().size)
+        kept.keep(listOf(a))
+        assertEquals("a short asking is", 1, asked().size)
+        writerHasItsTurn()
+        assertEquals(2, asked().size)
+        // Written in another order than asked, they are done in the order asked: the next start has both.
+        io = Dispatchers.Unconfined
+        File(folder.root, "index.json").delete()
+        val next = store()
+        assertEquals(NOTE_AT_ONCE + 11, next.index.value.songs.size)
+        assertEquals("the playlist's songs first, as they were asked for first", "m1", next.index.value.songs.keys.first())
+    }
+
+    @Test fun whatWasAskedIsDoneAgainInTheOrderItWasAsked() {
+        folder.root.mkdirs()
+        // Written in another order than asked (a long line is written behind a short one): the first asking stands second.
+        val first = """{"seq":1,"what":"keep","group":"song","tracks":[{"id":"a","title":"Song a","size":14}]}"""
+        val second = """{"seq":2,"what":"keep","group":"song","tracks":[{"id":"b","title":"Song b","size":14}]}"""
+        File(folder.root, "index.asked").writeText(second + "\n" + first + "\n")
+        assertEquals("both are done, the one asked first first (gone through as written, the first would be taken for done already)", listOf("a", "b"), store().index.value.songs.keys.toList())
     }
 }
