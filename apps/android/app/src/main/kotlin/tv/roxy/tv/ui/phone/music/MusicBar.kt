@@ -163,12 +163,16 @@ fun repeatSays(repeat: Repeat): String = when (repeat) {
  * top (or Back) puts it away again.
  */
 @Composable
-fun NowPlayingPage(now: NowPlaying, hands: PlayerHands, note: String? = null, queue: PlayQueue = PlayQueue(), lyrics: (suspend (id: String) -> Lyrics)? = null, onClose: () -> Unit) {
+fun NowPlayingPage(
+    now: NowPlaying, hands: PlayerHands, note: String? = null, queue: PlayQueue = PlayQueue(), lyrics: (suspend (id: String) -> Lyrics)? = null,
+    /** What the player adds to its song's menu: how it plays (volume levelling). */
+    playback: List<SheetEntry> = emptyList(), onClose: () -> Unit,
+) {
     val track = now.track ?: return
     var queueOpen by rememberSaveable { mutableStateOf(false) }
     var lyricsOpen by rememberSaveable { mutableStateOf(false) }
     Box(modifier = Modifier.fillMaxSize()) {
-        NowPlayingBody(now, hands, note, onQueue = { queueOpen = true }, onLyrics = if (lyrics != null) ({ lyricsOpen = true }) else null, onClose = onClose)
+        NowPlayingBody(now, hands, note, playback, onQueue = { queueOpen = true }, onLyrics = if (lyrics != null) ({ lyricsOpen = true }) else null, onClose = onClose)
         if (queueOpen) {
             BackHandler { queueOpen = false }
             QueuePage(queue, now, hands, onClose = { queueOpen = false })
@@ -182,7 +186,7 @@ fun NowPlayingPage(now: NowPlaying, hands: PlayerHands, note: String? = null, qu
 }
 
 @Composable
-private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, onQueue: () -> Unit, onLyrics: (() -> Unit)?, onClose: () -> Unit) {
+private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, playback: List<SheetEntry>, onQueue: () -> Unit, onLyrics: (() -> Unit)?, onClose: () -> Unit) {
     val track = now.track ?: return
     val look = LocalMusicLook.current
     val position = rememberPosition(hands, track.id, everyMs = 250)
@@ -196,7 +200,7 @@ private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, o
             RoundButton(Icons.Filled.KeyboardArrowDown, "Put the player away", 44.dp, tag = "now-playing-close", onClick = onClose)
             val menus = LocalMenus.current
             Text("${now.index + 1} of ${now.count}", fontSize = 13.sp, color = look.soft, textAlign = TextAlign.Center, modifier = Modifier.weight(1f).padding(end = if (menus == null) 44.dp else 0.dp))
-            if (menus != null) MoreButton("More for this song", size = 44.dp, tag = "now-playing-more") { menus.sheet.show(menus.song(track)) }
+            if (menus != null) MoreButton("More for this song", size = 44.dp, tag = "now-playing-more") { menus.sheet.show(menus.song(track, playback)) }
         }
         Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             androidx.compose.foundation.layout.BoxWithConstraints {

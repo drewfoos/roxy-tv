@@ -227,6 +227,19 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         write { it[KEY_SIDE] = key }
     }
 
+    /**
+     * Whether songs are brought to one loudness (music/Levelling.kt). On until turned off;
+     * the device's own setting, as on the web, and not a sign-in's.
+     */
+    val musicLevelling: StateFlow<Boolean> get() = _musicLevelling
+    private val _musicLevelling: MutableStateFlow<Boolean>
+
+    suspend fun setMusicLevelling(on: Boolean) {
+        if (_musicLevelling.value == on) return
+        _musicLevelling.value = on
+        write { it[KEY_MUSIC_LEVELLING] = on }
+    }
+
     suspend fun setHasMusic(on: Boolean) {
         if (_hasMusic.value == on) return
         _hasMusic.value = on
@@ -273,6 +286,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         _dismissedUpdate = MutableStateFlow(seed[KEY_DISMISSED_UPDATE] ?: 0)
         _side = MutableStateFlow(seed[KEY_SIDE] ?: "video")
         _hasMusic = MutableStateFlow(seed[KEY_HAS_MUSIC] ?: false)
+        _musicLevelling = MutableStateFlow(seed[KEY_MUSIC_LEVELLING] ?: true)
         _serverPins = MutableStateFlow(seed.toPins())
         scope.launch {
             ds.data.collect { p ->
@@ -283,6 +297,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
                 _dismissedUpdate.value = p[KEY_DISMISSED_UPDATE] ?: 0
                 _side.value = p[KEY_SIDE] ?: "video"
                 _hasMusic.value = p[KEY_HAS_MUSIC] ?: false
+                _musicLevelling.value = p[KEY_MUSIC_LEVELLING] ?: true
                 _serverPins.value = p.toPins()
             }
         }
@@ -570,6 +585,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         val KEY_DISMISSED_UPDATE = intPreferencesKey("dismissed_update")
         val KEY_SIDE = stringPreferencesKey("app_side")
         val KEY_HAS_MUSIC = booleanPreferencesKey("server_has_music")
+        val KEY_MUSIC_LEVELLING = booleanPreferencesKey("music_levelling")
         val KEY_SERVER_PINS = stringSetPreferencesKey("server_pins")
         const val PIN_SEP = "\u001f"
         const val MAX_PINS = 8

@@ -193,6 +193,9 @@ fun NameLayer(host: NameHost, scope: CoroutineScope, modifier: Modifier = Modifi
     }
 }
 
+/** The player's own entry of its song's menu: volume levelling, with how it stands; a press turns it the other way. */
+fun levellingEntry(on: Boolean, set: (Boolean) -> Unit): SheetEntry = SheetEntry("Volume levelling", detail = if (on) "On" else "Off") { set(!on) }
+
 // ---- the menus
 
 /** Where a menu's "Go to" leads. Set by the phone's shell (it puts the player away and opens the page on the music's side). */

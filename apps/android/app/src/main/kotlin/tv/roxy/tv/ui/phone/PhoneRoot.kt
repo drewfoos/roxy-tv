@@ -601,7 +601,9 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                 BackHandler { playerOpen = false }
                 // The queue is read only while the page that can show it is open.
                 val queue by music.queue.collectAsStateWithLifecycle()
-                tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.NowPlayingPage(nowPlaying, hands, note = musicNote, queue = queue, lyrics = { app.api.music.lyrics(it) }, onClose = { playerOpen = false }) }
+                val levelling by app.prefs.musicLevelling.collectAsStateWithLifecycle()
+                val playback = listOf(tv.roxy.tv.ui.phone.music.levellingEntry(levelling) { scope.launch { app.prefs.setMusicLevelling(it) } })
+                tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.NowPlayingPage(nowPlaying, hands, note = musicNote, queue = queue, lyrics = { app.api.music.lyrics(it) }, playback = playback, onClose = { playerOpen = false }) }
             }
             tv.roxy.tv.ui.phone.music.MusicColors {
                 tv.roxy.tv.ui.phone.music.SheetLayer(sheet)
