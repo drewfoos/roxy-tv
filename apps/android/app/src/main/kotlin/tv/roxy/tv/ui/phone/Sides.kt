@@ -58,7 +58,7 @@ import tv.roxy.tv.ui.theme.RoxyColors
  */
 internal enum class Side(val key: String, val label: String, val icon: ImageVector, val tabs: List<Tab>) {
     Video("video", "Shows & Movies", Icons.Outlined.Movie, listOf(Tab.Home, Tab.Discover, Tab.Browse, Tab.Watchlist, Tab.Account)),
-    Music("music", "Music", Icons.Outlined.MusicNote, listOf(Tab.MusicHome, Tab.Account));
+    Music("music", "Music", Icons.Outlined.MusicNote, listOf(Tab.MusicHome, Tab.MusicLibrary, Tab.Account));
 
     /** The side's first page: the foot of its pages, where Back leaves the app. */
     val home: Tab get() = tabs.first()
@@ -113,6 +113,15 @@ internal fun SidePages(side: Side, navs: Map<Side, NavHostController>, modifier:
         kept.SaveableStateProvider(shown.key) { pages(shown, navs.getValue(shown)) }
     }
 }
+
+/**
+ * The tab the bottom bar marks, or null for no bar. On a tab it is that tab ([onTab]). A
+ * page pushed over the tabs has no bar, but for the pages behind the music side's tiles
+ * ([keepsBar]): they keep the music's bar, with the tab they were opened from
+ * ([tabUnder], a [Tab] name) still marked.
+ */
+internal fun barTab(onTab: Tab?, keepsBar: Boolean, side: Side, tabUnder: String): Tab? =
+    onTab ?: if (keepsBar && side == Side.Music) side.tabs.firstOrNull { it.name == tabUnder } ?: side.home else null
 
 /** What the hat needs: the side the app is on, the sides it can go to, and the going. */
 internal class SideSwitch(val current: Side, val offered: List<Side>, val pick: (Side) -> Unit)

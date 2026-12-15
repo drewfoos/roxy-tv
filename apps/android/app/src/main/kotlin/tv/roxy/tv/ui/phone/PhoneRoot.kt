@@ -89,6 +89,7 @@ internal enum class Tab(val label: String, val route: Route) {
 
     // The music side's tabs (Sides.kt says which side has which, and in what order).
     MusicHome("Home", Route.MusicHome),
+    MusicLibrary("Library", Route.MusicLibrary),
 }
 
 /**
@@ -179,6 +180,13 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     // The tab the page on top is, or null: a page pushed over the tabs, which has no bar.
     // A side with no page yet (the frame it is first shown in) is about to show its Home.
     val currentTab = if (dest == null) side.home else Tab.entries.firstOrNull { dest.hasRoute(it.route::class) }
+    // The pages behind the music side's tiles (an album, an artist, a genre) keep that side's
+    // bar: music is gone through page by page with something playing, and the bar is the
+    // way around. The tab they were opened from stays marked, and a press on it goes back to it.
+    val musicPage = dest != null && (dest.hasRoute<Route.MusicAlbum>() || dest.hasRoute<Route.MusicArtist>() || dest.hasRoute<Route.MusicGenre>())
+    var tabUnderName by androidx.compose.runtime.saveable.rememberSaveable(side.key) { mutableStateOf(side.home.name) }
+    LaunchedEffect(currentTab) { if (currentTab != null) tabUnderName = currentTab.name }
+    val barTab = barTab(currentTab, keepsBar = musicPage, side = side, tabUnder = tabUnderName)
     val online by app.server.online.collectAsStateWithLifecycle()
     // The offline strip sits on the bottom bar: the tab pages end above it.
     val bottomInset = BarHeight + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (online) 0.dp else OfflineStripHeight
@@ -321,7 +329,35 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     }
                 }
                 composable<Route.MusicHome> {
-                    Page { tv.roxy.tv.ui.phone.music.MusicHomePage(bottomInset = bottomInset) }
+                    Page {
+                        tv.roxy.tv.ui.phone.music.MusicHomePage(
+                            bottomInset = bottomInset,
+                            onOpenAlbum = { nav.navigate(Route.MusicAlbum(it.id)) }, onOpenArtist = { nav.navigate(Route.MusicArtist(it.id)) },
+                        )
+                    }
+                }
+                composable<Route.MusicLibrary> {
+                    Page {
+                        tv.roxy.tv.ui.phone.music.MusicLibraryPage(
+                            bottomInset = bottomInset,
+                            onOpenAlbum = { nav.navigate(Route.MusicAlbum(it.id)) }, onOpenArtist = { nav.navigate(Route.MusicArtist(it.id)) },
+                            onOpenGenre = { nav.navigate(Route.MusicGenre(it.name)) },
+                        )
+                    }
+                }
+                composable<Route.MusicAlbum> { e ->
+                    Page {
+                        tv.roxy.tv.ui.phone.music.MusicAlbumPage(
+                            e.toRoute<Route.MusicAlbum>().id, bottomInset, onBack = { nav.popBackStack() },
+                            onOpenArtist = { id, _ -> nav.navigate(Route.MusicArtist(id)) },
+                        )
+                    }
+                }
+                composable<Route.MusicArtist> { e ->
+                    Page { tv.roxy.tv.ui.phone.music.MusicArtistPage(e.toRoute<Route.MusicArtist>().id, bottomInset, onBack = { nav.popBackStack() }, onOpenAlbum = { nav.navigate(Route.MusicAlbum(it.id)) }) }
+                }
+                composable<Route.MusicGenre> { e ->
+                    Page { tv.roxy.tv.ui.phone.music.MusicGenrePage(e.toRoute<Route.MusicGenre>().name, bottomInset, onBack = { nav.popBackStack() }, onOpenAlbum = { nav.navigate(Route.MusicAlbum(it.id)) }) }
                 }
                 composable<Route.Account> {
                     Page {
@@ -465,8 +501,8 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
             // docked player rests above it. Pages without the bar give it the screen's foot,
             // and it glides between the two.
             var barsHeight by remember { androidx.compose.runtime.mutableIntStateOf(0) }
-            val dockFoot = androidx.compose.animation.core.animateIntAsState(if (currentTab != null) barsHeight else 0, tween(200), label = "dock foot")
-            if (currentTab != null) {
+            val dockFoot = androidx.compose.animation.core.animateIntAsState(if (barTab != null) barsHeight else 0, tween(200), label = "dock foot")
+            if (barTab != null) {
                 val update by app.updates.state.collectAsStateWithLifecycle()
                 Column(modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { barsHeight = it.height }) {
                     UpdateBar(update, onInstall = { app.updates.install() }, onDismiss = { app.updates.dismiss() })
@@ -475,16 +511,20 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     val profileName = session.profileName.ifEmpty { session.userName }
                     val avatarUrl = session.profileId?.takeIf { session.profileHasAvatar }?.let { app.api.profileAvatarUrl(it, widthPx(22.dp) * 3, session.profileAvatarKey.ifEmpty { session.profileAvatarVersion.toString() }) }
                     val select = { tab: Tab ->
-                        when (tabTap(currentTab, tab)) {
-                            TabTap.Stay -> Unit
-                            TabTap.ReloadHome -> { homeRetaps.tryEmit(Unit); Unit }
-                            TabTap.Go -> nav.openTab(tab, side)
+                        when {
+                            // On a page opened from this tab: back to the tab itself.
+                            currentTab == null && tab == barTab -> { nav.popBackStack(tab.route, inclusive = false); Unit }
+                            else -> when (tabTap(currentTab, tab)) {
+                                TabTap.Stay -> Unit
+                                TabTap.ReloadHome -> { homeRetaps.tryEmit(Unit); Unit }
+                                TabTap.Go -> nav.openTab(tab, side)
+                            }
                         }
                     }
                     // Each side has its own bar: the shows' grey one, and the music's in the music's colours.
-                    if (side == Side.Music) tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.MusicBottomBar(side.tabs, currentTab, profileName, avatarUrl, onSelect = select) }
+                    if (side == Side.Music) tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.MusicBottomBar(side.tabs, barTab, profileName, avatarUrl, onSelect = select) }
                     else BottomBar(
-                        current = currentTab,
+                        current = barTab,
                         homeReloading = homeReloading,
                         profileName = profileName,
                         avatarUrl = avatarUrl,

@@ -55,6 +55,17 @@ class SidesTest {
         assertEquals("a tab that is on no bar cannot be reached", emptyList<Tab>(), Tab.entries.filter { t -> Side.entries.none { t in it.tabs } })
     }
 
+    // The pages behind the music's tiles keep the music's bar; no other pushed page has one.
+    @Test fun theBarStaysOnTheMusicsOwnPagesWithTheTabTheyCameFromMarked() {
+        assertEquals("on a tab, that tab", Tab.Browse, barTab(Tab.Browse, keepsBar = false, side = Side.Video, tabUnder = "Home"))
+        assertEquals("an album opened from the Library", Tab.MusicLibrary, barTab(null, keepsBar = true, side = Side.Music, tabUnder = "MusicLibrary"))
+        assertEquals("one opened from Home", Tab.MusicHome, barTab(null, keepsBar = true, side = Side.Music, tabUnder = "MusicHome"))
+        assertNull("a show's page has no bar, on either side", barTab(null, keepsBar = false, side = Side.Music, tabUnder = "MusicHome"))
+        assertNull(barTab(null, keepsBar = false, side = Side.Video, tabUnder = "Browse"))
+        assertNull("nor a music page that was somehow opened on the shows' side: that bar has no tab for it", barTab(null, keepsBar = true, side = Side.Video, tabUnder = "Browse"))
+        assertEquals("a tab that is not the music's (kept from another build): its Home", Tab.MusicHome, barTab(null, keepsBar = true, side = Side.Music, tabUnder = "Browse"))
+    }
+
     // ---- the hat
 
     private var picked: Side? = null

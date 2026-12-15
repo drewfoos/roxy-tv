@@ -127,6 +127,43 @@ class MusicShots {
         shot("music-hat-menu")
     }
 
+    private fun library(section: tv.roxy.tv.ui.phone.music.LibrarySection, name: String) {
+        val songs = (1..9).map { track(it, listOf("1985", "A Song With A Title That Runs Far Past The Edge Of Its Card", "Blue Hour", "Glasshouse", "Lanterns", "Northern Line", "Paper Boats", "Quiet Hours", "Zero")[it - 1], listOf("Low Tide", "Kite", "Mara Voss")[it % 3]) }
+        val albums = listOf(album(1, "Tidelands", "Mara Voss").copy(year = 2021), album(2, "A Much Longer Album Name Than Fits", "The Long Named Collective"), album(3, "INSIDE", "Bo Burnham").copy(year = 2021), album(4, "Lo-files", "Various"), album(5, "Count Your Blessings", "Bring Me the Horizon").copy(year = 2006))
+        val artists = (1..7).map { artist(it, listOf("Mara Voss", "Kite", "Low Tide", "The Long Named Collective", "Bo Burnham", "Various", "Zed")[it - 1]) }
+        val genres = listOf(tv.roxy.tv.api.MusicGenre("Dream Pop", 31, 4), tv.roxy.tv.api.MusicGenre("Shoegaze", 9, 1), tv.roxy.tv.api.MusicGenre("Hip-Hop", 4, 0))
+        phone(Side.Music, Tab.MusicLibrary) { tv.roxy.tv.ui.phone.music.MusicLibraryBody(section, songs, albums, artists, genres) }
+        shot(name)
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi") fun librarySongs() = library(tv.roxy.tv.ui.phone.music.LibrarySection.Songs, "music-library-songs")
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi") fun libraryAlbums() = library(tv.roxy.tv.ui.phone.music.LibrarySection.Albums, "music-library-albums")
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi") fun libraryArtists() = library(tv.roxy.tv.ui.phone.music.LibrarySection.Artists, "music-library-artists")
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi") fun libraryGenres() = library(tv.roxy.tv.ui.phone.music.LibrarySection.Genres, "music-library-genres")
+
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun albumPage() {
+        val songs = listOf(track(1, "Blue Hour", "Mara Voss").copy(disc = 1, track = 1), track(2, "Glasshouse", "Mara Voss, Kite").copy(disc = 1, track = 2), track(3, "Lanterns", "Mara Voss").copy(disc = 2, track = 1), track(4, "Northern Line", "Mara Voss").copy(disc = 2, track = 2))
+        phone(Side.Music, Tab.MusicLibrary) { tv.roxy.tv.ui.phone.music.MusicAlbumBody(tv.roxy.tv.ui.phone.music.Read.Ready(tv.roxy.tv.api.AlbumDetail(album(1, "Tidelands", "Mara Voss").copy(year = 2021, artistId = "ar1"), songs)), bottomInset = 0.dp) }
+        shot("music-album")
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun artistPage() {
+        phone(Side.Music, Tab.MusicHome) {
+            tv.roxy.tv.ui.phone.music.MusicArtistBody(tv.roxy.tv.ui.phone.music.Read.Ready(tv.roxy.tv.api.ArtistDetail(artist(1, "Mara Voss"), tracks = listOf(track(1, "Blue Hour", "Mara Voss"), track(2, "Glasshouse", "Mara Voss, Kite")), albums = listOf(album(1, "Tidelands", "Mara Voss").copy(year = 2021), album(2, "Paper Boats", "Mara Voss")))), bottomInset = 0.dp)
+        }
+        shot("music-artist")
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun genrePage() {
+        phone(Side.Music, Tab.MusicLibrary) {
+            tv.roxy.tv.ui.phone.music.MusicGenreBody("Dream Pop", tv.roxy.tv.ui.phone.music.Read.Ready(tv.roxy.tv.ui.phone.music.GenreDetail("Dream Pop", listOf(album(1, "Tidelands", "Mara Voss").copy(year = 2021)), listOf(track(1, "Blue Hour", "Mara Voss"), track(2, "Glasshouse", "Kite")))), bottomInset = 0.dp)
+        }
+        shot("music-genre")
+    }
+
     // The hat leads a tab's name on the shows' side too, where there is music to go to.
     @Test @Config(qualifiers = "w412dp-h200dp-xxhdpi")
     fun theHatOnATabsHeader() {

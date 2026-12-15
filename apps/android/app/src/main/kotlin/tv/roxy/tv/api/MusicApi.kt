@@ -16,6 +16,9 @@ class MusicApi(private val api: RoxyApi) {
     /** What the music Home shows, and the library's counts: `counts.tracks` is 0 on a server with no music. */
     suspend fun home(): MusicHome = api.read("/v1/music", MusicHome.serializer())
 
+    /** The library's counters: compared for equality, they say whether what a page holds is still right. */
+    suspend fun version(): MusicVersion = api.read("/v1/music/version", MusicVersion.serializer())
+
     suspend fun tracks(q: TracksQuery = TracksQuery()): TrackPage = api.read("/v1/music/tracks" + q.asQuery(), TrackPage.serializer())
 
     /** Every song [q] finds, read in pages (see [wholeList]). */
@@ -279,6 +282,14 @@ data class MusicHome(
     val recentlyPlayed: List<MusicTrack> = emptyList(),
     val mostPlayed: List<MusicTrack> = emptyList(),
 )
+
+/**
+ * GET /v1/music/version (docs/api/music.md, "Keeping what was read"). [version] counts every
+ * change to the songs, [shape] those that can change which rows a list has or their order,
+ * [marks] what the caller's profile noted (a favourite, a listen, a playlist).
+ */
+@Serializable
+data class MusicVersion(val version: Long? = null, val shape: Long? = null, val marks: Long? = null, val scanning: Boolean = false)
 
 @Serializable
 data class TrackPage(val total: Int = 0, val tracks: List<MusicTrack> = emptyList(), val version: Long? = null, val shape: Long? = null, val seed: Long? = null)

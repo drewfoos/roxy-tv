@@ -1,0 +1,309 @@
+package tv.roxy.tv.ui.phone.music
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Album
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import timber.log.Timber
+import tv.roxy.tv.RoxyApp
+import tv.roxy.tv.api.AlbumDetail
+import tv.roxy.tv.api.AlbumsQuery
+import tv.roxy.tv.api.ArtistDetail
+import tv.roxy.tv.api.MusicAlbum
+import tv.roxy.tv.api.MusicTrack
+import tv.roxy.tv.api.TracksQuery
+import tv.roxy.tv.ui.components.LoadError
+import tv.roxy.tv.ui.components.OnServerBack
+import tv.roxy.tv.ui.phone.BackCircle
+import tv.roxy.tv.ui.phone.Bone
+import tv.roxy.tv.ui.phone.PhonePad
+
+/* The pages behind the music side's tiles: an album, an artist, a genre. */
+
+/** What a page that reads one thing is doing. */
+sealed interface Read<out T> {
+    data object Loading : Read<Nothing>
+    data class Failed(val message: String) : Read<Nothing>
+    data class Ready<T>(val value: T) : Read<T>
+}
+
+/**
+ * Reads one thing for a page ([what] names it in "Couldn't load …"). Read again, what is
+ * shown stays, and stays when that read fails: an old page is better than none.
+ */
+class ReadViewModel<T>(private val what: String, private val read: suspend () -> T) : ViewModel() {
+    private val _state = MutableStateFlow<Read<T>>(Read.Loading)
+    val state: StateFlow<Read<T>> = _state
+    private var reading = false
+
+    fun load() {
+        if (reading) return
+        reading = true
+        val shown = _state.value as? Read.Ready<T>
+        if (shown == null) _state.value = Read.Loading
+        viewModelScope.launch {
+            try {
+                _state.value = Read.Ready(read())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.w(e, "music: %s", what)
+                if (shown == null) _state.value = Read.Failed(tv.roxy.tv.data.friendlyError(e, what))
+            } finally {
+                reading = false
+            }
+        }
+    }
+}
+
+/** "40 min", "1 h 12 min": how long an album or a list is. */
+fun longDuration(ms: Long): String {
+    val minutes = ((ms.coerceAtLeast(0) + 30_000) / 60_000).toInt()
+    return when {
+        minutes < 1 -> "under a minute"
+        minutes < 60 -> "$minutes min"
+        minutes % 60 == 0 -> "${minutes / 60} h"
+        else -> "${minutes / 60} h ${minutes % 60} min"
+    }
+}
+
+/** The frame of a page behind a tile: the music's own page with a way back at its top left, and [content] under that. */
+@Composable
+private fun <T> ReadPage(state: Read<T>, onBack: () -> Unit, onRetry: () -> Unit, skeleton: @Composable () -> Unit, content: @Composable (T) -> Unit) {
+    MusicPage {
+        Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp)) { BackCircle(onClick = onBack) }
+            when (state) {
+                Read.Loading -> skeleton()
+                is Read.Failed -> LoadError(state.message, onRetry = onRetry)
+                is Read.Ready -> content(state.value)
+            }
+        }
+    }
+}
+
+/** The head of such a page: its picture, its name, a line or two under it. [link]: the second line leads somewhere (an album's artist). */
+@Composable
+private fun PageHead(art: String?, name: String, second: String?, facts: String, round: Boolean = false, onSecond: (() -> Unit)? = null) {
+    val look = LocalMusicLook.current
+    val size = (LocalConfiguration.current.screenWidthDp.dp * 0.56f).coerceAtMost(260.dp)
+    Column(modifier = Modifier.fillMaxWidth().padding(start = PhonePad, end = PhonePad, bottom = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Cover(art, name, size, shape = if (round) CircleShape else RoundedCornerShape(18.dp))
+        Text(name, fontSize = 23.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, color = look.text, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 18.dp))
+        if (!second.isNullOrEmpty()) {
+            Text(
+                second, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (onSecond != null) look.accent else look.soft, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 4.dp).clip(RoundedCornerShape(8.dp)).then(if (onSecond != null) Modifier.clickable(onClick = onSecond) else Modifier).padding(horizontal = 6.dp, vertical = 2.dp).testTag("page-second"),
+            )
+        }
+        Text(facts, fontSize = 13.sp, color = look.soft, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
+    }
+}
+
+/** A page's head before it is read: the picture's place, a name's and a line's. */
+@Composable
+private fun PageSkeleton(round: Boolean = false) {
+    val size = (LocalConfiguration.current.screenWidthDp.dp * 0.56f).coerceAtMost(260.dp)
+    Column(modifier = Modifier.fillMaxSize().padding(horizontal = PhonePad).testTag("music-page-loading"), horizontalAlignment = Alignment.CenterHorizontally) {
+        Bone(Modifier.size(size), shape = if (round) CircleShape else RoundedCornerShape(18.dp))
+        Bone(Modifier.padding(top = 20.dp).width(200.dp).height(22.dp), shape = RoundedCornerShape(5.dp))
+        Bone(Modifier.padding(top = 10.dp).width(130.dp).height(14.dp), shape = RoundedCornerShape(4.dp))
+        Column(modifier = Modifier.padding(top = 26.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            repeat(5) { Bone(Modifier.fillMaxWidth().height(64.dp), shape = MusicShape.card) }
+        }
+    }
+}
+
+/** Songs as cards under a heading of their own. [lead]: what stands before a song's cover (its number on the album). */
+private fun LazyListScope.songs(tracks: List<MusicTrack>, lead: (Int, MusicTrack) -> String? = { _, _ -> null }) {
+    items(tracks.size, key = { "s" + (tracks[it].entryId ?: tracks[it].id) + ":" + it }, contentType = { "song" }) { i ->
+        TrackCard(tracks[i], lead = lead(i, tracks[i]), modifier = Modifier.padding(start = PhonePad, end = PhonePad, bottom = 8.dp))
+    }
+}
+
+/** A sideways row of albums under its heading. */
+@Composable
+private fun AlbumRow(title: String, albums: List<MusicAlbum>, onOpen: (MusicAlbum) -> Unit) {
+    val width = (LocalConfiguration.current.screenWidthDp.dp - PhonePad - 12.dp * 2) / 2.5f
+    Column(modifier = Modifier.fillMaxWidth().padding(bottom = 26.dp)) {
+        RowHead(title, Icons.Outlined.Album)
+        LazyRow(contentPadding = PaddingValues(horizontal = PhonePad), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(albums, key = { it.id }) { a -> SquareTile(a.title, a.year?.toString().orEmpty(), width, onClick = { onOpen(a) }) { Cover(a.art, a.title, it) } }
+        }
+    }
+}
+
+// ---- an album
+
+/**
+ * An album: its cover, name, artist (a press goes to the artist) and what it holds, then
+ * its songs in the album's order, each with its number; an album of several discs says
+ * where each disc starts.
+ */
+@Composable
+fun MusicAlbumPage(albumId: String, bottomInset: Dp, onBack: () -> Unit, onOpenArtist: (id: String, name: String) -> Unit) {
+    val app = RoxyApp.get(LocalContext.current)
+    val vm: ReadViewModel<AlbumDetail> = viewModel(key = "music-album:$albumId") { ReadViewModel("the album") { app.api.music.album(albumId) } }
+    val state by vm.state.collectAsStateWithLifecycle()
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
+    OnServerBack { vm.load() }
+    MusicAlbumBody(state, bottomInset, onBack, onRetry = { vm.load() }, onOpenArtist)
+}
+
+@Composable
+internal fun MusicAlbumBody(state: Read<AlbumDetail>, bottomInset: Dp, onBack: () -> Unit = {}, onRetry: () -> Unit = {}, onOpenArtist: (id: String, name: String) -> Unit = { _, _ -> }) {
+    ReadPage(state, onBack, onRetry, skeleton = { PageSkeleton() }) { d ->
+        val a = d.album
+        val discs = d.tracks.mapNotNull { it.disc }.distinct().size > 1
+        LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-album"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
+            item(key = "head") {
+                PageHead(
+                    a.art, a.title, a.artist,
+                    facts = listOfNotNull(a.year?.toString(), plural(d.tracks.size, "song"), longDuration(d.tracks.sumOf { it.measuredMs ?: it.durationMs })).joinToString("  ·  "),
+                    onSecond = if (a.artistId.isNotEmpty()) ({ onOpenArtist(a.artistId, a.artist) }) else null,
+                )
+            }
+            d.tracks.forEachIndexed { i, t ->
+                // Where a disc starts, on an album of several.
+                if (discs && (i == 0 || d.tracks[i - 1].disc != t.disc) && t.disc != null) item(key = "disc" + t.disc + ":" + i) { DiscLine(t.disc) }
+                item(key = "t" + t.id + ":" + i, contentType = "song") {
+                    TrackCard(t, lead = t.track?.toString() ?: (i + 1).toString(), modifier = Modifier.padding(start = PhonePad, end = PhonePad, bottom = 8.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiscLine(disc: Int) {
+    Text("Disc $disc", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = LocalMusicLook.current.soft, modifier = Modifier.padding(start = PhonePad + 4.dp, top = 8.dp, bottom = 10.dp))
+}
+
+// ---- an artist
+
+/** An artist: their picture and name, their albums in a row (newest first), then the songs they are credited on, the most played first. */
+@Composable
+fun MusicArtistPage(artistId: String, bottomInset: Dp, onBack: () -> Unit, onOpenAlbum: (MusicAlbum) -> Unit) {
+    val app = RoxyApp.get(LocalContext.current)
+    val vm: ReadViewModel<ArtistDetail> = viewModel(key = "music-artist:$artistId") { ReadViewModel("the artist") { app.api.music.artist(artistId) } }
+    val state by vm.state.collectAsStateWithLifecycle()
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
+    OnServerBack { vm.load() }
+    MusicArtistBody(state, bottomInset, onBack, onRetry = { vm.load() }, onOpenAlbum)
+}
+
+@Composable
+internal fun MusicArtistBody(state: Read<ArtistDetail>, bottomInset: Dp, onBack: () -> Unit = {}, onRetry: () -> Unit = {}, onOpenAlbum: (MusicAlbum) -> Unit = {}) {
+    ReadPage(state, onBack, onRetry, skeleton = { PageSkeleton(round = true) }) { d ->
+        LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-artist"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
+            item(key = "head") {
+                PageHead(d.artist.art, d.artist.name, null, round = true, facts = listOfNotNull(plural(d.tracks.size, "song"), d.albums.size.takeIf { it > 0 }?.let { plural(it, "album") }).joinToString("  ·  "))
+            }
+            if (d.albums.isNotEmpty()) item(key = "albums") { AlbumRow("Albums", d.albums, onOpenAlbum) }
+            if (d.tracks.isNotEmpty()) {
+                item(key = "songs-head") { RowHead("Songs", Icons.Outlined.MusicNote) }
+                songs(d.tracks)
+            }
+        }
+    }
+}
+
+// ---- a genre
+
+/** What a genre's page shows: its albums, oldest first, and its songs by artist. */
+data class GenreDetail(val name: String, val albums: List<MusicAlbum>, val tracks: List<MusicTrack>)
+
+@Composable
+fun MusicGenrePage(name: String, bottomInset: Dp, onBack: () -> Unit, onOpenAlbum: (MusicAlbum) -> Unit) {
+    val app = RoxyApp.get(LocalContext.current)
+    val vm: ReadViewModel<GenreDetail> = viewModel(key = "music-genre:$name") {
+        ReadViewModel("the genre") {
+            coroutineScope {
+                val tracks = async { app.api.music.allTracks(TracksQuery(genre = name, sort = "artist")) }
+                val albums = async { app.api.music.allAlbums(AlbumsQuery(genre = name, sort = "year")) }
+                GenreDetail(name, albums.await(), tracks.await())
+            }
+        }
+    }
+    val state by vm.state.collectAsStateWithLifecycle()
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
+    OnServerBack { vm.load() }
+    MusicGenreBody(name, state, bottomInset, onBack, onRetry = { vm.load() }, onOpenAlbum)
+}
+
+@Composable
+internal fun MusicGenreBody(name: String, state: Read<GenreDetail>, bottomInset: Dp, onBack: () -> Unit = {}, onRetry: () -> Unit = {}, onOpenAlbum: (MusicAlbum) -> Unit = {}) {
+    val look = LocalMusicLook.current
+    ReadPage(state, onBack, onRetry, skeleton = {
+        // A genre has no picture: its name is known already, the lists are not.
+        Column(modifier = Modifier.fillMaxSize().padding(horizontal = PhonePad).testTag("music-page-loading")) {
+            Text(name, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = look.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Bone(Modifier.padding(top = 10.dp).width(150.dp).height(13.dp), shape = RoundedCornerShape(4.dp))
+            Column(modifier = Modifier.padding(top = 26.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { repeat(6) { Bone(Modifier.fillMaxWidth().height(64.dp), shape = MusicShape.card) } }
+        }
+    }) { d ->
+        LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-genre"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
+            item(key = "head") {
+                Column(modifier = Modifier.padding(start = PhonePad, end = PhonePad, bottom = 22.dp)) {
+                    Text(d.name, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = look.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(listOfNotNull(plural(d.tracks.size, "song"), d.albums.size.takeIf { it > 0 }?.let { plural(it, "album") }).joinToString("  ·  "), fontSize = 13.sp, color = look.soft, modifier = Modifier.padding(top = 4.dp))
+                }
+            }
+            if (d.albums.isNotEmpty()) item(key = "albums") { AlbumRow("Albums", d.albums, onOpenAlbum) }
+            if (d.tracks.isNotEmpty()) {
+                item(key = "songs-head") { RowHead("Songs", Icons.Outlined.MusicNote) }
+                songs(d.tracks)
+            }
+            if (d.tracks.isEmpty() && d.albums.isEmpty()) item(key = "none") {
+                Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                    Text("No song of this genre is in the library any more.", fontSize = 14.sp, color = look.soft, textAlign = TextAlign.Center)
+                }
+            }
+        }
+    }
+}
