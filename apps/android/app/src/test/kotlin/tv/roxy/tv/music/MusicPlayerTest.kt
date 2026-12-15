@@ -242,6 +242,13 @@ class MusicPlayerTest {
         compose.mainClock.advanceTimeBy(100)
     }
 
+    @Test fun theBarGoesBackASongAndOnToTheNext() {
+        bar(NowPlaying(song, playing = true, index = 1, count = 3))
+        compose.onNodeWithTag("music-bar-previous").performClick()
+        compose.onNodeWithTag("music-bar-next").performClick()
+        assertEquals("previous, then next", listOf(1, 1), listOf(previouses, nexts))
+    }
+
     @Test fun thePlayerSaysWhichSongOfHowManyAndWhereItIs() {
         page(NowPlaying(song, playing = true, index = 1, count = 6))
         assertEquals("which song of how many, over the album it is of", listOf(1, 1, 1, 1), listOf("2/6", "Tidelands", "Blue Hour", "Mara Voss, Kite").map { texts(it) })

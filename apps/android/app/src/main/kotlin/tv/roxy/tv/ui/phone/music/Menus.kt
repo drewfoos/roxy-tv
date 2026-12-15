@@ -402,8 +402,8 @@ class MusicMenus(
      * queue row's, a playlist row's).
      */
     fun song(track: MusicTrack, extra: List<SheetEntry> = emptyList()): SheetAsk = SheetAsk(
-        track.title, track.artist,
-        buildList {
+        track.title, listOfNotNull(track.artist.takeIf { it.isNotEmpty() }, track.album?.takeIf { it.isNotEmpty() }).joinToString("  \u2022  "), art = track.art,
+        entries = buildList {
             add(SheetEntry("Play next") { hands.playNext(listOf(track)); toast.show("Playing next") })
             add(SheetEntry("Add to queue") { hands.playLast(listOf(track)); toast.show("Added to the queue") })
             add(SheetEntry("Add to playlist…") { pickPlaylist { listOf(track) } })

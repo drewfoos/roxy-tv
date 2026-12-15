@@ -18,6 +18,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.automirrored.outlined.QueueMusic
+import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
+import androidx.compose.material.icons.outlined.DownloadForOffline
+import androidx.compose.material.icons.outlined.PhonelinkErase
+import androidx.compose.material.icons.outlined.Sensors
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Album
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,7 +62,35 @@ import androidx.compose.ui.unit.sp
 class SheetEntry(val label: String, val icon: ImageVector? = null, val danger: Boolean = false, val detail: String? = null, val second: Boolean = false, val onSelect: () -> Unit)
 
 /** What a sheet is asked to show: what it is about, and what can be done with that. */
-class SheetAsk(val title: String, val subtitle: String? = null, val entries: List<SheetEntry>)
+class SheetAsk(val title: String, val subtitle: String? = null, val entries: List<SheetEntry>, /** The cover of what the menu is about, for its head. */ val art: String? = null)
+
+/** The two entries that stand side by side at a menu's foot when it has both, as the reference's menu ends. */
+val SHEET_FOOT = listOf("Play next", "Add to queue")
+
+/** The entries of a menu's body, and the pair for its foot (empty when it has not got both). */
+fun sheetParts(entries: List<SheetEntry>): Pair<List<SheetEntry>, List<SheetEntry>> {
+    val foot = SHEET_FOOT.mapNotNull { label -> entries.firstOrNull { it.label == label } }
+    return if (foot.size == SHEET_FOOT.size) entries.filter { it.label !in SHEET_FOOT } to foot else entries to emptyList()
+}
+
+/** The picture before an entry: its own, or the one that goes with what it says (null: none is known for it; its place is kept). */
+fun entryIcon(e: SheetEntry): ImageVector? = e.icon ?: when {
+    e.label == "Play" -> MusicIcons.Play
+    e.label == "Shuffle" -> Icons.Filled.Shuffle
+    e.label == "Play next" -> MusicIcons.Next
+    e.label == "Add to queue" -> Icons.AutoMirrored.Outlined.QueueMusic
+    e.label.startsWith("Add to playlist") || e.label.startsWith("New playlist") || e.label.startsWith("Save") -> Icons.AutoMirrored.Outlined.PlaylistAdd
+    e.label == "Keep on the phone" -> Icons.Outlined.DownloadForOffline
+    e.label == "Remove from the phone" -> Icons.Outlined.PhonelinkErase
+    e.label == "Start radio" -> Icons.Outlined.Sensors
+    e.label == "Go to artist" -> Icons.Outlined.Person
+    e.label == "Go to album" -> Icons.Outlined.Album
+    e.label == "Volume levelling" -> Icons.Outlined.GraphicEq
+    e.label.startsWith("Rename") -> Icons.Outlined.Edit
+    e.label.startsWith("Delete") -> Icons.Outlined.Delete
+    e.label.startsWith("Remove") || e.label.startsWith("Clear") -> Icons.Outlined.RemoveCircleOutline
+    else -> null
+}
 
 /**
  * The music side's menus: a sheet that rises from the foot of the screen over everything
@@ -94,31 +139,52 @@ fun SheetLayer(host: SheetHost, modifier: Modifier = Modifier, now: () -> Long =
     // When this sheet came up: the second press of what is asked twice is not made by the tail of the first.
     val shownAt = remember(ask) { now() }
     BackHandler { host.close() }
-    Box(modifier = modifier.fillMaxSize().testTag("music-sheet")) {
+    val (body, foot) = remember(ask) { sheetParts(ask.entries) }
+    val pick = { e: SheetEntry -> if (pressCounts(e.second, now() - shownAt)) { host.close(); e.onSelect() } }
+    Box(modifier = modifier.fillMaxSize().testTag("music-sheet"), contentAlignment = Alignment.Center) {
         Box(
             modifier = Modifier.fillMaxSize().background(look.scrim)
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { host.close() }
                 .semantics { contentDescription = "Close the menu" }.testTag("music-sheet-veil"),
         )
         Column(
-            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().clip(MusicShape.sheet).background(look.sheet)
-                // A press on the card itself is not a press on the veil behind it.
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
-                .navigationBarsPadding().padding(top = 18.dp, bottom = 12.dp),
+            modifier = Modifier.padding(horizontal = 34.dp, vertical = 24.dp).widthIn(max = 428.dp).fillMaxWidth().clip(MusicShape.window).background(look.sheet)
+                // A press on the window itself is not a press on the veil behind it.
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
         ) {
-            Column(modifier = Modifier.padding(horizontal = 22.dp).padding(bottom = 10.dp)) {
-                Text(ask.title, fontSize = MusicType.head, lineHeight = 19.sp, fontWeight = FontWeight.Bold, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (!ask.subtitle.isNullOrEmpty()) Text(ask.subtitle, fontSize = MusicType.small, fontWeight = FontWeight.SemiBold, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+            // Its head: the cover of what it is about, its name and a line under it.
+            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (ask.art != null) Cover(ask.art, ask.title, 60.dp, shape = MusicShape.smallCover, modifier = Modifier.padding(end = 12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(ask.title, fontSize = MusicType.head, lineHeight = 19.sp, fontWeight = FontWeight.Bold, color = look.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (!ask.subtitle.isNullOrEmpty()) Text(ask.subtitle, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                }
             }
-            Column(modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
-                ask.entries.forEach { e ->
+            Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(look.text.copy(alpha = 0.14f)))
+            Column(modifier = Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
+                body.forEach { e ->
                     Row(
-                        modifier = Modifier.fillMaxWidth().tile { if (pressCounts(e.second, now() - shownAt)) { host.close(); e.onSelect() } }.padding(horizontal = 22.dp, vertical = 14.dp).testTag("sheet-entry"),
+                        modifier = Modifier.fillMaxWidth().tile { pick(e) }.padding(start = 16.dp, end = 14.dp).heightIn(min = 48.dp).testTag("sheet-entry"),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (e.icon != null) Icon(e.icon, contentDescription = null, tint = look.accent.copy(alpha = if (e.danger) 1f else 0.7f), modifier = Modifier.padding(end = 16.dp).size(22.dp))
+                        Box(modifier = Modifier.width(40.dp), contentAlignment = Alignment.CenterStart) {
+                            entryIcon(e)?.let { Icon(it, contentDescription = null, tint = look.accent.copy(alpha = if (e.danger) 1f else 0.75f), modifier = Modifier.size(23.dp)) }
+                        }
                         Text(e.label, fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = if (e.danger) look.accent else look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         if (e.detail != null) Text(e.detail, fontSize = MusicType.small, color = look.soft, modifier = Modifier.padding(start = 12.dp))
+                    }
+                }
+            }
+            // Its foot: play next and add to the queue's end, side by side with a hairline between them.
+            if (foot.isNotEmpty()) {
+                Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(look.text.copy(alpha = 0.14f)))
+                Row(modifier = Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+                    foot.forEachIndexed { i, e ->
+                        if (i > 0) Box(modifier = Modifier.width(0.5.dp).height(30.dp).background(look.text.copy(alpha = 0.14f)))
+                        Row(modifier = Modifier.weight(1f).fillMaxHeight().tile { pick(e) }.padding(horizontal = 16.dp).testTag("sheet-entry"), verticalAlignment = Alignment.CenterVertically) {
+                            entryIcon(e)?.let { Icon(it, contentDescription = null, tint = look.accent.copy(alpha = 0.75f), modifier = Modifier.padding(end = 12.dp).size(21.dp)) }
+                            Text(e.label, fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                 }
             }

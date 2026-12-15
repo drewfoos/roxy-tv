@@ -9,6 +9,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performTouchInput
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -153,7 +155,8 @@ class QueueTest {
         sheet.show(SheetAsk("Song d", null, listOf(SheetEntry("Remove from the queue") { did += "remove" })))
         compose.setContent { PhoneTheme { SheetLayer(sheet) } }
         compose.mainClock.advanceTimeBy(100)
-        compose.onNodeWithTag("music-sheet-veil").performClick()
+        // (Beside it: the menu is a window in the middle of the screen, so the press is at the screen's corner.)
+        compose.onNodeWithTag("music-sheet-veil").performTouchInput { click(androidx.compose.ui.geometry.Offset(8f, 8f)) }
         assertNull(sheet.ask)
         assertEquals(emptyList<String>(), did)
     }

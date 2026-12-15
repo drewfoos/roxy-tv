@@ -136,6 +136,23 @@ class MusicLookTest {
         assertEquals("ui-fonts/LexendDeca.ttf", MUSIC_FONT_FOLDER + "/" + MUSIC_FONT_FILE)
     }
 
+    @Test fun aMenuEndsWithPlayNextAndAddToQueueSideBySideWhenItHasBoth() {
+        fun entries(vararg labels: String) = labels.map { SheetEntry(it) {} }
+        val (body, foot) = sheetParts(entries("Play next", "Add to queue", "Add to playlist\u2026", "Start radio"))
+        assertEquals(listOf("Add to playlist\u2026", "Start radio"), body.map { it.label })
+        assertEquals(listOf("Play next", "Add to queue"), foot.map { it.label })
+        // A menu with only one of the two keeps it among its entries: half a foot is no foot.
+        val (plain, none) = sheetParts(entries("Play next", "Rename\u2026"))
+        assertEquals(listOf("Play next", "Rename\u2026"), plain.map { it.label })
+        assertEquals(emptyList<String>(), none.map { it.label })
+        // Every entry of a song's menu has a picture before it; one of its own wins.
+        for (label in listOf("Play", "Shuffle", "Play next", "Add to queue", "Add to playlist\u2026", "Keep on the phone", "Remove from the phone", "Start radio", "Go to artist", "Go to album", "Volume levelling", "Rename\u2026", "Delete\u2026")) {
+            assertTrue("$label has a picture", entryIcon(SheetEntry(label) {}) != null)
+        }
+        assertEquals(null, entryIcon(SheetEntry("Something nobody drew") {}))
+        assertEquals(MusicIcons.Pause, entryIcon(SheetEntry("Play", icon = MusicIcons.Pause) {}))
+    }
+
     @Test fun aSongsThirdLineIsItsAlbumAndItsYear() {
         val song = tv.roxy.tv.api.MusicTrack(id = "t", title = "Blue Hour", artist = "Mara Voss")
         assertEquals("Tidelands  \u2022  2021", albumLine(song.copy(album = "Tidelands", year = 2021)))

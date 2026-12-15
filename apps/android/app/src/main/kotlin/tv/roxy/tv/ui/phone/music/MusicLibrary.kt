@@ -241,12 +241,19 @@ internal fun MusicLibraryBody(section: LibrarySection, songs: List<MusicTrack>, 
 @Composable
 private fun <T> ListFrame(
     reader: ListReader<T>, sorts: List<SortChoice>, one: String, emptyTitle: String, emptyBody: String,
-    skeleton: @Composable () -> Unit, rows: @Composable (List<T>) -> Unit,
+    skeleton: @Composable () -> Unit,
+    /** A list of songs can be played as it stands and shuffled, from the bar over it. */
+    play: ((List<T>) -> Unit)? = null, shuffle: ((List<T>) -> Unit)? = null,
+    rows: @Composable (List<T>) -> Unit,
 ) {
     val order by reader.order.collectAsStateWithLifecycle()
     val list by reader.list.collectAsStateWithLifecycle()
     val shown = list.rows
-    if (sorts.isNotEmpty() || shown != null) OrderRow(sorts, order, count = shown?.let { plural(it.size, one) }, onSort = { reader.show(Order(it)) }, onTurn = { reader.show(order.turned()) })
+    if (sorts.isNotEmpty() || shown != null) OrderRow(
+        sorts, order, count = shown?.let { plural(it.size, one) },
+        onPlay = if (play != null && !shown.isNullOrEmpty()) ({ play(shown) }) else null, onShuffle = if (shuffle != null && !shown.isNullOrEmpty()) ({ shuffle(shown) }) else null,
+        onSort = { reader.show(Order(it)) }, onTurn = { reader.show(order.turned()) },
+    )
     when {
         shown == null && list.failed != null -> LoadError(list.failed ?: "", onRetry = { reader.show(again = true) })
         shown == null -> skeleton()
@@ -258,11 +265,14 @@ private fun <T> ListFrame(
 
 @Composable
 private fun SongsList(reader: ListReader<MusicTrack>, bottomInset: Dp) {
-    ListFrame(reader, SONG_SORTS, "song", "No songs yet", "Songs show up here once the server has some in its music folder.", skeleton = { CardListSkeleton() }) { songs ->
+    val hands = LocalPlayer.current
+    ListFrame(
+        reader, SONG_SORTS, "song", "No songs yet", "Songs show up here once the server has some in its music folder.", skeleton = { CardListSkeleton() },
+        play = { hands.play(it, 0, null) }, shuffle = { hands.shuffle(it, null) },
+    ) { songs ->
         // The whole library in the order shown is the queue a press starts; it is not one thing that plays.
         val marked = rememberMarked(songs, null)
         LazyColumn(modifier = Modifier.fillMaxSize().testTag("library-songs"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
-            item(key = "play") { PlayButtons(songs, null) }
             itemsIndexed(songs, key = { _, t -> t.id }, contentType = { _, _ -> "song" }) { i, _ ->
                 SongRow(songs, i, marked, null, modifier = Modifier.songRow())
             }
