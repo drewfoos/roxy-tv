@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -42,7 +43,13 @@ class MusicSearchTest {
 
     @Test fun beforeAnythingIsTypedThePageSaysWhatItSearches() {
         page("", Found.Nothing)
-        assertEquals(listOf(1, 1, 1), listOf("Search", "Songs, artists, albums", "Search your music").map { texts(it) })
+        assertEquals(listOf(1, 1), listOf("Songs, artists, albums", "Search your music").map { texts(it) })
+        // The field is the bar's head: a box in the bar itself, where a name would stand, and no name beside it.
+        assertEquals(0, texts("Search"))
+        val bar = compose.onNodeWithTag("music-top").getUnclippedBoundsInRoot()
+        val box = compose.onNodeWithTag("music-search-box", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue("the box lies inside the bar", box.top >= bar.top && box.bottom <= bar.bottom && box.right <= bar.right)
+        assertTrue("and takes the bar's width beside the hat", (box.right - box.left) > (bar.right - bar.left) * 0.6f)
         compose.onAllNodes(hasTestTag("music-search-clear"), useUnmergedTree = true).assertCountEquals(0)
     }
 

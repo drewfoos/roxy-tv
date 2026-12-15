@@ -141,10 +141,12 @@ internal fun MusicSearchBody(words: String, found: Found, bottomInset: Dp, onTyp
     val focus = LocalFocusManager.current
     MusicPage {
         Column(modifier = Modifier.fillMaxSize().imePadding()) {
-            MusicTopBar("Search", search = false)
-            androidx.compose.foundation.layout.Spacer(Modifier.height(10.dp))
+            // The field stands in the bar itself, a pill lighter than the bar, as the reference's search box does (its bar
+            // has no name beside it: the box is the head). On the page, under the bar, its fill was the page's own
+            // near-black while nothing played, and it read as no box at all.
+            MusicTopBar("Search", search = false) {
             Row(
-                modifier = Modifier.padding(horizontal = PhonePad).padding(bottom = 14.dp).fillMaxWidth().height(48.dp).clip(CircleShape).background(look.card).padding(start = 16.dp, end = 6.dp),
+                modifier = Modifier.weight(1f).padding(start = 2.dp).height(42.dp).clip(CircleShape).background(look.field).padding(start = 14.dp, end = 4.dp).testTag("music-search-box"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Outlined.Search, contentDescription = null, tint = look.soft, modifier = Modifier.size(22.dp))
@@ -163,6 +165,8 @@ internal fun MusicSearchBody(words: String, found: Found, bottomInset: Dp, onTyp
                     modifier = Modifier.size(36.dp).clip(CircleShape).clickable { onType("") }.semantics { contentDescription = "Clear the search" }.padding(8.dp).testTag("music-search-clear"),
                 )
             }
+            }
+            androidx.compose.foundation.layout.Spacer(Modifier.height(12.dp))
             when (found) {
                 Found.Nothing -> Hint("Search your music", "Every word must be found; capitals and accents do not matter.")
                 Found.Searching -> Column(modifier = Modifier.fillMaxSize().testTag("music-search-loading"), verticalArrangement = Arrangement.spacedBy(SongRowGap)) {
