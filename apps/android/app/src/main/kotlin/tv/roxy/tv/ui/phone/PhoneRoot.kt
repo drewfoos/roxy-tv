@@ -614,7 +614,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                 val queue by music.queue.collectAsStateWithLifecycle()
                 val levelling by app.prefs.musicLevelling.collectAsStateWithLifecycle()
                 val playback = listOf(tv.roxy.tv.ui.phone.music.levellingEntry(levelling) { scope.launch { app.prefs.setMusicLevelling(it) } })
-                tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.NowPlayingPage(nowPlaying, hands, note = musicNote, queue = queue, lyrics = { app.api.music.lyrics(it) }, playback = playback, onClose = { playerOpen = false }) }
+                tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.NowPlayingPage(nowPlaying, hands, note = musicNote, queue = queue, lyrics = { app.api.music.lyrics(it) }, playback = playback, wave = { app.api.music.waveform(it) }, onClose = { playerOpen = false }) }
             }
             tv.roxy.tv.ui.phone.music.MusicColors {
                 tv.roxy.tv.ui.phone.music.SheetLayer(sheet)

@@ -56,7 +56,13 @@ import java.io.File
 class MusicShots {
     @get:Rule val compose = createComposeRule()
 
-    @Before fun only() = assumeTrue("set ROXY_SHOTS=1 to draw screens", System.getenv("ROXY_SHOTS") == "1")
+    @Before fun only() {
+        assumeTrue("set ROXY_SHOTS=1 to draw screens", System.getenv("ROXY_SHOTS") == "1")
+        // The drawings show the side in its own typeface, where this checkout has the file.
+        tv.roxy.tv.ui.phone.music.musicFontInTests = true
+    }
+
+    @org.junit.After fun plainAgain() { tv.roxy.tv.ui.phone.music.musicFontInTests = false }
 
     private fun shot(name: String) {
         val dir = File(System.getProperty("user.dir"), "build/shots").apply { mkdirs() }
@@ -153,12 +159,12 @@ class MusicShots {
             PhoneTheme {
                 CompositionLocalProvider(tv.roxy.tv.ui.phone.music.LocalHearts provides tv.roxy.tv.music.Hearts(kotlinx.coroutines.MainScope()) { _, _, _ -> }) {
                     MusicColors(seed = warm) {
-                        tv.roxy.tv.ui.phone.music.NowPlayingPage(tv.roxy.tv.music.NowPlaying(track = song, playing = true, index = 2, count = 9, shuffled = true), hands, note = null, queue = tv.roxy.tv.music.PlayQueue(), lyrics = { tv.roxy.tv.api.Lyrics() }, playback = emptyList(), onClose = {})
+                        tv.roxy.tv.ui.phone.music.NowPlayingPage(tv.roxy.tv.music.NowPlaying(track = song, playing = true, index = 2, count = 9, shuffled = true), hands, note = null, queue = tv.roxy.tv.music.PlayQueue(), lyrics = { tv.roxy.tv.api.Lyrics() }, playback = emptyList(), wave = { List(400) { i -> (60 + 150 * kotlin.math.abs(kotlin.math.sin(i / 23.0)) * (0.55 + 0.45 * kotlin.math.sin(i / 3.1))).toInt().coerceIn(8, 255) } }, onClose = {})
                     }
                 }
             }
         }
-        compose.mainClock.advanceTimeBy(600)
+        compose.mainClock.advanceTimeBy(1500)
         shot("music-now")
     }
 

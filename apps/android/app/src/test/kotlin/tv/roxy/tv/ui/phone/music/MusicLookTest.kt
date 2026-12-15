@@ -106,6 +106,36 @@ class MusicLookTest {
         assertEquals(RoxyColors.accent, seedShown(had, Color(0xFF224488), playing = false))
     }
 
+    @Test fun theSongsShapeIsItsLoudestLevelsAsBars() {
+        // 400 levels become 80 bars of 5 levels each: the loudest of each stretch, against the loudest of the song.
+        val levels = List(400) { i -> if (i == 7) 200 else if (i in 100..104) 100 else 20 }
+        val bars = waveBars(levels)
+        assertEquals(WAVE_BARS, bars.size)
+        assertEquals("the bar the loudest level is in is full", 1f, bars[1], 0.001f)
+        assertEquals(0.5f, bars[20], 0.001f)
+        assertEquals("a quiet stretch still shows", 0.1f, bars[40], 0.001f)
+        // A quiet song has a shape too: its own loudest level is a full bar.
+        assertEquals(1f, waveBars(List(400) { 12 }).max(), 0.001f)
+        // No levels (not read yet, a song with none): flat, and as many bars. Fewer levels than bars: each is used as often as needed.
+        assertEquals(List(WAVE_BARS) { 0f }, waveBars(emptyList()))
+        assertEquals(listOf(0.5f, 0.5f, 1f, 1f), waveBars(listOf(50, 100), 4))
+        assertEquals(1f, waveBars(listOf(0, 0, 0)).max() + 1f, 0.001f)
+        // A bar is played once the song has passed its middle.
+        assertEquals(0, barsPlayed(0f))
+        assertEquals(40, barsPlayed(0.5f))
+        assertEquals(80, barsPlayed(1f))
+        assertEquals(80, barsPlayed(7f))
+        assertEquals(1, barsPlayed(0.007f))
+        assertEquals(0, barsPlayed(0.006f))
+    }
+
+    @Test fun theSidesTypefaceIsThereOnlyWhereTheBuildHasIt() {
+        // A test run on a computer draws in the app's own face unless it asks for the side's (the drawings do).
+        assertEquals(null, musicFont(androidx.test.core.app.ApplicationProvider.getApplicationContext()))
+        assertEquals(listOf(400, 500, 600, 700), MUSIC_WEIGHTS)
+        assertEquals("ui-fonts/LexendDeca.ttf", MUSIC_FONT_FOLDER + "/" + MUSIC_FONT_FILE)
+    }
+
     @Test fun aSongsThirdLineIsItsAlbumAndItsYear() {
         val song = tv.roxy.tv.api.MusicTrack(id = "t", title = "Blue Hour", artist = "Mara Voss")
         assertEquals("Tidelands  \u2022  2021", albumLine(song.copy(album = "Tidelands", year = 2021)))

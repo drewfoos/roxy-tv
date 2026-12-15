@@ -14,7 +14,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import tv.roxy.tv.music.CoverColour
@@ -42,7 +45,7 @@ class MusicLook(val seed: Color) {
     val fill: Color = Color(CoverColour.forWords(seed.toArgb()))
 
     /** The page: nearly black, with the colour's hue. */
-    val page: Color = CoverColour.hsl(seed.toArgb()).let { (h, s, _) -> Color(CoverColour.fromHsl(h, minOf(s * 0.35f, 0.20f), 0.08f)) }
+    val page: Color = CoverColour.hsl(seed.toArgb()).let { (h, s, _) -> Color(CoverColour.fromHsl(h, minOf(s * 0.35f, 0.22f), 0.10f)) }
 
     /** A card on the page: an album's, a chip, a badge. */
     val card: Color = over(0.112f, 0xFF232323.toInt())
@@ -75,6 +78,17 @@ class MusicLook(val seed: Color) {
     val text: Color = Color.White.copy(alpha = 0.82f)
     val mid: Color = Color.White.copy(alpha = 0.71f)
     val soft: Color = Color.White.copy(alpha = 0.67f)
+
+    /**
+     * The colour as it lies on the player's panel: made paler first (39% white in it at the
+     * panel's top, 16% at its foot), then laid over the page ([strength]: how much of it).
+     */
+    fun panelTop(strength: Float): Color = Color.White.copy(alpha = 0.39f).compositeOver(fill).copy(alpha = strength).compositeOver(page)
+    fun panelFoot(strength: Float): Color = Color.White.copy(alpha = 0.16f).compositeOver(fill).copy(alpha = strength).compositeOver(page)
+
+    /** The play button's disc: the colour, paler towards its top left, and the glow about it. */
+    val disc: Color = Color.White.copy(alpha = 0.26f).compositeOver(fill)
+    val glow: Color = Color.White.copy(alpha = 0.18f).compositeOver(fill)
 
     /** Behind what rises over a page. */
     val scrim: Color = Color.Black.copy(alpha = 0.45f)
@@ -149,7 +163,10 @@ object MusicType {
 fun MusicColors(seed: Color = LocalMusicSeed.current, content: @Composable () -> Unit) {
     val shown by animateColorAsState(seed, tween(LOOK_CHANGES_MS), label = "music colour")
     val look = remember(shown) { MusicLook(shown) }
-    CompositionLocalProvider(LocalMusicLook provides look, content = content)
+    // Every word of the side is written in the side's own typeface, where the build has it (MusicFont.kt).
+    val font = musicFont(LocalContext.current)
+    val words = LocalTextStyle.current
+    CompositionLocalProvider(LocalMusicLook provides look, LocalTextStyle provides if (font == null) words else words.copy(fontFamily = font), content = content)
 }
 
 /** A page of the music side: its colours, and the tinted page itself under [content]. */

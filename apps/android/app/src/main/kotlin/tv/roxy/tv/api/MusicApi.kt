@@ -131,6 +131,9 @@ class MusicApi(private val api: RoxyApi) : MusicActions, MusicBrowse {
      */
     suspend fun lyrics(id: String): Lyrics = boundedLyrics(api.read("/v1/music/tracks/" + id.inPath() + "/lyrics", Lyrics.serializer()))
 
+    /** The song's shape: levels from 0 to 255 from its start to its end (docs/api/music.md), for a seek bar drawn as the song. */
+    suspend fun waveform(id: String): List<Int> = api.read("/v1/music/tracks/" + id.inPath() + "/waveform", WaveLevels.serializer()).levels
+
     /** A radio: songs that go with one song, album or artist, picked by the server (docs/api/music.md, "Radio"). Not the same list every time. */
     override suspend fun radio(of: RadioOf, limit: Int): List<MusicTrack> =
         told({ api.read("/v1/music/radio" + query(of.kind to of.id, "limit" to limit), RadioAnswer.serializer()) }, tracks = { it.tracks }).tracks
@@ -439,6 +442,9 @@ data class MusicPlaylist(
     val createdAt: String = "",
     val updatedAt: String = "",
 )
+
+@Serializable
+data class WaveLevels(val levels: List<Int> = emptyList())
 
 @Serializable
 data class MusicCounts(val tracks: Int = 0, val albums: Int = 0, val artists: Int = 0)

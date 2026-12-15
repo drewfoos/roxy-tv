@@ -41,6 +41,12 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.produceState
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -110,7 +116,7 @@ fun MusicBar(now: NowPlaying, hands: PlayerHands, modifier: Modifier = Modifier,
     Box(modifier = modifier.fillMaxWidth().background(look.page).padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 6.dp)) {
         Box(
             modifier = Modifier.fillMaxWidth().height(MusicBarPanel).shadow(10.dp, MusicShape.panel, clip = false).clip(MusicShape.panel)
-                .background(Brush.verticalGradient(listOf(look.fill.copy(alpha = 0.28f).compositeOver(look.page), look.fill.copy(alpha = 0.22f).compositeOver(look.page)))).testTag("music-bar"),
+                .background(Brush.verticalGradient(listOf(look.panelTop(0.26f), look.panelFoot(0.20f)))).testTag("music-bar"),
         ) {
             Row(
                 modifier = Modifier.fillMaxSize()
@@ -128,7 +134,7 @@ fun MusicBar(now: NowPlaying, hands: PlayerHands, modifier: Modifier = Modifier,
                 }
                 HeartButton("track", track.id, track.favorite, track.title, size = 40.dp, glyph = 21.dp)
                 PlayPause(now, 44.dp, "music-bar", filled = true, onClick = hands.toggle)
-                RoundButton(Icons.Filled.SkipNext, "Next song", 44.dp, tag = "music-bar-next", tint = look.mid, onClick = hands.next)
+                RoundButton(MusicIcons.Next, "Next song", 44.dp, tag = "music-bar-next", tint = look.mid, onClick = hands.next)
             }
             // Where the song is: the played part alone, along the panel's lower edge.
             Box(modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 24.dp).fillMaxWidth().height(2.dp)) {
@@ -147,7 +153,7 @@ fun MusicBar(now: NowPlaying, hands: PlayerHands, modifier: Modifier = Modifier,
 private fun PlayPause(now: NowPlaying, size: Dp, tag: String, filled: Boolean, onClick: () -> Unit) {
     val pauses = now.playing || now.loading
     Box(contentAlignment = Alignment.Center) {
-        RoundButton(if (pauses) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (pauses) "Pause" else "Play", size, tag = "$tag-toggle", filled = filled, onClick = onClick)
+        RoundButton(if (pauses) MusicIcons.Pause else MusicIcons.Play, if (pauses) "Pause" else "Play", size, tag = "$tag-toggle", filled = filled, onClick = onClick)
         if (now.loading) LoadingCircle(size = size, stroke = 2.dp, color = if (filled) LocalMusicLook.current.onFill else LocalMusicLook.current.accent, tag = "$tag-loading")
     }
 }
@@ -156,14 +162,15 @@ private fun PlayPause(now: NowPlaying, size: Dp, tag: String, filled: Boolean, o
 private fun RoundButton(icon: ImageVector, says: String, size: Dp, tag: String, filled: Boolean = false, tint: androidx.compose.ui.graphics.Color? = null, onClick: () -> Unit) {
     val look = LocalMusicLook.current
     Box(
+        // Filled: a disc of the colour, paler towards its top left, a thin light rim, and a soft glow of the colour about it.
         modifier = Modifier.size(size)
-            .then(if (filled) Modifier.shadow(6.dp, CircleShape, clip = false, ambientColor = look.fill, spotColor = look.fill) else Modifier)
+            .then(if (filled) Modifier.drawBehind { drawCircle(Brush.radialGradient(listOf(look.glow.copy(alpha = 0.55f), look.glow.copy(alpha = 0f)), radius = this.size.minDimension * 0.86f), radius = this.size.minDimension * 0.86f) } else Modifier)
             .clip(CircleShape)
-            .then(if (filled) Modifier.background(Brush.linearGradient(listOf(look.fill, look.fill.copy(alpha = 0.78f).compositeOver(Color(0xFF808080))))) else Modifier)
+            .then(if (filled) Modifier.background(Brush.linearGradient(listOf(look.disc, look.fill))).border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape) else Modifier)
             .clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = says }.testTag(tag),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = null, tint = tint ?: if (filled) look.onFill else look.text, modifier = Modifier.size(size * (if (filled) 0.58f else 0.55f)))
+        Icon(icon, contentDescription = null, tint = tint ?: if (filled) look.onFill else look.text, modifier = Modifier.size(size * (if (filled) 0.44f else 0.55f)))
     }
 }
 
@@ -184,13 +191,16 @@ fun repeatSays(repeat: Repeat): String = when (repeat) {
 fun NowPlayingPage(
     now: NowPlaying, hands: PlayerHands, note: String? = null, queue: PlayQueue = PlayQueue(), lyrics: (suspend (id: String) -> Lyrics)? = null,
     /** What the player adds to its song's menu: how it plays (volume levelling). */
-    playback: List<SheetEntry> = emptyList(), onClose: () -> Unit,
+    playback: List<SheetEntry> = emptyList(),
+    /** The song's shape, from the server (MusicApi.waveform); without it the line of bars stays flat. */
+    wave: (suspend (id: String) -> List<Int>)? = null,
+    onClose: () -> Unit,
 ) {
     val track = now.track ?: return
     var queueOpen by rememberSaveable { mutableStateOf(false) }
     var lyricsOpen by rememberSaveable { mutableStateOf(false) }
     Box(modifier = Modifier.fillMaxSize()) {
-        NowPlayingBody(now, hands, note, playback, onQueue = { queueOpen = true }, onLyrics = if (lyrics != null) ({ lyricsOpen = true }) else null, onClose = onClose)
+        NowPlayingBody(now, hands, note, playback, wave, onQueue = { queueOpen = true }, onLyrics = if (lyrics != null) ({ lyricsOpen = true }) else null, onClose = onClose)
         if (queueOpen) {
             BackHandler { queueOpen = false }
             QueuePage(queue, now, hands, onClose = { queueOpen = false })
@@ -204,7 +214,7 @@ fun NowPlayingPage(
 }
 
 @Composable
-private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, playback: List<SheetEntry>, onQueue: () -> Unit, onLyrics: (() -> Unit)?, onClose: () -> Unit) {
+private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, playback: List<SheetEntry>, wave: (suspend (id: String) -> List<Int>)?, onQueue: () -> Unit, onLyrics: (() -> Unit)?, onClose: () -> Unit) {
     val track = now.track ?: return
     val look = LocalMusicLook.current
     val position = rememberPosition(hands, track.id, everyMs = 250)
@@ -213,21 +223,40 @@ private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, p
     var dragged by remember(track.id) { mutableStateOf<Float?>(null) }
     var shownAt by remember(track.id) { mutableFloatStateOf(0f) }
     shownAt = dragged ?: played(position, duration)
+    // The song's shape, asked for once a song: flat until it is there, and for a song that has none.
+    val levels by produceState(emptyList<Int>(), track.id, wave != null) {
+        value = emptyList()
+        value = try {
+            wave?.invoke(track.id).orEmpty()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+    val shape = remember(levels) { waveBars(levels) }
     // The reference's open player: the page's own colour, and over its lower part a panel
     // with rounded shoulders that carries the song's colour, strong at its top and gone by
     // its foot; the cover stands across the panel's upper edge.
     Box(modifier = Modifier.fillMaxSize().background(look.page)) {
         Box(
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.583f).clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
-                .background(Brush.verticalGradient(listOf(look.fill.copy(alpha = 0.38f).compositeOver(look.page), look.fill.copy(alpha = 0.10f).compositeOver(look.page)))),
+                .background(Brush.verticalGradient(listOf(look.panelTop(0.34f), look.panelFoot(0.10f)))),
         )
     }
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 24.dp).testTag("now-playing"), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(modifier = Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            RoundButton(Icons.Filled.KeyboardArrowDown, "Put the player away", 44.dp, tag = "now-playing-close", onClick = onClose)
+            RoundButton(Icons.Filled.KeyboardArrowDown, "Put the player away", 44.dp, tag = "now-playing-close", tint = look.mid, onClick = onClose)
             val menus = LocalMenus.current
-            Text("${now.index + 1} of ${now.count}", fontSize = 13.sp, color = look.soft, textAlign = TextAlign.Center, modifier = Modifier.weight(1f).padding(end = if (menus == null) 44.dp else 0.dp))
-            if (menus != null) MoreButton("More for this song", size = 44.dp, tag = "now-playing-more") { menus.sheet.show(menus.song(track, playback)) }
+            // Which song of how many, over the album it is of.
+            Column(modifier = Modifier.weight(1f).padding(end = if (menus == null) 44.dp else 0.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("${now.index + 1}/${now.count}", fontSize = 11.sp, lineHeight = 14.sp, color = look.soft, textAlign = TextAlign.Center)
+                val album = track.album.orEmpty()
+                if (album.isNotEmpty()) Text(album, fontSize = MusicType.medium, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+            }
+            if (menus != null) Box(modifier = Modifier.padding(end = 3.dp).size(38.dp).clip(CircleShape).background(look.text.copy(alpha = 0.10f)), contentAlignment = Alignment.Center) {
+                MoreButton("More for this song", size = 38.dp, tag = "now-playing-more", tint = look.mid, icon = Icons.Filled.MoreHoriz) { menus.sheet.show(menus.song(track, playback)) }
+            }
         }
         Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             androidx.compose.foundation.layout.BoxWithConstraints {
@@ -246,22 +275,23 @@ private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, p
             // Its place is kept while there is nothing to say, so the page does not jump when there is.
             Text(note ?: "", fontSize = MusicType.small, lineHeight = 16.sp, color = look.accent, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp).testTag("now-playing-note"))
         }
-        Slider(
-            value = shownAt, onValueChange = { dragged = it },
-            onValueChangeFinished = { dragged?.let { hands.seekTo((it * duration).toLong()) }; dragged = null },
-            enabled = duration > 0,
-            colors = SliderDefaults.colors(thumbColor = look.accent.copy(alpha = 0.85f).compositeOver(look.page), activeTrackColor = look.accent.copy(alpha = 0.85f), inactiveTrackColor = look.text.copy(alpha = 0.16f)),
-            modifier = Modifier.fillMaxWidth().padding(top = 10.dp).testTag("now-playing-seek"),
+        // Where the song is, drawn as the song; a press or a drag along it moves the song there when the finger lifts.
+        WaveSeek(
+            shape, shownAt, enabled = duration > 0, onDrag = { dragged = it },
+            onLetGo = { dragged?.let { hands.seekTo((it * duration).toLong()) }; dragged = null },
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp).height(64.dp).testTag("now-playing-seek"),
         )
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(clock((shownAt * duration).toLong()), fontSize = MusicType.small, color = look.soft)
-            Text(clock(duration), fontSize = MusicType.small, color = look.soft)
-        }
-        // Previous, play and next stand together in the middle (a 68 disc between two 32 glyphs, 18 apart), not spread across the page.
-        Row(modifier = Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
-            RoundButton(Icons.Filled.SkipPrevious, "Previous song", 58.dp, tag = "now-playing-previous", tint = look.mid, onClick = hands.previous)
+        // The times stand at the two ends of the row of previous, play and next, as the reference has them.
+        Row(modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(clock((shownAt * duration).toLong()), fontSize = MusicType.small, color = look.soft, modifier = Modifier.width(52.dp))
+            Spacer(Modifier.weight(1f))
+            RoundButton(MusicIcons.Previous, "Previous song", 52.dp, tag = "now-playing-previous", tint = look.text, onClick = hands.previous)
+            Spacer(Modifier.width(14.dp))
             PlayPause(now, 68.dp, "now-playing", filled = true, onClick = hands.toggle)
-            RoundButton(Icons.Filled.SkipNext, "Next song", 58.dp, tag = "now-playing-next", tint = look.mid, onClick = hands.next)
+            Spacer(Modifier.width(14.dp))
+            RoundButton(MusicIcons.Next, "Next song", 52.dp, tag = "now-playing-next", tint = look.text, onClick = hands.next)
+            Spacer(Modifier.weight(1f))
+            Text(clock(duration), fontSize = MusicType.small, color = look.soft, textAlign = TextAlign.End, modifier = Modifier.width(52.dp))
         }
         // What the queue does next (in a random order or not; again or not), and the queue itself.
         Row(modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
