@@ -31,6 +31,10 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material3.Icon
+import tv.roxy.tv.api.RadioOf
+import tv.roxy.tv.ui.components.RoxyImage
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -197,6 +201,7 @@ private fun MusicHomeRows(d: MusicHomeData, bottomInset: Dp, onOpenAlbum: (Music
     // A press on a lone song among what came in plays the lone songs from there on.
     val addedSongs = d.home.recentlyAdded.mapNotNull { it.track }
     val most = d.home.mostPlayed.take(MOST_PLAYED)
+    val menus = LocalMenus.current
     // Every section is a sideways row of small cards under its head, as the reference's Home is: nothing on it is a list.
     LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-home"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
         // What the library holds, under the page's name: it is what "Music" is here.
@@ -206,6 +211,13 @@ private fun MusicHomeRows(d: MusicHomeData, bottomInset: Dp, onOpenAlbum: (Music
                 listOf(plural(c.tracks, "song"), plural(c.artists, "artist"), plural(c.albums, "album")).joinToString("  \u00b7  "),
                 fontSize = MusicType.small, color = look.soft, modifier = Modifier.padding(start = PhonePad, end = PhonePad, bottom = 4.dp),
             )
+        }
+        // Mixes, as the reference's Home begins: large cards. Each is a radio the server makes from an artist the
+        // profile plays most (songs that go with theirs), started by a press; it is not a list kept anywhere.
+        if (menus != null && d.topArtists.isNotEmpty()) item(key = "mixes") {
+            CardRow("Mixes", Icons.Outlined.AutoAwesome, tag = "music-mixes") {
+                items(d.topArtists.take(MIXES), key = { "mix" + it.id }) { a -> MixCard(a.name + " mix", "Songs that go with " + a.name, a.art) { menus.radio(RadioOf("artist", a.id)) } }
+            }
         }
         if (quick.isNotEmpty()) item(key = "quick") {
             CardRow("Jump back in", Icons.Outlined.History, tag = "music-quick") {
@@ -247,6 +259,37 @@ private fun MusicHomeRows(d: MusicHomeData, bottomInset: Dp, onOpenAlbum: (Music
                 }
             }
         }
+    }
+}
+
+/** How many mixes Home offers. */
+private const val MIXES = 6
+
+/**
+ * A large card, for a mix: a wide picture with two paler, narrower layers peeping out over
+ * it (a pile of covers), its name and a line under it. A press starts it.
+ */
+@Composable
+internal fun MixCard(name: String, line: String, art: String?, onClick: () -> Unit) {
+    val look = LocalMusicLook.current
+    val wide = 240.dp
+    val high = 132.dp
+    Column(modifier = Modifier.width(wide).tile(onClick).testTag("mix-card")) {
+        Box(modifier = Modifier.fillMaxWidth().height(high + 7.dp)) {
+            Box(modifier = Modifier.align(Alignment.TopCenter).width(wide - 36.dp).height(24.dp).clip(RoundedCornerShape(10.dp)).background(look.cardHigh.copy(alpha = 0.55f)))
+            Box(modifier = Modifier.align(Alignment.TopCenter).padding(top = 3.dp).width(wide - 22.dp).height(24.dp).clip(RoundedCornerShape(10.dp)).background(look.cardHigh))
+            Box(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(high).clip(MusicShape.smallCover).background(look.card), contentAlignment = Alignment.Center) {
+                val url = RoxyApp.get(LocalContext.current).api.music.artUrl(art, 720)
+                if (url != null) RoxyImage(url, name, modifier = Modifier.fillMaxSize(), placeholderTextSize = 0)
+                else Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = look.soft, modifier = Modifier.size(44.dp))
+                // What a press does, said in the picture's corner.
+                Box(modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp).size(34.dp).clip(CircleShape).background(look.page.copy(alpha = 0.72f)), contentAlignment = Alignment.Center) {
+                    Icon(MusicIcons.Play, contentDescription = null, tint = look.text, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+        Text(name, fontSize = MusicType.medium, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp, start = 2.dp))
+        Text(line, fontSize = 11.sp, lineHeight = 14.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 2.dp))
     }
 }
 

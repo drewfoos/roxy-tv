@@ -180,6 +180,28 @@ class LyricsTest {
         compose.onNodeWithTag("music-lyrics").assertExists()
     }
 
+    @Test fun aPlayerShrunkWithTheWordsUpOpensWithThemUpAgain() {
+        val open = androidx.compose.runtime.mutableStateOf(true)
+        val words = androidx.compose.runtime.mutableStateOf(false) // what the shell holds for the player
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            PhoneTheme { if (open.value) NowPlayingPage(NowPlaying(song, playing = true, index = 0, count = 1), PlayerHands(position = { 4_100 }), lyrics = { synced }, wordsShown = words, onClose = { open.value = false }) }
+        }
+        compose.mainClock.advanceTimeBy(200)
+        compose.onNodeWithTag("now-playing-lyrics").performClick()
+        drawn()
+        drawn()
+        compose.onNodeWithTag("music-lyrics").assertExists()
+        // Shrunk (the page is gone), then opened again.
+        open.value = false
+        drawn()
+        compose.onAllNodes(hasTestTag("now-playing")).assertCountEquals(0)
+        open.value = true
+        drawn()
+        drawn()
+        compose.onNodeWithTag("music-lyrics").assertExists()
+    }
+
     @Test fun aSongWithNoWordsIsNotAskedAboutAndOneThatFailsSaysSo() {
         val asked = ArrayList<String>()
         compose.mainClock.autoAdvance = false

@@ -275,7 +275,7 @@ class MusicMenus(
      * server and played from the first. It takes the queue's place, as Play does; an empty
      * one, or one that could not be made, leaves the queue as it is.
      */
-    private fun radio(of: RadioOf) {
+    fun radio(of: RadioOf) {
         scope.launch {
             val r = try {
                 server.radio(of)
