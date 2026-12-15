@@ -36,8 +36,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** One thing a sheet offers. [danger]: it takes something away (drawn apart from the rest). [detail]: a word beside its name (how many songs a playlist holds). */
-class SheetEntry(val label: String, val icon: ImageVector? = null, val danger: Boolean = false, val detail: String? = null, val onSelect: () -> Unit)
+/**
+ * One thing a sheet offers. [danger]: it takes something away (drawn apart from the rest).
+ * [detail]: a word beside its name (how many songs a playlist holds). [second]: it is the
+ * second press of something asked twice ("Delete it for good" after "Delete"), and is not
+ * taken in the first moment its sheet is up ([pressCounts]).
+ */
+class SheetEntry(val label: String, val icon: ImageVector? = null, val danger: Boolean = false, val detail: String? = null, val second: Boolean = false, val onSelect: () -> Unit)
 
 /** What a sheet is asked to show: what it is about, and what can be done with that. */
 class SheetAsk(val title: String, val subtitle: String? = null, val entries: List<SheetEntry>)
@@ -62,6 +67,18 @@ class SheetHost {
     }
 }
 
+/** How long after a sheet came up the second press of something asked twice is not taken. */
+const val SHEET_ARMS_AFTER_MS = 600L
+
+/**
+ * Whether a press on a sheet's entry counts, [sinceShownMs] after the sheet came up. The
+ * [second] press of something asked twice does not at first: "Delete" and then "Delete it
+ * for good" lie under the same finger, and a double press deleted (the web's ConfirmButton
+ * ignores presses for as long after it is armed). Every other entry is pressed at once,
+ * those that take something away too: a row's "Remove from the queue" is asked once.
+ */
+fun pressCounts(second: Boolean, sinceShownMs: Long): Boolean = !second || sinceShownMs >= SHEET_ARMS_AFTER_MS
+
 /** The sheet of the music's side. A page drawn on its own (a test, a drawing) has one nobody draws. */
 val LocalSheet = staticCompositionLocalOf { SheetHost() }
 
@@ -71,9 +88,11 @@ val LocalSheet = staticCompositionLocalOf { SheetHost() }
  * on an entry closes the sheet and then does what the entry says.
  */
 @Composable
-fun SheetLayer(host: SheetHost, modifier: Modifier = Modifier) {
+fun SheetLayer(host: SheetHost, modifier: Modifier = Modifier, now: () -> Long = System::currentTimeMillis) {
     val ask = host.ask ?: return
     val look = LocalMusicLook.current
+    // When this sheet came up: the second press of what is asked twice is not made by the tail of the first.
+    val shownAt = remember(ask) { now() }
     BackHandler { host.close() }
     Box(modifier = modifier.fillMaxSize().testTag("music-sheet")) {
         Box(
@@ -94,7 +113,7 @@ fun SheetLayer(host: SheetHost, modifier: Modifier = Modifier) {
             Column(modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
                 ask.entries.forEach { e ->
                     Row(
-                        modifier = Modifier.fillMaxWidth().tile { host.close(); e.onSelect() }.padding(horizontal = 22.dp, vertical = 14.dp).testTag("sheet-entry"),
+                        modifier = Modifier.fillMaxWidth().tile { if (pressCounts(e.second, now() - shownAt)) { host.close(); e.onSelect() } }.padding(horizontal = 22.dp, vertical = 14.dp).testTag("sheet-entry"),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (e.icon != null) Icon(e.icon, contentDescription = null, tint = if (e.danger) look.accent else look.soft, modifier = Modifier.padding(end = 16.dp).size(22.dp))

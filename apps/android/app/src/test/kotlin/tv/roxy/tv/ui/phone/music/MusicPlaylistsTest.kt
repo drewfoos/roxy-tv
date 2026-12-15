@@ -58,7 +58,7 @@ class MusicPlaylistsTest {
     @Test fun aProfileWithNoPlaylistsStillHasItsLikedSongs() {
         tab(Read.Ready(PlaylistsData(liked = 0, playlists = emptyList())))
         assertEquals(listOf(1, 1), listOf("Liked songs", "0 songs").map { texts(it) })
-        assertEquals(1, texts("No playlists yet. A playlist made in Roxy on the web shows up here."))
+        assertEquals(1, texts("No playlists yet. Make one here, or from a song's menu."))
     }
 
     @Test fun beforeTheyAreReadThePlaylistsArePlaceholders() {

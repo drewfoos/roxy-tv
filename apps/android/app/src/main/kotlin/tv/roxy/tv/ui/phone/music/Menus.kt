@@ -295,6 +295,82 @@ class MusicMenus(
     }
 
     /**
+     * What a playlist's page adds to its menu: Rename, and Delete, which asks once more (a
+     * playlist is not brought back; its songs stay). [changed]: the page reads itself
+     * again; [gone]: the playlist is no more, and its page is left.
+     */
+    fun playlistOwn(list: MusicPlaylist, changed: () -> Unit, gone: () -> Unit): List<SheetEntry> = listOf(
+        SheetEntry("Rename") {
+            names.show(NameAsk("Rename the playlist", "Rename", initial = list.name) { name ->
+                server.renamePlaylist(list.id, name)
+                changed()
+            })
+        },
+        SheetEntry("Delete", danger = true) {
+            sheet.show(
+                SheetAsk(
+                    "Delete " + list.name + "?", "Its songs stay in the library.",
+                    // "Keep it" lies where "Delete" lay: a second press of the same finger keeps.
+                    listOf(
+                        SheetEntry("Delete it for good", danger = true, second = true) {
+                            scope.launch {
+                                try {
+                                    server.deletePlaylist(list.id)
+                                    gone()
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    toast.show("The playlist could not be deleted")
+                                }
+                            }
+                        },
+                        SheetEntry("Keep it") {},
+                    ),
+                ),
+            )
+        },
+    )
+
+    /**
+     * What a playlist's row adds to its song's menu: the song is taken out of the playlist
+     * (this entry of it: a song can be in it twice). It is gone from the page at once
+     * ([removed]); not saved, it is put back ([back]) and that is said; saved, the page
+     * reads itself again ([changed]).
+     */
+    fun takeOut(listId: String, entryId: Long, removed: () -> Unit, back: () -> Unit, changed: () -> Unit): SheetEntry = SheetEntry("Remove from this playlist", danger = true) {
+        removed()
+        scope.launch {
+            try {
+                server.removeFromPlaylist(listId, listOf(entryId))
+                changed()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                back()
+                toast.show("That change was not saved")
+            }
+        }
+    }
+
+    /** Asks for a name and makes an empty playlist ([changed]: the list of playlists reads itself again). */
+    fun newPlaylist(changed: () -> Unit) {
+        names.show(NameAsk("New playlist", "Create") { name ->
+            val made = server.createPlaylist(name, emptyList())
+            toast.show("Made " + made.name)
+            changed()
+        })
+    }
+
+    /** The queue as a playlist of its own: asks for its name. */
+    fun saveQueue(tracks: List<MusicTrack>) {
+        if (tracks.isEmpty()) return
+        names.show(NameAsk("Save the queue as a playlist", "Save") { name ->
+            val made = server.createPlaylist(name, tracks.map { it.id })
+            toast.show("Saved as " + made.name)
+        })
+    }
+
+    /**
      * A song's menu: Play next, Add to queue, Add to playlist…, Start radio, Go to artist
      * (the main one), Go to album (a song that has one), then the place's own ([extra]: a
      * queue row's, a playlist row's).
