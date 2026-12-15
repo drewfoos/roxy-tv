@@ -28,6 +28,9 @@ import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -178,116 +181,117 @@ internal fun MusicHomeBody(state: MusicHomeState, bottomInset: Dp, onRetry: () -
 @Composable
 private fun tileWidth(): Dp = (LocalConfiguration.current.screenWidthDp.dp - PhonePad - 12.dp * 2) / 2.5f
 
+/** The reference's sizes for Home's cards: a song 98 wide, an album or a playlist 106, an artist 86; 8 between cards and 12 at the row's ends. */
+private val SongCardWidth = 98.dp
+private val AlbumCardWidth = 106.dp
+private val ArtistCardWidth = 86.dp
+
 @Composable
 private fun MusicHomeRows(d: MusicHomeData, bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit, onOpenArtist: (MusicArtist) -> Unit, onOpenPlaylist: (MusicPlaylist) -> Unit) {
     val look = LocalMusicLook.current
-    val width = tileWidth()
-    // A song played three times in a row is one tile.
+    // A song played three times in a row is one card.
     val quick = d.home.recentlyPlayed.distinctBy { it.id }.take(QUICK_TILES)
     val hands = LocalPlayer.current
-    val play = { tracks: List<MusicTrack>, i: Int -> hands.play(tracks, i, null) }
+    val now = LocalNowPlaying.current
+    val play = { tracks: List<MusicTrack>, i: Int -> hands.press(tracks, i, markedRow(tracks, now, null), null) }
     // A press on a lone song among what came in plays the lone songs from there on.
     val addedSongs = d.home.recentlyAdded.mapNotNull { it.track }
     val most = d.home.mostPlayed.take(MOST_PLAYED)
-    val markedMost = rememberMarked(most, null)
+    // Every section is a sideways row of small cards under its head, as the reference's Home is: nothing on it is a list.
     LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-home"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
         // What the library holds, under the page's name: it is what "Music" is here.
         item(key = "counts") {
             val c = d.home.counts
             Text(
-                listOf(plural(c.tracks, "song"), plural(c.artists, "artist"), plural(c.albums, "album")).joinToString("  ·  "),
-                fontSize = 13.sp, color = look.soft, modifier = Modifier.padding(start = PhonePad, end = PhonePad, bottom = 4.dp),
+                listOf(plural(c.tracks, "song"), plural(c.artists, "artist"), plural(c.albums, "album")).joinToString("  \u00b7  "),
+                fontSize = MusicType.small, color = look.soft, modifier = Modifier.padding(start = PhonePad, end = PhonePad, bottom = 4.dp),
             )
         }
         if (quick.isNotEmpty()) item(key = "quick") {
-            Column(modifier = Modifier.padding(top = 18.dp)) {
-                RowHead("Jump back in", Icons.Outlined.History)
-                QuickTiles(quick, onPlay = { play(quick, it) })
+            CardRow("Jump back in", Icons.Outlined.History, tag = "music-quick") {
+                itemsIndexed(quick, key = { _, t -> t.id }) { i, t -> SongCard(t, playing = now.track?.id == t.id, onClick = { play(quick, i) }) }
+            }
+        }
+        if (most.isNotEmpty()) item(key = "most") {
+            CardRow("Most played", Icons.AutoMirrored.Outlined.TrendingUp, tag = "music-most") {
+                // Its place among them is a mark in the cover's corner.
+                itemsIndexed(most, key = { _, t -> "m" + t.id }) { i, t -> SongCard(t, mark = (i + 1).toString(), playing = now.track?.id == t.id, onClick = { play(most, i) }) }
             }
         }
         if (d.home.recentlyAdded.isNotEmpty()) item(key = "added") {
-            TileRow("Recently added", Icons.Outlined.LibraryAdd) {
+            CardRow("Recently added", Icons.Outlined.LibraryAdd) {
                 items(d.home.recentlyAdded, key = { it.album?.id?.let { id -> "a$id" } ?: "t" + it.track?.id }) { e ->
                     val album = e.album
                     val track = e.track
-                    if (album != null) AlbumTile(album, width, onOpenAlbum) else if (track != null) SongTile(track, width, onPlay = { play(addedSongs, addedSongs.indexOf(track)) })
-                }
-            }
-        }
-        if (d.playlists.isNotEmpty()) item(key = "playlists") {
-            TileRow("Your playlists", Icons.AutoMirrored.Outlined.QueueMusic) {
-                items(d.playlists, key = { it.id }) { p ->
-                    SquareTile(p.name, plural(p.trackCount, "song"), width, onClick = { onOpenPlaylist(p) }) { Collage(p.art, p.name, it) }
+                    if (album != null) AlbumTile(album, AlbumCardWidth, onOpenAlbum)
+                    else if (track != null) SongCard(track, playing = now.track?.id == track.id, onClick = { play(addedSongs, addedSongs.indexOf(track)) })
                 }
             }
         }
         if (d.explore.isNotEmpty()) item(key = "explore") {
-            TileRow("Explore your albums", Icons.Outlined.Album) {
-                items(d.explore, key = { it.id }) { AlbumTile(it, width, onOpenAlbum) }
+            CardRow("Explore your albums", Icons.Outlined.Album) {
+                items(d.explore, key = { it.id }) { AlbumTile(it, AlbumCardWidth, onOpenAlbum) }
             }
         }
         if (d.topArtists.isNotEmpty()) item(key = "artists") {
-            TileRow("Top artists", Icons.Outlined.Person) {
+            CardRow("Top artists", Icons.Outlined.Person) {
                 items(d.topArtists, key = { it.id }) { a ->
-                    SquareTile(a.name, plural(a.trackCount, "song"), width, round = true, onClick = { onOpenArtist(a) }) { Cover(a.art, a.name, it, shape = CircleShape) }
+                    SquareTile(a.name, plural(a.trackCount, "song"), ArtistCardWidth, round = true, onClick = { onOpenArtist(a) }) { Cover(a.art, a.name, it, shape = CircleShape) }
                 }
             }
         }
-        if (most.isNotEmpty()) {
-            item(key = "most-head") { RowHead("Most played", Icons.AutoMirrored.Outlined.TrendingUp, modifier = Modifier.padding(top = 30.dp)) }
-            itemsIndexed(most, key = { _, t -> "m" + t.id }) { i, _ ->
-                SongRow(most, i, markedMost, null, lead = (i + 1).toString(), modifier = Modifier.songRow())
+        if (d.playlists.isNotEmpty()) item(key = "playlists") {
+            CardRow("Your playlists", Icons.AutoMirrored.Outlined.QueueMusic) {
+                items(d.playlists, key = { it.id }) { p ->
+                    SquareTile(p.name, plural(p.trackCount, "song"), AlbumCardWidth, onClick = { onOpenPlaylist(p) }) { Collage(p.art, p.name, it) }
+                }
             }
         }
     }
 }
 
-/** The things last played, two across. */
+/** A section of Home: its head, and its cards in a row that scrolls sideways. */
 @Composable
-private fun QuickTiles(tracks: List<MusicTrack>, onPlay: (Int) -> Unit) {
-    Column(modifier = Modifier.padding(horizontal = PhonePad).testTag("music-quick"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        tracks.chunked(2).forEachIndexed { row, pair ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                pair.forEachIndexed { col, t ->
-                    QuickTile(t.title, modifier = Modifier.weight(1f), onClick = { onPlay(row * 2 + col) }) { Cover(t.art, t.title, it, shape = RoundedCornerShape(0.dp)) }
-                }
-                // An odd one out keeps its half of the row.
-                if (pair.size == 1) Box(Modifier.weight(1f))
-            }
-        }
-    }
-}
-
-@Composable
-private fun TileRow(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
-    Column(modifier = Modifier.fillMaxWidth().padding(top = 30.dp)) {
+private fun CardRow(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, tag: String? = null, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 14.dp)) {
         RowHead(title, icon)
-        LazyRow(contentPadding = PaddingValues(horizontal = PhonePad), horizontalArrangement = Arrangement.spacedBy(12.dp), content = content)
+        LazyRow(
+            modifier = if (tag != null) Modifier.testTag(tag) else Modifier,
+            contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), content = content,
+        )
+    }
+}
+
+/**
+ * A song as a small card of a row on Home: its cover across the top, its name and its
+ * artist under it. [mark]: a word in the cover's corner (its place among the most played).
+ * [playing]: it is the song in the player; its name takes the look's pale tone.
+ */
+@Composable
+internal fun SongCard(track: MusicTrack, mark: String? = null, playing: Boolean = false, onClick: () -> Unit) {
+    val look = LocalMusicLook.current
+    Column(modifier = Modifier.width(SongCardWidth).tile(onClick).clip(RoundedCornerShape(10.dp)).background(look.card).testTag("song-card")) {
+        Box(contentAlignment = Alignment.TopEnd) {
+            Cover(track.art, track.title, SongCardWidth, shape = MusicShape.smallCover)
+            if (mark != null) Text(
+                mark, fontSize = 9.5.sp, lineHeight = 12.sp, fontWeight = FontWeight.Medium, color = look.text, maxLines = 1,
+                modifier = Modifier.clip(RoundedCornerShape(bottomStart = 6.dp, topEnd = 8.dp)).background(look.card.copy(alpha = 0.86f)).padding(horizontal = 5.dp, vertical = 1.dp),
+            )
+        }
+        Text(track.title, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, color = if (playing) look.accent else look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 5.dp))
+        Text(track.artist, fontSize = 10.sp, lineHeight = 13.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp, end = 6.dp, bottom = 6.dp))
     }
 }
 
 @Composable
 private fun AlbumTile(a: MusicAlbum, width: Dp, onOpen: (MusicAlbum) -> Unit) = SquareTile(a.title, a.artist, width, onClick = { onOpen(a) }) { Cover(a.art, a.title, it) }
 
-@Composable
-private fun SongTile(t: MusicTrack, width: Dp, onPlay: () -> Unit) = SquareTile(t.title, t.artist, width, onClick = onPlay) { Cover(t.art, t.title, it) }
-
-/** Home before it is read: the header's place is taken already; small tiles, then two rows of squares. */
+/** Home before it is read: the header's place is taken already; then three rows of small cards. */
 @Composable
 private fun MusicHomeSkeleton() {
-    val width = tileWidth()
     Column(modifier = Modifier.fillMaxSize().testTag("music-home-loading")) {
         Bone(Modifier.padding(start = PhonePad, bottom = 4.dp).width(190.dp).height(13.dp), shape = RoundedCornerShape(4.dp))
-        Bone(Modifier.padding(start = PhonePad, top = 22.dp, bottom = 14.dp).width(150.dp).height(18.dp), shape = RoundedCornerShape(5.dp))
-        Column(modifier = Modifier.padding(horizontal = PhonePad), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            repeat(2) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    repeat(2) { Bone(Modifier.weight(1f).height(QuickTileHeight), shape = RoundedCornerShape(12.dp)) }
-                }
-            }
-        }
-        TileRowSkeleton(width, modifier = Modifier.padding(top = 30.dp))
-        TileRowSkeleton(width, modifier = Modifier.padding(top = 30.dp))
+        repeat(3) { TileRowSkeleton(AlbumCardWidth, modifier = Modifier.padding(top = 14.dp)) }
     }
 }
 

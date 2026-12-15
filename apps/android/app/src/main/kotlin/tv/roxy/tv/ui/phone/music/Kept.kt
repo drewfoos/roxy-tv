@@ -57,16 +57,7 @@ fun KeptCard(modifier: Modifier = Modifier) {
     val open = LocalOpenKept.current ?: return
     val here = LocalKeptIds.current.size
     if (here == 0) return
-    val look = LocalMusicLook.current
-    Row(modifier = modifier.fillMaxWidth().tile(open).cardShape(look).padding(10.dp).testTag("kept-card"), verticalAlignment = Alignment.CenterVertically) {
-        Box(modifier = Modifier.size(54.dp).clip(MusicShape.smallCover).background(look.pill), contentAlignment = Alignment.Center) {
-            Icon(Icons.Filled.DownloadDone, contentDescription = null, tint = look.accent, modifier = Modifier.size(26.dp))
-        }
-        Column(modifier = Modifier.weight(1f).padding(horizontal = 14.dp)) {
-            Text("On this phone", fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, color = look.text)
-            Text(plural(here, "song"), fontSize = 12.sp, lineHeight = 16.sp, color = look.soft)
-        }
-    }
+    BlockCard("On this phone", plural(here, "song"), Icons.Filled.DownloadDone, androidx.compose.ui.graphics.Color(0xFF3E9BE9), modifier.fillMaxWidth().testTag("kept-card"), onClick = open)
 }
 
 /** What the page says under its name: how many songs and how long, and what is still to come or did not come. */

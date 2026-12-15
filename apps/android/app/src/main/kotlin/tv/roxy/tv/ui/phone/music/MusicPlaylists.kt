@@ -23,6 +23,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -108,11 +110,18 @@ internal fun MusicPlaylistsBody(state: Read<PlaylistsData>, bottomInset: Dp, onR
                     LoadError(state.message, onRetry = onRetry)
                 }
                 is Read.Ready -> LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-playlists"), contentPadding = PaddingValues(start = PhonePad, end = PhonePad, bottom = bottomInset + 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item(key = "liked") {
-                        ListCard("Liked songs", plural(state.value.liked, "song"), onClick = onOpenLiked, modifier = Modifier.testTag("playlist-liked")) { LikedCover(it) }
+                    // At the tab's head, the reference's block of small cards, two across: the lists that
+                    // are always there (the liked songs, what is on the phone) and the way to a new one.
+                    item(key = "block") {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(bottom = 6.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                BlockCard("Liked songs", plural(state.value.liked, "song"), Icons.Filled.Favorite, androidx.compose.ui.graphics.Color(0xFFE5484D), Modifier.weight(1f).testTag("playlist-liked"), onClick = onOpenLiked)
+                                if (menus != null) BlockCard("New playlist", null, Icons.Filled.Add, androidx.compose.ui.graphics.Color(0xFF46A758), Modifier.weight(1f).testTag("playlist-new")) { menus.newPlaylist(changed = onRetry) }
+                                else androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                            }
+                            KeptCard()
+                        }
                     }
-                    if (menus != null) item(key = "new") { NewPlaylistCard { menus.newPlaylist(changed = onRetry) } }
-                    item(key = "kept") { KeptCard() }
                     items(state.value.playlists, key = { it.id }) { p ->
                         ListCard(p.name, listOf(plural(p.trackCount, "song"), longDuration(p.durationMs)).joinToString("  ·  "), onClick = { onOpenPlaylist(p) }) { Collage(p.art, p.name, it, shape = MusicShape.smallCover) }
                     }
@@ -128,15 +137,32 @@ internal fun MusicPlaylistsBody(state: Read<PlaylistsData>, bottomInset: Dp, onR
     }
 }
 
-/** A list (a playlist, the liked songs) as a card: its cover, its name, what it holds. */
+/**
+ * One of the small cards at the head of the Playlists tab: a picture in a colour of its
+ * own (a heart is red wherever it stands, whatever the cover), a name and a line under it.
+ */
+@Composable
+internal fun BlockCard(name: String, holds: String?, icon: androidx.compose.ui.graphics.vector.ImageVector, tint: androidx.compose.ui.graphics.Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val look = LocalMusicLook.current
+    Row(modifier = modifier.tile(onClick).clip(MusicShape.card).background(look.card).padding(horizontal = 12.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, contentDescription = null, tint = tint.copy(alpha = 0.86f), modifier = Modifier.size(24.dp))
+        Column(modifier = Modifier.weight(1f).padding(start = 10.dp)) {
+            Text(name, fontSize = MusicType.medium, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (holds != null) Text(holds, fontSize = MusicType.small, lineHeight = 15.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** A list (a playlist) as a row: its cover, its name, what it holds. */
 @Composable
 private fun ListCard(name: String, holds: String, onClick: () -> Unit, modifier: Modifier = Modifier, cover: @Composable (Dp) -> Unit) {
     val look = LocalMusicLook.current
-    Row(modifier = modifier.fillMaxWidth().tile(onClick).cardShape(look).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        cover(54.dp)
+    // The reference's playlist row: no card behind it; the collage of its covers in a rounded frame with a soft shadow, the name and what it holds beside it.
+    Row(modifier = modifier.fillMaxWidth().tile(onClick).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(modifier = Modifier.shadow(5.dp, RoundedCornerShape(18.dp), clip = false).clip(RoundedCornerShape(18.dp)).background(look.cardHigh).padding(3.dp)) { cover(68.dp) }
         Column(modifier = Modifier.weight(1f).padding(horizontal = 14.dp)) {
-            Text(name, fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(holds, fontSize = 12.sp, lineHeight = 16.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(name, fontSize = MusicType.medium, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(holds, fontSize = MusicType.small, lineHeight = 15.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

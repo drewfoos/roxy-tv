@@ -56,7 +56,8 @@ class MusicHomeTest {
 
     private fun texts(text: String) = compose.onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes().size
 
-    @Test fun theLastPlayedAreSmallTilesAtTheTopASongOnRepeatOnce() {
+    // (A row draws only the cards that are on screen: a screen wide enough for every card of a row.)
+    @Test @Config(qualifiers = "w1300dp-h915dp-land-xxhdpi") fun theLastPlayedAreSmallTilesAtTheTopASongOnRepeatOnce() {
         show(MusicHomeState.Ready(full))
         assertEquals("under a heading of their own, as every row has", 1, texts("Jump back in"))
         assertEquals("three plays of one song are one tile", 1, texts("Blue Hour"))
@@ -85,11 +86,11 @@ class MusicHomeTest {
         assertEquals(1, texts("A lone song"))
     }
 
-    @Test fun theMostPlayedAreTenInTheirOrder() {
+    @Test @Config(qualifiers = "w1300dp-h915dp-land-xxhdpi") fun theMostPlayedAreTenInTheirOrder() {
         show(MusicHomeState.Ready(full))
         assertEquals(listOf(1, 1, 1), listOf(1, 2, 10).map { texts("Loved $it") })
         assertEquals("the tenth is the last", 0, texts("Loved 11"))
-        assertEquals("with its place before it", 1, texts("10"))
+        assertEquals("with its place in its cover's corner", 1, texts("10"))
     }
 
     @Test fun aRowWithNothingInItIsNotThere() {
