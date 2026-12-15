@@ -132,9 +132,9 @@ fun MusicBar(now: NowPlaying, hands: PlayerHands, modifier: Modifier = Modifier,
                     if (note != null) Text(note, fontSize = MusicType.small, lineHeight = 15.sp, color = look.accent, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("music-bar-note"))
                     else Text(track.artist, fontSize = MusicType.small, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                HeartButton("track", track.id, track.favorite, track.title, size = 40.dp, glyph = 21.dp)
+                RoundButton(MusicIcons.Previous, "Previous song", 42.dp, tag = "music-bar-previous", tint = look.mid, onClick = hands.previous)
                 PlayPause(now, 44.dp, "music-bar", filled = true, onClick = hands.toggle)
-                RoundButton(MusicIcons.Next, "Next song", 44.dp, tag = "music-bar-next", tint = look.mid, onClick = hands.next)
+                RoundButton(MusicIcons.Next, "Next song", 42.dp, tag = "music-bar-next", tint = look.mid, onClick = hands.next)
             }
             // Where the song is: the played part alone, along the panel's lower edge.
             Box(modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 24.dp).fillMaxWidth().height(2.dp)) {

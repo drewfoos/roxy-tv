@@ -93,12 +93,12 @@ class HeartButtonTest {
 
     @Test fun aHeartPressedInOnePlaceShowsInEveryPlaceThatDrawsTheSong() {
         compose.mainClock.autoAdvance = false
-        // The bar has the song that plays; the list under it has it too.
+        // Two lists draw the same song (the closed player has no heart of its own any more: it has previous, play and next).
         compose.setContent {
             CompositionLocalProvider(LocalHearts provides hearts) {
                 PhoneTheme {
                     androidx.compose.foundation.layout.Column {
-                        MusicBar(NowPlaying(plain, playing = true, index = 0, count = 1), PlayerHands(), onOpen = {})
+                        TrackCard(plain)
                         TrackCard(plain)
                     }
                 }

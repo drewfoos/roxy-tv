@@ -23,6 +23,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.Icon
+import tv.roxy.tv.ui.components.RoxyImage
+import tv.roxy.tv.ui.components.widthPx
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -116,17 +123,21 @@ fun longDuration(ms: Long): String {
 
 /** The frame of a page behind a tile: the music's own page with a way back at its top left, and [content] under that. */
 @Composable
-internal fun <T> ReadPage(state: Read<T>, onBack: () -> Unit, onRetry: () -> Unit, skeleton: @Composable () -> Unit, art: String? = null, content: @Composable (T) -> Unit) {
+internal fun <T> ReadPage(state: Read<T>, onBack: () -> Unit, onRetry: () -> Unit, skeleton: @Composable () -> Unit, art: String? = null, banner: Boolean = false, content: @Composable (T) -> Unit) {
     // A page about one thing wears that thing's colour while it is open ([art]: its cover), as the
     // reference's album and artist pages do; until that is known, and for a thing with no cover, the side's own.
     MusicPage(seed = rememberCoverSeed(art) ?: LocalMusicSeed.current) {
-        Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp)) { BackCircle(onClick = onBack) }
-            when (state) {
-                Read.Loading -> skeleton()
-                is Read.Failed -> LoadError(state.message, onRetry = onRetry)
-                is Read.Ready -> content(state.value)
+        Box(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // A page whose head is a banner starts at the very top, under the way back; any other leaves that row free.
+                if (!(banner && state is Read.Ready)) Spacer(Modifier.height(48.dp))
+                when (state) {
+                    Read.Loading -> skeleton()
+                    is Read.Failed -> LoadError(state.message, onRetry = onRetry)
+                    is Read.Ready -> content(state.value)
+                }
             }
+            BackCircle(onClick = onBack, modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp).clip(CircleShape).background(androidx.compose.ui.graphics.Color.Black.copy(alpha = if (banner && state is Read.Ready) 0.30f else 0f)))
         }
     }
 }
@@ -135,18 +146,39 @@ internal fun <T> ReadPage(state: Read<T>, onBack: () -> Unit, onRetry: () -> Uni
 @Composable
 private fun PageHead(art: String?, name: String, second: String?, facts: String, round: Boolean = false, onSecond: (() -> Unit)? = null) {
     val look = LocalMusicLook.current
-    val size = (LocalConfiguration.current.screenWidthDp.dp * 0.56f).coerceAtMost(260.dp)
-    Column(modifier = Modifier.fillMaxWidth().padding(start = PhonePad, end = PhonePad, bottom = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Cover(art, name, size, shape = if (round) CircleShape else RoundedCornerShape(18.dp))
-        Text(name, fontSize = 23.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, color = look.text, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 18.dp))
-        if (!second.isNullOrEmpty()) {
-            Text(
-                second, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (onSecond != null) look.accent else look.soft, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 4.dp).clip(RoundedCornerShape(8.dp)).then(if (onSecond != null) Modifier.clickable(onClick = onSecond) else Modifier).padding(horizontal = 6.dp, vertical = 2.dp).testTag("page-second"),
-            )
+    val screen = LocalConfiguration.current
+    if (round) {
+        // An artist, the reference's way: the picture in its thin ring at the left, the name and a line beside it.
+        val size = minOf(screen.screenWidthDp.dp * 0.5f, screen.screenHeightDp.dp * 0.35f) * 0.85f
+        Row(modifier = Modifier.fillMaxWidth().padding(start = PhonePad, end = PhonePad, top = 8.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(modifier = Modifier.size(size).clip(CircleShape).background(look.card.copy(alpha = 0.63f)).padding(3.dp)) { Cover(art, name, size - 6.dp, shape = CircleShape) }
+            Column(modifier = Modifier.weight(1f).padding(start = 16.dp)) {
+                Text(name, fontSize = 20.sp, lineHeight = 25.sp, fontWeight = FontWeight.Bold, color = look.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(facts, fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = look.soft, modifier = Modifier.padding(top = 3.dp))
+            }
         }
-        Text(facts, fontSize = 13.sp, color = look.soft, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
+        return
     }
+    // An album, the reference's way: its cover from edge to edge as a banner, fading into the
+    // page at its foot, and the name, the artist and the facts written over that fade.
+    val high = (screen.screenWidthDp.dp * 0.6f).coerceIn(160.dp, maxOf(160.dp, screen.screenHeightDp.dp * 0.35f))
+    val url = RoxyApp.get(LocalContext.current).api.music.artUrl(art, widthPx(screen.screenWidthDp.dp))
+    Box(modifier = Modifier.fillMaxWidth().height(high).testTag("page-banner")) {
+        if (url != null) RoxyImage(url, name, modifier = Modifier.fillMaxSize(), placeholderTextSize = 0)
+        else Box(modifier = Modifier.fillMaxSize().background(look.cardHigh), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.MusicNote, contentDescription = null, tint = look.soft, modifier = Modifier.size(72.dp)) }
+        Box(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Transparent, 0.30f to Color.Transparent, 0.55f to look.page.copy(alpha = 0.8f), 1f to look.page)))
+        Column(modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 4.dp)) {
+            Text(name, fontSize = 22.5.sp, lineHeight = 27.sp, fontWeight = FontWeight.Bold, color = look.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (!second.isNullOrEmpty()) {
+                Text(
+                    second, fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = if (onSecond != null) look.accent else look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp).clip(RoundedCornerShape(8.dp)).then(if (onSecond != null) Modifier.clickable(onClick = onSecond) else Modifier).padding(vertical = 2.dp).testTag("page-second"),
+                )
+            }
+            Text(facts, fontSize = MusicType.small, color = look.soft, modifier = Modifier.padding(top = 2.dp))
+        }
+    }
+    Spacer(Modifier.height(12.dp))
 }
 
 /** A page's head before it is read: the picture's place, a name's and a line's. */
@@ -232,7 +264,7 @@ fun MusicAlbumPage(albumId: String, bottomInset: Dp, onBack: () -> Unit, onOpenA
 
 @Composable
 internal fun MusicAlbumBody(state: Read<AlbumDetail>, bottomInset: Dp, onBack: () -> Unit = {}, onRetry: () -> Unit = {}, onOpenArtist: (id: String, name: String) -> Unit = { _, _ -> }) {
-    ReadPage(state, onBack, onRetry, skeleton = { PageSkeleton() }, art = (state as? Read.Ready)?.value?.album?.art) { d ->
+    ReadPage(state, onBack, onRetry, skeleton = { PageSkeleton() }, art = (state as? Read.Ready)?.value?.album?.art, banner = true) { d ->
         val a = d.album
         val discs = d.tracks.mapNotNull { it.disc }.distinct().size > 1
         val from = remember(a.id) { PlayedFrom.album(a.id) }
@@ -247,7 +279,7 @@ internal fun MusicAlbumBody(state: Read<AlbumDetail>, bottomInset: Dp, onBack: (
             }
             item(key = "play") {
                 PlayButtons(d.tracks, from) {
-                    HeartButton("album", a.id, a.favorite, a.title, size = 46.dp)
+                    HeartButton("album", a.id, a.favorite, a.title, size = 38.dp, glyph = 22.dp)
                     PageMore(a.title, a.artist, from, d.tracks)
                 }
             }

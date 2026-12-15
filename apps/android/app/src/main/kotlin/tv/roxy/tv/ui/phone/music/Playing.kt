@@ -16,6 +16,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.foundation.border
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
@@ -113,11 +115,14 @@ fun PlayButtons(tracks: List<MusicTrack>, from: PlayedFrom?, modifier: Modifier 
     val now = LocalNowPlaying.current
     val here = from != null && now.from == from
     val pauses = pausesHere(now, from)
-    Row(modifier = modifier.fillMaxWidth().padding(start = PhonePad, end = PhonePad, bottom = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        PillButton(if (pauses) "Pause" else "Play", if (pauses) Icons.Filled.Pause else Icons.Filled.PlayArrow, filled = true, tag = "page-play", modifier = Modifier.weight(1f)) {
+    // The reference's way: a row of small buttons at the right, each a picture alone in a
+    // rounded frame. (Its own row has no Play; ours leads with one, filled, because a page's
+    // Play is also its Pause.)
+    Row(modifier = modifier.fillMaxWidth().padding(start = PhonePad, end = 12.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+        PillButton(if (pauses) "Pause" else "Play", if (pauses) MusicIcons.Pause else MusicIcons.Play, filled = true, tag = "page-play") {
             if (here) hands.toggle() else hands.play(tracks, 0, from)
         }
-        PillButton("Shuffle", Icons.Filled.Shuffle, filled = false, tag = "page-shuffle", modifier = Modifier.weight(1f)) { hands.shuffle(tracks, from) }
+        PillButton("Shuffle", Icons.Filled.Shuffle, filled = false, tag = "page-shuffle") { hands.shuffle(tracks, from) }
         // What the page is has things of its own beside the two: its heart (an album, an artist), its menu.
         more?.invoke()
     }
@@ -128,13 +133,12 @@ private fun PillButton(text: String, icon: ImageVector, filled: Boolean, tag: St
     val look = LocalMusicLook.current
     // Filled: the colour itself, fading a little towards its end, as the player's own play button.
     // Not filled: a breath of the colour inside a hairline, the reference's everyday button.
-    Row(
-        modifier = modifier.height(42.dp).tile(onClick).clip(MusicShape.button)
-            .then(if (filled) Modifier.background(Brush.linearGradient(listOf(look.fill, look.fillEnd))) else Modifier.background(look.tint).border(0.5.dp, look.line, MusicShape.button))
+    Box(
+        modifier = modifier.width(54.dp).height(36.dp).tile(onClick).clip(MusicShape.button)
+            .then(if (filled) Modifier.background(Brush.linearGradient(listOf(look.disc, look.fill))) else Modifier.background(look.tint).border(0.5.dp, look.line, MusicShape.button))
             .semantics { contentDescription = text }.testTag(tag),
-        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+        contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = null, tint = if (filled) look.onFill else look.accent, modifier = Modifier.size(20.dp))
-        Text(text, fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = if (filled) look.onFill else look.text, modifier = Modifier.padding(start = 8.dp))
     }
 }

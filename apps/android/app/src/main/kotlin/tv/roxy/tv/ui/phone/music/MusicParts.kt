@@ -47,6 +47,10 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -345,46 +349,69 @@ fun MusicChip(text: String, selected: Boolean, modifier: Modifier = Modifier, on
  * count alone.
  */
 @Composable
-fun OrderRow(sorts: List<SortChoice>, order: Order, count: String?, modifier: Modifier = Modifier, onSort: (String) -> Unit, onTurn: () -> Unit) {
+fun OrderRow(
+    sorts: List<SortChoice>, order: Order, count: String?, modifier: Modifier = Modifier,
+    /** The list can be played as it stands, or in a random order: two small buttons at the bar's start. */
+    onPlay: (() -> Unit)? = null, onShuffle: (() -> Unit)? = null,
+    onSort: (String) -> Unit, onTurn: () -> Unit,
+) {
     val look = LocalMusicLook.current
-    Row(modifier = modifier.fillMaxWidth().padding(start = PhonePad, end = PhonePad, bottom = 12.dp).height(36.dp), verticalAlignment = Alignment.CenterVertically) {
+    // The reference's bar over every list: at the left how many there are, as a chip (with
+    // shuffle and play before it where the list is songs); at the right what the list is
+    // sorted by and which way, as one pill of two halves.
+    Row(modifier = modifier.fillMaxWidth().height(48.dp).padding(start = 12.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (onShuffle != null) BarButton(Icons.Filled.Shuffle, "Shuffle", "page-shuffle", onShuffle)
+        if (onPlay != null) BarButton(MusicIcons.Play, "Play", "page-play", onPlay)
+        if (count != null) Row(
+            modifier = Modifier.padding(start = if (onPlay != null || onShuffle != null) 4.dp else 0.dp).clip(RoundedCornerShape(10.dp)).background(look.accent.copy(alpha = 0.08f)).padding(horizontal = 8.dp, vertical = 7.dp).testTag("list-count"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Outlined.MusicNote, contentDescription = null, tint = look.soft, modifier = Modifier.size(16.dp))
+            Text(count, fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = look.mid, maxLines = 1, modifier = Modifier.padding(start = 5.dp))
+        }
+        Spacer(Modifier.weight(1f))
         if (sorts.isNotEmpty()) {
             var open by remember { mutableStateOf(false) }
             val current = sorts.firstOrNull { it.id == order.sort } ?: sorts.first()
-            Box {
-                Row(
-                    modifier = Modifier.height(36.dp).clip(CircleShape).background(look.card).clickable { open = true }
-                        .semantics { contentDescription = "Sorted by ${current.label}. Choose another order" }.padding(start = 14.dp, end = 8.dp).testTag("order-sort"),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(current.label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = look.text, maxLines = 1)
-                    Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = look.soft, modifier = Modifier.size(20.dp))
-                }
-                PageMenu(expanded = open, onDismissRequest = { open = false }) {
-                    sorts.forEach { choice ->
-                        val on = choice.id == current.id
-                        DropdownMenuItem(
-                            text = { Text(choice.label, fontSize = 15.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, color = look.text) },
-                            trailingIcon = { if (on) Icon(Icons.Filled.Check, contentDescription = "Chosen", tint = look.accent, modifier = Modifier.size(20.dp)) },
-                            onClick = {
-                                open = false
-                                if (!on) onSort(choice.id)
-                            },
-                            modifier = Modifier.testTag("order-" + choice.id),
-                        )
+            val rim = look.text.copy(alpha = 0.22f)
+            Row(modifier = Modifier.height(31.dp).clip(MusicShape.button).border(0.5.dp, rim, MusicShape.button), verticalAlignment = Alignment.CenterVertically) {
+                Box {
+                    Box(
+                        modifier = Modifier.fillMaxHeight().clickable { open = true }
+                            .semantics { contentDescription = "Sorted by ${current.label}. Choose another order" }.padding(start = 13.dp, end = 8.dp).testTag("order-sort"),
+                        contentAlignment = Alignment.Center,
+                    ) { Text(current.label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = look.mid, maxLines = 1) }
+                    PageMenu(expanded = open, onDismissRequest = { open = false }) {
+                        sorts.forEach { choice ->
+                            val on = choice.id == current.id
+                            DropdownMenuItem(
+                                text = { Text(choice.label, fontSize = 15.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, color = look.text) },
+                                trailingIcon = { if (on) Icon(Icons.Filled.Check, contentDescription = "Chosen", tint = look.accent, modifier = Modifier.size(20.dp)) },
+                                onClick = {
+                                    open = false
+                                    if (!on) onSort(choice.id)
+                                },
+                                modifier = Modifier.testTag("order-" + choice.id),
+                            )
+                        }
                     }
                 }
-            }
-            Box(
-                modifier = Modifier.padding(start = 8.dp).size(36.dp).clip(CircleShape).background(look.card).clickable(role = Role.Button, onClick = onTurn)
-                    .semantics { contentDescription = if (order.down) "Descending: turn the order around" else "Ascending: turn the order around" }.testTag("order-turn"),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(if (order.down) Icons.Filled.ArrowDownward else Icons.Filled.ArrowUpward, contentDescription = null, tint = look.text, modifier = Modifier.size(18.dp))
+                Box(modifier = Modifier.width(0.5.dp).height(16.dp).background(rim))
+                Box(
+                    modifier = Modifier.fillMaxHeight().clickable(role = Role.Button, onClick = onTurn)
+                        .semantics { contentDescription = if (order.down) "Descending: turn the order around" else "Ascending: turn the order around" }.padding(start = 7.dp, end = 10.dp).testTag("order-turn"),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(if (order.down) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowUp, contentDescription = null, tint = look.mid, modifier = Modifier.size(17.dp)) }
             }
         }
-        Spacer(Modifier.weight(1f))
-        if (count != null) Text(count, fontSize = 13.sp, color = look.soft, maxLines = 1)
+    }
+}
+
+/** A small button of a list's bar: a picture alone. */
+@Composable
+private fun BarButton(icon: ImageVector, says: String, tag: String, onClick: () -> Unit) {
+    Box(modifier = Modifier.size(34.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = says }.testTag(tag), contentAlignment = Alignment.Center) {
+        Icon(icon, contentDescription = null, tint = LocalMusicLook.current.mid, modifier = Modifier.size(19.dp))
     }
 }
 

@@ -197,7 +197,7 @@ class MusicShots {
     @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
     fun aSongsMenu() {
         val host = tv.roxy.tv.ui.phone.music.SheetHost()
-        host.show(tv.roxy.tv.ui.phone.music.SheetAsk("Blue Hour", "Mara Voss", listOf("Play next", "Add to queue", "Add to playlist\u2026", "Keep on the phone", "Start radio", "Go to artist", "Go to album").map { tv.roxy.tv.ui.phone.music.SheetEntry(it) {} } + tv.roxy.tv.ui.phone.music.SheetEntry("Volume levelling", detail = "On") {}))
+        host.show(tv.roxy.tv.ui.phone.music.SheetAsk("Blue Hour", "Mara Voss", listOf("Play next", "Add to queue", "Add to playlist\u2026", "Keep on the phone", "Start radio", "Go to artist", "Go to album").map { tv.roxy.tv.ui.phone.music.SheetEntry(it) {} } + tv.roxy.tv.ui.phone.music.SheetEntry("Volume levelling", detail = "On") {}, art = "cover"))
         val toast = tv.roxy.tv.ui.phone.music.ToastHost().apply { show("Playing next") }
         compose.mainClock.autoAdvance = false
         compose.setContent {
