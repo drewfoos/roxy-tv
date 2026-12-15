@@ -1,7 +1,9 @@
 package tv.roxy.tv.music
 
 import androidx.media3.common.C
-import androidx.media3.common.audio.AudioProcessor.AudioFormat
+import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
+import androidx.media3.exoplayer.audio.AudioSink
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -97,39 +99,97 @@ class LevellingTest {
 
     // ---- the step in the player's sound path
 
-    private fun run(processor: GainProcessor, format: AudioFormat, fill: (ByteBuffer) -> Unit): ByteBuffer {
-        processor.configure(format)
-        processor.flush()
-        val input = ByteBuffer.allocateDirect(64).order(ByteOrder.nativeOrder())
-        fill(input)
-        input.flip()
-        processor.queueInput(input)
-        assertEquals("all of what came in was taken", 0, input.remaining())
-        return processor.output
+    /** The player's own way out, standing in: it keeps what it is handed, and takes a buffer only when told to. */
+    private val handed = ArrayList<ByteBuffer>()
+    private var takes = true
+    private val out: AudioSink = java.lang.reflect.Proxy.newProxyInstance(AudioSink::class.java.classLoader, arrayOf(AudioSink::class.java)) { _, method, args ->
+        when (method.name) {
+            // Told not to take a buffer whole, it takes its first sample only, as a full pipe does.
+            "handleBuffer" -> (args!![0] as ByteBuffer).let { b -> handed += b; if (!takes && b.remaining() >= 2) b.position(b.position() + 2); takes }
+            else -> when (method.returnType) {
+                java.lang.Boolean.TYPE -> false
+                java.lang.Integer.TYPE -> 0
+                java.lang.Long.TYPE -> 0L
+                java.lang.Float.TYPE -> 0f
+                else -> null
+            }
+        }
+    } as AudioSink
+
+    private fun sink(encoding: Int, mime: String = MimeTypes.AUDIO_RAW) = LevelSink(out).apply {
+        configure(AudioSink.AudioSinkConfig.Builder(Format.Builder().setSampleMimeType(mime).setPcmEncoding(encoding).setSampleRate(96_000).setChannelCount(2).build()).build())
     }
+
+    private fun buffer(fill: (ByteBuffer) -> Unit) = ByteBuffer.allocateDirect(64).order(ByteOrder.nativeOrder()).also { fill(it); it.flip() }
+    private fun shorts(b: ByteBuffer) = b.duplicate().order(ByteOrder.nativeOrder()).let { d -> List(d.remaining() / 2) { d.short } }
+    private fun floats(b: ByteBuffer) = b.duplicate().order(ByteOrder.nativeOrder()).let { d -> List(d.remaining() / 4) { d.float } }
 
     @Test fun sixteenBitSoundIsTurnedByTheFactor() {
-        val p = GainProcessor().apply { factor = 0.5f }
-        val out = run(p, AudioFormat(44_100, 2, C.ENCODING_PCM_16BIT)) { it.putShort(1000).putShort(-2000).putShort(0).putShort(32767) }
-        assertTrue(p.isActive)
-        assertEquals(listOf<Short>(500, -1000, 0, 16384), List(4) { out.short })
-        assertEquals(0, out.remaining())
+        val step = sink(C.ENCODING_PCM_16BIT).apply { factor = 0.5f }
+        val input = buffer { it.putShort(1000).putShort(-2000).putShort(0).putShort(32767) }
+        assertTrue(step.handleBuffer(input, 0, 1))
+        assertEquals(listOf<Short>(500, -1000, 0, 16384), shorts(handed.single()))
+        assertEquals("all of what came in is said to be taken", 0, input.remaining())
     }
 
-    @Test fun atOneNothingIsChangedBitForBit() {
-        val p = GainProcessor()
-        val samples = listOf<Short>(1, -1, 12345, -32768, 32767)
-        val out = run(p, AudioFormat(96_000, 2, C.ENCODING_PCM_16BIT)) { b -> samples.forEach { b.putShort(it) } }
-        assertEquals(samples, List(5) { out.short })
+    @Test fun floatSoundIsTurnedTooWhichIsHowASongOf24BitsComes() {
+        val step = sink(C.ENCODING_PCM_FLOAT).apply { factor = 2f }
+        val input = buffer { it.putFloat(0.25f).putFloat(-0.5f) }
+        assertTrue(step.handleBuffer(input, 0, 1))
+        assertEquals(listOf(0.5f, -1f), floats(handed.single()))
     }
 
-    @Test fun floatSoundIsTurnedTooAndAnythingElsePassesItBy() {
-        val p = GainProcessor().apply { factor = 2f }
-        val out = run(p, AudioFormat(48_000, 2, C.ENCODING_PCM_FLOAT)) { it.putFloat(0.25f).putFloat(-0.5f) }
-        assertEquals(listOf(0.5f, -1f), List(2) { out.float })
-        // Sound it does not know how to turn is not its to touch: the player leaves the step out.
-        p.configure(AudioFormat(48_000, 2, C.ENCODING_PCM_24BIT))
-        assertFalse(p.isActive)
+    @Test fun atOneNothingIsChangedAndNothingIsCopied() {
+        val step = sink(C.ENCODING_PCM_16BIT)
+        val input = buffer { it.putShort(1).putShort(-32768).putShort(32767) }
+        assertTrue(step.handleBuffer(input, 0, 1))
+        assertTrue("the very buffer that came in goes out", handed.single() === input)
+    }
+
+    @Test fun soundThatIsNotSamplesPassesUntouched() {
+        val encoded = sink(Format.NO_VALUE, mime = MimeTypes.AUDIO_AC3).apply { factor = 0.5f }
+        val input = buffer { it.putShort(1000) }
+        assertTrue(encoded.handleBuffer(input, 0, 1))
+        assertTrue(handed.single() === input)
+        handed.clear()
+        val odd = sink(C.ENCODING_PCM_24BIT).apply { factor = 0.5f }
+        val other = buffer { it.putShort(1000) }
+        assertTrue(odd.handleBuffer(other, 0, 1))
+        assertTrue("samples of a kind it does not know are not its to touch", handed.single() === other)
+    }
+
+    @Test fun aBufferThePlayerDidNotTakeWholeIsHandedOnAgainAsTheSameTurnedOne() {
+        val step = sink(C.ENCODING_PCM_16BIT).apply { factor = 0.5f }
+        val input = buffer { it.putShort(1000).putShort(2000) }
+        takes = false
+        assertFalse(step.handleBuffer(input, 0, 1))
+        assertEquals("what came in is not said to be taken", 4, input.remaining())
+        step.factor = 0.25f // the next song's figure arrives in between
+        takes = true
+        assertTrue(step.handleBuffer(input, 0, 1))
+        assertTrue("the player is given the buffer it began on, not another turning of it", handed[0] === handed[1])
+        assertEquals("with what it had not taken yet still to take, and as it was turned when it began", listOf<Short>(1000), shorts(handed[1]))
+        assertEquals(0, input.remaining())
+        // The next buffer is turned by the factor as it stands now.
+        val next = buffer { it.putShort(1000) }
+        step.handleBuffer(next, 0, 1)
+        assertEquals(listOf<Short>(250), shorts(handed[2]))
+    }
+
+    @Test fun afterAFlushABufferIsTurnedAfresh() {
+        val step = sink(C.ENCODING_PCM_16BIT).apply { factor = 0.5f }
+        val input = buffer { it.putShort(1000) }
+        takes = false
+        step.handleBuffer(input, 0, 1)
+        step.flush() // a seek: what was being handed on is dropped
+        step.factor = 0.25f
+        takes = true
+        // The decoder hands out the same buffer again, with other sound in it.
+        input.clear()
+        input.putShort(3000)
+        input.flip()
+        assertTrue(step.handleBuffer(input, 0, 1))
+        assertEquals("not the turning from before the seek", listOf<Short>(750), shorts(handed.last()))
     }
 
     // ---- the setting and its switch
