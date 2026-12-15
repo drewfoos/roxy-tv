@@ -212,14 +212,15 @@ val LocalLibraryAsk = androidx.compose.runtime.staticCompositionLocalOf<androidx
 @Composable
 private fun LibraryFrame(section: LibrarySection, onSection: (LibrarySection) -> Unit, list: @Composable () -> Unit) {
     MusicPage {
-        Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-            // Which list the page is on is chosen in the head itself, where a name would stand: the bottom bar says
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Which list the page is on is chosen in the bar at the top, where a name would stand: the bottom bar says
             // "Library" already, and the reference's lists begin right under its top bar.
-            TabHeader("Library", onSearch = LocalMusicSearch.current, cast = false) {
+            MusicTopBar("Library") {
                 Row(modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(start = 2.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     LibrarySection.entries.forEach { s -> MusicChip(s.label, selected = s == section, modifier = Modifier.testTag("library-" + s.name)) { onSection(s) } }
                 }
             }
+            androidx.compose.foundation.layout.Spacer(Modifier.height(6.dp))
             list()
         }
     }

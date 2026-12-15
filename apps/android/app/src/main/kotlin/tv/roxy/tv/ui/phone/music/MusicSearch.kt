@@ -140,8 +140,9 @@ internal fun MusicSearchBody(words: String, found: Found, bottomInset: Dp, onTyp
     val look = LocalMusicLook.current
     val focus = LocalFocusManager.current
     MusicPage {
-        Column(modifier = Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
-            TabHeader("Search", cast = false)
+        Column(modifier = Modifier.fillMaxSize().imePadding()) {
+            MusicTopBar("Search", search = false)
+            androidx.compose.foundation.layout.Spacer(Modifier.height(10.dp))
             Row(
                 modifier = Modifier.padding(horizontal = PhonePad).padding(bottom = 14.dp).fillMaxWidth().height(48.dp).clip(CircleShape).background(look.card).padding(start = 16.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,

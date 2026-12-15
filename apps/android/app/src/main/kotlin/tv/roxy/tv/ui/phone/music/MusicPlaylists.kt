@@ -109,8 +109,9 @@ internal fun MusicPlaylistsBody(state: Read<PlaylistsData>, bottomInset: Dp, onR
     val look = LocalMusicLook.current
     val menus = LocalMenus.current
     MusicPage {
-        Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-            TabHeader("Playlists", onSearch = LocalMusicSearch.current, cast = false)
+        Column(modifier = Modifier.fillMaxSize()) {
+            MusicTopBar("Playlists")
+            androidx.compose.foundation.layout.Spacer(Modifier.height(10.dp))
             when (state) {
                 Read.Loading -> Column(modifier = Modifier.fillMaxSize().padding(horizontal = PhonePad).testTag("music-page-loading"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     repeat(6) { Bone(Modifier.fillMaxWidth().height(72.dp), shape = MusicShape.card) }
