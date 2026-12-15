@@ -96,19 +96,19 @@ fun SheetLayer(host: SheetHost, modifier: Modifier = Modifier, now: () -> Long =
     BackHandler { host.close() }
     Box(modifier = modifier.fillMaxSize().testTag("music-sheet")) {
         Box(
-            modifier = Modifier.fillMaxSize().background(look.page.copy(alpha = 0.72f))
+            modifier = Modifier.fillMaxSize().background(look.scrim)
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { host.close() }
                 .semantics { contentDescription = "Close the menu" }.testTag("music-sheet-veil"),
         )
         Column(
-            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)).background(look.card)
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().clip(MusicShape.sheet).background(look.sheet)
                 // A press on the card itself is not a press on the veil behind it.
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
                 .navigationBarsPadding().padding(top = 18.dp, bottom = 12.dp),
         ) {
             Column(modifier = Modifier.padding(horizontal = 22.dp).padding(bottom = 10.dp)) {
-                Text(ask.title, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (!ask.subtitle.isNullOrEmpty()) Text(ask.subtitle, fontSize = 13.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                Text(ask.title, fontSize = MusicType.head, lineHeight = 19.sp, fontWeight = FontWeight.Bold, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!ask.subtitle.isNullOrEmpty()) Text(ask.subtitle, fontSize = MusicType.small, fontWeight = FontWeight.SemiBold, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
             }
             Column(modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
                 ask.entries.forEach { e ->
@@ -116,9 +116,9 @@ fun SheetLayer(host: SheetHost, modifier: Modifier = Modifier, now: () -> Long =
                         modifier = Modifier.fillMaxWidth().tile { if (pressCounts(e.second, now() - shownAt)) { host.close(); e.onSelect() } }.padding(horizontal = 22.dp, vertical = 14.dp).testTag("sheet-entry"),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (e.icon != null) Icon(e.icon, contentDescription = null, tint = if (e.danger) look.accent else look.soft, modifier = Modifier.padding(end = 16.dp).size(22.dp))
-                        Text(e.label, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = if (e.danger) look.accent else look.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        if (e.detail != null) Text(e.detail, fontSize = 13.sp, color = look.soft, modifier = Modifier.padding(start = 12.dp))
+                        if (e.icon != null) Icon(e.icon, contentDescription = null, tint = look.accent.copy(alpha = if (e.danger) 1f else 0.7f), modifier = Modifier.padding(end = 16.dp).size(22.dp))
+                        Text(e.label, fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = if (e.danger) look.accent else look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        if (e.detail != null) Text(e.detail, fontSize = MusicType.small, color = look.soft, modifier = Modifier.padding(start = 12.dp))
                     }
                 }
             }

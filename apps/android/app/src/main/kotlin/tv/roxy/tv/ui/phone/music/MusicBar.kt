@@ -37,6 +37,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -91,33 +95,44 @@ private fun rememberPosition(hands: PlayerHands, song: String?, everyMs: Long): 
  * to pause it and one for the next song, and a thin line along its foot for how far the
  * song is. A press anywhere else on it opens the now-playing page.
  */
+/** How tall the bar's panel is, and the bar with the space around it (the shell leaves this much of every page free). */
+val MusicBarPanel = 76.dp
+val MusicBarHeight = MusicBarPanel + 10.dp
+
 @Composable
 fun MusicBar(now: NowPlaying, hands: PlayerHands, modifier: Modifier = Modifier, note: String? = null, onOpen: () -> Unit) {
     val track = now.track ?: return
     val look = LocalMusicLook.current
     val position = rememberPosition(hands, track.id, everyMs = 1000)
-    Box(modifier = modifier.fillMaxWidth().background(look.page).padding(horizontal = 8.dp, vertical = 6.dp)) {
-        Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(look.cardHigh).testTag("music-bar")) {
+    // The reference's closed player: a rounded panel that floats over the page's foot, the
+    // page's own colour with the song's laid over it (more at its top than at its foot), a
+    // soft shadow around it, and where the song is as a thin line along its lower edge.
+    Box(modifier = modifier.fillMaxWidth().background(look.page).padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 6.dp)) {
+        Box(
+            modifier = Modifier.fillMaxWidth().height(MusicBarPanel).shadow(10.dp, MusicShape.panel, clip = false).clip(MusicShape.panel)
+                .background(Brush.verticalGradient(listOf(look.fill.copy(alpha = 0.28f).compositeOver(look.page), look.fill.copy(alpha = 0.22f).compositeOver(look.page)))).testTag("music-bar"),
+        ) {
             Row(
-                modifier = Modifier.fillMaxWidth().height(58.dp)
+                modifier = Modifier.fillMaxSize()
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onOpen)
                     .semantics { contentDescription = "Now playing: ${track.title}, ${track.artist}. Open the player" }
-                    .padding(start = 8.dp, end = 4.dp),
+                    .padding(start = 12.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Cover(track.art, track.title, 42.dp, shape = MusicShape.smallCover)
+                Cover(track.art, track.title, 58.dp, shape = MusicShape.smallCover)
                 Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    Text(track.title, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(track.title, fontSize = MusicType.medium, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     // What the player has to say (a song passed over, the server away) takes the artist's line while it is said.
-                    if (note != null) Text(note, fontSize = 12.sp, lineHeight = 16.sp, color = look.accent, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("music-bar-note"))
-                    else Text(track.artist, fontSize = 12.sp, lineHeight = 16.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (note != null) Text(note, fontSize = MusicType.small, lineHeight = 15.sp, color = look.accent, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("music-bar-note"))
+                    else Text(track.artist, fontSize = MusicType.small, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                HeartButton("track", track.id, track.favorite, track.title, size = 40.dp)
-                PlayPause(now, 44.dp, "music-bar", filled = false, onClick = hands.toggle)
-                RoundButton(Icons.Filled.SkipNext, "Next song", 44.dp, tag = "music-bar-next", onClick = hands.next)
+                HeartButton("track", track.id, track.favorite, track.title, size = 40.dp, glyph = 21.dp)
+                PlayPause(now, 44.dp, "music-bar", filled = true, onClick = hands.toggle)
+                RoundButton(Icons.Filled.SkipNext, "Next song", 44.dp, tag = "music-bar-next", tint = look.mid, onClick = hands.next)
             }
-            Box(modifier = Modifier.fillMaxWidth().height(2.dp).background(look.pill)) {
-                Box(modifier = Modifier.fillMaxHeight().fillMaxWidth(played(position, hands.duration())).background(look.accent))
+            // Where the song is: the played part alone, along the panel's lower edge.
+            Box(modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 24.dp).fillMaxWidth().height(2.dp)) {
+                Box(modifier = Modifier.fillMaxHeight().fillMaxWidth(played(position, hands.duration())).clip(CircleShape).background(look.accent.copy(alpha = 0.8f)))
             }
         }
     }
@@ -133,7 +148,7 @@ private fun PlayPause(now: NowPlaying, size: Dp, tag: String, filled: Boolean, o
     val pauses = now.playing || now.loading
     Box(contentAlignment = Alignment.Center) {
         RoundButton(if (pauses) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (pauses) "Pause" else "Play", size, tag = "$tag-toggle", filled = filled, onClick = onClick)
-        if (now.loading) LoadingCircle(size = size, stroke = 2.dp, color = if (filled) LocalMusicLook.current.text else LocalMusicLook.current.accent, tag = "$tag-loading")
+        if (now.loading) LoadingCircle(size = size, stroke = 2.dp, color = if (filled) LocalMusicLook.current.onFill else LocalMusicLook.current.accent, tag = "$tag-loading")
     }
 }
 
@@ -141,11 +156,14 @@ private fun PlayPause(now: NowPlaying, size: Dp, tag: String, filled: Boolean, o
 private fun RoundButton(icon: ImageVector, says: String, size: Dp, tag: String, filled: Boolean = false, tint: androidx.compose.ui.graphics.Color? = null, onClick: () -> Unit) {
     val look = LocalMusicLook.current
     Box(
-        modifier = Modifier.size(size).clip(CircleShape).background(if (filled) look.accent else androidx.compose.ui.graphics.Color.Transparent)
+        modifier = Modifier.size(size)
+            .then(if (filled) Modifier.shadow(6.dp, CircleShape, clip = false, ambientColor = look.fill, spotColor = look.fill) else Modifier)
+            .clip(CircleShape)
+            .then(if (filled) Modifier.background(Brush.linearGradient(listOf(look.fill, look.fill.copy(alpha = 0.78f).compositeOver(Color(0xFF808080))))) else Modifier)
             .clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = says }.testTag(tag),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = null, tint = tint ?: if (filled) look.onAccent else look.text, modifier = Modifier.size(size * 0.55f))
+        Icon(icon, contentDescription = null, tint = tint ?: if (filled) look.onFill else look.text, modifier = Modifier.size(size * (if (filled) 0.58f else 0.55f)))
     }
 }
 
@@ -195,7 +213,16 @@ private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, p
     var dragged by remember(track.id) { mutableStateOf<Float?>(null) }
     var shownAt by remember(track.id) { mutableFloatStateOf(0f) }
     shownAt = dragged ?: played(position, duration)
-    Column(modifier = Modifier.fillMaxSize().background(look.page).statusBarsPadding().navigationBarsPadding().padding(horizontal = PhonePad).testTag("now-playing"), horizontalAlignment = Alignment.CenterHorizontally) {
+    // The reference's open player: the page's own colour, and over its lower part a panel
+    // with rounded shoulders that carries the song's colour, strong at its top and gone by
+    // its foot; the cover stands across the panel's upper edge.
+    Box(modifier = Modifier.fillMaxSize().background(look.page)) {
+        Box(
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.583f).clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
+                .background(Brush.verticalGradient(listOf(look.fill.copy(alpha = 0.38f).compositeOver(look.page), look.fill.copy(alpha = 0.10f).compositeOver(look.page)))),
+        )
+    }
+    Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 24.dp).testTag("now-playing"), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(modifier = Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             RoundButton(Icons.Filled.KeyboardArrowDown, "Put the player away", 44.dp, tag = "now-playing-close", onClick = onClose)
             val menus = LocalMenus.current
@@ -204,43 +231,45 @@ private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, p
         }
         Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             androidx.compose.foundation.layout.BoxWithConstraints {
-                Cover(track.art, track.title, minOf(maxWidth, maxHeight), shape = RoundedCornerShape(22.dp))
+                val side = minOf(maxWidth, maxHeight)
+                Cover(track.art, track.title, side, shape = RoundedCornerShape(16.dp), modifier = Modifier.shadow(14.dp, RoundedCornerShape(16.dp), clip = false))
             }
         }
         Column(modifier = Modifier.fillMaxWidth().padding(top = 20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(track.title, fontSize = 22.sp, lineHeight = 27.sp, fontWeight = FontWeight.Bold, color = look.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(track.artist, fontSize = 15.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                    Text(track.title, fontSize = MusicType.playing, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, color = look.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(track.artist, fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
                 }
-                HeartButton("track", track.id, track.favorite, track.title, size = 48.dp)
+                HeartButton("track", track.id, track.favorite, track.title, size = 48.dp, glyph = 30.dp)
             }
             // Its place is kept while there is nothing to say, so the page does not jump when there is.
-            Text(note ?: "", fontSize = 13.sp, lineHeight = 17.sp, color = look.accent, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp).testTag("now-playing-note"))
+            Text(note ?: "", fontSize = MusicType.small, lineHeight = 16.sp, color = look.accent, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp).testTag("now-playing-note"))
         }
         Slider(
             value = shownAt, onValueChange = { dragged = it },
             onValueChangeFinished = { dragged?.let { hands.seekTo((it * duration).toLong()) }; dragged = null },
             enabled = duration > 0,
-            colors = SliderDefaults.colors(thumbColor = look.accent, activeTrackColor = look.accent, inactiveTrackColor = look.pill),
+            colors = SliderDefaults.colors(thumbColor = look.accent.copy(alpha = 0.85f).compositeOver(look.page), activeTrackColor = look.accent.copy(alpha = 0.85f), inactiveTrackColor = look.text.copy(alpha = 0.16f)),
             modifier = Modifier.fillMaxWidth().padding(top = 10.dp).testTag("now-playing-seek"),
         )
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(clock((shownAt * duration).toLong()), fontSize = 12.sp, color = look.soft)
-            Text(clock(duration), fontSize = 12.sp, color = look.soft)
+            Text(clock((shownAt * duration).toLong()), fontSize = MusicType.small, color = look.soft)
+            Text(clock(duration), fontSize = MusicType.small, color = look.soft)
         }
-        Row(modifier = Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            RoundButton(Icons.Filled.SkipPrevious, "Previous song", 56.dp, tag = "now-playing-previous", onClick = hands.previous)
-            PlayPause(now, 76.dp, "now-playing", filled = true, onClick = hands.toggle)
-            RoundButton(Icons.Filled.SkipNext, "Next song", 56.dp, tag = "now-playing-next", onClick = hands.next)
+        // Previous, play and next stand together in the middle (a 68 disc between two 32 glyphs, 18 apart), not spread across the page.
+        Row(modifier = Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+            RoundButton(Icons.Filled.SkipPrevious, "Previous song", 58.dp, tag = "now-playing-previous", tint = look.mid, onClick = hands.previous)
+            PlayPause(now, 68.dp, "now-playing", filled = true, onClick = hands.toggle)
+            RoundButton(Icons.Filled.SkipNext, "Next song", 58.dp, tag = "now-playing-next", tint = look.mid, onClick = hands.next)
         }
         // What the queue does next (in a random order or not; again or not), and the queue itself.
         Row(modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            RoundButton(Icons.Filled.Shuffle, if (now.shuffled) "Shuffle is on" else "Shuffle is off", 48.dp, tag = "now-playing-shuffle", tint = if (now.shuffled) look.accent else look.soft, onClick = { hands.setShuffle(!now.shuffled) })
+            RoundButton(Icons.Filled.Shuffle, if (now.shuffled) "Shuffle is on" else "Shuffle is off", 42.dp, tag = "now-playing-shuffle", tint = if (now.shuffled) look.accent else look.soft.copy(alpha = 0.5f), onClick = { hands.setShuffle(!now.shuffled) })
             // A song with no words has the button too, stepped back: the page behind it says how a song gets some.
-            if (onLyrics != null) RoundButton(Icons.Outlined.Lyrics, if (track.lyrics != null) "Lyrics" else "Lyrics: this song has none", 48.dp, tag = "now-playing-lyrics", tint = if (track.lyrics != null) look.text else look.soft, onClick = onLyrics)
-            RoundButton(Icons.AutoMirrored.Filled.QueueMusic, "The queue", 48.dp, tag = "now-playing-queue", onClick = onQueue)
-            RoundButton(if (now.repeat == Repeat.One) Icons.Filled.RepeatOne else Icons.Filled.Repeat, repeatSays(now.repeat), 48.dp, tag = "now-playing-repeat", tint = if (now.repeat == Repeat.Off) look.soft else look.accent, onClick = hands.cycleRepeat)
+            if (onLyrics != null) RoundButton(Icons.Outlined.Lyrics, if (track.lyrics != null) "Lyrics" else "Lyrics: this song has none", 42.dp, tag = "now-playing-lyrics", tint = if (track.lyrics != null) look.text else look.soft, onClick = onLyrics)
+            RoundButton(Icons.AutoMirrored.Filled.QueueMusic, "The queue", 42.dp, tint = look.mid, tag = "now-playing-queue", onClick = onQueue)
+            RoundButton(if (now.repeat == Repeat.One) Icons.Filled.RepeatOne else Icons.Filled.Repeat, repeatSays(now.repeat), 42.dp, tag = "now-playing-repeat", tint = if (now.repeat == Repeat.Off) look.soft.copy(alpha = 0.5f) else look.accent, onClick = hands.cycleRepeat)
         }
     }
 }

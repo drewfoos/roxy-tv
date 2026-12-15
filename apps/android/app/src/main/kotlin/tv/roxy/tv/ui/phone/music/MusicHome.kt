@@ -236,7 +236,7 @@ private fun MusicHomeRows(d: MusicHomeData, bottomInset: Dp, onOpenAlbum: (Music
         if (most.isNotEmpty()) {
             item(key = "most-head") { RowHead("Most played", Icons.AutoMirrored.Outlined.TrendingUp, modifier = Modifier.padding(top = 30.dp)) }
             itemsIndexed(most, key = { _, t -> "m" + t.id }) { i, _ ->
-                SongRow(most, i, markedMost, null, lead = (i + 1).toString(), modifier = Modifier.padding(start = PhonePad, end = PhonePad, bottom = 8.dp))
+                SongRow(most, i, markedMost, null, lead = (i + 1).toString(), modifier = Modifier.songRow())
             }
         }
     }

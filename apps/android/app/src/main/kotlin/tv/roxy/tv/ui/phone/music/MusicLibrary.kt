@@ -264,7 +264,7 @@ private fun SongsList(reader: ListReader<MusicTrack>, bottomInset: Dp) {
         LazyColumn(modifier = Modifier.fillMaxSize().testTag("library-songs"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
             item(key = "play") { PlayButtons(songs, null) }
             itemsIndexed(songs, key = { _, t -> t.id }, contentType = { _, _ -> "song" }) { i, _ ->
-                SongRow(songs, i, marked, null, modifier = Modifier.padding(start = PhonePad, end = PhonePad, bottom = 8.dp))
+                SongRow(songs, i, marked, null, modifier = Modifier.songRow())
             }
         }
     }
@@ -323,8 +323,8 @@ private fun GenreCard(g: MusicGenre, onClick: () -> Unit) {
 /** A list of cards before it is read. */
 @Composable
 private fun CardListSkeleton() {
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = PhonePad).testTag("library-loading"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        repeat(9) { Bone(Modifier.fillMaxWidth().height(64.dp), shape = MusicShape.card) }
+    Column(modifier = Modifier.fillMaxSize().testTag("library-loading"), verticalArrangement = Arrangement.spacedBy(SongRowGap)) {
+        repeat(9) { Bone(Modifier.fillMaxWidth().height(SongRowHeight), shape = androidx.compose.ui.graphics.RectangleShape) }
     }
 }
 

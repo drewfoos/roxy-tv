@@ -159,8 +159,8 @@ internal fun MusicSearchBody(words: String, found: Found, bottomInset: Dp, onTyp
             }
             when (found) {
                 Found.Nothing -> Hint("Search your music", "Every word must be found; capitals and accents do not matter.")
-                Found.Searching -> Column(modifier = Modifier.fillMaxSize().padding(horizontal = PhonePad).testTag("music-search-loading"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    repeat(6) { Bone(Modifier.fillMaxWidth().height(64.dp), shape = MusicShape.card) }
+                Found.Searching -> Column(modifier = Modifier.fillMaxSize().testTag("music-search-loading"), verticalArrangement = Arrangement.spacedBy(SongRowGap)) {
+                    repeat(6) { Bone(Modifier.fillMaxWidth().height(SongRowHeight), shape = androidx.compose.ui.graphics.RectangleShape) }
                 }
                 is Found.Failed -> tv.roxy.tv.ui.components.LoadError(found.message, onRetry = onAgain)
                 is Found.Results -> {
