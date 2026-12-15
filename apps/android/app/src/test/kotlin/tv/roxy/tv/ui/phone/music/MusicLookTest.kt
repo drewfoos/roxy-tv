@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -40,7 +41,7 @@ class MusicLookTest {
         for ((name, seed) in seeds) {
             val look = MusicLook(seed)
             assertTrue("$name: the page is nearly black (${look.page.luminance()})", look.page.luminance() < 0.02f)
-            for ((what, surface) in listOf("a card" to look.card, "a row" to look.row, "a raised card" to look.cardHigh, "a sheet" to look.sheet)) {
+            for ((what, surface) in listOf("a card" to look.card, "a row" to look.row, "a raised card" to look.cardHigh, "a sheet" to look.sheet, "the bar" to look.bar)) {
                 assertTrue("$name: $what is dark (${surface.luminance()})", surface.luminance() < 0.06f)
             }
             assertTrue("$name: so is what is chosen (${look.pill.luminance()})", look.pill.luminance() < 0.12f)
@@ -56,7 +57,7 @@ class MusicLookTest {
     @Test fun wordsAreReadableOnEverySurfaceWhateverTheCover() {
         for ((name, seed) in seeds) {
             val look = MusicLook(seed)
-            for ((what, surface) in listOf("the page" to look.page, "a card" to look.card, "a row" to look.row, "a raised card" to look.cardHigh, "a sheet" to look.sheet)) {
+            for ((what, surface) in listOf("the page" to look.page, "a card" to look.card, "a row" to look.row, "a raised card" to look.cardHigh, "a sheet" to look.sheet, "the bar" to look.bar)) {
                 assertTrue("$name: a name on $what (${contrast(on(look.text, surface), surface)})", contrast(on(look.text, surface), surface) >= 7f)
                 assertTrue("$name: a row's first line on $what", contrast(on(look.mid, surface), surface) >= 4.5f)
                 assertTrue("$name: a second line on $what (${contrast(on(look.soft, surface), surface)})", contrast(on(look.soft, surface), surface) >= 4.5f)
@@ -96,7 +97,19 @@ class MusicLookTest {
         assertEquals(Color.White, look.text.copy(alpha = 1f))
     }
 
-    @Test fun whileNothingPlaysTheLookIsRoxysBlue() {
+    @Test fun whileNothingPlaysTheSideWearsTheAppsOwnColours() {
+        // No cover to take a colour from: the shows' black page, their grey bar, Roxy's blue. The hat does not change the app's colour.
+        val rest = MusicLook.Resting
+        assertEquals(listOf(RoxyColors.background, tv.roxy.tv.ui.phone.NavBarGrey, RoxyColors.accent, RoxyColors.surface), listOf(rest.page, rest.bar, rest.accent, rest.card))
+        // Under a cover's colour none of that: the bar is a card of the colour.
+        val red = MusicLook(Color(0xFF9A4A32))
+        assertEquals(0f, red.own)
+        assertEquals(red.card, red.bar)
+        assertTrue(red.page != RoxyColors.background && red.bar != tv.roxy.tv.ui.phone.NavBarGrey)
+        // Half way from one to the other (the fade when a song starts): between the two.
+        val half = MusicLook(Color(0xFF9A4A32), own = 0.5f)
+        assertEquals(androidx.compose.ui.graphics.lerp(red.page, RoxyColors.background, 0.5f), half.page)
+        assertTrue("and a look half way is not the look at either end", half != red && half != MusicLook(Color(0xFF9A4A32), own = 1f))
         assertEquals(MusicLook(RoxyColors.accent), MusicLook.Resting)
         assertEquals("the same colour is the same look", MusicLook(Color(0xFF123456)), MusicLook(Color(0xFF123456)))
         // The colour shown: the cover's once it is known, the one it had while a cover is read, Roxy's again when nothing plays.
@@ -149,7 +162,12 @@ class MusicLookTest {
         for (label in listOf("Play", "Shuffle", "Play next", "Add to queue", "Add to playlist\u2026", "Keep on the phone", "Remove from the phone", "Start radio", "Go to artist", "Go to album", "Volume levelling", "Rename\u2026", "Delete\u2026")) {
             assertTrue("$label has a picture", entryIcon(SheetEntry(label) {}) != null)
         }
-        assertEquals(null, entryIcon(SheetEntry("Something nobody drew") {}))
+        // Every entry any menu of the side makes: none stands without a picture, and no two of these share one by accident of falling through.
+        val every = listOf("Add to playlist\u2026", "Add to queue", "Delete", "Delete it for good", "Go to album", "Go to artist", "Keep it", "Keep on the phone", "Like", "Unlike", "Move to next", "Move to the end", "New playlist", "Play", "Play next", "Remove from the phone", "Remove from the queue", "Remove from this playlist", "Rename", "Shuffle", "Start radio", "Volume levelling")
+        val list = androidx.compose.material.icons.Icons.AutoMirrored.Outlined.QueueMusic
+        assertEquals("only adding to the queue wears the picture of a list", listOf("Add to queue"), every.filter { entryIcon(SheetEntry(it) {}) == list })
+        assertTrue("moving a song in the queue has pictures of its own", entryIcon(SheetEntry("Move to the end") {}) != entryIcon(SheetEntry("Move to next") {}))
+        assertEquals("a playlist's name, in the list of playlists to add to, has a list's picture", list, entryIcon(SheetEntry("Late drives") {}))
         assertEquals(MusicIcons.Pause, entryIcon(SheetEntry("Play", icon = MusicIcons.Pause) {}))
     }
 

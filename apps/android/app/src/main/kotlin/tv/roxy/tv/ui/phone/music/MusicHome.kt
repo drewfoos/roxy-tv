@@ -186,8 +186,8 @@ internal fun MusicHomeBody(state: MusicHomeState, bottomInset: Dp, onRetry: () -
 private fun tileWidth(): Dp = (LocalConfiguration.current.screenWidthDp.dp - PhonePad - 12.dp * 2) / 2.5f
 
 /** The reference's sizes for Home's cards: a song 98 wide, an album or a playlist 106, an artist 86; 8 between cards and 12 at the row's ends. */
-private val SongCardWidth = 98.dp
-private val AlbumCardWidth = 106.dp
+internal val SongCardWidth = 98.dp
+internal val AlbumCardWidth = 106.dp
 private val ArtistCardWidth = 86.dp
 
 @Composable
@@ -204,14 +204,6 @@ private fun MusicHomeRows(d: MusicHomeData, bottomInset: Dp, onOpenAlbum: (Music
     val menus = LocalMenus.current
     // Every section is a sideways row of small cards under its head, as the reference's Home is: nothing on it is a list.
     LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-home"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
-        // What the library holds, under the page's name: it is what "Music" is here.
-        item(key = "counts") {
-            val c = d.home.counts
-            Text(
-                listOf(plural(c.tracks, "song"), plural(c.artists, "artist"), plural(c.albums, "album")).joinToString("  \u00b7  "),
-                fontSize = MusicType.small, color = look.soft, modifier = Modifier.padding(start = PhonePad, end = PhonePad, bottom = 4.dp),
-            )
-        }
         // Mixes, as the reference's Home begins: large cards. Each is a radio the server makes from an artist the
         // profile plays most (songs that go with theirs), started by a press; it is not a list kept anywhere.
         if (menus != null && d.topArtists.isNotEmpty()) item(key = "mixes") {
@@ -235,8 +227,9 @@ private fun MusicHomeRows(d: MusicHomeData, bottomInset: Dp, onOpenAlbum: (Music
                 items(d.home.recentlyAdded, key = { it.album?.id?.let { id -> "a$id" } ?: "t" + it.track?.id }) { e ->
                     val album = e.album
                     val track = e.track
+                    // (A lone song among albums is a card of their size: a smaller one beside them read as a mistake.)
                     if (album != null) AlbumTile(album, AlbumCardWidth, onOpenAlbum)
-                    else if (track != null) SongCard(track, playing = now.track?.id == track.id, onClick = { play(addedSongs, addedSongs.indexOf(track)) })
+                    else if (track != null) SquareTile(track.title, track.artist, AlbumCardWidth, modifier = Modifier.testTag("added-song"), onClick = { play(addedSongs, addedSongs.indexOf(track)) }) { Cover(track.art, track.title, it) }
                 }
             }
         }
@@ -272,13 +265,13 @@ private const val MIXES = 6
 @Composable
 internal fun MixCard(name: String, line: String, art: String?, onClick: () -> Unit) {
     val look = LocalMusicLook.current
-    val wide = 240.dp
-    val high = 132.dp
-    Column(modifier = Modifier.width(wide).tile(onClick).testTag("mix-card")) {
-        Box(modifier = Modifier.fillMaxWidth().height(high + 7.dp)) {
-            Box(modifier = Modifier.align(Alignment.TopCenter).width(wide - 36.dp).height(24.dp).clip(RoundedCornerShape(10.dp)).background(look.cardHigh.copy(alpha = 0.55f)))
-            Box(modifier = Modifier.align(Alignment.TopCenter).padding(top = 3.dp).width(wide - 22.dp).height(24.dp).clip(RoundedCornerShape(10.dp)).background(look.cardHigh))
-            Box(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(high).clip(MusicShape.smallCover).background(look.card), contentAlignment = Alignment.Center) {
+    Column(modifier = Modifier.width(MixCardWidth).tile(onClick).testTag("mix-card")) {
+        Box(modifier = Modifier.fillMaxWidth().height(MixCardWidth + 7.dp)) {
+            Box(modifier = Modifier.align(Alignment.TopCenter).width(MixCardWidth - 36.dp).height(24.dp).clip(RoundedCornerShape(10.dp)).background(look.cardHigh.copy(alpha = 0.55f)))
+            Box(modifier = Modifier.align(Alignment.TopCenter).padding(top = 3.dp).width(MixCardWidth - 22.dp).height(24.dp).clip(RoundedCornerShape(10.dp)).background(look.cardHigh))
+            // The picture is a cover, and a cover is square: so is its place, and the whole of it shows. (The reference's
+            // card is a wide one, for pictures that are wide; in that form a cover lost its top and its foot.)
+            Box(modifier = Modifier.align(Alignment.BottomCenter).size(MixCardWidth).clip(MusicShape.smallCover).background(look.card).testTag("mix-cover"), contentAlignment = Alignment.Center) {
                 val url = RoxyApp.get(LocalContext.current).api.music.artUrl(art, 720)
                 if (url != null) RoxyImage(url, name, modifier = Modifier.fillMaxSize(), placeholderTextSize = 0)
                 else Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = look.soft, modifier = Modifier.size(44.dp))
@@ -292,6 +285,9 @@ internal fun MixCard(name: String, line: String, art: String?, onClick: () -> Un
         Text(line, fontSize = 11.sp, lineHeight = 14.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 2.dp))
     }
 }
+
+/** How wide a mix's card is, and how high its picture: two stand whole on a phone and a third looks in. */
+val MixCardWidth = 172.dp
 
 /** A section of Home: its head, and its cards in a row that scrolls sideways. */
 @Composable
@@ -313,7 +309,9 @@ private fun CardRow(title: String, icon: androidx.compose.ui.graphics.vector.Ima
 @Composable
 internal fun SongCard(track: MusicTrack, mark: String? = null, playing: Boolean = false, onClick: () -> Unit) {
     val look = LocalMusicLook.current
-    Column(modifier = Modifier.width(SongCardWidth).tile(onClick).clip(RoundedCornerShape(10.dp)).background(look.card).testTag("song-card")) {
+    // Held down: the song's menu, as a row's is.
+    val menus = LocalMenus.current
+    Column(modifier = Modifier.width(SongCardWidth).tile(onClick, onHold = menus?.let { m -> { m.sheet.show(m.song(track)) } }).clip(RoundedCornerShape(10.dp)).background(look.card).testTag("song-card")) {
         Box(contentAlignment = Alignment.TopEnd) {
             Cover(track.art, track.title, SongCardWidth, shape = MusicShape.smallCover)
             if (mark != null) Text(
@@ -333,7 +331,6 @@ private fun AlbumTile(a: MusicAlbum, width: Dp, onOpen: (MusicAlbum) -> Unit) = 
 @Composable
 private fun MusicHomeSkeleton() {
     Column(modifier = Modifier.fillMaxSize().testTag("music-home-loading")) {
-        Bone(Modifier.padding(start = PhonePad, bottom = 4.dp).width(190.dp).height(13.dp), shape = RoundedCornerShape(4.dp))
         repeat(3) { TileRowSkeleton(AlbumCardWidth, modifier = Modifier.padding(top = 14.dp)) }
     }
 }

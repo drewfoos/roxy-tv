@@ -20,6 +20,9 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import tv.roxy.tv.ui.phone.music.BarSwipe
 import tv.roxy.tv.ui.phone.music.barSwipe
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -255,22 +258,33 @@ class MusicPlayerTest {
         assertEquals("previous, then next", listOf(1, 1), listOf(previouses, nexts))
     }
 
-    @Test fun aSwipeOnTheClosedPlayerPutsItAwayOrOpensIt() {
-        // The rule: down, or far to a side, it goes away; up, it opens; a small move leaves it.
-        assertEquals(BarSwipe.Away, barSwipe(0f, 60f, far = 54f))
-        assertEquals(BarSwipe.Away, barSwipe(130f, 0f, far = 54f))
-        assertEquals(BarSwipe.Away, barSwipe(-130f, 4f, far = 54f))
-        assertEquals(BarSwipe.Open, barSwipe(3f, -40f, far = 54f))
-        assertEquals(BarSwipe.Stay, barSwipe(60f, 20f, far = 54f))
-        assertEquals(BarSwipe.Stay, barSwipe(0f, -10f, far = 54f))
-        // On the bar itself.
+    @Test fun theClosedPlayerIsSwipedToASideToCloseAndPressedToOpen() {
+        // The rule: far enough to either side it goes; anything less it stays.
+        assertEquals(listOf(BarSwipe.Away, BarSwipe.Away, BarSwipe.Stay, BarSwipe.Stay), listOf(96f, -120f, 95f, -40f).map { barSwipe(it, far = 96f) })
         bar(NowPlaying(song, playing = true, index = 0, count = 3))
+        // Up and down do nothing to it: the page under it is what scrolls.
         compose.onNodeWithTag("music-bar").performTouchInput { swipeDown(startY = centerY, endY = centerY + 400f, durationMillis = 200) }
-        compose.mainClock.advanceTimeBy(600)
-        assertEquals("swiped down: the music ends", listOf(1, 0), listOf(cleared, opened))
         compose.onNodeWithTag("music-bar").performTouchInput { swipeUp(startY = centerY, endY = centerY - 300f, durationMillis = 200) }
         compose.mainClock.advanceTimeBy(600)
-        assertEquals("swiped up: the player opens", listOf(1, 1), listOf(cleared, opened))
+        assertEquals("neither closed nor opened", listOf(0, 0), listOf(cleared, opened))
+        // A press opens it.
+        compose.onNodeWithTag("music-bar").performClick()
+        assertEquals(1, opened)
+        // A swipe to a side closes it: the music ends.
+        compose.onNodeWithTag("music-bar").performTouchInput { swipeLeft(startX = centerX + 300f, endX = centerX - 500f, durationMillis = 200) }
+        compose.mainClock.advanceTimeBy(600)
+        assertEquals(1, cleared)
+        compose.onNodeWithTag("music-bar").performTouchInput { swipeRight(startX = centerX - 300f, endX = centerX + 500f, durationMillis = 200) }
+        compose.mainClock.advanceTimeBy(600)
+        assertEquals(2, cleared)
+        assertEquals("and a swipe is no press", 1, opened)
+    }
+
+    @Test fun theLineOfWhereTheSongIsBeginsUnderThePicturesCorner() {
+        bar(NowPlaying(song, playing = true, index = 0, count = 3))
+        val picture = compose.onNodeWithTag("music-bar-cover", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val line = compose.onNodeWithTag("music-bar-line", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertEquals("it starts where the picture starts", picture.left.value, line.left.value, 0.6f)
     }
 
     @Test fun theBarsSwipeIsNotTheQueuesClear() {
@@ -279,7 +293,7 @@ class MusicPlayerTest {
         compose.mainClock.autoAdvance = false
         compose.setContent { PhoneTheme { MusicColors { MusicBar(NowPlaying(song, playing = true, index = 0, count = 3), hands, onDismiss = { dismissed++ }, onOpen = { opened++ }) } } }
         compose.mainClock.advanceTimeBy(100)
-        compose.onNodeWithTag("music-bar").performTouchInput { swipeDown(startY = centerY, endY = centerY + 400f, durationMillis = 200) }
+        compose.onNodeWithTag("music-bar").performTouchInput { swipeLeft(startX = centerX + 300f, endX = centerX - 500f, durationMillis = 200) }
         compose.mainClock.advanceTimeBy(600)
         assertEquals(listOf(1, 0), listOf(dismissed, cleared))
     }

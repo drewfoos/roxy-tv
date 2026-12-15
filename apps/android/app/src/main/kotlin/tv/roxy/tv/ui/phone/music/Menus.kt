@@ -236,7 +236,16 @@ class MusicMenus(
     private val go: MusicGo, private val server: MusicActions, private val scope: CoroutineScope,
     /** The songs kept on the phone; without it (a test of something else) the menus do not speak of keeping. */
     private val kept: KeptSongs? = null,
+    /** The hearts; without them a song's menu has no "Like". */
+    private val hearts: tv.roxy.tv.music.Hearts? = null,
 ) {
+    /** A song's heart, as an entry of its menu: given or taken there as on its row. */
+    private fun liking(track: MusicTrack): SheetEntry? {
+        val h = hearts ?: return null
+        val on = h.isOn("track", track.id, track.favorite)
+        return SheetEntry(if (on) "Unlike" else "Like") { h.toggle("track", track.id, track.favorite); toast.show(if (on) "Taken from your liked songs" else "Added to your liked songs") }
+    }
+
     /** A song's own entry for keeping: kept for its own sake it can be let go; else it can be kept. */
     private fun keeping(track: MusicTrack): SheetEntry? {
         val k = kept ?: return null
@@ -425,6 +434,7 @@ class MusicMenus(
             add(SheetEntry("Play next") { hands.playNext(listOf(track)); toast.show("Playing next") })
             add(SheetEntry("Add to queue") { hands.playLast(listOf(track)); toast.show("Added to the queue") })
             add(SheetEntry("Add to playlist…") { pickPlaylist { listOf(track) } })
+            liking(track)?.let(::add)
             keeping(track)?.let(::add)
             add(SheetEntry("Start radio") { radio(RadioOf("track", track.id)) })
             if (track.artistId.isNotEmpty()) add(SheetEntry("Go to artist") { go.artist(track.artistId) })

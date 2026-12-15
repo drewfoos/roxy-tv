@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package tv.roxy.tv.ui.phone.music
 
 import androidx.compose.animation.core.animateFloatAsState
@@ -51,6 +53,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -109,7 +115,10 @@ fun plural(n: Int, one: String): String = "%,d %s".format(n, if (n == 1) one els
 const val PRESS_LIGHT = 0.08f
 
 /** See [PRESS_LIGHT]. */
-fun Modifier.tile(onClick: (() -> Unit)?): Modifier = if (onClick == null) this else composed {
+fun Modifier.tile(onClick: (() -> Unit)?): Modifier = tile(onClick, onHold = null)
+
+/** A tile that also answers being held down ([onHold]: a song's menu), with a small knock of the phone. */
+fun Modifier.tile(onClick: (() -> Unit)?, onHold: (() -> Unit)?): Modifier = if (onClick == null) this else composed {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val lit by animateFloatAsState(if (pressed) 1f else 0f, tween(if (pressed) 60 else 200), label = "tile press")
@@ -119,7 +128,13 @@ fun Modifier.tile(onClick: (() -> Unit)?): Modifier = if (onClick == null) this 
             drawContent()
             if (lit > 0f) drawRect(Color.White.copy(alpha = PRESS_LIGHT * lit), blendMode = BlendMode.SrcAtop)
         }
-        .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick)
+        .then(
+            if (onHold == null) Modifier.clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick)
+            else {
+                val knock = LocalHapticFeedback.current
+                Modifier.combinedClickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick, onLongClick = { knock.performHapticFeedback(HapticFeedbackType.LongPress); onHold() })
+            },
+        )
 }
 
 /** A cover: the picture when there is one, a note on a card when there is none. [art] is the picture's name (MusicApi.artUrl). */
@@ -207,6 +222,9 @@ val QuickTileHeight = 56.dp
 val SongRowHeight = 78.dp
 val SongRowGap = 4.dp
 
+/** How wide what is pressed is, for the small things at a song row's end (its heart, its menu): a thumb's width. */
+val SongRowTouch = 44.dp
+
 /** A song's row in a list: nothing at its sides, and the gap under it. */
 fun Modifier.songRow(): Modifier = padding(bottom = SongRowGap)
 
@@ -230,6 +248,8 @@ fun TrackCard(
     track: MusicTrack, modifier: Modifier = Modifier, lead: String? = null, current: Boolean = false, playing: Boolean = false, heart: Boolean = true, onMore: (() -> Unit)? = null,
     /** It lies in a card of its own (a row of the queue): it has no band behind it, only its words and its cover. */
     plain: Boolean = false,
+    /** What holding the row down does: its menu, as its three dots do, unless something else is said. */
+    onHold: (() -> Unit)? = onMore,
     onClick: (() -> Unit)? = null,
 ) {
     val look = LocalMusicLook.current
@@ -237,9 +257,9 @@ fun TrackCard(
     val soft = if (current) look.onFill.copy(alpha = 0.8f) else look.soft
     val coverScale by animateFloatAsState(if (current) 0.96f else 1f, tween(400), label = "song cover")
     Row(
-        modifier = modifier.fillMaxWidth().height(SongRowHeight).tile(onClick)
+        modifier = modifier.fillMaxWidth().height(SongRowHeight).tile(onClick, onHold)
             .then(if (plain) Modifier else if (current) Modifier.background(Brush.linearGradient(0.6f to look.fill, 1f to look.fillEnd)) else Modifier.background(look.row))
-            .semantics { selected = current }.padding(start = if (plain) 4.dp else 12.dp, end = 4.dp),
+            .semantics { selected = current }.padding(start = if (plain) 4.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(modifier = Modifier.graphicsLayer { scaleX = coverScale; scaleY = coverScale }) {
@@ -262,9 +282,15 @@ fun TrackCard(
                 if (track.id in LocalKeptIds.current) Icon(Icons.Filled.DownloadDone, contentDescription = "On this phone", tint = soft, modifier = Modifier.padding(end = 4.dp).size(13.dp).testTag("song-kept"))
                 Text(clock(track.measuredMs ?: track.durationMs), fontSize = MusicType.small, fontWeight = FontWeight.Medium, color = soft)
             }
-            if (heart) HeartButton("track", track.id, track.favorite, track.title, size = 32.dp, glyph = 20.dp)
+            if (heart) HeartButton("track", track.id, track.favorite, track.title, size = SongRowTouch, glyph = 20.dp)
         }
-        if (onMore != null) MoreButton("More for " + track.title, size = 30.dp, tag = "song-more", tint = soft, onClick = onMore) else Spacer(Modifier.width(8.dp))
+        // Its menu: the three dots are small, but what is pressed is a strip the whole height of the row at its end, as the
+        // reference's row has (a 30 dp disc there was hard to hit with a thumb).
+        if (onMore != null) Box(
+            modifier = Modifier.fillMaxHeight().width(SongRowTouch).clickable(role = Role.Button, onClick = onMore).semantics { contentDescription = "More for " + track.title }.testTag("song-more"),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Filled.MoreVert, contentDescription = null, tint = soft, modifier = Modifier.size(20.dp)) }
+        else Spacer(Modifier.width(12.dp))
     }
 }
 
@@ -302,7 +328,7 @@ fun TileRowSkeleton(width: Dp, modifier: Modifier = Modifier) {
 @Composable
 internal fun MusicBottomBar(tabs: List<Tab>, current: Tab?, profileName: String, avatarUrl: String?, modifier: Modifier = Modifier, onSelect: (Tab) -> Unit) {
     val look = LocalMusicLook.current
-    Row(modifier = modifier.fillMaxWidth().background(look.card).navigationBarsPadding().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier = modifier.fillMaxWidth().background(look.bar).navigationBarsPadding().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
         tabs.forEach { tab ->
             val on = tab == current
             Column(

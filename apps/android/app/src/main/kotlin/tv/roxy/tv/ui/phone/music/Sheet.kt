@@ -35,6 +35,11 @@ import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowDown
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,8 +78,12 @@ fun sheetParts(entries: List<SheetEntry>): Pair<List<SheetEntry>, List<SheetEntr
     return if (foot.size == SHEET_FOOT.size) entries.filter { it.label !in SHEET_FOOT } to foot else entries to emptyList()
 }
 
-/** The picture before an entry: its own, or the one that goes with what it says (null: none is known for it; its place is kept). */
-fun entryIcon(e: SheetEntry): ImageVector? = e.icon ?: when {
+/**
+ * The picture before an entry: its own, or the one that goes with what it says. An entry
+ * whose words are not known here is a playlist's name (the list of playlists to add to),
+ * and has a playlist's picture: no entry of a menu stands without one.
+ */
+fun entryIcon(e: SheetEntry): ImageVector = e.icon ?: when {
     e.label == "Play" -> MusicIcons.Play
     e.label == "Shuffle" -> Icons.Filled.Shuffle
     e.label == "Play next" -> MusicIcons.Next
@@ -88,8 +97,13 @@ fun entryIcon(e: SheetEntry): ImageVector? = e.icon ?: when {
     e.label == "Volume levelling" -> Icons.Outlined.GraphicEq
     e.label.startsWith("Rename") -> Icons.Outlined.Edit
     e.label.startsWith("Delete") -> Icons.Outlined.Delete
+    e.label == "Move to next" -> Icons.Filled.KeyboardArrowUp
+    e.label == "Move to the end" -> Icons.Filled.KeyboardDoubleArrowDown
+    e.label == "Like" -> Icons.Outlined.FavoriteBorder
+    e.label == "Unlike" -> Icons.Filled.Favorite
+    e.label.startsWith("Keep it") -> Icons.Filled.Check
     e.label.startsWith("Remove") || e.label.startsWith("Clear") -> Icons.Outlined.RemoveCircleOutline
-    else -> null
+    else -> Icons.AutoMirrored.Outlined.QueueMusic
 }
 
 /**
@@ -168,7 +182,7 @@ fun SheetLayer(host: SheetHost, modifier: Modifier = Modifier, now: () -> Long =
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(modifier = Modifier.width(40.dp), contentAlignment = Alignment.CenterStart) {
-                            entryIcon(e)?.let { Icon(it, contentDescription = null, tint = look.accent.copy(alpha = if (e.danger) 1f else 0.75f), modifier = Modifier.size(23.dp)) }
+                            Icon(entryIcon(e), contentDescription = null, tint = look.accent.copy(alpha = if (e.danger) 1f else 0.75f), modifier = Modifier.size(23.dp))
                         }
                         Text(e.label, fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = if (e.danger) look.accent else look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         if (e.detail != null) Text(e.detail, fontSize = MusicType.small, color = look.soft, modifier = Modifier.padding(start = 12.dp))
@@ -182,7 +196,7 @@ fun SheetLayer(host: SheetHost, modifier: Modifier = Modifier, now: () -> Long =
                     foot.forEachIndexed { i, e ->
                         if (i > 0) Box(modifier = Modifier.width(0.5.dp).height(30.dp).background(look.text.copy(alpha = 0.14f)))
                         Row(modifier = Modifier.weight(1f).fillMaxHeight().tile { pick(e) }.padding(horizontal = 16.dp).testTag("sheet-entry"), verticalAlignment = Alignment.CenterVertically) {
-                            entryIcon(e)?.let { Icon(it, contentDescription = null, tint = look.accent.copy(alpha = 0.75f), modifier = Modifier.padding(end = 12.dp).size(21.dp)) }
+                            Icon(entryIcon(e), contentDescription = null, tint = look.accent.copy(alpha = 0.75f), modifier = Modifier.padding(end = 12.dp).size(21.dp))
                             Text(e.label, fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }

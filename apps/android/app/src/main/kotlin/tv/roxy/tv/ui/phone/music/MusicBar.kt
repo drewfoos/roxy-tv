@@ -59,6 +59,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.animation.core.animate
 import kotlinx.coroutines.Job
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.LaunchedEffect
@@ -117,19 +118,22 @@ private fun rememberPosition(hands: PlayerHands, song: String?, everyMs: Long): 
 /** How far a finger must carry the open player down for it to be put away (the closed one goes at under half of it). */
 val SWIPE_AWAY = 120.dp
 
+/** How far the closed player's picture stands from the panel's edge; the line of where the song is begins there too. */
+val BAR_INSET = 12.dp
+
+/** How far to a side a finger must carry the closed player for it to close. */
+val BAR_SWIPE_AWAY = 96.dp
+
 /** What a swipe on the closed player does. */
-enum class BarSwipe { Away, Open, Stay }
+enum class BarSwipe { Away, Stay }
 
 /**
- * A swipe that carried the closed player by ([dx], [dy]), with [far] the distance that
- * counts: down, or far to either side, it goes away (the music ends and the bar with it);
- * up, the player opens; anything less, it stays where it was.
+ * A swipe that carried the closed player [dx] to a side, with [far] the distance that
+ * counts: far enough to either side, it goes away (the music ends and the bar with it);
+ * anything less, it stays where it was. (It was also swiped down to close and up to open:
+ * the owner's word was a press to open and a swipe to a side to close, and nothing else.)
  */
-fun barSwipe(dx: Float, dy: Float, far: Float): BarSwipe = when {
-    dy >= far || kotlin.math.abs(dx) >= far * 2.2f -> BarSwipe.Away
-    dy <= -far * 0.6f -> BarSwipe.Open
-    else -> BarSwipe.Stay
-}
+fun barSwipe(dx: Float, far: Float): BarSwipe = if (kotlin.math.abs(dx) >= far) BarSwipe.Away else BarSwipe.Stay
 
 /** How tall the bar's panel is, and the bar with the space around it (the shell leaves this much of every page free). */
 val MusicBarPanel = 76.dp
@@ -144,32 +148,28 @@ fun MusicBar(now: NowPlaying, hands: PlayerHands, modifier: Modifier = Modifier,
     // page's own colour with the song's laid over it (more at its top than at its foot), a
     // soft shadow around it, and where the song is as a thin line along its lower edge.
     Box(modifier = modifier.fillMaxWidth().background(look.page).padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 6.dp)) {
-        // (Counted in the gesture itself, as the open player's pull is.)
+        // A swipe to either side closes it (counted in the gesture itself, as the open player's pull is); it follows the
+        // finger sideways only. A press opens it. Up and down do nothing here: the page under it is what scrolls.
         val scope = rememberCoroutineScope()
-        var carried by remember { mutableStateOf(Offset.Zero) }
+        var carried by remember { mutableFloatStateOf(0f) }
         var settling by remember { mutableStateOf<Job?>(null) }
-        val away = with(LocalDensity.current) { SWIPE_AWAY.toPx() * 0.45f }
-        val backHome = { settling = scope.launch { animate(Offset.VectorConverter, carried, Offset.Zero) { v, _ -> carried = v } } }
+        val away = with(LocalDensity.current) { BAR_SWIPE_AWAY.toPx() }
+        val backHome = { settling = scope.launch { animate(carried, 0f) { v, _ -> carried = v } } }
         Box(
             modifier = Modifier.fillMaxWidth().height(MusicBarPanel)
-                .graphicsLayer { translationX = carried.x; translationY = carried.y; alpha = 1f - (kotlin.math.abs(carried.x) / (away * 4f)).coerceIn(0f, 0.6f) }
+                .graphicsLayer { translationX = carried; alpha = 1f - (kotlin.math.abs(carried) / (away * 2.5f)).coerceIn(0f, 0.6f) }
                 .pointerInput(Unit) {
-                    detectDragGestures(
+                    detectHorizontalDragGestures(
                         onDragStart = { settling?.cancel() },
                         onDragEnd = {
-                            when (barSwipe(carried.x, carried.y, away)) {
-                                // Swiped away: the music ends and the bar goes. Not the queue's own "Clear": the shell keeps the queue for one Undo.
-                                BarSwipe.Away -> (onDismiss ?: hands.clear)()
-                                BarSwipe.Open -> onOpen()
-                                BarSwipe.Stay -> Unit
-                            }
+                            // Swiped away: the music ends and the bar goes. Not the queue's own "Clear": the shell keeps the queue for one Undo.
+                            if (barSwipe(carried, away) == BarSwipe.Away) (onDismiss ?: hands.clear)()
                             backHome()
                         },
                         onDragCancel = { backHome() },
                     ) { change, by ->
                         change.consume()
-                        // It follows the finger down and to the sides; upwards it only leans.
-                        carried = Offset(carried.x + by.x, (carried.y + by.y).coerceAtLeast(-away))
+                        carried += by
                     }
                 }
                 .shadow(10.dp, MusicShape.panel, clip = false).clip(MusicShape.panel)
@@ -179,10 +179,10 @@ fun MusicBar(now: NowPlaying, hands: PlayerHands, modifier: Modifier = Modifier,
                 modifier = Modifier.fillMaxSize()
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onOpen)
                     .semantics { contentDescription = "Now playing: ${track.title}, ${track.artist}. Open the player" }
-                    .padding(start = 12.dp, end = 6.dp),
+                    .padding(start = BAR_INSET, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Cover(track.art, track.title, 58.dp, shape = MusicShape.smallCover)
+                Cover(track.art, track.title, 58.dp, shape = MusicShape.smallCover, modifier = Modifier.testTag("music-bar-cover"))
                 Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(track.title, fontSize = MusicType.medium, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     // What the player has to say (a song passed over, the server away) takes the artist's line while it is said.
@@ -194,7 +194,8 @@ fun MusicBar(now: NowPlaying, hands: PlayerHands, modifier: Modifier = Modifier,
                 RoundButton(MusicIcons.Next, "Next song", 42.dp, tag = "music-bar-next", tint = look.mid, onClick = hands.next)
             }
             // Where the song is: the played part alone, along the panel's lower edge.
-            Box(modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 24.dp).fillMaxWidth().height(2.dp)) {
+            // It begins under the picture's left corner (the row's own inset) and ends as far from the other edge.
+            Box(modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = BAR_INSET).fillMaxWidth().height(2.dp).testTag("music-bar-line")) {
                 Box(modifier = Modifier.fillMaxHeight().fillMaxWidth(played(position, hands.duration())).clip(CircleShape).background(look.accent.copy(alpha = 0.8f)))
             }
         }
