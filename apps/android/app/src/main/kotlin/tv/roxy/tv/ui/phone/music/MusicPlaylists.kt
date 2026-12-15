@@ -103,12 +103,16 @@ internal fun MusicPlaylistsBody(state: Read<PlaylistsData>, bottomInset: Dp, onR
                 Read.Loading -> Column(modifier = Modifier.fillMaxSize().padding(horizontal = PhonePad).testTag("music-page-loading"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     repeat(6) { Bone(Modifier.fillMaxWidth().height(72.dp), shape = MusicShape.card) }
                 }
-                is Read.Failed -> LoadError(state.message, onRetry = onRetry)
+                is Read.Failed -> Column(modifier = Modifier.fillMaxSize()) {
+                    KeptCard(Modifier.padding(horizontal = PhonePad))
+                    LoadError(state.message, onRetry = onRetry)
+                }
                 is Read.Ready -> LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-playlists"), contentPadding = PaddingValues(start = PhonePad, end = PhonePad, bottom = bottomInset + 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     item(key = "liked") {
                         ListCard("Liked songs", plural(state.value.liked, "song"), onClick = onOpenLiked, modifier = Modifier.testTag("playlist-liked")) { LikedCover(it) }
                     }
                     if (menus != null) item(key = "new") { NewPlaylistCard { menus.newPlaylist(changed = onRetry) } }
+                    item(key = "kept") { KeptCard() }
                     items(state.value.playlists, key = { it.id }) { p ->
                         ListCard(p.name, listOf(plural(p.trackCount, "song"), longDuration(p.durationMs)).joinToString("  ·  "), onClick = { onOpenPlaylist(p) }) { Collage(p.art, p.name, it, shape = MusicShape.smallCover) }
                     }

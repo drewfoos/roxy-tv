@@ -47,6 +47,7 @@ sealed interface Route {
     @Serializable data class MusicGenre(val name: String) : Route
     @Serializable data class MusicPlaylist(val id: String) : Route
     @Serializable data object MusicLiked : Route
+    @Serializable data object MusicKept : Route
     // Phone: the Downloads page (from Account, and from Home when the server is away) and one downloaded show.
     @Serializable data object Downloads : Route
     @Serializable data class DownloadedTitle(val id: String) : Route

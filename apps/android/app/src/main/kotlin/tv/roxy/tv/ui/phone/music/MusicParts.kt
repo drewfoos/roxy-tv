@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
@@ -193,6 +194,8 @@ fun TrackCard(track: MusicTrack, modifier: Modifier = Modifier, lead: String? = 
             Text(track.title, fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold, color = if (current) look.accent else look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(track.artist, fontSize = 12.sp, lineHeight = 16.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        // Its copy is on the phone: it plays with the server away too.
+        if (track.id in LocalKeptIds.current) Icon(Icons.Filled.DownloadDone, contentDescription = "On this phone", tint = look.soft, modifier = Modifier.padding(end = 6.dp).size(15.dp).testTag("song-kept"))
         Text(clock(track.measuredMs ?: track.durationMs), fontSize = 12.sp, color = look.soft, modifier = Modifier.padding(end = 4.dp))
         if (heart) HeartButton("track", track.id, track.favorite, track.title, size = 36.dp)
         if (onMore != null) MoreButton("More for " + track.title, size = 34.dp, tag = "song-more", onClick = onMore)

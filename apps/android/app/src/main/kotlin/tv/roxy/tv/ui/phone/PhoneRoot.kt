@@ -189,7 +189,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     // The pages behind the music side's tiles (an album, an artist, a genre) keep that side's
     // bar: music is gone through page by page with something playing, and the bar is the
     // way around. The tab they were opened from stays marked, and a press on it goes back to it.
-    val musicPage = dest != null && (dest.hasRoute<Route.MusicAlbum>() || dest.hasRoute<Route.MusicArtist>() || dest.hasRoute<Route.MusicGenre>() || dest.hasRoute<Route.MusicPlaylist>() || dest.hasRoute<Route.MusicLiked>())
+    val musicPage = dest != null && (dest.hasRoute<Route.MusicAlbum>() || dest.hasRoute<Route.MusicArtist>() || dest.hasRoute<Route.MusicGenre>() || dest.hasRoute<Route.MusicPlaylist>() || dest.hasRoute<Route.MusicLiked>() || dest.hasRoute<Route.MusicKept>())
     var tabUnderName by androidx.compose.runtime.saveable.rememberSaveable(side.key) { mutableStateOf(side.home.name) }
     LaunchedEffect(currentTab) { if (currentTab != null) tabUnderName = currentTab.name }
     val barTab = barTab(currentTab, keepsBar = musicPage, side = side, tabUnder = tabUnderName)
@@ -219,8 +219,12 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     var musicGoTo by remember { mutableStateOf<Any?>(null) }
     val menus = remember(music) {
         val go = tv.roxy.tv.ui.phone.music.MusicGo(album = { musicGoTo = Route.MusicAlbum(it) }, artist = { musicGoTo = Route.MusicArtist(it) })
-        tv.roxy.tv.ui.phone.music.MusicMenus(hands, sheet, names, toast, go, app.api.music, scope)
+        tv.roxy.tv.ui.phone.music.MusicMenus(hands, sheet, names, toast, go, app.api.music, scope, kept = app.keptSongs)
     }
+    // Which songs have their copy on the phone: rows mark them, and the way to their page shows while there are any.
+    val keptIndex by app.keptSongs.index.collectAsStateWithLifecycle()
+    val keptIds = remember(keptIndex.songs.count { it.value.state == tv.roxy.tv.music.KeptState.Kept }, keptIndex.songs.size) { keptIndex.kept.map { it.track.id }.toSet() }
+    val openKept = remember(side) { { navs.getValue(Side.Music).navigate(Route.MusicKept) { launchSingleTop = true } } }
     LaunchedEffect(musicGoTo) {
         val to = musicGoTo ?: return@LaunchedEffect
         playerOpen = false
@@ -278,7 +282,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     }
 
     PhoneTheme {
-        androidx.compose.runtime.CompositionLocalProvider(LocalOfflineNav provides offlineNav, LocalSideSwitch provides sideSwitch, tv.roxy.tv.ui.phone.music.LocalPlayer provides hands, tv.roxy.tv.ui.phone.music.LocalNowPlaying provides nowPlaying, tv.roxy.tv.ui.phone.music.LocalSheet provides sheet, tv.roxy.tv.ui.phone.music.LocalHearts provides app.hearts, tv.roxy.tv.ui.phone.music.LocalMenus provides menus, tv.roxy.tv.ui.phone.music.LocalToast provides toast, tv.roxy.tv.ui.phone.music.LocalNames provides names) {
+        androidx.compose.runtime.CompositionLocalProvider(LocalOfflineNav provides offlineNav, LocalSideSwitch provides sideSwitch, tv.roxy.tv.ui.phone.music.LocalPlayer provides hands, tv.roxy.tv.ui.phone.music.LocalNowPlaying provides nowPlaying, tv.roxy.tv.ui.phone.music.LocalSheet provides sheet, tv.roxy.tv.ui.phone.music.LocalHearts provides app.hearts, tv.roxy.tv.ui.phone.music.LocalMenus provides menus, tv.roxy.tv.ui.phone.music.LocalToast provides toast, tv.roxy.tv.ui.phone.music.LocalNames provides names, tv.roxy.tv.ui.phone.music.LocalKeptIds provides keptIds, tv.roxy.tv.ui.phone.music.LocalOpenKept provides openKept) {
         Box(modifier = Modifier.fillMaxSize().background(RoxyColors.background)) {
             // The pages of the side the app is on. Every page there is can be reached on either
             // side (Account leads to the server's settings, a docked video to its title's page),
@@ -390,6 +394,9 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                 }
                 composable<Route.MusicLiked> {
                     Page { tv.roxy.tv.ui.phone.music.MusicLikedPage(bottomInset, onBack = { nav.popBackStack() }) }
+                }
+                composable<Route.MusicKept> {
+                    Page { tv.roxy.tv.ui.phone.music.MusicKeptPage(bottomInset, onBack = { nav.popBackStack() }) }
                 }
                 composable<Route.MusicSearch> {
                     Page {

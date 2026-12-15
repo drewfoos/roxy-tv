@@ -48,6 +48,8 @@ import tv.roxy.tv.api.MusicActions
 import tv.roxy.tv.api.MusicPlaylist
 import tv.roxy.tv.api.MusicTrack
 import tv.roxy.tv.api.RadioOf
+import tv.roxy.tv.music.KEPT_ALONE
+import tv.roxy.tv.music.KeptSongs
 import tv.roxy.tv.music.PlayedFrom
 
 /*
@@ -211,7 +213,25 @@ private fun songs(n: Int) = plural(n, "song")
 class MusicMenus(
     private val hands: PlayerHands, val sheet: SheetHost, private val names: NameHost, private val toast: ToastHost,
     private val go: MusicGo, private val server: MusicActions, private val scope: CoroutineScope,
+    /** The songs kept on the phone; without it (a test of something else) the menus do not speak of keeping. */
+    private val kept: KeptSongs? = null,
 ) {
+    /** A song's own entry for keeping: kept for its own sake it can be let go; else it can be kept. */
+    private fun keeping(track: MusicTrack): SheetEntry? {
+        val k = kept ?: return null
+        return if (KEPT_ALONE in k.index.value.songs[track.id]?.groups.orEmpty()) SheetEntry("Remove from the phone") { k.dropSong(track.id); toast.show("Removed from the phone") }
+        else SheetEntry("Keep on the phone") { k.keep(listOf(track)); toast.show("Keeping it on the phone") }
+    }
+
+    /** An album's or a playlist's entry for keeping its songs as they are now (an artist is not one thing to keep, as it is not one to save on the web). */
+    private fun keeping(from: PlayedFrom?, tracks: suspend () -> List<MusicTrack>): SheetEntry? {
+        val k = kept ?: return null
+        if (from == null || (from.kind != "album" && from.kind != "playlist")) return null
+        val group = from.kind + ":" + from.id
+        return if (k.index.value.has(group)) SheetEntry("Remove from the phone") { k.drop(group); toast.show("Removed from the phone") }
+        else SheetEntry("Keep on the phone") { with(tracks, { n -> "Keeping " + songs(n) + " on the phone" }) { k.keep(it, group) } }
+    }
+
     /** Reads the songs and does [what] with them, saying [said] of it; a failed read is said instead, and nothing done. */
     private fun with(tracks: suspend () -> List<MusicTrack>, said: ((Int) -> String)? = null, what: (List<MusicTrack>) -> Unit) {
         scope.launch {
@@ -384,6 +404,7 @@ class MusicMenus(
             add(SheetEntry("Play next") { hands.playNext(listOf(track)); toast.show("Playing next") })
             add(SheetEntry("Add to queue") { hands.playLast(listOf(track)); toast.show("Added to the queue") })
             add(SheetEntry("Add to playlist…") { pickPlaylist { listOf(track) } })
+            keeping(track)?.let(::add)
             add(SheetEntry("Start radio") { radio(RadioOf("track", track.id)) })
             if (track.artistId.isNotEmpty()) add(SheetEntry("Go to artist") { go.artist(track.artistId) })
             track.albumId?.takeIf { it.isNotEmpty() }?.let { id -> add(SheetEntry("Go to album") { go.album(id) }) }
@@ -407,6 +428,7 @@ class MusicMenus(
             add(SheetEntry("Play next") { with(tracks, { n -> if (n == 1) "Playing next" else songs(n) + " playing next" }) { hands.playNext(it) } })
             add(SheetEntry("Add to queue") { with(tracks, { n -> if (n == 1) "Added to the queue" else songs(n) + " added to the queue" }) { hands.playLast(it) } })
             add(SheetEntry("Add to playlist…") { pickPlaylist(tracks) })
+            keeping(from, tracks)?.let(::add)
             if (from != null && (from.kind == "album" || from.kind == "artist")) add(SheetEntry("Start radio") { radio(RadioOf(from.kind, from.id)) })
             addAll(extra)
         },

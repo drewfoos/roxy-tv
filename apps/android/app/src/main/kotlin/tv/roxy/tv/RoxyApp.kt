@@ -64,6 +64,10 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
     lateinit var musicPlayer: tv.roxy.tv.music.MusicPlayer
         private set
 
+    /** The songs kept on this phone (music/Kept.kt). */
+    lateinit var keptSongs: tv.roxy.tv.music.KeptSongs
+        private set
+
     /** The hearts pressed on this phone (music/Hearts.kt). */
     lateinit var hearts: tv.roxy.tv.music.Hearts
         private set
@@ -84,6 +88,22 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
     private fun lookAgainAtTheQueue() {
         if (!prefs.session.value.isLoggedIn) return
         scope.launch { runCatching { musicPlayer.lookAgain() }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else Timber.i("music: the kept queue's songs could not be asked for (%s)", it.message) } }
+    }
+
+    /**
+     * The server is back: copies that could not be fetched are tried again, and the kept
+     * songs are asked about (one gone from the library goes from the phone).
+     */
+    private fun settleKeptSongs() {
+        if (!prefs.session.value.isLoggedIn) return
+        keptSongs.retry()
+        val ids = keptSongs.index.value.songs.keys.toList()
+        if (ids.isEmpty()) return
+        scope.launch {
+            runCatching { api.music.tracksByIds(ids).associateBy { it.id } }
+                .onSuccess { keptSongs.settle(it) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else Timber.i("music: the kept songs could not be asked about (%s)", it.message) }
+        }
     }
 
     fun sendListens() {
@@ -133,17 +153,23 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         musicPlayer = tv.roxy.tv.music.MusicPlayer(this, baseUrl = { api.baseUrl }, music = { api.music }, kept = tv.roxy.tv.music.QueueFiles(filesDir), profile = { prefs.session.value.profileId })
         listens = tv.roxy.tv.music.ListenLog(File(filesDir, "music-listens.json"))
         hearts = tv.roxy.tv.music.Hearts(scope) { kind, id, on -> api.music.favorite(kind, id, on) }
+        keptSongs = tv.roxy.tv.music.KeptSongs(
+            File(filesDir, "music-kept"), scope,
+            fetch = { track, to, progress -> tv.roxy.tv.music.fetchSong(api.http, tv.roxy.tv.music.streamUrl(api.baseUrl, track.id), to, progress) },
+            // The same word as for shows: on Wi-Fi only, unless that was turned off.
+            mayFetch = { !prefs.downloadsWifiOnly.value || downloads.isUnmetered() },
+        )
         api.music.tick = hearts::tick
         api.music.rowsSeen = hearts::seen
         // The queue is a profile's: put back for the one in use, and gone from the bar when another takes over.
         scope.launch { prefs.session.map { it.profileId }.distinctUntilChanged().collect { id -> musicPlayer.profileIs(id); hearts.forget(); lookAgainAtTheQueue() } }
         // Signed out: what was kept here was that sign-in's (its profiles' queues, the listens not yet sent).
-        scope.launch { prefs.session.map { it.isLoggedIn }.distinctUntilChanged().collect { if (!it) { musicPlayer.signedOut(); listens.clear() } } }
+        scope.launch { prefs.session.map { it.isLoggedIn }.distinctUntilChanged().collect { if (!it) { musicPlayer.signedOut(); listens.clear(); keptSongs.clear() } } }
         // Where the player stands is written down every few seconds while a song plays.
         scope.launch { while (true) { kotlinx.coroutines.delay(10_000); if (musicPlayer.now.value.playing) musicPlayer.keepPlace() } }
         server = tv.roxy.tv.data.ServerStatus(this, api, prefs, scope)
         // Back after a restart or a Wi-Fi drop: positions saved meanwhile go up, waiting downloads resume.
-        server.onBack = { scope.launch { downloads.syncProgress(api); downloads.kick() }; sendListens(); lookAgainAtTheQueue() }
+        server.onBack = { scope.launch { downloads.syncProgress(api); downloads.kick() }; sendListens(); lookAgainAtTheQueue(); settleKeptSongs() }
         sendListens()
         if (prefs.session.value.isLoggedIn) tv.roxy.tv.diagnostics.CrashReports.sendPending(this, api, scope)
         Timber.i("Roxy TV started. server=%s user=%s fontsDir=%s", prefs.session.value.serverUrl, prefs.session.value.userName, fontsDir)

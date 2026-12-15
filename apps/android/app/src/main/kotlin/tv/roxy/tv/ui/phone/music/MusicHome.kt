@@ -160,7 +160,10 @@ internal fun MusicHomeBody(state: MusicHomeState, bottomInset: Dp, onRetry: () -
             TabHeader("Music", cast = false)
             when (state) {
                 MusicHomeState.Loading -> MusicHomeSkeleton()
-                is MusicHomeState.Failed -> LoadError(state.message, onRetry = onRetry)
+                is MusicHomeState.Failed -> Column(modifier = Modifier.fillMaxSize()) {
+                    KeptCard(Modifier.padding(horizontal = PhonePad))
+                    LoadError(state.message, onRetry = onRetry)
+                }
                 is MusicHomeState.Ready ->
                     PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = onPull, modifier = Modifier.fillMaxSize()) {
                         if (state.data.home.counts.tracks == 0) NoMusicYet(scanning = state.data.home.scanning, bottomInset = bottomInset)
