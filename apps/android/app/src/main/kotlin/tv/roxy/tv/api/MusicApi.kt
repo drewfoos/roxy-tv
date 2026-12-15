@@ -1,0 +1,308 @@
+package tv.roxy.tv.api
+
+import kotlinx.serialization.Serializable
+
+/**
+ * The music half of Roxy Server's API (docs/api/music.md): what the library holds, as the
+ * caller's profile sees it (its favourites, its listens, its playlists). Reached as
+ * [RoxyApi.music]; every call goes through that client, so it carries the same sign-in and
+ * profile and fails with the same errors.
+ *
+ * Fields the server leaves out are null or empty here: a song with no album has no
+ * `albumId`, one not measured yet has no `loudness`.
+ */
+class MusicApi(private val api: RoxyApi) {
+
+    /** What the music Home shows, and the library's counts: `counts.tracks` is 0 on a server with no music. */
+    suspend fun home(): MusicHome = api.read("/v1/music", MusicHome.serializer())
+
+    suspend fun tracks(q: TracksQuery = TracksQuery()): TrackPage = api.read("/v1/music/tracks" + q.asQuery(), TrackPage.serializer())
+
+    /** Every song [q] finds, read in pages (see [wholeList]). */
+    suspend fun allTracks(q: TracksQuery = TracksQuery()): List<MusicTrack> =
+        wholeList({ it.id }) { offset, seed -> tracks(q.copy(seed = seed ?: q.seed, limit = PAGE, offset = offset)).let { ListPage(it.tracks, it.total, it.shape ?: it.version, it.seed) } }
+
+    suspend fun albums(q: AlbumsQuery = AlbumsQuery()): AlbumPage = api.read("/v1/music/albums" + q.asQuery(), AlbumPage.serializer())
+
+    suspend fun allAlbums(q: AlbumsQuery = AlbumsQuery()): List<MusicAlbum> =
+        wholeList({ it.id }) { offset, seed -> albums(q.copy(seed = seed ?: q.seed, limit = PAGE, offset = offset)).let { ListPage(it.albums, it.total, it.shape ?: it.version, it.seed) } }
+
+    suspend fun artists(q: ArtistsQuery = ArtistsQuery()): ArtistPage = api.read("/v1/music/artists" + q.asQuery(), ArtistPage.serializer())
+
+    suspend fun allArtists(q: ArtistsQuery = ArtistsQuery()): List<MusicArtist> =
+        wholeList({ it.id }) { offset, seed -> artists(q.copy(seed = seed ?: q.seed, limit = PAGE, offset = offset)).let { ListPage(it.artists, it.total, it.shape ?: it.version, it.seed) } }
+
+    /** Every genre the songs name, by name. */
+    suspend fun genres(): List<MusicGenre> = api.read("/v1/music/genres", GenreList.serializer()).genres
+
+    /** An album's page. It comes with a page of songs at most: one that came full is read on. */
+    suspend fun album(id: String): AlbumDetail {
+        val r = api.read("/v1/music/albums/" + id.inPath(), AlbumDetail.serializer())
+        return if (r.tracks.size < PAGE) r else r.copy(tracks = allTracks(TracksQuery(album = id, sort = "album")))
+    }
+
+    /** An artist's page: the songs they are credited on, the most played first, and their albums. */
+    suspend fun artist(id: String): ArtistDetail {
+        val r = api.read("/v1/music/artists/" + id.inPath(), ArtistDetail.serializer())
+        return if (r.tracks.size < PAGE) r else r.copy(tracks = allTracks(TracksQuery(artist = id, sort = "plays")))
+    }
+
+    /** The profile's own playlists. */
+    suspend fun playlists(): List<MusicPlaylist> = api.read("/v1/music/playlists", PlaylistList.serializer()).playlists
+
+    /** A playlist and its songs in its order; each carries its place ([MusicTrack.entryId]). */
+    suspend fun playlist(id: String): PlaylistDetail = api.read("/v1/music/playlists/" + id.inPath(), PlaylistDetail.serializer())
+
+    /** A few artists, albums and songs for [words]: every word must be found. */
+    suspend fun search(words: String): MusicSearch = api.read("/v1/music/search" + query("q" to words), MusicSearch.serializer())
+
+    /**
+     * A cover's address, or null when there is no picture. Its content never changes (the
+     * name is the picture's own hash). [widthPx] is taken to the next of the server's few
+     * fixed widths.
+     */
+    fun artUrl(hash: String?, widthPx: Int? = null): String? {
+        // A picture's name is letters and digits. Anything else is no picture: it would
+        // otherwise go into an address as it is.
+        if (hash == null || !ART_NAME.matches(hash)) return null
+        return api.baseUrl + "/v1/music/art/" + hash + (if (widthPx != null && widthPx > 0) "?w=$widthPx" else "")
+    }
+
+    companion object {
+        /** The most rows a list answers with at once (docs/api/music.md "Pages"). */
+        const val PAGE = 1000
+        private val ART_NAME = Regex("^[0-9A-Za-z_-]{1,128}$")
+    }
+}
+
+/** One page of a list as [wholeList] reads it: its rows, how many the whole list has, the state it was read from, and a random order's seed. */
+class ListPage<T>(val rows: List<T>, val total: Int, val state: Long?, val seed: Long?)
+
+/** How often a list read in pages is started over because the library changed under it. */
+private const val RESTARTS = 2
+
+/**
+ * A whole list, read in pages. Each page says which state of the library it was read from
+ * (the server's `shape`: what can change which rows a list has or their order). When that
+ * moves between two pages a row may have been skipped or have come twice, so the read
+ * starts over: twice at most, since a library being read from disk keeps moving and then
+ * the list as it came is better than none. A row comes once ([key]): on that last try one
+ * that slid from a page onto the next would otherwise be there twice.
+ *
+ * A random order is named by its first page's seed: asked for again without it, every page
+ * would be a page of another order.
+ */
+suspend fun <T> wholeList(key: (T) -> String, page: suspend (offset: Int, seed: Long?) -> ListPage<T>): List<T> {
+    var attempt = 0
+    while (true) {
+        val out = ArrayList<T>()
+        val seen = HashSet<String>()
+        var asked = 0
+        var state: Long? = null
+        var seed: Long? = null
+        var moved = false
+        while (true) {
+            val r = page(asked, seed)
+            if (asked > 0 && attempt < RESTARTS && r.state != state) { moved = true; break }
+            state = r.state
+            if (seed == null) seed = r.seed
+            asked += r.rows.size
+            for (row in r.rows) if (seen.add(key(row))) out += row
+            if (r.rows.isEmpty() || asked >= r.total) return out
+        }
+        if (!moved) return out
+        attempt++
+    }
+}
+
+/** `?a=b&c=d` of the pairs that say something: a null, a false and an empty text are left out, a true is `1`. */
+internal fun query(vararg pairs: Pair<String, Any?>): String {
+    val parts = pairs.mapNotNull { (k, v) ->
+        val text = when (v) {
+            null, false -> return@mapNotNull null
+            true -> "1"
+            else -> v.toString()
+        }
+        if (text.isEmpty()) null else k + "=" + java.net.URLEncoder.encode(text, "UTF-8")
+    }
+    return if (parts.isEmpty()) "" else parts.joinToString("&", prefix = "?")
+}
+
+/** An id as a part of an address. */
+private fun String.inPath(): String = java.net.URLEncoder.encode(this, "UTF-8").replace("+", "%20")
+
+/**
+ * What a list of songs is asked for. Left out, the server's own: by title, every song.
+ * `sort`: title, artist, album, added, plays, recent, favorited, duration, year, random;
+ * `dir`: asc or desc, to turn a sort's own way round.
+ */
+data class TracksQuery(
+    val sort: String? = null, val dir: String? = null, val seed: Long? = null, val q: String? = null,
+    val artist: String? = null, val album: String? = null, val genre: String? = null,
+    val favorite: Boolean = false, val played: Boolean = false,
+    val limit: Int? = null, val offset: Int? = null,
+) {
+    fun asQuery(): String = query("sort" to sort, "dir" to dir, "seed" to seed, "q" to q, "artist" to artist, "album" to album, "genre" to genre, "favorite" to favorite, "played" to played, "limit" to limit, "offset" to offset)
+}
+
+/** `sort`: title, added, year, artist, plays, recent, duration, tracks, favorited, random. [singles]: also albums only one song of which is there. */
+data class AlbumsQuery(
+    val sort: String? = null, val dir: String? = null, val seed: Long? = null, val q: String? = null,
+    val artist: String? = null, val genre: String? = null, val favorite: Boolean = false, val singles: Boolean = false,
+    val limit: Int? = null, val offset: Int? = null,
+) {
+    fun asQuery(): String = query("sort" to sort, "dir" to dir, "seed" to seed, "q" to q, "artist" to artist, "genre" to genre, "favorite" to favorite, "singles" to singles, "limit" to limit, "offset" to offset)
+}
+
+/** `sort`: name, plays, recent, tracks, albums, favorited, random. [guests]: also those who only appear on others' songs. */
+data class ArtistsQuery(
+    val sort: String? = null, val dir: String? = null, val seed: Long? = null, val q: String? = null,
+    val genre: String? = null, val favorite: Boolean = false, val guests: Boolean = false,
+    val limit: Int? = null, val offset: Int? = null,
+) {
+    fun asQuery(): String = query("sort" to sort, "dir" to dir, "seed" to seed, "q" to q, "genre" to genre, "favorite" to favorite, "guests" to guests, "limit" to limit, "offset" to offset)
+}
+
+@Serializable
+data class ArtistRef(val id: String = "", val name: String = "")
+
+/** A song. Its id stays the same when its file is moved or replaced. */
+@Serializable
+data class MusicTrack(
+    val id: String,
+    val title: String = "",
+    /** The artist as the file is tagged ("A, B"); [artists] has everyone credited, the main one first. */
+    val artist: String = "",
+    val artistId: String = "",
+    val artists: List<ArtistRef> = emptyList(),
+    val albumId: String? = null,
+    val album: String? = null,
+    val albumArtist: String? = null,
+    val disc: Int? = null,
+    val track: Int? = null,
+    val year: Int? = null,
+    val genres: List<String> = emptyList(),
+    /** What the file states of itself; [measuredMs] is how long the sound really is, once measured. */
+    val durationMs: Long = 0,
+    val size: Long = 0,
+    val container: String = "",
+    val codec: String = "",
+    /** Bits per second. */
+    val bitrate: Int? = null,
+    val sampleRate: Int? = null,
+    val bitDepth: Int? = null,
+    val channels: Int? = null,
+    val lossless: Boolean = false,
+    /** The picture to show (the file's own, else its album's): a name for [MusicApi.artUrl]. */
+    val art: String? = null,
+    /** Where its lyrics come from ("lrc", "txt", "embedded", "online"); null when it has none. */
+    val lyrics: String? = null,
+    val gainTrack: Double? = null,
+    val gainAlbum: Double? = null,
+    /** Measured by the server: loudness in LUFS and true peak in dBTP, of the song and of its album measured as one. */
+    val loudness: Double? = null,
+    val peak: Double? = null,
+    val albumLoudness: Double? = null,
+    val albumPeak: Double? = null,
+    val measuredMs: Long? = null,
+    val favorite: Boolean = false,
+    val playCount: Int = 0,
+    val lastPlayedAt: String? = null,
+    val addedAt: String = "",
+    /** Its place in a playlist (a song can be in one twice): only on a playlist's songs. */
+    val entryId: Long? = null,
+)
+
+@Serializable
+data class MusicAlbum(
+    val id: String,
+    val title: String = "",
+    val artistId: String = "",
+    val artist: String = "",
+    val year: Int? = null,
+    val art: String? = null,
+    val trackCount: Int = 0,
+    val durationMs: Long = 0,
+    val addedAt: String = "",
+    val favorite: Boolean = false,
+    /** Its songs' genres, the one most of them have first. */
+    val genres: List<String> = emptyList(),
+    val playCount: Int = 0,
+    val lastPlayedAt: String? = null,
+)
+
+@Serializable
+data class MusicArtist(
+    val id: String,
+    val name: String = "",
+    val art: String? = null,
+    /** Songs they are credited on. */
+    val trackCount: Int = 0,
+    val albumCount: Int = 0,
+    val favorite: Boolean = false,
+    val playCount: Int = 0,
+    val lastPlayedAt: String? = null,
+)
+
+/** A genre the library's songs name ("Hip-Hop" and "hip hop" are one). */
+@Serializable
+data class MusicGenre(val name: String, val trackCount: Int = 0, val albumCount: Int = 0)
+
+@Serializable
+data class MusicPlaylist(
+    val id: String,
+    val name: String = "",
+    val trackCount: Int = 0,
+    val durationMs: Long = 0,
+    /** The pictures of its first songs, up to four different ones, for a cover. */
+    val art: List<String> = emptyList(),
+    val createdAt: String = "",
+    val updatedAt: String = "",
+)
+
+@Serializable
+data class MusicCounts(val tracks: Int = 0, val albums: Int = 0, val artists: Int = 0)
+
+/** One tile of "recently added": an album that came in, or a song that stands alone. */
+@Serializable
+data class MusicEntry(val album: MusicAlbum? = null, val track: MusicTrack? = null)
+
+/** GET /v1/music. [version], [shape] and [marks] are the counters of docs/api/music.md, "Keeping what was read". */
+@Serializable
+data class MusicHome(
+    val counts: MusicCounts = MusicCounts(),
+    val scanning: Boolean = false,
+    val version: Long? = null,
+    val shape: Long? = null,
+    val marks: Long? = null,
+    val recentlyAdded: List<MusicEntry> = emptyList(),
+    val recentlyPlayed: List<MusicTrack> = emptyList(),
+    val mostPlayed: List<MusicTrack> = emptyList(),
+)
+
+@Serializable
+data class TrackPage(val total: Int = 0, val tracks: List<MusicTrack> = emptyList(), val version: Long? = null, val shape: Long? = null, val seed: Long? = null)
+
+@Serializable
+data class AlbumPage(val total: Int = 0, val albums: List<MusicAlbum> = emptyList(), val version: Long? = null, val shape: Long? = null, val seed: Long? = null)
+
+@Serializable
+data class ArtistPage(val total: Int = 0, val artists: List<MusicArtist> = emptyList(), val version: Long? = null, val shape: Long? = null, val seed: Long? = null)
+
+@Serializable
+data class GenreList(val genres: List<MusicGenre> = emptyList())
+
+@Serializable
+data class AlbumDetail(val album: MusicAlbum, val tracks: List<MusicTrack> = emptyList())
+
+@Serializable
+data class ArtistDetail(val artist: MusicArtist, val tracks: List<MusicTrack> = emptyList(), val albums: List<MusicAlbum> = emptyList())
+
+@Serializable
+data class PlaylistList(val playlists: List<MusicPlaylist> = emptyList())
+
+@Serializable
+data class PlaylistDetail(val playlist: MusicPlaylist, val tracks: List<MusicTrack> = emptyList())
+
+@Serializable
+data class MusicSearch(val artists: List<MusicArtist> = emptyList(), val albums: List<MusicAlbum> = emptyList(), val tracks: List<MusicTrack> = emptyList())
