@@ -4,9 +4,12 @@ import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
-import androidx.media3.common.audio.AudioProcessor.AudioFormat
-import androidx.media3.common.audio.BaseAudioProcessor
+import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.ForwardingAudioSink
+import timber.log.Timber
 import tv.roxy.tv.api.MusicTrack
 import java.nio.ByteBuffer
 import kotlin.math.pow
@@ -98,29 +101,89 @@ fun gainFactor(db: Double): Float = 10.0.pow(db / 20.0).toFloat()
 fun scaled(sample: Short, factor: Float): Short = (sample * factor).roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
 
 /**
- * The step of the player's sound path that turns the volume of what plays by [factor]:
- * the levelling. It is there for the sound the player hands on as 16-bit samples or as
- * floats; anything else passes it by untouched. At 1 it changes nothing, bit for bit.
+ * The step of the player's sound path that turns the volume of what plays by [factor]: the
+ * levelling. It lies over the player's own way out (its audio sink) and scales the samples
+ * handed to it, 16-bit ones and floats alike; sound that is not samples (handed on as it
+ * was encoded) passes untouched. At 1 it changes nothing and copies nothing.
+ *
+ * It is here and not among the player's audio processors because those are passed by for
+ * float sound, and float is how a song of 24 bits keeps its bits (measured on the S25
+ * Ultra, 2026-12-15: the song reached the mixer as float, and a processor was never
+ * given it).
+ *
  * The factor is set when a song starts (MusicService), not at the very sample where one
  * song runs into the next: songs of one album played in a row are turned by the same
  * amount, so where a join has to be exact there is no step to hear.
  */
 @OptIn(UnstableApi::class)
-class GainProcessor : BaseAudioProcessor() {
+class LevelSink(sink: AudioSink) : ForwardingAudioSink(sink) {
     @Volatile var factor: Float = 1f
 
-    override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat =
-        if (inputAudioFormat.encoding == C.ENCODING_PCM_16BIT || inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT) inputAudioFormat else AudioFormat.NOT_SET
+    /** How the samples come: C.ENCODING_PCM_16BIT, C.ENCODING_PCM_FLOAT, or nothing this step turns. */
+    private var encoding = Format.NO_VALUE
 
-    override fun queueInput(inputBuffer: ByteBuffer) {
+    /** The buffer being handed on in place of [of], turned: the sink may ask for the same one again until it has taken all of it. */
+    private var turned: ByteBuffer? = null
+    private var of: ByteBuffer? = null
+    private var room: ByteBuffer? = null
+
+    override fun configure(audioSinkConfig: AudioSink.AudioSinkConfig) {
+        val format = audioSinkConfig.format
+        val samples = format.sampleMimeType == MimeTypes.AUDIO_RAW && (format.pcmEncoding == C.ENCODING_PCM_16BIT || format.pcmEncoding == C.ENCODING_PCM_FLOAT)
+        encoding = if (samples) format.pcmEncoding else Format.NO_VALUE
+        // Said once a stream: which sound the step was given, for the log of a phone it is tried on.
+        Timber.i("music: the levelling step %s (%s, %d Hz)", if (samples) "has the sound" else "is passed by", soundName(format), format.sampleRate)
+        turned = null
+        of = null
+        super.configure(audioSinkConfig)
+    }
+
+    override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
         val by = factor
-        val out = replaceOutputBuffer(inputBuffer.remaining())
-        if (inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT) {
-            while (inputBuffer.remaining() >= 4) out.putFloat(inputBuffer.float * by)
-        } else {
-            while (inputBuffer.remaining() >= 2) out.putShort(if (by == 1f) inputBuffer.short else scaled(inputBuffer.short, by))
+        if (of !== buffer) {
+            // A new buffer: turned into a copy, unless there is nothing to turn.
+            of = buffer
+            turned = if (encoding == Format.NO_VALUE || by == 1f || !buffer.hasRemaining()) null else turn(buffer, by)
         }
-        inputBuffer.position(inputBuffer.limit())
+        val copy = turned ?: return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount).also { if (it) of = null }
+        val taken = super.handleBuffer(copy, presentationTimeUs, encodedAccessUnitCount)
+        if (taken) {
+            // All of the copy went out: so did all of what it was made from.
+            buffer.position(buffer.limit())
+            turned = null
+            of = null
+        }
+        return taken
+    }
+
+    private fun turn(buffer: ByteBuffer, by: Float): ByteBuffer {
+        val from = buffer.duplicate().order(buffer.order())
+        val out = (room?.takeIf { it.capacity() >= from.remaining() } ?: ByteBuffer.allocateDirect(from.remaining()).also { room = it }).apply { clear(); order(buffer.order()) }
+        if (encoding == C.ENCODING_PCM_FLOAT) while (from.remaining() >= 4) out.putFloat(from.float * by)
+        else while (from.remaining() >= 2) out.putShort(scaled(from.short, by))
+        // (A buffer that does not end on a whole sample: what is left goes on as it is.)
+        while (from.hasRemaining()) out.put(from.get())
         out.flip()
+        return out
+    }
+
+    override fun flush() {
+        turned = null
+        of = null
+        super.flush()
+    }
+
+    override fun reset() {
+        turned = null
+        of = null
+        room = null
+        super.reset()
+    }
+
+    private fun soundName(format: Format): String = when {
+        format.sampleMimeType != MimeTypes.AUDIO_RAW -> format.sampleMimeType.orEmpty()
+        format.pcmEncoding == C.ENCODING_PCM_16BIT -> "16-bit"
+        format.pcmEncoding == C.ENCODING_PCM_FLOAT -> "float"
+        else -> "samples of kind " + format.pcmEncoding
     }
 }

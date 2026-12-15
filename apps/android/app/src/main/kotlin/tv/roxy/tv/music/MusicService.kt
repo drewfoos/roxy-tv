@@ -78,12 +78,15 @@ class MusicService : MediaLibraryService() {
     override fun onCreate() {
         super.onCreate()
         val app = RoxyApp.get(this)
-        // Volume levelling: a step of the sound path whose factor is the gain of the song that plays (Levelling.kt).
-        val gain = GainProcessor()
+        // Volume levelling: a step over the player's way out, whose factor is the gain of the song that plays (Levelling.kt).
+        // Sound is handed on as floats where the decoder gives them: a song of 24 bits keeps its bits (as 16-bit
+        // samples, which is what the player hands on otherwise, it lost the lower eight). Measured on the S25 Ultra
+        // 2026-12-15 (DecoderCheck.kt): both of its FLAC decoders give the same, right floats.
+        var gain: LevelSink? = null
         val renderers = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
-                DefaultAudioSink.Builder(context).setEnableFloatOutput(enableFloatOutput).setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams).setAudioProcessors(arrayOf(gain)).build()
-        }
+                LevelSink(DefaultAudioSink.Builder(context).setEnableFloatOutput(enableFloatOutput).setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams).build()).also { gain = it }
+        }.setEnableAudioFloatOutput(true)
         val player = ExoPlayer.Builder(this, renderers)
             .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(app.api.http)))
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), /* handleAudioFocus = */ true)
@@ -191,7 +194,7 @@ class MusicService : MediaLibraryService() {
             val at = player.currentMediaItemIndex
             if (at !in 0 until player.mediaItemCount) return
             fun around(i: Int) = if (i in 0 until player.mediaItemCount) levelOf(player.getMediaItemAt(i)) else null
-            gain.factor = gainFactor(gainFor(levelOf(player.getMediaItemAt(at)), around(at - 1), around(at + 1), on = app.prefs.musicLevelling.value))
+            gain?.factor = gainFactor(gainFor(levelOf(player.getMediaItemAt(at)), around(at - 1), around(at + 1), on = app.prefs.musicLevelling.value))
         }
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(item: MediaItem?, reason: Int) = level()
@@ -288,6 +291,9 @@ class MusicService : MediaLibraryService() {
 
         // Whoever started this service (the app's pages, the system, a headset), the app follows it.
         app.musicPlayer.attach()
+
+        // A bench switch for the sound path, set by hand over adb and by nothing else (DecoderCheck.kt).
+        benchSwitch("debug.roxy.flaccheck")?.let { id -> app.scope.launch { DecoderCheck.run(app.api.http, streamUrl(app.api.baseUrl, id), cacheDir) } }
     }
 
     /** While a song sounds or is meant to: has the play earned its listen, and is it time to say again that it plays. */
@@ -307,6 +313,10 @@ class MusicService : MediaLibraryService() {
     }
 
     private val unsay = Runnable { RoxyApp.get(this).musicPlayer.tell(null) }
+
+    private fun benchSwitch(name: String): String? = runCatching {
+        Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, name) as String
+    }.getOrNull()?.trim()?.trim('"')?.takeIf { it.isNotEmpty() }
 
     private fun meant(p: Player) = meantToPlay(p.playWhenReady, p.playbackState, suppressed = p.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE)
 
