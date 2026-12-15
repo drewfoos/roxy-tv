@@ -1,42 +1,107 @@
 package tv.roxy.tv.music
 
-import androidx.media3.common.PlaybackException
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** What the player does about a song it gave up on. */
+/**
+ * What the player does about a song it gave up on: the web player's rule (the "server
+ * away" and "could not be played" cases of apps/web/src/music/player.test.ts).
+ */
 class RecoveryTest {
-    @Test fun aSongTheNetworkDroppedIsTriedAgainThenPassedOver() {
-        val r = Recovery()
-        assertEquals(listOf(Step.TryAgain, Step.TryAgain, Step.TryAgain, Step.NextSong), (1..4).map { r.gaveUp(network = true, hasNext = true) })
+    private fun Recovery.fails(index: Int, at: Long = 0, playing: Boolean = true, serverThere: Boolean = true, hasOther: Boolean = true, network: Boolean = false) =
+        gaveUp(index, "t$index", at, playing, serverThere, hasOther, network)
+
+    @Test fun aSongThatCannotBePlayedIsPassedOverWhenTheServerIsThere() {
+        assertEquals("gone from the server, or a file nothing can read", Step.NextSong, Recovery().fails(0))
+        assertEquals("the last of the queue: nothing to pass on to", Step.Stop, Recovery().fails(0, hasOther = false))
+        assertEquals("a paused player does not start the next song by itself", Step.Stop, Recovery().fails(0, playing = false))
     }
 
-    @Test fun aSongThatCannotBePlayedAtAllIsPassedOverAtOnce() {
-        assertEquals("gone from the server, or a file nothing can read", Step.NextSong, Recovery().gaveUp(network = false, hasNext = true))
-        assertEquals("the last of the queue: the end", Step.Stop, Recovery().gaveUp(network = false, hasNext = false))
-    }
-
-    @Test fun fourSongsFailingInARowIsNotTheSongs() {
+    @Test fun theThirdSongFailingInARowStopsThePlayer() {
         val r = Recovery()
-        assertEquals("the player stops where it is and does not run through the whole queue", listOf(Step.NextSong, Step.NextSong, Step.NextSong, Step.Stop), (1..4).map { r.gaveUp(network = false, hasNext = true) })
+        assertEquals("one bad file is skipped; a run of them is not raced through", listOf(Step.NextSong, Step.NextSong, Step.Stop), (0..2).map { r.fails(it) })
     }
 
     @Test fun aSongThatSoundedPutsWhatWentWrongBehind() {
         val r = Recovery()
-        repeat(3) { r.gaveUp(network = false, hasNext = true) }
+        r.fails(0)
+        r.fails(1)
         r.played()
-        assertEquals(Step.NextSong, r.gaveUp(network = false, hasNext = true))
-        repeat(3) { r.gaveUp(network = true, hasNext = true) }
+        assertEquals(listOf(Step.NextSong, Step.NextSong, Step.Stop), (5..7).map { r.fails(it) })
+    }
+
+    @Test fun withTheServerAwayNothingIsPassedOverAndThePlayerWaitsWhereItWas() {
+        val r = Recovery()
+        assertEquals(Step.Wait(Stalled(4, "t4", 61_000, playing = true)), r.fails(4, at = 61_000, serverThere = false))
+        assertEquals("it plays on from there when the server answers", Stalled(4, "t4", 61_000, playing = true), r.serverBack())
+        assertNull("once", r.serverBack())
+    }
+
+    @Test fun theWaitIsOnTheSongWhereTheFailingBeganNotTheOneItHadGotTo() {
+        val r = Recovery()
+        // The server went while a song was fetched: one song was passed over before it was known.
+        assertEquals(Step.NextSong, r.fails(4, at = 61_000))
+        assertEquals("the player ran on and stopped down the queue, at a song's start", Step.Wait(Stalled(4, "t4", 61_000, playing = true)), r.fails(5, serverThere = false))
+        // Back, and away again later, at another song: that one's own place.
+        r.serverBack()
         r.played()
-        assertEquals("and a song gets its tries anew", Step.TryAgain, r.gaveUp(network = true, hasNext = true))
+        assertEquals(Step.Wait(Stalled(9, "t9", 5_000, playing = true)), r.fails(9, at = 5_000, serverThere = false))
+    }
+
+    @Test fun whileTheServerIsAwayTheFailuresAreNotTheSongs() {
+        val r = Recovery()
+        // Play pressed again and again with the server away: it waits each time, and never "the third in a row stops".
+        repeat(5) { assertEquals(Step.Wait(Stalled(2, "t2", 30_000, playing = true)), r.fails(2, at = 30_000, serverThere = false)) }
+        assertEquals("and a song that fails once the server is back is the first of its run", Step.NextSong, r.fails(2, at = 30_000))
+        // Two songs were passed over before the server was known to be away: they were not bad songs either.
+        val late = Recovery()
+        late.fails(0)
+        late.fails(1)
+        late.fails(2, serverThere = false)
+        assertEquals("back, the next song to fail is the first of a run, not the third", Step.NextSong, late.fails(0))
+    }
+
+    @Test fun aPlayerThatWasPausedDoesNotStartByItselfWhenTheServerIsBack() {
+        val r = Recovery()
+        assertEquals(Step.Wait(Stalled(1, "t1", 0, playing = false)), r.fails(1, playing = false, serverThere = false))
+        assertNull(r.serverBack())
+        // Play pressed while it is away: now it is meant to play, and goes on when the server is back.
+        r.fails(1, playing = true, serverThere = false)
+        assertEquals(1, r.serverBack()?.index)
+    }
+
+    @Test fun aSongTheNetworkDroppedIsTriedOnceMoreBeforeItIsPassedOver() {
+        val r = Recovery()
+        // The phone left the Wi-Fi under the song; the server answers on the new network.
+        assertEquals(Step.TryAgain, r.fails(3, at = 40_000, network = true))
+        assertEquals("once: a second time it is the song", Step.NextSong, r.fails(3, at = 40_000, network = true))
+        assertEquals("and the next song has a try of its own", Step.TryAgain, r.fails(4, network = true))
+        r.played()
+        assertEquals("as has a song that sounded since", Step.TryAgain, r.fails(4, at = 90_000, network = true))
+    }
+
+    @Test fun onlyTheNetworksDoingIsTriedAgainAndNotForAPausedPlayer() {
+        assertEquals("the server said no, or nothing can read the file", Step.NextSong, Recovery().fails(0, network = false))
+        assertEquals(Step.Stop, Recovery().fails(0, playing = false, network = true))
+        assertEquals("with the server away it waits, whatever failed", Step.Wait(Stalled(0, "t0", 0, playing = true)), Recovery().fails(0, serverThere = false, network = true))
+    }
+
+    @Test fun aTryThatDidNotHelpDoesNotCountTheSongTwice() {
+        val r = Recovery()
+        assertEquals(listOf(Step.TryAgain, Step.NextSong, Step.TryAgain, Step.NextSong, Step.TryAgain, Step.Stop), listOf(0, 0, 1, 1, 2, 2).map { r.fails(it, network = true) })
     }
 
     @Test fun whatIsTheNetworksDoingAndWhatIsTheSongs() {
-        assertTrue(MusicService.networkFault(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED))
-        assertTrue(MusicService.networkFault(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT))
-        assertFalse("the server answered that it will not send it", MusicService.networkFault(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS))
-        assertFalse("a file nothing can read", MusicService.networkFault(PlaybackException.ERROR_CODE_DECODING_FAILED))
+        assertEquals(true, MusicService.networkFault(androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED))
+        assertEquals(true, MusicService.networkFault(androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT))
+        assertEquals("the server answered that it will not send it", false, MusicService.networkFault(androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS))
+        assertEquals("a file nothing can read", false, MusicService.networkFault(androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FAILED))
+    }
+
+    @Test fun theListenerIsToldWhichSongWasPassedOver() {
+        assertEquals("\"Blue Hour\" could not be played.", noteCouldNotPlay("Blue Hour"))
+        assertEquals("That song could not be played.", noteCouldNotPlay(null))
+        assertEquals("That song could not be played.", noteCouldNotPlay(" "))
     }
 }

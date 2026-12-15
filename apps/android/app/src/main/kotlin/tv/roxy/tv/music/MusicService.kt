@@ -26,6 +26,9 @@ import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import timber.log.Timber
@@ -56,6 +59,9 @@ class MusicService : MediaSessionService() {
     private var session: MediaSession? = null
     private var reports: PlayReports? = null
     private var covers: CoverLoader? = null
+
+    /** The server is being asked about a song that failed, or waited for. */
+    private var asking: Job? = null
     private val main = Handler(Looper.getMainLooper())
 
     override fun onCreate() {
@@ -123,18 +129,63 @@ class MusicService : MediaSessionService() {
             }
         })
 
-        // A song the player gave up on (Recovery.kt): tried again, passed over, or the end.
+        // A song the player gave up on (Recovery.kt): the song, or the server? The server is asked.
         val recovery = Recovery()
         player.addListener(object : Player.Listener {
-            override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) recovery.played() }
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (!isPlaying) return
+                recovery.played()
+                asking?.cancel()
+                asking = null
+                if (app.musicPlayer.note.value == NOTE_SERVER_AWAY) say(null)
+            }
 
             override fun onPlayerError(error: PlaybackException) {
-                val step = recovery.gaveUp(network = networkFault(error.errorCode), hasNext = player.hasNextMediaItem())
-                Timber.w("music: the player gave up on a song (%s): %s", error.errorCodeName, step)
-                when (step) {
-                    Step.TryAgain -> main.postDelayed({ if (session != null && player.playbackState == Player.STATE_IDLE) player.prepare() }, 2_000)
-                    Step.NextSong -> { player.seekToNextMediaItem(); player.prepare() }
-                    Step.Stop -> Unit
+                val index = player.currentMediaItemIndex
+                val song = player.currentMediaItem ?: return
+                val at = player.currentPosition
+                val playing = player.playWhenReady
+                Timber.w("music: the player gave up on a song (%s)", error.errorCodeName)
+                asking?.cancel()
+                asking = app.scope.launch {
+                    val there = app.api.reachable()
+                    // The listener went on to something else while the server was asked.
+                    fun stillThere() = session != null && player.playbackState == Player.STATE_IDLE && player.currentMediaItem?.mediaId == song.mediaId
+                    if (!stillThere()) return@launch
+                    val next = player.nextMediaItemIndex
+                    val step = recovery.gaveUp(index, song.mediaId, at, playing, serverThere = there, hasOther = next != C.INDEX_UNSET && next != index, network = networkFault(error.errorCode))
+                    Timber.i("music: the server is %s: %s", if (there) "there" else "away", step::class.simpleName)
+                    when (step) {
+                        is Step.Wait -> {
+                            // Back to where the failing began (songs may have been passed over before the server was known to be away).
+                            val to = step.at
+                            if (to.index != player.currentMediaItemIndex && to.index < player.mediaItemCount && player.getMediaItemAt(to.index).mediaId == to.id) player.seekTo(to.index, to.positionMs)
+                            player.pause()
+                            say(NOTE_SERVER_AWAY)
+                            var wait = 3_000L
+                            while (!app.api.reachable()) {
+                                delay(wait)
+                                wait = (wait * 2).coerceAtMost(30_000)
+                            }
+                            say(null)
+                            val from = recovery.serverBack() ?: return@launch
+                            if (session != null && player.playbackState == Player.STATE_IDLE && player.currentMediaItem?.mediaId == from.id) {
+                                player.prepare()
+                                player.play()
+                            }
+                        }
+                        Step.TryAgain -> player.prepare()
+                        Step.NextSong -> {
+                            say(noteCouldNotPlay(song.mediaMetadata.title?.toString()), NOTE_SHOWN_MS)
+                            player.seekToNextMediaItem()
+                            player.prepare()
+                        }
+                        Step.Stop -> {
+                            // Shown paused, on the song: Play tries it again.
+                            say(noteCouldNotPlay(song.mediaMetadata.title?.toString()), NOTE_SHOWN_MS)
+                            player.pause()
+                        }
+                    }
                 }
             }
         })
@@ -150,6 +201,16 @@ class MusicService : MediaSessionService() {
             main.postDelayed(this, 1000)
         }
     }
+
+    /** Tells the listener [text] (null: nothing more), for [forMs] or until something else is said. */
+    private fun say(text: String?, forMs: Long = 0) {
+        val player = RoxyApp.get(this).musicPlayer
+        main.removeCallbacks(unsay)
+        player.tell(text)
+        if (text != null && forMs > 0) main.postDelayed(unsay, forMs)
+    }
+
+    private val unsay = Runnable { RoxyApp.get(this).musicPlayer.tell(null) }
 
     private fun meant(p: Player) = meantToPlay(p.playWhenReady, p.playbackState, suppressed = p.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE)
 
@@ -167,6 +228,10 @@ class MusicService : MediaSessionService() {
 
     override fun onDestroy() {
         main.removeCallbacks(everySecond)
+        main.removeCallbacks(unsay)
+        asking?.cancel()
+        asking = null
+        RoxyApp.get(this).musicPlayer.tell(null)
         reports?.stopped()
         reports = null
         covers?.close()
@@ -188,7 +253,7 @@ class MusicService : MediaSessionService() {
         fun mayControl(controller: String, own: String, trusted: Boolean): Boolean = controller == own || trusted
 
         /**
-         * The network's doing (the song may well play at the next try), as against the
+         * The connection's doing (the song may well play at the next try), as against the
          * song's own (the server says it is gone or will not send it; nothing can read it).
          */
         fun networkFault(errorCode: Int): Boolean = errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||

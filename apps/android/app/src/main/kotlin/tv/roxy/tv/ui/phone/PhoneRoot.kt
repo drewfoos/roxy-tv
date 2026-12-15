@@ -198,6 +198,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     // pauses the music and takes its bar's place, and a song that starts closes a docked video.
     val music = app.musicPlayer
     val nowPlaying by music.now.collectAsStateWithLifecycle()
+    val musicNote by music.note.collectAsStateWithLifecycle()
     val musicBar = tv.roxy.tv.ui.phone.music.musicBarShown(nowPlaying, videoOpen = dock.isOpen)
     var playerOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val hands = remember(music) { tv.roxy.tv.ui.phone.music.PlayerHands(toggle = music::toggle, next = music::next, previous = music::previous, seekTo = music::seekTo, position = { music.positionMs }, duration = { music.durationMs }) }
@@ -542,7 +543,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     UpdateBar(update, onInstall = { app.updates.install() }, onDismiss = { app.updates.dismiss() })
                     RemoteBar()
                     OfflineStrip()
-                    if (musicBar) tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.MusicBar(nowPlaying, hands, onOpen = { playerOpen = true }) }
+                    if (musicBar) tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.MusicBar(nowPlaying, hands, note = musicNote, onOpen = { playerOpen = true }) }
                     val profileName = session.profileName.ifEmpty { session.userName }
                     val avatarUrl = session.profileId?.takeIf { session.profileHasAvatar }?.let { app.api.profileAvatarUrl(it, widthPx(22.dp) * 3, session.profileAvatarKey.ifEmpty { session.profileAvatarVersion.toString() }) }
                     val select = { tab: Tab ->
@@ -570,7 +571,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
             // The music's now-playing page lies over the pages and the bar; Back puts it away.
             if (playerOpen && musicBar) {
                 BackHandler { playerOpen = false }
-                tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.NowPlayingPage(nowPlaying, hands, onClose = { playerOpen = false }) }
+                tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.NowPlayingPage(nowPlaying, hands, note = musicNote, onClose = { playerOpen = false }) }
             }
             // The player, over everything: open it covers the pages and the bar; docked it is
             // a small picture above the bar, and the rest of the screen is the app's.

@@ -196,11 +196,21 @@ class MusicPlayerTest {
         assertEquals(1 to 0, opened to toggled)
     }
 
-    @Test fun whileASongIsFetchedTheBarShowsACircleInThePlayButtonsPlace() {
+    @Test fun aSongThatIsStillFetchedHasACircleRoundItsButtonAndCanBePaused() {
         bar(NowPlaying(song, playing = false, loading = true, index = 0, count = 3))
         compose.onAllNodes(hasTestTag("music-bar-loading"), useUnmergedTree = true).assertCountEquals(1)
-        compose.onAllNodes(hasTestTag("music-bar-toggle")).assertCountEquals(0)
+        // The button shows what was asked for, and is still a button: a song that will not load can be stopped.
+        compose.onNode(hasTestTag("music-bar-toggle") and hasContentDescription("Pause")).performClick()
+        assertEquals(1, toggled)
         compose.onAllNodes(hasTestTag("music-bar-next")).assertCountEquals(1)
+    }
+
+    @Test fun whatThePlayerHasToSayTakesTheArtistsLineOnTheBar() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent { PhoneTheme { MusicColors { MusicBar(NowPlaying(song, playing = false, index = 0, count = 3), hands, note = NOTE_SERVER_AWAY, onOpen = {}) } } }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onNode(hasTestTag("music-bar-note") and hasText(NOTE_SERVER_AWAY), useUnmergedTree = true).assertExists()
+        compose.onAllNodes(hasText(song.artist), useUnmergedTree = true).assertCountEquals(0)
     }
 
     @Test fun anEmptyPlayerDrawsNoBar() {

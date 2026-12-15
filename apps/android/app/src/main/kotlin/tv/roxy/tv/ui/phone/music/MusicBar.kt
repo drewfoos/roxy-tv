@@ -101,7 +101,7 @@ private fun rememberPosition(hands: PlayerHands, song: String?, everyMs: Long): 
  * song is. A press anywhere else on it opens the now-playing page.
  */
 @Composable
-fun MusicBar(now: NowPlaying, hands: PlayerHands, modifier: Modifier = Modifier, onOpen: () -> Unit) {
+fun MusicBar(now: NowPlaying, hands: PlayerHands, modifier: Modifier = Modifier, note: String? = null, onOpen: () -> Unit) {
     val track = now.track ?: return
     val look = LocalMusicLook.current
     val position = rememberPosition(hands, track.id, everyMs = 1000)
@@ -117,16 +117,31 @@ fun MusicBar(now: NowPlaying, hands: PlayerHands, modifier: Modifier = Modifier,
                 Cover(track.art, track.title, 42.dp, shape = MusicShape.smallCover)
                 Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(track.title, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(track.artist, fontSize = 12.sp, lineHeight = 16.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    // What the player has to say (a song passed over, the server away) takes the artist's line while it is said.
+                    if (note != null) Text(note, fontSize = 12.sp, lineHeight = 16.sp, color = look.accent, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("music-bar-note"))
+                    else Text(track.artist, fontSize = 12.sp, lineHeight = 16.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                if (now.loading) Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) { LoadingCircle(size = 22.dp, tag = "music-bar-loading") }
-                else RoundButton(if (now.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (now.playing) "Pause" else "Play", 44.dp, tag = "music-bar-toggle", onClick = hands.toggle)
+                PlayPause(now, 44.dp, "music-bar", filled = false, onClick = hands.toggle)
                 RoundButton(Icons.Filled.SkipNext, "Next song", 44.dp, tag = "music-bar-next", onClick = hands.next)
             }
             Box(modifier = Modifier.fillMaxWidth().height(2.dp).background(look.pill)) {
                 Box(modifier = Modifier.fillMaxHeight().fillMaxWidth(played(position, hands.duration())).background(look.accent))
             }
         }
+    }
+}
+
+/**
+ * Play or pause. It shows what was asked for: a song that is still being fetched has the
+ * pause button, with a circle going round it, and can be paused. (A circle in the
+ * button's place, and nothing to press, left a song that would not load unstoppable.)
+ */
+@Composable
+private fun PlayPause(now: NowPlaying, size: Dp, tag: String, filled: Boolean, onClick: () -> Unit) {
+    val pauses = now.playing || now.loading
+    Box(contentAlignment = Alignment.Center) {
+        RoundButton(if (pauses) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (pauses) "Pause" else "Play", size, tag = "$tag-toggle", filled = filled, onClick = onClick)
+        if (now.loading) LoadingCircle(size = size, stroke = 2.dp, color = if (filled) LocalMusicLook.current.text else LocalMusicLook.current.accent, tag = "$tag-loading")
     }
 }
 
@@ -148,7 +163,7 @@ private fun RoundButton(icon: ImageVector, says: String, size: Dp, tag: String, 
  * puts it away again.
  */
 @Composable
-fun NowPlayingPage(now: NowPlaying, hands: PlayerHands, onClose: () -> Unit) {
+fun NowPlayingPage(now: NowPlaying, hands: PlayerHands, note: String? = null, onClose: () -> Unit) {
     val track = now.track ?: return
     val look = LocalMusicLook.current
     val position = rememberPosition(hands, track.id, everyMs = 250)
@@ -170,6 +185,8 @@ fun NowPlayingPage(now: NowPlaying, hands: PlayerHands, onClose: () -> Unit) {
         Column(modifier = Modifier.fillMaxWidth().padding(top = 20.dp)) {
             Text(track.title, fontSize = 22.sp, lineHeight = 27.sp, fontWeight = FontWeight.Bold, color = look.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(track.artist, fontSize = 15.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+            // Its place is kept while there is nothing to say, so the page does not jump when there is.
+            Text(note ?: "", fontSize = 13.sp, lineHeight = 17.sp, color = look.accent, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp).testTag("now-playing-note"))
         }
         Slider(
             value = shownAt, onValueChange = { dragged = it },
@@ -184,8 +201,7 @@ fun NowPlayingPage(now: NowPlaying, hands: PlayerHands, onClose: () -> Unit) {
         }
         Row(modifier = Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 28.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
             RoundButton(Icons.Filled.SkipPrevious, "Previous song", 56.dp, tag = "now-playing-previous", onClick = hands.previous)
-            if (now.loading) Box(Modifier.size(76.dp), contentAlignment = Alignment.Center) { LoadingCircle(size = 34.dp, tag = "now-playing-loading") }
-            else RoundButton(if (now.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (now.playing) "Pause" else "Play", 76.dp, tag = "now-playing-toggle", filled = true, onClick = hands.toggle)
+            PlayPause(now, 76.dp, "now-playing", filled = true, onClick = hands.toggle)
             RoundButton(Icons.Filled.SkipNext, "Next song", 56.dp, tag = "now-playing-next", onClick = hands.next)
         }
     }

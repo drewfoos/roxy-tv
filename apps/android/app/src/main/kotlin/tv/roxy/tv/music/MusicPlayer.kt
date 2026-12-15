@@ -102,6 +102,15 @@ class MusicPlayer(
 
     private val _queue = MutableStateFlow(PlayQueue())
     val queue: StateFlow<PlayQueue> = _queue
+
+    /** What the player has to tell the listener just now (a song that was passed over, a server that is away); null: nothing. */
+    private val _note = MutableStateFlow<String?>(null)
+    val note: StateFlow<String?> = _note
+
+    /** The player's service says [text] to the listener (null: nothing more to say). */
+    fun tell(text: String?) {
+        _note.value = text
+    }
     private var repeat = Repeat.Off
 
     /**
