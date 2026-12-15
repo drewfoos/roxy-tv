@@ -62,7 +62,14 @@ class KeptTest {
     private val kept by lazy { store() }
 
     private fun states() = kept.index.value.songs.mapValues { it.value.state }
-    private fun files() = folder.root.list()!!.filter { it != "index.json" }.sorted()
+    private fun files() = folder.root.list()!!.filter { it != "index.json" && it != "index.asked" }.sorted()
+
+    /** A place to write the index that does nothing until it is told to: the app can "go" with the index not written. */
+    private val notYet = ArrayList<Runnable>()
+    private val later = object : kotlinx.coroutines.CoroutineDispatcher() {
+        override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) { notYet += block }
+    }
+    private fun writerHasItsTurn() { while (notYet.isNotEmpty()) notYet.removeAt(0).run() }
 
     @Test fun aKeptSongIsFetchedOnceAndPlayedFromThePhone() {
         assertNull(kept.file("a"))
@@ -338,5 +345,169 @@ class KeptTest {
         kept.keep(listOf(b))
         assertEquals(listOf("b", odd.id), kept.index.value.kept.map { it.track.id })
         assertTrue(File(folder.root, "index.json").isFile)
+    }
+
+    // ---- the review of the kept songs, the third (five rows)
+
+    @Test fun aSignInRightAfterASignOutWaitsForTheFetchThatWasStopped() {
+        // A fetch as a real one is: it writes into the one file it opened, and when it is told to stop it is a moment about it.
+        val events = ArrayList<String>()
+        val stopped = CompletableDeferred<Unit>()
+        val second = CompletableDeferred<Unit>()
+        var first = true
+        val songs = KeptSongs(folder.root, scope, fetch = { track, to, _ ->
+            val mine = first
+            first = false
+            events += if (mine) "the first begins" else "the second begins"
+            to.outputStream().use { out ->
+                out.write("the whole ".toByteArray())
+                try {
+                    if (mine) kotlinx.coroutines.awaitCancellation() else second.await()
+                } finally {
+                    if (mine) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { stopped.await(); events += "the first has stopped" }
+                }
+                out.write(("of " + track.id).toByteArray())
+            }
+        })
+        songs.keep(listOf(a))
+        songs.clear() // signed out: the fetch is told to stop, and has not stopped yet
+        songs.keep(listOf(a)) // signed in again, and the same song is wanted at once
+        assertEquals("the new fetch does not begin beside the old one", listOf("the first begins"), events)
+        stopped.complete(Unit) // the old one puts its half a file away: the file of the very name the new one writes
+        assertEquals(listOf("the first begins", "the first has stopped", "the second begins"), events)
+        second.complete(Unit)
+        assertEquals("and nothing of the old one's end fell on the new copy", KeptState.Kept, songs.index.value.songs["a"]!!.state)
+        assertEquals("the whole of a", songs.file("a")!!.readText())
+    }
+
+    @Test fun aFileReplacedInTheLibraryWhileItsCopyIsMadeIsFetchedFromItsStart() {
+        hold = CompletableDeferred()
+        kept.keep(listOf(a)) // being fetched: a copy of the file as it was
+        hold = null
+        val other = a.copy(size = 30)
+        kept.settle(mapOf("a" to other)) // the library has another file for the song now
+        assertEquals("the copy that was coming in is given up and the song fetched as it is", listOf("a", "a"), fetched)
+        assertEquals(KeptState.Kept, states()["a"])
+        assertEquals(30L, kept.index.value.songs["a"]!!.of!!.size)
+        assertEquals(30L, kept.file("a")!!.length())
+        // What the library only knows more of now (its sound was measured meanwhile) is the same file: nothing starts over.
+        hold = CompletableDeferred()
+        kept.keep(listOf(b))
+        kept.settle(mapOf("a" to other, "b" to b.copy(loudness = -9.5, peak = -0.3)))
+        assertEquals(listOf("a", "a", "b"), fetched)
+        hold!!.complete(Unit)
+        assertEquals(KeptState.Kept, states()["b"])
+    }
+
+    @Test fun aCopyOfAFileThatIsNoMoreIsNotTakenAtTheLastMoment() {
+        // The library's word comes between the fetch's end and the look at what it brought: a thread of our own to walk through it.
+        val steps = ArrayList<Runnable>()
+        val hand = object : kotlinx.coroutines.CoroutineDispatcher() {
+            override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) { steps += block }
+        }
+        val own = CoroutineScope(SupervisorJob() + hand)
+        val songs = KeptSongs(folder.root, own, fetch = { track, to, _ -> fetched += track.id; to.writeText(("the whole of " + track.id).padEnd(track.size.toInt())) }, io = Dispatchers.Unconfined)
+        songs.keep(listOf(a))
+        while (fetched.isEmpty()) steps.removeAt(0).run() // the fetch has brought the whole file; nobody has looked at it yet
+        songs.settle(mapOf("a" to a.copy(size = 30))) // and here the library says it has another file for the song
+        while (steps.isNotEmpty()) steps.removeAt(0).run()
+        assertEquals(listOf("a", "a"), fetched)
+        assertEquals(KeptState.Kept, songs.index.value.songs["a"]!!.state)
+        assertEquals(30L, songs.file("a")!!.length())
+        own.cancel()
+    }
+
+    @Test fun whatWasAskedIsNotLostWhenTheAppGoesBeforeTheIndexIsWritten() {
+        io = later
+        kept.keep(listOf(a), "album:1")
+        kept.keep(listOf(b))
+        assertEquals("the index is not written yet", false, File(folder.root, "index.json").exists())
+        // The app goes here. The next start knows what was asked, and why.
+        io = Dispatchers.Unconfined
+        val next = store()
+        assertEquals(mapOf("a" to setOf("album:1"), "b" to setOf(KEPT_ALONE)), next.index.value.songs.mapValues { it.value.groups })
+        next.work()
+        assertEquals("the whole of b", next.file("b")!!.readText())
+    }
+
+    @Test fun aSongLetGoStaysGoneWhenTheAppGoesBeforeTheIndexIsWritten() {
+        io = later
+        kept.keep(listOf(a, b))
+        writerHasItsTurn() // the index says both are kept
+        kept.dropSong("a")
+        // The app goes before the index says so. Without what was asked written down, the next start would find
+        // "a" kept with its file gone, and fetch it again.
+        io = Dispatchers.Unconfined
+        val next = store()
+        assertEquals(setOf("b"), next.index.value.songs.keys)
+        next.work()
+        assertEquals(listOf("a", "b"), fetched)
+    }
+
+    @Test fun aSignOutHoldsWhenTheAppGoesBeforeTheIndexIsWritten() {
+        io = later
+        kept.keep(listOf(a, b))
+        writerHasItsTurn()
+        kept.clear()
+        io = Dispatchers.Unconfined
+        assertEquals("the next to sign in is not shown what the last one kept", emptyMap<String, KeptSong>(), store().index.value.songs)
+        assertEquals(emptyList<String>(), files())
+    }
+
+    @Test fun whatTheIndexHoldsAlreadyIsNotDoneAgainAndTheListOfWhatWasAskedStaysShort() {
+        // The writer is behind all three askings, so the list of what was asked holds them all when the index is written at last.
+        io = later
+        kept.keep(listOf(a))
+        kept.dropSong("a")
+        kept.keep(listOf(a)) // let go and kept again: its copy was made after the last of these
+        assertEquals(listOf("a", "a"), fetched)
+        assertEquals("all three are on the list", 3, File(folder.root, "index.asked").readLines().size)
+        writerHasItsTurn() // and now the index holds all three, and the copy
+        // The next start reads the list of what was asked; all of it is in the index. Done again, the letting go would take the copy.
+        io = Dispatchers.Unconfined
+        val next = store()
+        assertEquals(KeptState.Kept, next.index.value.songs["a"]!!.state)
+        assertEquals("the whole of a", next.file("a")!!.readText())
+        assertEquals(listOf("a", "a"), fetched)
+        // The list begins anew once the index holds what is in it: it does not grow with every asking.
+        val list = File(folder.root, "index.asked")
+        next.keep(listOf(b))
+        assertEquals(1, list.readLines().size)
+        next.keep(listOf(c))
+        assertEquals(1, list.readLines().size)
+        // And a line the app's end cut short is no line.
+        list.appendText("{\"seq\":99,\"what\":\"cle")
+        assertEquals(setOf("a", "b", "c"), store().index.value.songs.keys)
+    }
+
+    @Test fun aKeptCopyThatIsNoLongerAsLongAsItWasIsNotPlayedAndIsFetchedAgain() {
+        kept.keep(listOf(a))
+        File(folder.root, "61.song").writeText("the who") // cut short by something outside the app
+        val next = store()
+        assertEquals(KeptState.Waiting, next.index.value.songs["a"]!!.state)
+        assertNull("it is not played", next.file("a"))
+        assertEquals("and what was left of it is gone", emptyList<String>(), files())
+        next.work()
+        assertEquals("the whole of a", next.file("a")!!.readText())
+    }
+
+    @Test fun whereTheLibrarySaysWhichFileASongIsItsWordAloneDecides() {
+        val was = a.copy(rev = "r1", loudness = -9.0)
+        kept.keep(listOf(was))
+        val copy = kept.index.value.songs["a"]!!
+        assertEquals("r1", copy.of!!.rev)
+        // Alike in everything that can be seen of a file from outside, and another file all the same.
+        assertTrue(staleCopy(copy, was.copy(rev = "r2")))
+        // The same file, measured again: nothing to fetch.
+        assertFalse(staleCopy(copy, was.copy(loudness = -9.4)))
+        // A server that does not say it: as far as both say, as before.
+        assertFalse(staleCopy(copy, was.copy(rev = null)))
+        assertTrue(staleCopy(copy, was.copy(rev = null, loudness = -9.4)))
+        // A copy made before the library said which file it is takes the library's word when it first hears it, and is held to it from then on.
+        kept.keep(listOf(b))
+        kept.settle(mapOf("a" to was, "b" to b.copy(rev = "r7")))
+        assertEquals("r7", kept.index.value.songs["b"]!!.of!!.rev)
+        kept.settle(mapOf("a" to was, "b" to b.copy(rev = "r8")))
+        assertEquals("another file now: fetched anew", listOf("a", "b", "b"), fetched)
     }
 }

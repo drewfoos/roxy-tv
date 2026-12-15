@@ -53,6 +53,10 @@ class MusicApi(private val api: RoxyApi) : MusicActions, MusicBrowse {
     /** The library's counters: compared for equality, they say whether what a page holds is still right. */
     suspend fun version(): MusicVersion = api.read("/v1/music/version", MusicVersion.serializer())
 
+    /** The profile's listening log, the latest listen first: every listen that was counted, a song heard twice being there twice. */
+    suspend fun plays(limit: Int): List<MusicPlay> =
+        told({ api.read("/v1/music/plays" + query("limit" to limit), PlayLog.serializer()) }, tracks = { log -> log.plays.map { it.track } }).plays
+
     suspend fun tracks(q: TracksQuery = TracksQuery()): TrackPage = told({ api.read("/v1/music/tracks" + q.asQuery(), TrackPage.serializer()) }, tracks = { it.tracks })
 
     /** Every song [q] finds, read in pages (see [wholeList]). */
@@ -261,6 +265,14 @@ data class TracksQuery(
     fun asQuery(): String = query("sort" to sort, "dir" to dir, "seed" to seed, "q" to q, "artist" to artist, "album" to album, "genre" to genre, "favorite" to favorite, "played" to played, "ids" to ids, "limit" to limit, "offset" to offset)
 }
 
+/** A listen of the log: when ([at], a time as the server writes it), and what. */
+@Serializable
+data class MusicPlay(val at: String = "", val track: MusicTrack)
+
+/** GET /v1/music/plays. */
+@Serializable
+data class PlayLog(val plays: List<MusicPlay> = emptyList())
+
 /** A line of a song's words; [ms]: when it starts, for words that are timed (0 for those that are not). */
 @Serializable
 data class LyricLine(val ms: Long = 0, val text: String = "")
@@ -368,6 +380,8 @@ data class MusicTrack(
     /** What the file states of itself; [measuredMs] is how long the sound really is, once measured. */
     val durationMs: Long = 0,
     val size: Long = 0,
+    /** Which file the song is, in the library's own word: it changes when the file behind the song does. Null from a server that does not say it. */
+    val rev: String? = null,
     val container: String = "",
     val codec: String = "",
     /** Bits per second. */
