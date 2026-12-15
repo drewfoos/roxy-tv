@@ -84,10 +84,20 @@ class MusicService : MediaLibraryService() {
         // Sound is handed on as floats where the decoder gives them: a song of 24 bits keeps its bits (as 16-bit
         // samples, which is what the player hands on otherwise, it lost the lower eight). Measured on the S25 Ultra
         // 2026-12-15 (DecoderCheck.kt): both of its FLAC decoders give the same, right floats.
+        // (That was a song of 24 bits. For one of 16 bits the phone's own decoder, asked for floats, hands back half
+        // of every block: the song played at twice its speed, in pieces. So a decoder is asked for floats only where
+        // the song has more than 16 bits: SongRenderer.)
         var gain: LevelSink? = null
         val renderers = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
                 LevelSink(DefaultAudioSink.Builder(context).setEnableFloatOutput(enableFloatOutput).setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams).build()).also { gain = it }
+
+            override fun buildAudioRenderers(
+                context: Context, extensionRendererMode: Int, mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector, enableDecoderFallback: Boolean,
+                audioSink: AudioSink, eventHandler: android.os.Handler, eventListener: androidx.media3.exoplayer.audio.AudioRendererEventListener, out: ArrayList<androidx.media3.exoplayer.Renderer>,
+            ) {
+                out.add(SongRenderer(context, codecAdapterFactory, mediaCodecSelector, enableDecoderFallback, eventHandler, eventListener, audioSink))
+            }
         }.setEnableAudioFloatOutput(true)
         val player = ExoPlayer.Builder(this, renderers)
             // A song kept on the phone plays from its copy: the server is not asked, there or away.

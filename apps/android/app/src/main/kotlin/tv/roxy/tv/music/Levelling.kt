@@ -187,3 +187,28 @@ class LevelSink(sink: AudioSink) : ForwardingAudioSink(sink) {
         else -> "samples of kind " + format.pcmEncoding
     }
 }
+
+/**
+ * Whether a decoder is asked to hand a song's sound over as floats: only where the song
+ * has more than 16 bits ([pcmEncoding]: how its samples are said to come, as the player's
+ * format of the song says). A song of 16 bits, and one of a packing that has no bits to
+ * speak of (MP3, AAC), loses nothing as 16-bit samples, and the plain way is the one every
+ * decoder gets right: asked for floats for a FLAC of 16 bits, the Galaxy S25 Ultra's own
+ * decoder handed back half of every block, and the song played at twice its speed
+ * (measured there 2026-12-15: the song's place moved 39.7 s in 19.9 s).
+ */
+fun floatsWanted(pcmEncoding: Int): Boolean =
+    pcmEncoding == C.ENCODING_PCM_24BIT || pcmEncoding == C.ENCODING_PCM_24BIT_BIG_ENDIAN || pcmEncoding == C.ENCODING_PCM_32BIT || pcmEncoding == C.ENCODING_PCM_32BIT_BIG_ENDIAN || pcmEncoding == C.ENCODING_PCM_FLOAT
+
+/** The player's audio renderer, which asks a decoder for floats only where [floatsWanted] (the player's own asks every decoder, whatever the song). */
+@OptIn(UnstableApi::class)
+internal class SongRenderer(
+    context: android.content.Context, codecs: androidx.media3.exoplayer.mediacodec.MediaCodecAdapter.Factory, selector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector, fallback: Boolean,
+    handler: android.os.Handler?, listener: androidx.media3.exoplayer.audio.AudioRendererEventListener?, sink: AudioSink,
+) : androidx.media3.exoplayer.audio.MediaCodecAudioRenderer(context, codecs, selector, fallback, handler, listener, sink) {
+    override fun getMediaFormat(format: Format, codecMimeType: String, codecMaxInputSize: Int, codecOperatingRate: Float): android.media.MediaFormat =
+        super.getMediaFormat(format, codecMimeType, codecMaxInputSize, codecOperatingRate).also { asked ->
+            if (asked.containsKey(android.media.MediaFormat.KEY_PCM_ENCODING) && !floatsWanted(format.pcmEncoding)) asked.setInteger(android.media.MediaFormat.KEY_PCM_ENCODING, android.media.AudioFormat.ENCODING_PCM_16BIT)
+        }
+}
+
