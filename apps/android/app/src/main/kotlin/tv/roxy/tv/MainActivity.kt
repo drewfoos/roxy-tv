@@ -573,6 +573,31 @@ private fun TvRoot(onUnauthorized: () -> Unit) {
     val routeName = entry?.destination?.route
     val page = RailPage.entries.firstOrNull { routeName == it.routeName }
     var homeTick by remember { mutableStateOf(0) }
+    // Music is one section of the rail, on a server that has any.
+    val hasMusic by app.prefs.hasMusic.collectAsStateWithLifecycle()
+    val session by app.prefs.session.collectAsStateWithLifecycle()
+    LaunchedEffect(session.profileId, session.serverUrl) { if (session.profileId != null) tv.roxy.tv.ui.tv.askForMusic(app) }
+    tv.roxy.tv.ui.components.OnServerBack { scope.launch { tv.roxy.tv.ui.tv.askForMusic(app) } }
+    // The phone's own player, queue, hearts and menus (music/), drawn for a remote (ui/tv/TvMusic.kt).
+    val music = app.musicPlayer
+    val nowPlaying by music.now.collectAsStateWithLifecycle()
+    val musicQueue by music.queue.collectAsStateWithLifecycle()
+    val musicNote by music.note.collectAsStateWithLifecycle()
+    val musicSheet = remember { tv.roxy.tv.ui.phone.music.SheetHost() }
+    val musicToast = remember { tv.roxy.tv.ui.phone.music.ToastHost() }
+    val musicNames = remember { tv.roxy.tv.ui.phone.music.NameHost() }
+    val musicHands = remember(music, nav) {
+        // Something chosen to play is shown playing: its page opens over the one it was chosen on, and Back returns there.
+        val openPlaying = { nav.navigate(Route.MusicPlaying) { launchSingleTop = true } }
+        val player = tv.roxy.tv.ui.phone.music.PlayerHands(
+            toggle = music::toggle, next = music::next, previous = music::previous, seekTo = music::seekTo, position = { music.positionMs }, duration = { music.durationMs },
+            play = { tracks, index, from -> music.play(tracks, index, from = from); openPlaying() }, shuffle = { tracks, from -> music.playShuffled(tracks, from); openPlaying() },
+            playNext = music::playNext, playLast = music::playLast,
+            jump = music::jump, move = music::move, remove = music::removeAt, clear = music::stop, setShuffle = music::shuffle, cycleRepeat = music::cycleRepeat,
+        )
+        val go = tv.roxy.tv.ui.phone.music.MusicGo(album = { nav.navigate(Route.MusicAlbum(it)) }, artist = { nav.navigate(Route.MusicArtist(it)) })
+        tv.roxy.tv.ui.tv.TvMusicHands(player, tv.roxy.tv.ui.phone.music.MusicMenus(player, musicSheet, musicNames, musicToast, go, app.api.music, scope), musicSheet, app.hearts, open = { nav.navigate(it) { launchSingleTop = true } })
+    }
     fun go(p: RailPage) {
         // Read the page at call time: the rail's click handlers can outlive a composition.
         val now = nav.currentBackStackEntry?.destination?.route?.let { r -> RailPage.entries.firstOrNull { it.routeName == r } }
@@ -593,7 +618,9 @@ private fun TvRoot(onUnauthorized: () -> Unit) {
         val showing = here?.arguments?.getString("id") == open.id && (here.destination.route?.let { r -> r.contains(if (open.movie) "Movie" else "Series") } == true)
         if (!showing) nav.navigate(if (open.movie) Route.Movie(open.id, open.title) else Route.Series(open.id, open.title))
     }
-    TvShell(current = page, onSelect = ::go, onSwitchProfile = { scope.launch { app.prefs.clearProfile() } }) {
+    // The music went (another server, an emptied folder) while its page was open: back to Home.
+    LaunchedEffect(hasMusic) { if (!hasMusic && page == RailPage.Music) go(RailPage.Home) }
+    TvShell(current = page, onSelect = ::go, onSwitchProfile = { scope.launch { app.prefs.clearProfile() } }, music = hasMusic) {
         // No page transitions on the TV: navigation-compose's default is a 700 ms crossfade,
         // two full pages blended for ~40 frames on every page change (measured: p90 40 ms).
         NavHost(
@@ -623,6 +650,17 @@ private fun TvRoot(onUnauthorized: () -> Unit) {
             composable<Route.Settings> {
                 TvSettings(onSwitchProfile = { scope.launch { app.prefs.clearProfile() } }, onLoggedOut = { nav.popBackStack(Route.Home, inclusive = false) })
             }
+            composable<Route.MusicLibrary> { tv.roxy.tv.ui.tv.TvMusicLibrary(nowPlaying, musicHands) }
+            composable<Route.MusicPlaying> { tv.roxy.tv.ui.tv.TvNowPlaying(nowPlaying, musicQueue, musicNote, musicHands, lyrics = { app.api.music.lyrics(it) }) }
+            composable<Route.MusicAlbum> { e -> tv.roxy.tv.ui.tv.TvMusicSongs(e.toRoute<Route.MusicAlbum>(), nowPlaying, musicHands) }
+            composable<Route.MusicArtist> { e -> tv.roxy.tv.ui.tv.TvMusicSongs(e.toRoute<Route.MusicArtist>(), nowPlaying, musicHands) }
+            composable<Route.MusicPlaylist> { e -> tv.roxy.tv.ui.tv.TvMusicSongs(e.toRoute<Route.MusicPlaylist>(), nowPlaying, musicHands) }
+            composable<Route.MusicGenre> { e -> tv.roxy.tv.ui.tv.TvMusicSongs(e.toRoute<Route.MusicGenre>(), nowPlaying, musicHands) }
+            composable<Route.MusicLiked> { tv.roxy.tv.ui.tv.TvMusicSongs(Route.MusicLiked, nowPlaying, musicHands) }
         }
+        // The music's menus and what it says in passing, over whatever page is there.
+        tv.roxy.tv.ui.tv.TvMusicMenu(musicSheet)
+        tv.roxy.tv.ui.tv.TvMusicName(musicNames, scope)
+        androidx.compose.foundation.layout.Box(modifier = Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.BottomCenter) { tv.roxy.tv.ui.tv.TvMusicToast(musicToast) }
     }
 }

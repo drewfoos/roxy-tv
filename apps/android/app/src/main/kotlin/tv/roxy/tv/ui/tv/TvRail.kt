@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Search
@@ -35,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -78,8 +80,13 @@ enum class RailPage(val label: String, val icon: ImageVector, val route: Route, 
     // History lives in My Lists now; Discover (TMDB and requests) took its place.
     Discover("Discover", Icons.Outlined.Explore, Route.Discover, Route.Discover.serializer().descriptor.serialName),
     Browse("Browse", Icons.Outlined.GridView, Route.Browse, Route.Browse.serializer().descriptor.serialName),
+    // The TV's music is one section of the rail, not a side of its own as on the phone (Drew, 2026-12-15).
+    Music("Music", Icons.Outlined.MusicNote, Route.MusicLibrary, Route.MusicLibrary.serializer().descriptor.serialName),
     Settings("Settings", Icons.Outlined.Settings, Route.Settings, Route.Settings.serializer().descriptor.serialName),
 }
+
+/** The rail's entries: Music only on a server that has any. */
+fun railPages(music: Boolean): List<RailPage> = RailPage.entries.filter { it != RailPage.Music || music }
 
 /**
  * The left rail over the page: a column of icons with the profile's avatar on top. Focus
@@ -88,7 +95,7 @@ enum class RailPage(val label: String, val icon: ImageVector, val route: Route, 
  * watching?". [current] is null on title pages, which have no rail.
  */
 @Composable
-fun TvShell(current: RailPage?, onSelect: (RailPage) -> Unit, onSwitchProfile: () -> Unit, content: @Composable () -> Unit) {
+fun TvShell(current: RailPage?, onSelect: (RailPage) -> Unit, onSwitchProfile: () -> Unit, music: Boolean = false, content: @Composable () -> Unit) {
     // The rail's items can take focus only while it is open. It opens on a Left press the
     // page cannot use (the focused element is already at its left edge), so focus never
     // wanders into it when a page's focused element goes away.
@@ -147,7 +154,7 @@ fun TvShell(current: RailPage?, onSelect: (RailPage) -> Unit, onSwitchProfile: (
             }
             if (current != null) Rail(
                 current, open = railOpen, onSelect = { p -> FocusMemory.muteBriefly(); railOpen = false; onSelect(p); enterTick++ }, onSwitchProfile = onSwitchProfile,
-                onClosed = { closing = true },
+                onClosed = { closing = true }, music = music,
             )
             // Back on a rail page opens the rail, also when nothing on the page has focus (a
             // card that went away). Registered after the page so it comes before NavHost's own
@@ -216,8 +223,12 @@ private fun TvUpdateNotice(state: UpdateState, modifier: Modifier = Modifier) {
 
 private val RailExpand = tween<androidx.compose.ui.unit.Dp>(150)
 
+/** One of the rail's two gaps (under the profile, over Settings): 39 dp where there is room, less where there is not. */
 @Composable
-private fun Rail(current: RailPage, open: Boolean, onSelect: (RailPage) -> Unit, onSwitchProfile: () -> Unit, onClosed: () -> Unit) {
+private fun androidx.compose.foundation.layout.ColumnScope.RailGap() = Spacer(Modifier.weight(1f, fill = false).height(39.dp))
+
+@Composable
+private fun Rail(current: RailPage, open: Boolean, onSelect: (RailPage) -> Unit, onSwitchProfile: () -> Unit, onClosed: () -> Unit, music: Boolean) {
     val app = RoxyApp.get(androidx.compose.ui.platform.LocalContext.current)
     val session by app.prefs.session.collectAsStateWithLifecycle()
     val expanded = open
@@ -276,12 +287,14 @@ private fun Rail(current: RailPage, open: Boolean, onSelect: (RailPage) -> Unit,
                 }
             }
         }
-        Spacer(Modifier.height(39.dp))
+        // The two gaps (under the profile, over Settings) are 39 dp where there is room and give
+        // way where there is not: with Music on it, or an update's row, the rail is as tall as the screen.
+        RailGap()
         val update by app.updates.state.collectAsStateWithLifecycle()
-        RailPage.entries.forEach { page ->
+        railPages(music).forEach { page ->
             // Settings stands apart at the bottom, as far from the others as Search is from the profile.
             if (page == RailPage.Settings) {
-                Spacer(Modifier.height(39.dp))
+                RailGap()
                 // An update waiting: a way to it that always works (Back opens the rail). The
                 // card at the bottom floats over the page, where the D-pad could not reach it.
                 if (update !is UpdateState.None) {
@@ -307,7 +320,7 @@ private fun Rail(current: RailPage, open: Boolean, onSelect: (RailPage) -> Unit,
                 startPadding = iconStart,
                 fontSize = 20.sp,
                 onClick = { onSelect(page) },
-                modifier = Modifier.fillMaxWidth().focusRequester(requesters.getValue(page)).focusProperties { if (page == RailPage.entries.last()) down = FocusRequester.Cancel },
+                modifier = Modifier.fillMaxWidth().focusRequester(requesters.getValue(page)).focusProperties { if (page == RailPage.Settings) down = FocusRequester.Cancel }.testTag("rail-" + page.name),
             )
         }
     }

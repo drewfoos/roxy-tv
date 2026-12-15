@@ -161,8 +161,18 @@ suspend fun playItem(context: Context, item: Item, fromStart: Boolean = false, s
     Timber.i("play %s item=%s source=%s start=%ds local=%s", req.item.displayLabel, req.item.id, req.sourceId, req.startSeconds, req.local)
     val intent = PlayerActivity.intent(context, req, app.prefs.settings.value)
     if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) // started from the command poll, not a screen
-    context.startActivity(intent)
+    startVideo(context, intent, holdMusic = app.musicPlayer::pause)
     return Result.success(Unit)
+}
+
+/**
+ * Opens the full-screen player (the TV's). One thing plays at a time: the music is held
+ * first, and is where it was when the video is over. (On the phone the player is a layer
+ * of the page, and the page holds the music: PhoneRoot.)
+ */
+internal fun startVideo(context: Context, intent: Intent, holdMusic: () -> Unit) {
+    holdMusic()
+    context.startActivity(intent)
 }
 
 /**
