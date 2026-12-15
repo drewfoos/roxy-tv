@@ -57,6 +57,11 @@ class MusicLookTest {
     @Test fun wordsAreReadableOnEverySurfaceWhateverTheCover() {
         for ((name, seed) in seeds) {
             val look = MusicLook(seed)
+            // A field on the bar is a box that can be told from the bar, under any cover and under none.
+            assertTrue("$name: the field stands out from the bar (${look.field.luminance() - look.bar.luminance()})", look.field.luminance() - look.bar.luminance() > 0.008f)
+            // What is written in it is words (what is typed, and the hint before anything is): they are read on it as on any surface.
+            assertTrue("$name: what is typed in a field (${contrast(on(look.text, look.field), look.field)})", contrast(on(look.text, look.field), look.field) >= 7f)
+            assertTrue("$name: a field's hint (${contrast(on(look.soft, look.field), look.field)})", contrast(on(look.soft, look.field), look.field) >= 4.5f)
             for ((what, surface) in listOf("the page" to look.page, "a card" to look.card, "a row" to look.row, "a raised card" to look.cardHigh, "a sheet" to look.sheet, "the bar" to look.bar)) {
                 assertTrue("$name: a name on $what (${contrast(on(look.text, surface), surface)})", contrast(on(look.text, surface), surface) >= 7f)
                 assertTrue("$name: a row's first line on $what", contrast(on(look.mid, surface), surface) >= 4.5f)

@@ -73,6 +73,9 @@ class MusicLook(
     /** The bar at the screen's foot: a card of the colour; the shows' own grey while nothing plays, so the bar does not change when the side does. */
     val bar: Color = rest(over(0.112f, 0xFF232323.toInt()), tv.roxy.tv.ui.phone.NavBarGrey)
 
+    /** A field to type in, where it stands on the bar: a veil of white over the bar, so the box can be told from it under any colour (and under none). */
+    val field: Color = Color.White.copy(alpha = 0.10f).compositeOver(bar)
+
     /** The mark of what is chosen: the bar's current tab, a chip that is on. */
     val pill: Color = rest(over(0.40f, 0xFF2A2A2A.toInt()), RoxyColors.accent.copy(alpha = 0.22f).compositeOver(tv.roxy.tv.ui.phone.NavBarGrey))
 
