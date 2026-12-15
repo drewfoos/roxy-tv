@@ -318,10 +318,10 @@ internal fun MusicBottomBar(tabs: List<Tab>, current: Tab?, profileName: String,
 }
 
 private fun musicTabIcon(tab: Tab): ImageVector = when (tab) {
-    Tab.MusicLibrary -> Icons.Outlined.LibraryMusic
-    Tab.MusicPlaylists -> Icons.AutoMirrored.Outlined.QueueMusic
-    Tab.MusicSearch -> Icons.Outlined.Search
-    else -> Icons.Outlined.Home
+    Tab.MusicLibrary -> MusicIcons.Library
+    Tab.MusicPlaylists -> MusicIcons.Playlists
+    Tab.MusicSearch -> MusicIcons.Search
+    else -> MusicIcons.Home
 }
 
 /** A card's shape and colour: a row of a list, a section. */

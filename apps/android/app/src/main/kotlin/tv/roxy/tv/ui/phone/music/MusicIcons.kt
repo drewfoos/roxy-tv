@@ -38,6 +38,39 @@ object MusicIcons {
         lines("previous") { moveTo(6.2f, 5.8f); lineTo(6.2f, 18.2f); moveTo(18.4f, 5.9f); lineTo(9.6f, 12f); lineTo(18.4f, 18.1f); close() }
     }
 
+    /** The tabs of the music's bar, in the same hand: a house, a note in a frame, lines with a note, a glass. */
+    val Home: ImageVector by lazy {
+        lines("home") {
+            moveTo(4f, 10.6f); lineTo(12f, 4.2f); lineTo(20f, 10.6f); lineTo(20f, 18.4f); quadTo(20f, 20f, 18.4f, 20f); lineTo(5.6f, 20f); quadTo(4f, 20f, 4f, 18.4f); close()
+            moveTo(9.8f, 20f); lineTo(9.8f, 14.6f); lineTo(14.2f, 14.6f); lineTo(14.2f, 20f)
+        }
+    }
+
+    val Library: ImageVector by lazy {
+        lines("library") {
+            moveTo(6.4f, 4f); lineTo(17.6f, 4f); quadTo(20f, 4f, 20f, 6.4f); lineTo(20f, 17.6f); quadTo(20f, 20f, 17.6f, 20f); lineTo(6.4f, 20f); quadTo(4f, 20f, 4f, 17.6f); lineTo(4f, 6.4f); quadTo(4f, 4f, 6.4f, 4f); close()
+            moveTo(13.2f, 14.6f); lineTo(13.2f, 8f); lineTo(16.2f, 9f)
+            moveTo(13.2f, 14.6f); arcTo(1.9f, 1.9f, 0f, true, true, 9.4f, 14.6f); arcTo(1.9f, 1.9f, 0f, true, true, 13.2f, 14.6f)
+        }
+    }
+
+    val Playlists: ImageVector by lazy {
+        lines("playlists") {
+            moveTo(4f, 6.8f); lineTo(14f, 6.8f)
+            moveTo(4f, 11.6f); lineTo(14f, 11.6f)
+            moveTo(4f, 16.4f); lineTo(10f, 16.4f)
+            moveTo(17.6f, 17f); lineTo(17.6f, 9.6f); lineTo(20.2f, 10.6f)
+            moveTo(17.6f, 17f); arcTo(1.7f, 1.7f, 0f, true, true, 14.2f, 17f); arcTo(1.7f, 1.7f, 0f, true, true, 17.6f, 17f)
+        }
+    }
+
+    val Search: ImageVector by lazy {
+        lines("search") {
+            moveTo(17.4f, 10.9f); arcTo(6.5f, 6.5f, 0f, true, true, 4.4f, 10.9f); arcTo(6.5f, 6.5f, 0f, true, true, 17.4f, 10.9f)
+            moveTo(15.7f, 15.7f); lineTo(20f, 20f)
+        }
+    }
+
     val Next: ImageVector by lazy {
         lines("next") { moveTo(17.8f, 5.8f); lineTo(17.8f, 18.2f); moveTo(5.6f, 5.9f); lineTo(14.4f, 12f); lineTo(5.6f, 18.1f); close() }
     }
