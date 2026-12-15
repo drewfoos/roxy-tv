@@ -244,7 +244,7 @@ class MusicPlayerTest {
 
     @Test fun thePlayerSaysWhichSongOfHowManyAndWhereItIs() {
         page(NowPlaying(song, playing = true, index = 1, count = 6))
-        assertEquals(listOf(1, 1, 1), listOf("2 of 6", "Blue Hour", "Mara Voss, Kite").map { texts(it) })
+        assertEquals("which song of how many, over the album it is of", listOf(1, 1, 1, 1), listOf("2/6", "Tidelands", "Blue Hour", "Mara Voss, Kite").map { texts(it) })
         assertEquals("where it is and how long it is", listOf(1, 1), listOf("0:50", "3:20").map { texts(it) })
     }
 

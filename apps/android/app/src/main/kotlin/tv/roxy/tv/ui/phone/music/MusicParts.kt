@@ -259,11 +259,11 @@ fun TrackCard(track: MusicTrack, modifier: Modifier = Modifier, lead: String? = 
 
 /** Three dots: what more can be done with the thing they stand beside (its menu). */
 @Composable
-fun MoreButton(says: String, modifier: Modifier = Modifier, size: Dp = 40.dp, tag: String = "more", tint: Color? = null, onClick: () -> Unit) {
+fun MoreButton(says: String, modifier: Modifier = Modifier, size: Dp = 40.dp, tag: String = "more", tint: Color? = null, icon: ImageVector = Icons.Filled.MoreVert, onClick: () -> Unit) {
     Box(
         modifier = modifier.size(size).clip(CircleShape).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = says }.testTag(tag),
         contentAlignment = Alignment.Center,
-    ) { Icon(Icons.Filled.MoreVert, contentDescription = null, tint = tint ?: LocalMusicLook.current.soft, modifier = Modifier.size(size * 0.6f)) }
+    ) { Icon(icon, contentDescription = null, tint = tint ?: LocalMusicLook.current.soft, modifier = Modifier.size(size * 0.6f)) }
 }
 
 /** What a row of square tiles looks like before it is read: a heading and three and a half squares. */

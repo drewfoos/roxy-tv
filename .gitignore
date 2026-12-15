@@ -17,6 +17,7 @@ testdata/fonts/*.otf
 testdata/fonts/*.ttf
 testdata/fonts/*.ttc
 apps/android/app/src/main/assets/fonts/
+apps/android/app/src/main/assets/ui-fonts/
 
 # ---- secrets and local config ----
 .env
