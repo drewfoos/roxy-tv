@@ -17,7 +17,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.runtime.saveable.rememberSaveable
+import tv.roxy.tv.music.PlayQueue
+import tv.roxy.tv.music.Repeat
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -127,24 +135,45 @@ private fun PlayPause(now: NowPlaying, size: Dp, tag: String, filled: Boolean, o
 }
 
 @Composable
-private fun RoundButton(icon: ImageVector, says: String, size: Dp, tag: String, filled: Boolean = false, onClick: () -> Unit) {
+private fun RoundButton(icon: ImageVector, says: String, size: Dp, tag: String, filled: Boolean = false, tint: androidx.compose.ui.graphics.Color? = null, onClick: () -> Unit) {
     val look = LocalMusicLook.current
     Box(
         modifier = Modifier.size(size).clip(CircleShape).background(if (filled) look.accent else androidx.compose.ui.graphics.Color.Transparent)
             .clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = says }.testTag(tag),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = null, tint = if (filled) look.onAccent else look.text, modifier = Modifier.size(size * 0.55f))
+        Icon(icon, contentDescription = null, tint = tint ?: if (filled) look.onAccent else look.text, modifier = Modifier.size(size * 0.55f))
     }
+}
+
+/** What the repeat button says of itself. */
+fun repeatSays(repeat: Repeat): String = when (repeat) {
+    Repeat.Off -> "Repeat is off"
+    Repeat.All -> "Repeat: the whole queue"
+    Repeat.One -> "Repeat: this song"
 }
 
 /**
  * The now-playing page: the song's cover, its name and artist, where it is (a line to drag),
- * and previous, play or pause, next. It lies over the app; the arrow at its top (or Back)
- * puts it away again.
+ * previous, play or pause, next, and under them what the queue does next (shuffle, repeat)
+ * and the queue itself, which opens over the page. It lies over the app; the arrow at its
+ * top (or Back) puts it away again.
  */
 @Composable
-fun NowPlayingPage(now: NowPlaying, hands: PlayerHands, note: String? = null, onClose: () -> Unit) {
+fun NowPlayingPage(now: NowPlaying, hands: PlayerHands, note: String? = null, queue: PlayQueue = PlayQueue(), onClose: () -> Unit) {
+    if (now.track == null) return
+    var queueOpen by rememberSaveable { mutableStateOf(false) }
+    Box(modifier = Modifier.fillMaxSize()) {
+        NowPlayingBody(now, hands, note, onQueue = { queueOpen = true }, onClose = onClose)
+        if (queueOpen) {
+            BackHandler { queueOpen = false }
+            QueuePage(queue, now, hands, onClose = { queueOpen = false })
+        }
+    }
+}
+
+@Composable
+private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, onQueue: () -> Unit, onClose: () -> Unit) {
     val track = now.track ?: return
     val look = LocalMusicLook.current
     val position = rememberPosition(hands, track.id, everyMs = 250)
@@ -180,10 +209,16 @@ fun NowPlayingPage(now: NowPlaying, hands: PlayerHands, note: String? = null, on
             Text(clock((shownAt * duration).toLong()), fontSize = 12.sp, color = look.soft)
             Text(clock(duration), fontSize = 12.sp, color = look.soft)
         }
-        Row(modifier = Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 28.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+        Row(modifier = Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
             RoundButton(Icons.Filled.SkipPrevious, "Previous song", 56.dp, tag = "now-playing-previous", onClick = hands.previous)
             PlayPause(now, 76.dp, "now-playing", filled = true, onClick = hands.toggle)
             RoundButton(Icons.Filled.SkipNext, "Next song", 56.dp, tag = "now-playing-next", onClick = hands.next)
+        }
+        // What the queue does next (in a random order or not; again or not), and the queue itself.
+        Row(modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+            RoundButton(Icons.Filled.Shuffle, if (now.shuffled) "Shuffle is on" else "Shuffle is off", 48.dp, tag = "now-playing-shuffle", tint = if (now.shuffled) look.accent else look.soft, onClick = { hands.setShuffle(!now.shuffled) })
+            RoundButton(Icons.AutoMirrored.Filled.QueueMusic, "The queue", 48.dp, tag = "now-playing-queue", onClick = onQueue)
+            RoundButton(if (now.repeat == Repeat.One) Icons.Filled.RepeatOne else Icons.Filled.Repeat, repeatSays(now.repeat), 48.dp, tag = "now-playing-repeat", tint = if (now.repeat == Repeat.Off) look.soft else look.accent, onClick = hands.cycleRepeat)
         }
     }
 }
