@@ -84,10 +84,16 @@ class MusicService : MediaLibraryService() {
         // Sound is handed on as floats where the decoder gives them: a song of 24 bits keeps its bits (as 16-bit
         // samples, which is what the player hands on otherwise, it lost the lower eight). Measured on the S25 Ultra
         // 2026-12-15 (DecoderCheck.kt): both of its FLAC decoders give the same, right floats.
+        // After the levelling, in the order the sound goes: one song running into the next, then the equalizer
+        // (SoundPath.kt says why in that order).
         var gain: LevelSink? = null
+        var join: CrossfadeSink? = null
+        var eq: EqSink? = null
         val renderers = object : DefaultRenderersFactory(this) {
-            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
-                LevelSink(DefaultAudioSink.Builder(context).setEnableFloatOutput(enableFloatOutput).setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams).build()).also { gain = it }
+            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink {
+                val way = DefaultAudioSink.Builder(context).setEnableFloatOutput(enableFloatOutput).setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams).build()
+                return LevelSink(CrossfadeSink(EqSink(way).also { eq = it }).also { join = it }).also { gain = it }
+            }
         }.setEnableAudioFloatOutput(true)
         val player = ExoPlayer.Builder(this, renderers)
             // A song kept on the phone plays from its copy: the server is not asked, there or away.
@@ -199,17 +205,35 @@ class MusicService : MediaLibraryService() {
 
         // The song that plays is turned by its own figure, or by its album's beside another song of that
         // album: looked at when a song starts, when the queue around it changes, and when the setting does.
+        // The song AFTER it is looked at too: where songs run into each other its sound comes through the levelling
+        // some seconds before it is heard, and two songs that follow each other on their album are not faded.
         fun level() {
             val at = player.currentMediaItemIndex
             if (at !in 0 until player.mediaItemCount) return
+            val on = app.prefs.musicLevelling.value
             fun around(i: Int) = if (i in 0 until player.mediaItemCount) levelOf(player.getMediaItemAt(i)) else null
-            gain?.factor = gainFactor(gainFor(levelOf(player.getMediaItemAt(at)), around(at - 1), around(at + 1), on = app.prefs.musicLevelling.value))
+            fun turnedBy(i: Int) = gainFactor(gainFor(levelOf(player.getMediaItemAt(i)), around(i - 1), around(i + 1), on))
+            val own = turnedBy(at)
+            gain?.factor = own
+            // What plays when this song ends by itself: the same song once more (repeat-one), or the next of the queue.
+            val after = if (player.repeatMode == Player.REPEAT_MODE_ONE) at else player.nextMediaItemIndex
+            gain?.nextFactor = if (after in 0 until player.mediaItemCount) turnedBy(after) else own
+            join?.fadeNext = after == at || !followsOnAlbum(levelOf(player.getMediaItemAt(at)), around(after))
         }
         player.addListener(object : Player.Listener {
-            override fun onMediaItemTransition(item: MediaItem?, reason: Int) = level()
+            override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+                gain?.arrived()
+                level()
+            }
             override fun onTimelineChanged(timeline: Timeline, reason: Int) = level()
+            override fun onRepeatModeChanged(repeatMode: Int) = level()
         })
-        levelling = app.scope.launch { app.prefs.musicLevelling.collect { level() } }
+        levelling = app.scope.launch {
+            launch { app.prefs.musicLevelling.collect { level() } }
+            // How long songs run into each other, and the equalizer: each is taken up by its step at the next sound that comes.
+            launch { app.prefs.musicCrossfadeMs.collect { join?.fadeMs = it.coerceIn(0, CROSSFADE_MAX_MS) } }
+            launch { app.prefs.musicEq.collect { eq?.setting = eqFromText(it) } }
+        }
 
         player.addListener(object : Player.Listener {
             // Another song, or the same one once more (a round of repeat-one): a play of its own.

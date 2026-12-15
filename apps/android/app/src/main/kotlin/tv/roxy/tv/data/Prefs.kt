@@ -244,6 +244,36 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         write { it[KEY_MUSIC_HOME_HIDDEN] = hidden }
     }
 
+    /** The equalizer's setting as it is kept (music/Eq.kt reads it); empty: none was made. The device's own, as on the web. */
+    val musicEq: StateFlow<String> get() = _musicEq
+    private val _musicEq: MutableStateFlow<String>
+
+    suspend fun setMusicEq(text: String) {
+        if (_musicEq.value == text) return
+        _musicEq.value = text
+        write { it[KEY_MUSIC_EQ] = text }
+    }
+
+    /** How long one song runs into the next, in ms; 0: not at all. */
+    val musicCrossfadeMs: StateFlow<Int> get() = _musicCrossfadeMs
+    private val _musicCrossfadeMs: MutableStateFlow<Int>
+
+    suspend fun setMusicCrossfadeMs(ms: Int) {
+        if (_musicCrossfadeMs.value == ms) return
+        _musicCrossfadeMs.value = ms
+        write { it[KEY_MUSIC_CROSSFADE] = ms }
+    }
+
+    /** Whether the sound comes in and goes out softly when the music is started and held (music/Fade.kt). */
+    val musicFade: StateFlow<Boolean> get() = _musicFade
+    private val _musicFade: MutableStateFlow<Boolean>
+
+    suspend fun setMusicFade(on: Boolean) {
+        if (_musicFade.value == on) return
+        _musicFade.value = on
+        write { it[KEY_MUSIC_FADE] = on }
+    }
+
     suspend fun setMusicLevelling(on: Boolean) {
         if (_musicLevelling.value == on) return
         _musicLevelling.value = on
@@ -298,6 +328,9 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         _hasMusic = MutableStateFlow(seed[KEY_HAS_MUSIC] ?: false)
         _musicLevelling = MutableStateFlow(seed[KEY_MUSIC_LEVELLING] ?: true)
         _musicHomeHidden = MutableStateFlow(seed[KEY_MUSIC_HOME_HIDDEN] ?: emptySet())
+        _musicEq = MutableStateFlow(seed[KEY_MUSIC_EQ] ?: "")
+        _musicCrossfadeMs = MutableStateFlow(seed[KEY_MUSIC_CROSSFADE] ?: 0)
+        _musicFade = MutableStateFlow(seed[KEY_MUSIC_FADE] ?: true)
         _serverPins = MutableStateFlow(seed.toPins())
         scope.launch {
             ds.data.collect { p ->
@@ -310,6 +343,9 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
                 _hasMusic.value = p[KEY_HAS_MUSIC] ?: false
                 _musicLevelling.value = p[KEY_MUSIC_LEVELLING] ?: true
                 _musicHomeHidden.value = p[KEY_MUSIC_HOME_HIDDEN] ?: emptySet()
+                _musicEq.value = p[KEY_MUSIC_EQ] ?: ""
+                _musicCrossfadeMs.value = p[KEY_MUSIC_CROSSFADE] ?: 0
+                _musicFade.value = p[KEY_MUSIC_FADE] ?: true
                 _serverPins.value = p.toPins()
             }
         }
@@ -599,6 +635,9 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         val KEY_HAS_MUSIC = booleanPreferencesKey("server_has_music")
         val KEY_MUSIC_LEVELLING = booleanPreferencesKey("music_levelling")
         val KEY_MUSIC_HOME_HIDDEN = androidx.datastore.preferences.core.stringSetPreferencesKey("music_home_hidden")
+        val KEY_MUSIC_EQ = stringPreferencesKey("music_eq")
+        val KEY_MUSIC_CROSSFADE = intPreferencesKey("music_crossfade_ms")
+        val KEY_MUSIC_FADE = booleanPreferencesKey("music_fade")
         val KEY_SERVER_PINS = stringSetPreferencesKey("server_pins")
         const val PIN_SEP = "\u001f"
         const val MAX_PINS = 8
