@@ -19,7 +19,8 @@ import java.io.IOException
 /**
  * What the music's player tells the server (docs/api/music.md): a listen once half a song
  * or four minutes of it was heard, kept until the server has it; and what plays now, as
- * it happens and in the order it happened.
+ * it happens and in the order it happened. The rules are the web player's
+ * (apps/web/src/music: player.test.ts, presence.test.ts), kept the same here.
  */
 class ReportsTest {
     @get:Rule val folder = TemporaryFolder()
@@ -40,61 +41,179 @@ class ReportsTest {
         assertFalse(listenDue(3_600_000, 0))
     }
 
+    // ---- how much of a song was heard
+
+    @Test fun whatWasHeardIsTheStretchesOfTheSongThatSoundedEachCountedOnce() {
+        val heard = Heard()
+        assertEquals(0L, heard.total())
+        heard.open(0)
+        assertEquals("a stretch still sounding counts up to where the sound is", 7_000L, heard.total(7_000))
+        assertEquals("and is not there for who does not know where that is", 0L, heard.total())
+        heard.close(10_000)
+        assertEquals(10_000L, heard.total())
+        // Dragged on to 1:00: the fifty seconds between were not heard.
+        heard.open(60_000)
+        heard.close(70_000)
+        assertEquals(20_000L, heard.total())
+        // Dragged back to 0:05 and played to 0:20: five of those seconds were heard already.
+        heard.open(5_000)
+        assertEquals(25_000L, heard.total(15_000))
+        heard.close(20_000)
+        assertEquals(30_000L, heard.total())
+        // A stretch that joins two others makes them one.
+        heard.open(15_000)
+        heard.close(65_000)
+        assertEquals(70_000L, heard.total())
+    }
+
+    @Test fun aStretchThatWentNowhereOrWasNeverOpenedIsNothingHeard() {
+        val heard = Heard()
+        heard.close(50_000)
+        heard.open(30_000)
+        heard.open(90_000) // sounding already: it began where it began
+        heard.close(30_000)
+        assertEquals(0L, heard.total())
+        heard.open(30_000)
+        heard.close(20_000) // the place went backwards: nothing was heard
+        assertEquals(0L, heard.total(99_000))
+    }
+
     // ---- the reports of one player
 
     private val said = ArrayList<String>()
     private var flushes = 0
     private var clock = 1_000_000L
     private var profile: String? = "p-1"
-    private val log by lazy { ListenLog(file()) }
+    private val log by lazy { ListenLog(file()) { clock } }
     private val reports by lazy {
         PlayReports(scope, log, profile = { profile }, sendListens = { flushes++ }, sendPlaying = { id, state, at, name, seq -> said += "$seq $state ${id ?: "-"} $at $name" }, now = { clock }, name = "phone-test")
     }
 
+    /** The song sounds from [from] to [to], asked about every second as the player does. */
+    private fun plays(from: Long, to: Long, length: Long = 200_000) {
+        var at = from
+        while (at < to) {
+            at += 1_000
+            clock += 1_000
+            reports.tick(at, length)
+        }
+    }
+
+    private fun listens() = log.all().map { it.trackId }
+
     @Test fun aListenIsWrittenDownOnceHalfTheSongWasHeardAndOnlyOnce() {
-        reports.started("t1", 0, nowPlaying = true)
-        repeat(99) { reports.heard(1_000, it * 1_000L, 200_000) }
+        reports.started("t1", 0, sounding = true, meant = true)
+        plays(0, 99_000)
         assertEquals("not yet", emptyList<Listen>(), log.all())
-        clock = 1_099_000
-        reports.heard(1_000, 99_000, 200_000)
-        assertEquals("with the moment it counted and the profile that listened", listOf(Listen("t1", 1_099_000, "p-1")), log.all())
+        plays(99_000, 100_000)
+        assertEquals("with the moment it counted and the profile that listened", listOf(Listen("t1", 1_100_000, "p-1")), log.all())
         assertEquals("and the app is asked to send it", 1, flushes)
-        repeat(100) { reports.heard(1_000, 100_000, 200_000) }
+        plays(100_000, 200_000)
         assertEquals("the rest of the song counts nothing more", 1, log.all().size)
     }
 
     @Test fun timeSkippedOverIsNotHeard() {
-        reports.started("t1", 0, nowPlaying = true)
-        repeat(10) { reports.heard(1_000, 0, 200_000) }
-        // Dragged to near the end: the song stands at 3:10, ten seconds of it were heard.
-        repeat(5) { reports.heard(1_000, 190_000, 200_000) }
-        assertEquals(emptyList<Listen>(), log.all())
+        reports.started("t1", 0, sounding = true, meant = true)
+        plays(0, 10_000)
+        // Dragged to near the end: the song stands at 3:15 when it ends, fifteen seconds of it were heard.
+        reports.moved(10_000, 190_000)
+        plays(190_000, 195_000)
+        assertEquals(emptyList<String>(), listens())
+    }
+
+    @Test fun aPartPlayedAgainIsHeardOnce() {
+        reports.started("t1", 0, sounding = true, meant = true)
+        plays(0, 60_000)
+        // The first minute, twice: two minutes by the clock, one minute of the song.
+        reports.moved(60_000, 0)
+        plays(0, 60_000)
+        assertEquals("a minute of a song of 3:20 is not half of it", emptyList<String>(), listens())
+        plays(60_000, 100_000)
+        assertEquals(listOf("t1"), listens())
+    }
+
+    @Test fun timeSpentWaitingForTheSongIsNotHeard() {
+        reports.started("t1", 0, sounding = false, meant = true) // being fetched
+        repeat(300) { clock += 1_000; reports.tick(0, 200_000) }
+        // It sounds for a while, stalls on the network for five minutes, and goes on.
+        reports.state(sounding = true, meant = true, positionMs = 0)
+        plays(0, 40_000)
+        reports.state(sounding = false, meant = true, positionMs = 40_000)
+        repeat(300) { clock += 1_000; reports.tick(40_000, 200_000) }
+        assertEquals(emptyList<String>(), listens())
+        reports.state(sounding = true, meant = true, positionMs = 40_000)
+        plays(40_000, 100_000)
+        assertEquals(listOf("t1"), listens())
+    }
+
+    @Test fun whatDidNotSoundWasNotHeardWhereverTheSongStandsWhenItGoesOn() {
+        reports.started("t1", 0, sounding = true, meant = true)
+        plays(0, 40_000)
+        // The sound stops at 0:40 and comes back at 2:00, with no word of a drag between.
+        reports.state(sounding = false, meant = true, positionMs = 40_000)
+        reports.state(sounding = true, meant = true, positionMs = 120_000)
+        plays(120_000, 150_000)
+        assertEquals("seventy seconds sounded, not two and a half minutes", emptyList<String>(), listens())
+        plays(150_000, 180_000)
+        assertEquals(listOf("t1"), listens())
     }
 
     @Test fun theSameSongOnceMoreIsAListenOfItsOwnAndASongLeftEarlyIsNone() {
-        reports.started("t1", 0, nowPlaying = true)
-        repeat(100) { reports.heard(1_000, 0, 200_000) }
-        clock += 500_000
-        reports.started("t1", 0, nowPlaying = true) // on repeat
-        repeat(100) { reports.heard(1_000, 0, 200_000) }
-        reports.started("t2", 0, nowPlaying = true)
-        repeat(30) { reports.heard(1_000, 0, 200_000) } // skipped after half a minute
-        reports.started("t3", 0, nowPlaying = true)
-        assertEquals(listOf("t1" to 1_000_000L, "t1" to 1_500_000L), log.all().map { it.trackId to it.at })
+        reports.started("t1", 0, sounding = true, meant = true)
+        plays(0, 200_000)
+        reports.started("t1", 0, sounding = true, meant = true) // on repeat: another round
+        plays(0, 200_000)
+        reports.started("t2", 0, sounding = true, meant = true)
+        plays(0, 30_000) // skipped after half a minute
+        reports.started("t3", 0, sounding = true, meant = true)
+        assertEquals(listOf("t1" to 1_100_000L, "t1" to 1_300_000L), log.all().map { it.trackId to it.at })
+    }
+
+    @Test fun aSongBegunAgainByPreviousIsAPlayOfItsOwnAndOneOnlyDraggedBackIsNot() {
+        reports.started("t1", 0, sounding = true, meant = true)
+        plays(0, 150_000)
+        // Dragged back to the start: still the play that was counted.
+        reports.moved(150_000, 0)
+        plays(0, 150_000)
+        assertEquals(listOf("t1"), listens())
+        // Previous, this far in: the song from its start, to be heard and counted again.
+        reports.restarted()
+        reports.moved(150_000, 0)
+        plays(0, 99_000)
+        assertEquals("what was heard before the press does not count towards the new play", listOf("t1"), listens())
+        plays(99_000, 100_000)
+        assertEquals(listOf("t1", "t1"), listens())
+    }
+
+    @Test fun theLastSongPlayedAgainAfterTheQueueEndedIsAPlayOfItsOwn() {
+        reports.started("t1", 0, sounding = true, meant = true)
+        plays(0, 200_000)
+        reports.state(sounding = false, meant = false, positionMs = 200_000)
+        reports.ended(200_000)
+        // Play pressed: the player goes back to the song's start and plays it.
+        reports.moved(200_000, 0)
+        reports.state(sounding = true, meant = true, positionMs = 0)
+        plays(0, 100_000)
+        assertEquals("however often the last song of a queue was heard again, it was one listen", listOf("t1", "t1"), listens())
     }
 
     @Test fun nothingIsHeardWithNoSongInThePlayer() {
-        reports.heard(300_000, 0, 200_000)
+        reports.tick(300_000, 200_000)
+        reports.moved(0, 100_000)
+        reports.state(sounding = true, meant = true, positionMs = 0)
+        reports.restarted()
         assertEquals(emptyList<Listen>(), log.all())
         assertEquals(emptyList<String>(), said)
     }
 
+    // ---- what plays now
+
     @Test fun whatPlaysIsSaidWhenItStartsPausesGoesOnAndEnds() {
-        reports.started("t1", 0, nowPlaying = true)
-        reports.playing(false, 42_000)
-        reports.playing(false, 42_000) // said once
-        reports.playing(true, 42_000)
-        reports.started("t2", 0, nowPlaying = true)
+        reports.started("t1", 0, sounding = true, meant = true)
+        reports.state(sounding = false, meant = false, positionMs = 42_000)
+        reports.state(sounding = false, meant = false, positionMs = 42_000) // said once
+        reports.state(sounding = true, meant = true, positionMs = 42_000)
+        reports.started("t2", 0, sounding = true, meant = true)
         reports.stopped()
         reports.stopped() // said once
         assertEquals(
@@ -104,65 +223,150 @@ class ReportsTest {
     }
 
     @Test fun whileASongPlaysTheServerIsToldEveryFifteenSeconds() {
-        reports.started("t1", 0, nowPlaying = true)
-        repeat(14) { reports.heard(1_000, (it + 1) * 1_000L, 600_000) }
+        reports.started("t1", 0, sounding = true, meant = true)
+        plays(0, 14_000, length = 600_000)
         assertEquals("not before", 1, said.size)
-        reports.heard(1_000, 15_000, 600_000)
+        plays(14_000, 15_000, length = 600_000)
         assertEquals("2 playing t1 15000 phone-test", said.last())
-        repeat(15) { reports.heard(1_000, 16_000L + it * 1_000, 600_000) }
+        plays(15_000, 30_000, length = 600_000)
         assertEquals(listOf(1L, 2L, 3L), said.map { it.substringBefore(' ').toLong() })
+        // Paused, nothing is said however long it stays so.
+        reports.state(sounding = false, meant = false, positionMs = 30_000)
+        repeat(100) { clock += 1_000; reports.tick(30_000, 600_000) }
+        assertEquals(4, said.size)
     }
 
-    @Test fun aSongThatStartsPausedIsSaidPausedAndStoppingAnEmptyPlayerSaysNothing() {
+    @Test fun aSongThatIsStillBeingFetchedPlaysToTheServerItIsNotPausedAndThenPlaying() {
+        reports.started("t1", 0, sounding = false, meant = true)
+        reports.state(sounding = true, meant = true, positionMs = 0)
+        // The next song by a press: fetched for a moment, with no sound.
+        reports.started("t2", 0, sounding = false, meant = true)
+        reports.state(sounding = true, meant = true, positionMs = 0)
+        assertEquals(listOf("1 playing t1 0 phone-test", "2 playing t2 0 phone-test"), said)
+    }
+
+    @Test fun nothingIsSaidOfAQueueThatWasPutBackAndNotPlayed() {
         reports.stopped()
-        assertEquals(emptyList<String>(), said)
-        reports.started("t1", 30_000, nowPlaying = false) // a queue put back, not played yet
-        assertEquals(listOf("1 paused t1 30000 phone-test"), said)
+        reports.started("t1", 30_000, sounding = false, meant = false) // the kept queue, handed to the player
+        reports.state(sounding = false, meant = false, positionMs = 30_000)
+        repeat(60) { clock += 1_000; reports.tick(30_000, 200_000) }
+        reports.stopped()
+        assertEquals("nobody is listening: no paused session on the owner's page, and nothing to call stopped", emptyList<String>(), said)
+        // Played now: it is a session from here on, and a pause is said.
+        reports.started("t1", 30_000, sounding = false, meant = false)
+        reports.state(sounding = true, meant = true, positionMs = 30_000)
+        reports.state(sounding = false, meant = false, positionMs = 31_000)
+        assertEquals(listOf("1 playing t1 30000 phone-test", "2 paused t1 31000 phone-test"), said)
+    }
+
+    @Test fun theEndOfTheQueueIsPausedNotStopped() {
+        reports.started("t1", 0, sounding = true, meant = true)
+        reports.state(sounding = false, meant = false, positionMs = 200_000)
+        reports.ended(200_000)
+        assertEquals("2 paused t1 200000 phone-test", said.last())
     }
 
     // ---- the listens that wait
 
     @Test fun listensWaitInAFileAcrossAStartOfTheApp() {
-        ListenLog(file()).apply { add(Listen("t1", 1, "p")); add(Listen("t2", 2, null)) }
-        assertEquals(listOf(Listen("t1", 1, "p"), Listen("t2", 2, null)), ListenLog(file()).all())
-        ListenLog(file()).remove(Listen("t1", 1, "p"))
-        assertEquals(listOf(Listen("t2", 2, null)), ListenLog(file()).all())
+        ListenLog(file()).apply { add(Listen("t1", clock, "p")); add(Listen("t2", clock + 1, null)) }
+        assertEquals(listOf(Listen("t1", clock, "p"), Listen("t2", clock + 1, null)), ListenLog(file()) { clock }.all())
+        ListenLog(file()).remove(Listen("t1", clock, "p"))
+        assertEquals(listOf(Listen("t2", clock + 1, null)), ListenLog(file()) { clock }.all())
     }
 
-    @Test fun aFileThatCannotBeReadIsNoListensAndTheOldestGoPastTheMost() {
+    @Test fun aFileThatCannotBeReadIsNoListens() {
         file().writeText("""[{"trackId":"t1","at":""")
         assertEquals(emptyList<Listen>(), ListenLog(file()).all())
-        val small = ListenLog(file(), most = 3)
-        (1..5).forEach { small.add(Listen("t$it", it.toLong())) }
-        assertEquals(listOf("t3", "t4", "t5"), ListenLog(file()).all().map { it.trackId })
     }
 
-    private fun send(vararg answers: Pair<String, Throwable?>): Pair<Int, List<String>> {
-        val waiting = ListenLog(file())
+    @Test fun aProfileKeepsItsNewestListensAndAnotherProfilesAreNotLetGoForThem() {
+        val waiting = ListenLog(file()) { clock }
+        waiting.add(Listen("theirs", clock, "p-2"))
+        (1..LISTENS_A_PROFILE + 5).forEach { waiting.add(Listen("t$it", clock + it, "p-1")) }
+        val kept = ListenLog(file()) { clock }.all()
+        assertEquals(LISTENS_A_PROFILE + 1, kept.size)
+        assertEquals("the oldest of the profile that has too many went", "t6", kept.first { it.profileId == "p-1" }.trackId)
+        assertTrue("the other profile's one listen is still there", kept.any { it.trackId == "theirs" })
+    }
+
+    @Test fun aListenOlderThanThirtyDaysIsNotSentAnyMore() {
+        ListenLog(file()).apply { add(Listen("old", clock - LISTEN_KEPT_MS - 1)); add(Listen("new", clock - LISTEN_KEPT_MS)) }
+        assertEquals(listOf("new"), ListenLog(file()) { clock }.all().map { it.trackId })
+    }
+
+    @Test fun whenNobodyIsSignedInAnyMoreNothingWaits() {
+        val waiting = ListenLog(file()) { clock }
+        waiting.add(Listen("t1", clock, "p-1"))
+        waiting.clear()
+        assertEquals(emptyList<Listen>(), waiting.all())
+        assertEquals("nor after the next start", emptyList<Listen>(), ListenLog(file()) { clock }.all())
+    }
+
+    private fun waiting(vararg ids: String) = ListenLog(file()) { clock }.apply { ids.forEachIndexed { i, id -> add(Listen(id, clock + i)) } }
+
+    /** One sending of what waits (in [log], or in the file as another start of the app finds it); the server answers as [answers] say, and takes every other listen. */
+    private fun send(vararg answers: Pair<String, Throwable?>, log: ListenLog = ListenLog(file()) { clock }): Pair<Int, List<String>> {
         val plan = answers.toMap()
         val asked = ArrayList<String>()
-        val sent = runBlocking { sendListens(waiting) { asked += it.trackId; plan[it.trackId]?.let { e -> throw e } } }
+        val sent = runBlocking { sendListens(log) { asked += it.trackId; plan[it.trackId]?.let { e -> throw e } } }
         return sent to asked
     }
 
+    private fun kept() = ListenLog(file()) { clock }.all().map { it.trackId }
+
     @Test fun theWaitingListensGoOutOldestFirstAndThoseTheServerTookAreForgotten() {
-        ListenLog(file()).apply { add(Listen("t1", 1)); add(Listen("t2", 2)); add(Listen("t3", 3)) }
+        waiting("t1", "t2", "t3")
         assertEquals(3 to listOf("t1", "t2", "t3"), send())
-        assertEquals(emptyList<Listen>(), ListenLog(file()).all())
+        assertEquals(emptyList<String>(), kept())
     }
 
     @Test fun aServerThatIsAwayKeepsTheListenAndThoseBehindItInTheirOrder() {
-        ListenLog(file()).apply { add(Listen("t1", 1)); add(Listen("t2", 2)); add(Listen("t3", 3)) }
-        assertEquals("it stops at the first that has to wait", 1 to listOf("t1", "t2"), send("t2" to IOException("no route")))
-        assertEquals(listOf("t2", "t3"), ListenLog(file()).all().map { it.trackId })
-        assertEquals("a server that fails is the same", 0 to listOf("t2"), send("t2" to ApiException(503, "busy")))
-        assertEquals("and so is a sign-in it did not take just now", 0 to listOf("t2"), send("t2" to ApiException(401, "Not signed in.")))
-        assertEquals(listOf("t2", "t3"), ListenLog(file()).all().map { it.trackId })
+        waiting("t1", "t2", "t3")
+        assertEquals("nothing more is asked once the server did not answer", 1 to listOf("t1", "t2"), send("t2" to IOException("no route")))
+        assertEquals(listOf("t2", "t3"), kept())
+        assertEquals("a sign-in it did not take just now is the same", 0 to listOf("t2"), send("t2" to ApiException(401, "Not signed in.")))
+        assertEquals("and too many requests", 0 to listOf("t2"), send("t2" to ApiException(429, "slow down")))
+        assertEquals("and an app the server calls too old", 0 to listOf("t2"), send("t2" to ApiException(426, "update")))
+        assertEquals(listOf("t2", "t3"), kept())
     }
 
     @Test fun aListenTheServerWillNotHaveIsLetGoAndTheRestGoOn() {
-        ListenLog(file()).apply { add(Listen("gone", 1)); add(Listen("t2", 2)) }
-        assertEquals("the song is no longer there: asking again changes nothing", 1 to listOf("gone", "t2"), send("gone" to ApiException(404, "No such song.")))
-        assertEquals(emptyList<Listen>(), ListenLog(file()).all())
+        waiting("gone", "theirs", "t3")
+        assertEquals(
+            "the song is no longer there, the profile it was for is no more: asking again changes nothing",
+            1 to listOf("gone", "theirs", "t3"), send("gone" to ApiException(404, "No such song."), "theirs" to ApiException(409, "That profile no longer exists.")),
+        )
+        assertEquals(emptyList<String>(), kept())
+    }
+
+    @Test fun oneListenTheServerFailsOnDoesNotHoldTheOthersUp() {
+        waiting("bad", "t2", "t3")
+        assertEquals("sent first at every pass, it kept every later listen waiting behind it", 2 to listOf("bad", "t2", "t3"), send("bad" to ApiException(500, "oops")))
+        assertEquals("it is kept, to be tried again", listOf("bad"), kept())
+    }
+
+    @Test fun aListenTheServerKeepsFailingOnIsGivenUpButOnlyWhileItTakesOthers() {
+        val log = waiting("bad")
+        // The server fails on everything (its database is locked for a while): it is the server, and nothing is given up.
+        repeat(LISTEN_TRIES * 2) { send("bad" to ApiException(503, "busy"), log = log) }
+        assertEquals(listOf("bad"), kept())
+        // It takes the others and fails on this one: that is the listen's doing.
+        repeat(LISTEN_TRIES - 1) { n ->
+            log.add(Listen("ok$n", clock + 100 + n))
+            send("bad" to ApiException(500, "oops"), log = log)
+            assertEquals("still tried after ${n + 1}", listOf("bad"), kept())
+        }
+        log.add(Listen("last", clock + 999))
+        send("bad" to ApiException(500, "oops"), log = log)
+        assertEquals("let go after $LISTEN_TRIES such passes", emptyList<String>(), kept())
+    }
+
+    @Test fun aListenCountedWhileTheOthersAreSentGoesOutInTheSamePass() {
+        val log = waiting("t1")
+        val asked = ArrayList<String>()
+        runBlocking { sendListens(log) { asked += it.trackId; if (it.trackId == "t1") log.add(Listen("t2", clock + 50)) } }
+        assertEquals(listOf("t1", "t2"), asked)
+        assertEquals(emptyList<Listen>(), log.all())
     }
 }

@@ -59,6 +59,8 @@ fun songItem(t: MusicTrack, baseUrl: String, artUrl: String?): MediaItem =
                 .setArtist(t.artist)
                 .setAlbumTitle(t.album)
                 .setArtworkUri(artUrl?.let(Uri::parse))
+                // The library's word on the song's length, for as long as the player has none of its own.
+                .setDurationMs((t.measuredMs ?: t.durationMs).takeIf { it > 0 })
                 .setIsPlayable(true)
                 .build(),
         )
@@ -72,8 +74,8 @@ fun Repeat.asPlayerMode(): Int = when (this) {
 }
 
 /**
- * Previous pressed this far into a song starts the song over; sooner, it goes to the song
- * before.
+ * Previous pressed further into a song than this starts the song over; sooner, it goes to
+ * the song before (MusicService.previousStartsOver).
  */
 const val RESTART_AFTER_MS = 3_000L
 
@@ -205,17 +207,25 @@ class MusicPlayer(
 
     fun pause() { controller?.pause() }
 
-    /** The next song (a press always moves on, also on repeat-one), around the end when the queue repeats. */
+    /**
+     * The next song (a press always moves on, also on repeat-one), around the end when the
+     * queue repeats. A paused player stays paused on it.
+     */
     fun next() {
         val to = _queue.value.nextIndex(repeat, auto = false) ?: return
-        jump(to)
+        withController { c ->
+            if (to !in 0 until c.mediaItemCount) return@withController
+            c.seekTo(to, 0L)
+            if (c.playbackState == Player.STATE_IDLE) c.prepare()
+        }
     }
 
-    /** Back to the song's start once it is [RESTART_AFTER_MS] in; sooner, to the song before (around to the end when the queue repeats). */
-    fun previous() = withController { c ->
-        val before = _queue.value.previousIndex(repeat)
-        if (c.currentPosition > RESTART_AFTER_MS || before == null) c.seekTo(0L) else c.seekTo(before, 0L)
-    }
+    /**
+     * The song before; or, further into a song than [RESTART_AFTER_MS] (or with no song
+     * before it), this one from its start. The player's own rule (the session's player
+     * does it, so the notification's button and a headset's do the same).
+     */
+    fun previous() = withController { it.seekToPrevious() }
 
     /** Plays the queue's song at [index] from its start. */
     fun jump(index: Int) = withController { c ->
