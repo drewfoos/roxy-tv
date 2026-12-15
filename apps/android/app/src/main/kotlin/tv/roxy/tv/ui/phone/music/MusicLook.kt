@@ -25,9 +25,13 @@ import tv.roxy.tv.ui.theme.RoxyColors
 
 /**
  * The music side's colours. Every one of them is made from a single colour, the [seed]:
- * the cover of what plays (of the album, the artist, the playlist a page is about), and
- * Roxy's blue while nothing plays. The whole side takes it, pages and cards and the bar
- * alike, so the place looks like the music in it. The shows' side keeps its flat black.
+ * the cover of what plays (of the album, the artist, the playlist a page is about). The
+ * whole side takes it, pages and cards and the bar alike, so the place looks like the
+ * music in it. While nothing plays there is no cover to take a colour from, and the side
+ * wears the app's OWN colours ([own]): the shows' black page, their grey bar, Roxy's
+ * blue. So the hat changes what is on the page and not the colour of the app. (It was a
+ * look made from Roxy's blue as from a cover: a navy page and blue-grey cards, which no
+ * other page of the app has.)
  *
  * How each surface is made from the colour was read in the source of the player whose
  * look the side follows (Namida; its measurements and rules, never its code: the figures
@@ -40,30 +44,43 @@ import tv.roxy.tv.ui.theme.RoxyColors
  * read on), and a cover that is nearly black or white still gives a fill that can be seen.
  */
 @Immutable
-class MusicLook(val seed: Color) {
+class MusicLook(
+    val seed: Color,
+    /**
+     * How much of the app's own colours is in the look: all of it while nothing plays (the
+     * seed is then Roxy's blue, which stands for "no cover"), none under a cover's colour,
+     * and something between only while one fades into the other.
+     */
+    val own: Float = if (seed == RoxyColors.accent) 1f else 0f,
+) {
     /** The colour itself, fit to write on in white: the play button, the row of what plays. */
     val fill: Color = Color(CoverColour.forWords(seed.toArgb()))
 
-    /** The page: nearly black, with the colour's hue. */
-    val page: Color = CoverColour.hsl(seed.toArgb()).let { (h, s, _) -> Color(CoverColour.fromHsl(h, minOf(s * 0.35f, 0.22f), 0.10f)) }
+    private val tintedPage: Color = CoverColour.hsl(seed.toArgb()).let { (h, s, _) -> Color(CoverColour.fromHsl(h, minOf(s * 0.35f, 0.22f), 0.10f)) }
+
+    /** The page: nearly black, with the colour's hue; the shows' own black while nothing plays. */
+    val page: Color = rest(tintedPage, RoxyColors.background)
 
     /** A card on the page: an album's, a chip, a badge. */
-    val card: Color = over(0.112f, 0xFF232323.toInt())
+    val card: Color = rest(over(0.112f, 0xFF232323.toInt()), RoxyColors.surface)
 
     /** A row of a list (a song): a little more of the colour, and the page showing through. */
-    val row: Color = Color(CoverColour.blend(CoverColour.blend(fill.toArgb(), 0.144f, 0xFF232323.toInt()), 0.9f, page.toArgb()))
+    val row: Color = rest(Color(CoverColour.blend(CoverColour.blend(fill.toArgb(), 0.144f, 0xFF232323.toInt()), 0.9f, tintedPage.toArgb())), RoxyColors.surface)
 
     /** A card on a card, a cover that has no picture, a field to type in. */
-    val cardHigh: Color = over(0.128f, 0xFF2B2B2B.toInt())
+    val cardHigh: Color = rest(over(0.128f, 0xFF2B2B2B.toInt()), RoxyColors.surfaceHigh)
+
+    /** The bar at the screen's foot: a card of the colour; the shows' own grey while nothing plays, so the bar does not change when the side does. */
+    val bar: Color = rest(over(0.112f, 0xFF232323.toInt()), tv.roxy.tv.ui.phone.NavBarGrey)
 
     /** The mark of what is chosen: the bar's current tab, a chip that is on. */
-    val pill: Color = over(0.40f, 0xFF2A2A2A.toInt())
+    val pill: Color = rest(over(0.40f, 0xFF2A2A2A.toInt()), RoxyColors.accent.copy(alpha = 0.22f).compositeOver(tv.roxy.tv.ui.phone.NavBarGrey))
 
     /** What rises over a page: a menu, a window that asks. */
-    val sheet: Color = over(0.064f, 0xFF0C0C0C.toInt())
+    val sheet: Color = rest(over(0.064f, 0xFF0C0C0C.toInt()), RoxyColors.surface)
 
-    /** What stands out on a dark surface: a link, the icon of the tab the app is on, the played part of a line. A pale tone of the colour. */
-    val accent: Color = tone(seed, strength = 1f, light = 1f, strongest = 0.50f)
+    /** What stands out on a dark surface: a link, the icon of the tab the app is on, the played part of a line. A pale tone of the colour; Roxy's blue itself while nothing plays. */
+    val accent: Color = rest(tone(seed, strength = 1f, light = 1f, strongest = 0.50f), RoxyColors.accent)
 
     /** Words and icons on something filled with [accent]. */
     val onAccent: Color = tone(seed, strength = 0.60f, light = 0.10f)
@@ -101,8 +118,11 @@ class MusicLook(val seed: Color) {
 
     private fun over(alpha: Float, base: Int): Color = Color(CoverColour.blend(fill.toArgb(), alpha, base))
 
-    override fun equals(other: Any?): Boolean = other is MusicLook && other.seed == seed
-    override fun hashCode(): Int = seed.hashCode()
+    /** [tinted] under a cover's colour, [ours] while nothing plays, and the one fading into the other between. */
+    private fun rest(tinted: Color, ours: Color): Color = if (own <= 0f) tinted else if (own >= 1f) ours else androidx.compose.ui.graphics.lerp(tinted, ours, own)
+
+    override fun equals(other: Any?): Boolean = other is MusicLook && other.seed == seed && other.own == own
+    override fun hashCode(): Int = seed.hashCode() * 31 + own.hashCode()
 
     companion object {
         /** The look while nothing plays. */
@@ -162,7 +182,9 @@ object MusicType {
 @Composable
 fun MusicColors(seed: Color = LocalMusicSeed.current, content: @Composable () -> Unit) {
     val shown by animateColorAsState(seed, tween(LOOK_CHANGES_MS), label = "music colour")
-    val look = remember(shown) { MusicLook(shown) }
+    // The app's own colours while nothing plays, a cover's while something does; one fades into the other with the colour.
+    val own by androidx.compose.animation.core.animateFloatAsState(if (seed == RoxyColors.accent) 1f else 0f, tween(LOOK_CHANGES_MS), label = "music colour own")
+    val look = remember(shown, own) { MusicLook(shown, own) }
     // Every word of the side is written in the side's own typeface, where the build has it (MusicFont.kt).
     val font = musicFont(LocalContext.current)
     val words = LocalTextStyle.current

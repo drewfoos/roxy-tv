@@ -223,7 +223,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     var musicGoTo by remember { mutableStateOf<Any?>(null) }
     val menus = remember(music) {
         val go = tv.roxy.tv.ui.phone.music.MusicGo(album = { musicGoTo = Route.MusicAlbum(it) }, artist = { musicGoTo = Route.MusicArtist(it) })
-        tv.roxy.tv.ui.phone.music.MusicMenus(hands, sheet, names, toast, go, app.api.music, scope, kept = app.keptSongs)
+        tv.roxy.tv.ui.phone.music.MusicMenus(hands, sheet, names, toast, go, app.api.music, scope, kept = app.keptSongs, hearts = app.hearts)
     }
     // Which songs have their copy on the phone: rows mark them, and the way to their page shows while there are any.
     val keptIndex by app.keptSongs.index.collectAsStateWithLifecycle()
@@ -695,7 +695,7 @@ private fun UpdateBar(state: UpdateState, onInstall: () -> Unit, onDismiss: () -
     }
 }
 
-private val NavBarGrey = Color(0xFF23252B)
+internal val NavBarGrey = Color(0xFF23252B)
 
 internal enum class TabTap { Go, Stay, ReloadHome }
 
@@ -719,7 +719,7 @@ internal fun BottomBar(
 ) {
     Row(
         // Crunchyroll-style gray bar over the black page, so the tabs read at a glance; the accent stays Roxy blue.
-        modifier = modifier.fillMaxWidth().background(look?.card ?: NavBarGrey).navigationBarsPadding().height(BarHeight).then(androidx.compose.ui.Modifier.semantics { testTag = if (look != null) "bar-in-music-colours" else "bar-in-its-own-colours" }),
+        modifier = modifier.fillMaxWidth().background(look?.bar ?: NavBarGrey).navigationBarsPadding().height(BarHeight).then(androidx.compose.ui.Modifier.semantics { testTag = if (look != null) "bar-in-music-colours" else "bar-in-its-own-colours" }),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         tabs.forEach { tab ->

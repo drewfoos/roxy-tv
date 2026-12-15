@@ -68,11 +68,11 @@ class MusicHomeTest {
     @Test fun theCountsAndTheRowsFollow() {
         show(MusicHomeState.Ready(full))
         assertEquals("the page says what it is", 1, texts("Music"))
-        assertEquals("and what the library holds, under its name", 1, texts("816 songs  ·  300 artists  ·  57 albums"))
+        // No line of what the library holds under the name: the owner did not want figures at the head of the page.
+        assertEquals(0, compose.onAllNodes(androidx.compose.ui.test.hasText("816 song", substring = true)).fetchSemanticsNodes().size)
         val name = compose.onNodeWithText("Music").getUnclippedBoundsInRoot()
-        val counts = compose.onNodeWithText("816 songs  ·  300 artists  ·  57 albums").getUnclippedBoundsInRoot()
         val first = compose.onNodeWithText("Jump back in").getUnclippedBoundsInRoot()
-        assertTrue("name, counts, then the first row", name.bottom <= counts.top && counts.bottom <= first.top)
+        assertTrue("the name, then the first row", name.bottom <= first.top)
         for (row in listOf("Recently added", "Your playlists", "Explore your albums", "Top artists", "Most played")) assertEquals(row, 1, texts(row))
         assertEquals(1, texts("Late drives"))
         assertEquals("a playlist says how many songs it has", 1, texts("24 songs"))
@@ -95,7 +95,6 @@ class MusicHomeTest {
 
     @Test fun aRowWithNothingInItIsNotThere() {
         show(MusicHomeState.Ready(MusicHomeData(home = MusicHome(counts = MusicCounts(tracks = 3, albums = 1, artists = 1)))))
-        assertEquals("the counts are", 1, texts("3 songs  ·  1 artist  ·  1 album"))
         for (row in listOf("Jump back in", "Recently added", "Your playlists", "Explore your albums", "Top artists", "Most played")) assertEquals(row, 0, texts(row))
         compose.onAllNodes(hasTestTag("music-quick")).assertCountEquals(0)
     }

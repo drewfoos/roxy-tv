@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
 import tv.roxy.tv.RoxyApp
 import tv.roxy.tv.ui.components.RoxyImage
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -219,13 +220,24 @@ private fun Lines(songId: String, lyrics: Lyrics, positionMs: Long, now: () -> L
     LaunchedEffect(list) {
         list.interactionSource.interactions.collect { if (it is DragInteraction.Start) handsOffUntil = now() + LYRICS_HANDS_OFF_MS }
     }
-    // The line being sung is kept in the middle. (The list's own scroll, to the line: nothing else on the page moves.)
-    val half = with(LocalDensity.current) { 22.dp.toPx() }.toInt()
+    // The line being sung is kept in the MIDDLE of the box, whatever the box's height and the line's own (a line
+    // that wraps is taller). The list has half the box as its room above the first line and under the last, so the
+    // first line and the last can stand in the middle too; then a line is in the middle when its top is half its own
+    // height above it. (It was parked by a figure made for the old whole-page words: in the cover's place the line
+    // stood off the middle, and the first lines of a song stayed at the top.)
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    val middle = maxHeight / 2
+    val guess = with(LocalDensity.current) { (if (small) 39.dp else 45.dp).toPx() }.toInt()
     LaunchedEffect(lit) {
         if (lit < 0 || !lyricsFollow(now(), handsOffUntil)) return@LaunchedEffect
-        list.animateScrollToItem(lit, scrollOffset = -(list.layoutInfo.viewportSize.height / 2 - half).coerceAtLeast(0))
+        fun tall() = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == lit }?.size
+        val first = tall() ?: guess
+        list.animateScrollToItem(lit, scrollOffset = lineOffset(first))
+        // Not on screen when the scroll began, so its height was a guess: now it is known.
+        val real = tall() ?: return@LaunchedEffect
+        if (real != first) list.animateScrollToItem(lit, scrollOffset = lineOffset(real))
     }
-    LazyColumn(state = list, modifier = Modifier.fillMaxSize().testTag("lyrics-lines"), contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 40.dp)) {
+    LazyColumn(state = list, modifier = Modifier.fillMaxSize().testTag("lyrics-lines"), contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = middle, bottom = middle)) {
         items(lyrics.lines.size, key = { it }, contentType = { "line" }) { i ->
             val line = lyrics.lines[i]
             val on = i == lit
@@ -246,7 +258,11 @@ private fun Lines(songId: String, lyrics: Lyrics, positionMs: Long, now: () -> L
         // Not the song's own: said, with where they are from.
         if (lyrics.source == "online") item(key = "from") { From("Lyrics from lrclib.net") }
     }
+    }
 }
+
+/** How far past a line's top the list is scrolled for the line to stand in the middle, when the list's room above its first line is half the box: half the line's own height. */
+fun lineOffset(linePx: Int): Int = linePx / 2
 
 /** How strongly a line is written: the one being sung fully, its neighbours less the further they are from it; with no line sung yet, all alike. */
 fun lineStrength(line: Int, lit: Int): Float = when {

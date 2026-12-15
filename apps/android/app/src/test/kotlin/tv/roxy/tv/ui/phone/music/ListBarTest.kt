@@ -13,6 +13,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.longClick
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -164,10 +167,92 @@ class ListBarTest {
         with.value = true
         compose.waitForIdle()
         compose.onNodeWithText("Kite mix").assertExists()
+        // Its picture's place is square, as a cover is: nothing of the cover is cut off. And it is a large card beside a song's.
+        val picture = compose.onNodeWithTag("mix-cover", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertEquals("as high as it is wide", (picture.right - picture.left).value, (picture.bottom - picture.top).value, 0.6f)
+        assertTrue("large beside a song's card", (picture.right - picture.left) > SongCardWidth * 1.5f)
         compose.onNodeWithTag("mix-card").performClick()
         compose.waitForIdle()
         assertEquals(listOf("artist ar1"), asked)
         assertEquals(listOf("play r1 from 0"), did)
+        scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
+
+    @Test fun aLoneSongAmongTheAlbumsThatCameInIsACardOfTheirSize() {
+        val album = tv.roxy.tv.api.MusicAlbum(id = "al1", title = "An album", artist = "Kite")
+        val song = tv.roxy.tv.api.MusicTrack(id = "s1", title = "A single", artist = "Kite")
+        val data = MusicHomeData(home = tv.roxy.tv.api.MusicHome(
+            counts = tv.roxy.tv.api.MusicCounts(tracks = 3, albums = 1, artists = 1),
+            recentlyAdded = listOf(tv.roxy.tv.api.MusicEntry(album = album), tv.roxy.tv.api.MusicEntry(track = song)),
+        ))
+        compose.setContent { PhoneTheme { MusicHomeBody(MusicHomeState.Ready(data), bottomInset = 0.dp) } }
+        val a = compose.onNodeWithText("An album").getUnclippedBoundsInRoot()
+        val s = compose.onNodeWithText("A single").getUnclippedBoundsInRoot()
+        assertEquals("their names stand on one line across the row", a.top.value, s.top.value, 0.6f)
+        val card = compose.onNodeWithTag("added-song").getUnclippedBoundsInRoot()
+        assertEquals(AlbumCardWidth.value, (card.right - card.left).value, 0.6f)
+    }
+
+    @Test fun aSongsMenuAndHeartAreAThumbWide() {
+        var opened = 0
+        val hearts = tv.roxy.tv.music.Hearts(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined)) { _, _, _ -> }
+        compose.setContent {
+            PhoneTheme {
+                androidx.compose.runtime.CompositionLocalProvider(LocalHearts provides hearts) { TrackCard(tv.roxy.tv.api.MusicTrack(id = "a", title = "Song a", artist = "Kite"), onMore = { opened++ }) }
+            }
+        }
+        val row = compose.onNodeWithTag("song-more").getUnclippedBoundsInRoot()
+        assertEquals("what is pressed for the menu is the whole height of the row", SongRowHeight.value, (row.bottom - row.top).value, 0.6f)
+        assertEquals(44f, (row.right - row.left).value, 0.6f)
+        assertEquals("and it reaches the screen's edge", 412f, row.right.value, 0.6f)
+        val heart = compose.onNodeWithTag("heart").getUnclippedBoundsInRoot()
+        assertEquals(listOf(44f, 44f), listOf((heart.right - heart.left).value, (heart.bottom - heart.top).value))
+        compose.onNodeWithTag("song-more").performClick()
+        assertEquals(1, opened)
+    }
+
+    @Test fun aSongHeldDownBringsItsMenuAndTheMenuCanGiveItAHeart() {
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Unconfined)
+        val saved = ArrayList<String>()
+        val hearts = tv.roxy.tv.music.Hearts(scope) { kind, id, on -> saved += "$kind $id $on" }
+        val server = object : tv.roxy.tv.api.MusicActions {
+            override suspend fun playlists(): List<tv.roxy.tv.api.MusicPlaylist> = emptyList()
+            override suspend fun createPlaylist(name: String, trackIds: List<String>) = tv.roxy.tv.api.MusicPlaylist(id = "n", name = name)
+            override suspend fun addToPlaylist(id: String, trackIds: List<String>) = tv.roxy.tv.api.MusicPlaylist(id = id)
+            override suspend fun renamePlaylist(id: String, name: String) = tv.roxy.tv.api.MusicPlaylist(id = id, name = name)
+            override suspend fun deletePlaylist(id: String) = Unit
+            override suspend fun removeFromPlaylist(id: String, entryIds: List<Long>) = tv.roxy.tv.api.MusicPlaylist(id = id)
+            override suspend fun radio(of: tv.roxy.tv.api.RadioOf, limit: Int): List<tv.roxy.tv.api.MusicTrack> = emptyList()
+        }
+        val sheet = SheetHost()
+        val toast = ToastHost()
+        val menus = MusicMenus(PlayerHands(), sheet, NameHost(), toast, MusicGo(), server, scope, hearts = hearts)
+        val song = tv.roxy.tv.api.MusicTrack(id = "a", title = "Song a", artist = "Kite")
+        var pressed = 0
+        compose.setContent {
+            PhoneTheme {
+                androidx.compose.runtime.CompositionLocalProvider(LocalMenus provides menus, LocalHearts provides hearts) {
+                    androidx.compose.foundation.layout.Column {
+                        TrackCard(song, onMore = { sheet.show(menus.song(song)) }, onClick = { pressed++ })
+                        SongCard(song.copy(id = "b", title = "Song b"), onClick = { pressed++ })
+                    }
+                }
+            }
+        }
+        // A row held down: its menu, and not a press.
+        compose.onNodeWithText("Song a").performTouchInput { longClick() }
+        assertEquals(listOf<Any?>("Song a", 0), listOf(sheet.ask?.title, pressed))
+        // The menu can give the song a heart, and says so; given, it offers to take it back.
+        assertEquals(listOf("Play next", "Add to queue", "Add to playlist\u2026", "Like", "Start radio"), sheet.ask!!.entries.map { it.label })
+        sheet.ask!!.entries.first { it.label == "Like" }.onSelect()
+        assertEquals(listOf("track a true"), saved)
+        assertEquals("Added to your liked songs", toast.said?.second)
+        assertEquals(true, "Unlike" in menus.song(song).entries.map { it.label })
+        // A card of Home held down: its song's menu too.
+        sheet.close()
+        compose.onNodeWithText("Song b").performTouchInput { longClick() }
+        assertEquals("Song b", sheet.ask?.title)
+        assertEquals(0, pressed)
         scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
 

@@ -158,14 +158,15 @@ fun QueuePage(queue: PlayQueue, now: NowPlaying, hands: PlayerHands, onClose: ()
                             },
                         contentAlignment = Alignment.Center,
                     ) { Icon(Icons.Filled.DragHandle, contentDescription = null, tint = if (current) look.onFill.copy(alpha = 0.8f) else look.soft, modifier = Modifier.size(22.dp)) }
+                    // The song's menu, with the queue's own entries at its end: from its dots, and from the row held down.
+                    val more = { queueEntries(e.key, { latest }, hands).let { own -> sheet.show(menus?.song(e.track, own) ?: SheetAsk(e.track.title, e.track.artist, own)) } }
                     TrackCard(
-                        e.track, modifier = Modifier.weight(1f), current = current, playing = current && (now.playing || now.loading), heart = false, plain = true,
+                        e.track, modifier = Modifier.weight(1f), current = current, playing = current && (now.playing || now.loading), heart = false, plain = true, onHold = more,
                         onClick = { if (current) hands.toggle() else hands.jump(i) },
                     )
                     Box(
                         modifier = Modifier.size(44.dp).clip(CircleShape)
-                            // The song's menu, with the queue's own entries at its end.
-                            .clickable(role = Role.Button) { queueEntries(e.key, { latest }, hands).let { own -> sheet.show(menus?.song(e.track, own) ?: SheetAsk(e.track.title, e.track.artist, own)) } }
+                            .clickable(role = Role.Button, onClick = more)
                             .semantics { contentDescription = "More for " + e.track.title }.testTag("queue-more"),
                         contentAlignment = Alignment.Center,
                     ) { Icon(Icons.Filled.MoreVert, contentDescription = null, tint = if (current) look.onFill.copy(alpha = 0.8f) else look.soft, modifier = Modifier.size(22.dp)) }

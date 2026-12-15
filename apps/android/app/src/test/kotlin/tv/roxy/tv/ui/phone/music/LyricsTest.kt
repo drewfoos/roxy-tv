@@ -15,6 +15,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.unit.dp
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -200,6 +203,24 @@ class LyricsTest {
         drawn()
         drawn()
         compose.onNodeWithTag("music-lyrics").assertExists()
+    }
+
+    @Test fun theLineBeingSungStandsInTheMiddleFromTheFirstLineToTheLast() {
+        val many = Lyrics(source = "file", synced = true, lines = (0 until 40).map { tv.roxy.tv.api.LyricLine(it * 3_000L, if (it == 20) "a line that is long enough to run on to a second line of the box it is in" else "line $it") })
+        val at = androidx.compose.runtime.mutableStateOf(0L)
+        compose.mainClock.autoAdvance = false
+        compose.setContent { PhoneTheme { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.size(320.dp, 300.dp)) { LyricsBody(song, LyricsState.Ready(many), at.value) } } }
+        fun offMiddle(): Float {
+            val box = compose.onNodeWithTag("lyrics-lines").getUnclippedBoundsInRoot()
+            val line = compose.onNode(hasTestTag("lyrics-line") and isSelected()).getUnclippedBoundsInRoot()
+            return kotlin.math.abs(((line.top + line.bottom) / 2 - (box.top + box.bottom) / 2).value)
+        }
+        for (ms in listOf(0L, 60_100L, 9_100L, 117_100L)) { // the first line, a long one in the middle, one near the start, the last
+            at.value = ms
+            repeat(4) { drawn(400) }
+            assertTrue("the line sung at $ms ms is ${offMiddle()} dp off the middle", offMiddle() <= 6f)
+        }
+        assertEquals(20, lineOffset(40))
     }
 
     @Test fun aSongWithNoWordsIsNotAskedAboutAndOneThatFailsSaysSo() {
