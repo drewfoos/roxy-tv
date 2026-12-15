@@ -65,6 +65,32 @@ class MusicPlayerTest {
         assertFalse("another app on the phone", MusicService.mayControl("com.example.other", own = "tv.roxy.tv", trusted = false))
     }
 
+    @Test fun aSongIsMeantToPlayWhileItIsFetchedAndNotAtTheQueuesEndOrWhenTheSystemHoldsItBack() {
+        assertTrue("it sounds", MusicService.meantToPlay(true, Player.STATE_READY, suppressed = false))
+        assertTrue("still being fetched: it plays, to the server", MusicService.meantToPlay(true, Player.STATE_BUFFERING, suppressed = false))
+        assertFalse("paused", MusicService.meantToPlay(false, Player.STATE_READY, suppressed = false))
+        assertFalse("the queue's end", MusicService.meantToPlay(true, Player.STATE_ENDED, suppressed = false))
+        assertFalse("given up on", MusicService.meantToPlay(true, Player.STATE_IDLE, suppressed = false))
+        assertFalse("a call came in", MusicService.meantToPlay(true, Player.STATE_READY, suppressed = true))
+    }
+
+    @Test fun aSongsLengthIsThePlayersOwnOnceItKnowsItElseTheLibrarys() {
+        assertEquals(201_000L, MusicService.songLength(201_000, 200_000))
+        assertEquals("the player does not know yet", 200_000L, MusicService.songLength(androidx.media3.common.C.TIME_UNSET, 200_000))
+        assertEquals(200_000L, MusicService.songLength(0, 200_000))
+        assertEquals("nobody knows: no listen is counted by it", 0L, MusicService.songLength(androidx.media3.common.C.TIME_UNSET, null))
+        assertEquals(0L, MusicService.songLength(androidx.media3.common.C.TIME_UNSET, 0))
+        assertEquals("and the player is told the library's, for as long as it has none", 200_000L, songItem(MusicTrack(id = "t", durationMs = 199_000, measuredMs = 200_000), "http://roxy", null).mediaMetadata.durationMs)
+        assertNull(songItem(MusicTrack(id = "t"), "http://roxy", null).mediaMetadata.durationMs)
+    }
+
+    @Test fun previousStartsTheSongOverOnceItIsThreeSecondsInOrWithNoSongBeforeIt() {
+        assertFalse("at once: the song before", MusicService.previousStartsOver(0, hasPrevious = true))
+        assertFalse(MusicService.previousStartsOver(3_000, hasPrevious = true))
+        assertTrue(MusicService.previousStartsOver(3_001, hasPrevious = true))
+        assertTrue("the queue's first song", MusicService.previousStartsOver(0, hasPrevious = false))
+    }
+
     @Test fun theServiceOutlivesTheAppsWindowOnlyForASongThatPlaysOrIsAboutTo() {
         assertTrue("playing", MusicService.staysAfterSwipe(playWhenReady = true, songs = 3))
         assertFalse("paused", MusicService.staysAfterSwipe(playWhenReady = false, songs = 3))

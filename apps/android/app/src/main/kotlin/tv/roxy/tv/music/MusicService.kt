@@ -7,10 +7,10 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -53,9 +53,6 @@ class MusicService : MediaSessionService() {
     private var reports: PlayReports? = null
     private val main = Handler(Looper.getMainLooper())
 
-    /** When the song was last seen playing (elapsed real time), for adding up what was heard; 0 while it does not play. */
-    private var heardFrom = 0L
-
     override fun onCreate() {
         super.onCreate()
         val app = RoxyApp.get(this)
@@ -65,9 +62,19 @@ class MusicService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             // The song comes over the network: the processor and the Wi-Fi are held while it plays.
             .setWakeMode(C.WAKE_MODE_NETWORK)
+            // Previous, this far into a song, starts the song over (SessionPlayer).
+            .setMaxSeekToPreviousPositionMs(RESTART_AFTER_MS)
             .build()
+
+        // What is heard is told to the server: listens, and what plays now (Reports.kt).
+        val told = PlayReports(
+            app.scope, app.listens, profile = { app.prefs.session.value.profileId }, sendListens = app::sendListens,
+            sendPlaying = { id, state, at, name, seq -> app.api.music.playing(id, state, at, name, seq) },
+        )
+        reports = told
+        app.sendListens()
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        session = MediaSession.Builder(this, player)
+        session = MediaSession.Builder(this, SessionPlayer(player, restarts = told::restarted))
             .setSessionActivity(open)
             // Covers come from the server and need the sign-in: the session's own loader has none.
             .setBitmapLoader(CacheBitmapLoader(CoverLoader(app.api.http)))
@@ -85,25 +92,23 @@ class MusicService : MediaSessionService() {
             })
             .build()
 
-        // What is heard is told to the server: listens, and what plays now (Reports.kt).
-        val told = PlayReports(
-            app.scope, app.listens, profile = { app.prefs.session.value.profileId }, sendListens = app::sendListens,
-            sendPlaying = { id, state, at, name, seq -> app.api.music.playing(id, state, at, name, seq) },
-        )
-        reports = told
-        app.sendListens()
         player.addListener(object : Player.Listener {
+            // Another song, or the same one once more (a round of repeat-one): a play of its own.
             override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
-                addHeard(player)
-                if (item != null) told.started(item.mediaId, player.currentPosition, player.isPlaying)
+                if (item != null) told.started(item.mediaId, player.currentPosition, player.isPlaying, meant(player))
             }
 
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                addHeard(player)
-                heardFrom = if (isPlaying) SystemClock.elapsedRealtime() else 0L
-                told.playing(isPlaying, player.currentPosition)
+            // Within one song: it was dragged to another place.
+            override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
+                if (reason != Player.DISCONTINUITY_REASON_AUTO_TRANSITION && old.mediaItemIndex == new.mediaItemIndex && old.periodUid == new.periodUid) told.moved(old.positionMs, new.positionMs)
+            }
+
+            override fun onEvents(p: Player, events: Player.Events) {
+                if (!events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_PLAYBACK_SUPPRESSION_REASON_CHANGED)) return
+                told.state(player.isPlaying, meant(player), player.currentPosition)
+                if (events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) && player.playbackState == Player.STATE_ENDED) told.ended(player.currentPosition)
                 main.removeCallbacks(everySecond)
-                if (isPlaying) main.postDelayed(everySecond, 1000)
+                if (player.isPlaying) main.postDelayed(everySecond, 1000)
             }
 
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
@@ -131,21 +136,15 @@ class MusicService : MediaSessionService() {
         app.musicPlayer.attach()
     }
 
+    /** While a song sounds: has the play earned its listen, and is it time to say again that it plays. */
     private val everySecond = object : Runnable {
         override fun run() {
-            session?.player?.let(::addHeard)
+            session?.player?.let { p -> reports?.tick(p.currentPosition, songLength(p.duration, p.mediaMetadata.durationMs)) }
             main.postDelayed(this, 1000)
         }
     }
 
-    /** Adds the time the song has sounded since it was last added up. A gap longer than a few seconds was the phone asleep, not the song playing. */
-    private fun addHeard(player: Player) {
-        val from = heardFrom
-        if (from == 0L) return
-        val now = SystemClock.elapsedRealtime()
-        heardFrom = now
-        reports?.heard((now - from).coerceAtMost(5_000), player.currentPosition, player.duration.takeIf { it != C.TIME_UNSET } ?: 0)
-    }
+    private fun meant(p: Player) = meantToPlay(p.playWhenReady, p.playbackState, suppressed = p.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE)
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
@@ -186,8 +185,39 @@ class MusicService : MediaSessionService() {
         fun networkFault(errorCode: Int): Boolean = errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
             errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT || errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
 
+        /**
+         * The song is meant to play: asked to, and neither at the queue's end, given up on,
+         * nor held back by the system (a call, another app's sound for a moment). It is what
+         * the server is told: a song still being fetched "plays", it is not "paused".
+         */
+        fun meantToPlay(playWhenReady: Boolean, state: Int, suppressed: Boolean): Boolean =
+            playWhenReady && !suppressed && (state == Player.STATE_BUFFERING || state == Player.STATE_READY)
+
+        /** How long a song is: what the player found out, else what the library says; 0 when neither knows. */
+        fun songLength(playerMs: Long, libraryMs: Long?): Long = playerMs.takeIf { it != C.TIME_UNSET && it > 0 } ?: libraryMs?.takeIf { it > 0 } ?: 0
+
+        /**
+         * Previous starts the song over once it is [RESTART_AFTER_MS] in, or when no song is
+         * before it; sooner, it goes to the song before (the web's rule, and Media3's own).
+         */
+        fun previousStartsOver(positionMs: Long, hasPrevious: Boolean): Boolean = !hasPrevious || positionMs > RESTART_AFTER_MS
+
         /** The service outlives the app's window only for a song that plays or is about to. */
         fun staysAfterSwipe(playWhenReady: Boolean, songs: Int): Boolean = playWhenReady && songs > 0
+    }
+}
+
+/**
+ * The player as the session hands it to whatever works it (the app's pages, the
+ * notification, a headset), with the one thing Media3 cannot tell by itself: Previous that
+ * starts the song over begins a play of its own ([restarts] is told just before), where a
+ * drag back to the start is still the play it was.
+ */
+@OptIn(UnstableApi::class)
+internal class SessionPlayer(player: Player, private val restarts: () -> Unit) : ForwardingPlayer(player) {
+    override fun seekToPrevious() {
+        if (mediaItemCount > 0 && MusicService.previousStartsOver(currentPosition, hasPreviousMediaItem())) restarts()
+        super.seekToPrevious()
     }
 }
 

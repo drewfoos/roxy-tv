@@ -11,47 +11,139 @@ import timber.log.Timber
 import tv.roxy.tv.api.ApiException
 import java.io.File
 
-/* What the music's player tells the server: the listens it counted, and what it is playing now. */
+/*
+ * What the music's player tells the server: the listens it counted, and what it is playing
+ * now. The rules are the web player's (apps/web/src/music: `Heard` in engine.ts, the
+ * listens in player.ts, presence.ts), so that a song heard on the phone counts as it
+ * would have in the browser: read those before changing one here.
+ */
 
 private const val FOUR_MINUTES = 240_000L
 
 /** While a song plays, the server is told so this often (docs/api/music.md, "Saying what plays"). */
 const val PLAYING_EVERY_MS = 15_000L
 
+/** A listen is kept this long at most; the server dates an older one "now" anyway. */
+const val LISTEN_KEPT_MS = 30L * 24 * 3600 * 1000
+
+/** How many listens wait for one profile at most: the oldest are let go past it. */
+const val LISTENS_A_PROFILE = 200
+
+/** A listen the server has failed on this often is let go: it is not going to count. */
+const val LISTEN_TRIES = 5
+
 /**
  * A play of a song counts as a listen once half of it has been heard, or four minutes of
- * a long one (docs/api/music.md). [heardMs] is time the song sounded, not where it stands:
- * time skipped over is not heard. A song whose length is not known never counts, as on
- * the web (`heardEnough` in apps/web/src/music/queue.ts): half of nothing is nothing.
+ * a long one (docs/api/music.md). [heardMs] is how much of the song sounded ([Heard]), not
+ * where it stands. A song whose length is not known never counts, as on the web
+ * (`heardEnough` in apps/web/src/music/queue.ts): half of nothing is nothing.
  */
 fun listenDue(heardMs: Long, lengthMs: Long): Boolean = lengthMs > 0 && heardMs >= minOf(lengthMs / 2, FOUR_MINUTES)
 
-/** A listen that was counted: the song, when it counted (Unix ms: the server knows the listen by it), and the profile that listened. */
+/**
+ * How much of a song was heard, each part of it counted once: the stretches of the song's
+ * own time that sounded. Time skipped over is not heard; a part played twice (dragged
+ * back, a chorus listened to again) is heard once; time spent waiting for the song to
+ * load is no part of the song. Added up by the clock instead, half a minute looped for
+ * two minutes was "half the song".
+ */
+class Heard {
+    /** Merged and in order. */
+    private var stretches = listOf<Pair<Long, Long>>()
+    private var from: Long? = null
+
+    /** Sound starts coming out at [positionMs] of the song. */
+    fun open(positionMs: Long) {
+        if (from == null) from = positionMs
+    }
+
+    /** Sound stops (a pause, a drag away, the end) at [positionMs]. */
+    fun close(positionMs: Long) {
+        val a = from ?: return
+        from = null
+        if (positionMs > a) stretches = with(stretches, a, positionMs)
+    }
+
+    /** Milliseconds heard so far; [nowMs] is where the sound is, if it is coming out. */
+    fun total(nowMs: Long? = null): Long {
+        val a = from
+        val all = if (a != null && nowMs != null && nowMs > a) with(stretches, a, nowMs) else stretches
+        return all.sumOf { it.second - it.first }
+    }
+
+    private fun with(list: List<Pair<Long, Long>>, a: Long, b: Long): List<Pair<Long, Long>> {
+        var lo = a
+        var hi = b
+        val out = ArrayList<Pair<Long, Long>>()
+        for ((x, y) in list) {
+            if (y < lo || x > hi) out += x to y
+            else {
+                lo = minOf(lo, x)
+                hi = maxOf(hi, y)
+            }
+        }
+        out += lo to hi
+        return out.sortedBy { it.first }
+    }
+}
+
+/**
+ * A listen that was counted: the song, when it counted (Unix ms: the server knows the
+ * listen by it), the profile that listened, and how often the server failed on it.
+ */
 @Serializable
-data class Listen(val trackId: String, val at: Long, val profileId: String? = null)
+data class Listen(val trackId: String, val at: Long, val profileId: String? = null, val tries: Int = 0) {
+    /** The same listen, however often it was tried. */
+    fun same(o: Listen): Boolean = trackId == o.trackId && at == o.at && profileId == o.profileId
+}
 
 /**
  * The listens that have not reached the server yet, in a file: one counted with the server
  * away (on the road, or with the app closed right after) is sent later, unchanged, and the
- * server takes it for the listen it was by its time. The oldest are let go past [most]:
- * a phone that never sees its server again does not keep a list for ever.
+ * server takes it for the listen it was by its time. A profile keeps its newest
+ * [LISTENS_A_PROFILE], and none longer than [LISTEN_KEPT_MS]: a phone that never sees its
+ * server again does not keep a list for ever.
  */
-class ListenLog(private val file: File, private val most: Int = 2000) {
+class ListenLog(private val file: File, private val now: () -> Long = System::currentTimeMillis) {
     private val json = Json { ignoreUnknownKeys = true }
     private var kept: MutableList<Listen>? = null
 
-    @Synchronized fun all(): List<Listen> = held().toList()
+    @Synchronized fun all(): List<Listen> {
+        val oldest = now() - LISTEN_KEPT_MS
+        val list = held()
+        if (list.removeAll { it.at < oldest }) write(list)
+        return list.toList()
+    }
 
     @Synchronized fun add(listen: Listen) {
         val list = held()
         list += listen
-        while (list.size > most) list.removeAt(0)
+        val theirs = list.filter { it.profileId == listen.profileId }
+        if (theirs.size > LISTENS_A_PROFILE) list.removeAll(theirs.take(theirs.size - LISTENS_A_PROFILE))
         write(list)
     }
 
     @Synchronized fun remove(listen: Listen) {
         val list = held()
-        if (list.remove(listen)) write(list)
+        if (list.removeAll { it.same(listen) }) write(list)
+    }
+
+    /**
+     * The server answered each of [listens] with a failure of its own: counted against
+     * them, and one it failed on [LISTEN_TRIES] times is let go.
+     */
+    @Synchronized fun failed(listens: List<Listen>) {
+        val list = held()
+        val next = list.map { l -> if (listens.any { it.same(l) }) l.copy(tries = l.tries + 1) else l }.filter { it.tries < LISTEN_TRIES }
+        list.clear()
+        list += next
+        write(list)
+    }
+
+    /** Nobody is signed in any more: what waited was theirs, and goes with them. */
+    @Synchronized fun clear() {
+        kept = mutableListOf()
+        file.delete()
     }
 
     private fun held(): MutableList<Listen> = kept ?: run {
@@ -69,45 +161,119 @@ class ListenLog(private val file: File, private val most: Int = 2000) {
     }
 }
 
-/**
- * Whether a listen the server did not take is kept for later. Kept: the server could not
- * be reached, was busy or failing, or did not accept the sign-in just now. Let go: the
- * server answered that it will not have it (a song that is gone: 404), which asking again
- * does not change.
- */
-fun keptForLater(e: Throwable): Boolean = e !is ApiException || e.code >= 500 || e.code in setOf(401, 403, 408, 429)
+/** What an answer to a listen means for the listen (the web's `playAnswer`). */
+enum class Answer {
+    /** It counted, or the server will never take it: not sent again. */
+    Done,
+
+    /** Nothing is wrong with it and nothing can be sent now: the sending ends, all is kept. */
+    Later,
+
+    /** The server answered with a failure of its own for THIS listen: it is kept and the others are sent. */
+    Failed,
+}
 
 /**
- * Sends what [log] holds, the oldest first, one at a time. It stops at the first that has
- * to wait: the rest wait behind it, in their order. Returns how many reached the server.
+ * What a failed sending of a listen means. No answer at all, a sign-in the server did not
+ * take just now (401), an app it calls too old (426) and "too many requests" (429) say
+ * nothing about the listen: later. Any other refusal is about this listen and stays what
+ * it is however often it is asked (the song is gone: 404; the profile it was for is gone:
+ * 409, which the phone, unlike the web, can be told of a listen of another profile than
+ * the one in use): done. A failure of the server's own (5xx) may be this listen's doing or
+ * the server's: [sendListens] tells them apart.
+ */
+fun listenAnswer(e: Throwable): Answer = when {
+    e !is ApiException -> Answer.Later
+    e.code == 401 || e.code == 426 || e.code == 429 -> Answer.Later
+    e.code in 400..499 -> Answer.Done
+    else -> Answer.Failed
+}
+
+/**
+ * Sends what [log] holds, the oldest first, each once (those counted while this runs too).
+ * Returns how many reached the server.
+ *
+ * One the server fails on does not hold the others up: sent first at every pass, it would
+ * keep every later listen waiting behind it for good. It is given up after [LISTEN_TRIES]
+ * passes, but only passes in which the server took another listen count against it: with
+ * every listen failing (a database that is locked for a while) it is the server, and a
+ * few songs later all the kept listens would be gone.
  */
 suspend fun sendListens(log: ListenLog, send: suspend (Listen) -> Unit): Int {
+    val tried = ArrayList<Listen>()
+    val failed = ArrayList<Listen>()
     var sent = 0
-    for (listen in log.all()) {
-        try {
+    var taken = false
+    while (true) {
+        val listen = log.all().firstOrNull { l -> tried.none { it.same(l) } } ?: break
+        tried += listen
+        val answer = try {
             send(listen)
-            log.remove(listen)
             sent++
+            Answer.Done
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (keptForLater(e)) return sent
-            Timber.i("music: a listen the server will not have was let go (%s)", e.message)
-            log.remove(listen)
+            listenAnswer(e).also { if (it == Answer.Done) Timber.i("music: a listen the server will not have was let go (%s)", e.message) }
+        }
+        when (answer) {
+            Answer.Later -> return sent
+            Answer.Failed -> failed += listen
+            Answer.Done -> {
+                taken = true
+                log.remove(listen)
+            }
         }
     }
+    if (taken && failed.isNotEmpty()) log.failed(failed)
     return sent
 }
 
 /**
- * Follows one player and tells the server of it: a listen when a play has earned one, and
- * what plays now (when a song starts, is paused or goes on, [PLAYING_EVERY_MS] apart while
- * it plays, and "stopped" when the player is emptied or goes).
+ * When what a player is doing is worth telling the server (the web's presence.ts): a song
+ * that starts, a pause and a going on at once; a song that goes on playing, again every
+ * [PLAYING_EVERY_MS]; "stopped" when the player is emptied or goes.
  *
- * It is told what happens ([started], [heard], [playing], [stopped]) and knows nothing of
- * the player itself. A listen is written into [log] before anything is sent, so it is
- * never lost to a server that is away; what plays now is said as it happens, in the order it happened, and a report that
- * does not arrive is not sent again (the next one says where things stand).
+ * Nothing is said of a queue that was only put back and not played since: it is nobody
+ * listening, and every phone with a kept queue would be a paused session on the owner's
+ * "Now playing" page.
+ */
+class Presence(private val send: (trackId: String?, state: String, positionMs: Long) -> Unit, private val now: () -> Long) {
+    /** What the server was last told this player has (null: nothing, or that it stopped). */
+    private var told: Pair<String, Boolean>? = null
+    private var toldAt = 0L
+
+    /** The player has the song [id] (null: none), [playing] or paused, at [positionMs]. Called whenever that may have changed, and every second of a song. */
+    fun look(id: String?, playing: Boolean, positionMs: Long) {
+        if (id == null) return leave()
+        val was = told
+        if (was == null && !playing) return
+        val changed = was == null || was.first != id || was.second != playing
+        if (!changed && !(playing && now() - toldAt >= PLAYING_EVERY_MS)) return
+        send(id, if (playing) "playing" else "paused", positionMs)
+        told = id to playing
+        toldAt = now()
+    }
+
+    /** The player was emptied, or is going: what was said to be playing here is over. */
+    fun leave() {
+        if (told != null) send(null, "stopped", 0)
+        told = null
+    }
+}
+
+/**
+ * Follows one player and tells the server of it: a listen when a play has earned one, and
+ * what plays now ([Presence]).
+ *
+ * It is told what happens and knows nothing of the player itself. Two things are kept
+ * apart: whether sound is coming out ("sounding": what is heard is counted by it) and
+ * whether the song is meant to play ("meant": what the server is told, so a song that is
+ * still being fetched is "playing", not "paused" and then "playing").
+ *
+ * A listen is written into [log] before anything is sent, so it is never lost to a server
+ * that is away; what plays now is said as it happens, in the order it happened, and a
+ * report that does not arrive is not sent again (the next one says where things stand).
  */
 class PlayReports(
     private val scope: CoroutineScope,
@@ -121,64 +287,95 @@ class PlayReports(
     val name: String = "phone-" + java.util.UUID.randomUUID().toString().take(8),
 ) {
     private var song: String? = null
-    private var heardMs = 0L
+    private var heard = Heard()
     private var counted = false
-    private var playing = false
-    private var sincePlayingSaid = 0L
+    private var sounding = false
+    private var meant = false
+
+    /** The song played to the queue's end: played again, it is a play of its own. */
+    private var over = false
     private var seq = 0L
 
     private val says = Channel<suspend () -> Unit>(Channel.UNLIMITED)
+    private val presence = Presence({ id, state, at -> val n = ++seq; says.trySend { sendPlaying(id, state, at, name, n) } }, now)
 
     init {
         // One report at a time, in the order they were made.
         scope.launch { for (say in says) runCatching { say() }.onFailure { if (it is CancellationException) throw it else Timber.i("music: what plays could not be said (%s)", it.message) } }
     }
 
-    /** A song starts: also the same song once more, which is a play of its own. */
-    fun started(trackId: String, positionMs: Long, nowPlaying: Boolean) {
+    /**
+     * A play begins: another song, or the same song once more (each round of a song on
+     * repeat is a play of its own).
+     */
+    fun started(trackId: String, positionMs: Long, sounding: Boolean, meant: Boolean) {
         song = trackId
-        heardMs = 0
-        counted = false
-        playing = nowPlaying
-        sincePlayingSaid = 0
-        say(if (nowPlaying) "playing" else "paused", positionMs)
+        fresh()
+        this.sounding = sounding
+        this.meant = meant
+        if (sounding) heard.open(positionMs)
+        presence.look(trackId, meant, positionMs)
     }
 
-    /** [ms] more of the song sounded. [lengthMs]: how long the song is, as far as is known (0: not known). */
-    fun heard(ms: Long, positionMs: Long, lengthMs: Long) {
+    /**
+     * The song is begun again from its start by Previous: a play of its own (heard again in
+     * full it is another listen; only dragged back, it is still the play already counted).
+     * The drag to the start itself is told by [moved], after this.
+     */
+    fun restarted() {
+        if (song != null) fresh()
+    }
+
+    /** Sound started or stopped coming out, or the song is now meant to play or not. */
+    fun state(sounding: Boolean, meant: Boolean, positionMs: Long) {
         val id = song ?: return
-        if (ms <= 0) return
-        heardMs += ms
-        if (!counted && listenDue(heardMs, lengthMs)) {
+        if (sounding != this.sounding) {
+            this.sounding = sounding
+            if (sounding) {
+                if (over) fresh()
+                heard.open(positionMs)
+            } else heard.close(positionMs)
+        }
+        this.meant = meant
+        presence.look(id, meant, positionMs)
+    }
+
+    /** The song was dragged from [fromMs] to [toMs]: the same play, at another place. */
+    fun moved(fromMs: Long, toMs: Long) {
+        if (song == null) return
+        if (over) fresh() else heard.close(fromMs)
+        if (sounding) heard.open(toMs)
+    }
+
+    /** The queue played to its end and stands on its last song. */
+    fun ended(positionMs: Long) {
+        heard.close(positionMs)
+        over = true
+    }
+
+    /** Asked every second of a song that plays. [lengthMs]: how long the song is, as far as is known (0: not known). */
+    fun tick(positionMs: Long, lengthMs: Long) {
+        val id = song ?: return
+        if (!counted && listenDue(heard.total(if (sounding) positionMs else null), lengthMs)) {
             counted = true
             log.add(Listen(id, at = now(), profileId = profile()))
             Timber.i("music: a listen was counted")
             sendListens()
         }
-        sincePlayingSaid += ms
-        if (playing && sincePlayingSaid >= PLAYING_EVERY_MS) say("playing", positionMs)
-    }
-
-    /** The song was paused, or goes on. */
-    fun playing(on: Boolean, positionMs: Long) {
-        if (song == null || on == playing) return
-        playing = on
-        Timber.i("music: the server is told the song %s", if (on) "plays" else "is paused")
-        say(if (on) "playing" else "paused", positionMs)
+        presence.look(id, meant, positionMs)
     }
 
     /** The player was emptied, or is going. */
     fun stopped() {
-        if (song == null) return
         song = null
-        playing = false
-        say("stopped", 0)
+        sounding = false
+        meant = false
+        presence.leave()
     }
 
-    private fun say(state: String, positionMs: Long) {
-        sincePlayingSaid = 0
-        val id = song
-        val n = ++seq
-        says.trySend { sendPlaying(id, state, positionMs, name, n) }
+    private fun fresh() {
+        heard = Heard()
+        counted = false
+        over = false
     }
 }
