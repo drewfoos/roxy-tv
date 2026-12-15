@@ -36,7 +36,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -66,7 +65,6 @@ import tv.roxy.tv.ui.components.OnServerBack
 import tv.roxy.tv.ui.phone.Bone
 import tv.roxy.tv.ui.phone.PhonePad
 import tv.roxy.tv.ui.phone.TabHeader
-import tv.roxy.tv.ui.phone.WitchHat
 import kotlin.random.Random
 
 /** How many tiles a sideways row of Home asks the server for. */
@@ -143,19 +141,19 @@ class MusicHomeViewModel(private val music: MusicApi, private val seed: Long = R
  * most. Pull down to read it again.
  */
 @Composable
-fun MusicHomePage(bottomInset: Dp) {
+fun MusicHomePage(bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit = {}, onOpenArtist: (MusicArtist) -> Unit = {}) {
     val app = RoxyApp.get(LocalContext.current)
     val vm: MusicHomeViewModel = viewModel { MusicHomeViewModel(app.api.music) }
     val state by vm.state.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
     OnServerBack { vm.load() }
-    MusicHomeBody(state, bottomInset, onRetry = { vm.load() }, onPull = { vm.load(pulled = true) })
+    MusicHomeBody(state, bottomInset, onRetry = { vm.load() }, onPull = { vm.load(pulled = true) }, onOpenAlbum = onOpenAlbum, onOpenArtist = onOpenArtist)
 }
 
 /** The page for a [state], with nothing read by itself (the page above reads; a test or a drawing hands a state in). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun MusicHomeBody(state: MusicHomeState, bottomInset: Dp, onRetry: () -> Unit = {}, onPull: () -> Unit = {}) {
+internal fun MusicHomeBody(state: MusicHomeState, bottomInset: Dp, onRetry: () -> Unit = {}, onPull: () -> Unit = {}, onOpenAlbum: (MusicAlbum) -> Unit = {}, onOpenArtist: (MusicArtist) -> Unit = {}) {
     MusicPage {
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
             // The hat and the side's name, as every tab of the shows has its own.
@@ -166,7 +164,7 @@ internal fun MusicHomeBody(state: MusicHomeState, bottomInset: Dp, onRetry: () -
                 is MusicHomeState.Ready ->
                     PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = onPull, modifier = Modifier.fillMaxSize()) {
                         if (state.data.home.counts.tracks == 0) NoMusicYet(scanning = state.data.home.scanning, bottomInset = bottomInset)
-                        else MusicHomeRows(state.data, bottomInset)
+                        else MusicHomeRows(state.data, bottomInset, onOpenAlbum, onOpenArtist)
                     }
             }
         }
@@ -178,7 +176,7 @@ internal fun MusicHomeBody(state: MusicHomeState, bottomInset: Dp, onRetry: () -
 private fun tileWidth(): Dp = (LocalConfiguration.current.screenWidthDp.dp - PhonePad - 12.dp * 2) / 2.5f
 
 @Composable
-private fun MusicHomeRows(d: MusicHomeData, bottomInset: Dp) {
+private fun MusicHomeRows(d: MusicHomeData, bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit, onOpenArtist: (MusicArtist) -> Unit) {
     val look = LocalMusicLook.current
     val width = tileWidth()
     // A song played three times in a row is one tile.
@@ -203,7 +201,7 @@ private fun MusicHomeRows(d: MusicHomeData, bottomInset: Dp) {
                 items(d.home.recentlyAdded, key = { it.album?.id?.let { id -> "a$id" } ?: "t" + it.track?.id }) { e ->
                     val album = e.album
                     val track = e.track
-                    if (album != null) AlbumTile(album, width) else if (track != null) SongTile(track, width)
+                    if (album != null) AlbumTile(album, width, onOpenAlbum) else if (track != null) SongTile(track, width)
                 }
             }
         }
@@ -216,13 +214,13 @@ private fun MusicHomeRows(d: MusicHomeData, bottomInset: Dp) {
         }
         if (d.explore.isNotEmpty()) item(key = "explore") {
             TileRow("Explore your albums", Icons.Outlined.Album) {
-                items(d.explore, key = { it.id }) { AlbumTile(it, width) }
+                items(d.explore, key = { it.id }) { AlbumTile(it, width, onOpenAlbum) }
             }
         }
         if (d.topArtists.isNotEmpty()) item(key = "artists") {
             TileRow("Top artists", Icons.Outlined.Person) {
                 items(d.topArtists, key = { it.id }) { a ->
-                    SquareTile(a.name, plural(a.trackCount, "song"), width, round = true) { Cover(a.art, a.name, it, shape = CircleShape) }
+                    SquareTile(a.name, plural(a.trackCount, "song"), width, round = true, onClick = { onOpenArtist(a) }) { Cover(a.art, a.name, it, shape = CircleShape) }
                 }
             }
         }
@@ -261,7 +259,7 @@ private fun TileRow(title: String, icon: androidx.compose.ui.graphics.vector.Ima
 }
 
 @Composable
-private fun AlbumTile(a: MusicAlbum, width: Dp) = SquareTile(a.title, a.artist, width) { Cover(a.art, a.title, it) }
+private fun AlbumTile(a: MusicAlbum, width: Dp, onOpen: (MusicAlbum) -> Unit) = SquareTile(a.title, a.artist, width, onClick = { onOpen(a) }) { Cover(a.art, a.title, it) }
 
 @Composable
 private fun SongTile(t: MusicTrack, width: Dp) = SquareTile(t.title, t.artist, width) { Cover(t.art, t.title, it) }
@@ -285,22 +283,12 @@ private fun MusicHomeSkeleton() {
     }
 }
 
-/** A server whose music folder has nothing in it (yet): the hat, and what to expect. */
+/** A server whose music folder has nothing in it (yet): what to expect. */
 @Composable
 private fun NoMusicYet(scanning: Boolean, bottomInset: Dp) {
-    val look = LocalMusicLook.current
-    // Scrolls, so that it can be pulled down to look again.
-    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomInset), horizontalAlignment = Alignment.CenterHorizontally) {
-        item {
-            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 72.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                WitchHat(size = 84.dp)
-                Text(if (scanning) "Reading your music…" else "No music yet", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = look.text, modifier = Modifier.padding(top = 22.dp))
-                Text(
-                    if (scanning) "The server is going through its music folder. Songs show up here as it finds them."
-                    else "Songs show up here once the server has some in its music folder.",
-                    fontSize = 14.sp, lineHeight = 20.sp, color = look.soft, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp),
-                )
-            }
-        }
-    }
+    MusicEmpty(
+        if (scanning) "Reading your music…" else "No music yet",
+        if (scanning) "The server is going through its music folder. Songs show up here as it finds them." else "Songs show up here once the server has some in its music folder.",
+        modifier = Modifier.padding(bottom = bottomInset),
+    )
 }

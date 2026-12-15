@@ -18,15 +18,25 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,8 +62,10 @@ import tv.roxy.tv.api.MusicTrack
 import tv.roxy.tv.ui.components.RoxyImage
 import tv.roxy.tv.ui.components.widthPx
 import tv.roxy.tv.ui.phone.Bone
+import tv.roxy.tv.ui.phone.PageMenu
 import tv.roxy.tv.ui.phone.PhonePad
 import tv.roxy.tv.ui.phone.Tab
+import tv.roxy.tv.ui.phone.WitchHat
 import tv.roxy.tv.ui.profiles.AvatarCircle
 
 /* The pieces the music side's pages are made of. They take their colours from LocalMusicLook. */
@@ -156,7 +168,8 @@ fun TrackCard(track: MusicTrack, modifier: Modifier = Modifier, lead: String? = 
         modifier = modifier.fillMaxWidth().tile(onClick).clip(MusicShape.card).background(look.card).padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (lead != null) Text(lead, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = look.soft, textAlign = TextAlign.Center, modifier = Modifier.width(26.dp))
+        // Wide enough for two figures, wider for three (a song numbered 117 for disc 1, song 17).
+        if (lead != null) Text(lead, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = look.soft, textAlign = TextAlign.Center, maxLines = 1, modifier = Modifier.widthIn(min = 26.dp).padding(end = 6.dp))
         Cover(track.art, track.title, 46.dp, shape = MusicShape.smallCover)
         Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(track.title, fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -214,9 +227,90 @@ internal fun MusicBottomBar(tabs: List<Tab>, current: Tab?, profileName: String,
 }
 
 private fun musicTabIcon(tab: Tab): ImageVector = when (tab) {
+    Tab.MusicLibrary -> Icons.Outlined.LibraryMusic
     else -> Icons.Outlined.Home
 }
 
-/** Empty space of a list's own height, for spacing between sections of a lazy list. */
+/** A card's shape and colour: a row of a list, a section. */
+fun Modifier.cardShape(look: MusicLook): Modifier = clip(MusicShape.card).background(look.card)
+
+/** A chip of a row of choices: filled with the look's accent when it is the one chosen. */
 @Composable
-fun Gap(height: Dp) = Spacer(Modifier.height(height))
+fun MusicChip(text: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val look = LocalMusicLook.current
+    Box(
+        modifier = modifier.height(36.dp).clip(CircleShape).background(if (selected) look.accent else look.card)
+            .clickable(role = Role.Tab, onClick = onClick).semantics { this.selected = selected }.padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (selected) look.onAccent else look.text, maxLines = 1)
+    }
+}
+
+/**
+ * What a list is sorted by (a press opens the choices), a button that turns it around,
+ * and how many rows it has. The arrow shows which way the list runs now, as on the web:
+ * up from A or the smallest, down from Z or the largest. A list with no [sorts] has the
+ * count alone.
+ */
+@Composable
+fun OrderRow(sorts: List<SortChoice>, order: Order, count: String?, modifier: Modifier = Modifier, onSort: (String) -> Unit, onTurn: () -> Unit) {
+    val look = LocalMusicLook.current
+    Row(modifier = modifier.fillMaxWidth().padding(start = PhonePad, end = PhonePad, bottom = 12.dp).height(36.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (sorts.isNotEmpty()) {
+            var open by remember { mutableStateOf(false) }
+            val current = sorts.firstOrNull { it.id == order.sort } ?: sorts.first()
+            Box {
+                Row(
+                    modifier = Modifier.height(36.dp).clip(CircleShape).background(look.card).clickable { open = true }
+                        .semantics { contentDescription = "Sorted by ${current.label}. Choose another order" }.padding(start = 14.dp, end = 8.dp).testTag("order-sort"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(current.label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = look.text, maxLines = 1)
+                    Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = look.soft, modifier = Modifier.size(20.dp))
+                }
+                PageMenu(expanded = open, onDismissRequest = { open = false }) {
+                    sorts.forEach { choice ->
+                        val on = choice.id == current.id
+                        DropdownMenuItem(
+                            text = { Text(choice.label, fontSize = 15.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, color = look.text) },
+                            trailingIcon = { if (on) Icon(Icons.Filled.Check, contentDescription = "Chosen", tint = look.accent, modifier = Modifier.size(20.dp)) },
+                            onClick = {
+                                open = false
+                                if (!on) onSort(choice.id)
+                            },
+                            modifier = Modifier.testTag("order-" + choice.id),
+                        )
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier.padding(start = 8.dp).size(36.dp).clip(CircleShape).background(look.card).clickable(role = Role.Button, onClick = onTurn)
+                    .semantics { contentDescription = if (order.down) "Descending: turn the order around" else "Ascending: turn the order around" }.testTag("order-turn"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(if (order.down) Icons.Filled.ArrowDownward else Icons.Filled.ArrowUpward, contentDescription = null, tint = look.text, modifier = Modifier.size(18.dp))
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        if (count != null) Text(count, fontSize = 13.sp, color = look.soft, maxLines = 1)
+    }
+}
+
+/**
+ * A list with nothing in it: the hat, what is missing and why. Scrolls, so the page can
+ * still be pulled down to look again.
+ */
+@Composable
+fun MusicEmpty(title: String, body: String, modifier: Modifier = Modifier) {
+    val look = LocalMusicLook.current
+    LazyColumn(modifier = modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        item {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 64.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                WitchHat(size = 84.dp)
+                Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = look.text, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 22.dp))
+                Text(body, fontSize = 14.sp, lineHeight = 20.sp, color = look.soft, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
+            }
+        }
+    }
+}

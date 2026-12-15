@@ -38,6 +38,11 @@ sealed interface Route {
     @Serializable data object Search : Route
     // Phone: the music side's tabs (ui/phone/Sides.kt). Account is shared with the video side.
     @Serializable data object MusicHome : Route
+    @Serializable data object MusicLibrary : Route
+    // Phone: the pages behind the music side's tiles. They keep the music side's bar.
+    @Serializable data class MusicAlbum(val id: String) : Route
+    @Serializable data class MusicArtist(val id: String) : Route
+    @Serializable data class MusicGenre(val name: String) : Route
     // Phone: the Downloads page (from Account, and from Home when the server is away) and one downloaded show.
     @Serializable data object Downloads : Route
     @Serializable data class DownloadedTitle(val id: String) : Route
