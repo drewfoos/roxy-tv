@@ -64,6 +64,10 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
     lateinit var musicPlayer: tv.roxy.tv.music.MusicPlayer
         private set
 
+    /** The hearts pressed on this phone (music/Hearts.kt). */
+    lateinit var hearts: tv.roxy.tv.music.Hearts
+        private set
+
     /** The listens the player counted that have not reached the server yet (music/Reports.kt). */
     lateinit var listens: tv.roxy.tv.music.ListenLog
         private set
@@ -128,8 +132,11 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         remote = RemotePlay(this, api, prefs, scope)
         musicPlayer = tv.roxy.tv.music.MusicPlayer(this, baseUrl = { api.baseUrl }, music = { api.music }, kept = tv.roxy.tv.music.QueueFiles(filesDir), profile = { prefs.session.value.profileId })
         listens = tv.roxy.tv.music.ListenLog(File(filesDir, "music-listens.json"))
+        hearts = tv.roxy.tv.music.Hearts(scope) { kind, id, on -> api.music.favorite(kind, id, on) }
+        api.music.tick = hearts::tick
+        api.music.rowsSeen = hearts::seen
         // The queue is a profile's: put back for the one in use, and gone from the bar when another takes over.
-        scope.launch { prefs.session.map { it.profileId }.distinctUntilChanged().collect { id -> musicPlayer.profileIs(id); lookAgainAtTheQueue() } }
+        scope.launch { prefs.session.map { it.profileId }.distinctUntilChanged().collect { id -> musicPlayer.profileIs(id); hearts.forget(); lookAgainAtTheQueue() } }
         // Signed out: what was kept here was that sign-in's (its profiles' queues, the listens not yet sent).
         scope.launch { prefs.session.map { it.isLoggedIn }.distinctUntilChanged().collect { if (!it) { musicPlayer.signedOut(); listens.clear() } } }
         // Where the player stands is written down every few seconds while a song plays.

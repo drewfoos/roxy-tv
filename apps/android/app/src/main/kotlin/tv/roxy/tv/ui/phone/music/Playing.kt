@@ -105,17 +105,19 @@ fun pausesHere(now: NowPlaying, from: PlayedFrom?): Boolean = from != null && no
  * A list that is not one thing (all songs, the liked ones, a genre) always starts anew.
  */
 @Composable
-fun PlayButtons(tracks: List<MusicTrack>, from: PlayedFrom?, modifier: Modifier = Modifier) {
+fun PlayButtons(tracks: List<MusicTrack>, from: PlayedFrom?, modifier: Modifier = Modifier, heart: (@Composable () -> Unit)? = null) {
     if (tracks.isEmpty()) return
     val hands = LocalPlayer.current
     val now = LocalNowPlaying.current
     val here = from != null && now.from == from
     val pauses = pausesHere(now, from)
-    Row(modifier = modifier.fillMaxWidth().padding(start = PhonePad, end = PhonePad, bottom = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(modifier = modifier.fillMaxWidth().padding(start = PhonePad, end = PhonePad, bottom = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         PillButton(if (pauses) "Pause" else "Play", if (pauses) Icons.Filled.Pause else Icons.Filled.PlayArrow, filled = true, tag = "page-play", modifier = Modifier.weight(1f)) {
             if (here) hands.toggle() else hands.play(tracks, 0, from)
         }
         PillButton("Shuffle", Icons.Filled.Shuffle, filled = false, tag = "page-shuffle", modifier = Modifier.weight(1f)) { hands.shuffle(tracks, from) }
+        // The heart of what the page is (an album, an artist), where the page has one.
+        heart?.invoke()
     }
 }
 

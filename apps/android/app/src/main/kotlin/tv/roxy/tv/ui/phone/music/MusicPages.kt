@@ -225,7 +225,7 @@ internal fun MusicAlbumBody(state: Read<AlbumDetail>, bottomInset: Dp, onBack: (
                     onSecond = if (a.artistId.isNotEmpty()) ({ onOpenArtist(a.artistId, a.artist) }) else null,
                 )
             }
-            item(key = "play") { PlayButtons(d.tracks, from) }
+            item(key = "play") { PlayButtons(d.tracks, from) { HeartButton("album", a.id, a.favorite, a.title, size = 46.dp) } }
             d.tracks.forEachIndexed { i, t ->
                 // Where a disc starts, on an album of several.
                 if (discs && (i == 0 || d.tracks[i - 1].disc != t.disc) && t.disc != null) item(key = "disc" + t.disc + ":" + i) { DiscLine(t.disc) }
@@ -264,7 +264,7 @@ internal fun MusicArtistBody(state: Read<ArtistDetail>, bottomInset: Dp, onBack:
             item(key = "head") {
                 PageHead(d.artist.art, d.artist.name, null, round = true, facts = listOfNotNull(plural(d.tracks.size, "song"), d.albums.size.takeIf { it > 0 }?.let { plural(it, "album") }).joinToString("  ·  "))
             }
-            item(key = "play") { PlayButtons(d.tracks, from) }
+            item(key = "play") { PlayButtons(d.tracks, from) { HeartButton("artist", d.artist.id, d.artist.favorite, d.artist.name, size = 46.dp) } }
             if (d.albums.isNotEmpty()) item(key = "albums") { AlbumRow("Albums", d.albums, onOpenAlbum) }
             if (d.tracks.isNotEmpty()) {
                 item(key = "songs-head") { RowHead("Songs", Icons.Outlined.MusicNote) }

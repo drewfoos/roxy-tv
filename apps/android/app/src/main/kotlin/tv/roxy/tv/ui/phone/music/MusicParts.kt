@@ -168,10 +168,11 @@ val QuickTileHeight = 56.dp
  * A song as a card of a list: cover, title and artist, its length at the right. [lead]:
  * what stands before the cover (a place in a chart). [current]: it is the song in the
  * player (its name takes the look's accent, a mark lies on its cover); [playing]: and it
- * plays just now.
+ * plays just now. Its heart is at the end of the row ([heart]: not where the row has
+ * other things there, as in the queue).
  */
 @Composable
-fun TrackCard(track: MusicTrack, modifier: Modifier = Modifier, lead: String? = null, current: Boolean = false, playing: Boolean = false, onClick: (() -> Unit)? = null) {
+fun TrackCard(track: MusicTrack, modifier: Modifier = Modifier, lead: String? = null, current: Boolean = false, playing: Boolean = false, heart: Boolean = true, onClick: (() -> Unit)? = null) {
     val look = LocalMusicLook.current
     Row(
         modifier = modifier.fillMaxWidth().tile(onClick).clip(MusicShape.card).background(if (current) look.cardHigh else look.card).semantics { selected = current }.padding(horizontal = 10.dp, vertical = 9.dp),
@@ -191,6 +192,7 @@ fun TrackCard(track: MusicTrack, modifier: Modifier = Modifier, lead: String? = 
             Text(track.artist, fontSize = 12.sp, lineHeight = 16.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Text(clock(track.measuredMs ?: track.durationMs), fontSize = 12.sp, color = look.soft, modifier = Modifier.padding(end = 4.dp))
+        if (heart) HeartButton("track", track.id, track.favorite, track.title, size = 36.dp)
     }
 }
 
