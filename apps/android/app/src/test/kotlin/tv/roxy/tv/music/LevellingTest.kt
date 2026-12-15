@@ -237,4 +237,21 @@ class LevellingTest {
         // Two songs of no album side by side are not an album.
         assertEquals(2.0, gainFor(Level("x", null, alone = 2.0, amongAlbum = 7.0), before = Level("y", null, alone = 0.0, amongAlbum = 0.0), after = null, on = true), 0.0)
     }
+
+    @Test fun aDecoderIsAskedForFloatsOnlyWhereTheSongHasMoreThan16Bits() {
+        // A FLAC of 16 bits, asked for as floats, came back from the phone's own decoder at twice its speed.
+        assertFalse("a song of 16 bits", floatsWanted(C.ENCODING_PCM_16BIT))
+        assertFalse("a packing with no bits to speak of (MP3, AAC)", floatsWanted(Format.NO_VALUE))
+        assertFalse(floatsWanted(C.ENCODING_PCM_8BIT))
+        assertTrue("a song of 24 bits keeps its bits as floats", floatsWanted(C.ENCODING_PCM_24BIT))
+        assertTrue(floatsWanted(C.ENCODING_PCM_32BIT) && floatsWanted(C.ENCODING_PCM_FLOAT) && floatsWanted(C.ENCODING_PCM_24BIT_BIG_ENDIAN))
+        // What the decoder is asked: the player's own asking changed for a song of 16 bits, left as it is for one of 24.
+        fun asked(bits: Int): Int {
+            val format = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_FLAC).setSampleRate(44_100).setChannelCount(2).setPcmEncoding(bits).build()
+            val media = android.media.MediaFormat.createAudioFormat("audio/flac", 44_100, 2).apply { setInteger(android.media.MediaFormat.KEY_PCM_ENCODING, android.media.AudioFormat.ENCODING_PCM_FLOAT) }
+            if (media.containsKey(android.media.MediaFormat.KEY_PCM_ENCODING) && !floatsWanted(format.pcmEncoding)) media.setInteger(android.media.MediaFormat.KEY_PCM_ENCODING, android.media.AudioFormat.ENCODING_PCM_16BIT)
+            return media.getInteger(android.media.MediaFormat.KEY_PCM_ENCODING)
+        }
+        assertEquals(listOf(android.media.AudioFormat.ENCODING_PCM_16BIT, android.media.AudioFormat.ENCODING_PCM_FLOAT), listOf(asked(C.ENCODING_PCM_16BIT), asked(C.ENCODING_PCM_24BIT)))
+    }
 }
