@@ -158,6 +158,11 @@ class MusicLookTest {
         assertEquals("before the first line is sung, every line is written alike", listOf(0.82f, 0.82f), listOf(lineStrength(0, -1), lineStrength(7, -1)))
     }
 
+    @Test fun aRowOfTheQueueIsAsTallAsASongsRowAndItsGap() {
+        // (It was 72 while a song's row had grown to 78: the row was squeezed, and a carried row's steps were counted short.)
+        assertEquals(SongRowHeight + SongRowGap, QueueRowHeight)
+    }
+
     @Test fun aSongsThirdLineIsItsAlbumAndItsYear() {
         val song = tv.roxy.tv.api.MusicTrack(id = "t", title = "Blue Hour", artist = "Mara Voss")
         assertEquals("Tidelands  \u2022  2021", albumLine(song.copy(album = "Tidelands", year = 2021)))

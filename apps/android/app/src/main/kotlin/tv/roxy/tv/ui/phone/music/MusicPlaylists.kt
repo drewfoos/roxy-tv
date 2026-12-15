@@ -25,6 +25,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.graphics.Brush
+import tv.roxy.tv.ui.components.RoxyImage
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -178,14 +181,31 @@ private fun LikedCover(size: Dp, modifier: Modifier = Modifier, shape: androidx.
 
 /** The head of a list's page: its cover, its name, what it holds. */
 @Composable
-private fun ListHead(name: String, holds: String, cover: @Composable (Dp) -> Unit) {
+private fun ListHead(name: String, holds: String, arts: List<String> = emptyList(), cover: @Composable (Dp) -> Unit) {
     val look = LocalMusicLook.current
-    val size = (LocalConfiguration.current.screenWidthDp.dp * 0.5f).coerceAtMost(230.dp)
-    Column(modifier = Modifier.fillMaxWidth().padding(start = PhonePad, end = PhonePad, bottom = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        cover(size)
-        Text(name, fontSize = 23.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, color = look.text, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 18.dp))
-        Text(holds, fontSize = 13.sp, color = look.soft, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
+    val screen = LocalConfiguration.current
+    val wide = screen.screenWidthDp.dp
+    // The reference's head for a playlist: a strip of its covers across the page, fading into it; over the strip's foot the
+    // collage in its frame, and the name and what it holds beside it. A list with too few covers for a strip has the frame and the name alone.
+    val strip = if (arts.size >= 4) (wide * 0.34f).coerceIn(96.dp, maxOf(96.dp, screen.screenHeightDp.dp * 0.25f)) else 0.dp
+    val square = (wide * 0.34f).coerceIn(96.dp, 200.dp)
+    Box(modifier = Modifier.fillMaxWidth().height(if (strip > 0.dp) strip + square * 0.55f else square + 8.dp).testTag("list-head")) {
+        if (strip > 0.dp) {
+            val app = RoxyApp.get(LocalContext.current)
+            Row(modifier = Modifier.fillMaxWidth().height(strip)) {
+                arts.take(5).forEach { a -> RoxyImage(app.api.music.artUrl(a, 320), name, modifier = Modifier.weight(1f).fillMaxHeight(), placeholderTextSize = 0) }
+            }
+            Box(modifier = Modifier.fillMaxWidth().height(strip).background(Brush.verticalGradient(0.2f to androidx.compose.ui.graphics.Color.Transparent, 1f to look.page)))
+        }
+        Row(modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 18.dp, end = 18.dp), verticalAlignment = Alignment.Bottom) {
+            Box(modifier = Modifier.shadow(6.dp, RoundedCornerShape(18.dp), clip = false).clip(RoundedCornerShape(18.dp)).background(look.cardHigh).padding(3.dp)) { cover(square - 6.dp) }
+            Column(modifier = Modifier.weight(1f).padding(start = 14.dp, bottom = 10.dp)) {
+                Text(name, fontSize = 18.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold, color = look.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(holds, fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = look.soft, modifier = Modifier.padding(top = 3.dp))
+            }
+        }
     }
+    androidx.compose.foundation.layout.Spacer(Modifier.height(12.dp))
 }
 
 /** What a list of songs holds, in words. */
@@ -215,7 +235,7 @@ internal fun MusicPlaylistBody(state: Read<PlaylistDetail>, bottomInset: Dp, onB
         val tracks = remember(d, takenOut) { d.tracks.filter { it.entryId == null || it.entryId !in takenOut } }
         val marked = rememberMarked(tracks, from)
         LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-playlist"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
-            item(key = "head") { ListHead(d.playlist.name, holds(tracks)) { Collage(d.playlist.art, d.playlist.name, it, shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp)) } }
+            item(key = "head") { ListHead(d.playlist.name, holds(tracks), arts = tracks.mapNotNull { it.art }.distinct()) { Collage(d.playlist.art, d.playlist.name, it, shape = androidx.compose.foundation.shape.RoundedCornerShape(15.dp)) } }
             item(key = "play") { PlayButtons(tracks, from) { PageMore(d.playlist.name, null, from, tracks) } }
             // A playlist's own things to do are there with no song in it too.
             if (menus != null) item(key = "own") {
@@ -258,7 +278,7 @@ internal fun MusicLikedBody(state: Read<List<MusicTrack>>, bottomInset: Dp, onBa
     ReadPage(state, onBack, onRetry, skeleton = { PageSkeleton() }) { tracks ->
         val marked = rememberMarked(tracks, null)
         LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-liked"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
-            item(key = "head") { ListHead("Liked songs", holds(tracks)) { LikedCover(it, shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp)) } }
+            item(key = "head") { ListHead("Liked songs", holds(tracks), arts = tracks.mapNotNull { it.art }.distinct()) { LikedCover(it, shape = androidx.compose.foundation.shape.RoundedCornerShape(15.dp)) } }
             item(key = "play") { PlayButtons(tracks, null) }
             songs(tracks, null, marked)
             if (tracks.isEmpty()) item(key = "none") {
