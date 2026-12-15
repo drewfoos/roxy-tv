@@ -66,19 +66,30 @@ import tv.roxy.tv.music.PlayedFrom
 const val TOAST_SHOWN_MS = 2_600L
 
 /** What the music's side says in passing ("Added to the queue"): one thing at a time, the newer in the older's place. */
+/** One thing to do about what was just said: a word to press, and what the press does. */
+class ToastAction(val label: String, val onClick: () -> Unit)
+
+/** A saying that offers something to do stays this long: long enough to read it and reach it. */
+const val TOAST_WITH_ACTION_MS = 6_000L
+
 class ToastHost {
     /** What is said now, with a count that tells one saying from the next of the same words. */
     var said by mutableStateOf<Pair<Int, String>?>(null)
         private set
     private var count = 0
 
-    fun show(text: String) {
+    /** What can be done about what is said (Undo), while it is said. */
+    var action by mutableStateOf<ToastAction?>(null)
+        private set
+
+    fun show(text: String, action: ToastAction? = null) {
+        this.action = action
         said = ++count to text
     }
 
     /** The saying numbered [n] has had its time: it goes, unless another took its place. */
     fun gone(n: Int) {
-        if (said?.first == n) said = null
+        if (said?.first == n) { said = null; action = null }
     }
 }
 
@@ -89,16 +100,23 @@ val LocalToast = staticCompositionLocalOf { ToastHost() }
 fun ToastLayer(host: ToastHost, bottomInset: Dp, modifier: Modifier = Modifier) {
     val said = host.said ?: return
     val look = LocalMusicLook.current
+    val action = host.action
     LaunchedEffect(said.first) {
-        delay(TOAST_SHOWN_MS)
+        delay(if (action != null) TOAST_WITH_ACTION_MS else TOAST_SHOWN_MS)
         host.gone(said.first)
     }
     Box(modifier = modifier.fillMaxSize().padding(bottom = bottomInset + 14.dp, start = 24.dp, end = 24.dp), contentAlignment = Alignment.BottomCenter) {
         // A quiet card with a hairline, not a filled pill: it says something in passing and is gone.
-        Text(
-            said.second, fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = look.text,
-            modifier = Modifier.clip(MusicShape.toast).background(look.cardHigh).border(0.5.dp, look.text.copy(alpha = 0.25f), MusicShape.toast).padding(horizontal = 18.dp, vertical = 11.dp).testTag("music-toast"),
-        )
+        Row(
+            modifier = Modifier.clip(MusicShape.toast).background(look.cardHigh).border(0.5.dp, look.text.copy(alpha = 0.25f), MusicShape.toast).padding(start = 18.dp, end = if (action != null) 6.dp else 18.dp).semantics(mergeDescendants = true) {}.testTag("music-toast"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(said.second, fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = look.text, modifier = Modifier.padding(vertical = 11.dp))
+            if (action != null) Text(
+                action.label, fontSize = MusicType.medium, fontWeight = FontWeight.Bold, color = look.accent,
+                modifier = Modifier.padding(start = 8.dp).clip(MusicShape.button).clickable(role = Role.Button) { action.onClick(); host.gone(said.first) }.padding(horizontal = 12.dp, vertical = 11.dp).testTag("music-toast-action"),
+            )
+        }
     }
 }
 

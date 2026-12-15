@@ -46,6 +46,8 @@ import tv.roxy.tv.data.UpdateState
 import tv.roxy.tv.data.downloads.formatBytes
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.DisposableEffect
@@ -582,7 +584,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     UpdateBar(update, onInstall = { app.updates.install() }, onDismiss = { app.updates.dismiss() })
                     RemoteBar()
                     OfflineStrip()
-                    if (musicBar) tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.MusicBar(nowPlaying, hands, note = musicNote, onOpen = { playerOpen = true }) }
+                    if (musicBar) tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.MusicBar(nowPlaying, hands, note = musicNote, onDismiss = { if (music.putAway()) toast.show("Music closed", tv.roxy.tv.ui.phone.music.ToastAction("Undo") { music.bringBack() }) }, onOpen = { playerOpen = true }) }
                     val profileName = session.profileName.ifEmpty { session.userName }
                     val avatarUrl = session.profileId?.takeIf { session.profileHasAvatar }?.let { app.api.profileAvatarUrl(it, widthPx(22.dp) * 3, session.profileAvatarKey.ifEmpty { session.profileAvatarVersion.toString() }) }
                     val select = { tab: Tab ->
@@ -598,6 +600,10 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     }
                     // Each side has its own bar: the shows' grey one, and the music's in the music's colours.
                     if (side == Side.Music) tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.MusicBottomBar(side.tabs, barTab, profileName, avatarUrl, onSelect = select) }
+                    // The shows' own bar: grey with Roxy's blue. While the music's bar lies on it, it wears the music's colours, so the two are one piece.
+                    else if (musicBar) tv.roxy.tv.ui.phone.music.MusicColors {
+                        BottomBar(current = barTab, homeReloading = homeReloading, profileName = profileName, avatarUrl = avatarUrl, onSelect = select, look = tv.roxy.tv.ui.phone.music.LocalMusicLook.current)
+                    }
                     else BottomBar(
                         current = barTab,
                         homeReloading = homeReloading,
@@ -702,15 +708,20 @@ internal fun tabTap(current: Tab?, tapped: Tab): TabTap = when {
 
 /** Compact bottom bar: 26 dp icons, 11 sp labels, white tabs with the selected one in Roxy blue, the Account tab as the profile avatar. */
 @Composable
-internal fun BottomBar(current: Tab, profileName: String, avatarUrl: String?, modifier: Modifier = Modifier, homeReloading: Boolean = false, tabs: List<Tab> = Side.Video.tabs, onSelect: (Tab) -> Unit) {
+internal fun BottomBar(
+    current: Tab, profileName: String, avatarUrl: String?, modifier: Modifier = Modifier, homeReloading: Boolean = false, tabs: List<Tab> = Side.Video.tabs,
+    /** The music's colours, while its bar lies on this one (null: the bar's own grey and Roxy's blue). */
+    look: tv.roxy.tv.ui.phone.music.MusicLook? = null,
+    onSelect: (Tab) -> Unit,
+) {
     Row(
         // Crunchyroll-style gray bar over the black page, so the tabs read at a glance; the accent stays Roxy blue.
-        modifier = modifier.fillMaxWidth().background(NavBarGrey).navigationBarsPadding().height(BarHeight),
+        modifier = modifier.fillMaxWidth().background(look?.card ?: NavBarGrey).navigationBarsPadding().height(BarHeight).then(androidx.compose.ui.Modifier.semantics { testTag = if (look != null) "bar-in-music-colours" else "bar-in-its-own-colours" }),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         tabs.forEach { tab ->
             val selected = tab == current
-            val tint = if (selected) RoxyColors.accent else Color.White
+            val tint = if (selected) (look?.accent ?: RoxyColors.accent) else Color.White
             Column(
                 modifier = Modifier.weight(1f).fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onSelect(tab) },
                 horizontalAlignment = Alignment.CenterHorizontally,

@@ -11,6 +11,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import org.junit.Assert.assertEquals
 import org.junit.Rule
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -73,6 +75,50 @@ class ListBarTest {
     @Test fun everyTabOfTheMusicsBarSaysItsNameAsTheShowsBarDoes() {
         compose.setContent { PhoneTheme { MusicBottomBar(tv.roxy.tv.ui.phone.Side.Music.tabs, tv.roxy.tv.ui.phone.Tab.MusicHome, "Drew", null, onSelect = {}) } }
         for (name in listOf("Home", "Library", "Playlists", "Search", "Account")) compose.onAllNodes(androidx.compose.ui.test.hasText(name), useUnmergedTree = true).assertCountEquals(1)
+    }
+
+    @Test fun whatIsSaidCanOfferOneThingToDoAndStaysLongEnoughToReachIt() {
+        var undone = 0
+        val toast = ToastHost()
+        compose.mainClock.autoAdvance = false
+        compose.setContent { PhoneTheme { ToastLayer(toast, bottomInset = 0.dp) } }
+        toast.show("Music closed", ToastAction("Undo") { undone++ })
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        compose.mainClock.advanceTimeBy(TOAST_SHOWN_MS + 400)
+        compose.onNodeWithText("Music closed").assertExists() // a plain saying would be gone by now
+        compose.onNodeWithTag("music-toast-action").performClick()
+        assertEquals(1, undone)
+        assertEquals("and it has been answered: it goes", null, toast.said)
+        // Left alone, it goes by itself, and takes its offer with it.
+        toast.show("Music closed", ToastAction("Undo") { undone++ })
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        compose.mainClock.advanceTimeBy(TOAST_WITH_ACTION_MS + 400)
+        assertEquals(listOf<Any?>(null, null), listOf(toast.said, toast.action))
+    }
+
+    @Test @Config(qualifiers = "w320dp-h640dp-port-xhdpi") fun onANarrowPhoneTheLesserButtonsGiveWayAndEveryButtonIsAFingerWide() {
+        assertEquals(listOf(2, 2, 1, 1, 0), listOf(412, 340, 339, 286, 285).map { extraButtons(it) })
+        fun song(id: String) = tv.roxy.tv.api.MusicTrack(id = id, title = "Song $id", artist = "Kite")
+        compose.setContent { PhoneTheme { PlayButtons(listOf(song("a")), tv.roxy.tv.music.PlayedFrom.album("al1")) } }
+        compose.onNodeWithTag("page-next").assertExists()
+        compose.onAllNodes(hasTestTag("page-queue")).assertCountEquals(0) // still in the page's menu
+        for (tag in listOf("page-play", "page-shuffle", "page-next")) {
+            val box = compose.onNodeWithTag(tag).getUnclippedBoundsInRoot()
+            assertEquals("$tag is as tall as a finger", 48f, (box.bottom - box.top).value, 0.6f)
+            assertEquals(48f, (box.right - box.left).value, 0.6f)
+            assertEquals("and on the screen", true, box.right.value <= 320.5f && box.left.value >= 0f)
+        }
+    }
+
+    @Test fun theShowsBarWearsTheMusicsColoursWhileTheMusicsBarLiesOnIt() {
+        val music = androidx.compose.runtime.mutableStateOf(false)
+        compose.setContent {
+            PhoneTheme { tv.roxy.tv.ui.phone.BottomBar(tv.roxy.tv.ui.phone.Tab.Home, "Drew", null, look = if (music.value) MusicLook(androidx.compose.ui.graphics.Color(0xFF9A4A32)) else null, onSelect = {}) }
+        }
+        compose.onNodeWithTag("bar-in-its-own-colours").assertExists()
+        music.value = true
+        compose.waitForIdle()
+        compose.onNodeWithTag("bar-in-music-colours").assertExists()
     }
 
     @Test fun aListThatCannotBeSortedHasItsCountAlone() {

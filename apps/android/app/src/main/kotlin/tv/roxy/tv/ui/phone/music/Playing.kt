@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.automirrored.outlined.QueueMusic
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
@@ -125,12 +126,24 @@ fun PlayButtons(tracks: List<MusicTrack>, from: PlayedFrom?, modifier: Modifier 
         }
         PillButton("Shuffle", Icons.Filled.Shuffle, filled = false, tag = "page-shuffle") { hands.shuffle(tracks, from) }
         // The reference's row has these two as well: the whole of it after the song that plays, or at the queue's end.
+        // (On a narrow phone the two that are also in the page's menu give way: the row must not push its heart and its menu off the page.)
         val toast = LocalToast.current
-        PillButton("Play next", MusicIcons.Next, filled = false, tag = "page-next") { hands.playNext(tracks); toast.show(if (tracks.size == 1) "Playing next" else plural(tracks.size, "song") + " playing next") }
-        PillButton("Add to queue", Icons.AutoMirrored.Outlined.QueueMusic, filled = false, tag = "page-queue") { hands.playLast(tracks); toast.show(if (tracks.size == 1) "Added to the queue" else plural(tracks.size, "song") + " added to the queue") }
+        val extra = extraButtons(LocalConfiguration.current.screenWidthDp)
+        if (extra >= 1) PillButton("Play next", MusicIcons.Next, filled = false, tag = "page-next") { hands.playNext(tracks); toast.show(if (tracks.size == 1) "Playing next" else plural(tracks.size, "song") + " playing next") }
+        if (extra >= 2) PillButton("Add to queue", Icons.AutoMirrored.Outlined.QueueMusic, filled = false, tag = "page-queue") { hands.playLast(tracks); toast.show(if (tracks.size == 1) "Added to the queue" else plural(tracks.size, "song") + " added to the queue") }
         // What the page is has things of its own beside the two: its heart (an album, an artist), its menu.
         more?.invoke()
     }
+}
+
+/**
+ * How many of a page's two lesser buttons (play next, add to queue) there is room for on a
+ * screen [screenDp] wide: play, shuffle, the heart and the menu come first.
+ */
+fun extraButtons(screenDp: Int): Int = when {
+    screenDp >= 340 -> 2
+    screenDp >= 286 -> 1
+    else -> 0
 }
 
 @Composable
@@ -138,12 +151,14 @@ private fun PillButton(text: String, icon: ImageVector, filled: Boolean, tag: St
     val look = LocalMusicLook.current
     // Filled: the colour itself, fading a little towards its end, as the player's own play button.
     // Not filled: a breath of the colour inside a hairline, the reference's everyday button.
-    Box(
-        modifier = modifier.width(48.dp).height(36.dp).tile(onClick).clip(MusicShape.button)
-            .then(if (filled) Modifier.background(Brush.linearGradient(listOf(look.disc, look.fill))) else Modifier.background(look.tint).border(0.5.dp, look.line, MusicShape.button))
-            .semantics { contentDescription = text }.testTag(tag),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, contentDescription = null, tint = if (filled) look.onFill else look.accent, modifier = Modifier.size(20.dp))
+    // What is pressed is 48 by 48 (a finger's size); what is drawn in it is the reference's low rounded frame, 36 high.
+    Box(modifier = modifier.size(48.dp).tile(onClick).semantics { contentDescription = text }.testTag(tag), contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier.width(48.dp).height(36.dp).clip(MusicShape.button)
+                .then(if (filled) Modifier.background(Brush.linearGradient(listOf(look.disc, look.fill))) else Modifier.background(look.tint).border(0.5.dp, look.line, MusicShape.button)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = if (filled) look.onFill else look.accent, modifier = Modifier.size(20.dp))
+        }
     }
 }

@@ -57,6 +57,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
+import androidx.compose.animation.core.animate
+import kotlinx.coroutines.Job
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -133,7 +135,7 @@ val MusicBarPanel = 76.dp
 val MusicBarHeight = MusicBarPanel + 10.dp
 
 @Composable
-fun MusicBar(now: NowPlaying, hands: PlayerHands, modifier: Modifier = Modifier, note: String? = null, onOpen: () -> Unit) {
+fun MusicBar(now: NowPlaying, hands: PlayerHands, modifier: Modifier = Modifier, note: String? = null, /** The bar was swiped away. Null: the player is simply emptied. */ onDismiss: (() -> Unit)? = null, onOpen: () -> Unit) {
     val track = now.track ?: return
     val look = LocalMusicLook.current
     val position = rememberPosition(hands, track.id, everyMs = 1000)
@@ -141,27 +143,32 @@ fun MusicBar(now: NowPlaying, hands: PlayerHands, modifier: Modifier = Modifier,
     // page's own colour with the song's laid over it (more at its top than at its foot), a
     // soft shadow around it, and where the song is as a thin line along its lower edge.
     Box(modifier = modifier.fillMaxWidth().background(look.page).padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 6.dp)) {
+        // (Counted in the gesture itself, as the open player's pull is.)
         val scope = rememberCoroutineScope()
-        val carried = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
+        var carried by remember { mutableStateOf(Offset.Zero) }
+        var settling by remember { mutableStateOf<Job?>(null) }
         val away = with(LocalDensity.current) { SWIPE_AWAY.toPx() * 0.45f }
+        val backHome = { settling = scope.launch { animate(Offset.VectorConverter, carried, Offset.Zero) { v, _ -> carried = v } } }
         Box(
             modifier = Modifier.fillMaxWidth().height(MusicBarPanel)
-                .graphicsLayer { translationX = carried.value.x; translationY = carried.value.y; alpha = 1f - (kotlin.math.abs(carried.value.x) / (away * 4f)).coerceIn(0f, 0.6f) }
+                .graphicsLayer { translationX = carried.x; translationY = carried.y; alpha = 1f - (kotlin.math.abs(carried.x) / (away * 4f)).coerceIn(0f, 0.6f) }
                 .pointerInput(Unit) {
                     detectDragGestures(
+                        onDragStart = { settling?.cancel() },
                         onDragEnd = {
-                            when (barSwipe(carried.value.x, carried.value.y, away)) {
-                                BarSwipe.Away -> hands.clear()
+                            when (barSwipe(carried.x, carried.y, away)) {
+                                // Swiped away: the music ends and the bar goes. Not the queue's own "Clear": the shell keeps the queue for one Undo.
+                                BarSwipe.Away -> (onDismiss ?: hands.clear)()
                                 BarSwipe.Open -> onOpen()
                                 BarSwipe.Stay -> Unit
                             }
-                            scope.launch { carried.animateTo(Offset.Zero) }
+                            backHome()
                         },
-                        onDragCancel = { scope.launch { carried.animateTo(Offset.Zero) } },
+                        onDragCancel = { backHome() },
                     ) { change, by ->
                         change.consume()
                         // It follows the finger down and to the sides; upwards it only leans.
-                        scope.launch { carried.snapTo(Offset(carried.value.x + by.x, (carried.value.y + by.y).coerceAtLeast(-away))) }
+                        carried = Offset(carried.x + by.x, (carried.y + by.y).coerceAtLeast(-away))
                     }
                 }
                 .shadow(10.dp, MusicShape.panel, clip = false).clip(MusicShape.panel)
@@ -249,18 +256,24 @@ fun NowPlayingPage(
     var queueOpen by rememberSaveable { mutableStateOf(false) }
     var lyricsOpen by rememberSaveable { mutableStateOf(false) }
     // A swipe down puts the page away (it follows the finger, and goes back up when it is let go too soon).
+    // How far the finger has carried it is counted as the finger moves, in the gesture itself:
+    // nothing is started for a move, so the count at the lift is the whole of it. Only the way
+    // back up (let go too soon) is something that runs, and a new touch ends it.
     val scope = rememberCoroutineScope()
-    val pull = remember { Animatable(0f) }
+    var pull by remember { mutableFloatStateOf(0f) }
+    var settling by remember { mutableStateOf<Job?>(null) }
     val farEnough = with(LocalDensity.current) { SWIPE_AWAY.toPx() }
-    Box(modifier = Modifier.fillMaxSize().graphicsLayer { translationY = pull.value }) {
+    val backUp = { settling = scope.launch { animate(pull, 0f) { v, _ -> pull = v } } }
+    Box(modifier = Modifier.fillMaxSize().graphicsLayer { translationY = pull }) {
         Box(
             modifier = Modifier.fillMaxSize().pointerInput(Unit) {
                 detectVerticalDragGestures(
-                    onDragEnd = { if (pull.value > farEnough) onClose() else scope.launch { pull.animateTo(0f) } },
-                    onDragCancel = { scope.launch { pull.animateTo(0f) } },
+                    onDragStart = { settling?.cancel() },
+                    onDragEnd = { if (pull > farEnough) onClose() else backUp() },
+                    onDragCancel = { backUp() },
                 ) { change, dy ->
                     change.consume()
-                    scope.launch { pull.snapTo((pull.value + dy).coerceAtLeast(0f)) }
+                    pull = (pull + dy).coerceAtLeast(0f)
                 }
             },
         ) {
@@ -327,7 +340,8 @@ private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, p
             androidx.compose.foundation.layout.BoxWithConstraints {
                 val side = minOf(maxWidth, maxHeight)
                 // The song's words take the cover's place when they are asked for (asked for only then), and stay with the song as it changes.
-                if (words != null) LyricsInPlace(track, hands, words, modifier = Modifier.size(side).shadow(14.dp, RoundedCornerShape(16.dp), clip = false))
+                // (They are told where the song is by this page, which asks the player already: one asking, not two.)
+                if (words != null) LyricsInPlace(track, position, hands.seekTo, words, modifier = Modifier.size(side).shadow(14.dp, RoundedCornerShape(16.dp), clip = false))
                 else Cover(track.art, track.title, side, shape = RoundedCornerShape(16.dp), modifier = Modifier.shadow(14.dp, RoundedCornerShape(16.dp), clip = false))
             }
         }

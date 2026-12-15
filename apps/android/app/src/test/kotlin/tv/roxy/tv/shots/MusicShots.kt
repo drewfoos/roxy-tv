@@ -213,6 +213,24 @@ class MusicShots {
     }
 
     @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun theQueue() {
+        val songs = listOf(track(1, "Blue Hour", "Mara Voss"), track(2, "Glasshouse", "Mara Voss, Kite"), track(3, "Lanterns", "Mara Voss"), track(4, "Northern Line", "Low Tide"), track(5, "1985", "Low Tide"), track(6, "Quiet Hours", "Kite")).map { it.copy(album = "Tidelands", year = 2021) }
+        val queue = tv.roxy.tv.music.PlayQueue.start(songs, 1)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            PhoneTheme {
+                MusicColors(seed = warm) {
+                    Box(Modifier.fillMaxSize().background(tv.roxy.tv.ui.phone.music.LocalMusicLook.current.page)) {
+                        tv.roxy.tv.ui.phone.music.QueuePage(queue, tv.roxy.tv.music.NowPlaying(track = songs[1], playing = true, index = 1, count = 6), tv.roxy.tv.ui.phone.music.PlayerHands(), onClose = {})
+                    }
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(600)
+        shot("music-queue")
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
     fun playlistsTab() {
         val lists = listOf(MusicPlaylist(id = "p1", name = "Late drives", trackCount = 24, durationMs = 5_400_000, art = listOf("a", "b", "c", "d")), MusicPlaylist(id = "p2", name = "Sunday", trackCount = 1, durationMs = 200_000), MusicPlaylist(id = "p3", name = "2020 vibes", trackCount = 36, durationMs = 6_540_000, art = listOf("a", "b", "c", "d")))
         compose.setContent {
