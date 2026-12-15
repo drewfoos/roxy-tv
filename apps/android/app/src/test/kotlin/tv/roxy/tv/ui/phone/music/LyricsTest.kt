@@ -13,6 +13,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -40,6 +42,9 @@ class LyricsTest {
     private val synced = Lyrics(source = "lrc", synced = true, lines = listOf(LyricLine(0, "The light goes down"), LyricLine(4_000, "over the water"), LyricLine(9_000, ""), LyricLine(15_000, "and we stay")))
 
     // ---- the rules by themselves
+
+    /** What was read of a song's words is kept while the app runs: each test starts with nothing read. */
+    @org.junit.Before fun nothingReadYet() = WordsRead.forget()
 
     @Test fun theLineBeingSungIsTheLastThatHasStarted() {
         val lines = synced.lines
@@ -154,6 +159,25 @@ class LyricsTest {
         drawn()
         compose.onAllNodes(hasTestTag("music-lyrics")).assertCountEquals(0)
         assertEquals("the player itself was not put away", 0, closed)
+        // Looked at again: they are there at once, and the server is not asked a second time for the same song.
+        compose.onNodeWithTag("now-playing-lyrics").performClick()
+        drawn()
+        compose.onNode(hasTestTag("lyrics-line") and isSelected() and hasText("over the water")).assertExists()
+        assertEquals(listOf("t1"), asked)
+    }
+
+    @Test fun aSwipeOnTheWordsMovesTheWordsAndDoesNotPutThePlayerAway() {
+        val many = Lyrics(source = "file", synced = true, lines = (0 until 60).map { tv.roxy.tv.api.LyricLine(it * 3_000L, "line $it") })
+        compose.mainClock.autoAdvance = false
+        compose.setContent { PhoneTheme { NowPlayingPage(NowPlaying(song, playing = true, index = 0, count = 1), PlayerHands(position = { 90_000 }), lyrics = { many }, onClose = { closed++ }) } }
+        compose.mainClock.advanceTimeBy(200)
+        compose.onNodeWithTag("now-playing-lyrics").performClick()
+        drawn()
+        drawn()
+        compose.onNodeWithTag("lyrics-lines").performTouchInput { swipeDown(startY = centerY - 120f, endY = centerY + 1400f, durationMillis = 300) }
+        compose.mainClock.advanceTimeBy(800)
+        assertEquals("the same swipe beside the words would have put the player away", 0, closed)
+        compose.onNodeWithTag("music-lyrics").assertExists()
     }
 
     @Test fun aSongWithNoWordsIsNotAskedAboutAndOneThatFailsSaysSo() {

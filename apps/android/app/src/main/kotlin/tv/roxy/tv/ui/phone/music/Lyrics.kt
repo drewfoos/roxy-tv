@@ -98,11 +98,12 @@ sealed interface LyricsState {
 /** A song's words as they are read: none to ask for, being read, read, or failed. Asked for once a song, when they are first looked at. */
 @Composable
 private fun wordsOf(track: MusicTrack, read: suspend (id: String) -> Lyrics): LyricsState {
-    var state by remember(track.id) { mutableStateOf<LyricsState>(if (track.lyrics == null) LyricsState.None else LyricsState.Reading) }
+    var state by remember(track.id) { mutableStateOf<LyricsState>(if (track.lyrics == null) LyricsState.None else WordsRead.of(track.id)?.let { LyricsState.Ready(it) } ?: LyricsState.Reading) }
     LaunchedEffect(track.id) {
-        if (track.lyrics == null) return@LaunchedEffect
+        // Read before (they were looked at, put away and looked at again): they are there, and the server is not asked twice.
+        if (track.lyrics == null || state is LyricsState.Ready) return@LaunchedEffect
         state = try {
-            LyricsState.Ready(read(track.id))
+            LyricsState.Ready(read(track.id).also { WordsRead.keep(track.id, it) })
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -110,6 +111,23 @@ private fun wordsOf(track: MusicTrack, read: suspend (id: String) -> Lyrics): Ly
         }
     }
     return state
+}
+
+/**
+ * The words that were read, by song, while the app runs: the last few songs' only. What a
+ * page remembers goes when the page does (the words are put away and looked at again),
+ * and the same song's words would be asked of the server each time. A reading that failed
+ * is not kept: it is asked again.
+ */
+internal object WordsRead {
+    const val MOST = 24
+    private val known = object : LinkedHashMap<String, Lyrics>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Lyrics>?): Boolean = size > MOST
+    }
+
+    @Synchronized fun of(id: String): Lyrics? = known[id]
+    @Synchronized fun keep(id: String, words: Lyrics) { known[id] = words }
+    @Synchronized fun forget() = known.clear()
 }
 
 /** Where the song is, asked four times a second while its words are on screen. */
@@ -137,10 +155,9 @@ fun LyricsPage(track: MusicTrack, hands: PlayerHands, read: suspend (id: String)
  * rounded fill. The rest of the player stays as it is around them.
  */
 @Composable
-fun LyricsInPlace(track: MusicTrack, hands: PlayerHands, read: suspend (id: String) -> Lyrics, modifier: Modifier = Modifier) {
+fun LyricsInPlace(track: MusicTrack, positionMs: Long, onSeek: (Long) -> Unit, read: suspend (id: String) -> Lyrics, modifier: Modifier = Modifier) {
     val look = LocalMusicLook.current
     val state = wordsOf(track, read)
-    val position = placeOf(track, hands)
     val cover = RoxyApp.get(LocalContext.current).api.music.artUrl(track.art, 480)
     Box(modifier = modifier.clip(RoundedCornerShape(16.dp)).background(look.page).testTag("music-lyrics")) {
         if (cover != null) RoxyImage(cover, track.title, modifier = Modifier.fillMaxSize().blur(24.dp), placeholderTextSize = 0)
@@ -149,7 +166,7 @@ fun LyricsInPlace(track: MusicTrack, hands: PlayerHands, read: suspend (id: Stri
             LyricsState.None -> Said("No lyrics for this song", "A file named like the song, ending in .lrc or .txt, beside it in the music folder gives it some.")
             LyricsState.Reading -> Box(modifier = Modifier.fillMaxSize().testTag("lyrics-reading"))
             LyricsState.Failed -> Said("The lyrics could not be read.", null)
-            is LyricsState.Ready -> if (state.lyrics.lines.isEmpty()) Said("No lyrics for this song.", null) else Lines(track.id, state.lyrics, position, System::currentTimeMillis, hands.seekTo, small = true)
+            is LyricsState.Ready -> if (state.lyrics.lines.isEmpty()) Said("No lyrics for this song.", null) else Lines(track.id, state.lyrics, positionMs, System::currentTimeMillis, onSeek, small = true)
         }
     }
 }

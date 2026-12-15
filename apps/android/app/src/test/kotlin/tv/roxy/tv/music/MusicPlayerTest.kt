@@ -273,6 +273,17 @@ class MusicPlayerTest {
         assertEquals("swiped up: the player opens", listOf(1, 1), listOf(cleared, opened))
     }
 
+    @Test fun theBarsSwipeIsNotTheQueuesClear() {
+        // The shell is told of the swipe (it keeps the queue for one Undo); the player is not simply emptied under it.
+        var dismissed = 0
+        compose.mainClock.autoAdvance = false
+        compose.setContent { PhoneTheme { MusicColors { MusicBar(NowPlaying(song, playing = true, index = 0, count = 3), hands, onDismiss = { dismissed++ }, onOpen = { opened++ }) } } }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onNodeWithTag("music-bar").performTouchInput { swipeDown(startY = centerY, endY = centerY + 400f, durationMillis = 200) }
+        compose.mainClock.advanceTimeBy(600)
+        assertEquals(listOf(1, 0), listOf(dismissed, cleared))
+    }
+
     @Test fun aSwipeDownOnTheOpenPlayerPutsItAwayAndASmallOneDoesNot() {
         page(NowPlaying(song, playing = true, index = 1, count = 6))
         compose.onNodeWithTag("now-playing").performTouchInput { swipeDown(startY = centerY, endY = centerY + 60f, durationMillis = 200) }

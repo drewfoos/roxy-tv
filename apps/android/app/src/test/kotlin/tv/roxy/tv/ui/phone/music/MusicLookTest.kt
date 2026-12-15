@@ -160,7 +160,7 @@ class MusicLookTest {
 
     @Test fun aRowOfTheQueueIsAsTallAsASongsRowAndItsGap() {
         // (It was 72 while a song's row had grown to 78: the row was squeezed, and a carried row's steps were counted short.)
-        assertEquals(SongRowHeight + SongRowGap, QueueRowHeight)
+        assertEquals(SongRowHeight + QueueRowGap, QueueRowHeight)
     }
 
     @Test fun aSongsThirdLineIsItsAlbumAndItsYear() {

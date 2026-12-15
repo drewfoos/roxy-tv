@@ -149,7 +149,11 @@ class MusicPlayer(
      */
     fun restore() {
         if (_now.value.active) return
-        val saved = kept?.read(profile()) ?: return
+        show(kept?.read(profile()) ?: return)
+    }
+
+    /** A queue from earlier is the queue again, paused where it stood, without the player's service being started for it. */
+    private fun show(saved: SavedQueue) {
         _queue.value = saved.queue
         repeat = saved.repeat
         from = saved.from
@@ -388,6 +392,37 @@ class MusicPlayer(
     fun stop() {
         kept?.forget(owner)
         empty()
+    }
+
+    /** The queue as it stood when the bar was last swiped away, and whose it was: kept only while the app runs. */
+    private var putAway: Pair<String?, SavedQueue>? = null
+
+    /**
+     * The bar was swiped away: the music ends and the bar goes, as [stop] does. But a swipe
+     * is easily made by mistake, and a queue somebody built is not to be lost to one: the
+     * queue as it stood (its order, its song, its place in it) is remembered for as long
+     * as the app runs, and [bringBack] undoes the swipe. False: there was nothing to put away.
+     */
+    fun putAway(): Boolean {
+        if (!_now.value.active) return false
+        keepPlace()
+        val whose = owner
+        putAway = whose to (kept?.read(whose) ?: SavedQueue(whose.orEmpty(), _queue.value, repeat, positionMs, from))
+        stop()
+        return true
+    }
+
+    /** Undoes [putAway]: the queue is back, paused where it stood. False: there is nothing to bring back, or something else is in the player by now. */
+    fun bringBack(): Boolean {
+        val (whose, saved) = putAway ?: return false
+        putAway = null
+        if (_now.value.active) return false
+        show(saved)
+        owner = whose
+        keep()
+        kept?.savePlace(whose, QueuePlace(saved.queue.index, saved.positionMs))
+        say()
+        return true
     }
 
     /** Where the song is, in ms. Asked for by what draws it, while it is on screen. */

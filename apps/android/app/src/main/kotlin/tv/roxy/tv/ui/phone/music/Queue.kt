@@ -29,6 +29,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -62,7 +63,9 @@ import tv.roxy.tv.music.PlayQueue
  */
 
 /** How tall a row of the queue is with the gap under it: a row that is carried moves by whole rows. */
-val QueueRowHeight = SongRowHeight + SongRowGap
+/** The air under a row of the queue. */
+val QueueRowGap = 8.dp
+val QueueRowHeight = SongRowHeight + QueueRowGap
 
 /**
  * How many places a row carried [offsetPx] from where it lay has moved: it takes a
@@ -122,8 +125,11 @@ fun QueuePage(queue: PlayQueue, now: NowPlaying, hands: PlayerHands, onClose: ()
         LazyColumn(state = list, modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 12.dp)) {
             itemsIndexed(queue.entries, key = { _, e -> e.key }, contentType = { _, _ -> "song" }) { i, e ->
                 val current = i == queue.index
+                // A row is a rounded card with air around it, as the reference draws its queues; the one that plays is filled with the colour from end to end.
                 Row(
-                    modifier = Modifier.fillMaxWidth().height(QueueRowHeight).padding(bottom = SongRowGap)
+                    modifier = Modifier.fillMaxWidth().height(QueueRowHeight).padding(start = 8.dp, end = 8.dp, bottom = QueueRowGap)
+                        .clip(RoundedCornerShape(16.dp))
+                        .then(if (current) Modifier.background(Brush.linearGradient(0.6f to look.fill, 1f to look.fillEnd)) else Modifier.background(look.card))
                         .zIndex(if (carrying == e.key) 1f else 0f)
                         .graphicsLayer { translationY = if (carrying == e.key) offset else 0f }
                         // What was played already steps back; what plays and what is to come do not.
@@ -151,9 +157,9 @@ fun QueuePage(queue: PlayQueue, now: NowPlaying, hands: PlayerHands, onClose: ()
                                 }
                             },
                         contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Filled.DragHandle, contentDescription = null, tint = look.soft, modifier = Modifier.size(22.dp)) }
+                    ) { Icon(Icons.Filled.DragHandle, contentDescription = null, tint = if (current) look.onFill.copy(alpha = 0.8f) else look.soft, modifier = Modifier.size(22.dp)) }
                     TrackCard(
-                        e.track, modifier = Modifier.weight(1f), current = current, playing = current && (now.playing || now.loading), heart = false,
+                        e.track, modifier = Modifier.weight(1f), current = current, playing = current && (now.playing || now.loading), heart = false, plain = true,
                         onClick = { if (current) hands.toggle() else hands.jump(i) },
                     )
                     Box(
@@ -162,7 +168,7 @@ fun QueuePage(queue: PlayQueue, now: NowPlaying, hands: PlayerHands, onClose: ()
                             .clickable(role = Role.Button) { queueEntries(e.key, { latest }, hands).let { own -> sheet.show(menus?.song(e.track, own) ?: SheetAsk(e.track.title, e.track.artist, own)) } }
                             .semantics { contentDescription = "More for " + e.track.title }.testTag("queue-more"),
                         contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Filled.MoreVert, contentDescription = null, tint = look.soft, modifier = Modifier.size(22.dp)) }
+                    ) { Icon(Icons.Filled.MoreVert, contentDescription = null, tint = if (current) look.onFill.copy(alpha = 0.8f) else look.soft, modifier = Modifier.size(22.dp)) }
                 }
             }
         }

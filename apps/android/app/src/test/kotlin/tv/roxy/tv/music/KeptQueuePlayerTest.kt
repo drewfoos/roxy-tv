@@ -51,6 +51,22 @@ class KeptQueuePlayerTest {
         assertEquals("the server was not needed for it", emptyList<List<String>>(), asked)
     }
 
+    @Test fun aBarSwipedAwayByMistakeDoesNotLoseItsQueue() {
+        assertEquals("nothing in the player: nothing to put away", false, player.putAway())
+        kept()
+        player.restore()
+        assertEquals(true, player.putAway())
+        assertEquals("the music is over and the bar gone", listOf<Any?>(null, false), player.now.value.let { listOf(it.track, it.active) })
+        assertEquals("and the queue is not kept for the next start: it was closed", null, files().read("p-1"))
+        // One Undo: the queue is back as it stood, paused, and kept again.
+        assertEquals(true, player.bringBack())
+        assertEquals(listOf<Any?>("t2", 1, 3, false, Repeat.All), shown())
+        assertEquals(42_000L, player.positionMs)
+        assertEquals(listOf("t1", "t2", "t3"), files().read("p-1")?.queue?.entries?.map { it.track.id })
+        assertEquals(42_000L, files().read("p-1")?.positionMs)
+        assertEquals("there is one Undo, not two", false, player.bringBack())
+    }
+
     @Test fun aSongThatIsGoneFromTheLibraryIsLeftOutOfTheQueuePutBack() {
         kept()
         player.restore()

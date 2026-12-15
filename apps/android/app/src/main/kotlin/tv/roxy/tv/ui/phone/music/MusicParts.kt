@@ -224,15 +224,20 @@ fun albumLine(track: MusicTrack): String = listOfNotNull(track.album?.takeIf { i
  * and it plays just now (said to a screen reader; nothing more is drawn for it).
  */
 @Composable
-fun TrackCard(track: MusicTrack, modifier: Modifier = Modifier, lead: String? = null, current: Boolean = false, playing: Boolean = false, heart: Boolean = true, onMore: (() -> Unit)? = null, onClick: (() -> Unit)? = null) {
+fun TrackCard(
+    track: MusicTrack, modifier: Modifier = Modifier, lead: String? = null, current: Boolean = false, playing: Boolean = false, heart: Boolean = true, onMore: (() -> Unit)? = null,
+    /** It lies in a card of its own (a row of the queue): it has no band behind it, only its words and its cover. */
+    plain: Boolean = false,
+    onClick: (() -> Unit)? = null,
+) {
     val look = LocalMusicLook.current
     val strong = if (current) look.onFill else look.mid
     val soft = if (current) look.onFill.copy(alpha = 0.8f) else look.soft
     val coverScale by animateFloatAsState(if (current) 0.96f else 1f, tween(400), label = "song cover")
     Row(
         modifier = modifier.fillMaxWidth().height(SongRowHeight).tile(onClick)
-            .then(if (current) Modifier.background(Brush.linearGradient(0.6f to look.fill, 1f to look.fillEnd)) else Modifier.background(look.row))
-            .semantics { selected = current }.padding(start = 12.dp, end = 4.dp),
+            .then(if (plain) Modifier else if (current) Modifier.background(Brush.linearGradient(0.6f to look.fill, 1f to look.fillEnd)) else Modifier.background(look.row))
+            .semantics { selected = current }.padding(start = if (plain) 4.dp else 12.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(modifier = Modifier.graphicsLayer { scaleX = coverScale; scaleY = coverScale }) {
