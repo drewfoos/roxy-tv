@@ -17,6 +17,8 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import android.content.Context
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -88,7 +90,14 @@ class MusicService : MediaLibraryService() {
                 LevelSink(DefaultAudioSink.Builder(context).setEnableFloatOutput(enableFloatOutput).setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams).build()).also { gain = it }
         }.setEnableAudioFloatOutput(true)
         val player = ExoPlayer.Builder(this, renderers)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(app.api.http)))
+            // A song kept on the phone plays from its copy: the server is not asked, there or away.
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(
+                    ResolvingDataSource.Factory(DefaultDataSource.Factory(this, OkHttpDataSource.Factory(app.api.http))) { spec ->
+                        songOfStream(spec.uri.pathSegments, spec.uri.encodedQuery)?.let(app.keptSongs::file)?.let { spec.withUri(Uri.fromFile(it)) } ?: spec
+                    },
+                ),
+            )
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
             // The song comes over the network: the processor and the Wi-Fi are held while it plays.
