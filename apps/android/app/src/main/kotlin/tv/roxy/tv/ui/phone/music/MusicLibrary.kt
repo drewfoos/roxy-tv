@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -259,7 +260,10 @@ private fun <T> ListFrame(
 private fun SongsList(reader: ListReader<MusicTrack>, bottomInset: Dp) {
     ListFrame(reader, SONG_SORTS, "song", "No songs yet", "Songs show up here once the server has some in its music folder.", skeleton = { CardListSkeleton() }) { songs ->
         LazyColumn(modifier = Modifier.fillMaxSize().testTag("library-songs"), contentPadding = PaddingValues(start = PhonePad, end = PhonePad, bottom = bottomInset + 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(songs, key = { it.id }, contentType = { "song" }) { TrackCard(it) }
+            itemsIndexed(songs, key = { _, t -> t.id }, contentType = { _, _ -> "song" }) { i, t ->
+                val play = LocalPlaySongs.current
+                TrackCard(t, onClick = { play(songs, i) })
+            }
         }
     }
 }

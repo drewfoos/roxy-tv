@@ -129,6 +129,9 @@ dependencies {
     // surface over a native-HDR picture, MPVLib.attachOsdSurface (p2 to p4). Recipe: tools/build-libmpv.md.
     implementation(files("libs/libmpv-roxy-1.0.0-pl7.387-p7.aar"))
     implementation(libs.timber)
+    implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.session)
+    implementation(libs.androidx.media3.datasource.okhttp)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
     // JVM unit tests (src/test): ./gradlew testDebugUnitTest
@@ -137,6 +140,8 @@ dependencies {
     // Screens drawn on the JVM (no device): ROXY_SHOTS=1 ./gradlew testDebugUnitTest --tests '*Shots*'
     // writes PNGs to app/build/shots. Skipped otherwise (CI included).
     testImplementation("org.robolectric:robolectric:4.16")
+    testImplementation(libs.androidx.media3.test.utils)
+    testImplementation(libs.androidx.media3.test.utils.robolectric)
     testImplementation("androidx.compose.ui:ui-test-junit4:1.12.1")
     debugImplementation("androidx.compose.ui:ui-test-manifest:1.12.1")
 }

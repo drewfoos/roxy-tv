@@ -17,6 +17,9 @@ okhttp = "5.5.0"
 kotlinx-serialization = "1.11.0"
 libmpv = "1.0.0"
 timber = "5.0.1"
+# Music is played by Media3 (video stays on libmpv): its player, its session for the system's
+# controls, and its OkHttp source so a song is asked for with the app's own sign-in.
+androidx-media3 = "1.11.1"
 
 [libraries]
 androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "androidx-activity" }
@@ -40,6 +43,11 @@ kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
 libmpv = { group = "dev.jdtech.mpv", name = "libmpv", version.ref = "libmpv" }
 timber = { group = "com.jakewharton.timber", name = "timber", version.ref = "timber" }
+androidx-media3-exoplayer = { group = "androidx.media3", name = "media3-exoplayer", version.ref = "androidx-media3" }
+androidx-media3-session = { group = "androidx.media3", name = "media3-session", version.ref = "androidx-media3" }
+androidx-media3-datasource-okhttp = { group = "androidx.media3", name = "media3-datasource-okhttp", version.ref = "androidx-media3" }
+androidx-media3-test-utils = { group = "androidx.media3", name = "media3-test-utils", version.ref = "androidx-media3" }
+androidx-media3-test-utils-robolectric = { group = "androidx.media3", name = "media3-test-utils-robolectric", version.ref = "androidx-media3" }
 androidx-camera-camera2 = { group = "androidx.camera", name = "camera-camera2", version = "1.5.1" }
 androidx-camera-lifecycle = { group = "androidx.camera", name = "camera-lifecycle", version = "1.5.1" }
 androidx-camera-view = { group = "androidx.camera", name = "camera-view", version = "1.5.1" }

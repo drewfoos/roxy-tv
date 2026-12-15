@@ -58,6 +58,10 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
     lateinit var remote: RemotePlay
         private set
 
+    /** The music's player, as the pages reach it (the service behind it starts with the first song). */
+    lateinit var musicPlayer: tv.roxy.tv.music.MusicPlayer
+        private set
+
     /**
      * The phone's in-app player page, registered by the phone shell. Every "play" on the
      * phone opens it (the video in a box with the page under it, fullscreen by turning
@@ -91,6 +95,7 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         prefs.onProfileForgotten = { downloads.dropPendingOf(it) }
         updates = Updates(this, api, prefs, scope)
         remote = RemotePlay(this, api, prefs, scope)
+        musicPlayer = tv.roxy.tv.music.MusicPlayer(this, baseUrl = { api.baseUrl }, music = { api.music })
         server = tv.roxy.tv.data.ServerStatus(this, api, prefs, scope)
         // Back after a restart or a Wi-Fi drop: positions saved meanwhile go up, waiting downloads resume.
         server.onBack = { scope.launch { downloads.syncProgress(api); downloads.kick() } }

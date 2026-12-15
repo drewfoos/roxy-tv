@@ -181,6 +181,9 @@ private fun MusicHomeRows(d: MusicHomeData, bottomInset: Dp, onOpenAlbum: (Music
     val width = tileWidth()
     // A song played three times in a row is one tile.
     val quick = d.home.recentlyPlayed.distinctBy { it.id }.take(QUICK_TILES)
+    val play = LocalPlaySongs.current
+    // A press on a lone song among what came in plays the lone songs from there on.
+    val addedSongs = d.home.recentlyAdded.mapNotNull { it.track }
     LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-home"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
         // What the library holds, under the page's name: it is what "Music" is here.
         item(key = "counts") {
@@ -193,7 +196,7 @@ private fun MusicHomeRows(d: MusicHomeData, bottomInset: Dp, onOpenAlbum: (Music
         if (quick.isNotEmpty()) item(key = "quick") {
             Column(modifier = Modifier.padding(top = 18.dp)) {
                 RowHead("Jump back in", Icons.Outlined.History)
-                QuickTiles(quick)
+                QuickTiles(quick, onPlay = { play(quick, it) })
             }
         }
         if (d.home.recentlyAdded.isNotEmpty()) item(key = "added") {
@@ -201,7 +204,7 @@ private fun MusicHomeRows(d: MusicHomeData, bottomInset: Dp, onOpenAlbum: (Music
                 items(d.home.recentlyAdded, key = { it.album?.id?.let { id -> "a$id" } ?: "t" + it.track?.id }) { e ->
                     val album = e.album
                     val track = e.track
-                    if (album != null) AlbumTile(album, width, onOpenAlbum) else if (track != null) SongTile(track, width)
+                    if (album != null) AlbumTile(album, width, onOpenAlbum) else if (track != null) SongTile(track, width, onPlay = { play(addedSongs, addedSongs.indexOf(track)) })
                 }
             }
         }
@@ -228,7 +231,7 @@ private fun MusicHomeRows(d: MusicHomeData, bottomInset: Dp, onOpenAlbum: (Music
         if (most.isNotEmpty()) {
             item(key = "most-head") { RowHead("Most played", Icons.AutoMirrored.Outlined.TrendingUp, modifier = Modifier.padding(top = 30.dp)) }
             itemsIndexed(most, key = { _, t -> "m" + t.id }) { i, t ->
-                TrackCard(t, lead = (i + 1).toString(), modifier = Modifier.padding(start = PhonePad, end = PhonePad, bottom = 8.dp))
+                TrackCard(t, lead = (i + 1).toString(), modifier = Modifier.padding(start = PhonePad, end = PhonePad, bottom = 8.dp), onClick = { play(most, i) })
             }
         }
     }
@@ -236,12 +239,12 @@ private fun MusicHomeRows(d: MusicHomeData, bottomInset: Dp, onOpenAlbum: (Music
 
 /** The things last played, two across. */
 @Composable
-private fun QuickTiles(tracks: List<MusicTrack>) {
+private fun QuickTiles(tracks: List<MusicTrack>, onPlay: (Int) -> Unit) {
     Column(modifier = Modifier.padding(horizontal = PhonePad).testTag("music-quick"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        tracks.chunked(2).forEach { pair ->
+        tracks.chunked(2).forEachIndexed { row, pair ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                pair.forEach { t ->
-                    QuickTile(t.title, modifier = Modifier.weight(1f)) { Cover(t.art, t.title, it, shape = RoundedCornerShape(0.dp)) }
+                pair.forEachIndexed { col, t ->
+                    QuickTile(t.title, modifier = Modifier.weight(1f), onClick = { onPlay(row * 2 + col) }) { Cover(t.art, t.title, it, shape = RoundedCornerShape(0.dp)) }
                 }
                 // An odd one out keeps its half of the row.
                 if (pair.size == 1) Box(Modifier.weight(1f))
@@ -262,7 +265,7 @@ private fun TileRow(title: String, icon: androidx.compose.ui.graphics.vector.Ima
 private fun AlbumTile(a: MusicAlbum, width: Dp, onOpen: (MusicAlbum) -> Unit) = SquareTile(a.title, a.artist, width, onClick = { onOpen(a) }) { Cover(a.art, a.title, it) }
 
 @Composable
-private fun SongTile(t: MusicTrack, width: Dp) = SquareTile(t.title, t.artist, width) { Cover(t.art, t.title, it) }
+private fun SongTile(t: MusicTrack, width: Dp, onPlay: () -> Unit) = SquareTile(t.title, t.artist, width, onClick = onPlay) { Cover(t.art, t.title, it) }
 
 /** Home before it is read: the header's place is taken already; small tiles, then two rows of squares. */
 @Composable

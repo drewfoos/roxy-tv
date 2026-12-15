@@ -115,6 +115,9 @@ private fun AnimatedContentTransitionScope<NavBackStackEntry>.tabToTab() = initi
 /** Height of the bottom bar's content (small, like most apps); the system inset is added on top. */
 private val BarHeight = 56.dp
 
+/** The music's bar over it: its card and the room around the card (MusicBar). */
+private val MusicBarHeight = 72.dp
+
 /**
  * Phone shell: a compact bottom bar (Home, Watchlist, Browse, Account) over a Navigation
  * Compose graph. Tabs are top-level destinations with saved state; detail pages and
@@ -190,8 +193,19 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     LaunchedEffect(currentTab) { if (currentTab != null) tabUnderName = currentTab.name }
     val barTab = barTab(currentTab, keepsBar = musicPage, side = side, tabUnder = tabUnderName)
     val online by app.server.online.collectAsStateWithLifecycle()
-    // The offline strip sits on the bottom bar: the tab pages end above it.
-    val bottomInset = BarHeight + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (online) 0.dp else OfflineStripHeight
+    // The music. Its bar shows over the bottom bar on every side while a song is in the
+    // player, and only one playback bar is ever on screen: a video's player (open or docked)
+    // pauses the music and takes its bar's place, and a song that starts closes a docked video.
+    val music = app.musicPlayer
+    val nowPlaying by music.now.collectAsStateWithLifecycle()
+    val musicBar = tv.roxy.tv.ui.phone.music.musicBarShown(nowPlaying, videoOpen = dock.isOpen)
+    var playerOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val hands = remember(music) { tv.roxy.tv.ui.phone.music.PlayerHands(toggle = music::toggle, next = music::next, previous = music::previous, seekTo = music::seekTo, position = { music.positionMs }, duration = { music.durationMs }) }
+    LaunchedEffect(dock.isOpen) { if (dock.isOpen) { music.pause(); playerOpen = false } }
+    LaunchedEffect(nowPlaying.playing) { if (nowPlaying.playing && dock.isOpen) dock.close() }
+    LaunchedEffect(nowPlaying.active) { if (!nowPlaying.active) playerOpen = false }
+    // The offline strip sits on the bottom bar, and so does the music's bar: the tab pages end above them.
+    val bottomInset = BarHeight + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + (if (online) 0.dp else OfflineStripHeight) + (if (musicBar) MusicBarHeight else 0.dp)
     val offlineNav = remember(nav) {
         OfflineNav(
             downloads = { nav.navigate(Route.Downloads) { launchSingleTop = true } },
@@ -235,7 +249,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     }
 
     PhoneTheme {
-        androidx.compose.runtime.CompositionLocalProvider(LocalOfflineNav provides offlineNav, LocalSideSwitch provides sideSwitch) {
+        androidx.compose.runtime.CompositionLocalProvider(LocalOfflineNav provides offlineNav, LocalSideSwitch provides sideSwitch, tv.roxy.tv.ui.phone.music.LocalPlaySongs provides music::play) {
         Box(modifier = Modifier.fillMaxSize().background(RoxyColors.background)) {
             // The pages of the side the app is on. Every page there is can be reached on either
             // side (Account leads to the server's settings, a docked video to its title's page),
@@ -528,6 +542,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     UpdateBar(update, onInstall = { app.updates.install() }, onDismiss = { app.updates.dismiss() })
                     RemoteBar()
                     OfflineStrip()
+                    if (musicBar) tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.MusicBar(nowPlaying, hands, onOpen = { playerOpen = true }) }
                     val profileName = session.profileName.ifEmpty { session.userName }
                     val avatarUrl = session.profileId?.takeIf { session.profileHasAvatar }?.let { app.api.profileAvatarUrl(it, widthPx(22.dp) * 3, session.profileAvatarKey.ifEmpty { session.profileAvatarVersion.toString() }) }
                     val select = { tab: Tab ->
@@ -551,6 +566,11 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                         onSelect = select,
                     )
                 }
+            }
+            // The music's now-playing page lies over the pages and the bar; Back puts it away.
+            if (playerOpen && musicBar) {
+                BackHandler { playerOpen = false }
+                tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.NowPlayingPage(nowPlaying, hands, onClose = { playerOpen = false }) }
             }
             // The player, over everything: open it covers the pages and the bar; docked it is
             // a small picture above the bar, and the rest of the screen is the app's.
