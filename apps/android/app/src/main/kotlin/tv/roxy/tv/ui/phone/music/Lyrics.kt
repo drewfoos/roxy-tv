@@ -21,6 +21,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.platform.LocalContext
+import tv.roxy.tv.RoxyApp
+import tv.roxy.tv.ui.components.RoxyImage
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -117,7 +122,13 @@ fun LyricsPage(track: MusicTrack, hands: PlayerHands, read: suspend (id: String)
 @Composable
 internal fun LyricsBody(track: MusicTrack, state: LyricsState, positionMs: Long, now: () -> Long = System::currentTimeMillis, onSeek: (Long) -> Unit = {}, onClose: () -> Unit = {}) {
     val look = LocalMusicLook.current
-    Column(modifier = Modifier.fillMaxSize().background(look.page).statusBarsPadding().navigationBarsPadding().testTag("music-lyrics")) {
+    // The reference's way: the words lie over the song's own cover, blurred and washed with the page's colour.
+    val cover = RoxyApp.get(LocalContext.current).api.music.artUrl(track.art, 480)
+    Box(modifier = Modifier.fillMaxSize().background(look.page)) {
+        if (cover != null) RoxyImage(cover, track.title, modifier = Modifier.fillMaxSize().blur(28.dp), placeholderTextSize = 0)
+        Box(modifier = Modifier.fillMaxSize().background(look.page.copy(alpha = if (cover != null) 0.62f else 1f)))
+    }
+    Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().testTag("music-lyrics")) {
         Row(modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 16.dp, top = 6.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClose).semantics { contentDescription = "Back to the player" }.testTag("lyrics-close"),
@@ -166,11 +177,16 @@ private fun Lines(songId: String, lyrics: Lyrics, positionMs: Long, now: () -> L
         items(lyrics.lines.size, key = { it }, contentType = { "line" }) { i ->
             val line = lyrics.lines[i]
             val on = i == lit
+            // One size for every line, in the middle of the page; the line being sung lies on a
+            // rounded fill of the colour, and the others step back the further they are from it.
             if (lyrics.synced) Text(
-                line.text.ifEmpty { "♪" }, fontSize = 20.sp, lineHeight = 27.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, color = if (on) look.text else look.soft,
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { onSeek(line.ms) }.semantics { selected = on }.padding(vertical = 8.dp, horizontal = 4.dp).testTag("lyrics-line"),
+                line.text.ifEmpty { "♪" }, fontSize = 20.sp, lineHeight = 27.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
+                color = androidx.compose.ui.graphics.Color.White.copy(alpha = lineStrength(i, lit)),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(8.dp))
+                    .then(if (on) Modifier.background(look.fill.copy(alpha = 0.55f).compositeOver(look.page).copy(alpha = 0.6f)) else Modifier)
+                    .clickable(role = Role.Button) { onSeek(line.ms) }.semantics { selected = on }.padding(vertical = 7.dp, horizontal = 8.dp).testTag("lyrics-line"),
             ) else Text(
-                line.text.ifEmpty { " " }, fontSize = 17.sp, lineHeight = 25.sp, color = look.text,
+                line.text.ifEmpty { " " }, fontSize = 17.sp, lineHeight = 25.sp, color = look.text, textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp, horizontal = 4.dp).testTag("lyrics-line"),
             )
         }
@@ -178,6 +194,15 @@ private fun Lines(songId: String, lyrics: Lyrics, positionMs: Long, now: () -> L
         // Not the song's own: said, with where they are from.
         if (lyrics.source == "online") item(key = "from") { From("Lyrics from lrclib.net") }
     }
+}
+
+/** How strongly a line is written: the one being sung fully, its neighbours less the further they are from it; with no line sung yet, all alike. */
+fun lineStrength(line: Int, lit: Int): Float = when {
+    lit < 0 -> 0.82f
+    line == lit -> 0.95f
+    kotlin.math.abs(line - lit) == 1 -> 0.5f
+    kotlin.math.abs(line - lit) == 2 -> 0.4f
+    else -> 0.25f
 }
 
 @Composable
