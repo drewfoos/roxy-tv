@@ -25,6 +25,15 @@ class MusicApi(private val api: RoxyApi) {
     suspend fun allTracks(q: TracksQuery = TracksQuery()): List<MusicTrack> =
         wholeList({ it.id }) { offset, seed -> tracks(q.copy(seed = seed ?: q.seed, limit = PAGE, offset = offset)).let { ListPage(it.tracks, it.total, it.shape ?: it.version, it.seed) } }
 
+    /**
+     * The songs of these ids that are there, in no order of its own: one that does not come
+     * back is gone from the library (docs/api/music.md, "Songs that are gone"). Asked for
+     * [IDS_AT_ONCE] at a time, as the web does: an id is 35 characters of an address, and
+     * five hundred of them are more address than a proxy in front of the server may take.
+     */
+    suspend fun tracksByIds(ids: List<String>): List<MusicTrack> =
+        ids.distinct().chunked(IDS_AT_ONCE).flatMap { part -> tracks(TracksQuery(ids = part.joinToString(","), limit = IDS_AT_ONCE)).tracks }
+
     suspend fun albums(q: AlbumsQuery = AlbumsQuery()): AlbumPage = api.read("/v1/music/albums" + q.asQuery(), AlbumPage.serializer())
 
     suspend fun allAlbums(q: AlbumsQuery = AlbumsQuery()): List<MusicAlbum> =
@@ -168,10 +177,15 @@ data class TracksQuery(
     val sort: String? = null, val dir: String? = null, val seed: Long? = null, val q: String? = null,
     val artist: String? = null, val album: String? = null, val genre: String? = null,
     val favorite: Boolean = false, val played: Boolean = false,
+    /** Only the songs of these ids, joined with commas (see MusicApi.tracksByIds). */
+    val ids: String? = null,
     val limit: Int? = null, val offset: Int? = null,
 ) {
-    fun asQuery(): String = query("sort" to sort, "dir" to dir, "seed" to seed, "q" to q, "artist" to artist, "album" to album, "genre" to genre, "favorite" to favorite, "played" to played, "limit" to limit, "offset" to offset)
+    fun asQuery(): String = query("sort" to sort, "dir" to dir, "seed" to seed, "q" to q, "artist" to artist, "album" to album, "genre" to genre, "favorite" to favorite, "played" to played, "ids" to ids, "limit" to limit, "offset" to offset)
 }
+
+/** How many ids one request names (see MusicApi.tracksByIds). */
+const val IDS_AT_ONCE = 150
 
 /** `sort`: title, added, year, artist, plays, recent, duration, tracks, favorited, random. [singles]: also albums only one song of which is there. */
 data class AlbumsQuery(

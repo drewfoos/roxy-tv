@@ -113,6 +113,23 @@ data class PlayQueue(val entries: List<QueueEntry> = emptyList(), val index: Int
     class Removed(val queue: PlayQueue, val changed: Boolean)
 
     /**
+     * The queue with its songs as the server has them now ([found], by id): a song that is
+     * gone is left out, and the others are what the server says of them today (a heart, a
+     * measured length, another cover). The song that plays stays the one that plays; when
+     * it is gone itself, the queue's first song is ([Refreshed.moved]: the place in the
+     * old song is no place in this one).
+     */
+    fun refreshed(found: Map<String, MusicTrack>): Refreshed {
+        fun now(list: List<QueueEntry>) = list.mapNotNull { e -> found[e.track.id]?.let { e.copy(track = it) } }
+        val left = now(entries)
+        if (left.isEmpty()) return Refreshed(PlayQueue(lastKey = lastKey), true)
+        val at = left.indexOfFirst { it.key == current?.key }
+        return Refreshed(copy(entries = left, index = if (at < 0) 0 else at, unshuffled = unshuffled?.let(::now)), at < 0)
+    }
+
+    class Refreshed(val queue: PlayQueue, val moved: Boolean)
+
+    /**
      * The entry at [from] moved to [to] (where it ends up). The song that plays stays the
      * song that plays, wherever it or the others go. An order made by hand is the order:
      * there is no "before shuffle" to go back to.

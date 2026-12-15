@@ -94,6 +94,8 @@ class MusicPlayer(
     private val context: Context, private val baseUrl: () -> String, private val music: () -> MusicApi,
     /** Where the queue is kept between starts of the app, and whose it is now. */
     private val kept: QueueFiles? = null, private val profile: () -> String? = { null },
+    /** The songs of these ids as the server has them now (those it does not answer with are gone). */
+    private val songsByIds: suspend (List<String>) -> List<MusicTrack> = { music().tracksByIds(it) },
 ) {
     private val _now = MutableStateFlow(NowPlaying())
     val now: StateFlow<NowPlaying> = _now
@@ -135,21 +137,63 @@ class MusicPlayer(
     }
 
     /**
+     * Asks the server about the songs of a queue put back from earlier, while the player
+     * has not been handed it yet: a song that is gone from the library meanwhile is left
+     * out, and the others are what the server says of them today. The queue is on screen
+     * before this (the phone may be away from its server when the app opens); whatever was
+     * started meanwhile wins. A failed asking throws: it is asked again when the server is
+     * back.
+     */
+    suspend fun lookAgain() {
+        val was = _queue.value
+        if (restoredAt == null || was.entries.isEmpty()) return
+        val found = songsByIds((was.entries + was.unshuffled.orEmpty()).map { it.track.id }.distinct()).associateBy { it.id }
+        if (restoredAt == null || _queue.value !== was) return
+        val now = was.refreshed(found)
+        if (now.queue.entries.isEmpty()) {
+            // Every song of it is gone: there is no queue to put back.
+            restoredAt = null
+            _queue.value = PlayQueue()
+            kept?.forget(owner)
+            _now.value = NowPlaying()
+            return
+        }
+        if (now.moved) restoredAt = 0
+        _queue.value = now.queue
+        keep()
+        say()
+    }
+
+    /**
      * The profile in use is now [profileId]. Music is a profile's (its listens, its queue):
-     * what another profile was playing ends, and its queue stays kept for when it is back;
-     * the new profile gets its own back.
+     * what another profile was playing ends, its queue and place kept for when it is back,
+     * and the new profile gets its own back.
      */
     fun profileIs(profileId: String?) {
         if (_now.value.active && owner != profileId) {
-            controller?.run {
-                stop()
-                clearMediaItems()
-            }
-            restoredAt = null
-            _queue.value = PlayQueue()
-            _now.value = NowPlaying()
+            keepPlace()
+            empty()
+            repeat = Repeat.Off
         }
         if (profileId != null) restore()
+    }
+
+    /** Nobody is signed in any more: the music ends, and every profile's kept queue goes with the sign-in. */
+    fun signedOut() {
+        empty()
+        repeat = Repeat.Off
+        kept?.forgetAll()
+    }
+
+    private fun empty() {
+        controller?.run {
+            stop()
+            clearMediaItems()
+        }
+        restoredAt = null
+        owner = null
+        _queue.value = PlayQueue()
+        _now.value = NowPlaying()
     }
 
     /** The kept queue as the player takes it, for a start that does not come from the app's pages (the system's "resume" after a restart, a headset's button). */
@@ -166,7 +210,7 @@ class MusicPlayer(
     /** Writes down where the player stands (asked for every few seconds while a song plays, and when one ends or pauses). */
     fun keepPlace() {
         val c = controller ?: return
-        if (restoredAt == null && c.mediaItemCount > 0) kept?.savePlace(QueuePlace(c.currentMediaItemIndex, c.currentPosition.coerceAtLeast(0)))
+        if (restoredAt == null && c.mediaItemCount > 0) kept?.savePlace(owner, QueuePlace(c.currentMediaItemIndex, c.currentPosition.coerceAtLeast(0)))
     }
 
     private fun keep() {
@@ -296,14 +340,8 @@ class MusicPlayer(
 
     /** Ends the music: the queue is emptied and the bar goes. */
     fun stop() {
-        controller?.run {
-            stop()
-            clearMediaItems()
-        }
-        restoredAt = null
-        _queue.value = PlayQueue()
-        kept?.forget()
-        _now.value = NowPlaying()
+        kept?.forget(owner)
+        empty()
     }
 
     /** Where the song is, in ms. Asked for by what draws it, while it is on screen. */
