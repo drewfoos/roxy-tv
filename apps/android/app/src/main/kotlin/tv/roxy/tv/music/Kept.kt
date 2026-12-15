@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.async
@@ -59,13 +60,28 @@ data class KeptSong(
 data class CopyOf(
     val size: Long = 0, val container: String = "", val codec: String = "", val bitrate: Int? = null, val sampleRate: Int? = null, val bitDepth: Int? = null,
     val durationMs: Long = 0, val loudness: Double? = null, val peak: Double? = null,
+    /**
+     * The library's own word on which file this is ([MusicTrack.rev]): it changes when the
+     * file behind the song is another one or was written anew, and at no other time. Null
+     * from a server that does not say it, and for a copy made before one did.
+     */
+    val rev: String? = null,
 ) {
-    /** Whether [other] is the same file as far as both say. What one of them does not know yet (a sound not measured when the copy was made) does not tell them apart. */
-    fun same(other: CopyOf): Boolean = size == other.size && container == other.container && codec == other.codec && bitrate == other.bitrate && sampleRate == other.sampleRate &&
-        bitDepth == other.bitDepth && durationMs == other.durationMs && (loudness == null || other.loudness == null || loudness == other.loudness) && (peak == null || other.peak == null || peak == other.peak)
+    /**
+     * Whether [other] is the same file. Where both carry the library's word on that
+     * ([rev]), it alone decides: the rest is only what can be seen of a file from outside,
+     * and two files can look alike in all of it. Without it, as far as both say; what one
+     * of them does not know yet (a sound not measured when the copy was made) does not
+     * tell them apart.
+     */
+    fun same(other: CopyOf): Boolean {
+        if (rev != null && other.rev != null) return rev == other.rev
+        return size == other.size && container == other.container && codec == other.codec && bitrate == other.bitrate && sampleRate == other.sampleRate &&
+            bitDepth == other.bitDepth && durationMs == other.durationMs && (loudness == null || other.loudness == null || loudness == other.loudness) && (peak == null || other.peak == null || peak == other.peak)
+    }
 }
 
-fun copyOf(t: MusicTrack) = CopyOf(t.size, t.container, t.codec, t.bitrate, t.sampleRate, t.bitDepth, t.durationMs, t.loudness, t.peak)
+fun copyOf(t: MusicTrack) = CopyOf(t.size, t.container, t.codec, t.bitrate, t.sampleRate, t.bitDepth, t.durationMs, t.loudness, t.peak, t.rev)
 
 /** Whether the library's file for a kept song ([now]) is another one than its copy was made of. */
 fun staleCopy(kept: KeptSong, now: MusicTrack): Boolean = kept.of?.let { !it.same(copyOf(now)) } ?: (now.size > 0 && kept.size != now.size)
@@ -128,9 +144,12 @@ fun songOfStream(pathParts: List<String>, query: String?): String? {
 /** A song kept for its own sake. */
 const val KEPT_ALONE = "song"
 
-/** What is kept, by song id, in the order it was asked for. */
+/**
+ * What is kept, by song id, in the order it was asked for. [asked]: how many things had
+ * been asked of the kept songs when this was the index (see [Asked]).
+ */
 @Serializable
-data class KeptIndex(val songs: Map<String, KeptSong> = emptyMap()) {
+data class KeptIndex(val songs: Map<String, KeptSong> = emptyMap(), val asked: Long = 0) {
     /** The songs whose copy is on the phone, the one asked for last first. */
     val kept: List<KeptSong> get() = songs.values.filter { it.state == KeptState.Kept }.sortedByDescending { it.addedAt }
     val waiting: Int get() = songs.values.count { it.state == KeptState.Waiting || it.state == KeptState.Fetching }
@@ -139,6 +158,17 @@ data class KeptIndex(val songs: Map<String, KeptSong> = emptyMap()) {
     /** Whether the group (an album, a playlist) is kept: it was asked for, and has songs here. */
     fun has(group: String): Boolean = songs.values.any { group in it.groups }
 }
+
+/**
+ * Something asked of the kept songs: [what] is "keep" ([tracks], because of [group]),
+ * "drop" (the [group]'s hold on the song [id], or on all its songs when there is no id) or
+ * "clear" (nobody is signed in). [seq]: its place among everything asked. It is written
+ * down the moment it is asked, a line of a small file, because the index is written
+ * behind the caller: an app that ends between the two would else forget a song that was
+ * asked for, fetch again one that was let go, or keep the list of somebody signed out.
+ */
+@Serializable
+data class Asked(val seq: Long, val what: String, val group: String = "", val tracks: List<MusicTrack> = emptyList(), val id: String? = null)
 
 /**
  * The kept songs: an index (which songs, why, how far) and their files, in one folder.
@@ -150,6 +180,8 @@ data class KeptIndex(val songs: Map<String, KeptSong> = emptyMap()) {
  * is: a copy cut short is never played. Everything here is called on the main thread;
  * fetching itself suspends, and the index is written down on [io], never on the caller's
  * thread (with a thousand songs it is most of a megabyte, and it changes twice a song).
+ * What is ASKED (keep this, let that go, signed out) is written down at once, on the
+ * caller's thread: a line as long as what was asked, not the index (see [Asked]).
  */
 class KeptSongs(
     private val dir: File, private val scope: CoroutineScope,
@@ -159,9 +191,15 @@ class KeptSongs(
 ) {
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
     private val indexFile = File(dir, "index.json")
+
+    /** What was asked since the index was last written down whole, a line each. */
+    private val askedFile = File(dir, "index.asked")
     private val _index = MutableStateFlow(read())
     val index: StateFlow<KeptIndex> = _index
     private var worker: Job? = null
+
+    /** Workers that were told to stop (signed out) and may still be putting away what they were fetching. The next one starts when they are done. */
+    private var ending: List<Job> = emptyList()
 
     /** The song that is being fetched, and its fetching: a song dropped in the middle is stopped at once, and what was fetched of it is nobody's. */
     private var fetching: Pair<String, Job>? = null
@@ -169,14 +207,36 @@ class KeptSongs(
     /** The index as it is to be written down: only the newest matters, so one that was not written yet gives way to the next. */
     private val toWrite = Channel<KeptIndex>(Channel.CONFLATED)
 
+    /** How many things were asked so far. */
+    private var asked = _index.value.asked
+
+    /** Up to which asking the list of what was asked goes (0: there is none). */
+    private var listed = if (askedFile.isFile) asked else 0L
+
+    /** Up to which asking the index holds, as it was last written down (the writer says). */
+    private val written = java.util.concurrent.atomic.AtomicLong(-1)
+
     init {
         scope.launch(io) {
-            for (next in toWrite) runCatching { writeWhole(indexFile, json.encodeToString(KeptIndex.serializer(), next)) }.onFailure { Timber.w(it, "music: the kept songs' index could not be written") }
+            for (next in toWrite) {
+                runCatching { writeWhole(indexFile, json.encodeToString(KeptIndex.serializer(), next)); written.set(next.asked) }
+                    .onFailure { Timber.w(it, "music: the kept songs' index could not be written") }
+            }
         }
+        // What the list held is in the index now (read did it again): written down whole, so the list can begin anew.
+        if (listed > 0) toWrite.trySend(_index.value)
     }
 
     private fun read(): KeptIndex {
-        val kept = runCatching { json.decodeFromString(KeptIndex.serializer(), indexFile.readText()) }.getOrDefault(KeptIndex())
+        var kept = runCatching { json.decodeFromString(KeptIndex.serializer(), indexFile.readText()) }.getOrDefault(KeptIndex())
+        // What was asked after the index was last written down (the app went before the writer had its turn) is done
+        // again here, in the order it was asked. A line cut short by the app's end is no line.
+        for (line in runCatching { askedFile.readLines() }.getOrDefault(emptyList())) {
+            val a = runCatching { json.decodeFromString(Asked.serializer(), line) }.getOrNull() ?: continue
+            // The index holds it already: done twice, a song let go and kept again would lose the copy made since.
+            if (a.seq <= kept.asked) continue
+            kept = KeptIndex(done(kept.songs, a), a.seq)
+        }
         // A copy that was being fetched when the app went is fetched again; one whose file is gone is not kept.
         return KeptIndex(kept.songs.mapValues { (id, s) ->
             when {
@@ -185,11 +245,15 @@ class KeptSongs(
                 s.state != KeptState.Kept && s.track.size > 0 && fileOf(id).isFile && fileOf(id).length() == s.track.size ->
                     s.copy(state = KeptState.Kept, size = s.track.size, of = copyOf(s.track), bytes = s.track.size, error = null)
                 s.state == KeptState.Fetching -> s.copy(state = KeptState.Waiting, bytes = 0)
-                s.state == KeptState.Kept && !fileOf(id).isFile -> s.copy(state = KeptState.Waiting, bytes = 0)
+                // Gone, or no longer as long as the copy that was made (cut short by something outside the app): not a copy.
+                s.state == KeptState.Kept && !wholeOnDisk(id, s) -> { fileOf(id).delete(); s.copy(state = KeptState.Waiting, bytes = 0) }
                 else -> s
             }
-        })
+        }, kept.asked)
     }
+
+    /** Whether the kept copy of [s] is on the phone and as long as it was when it was made. */
+    private fun wholeOnDisk(id: String, s: KeptSong): Boolean = fileOf(id).let { it.isFile && (s.bytes <= 0 || it.length() == s.bytes) }
 
     /** A song's id as a file's name: letters and digits only, whatever the id is made of. */
     private fun name(id: String) = id.toByteArray().joinToString("") { "%02x".format(it) }
@@ -198,15 +262,44 @@ class KeptSongs(
     /** The kept copy of the song [id], when it is whole and on the phone. */
     fun file(id: String): File? = if (_index.value.isKept(id)) fileOf(id).takeIf { it.isFile } else null
 
-    private fun set(next: KeptIndex, write: Boolean = true) {
+    private fun set(songs: Map<String, KeptSong>, write: Boolean = true) {
+        val next = KeptIndex(songs, asked)
         _index.value = next
         if (write) toWrite.trySend(next)
+    }
+
+    /**
+     * Writes down what is being asked, before it is done: one line, on the caller's thread.
+     * The list begins anew whenever the index, as written down, holds everything in it.
+     */
+    private fun note(what: String, group: String = "", tracks: List<MusicTrack> = emptyList(), id: String? = null) {
+        val a = Asked(++asked, what, group, tracks, id)
+        runCatching {
+            dir.mkdirs()
+            if (written.get() >= listed) askedFile.delete()
+            askedFile.appendText(json.encodeToString(Asked.serializer(), a) + "\n")
+            listed = a.seq
+        }.onFailure { Timber.w(it, "music: what was asked of the kept songs could not be written down") }
+    }
+
+    /** [songs] with [a] done to them: what a call does, and what reading does again for a call the index did not get to hold. */
+    private fun done(songs: Map<String, KeptSong>, a: Asked): Map<String, KeptSong> = when (a.what) {
+        "keep" -> withKept(songs, a.tracks, a.group)
+        "drop" -> withDropped(songs, a.group, a.id)
+        "clear" -> { songs.keys.forEach(::gone); emptyMap() }
+        else -> songs
     }
 
     /** Keeps [tracks], because of [group] ([KEPT_ALONE], or the album or playlist they are kept as). Those here already gain the reason; the others are fetched. */
     fun keep(tracks: List<MusicTrack>, group: String = KEPT_ALONE) {
         if (tracks.isEmpty()) return
-        val songs = LinkedHashMap(_index.value.songs)
+        note("keep", group, tracks)
+        set(withKept(_index.value.songs, tracks, group))
+        work()
+    }
+
+    private fun withKept(before: Map<String, KeptSong>, tracks: List<MusicTrack>, group: String): Map<String, KeptSong> {
+        val songs = LinkedHashMap(before)
         var at = now()
         for (t in tracks) {
             val had = songs[t.id]
@@ -218,24 +311,29 @@ class KeptSongs(
                 else -> had.copy(track = t, groups = had.groups + group)
             }
         }
-        set(KeptIndex(songs))
-        work()
+        return songs
     }
 
     /** [group] no longer keeps its songs: one that nothing else keeps goes, with its file. */
-    fun drop(group: String) = drop(group) { true }
+    fun drop(group: String) {
+        note("drop", group)
+        set(withDropped(_index.value.songs, group, null))
+    }
 
     /** The song [id] is no longer kept for its own sake. */
-    fun dropSong(id: String) = drop(KEPT_ALONE) { it == id }
+    fun dropSong(id: String) {
+        note("drop", KEPT_ALONE, id = id)
+        set(withDropped(_index.value.songs, KEPT_ALONE, id))
+    }
 
-    private fun drop(group: String, which: (String) -> Boolean) {
+    private fun withDropped(before: Map<String, KeptSong>, group: String, only: String?): Map<String, KeptSong> {
         val songs = LinkedHashMap<String, KeptSong>()
-        for ((id, s) in _index.value.songs) {
-            if (group !in s.groups || !which(id)) { songs[id] = s; continue }
+        for ((id, s) in before) {
+            if (group !in s.groups || (only != null && id != only)) { songs[id] = s; continue }
             val left = s.groups - group
             if (left.isEmpty()) gone(id) else songs[id] = s.copy(groups = left)
         }
-        set(KeptIndex(songs))
+        return songs
     }
 
     /**
@@ -253,24 +351,37 @@ class KeptSongs(
                 // The library has another file for the song than the one its copy was made of: the copy is fetched anew
                 // (as keeping it again would do; it was only brought up to date, and went on playing the old file).
                 s.state == KeptState.Kept && staleCopy(s, t) -> { fileOf(id).delete(); songs[id] = s.copy(track = t, state = KeptState.Waiting, bytes = 0); again = true }
+                // Being fetched, and the library has another file for it than the one that was asked for: what is coming
+                // in is a copy of a file that is no more. It stops here and is fetched from its start, as the file that is.
+                s.state == KeptState.Fetching && !copyOf(s.track).same(copyOf(t)) -> { stopFetching(id); songs[id] = s.copy(track = t, state = KeptState.Waiting, bytes = 0); again = true }
+                // A copy made before the library said which file it is a copy of: it is the file the library has (or it
+                // would have been fetched anew just above), so the library's word on that file is the copy's too.
+                s.state == KeptState.Kept && s.of != null && s.of.rev == null && t.rev != null -> songs[id] = s.copy(track = t, of = s.of.copy(rev = t.rev))
                 else -> songs[id] = s.copy(track = t)
             }
         }
-        if (songs != _index.value.songs) set(KeptIndex(songs))
+        if (songs != _index.value.songs) set(songs)
         if (again) work()
     }
 
     /** Nobody is signed in any more: the copies were that sign-in's. */
     fun clear() {
-        worker?.cancel()
+        note("clear")
+        // The worker is told to stop, and may be a moment about it (a read in the middle of its megabyte, its half
+        // a file to put away). It is remembered until it is done: see work.
+        worker?.let { it.cancel(); ending = ending.filter { old -> !old.isCompleted } + it }
         worker = null
         _index.value.songs.keys.forEach(::gone)
-        set(KeptIndex())
+        set(emptyMap())
+    }
+
+    private fun stopFetching(id: String) {
+        fetching?.takeIf { it.first == id }?.second?.cancel()
     }
 
     private fun gone(id: String) {
         // Being fetched just now: the fetching stops here, so nothing of it can land on a song of the same id kept again a moment later.
-        fetching?.takeIf { it.first == id }?.second?.cancel()
+        stopFetching(id)
         fileOf(id).delete()
         File(fileOf(id).path + ".part").delete()
     }
@@ -278,8 +389,15 @@ class KeptSongs(
     /** Fetches what waits, if it may. Called when something was asked for, and when the network or the server is back. */
     fun work() {
         if (worker?.isActive == true) return
+        // (Not "is active": a job that was told to stop is not active any more, and is not done either.)
+        val before = ending.filter { !it.isCompleted }
+        ending = before
         worker = scope.launch {
+            // A worker told to stop (signed out, and signed in again at once) may not be done putting away what it
+            // was fetching, and it puts away a file of the very name this one would write: this one begins when it is done.
+            before.joinAll()
             while (true) {
+                ensureActive()
                 val next = _index.value.songs.values.firstOrNull { it.state == KeptState.Waiting } ?: break
                 if (!mayFetch()) break
                 val id = next.track.id
@@ -305,7 +423,11 @@ class KeptSongs(
                         try { one.await() } finally { fetching = null }
                     }
                     // Dropped while it was fetched: its copy is not wanted.
-                    if (_index.value.songs[id] == null) { part.delete(); continue }
+                    val wanted = _index.value.songs[id]
+                    if (wanted == null) { part.delete(); continue }
+                    // The library's word came while the copy was made, and it has another file for the song than the one
+                    // that was asked for: this is no copy of the song as it is. From its start, as the file that is.
+                    if (!copyOf(wanted.track).same(copyOf(next.track))) { part.delete(); update(id) { it.copy(state = KeptState.Waiting, bytes = 0) }; continue }
                     // As big as the library says the song is, or it is no copy of it (a stream that ended early with no length said looks whole otherwise).
                     if (next.track.size > 0 && part.length() != next.track.size) throw java.io.IOException("the copy is " + part.length() + " bytes and the song is " + next.track.size)
                     if (!part.renameTo(fileOf(id))) throw java.io.IOException("the copy could not be put in place")
@@ -331,13 +453,13 @@ class KeptSongs(
     fun retry() {
         val songs = _index.value.songs
         if (songs.values.none { it.state == KeptState.Failed }) return work()
-        set(KeptIndex(songs.mapValues { (_, s) -> if (s.state == KeptState.Failed) s.copy(state = KeptState.Waiting, error = null) else s }))
+        set(songs.mapValues { (_, s) -> if (s.state == KeptState.Failed) s.copy(state = KeptState.Waiting, error = null) else s })
         work()
     }
 
     private fun update(id: String, write: Boolean = true, change: (KeptSong) -> KeptSong) {
         val songs = _index.value.songs
         val s = songs[id] ?: return
-        set(KeptIndex(songs + (id to change(s))), write)
+        set(songs + (id to change(s)), write)
     }
 }
