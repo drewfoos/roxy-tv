@@ -1,0 +1,345 @@
+package tv.roxy.tv.ui.phone.music
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import tv.roxy.tv.api.AlbumDetail
+import tv.roxy.tv.api.ApiException
+import tv.roxy.tv.api.MusicActions
+import tv.roxy.tv.api.MusicAlbum
+import tv.roxy.tv.api.MusicPlaylist
+import tv.roxy.tv.api.MusicTrack
+import tv.roxy.tv.api.RadioOf
+import tv.roxy.tv.music.NowPlaying
+import tv.roxy.tv.music.PlayQueue
+import tv.roxy.tv.music.PlayedFrom
+import tv.roxy.tv.ui.phone.PhoneTheme
+import java.io.IOException
+
+/**
+ * The menus of the music's side (the web's: apps/web/src/music/Menus.tsx): what a song's
+ * menu offers and does, the menu of an album, an artist and a playlist, adding to a
+ * playlist and making one, a radio, and the words said in passing.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w412dp-h2600dp-port-xxhdpi")
+class MenusTest {
+    @get:Rule val compose = createComposeRule()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+
+    @After fun stop() = scope.cancel()
+
+    private fun song(id: String, album: String? = "al1") = MusicTrack(id = id, title = "Song $id", artist = "Kite", artistId = "ar2", albumId = album, durationMs = 200_000)
+    private val a = song("a")
+    private val three = listOf(song("a"), song("b"), song("c"))
+
+    private val did = ArrayList<String>()
+    private fun ids(list: List<MusicTrack>) = list.joinToString("") { it.id }
+    private val hands = PlayerHands(
+        play = { list, i, of -> did += "play " + ids(list) + " from " + i + " of " + (of?.let { it.kind + ":" + it.id } ?: "nothing") },
+        shuffle = { list, of -> did += "shuffle " + ids(list) + " of " + (of?.let { it.kind + ":" + it.id } ?: "nothing") },
+        playNext = { did += "next " + ids(it) }, playLast = { did += "last " + ids(it) },
+    )
+    private val sheet = SheetHost()
+    private val names = NameHost()
+    private val toast = ToastHost()
+    private val go = MusicGo(album = { did += "go album $it" }, artist = { did += "go artist $it" })
+
+    /** The server: two playlists, a radio of three songs; [fails] makes a call of that name fail. */
+    private var fails = setOf<String>()
+    private var radioSongs = three
+    private val server = object : MusicActions {
+        override suspend fun playlists(): List<MusicPlaylist> {
+            if ("playlists" in fails) throw IOException("no route")
+            return listOf(MusicPlaylist(id = "pl2", name = "Late drives", trackCount = 12), MusicPlaylist(id = "pl1", name = "Mornings", trackCount = 1))
+        }
+        override suspend fun createPlaylist(name: String, trackIds: List<String>): MusicPlaylist {
+            if ("create" in fails) throw ApiException(400, "You have as many playlists as a profile can have.", "too_many_playlists")
+            did += "create $name with " + trackIds.joinToString("")
+            return MusicPlaylist(id = "new", name = name, trackCount = trackIds.size)
+        }
+        override suspend fun addToPlaylist(id: String, trackIds: List<String>): MusicPlaylist {
+            if ("add" in fails) throw IOException("no route")
+            did += "add " + trackIds.joinToString("") + " to $id"
+            return MusicPlaylist(id = id, name = "Late drives")
+        }
+        override suspend fun radio(of: RadioOf, limit: Int): List<MusicTrack> {
+            if ("radio" in fails) throw IOException("no route")
+            did += "radio of ${of.kind}:${of.id} x$limit"
+            return radioSongs
+        }
+    }
+    private val menus = MusicMenus(hands, sheet, names, toast, go, server, scope)
+
+    private fun SheetAsk.labels() = entries.map { it.label }
+    private fun SheetAsk.choose(label: String) = entries.first { it.label == label }.onSelect()
+    private fun said() = toast.said?.second
+
+    // ---- a song's menu
+
+    @Test fun aSongsMenuOffersTheWebsEntriesInItsOrder() {
+        assertEquals(listOf("Play next", "Add to queue", "Add to playlist…", "Start radio", "Go to artist", "Go to album"), menus.song(a).labels())
+        assertEquals("a song with no album has none to go to", listOf("Play next", "Add to queue", "Add to playlist…", "Start radio", "Go to artist"), menus.song(song("x", album = null)).labels())
+        assertEquals("the place's own come last", "Remove from the queue", menus.song(a, listOf(SheetEntry("Remove from the queue") {})).labels().last())
+        assertEquals(listOf("Song a", "Kite"), menus.song(a).let { listOf(it.title, it.subtitle) })
+    }
+
+    @Test fun playNextAndAddToQueueDoItAndSaySo() {
+        menus.song(a).choose("Play next")
+        assertEquals(listOf("next a") to "Playing next", did.toList() to said())
+        menus.song(a).choose("Add to queue")
+        assertEquals(listOf("next a", "last a") to "Added to the queue", did.toList() to said())
+    }
+
+    @Test fun goToLeadsToTheSongsArtistAndAlbum() {
+        menus.song(a).choose("Go to artist")
+        menus.song(a).choose("Go to album")
+        assertEquals(listOf("go artist ar2", "go album al1"), did)
+    }
+
+    @Test fun aRadioTakesTheQueuesPlaceAndSaysHowLongItIs() {
+        menus.song(a).choose("Start radio")
+        assertEquals(listOf("radio of track:a x50", "play abc from 0 of nothing"), did)
+        assertEquals("Radio started: 3 songs", said())
+    }
+
+    @Test fun anEmptyRadioOrOneThatCouldNotBeMadeLeavesTheQueueAsItIs() {
+        radioSongs = emptyList()
+        menus.song(a).choose("Start radio")
+        assertEquals(listOf("radio of track:a x50") to null, did.toList() to said())
+        fails = setOf("radio")
+        menus.song(a).choose("Start radio")
+        assertEquals(listOf("radio of track:a x50") to "The radio could not be made", did.toList() to said())
+    }
+
+    // ---- adding to a playlist, and making one
+
+    @Test fun addToPlaylistOffersANewOneFirstAndThenTheProfilesInTheServersOrder() {
+        menus.song(a).choose("Add to playlist…")
+        val pick = sheet.ask!!
+        assertEquals("Add to playlist", pick.title)
+        assertEquals(listOf("New playlist", "Late drives", "Mornings"), pick.labels())
+        assertEquals("each says what it holds", listOf(null, "12 songs", "1 song"), pick.entries.map { it.detail })
+    }
+
+    @Test fun choosingAPlaylistAddsTheSongAndSaysSo() {
+        menus.song(a).choose("Add to playlist…")
+        sheet.ask!!.choose("Late drives")
+        assertEquals(listOf("add a to pl2") to "Added 1 song to Late drives", did.toList() to said())
+    }
+
+    @Test fun whatCouldNotBeAddedOrReadIsSaid() {
+        fails = setOf("add")
+        menus.song(a).choose("Add to playlist…")
+        sheet.ask!!.choose("Late drives")
+        assertEquals("Could not add to Late drives", said())
+        sheet.close()
+        fails = setOf("playlists")
+        menus.song(a).choose("Add to playlist…")
+        assertNull("no list to pick from", sheet.ask)
+        assertEquals("That could not be read from the server", said())
+    }
+
+    @Test fun aNewPlaylistIsNamedAndMadeWithTheSongInIt() {
+        menus.song(a).choose("Add to playlist…")
+        sheet.ask!!.choose("New playlist")
+        val ask = names.ask
+        assertNotNull(ask)
+        assertEquals(listOf("New playlist", "Create", ""), listOf(ask!!.title, ask.action, ask.initial))
+        kotlinx.coroutines.runBlocking { ask.submit("Morning walks") }
+        assertEquals(listOf("create Morning walks with a") to "Added 1 song to Morning walks", did.toList() to said())
+    }
+
+    // ---- the menu of a thing made of songs
+
+    @Test fun anAlbumsMenuOnItsPageHasNoPlayOfItsOwnAndATilesHas() {
+        val page = menus.songsOf("Tidelands", "Mara Voss", PlayedFrom.album("al1"), play = false) { three }
+        assertEquals(listOf("Play next", "Add to queue", "Add to playlist…", "Start radio"), page.labels())
+        val tile = menus.songsOf("Tidelands", "Mara Voss", PlayedFrom.album("al1"), play = true) { three }
+        assertEquals(listOf("Play", "Shuffle", "Play next", "Add to queue", "Add to playlist…", "Start radio"), tile.labels())
+        assertEquals("a radio is made of an album or an artist, not of a playlist", listOf("Play next", "Add to queue", "Add to playlist…"), menus.songsOf("Late drives", null, PlayedFrom.playlist("pl2"), play = false) { three }.labels())
+    }
+
+    @Test fun itsEntriesActOnAllItsSongsAndSayHowMany() {
+        val tile = menus.songsOf("Tidelands", "Mara Voss", PlayedFrom.album("al1"), play = true) { three }
+        tile.choose("Play")
+        tile.choose("Shuffle")
+        tile.choose("Play next")
+        assertEquals("3 songs playing next", said())
+        tile.choose("Add to queue")
+        assertEquals("3 songs added to the queue", said())
+        tile.choose("Start radio")
+        assertEquals(listOf("play abc from 0 of album:al1", "shuffle abc of album:al1", "next abc", "last abc", "radio of album:al1 x50", "play abc from 0 of nothing"), did)
+        tile.choose("Add to playlist…")
+        sheet.ask!!.choose("Mornings")
+        assertEquals("add abc to pl1" to "Added 3 songs to Mornings", did.last() to said())
+    }
+
+    @Test fun songsThatCouldNotBeReadAreSaidAndNothingIsDone() {
+        val tile = menus.songsOf("Tidelands", null, PlayedFrom.album("al1"), play = true) { throw IOException("no route") }
+        tile.choose("Play")
+        tile.choose("Add to queue")
+        assertEquals(emptyList<String>() to "That could not be read from the server", did.toList() to said())
+        // An album with no song left: nothing to do, and nothing to say.
+        toast.gone(toast.said!!.first)
+        menus.songsOf("Tidelands", null, PlayedFrom.album("al1"), play = true) { emptyList() }.choose("Play next")
+        assertEquals(emptyList<String>() to null, did.toList() to said())
+    }
+
+    // ---- on the pages
+
+    private fun drawn(ms: Long = 100) {
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        compose.mainClock.advanceTimeBy(ms)
+    }
+
+    @Test fun aSongsRowHasThreeDotsThatOpenItsMenuAndDoNotPlayIt() {
+        compose.mainClock.autoAdvance = false
+        val album = MusicAlbum(id = "al1", title = "Tidelands", artistId = "ar1", artist = "Mara Voss")
+        compose.setContent { CompositionLocalProvider(LocalMenus provides menus, LocalPlayer provides hands) { PhoneTheme { MusicAlbumBody(Read.Ready(AlbumDetail(album, three)), bottomInset = 0.dp) } } }
+        compose.mainClock.advanceTimeBy(200)
+        compose.onAllNodes(hasTestTag("song-more")).assertCountEquals(3)
+        compose.onNode(hasTestTag("song-more") and hasContentDescription("More for Song b")).performClick()
+        assertEquals("Song b", sheet.ask?.title)
+        assertEquals(emptyList<String>(), did)
+        // The album's own three dots: its menu, with no Play of its own (the page has the buttons).
+        compose.onNode(hasTestTag("page-more") and hasContentDescription("More for Tidelands")).performClick()
+        assertEquals(listOf("Tidelands", "Mara Voss"), listOf(sheet.ask?.title, sheet.ask?.subtitle))
+        assertEquals(listOf("Play next", "Add to queue", "Add to playlist…", "Start radio"), sheet.ask!!.labels())
+        sheet.ask!!.choose("Add to queue")
+        assertEquals(listOf("last abc"), did)
+    }
+
+    @Test fun aQueueRowsMenuIsTheSongsWithTheQueuesOwnAtItsEndAndThePlayerHasTheSongsToo() {
+        compose.mainClock.autoAdvance = false
+        val queue = PlayQueue.start(three, 0)
+        compose.setContent {
+            CompositionLocalProvider(LocalMenus provides menus, LocalSheet provides sheet) { PhoneTheme { NowPlayingPage(NowPlaying(three[0], playing = true, index = 0, count = 3), hands, queue = queue, onClose = {}) } }
+        }
+        compose.mainClock.advanceTimeBy(200)
+        compose.onNodeWithTag("now-playing-more").performClick()
+        assertEquals(listOf("Play next", "Add to queue", "Add to playlist…", "Start radio", "Go to artist", "Go to album"), sheet.ask!!.labels())
+        sheet.close()
+        compose.onNodeWithTag("now-playing-queue").performClick()
+        drawn()
+        compose.onNode(hasTestTag("queue-more") and hasContentDescription("More for Song c")).performClick()
+        assertEquals(
+            listOf("Play next", "Add to queue", "Add to playlist…", "Start radio", "Go to artist", "Go to album", "Move to next", "Remove from the queue"),
+            sheet.ask!!.labels(),
+        )
+    }
+
+    @Test fun aPageDrawnWithNoMenusDrawsNoThreeDots() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent { PhoneTheme { TrackCard(a) } }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onAllNodes(hasTestTag("song-more")).assertCountEquals(0)
+    }
+
+    // ---- the sheet's count beside a name, the word said in passing, the window that asks for a name
+
+    @Test fun aSheetsEntryCanSayWhatItHoldsBesideItsName() {
+        compose.mainClock.autoAdvance = false
+        sheet.show(SheetAsk("Add to playlist", null, listOf(SheetEntry("New playlist") {}, SheetEntry("Late drives", detail = "12 songs") {})))
+        compose.setContent { PhoneTheme { SheetLayer(sheet) } }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onAllNodes(hasText("12 songs"), useUnmergedTree = true).assertCountEquals(1)
+    }
+
+    @Test fun aWordSaidInPassingGoesByItselfAndANewerOneTakesItsPlace() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent { PhoneTheme { ToastLayer(toast, bottomInset = 0.dp) } }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onAllNodes(hasTestTag("music-toast")).assertCountEquals(0)
+        toast.show("Playing next")
+        drawn()
+        compose.onAllNodes(hasTestTag("music-toast") and hasText("Playing next")).assertCountEquals(1)
+        drawn(1_500)
+        toast.show("Added to the queue") // while the first is still up
+        drawn()
+        compose.onAllNodes(hasTestTag("music-toast")).assertCountEquals(1)
+        compose.onAllNodes(hasTestTag("music-toast") and hasText("Added to the queue")).assertCountEquals(1)
+        // The first one's time runs out: it does not take the second with it.
+        drawn(1_200)
+        compose.onAllNodes(hasTestTag("music-toast") and hasText("Added to the queue")).assertCountEquals(1)
+        drawn(TOAST_SHOWN_MS)
+        compose.onAllNodes(hasTestTag("music-toast")).assertCountEquals(0)
+        assertNull(toast.said)
+    }
+
+    @Test fun aWordsTimeRunningOutDoesNotTakeANewerWordWithIt() {
+        toast.show("Playing next")
+        val first = toast.said!!.first
+        toast.show("Added to the queue")
+        toast.gone(first)
+        assertEquals("Added to the queue", said())
+        toast.show("Added to the queue") // the same words again are another saying, with a time of its own
+        val third = toast.said!!.first
+        toast.gone(third - 1)
+        assertEquals("Added to the queue", said())
+        toast.gone(third)
+        assertNull(said())
+    }
+
+    @Test fun aNameIsSentWithoutTheBlanksAroundItAndBlanksAloneAreNoName() {
+        assertEquals("Morning walks", nameToSend("  Morning walks \n"))
+        assertNull(nameToSend("   "))
+        assertNull(nameToSend(""))
+        assertEquals(NAME_MOST, nameToSend("x".repeat(500))!!.length)
+    }
+
+    private fun nameWindow(submit: suspend (String) -> Unit) {
+        compose.mainClock.autoAdvance = false
+        names.show(NameAsk("New playlist", "Create", submit = submit))
+        compose.setContent { PhoneTheme { NameLayer(names, scope) } }
+        compose.mainClock.advanceTimeBy(100)
+    }
+
+    @Test fun theWindowAsksForANameAndDoesItWhenOneIsTyped() {
+        val made = ArrayList<String>()
+        nameWindow { made += it }
+        compose.onNodeWithTag("name-action").assertIsNotEnabled()
+        compose.onNodeWithTag("name-field").performTextReplacement("   ")
+        drawn()
+        compose.onNodeWithTag("name-action").assertIsNotEnabled()
+        compose.onNodeWithTag("name-field").performTextReplacement("  Morning walks ")
+        drawn()
+        compose.onNodeWithTag("name-action").performClick()
+        drawn()
+        assertEquals(listOf("Morning walks"), made)
+        assertNull("done, it closes", names.ask)
+    }
+
+    @Test fun whatTheServerRefusesIsSaidInItsOwnWordsAndTheWindowStays() {
+        nameWindow { throw ApiException(400, "You have as many playlists as a profile can have.", "too_many_playlists") }
+        compose.onNodeWithTag("name-field").performTextReplacement("One more")
+        drawn()
+        compose.onNodeWithTag("name-action").performClick()
+        drawn()
+        compose.onNode(hasTestTag("name-refused") and hasText("You have as many playlists as a profile can have."), useUnmergedTree = true).assertExists()
+        assertNotNull(names.ask)
+        compose.onNodeWithTag("name-cancel").performClick()
+        assertNull(names.ask)
+    }
+}

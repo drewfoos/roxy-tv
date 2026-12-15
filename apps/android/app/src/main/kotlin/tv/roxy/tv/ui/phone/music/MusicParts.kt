@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.automirrored.outlined.QueueMusic
@@ -169,10 +170,11 @@ val QuickTileHeight = 56.dp
  * what stands before the cover (a place in a chart). [current]: it is the song in the
  * player (its name takes the look's accent, a mark lies on its cover); [playing]: and it
  * plays just now. Its heart is at the end of the row ([heart]: not where the row has
- * other things there, as in the queue).
+ * other things there, as in the queue), and after it three dots for its menu, where the
+ * row has one ([onMore]).
  */
 @Composable
-fun TrackCard(track: MusicTrack, modifier: Modifier = Modifier, lead: String? = null, current: Boolean = false, playing: Boolean = false, heart: Boolean = true, onClick: (() -> Unit)? = null) {
+fun TrackCard(track: MusicTrack, modifier: Modifier = Modifier, lead: String? = null, current: Boolean = false, playing: Boolean = false, heart: Boolean = true, onMore: (() -> Unit)? = null, onClick: (() -> Unit)? = null) {
     val look = LocalMusicLook.current
     Row(
         modifier = modifier.fillMaxWidth().tile(onClick).clip(MusicShape.card).background(if (current) look.cardHigh else look.card).semantics { selected = current }.padding(horizontal = 10.dp, vertical = 9.dp),
@@ -193,7 +195,17 @@ fun TrackCard(track: MusicTrack, modifier: Modifier = Modifier, lead: String? = 
         }
         Text(clock(track.measuredMs ?: track.durationMs), fontSize = 12.sp, color = look.soft, modifier = Modifier.padding(end = 4.dp))
         if (heart) HeartButton("track", track.id, track.favorite, track.title, size = 36.dp)
+        if (onMore != null) MoreButton("More for " + track.title, size = 34.dp, tag = "song-more", onClick = onMore)
     }
+}
+
+/** Three dots: what more can be done with the thing they stand beside (its menu). */
+@Composable
+fun MoreButton(says: String, modifier: Modifier = Modifier, size: Dp = 40.dp, tag: String = "more", onClick: () -> Unit) {
+    Box(
+        modifier = modifier.size(size).clip(CircleShape).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = says }.testTag(tag),
+        contentAlignment = Alignment.Center,
+    ) { Icon(Icons.Filled.MoreVert, contentDescription = null, tint = LocalMusicLook.current.soft, modifier = Modifier.size(size * 0.58f)) }
 }
 
 /** What a row of square tiles looks like before it is read: a heading and three and a half squares. */

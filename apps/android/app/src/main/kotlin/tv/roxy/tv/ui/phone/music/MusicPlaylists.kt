@@ -165,7 +165,7 @@ internal fun MusicPlaylistBody(state: Read<PlaylistDetail>, bottomInset: Dp, onB
         val marked = rememberMarked(d.tracks, from)
         LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-playlist"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
             item(key = "head") { ListHead(d.playlist.name, holds(d.tracks)) { Collage(d.playlist.art, d.playlist.name, it, shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp)) } }
-            item(key = "play") { PlayButtons(d.tracks, from) }
+            item(key = "play") { PlayButtons(d.tracks, from) { PageMore(d.playlist.name, null, from, d.tracks) } }
             songs(d.tracks, from, marked) { i, _ -> (i + 1).toString() }
             if (d.tracks.isEmpty()) item(key = "none") {
                 Text("Nothing in this playlist yet.", fontSize = 14.sp, color = look.soft, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(32.dp))

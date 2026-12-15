@@ -70,13 +70,16 @@ class MusicApiTest {
             "/v1/music/albums/al-1" -> 200 to """{"album":$album,"tracks":[$whole]}"""
             "/v1/music/albums/al-long" -> 200 to """{"album":$album,"tracks":[${fullPage(0)}]}"""
             "/v1/music/artists/ar-1" -> 200 to """{"artist":$artist,"tracks":[$whole],"albums":[$album]}"""
-            "/v1/music/playlists" -> 200 to """{"playlists":[{"id":"pl-1","name":"Late drives","trackCount":2,"durationMs":296500,"art":["0a1b","0c2d"],"createdAt":"2026-06-01T00:00:00Z","updatedAt":"2026-06-02T00:00:00Z"}]}"""
+            "/v1/music/playlists" -> if (r.method == "POST") (if (r.body.contains("\"Full\"")) 400 to """{"error":"You have as many playlists as a profile can have.","code":"too_many_playlists"}""" else 201 to """{"id":"pl-9","name":"Morning walks","trackCount":2,"durationMs":296500,"art":["0a1b"]}""")
+            else 200 to """{"playlists":[{"id":"pl-1","name":"Late drives","trackCount":2,"durationMs":296500,"art":["0a1b","0c2d"],"createdAt":"2026-06-01T00:00:00Z","updatedAt":"2026-06-02T00:00:00Z"}]}"""
             "/v1/music/playlists/pl-1" -> 200 to """{"playlist":{"id":"pl-1","name":"Late drives","trackCount":2,"durationMs":296500,"art":[],"createdAt":"2026-06-01T00:00:00Z","updatedAt":"2026-06-02T00:00:00Z"},
                 "tracks":[${bare.replaceFirst("{", """{"entryId":31,""")},${bare.replaceFirst("{", """{"entryId":32,""")}]}"""
             "/v1/music/search" -> 200 to """{"artists":[$artist],"albums":[],"tracks":[$bare]}"""
             "/v1/music/tracks/t-full/played" -> 200 to (if (r.body.contains("777")) """{"playCount":13,"counted":true}""" else """{"playCount":13,"counted":false}""")
             "/v1/music/tracks/gone/played" -> 404 to """{"error":"No such song.","code":"not_found"}"""
             "/v1/music/playing" -> 204 to ""
+            "/v1/music/radio" -> if (r.query.contains("artist=gone")) 404 to """{"error":"No such artist.","code":"not_found"}""" else 200 to """{"tracks":[$bare,$whole],"seed":42}"""
+            "/v1/music/playlists/pl-1/tracks" -> 200 to """{"id":"pl-1","name":"Late drives","trackCount":4,"durationMs":0,"art":[],"added":[{"entryId":33,"trackId":"t-full"},{"entryId":34,"trackId":"t-bare"}]}"""
             "/v1/music/favorites/track/t-full", "/v1/music/favorites/album/al-1" -> 204 to ""
             "/v1/music/favorites/artist/gone" -> 404 to """{"error":"No such artist.","code":"not_found"}"""
             "/v1/music/albums/gone" -> 404 to """{"error":"No such album.","code":"not_found"}"""
@@ -206,6 +209,37 @@ class MusicApiTest {
         assertEquals("what comes back is what is there", listOf("t-bare", "t-full", "t-bare", "t-full", "t-bare", "t-full"), found.map { it.id })
         assertEquals("asked for nothing, nothing is asked", emptyList<MusicTrack>(), runBlocking { music.tracksByIds(emptyList()) })
         assertEquals(3, asked("/v1/music/tracks").count { it.contains("ids=") })
+    }
+
+    @Test fun aPlaylistIsMadeWithItsNameAndTheSongsItStartsWith() {
+        val made = runBlocking { music.createPlaylist("Morning walks", listOf("t-full", "t-bare")) }
+        val sent = server.seen.last { it.path == "/v1/music/playlists" && it.method == "POST" }
+        assertEquals("""{"name":"Morning walks","trackIds":["t-full","t-bare"]}""", sent.body)
+        assertEquals(listOf("pl-9", "Morning walks", 2), listOf(made.id, made.name, made.trackCount))
+        // A name that needs escaping goes as it is, and a playlist can start empty.
+        runBlocking { music.createPlaylist("Rock \"n\" roll") }
+        assertEquals("""{"name":"Rock \"n\" roll","trackIds":[]}""", server.seen.last { it.method == "POST" }.body)
+        val refused = runCatching { runBlocking { music.createPlaylist("Full") } }.exceptionOrNull() as ApiException
+        assertEquals("the server's own words, for the window that asked for the name", "You have as many playlists as a profile can have.", refused.message)
+    }
+
+    @Test fun songsAreAddedToAPlaylistInTheOrderGiven() {
+        val after = runBlocking { music.addToPlaylist("pl-1", listOf("t-full", "t-bare")) }
+        val sent = server.seen.last { it.path == "/v1/music/playlists/pl-1/tracks" }
+        assertEquals("POST" to """{"trackIds":["t-full","t-bare"]}""", sent.method to sent.body)
+        assertEquals(4, after.trackCount)
+    }
+
+    @Test fun aRadioIsAskedForByTheOneThingItIsMadeOfAndItsSongsAreSaidLikeAnyAnswers() {
+        val seen = ArrayList<String>()
+        music.rowsSeen = { _, kind, rows -> seen += kind + " " + rows.joinToString(",") { it.first } }
+        val radio = runBlocking { music.radio(RadioOf("album", "al-1")) }
+        assertEquals("album=al-1&limit=50", asked("/v1/music/radio").last())
+        assertEquals(listOf("t-bare", "t-full"), radio.map { it.id })
+        assertEquals("a heart in a radio gives way to the server's like any other", listOf("track t-bare,t-full"), seen)
+        runBlocking { music.radio(RadioOf("track", "t-full"), limit = 20) }
+        assertEquals("track=t-full&limit=20", asked("/v1/music/radio").last())
+        assertEquals(404, (runCatching { runBlocking { music.radio(RadioOf("artist", "gone")) } }.exceptionOrNull() as ApiException).code)
     }
 
     @Test fun aHeartIsGivenWithAPostAndTakenBackWithADelete() {

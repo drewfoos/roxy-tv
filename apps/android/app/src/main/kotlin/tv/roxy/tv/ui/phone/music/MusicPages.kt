@@ -175,10 +175,23 @@ internal fun LazyListScope.songs(tracks: List<MusicTrack>, from: PlayedFrom? = n
 
 /** The song at [i] of [tracks] as a row that plays the list from there (or pauses, on the row that plays). */
 @Composable
-internal fun SongRow(tracks: List<MusicTrack>, i: Int, marked: Int, from: PlayedFrom?, lead: String? = null, modifier: Modifier = Modifier) {
+internal fun SongRow(tracks: List<MusicTrack>, i: Int, marked: Int, from: PlayedFrom?, lead: String? = null, modifier: Modifier = Modifier, extra: List<SheetEntry> = emptyList()) {
     val hands = LocalPlayer.current
     val now = LocalNowPlaying.current
-    TrackCard(tracks[i], modifier = modifier, lead = lead, current = i == marked, playing = i == marked && (now.playing || now.loading), onClick = { hands.press(tracks, i, marked, from) })
+    val menus = LocalMenus.current
+    TrackCard(
+        tracks[i], modifier = modifier, lead = lead, current = i == marked, playing = i == marked && (now.playing || now.loading),
+        // The song's menu, with what this place adds to it ([extra]: a playlist's "Remove from this playlist").
+        onMore = menus?.let { m -> { m.sheet.show(m.song(tracks[i], extra)) } },
+        onClick = { hands.press(tracks, i, marked, from) },
+    )
+}
+
+/** The three dots of a page that is one thing made of songs (an album, an artist, a playlist): its menu, without Play and Shuffle, which the page has as buttons. */
+@Composable
+internal fun PageMore(title: String, subtitle: String?, from: PlayedFrom, tracks: List<MusicTrack>, extra: List<SheetEntry> = emptyList()) {
+    val menus = LocalMenus.current ?: return
+    MoreButton("More for $title", size = 46.dp, tag = "page-more") { menus.sheet.show(menus.songsOf(title, subtitle, from, play = false, extra = extra) { tracks }) }
 }
 
 /** A sideways row of albums under its heading. */
@@ -225,7 +238,12 @@ internal fun MusicAlbumBody(state: Read<AlbumDetail>, bottomInset: Dp, onBack: (
                     onSecond = if (a.artistId.isNotEmpty()) ({ onOpenArtist(a.artistId, a.artist) }) else null,
                 )
             }
-            item(key = "play") { PlayButtons(d.tracks, from) { HeartButton("album", a.id, a.favorite, a.title, size = 46.dp) } }
+            item(key = "play") {
+                PlayButtons(d.tracks, from) {
+                    HeartButton("album", a.id, a.favorite, a.title, size = 46.dp)
+                    PageMore(a.title, a.artist, from, d.tracks)
+                }
+            }
             d.tracks.forEachIndexed { i, t ->
                 // Where a disc starts, on an album of several.
                 if (discs && (i == 0 || d.tracks[i - 1].disc != t.disc) && t.disc != null) item(key = "disc" + t.disc + ":" + i) { DiscLine(t.disc) }
@@ -264,7 +282,12 @@ internal fun MusicArtistBody(state: Read<ArtistDetail>, bottomInset: Dp, onBack:
             item(key = "head") {
                 PageHead(d.artist.art, d.artist.name, null, round = true, facts = listOfNotNull(plural(d.tracks.size, "song"), d.albums.size.takeIf { it > 0 }?.let { plural(it, "album") }).joinToString("  ·  "))
             }
-            item(key = "play") { PlayButtons(d.tracks, from) { HeartButton("artist", d.artist.id, d.artist.favorite, d.artist.name, size = 46.dp) } }
+            item(key = "play") {
+                PlayButtons(d.tracks, from) {
+                    HeartButton("artist", d.artist.id, d.artist.favorite, d.artist.name, size = 46.dp)
+                    PageMore(d.artist.name, null, from, d.tracks)
+                }
+            }
             if (d.albums.isNotEmpty()) item(key = "albums") { AlbumRow("Albums", d.albums, onOpenAlbum) }
             if (d.tracks.isNotEmpty()) {
                 item(key = "songs-head") { RowHead("Songs", Icons.Outlined.MusicNote) }

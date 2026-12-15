@@ -11,7 +11,7 @@ import kotlinx.serialization.Serializable
  * Fields the server leaves out are null or empty here: a song with no album has no
  * `albumId`, one not measured yet has no `loudness`.
  */
-class MusicApi(private val api: RoxyApi) {
+class MusicApi(private val api: RoxyApi) : MusicActions {
 
     /**
      * Told of the songs, albums and artists in every answer read from the server (each as
@@ -93,8 +93,26 @@ class MusicApi(private val api: RoxyApi) {
         return if (r.tracks.size < PAGE) r else r.copy(tracks = allTracks(TracksQuery(artist = id, sort = "plays")))
     }
 
-    /** The profile's own playlists. */
-    suspend fun playlists(): List<MusicPlaylist> = api.read("/v1/music/playlists", PlaylistList.serializer()).playlists
+    /** The profile's own playlists, the one changed last first. */
+    override suspend fun playlists(): List<MusicPlaylist> = api.read("/v1/music/playlists", PlaylistList.serializer()).playlists
+
+    /**
+     * Makes a playlist named [name] that starts with the songs [trackIds], in that order.
+     * Refused by name (ApiException.serverCode): `too_many_playlists`, `too_many_songs`,
+     * `playlists_full`.
+     */
+    override suspend fun createPlaylist(name: String, trackIds: List<String>): MusicPlaylist =
+        api.send("POST", "/v1/music/playlists", kotlinx.serialization.json.buildJsonObject { put("name", kotlinx.serialization.json.JsonPrimitive(name)); put("trackIds", ids(trackIds)) }.toString(), MusicPlaylist.serializer())!!
+
+    /** Adds songs at the end of a playlist, in that order. One that is in it already is added again; one that is not in the library is left out. */
+    override suspend fun addToPlaylist(id: String, trackIds: List<String>): MusicPlaylist =
+        api.send("POST", "/v1/music/playlists/" + id.inPath() + "/tracks", kotlinx.serialization.json.buildJsonObject { put("trackIds", ids(trackIds)) }.toString(), MusicPlaylist.serializer())!!
+
+    private fun ids(list: List<String>) = kotlinx.serialization.json.JsonArray(list.map { kotlinx.serialization.json.JsonPrimitive(it) })
+
+    /** A radio: songs that go with one song, album or artist, picked by the server (docs/api/music.md, "Radio"). Not the same list every time. */
+    override suspend fun radio(of: RadioOf, limit: Int): List<MusicTrack> =
+        told({ api.read("/v1/music/radio" + query(of.kind to of.id, "limit" to limit), RadioAnswer.serializer()) }, tracks = { it.tracks }).tracks
 
     /** A playlist and its songs in its order; each carries its place ([MusicTrack.entryId]). */
     suspend fun playlist(id: String): PlaylistDetail = told({ api.read("/v1/music/playlists/" + id.inPath(), PlaylistDetail.serializer()) }, tracks = { it.tracks })
@@ -217,6 +235,23 @@ data class TracksQuery(
     val limit: Int? = null, val offset: Int? = null,
 ) {
     fun asQuery(): String = query("sort" to sort, "dir" to dir, "seed" to seed, "q" to q, "artist" to artist, "album" to album, "genre" to genre, "favorite" to favorite, "played" to played, "ids" to ids, "limit" to limit, "offset" to offset)
+}
+
+/** What a radio is made of: a song, an album or an artist ([kind]: track, album, artist). */
+class RadioOf(val kind: String, val id: String)
+
+/** How long a radio is when nothing else is asked for, as on the web. */
+const val RADIO_LENGTH = 50
+
+@Serializable
+private data class RadioAnswer(val tracks: List<MusicTrack> = emptyList(), val seed: Long? = null)
+
+/** What the music's menus ask of the server. [MusicApi] does it; a test stands in for it. */
+interface MusicActions {
+    suspend fun playlists(): List<MusicPlaylist>
+    suspend fun createPlaylist(name: String, trackIds: List<String> = emptyList()): MusicPlaylist
+    suspend fun addToPlaylist(id: String, trackIds: List<String>): MusicPlaylist
+    suspend fun radio(of: RadioOf, limit: Int = RADIO_LENGTH): List<MusicTrack>
 }
 
 /** How many ids one request names (see MusicApi.tracksByIds). */
