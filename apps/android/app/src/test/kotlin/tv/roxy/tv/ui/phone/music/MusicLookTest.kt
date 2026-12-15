@@ -153,6 +153,11 @@ class MusicLookTest {
         assertEquals(MusicIcons.Pause, entryIcon(SheetEntry("Play", icon = MusicIcons.Pause) {}))
     }
 
+    @Test fun theLineBeingSungStandsOutAndTheOthersStepBack() {
+        assertEquals(listOf(0.25f, 0.4f, 0.5f, 0.95f, 0.5f, 0.4f, 0.25f, 0.25f), (2..9).map { lineStrength(it, lit = 5) })
+        assertEquals("before the first line is sung, every line is written alike", listOf(0.82f, 0.82f), listOf(lineStrength(0, -1), lineStrength(7, -1)))
+    }
+
     @Test fun aSongsThirdLineIsItsAlbumAndItsYear() {
         val song = tv.roxy.tv.api.MusicTrack(id = "t", title = "Blue Hour", artist = "Mara Voss")
         assertEquals("Tidelands  \u2022  2021", albumLine(song.copy(album = "Tidelands", year = 2021)))
