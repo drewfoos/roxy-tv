@@ -152,12 +152,8 @@ class ListenLog(private val file: File, private val now: () -> Long = System::cu
     }.also { kept = it }
 
     private fun write(list: List<Listen>) {
-        // Whole or not at all: written beside the file, then put in its place.
-        runCatching {
-            val next = File(file.path + ".new")
-            next.writeText(json.encodeToString(ListSerializer(Listen.serializer()), list))
-            if (!next.renameTo(file)) { file.delete(); next.renameTo(file) }
-        }.onFailure { Timber.w(it, "music: the listens could not be written down") }
+        // Whole or not at all (WholeFile.kt). Not written, they are still held here for as long as the app runs.
+        writeWhole(file, json.encodeToString(ListSerializer(Listen.serializer()), list))
     }
 }
 
@@ -197,7 +193,9 @@ fun listenAnswer(e: Throwable): Answer = when {
  * keep every later listen waiting behind it for good. It is given up after [LISTEN_TRIES]
  * passes, but only passes in which the server took another listen count against it: with
  * every listen failing (a database that is locked for a while) it is the server, and a
- * few songs later all the kept listens would be gone.
+ * few songs later all the kept listens would be gone. "Took" means counted: a listen the
+ * server refused (its song is gone) shows a server that answers, not one that can write
+ * a listen down.
  */
 suspend fun sendListens(log: ListenLog, send: suspend (Listen) -> Unit): Int {
     val tried = ArrayList<Listen>()
@@ -210,6 +208,7 @@ suspend fun sendListens(log: ListenLog, send: suspend (Listen) -> Unit): Int {
         val answer = try {
             send(listen)
             sent++
+            taken = true
             Answer.Done
         } catch (e: CancellationException) {
             throw e
@@ -219,10 +218,7 @@ suspend fun sendListens(log: ListenLog, send: suspend (Listen) -> Unit): Int {
         when (answer) {
             Answer.Later -> return sent
             Answer.Failed -> failed += listen
-            Answer.Done -> {
-                taken = true
-                log.remove(listen)
-            }
+            Answer.Done -> log.remove(listen)
         }
     }
     if (taken && failed.isNotEmpty()) log.failed(failed)
@@ -289,6 +285,9 @@ class PlayReports(
     private var song: String? = null
     private var heard = Heard()
     private var counted = false
+
+    /** How long the song is, as far as is known (0: not known): what the player or the library said last. */
+    private var lengthMs = 0L
     private var sounding = false
     private var meant = false
 
@@ -308,9 +307,10 @@ class PlayReports(
      * A play begins: another song, or the same song once more (each round of a song on
      * repeat is a play of its own).
      */
-    fun started(trackId: String, positionMs: Long, sounding: Boolean, meant: Boolean) {
+    fun started(trackId: String, positionMs: Long, sounding: Boolean, meant: Boolean, lengthMs: Long = 0) {
         song = trackId
         fresh()
+        this.lengthMs = lengthMs
         this.sounding = sounding
         this.meant = meant
         if (sounding) heard.open(positionMs)
@@ -323,7 +323,7 @@ class PlayReports(
      * The drag to the start itself is told by [moved], after this.
      */
     fun restarted() {
-        if (song != null) fresh()
+        if (song != null) again()
     }
 
     /** Sound started or stopped coming out, or the song is now meant to play or not. */
@@ -332,9 +332,12 @@ class PlayReports(
         if (sounding != this.sounding) {
             this.sounding = sounding
             if (sounding) {
-                if (over) fresh()
+                if (over) again()
                 heard.open(positionMs)
-            } else heard.close(positionMs)
+            } else {
+                heard.close(positionMs)
+                look()
+            }
         }
         this.meant = meant
         presence.look(id, meant, positionMs)
@@ -343,26 +346,53 @@ class PlayReports(
     /** The song was dragged from [fromMs] to [toMs]: the same play, at another place. */
     fun moved(fromMs: Long, toMs: Long) {
         if (song == null) return
-        if (over) fresh() else heard.close(fromMs)
+        if (over) again() else {
+            heard.close(fromMs)
+            look()
+        }
         if (sounding) heard.open(toMs)
+    }
+
+    /**
+     * The song is being left at [positionMs] for another (or for itself once more): what
+     * was heard of it up to there is all that will be. Told before [started].
+     */
+    fun left(positionMs: Long) {
+        heard.close(positionMs)
+        look()
     }
 
     /** The queue played to its end and stands on its last song. */
     fun ended(positionMs: Long) {
         heard.close(positionMs)
+        look()
         over = true
     }
 
-    /** Asked every second of a song that plays. [lengthMs]: how long the song is, as far as is known (0: not known). */
+    /**
+     * Asked every second of a song that plays or is meant to. [lengthMs]: how long the song
+     * is, as far as is known (0: not known).
+     */
     fun tick(positionMs: Long, lengthMs: Long) {
         val id = song ?: return
-        if (!counted && listenDue(heard.total(if (sounding) positionMs else null), lengthMs)) {
-            counted = true
-            log.add(Listen(id, at = now(), profileId = profile()))
-            Timber.i("music: a listen was counted")
-            sendListens()
-        }
+        if (lengthMs > 0) this.lengthMs = lengthMs
+        look(positionMs)
         presence.look(id, meant, positionMs)
+    }
+
+    /**
+     * Has the play earned its listen? Looked at every second of a song, and whenever its
+     * sound stops (a pause, a drag, the song's end, the next song): a play that got to
+     * half of the song in the second before a skip was no listen, since nobody had looked.
+     * [positionMs]: where the sound is, if it is coming out.
+     */
+    private fun look(positionMs: Long? = null) {
+        val id = song ?: return
+        if (counted || !listenDue(heard.total(if (sounding) positionMs else null), lengthMs)) return
+        counted = true
+        log.add(Listen(id, at = now(), profileId = profile()))
+        Timber.i("music: a listen was counted")
+        sendListens()
     }
 
     /** The player was emptied, or is going. */
@@ -377,5 +407,13 @@ class PlayReports(
         heard = Heard()
         counted = false
         over = false
+        lengthMs = 0
+    }
+
+    /** The same song from its start, as a play of its own: it is as long as it was. */
+    private fun again() {
+        val length = lengthMs
+        fresh()
+        lengthMs = length
     }
 }

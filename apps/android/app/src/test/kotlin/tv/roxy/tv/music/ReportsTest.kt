@@ -158,6 +158,52 @@ class ReportsTest {
         assertEquals(listOf("t1"), listens())
     }
 
+    // A play is looked at every second, and whenever its sound stops: a play that got to half
+    // of the song in the second before a skip was no listen, since nobody had looked.
+
+    @Test fun aListenEarnedInTheMomentBeforeTheNextSongIsCounted() {
+        reports.started("t1", 0, sounding = true, meant = true, lengthMs = 200_000)
+        plays(0, 99_000)
+        reports.left(100_400) // skipped 0.4 s after half, before the next look
+        reports.started("t2", 0, sounding = true, meant = true, lengthMs = 200_000)
+        assertEquals(listOf("t1"), listens())
+        // Left before half, it is no listen.
+        plays(0, 30_000)
+        reports.left(30_900)
+        reports.started("t3", 0, sounding = true, meant = true, lengthMs = 200_000)
+        assertEquals(listOf("t1"), listens())
+    }
+
+    @Test fun aListenEarnedInTheMomentBeforeAPauseOrADragIsCounted() {
+        reports.started("t1", 0, sounding = true, meant = true, lengthMs = 200_000)
+        plays(0, 99_000)
+        reports.state(sounding = false, meant = false, positionMs = 100_200)
+        assertEquals("paused and never gone on with: it was heard to half", listOf("t1"), listens())
+        reports.started("t2", 0, sounding = true, meant = true, lengthMs = 200_000)
+        plays(0, 99_000)
+        reports.moved(100_300, 5_000)
+        assertEquals(listOf("t1", "t2"), listens())
+    }
+
+    @Test fun aSongShorterThanTheTimeBetweenTwoLooksIsStillAListen() {
+        // A second and a half of sound (an interlude): played through, with no look at all in between.
+        reports.started("t1", 0, sounding = true, meant = true, lengthMs = 1_500)
+        reports.left(1_500)
+        reports.started("t2", 0, sounding = true, meant = true, lengthMs = 1_500)
+        assertEquals(listOf("t1"), listens())
+        // The last of the queue: its end is looked at too.
+        reports.ended(1_500)
+        assertEquals(listOf("t1", "t2"), listens())
+    }
+
+    @Test fun aSongBegunAgainIsAsLongAsItWas() {
+        reports.started("t1", 0, sounding = true, meant = true, lengthMs = 1_500)
+        reports.restarted()
+        reports.moved(1_000, 0)
+        reports.left(1_500)
+        assertEquals("the first play was not heard to half, the second was", listOf("t1"), listens())
+    }
+
     @Test fun theSameSongOnceMoreIsAListenOfItsOwnAndASongLeftEarlyIsNone() {
         reports.started("t1", 0, sounding = true, meant = true)
         plays(0, 200_000)
@@ -234,6 +280,14 @@ class ReportsTest {
         reports.state(sounding = false, meant = false, positionMs = 30_000)
         repeat(100) { clock += 1_000; reports.tick(30_000, 600_000) }
         assertEquals(4, said.size)
+    }
+
+    @Test fun aSongThatIsFetchedForLongGoesOnSayingThatItPlays() {
+        // The network stalls for half a minute: nobody paused, and the server takes a player that says nothing for 35 s to be paused.
+        reports.started("t1", 0, sounding = false, meant = true)
+        repeat(30) { clock += 1_000; reports.tick(0, 200_000) }
+        assertEquals(listOf("1 playing t1 0 phone-test", "2 playing t1 0 phone-test", "3 playing t1 0 phone-test"), said)
+        assertEquals("and nothing of it was heard", emptyList<String>(), listens())
     }
 
     @Test fun aSongThatIsStillBeingFetchedPlaysToTheServerItIsNotPausedAndThenPlaying() {
@@ -360,6 +414,20 @@ class ReportsTest {
         log.add(Listen("last", clock + 999))
         send("bad" to ApiException(500, "oops"), log = log)
         assertEquals("let go after $LISTEN_TRIES such passes", emptyList<String>(), kept())
+    }
+
+    @Test fun aListenTheServerRefusedIsNoProofThatItTakesListens() {
+        // The server can read (it knows a song is gone) and cannot write a listen down: every
+        // pass has a listen it refuses and the one it fails on. Refusing is not taking.
+        val log = waiting("bad")
+        repeat(LISTEN_TRIES + 3) { n ->
+            log.add(Listen("gone$n", clock + 100 + n))
+            send("bad" to ApiException(500, "locked"), "gone$n" to ApiException(404, "No such song."), log = log)
+            assertEquals("given up after five passes of a server that took none", listOf("bad"), kept())
+        }
+        assertEquals(0, log.all().single().tries)
+        // It writes again: the listen counts.
+        assertEquals(1 to listOf("bad"), send(log = log))
     }
 
     @Test fun aListenCountedWhileTheOthersAreSentGoesOutInTheSamePass() {

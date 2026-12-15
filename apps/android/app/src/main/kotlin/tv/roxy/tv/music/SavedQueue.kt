@@ -2,24 +2,32 @@ package tv.roxy.tv.music
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import timber.log.Timber
 import java.io.File
 
-/** Where the player stood in its queue: the song's place in it and the place in the song. */
+/**
+ * Where the player stood in its queue: the song's place in it and the place in the song.
+ * [of] names the writing of the queue this is a place in (QueueFiles fills it in).
+ */
 @Serializable
-data class QueuePlace(val index: Int = 0, val positionMs: Long = 0)
+data class QueuePlace(val index: Int = 0, val positionMs: Long = 0, val of: Long = 0)
 
 /** The queue as it is kept: whose it is, the queue itself (its order, shuffled or not), what follows its end, and where the player stood. */
 data class SavedQueue(val profileId: String, val queue: PlayQueue, val repeat: Repeat, val positionMs: Long)
 
 @Serializable
-private data class QueueOnDisk(val queue: PlayQueue = PlayQueue(), val repeat: Repeat = Repeat.Off)
+private data class QueueOnDisk(val queue: PlayQueue = PlayQueue(), val repeat: Repeat = Repeat.Off, val written: Long = 0)
 
 /**
  * The queue on disk, so that it is still there when the app is opened again: paused, where
  * it stood. Two files, because they change at different paces: the queue (rewritten when
  * the queue itself changes; hundreds of songs are hundreds of kilobytes) and the place in
  * it (rewritten at every song and every few seconds of one; a few bytes).
+ *
+ * Two files are not written in one step, so each writing of the queue has a number and a
+ * place says which writing it is a place in. A place left from the queue before (the app
+ * was stopped between the two files) says nothing of this queue, and is not read as "the
+ * sixth song, two minutes in" of songs it was never about: the queue then stands on its
+ * own song, from the start.
  *
  * Each profile has its own, as on the web: a profile that comes back finds its queue,
  * whatever another played on the same phone meanwhile. (Kept as one file for whoever played
@@ -28,6 +36,9 @@ private data class QueueOnDisk(val queue: PlayQueue = PlayQueue(), val repeat: R
  */
 class QueueFiles(private val dir: File) {
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
+
+    /** The number of each profile's queue as it is on disk, once written or read here. */
+    private val written = HashMap<String, Long>()
 
     init {
         // From a build that kept one queue for the whole phone.
@@ -42,45 +53,49 @@ class QueueFiles(private val dir: File) {
     /** Writes the queue down, and its place: [queue]'s own song, at [positionMs] of it. */
     @Synchronized fun save(profileId: String?, queue: PlayQueue, repeat: Repeat, positionMs: Long) {
         if (profileId == null) return
-        write(queueFile(profileId), json.encodeToString(QueueOnDisk.serializer(), QueueOnDisk(queue, repeat)))
+        val number = kotlin.random.Random.nextLong()
+        // Not written: the queue from before is still the one on disk, and so is its place.
+        if (!writeWhole(queueFile(profileId), json.encodeToString(QueueOnDisk.serializer(), QueueOnDisk(queue, repeat, number)))) return
+        written[profileId] = number
         savePlace(profileId, QueuePlace(queue.index, positionMs))
     }
 
     @Synchronized fun savePlace(profileId: String?, at: QueuePlace) {
-        if (profileId != null) write(placeFile(profileId), json.encodeToString(QueuePlace.serializer(), at))
+        if (profileId == null) return
+        val number = written[profileId] ?: onDisk(profileId)?.written ?: return
+        writeWhole(placeFile(profileId), json.encodeToString(QueuePlace.serializer(), at.copy(of = number)))
     }
+
+    private fun onDisk(profileId: String): QueueOnDisk? =
+        runCatching { json.decodeFromString(QueueOnDisk.serializer(), queueFile(profileId).readText()) }.getOrNull()?.also { written[profileId] = it.written }
 
     /** The queue that was kept for [profileId], or null: none, or files that cannot be read. */
     @Synchronized fun read(profileId: String?): SavedQueue? {
         if (profileId == null) return null
-        val kept = runCatching { json.decodeFromString(QueueOnDisk.serializer(), queueFile(profileId).readText()) }.getOrNull() ?: return null
+        val kept = onDisk(profileId) ?: return null
         if (kept.queue.entries.isEmpty()) return null
-        val at = runCatching { json.decodeFromString(QueuePlace.serializer(), placeFile(profileId).readText()) }.getOrDefault(QueuePlace())
-        // A place past the end (the files are written apart) is the queue's first song.
-        if (at.index !in kept.queue.entries.indices) return SavedQueue(profileId, kept.queue.at(0), kept.repeat, 0)
+        val at = runCatching { json.decodeFromString(QueuePlace.serializer(), placeFile(profileId).readText()) }.getOrNull()
+        // No place that is this queue's (none, one that cannot be read, one of the queue
+        // before, one past the end): the song the queue itself was written on, from its start.
+        if (at == null || at.of != kept.written || at.index !in kept.queue.entries.indices) {
+            val own = kept.queue.index.takeIf { it in kept.queue.entries.indices } ?: 0
+            return SavedQueue(profileId, kept.queue.copy(index = own), kept.repeat, 0)
+        }
         return SavedQueue(profileId, kept.queue.at(at.index), kept.repeat, at.positionMs.coerceAtLeast(0))
     }
 
     /** [profileId]'s player was emptied: nothing comes back at the next start. */
     @Synchronized fun forget(profileId: String?) {
         if (profileId == null) return
+        written.remove(profileId)
         queueFile(profileId).delete()
         placeFile(profileId).delete()
     }
 
     /** Nobody is signed in any more: every profile's queue goes (the next to sign in here is someone else). */
     @Synchronized fun forgetAll() {
+        written.clear()
         dir.listFiles { f -> f.name.startsWith(PREFIX) }?.forEach { it.delete() }
-    }
-
-    private fun write(file: File, text: String) {
-        // Whole or not at all: written beside the file, then put in its place.
-        runCatching {
-            dir.mkdirs()
-            val next = File(file.path + ".new")
-            next.writeText(text)
-            if (!next.renameTo(file)) { file.delete(); next.renameTo(file) }
-        }.onFailure { Timber.w(it, "music: the queue could not be written down") }
     }
 
     private companion object {

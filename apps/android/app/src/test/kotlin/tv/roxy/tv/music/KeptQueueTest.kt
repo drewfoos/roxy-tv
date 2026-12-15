@@ -41,6 +41,27 @@ class KeptQueueTest {
         assertTrue("and a song added later gets a key nothing has", back.playLast(songs.take(1)).entries.map { it.key }.toSet().size == 4)
     }
 
+    @Test fun aPlaceLeftFromTheQueueBeforeIsNoPlaceInThisQueue() {
+        // An album, on its third song, two and a half minutes in.
+        files().save("p-1", queue(), Repeat.Off, 0)
+        files().savePlace("p-1", QueuePlace(2, 150_000))
+        val place = folder.root.listFiles()!!.single { it.name.endsWith("-at.json") }
+        val before = place.readText()
+        // Another queue is started on its second song, and the app is stopped between the two files: the queue is the new one, the place still the old.
+        files().save("p-1", PlayQueue.start(songs.reversed(), 1), Repeat.Off, 0)
+        place.writeText(before)
+        val back = files().read("p-1")!!
+        assertEquals("the new queue, on the song it was started on, from its start", listOf<Any?>("t2", 1, 0L), listOf(back.queue.current?.track?.id, back.queue.index, back.positionMs))
+        // The place written for the queue that is there counts, also from the next start of the app on.
+        files().savePlace("p-1", QueuePlace(2, 61_000))
+        assertEquals(listOf<Any?>("t1", 2, 61_000L), files().read("p-1")!!.let { listOf(it.queue.current?.track?.id, it.queue.index, it.positionMs) })
+    }
+
+    @Test fun aPlaceIsNotWrittenForAQueueThatIsNotThere() {
+        files().savePlace("p-1", QueuePlace(1, 42_000))
+        assertEquals(emptyList<String>(), folder.root.list()!!.toList())
+    }
+
     @Test fun everyProfileHasAQueueOfItsOwn() {
         files().save("p-1", queue(2), Repeat.Off, 5_000)
         assertNull("another profile on the same phone has none yet", files().read("p-2"))
@@ -78,10 +99,17 @@ class KeptQueueTest {
         assertNull("nothing was kept", files().read("p-1"))
         files().save("p-1", queue(), Repeat.Off, 0)
         val (place, list) = folder.root.listFiles()!!.partition { it.name.endsWith("-at.json") }.let { it.first.single() to it.second.single() }
-        place.writeText("""{"index":7,"positionMs":3000}""") // written for a longer queue
+        assertEquals("(the place is written with the number of the queue it is a place in)", true, place.readText().contains("\"of\""))
+        // A place of this very queue that names a song it has not got (a file from a build that counted otherwise).
+        val number = Regex(""""of":(-?\d+)""").find(place.readText())!!.groupValues[1]
+        place.writeText("""{"index":7,"positionMs":3000,"of":$number}""")
         assertEquals(0 to 0L, files().read("p-1")!!.let { it.queue.index to it.positionMs })
         place.writeText("not json")
         assertEquals("a place that cannot be read is the start", 0 to 0L, files().read("p-1")!!.let { it.queue.index to it.positionMs })
+        // Of a queue that was started on its third song: that song, not the first.
+        files().save("p-2", queue(2), Repeat.Off, 0)
+        folder.root.listFiles()!!.filter { it.name.endsWith("-at.json") }.forEach { it.writeText("not json") }
+        assertEquals(2 to 0L, files().read("p-2")!!.let { it.queue.index to it.positionMs })
         list.writeText("""{"queue":{"entries":[{"key":1,"track":{"id":"t1"""")
         assertNull("a queue that cannot be read is no queue, not a crash", files().read("p-1"))
     }

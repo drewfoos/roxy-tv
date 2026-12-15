@@ -74,6 +74,45 @@ class MusicPlayerTest {
         assertFalse("a call came in", MusicService.meantToPlay(true, Player.STATE_READY, suppressed = true))
     }
 
+    @Test fun aSongIsLookedAtEverySecondWhileItSoundsAndWhileItIsMeantToAndDoesNot() {
+        assertTrue(MusicService.ticks(sounding = true, meant = true))
+        assertTrue("it buffers: the server is still to hear that it plays", MusicService.ticks(sounding = false, meant = true))
+        assertFalse("paused, or at the queue's end", MusicService.ticks(sounding = false, meant = false))
+    }
+
+    // ---- covers for the system's controls
+
+    @Test fun aCoverIsNotReadPastWhatACoverCanBe() {
+        val ten = okio.Buffer().write(ByteArray(10) { it.toByte() })
+        assertEquals(10, readAtMost(ten, 10).size)
+        val more = okio.Buffer().write(ByteArray(11))
+        assertTrue("an answer that goes on is refused, not read into memory to its end", runCatching { readAtMost(more, 10) }.exceptionOrNull() is java.io.IOException)
+        assertEquals(0, readAtMost(okio.Buffer(), 10).size)
+    }
+
+    @Test fun aPictureLargerThanACoverNeedsToBeIsReadAtAFraction() {
+        assertEquals("what the app asks for: every pixel", 1, coverSample(640, 640, 1024))
+        assertEquals(1, coverSample(1024, 1024, 1024))
+        assertEquals(2, coverSample(1025, 10, 1024))
+        assertEquals("a 4K picture: a quarter each way", 4, coverSample(3840, 2160, 1024))
+        assertEquals("the longer side counts, whichever it is", 8, coverSample(10, 5000, 1024))
+    }
+
+    @Test fun theCoverLoadersThreadEndsWithTheServiceAndALoadAskedAfterIsAnAnswerNotACrash() {
+        fun threads() = Thread.getAllStackTraces().keys.count { it.name == "music-cover" && it.isAlive }
+        val before = threads()
+        val covers = CoverLoader(okhttp3.OkHttpClient())
+        runCatching { covers.decodeBitmap(ByteArray(8)).get(5, java.util.concurrent.TimeUnit.SECONDS) }
+        assertEquals("(a load was made on its thread)", before + 1, threads())
+        covers.close()
+        val until = System.currentTimeMillis() + 5_000
+        while (threads() > before && System.currentTimeMillis() < until) Thread.sleep(20)
+        assertEquals("a thread that waited for ever was one more for every start of the player's service", before, threads())
+        val late = covers.decodeBitmap(ByteArray(8))
+        assertTrue(late.isDone)
+        assertTrue(runCatching { late.get() }.isFailure)
+    }
+
     @Test fun aSongsLengthIsThePlayersOwnOnceItKnowsItElseTheLibrarys() {
         assertEquals(201_000L, MusicService.songLength(201_000, 200_000))
         assertEquals("the player does not know yet", 200_000L, MusicService.songLength(androidx.media3.common.C.TIME_UNSET, 200_000))
