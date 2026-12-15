@@ -2,6 +2,13 @@ package tv.roxy.tv.music
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.async
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -37,31 +44,73 @@ enum class KeptState { Waiting, Fetching, Kept, Failed }
 data class KeptSong(
     val track: MusicTrack, val groups: Set<String> = emptySet(), val state: KeptState = KeptState.Waiting,
     val size: Long = 0, val bytes: Long = 0, val addedAt: Long = 0, val error: String? = null,
+    /** What the copy was made of (see [CopyOf]). Null: a copy from before that was written down, known by its size alone. */
+    val of: CopyOf? = null,
 )
+
+/**
+ * What a song's file is, as far as the library says: how big it is, how it is packed, and
+ * what was measured of its sound. A copy is a copy of THIS file; when the library's file
+ * for the song is another one (it was replaced: another encoding, another master), the
+ * copy is fetched anew. The size alone does not say so: two files can be as big as each
+ * other, and what was measured of their sound then tells them apart.
+ */
+@Serializable
+data class CopyOf(
+    val size: Long = 0, val container: String = "", val codec: String = "", val bitrate: Int? = null, val sampleRate: Int? = null, val bitDepth: Int? = null,
+    val durationMs: Long = 0, val loudness: Double? = null, val peak: Double? = null,
+) {
+    /** Whether [other] is the same file as far as both say. What one of them does not know yet (a sound not measured when the copy was made) does not tell them apart. */
+    fun same(other: CopyOf): Boolean = size == other.size && container == other.container && codec == other.codec && bitrate == other.bitrate && sampleRate == other.sampleRate &&
+        bitDepth == other.bitDepth && durationMs == other.durationMs && (loudness == null || other.loudness == null || loudness == other.loudness) && (peak == null || other.peak == null || peak == other.peak)
+}
+
+fun copyOf(t: MusicTrack) = CopyOf(t.size, t.container, t.codec, t.bitrate, t.sampleRate, t.bitDepth, t.durationMs, t.loudness, t.peak)
+
+/** Whether the library's file for a kept song ([now]) is another one than its copy was made of. */
+fun staleCopy(kept: KeptSong, now: MusicTrack): Boolean = kept.of?.let { !it.same(copyOf(now)) } ?: (now.size > 0 && kept.size != now.size)
+
+/** A fetch was stopped because fetching is not allowed just now (Wi-Fi only, and the Wi-Fi went): the song waits; it has not failed. */
+class NotNow : java.io.IOException("not on this connection")
 
 /**
  * Brings the song at [url] into the file [to] with the app's own HTTP client (the sign-in
  * goes with it), saying how many bytes are there so far. A copy shorter than the server
  * said it would send is no copy.
  */
-suspend fun fetchSong(http: okhttp3.OkHttpClient, url: String, to: File, progress: (Long) -> Unit) = withContext(Dispatchers.IO) {
-    http.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { resp ->
-        if (!resp.isSuccessful) throw java.io.IOException("HTTP " + resp.code)
-        val said = resp.body.contentLength()
-        var got = 0L
-        to.outputStream().use { out ->
-            val from = resp.body.byteStream()
-            val part = ByteArray(64 * 1024)
-            while (true) {
-                ensureActive()
-                val n = from.read(part)
-                if (n < 0) break
-                out.write(part, 0, n)
-                got += n
-                progress(got)
+suspend fun fetchSong(http: okhttp3.OkHttpClient, url: String, to: File, progress: (Long) -> Unit) = coroutineScope {
+    val call = http.newCall(okhttp3.Request.Builder().url(url).build())
+    // Given up (the song was dropped, the app signed out): the call is ended at once. A read
+    // that waits on a server that has gone quiet does not look up to see that nobody wants it.
+    val watch = launch { try { awaitCancellation() } finally { call.cancel() } }
+    try {
+        withContext(Dispatchers.IO) {
+            call.execute().use { resp ->
+                if (!resp.isSuccessful) throw java.io.IOException("HTTP " + resp.code)
+                val said = resp.body.contentLength()
+                var got = 0L
+                to.outputStream().use { out ->
+                    val from = resp.body.byteStream()
+                    val part = ByteArray(64 * 1024)
+                    while (true) {
+                        ensureActive()
+                        val n = from.read(part)
+                        if (n < 0) break
+                        out.write(part, 0, n)
+                        got += n
+                        progress(got)
+                    }
+                }
+                if (said >= 0 && got != said) throw java.io.IOException("the song came short: $got of $said bytes")
             }
         }
-        if (said >= 0 && got != said) throw java.io.IOException("the song came short: $got of $said bytes")
+    } catch (e: java.io.IOException) {
+        // Ended by us (the read fell over a socket we closed): it was given up, it did not fail. Said as that,
+        // or a song kept again a moment after it was dropped would be marked as one that could not be fetched.
+        ensureActive()
+        throw e
+    } finally {
+        watch.cancel()
     }
 }
 
@@ -97,13 +146,16 @@ data class KeptIndex(val songs: Map<String, KeptSong> = emptyMap()) {
  * how far it is; [mayFetch] says whether it may now (Wi-Fi only, when that is set).
  *
  * Songs are fetched one at a time, in the order asked for, into a file beside the final
- * one that takes its place only when it is whole: a copy cut short is never played.
- * Everything here is called on the main thread; fetching itself suspends.
+ * one that takes its place only when it is whole and as big as the library says the song
+ * is: a copy cut short is never played. Everything here is called on the main thread;
+ * fetching itself suspends, and the index is written down on [io], never on the caller's
+ * thread (with a thousand songs it is most of a megabyte, and it changes twice a song).
  */
 class KeptSongs(
     private val dir: File, private val scope: CoroutineScope,
     private val fetch: suspend (track: MusicTrack, to: File, progress: (Long) -> Unit) -> Unit,
     private val mayFetch: () -> Boolean = { true }, private val now: () -> Long = System::currentTimeMillis,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
     private val indexFile = File(dir, "index.json")
@@ -111,11 +163,27 @@ class KeptSongs(
     val index: StateFlow<KeptIndex> = _index
     private var worker: Job? = null
 
+    /** The song that is being fetched, and its fetching: a song dropped in the middle is stopped at once, and what was fetched of it is nobody's. */
+    private var fetching: Pair<String, Job>? = null
+
+    /** The index as it is to be written down: only the newest matters, so one that was not written yet gives way to the next. */
+    private val toWrite = Channel<KeptIndex>(Channel.CONFLATED)
+
+    init {
+        scope.launch(io) {
+            for (next in toWrite) runCatching { writeWhole(indexFile, json.encodeToString(KeptIndex.serializer(), next)) }.onFailure { Timber.w(it, "music: the kept songs' index could not be written") }
+        }
+    }
+
     private fun read(): KeptIndex {
         val kept = runCatching { json.decodeFromString(KeptIndex.serializer(), indexFile.readText()) }.getOrDefault(KeptIndex())
         // A copy that was being fetched when the app went is fetched again; one whose file is gone is not kept.
         return KeptIndex(kept.songs.mapValues { (id, s) ->
             when {
+                // A whole copy whose last word was not written down before the app went (the index is written behind
+                // the fetching): the file under a song's final name is there only when it was whole and of the song's size.
+                s.state != KeptState.Kept && s.track.size > 0 && fileOf(id).isFile && fileOf(id).length() == s.track.size ->
+                    s.copy(state = KeptState.Kept, size = s.track.size, of = copyOf(s.track), bytes = s.track.size, error = null)
                 s.state == KeptState.Fetching -> s.copy(state = KeptState.Waiting, bytes = 0)
                 s.state == KeptState.Kept && !fileOf(id).isFile -> s.copy(state = KeptState.Waiting, bytes = 0)
                 else -> s
@@ -132,7 +200,7 @@ class KeptSongs(
 
     private fun set(next: KeptIndex, write: Boolean = true) {
         _index.value = next
-        if (write) writeWhole(indexFile, json.encodeToString(KeptIndex.serializer(), next))
+        if (write) toWrite.trySend(next)
     }
 
     /** Keeps [tracks], because of [group] ([KEPT_ALONE], or the album or playlist they are kept as). Those here already gain the reason; the others are fetched. */
@@ -145,7 +213,7 @@ class KeptSongs(
             songs[t.id] = when {
                 had == null -> KeptSong(t, setOf(group), addedAt = at++)
                 // Another file than the one that was fetched (it was replaced in the library): fetched anew.
-                had.state == KeptState.Kept && had.size != t.size && t.size > 0 -> had.copy(track = t, groups = had.groups + group, state = KeptState.Waiting, bytes = 0)
+                had.state == KeptState.Kept && staleCopy(had, t) -> { fileOf(t.id).delete(); had.copy(track = t, groups = had.groups + group, state = KeptState.Waiting, bytes = 0) }
                 had.state == KeptState.Failed -> had.copy(track = t, groups = had.groups + group, state = KeptState.Waiting, bytes = 0, error = null)
                 else -> had.copy(track = t, groups = had.groups + group)
             }
@@ -177,11 +245,19 @@ class KeptSongs(
      */
     fun settle(found: Map<String, MusicTrack>) {
         val songs = LinkedHashMap<String, KeptSong>()
+        var again = false
         for ((id, s) in _index.value.songs) {
             val t = found[id]
-            if (t == null) gone(id) else songs[id] = s.copy(track = t)
+            when {
+                t == null -> gone(id)
+                // The library has another file for the song than the one its copy was made of: the copy is fetched anew
+                // (as keeping it again would do; it was only brought up to date, and went on playing the old file).
+                s.state == KeptState.Kept && staleCopy(s, t) -> { fileOf(id).delete(); songs[id] = s.copy(track = t, state = KeptState.Waiting, bytes = 0); again = true }
+                else -> songs[id] = s.copy(track = t)
+            }
         }
         if (songs != _index.value.songs) set(KeptIndex(songs))
+        if (again) work()
     }
 
     /** Nobody is signed in any more: the copies were that sign-in's. */
@@ -193,6 +269,8 @@ class KeptSongs(
     }
 
     private fun gone(id: String) {
+        // Being fetched just now: the fetching stops here, so nothing of it can land on a song of the same id kept again a moment later.
+        fetching?.takeIf { it.first == id }?.second?.cancel()
         fileOf(id).delete()
         File(fileOf(id).path + ".part").delete()
     }
@@ -210,20 +288,36 @@ class KeptSongs(
                 try {
                     dir.mkdirs()
                     var said = 0L
-                    fetch(next.track, part) { bytes ->
-                        // Told often, and from the thread that fetches: shown (not written down) every megabyte, on this scope's thread.
-                        if (bytes - said >= 1_000_000) {
-                            said = bytes
-                            scope.launch { update(id, write = false) { if (it.state == KeptState.Fetching) it.copy(bytes = bytes) else it } }
+                    // The fetching is a job of its own under this one, so that it alone can be stopped (its song dropped) and its failing is only its own.
+                    supervisorScope {
+                        val one = async {
+                            fetch(next.track, part) { bytes ->
+                                // Told often, and from the thread that fetches: looked at every megabyte.
+                                if (bytes - said >= 1_000_000) {
+                                    said = bytes
+                                    // No longer allowed (Wi-Fi only was turned on, the Wi-Fi went and the phone found another way): it stops here.
+                                    if (!mayFetch()) throw NotNow()
+                                    scope.launch { update(id, write = false) { if (it.state == KeptState.Fetching) it.copy(bytes = bytes) else it } }
+                                }
+                            }
                         }
+                        fetching = id to one
+                        try { one.await() } finally { fetching = null }
                     }
                     // Dropped while it was fetched: its copy is not wanted.
                     if (_index.value.songs[id] == null) { part.delete(); continue }
+                    // As big as the library says the song is, or it is no copy of it (a stream that ended early with no length said looks whole otherwise).
+                    if (next.track.size > 0 && part.length() != next.track.size) throw java.io.IOException("the copy is " + part.length() + " bytes and the song is " + next.track.size)
                     if (!part.renameTo(fileOf(id))) throw java.io.IOException("the copy could not be put in place")
-                    update(id) { it.copy(state = KeptState.Kept, size = it.track.size, bytes = fileOf(id).length()) }
+                    update(id) { it.copy(state = KeptState.Kept, size = next.track.size, of = copyOf(next.track), bytes = fileOf(id).length()) }
                 } catch (e: CancellationException) {
                     part.delete()
-                    throw e
+                    // The whole of the fetching was given up (signed out): it ends. Only this song's was (it was dropped): on to the next.
+                    if (!isActive) throw e
+                } catch (e: NotNow) {
+                    part.delete()
+                    update(id) { it.copy(state = KeptState.Waiting, bytes = 0) }
+                    break
                 } catch (e: Exception) {
                     part.delete()
                     Timber.i("music: a song could not be kept (%s)", e.message)
