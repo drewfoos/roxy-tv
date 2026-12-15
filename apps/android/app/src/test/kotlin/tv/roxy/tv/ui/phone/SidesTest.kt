@@ -1,0 +1,134 @@
+package tv.roxy.tv.ui.phone
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.Rule
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * The app's sides (shows and movies, music, more to come): which of them a server offers,
+ * which one the app opens on, and what the hat at the top left does. How the pages of the
+ * sides are kept apart is SidePagesTest.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w412dp-h915dp-port-xxhdpi")
+class SidesTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test fun musicIsOfferedOnlyWhereThereIsSome() {
+        assertEquals(listOf(Side.Video), sidesOffered(hasMusic = false))
+        assertEquals(listOf(Side.Video, Side.Music), sidesOffered(hasMusic = true))
+    }
+
+    @Test fun theAppOpensOnTheSideLastUsedWhileItIsStillOffered() {
+        assertEquals(Side.Music, sideShown("music", sidesOffered(hasMusic = true)))
+        assertEquals("the music went (another server, an emptied folder)", Side.Video, sideShown("music", sidesOffered(hasMusic = false)))
+        assertEquals(Side.Video, sideShown("video", sidesOffered(hasMusic = true)))
+        assertEquals("a side this build does not know", Side.Video, sideShown("manga", sidesOffered(hasMusic = true)))
+    }
+
+    // What the shell counts on for every side there is or will be.
+    @Test fun everySideHasItsHomeFirstAndTheAccountTab() {
+        assertEquals("a side is known by its key in what is kept", Side.entries.size, Side.entries.map { it.key }.toSet().size)
+        for (side in Side.entries) {
+            assertTrue("${side.name}: its bar has tabs", side.tabs.size >= 2)
+            assertEquals("${side.name}: no tab twice", side.tabs.size, side.tabs.toSet().size)
+            assertEquals("${side.name}: Home is what the bar starts with", "Home", side.home.label)
+            assertTrue("${side.name}: Account is on every side", Tab.Account in side.tabs)
+            assertTrue("${side.name}: at most five tabs fit a phone's bar", side.tabs.size <= 5)
+        }
+        assertEquals("only Account is on two bars", listOf(Tab.Account), Tab.entries.filter { t -> Side.entries.count { t in it.tabs } > 1 })
+        assertEquals("a tab that is on no bar cannot be reached", emptyList<Tab>(), Tab.entries.filter { t -> Side.entries.none { t in it.tabs } })
+    }
+
+    // ---- the hat
+
+    private var picked: Side? = null
+
+    private fun hat(switch: SideSwitch?) {
+        compose.setContent {
+            PhoneTheme {
+                CompositionLocalProvider(LocalSideSwitch provides switch) { TabHeader("Browse") }
+            }
+        }
+    }
+
+    private fun both(on: Side) = SideSwitch(on, listOf(Side.Video, Side.Music)) { picked = it }
+
+    private fun count(tag: String) = compose.onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().size
+
+    @Test fun onAServerWithShowsAloneATabsHeaderIsAsItWas() {
+        hat(SideSwitch(Side.Video, listOf(Side.Video)) { picked = it })
+        assertEquals("no hat to press", 0, count("side-hat"))
+        assertEquals("and no arrow", 0, count("side-arrow"))
+        // Nor the hat as a mark: the tab's name starts where it always did.
+        assertEquals(PhonePad, compose.onNodeWithText("Browse").getUnclippedBoundsInRoot().left)
+    }
+
+    // Home draws the hat itself (it always had it): with one side it stays the mark alone.
+    @Test fun withNowhereToGoTheHatIsTheMarkAlone() {
+        compose.setContent {
+            PhoneTheme {
+                androidx.compose.foundation.layout.Column {
+                    // A server with shows alone, and a page drawn outside the shell.
+                    CompositionLocalProvider(LocalSideSwitch provides SideSwitch(Side.Video, listOf(Side.Video)) { picked = it }) { SideHat() }
+                    CompositionLocalProvider(LocalSideSwitch provides null) { SideHat() }
+                }
+            }
+        }
+        assertEquals("nothing to press", 0, count("side-hat"))
+        assertEquals("no arrow", 0, count("side-arrow"))
+    }
+
+    @Test fun withMusicToGoToTheHatLeadsTheTabsNameAndCarriesAnArrow() {
+        hat(both(Side.Video))
+        assertEquals(1, count("side-hat"))
+        assertEquals(1, count("side-arrow"))
+        assertTrue("the name comes after the hat", compose.onNodeWithText("Browse").getUnclippedBoundsInRoot().left > PhonePad + 28.dp)
+        compose.onAllNodes(hasContentDescription("Shows & Movies. Switch to another part of Roxy")).assertCountEquals(1)
+    }
+
+    @Test fun theHatListsTheSidesAndTicksTheOneTheAppIsOn() {
+        hat(both(Side.Music))
+        assertEquals("closed until it is pressed", 0, count("side-music"))
+        compose.onNodeWithTag("side-hat").performClick()
+        compose.waitForIdle()
+        assertEquals(1, count("side-video"))
+        assertEquals(1, count("side-music"))
+        compose.onAllNodes(hasContentDescription("You are here"), useUnmergedTree = true).assertCountEquals(1)
+    }
+
+    @Test fun aPressOnAnotherSideGoesThereAndClosesTheList() {
+        hat(both(Side.Video))
+        compose.onNodeWithTag("side-hat").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("side-music").performClick()
+        compose.waitForIdle()
+        assertEquals(Side.Music, picked)
+        assertEquals(0, count("side-music"))
+    }
+
+    @Test fun aPressOnTheSideTheAppIsOnOnlyClosesTheList() {
+        hat(both(Side.Video))
+        compose.onNodeWithTag("side-hat").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("side-video").performClick()
+        compose.waitForIdle()
+        assertNull("nowhere to go", picked)
+        assertEquals(0, count("side-video"))
+    }
+}

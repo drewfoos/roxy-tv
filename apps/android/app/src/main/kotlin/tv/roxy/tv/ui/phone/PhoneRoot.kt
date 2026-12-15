@@ -49,6 +49,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,7 +62,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -85,6 +86,9 @@ internal enum class Tab(val label: String, val route: Route) {
     Browse("Browse", Route.Browse),
     Watchlist("My Lists", Route.Watchlist),
     Account("Account", Route.Account),
+
+    // The music side's tabs (Sides.kt says which side has which, and in what order).
+    MusicHome("Home", Route.MusicHome),
 }
 
 /**
@@ -121,7 +125,13 @@ private val BarHeight = 56.dp
 fun PhoneRoot(onUnauthorized: () -> Unit) {
     val app = RoxyApp.get(LocalContext.current)
     val session by app.prefs.session.collectAsStateWithLifecycle()
-    val nav = rememberNavController()
+    // The side the app is on (Sides.kt): shows and movies, or music. It opens on the one
+    // last used, when this server still has it; after that the hat says where it goes.
+    // Each side has pages of its own, and [nav] is those of the side the app is on.
+    val navs = rememberSideNavs()
+    var sideKey by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(sideShown(app.prefs.side.value, sidesOffered(app.prefs.hasMusic.value)).key) }
+    val side = Side.entries.firstOrNull { it.key == sideKey } ?: Side.Video
+    val nav = navs.getValue(side)
     // The player: kept with the activity's saved state, so it is back where it was (open or
     // docked) when the system ended the app meanwhile.
     val dock = androidx.compose.runtime.saveable.rememberSaveable(saver = PlayerDock.Saver) { PlayerDock() }
@@ -136,19 +146,39 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
         dock.minimize()
         nav.navigate(Route.LinkTv(c))
     }
-    val entry by nav.currentBackStackEntryAsState()
+    val scope = rememberCoroutineScope()
+    val hasMusic by app.prefs.hasMusic.collectAsStateWithLifecycle()
+    val offered = remember(hasMusic) { sidesOffered(hasMusic) }
+    val goToSide: (Side) -> Unit = remember {
+        { to ->
+            if (to.key != sideKey) {
+                sideKey = to.key
+                scope.launch { app.prefs.setSide(to.key) }
+            }
+        }
+    }
+    val sideSwitch = remember(side, offered) { SideSwitch(side, offered, goToSide) }
+    // The music went (another server, an emptied folder) while the app was on its side: back to the shows.
+    LaunchedEffect(offered) { if (side !in offered) goToSide(Side.Video) }
+    // Does this server have music? Asked when a profile is chosen and when the server is
+    // back; until it answers, what it said last time holds (Prefs.hasMusic), so the hat
+    // does not gain or lose its arrow a moment after the app opened.
+    suspend fun askForMusic() {
+        runCatching { app.api.music.home().counts.tracks > 0 }
+            .onSuccess { app.prefs.setHasMusic(it) }
+            .onFailure { timber.log.Timber.i("whether the server has music: %s", it.message) }
+    }
+    LaunchedEffect(session.profileId, session.serverUrl) { if (session.profileId != null) askForMusic() }
+    tv.roxy.tv.ui.components.OnServerBack { scope.launch { askForMusic() } }
+    // (Asked of the controller too: the state is a frame behind when the side has just changed.)
+    val entryNow by nav.currentBackStackEntryAsState()
+    val entry = entryNow ?: nav.currentBackStackEntry
     val homeRetaps = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
     var homeReloading by remember { mutableStateOf(false) }
     val dest = entry?.destination
-    val currentTab = when {
-        dest == null -> null
-        dest.hasRoute<Route.Home>() -> Tab.Home
-        dest.hasRoute<Route.Discover>() -> Tab.Discover
-        dest.hasRoute<Route.Watchlist>() -> Tab.Watchlist
-        dest.hasRoute<Route.Browse>() -> Tab.Browse
-        dest.hasRoute<Route.Account>() -> Tab.Account
-        else -> null
-    }
+    // The tab the page on top is, or null: a page pushed over the tabs, which has no bar.
+    // A side with no page yet (the frame it is first shown in) is about to show its Home.
+    val currentTab = if (dest == null) side.home else Tab.entries.firstOrNull { dest.hasRoute(it.route::class) }
     val online by app.server.online.collectAsStateWithLifecycle()
     // The offline strip sits on the bottom bar: the tab pages end above it.
     val bottomInset = BarHeight + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (online) 0.dp else OfflineStripHeight
@@ -195,10 +225,14 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     }
 
     PhoneTheme {
-        androidx.compose.runtime.CompositionLocalProvider(LocalOfflineNav provides offlineNav) {
+        androidx.compose.runtime.CompositionLocalProvider(LocalOfflineNav provides offlineNav, LocalSideSwitch provides sideSwitch) {
         Box(modifier = Modifier.fillMaxSize().background(RoxyColors.background)) {
+            // The pages of the side the app is on. Every page there is can be reached on either
+            // side (Account leads to the server's settings, a docked video to its title's page),
+            // so both sides are given the same pages and differ in where they start.
+            SidePages(side, navs, modifier = Modifier.fillMaxSize()) { shown, pagesOf ->
             NavHost(
-                nav, startDestination = Route.Home, modifier = Modifier.fillMaxSize(),
+                pagesOf, startDestination = shown.home.route, modifier = Modifier.fillMaxSize(),
                 // Tab to tab: a short fade. Pushing a page (series, movie, search, details):
                 // it slides in from the right over the page beneath, which stays put, like
                 // Crunchyroll. Back slides it out to the right again. The predictive back
@@ -223,13 +257,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                             bottomInset = bottomInset,
                             retaps = homeRetaps,
                             onReloadingByTab = { homeReloading = it },
-                            onOpenDiscover = {
-                                nav.navigate(Tab.Discover.route) {
-                                    popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
+                            onOpenDiscover = { nav.openTab(Tab.Discover, Side.Video) },
                             onOpenLibrarySettings = { nav.navigate(Route.LibrarySettings) },
                             onAddFolder = { nav.navigate(Route.AddMediaFolder) },
                         )
@@ -240,13 +268,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                         PhoneDownloads(
                             onBack = { nav.popBackStack() },
                             onOpenTitle = { nav.navigate(Route.DownloadedTitle(it)) },
-                            onBrowse = {
-                                nav.navigate(Tab.Browse.route) {
-                                    popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
+                            onBrowse = { nav.openTab(Tab.Browse, Side.Video) },
                         )
                     }
                 }
@@ -289,13 +311,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                         PhoneWatchlist(
                             onOpenSeries = { openSeries(it) }, onOpenMovie = { openMovie(it) }, bottomInset = bottomInset, onSearch = { nav.navigate(Route.Search) },
                             onOpenDownloadedTitle = { nav.navigate(Route.DownloadedTitle(it)) },
-                            onBrowse = {
-                                nav.navigate(Tab.Browse.route) {
-                                    popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
+                            onBrowse = { nav.openTab(Tab.Browse, Side.Video) },
                         )
                     }
                 }
@@ -303,6 +319,9 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     Page {
                         PhoneBrowse(onOpenSeries = { openSeries(it) }, onOpenMovie = { openMovie(it) }, onSearch = { nav.navigate(Route.Search) }, bottomInset = bottomInset)
                     }
+                }
+                composable<Route.MusicHome> {
+                    Page { tv.roxy.tv.ui.phone.music.MusicHomePage(bottomInset = bottomInset) }
                 }
                 composable<Route.Account> {
                     Page {
@@ -435,6 +454,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     }
                 }
             }
+            }
             // Back on the app's first page leaves the app, and the player with it. With a video
             // playing in the docked player that is what the Home gesture is too: the video goes
             // on in the floating window, instead of ending because Back was pressed once too often.
@@ -452,23 +472,23 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     UpdateBar(update, onInstall = { app.updates.install() }, onDismiss = { app.updates.dismiss() })
                     RemoteBar()
                     OfflineStrip()
-                    BottomBar(
+                    val profileName = session.profileName.ifEmpty { session.userName }
+                    val avatarUrl = session.profileId?.takeIf { session.profileHasAvatar }?.let { app.api.profileAvatarUrl(it, widthPx(22.dp) * 3, session.profileAvatarKey.ifEmpty { session.profileAvatarVersion.toString() }) }
+                    val select = { tab: Tab ->
+                        when (tabTap(currentTab, tab)) {
+                            TabTap.Stay -> Unit
+                            TabTap.ReloadHome -> { homeRetaps.tryEmit(Unit); Unit }
+                            TabTap.Go -> nav.openTab(tab, side)
+                        }
+                    }
+                    // Each side has its own bar: the shows' grey one, and the music's in the music's colours.
+                    if (side == Side.Music) tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.MusicBottomBar(side.tabs, currentTab, profileName, avatarUrl, onSelect = select) }
+                    else BottomBar(
                         current = currentTab,
                         homeReloading = homeReloading,
-                        profileName = session.profileName.ifEmpty { session.userName },
-                        avatarUrl = session.profileId?.takeIf { session.profileHasAvatar }?.let { app.api.profileAvatarUrl(it, widthPx(22.dp) * 3, session.profileAvatarKey.ifEmpty { session.profileAvatarVersion.toString() }) },
-                        onSelect = { tab ->
-                            when (tabTap(currentTab, tab)) {
-                                TabTap.Stay -> return@BottomBar
-                                TabTap.ReloadHome -> { homeRetaps.tryEmit(Unit); return@BottomBar }
-                                TabTap.Go -> Unit
-                            }
-                            nav.navigate(tab.route) {
-                                popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
+                        profileName = profileName,
+                        avatarUrl = avatarUrl,
+                        onSelect = select,
                     )
                 }
             }
@@ -553,13 +573,13 @@ internal fun tabTap(current: Tab?, tapped: Tab): TabTap = when {
 
 /** Compact bottom bar: 26 dp icons, 11 sp labels, white tabs with the selected one in Roxy blue, the Account tab as the profile avatar. */
 @Composable
-internal fun BottomBar(current: Tab, profileName: String, avatarUrl: String?, modifier: Modifier = Modifier, homeReloading: Boolean = false, onSelect: (Tab) -> Unit) {
+internal fun BottomBar(current: Tab, profileName: String, avatarUrl: String?, modifier: Modifier = Modifier, homeReloading: Boolean = false, tabs: List<Tab> = Side.Video.tabs, onSelect: (Tab) -> Unit) {
     Row(
         // Crunchyroll-style gray bar over the black page, so the tabs read at a glance; the accent stays Roxy blue.
         modifier = modifier.fillMaxWidth().background(NavBarGrey).navigationBarsPadding().height(BarHeight),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Tab.entries.forEach { tab ->
+        tabs.forEach { tab ->
             val selected = tab == current
             val tint = if (selected) RoxyColors.accent else Color.White
             Column(

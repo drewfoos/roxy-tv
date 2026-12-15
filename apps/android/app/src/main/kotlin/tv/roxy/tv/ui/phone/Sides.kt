@@ -1,0 +1,171 @@
+package tv.roxy.tv.ui.phone
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.navigation.NavController
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.rememberNavController
+import tv.roxy.tv.ui.theme.RoxyColors
+
+/**
+ * The app's sides. A side is one kind of media with a bottom bar of its own; the hat at
+ * the top left of every tab switches between them. Shows and movies were the whole app;
+ * music is the second side, and more are meant to come (manga), so nothing here counts
+ * on there being two: a new kind of media is a new entry, not a tab on another's bar.
+ *
+ * [tabs] is the side's bottom bar, its Home first. Account is the same page on every side.
+ */
+internal enum class Side(val key: String, val label: String, val icon: ImageVector, val tabs: List<Tab>) {
+    Video("video", "Shows & Movies", Icons.Outlined.Movie, listOf(Tab.Home, Tab.Discover, Tab.Browse, Tab.Watchlist, Tab.Account)),
+    Music("music", "Music", Icons.Outlined.MusicNote, listOf(Tab.MusicHome, Tab.Account));
+
+    /** The side's first page: the foot of its pages, where Back leaves the app. */
+    val home: Tab get() = tabs.first()
+}
+
+/** The sides this server has something for: shows and movies always, music when it has any. */
+internal fun sidesOffered(hasMusic: Boolean): List<Side> = Side.entries.filter { it != Side.Music || hasMusic }
+
+/** The side to show for the one last used ([saved], a [Side.key]): that one while it is offered, else shows and movies. */
+internal fun sideShown(saved: String, offered: List<Side>): Side = offered.firstOrNull { it.key == saved } ?: Side.Video
+
+/**
+ * Goes to [tab] of [side], in that side's own pages. The side's Home stays at their foot,
+ * so Back on any other tab comes to Home first; each tab is back as it was left.
+ */
+internal fun NavController.openTab(tab: Tab, side: Side) {
+    navigate(tab.route) {
+        popUpTo(side.home.route) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+    }
+}
+
+/**
+ * A navigation controller for every side: each side has pages of its own. A side's Home
+ * is its first page with nothing under it, so Back there leaves the app whichever side
+ * the app opened on, and a side that is left keeps its pages untouched until it is
+ * returned to.
+ *
+ * (One set of pages for all sides was tried first. Navigation keeps what was open on a
+ * tab under the page it pops up to, so a side's Home could not be both the foot of its
+ * tabs and what the side's pages are kept under: a side came back empty.)
+ */
+@Composable
+internal fun rememberSideNavs(): Map<Side, NavHostController> {
+    val navs = LinkedHashMap<Side, NavHostController>()
+    for (side in Side.entries) key(side.key) { navs[side] = rememberNavController() }
+    return navs
+}
+
+/**
+ * The pages of the side the app is on: [pages] draws a side's own with its controller
+ * (a NavHost that starts on the side's Home). Sides change with the short fade the tabs
+ * have. What a page of a side remembers of itself (how far a list was scrolled) is kept
+ * while another side is shown, as it is from tab to tab. A side that is not shown takes
+ * no part in Back: its pages are not on screen (SidePagesTest holds Navigation to that).
+ */
+@Composable
+internal fun SidePages(side: Side, navs: Map<Side, NavHostController>, modifier: Modifier = Modifier, pages: @Composable (Side, NavHostController) -> Unit) {
+    val kept = rememberSaveableStateHolder()
+    AnimatedContent(targetState = side, modifier = modifier, transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(160)) }, label = "side") { shown ->
+        kept.SaveableStateProvider(shown.key) { pages(shown, navs.getValue(shown)) }
+    }
+}
+
+/** What the hat needs: the side the app is on, the sides it can go to, and the going. */
+internal class SideSwitch(val current: Side, val offered: List<Side>, val pick: (Side) -> Unit)
+
+/** Set by the phone's shell. Null where there is nothing to switch (a page drawn on its own in a test): the hat is then the mark alone. */
+internal val LocalSideSwitch = compositionLocalOf<SideSwitch?> { null }
+
+/** There is another side to go to: the tabs' headers lead with the hat only then. */
+@Composable
+internal fun canSwitchSides(): Boolean = (LocalSideSwitch.current?.offered?.size ?: 0) > 1
+
+/**
+ * Roxy's hat. Where the server has more than one kind of media it carries a small arrow
+ * and opens the list of the app's sides, the one the app is on ticked; a press on another
+ * goes there. On a server with shows and movies alone it is the mark it always was: no
+ * arrow, nothing to press.
+ */
+@Composable
+internal fun SideHat(modifier: Modifier = Modifier, size: Dp = 32.dp) {
+    val switch = LocalSideSwitch.current
+    if (switch == null || switch.offered.size < 2) {
+        WitchHat(modifier = modifier, size = size)
+        return
+    }
+    var open by remember { mutableStateOf(false) }
+    // The arrow points the way the list goes: down to open it, up while it is open.
+    val turn by animateFloatAsState(if (open) 180f else 0f, tween(180), label = "side arrow")
+    Box(modifier = modifier) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .clickable { open = true }
+                .semantics { contentDescription = "${switch.current.label}. Switch to another part of Roxy"; role = Role.Button }
+                .testTag("side-hat"),
+        ) {
+            WitchHat(size = size)
+            Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(22.dp).rotate(turn).testTag("side-arrow"))
+        }
+        PageMenu(expanded = open, onDismissRequest = { open = false }) {
+            switch.offered.forEach { side ->
+                val here = side == switch.current
+                DropdownMenuItem(
+                    text = { Text(side.label, fontSize = 15.sp, fontWeight = if (here) FontWeight.SemiBold else FontWeight.Normal, color = RoxyColors.onBackground) },
+                    leadingIcon = { Icon(side.icon, contentDescription = null, tint = if (here) RoxyColors.accent else RoxyColors.onBackground, modifier = Modifier.size(22.dp)) },
+                    trailingIcon = { if (here) Icon(Icons.Filled.Check, contentDescription = "You are here", tint = RoxyColors.accent, modifier = Modifier.size(20.dp)) },
+                    onClick = {
+                        open = false
+                        if (!here) switch.pick(side)
+                    },
+                    modifier = Modifier.padding(end = 6.dp).testTag("side-" + side.key),
+                )
+            }
+        }
+    }
+}

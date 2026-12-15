@@ -491,13 +491,21 @@ fun RatingLine(outOfTen: Double?, count: Int?, modifier: Modifier = Modifier) {
     )
 }
 
-/** A tab's header: its name at the left, Cast and Search at the right (Home's icons). */
+/**
+ * A tab's header: its name at the left, Cast and Search at the right (Home's icons). Where
+ * the app has another side to go to, the hat that switches sides leads the name, as it
+ * leads Home: it is on every tab, so a side is never more than one press away.
+ */
 @Composable
-fun TabHeader(title: String, onSearch: (() -> Unit)? = null, modifier: Modifier = Modifier) {
+fun TabHeader(title: String, onSearch: (() -> Unit)? = null, modifier: Modifier = Modifier, cast: Boolean = true) {
     Row(modifier = modifier.fillMaxWidth().padding(horizontal = PhonePad, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (canSwitchSides()) {
+            SideHat(size = 28.dp)
+            Spacer(Modifier.size(8.dp))
+        }
         Text(title, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground)
         Spacer(Modifier.weight(1f))
-        CastIcon()
+        if (cast) CastIcon()
         if (onSearch != null) {
             Spacer(Modifier.size(18.dp))
             Icon(Icons.Filled.Search, contentDescription = "Search", tint = Color.White, modifier = Modifier.size(26.dp).clickable(onClick = onSearch))

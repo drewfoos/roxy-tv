@@ -137,7 +137,7 @@ fun PhoneAccount(bottomInset: Dp, onOpenDownloads: () -> Unit = {}, onLinkTv: ()
     var confirmLogout by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().padding(bottom = bottomInset + 24.dp)) {
-        Text("Account", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.padding(horizontal = PhonePad, vertical = 10.dp))
+        TabHeader("Account", cast = false)
 
         // Profile header card: avatar, profile name, the login and server underneath.
         Row(

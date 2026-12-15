@@ -308,7 +308,7 @@ private fun HomeHeader(alpha: Float, onSearch: () -> Unit, modifier: Modifier = 
         modifier = modifier.fillMaxWidth().background(RoxyColors.background.copy(alpha = alpha)).statusBarsPadding().padding(horizontal = PhonePad, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        WitchHat(size = 32.dp)
+        SideHat(size = 32.dp)
         Spacer(Modifier.weight(1f))
         CastIcon()
         Spacer(Modifier.size(18.dp))
