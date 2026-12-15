@@ -822,6 +822,19 @@ class RoxyApi(private val prefs: Prefs) {
         decoded(req, answered(req)) { json.decodeFromString(how, it) }
     }
 
+    /**
+     * The same doorway for a call that sends something: [method] on [path] with [body] as
+     * JSON (an empty one when there is none to send), the answer read as [how] says, or not
+     * read at all when [how] is null (a 204). [profileId] names the profile the call is made
+     * for when that is not the one in use: a report kept from earlier is its maker's.
+     */
+    internal suspend fun <T> send(method: String, path: String, body: String?, how: kotlinx.serialization.DeserializationStrategy<T>?, profileId: String? = null): T? = withContext(Dispatchers.IO) {
+        val sent = if (body == null && method == "DELETE") null else (body ?: "").toRequestBody(JSON_TYPE)
+        val req = request(path).method(method, sent).apply { if (profileId != null) header(PROFILE_HEADER, profileId) }.build()
+        val text = answered(req)
+        if (how == null) null else decoded(req, text) { json.decodeFromString(how, it) }
+    }
+
     /** The server's `{"error": "..."}` text when the body is one, for messages shown to people. */
     private fun serverMessage(body: String): String? = runCatching {
         kotlinx.serialization.json.Json.parseToJsonElement(body).let { (it as? kotlinx.serialization.json.JsonObject)?.get("error") as? kotlinx.serialization.json.JsonPrimitive }?.content

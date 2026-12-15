@@ -62,6 +62,26 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
     lateinit var musicPlayer: tv.roxy.tv.music.MusicPlayer
         private set
 
+    /** The listens the player counted that have not reached the server yet (music/Reports.kt). */
+    lateinit var listens: tv.roxy.tv.music.ListenLog
+        private set
+    private val sendingListens = kotlinx.coroutines.sync.Mutex()
+
+    /**
+     * Sends the listens that wait, the oldest first: after one was counted, when the server is
+     * back, and when the app starts. One sending at a time, so none goes out twice at once.
+     */
+    fun sendListens() {
+        if (!prefs.session.value.isLoggedIn) return
+        scope.launch {
+            if (!sendingListens.tryLock()) return@launch
+            try {
+                val sent = tv.roxy.tv.music.sendListens(listens) { api.music.played(it.trackId, it.at, it.profileId) }
+                if (sent > 0) Timber.i("music: %d listen(s) reached the server, %d wait", sent, listens.all().size)
+            } finally { sendingListens.unlock() }
+        }
+    }
+
     /**
      * The phone's in-app player page, registered by the phone shell. Every "play" on the
      * phone opens it (the video in a box with the page under it, fullscreen by turning
@@ -96,9 +116,11 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         updates = Updates(this, api, prefs, scope)
         remote = RemotePlay(this, api, prefs, scope)
         musicPlayer = tv.roxy.tv.music.MusicPlayer(this, baseUrl = { api.baseUrl }, music = { api.music })
+        listens = tv.roxy.tv.music.ListenLog(File(filesDir, "music-listens.json"))
         server = tv.roxy.tv.data.ServerStatus(this, api, prefs, scope)
         // Back after a restart or a Wi-Fi drop: positions saved meanwhile go up, waiting downloads resume.
-        server.onBack = { scope.launch { downloads.syncProgress(api); downloads.kick() } }
+        server.onBack = { scope.launch { downloads.syncProgress(api); downloads.kick() }; sendListens() }
+        sendListens()
         if (prefs.session.value.isLoggedIn) tv.roxy.tv.diagnostics.CrashReports.sendPending(this, api, scope)
         Timber.i("Roxy TV started. server=%s user=%s fontsDir=%s", prefs.session.value.serverUrl, prefs.session.value.userName, fontsDir)
     }
