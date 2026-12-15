@@ -60,6 +60,31 @@ class MusicApi(private val api: RoxyApi) {
     suspend fun search(words: String): MusicSearch = api.read("/v1/music/search" + query("q" to words), MusicSearch.serializer())
 
     /**
+     * Counts one listen of a song, counted by the player at [at] (Unix ms). Sent again after
+     * a lost answer it is the same listen: the time names it, and the answer then says
+     * `counted: false`. [profileId]: the profile that listened, when the report is sent
+     * later than it was made.
+     */
+    suspend fun played(id: String, at: Long, profileId: String? = null): Played =
+        api.send("POST", "/v1/music/tracks/" + id.inPath() + "/played", """{"at":$at}""", Played.serializer(), profileId)!!
+
+    /**
+     * What this player is doing, for the owner's "Now playing" page and nothing else (it
+     * counts no listen and keeps no place). [state]: playing, paused or stopped; [player] is
+     * this player's own name and [seq] a number that grows with each of its reports, so the
+     * server takes them in the order they were made.
+     */
+    suspend fun playing(trackId: String?, state: String, positionMs: Long, player: String, seq: Long) {
+        val body = kotlinx.serialization.json.buildJsonObject {
+            if (trackId != null) { put("trackId", kotlinx.serialization.json.JsonPrimitive(trackId)); put("positionMs", kotlinx.serialization.json.JsonPrimitive(positionMs)) }
+            put("state", kotlinx.serialization.json.JsonPrimitive(state))
+            put("player", kotlinx.serialization.json.JsonPrimitive(player))
+            put("seq", kotlinx.serialization.json.JsonPrimitive(seq))
+        }
+        api.send<Unit>("POST", "/v1/music/playing", body.toString(), null)
+    }
+
+    /**
      * A cover's address, or null when there is no picture. Its content never changes (the
      * name is the picture's own hash). [widthPx] is taken to the next of the server's few
      * fixed widths.
@@ -290,6 +315,10 @@ data class MusicHome(
  */
 @Serializable
 data class MusicVersion(val version: Long? = null, val shape: Long? = null, val marks: Long? = null, val scanning: Boolean = false)
+
+/** The answer to a listen: the song's count for the profile, and whether this report added to it. */
+@Serializable
+data class Played(val playCount: Int = 0, val counted: Boolean = false)
 
 @Serializable
 data class TrackPage(val total: Int = 0, val tracks: List<MusicTrack> = emptyList(), val version: Long? = null, val shape: Long? = null, val seed: Long? = null)

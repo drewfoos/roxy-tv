@@ -73,6 +73,9 @@ class MusicApiTest {
             "/v1/music/playlists/pl-1" -> 200 to """{"playlist":{"id":"pl-1","name":"Late drives","trackCount":2,"durationMs":296500,"art":[],"createdAt":"2026-06-01T00:00:00Z","updatedAt":"2026-06-02T00:00:00Z"},
                 "tracks":[${bare.replaceFirst("{", """{"entryId":31,""")},${bare.replaceFirst("{", """{"entryId":32,""")}]}"""
             "/v1/music/search" -> 200 to """{"artists":[$artist],"albums":[],"tracks":[$bare]}"""
+            "/v1/music/tracks/t-full/played" -> 200 to (if (r.body.contains("777")) """{"playCount":13,"counted":true}""" else """{"playCount":13,"counted":false}""")
+            "/v1/music/tracks/gone/played" -> 404 to """{"error":"No such song.","code":"not_found"}"""
+            "/v1/music/playing" -> 204 to ""
             "/v1/music/albums/gone" -> 404 to """{"error":"No such album.","code":"not_found"}"""
             "/v1/music/albums/portal" -> 200 to "<html>Sign in to the hotel's Wi-Fi</html>"
             else -> 404 to """{"error":"not found"}"""
@@ -178,6 +181,39 @@ class MusicApiTest {
         val s = runBlocking { music.search("mara voss") }
         assertEquals("q=mara+voss", asked("/v1/music/search").single())
         assertEquals(listOf(listOf("ar-1"), emptyList(), listOf("t-bare")), listOf(s.artists.map { it.id }, s.albums.map { it.id }, s.tracks.map { it.id }))
+    }
+
+    @Test fun aListenIsSentWithTheMomentItCountedAndTheAnswerSaysWhetherItDid() {
+        val first = runBlocking { music.played("t-full", at = 777) }
+        assertEquals(Played(playCount = 13, counted = true), first)
+        val sent = server.seen.last { it.path == "/v1/music/tracks/t-full/played" }
+        assertEquals("POST" to """{"at":777}""", sent.method to sent.body)
+        assertEquals("the profile in use", "p-1", sent.header("X-Roxy-Profile"))
+        assertEquals("the same listen sent again is not counted twice", false, runBlocking { music.played("t-full", at = 778) }.counted)
+    }
+
+    @Test fun aListenKeptFromEarlierGoesToTheProfileThatMadeIt() {
+        runBlocking { music.played("t-full", at = 777, profileId = "p-other") }
+        assertEquals("p-other", server.seen.last { it.path == "/v1/music/tracks/t-full/played" }.header("X-Roxy-Profile"))
+    }
+
+    @Test fun aListenOfASongThatIsGoneIsARefusalTheCallerCanTellFromAServerAway() {
+        try {
+            runBlocking { music.played("gone", at = 1) }
+            fail("a song that is not there")
+        } catch (e: ApiException) {
+            assertEquals(404, e.code)
+        }
+    }
+
+    @Test fun whatPlaysIsSaidWithThePlayersNameAndItsReportsNumber() {
+        runBlocking {
+            music.playing("t-full", "playing", positionMs = 42_000, player = "phone-1a2b", seq = 7)
+            music.playing(null, "stopped", positionMs = 0, player = "phone-1a2b", seq = 8)
+        }
+        val (playing, stopped) = server.seen.filter { it.path == "/v1/music/playing" }.map { it.body }
+        assertEquals("""{"trackId":"t-full","positionMs":42000,"state":"playing","player":"phone-1a2b","seq":7}""", playing)
+        assertEquals("a player that stopped names no song", """{"state":"stopped","player":"phone-1a2b","seq":8}""", stopped)
     }
 
     @Test fun aRandomListSaysTheOrderItWasDrawnIn() {

@@ -5,9 +5,15 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -42,6 +48,11 @@ import java.util.concurrent.Executors
 @OptIn(UnstableApi::class)
 class MusicService : MediaSessionService() {
     private var session: MediaSession? = null
+    private var reports: PlayReports? = null
+    private val main = Handler(Looper.getMainLooper())
+
+    /** When the song was last seen playing (elapsed real time), for adding up what was heard; 0 while it does not play. */
+    private var heardFrom = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -64,6 +75,48 @@ class MusicService : MediaSessionService() {
                     else MediaSession.ConnectionResult.reject().also { Timber.i("music: a controller that is not the system's was turned away (%s)", controller.packageName) }
             })
             .build()
+
+        // What is heard is told to the server: listens, and what plays now (Reports.kt).
+        val told = PlayReports(
+            app.scope, app.listens, profile = { app.prefs.session.value.profileId }, sendListens = app::sendListens,
+            sendPlaying = { id, state, at, name, seq -> app.api.music.playing(id, state, at, name, seq) },
+        )
+        reports = told
+        app.sendListens()
+        player.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+                addHeard(player)
+                if (item != null) told.started(item.mediaId, player.currentPosition, player.isPlaying)
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                addHeard(player)
+                heardFrom = if (isPlaying) SystemClock.elapsedRealtime() else 0L
+                told.playing(isPlaying, player.currentPosition)
+                main.removeCallbacks(everySecond)
+                if (isPlaying) main.postDelayed(everySecond, 1000)
+            }
+
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                if (timeline.isEmpty) told.stopped()
+            }
+        })
+    }
+
+    private val everySecond = object : Runnable {
+        override fun run() {
+            session?.player?.let(::addHeard)
+            main.postDelayed(this, 1000)
+        }
+    }
+
+    /** Adds the time the song has sounded since it was last added up. A gap longer than a few seconds was the phone asleep, not the song playing. */
+    private fun addHeard(player: Player) {
+        val from = heardFrom
+        if (from == 0L) return
+        val now = SystemClock.elapsedRealtime()
+        heardFrom = now
+        reports?.heard((now - from).coerceAtMost(5_000), player.currentPosition, player.duration.takeIf { it != C.TIME_UNSET } ?: 0)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -79,6 +132,9 @@ class MusicService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        main.removeCallbacks(everySecond)
+        reports?.stopped()
+        reports = null
         session?.run {
             player.release()
             release()
