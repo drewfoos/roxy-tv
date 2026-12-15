@@ -58,6 +58,7 @@ class MusicApiTest {
             "/v1/music" -> 200 to """{"counts":{"tracks":816,"albums":57,"artists":300},"scanning":false,"version":4411,"shape":903,"marks":77,
                 "recentlyAdded":[{"album":$album},{"track":$bare}],"recentlyPlayed":[$whole],"mostPlayed":[$whole,$bare]}"""
             "/v1/music/tracks" -> when {
+                r.query.contains("ids=") -> 200 to """{"total":2,"tracks":[$bare,$whole],"version":5,"shape":3}"""
                 r.query.contains("album=al-long") && r.query.contains("offset=1000") -> 200 to """{"total":1002,"tracks":[$whole,$bare],"version":5,"shape":3}"""
                 r.query.contains("album=al-long") -> 200 to """{"total":1002,"tracks":[${fullPage(0)}],"version":5,"shape":3}"""
                 r.query.contains("sort=random") -> 200 to """{"total":2,"tracks":[$bare,$whole],"version":5,"shape":3,"seed":6001234567890123}"""
@@ -190,6 +191,19 @@ class MusicApiTest {
         assertEquals("POST" to """{"at":777}""", sent.method to sent.body)
         assertEquals("the profile in use", "p-1", sent.header("X-Roxy-Profile"))
         assertEquals("the same listen sent again is not counted twice", false, runBlocking { music.played("t-full", at = 778) }.counted)
+    }
+
+    @Test fun songsAreAskedForByIdAHundredAndFiftyAtATime() {
+        // 320 ids, one of them twice: three requests, each id once.
+        val ids = (1..320).map { "t$it" } + "t7"
+        val found = runBlocking { music.tracksByIds(ids) }
+        val asked = asked("/v1/music/tracks").filter { it.contains("ids=") }
+        assertEquals("five hundred ids are more address than a proxy in front of the server may take", listOf(150, 150, 20), asked.map { q -> java.net.URLDecoder.decode(q.substringAfter("ids=").substringBefore("&"), "UTF-8").split(",").size })
+        assertEquals((1..320).map { "t$it" }, asked.flatMap { q -> java.net.URLDecoder.decode(q.substringAfter("ids=").substringBefore("&"), "UTF-8").split(",") })
+        assertTrue("and each asks for as many songs as it names", asked.all { it.contains("limit=150") })
+        assertEquals("what comes back is what is there", listOf("t-bare", "t-full", "t-bare", "t-full", "t-bare", "t-full"), found.map { it.id })
+        assertEquals("asked for nothing, nothing is asked", emptyList<MusicTrack>(), runBlocking { music.tracksByIds(emptyList()) })
+        assertEquals(3, asked("/v1/music/tracks").count { it.contains("ids=") })
     }
 
     @Test fun aListenKeptFromEarlierGoesToTheProfileThatMadeIt() {

@@ -180,6 +180,45 @@ class PlayQueueTest {
         assertNull("an order made by hand is the order", on.move(1, 2).unshuffled)
     }
 
+    // ---- a queue put back from earlier, with its songs as the server has them now
+
+    private fun found(vararg ids: String) = ids.associateWith { MusicTrack(id = it, title = it, favorite = true) }
+
+    @Test fun aSongThatIsGoneIsLeftOutAndTheOthersAreWhatTheServerSaysOfThemNow() {
+        val q = PlayQueue.start(songs("a", "b", "c", "d"), 2)
+        val now = q.refreshed(found("a", "c", "d"))
+        assertEquals("acd" to "c", ids(now.queue) to playing(now.queue))
+        assertFalse("still on the song it stood on", now.moved)
+        assertTrue("a heart given on another device is there", now.queue.entries.all { it.track.favorite })
+        assertEquals("and every entry is still itself", listOf(1L, 3L, 4L), now.queue.entries.map { it.key })
+    }
+
+    @Test fun whenTheSongItStoodOnIsGoneTheQueueStandsOnItsFirst() {
+        val now = PlayQueue.start(songs("a", "b", "c"), 1).refreshed(found("a", "c"))
+        assertEquals("ac" to "a", ids(now.queue) to playing(now.queue))
+        assertTrue("the place in the old song is no place in this one", now.moved)
+    }
+
+    @Test fun aQueueWithASongInItTwiceStaysOnTheCopyItWasOn() {
+        val now = PlayQueue.start(songs("a", "b", "a", "c"), 2).refreshed(found("a", "c"))
+        assertEquals("aac" to 1, ids(now.queue) to now.queue.index)
+        assertFalse(now.moved)
+    }
+
+    @Test fun theOrderFromBeforeShuffleLosesTheGoneSongsTooSoItCanStillBePutBack() {
+        val on = PlayQueue.start(songs("a", "b", "c", "d", "e"), 0).shuffle(true, random)
+        val now = on.refreshed(found("a", "c", "d", "e")).queue
+        assertEquals("abcde".filter { it != 'b' }, now.unshuffled!!.joinToString("") { it.track.id })
+        assertEquals("acde", ids(now.shuffle(false)))
+    }
+
+    @Test fun aQueueWhoseSongsAreAllGoneIsNoQueue() {
+        val q = PlayQueue.start(songs("a", "b"), 1)
+        val now = q.refreshed(emptyMap())
+        assertEquals(emptyList<QueueEntry>() to -1, now.queue.entries to now.queue.index)
+        assertTrue(now.queue.playLast(songs("z")).entries.single().key !in q.entries.map { it.key })
+    }
+
     @Test fun theRepeatButtonGoesThroughItsThreeModes() {
         assertEquals(listOf(Repeat.All, Repeat.One, Repeat.Off), listOf(Repeat.Off, Repeat.All, Repeat.One).map { it.next() })
     }

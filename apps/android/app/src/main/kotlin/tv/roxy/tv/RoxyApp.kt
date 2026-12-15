@@ -73,6 +73,15 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
      * Sends the listens that wait, the oldest first: after one was counted, when the server is
      * back, and when the app starts. One sending at a time, so none goes out twice at once.
      */
+    /**
+     * Asks the server about the songs of a queue put back from earlier (MusicPlayer.lookAgain):
+     * at the start, for a profile that takes over, and when the server is back.
+     */
+    private fun lookAgainAtTheQueue() {
+        if (!prefs.session.value.isLoggedIn) return
+        scope.launch { runCatching { musicPlayer.lookAgain() }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else Timber.i("music: the kept queue's songs could not be asked for (%s)", it.message) } }
+    }
+
     fun sendListens() {
         if (!prefs.session.value.isLoggedIn) return
         scope.launch {
@@ -118,14 +127,16 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         updates = Updates(this, api, prefs, scope)
         remote = RemotePlay(this, api, prefs, scope)
         musicPlayer = tv.roxy.tv.music.MusicPlayer(this, baseUrl = { api.baseUrl }, music = { api.music }, kept = tv.roxy.tv.music.QueueFiles(filesDir), profile = { prefs.session.value.profileId })
+        listens = tv.roxy.tv.music.ListenLog(File(filesDir, "music-listens.json"))
         // The queue is a profile's: put back for the one in use, and gone from the bar when another takes over.
-        scope.launch { prefs.session.map { it.profileId }.distinctUntilChanged().collect { id -> musicPlayer.profileIs(id) } }
+        scope.launch { prefs.session.map { it.profileId }.distinctUntilChanged().collect { id -> musicPlayer.profileIs(id); lookAgainAtTheQueue() } }
+        // Signed out: what was kept here was that sign-in's (its profiles' queues, the listens not yet sent).
+        scope.launch { prefs.session.map { it.isLoggedIn }.distinctUntilChanged().collect { if (!it) { musicPlayer.signedOut(); listens.clear() } } }
         // Where the player stands is written down every few seconds while a song plays.
         scope.launch { while (true) { kotlinx.coroutines.delay(10_000); if (musicPlayer.now.value.playing) musicPlayer.keepPlace() } }
-        listens = tv.roxy.tv.music.ListenLog(File(filesDir, "music-listens.json"))
         server = tv.roxy.tv.data.ServerStatus(this, api, prefs, scope)
         // Back after a restart or a Wi-Fi drop: positions saved meanwhile go up, waiting downloads resume.
-        server.onBack = { scope.launch { downloads.syncProgress(api); downloads.kick() }; sendListens() }
+        server.onBack = { scope.launch { downloads.syncProgress(api); downloads.kick() }; sendListens(); lookAgainAtTheQueue() }
         sendListens()
         if (prefs.session.value.isLoggedIn) tv.roxy.tv.diagnostics.CrashReports.sendPending(this, api, scope)
         Timber.i("Roxy TV started. server=%s user=%s fontsDir=%s", prefs.session.value.serverUrl, prefs.session.value.userName, fontsDir)

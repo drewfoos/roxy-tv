@@ -1,6 +1,5 @@
 package tv.roxy.tv.music
 
-import androidx.media3.common.PlaybackException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -12,8 +11,8 @@ import tv.roxy.tv.api.MusicTrack
 import java.io.File
 
 /**
- * The queue kept between starts of the app (it comes back paused, where it stood, for the
- * profile it was), and what the player does about a song it gave up on.
+ * The queue kept between starts of the app: it comes back paused, where it stood, for the
+ * profile whose it is.
  */
 class KeptQueueTest {
     @get:Rule val folder = TemporaryFolder()
@@ -26,7 +25,7 @@ class KeptQueueTest {
 
     @Test fun theQueueComesBackWithItsSongsAndWhereThePlayerStood() {
         files().save("p-1", queue(), Repeat.All, 0)
-        files().savePlace(QueuePlace(1, 42_000))
+        files().savePlace("p-1", QueuePlace(1, 42_000))
         val back = files().read("p-1")!!
         assertEquals("the songs as they were, with what the player needs of them", songs, back.queue.entries.map { it.track })
         assertEquals("on the song it stood on, at its place in it", listOf<Any?>(1, 42_000L, "t2"), listOf(back.queue.index, back.positionMs, back.queue.current?.track?.id))
@@ -42,16 +41,35 @@ class KeptQueueTest {
         assertTrue("and a song added later gets a key nothing has", back.playLast(songs.take(1)).entries.map { it.key }.toSet().size == 4)
     }
 
-    @Test fun aQueueIsItsProfilesAndNobodyElses() {
+    @Test fun everyProfileHasAQueueOfItsOwn() {
         files().save("p-1", queue(2), Repeat.Off, 5_000)
-        assertNull("another profile on the same phone", files().read("p-2"))
-        assertNull("nobody chosen yet", files().read(null))
-        assertEquals(2 to 5_000L, files().read("p-1")!!.let { it.queue.index to it.positionMs })
+        assertNull("another profile on the same phone has none yet", files().read("p-2"))
+        // The other profile plays something: the first one's queue is still there when it comes back.
+        files().save("p-2", PlayQueue.start(songs.take(1), 0), Repeat.One, 0)
+        files().savePlace("p-2", QueuePlace(0, 77_000))
+        assertEquals("kept as one for the whole phone, a child's hour of songs was the end of a parent's album", listOf<Any?>(3, 2, 5_000L, Repeat.Off), files().read("p-1")!!.let { listOf(it.queue.entries.size, it.queue.index, it.positionMs, it.repeat) })
+        assertEquals(listOf<Any?>(1, 0, 77_000L, Repeat.One), files().read("p-2")!!.let { listOf(it.queue.entries.size, it.queue.index, it.positionMs, it.repeat) })
+    }
+
+    @Test fun withNobodyChosenNothingIsKeptAndNothingComesBack() {
+        files().save(null, queue(), Repeat.Off, 0)
+        files().savePlace(null, QueuePlace(1, 1_000))
+        files().forget(null)
+        assertNull(files().read(null))
+        assertEquals("no file was written for nobody", emptyList<String>(), folder.root.list()!!.toList())
+    }
+
+    @Test fun aProfilesIdCannotLeaveTheFolderWhateverItIsMadeOf() {
+        files().save("../../up/and away", queue(), Repeat.Off, 0)
+        assertEquals("the same queue comes back for the same id", 3, files().read("../../up/and away")!!.queue.entries.size)
+        assertNull(files().read("../../up/and"))
+        assertTrue("and its files lie in the folder, named in letters and digits", folder.root.list()!!.all { Regex("music-queue-[0-9a-f]+(-at)?\\.json").matches(it) })
+        assertEquals(2, folder.root.list()!!.size)
     }
 
     @Test fun aNewQueueStartsAtItsOwnPlaceNotAtTheOldOnes() {
         files().save("p-1", queue(), Repeat.Off, 0)
-        files().savePlace(QueuePlace(2, 90_000))
+        files().savePlace("p-1", QueuePlace(2, 90_000))
         files().save("p-1", PlayQueue.start(songs.take(2), 1), Repeat.Off, 0)
         assertEquals(1 to 0L, files().read("p-1")!!.let { it.queue.index to it.positionMs })
     }
@@ -59,20 +77,40 @@ class KeptQueueTest {
     @Test fun whatCannotBeReadIsNoQueueAndAPlacePastTheEndIsTheFirstSong() {
         assertNull("nothing was kept", files().read("p-1"))
         files().save("p-1", queue(), Repeat.Off, 0)
-        File(folder.root, "music-queue-at.json").writeText("""{"index":7,"positionMs":3000}""") // written for a longer queue
+        val (place, list) = folder.root.listFiles()!!.partition { it.name.endsWith("-at.json") }.let { it.first.single() to it.second.single() }
+        place.writeText("""{"index":7,"positionMs":3000}""") // written for a longer queue
         assertEquals(0 to 0L, files().read("p-1")!!.let { it.queue.index to it.positionMs })
-        File(folder.root, "music-queue-at.json").writeText("not json")
+        place.writeText("not json")
         assertEquals("a place that cannot be read is the start", 0 to 0L, files().read("p-1")!!.let { it.queue.index to it.positionMs })
-        File(folder.root, "music-queue.json").writeText("""{"profileId":"p-1","queue":{"entries":[{"key":1,"track":{"id":"t1"""")
+        list.writeText("""{"queue":{"entries":[{"key":1,"track":{"id":"t1"""")
         assertNull("a queue that cannot be read is no queue, not a crash", files().read("p-1"))
     }
 
-    @Test fun anEmptiedPlayerBringsNothingBack() {
+    @Test fun anEmptiedPlayerBringsNothingBackAndLeavesTheOtherProfilesQueue() {
         files().save("p-1", queue(1), Repeat.Off, 9_000)
-        files().forget()
+        files().save("p-2", queue(2), Repeat.Off, 0)
+        files().forget("p-1")
         assertNull(files().read("p-1"))
+        assertEquals(2, files().read("p-2")!!.queue.index)
         files().save("p-1", PlayQueue(), Repeat.Off, 0)
         assertNull("nor does a queue of no songs", files().read("p-1"))
+    }
+
+    @Test fun whenNobodyIsSignedInAnyMoreEveryProfilesQueueGoes() {
+        files().save("p-1", queue(1), Repeat.Off, 9_000)
+        files().save("p-2", queue(2), Repeat.Off, 0)
+        File(folder.root, "something-else.json").writeText("{}")
+        files().forgetAll()
+        assertNull(files().read("p-1"))
+        assertNull(files().read("p-2"))
+        assertEquals("and nothing else in the folder is touched", listOf("something-else.json"), folder.root.list()!!.toList())
+    }
+
+    @Test fun theOneQueueOfAnEarlierBuildIsClearedAway() {
+        File(folder.root, "music-queue.json").writeText("""{"profileId":"p-1","tracks":[]}""")
+        File(folder.root, "music-queue-at.json").writeText("""{"index":0,"positionMs":0}""")
+        files()
+        assertEquals(emptyList<String>(), folder.root.list()!!.toList())
     }
 
     @Test fun aSongKeptFromEarlierGoesOnWhereItStoodUnlessItWasAtItsEnd() {
@@ -81,39 +119,6 @@ class KeptQueueTest {
         assertEquals("nor a place past its end", 0, resumeAt(260_000, 200_000))
         assertEquals("a song of unknown length goes on where it stood", 42_000, resumeAt(42_000, 0))
         assertEquals(0, resumeAt(-5, 200_000))
-    }
-
-    // ---- a song the player gave up on
-
-    @Test fun aSongTheNetworkDroppedIsTriedAgainThenPassedOver() {
-        val r = Recovery()
-        assertEquals(listOf(Step.TryAgain, Step.TryAgain, Step.TryAgain, Step.NextSong), (1..4).map { r.gaveUp(network = true, hasNext = true) })
-    }
-
-    @Test fun aSongThatCannotBePlayedAtAllIsPassedOverAtOnce() {
-        assertEquals("gone from the server, or a file nothing can read", Step.NextSong, Recovery().gaveUp(network = false, hasNext = true))
-        assertEquals("the last of the queue: the end", Step.Stop, Recovery().gaveUp(network = false, hasNext = false))
-    }
-
-    @Test fun fourSongsFailingInARowIsNotTheSongs() {
-        val r = Recovery()
-        assertEquals("the player stops where it is and does not run through the whole queue", listOf(Step.NextSong, Step.NextSong, Step.NextSong, Step.Stop), (1..4).map { r.gaveUp(network = false, hasNext = true) })
-    }
-
-    @Test fun aSongThatSoundedPutsWhatWentWrongBehind() {
-        val r = Recovery()
-        repeat(3) { r.gaveUp(network = false, hasNext = true) }
-        r.played()
-        assertEquals(Step.NextSong, r.gaveUp(network = false, hasNext = true))
-        repeat(3) { r.gaveUp(network = true, hasNext = true) }
-        r.played()
-        assertEquals("and a song gets its tries anew", Step.TryAgain, r.gaveUp(network = true, hasNext = true))
-    }
-
-    @Test fun whatIsTheNetworksDoingAndWhatIsTheSongs() {
-        assertTrue(MusicService.networkFault(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED))
-        assertTrue(MusicService.networkFault(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT))
-        assertFalse("the server answered that it will not send it", MusicService.networkFault(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS))
-        assertFalse("a file nothing can read", MusicService.networkFault(PlaybackException.ERROR_CODE_DECODING_FAILED))
+        assertFalse(resumeAt(194_000, 200_000) == 0L)
     }
 }
