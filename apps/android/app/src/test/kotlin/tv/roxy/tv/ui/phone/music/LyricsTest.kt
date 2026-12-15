@@ -148,7 +148,9 @@ class LyricsTest {
         drawn()
         compose.onNode(hasTestTag("lyrics-line") and isSelected() and hasText("over the water")).assertExists()
         assertEquals(listOf("t1"), asked)
-        compose.onNodeWithTag("lyrics-close").performClick()
+        // They lie in the cover's place, on the player itself; the same button brings the cover back.
+        compose.onNodeWithTag("now-playing").assertExists()
+        compose.onNodeWithTag("now-playing-lyrics").performClick()
         drawn()
         compose.onAllNodes(hasTestTag("music-lyrics")).assertCountEquals(0)
         assertEquals("the player itself was not put away", 0, closed)

@@ -306,12 +306,13 @@ internal fun MusicBottomBar(tabs: List<Tab>, current: Tab?, profileName: String,
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Box(modifier = Modifier.width(64.dp).height(30.dp).clip(CircleShape).background(if (on) look.pill else androidx.compose.ui.graphics.Color.Transparent), contentAlignment = Alignment.Center) {
+                // The same places as on the shows' bar (a picture 26 high, its name under it, every tab's name always
+                // there), so nothing jumps when the side changes; the tab the app is on has a soft pill behind its picture.
+                Box(modifier = Modifier.width(54.dp).height(26.dp).clip(CircleShape).background(if (on) look.pill else androidx.compose.ui.graphics.Color.Transparent), contentAlignment = Alignment.Center) {
                     if (tab == Tab.Account) AvatarCircle(name = profileName, imageUrl = avatarUrl, size = 24.dp)
-                    else Icon(musicTabIcon(tab), contentDescription = null, tint = if (on) look.accent else look.soft, modifier = Modifier.size(24.dp))
+                    else Icon(musicTabIcon(tab), contentDescription = null, tint = if (on) look.accent else look.mid, modifier = Modifier.size(23.dp))
                 }
-                // The name is there for the current tab only; its line is kept for the others so nothing jumps.
-                Text(if (on) tab.label else "", fontSize = 10.5.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, color = look.text, maxLines = 1, modifier = Modifier.padding(top = 2.dp).height(14.dp))
+                Text(tab.label, fontSize = 11.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, color = if (on) look.accent else look.mid, maxLines = 1)
             }
         }
     }

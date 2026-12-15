@@ -15,6 +15,11 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
+import tv.roxy.tv.ui.phone.music.BarSwipe
+import tv.roxy.tv.ui.phone.music.barSwipe
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -185,7 +190,8 @@ class MusicPlayerTest {
     private var opened = 0
     private var closed = 0
     private val soughtTo = ArrayList<Long>()
-    private val hands = PlayerHands(toggle = { toggled++ }, next = { nexts++ }, previous = { previouses++ }, seekTo = { soughtTo += it }, position = { 50_000 }, duration = { 200_000 })
+    private var cleared = 0
+    private val hands = PlayerHands(toggle = { toggled++ }, next = { nexts++ }, previous = { previouses++ }, seekTo = { soughtTo += it }, position = { 50_000 }, duration = { 200_000 }, clear = { cleared++ })
 
     private fun bar(now: NowPlaying) {
         compose.mainClock.autoAdvance = false // the bar asks where the song is for as long as it is shown
@@ -247,6 +253,34 @@ class MusicPlayerTest {
         compose.onNodeWithTag("music-bar-previous").performClick()
         compose.onNodeWithTag("music-bar-next").performClick()
         assertEquals("previous, then next", listOf(1, 1), listOf(previouses, nexts))
+    }
+
+    @Test fun aSwipeOnTheClosedPlayerPutsItAwayOrOpensIt() {
+        // The rule: down, or far to a side, it goes away; up, it opens; a small move leaves it.
+        assertEquals(BarSwipe.Away, barSwipe(0f, 60f, far = 54f))
+        assertEquals(BarSwipe.Away, barSwipe(130f, 0f, far = 54f))
+        assertEquals(BarSwipe.Away, barSwipe(-130f, 4f, far = 54f))
+        assertEquals(BarSwipe.Open, barSwipe(3f, -40f, far = 54f))
+        assertEquals(BarSwipe.Stay, barSwipe(60f, 20f, far = 54f))
+        assertEquals(BarSwipe.Stay, barSwipe(0f, -10f, far = 54f))
+        // On the bar itself.
+        bar(NowPlaying(song, playing = true, index = 0, count = 3))
+        compose.onNodeWithTag("music-bar").performTouchInput { swipeDown(startY = centerY, endY = centerY + 400f, durationMillis = 200) }
+        compose.mainClock.advanceTimeBy(600)
+        assertEquals("swiped down: the music ends", listOf(1, 0), listOf(cleared, opened))
+        compose.onNodeWithTag("music-bar").performTouchInput { swipeUp(startY = centerY, endY = centerY - 300f, durationMillis = 200) }
+        compose.mainClock.advanceTimeBy(600)
+        assertEquals("swiped up: the player opens", listOf(1, 1), listOf(cleared, opened))
+    }
+
+    @Test fun aSwipeDownOnTheOpenPlayerPutsItAwayAndASmallOneDoesNot() {
+        page(NowPlaying(song, playing = true, index = 1, count = 6))
+        compose.onNodeWithTag("now-playing").performTouchInput { swipeDown(startY = centerY, endY = centerY + 60f, durationMillis = 200) }
+        compose.mainClock.advanceTimeBy(600)
+        assertEquals("let go too soon: it stays", 0, closed)
+        compose.onNodeWithTag("now-playing").performTouchInput { swipeDown(startY = centerY - 300f, endY = centerY + 700f, durationMillis = 200) }
+        compose.mainClock.advanceTimeBy(600)
+        assertEquals(1, closed)
     }
 
     @Test fun thePlayerSaysWhichSongOfHowManyAndWhereItIs() {

@@ -47,6 +47,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.produceState
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -101,6 +111,23 @@ private fun rememberPosition(hands: PlayerHands, song: String?, everyMs: Long): 
  * to pause it and one for the next song, and a thin line along its foot for how far the
  * song is. A press anywhere else on it opens the now-playing page.
  */
+/** How far a finger must carry the open player down for it to be put away (the closed one goes at under half of it). */
+val SWIPE_AWAY = 120.dp
+
+/** What a swipe on the closed player does. */
+enum class BarSwipe { Away, Open, Stay }
+
+/**
+ * A swipe that carried the closed player by ([dx], [dy]), with [far] the distance that
+ * counts: down, or far to either side, it goes away (the music ends and the bar with it);
+ * up, the player opens; anything less, it stays where it was.
+ */
+fun barSwipe(dx: Float, dy: Float, far: Float): BarSwipe = when {
+    dy >= far || kotlin.math.abs(dx) >= far * 2.2f -> BarSwipe.Away
+    dy <= -far * 0.6f -> BarSwipe.Open
+    else -> BarSwipe.Stay
+}
+
 /** How tall the bar's panel is, and the bar with the space around it (the shell leaves this much of every page free). */
 val MusicBarPanel = 76.dp
 val MusicBarHeight = MusicBarPanel + 10.dp
@@ -114,8 +141,30 @@ fun MusicBar(now: NowPlaying, hands: PlayerHands, modifier: Modifier = Modifier,
     // page's own colour with the song's laid over it (more at its top than at its foot), a
     // soft shadow around it, and where the song is as a thin line along its lower edge.
     Box(modifier = modifier.fillMaxWidth().background(look.page).padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 6.dp)) {
+        val scope = rememberCoroutineScope()
+        val carried = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
+        val away = with(LocalDensity.current) { SWIPE_AWAY.toPx() * 0.45f }
         Box(
-            modifier = Modifier.fillMaxWidth().height(MusicBarPanel).shadow(10.dp, MusicShape.panel, clip = false).clip(MusicShape.panel)
+            modifier = Modifier.fillMaxWidth().height(MusicBarPanel)
+                .graphicsLayer { translationX = carried.value.x; translationY = carried.value.y; alpha = 1f - (kotlin.math.abs(carried.value.x) / (away * 4f)).coerceIn(0f, 0.6f) }
+                .pointerInput(Unit) {
+                    detectDragGestures(
+                        onDragEnd = {
+                            when (barSwipe(carried.value.x, carried.value.y, away)) {
+                                BarSwipe.Away -> hands.clear()
+                                BarSwipe.Open -> onOpen()
+                                BarSwipe.Stay -> Unit
+                            }
+                            scope.launch { carried.animateTo(Offset.Zero) }
+                        },
+                        onDragCancel = { scope.launch { carried.animateTo(Offset.Zero) } },
+                    ) { change, by ->
+                        change.consume()
+                        // It follows the finger down and to the sides; upwards it only leans.
+                        scope.launch { carried.snapTo(Offset(carried.value.x + by.x, (carried.value.y + by.y).coerceAtLeast(-away))) }
+                    }
+                }
+                .shadow(10.dp, MusicShape.panel, clip = false).clip(MusicShape.panel)
                 .background(Brush.verticalGradient(listOf(look.panelTop(0.26f), look.panelFoot(0.20f)))).testTag("music-bar"),
         ) {
             Row(
@@ -199,22 +248,38 @@ fun NowPlayingPage(
     val track = now.track ?: return
     var queueOpen by rememberSaveable { mutableStateOf(false) }
     var lyricsOpen by rememberSaveable { mutableStateOf(false) }
-    Box(modifier = Modifier.fillMaxSize()) {
-        NowPlayingBody(now, hands, note, playback, wave, onQueue = { queueOpen = true }, onLyrics = if (lyrics != null) ({ lyricsOpen = true }) else null, onClose = onClose)
+    // A swipe down puts the page away (it follows the finger, and goes back up when it is let go too soon).
+    val scope = rememberCoroutineScope()
+    val pull = remember { Animatable(0f) }
+    val farEnough = with(LocalDensity.current) { SWIPE_AWAY.toPx() }
+    Box(modifier = Modifier.fillMaxSize().graphicsLayer { translationY = pull.value }) {
+        Box(
+            modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragEnd = { if (pull.value > farEnough) onClose() else scope.launch { pull.animateTo(0f) } },
+                    onDragCancel = { scope.launch { pull.animateTo(0f) } },
+                ) { change, dy ->
+                    change.consume()
+                    scope.launch { pull.snapTo((pull.value + dy).coerceAtLeast(0f)) }
+                }
+            },
+        ) {
+            NowPlayingBody(
+                now, hands, note, playback, wave, onQueue = { queueOpen = true }, onLyrics = if (lyrics != null) ({ lyricsOpen = !lyricsOpen }) else null, onClose = onClose,
+                words = if (lyricsOpen && lyrics != null) lyrics else null,
+            )
+        }
+        // Back takes the words away first: the cover is there again.
+        if (lyricsOpen && lyrics != null) BackHandler { lyricsOpen = false }
         if (queueOpen) {
             BackHandler { queueOpen = false }
             QueuePage(queue, now, hands, onClose = { queueOpen = false })
-        }
-        // The song's words, over the player: asked for when they are looked at, and they stay with the song as it changes.
-        if (lyricsOpen && lyrics != null) {
-            BackHandler { lyricsOpen = false }
-            LyricsPage(track, hands, read = lyrics, onClose = { lyricsOpen = false })
         }
     }
 }
 
 @Composable
-private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, playback: List<SheetEntry>, wave: (suspend (id: String) -> List<Int>)?, onQueue: () -> Unit, onLyrics: (() -> Unit)?, onClose: () -> Unit) {
+private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, playback: List<SheetEntry>, wave: (suspend (id: String) -> List<Int>)?, onQueue: () -> Unit, onLyrics: (() -> Unit)?, onClose: () -> Unit, /** The song's words are shown in the cover's place ([words] reads them); null: the cover. */ words: (suspend (id: String) -> Lyrics)? = null) {
     val track = now.track ?: return
     val look = LocalMusicLook.current
     val position = rememberPosition(hands, track.id, everyMs = 250)
@@ -261,7 +326,9 @@ private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, p
         Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             androidx.compose.foundation.layout.BoxWithConstraints {
                 val side = minOf(maxWidth, maxHeight)
-                Cover(track.art, track.title, side, shape = RoundedCornerShape(16.dp), modifier = Modifier.shadow(14.dp, RoundedCornerShape(16.dp), clip = false))
+                // The song's words take the cover's place when they are asked for (asked for only then), and stay with the song as it changes.
+                if (words != null) LyricsInPlace(track, hands, words, modifier = Modifier.size(side).shadow(14.dp, RoundedCornerShape(16.dp), clip = false))
+                else Cover(track.art, track.title, side, shape = RoundedCornerShape(16.dp), modifier = Modifier.shadow(14.dp, RoundedCornerShape(16.dp), clip = false))
             }
         }
         Column(modifier = Modifier.fillMaxWidth().padding(top = 20.dp)) {
@@ -297,7 +364,7 @@ private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, p
         Row(modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
             RoundButton(Icons.Filled.Shuffle, if (now.shuffled) "Shuffle is on" else "Shuffle is off", 42.dp, tag = "now-playing-shuffle", tint = if (now.shuffled) look.accent else look.soft.copy(alpha = 0.5f), onClick = { hands.setShuffle(!now.shuffled) })
             // A song with no words has the button too, stepped back: the page behind it says how a song gets some.
-            if (onLyrics != null) RoundButton(Icons.Outlined.Lyrics, if (track.lyrics != null) "Lyrics" else "Lyrics: this song has none", 42.dp, tag = "now-playing-lyrics", tint = if (track.lyrics != null) look.text else look.soft, onClick = onLyrics)
+            if (onLyrics != null) RoundButton(Icons.Outlined.Lyrics, if (track.lyrics != null) "Lyrics" else "Lyrics: this song has none", 42.dp, tag = "now-playing-lyrics", tint = if (words != null) look.accent else if (track.lyrics != null) look.text else look.soft, onClick = onLyrics)
             RoundButton(Icons.AutoMirrored.Filled.QueueMusic, "The queue", 42.dp, tint = look.mid, tag = "now-playing-queue", onClick = onQueue)
             RoundButton(if (now.repeat == Repeat.One) Icons.Filled.RepeatOne else Icons.Filled.Repeat, repeatSays(now.repeat), 42.dp, tag = "now-playing-repeat", tint = if (now.repeat == Repeat.Off) look.soft.copy(alpha = 0.5f) else look.accent, onClick = hands.cycleRepeat)
         }
