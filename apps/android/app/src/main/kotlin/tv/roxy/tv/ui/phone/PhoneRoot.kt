@@ -206,6 +206,8 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     val sheet = remember { tv.roxy.tv.ui.phone.music.SheetHost() }
     val musicBar = tv.roxy.tv.ui.phone.music.musicBarShown(nowPlaying, videoOpen = dock.isOpen)
     var playerOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    // Whether the player shows the song's words in its cover's place: kept here, so the player shrunk and opened again is as it was left.
+    val musicWords = androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val hands = remember(music) {
         tv.roxy.tv.ui.phone.music.PlayerHands(
             toggle = music::toggle, next = music::next, previous = music::previous, seekTo = music::seekTo, position = { music.positionMs }, duration = { music.durationMs },
@@ -600,7 +602,8 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     }
                     // Each side has its own bar: the shows' grey one, and the music's in the music's colours.
                     if (side == Side.Music) tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.MusicBottomBar(side.tabs, barTab, profileName, avatarUrl, onSelect = select) }
-                    // The shows' own bar: grey with Roxy's blue. While the music's bar lies on it, it wears the music's colours, so the two are one piece.
+                    // The shows' own bar: grey with Roxy's blue. While the music's bar lies on it, it wears the music's colours, so the two are one piece
+                    // (the owner's word, after seeing both: "i liked the bottom bar following the song").
                     else if (musicBar) tv.roxy.tv.ui.phone.music.MusicColors {
                         BottomBar(current = barTab, homeReloading = homeReloading, profileName = profileName, avatarUrl = avatarUrl, onSelect = select, look = tv.roxy.tv.ui.phone.music.LocalMusicLook.current)
                     }
@@ -620,7 +623,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                 val queue by music.queue.collectAsStateWithLifecycle()
                 val levelling by app.prefs.musicLevelling.collectAsStateWithLifecycle()
                 val playback = listOf(tv.roxy.tv.ui.phone.music.levellingEntry(levelling) { scope.launch { app.prefs.setMusicLevelling(it) } })
-                tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.NowPlayingPage(nowPlaying, hands, note = musicNote, queue = queue, lyrics = { app.api.music.lyrics(it) }, playback = playback, wave = { app.api.music.waveform(it) }, onClose = { playerOpen = false }) }
+                tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.NowPlayingPage(nowPlaying, hands, note = musicNote, queue = queue, lyrics = { app.api.music.lyrics(it) }, playback = playback, wave = { app.api.music.waveform(it) }, wordsShown = musicWords, onClose = { playerOpen = false }) }
             }
             tv.roxy.tv.ui.phone.music.MusicColors {
                 tv.roxy.tv.ui.phone.music.SheetLayer(sheet)

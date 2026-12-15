@@ -60,6 +60,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.animation.core.animate
 import kotlinx.coroutines.Job
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -250,11 +251,15 @@ fun NowPlayingPage(
     playback: List<SheetEntry> = emptyList(),
     /** The song's shape, from the server (MusicApi.waveform); without it the line of bars stays flat. */
     wave: (suspend (id: String) -> List<Int>)? = null,
+    /** Whether the words are shown in the cover's place, held by whoever shows this page: the page goes when the player is shrunk, and what it held itself went with it. */
+    wordsShown: MutableState<Boolean>? = null,
     onClose: () -> Unit,
 ) {
     val track = now.track ?: return
     var queueOpen by rememberSaveable { mutableStateOf(false) }
-    var lyricsOpen by rememberSaveable { mutableStateOf(false) }
+    // (A page drawn by itself, with nobody to hold it, holds it for as long as it is there.)
+    val ownWords = rememberSaveable { mutableStateOf(false) }
+    var lyricsOpen by (wordsShown ?: ownWords)
     // A swipe down puts the page away (it follows the finger, and goes back up when it is let go too soon).
     // How far the finger has carried it is counted as the finger moves, in the gesture itself:
     // nothing is started for a move, so the count at the lift is the whole of it. Only the way

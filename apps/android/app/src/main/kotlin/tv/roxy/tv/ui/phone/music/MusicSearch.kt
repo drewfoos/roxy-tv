@@ -29,6 +29,11 @@ import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -167,24 +172,30 @@ internal fun MusicSearchBody(words: String, found: Found, bottomInset: Dp, onTyp
                     val r = found.found
                     if (r.artists.isEmpty() && r.albums.isEmpty() && r.tracks.isEmpty()) Hint("Nothing found", "No song, artist or album has all of “${found.words}” in its name.")
                     else {
-                        val width = (LocalConfiguration.current.screenWidthDp.dp - PhonePad - 12.dp * 2) / 3.3f
                         // A found song plays the found songs from there.
                         val marked = rememberMarked(r.tracks, null)
+                        // The reference's search: chips that say how many of each kind were found, and a press on one shows that kind alone.
+                        var only by rememberSaveable(found.words) { mutableStateOf<String?>(null) }
+                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 8.dp).testTag("found-kinds"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for ((kind, name, n) in listOf(Triple("songs", "Songs", r.tracks.size), Triple("albums", "Albums", r.albums.size), Triple("artists", "Artists", r.artists.size))) {
+                                if (n > 0) MusicChip("$name  $n", selected = only == kind, modifier = Modifier.testTag("found-$kind")) { only = if (only == kind) null else kind }
+                            }
+                        }
                         LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-search-results"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
-                            if (r.artists.isNotEmpty()) item(key = "artists") {
-                                RowHead("Artists", Icons.Outlined.Person)
-                                LazyRow(contentPadding = PaddingValues(horizontal = PhonePad), horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(bottom = 24.dp)) {
-                                    items(r.artists, key = { it.id }) { a -> SquareTile(a.name, plural(a.trackCount, "song"), width, round = true, onClick = { onOpenArtist(a) }) { Cover(a.art, a.name, it, shape = CircleShape) } }
+                            if (r.albums.isNotEmpty() && showsKind(only, "albums")) item(key = "albums") {
+                                RowHead("Albums", Icons.Outlined.Album, count = r.albums.size)
+                                LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 16.dp)) {
+                                    items(r.albums, key = { it.id }) { a -> SquareTile(a.title, a.artist, 106.dp, onClick = { onOpenAlbum(a) }) { Cover(a.art, a.title, it) } }
                                 }
                             }
-                            if (r.albums.isNotEmpty()) item(key = "albums") {
-                                RowHead("Albums", Icons.Outlined.Album)
-                                LazyRow(contentPadding = PaddingValues(horizontal = PhonePad), horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(bottom = 24.dp)) {
-                                    items(r.albums, key = { it.id }) { a -> SquareTile(a.title, a.artist, width, onClick = { onOpenAlbum(a) }) { Cover(a.art, a.title, it) } }
+                            if (r.artists.isNotEmpty() && showsKind(only, "artists")) item(key = "artists") {
+                                RowHead("Artists", Icons.Outlined.Person, count = r.artists.size)
+                                LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 16.dp)) {
+                                    items(r.artists, key = { it.id }) { a -> SquareTile(a.name, plural(a.trackCount, "song"), 90.dp, round = true, onClick = { onOpenArtist(a) }) { Cover(a.art, a.name, it, shape = CircleShape) } }
                                 }
                             }
-                            if (r.tracks.isNotEmpty()) {
-                                item(key = "songs-head") { RowHead("Songs", Icons.Outlined.MusicNote) }
+                            if (r.tracks.isNotEmpty() && showsKind(only, "songs")) {
+                                item(key = "songs-head") { RowHead("Songs", Icons.Outlined.MusicNote, count = r.tracks.size) }
                                 songs(r.tracks, null, marked)
                             }
                         }
@@ -204,3 +215,6 @@ private fun Hint(title: String, body: String) {
         Text(body, fontSize = 14.sp, lineHeight = 20.sp, color = look.soft, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
     }
 }
+
+/** Whether a kind of thing found is shown: all of them while no chip is chosen, else the chosen one alone. */
+fun showsKind(only: String?, kind: String): Boolean = only == null || only == kind

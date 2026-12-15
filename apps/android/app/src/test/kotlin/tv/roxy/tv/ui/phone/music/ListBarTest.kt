@@ -121,6 +121,56 @@ class ListBarTest {
         compose.onNodeWithTag("bar-in-music-colours").assertExists()
     }
 
+    @Test fun whatWasFoundIsCountedOnChipsThatNarrowIt() {
+        assertEquals(listOf(true, true, false), listOf(showsKind(null, "songs"), showsKind("songs", "songs"), showsKind("albums", "songs")))
+        fun song(id: String) = tv.roxy.tv.api.MusicTrack(id = id, title = "Tune $id", artist = "Kite")
+        val found = Found.Results("ki", tv.roxy.tv.api.MusicSearch(
+            artists = listOf(tv.roxy.tv.api.MusicArtist(id = "ar1", name = "Kite", trackCount = 2)),
+            albums = listOf(tv.roxy.tv.api.MusicAlbum(id = "al1", title = "Kites", artist = "Kite")),
+            tracks = listOf(song("a"), song("b")),
+        ))
+        compose.setContent { PhoneTheme { MusicSearchBody("ki", found, bottomInset = 0.dp) } }
+        fun texts(t: String) = compose.onAllNodes(androidx.compose.ui.test.hasText(t), useUnmergedTree = true).fetchSemanticsNodes().size
+        assertEquals("each kind says how many were found, on its chip and beside its head", listOf(1, 1, 1), listOf("Songs  2", "Albums  1", "Artists  1").map { texts(it) })
+        assertEquals(listOf(1, 1, 1), listOf("Songs", "Albums", "Artists").map { texts(it) })
+        compose.onNodeWithTag("found-albums").performClick()
+        compose.waitForIdle()
+        assertEquals("the albums alone", listOf(0, 1, 0), listOf("Songs", "Albums", "Artists").map { texts(it) })
+        compose.onNodeWithTag("found-albums").performClick()
+        compose.waitForIdle()
+        assertEquals("pressed again: everything", listOf(1, 1, 1), listOf("Songs", "Albums", "Artists").map { texts(it) })
+    }
+
+    @Test fun homeBeginsWithLargeCardsOfMixesAndAPressStartsOne() {
+        val asked = ArrayList<String>()
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Unconfined)
+        val server = object : tv.roxy.tv.api.MusicActions {
+            override suspend fun playlists(): List<tv.roxy.tv.api.MusicPlaylist> = emptyList()
+            override suspend fun createPlaylist(name: String, trackIds: List<String>) = tv.roxy.tv.api.MusicPlaylist(id = "n", name = name)
+            override suspend fun addToPlaylist(id: String, trackIds: List<String>) = tv.roxy.tv.api.MusicPlaylist(id = id)
+            override suspend fun renamePlaylist(id: String, name: String) = tv.roxy.tv.api.MusicPlaylist(id = id, name = name)
+            override suspend fun deletePlaylist(id: String) = Unit
+            override suspend fun removeFromPlaylist(id: String, entryIds: List<Long>) = tv.roxy.tv.api.MusicPlaylist(id = id)
+            override suspend fun radio(of: tv.roxy.tv.api.RadioOf, limit: Int): List<tv.roxy.tv.api.MusicTrack> { asked += of.kind + " " + of.id; return listOf(tv.roxy.tv.api.MusicTrack(id = "r1", title = "From the radio")) }
+        }
+        val hands = PlayerHands(play = { l, i, _ -> did += "play " + l.joinToString("") { it.id } + " from " + i })
+        val menus = MusicMenus(hands, SheetHost(), NameHost(), ToastHost(), MusicGo(), server, scope)
+        val data = MusicHomeData(home = tv.roxy.tv.api.MusicHome(counts = tv.roxy.tv.api.MusicCounts(tracks = 3, albums = 1, artists = 1)), topArtists = listOf(tv.roxy.tv.api.MusicArtist(id = "ar1", name = "Kite", trackCount = 3)))
+        val with = androidx.compose.runtime.mutableStateOf(false)
+        compose.setContent {
+            PhoneTheme { androidx.compose.runtime.CompositionLocalProvider(LocalMenus provides if (with.value) menus else null) { MusicHomeBody(MusicHomeState.Ready(data), bottomInset = 0.dp) } }
+        }
+        compose.onAllNodes(hasTestTag("mix-card")).assertCountEquals(0) // a page drawn with nothing to start a radio with offers none
+        with.value = true
+        compose.waitForIdle()
+        compose.onNodeWithText("Kite mix").assertExists()
+        compose.onNodeWithTag("mix-card").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("artist ar1"), asked)
+        assertEquals(listOf("play r1 from 0"), did)
+        scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
+
     @Test fun aListThatCannotBeSortedHasItsCountAlone() {
         compose.setContent { PhoneTheme { OrderRow(emptyList(), Order("title"), count = "3 songs", onSort = {}, onTurn = {}) } }
         compose.onNodeWithTag("list-count").assertExists()

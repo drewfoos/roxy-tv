@@ -152,11 +152,13 @@ fun Collage(art: List<String>, name: String, size: Dp, modifier: Modifier = Modi
 
 /** A row's heading: an icon, its name in the weight of a head, and an arrow at the right when there is more behind it. */
 @Composable
-fun RowHead(title: String, icon: ImageVector, modifier: Modifier = Modifier, onSeeAll: (() -> Unit)? = null) {
+fun RowHead(title: String, icon: ImageVector, modifier: Modifier = Modifier, /** How many it heads, said after its name ("Albums • 3"). */ count: Int? = null, onSeeAll: (() -> Unit)? = null) {
     val look = LocalMusicLook.current
     Row(modifier = modifier.fillMaxWidth().padding(start = PhonePad, end = PhonePad - 8.dp, bottom = 10.dp).heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, contentDescription = null, tint = look.accent.copy(alpha = 0.8f), modifier = Modifier.size(24.dp))
-        Text(title, fontSize = MusicType.head, fontWeight = FontWeight.Bold, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 8.dp))
+        Text(title, fontSize = MusicType.head, fontWeight = FontWeight.Bold, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).padding(start = 8.dp))
+        if (count != null) Text("  \u2022  $count", fontSize = MusicType.head, fontWeight = FontWeight.Bold, color = look.soft, maxLines = 1)
+        Spacer(Modifier.weight(1f))
         if (onSeeAll != null) Box(
             modifier = Modifier.size(36.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onSeeAll).semantics { contentDescription = "See all" },
             contentAlignment = Alignment.Center,
