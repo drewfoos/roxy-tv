@@ -54,6 +54,27 @@ class ListBarTest {
         compose.onNodeWithTag("list-count").assertExists()
     }
 
+    @Test fun aPageOfSongsHasPlayNextAndAddToQueueAmongItsSmallButtons() {
+        fun song(id: String) = tv.roxy.tv.api.MusicTrack(id = id, title = "Song $id", artist = "Kite")
+        val toast = ToastHost()
+        val hands = PlayerHands(playNext = { did += "next " + it.joinToString("") { t -> t.id } }, playLast = { did += "last " + it.joinToString("") { t -> t.id } })
+        compose.setContent {
+            PhoneTheme {
+                androidx.compose.runtime.CompositionLocalProvider(LocalPlayer provides hands, LocalToast provides toast) { PlayButtons(listOf(song("a"), song("b"), song("c")), tv.roxy.tv.music.PlayedFrom.album("al1")) }
+            }
+        }
+        compose.onNodeWithTag("page-next").performClick()
+        assertEquals("3 songs playing next", toast.said?.second)
+        compose.onNodeWithTag("page-queue").performClick()
+        assertEquals("3 songs added to the queue", toast.said?.second)
+        assertEquals(listOf("next abc", "last abc"), did)
+    }
+
+    @Test fun everyTabOfTheMusicsBarSaysItsNameAsTheShowsBarDoes() {
+        compose.setContent { PhoneTheme { MusicBottomBar(tv.roxy.tv.ui.phone.Side.Music.tabs, tv.roxy.tv.ui.phone.Tab.MusicHome, "Drew", null, onSelect = {}) } }
+        for (name in listOf("Home", "Library", "Playlists", "Search", "Account")) compose.onAllNodes(androidx.compose.ui.test.hasText(name), useUnmergedTree = true).assertCountEquals(1)
+    }
+
     @Test fun aListThatCannotBeSortedHasItsCountAlone() {
         compose.setContent { PhoneTheme { OrderRow(emptyList(), Order("title"), count = "3 songs", onSort = {}, onTurn = {}) } }
         compose.onNodeWithTag("list-count").assertExists()

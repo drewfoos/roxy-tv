@@ -18,6 +18,7 @@ import androidx.compose.foundation.border
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Box
+import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
@@ -123,6 +124,10 @@ fun PlayButtons(tracks: List<MusicTrack>, from: PlayedFrom?, modifier: Modifier 
             if (here) hands.toggle() else hands.play(tracks, 0, from)
         }
         PillButton("Shuffle", Icons.Filled.Shuffle, filled = false, tag = "page-shuffle") { hands.shuffle(tracks, from) }
+        // The reference's row has these two as well: the whole of it after the song that plays, or at the queue's end.
+        val toast = LocalToast.current
+        PillButton("Play next", MusicIcons.Next, filled = false, tag = "page-next") { hands.playNext(tracks); toast.show(if (tracks.size == 1) "Playing next" else plural(tracks.size, "song") + " playing next") }
+        PillButton("Add to queue", Icons.AutoMirrored.Outlined.QueueMusic, filled = false, tag = "page-queue") { hands.playLast(tracks); toast.show(if (tracks.size == 1) "Added to the queue" else plural(tracks.size, "song") + " added to the queue") }
         // What the page is has things of its own beside the two: its heart (an album, an artist), its menu.
         more?.invoke()
     }
@@ -134,7 +139,7 @@ private fun PillButton(text: String, icon: ImageVector, filled: Boolean, tag: St
     // Filled: the colour itself, fading a little towards its end, as the player's own play button.
     // Not filled: a breath of the colour inside a hairline, the reference's everyday button.
     Box(
-        modifier = modifier.width(54.dp).height(36.dp).tile(onClick).clip(MusicShape.button)
+        modifier = modifier.width(48.dp).height(36.dp).tile(onClick).clip(MusicShape.button)
             .then(if (filled) Modifier.background(Brush.linearGradient(listOf(look.disc, look.fill))) else Modifier.background(look.tint).border(0.5.dp, look.line, MusicShape.button))
             .semantics { contentDescription = text }.testTag(tag),
         contentAlignment = Alignment.Center,

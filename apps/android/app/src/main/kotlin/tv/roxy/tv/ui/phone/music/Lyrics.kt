@@ -95,9 +95,9 @@ sealed interface LyricsState {
     data class Ready(val lyrics: Lyrics) : LyricsState
 }
 
-/** The lyrics of the song in the player, as a page over the now-playing page. [read] asks the server for a song's words. */
+/** A song's words as they are read: none to ask for, being read, read, or failed. Asked for once a song, when they are first looked at. */
 @Composable
-fun LyricsPage(track: MusicTrack, hands: PlayerHands, read: suspend (id: String) -> Lyrics, onClose: () -> Unit) {
+private fun wordsOf(track: MusicTrack, read: suspend (id: String) -> Lyrics): LyricsState {
     var state by remember(track.id) { mutableStateOf<LyricsState>(if (track.lyrics == null) LyricsState.None else LyricsState.Reading) }
     LaunchedEffect(track.id) {
         if (track.lyrics == null) return@LaunchedEffect
@@ -109,6 +109,12 @@ fun LyricsPage(track: MusicTrack, hands: PlayerHands, read: suspend (id: String)
             LyricsState.Failed
         }
     }
+    return state
+}
+
+/** Where the song is, asked four times a second while its words are on screen. */
+@Composable
+private fun placeOf(track: MusicTrack, hands: PlayerHands): Long {
     var position by remember(track.id) { mutableLongStateOf(hands.position()) }
     LaunchedEffect(track.id) {
         while (true) {
@@ -116,7 +122,36 @@ fun LyricsPage(track: MusicTrack, hands: PlayerHands, read: suspend (id: String)
             kotlinx.coroutines.delay(250)
         }
     }
-    LyricsBody(track, state, position, onSeek = hands.seekTo, onClose = onClose)
+    return position
+}
+
+/** The lyrics of the song in the player, as a page of their own. [read] asks the server for a song's words. */
+@Composable
+fun LyricsPage(track: MusicTrack, hands: PlayerHands, read: suspend (id: String) -> Lyrics, onClose: () -> Unit) {
+    LyricsBody(track, wordsOf(track, read), placeOf(track, hands), onSeek = hands.seekTo, onClose = onClose)
+}
+
+/**
+ * The song's words in the cover's place on the player, as the reference shows them: the
+ * cover itself, blurred and washed, with the lines over it and the one being sung on its
+ * rounded fill. The rest of the player stays as it is around them.
+ */
+@Composable
+fun LyricsInPlace(track: MusicTrack, hands: PlayerHands, read: suspend (id: String) -> Lyrics, modifier: Modifier = Modifier) {
+    val look = LocalMusicLook.current
+    val state = wordsOf(track, read)
+    val position = placeOf(track, hands)
+    val cover = RoxyApp.get(LocalContext.current).api.music.artUrl(track.art, 480)
+    Box(modifier = modifier.clip(RoundedCornerShape(16.dp)).background(look.page).testTag("music-lyrics")) {
+        if (cover != null) RoxyImage(cover, track.title, modifier = Modifier.fillMaxSize().blur(24.dp), placeholderTextSize = 0)
+        Box(modifier = Modifier.fillMaxSize().background(look.page.copy(alpha = if (cover != null) 0.55f else 1f)))
+        when (state) {
+            LyricsState.None -> Said("No lyrics for this song", "A file named like the song, ending in .lrc or .txt, beside it in the music folder gives it some.")
+            LyricsState.Reading -> Box(modifier = Modifier.fillMaxSize().testTag("lyrics-reading"))
+            LyricsState.Failed -> Said("The lyrics could not be read.", null)
+            is LyricsState.Ready -> if (state.lyrics.lines.isEmpty()) Said("No lyrics for this song.", null) else Lines(track.id, state.lyrics, position, System::currentTimeMillis, hands.seekTo, small = true)
+        }
+    }
 }
 
 @Composable
@@ -158,7 +193,7 @@ private fun Said(title: String, more: String?) {
 }
 
 @Composable
-private fun Lines(songId: String, lyrics: Lyrics, positionMs: Long, now: () -> Long, onSeek: (Long) -> Unit) {
+private fun Lines(songId: String, lyrics: Lyrics, positionMs: Long, now: () -> Long, onSeek: (Long) -> Unit, small: Boolean = false) {
     val look = LocalMusicLook.current
     val list = rememberLazyListState()
     val lit = litLine(lyrics, positionMs)
@@ -180,13 +215,13 @@ private fun Lines(songId: String, lyrics: Lyrics, positionMs: Long, now: () -> L
             // One size for every line, in the middle of the page; the line being sung lies on a
             // rounded fill of the colour, and the others step back the further they are from it.
             if (lyrics.synced) Text(
-                line.text.ifEmpty { "♪" }, fontSize = 20.sp, lineHeight = 27.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
+                line.text.ifEmpty { "♪" }, fontSize = if (small) 15.sp else 20.sp, lineHeight = if (small) 21.sp else 27.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
                 color = androidx.compose.ui.graphics.Color.White.copy(alpha = lineStrength(i, lit)),
                 modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(8.dp))
                     .then(if (on) Modifier.background(look.fill.copy(alpha = 0.55f).compositeOver(look.page).copy(alpha = 0.6f)) else Modifier)
                     .clickable(role = Role.Button) { onSeek(line.ms) }.semantics { selected = on }.padding(vertical = 7.dp, horizontal = 8.dp).testTag("lyrics-line"),
             ) else Text(
-                line.text.ifEmpty { " " }, fontSize = 17.sp, lineHeight = 25.sp, color = look.text, textAlign = TextAlign.Center,
+                line.text.ifEmpty { " " }, fontSize = if (small) 14.sp else 17.sp, lineHeight = if (small) 20.sp else 25.sp, color = look.text, textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp, horizontal = 4.dp).testTag("lyrics-line"),
             )
         }

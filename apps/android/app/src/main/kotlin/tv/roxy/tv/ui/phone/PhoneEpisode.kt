@@ -137,8 +137,8 @@ fun PhoneEpisode(
     fun setFullscreen(on: Boolean) {
         activity?.requestedOrientation = if (on) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
     }
-    // Back, and the player's own arrow: to the dock, with the video playing on. With nothing
-    // to play (an error to read) there is nothing to dock, and the player closes.
+    // Back (and a swipe down): to the dock, with the video playing on. With nothing to play
+    // (an error to read) there is nothing to dock, and the player closes.
     fun leave() { if (session == null && error != null) dock.close() else dock.minimize() }
 
     // The open player follows the phone (within the system's rotation lock); docked, and
@@ -233,7 +233,10 @@ fun PhoneEpisode(
     // not at the player's next half-second refresh: until then the settings of the old
     // layout showed over the new one.
     LaunchedEffect(landscape) { session?.refreshUi() }
-    host.back = { leave() }
+    // The player's own arrow goes BACK: the player closes and the page it was opened from (the
+    // episode list) is there, with no small player left over it. (It docked, as Back does, and
+    // the owner found an arrow that does not go back weird.)
+    host.back = { dock.close() }
     host.nowPlaying = { req -> episode = req.item; expanded = false; start.moved(req.item.id) }
 
     LaunchedEffect(episodeId) {

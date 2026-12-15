@@ -147,6 +147,18 @@ class PlayerLinksTest {
         assertEquals(null, playerTitle(Item(id = "x", type = "episode", title = "Loose file"), null))
     }
 
+    /**
+     * The player's own arrow goes BACK to the page it was opened from (the owner's word: an arrow that
+     * left a small player over the episode list was weird); Back and a swipe down still dock it.
+     */
+    @Test fun thePlayersArrowGoesBackAndBackItselfDocks() {
+        val src = generateSequence(File("").absoluteFile) { it.parentFile }.map { File(it, "src/main/kotlin/tv/roxy/tv/ui/phone") }.first { it.isDirectory }
+        val page = File(src, "PhoneEpisode.kt").readText()
+        assertTrue("the arrow closes the player", "host.back = { dock.close() }" in page)
+        assertTrue("Back docks it", "BackHandler(enabled = !mini && !landscape) { leave() }" in page)
+        assertTrue("fun leave() { if (session == null && error != null) dock.close() else dock.minimize() }" in page)
+    }
+
     /** The page's link asks for the title's page; the phone's navigation answers with [openTitleUnderPlayer] and docks the player over it. */
     @Test fun theLinkIsWiredToIt() {
         val src = generateSequence(File("").absoluteFile) { it.parentFile }.map { File(it, "src/main/kotlin/tv/roxy/tv/ui/phone") }.first { it.isDirectory }
