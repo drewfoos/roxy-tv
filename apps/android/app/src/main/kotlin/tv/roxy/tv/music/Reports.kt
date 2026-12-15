@@ -19,11 +19,12 @@ private const val FOUR_MINUTES = 240_000L
 const val PLAYING_EVERY_MS = 15_000L
 
 /**
- * A play of a song counts as a listen once half of it has been heard, or four minutes
- * (docs/api/music.md). [heardMs] is time the song sounded, not where it stands: time
- * skipped over is not heard. A song whose length is not known counts at four minutes.
+ * A play of a song counts as a listen once half of it has been heard, or four minutes of
+ * a long one (docs/api/music.md). [heardMs] is time the song sounded, not where it stands:
+ * time skipped over is not heard. A song whose length is not known never counts, as on
+ * the web (`heardEnough` in apps/web/src/music/queue.ts): half of nothing is nothing.
  */
-fun listenDue(heardMs: Long, lengthMs: Long): Boolean = heardMs >= if (lengthMs > 0) minOf(lengthMs / 2, FOUR_MINUTES) else FOUR_MINUTES
+fun listenDue(heardMs: Long, lengthMs: Long): Boolean = lengthMs > 0 && heardMs >= minOf(lengthMs / 2, FOUR_MINUTES)
 
 /** A listen that was counted: the song, when it counted (Unix ms: the server knows the listen by it), and the profile that listened. */
 @Serializable
