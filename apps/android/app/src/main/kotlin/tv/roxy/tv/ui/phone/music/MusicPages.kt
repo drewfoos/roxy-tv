@@ -162,7 +162,8 @@ internal fun PageSkeleton(round: Boolean = false) {
 /** Songs as cards under a heading of their own. [lead]: what stands before a song's cover (its number on the album). */
 internal fun LazyListScope.songs(tracks: List<MusicTrack>, lead: (Int, MusicTrack) -> String? = { _, _ -> null }) {
     items(tracks.size, key = { "s" + (tracks[it].entryId ?: tracks[it].id) + ":" + it }, contentType = { "song" }) { i ->
-        TrackCard(tracks[i], lead = lead(i, tracks[i]), modifier = Modifier.padding(start = PhonePad, end = PhonePad, bottom = 8.dp))
+        val play = LocalPlaySongs.current
+        TrackCard(tracks[i], lead = lead(i, tracks[i]), modifier = Modifier.padding(start = PhonePad, end = PhonePad, bottom = 8.dp), onClick = { play(tracks, i) })
     }
 }
 
@@ -212,7 +213,8 @@ internal fun MusicAlbumBody(state: Read<AlbumDetail>, bottomInset: Dp, onBack: (
                 // Where a disc starts, on an album of several.
                 if (discs && (i == 0 || d.tracks[i - 1].disc != t.disc) && t.disc != null) item(key = "disc" + t.disc + ":" + i) { DiscLine(t.disc) }
                 item(key = "t" + t.id + ":" + i, contentType = "song") {
-                    TrackCard(t, lead = t.track?.toString() ?: (i + 1).toString(), modifier = Modifier.padding(start = PhonePad, end = PhonePad, bottom = 8.dp))
+                    val play = LocalPlaySongs.current
+                    TrackCard(t, lead = t.track?.toString() ?: (i + 1).toString(), modifier = Modifier.padding(start = PhonePad, end = PhonePad, bottom = 8.dp), onClick = { play(d.tracks, i) })
                 }
             }
         }
