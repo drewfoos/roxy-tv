@@ -152,7 +152,9 @@ class ListenLog(private val file: File, private val now: () -> Long = System::cu
     }.also { kept = it }
 
     private fun write(list: List<Listen>) {
-        // Whole or not at all (WholeFile.kt). Not written, they are still held here for as long as the app runs.
+        // Whole or not at all, and on the disk before it counts (WholeFile.kt): a listen is
+        // written a few times an hour and is somebody's history. Not written, they are
+        // still held here for as long as the app runs.
         writeWhole(file, json.encodeToString(ListSerializer(Listen.serializer()), list))
     }
 }

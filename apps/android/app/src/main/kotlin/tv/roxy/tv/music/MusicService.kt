@@ -36,6 +36,7 @@ import tv.roxy.tv.MainActivity
 import tv.roxy.tv.RoxyApp
 import okio.BufferedSource
 import java.io.IOException
+import java.util.concurrent.CancellationException
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
@@ -353,9 +354,20 @@ internal class CoverLoader(private val http: OkHttpClient) : BitmapLoader {
         }
     }
 
-    /** The service is going: nothing more is loaded, and the thread ends. */
+    /**
+     * The service is going: nothing more is loaded, and the thread ends. A cover that was
+     * asked for and has not been started is answered now, with a failure: left alone, its
+     * asker waited for an answer that nobody was going to give.
+     */
     fun close() {
-        worker.shutdownNow()
+        worker.shutdownNow().forEach { (it as? Load)?.result?.setException(CancellationException("the player's service ended")) }
+    }
+
+    /** One cover to load, with the answer its asker waits on. */
+    private class Load(val result: SettableFuture<Bitmap>, private val read: () -> Bitmap) : Runnable {
+        override fun run() {
+            runCatching(read).onSuccess { result.set(it) }.onFailure { result.setException(it) }
+        }
     }
 
     private fun decode(data: ByteArray): Bitmap {
@@ -370,7 +382,7 @@ internal class CoverLoader(private val http: OkHttpClient) : BitmapLoader {
     private fun load(read: () -> Bitmap): ListenableFuture<Bitmap> {
         val result = SettableFuture.create<Bitmap>()
         try {
-            worker.execute { runCatching(read).onSuccess { result.set(it) }.onFailure { result.setException(it) } }
+            worker.execute(Load(result, read))
         } catch (e: RejectedExecutionException) {
             // Asked after close(): an answer, not a crash in whoever asked.
             result.setException(e)

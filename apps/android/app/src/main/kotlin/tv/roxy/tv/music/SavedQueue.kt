@@ -34,11 +34,21 @@ private data class QueueOnDisk(val queue: PlayQueue = PlayQueue(), val repeat: R
  * last, a child's hour of songs was the end of a parent's album.) With nobody chosen
  * nothing is kept.
  */
-class QueueFiles(private val dir: File) {
+class QueueFiles(
+    private val dir: File,
+    /** Makes a text a file's whole content, or leaves the file as it was ([writeWhole]; [sync]: on the disk before it counts). */
+    private val write: (file: File, text: String, sync: Boolean) -> Boolean = { file, text, sync -> writeWhole(file, text, sync) },
+) {
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
 
     /** The number of each profile's queue as it is on disk, once written or read here. */
     private val written = HashMap<String, Long>()
+
+    /**
+     * The profiles whose queue could not be written down: what is on disk is the queue from
+     * before, and where the player stands now is no place in it.
+     */
+    private val unwritten = HashSet<String>()
 
     init {
         // From a build that kept one queue for the whole phone.
@@ -54,16 +64,23 @@ class QueueFiles(private val dir: File) {
     @Synchronized fun save(profileId: String?, queue: PlayQueue, repeat: Repeat, positionMs: Long) {
         if (profileId == null) return
         val number = kotlin.random.Random.nextLong()
-        // Not written: the queue from before is still the one on disk, and so is its place.
-        if (!writeWhole(queueFile(profileId), json.encodeToString(QueueOnDisk.serializer(), QueueOnDisk(queue, repeat, number)))) return
+        // Not written: the queue from before is still the one on disk, with its own place.
+        // No place is written from here on until a queue is: with the old queue's number it
+        // would be read as a place in the old queue, which is the fault the numbers are for.
+        if (!write(queueFile(profileId), json.encodeToString(QueueOnDisk.serializer(), QueueOnDisk(queue, repeat, number)), true)) {
+            unwritten += profileId
+            return
+        }
+        unwritten -= profileId
         written[profileId] = number
         savePlace(profileId, QueuePlace(queue.index, positionMs))
     }
 
     @Synchronized fun savePlace(profileId: String?, at: QueuePlace) {
-        if (profileId == null) return
+        if (profileId == null || profileId in unwritten) return
         val number = written[profileId] ?: onDisk(profileId)?.written ?: return
-        writeWhole(placeFile(profileId), json.encodeToString(QueuePlace.serializer(), at.copy(of = number)))
+        // Written every few seconds of a song and little lost: not waited for on the disk (WholeFile.kt).
+        write(placeFile(profileId), json.encodeToString(QueuePlace.serializer(), at.copy(of = number)), false)
     }
 
     private fun onDisk(profileId: String): QueueOnDisk? =
@@ -88,6 +105,7 @@ class QueueFiles(private val dir: File) {
     @Synchronized fun forget(profileId: String?) {
         if (profileId == null) return
         written.remove(profileId)
+        unwritten -= profileId
         queueFile(profileId).delete()
         placeFile(profileId).delete()
     }
@@ -95,6 +113,7 @@ class QueueFiles(private val dir: File) {
     /** Nobody is signed in any more: every profile's queue goes (the next to sign in here is someone else). */
     @Synchronized fun forgetAll() {
         written.clear()
+        unwritten.clear()
         dir.listFiles { f -> f.name.startsWith(PREFIX) }?.forEach { it.delete() }
     }
 

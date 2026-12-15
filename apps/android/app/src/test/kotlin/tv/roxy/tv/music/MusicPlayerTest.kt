@@ -113,6 +113,22 @@ class MusicPlayerTest {
         assertTrue(runCatching { late.get() }.isFailure)
     }
 
+    @Test fun aCoverAskedForAndNotLoadedWhenTheLoaderEndsIsAnsweredNotLeftWaiting() {
+        // The first load holds the loader's one thread; the second waits behind it.
+        val held = java.util.concurrent.CountDownLatch(1)
+        val started = java.util.concurrent.CountDownLatch(1)
+        val http = okhttp3.OkHttpClient.Builder().addInterceptor { started.countDown(); held.await(); throw java.io.IOException("no cover") }.build()
+        val covers = CoverLoader(http)
+        val first = covers.loadBitmap(android.net.Uri.parse("http://roxy.invalid/a"))
+        assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        val second = covers.loadBitmap(android.net.Uri.parse("http://roxy.invalid/b"))
+        covers.close()
+        assertTrue("its asker waited for an answer nobody was going to give", second.isDone)
+        assertTrue(runCatching { second.get() }.isFailure)
+        held.countDown()
+        assertTrue("and the one that was being loaded ends too", runCatching { first.get(5, java.util.concurrent.TimeUnit.SECONDS) }.isFailure)
+    }
+
     @Test fun aSongsLengthIsThePlayersOwnOnceItKnowsItElseTheLibrarys() {
         assertEquals(201_000L, MusicService.songLength(201_000, 200_000))
         assertEquals("the player does not know yet", 200_000L, MusicService.songLength(androidx.media3.common.C.TIME_UNSET, 200_000))
