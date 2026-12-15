@@ -94,6 +94,7 @@ fun queueEntries(key: Long, queue: () -> PlayQueue, hands: PlayerHands): List<Sh
 fun QueuePage(queue: PlayQueue, now: NowPlaying, hands: PlayerHands, onClose: () -> Unit) {
     val look = LocalMusicLook.current
     val sheet = LocalSheet.current
+    val menus = LocalMenus.current
     val latest by rememberUpdatedState(queue)
     // Opened on the song that plays, not at the top of a long queue.
     val list = rememberLazyListState(initialFirstVisibleItemIndex = (queue.index - 2).coerceAtLeast(0))
@@ -155,7 +156,8 @@ fun QueuePage(queue: PlayQueue, now: NowPlaying, hands: PlayerHands, onClose: ()
                     )
                     Box(
                         modifier = Modifier.size(44.dp).clip(CircleShape)
-                            .clickable(role = Role.Button) { sheet.show(SheetAsk(e.track.title, e.track.artist, queueEntries(e.key, { latest }, hands))) }
+                            // The song's menu, with the queue's own entries at its end.
+                            .clickable(role = Role.Button) { queueEntries(e.key, { latest }, hands).let { own -> sheet.show(menus?.song(e.track, own) ?: SheetAsk(e.track.title, e.track.artist, own)) } }
                             .semantics { contentDescription = "More for " + e.track.title }.testTag("queue-more"),
                         contentAlignment = Alignment.Center,
                     ) { Icon(Icons.Filled.MoreVert, contentDescription = null, tint = look.soft, modifier = Modifier.size(22.dp)) }

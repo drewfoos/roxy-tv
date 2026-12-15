@@ -1,0 +1,338 @@
+package tv.roxy.tv.ui.phone.music
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import tv.roxy.tv.api.MusicActions
+import tv.roxy.tv.api.MusicPlaylist
+import tv.roxy.tv.api.MusicTrack
+import tv.roxy.tv.api.RadioOf
+import tv.roxy.tv.music.PlayedFrom
+
+/*
+ * The menus of the music's side: a song's, and that of a thing made of songs (an album, an
+ * artist, a playlist). What they offer, in what order, and what each says when it is done
+ * are the web's (apps/web/src/music/Menus.tsx). Not carried over: "Copy link" and
+ * "Download", which are a browser's.
+ */
+
+// ---- a word said in passing
+
+/** How long a word of the music's side stays up. */
+const val TOAST_SHOWN_MS = 2_600L
+
+/** What the music's side says in passing ("Added to the queue"): one thing at a time, the newer in the older's place. */
+class ToastHost {
+    /** What is said now, with a count that tells one saying from the next of the same words. */
+    var said by mutableStateOf<Pair<Int, String>?>(null)
+        private set
+    private var count = 0
+
+    fun show(text: String) {
+        said = ++count to text
+    }
+
+    /** The saying numbered [n] has had its time: it goes, unless another took its place. */
+    fun gone(n: Int) {
+        if (said?.first == n) said = null
+    }
+}
+
+val LocalToast = staticCompositionLocalOf { ToastHost() }
+
+/** Draws what [host] says, above the bars at the screen's foot ([bottomInset]), for [TOAST_SHOWN_MS]. */
+@Composable
+fun ToastLayer(host: ToastHost, bottomInset: Dp, modifier: Modifier = Modifier) {
+    val said = host.said ?: return
+    val look = LocalMusicLook.current
+    LaunchedEffect(said.first) {
+        delay(TOAST_SHOWN_MS)
+        host.gone(said.first)
+    }
+    Box(modifier = modifier.fillMaxSize().padding(bottom = bottomInset + 14.dp, start = 24.dp, end = 24.dp), contentAlignment = Alignment.BottomCenter) {
+        Text(
+            said.second, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = look.onAccent,
+            modifier = Modifier.clip(CircleShape).background(look.accent).padding(horizontal = 18.dp, vertical = 10.dp).testTag("music-toast"),
+        )
+    }
+}
+
+// ---- asking for a name
+
+/** A name is at most this long (docs/api/music.md, "Playlists"). */
+const val NAME_MOST = 120
+
+/** A name as it is sent: without the blanks around it; null when nothing is left to send. */
+fun nameToSend(typed: String): String? = typed.trim().take(NAME_MOST).takeIf { it.isNotEmpty() }
+
+/** A name to ask for: for what ([title]), the button's word ([action]), what stands there to begin with, and what is done with the name. */
+class NameAsk(val title: String, val action: String, val initial: String = "", val submit: suspend (String) -> Unit)
+
+class NameHost {
+    var ask by mutableStateOf<NameAsk?>(null)
+        private set
+
+    fun show(ask: NameAsk) {
+        this.ask = ask
+    }
+
+    fun close() {
+        ask = null
+    }
+}
+
+val LocalNames = staticCompositionLocalOf { NameHost() }
+
+/**
+ * Asks for the name [host] wants: a field, Cancel and the action. The action is there
+ * once a name is typed (blanks alone are none). What the server refuses is said in its own
+ * words, under the field, and the window stays; done, it closes.
+ */
+@Composable
+fun NameLayer(host: NameHost, scope: CoroutineScope, modifier: Modifier = Modifier) {
+    val ask = host.ask ?: return
+    val look = LocalMusicLook.current
+    var typed by remember(ask) { mutableStateOf(ask.initial) }
+    var refused by remember(ask) { mutableStateOf<String?>(null) }
+    var busy by remember(ask) { mutableStateOf(false) }
+    val name = nameToSend(typed)
+    val send = {
+        if (name != null && !busy) {
+            busy = true
+            refused = null
+            scope.launch {
+                try {
+                    ask.submit(name)
+                    if (host.ask === ask) host.close()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    refused = e.message?.takeIf { it.isNotBlank() } ?: "That did not work."
+                } finally {
+                    busy = false
+                }
+            }
+        }
+    }
+    androidx.activity.compose.BackHandler { host.close() }
+    Box(modifier = modifier.fillMaxSize().testTag("music-name"), contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier.fillMaxSize().background(look.page.copy(alpha = 0.72f))
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { host.close() }.semantics { contentDescription = "Cancel" },
+        )
+        Column(
+            modifier = Modifier.padding(horizontal = 28.dp).imePadding().navigationBarsPadding().fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(look.card)
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}.padding(20.dp),
+        ) {
+            Text(ask.title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = look.text)
+            TextField(
+                value = typed, onValueChange = { typed = it.take(NAME_MOST); refused = null }, singleLine = true,
+                placeholder = { Text("Name", color = look.soft) },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { send() }),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = look.pill, unfocusedContainerColor = look.pill, focusedTextColor = look.text, unfocusedTextColor = look.text,
+                    cursorColor = look.accent, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+                ),
+                modifier = Modifier.fillMaxWidth().padding(top = 14.dp).clip(RoundedCornerShape(14.dp)).testTag("name-field"),
+            )
+            if (refused != null) Text(refused.orEmpty(), fontSize = 13.sp, lineHeight = 17.sp, color = look.accent, modifier = Modifier.padding(top = 10.dp).testTag("name-refused"))
+            Row(modifier = Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Cancel", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = look.soft,
+                    modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { host.close() }.padding(horizontal = 16.dp, vertical = 10.dp).testTag("name-cancel"),
+                )
+                val can = name != null && !busy
+                Text(
+                    ask.action, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (can) look.onAccent else look.soft,
+                    modifier = Modifier.padding(start = 6.dp).clip(CircleShape).background(if (can) look.accent else look.pill)
+                        .clickable(enabled = can, role = Role.Button) { send() }.semantics { if (!can) disabled() }.padding(horizontal = 18.dp, vertical = 10.dp).testTag("name-action"),
+                )
+            }
+        }
+    }
+}
+
+// ---- the menus
+
+/** Where a menu's "Go to" leads. Set by the phone's shell (it puts the player away and opens the page on the music's side). */
+class MusicGo(val album: (id: String) -> Unit = {}, val artist: (id: String) -> Unit = {})
+
+private fun songs(n: Int) = plural(n, "song")
+
+/**
+ * The menus of the music's side and what their entries do. One is made by the phone's
+ * shell with the player's hands, the sheet the menus rise in, the window that asks for a
+ * name, the words said in passing, the ways to a page, and the server.
+ */
+class MusicMenus(
+    private val hands: PlayerHands, val sheet: SheetHost, private val names: NameHost, private val toast: ToastHost,
+    private val go: MusicGo, private val server: MusicActions, private val scope: CoroutineScope,
+) {
+    /** Reads the songs and does [what] with them, saying [said] of it; a failed read is said instead, and nothing done. */
+    private fun with(tracks: suspend () -> List<MusicTrack>, said: ((Int) -> String)? = null, what: (List<MusicTrack>) -> Unit) {
+        scope.launch {
+            val t = try {
+                tracks()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                toast.show("That could not be read from the server")
+                return@launch
+            }
+            if (t.isEmpty()) return@launch
+            what(t)
+            said?.let { toast.show(it(t.size)) }
+        }
+    }
+
+    /**
+     * A radio: songs that go with this one (or this artist, this album), picked by the
+     * server and played from the first. It takes the queue's place, as Play does; an empty
+     * one, or one that could not be made, leaves the queue as it is.
+     */
+    private fun radio(of: RadioOf) {
+        scope.launch {
+            val r = try {
+                server.radio(of)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                toast.show("The radio could not be made")
+                return@launch
+            }
+            if (r.isEmpty()) return@launch
+            hands.play(r, 0, null)
+            toast.show("Radio started: " + songs(r.size))
+        }
+    }
+
+    /** The playlists to add [tracks] to: "New playlist" first, then the profile's, the one changed last first, each with what it holds. */
+    private fun pickPlaylist(tracks: suspend () -> List<MusicTrack>) {
+        scope.launch {
+            val lists = try {
+                server.playlists()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                toast.show("That could not be read from the server")
+                return@launch
+            }
+            sheet.show(
+                SheetAsk(
+                    "Add to playlist", null,
+                    listOf(SheetEntry("New playlist") { newPlaylist(tracks) }) + lists.map { list -> SheetEntry(list.name, detail = songs(list.trackCount)) { addTo(list, tracks) } },
+                ),
+            )
+        }
+    }
+
+    /** The songs go to the end of [list]; one that is in it already is added again, unasked (as the web does). */
+    private fun addTo(list: MusicPlaylist, tracks: suspend () -> List<MusicTrack>) {
+        scope.launch {
+            try {
+                val t = tracks()
+                if (t.isEmpty()) return@launch
+                server.addToPlaylist(list.id, t.map { it.id })
+                toast.show("Added " + songs(t.size) + " to " + list.name)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                toast.show("Could not add to " + list.name)
+            }
+        }
+    }
+
+    /** Asks for a name and makes the playlist with the songs in it, in one go. */
+    private fun newPlaylist(tracks: suspend () -> List<MusicTrack>) {
+        names.show(
+            NameAsk("New playlist", "Create") { name ->
+                val t = tracks()
+                val made = server.createPlaylist(name, t.map { it.id })
+                toast.show(if (t.isNotEmpty()) "Added " + songs(t.size) + " to " + made.name else "Made " + made.name)
+            },
+        )
+    }
+
+    /**
+     * A song's menu: Play next, Add to queue, Add to playlist…, Start radio, Go to artist
+     * (the main one), Go to album (a song that has one), then the place's own ([extra]: a
+     * queue row's, a playlist row's).
+     */
+    fun song(track: MusicTrack, extra: List<SheetEntry> = emptyList()): SheetAsk = SheetAsk(
+        track.title, track.artist,
+        buildList {
+            add(SheetEntry("Play next") { hands.playNext(listOf(track)); toast.show("Playing next") })
+            add(SheetEntry("Add to queue") { hands.playLast(listOf(track)); toast.show("Added to the queue") })
+            add(SheetEntry("Add to playlist…") { pickPlaylist { listOf(track) } })
+            add(SheetEntry("Start radio") { radio(RadioOf("track", track.id)) })
+            if (track.artistId.isNotEmpty()) add(SheetEntry("Go to artist") { go.artist(track.artistId) })
+            track.albumId?.takeIf { it.isNotEmpty() }?.let { id -> add(SheetEntry("Go to album") { go.album(id) }) }
+            addAll(extra)
+        },
+    )
+
+    /**
+     * The menu of a thing made of songs. [tracks] reads them when an entry is chosen (a
+     * tile has not got them). [from]: what it is; a radio can be made of an album and of
+     * an artist, not of a playlist. [play]: offer Play and Shuffle too (a tile has no
+     * button of its own for them; a page has).
+     */
+    fun songsOf(title: String, subtitle: String?, from: PlayedFrom?, play: Boolean, extra: List<SheetEntry> = emptyList(), tracks: suspend () -> List<MusicTrack>): SheetAsk = SheetAsk(
+        title, subtitle,
+        buildList {
+            if (play) {
+                add(SheetEntry("Play") { with(tracks) { hands.play(it, 0, from) } })
+                add(SheetEntry("Shuffle") { with(tracks) { hands.shuffle(it, from) } })
+            }
+            add(SheetEntry("Play next") { with(tracks, { n -> if (n == 1) "Playing next" else songs(n) + " playing next" }) { hands.playNext(it) } })
+            add(SheetEntry("Add to queue") { with(tracks, { n -> if (n == 1) "Added to the queue" else songs(n) + " added to the queue" }) { hands.playLast(it) } })
+            add(SheetEntry("Add to playlist…") { pickPlaylist(tracks) })
+            if (from != null && (from.kind == "album" || from.kind == "artist")) add(SheetEntry("Start radio") { radio(RadioOf(from.kind, from.id)) })
+            addAll(extra)
+        },
+    )
+}
+
+/** The menus, for any page of the music's side. A page drawn on its own (a test, a drawing) has none, and draws no three dots. */
+val LocalMenus = staticCompositionLocalOf<MusicMenus?> { null }

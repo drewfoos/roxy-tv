@@ -186,7 +186,9 @@ private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, o
     Column(modifier = Modifier.fillMaxSize().background(look.page).statusBarsPadding().navigationBarsPadding().padding(horizontal = PhonePad).testTag("now-playing"), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(modifier = Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             RoundButton(Icons.Filled.KeyboardArrowDown, "Put the player away", 44.dp, tag = "now-playing-close", onClick = onClose)
-            Text("${now.index + 1} of ${now.count}", fontSize = 13.sp, color = look.soft, textAlign = TextAlign.Center, modifier = Modifier.weight(1f).padding(end = 44.dp))
+            val menus = LocalMenus.current
+            Text("${now.index + 1} of ${now.count}", fontSize = 13.sp, color = look.soft, textAlign = TextAlign.Center, modifier = Modifier.weight(1f).padding(end = if (menus == null) 44.dp else 0.dp))
+            if (menus != null) MoreButton("More for this song", size = 44.dp, tag = "now-playing-more") { menus.sheet.show(menus.song(track)) }
         }
         Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             androidx.compose.foundation.layout.BoxWithConstraints {

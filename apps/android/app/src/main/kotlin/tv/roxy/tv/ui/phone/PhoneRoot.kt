@@ -3,6 +3,7 @@ package tv.roxy.tv.ui.phone
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
+import kotlinx.coroutines.flow.first
 import tv.roxy.tv.api.Item
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.ExitTransition
@@ -210,7 +211,26 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
             jump = music::jump, move = music::move, remove = music::removeAt, clear = music::stop, setShuffle = music::shuffle, cycleRepeat = music::cycleRepeat,
         )
     }
-    LaunchedEffect(dock.isOpen) { if (dock.isOpen) { music.pause(); playerOpen = false; sheet.close() } }
+    // The menus of the music's side (music/Menus.kt): what they say in passing, the window
+    // that asks for a name, and where "Go to" leads: the player is put away and the page
+    // opens on the music's side, once that side's pages are there.
+    val toast = remember { tv.roxy.tv.ui.phone.music.ToastHost() }
+    val names = remember { tv.roxy.tv.ui.phone.music.NameHost() }
+    var musicGoTo by remember { mutableStateOf<Any?>(null) }
+    val menus = remember(music) {
+        val go = tv.roxy.tv.ui.phone.music.MusicGo(album = { musicGoTo = Route.MusicAlbum(it) }, artist = { musicGoTo = Route.MusicArtist(it) })
+        tv.roxy.tv.ui.phone.music.MusicMenus(hands, sheet, names, toast, go, app.api.music, scope)
+    }
+    LaunchedEffect(musicGoTo) {
+        val to = musicGoTo ?: return@LaunchedEffect
+        playerOpen = false
+        goToSide(Side.Music)
+        val pages = navs.getValue(Side.Music)
+        pages.currentBackStackEntryFlow.first()
+        pages.navigate(to) { launchSingleTop = true }
+        musicGoTo = null
+    }
+    LaunchedEffect(dock.isOpen) { if (dock.isOpen) { music.pause(); playerOpen = false; sheet.close(); names.close() } }
     LaunchedEffect(nowPlaying.playing) { if (nowPlaying.playing && dock.isOpen) dock.close() }
     LaunchedEffect(nowPlaying.active) { if (!nowPlaying.active) playerOpen = false }
     // The offline strip sits on the bottom bar, and so does the music's bar: the tab pages end above them.
@@ -258,7 +278,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     }
 
     PhoneTheme {
-        androidx.compose.runtime.CompositionLocalProvider(LocalOfflineNav provides offlineNav, LocalSideSwitch provides sideSwitch, tv.roxy.tv.ui.phone.music.LocalPlayer provides hands, tv.roxy.tv.ui.phone.music.LocalNowPlaying provides nowPlaying, tv.roxy.tv.ui.phone.music.LocalSheet provides sheet, tv.roxy.tv.ui.phone.music.LocalHearts provides app.hearts) {
+        androidx.compose.runtime.CompositionLocalProvider(LocalOfflineNav provides offlineNav, LocalSideSwitch provides sideSwitch, tv.roxy.tv.ui.phone.music.LocalPlayer provides hands, tv.roxy.tv.ui.phone.music.LocalNowPlaying provides nowPlaying, tv.roxy.tv.ui.phone.music.LocalSheet provides sheet, tv.roxy.tv.ui.phone.music.LocalHearts provides app.hearts, tv.roxy.tv.ui.phone.music.LocalMenus provides menus, tv.roxy.tv.ui.phone.music.LocalToast provides toast, tv.roxy.tv.ui.phone.music.LocalNames provides names) {
         Box(modifier = Modifier.fillMaxSize().background(RoxyColors.background)) {
             // The pages of the side the app is on. Every page there is can be reached on either
             // side (Account leads to the server's settings, a docked video to its title's page),
@@ -583,7 +603,11 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                 val queue by music.queue.collectAsStateWithLifecycle()
                 tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.NowPlayingPage(nowPlaying, hands, note = musicNote, queue = queue, onClose = { playerOpen = false }) }
             }
-            tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.SheetLayer(sheet) }
+            tv.roxy.tv.ui.phone.music.MusicColors {
+                tv.roxy.tv.ui.phone.music.SheetLayer(sheet)
+                tv.roxy.tv.ui.phone.music.NameLayer(names, scope)
+                tv.roxy.tv.ui.phone.music.ToastLayer(toast, bottomInset)
+            }
             // The player, over everything: open it covers the pages and the bar; docked it is
             // a small picture above the bar, and the rest of the screen is the app's.
             dock.request?.let { r ->

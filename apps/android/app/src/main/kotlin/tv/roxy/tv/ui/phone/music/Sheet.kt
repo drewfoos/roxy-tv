@@ -36,8 +36,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** One thing a sheet offers. [danger]: it takes something away (drawn apart from the rest). */
-class SheetEntry(val label: String, val icon: ImageVector? = null, val danger: Boolean = false, val onSelect: () -> Unit)
+/** One thing a sheet offers. [danger]: it takes something away (drawn apart from the rest). [detail]: a word beside its name (how many songs a playlist holds). */
+class SheetEntry(val label: String, val icon: ImageVector? = null, val danger: Boolean = false, val detail: String? = null, val onSelect: () -> Unit)
 
 /** What a sheet is asked to show: what it is about, and what can be done with that. */
 class SheetAsk(val title: String, val subtitle: String? = null, val entries: List<SheetEntry>)
@@ -98,7 +98,8 @@ fun SheetLayer(host: SheetHost, modifier: Modifier = Modifier) {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (e.icon != null) Icon(e.icon, contentDescription = null, tint = if (e.danger) look.accent else look.soft, modifier = Modifier.padding(end = 16.dp).size(22.dp))
-                        Text(e.label, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = if (e.danger) look.accent else look.text)
+                        Text(e.label, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = if (e.danger) look.accent else look.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        if (e.detail != null) Text(e.detail, fontSize = 13.sp, color = look.soft, modifier = Modifier.padding(start = 12.dp))
                     }
                 }
             }
