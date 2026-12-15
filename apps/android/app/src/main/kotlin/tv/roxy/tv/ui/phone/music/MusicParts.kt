@@ -57,6 +57,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -222,6 +223,13 @@ val QuickTileHeight = 56.dp
 val SongRowHeight = 78.dp
 val SongRowGap = 4.dp
 
+/** How far a song row's figures stand over its middle, and its heart's middle under it: the two are one group, 4 dp apart. */
+val HEART_GROUP_UP = (-11).dp
+val HEART_GROUP_DOWN = 10.dp
+
+/** What opens the music's search from a tab's head (the picture at its right); null where there is no such tab to go to (a drawing, a test). */
+val LocalMusicSearch = androidx.compose.runtime.staticCompositionLocalOf<(() -> Unit)?> { null }
+
 /** How wide what is pressed is, for the small things at a song row's end (its heart, its menu): a thumb's width. */
 val SongRowTouch = 44.dp
 
@@ -276,20 +284,22 @@ fun TrackCard(
             val third = albumLine(track)
             if (third.isNotEmpty()) Text(third, fontSize = MusicType.small, lineHeight = 15.sp, color = soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Column(horizontalAlignment = Alignment.End) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = if (heart) 4.dp else 0.dp)) {
+        // How long it is, and its heart right under that: one small group in the row's middle, as the reference's row has
+        // it. (The heart is pressed on a thumb's width all the same: its place reaches up behind the figures.)
+        Box(modifier = Modifier.fillMaxHeight().widthIn(min = if (heart) SongRowTouch else 0.dp), contentAlignment = Alignment.Center) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.offset(y = if (heart) HEART_GROUP_UP else 0.dp).testTag("song-length")) {
                 // Its copy is on the phone: it plays with the server away too.
                 if (track.id in LocalKeptIds.current) Icon(Icons.Filled.DownloadDone, contentDescription = "On this phone", tint = soft, modifier = Modifier.padding(end = 4.dp).size(13.dp).testTag("song-kept"))
-                Text(clock(track.measuredMs ?: track.durationMs), fontSize = MusicType.small, fontWeight = FontWeight.Medium, color = soft)
+                Text(clock(track.measuredMs ?: track.durationMs), fontSize = MusicType.small, lineHeight = 14.sp, fontWeight = FontWeight.Medium, color = soft)
             }
-            if (heart) HeartButton("track", track.id, track.favorite, track.title, size = SongRowTouch, glyph = 20.dp)
+            if (heart) HeartButton("track", track.id, track.favorite, track.title, modifier = Modifier.offset(y = HEART_GROUP_DOWN), size = SongRowTouch, glyph = 20.dp)
         }
         // Its menu: the three dots are small, but what is pressed is a strip the whole height of the row at its end, as the
         // reference's row has (a 30 dp disc there was hard to hit with a thumb).
         if (onMore != null) Box(
             modifier = Modifier.fillMaxHeight().width(SongRowTouch).clickable(role = Role.Button, onClick = onMore).semantics { contentDescription = "More for " + track.title }.testTag("song-more"),
             contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Filled.MoreVert, contentDescription = null, tint = soft, modifier = Modifier.size(20.dp)) }
+        ) { Icon(MusicIcons.More, contentDescription = null, tint = soft, modifier = Modifier.size(20.dp)) }
         else Spacer(Modifier.width(12.dp))
     }
 }
@@ -367,9 +377,10 @@ fun MusicChip(text: String, selected: Boolean, modifier: Modifier = Modifier, on
     val look = LocalMusicLook.current
     val on by animateFloatAsState(if (selected) 1f else 0f, tween(200), label = "chip")
     Box(
-        modifier = modifier.height(34.dp).clip(MusicShape.chip).background(look.accent.copy(alpha = 0.18f * on))
-            .border(1.5.dp, look.accent.copy(alpha = 0.30f + 0.40f * on), MusicShape.chip)
-            .clickable(role = Role.Tab, onClick = onClick).semantics { this.selected = selected }.padding(horizontal = 12.dp),
+        // A small, light chip, as the reference's are: a hairline about it, and a breath of the colour in the one that is on.
+        modifier = modifier.height(30.dp).clip(MusicShape.chip).background(look.accent.copy(alpha = 0.18f * on))
+            .border(1.dp, look.accent.copy(alpha = 0.22f + 0.38f * on), MusicShape.chip)
+            .clickable(role = Role.Tab, onClick = onClick).semantics { this.selected = selected }.padding(horizontal = 9.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(text, fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = if (selected) look.text else look.mid, maxLines = 1)

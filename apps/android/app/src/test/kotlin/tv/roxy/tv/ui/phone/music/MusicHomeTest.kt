@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
+import androidx.compose.ui.test.onNodeWithTag
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -67,10 +68,10 @@ class MusicHomeTest {
 
     @Test fun theCountsAndTheRowsFollow() {
         show(MusicHomeState.Ready(full))
-        assertEquals("the page says what it is", 1, texts("Music"))
+        assertEquals("the page begins with the app's name, and the side's is not said beside the hat", listOf(1, 0), listOf(texts("Roxy"), texts("Music")))
         // No line of what the library holds under the name: the owner did not want figures at the head of the page.
         assertEquals(0, compose.onAllNodes(androidx.compose.ui.test.hasText("816 song", substring = true)).fetchSemanticsNodes().size)
-        val name = compose.onNodeWithText("Music").getUnclippedBoundsInRoot()
+        val name = compose.onNodeWithText("Roxy").getUnclippedBoundsInRoot()
         val first = compose.onNodeWithText("Jump back in").getUnclippedBoundsInRoot()
         assertTrue("the name, then the first row", name.bottom <= first.top)
         for (row in listOf("Recently added", "Your playlists", "Explore your albums", "Top artists", "Most played")) assertEquals(row, 1, texts(row))
@@ -122,5 +123,75 @@ class MusicHomeTest {
     @Test fun whileTheServerReadsItsFolderThePageSaysThat() {
         show(MusicHomeState.Ready(MusicHomeData(MusicHome(scanning = true))))
         assertEquals(1, texts("Reading your music…"))
+    }
+
+    @Test fun homeBeginsWithTheAppsNameAndTheWaysToTheFiguresAndToWhatItShows() {
+        val went = ArrayList<MusicPlace>()
+        var asked = 0
+        var searched = 0
+        val with = androidx.compose.runtime.mutableStateOf(false)
+        compose.setContent {
+            PhoneTheme {
+                androidx.compose.runtime.CompositionLocalProvider(LocalMusicGoTo provides if (with.value) ({ p: MusicPlace -> went += p; Unit }) else null, LocalMusicSearch provides if (with.value) ({ searched++; Unit }) else null) {
+                    MusicHomeBody(MusicHomeState.Ready(full), bottomInset = 0.dp, onConfigure = if (with.value) ({ asked++ }) else null)
+                }
+            }
+        }
+        // Drawn with nowhere to go: the name alone, and no head has an arrow.
+        assertEquals(1, texts("Roxy"))
+        compose.onAllNodes(hasTestTag("home-stats")).assertCountEquals(0)
+        compose.onAllNodes(hasTestTag("home-configure")).assertCountEquals(0)
+        compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("See all")).assertCountEquals(0)
+        compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("Search")).assertCountEquals(0)
+        with.value = true
+        compose.waitForIdle()
+        compose.onNodeWithTag("home-stats").performClick()
+        compose.onNodeWithTag("home-configure").performClick()
+        compose.onNode(androidx.compose.ui.test.hasContentDescription("Search")).performClick()
+        assertEquals(listOf<Any>(listOf(MusicPlace.Stats), 1, 1), listOf(went.toList(), asked, searched))
+        // A head's arrow leads to the whole of what its row shows a little of.
+        went.clear()
+        val arrows = compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("See all"))
+        arrows.assertCountEquals(6)
+        for (i in 0 until 6) arrows[i].performClick()
+        assertEquals(listOf(MusicPlace.History, MusicPlace.MostPlayed, MusicPlace.Added, MusicPlace.Albums, MusicPlace.Artists, MusicPlace.Playlists), went)
+    }
+
+    @Test fun theNameIsThereBeforeThePageIsRead() {
+        show(MusicHomeState.Loading)
+        assertEquals(1, texts("Roxy"))
+    }
+
+    @Test fun aSectionLeftOutIsNotThereAndTheLastOneShownStays() {
+        compose.setContent { PhoneTheme { MusicHomeBody(MusicHomeState.Ready(full), bottomInset = 0.dp, hidden = setOf("most", "explore")) } }
+        assertEquals(listOf(1, 0, 1, 0, 1, 1), listOf("Jump back in", "Most played", "Recently added", "Explore your albums", "Top artists", "Your playlists").map { texts(it) })
+        // The rule of a press on a section's name.
+        assertEquals(setOf("most"), homeToggle(emptySet(), "most"))
+        assertEquals(emptySet<String>(), homeToggle(setOf("most"), "most"))
+        val allButOne = HOME_SECTIONS.map { it.key }.toSet() - "quick"
+        assertEquals("the last one shown stays: a Home with nothing on it is nobody's choice", allButOne, homeToggle(allButOne, "quick"))
+        // The choosing: each section with how it stands; a press turns it and asks again.
+        var set: Set<String>? = null
+        var again: Set<String>? = null
+        val ask = homeSectionsAsk(setOf("most"), set = { set = it }, again = { again = it })
+        assertEquals(HOME_SECTIONS.map { it.name }, ask.entries.map { it.label })
+        assertEquals(listOf("Shown", "Shown", "Hidden"), ask.entries.take(3).map { it.detail })
+        ask.entries.first { it.label == "Top artists" }.onSelect()
+        assertEquals(setOf("most", "artists"), set)
+        assertEquals("asked again with the new choice, so several can be turned in one go", setOf("most", "artists"), again)
+    }
+
+    @Test @Config(qualifiers = "w1300dp-h915dp-land-xxhdpi") fun whatWasHeardLastSaysHowLongAgo() {
+        val now = java.time.Instant.parse("2026-12-15T12:00:00Z").toEpochMilli()
+        val heard = full.copy(home = full.home.copy(recentlyPlayed = listOf(
+            track(1, "Blue Hour").copy(lastPlayedAt = "2026-12-15T11:38:00Z"), track(2, "Glasshouse").copy(lastPlayedAt = "2026-12-15T07:10:00.5Z"), track(3, "Lanterns").copy(lastPlayedAt = "2026-12-12T12:00:00Z"),
+        )))
+        compose.setContent { PhoneTheme { MusicHomeBody(MusicHomeState.Ready(heard), bottomInset = 0.dp, nowMs = now) } }
+        assertEquals(listOf(1, 1, 1), listOf("22 min", "4 h", "3 d").map { texts(it) })
+        // The words by themselves.
+        assertEquals(listOf("now", "59 min", "1 h", "23 h", "1 d", "29 d", null, null, null, null), listOf(
+            "2026-12-15T11:59:40Z", "2026-12-15T11:01:00Z", "2026-12-15T11:00:00Z", "2026-12-14T12:30:00Z", "2026-12-14T12:00:00Z", "2026-11-16T11:00:00Z",
+            "2026-11-10T12:00:00Z", "2026-12-15T12:05:00Z", "not a time", null,
+        ).map { ago(it, now) })
     }
 }

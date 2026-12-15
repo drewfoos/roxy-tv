@@ -176,6 +176,8 @@ object MusicType {
     val page = 23.sp
     /** What plays, on its page. */
     val playing = 17.sp
+    /** The app's own name at the head of Home (the reference writes its own at 32 and draws it at 0.85). */
+    val brand = 27.sp
 }
 
 /** The music side's colours for [content], made from [seed] (see [MusicLook]); a change of colour is a quick fade, not a jump. */

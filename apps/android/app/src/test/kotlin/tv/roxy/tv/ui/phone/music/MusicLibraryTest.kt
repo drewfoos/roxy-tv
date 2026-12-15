@@ -18,6 +18,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -151,7 +152,11 @@ class MusicLibraryTest {
 
     @Test fun theSongsAreCardsUnderTheirOrderAndTheirCount() {
         library(LibrarySection.Songs)
-        assertEquals("the page's name", 1, texts("Library"))
+        // The head is the choice of lists, where a name would stand (the bottom bar says "Library"); the list begins right under it.
+        assertEquals(0, texts("Library"))
+        val chips = compose.onNodeWithTag("library-Songs").getUnclippedBoundsInRoot()
+        val bar = compose.onNodeWithTag("list-count", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue("the chips stand in the head's row, over the list's bar", chips.bottom <= bar.top && chips.top.value < 60f)
         assertEquals(1, texts("2 songs"))
         assertEquals("sorted by title, to begin with", 1, texts("Title"))
         assertEquals(listOf(1, 1, 1), listOf("Blue Hour", "Mara Voss", "Glasshouse").map { texts(it) })

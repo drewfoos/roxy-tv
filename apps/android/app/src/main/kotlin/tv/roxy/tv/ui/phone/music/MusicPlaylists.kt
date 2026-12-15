@@ -28,6 +28,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.graphics.Brush
 import tv.roxy.tv.ui.components.RoxyImage
+import androidx.compose.foundation.border
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.automirrored.outlined.TrendingUp
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,7 +68,7 @@ import tv.roxy.tv.ui.phone.TabHeader
 /* The music side's Playlists tab, a playlist's page, and the liked songs. All of it is the profile's own. */
 
 /** What the Playlists tab shows: how many songs the profile likes, and its playlists. */
-data class PlaylistsData(val liked: Int, val playlists: List<MusicPlaylist>)
+data class PlaylistsData(val liked: Int, val playlists: List<MusicPlaylist>, /** How many songs the profile has listened to. */ val played: Int = 0)
 
 /**
  * The profile's playlists, with its liked songs at the top as the list they are. Playlists
@@ -76,7 +80,10 @@ fun MusicPlaylistsPage(bottomInset: Dp, onOpenPlaylist: (MusicPlaylist) -> Unit,
     val vm: ReadViewModel<PlaylistsData> = viewModel(key = "music-playlists") {
         ReadViewModel("your playlists") {
             // How many are liked is the total of a list asked for with no rows to speak of.
-            PlaylistsData(liked = app.api.music.tracks(TracksQuery(favorite = true, limit = 1)).total, playlists = app.api.music.playlists())
+            PlaylistsData(
+                liked = app.api.music.tracks(TracksQuery(favorite = true, limit = 1)).total, playlists = app.api.music.playlists(),
+                played = runCatching { app.api.music.tracks(TracksQuery(played = true, limit = 1)).total }.getOrDefault(0),
+            )
         }
     }
     val state by vm.state.collectAsStateWithLifecycle()
@@ -103,7 +110,7 @@ internal fun MusicPlaylistsBody(state: Read<PlaylistsData>, bottomInset: Dp, onR
     val menus = LocalMenus.current
     MusicPage {
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-            TabHeader("Playlists", cast = false)
+            TabHeader("Playlists", onSearch = LocalMusicSearch.current, cast = false)
             when (state) {
                 Read.Loading -> Column(modifier = Modifier.fillMaxSize().padding(horizontal = PhonePad).testTag("music-page-loading"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     repeat(6) { Bone(Modifier.fillMaxWidth().height(72.dp), shape = MusicShape.card) }
@@ -113,16 +120,37 @@ internal fun MusicPlaylistsBody(state: Read<PlaylistsData>, bottomInset: Dp, onR
                     LoadError(state.message, onRetry = onRetry)
                 }
                 is Read.Ready -> LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-playlists"), contentPadding = PaddingValues(start = PhonePad, end = PhonePad, bottom = bottomInset + 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // At the tab's head, the reference's block of small cards, two across: the lists that
-                    // are always there (the liked songs, what is on the phone) and the way to a new one.
+                    // As the reference's tab begins: a bar that says how many lists there are, with the way to a new one at
+                    // its end; then the lists that are always there, two across, each with a picture in a colour of its
+                    // own and how many songs it holds at its end.
                     item(key = "block") {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(bottom = 6.dp)) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                BlockCard("Liked songs", plural(state.value.liked, "song"), Icons.Filled.Favorite, androidx.compose.ui.graphics.Color(0xFFE5484D), Modifier.weight(1f).testTag("playlist-liked"), onClick = onOpenLiked)
-                                if (menus != null) BlockCard("New playlist", null, Icons.Filled.Add, androidx.compose.ui.graphics.Color(0xFF46A758), Modifier.weight(1f).testTag("playlist-new")) { menus.newPlaylist(changed = onRetry) }
-                                else androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                        val go = LocalMusicGoTo.current
+                        val openKept = LocalOpenKept.current
+                        val kept = LocalKeptIds.current.size
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                Row(modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(look.accent.copy(alpha = 0.08f)).padding(horizontal = 8.dp, vertical = 7.dp).testTag("playlists-count"), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(MusicIcons.Playlists, contentDescription = null, tint = look.mid, modifier = Modifier.size(16.dp))
+                                    Text(plural(state.value.playlists.size, "playlist"), fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = look.mid, modifier = Modifier.padding(start = 5.dp))
+                                }
+                                androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                                if (menus != null) Row(
+                                    modifier = Modifier.height(34.dp).clip(MusicShape.button).background(look.tint).border(0.5.dp, look.line, MusicShape.button).tile { menus.newPlaylist(changed = onRetry) }
+                                        .padding(start = 12.dp, end = 16.dp).testTag("playlist-new"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(Icons.Filled.Add, contentDescription = null, tint = look.mid, modifier = Modifier.size(18.dp))
+                                    Text("Add", fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = look.mid, modifier = Modifier.padding(start = 6.dp))
+                                }
                             }
-                            KeptCard()
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                BlockCard("History", null, Icons.Outlined.History, androidx.compose.ui.graphics.Color(0xFF9BA1A6), Modifier.weight(1f).testTag("playlist-history")) { go?.invoke(MusicPlace.History) }
+                                BlockCard("Most played", null, Icons.AutoMirrored.Outlined.TrendingUp, androidx.compose.ui.graphics.Color(0xFF46A758), Modifier.weight(1f).testTag("playlist-most"), count = state.value.played) { go?.invoke(MusicPlace.MostPlayed) }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                BlockCard("Liked songs", null, Icons.Filled.Favorite, androidx.compose.ui.graphics.Color(0xFFE5484D), Modifier.weight(1f).testTag("playlist-liked"), count = state.value.liked, onClick = onOpenLiked)
+                                BlockCard("On this phone", null, Icons.Filled.DownloadDone, androidx.compose.ui.graphics.Color(0xFF3E9BE9), Modifier.weight(1f).testTag("playlist-kept"), count = kept) { openKept?.invoke() }
+                            }
                         }
                     }
                     items(state.value.playlists, key = { it.id }) { p ->
@@ -145,7 +173,12 @@ internal fun MusicPlaylistsBody(state: Read<PlaylistsData>, bottomInset: Dp, onR
  * own (a heart is red wherever it stands, whatever the cover), a name and a line under it.
  */
 @Composable
-internal fun BlockCard(name: String, holds: String?, icon: androidx.compose.ui.graphics.vector.ImageVector, tint: androidx.compose.ui.graphics.Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun BlockCard(
+    name: String, holds: String?, icon: androidx.compose.ui.graphics.vector.ImageVector, tint: androidx.compose.ui.graphics.Color, modifier: Modifier = Modifier,
+    /** How many it holds, said at the card's end as the reference's cards say it. */
+    count: Int? = null,
+    onClick: () -> Unit,
+) {
     val look = LocalMusicLook.current
     Row(modifier = modifier.tile(onClick).clip(MusicShape.card).background(look.card).padding(horizontal = 12.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, contentDescription = null, tint = tint.copy(alpha = 0.86f), modifier = Modifier.size(24.dp))
@@ -153,6 +186,7 @@ internal fun BlockCard(name: String, holds: String?, icon: androidx.compose.ui.g
             Text(name, fontSize = MusicType.medium, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (holds != null) Text(holds, fontSize = MusicType.small, lineHeight = 15.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        if (count != null) Text("%,d".format(count), fontSize = MusicType.medium, fontWeight = FontWeight.Bold, color = look.soft, maxLines = 1, modifier = Modifier.testTag("block-count"))
     }
 }
 
