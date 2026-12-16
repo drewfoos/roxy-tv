@@ -650,6 +650,7 @@ fun steppedTo(position: Long, duration: Long, forward: Boolean): Long {
 
 @Composable
 fun TvNowPlaying(now: NowPlaying, queue: PlayQueue, note: String?, hands: TvMusicHands, lyrics: suspend (id: String) -> Lyrics) {
+    val latestQueue by androidx.compose.runtime.rememberUpdatedState(queue)
     val track = now.track
     if (track == null) { PageMessage("Nothing is playing.", modifier = Modifier.padding(top = 60.dp)); return }
     val memory = rememberFocusMemory()
@@ -708,8 +709,10 @@ fun TvNowPlaying(now: NowPlaying, queue: PlayQueue, note: String?, hands: TvMusi
                 itemsIndexed(queue.entries, key = { _, e -> e.key }) { i, e ->
                     TvSongRow(
                         e.track, place = i + 1, playing = i == now.index,
-                        onClick = { if (i == now.index) hands.player.toggle() else hands.player.jump(i) },
-                        onLongClick = { hands.menus?.let { m -> hands.sheet.show(m.song(e.track, extra = queueEntries(e.key, { queue }, hands.player))) } },
+                        // By the entry, in the queue as it is when it is pressed or chosen (as the phone's queue does): a
+                        // menu left open while the queue changed went by the queue it was drawn with and acted on another song.
+                        onClick = { latestQueue.let { q -> q.entries.indexOfFirst { it.key == e.key }.takeIf { it >= 0 }?.let { at -> if (at == q.index) hands.player.toggle() else hands.player.jump(at) } } },
+                        onLongClick = { hands.menus?.let { m -> hands.sheet.show(m.song(e.track, extra = queueEntries(e.key, { latestQueue }, hands.player))) } },
                         modifier = Modifier.focusKey(memory, "queue/$i").onFocusChanged { if (it.isFocused) lastRow[0] = i }.focusProperties { left = memory.requester("lyrics") },
                     )
                 }
