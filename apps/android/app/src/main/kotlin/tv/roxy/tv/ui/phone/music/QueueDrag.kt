@@ -2,42 +2,48 @@ package tv.roxy.tv.ui.phone.music
 
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import tv.roxy.tv.music.PlayQueue
 import tv.roxy.tv.music.QueueEntry
 
 /*
- * A row of the queue carried by its handle (the web's rule, apps/web/src/music/Reorder.tsx:
- * the row goes with the finger, the others make room as it passes, and the player is told
- * once, where it was let go).
+ * A row of the queue carried by its handle: the web's rule (apps/web/src/music/Reorder.tsx).
+ * The list is not touched while a row is carried: the row goes with the finger, the rows
+ * between where it was and where it would land step aside into the room it left, and the
+ * player is told one move, where it is let go.
  *
- * The mechanism is the phone's own. The player's queue is not touched while a row is
- * carried: an order of the page's own is ([QueueDrag.order]), changed at once as the row
- * passes a neighbour's middle, so the row never waits on the player's answer (it did, and
- * jumped back a row and forth again at each step). The other rows slide to their new places
- * (the list's own item animation); the list scrolls while the row is held near its top or
- * its foot; and a move that takes the first row in view, or puts a row in its place, keeps
- * the list where it is: a lazy list follows its first row by its key, and the whole list
- * jumped to wherever that row went (the known trap of reordering a LazyColumn; the
- * libraries that reorder one, Reorderable among them, guard it the same way).
+ * The phone moved the rows in the list itself at first, as the row passed them. A lazy
+ * list keeps its first row in view by that row's key, so a move into or out of the first
+ * row in view sent the whole list after that row unless it was told to stay, and the
+ * telling did not always hold: on the phone, a song carried up quickly vanished for a
+ * frame and the rows under it jumped (2026-12-15). Nothing moves in the list now until the
+ * player answers, and that one change is made with the list told to stay where it is.
+ *
+ * The carried row is drawn apart, over the list, where the finger holds it ([top]): its
+ * own place in the list may scroll out of view while the list scrolls under it.
  */
 
 /** Where a row lies in the list's window: its top and its height, in pixels. */
 data class RowSpan(val index: Int, val top: Float, val size: Float)
 
+/** The place under [middle] (a carried row's middle): the index of the row whose place holds it; null over nothing. */
+fun slotUnder(middle: Float, rows: List<RowSpan>): Int? = rows.firstOrNull { middle >= it.top && middle < it.top + it.size }?.index
+
 /**
- * The row whose place a carried row ([carried]: where it is drawn now) takes: the one under
- * its middle. Null: it is over its own place still (or over nothing).
+ * How far the row at [index] is drawn from its place while the row at [from] is carried
+ * to [over]: the rows between step aside by a row's height ([size]) into the room it left.
  */
-fun passedRow(carried: RowSpan, others: List<RowSpan>): Int? {
-    val middle = carried.top + carried.size / 2f
-    return others.firstOrNull { it.index != carried.index && middle >= it.top && middle < it.top + it.size }?.index
+fun stepAside(index: Int, from: Int, over: Int, size: Float): Float = when {
+    index == from -> 0f
+    from < over && index in (from + 1)..over -> -size
+    over < from && index in over until from -> size
+    else -> 0f
 }
 
 /**
@@ -56,141 +62,117 @@ fun edgeSpeed(top: Float, bottom: Float, start: Float, end: Float, edge: Float, 
     }
 }
 
-/** [this] with the entry at [from] taken out and put at [to]. */
-fun <T> List<T>.moved(from: Int, to: Int): List<T> =
-    if (from !in indices || to !in indices || from == to) this else toMutableList().apply { add(to, removeAt(from)) }
-
-/** What the player is told when the row [key] is let go in [order]: from where it is in [queue] to its place in [order]; null when it did not move. */
-fun dropMove(key: Long, order: List<QueueEntry>, queue: PlayQueue): Pair<Int, Int>? {
-    val from = queue.entries.indexOfFirst { it.key == key }
-    val to = order.indexOfFirst { it.key == key }.coerceAtMost(queue.entries.lastIndex)
-    return if (from < 0 || to < 0 || from == to) null else from to to
-}
-
 @Stable
 class QueueDrag(private val list: LazyListState) {
-    /** The order shown while a row is carried, and after it is let go until the player's queue says the same. Null: the queue's own. */
-    var order by mutableStateOf<List<QueueEntry>?>(null)
+    /** The entry carried, from its taking up until the player's queue has its move (or the move is given up). */
+    var key by mutableStateOf<Long?>(null)
         private set
 
-    /** The entry carried just now. */
-    var carrying by mutableStateOf<Long?>(null)
+    /** The finger still holds it. */
+    var holding by mutableStateOf(false)
         private set
 
-    /** Where the carried row's top was in the window when it was taken up, and how far the finger has gone since. */
+    /** The queue's entries as they stood when it was taken up: the rows step aside only while the queue is still that one. */
+    var base by mutableStateOf<List<QueueEntry>?>(null)
+        private set
+
+    /** Its place when it was taken up, and the place it would land: the one under its middle. */
+    var from by mutableIntStateOf(-1)
+        private set
+    var over by mutableIntStateOf(-1)
+        private set
+
     private var startTop = 0f
+    private var size = 0f
     private var moved by mutableFloatStateOf(0f)
 
-    private fun info(key: Long): LazyListItemInfo? = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }
+    /** Where the carried row is drawn: its top in the list's window. */
+    val top: Float get() = startTop + moved
 
-    /** Where the carried row is drawn now: its top in the window. */
-    private val top get() = startTop + moved
+    /** The rows step aside for a carried row in the queue [entries]: the one it was taken up from. */
+    fun stepping(entries: List<QueueEntry>): Boolean = base != null && base === entries
 
-    /** How far the row [key] is drawn from where the list lays it: the carried one follows the finger, the others lie where they are laid. */
-    fun lift(key: Long): Float = if (key != carrying) 0f else info(key)?.let { top - it.offset } ?: 0f
+    /** How far the row at [index] is drawn from its place, in the queue [entries]. */
+    fun shift(index: Int, entries: List<QueueEntry>): Float = if (stepping(entries)) stepAside(index, from, over, size) else 0f
 
-    fun start(key: Long, shown: List<QueueEntry>) {
-        val row = info(key) ?: return
-        order = shown
-        carrying = key
+    fun start(key: Long, entries: List<QueueEntry>) {
+        val row = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key } ?: return
+        this.key = key
+        holding = true
+        base = entries
+        from = row.index
+        over = row.index
         startTop = row.offset.toFloat()
+        size = row.size.toFloat()
         moved = 0f
     }
 
-    /** The finger moved [by] pixels; true when the row took a neighbour's place. */
+    /** The finger moved [by] pixels; true when the place it would land is another. */
     fun drag(by: Float): Boolean {
-        val key = carrying ?: return false
-        val row = info(key) ?: return false
+        if (!holding) return false
         val window = list.layoutInfo
         // Never out of the list's window.
-        moved = (moved + by).coerceIn(window.viewportStartOffset - startTop, window.viewportEndOffset - row.size - startTop)
-        return pass()
+        moved = (moved + by).coerceIn(window.viewportStartOffset - startTop, window.viewportEndOffset - size - startTop)
+        return aim()
     }
 
-    /** Takes a neighbour's place when the carried row is over that neighbour's middle; true when it did. */
-    fun pass(): Boolean {
-        val key = carrying ?: return false
-        val shown = order ?: return false
-        val row = info(key) ?: return false
-        // The list has not laid out the last change yet: its places are the old ones, and the row would be put back.
-        if (!laidOut()) return false
+    /** Looks which place is under the carried row (the finger moved, or the list under it); true when it is another. */
+    fun aim(): Boolean {
+        if (!holding) return false
         val rows = list.layoutInfo.visibleItemsInfo.map { RowSpan(it.index, it.offset.toFloat(), it.size.toFloat()) }
-        val to = passedRow(RowSpan(row.index, top, row.size.toFloat()), rows) ?: return false
-        order = shown.moved(row.index, to)
-        keepFirstRowInView(row.index, to)
-        return true
-    }
-
-    /** The last move is laid out: the list's places are the carried order's (until then they are the old ones). */
-    fun laidOut(): Boolean {
-        val key = carrying ?: return true
-        val shown = order ?: return true
-        val row = info(key) ?: return true
-        return shown.indexOfFirst { it.key == key } == row.index
-    }
-
-    /** A move from or to the first row in view: the list stays where it is, instead of following that row. */
-    private fun keepFirstRowInView(from: Int, to: Int) {
-        val first = list.firstVisibleItemIndex
-        if (from == first || to == first) list.requestScrollToItem(first, list.firstVisibleItemScrollOffset)
-    }
-
-    /**
-     * The carried row went out of view all the same: a layout made between a move and the
-     * new order's drawing (with the old order) spends the request to stay put
-     * ([keepFirstRowInView]), and the list follows its old first row past the move. The list
-     * is brought back to it, with it where the finger holds it. Its row is pinned while it
-     * is carried (the page), so it is still there to come back to and the finger keeps it;
-     * before, the list let go of it and the carry ended in the middle. True when it did.
-     */
-    /** How many times [recover] had to: a test of the page counts on none in a carry of its own. */
-    var recoveries = 0
-        private set
-
-    fun recover(): Boolean {
-        val key = carrying ?: return false
-        val shown = order ?: return false
-        if (info(key) != null) return false
-        val at = shown.indexOfFirst { it.key == key }
-        if (at < 0) return false
-        list.requestScrollToItem(at, -(top - list.layoutInfo.viewportStartOffset).toInt().coerceAtLeast(0))
-        recoveries++
+        val at = slotUnder(top + size / 2f, rows) ?: return false
+        if (at == over) return false
+        over = at
         return true
     }
 
     /** How fast the list scrolls under the carried row (see [edgeSpeed]). */
     fun scrollSpeed(edge: Float, most: Float): Float {
-        val key = carrying ?: return 0f
-        val row = info(key) ?: return 0f
+        if (!holding) return 0f
         val window = list.layoutInfo
-        return edgeSpeed(top, top + row.size, window.viewportStartOffset.toFloat(), window.viewportEndOffset.toFloat(), edge, most)
+        return edgeSpeed(top, top + size, window.viewportStartOffset.toFloat(), window.viewportEndOffset.toFloat(), edge, most)
     }
 
     /**
-     * The row is let go: it settles into its place, and the player is told the one move
-     * ([move]). The order stays shown until the player's queue says the same ([settled]),
-     * so the rows do not go back for the moment the answer takes.
+     * The row is let go: it settles onto the place it lands on, and the player is told the
+     * one move ([move]). The rows stay stepped aside until the player's queue has it
+     * ([landed]). Nothing is told when it lands where it was, or when the queue changed under it.
      */
     suspend fun drop(queue: () -> PlayQueue, move: (Int, Int) -> Unit) {
-        val key = carrying ?: return
-        info(key)?.let { row -> animate(moved, row.offset - startTop, animationSpec = tween(SETTLE_MS)) { v, _ -> moved = v } }
-        carrying = null
-        val shown = order ?: return
-        val step = dropMove(key, shown, queue())
-        if (step == null) order = null else move(step.first, step.second)
+        if (!holding) return
+        list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == over }?.let { landing ->
+            animate(moved, landing.offset - startTop, animationSpec = tween(SETTLE_MS)) { v, _ -> moved = v }
+        }
+        holding = false
+        val entries = queue().entries
+        if (from == over || base !== entries) end() else move(from, over)
     }
 
     /** Taken from the finger without being let go (the page closed under it): nothing moves. */
-    fun cancel() {
-        carrying = null
-        order = null
+    fun cancel() = end()
+
+    /**
+     * The queue is [entries] now. When it is no longer the one the row was taken up from
+     * (the player's answer to the move, or a change of another kind), the carry is over:
+     * the list is told to stay where it is for the change, so every row stays where it was
+     * drawn (the rows that stepped aside are in those places now). [giveUp]: the player
+     * did not answer for long enough, and the rows go back.
+     */
+    fun landed(entries: List<QueueEntry>, giveUp: Boolean = false) {
+        if (key == null || holding) return
+        if (giveUp) { end(); return }
+        if (base === entries) return
+        list.requestScrollToItem(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset)
+        end()
     }
 
-    /** The player's queue is [queue] now: the page's own order goes once that says the same, or once nothing is carried and it has waited long enough ([giveUp]). */
-    fun settled(queue: PlayQueue, giveUp: Boolean = false) {
-        val shown = order ?: return
-        if (carrying != null) return
-        if (giveUp || shown.map { it.key } == queue.entries.map { it.key }) order = null
+    private fun end() {
+        key = null
+        holding = false
+        base = null
+        from = -1
+        over = -1
+        moved = 0f
     }
 
     companion object {
