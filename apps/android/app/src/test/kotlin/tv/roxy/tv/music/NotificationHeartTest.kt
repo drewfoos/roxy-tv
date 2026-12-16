@@ -47,14 +47,15 @@ class NotificationHeartTest {
     @Test fun thePressLikesTheSongThatPlaysAsAHeartInTheAppDoes() {
         val at = service.indexOf("override fun onCustomCommand(")
         val body = service.substring(at, service.indexOf("override fun onDisconnected(", at))
-        assertTrue(body, "if (customCommand.customAction != HEART_COMMAND) return super.onCustomCommand(" in body)
+        assertTrue(body, "HEART_COMMAND -> {" in body && "else -> return super.onCustomCommand(session, controller, customCommand, args)" in body)
         assertTrue(body, "app.hearts.toggle(\"track\", track.id, track.favorite)" in body)
         assertTrue("let in with the heart's command", ".setAvailableSessionCommands(withHeart(MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS))" in service)
     }
 
     @Test fun theHeartFollowsTheSongAndAHeartPressedAnywhere() {
-        assertTrue("combine(app.musicPlayer.now.map { it.track }.distinctUntilChanged(), app.hearts.version) { track, _ -> track?.let { app.hearts.isOn(\"track\", it.id, it.favorite) } }" in service)
-        assertTrue(".collect { on -> session?.setMediaButtonPreferences(listOfNotNull(heartButton(on))) }" in service)
+        assertTrue("combine(app.musicPlayer.now.map { it.track to it.shuffled }.distinctUntilChanged(), app.hearts.version) { (track, shuffled), _ ->" in service)
+        assertTrue("track?.let { app.hearts.isOn(\"track\", it.id, it.favorite) } to (track?.let { shuffled })" in service)
+        assertTrue(".collect { (on, shuffled) -> session?.setMediaButtonPreferences(controlsBeside(on, shuffled)) }" in service)
         assertTrue("and stops with the service", "hearting?.cancel()" in service)
     }
 
@@ -67,5 +68,23 @@ class NotificationHeartTest {
         assertTrue("not for another", !other.contains(androidx.media3.common.Player.COMMAND_SET_SHUFFLE_MODE) && !other.contains(androidx.media3.common.Player.COMMAND_SET_REPEAT_MODE))
         assertTrue("which still plays, pauses and skips", other.contains(androidx.media3.common.Player.COMMAND_PLAY_PAUSE) && other.contains(androidx.media3.common.Player.COMMAND_SEEK_TO_NEXT))
         assertTrue(".setAvailablePlayerCommands(playerCommandsFor(app = controller.packageName == packageName && !session.isMediaNotificationController(controller)))" in service)
+    }
+
+    // The owner, after YouTube Music's notification: "I hate the pause play not being centered". The phone's media
+    // controls draw the first button beside them on the left and the second on the right: the heart and shuffle.
+    @Test fun theHeartAndShuffleStandEitherSideSoPlayIsInTheMiddle() {
+        val buttons = MusicService.controlsBeside(liked = true, shuffled = false)
+        assertEquals(listOf(MusicService.HEART_COMMAND, MusicService.SHUFFLE_COMMAND), buttons.map { it.sessionCommand?.customAction })
+        assertEquals(CommandButton.ICON_SHUFFLE_OFF, buttons[1].icon)
+        assertEquals("Shuffle", buttons[1].displayName)
+        assertEquals("lit while shuffled", CommandButton.ICON_SHUFFLE_ON, MusicService.controlsBeside(liked = false, shuffled = true)[1].icon)
+        assertEquals("nothing with no song", emptyList<CommandButton>(), MusicService.controlsBeside(null, null))
+        assertTrue("a controller may send it", MusicService.withHeart(MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS).contains(SessionCommand(MusicService.SHUFFLE_COMMAND, android.os.Bundle.EMPTY)))
+    }
+
+    @Test fun shuffleFromTheControlsShufflesTheAppsQueue() {
+        val at = service.indexOf("override fun onCustomCommand(")
+        val body = service.substring(at, service.indexOf("override fun onDisconnected(", at))
+        assertTrue(body, "SHUFFLE_COMMAND -> if (now.track != null) app.musicPlayer.shuffle(!now.shuffled)" in body)
     }
 }

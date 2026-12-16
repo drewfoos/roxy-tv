@@ -152,10 +152,17 @@ class MusicService : MediaLibraryService() {
                     } else MediaSession.ConnectionResult.reject().also { Timber.i("music: a controller that is not the system's was turned away (%s)", controller.packageName) }
 
                 override fun onCustomCommand(session: MediaSession, controller: MediaSession.ControllerInfo, customCommand: SessionCommand, args: Bundle): ListenableFuture<SessionResult> {
-                    if (customCommand.customAction != HEART_COMMAND) return super.onCustomCommand(session, controller, customCommand, args)
-                    // The song that plays, liked or not as everywhere else in the app (music/Hearts.kt: shown at once, then told to the server).
-                    val track = app.musicPlayer.now.value.track ?: return Futures.immediateFuture(SessionResult(SessionError.ERROR_BAD_VALUE))
-                    app.hearts.toggle("track", track.id, track.favorite)
+                    val now = app.musicPlayer.now.value
+                    when (customCommand.customAction) {
+                        // The song that plays, liked or not as everywhere else in the app (music/Hearts.kt: shown at once, then told to the server).
+                        HEART_COMMAND -> {
+                            val track = now.track ?: return Futures.immediateFuture(SessionResult(SessionError.ERROR_BAD_VALUE))
+                            app.hearts.toggle("track", track.id, track.favorite)
+                        }
+                        // Shuffle by the app's queue (PlayQueue), never the player's own: the order on screen is the order that plays.
+                        SHUFFLE_COMMAND -> if (now.track != null) app.musicPlayer.shuffle(!now.shuffled) else return Futures.immediateFuture(SessionResult(SessionError.ERROR_BAD_VALUE))
+                        else -> return super.onCustomCommand(session, controller, customCommand, args)
+                    }
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
 
@@ -245,11 +252,15 @@ class MusicService : MediaLibraryService() {
             override fun onTimelineChanged(timeline: Timeline, reason: Int) = level()
         })
         levelling = app.scope.launch { app.prefs.musicLevelling.collect { level() } }
-        // The heart beside the controls: the song that plays, filled when it is liked; it changes with the song and with a heart pressed anywhere.
+        // Beside the controls, one on each side so Play stands in the middle (as the owner asked, after YouTube Music's):
+        // the heart (the song that plays, filled when it is liked; it changes with the song and a heart pressed anywhere)
+        // and shuffle (lit while the queue is shuffled).
         hearting = app.scope.launch {
-            combine(app.musicPlayer.now.map { it.track }.distinctUntilChanged(), app.hearts.version) { track, _ -> track?.let { app.hearts.isOn("track", it.id, it.favorite) } }
+            combine(app.musicPlayer.now.map { it.track to it.shuffled }.distinctUntilChanged(), app.hearts.version) { (track, shuffled), _ ->
+                track?.let { app.hearts.isOn("track", it.id, it.favorite) } to (track?.let { shuffled })
+            }
                 .distinctUntilChanged()
-                .collect { on -> session?.setMediaButtonPreferences(listOfNotNull(heartButton(on))) }
+                .collect { (on, shuffled) -> session?.setMediaButtonPreferences(controlsBeside(on, shuffled)) }
         }
 
         player.addListener(object : Player.Listener {
@@ -431,6 +442,9 @@ class MusicService : MediaLibraryService() {
         /** What the heart in the system's controls sends. */
         const val HEART_COMMAND = "tv.roxy.music.HEART"
 
+        /** What shuffle in the system's controls sends: the app's queue is shuffled (or not), never the player. */
+        const val SHUFFLE_COMMAND = "tv.roxy.music.SHUFFLE"
+
         /**
          * What a controller may ask of the player: the app itself everything, any other
          * (the system's controls, a car, a watch, the Assistant) all but shuffle and repeat.
@@ -442,7 +456,22 @@ class MusicService : MediaLibraryService() {
             else MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon().removeAll(Player.COMMAND_SET_SHUFFLE_MODE, Player.COMMAND_SET_REPEAT_MODE).build()
 
         /** What a controller let in may send: the session's and the library's own, and the heart. */
-        fun withHeart(commands: SessionCommands): SessionCommands = commands.buildUpon().add(SessionCommand(HEART_COMMAND, Bundle.EMPTY)).build()
+        fun withHeart(commands: SessionCommands): SessionCommands = commands.buildUpon().add(SessionCommand(HEART_COMMAND, Bundle.EMPTY)).add(SessionCommand(SHUFFLE_COMMAND, Bundle.EMPTY)).build()
+
+        /**
+         * The system's controls' buttons beside previous, play and next: the heart first and shuffle second, which the
+         * phone's media controls draw on either side (Play in the middle, as YouTube Music's); none with no song.
+         */
+        fun controlsBeside(liked: Boolean?, shuffled: Boolean?): List<CommandButton> = listOfNotNull(heartButton(liked), shuffleButton(shuffled))
+
+        /** Shuffle for the system's controls, lit while the queue is shuffled ([on]); none with no song. */
+        fun shuffleButton(on: Boolean?): CommandButton? = on?.let {
+            CommandButton.Builder(if (it) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF)
+                .setDisplayName(if (it) "Shuffle off" else "Shuffle")
+                .setSessionCommand(SessionCommand(SHUFFLE_COMMAND, Bundle.EMPTY))
+                .setSlots(CommandButton.SLOT_OVERFLOW)
+                .build()
+        }
 
         /**
          * The heart for the system's controls, for a song that is liked ([on]) or not; none
