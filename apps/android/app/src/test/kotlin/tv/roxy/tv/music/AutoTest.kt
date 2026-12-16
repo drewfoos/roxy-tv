@@ -87,7 +87,7 @@ class AutoTest {
 
     @Test fun theProviderAsksTheSystemWhetherTheCallerIsVouchedForAndSaysWhomItRefused() {
         val provider = java.io.File("src/main/kotlin/tv/roxy/tv/music/CoverProvider.kt").readText()
-        assertTrue("val vouched = context.checkCallingPermission(MEDIA_CONTROL) == PackageManager.PERMISSION_GRANTED" in provider)
+        assertTrue("val vouched = context.checkCallingPermission(MEDIA_CONTROL) == PackageManager.PERMISSION_GRANTED || shippedWithTheSystem(context, callingPackage)" in provider)
         assertTrue("if (!mayRead(callingPackage, context.packageName, MusicService.connected, vouched)) {" in provider)
         assertTrue("Timber.i(\"music: a cover was refused to %s\", callingPackage)" in provider)
         assertEquals("android.permission.MEDIA_CONTENT_CONTROL", CoverProvider.MEDIA_CONTROL)
@@ -101,6 +101,23 @@ class AutoTest {
         val uri = CoverProvider.uri(context.packageName, "0a1b")
         val refused = runCatching { provider.openTypedAssetFile(uri, "image/jpeg", null) }.exceptionOrNull()
         assertTrue("refused by its own rule (nobody named is let in here), not for its type: $refused", refused is SecurityException)
+    }
+
+    // Found in the owner's car (2026-12-16, its log): Android Auto asked for the cover of the song that plays, was not
+    // connected to the session just then and holds no media permission, and was refused. It is an app the phone's
+    // system ships (privileged); such an app may read covers, an app installed as any other may not.
+    @Test fun anAppTheSystemShipsMayReadCoversAndAnyOtherMayNot() {
+        val shadow = org.robolectric.Shadows.shadowOf(context.packageManager)
+        fun installed(name: String, system: Boolean) = shadow.installPackage(android.content.pm.PackageInfo().apply {
+            packageName = name
+            applicationInfo = android.content.pm.ApplicationInfo().apply { packageName = name; flags = if (system) android.content.pm.ApplicationInfo.FLAG_SYSTEM or android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP else 0 }
+        })
+        installed("com.google.android.projection.gearhead", system = true)
+        installed("com.example.curious", system = false)
+        assertTrue(CoverProvider.shippedWithTheSystem(context, "com.google.android.projection.gearhead"))
+        assertFalse(CoverProvider.shippedWithTheSystem(context, "com.example.curious"))
+        assertFalse("not installed", CoverProvider.shippedWithTheSystem(context, "com.example.nothere"))
+        assertFalse(CoverProvider.shippedWithTheSystem(context, null))
     }
 
     @Test fun aCoversNameCannotClimbOutOfItsFolderOrNameAnotherAddress() {
