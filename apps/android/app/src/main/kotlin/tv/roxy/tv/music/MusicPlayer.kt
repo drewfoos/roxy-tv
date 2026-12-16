@@ -118,6 +118,14 @@ class MusicPlayer(
     private val songsByIds: suspend (List<String>) -> List<MusicTrack> = { music().tracksByIds(it) },
     /** The player's session to connect to: the service's (a test hands one of its own). */
     private val session: () -> SessionToken = { SessionToken(context, ComponentName(context, MusicService::class.java)) },
+    /**
+     * Where the kept queue is written: off the main thread, one writing after another in
+     * the order asked. A whole queue is written at every change of it (hundreds of
+     * kilobytes for a library played whole) and waited for on the storage: on the main
+     * thread that was a stall at every song moved, added or taken out. A test hands one that
+     * writes at once.
+     */
+    private val disk: java.util.concurrent.Executor = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "music-queue-disk").apply { isDaemon = true } },
 ) {
     private val _now = MutableStateFlow(NowPlaying())
     val now: StateFlow<NowPlaying> = _now
@@ -149,6 +157,21 @@ class MusicPlayer(
     private var connecting: ListenableFuture<MediaController>? = null
     private val waiting = ArrayList<(MediaController) -> Unit>()
 
+    /** Writes to the kept queue, after the ones asked before it. */
+    private fun toDisk(write: QueueFiles.() -> Unit) {
+        val files = kept ?: return
+        disk.execute { files.write() }
+    }
+
+    /** Reads the kept queue once every writing asked before is done (rare: a start, a profile's change, a swipe). */
+    private fun <T> fromDisk(read: QueueFiles.() -> T?): T? {
+        val files = kept ?: return null
+        val done = java.util.concurrent.CountDownLatch(1)
+        disk.execute { done.countDown() }
+        done.await(5, java.util.concurrent.TimeUnit.SECONDS)
+        return files.read()
+    }
+
     private fun items(entries: List<QueueEntry>): List<MediaItem> = entries.map { songItem(it.track, baseUrl(), coverAddress(context.packageName, it.track.art) ?: music().artUrl(it.track.art, COVER_PX)) }
 
     // ---- the queue kept between starts
@@ -160,7 +183,8 @@ class MusicPlayer(
      */
     fun restore() {
         if (_now.value.active) return
-        show(kept?.read(profile()) ?: return)
+        val whose = profile()
+        show(fromDisk { read(whose) } ?: return)
     }
 
     /** A queue from earlier is the queue again, paused where it stood, without the player's service being started for it. */
@@ -191,7 +215,8 @@ class MusicPlayer(
             // Every song of it is gone: there is no queue to put back.
             restoredAt = null
             _queue.value = PlayQueue()
-            kept?.forget(owner)
+            val whose = owner
+            toDisk { forget(whose) }
             _now.value = NowPlaying()
             return
         }
@@ -219,7 +244,7 @@ class MusicPlayer(
     fun signedOut() {
         empty()
         repeat = Repeat.Off
-        kept?.forgetAll()
+        toDisk { forgetAll() }
     }
 
     private fun empty() {
@@ -237,7 +262,8 @@ class MusicPlayer(
     /** The kept queue as the player takes it, for a start that does not come from the app's pages (the system's "resume" after a restart, a headset's button). */
     fun keptItems(): Triple<List<MediaItem>, Int, Long>? {
         val waits = restoredAt
-        val (q, at) = if (waits != null) _queue.value to waits else kept?.read(profile())?.let { it.queue to it.positionMs } ?: return null
+        val whose = profile()
+        val (q, at) = if (waits != null) _queue.value to waits else fromDisk { read(whose) }?.let { it.queue to it.positionMs } ?: return null
         val song = q.current?.track ?: return null
         return Triple(items(q.entries), q.index, resumeAt(at, song.measuredMs ?: song.durationMs))
     }
@@ -248,11 +274,15 @@ class MusicPlayer(
     /** Writes down where the player stands (asked for every few seconds while a song plays, and when one ends or pauses). */
     fun keepPlace() {
         val c = controller ?: return
-        if (restoredAt == null && c.mediaItemCount > 0) kept?.savePlace(owner, QueuePlace(c.currentMediaItemIndex, c.currentPosition.coerceAtLeast(0)))
+        if (restoredAt != null || c.mediaItemCount == 0) return
+        val whose = owner
+        val place = QueuePlace(c.currentMediaItemIndex, c.currentPosition.coerceAtLeast(0))
+        toDisk { savePlace(whose, place) }
     }
 
     private fun keep() {
-        kept?.save(owner, _queue.value, repeat, positionMs, from)
+        val whose = owner; val q = _queue.value; val r = repeat; val at = positionMs; val f = from
+        toDisk { save(whose, q, r, at, f) }
     }
 
     // ---- what the pages ask
@@ -281,7 +311,8 @@ class MusicPlayer(
         this.from = from
         _queue.value = q
         _now.value = NowPlaying(track = q.current?.track, playing = false, loading = true, index = q.index, count = q.entries.size, shuffled = q.shuffled, repeat = repeat, from = from)
-        kept?.save(owner, q, repeat, 0, from)
+        val whose = owner; val r = repeat
+        toDisk { save(whose, q, r, 0, from) }
         return q
     }
 
@@ -401,7 +432,8 @@ class MusicPlayer(
 
     /** Ends the music: the queue is emptied and the bar goes. */
     fun stop() {
-        kept?.forget(owner)
+        val whose = owner
+        toDisk { forget(whose) }
         empty()
     }
 
@@ -418,7 +450,7 @@ class MusicPlayer(
         if (!_now.value.active) return false
         keepPlace()
         val whose = owner
-        putAway = whose to (kept?.read(whose) ?: SavedQueue(whose.orEmpty(), _queue.value, repeat, positionMs, from))
+        putAway = whose to (fromDisk { read(whose) } ?: SavedQueue(whose.orEmpty(), _queue.value, repeat, positionMs, from))
         stop()
         return true
     }
@@ -431,7 +463,7 @@ class MusicPlayer(
         show(saved)
         owner = whose
         keep()
-        kept?.savePlace(whose, QueuePlace(saved.queue.index, saved.positionMs))
+        toDisk { savePlace(whose, QueuePlace(saved.queue.index, saved.positionMs)) }
         say()
         return true
     }
