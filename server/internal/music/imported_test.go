@@ -66,6 +66,14 @@ func TestImportedEntriesAreMatchedToSongs(t *testing.T) {
 		{ID: "live", Title: "Twice (Live)", Artist: "Band", Credits: []string{"Band"}},
 		{ID: "acoustic", Title: "Other Song (Acoustic)", Artist: "Band", Credits: []string{"Band"}},
 		{ID: "unplugged", Title: "Other Song (Unplugged)", Artist: "Band", Credits: []string{"Band"}},
+		{ID: "enemy-jid", Title: "Enemy", Artist: "Imagine Dragons, JID", Credits: []string{"Imagine Dragons", "JID"}},
+		{ID: "enemy", Title: "Enemy", Artist: "Imagine Dragons", Credits: []string{"Imagine Dragons"}},
+		{ID: "touch", Title: "Everytime We Touch", Artist: "Cascada", Credits: []string{"Cascada"}},
+		{ID: "touch-aoki", Title: "Everytime We Touch", Artist: "Cascada x Steve Aoki", Credits: []string{"Cascada", "Steve Aoki"}},
+		{ID: "inertia", Title: "INERTIA", Artist: "SawanoHiroyuki[nZk], Rei", Credits: []string{"SawanoHiroyuki[nZk]", "Rei"}},
+		{ID: "legends", Title: "Legends Never Die (ft. Against The Current) [OFFICIAL AUDIO] | Worlds 2017 - League of Legends", Artist: "League of Legends", Credits: []string{"League of Legends"}},
+		{ID: "misfit", Title: "Misfit Toys (from the series Arcane League of Legends)", Artist: "Pusha T", Credits: []string{"Pusha T"}},
+		{ID: "kawaii", Title: "可愛くてごめん (feat. かぴ)", Artist: "HoneyWorks, capi", Credits: []string{"HoneyWorks", "capi"}},
 		{ID: "echo-1", Title: "Echo (Live)", Artist: "Band", Credits: []string{"Band"}},
 		{ID: "echo-2", Title: "Echo (Live) [Official]", Artist: "Band", Credits: []string{"Band"}},
 	})
@@ -90,9 +98,28 @@ func TestImportedEntriesAreMatchedToSongs(t *testing.T) {
 		{"Twice [Live at Wembley]", "Band", ""},     // a recording the library does not have
 		{"Other Song", "Band", ""},                  // two versions, neither named: none
 		{"Other Song (Acoustic)", "Band", "acoustic"},
-		{"Echo (Live) (HD)", "Band", ""}, // two the title does not tell apart: none //                        // a version after a dash
-		{"Believer", "", ""},             // no artist: never by the title alone
-		{"Something Else", "Joost", ""},  //
+		{"Echo (Live) (HD)", "Band", ""}, // two the title does not tell apart: none
+		// Found in a real history (2026-12-16):
+		{"Everytime We Touch", "Cascada", "touch"},                                            // the one credited to Cascada alone
+		{"Enemy", "Imagine Dragons", "enemy"},                                                 // (the one with a guest listed first in the library)
+		{"Enemy", "Imagine Dragons & JID", "enemy-jid"},                                       //
+		{"Everytime We Touch", "Steve Aoki", "touch-aoki"},                                    // the one that credits Steve Aoki
+		{"INERTIA", "Hiroyuki SAWANO", "inertia"},                                             // the name's words in another order, run together
+		{"INERTIA", "Hiroyuki Somebody", ""},                                                  //
+		{"Legends Never Die", "League Of Legends", "legends"},                                 // what an upload adds after a bar
+		{"Misfit Toys (from the series Arcane League of Legends)", "Release", "misfit"},       // a long title, one song's, under a name the library does not know
+		{"Misfit Toys (from the series Arcane League of Legends)", "Joost", ""},               // under an artist the library knows: theirs, and not found
+		{"Lemon Tree", "Release", ""},                                                         // a short title is many songs'
+		{"Misfit Toys (from the series Arcane League of Legends)", "Samuel Kim", ""},          // under another's name: their cover
+		{"Misfit Toys (from the series Arcane League of Legends) (Cover)", "Release", ""},     // (not the whole title)
+		{"Legends Never Die (Remix)", "League Of Legends", ""},                                // a remix is another recording
+		{"League of Legends - Legends Never Die (slowed down)", "DJ", ""},                     //
+		{"Everytime We Touch", "Steve Aoki feat. Cascada", "touch-aoki"},                      // the first named is credited
+		{"Everytime We Touch", "Somebody feat. Cascada", ""},                                  // the first named is no one of the song's
+		{"Cascada & Steve Aoki - Everytime We Touch (Official Video)", "Label", "touch-aoki"}, // the one crediting both named
+		{"可愛くてごめん (feat. かぴ)", "HoneyWorks meets Sphere", "kawaii"},                           // two artists in one name //                        // a version after a dash
+		{"Believer", "", ""},            // no artist: never by the title alone
+		{"Something Else", "Joost", ""}, //
 	} {
 		if got := m.match(c.title, c.artist); got != c.want {
 			t.Errorf("%q by %q: %q, want %q", c.title, c.artist, got, c.want)
@@ -376,5 +403,26 @@ func TestAnImportedHistoryUsesTheNamesItTeaches(t *testing.T) {
 	}
 	if n, err := l.svc.MatchImported(l.ctx, l.scope); err != nil || n != 3 {
 		t.Errorf("listens: %d, %v (want 3: the newest says nothing of how long it played)", n, err)
+	}
+}
+
+// A start's first scan matches the imported histories again with the build's matching, so
+// that a better one finds what an older one did not, with no import made again.
+func TestAStartMatchesImportedHistoriesAgain(t *testing.T) {
+	l := newTestLib(t)
+	l.put("A/Song.mp3", song{tags: tags("title", "Song", "artist", "A"), seconds: 120})
+	l.scan(false)
+	t0 := time.Date(2024, 3, 1, 12, 0, 0, 0, time.UTC)
+	var history []store.MusicImportedEntry
+	for i := 0; i < 3; i++ {
+		history = append(history, store.MusicImportedEntry{Service: "music", Video: fmt.Sprintf("v%010d", i), Title: "Song", Artist: "A", At: t0.Add(time.Duration(i*5) * time.Minute)})
+	}
+	if _, err := l.st.SaveMusicImported(l.ctx, l.scope, history); err != nil {
+		t.Fatal(err)
+	}
+	l.svc.takeChanged() // nothing changed since: only the start's first look says to match
+	l.svc.AfterScan(l.ctx, false, true)
+	if got := l.track("Song").PlayCount; got != 2 {
+		t.Errorf("plays after a start: %d, want 2", got)
 	}
 }

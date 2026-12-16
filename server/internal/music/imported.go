@@ -349,8 +349,10 @@ func utf8Start(b byte) bool { return b&0xC0 != 0x80 }
 
 // matcher finds the song of the library an imported entry is.
 type matcher struct {
-	byTitle  map[string][]matched // the folded bare title -> the songs with it
-	duration map[string]int64     // song -> its length, ms
+	byTitle    map[string][]matched // the folded bare title -> the songs with it
+	byWhole    map[string][]matched // the folded whole title -> the songs with it
+	artistKeys map[string]bool      // every artist the library credits, as nameKeys
+	duration   map[string]int64     // song -> its length, ms
 	// Names a profile's history gives an artist of the library, learned from it
 	// (learnAliases): the folded name -> the artist's folded name.
 	aliases map[string]string
@@ -358,6 +360,8 @@ type matcher struct {
 
 type matched struct {
 	id      string
+	credits int             // how many artists it credits
+	joined  []string        // every credited artist, folded and run together ("sawanohiroyukinzk")
 	artist  string          // the first artist it credits, folded
 	title   string          // the whole title, folded
 	version string          // the words that tell its release from another (versionWords)
@@ -365,7 +369,7 @@ type matched struct {
 }
 
 func newMatcher(tracks []store.MusicTrackToMatch) *matcher {
-	m := &matcher{byTitle: map[string][]matched{}, duration: map[string]int64{}}
+	m := &matcher{byTitle: map[string][]matched{}, byWhole: map[string][]matched{}, artistKeys: map[string]bool{}, duration: map[string]int64{}}
 	for _, t := range tracks {
 		names := map[string]bool{}
 		for _, n := range append([]string{t.Artist}, t.Credits...) {
@@ -379,7 +383,18 @@ func newMatcher(tracks []store.MusicTrackToMatch) *matcher {
 		if len(t.Credits) > 0 {
 			first = t.Credits[0]
 		}
-		m.byTitle[key] = append(m.byTitle[key], matched{id: t.ID, artist: Fold(first), title: Fold(t.Title), version: versionWords(t.Title), names: names})
+		var joined []string
+		for _, n := range append([]string{t.Artist}, t.Credits...) {
+			if k := nameKeys(n); len(k) == 2 {
+				joined = append(joined, k[1])
+			}
+			for _, k := range nameKeys(n) {
+				m.artistKeys[k] = true
+			}
+		}
+		c := matched{id: t.ID, credits: max(len(t.Credits), 1), joined: joined, artist: Fold(first), title: Fold(t.Title), version: versionWords(t.Title), names: names}
+		m.byTitle[key] = append(m.byTitle[key], c)
+		m.byWhole[c.title] = append(m.byWhole[c.title], c)
 	}
 	return m
 }
@@ -412,8 +427,9 @@ func channelKeys(channel string) []string {
 }
 
 // bareTitle is a title without what tells one release of a song from another: words in
-// brackets ("(Official Video)", "[Remastered]", "(feat. X)"), a guest named after "feat."
-// or "ft.", and a version named after a dash ("- Remastered 2011", "- Radio Edit").
+// brackets ("(Official Video)", "[Remastered]", "(feat. X)"), what follows a bar, a guest
+// named after "feat." or "ft.", and a version named after a dash ("- Remastered 2011",
+// "- Radio Edit").
 func bareTitle(title string) string {
 	var b strings.Builder
 	depth := 0
@@ -432,6 +448,10 @@ func bareTitle(title string) string {
 		}
 	}
 	bare := b.String()
+	// What an upload adds after a bar ("Song [Official Audio] | Worlds 2017 - League of Legends").
+	if i := strings.Index(bare, " | "); i > 0 {
+		bare = bare[:i]
+	}
 	lower := asciiLower(bare) // (the same length as bare, byte for byte: the cuts below are made in both)
 	for _, guest := range []string{" feat. ", " feat ", " ft. ", " ft ", " featuring "} {
 		if i := strings.Index(lower, guest); i > 0 {
@@ -466,10 +486,11 @@ func asciiLower(s string) string {
 	return string(b)
 }
 
-// splitArtists are the artists a credit names ("A & B", "A, B", "A x B", "A feat. B").
+// splitArtists are the artists a credit names ("A & B", "A, B", "A x B", "A feat. B",
+// "A meets B").
 func splitArtists(credit string) []string {
 	s := " " + credit + " "
-	for _, sep := range []string{" & ", ", ", " x ", " X ", " and ", " feat. ", " ft. ", " featuring ", " with "} {
+	for _, sep := range []string{" & ", ", ", " x ", " X ", " × ", " and ", " feat. ", " ft. ", " featuring ", " with ", " meets ", " vs. ", " vs ", " VS "} {
 		s = strings.ReplaceAll(s, sep, "\x00")
 	}
 	var out []string
@@ -487,22 +508,95 @@ func splitArtists(credit string) []string {
 // title that credits one of those artists. Never a song by its title alone: a library
 // holds more than one "Home".
 func (m *matcher) match(title, artist string) string {
-	if id := m.byCredit(title, append(channelKeys(artist), m.aliasOf(artist)...)); id != "" {
+	named := splitArtists(artist) // "HoneyWorks meets Sphere": the first must be credited
+	keys := append(channelKeys(artist), m.aliasOf(artist)...)
+	if len(named) > 1 {
+		keys = append(keys, nameKeys(named[0])...)
+		keys = append(keys, m.aliasOf(named[0])...)
+	}
+	if id := m.byCredit(title, keys, nameWords(artist), m.everyKey(named)); id != "" {
 		return id
 	}
 	for _, dash := range []string{" - ", " – ", " — "} {
 		if who, what, ok := strings.Cut(title, dash); ok {
-			var keys []string
-			for _, a := range splitArtists(who) {
-				keys = append(keys, nameKeys(a)...)
-				keys = append(keys, m.aliasOf(a)...)
+			named := splitArtists(who)
+			if len(named) == 0 {
+				continue
 			}
-			if id := m.byCredit(what, keys); id != "" {
+			keys := append(nameKeys(named[0]), m.aliasOf(named[0])...)
+			if id := m.byCredit(what, keys, nil, m.everyKey(named)); id != "" {
 				return id
 			}
 		}
 	}
-	return ""
+	return m.byWholeTitle(title, artist)
+}
+
+// everyKey are the keys of every artist a credit names, one list an artist.
+func (m *matcher) everyKey(named []string) [][]string {
+	out := make([][]string, 0, len(named))
+	for _, a := range named {
+		out = append(out, append(nameKeys(a), m.aliasOf(a)...))
+	}
+	return out
+}
+
+// distinctTitle is how long a whole title must be, folded, to be matched by itself: a
+// title as long as "Misfit Toys (from the series Arcane League of Legends)" is one song's,
+// where "Home" is many.
+const distinctTitle = 30
+
+// noArtist are the names a site writes where it names no artist ("Release": the music
+// service's own uploads of a release).
+var noArtist = map[string]bool{"": true, "release": true, "various artists": true, "various": true, "unknown artist": true}
+
+// byWholeTitle is the one song of the library whose whole title is the entry's, when that
+// title is long enough to be one song's and the entry names no artist ("Release"). An
+// entry under an artist's name is that artist's recording: a cover of a long title under
+// another name was taken for the song.
+func (m *matcher) byWholeTitle(title, artist string) string {
+	whole := Fold(title)
+	songs := m.byWhole[whole]
+	if len(songs) != 1 || len([]rune(whole)) < distinctTitle || !noArtist[Fold(artist)] {
+		return ""
+	}
+	return songs[0].id
+}
+
+// nameWords are the words of an artist's name, folded, when it has two or more of three
+// letters or more: what a credit that runs them together, in either order, holds
+// ("Hiroyuki SAWANO" in "SawanoHiroyuki[nZk]").
+func nameWords(name string) []string {
+	var out []string
+	for _, w := range strings.Fields(Fold(name)) {
+		if len([]rune(w)) >= 3 {
+			out = append(out, w)
+		}
+	}
+	if len(out) < 2 {
+		return nil
+	}
+	return out
+}
+
+// holdsWords says whether one of the credits, run together, holds every one of the words.
+func (c matched) holdsWords(words []string) bool {
+	if len(words) == 0 {
+		return false
+	}
+	for _, j := range c.joined {
+		all := true
+		for _, w := range words {
+			if !strings.Contains(j, w) {
+				all = false
+				break
+			}
+		}
+		if all {
+			return true
+		}
+	}
+	return false
 }
 
 // aliasOf is the artist of the library a name of the history was learned to be, as keys.
@@ -577,25 +671,56 @@ func (ev aliasEvidence) learnAliases() map[string]string {
 	return out
 }
 
-func (m *matcher) byCredit(title string, keys []string) string {
+// byCredit is the song of the entry's bare title that credits the artist (by one of keys,
+// or holding every one of words), as pickVersion picks it; named are all the artists the
+// entry names, for telling apart songs its title does not.
+func (m *matcher) byCredit(title string, keys, words []string, named [][]string) string {
 	var credited []matched
 	for _, c := range m.byTitle[Fold(bareTitle(title))] {
+		ok := c.holdsWords(words)
 		for _, k := range keys {
-			if c.names[k] {
-				credited = append(credited, c)
+			if ok || c.names[k] {
+				ok = true
 				break
 			}
 		}
+		if ok && sameKind(title, c) {
+			credited = append(credited, c)
+		}
 	}
-	return pickVersion(credited, title)
+	return pickVersion(credited, title, named)
+}
+
+// otherRecordings are words that make a title another recording than the song's own (a
+// cover by someone else, a remix, the song slowed down): such an entry is a song of the
+// library only when that song's title says the same.
+var otherRecordings = map[string]bool{
+	"cover": true, "remix": true, "nightcore": true, "slowed": true, "sped": true, "reverb": true,
+	"8d": true, "instrumental": true, "karaoke": true, "bootleg": true, "fanmade": true, "mashup": true,
+}
+
+// sameKind says whether the entry's title and the song's are recordings of the same kind:
+// every word of otherRecordings in the entry's version words is in the song's.
+func sameKind(title string, c matched) bool {
+	theirs := map[string]bool{}
+	for _, w := range strings.Fields(c.version) {
+		theirs[w] = true
+	}
+	for _, w := range strings.Fields(Fold(title)) {
+		if otherRecordings[w] && !theirs[w] && !strings.Contains(c.title, w) {
+			return false
+		}
+	}
+	return true
 }
 
 // pickVersion is the one of the songs (same bare title, same artist) that the entry's title
 // names: the only one; the one whose whole title is the entry's; the one whose version
-// words are the entry's ("Live", "Acoustic", "Remastered 2011", none for the plain song).
-// Several that the title does not tell apart are none: a listen not counted is better than
-// one counted for another recording.
-func pickVersion(songs []matched, title string) string {
+// words are the entry's ("Live", "Acoustic", "Remastered 2011", none for the plain song);
+// of those the title does not tell apart, the one with the fewest artists (fewestCredits).
+// Several that nothing tells apart are none: a listen not counted is better than one
+// counted for another recording.
+func pickVersion(songs []matched, title string, named [][]string) string {
 	if len(songs) <= 1 {
 		if len(songs) == 1 {
 			return songs[0].id
@@ -603,26 +728,68 @@ func pickVersion(songs []matched, title string) string {
 		return ""
 	}
 	whole := Fold(title)
-	var found string
+	var same []matched
 	for _, c := range songs {
 		if c.title == whole {
-			if found != "" {
-				return ""
-			}
-			found = c.id
+			same = append(same, c)
 		}
 	}
-	if found != "" {
-		return found
+	if len(same) == 0 {
+		words := versionWords(title)
+		for _, c := range songs {
+			if c.version == words {
+				same = append(same, c)
+			}
+		}
 	}
-	words := versionWords(title)
+	return mostNamed(same, named)
+}
+
+// mostNamed is the one of the songs that credits the most of the artists the entry names,
+// then the fewest artists (fewestCredits): of "Enemy" by Imagine Dragons and by Imagine
+// Dragons & JID, an entry that names both is the second, one that names Imagine Dragons
+// alone the first.
+func mostNamed(songs []matched, named [][]string) string {
+	score := func(c matched) int {
+		n := 0
+		for _, keys := range named {
+			for _, k := range keys {
+				if c.names[k] {
+					n++
+					break
+				}
+			}
+		}
+		return n
+	}
+	best := -1
+	var top []matched
 	for _, c := range songs {
-		if c.version == words {
-			if found != "" {
-				return ""
-			}
-			found = c.id
+		switch sc := score(c); {
+		case sc > best:
+			best, top = sc, []matched{c}
+		case sc == best:
+			top = append(top, c)
 		}
+	}
+	return fewestCredits(top)
+}
+
+// fewestCredits is the one of the songs that credits the fewest artists, or none when two
+// credit as few: of "Everytime We Touch" by Cascada and by Cascada x Steve Aoki, an entry
+// that names Cascada alone is the first.
+func fewestCredits(songs []matched) string {
+	found, least, tied := "", 0, false
+	for _, c := range songs {
+		switch {
+		case found == "" || c.credits < least:
+			found, least, tied = c.id, c.credits, false
+		case c.credits == least:
+			tied = true
+		}
+	}
+	if tied {
+		return ""
 	}
 	return found
 }
