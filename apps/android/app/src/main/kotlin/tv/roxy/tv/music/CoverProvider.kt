@@ -47,7 +47,9 @@ class CoverProvider : ContentProvider() {
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         val context = context ?: throw FileNotFoundException("no app")
-        val vouched = context.checkCallingPermission(MEDIA_CONTROL) == PackageManager.PERMISSION_GRANTED
+        // Vouched for: a controller of media by the system's word (the permission), or an app the phone's system itself
+        // ships (Android Auto is one, privileged, and holds no such permission: found in the owner's car, 2026-12-16).
+        val vouched = context.checkCallingPermission(MEDIA_CONTROL) == PackageManager.PERMISSION_GRANTED || shippedWithTheSystem(context, callingPackage)
         if (!mayRead(callingPackage, context.packageName, MusicService.connected, vouched)) {
             Timber.i("music: a cover was refused to %s", callingPackage)
             throw SecurityException("covers are for the player's own controllers")
@@ -115,7 +117,11 @@ class CoverProvider : ContentProvider() {
          */
         fun artName(art: String): Boolean = art.length in 1..128 && art.all { it.isLetterOrDigit() && it.code < 128 || it == '-' || it == '_' }
 
-        /** What the system gives the controllers of media it vouches for (Android Auto, the system's own). */
+        /** Whether [caller] is an app the phone's system ships (updated or not): ordinary apps cannot be one, nor take its name. */
+        fun shippedWithTheSystem(context: android.content.Context, caller: String?): Boolean = caller != null &&
+            runCatching { context.packageManager.getApplicationInfo(caller, 0).flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM != 0 }.getOrDefault(false)
+
+        /** What the system gives the controllers of media it vouches for (the system's own). */
         const val MEDIA_CONTROL = "android.permission.MEDIA_CONTENT_CONTROL"
 
         /**
