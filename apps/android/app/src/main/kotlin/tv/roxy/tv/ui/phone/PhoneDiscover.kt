@@ -721,7 +721,8 @@ fun PhoneDiscoverDetail(
         }
         Box(modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(top = HeaderRow).height(18.dp).alpha(headerAlpha)
             .background(Brush.verticalGradient(0f to RoxyColors.background, 1f to Color.Transparent)))
-        Row(modifier = Modifier.fillMaxWidth().background(RoxyColors.background.copy(alpha = headerAlpha)).statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Its touches are its own (takesTouches): a press beside the way back went through to the page scrolled under it.
+        Row(modifier = Modifier.fillMaxWidth().background(RoxyColors.background.copy(alpha = headerAlpha)).statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp).takesTouches(), verticalAlignment = Alignment.CenterVertically) {
             BackCircle(onBack)
             if (pinned) Text(d.title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 10.dp))
         }

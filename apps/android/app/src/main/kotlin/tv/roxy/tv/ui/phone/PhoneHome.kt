@@ -305,7 +305,8 @@ private fun EmptyLibrary(isAdmin: Boolean, bottomInset: Dp, onOpenDiscover: () -
 @Composable
 private fun HomeHeader(alpha: Float, onSearch: () -> Unit, modifier: Modifier = Modifier) {
     Row(
-        modifier = modifier.fillMaxWidth().background(RoxyColors.background.copy(alpha = alpha)).statusBarsPadding().padding(horizontal = PhonePad, vertical = 10.dp),
+        // Its touches are its own (takesTouches): a press beside its icons went through to the row scrolled under it.
+        modifier = modifier.fillMaxWidth().background(RoxyColors.background.copy(alpha = alpha)).statusBarsPadding().padding(horizontal = PhonePad, vertical = 10.dp).takesTouches(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         SideHat(size = 32.dp)

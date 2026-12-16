@@ -483,7 +483,8 @@ fun TitlePageScaffold(
         Box(modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(top = HeaderRow).height(18.dp).alpha(headerAlpha)
             .background(Brush.verticalGradient(0f to RoxyColors.background, 1f to Color.Transparent)))
         Row(
-            modifier = Modifier.fillMaxWidth().background(RoxyColors.background.copy(alpha = headerAlpha)).statusBarsPadding().padding(horizontal = 6.dp, vertical = 4.dp),
+            // Its touches are its own (takesTouches): a press beside its buttons went through to the page scrolled under it.
+            modifier = Modifier.fillMaxWidth().background(RoxyColors.background.copy(alpha = headerAlpha)).statusBarsPadding().padding(horizontal = 6.dp, vertical = 4.dp).takesTouches(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             HeaderIcon(Icons.Filled.Close, "Close", onClick = onBack)

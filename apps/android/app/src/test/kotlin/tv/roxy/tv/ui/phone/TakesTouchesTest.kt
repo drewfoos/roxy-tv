@@ -93,4 +93,12 @@ class TakesTouchesTest {
         val root = File("src/main/kotlin/tv/roxy/tv/ui/phone/PhoneRoot.kt").readText()
         assertTrue("Column(modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { barsHeight = it.height }.takesTouches()) {" in root)
     }
+
+    // The heads that float over a page that scrolls under them (Home's, a title's, Discover's) take their touches too.
+    @Test fun theHeadsOverAScrollingPageTakeEveryTouch() {
+        fun src(name: String) = File("src/main/kotlin/tv/roxy/tv/ui/phone/$name").readText()
+        assertTrue("Home", ".statusBarsPadding().padding(horizontal = PhonePad, vertical = 10.dp).takesTouches()," in src("PhoneHome.kt"))
+        assertTrue("a series or a film", ".statusBarsPadding().padding(horizontal = 6.dp, vertical = 4.dp).takesTouches()," in src("PhoneSeries.kt"))
+        assertTrue("Discover", ".statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp).takesTouches(), verticalAlignment" in src("PhoneDiscover.kt"))
+    }
 }
