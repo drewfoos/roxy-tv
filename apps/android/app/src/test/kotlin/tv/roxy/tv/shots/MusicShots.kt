@@ -43,6 +43,8 @@ import tv.roxy.tv.ui.phone.music.MusicHomeBody
 import tv.roxy.tv.ui.phone.music.MusicHomeData
 import tv.roxy.tv.ui.phone.music.MusicHomeState
 import java.io.File
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asImageBitmap
 
 /**
@@ -252,6 +254,26 @@ class MusicShots {
     fun visualiserOutline() = visualiserShot(setOf("outline", "rings", "burst", COLOURS_FROM_COVER), "music-vis-outline")
 
     private val COLOURS_FROM_COVER = tv.roxy.tv.ui.phone.music.COVER_COLOURS
+
+    /** Every theme behind a music page (an empty one, so the theme shows), after some seconds of it. */
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun themesBehindAPage() {
+        var theme by androidx.compose.runtime.mutableStateOf("particles")
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            PhoneTheme {
+                CompositionLocalProvider(tv.roxy.tv.ui.phone.music.LocalTheme provides tv.roxy.tv.ui.phone.music.ThemeChoice(behind = theme, now = java.time.LocalDateTime.of(2026, 6, 1, 12, 0))) {
+                    MusicColors(seed = Color(0xFF6A60C8)) { tv.roxy.tv.ui.phone.music.MusicPage { } }
+                }
+            }
+        }
+        for ((t, _) in tv.roxy.tv.music.Themes.ALL) {
+            theme = t
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            compose.mainClock.advanceTimeBy(12_000)
+            shot("music-theme-$t")
+        }
+    }
 
     /** A cover to blur: warm sky over a dark sea, a pale sun. */
     @androidx.compose.runtime.Composable

@@ -315,8 +315,27 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
         onDispose { app.openPlayerPage = null; app.openArrSettings = null; app.openTitleAdmin = null }
     }
 
+    // The themes (music/Themes.kt): chosen in the player's menu, read against the calendar now.
+    val themeBehind by app.prefs.musicThemeBehind.collectAsStateWithLifecycle()
+    val themeOver by app.prefs.musicThemeOver.collectAsStateWithLifecycle()
+    val calendarNow = tv.roxy.tv.ui.phone.music.rememberCalendarNow()
+    val themes = tv.roxy.tv.ui.phone.music.ThemeChoice(themeBehind, themeOver, calendarNow)
+    val themeFields = remember { tv.roxy.tv.ui.phone.music.ThemeFields() }
+    // A season the calendar brings is said once, a little after the app opens, with a way to turn it off.
+    LaunchedEffect(themeBehind, themeOver, calendarNow) {
+        val occasion = tv.roxy.tv.music.Themes.toAnnounce(themeBehind, themeOver, calendarNow, app.prefs.musicThemesAnnounced.value) ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(8_000)
+        app.prefs.setMusicThemesAnnounced(app.prefs.musicThemesAnnounced.value + occasion)
+        toast.show("${tv.roxy.tv.music.Themes.nameOf(tv.roxy.tv.music.Themes.season(calendarNow))} theme for the season", tv.roxy.tv.ui.phone.music.ToastAction("Turn off") {
+            scope.launch {
+                if (app.prefs.musicThemeBehind.value == tv.roxy.tv.music.Themes.AUTO) app.prefs.setMusicThemeBehind(tv.roxy.tv.music.Themes.NONE)
+                if (app.prefs.musicThemeOver.value == tv.roxy.tv.music.Themes.AUTO) app.prefs.setMusicThemeOver(tv.roxy.tv.music.Themes.NONE)
+            }
+        })
+    }
+
     PhoneTheme {
-        androidx.compose.runtime.CompositionLocalProvider(LocalOfflineNav provides offlineNav, LocalSideSwitch provides sideSwitch, tv.roxy.tv.ui.phone.music.LocalPlayer provides hands, tv.roxy.tv.ui.phone.music.LocalNowPlaying provides nowPlaying, tv.roxy.tv.ui.phone.music.LocalSheet provides sheet, tv.roxy.tv.ui.phone.music.LocalHearts provides app.hearts, tv.roxy.tv.ui.phone.music.LocalMenus provides menus, tv.roxy.tv.ui.phone.music.LocalToast provides toast, tv.roxy.tv.ui.phone.music.LocalNames provides names, tv.roxy.tv.ui.phone.music.LocalKeptIds provides keptIds, tv.roxy.tv.ui.phone.music.LocalOpenKept provides openKept, tv.roxy.tv.ui.phone.music.LocalMusicSeed provides musicSeed,
+        androidx.compose.runtime.CompositionLocalProvider(tv.roxy.tv.ui.phone.music.LocalTheme provides themes, tv.roxy.tv.ui.phone.music.LocalThemeFields provides themeFields, tv.roxy.tv.ui.phone.music.LocalMusicPlaying provides nowPlaying.playing, LocalOfflineNav provides offlineNav, LocalSideSwitch provides sideSwitch, tv.roxy.tv.ui.phone.music.LocalPlayer provides hands, tv.roxy.tv.ui.phone.music.LocalNowPlaying provides nowPlaying, tv.roxy.tv.ui.phone.music.LocalSheet provides sheet, tv.roxy.tv.ui.phone.music.LocalHearts provides app.hearts, tv.roxy.tv.ui.phone.music.LocalMenus provides menus, tv.roxy.tv.ui.phone.music.LocalToast provides toast, tv.roxy.tv.ui.phone.music.LocalNames provides names, tv.roxy.tv.ui.phone.music.LocalKeptIds provides keptIds, tv.roxy.tv.ui.phone.music.LocalOpenKept provides openKept, tv.roxy.tv.ui.phone.music.LocalMusicSeed provides musicSeed,
             tv.roxy.tv.ui.phone.music.LocalMusicGoTo provides musicGo, tv.roxy.tv.ui.phone.music.LocalMusicSearch provides musicSearch, tv.roxy.tv.ui.phone.music.LocalLibraryAsk provides libraryAsks,
         ) {
         Box(modifier = Modifier.fillMaxSize().background(RoxyColors.background)) {
@@ -701,7 +720,9 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                         )
                     },
                 ) + (if (backdrop != "off") listOf(tv.roxy.tv.ui.phone.music.backdropMovesEntry(backdropMoves) { scope.launch { app.prefs.setMusicBackdropMoves(it) } }) else emptyList()) +
-                    tv.roxy.tv.ui.phone.music.visualiserEntry(tv.roxy.tv.ui.phone.music.VisualiserChoice(visualisers)) { showVisualisers(tv.roxy.tv.ui.phone.music.VisualiserChoice(visualisers)) }
+                    tv.roxy.tv.ui.phone.music.visualiserEntry(tv.roxy.tv.ui.phone.music.VisualiserChoice(visualisers)) { showVisualisers(tv.roxy.tv.ui.phone.music.VisualiserChoice(visualisers)) } +
+                    tv.roxy.tv.ui.phone.music.themeEntry(themeBehind, calendarNow, over = false) { sheet.show(tv.roxy.tv.ui.phone.music.themeChoices(themeBehind, over = false) { scope.launch { app.prefs.setMusicThemeBehind(it) } }) } +
+                    tv.roxy.tv.ui.phone.music.themeEntry(themeOver, calendarNow, over = true) { sheet.show(tv.roxy.tv.ui.phone.music.themeChoices(themeOver, over = true) { scope.launch { app.prefs.setMusicThemeOver(it) } }) }
                 androidx.compose.runtime.CompositionLocalProvider(
                     tv.roxy.tv.ui.phone.music.LocalBackdrop provides tv.roxy.tv.ui.phone.music.BackdropChoice(backdrop, backdropMoves),
                     tv.roxy.tv.ui.phone.music.LocalVisualiser provides tv.roxy.tv.ui.phone.music.VisualiserChoice(visualisers),
@@ -709,6 +730,8 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                 tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.NowPlayingPage(nowPlaying, hands, note = musicNote, queue = queue, lyrics = { app.api.music.lyrics(it) }, playback = playback, wave = { app.api.music.waveform(it) }, wordsShown = musicWords, onClose = { playerOpen = false }) }
                 }
             }
+            // The theme over the whole app: under the menus and what is said, away while a video plays.
+            if (themes.overShown != tv.roxy.tv.music.Themes.NONE && !dock.isOpen) tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.ThemeLayer(themes.overShown, over = true) }
             tv.roxy.tv.ui.phone.music.MusicColors {
                 tv.roxy.tv.ui.phone.music.SheetLayer(sheet)
                 tv.roxy.tv.ui.phone.music.NameLayer(names, scope)

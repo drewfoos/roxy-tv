@@ -1,5 +1,7 @@
 package tv.roxy.tv.ui.phone.music
 
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.outlined.Equalizer
@@ -284,6 +286,25 @@ fun visualiserChoices(choice: VisualiserChoice, set: (VisualiserChoice) -> Unit)
     } + VISUALISER_EXTRAS.map { (k, name) ->
         SheetEntry(name, icon = if (choice.has(k)) Icons.Filled.CheckBox else Icons.Outlined.CheckBoxOutlineBlank) { set(choice.toggled(k)) }
     } + SheetEntry("Colours from the cover", icon = if (choice.coverColours) Icons.Filled.CheckBox else Icons.Outlined.CheckBoxOutlineBlank) { set(choice.toggled(COVER_COLOURS)) },
+)
+
+/** The player's menu entry for a theme layer ([over]: over the whole app, else behind the music's pages): what it shows, and a press opens the list ([themeChoices]). */
+fun themeEntry(chosen: String, now: java.time.LocalDateTime, over: Boolean, open: () -> Unit): SheetEntry {
+    val shown = tv.roxy.tv.music.Themes.shown(chosen, now)
+    val detail = if (chosen == tv.roxy.tv.music.Themes.AUTO) {
+        if (shown == tv.roxy.tv.music.Themes.NONE) "By the calendar" else "By the calendar: ${tv.roxy.tv.music.Themes.nameOf(shown)}"
+    } else {
+        tv.roxy.tv.music.Themes.nameOf(chosen)
+    }
+    return SheetEntry(if (over) "Theme over everything" else "Theme", icon = if (over) Icons.Outlined.Layers else Icons.Outlined.AutoAwesome, detail = detail) { open() }
+}
+
+/** The list of themes for a layer: by the calendar, none, then each; the one chosen marked. */
+fun themeChoices(chosen: String, over: Boolean, set: (String) -> Unit): SheetAsk = SheetAsk(
+    if (over) "Theme over everything" else "Theme", if (over) "Over every page, faintly" else "Behind the music's pages",
+    entries = (listOf(tv.roxy.tv.music.Themes.AUTO, tv.roxy.tv.music.Themes.NONE) + tv.roxy.tv.music.Themes.ALL.map { it.first }).map { k ->
+        SheetEntry(tv.roxy.tv.music.Themes.nameOf(k), icon = if (k == chosen) Icons.Filled.RadioButtonChecked else Icons.Outlined.RadioButtonUnchecked) { set(k) }
+    },
 )
 
 /** The player's menu entry that has its background move with the music or keep still. */
