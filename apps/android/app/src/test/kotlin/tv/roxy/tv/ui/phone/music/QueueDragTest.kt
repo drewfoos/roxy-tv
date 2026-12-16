@@ -63,7 +63,7 @@ class QueueDragTest {
     @Test fun theMoveTheyLandWithLeavesEveryRowWhereItWasDrawn() {
         val entries = (1..40).map { QueueEntry(it.toLong(), MusicTrack(id = "s$it", title = "s$it", artist = "")) }
         val queue = mutableStateOf(PlayQueue(entries, 0, null, 40))
-        val list = LazyListState(firstVisibleItemIndex = 10, firstVisibleItemScrollOffset = 20)
+        val list = LazyListState(firstVisibleItemIndex = 10) // its first row whole in view (one half under the head is brought into view: aRowLetGoAtAnEnd…)
         lateinit var drag: QueueDrag
         lateinit var scope: CoroutineScope
         compose.setContent {
@@ -79,7 +79,7 @@ class QueueDragTest {
         compose.runOnIdle { assertEquals("over the first row in view", 10, drag.over) }
         compose.runOnIdle { scope.launch { drag.drop({ queue.value }) { a, b -> queue.value = queue.value.move(a, b) } } }
         compose.waitForIdle()
-        assertEquals("the list stays where it was", 10 to 20, list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset)
+        assertEquals("the list stays where it was", 10 to 0, list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset)
         assertEquals("and the row let go is the one there", 13L, list.layoutInfo.visibleItemsInfo.first().key)
         assertNull("the carry is over", drag.key)
     }
@@ -111,5 +111,32 @@ class QueueDragTest {
             assertEquals(false, drag.aim())
             assertEquals("where it lands is where it was let go", landing, drag.over)
         }
+    }
+
+    // Found on the phone: let go at the head while the list scrolled under it, the song landed in the first row in
+    // view, which was half under the head, and stayed there half hidden ("dropped weird"). The list now brings the row
+    // it lands in whole into view first, at either end.
+    @Test fun aRowLetGoAtAnEndLandsInARowWhollyInView() {
+        val entries = (1..40).map { QueueEntry(it.toLong(), MusicTrack(id = "s$it", title = "s$it", artist = "")) }
+        val queue = mutableStateOf(PlayQueue(entries, 0, null, 40))
+        val list = LazyListState(firstVisibleItemIndex = 10, firstVisibleItemScrollOffset = 30) // the first row in view is 30 px under the head
+        lateinit var drag: QueueDrag
+        lateinit var scope: CoroutineScope
+        compose.setContent {
+            drag = remember { QueueDrag(list) }
+            scope = rememberCoroutineScope()
+            val q = queue.value
+            SideEffect { drag.landed(q.entries) }
+            LazyColumn(state = list, modifier = Modifier.height(400.dp)) { items(q.entries, key = { it.key }) { Box(Modifier.fillMaxWidth().height(50.dp)) } }
+        }
+        val row = with(compose.density) { 50.dp.toPx() }
+        compose.runOnIdle { drag.start(14L, queue.value.entries) }
+        compose.runOnIdle { drag.drag(-10f * row) } // held at the head
+        compose.runOnIdle { assertEquals("over the row half under the head", 10, drag.over) }
+        compose.runOnIdle { scope.launch { drag.drop({ queue.value }) { a, b -> queue.value = queue.value.move(a, b) } } }
+        compose.waitForIdle()
+        val landed = list.layoutInfo.visibleItemsInfo.first { it.key == 14L }
+        assertEquals("the row it landed in, whole in view", 0, landed.offset)
+        assertEquals(10, landed.index)
     }
 }

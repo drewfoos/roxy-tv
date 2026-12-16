@@ -2,6 +2,7 @@ package tv.roxy.tv.ui.phone.music
 
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -143,6 +144,15 @@ class QueueDrag(private val list: LazyListState) {
         // Where it lands is decided as it is let go: while it settled, the list near its ends went on scrolling
         // under it and moved the place it would land, and it was put a row or two from where it was let go.
         holding = false
+        // The place it lands in, half under the head or past the foot (let go while the list scrolled under it), is
+        // brought whole into view first: it landed half hidden there, and stayed so ("dropped weird", on the phone).
+        list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == over }?.let { landing ->
+            val window = list.layoutInfo
+            val under = landing.offset - window.viewportStartOffset
+            val past = landing.offset + landing.size - (window.viewportEndOffset - window.afterContentPadding)
+            val by = if (under < 0) under.toFloat() else if (past > 0) past.toFloat() else 0f
+            if (by != 0f) list.animateScrollBy(by, tween(SETTLE_MS))
+        }
         list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == over }?.let { landing ->
             animate(moved, landing.offset - startTop, animationSpec = tween(SETTLE_MS)) { v, _ -> moved = v }
         }
