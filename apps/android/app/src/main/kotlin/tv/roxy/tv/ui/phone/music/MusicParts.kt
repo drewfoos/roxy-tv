@@ -395,7 +395,7 @@ fun Modifier.cardShape(look: MusicLook): Modifier = clip(MusicShape.card).backgr
 
 /** A chip of a row of choices: a thin frame, and a breath of the colour inside it when it is the one chosen. */
 @Composable
-fun MusicChip(text: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun MusicChip(text: String, selected: Boolean, modifier: Modifier = Modifier, /** A picture after the words (a dropdown's arrow). */ trailing: androidx.compose.ui.graphics.vector.ImageVector? = null, onClick: () -> Unit) {
     val look = LocalMusicLook.current
     val on by animateFloatAsState(if (selected) 1f else 0f, tween(200), label = "chip")
     Box(
@@ -405,7 +405,10 @@ fun MusicChip(text: String, selected: Boolean, modifier: Modifier = Modifier, on
             .clickable(role = Role.Tab, onClick = onClick).semantics { this.selected = selected }.padding(horizontal = 9.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = if (selected) look.text else look.mid, maxLines = 1)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(text, fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = if (selected) look.text else look.mid, maxLines = 1)
+            if (trailing != null) Icon(trailing, contentDescription = null, tint = if (selected) look.text else look.mid, modifier = Modifier.padding(start = 2.dp).size(18.dp))
+        }
     }
 }
 

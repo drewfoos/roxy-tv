@@ -56,6 +56,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
@@ -189,18 +193,36 @@ fun PhoneBrowse(onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit, onSea
         // bar's grey, with the categories as chips where the page's name stood; the grid begins at its clear edge.
         Box(modifier = Modifier.fillMaxWidth().background(NavBarGrey).statusBarsPadding().testTag("browse-top")) {
             TabHeader("Browse", onSearch = onSearch, middle = {
+                val choose = { key: String ->
+                    if (key != browse.selected) {
+                        vm.selectCategory(key)
+                        scope.launch { gridState.scrollToItem(0) }
+                    }
+                }
+                // The few kinds stand as chips that scroll; the genres, which are many, are one chip that opens their list
+                // (Drew 2026-12-16: "shouldn't it be a drop down since there's lots of categories?"), always whole before
+                // Cast, and it names the genre chosen.
+                val (genres, kinds) = browse.categories.partition { it.key.startsWith("genre:") }
                 Row(modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(start = 2.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     if (browse.categories.isEmpty()) listOf(96.dp, 48.dp, 62.dp, 66.dp).forEach { Bone(Modifier.width(it).height(30.dp), shape = RoundedCornerShape(8.dp)) }
-                    else browse.categories.forEach { c ->
-                        tv.roxy.tv.ui.phone.music.MusicChip(c.label, selected = c.key == browse.selected, modifier = Modifier.testTag("browse-" + c.key)) {
-                            if (c.key != browse.selected) {
-                                vm.selectCategory(c.key)
-                                scope.launch { gridState.scrollToItem(0) }
-                            }
+                    else kinds.forEach { c -> tv.roxy.tv.ui.phone.music.MusicChip(c.label, selected = c.key == browse.selected, modifier = Modifier.testTag("browse-" + c.key)) { choose(c.key) } }
+                }
+                if (genres.isNotEmpty()) Box(modifier = Modifier.padding(start = 6.dp)) {
+                    var open by remember { mutableStateOf(false) }
+                    val chosen = genres.firstOrNull { it.key == browse.selected }
+                    tv.roxy.tv.ui.phone.music.MusicChip(chosen?.label ?: "Genres", selected = chosen != null, modifier = Modifier.widthIn(max = 120.dp).testTag("browse-genres"), trailing = Icons.Filled.ArrowDropDown) { open = true }
+                    PageMenu(expanded = open, onDismissRequest = { open = false }) {
+                        genres.forEach { g ->
+                            DropdownMenuItem(
+                                text = { Text(g.label, color = RoxyColors.onBackground, fontWeight = if (g.key == browse.selected) FontWeight.Bold else FontWeight.Normal) },
+                                trailingIcon = if (g.key == browse.selected) ({ Icon(Icons.Filled.Check, contentDescription = null, tint = RoxyColors.accent) }) else null,
+                                onClick = { open = false; choose(g.key) },
+                                modifier = Modifier.testTag("browse-" + g.key),
+                            )
                         }
                     }
                 }
-                // Room between the chips that scroll and Cast, so a chip half in view does not run into it.
+                // Room between the chips and Cast.
                 Spacer(Modifier.width(10.dp))
             })
         }
