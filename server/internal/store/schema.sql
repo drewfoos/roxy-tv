@@ -321,6 +321,19 @@ CREATE TABLE music_folders (
     created_at TEXT NOT NULL
 );
 
+-- music_imported
+CREATE TABLE music_imported (
+    scope_id  TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    service   TEXT NOT NULL CHECK (service IN ('music', 'video')),
+    video     TEXT NOT NULL,
+    title     TEXT NOT NULL,
+    artist    TEXT NOT NULL,
+    played_at TEXT NOT NULL,
+    track_id  TEXT REFERENCES music_tracks(id) ON DELETE SET NULL,
+    outcome   TEXT NOT NULL DEFAULT '' CHECK (outcome IN ('', 'listen', 'short', 'other')),
+    PRIMARY KEY (scope_id, played_at, video)
+);
+
 -- music_marks_version
 CREATE TABLE music_marks_version (
     scope_id TEXT PRIMARY KEY,
@@ -404,7 +417,7 @@ CREATE TABLE music_plays (
     scope_id  TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
     track_id  TEXT NOT NULL REFERENCES music_tracks(id) ON DELETE CASCADE,
     reported  INTEGER NOT NULL,
-    played_at TEXT NOT NULL,
+    played_at TEXT NOT NULL, source TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (scope_id, track_id, reported)
 );
 CREATE INDEX music_plays_recent ON music_plays(scope_id, played_at DESC);

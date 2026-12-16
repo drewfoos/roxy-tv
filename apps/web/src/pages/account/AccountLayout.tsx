@@ -21,6 +21,7 @@ import { DatabasePage } from './Database'
 import { NowPlayingPage } from './NowPlaying'
 import { KeysPage } from './Keys'
 import { WebhooksPage } from './Webhooks'
+import { ImportHistoryPage } from './ImportHistory'
 
 interface NavItem {
   to: string
@@ -31,6 +32,7 @@ const GENERAL: NavItem[] = [
   { to: 'profiles', label: 'Profiles' },
   { to: 'preferences', label: 'Preferences' },
   { to: 'devices', label: 'Device Management' },
+  { to: 'listening-history', label: 'Listening History' },
   { to: 'about', label: 'About' },
 ]
 const ACCOUNT: NavItem[] = [
@@ -112,6 +114,7 @@ export function AccountSection() {
               <Route path="profiles" element={<ProfilesPage />} />
               <Route path="preferences" element={<PreferencesPage />} />
               <Route path="devices" element={<DevicesPage />} />
+              <Route path="listening-history" element={<ImportHistoryPage />} />
               <Route path="about" element={<AboutPage />} />
               <Route path="password" element={<PasswordPage />} />
               <Route path="logout" element={<LogoutPage />} />

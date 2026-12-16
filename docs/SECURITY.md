@@ -275,7 +275,10 @@ limits that keep one file or one caller from taking the server down:
 - a search is looked for by its first 200 bytes and 8 words;
 - a profile has at most 500 playlists of at most 10,000 songs each and of 100,000
   songs together (the list of a profile's playlists looks at every entry of them),
-  and the log of listens keeps a profile's newest 100,000.
+  and the log of listens keeps a profile's newest 100,000;
+- a history brought in from elsewhere is sent at most 5000 entries a request (8 MB),
+  a title kept up to 300 bytes and an artist up to 200, and a profile keeps at most
+  500,000 entries of it.
 
 - a file that could not be read as a song, converted, or drawn as a waveform is not
   tried again at every pass and every request (each try is an ffmpeg run): it is left

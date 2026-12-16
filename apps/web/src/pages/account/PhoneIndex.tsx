@@ -51,6 +51,10 @@ export function PhoneAccountIndex() {
         <Row to="/account/preferences" icon={<IconSettings size={22} />} label="Autoplay next episode" value={p.autoplay ? 'On' : 'Off'} />
       </Group>
 
+      <Group title="Music">
+        <Row to="/account/listening-history" icon={<IconHistory size={22} />} label="Listening history" value="Bring in what you played on YouTube Music" />
+      </Group>
+
       <Group title="Devices">
         <Row to="/account/devices" icon={<IconHistory size={22} />} label="Device Management" value="The apps and browsers on your login" />
       </Group>

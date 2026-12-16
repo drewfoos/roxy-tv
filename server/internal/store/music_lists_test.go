@@ -544,3 +544,56 @@ func TestGenresGoodForWhatTheyCost(t *testing.T) {
 		}
 	}
 }
+
+// A profile keeps so much imported history and no more: a client could send entries
+// without end.
+func TestMusicImportedHasALimit(t *testing.T) {
+	during(t, &MaxMusicImported, 3)
+	st, ctx, _ := bigMusic(t, 10, 0, 0)
+	at := time.Date(2024, 3, 1, 12, 0, 0, 0, time.UTC)
+	entries := func(n int) []MusicImportedEntry {
+		var out []MusicImportedEntry
+		for i := 0; i < n; i++ {
+			out = append(out, MusicImportedEntry{Service: "music", Video: "aaaaaaaaaaa", Title: "T", Artist: "A", At: at})
+			at = at.Add(time.Minute)
+		}
+		return out
+	}
+	if n, err := st.SaveMusicImported(ctx, "p1", entries(2)); err != nil || n != 2 {
+		t.Fatalf("two entries: %d, %v", n, err)
+	}
+	if _, err := st.SaveMusicImported(ctx, "p1", entries(2)); !errors.Is(err, ErrImportedFull) {
+		t.Errorf("past the limit: %v", err)
+	}
+	if n, err := st.SaveMusicImported(ctx, "p2", entries(3)); err != nil || n != 3 {
+		t.Errorf("another profile's own: %d, %v", n, err)
+	}
+}
+
+// An imported entry settled as a listen twice (two matchings at once; a song that went and
+// came back) is one listen: its time, to the second, names it.
+func TestAnImportedListenIsCountedOnce(t *testing.T) {
+	st, ctx, ids := bigMusic(t, 10, 0, 0)
+	at := time.Date(2024, 3, 1, 12, 0, 0, 500_000_000, time.UTC)
+	e := MusicImportedEntry{Service: "music", Video: "aaaaaaaaaaa", Title: "T", Artist: "A", At: at}
+	if _, err := st.SaveMusicImported(ctx, "p1", []MusicImportedEntry{e}); err != nil {
+		t.Fatal(err)
+	}
+	e.TrackID, e.Outcome = ids[0], ImportedListen
+	before, err := st.GetMusicTrack(ctx, "p1", ids[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	logged, _ := st.MusicPlayCount(ctx, "p1", ids[0])
+	for i, want := range []int{1, 0} {
+		if n, err := st.SettleMusicImported(ctx, "p1", []MusicImportedEntry{e}); err != nil || n != want {
+			t.Errorf("settled the %d. time: %d listens, %v (want %d)", i+1, n, err, want)
+		}
+	}
+	if n, _ := st.MusicPlayCount(ctx, "p1", ids[0]); n != logged+1 {
+		t.Errorf("listens in the log: %d, were %d", n, logged)
+	}
+	if tr, err := st.GetMusicTrack(ctx, "p1", ids[0]); err != nil || tr.PlayCount != before.PlayCount+1 {
+		t.Errorf("the song's count: %d, was %d (%v)", tr.PlayCount, before.PlayCount, err)
+	}
+}
