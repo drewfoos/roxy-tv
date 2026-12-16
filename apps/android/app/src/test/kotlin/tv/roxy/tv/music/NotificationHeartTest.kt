@@ -57,4 +57,15 @@ class NotificationHeartTest {
         assertTrue(".collect { on -> session?.setMediaButtonPreferences(listOfNotNull(heartButton(on))) }" in service)
         assertTrue("and stops with the service", "hearting?.cancel()" in service)
     }
+
+    // Found in the audit of the queue: the Assistant, a watch or a car could turn the player's own shuffle or repeat on,
+    // and the order that played was not the order on screen. Only the app sets them.
+    @Test fun onlyTheAppSetsShuffleAndRepeatOnThePlayer() {
+        val app = MusicService.playerCommandsFor(app = true)
+        val other = MusicService.playerCommandsFor(app = false)
+        assertTrue(app.contains(androidx.media3.common.Player.COMMAND_SET_SHUFFLE_MODE) && app.contains(androidx.media3.common.Player.COMMAND_SET_REPEAT_MODE))
+        assertTrue("not for another", !other.contains(androidx.media3.common.Player.COMMAND_SET_SHUFFLE_MODE) && !other.contains(androidx.media3.common.Player.COMMAND_SET_REPEAT_MODE))
+        assertTrue("which still plays, pauses and skips", other.contains(androidx.media3.common.Player.COMMAND_PLAY_PAUSE) && other.contains(androidx.media3.common.Player.COMMAND_SEEK_TO_NEXT))
+        assertTrue(".setAvailablePlayerCommands(playerCommandsFor(app = controller.packageName == packageName && !session.isMediaNotificationController(controller)))" in service)
+    }
 }

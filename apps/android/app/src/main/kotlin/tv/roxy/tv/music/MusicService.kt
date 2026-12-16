@@ -146,6 +146,8 @@ class MusicService : MediaLibraryService() {
                         // The heart in the system's controls (the notification, the lock screen, a car) sends a command of its own.
                         MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                             .setAvailableSessionCommands(withHeart(MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS))
+                            // Shuffle and repeat are the app's queue's (PlayQueue): only the app itself sets them on the player.
+                            .setAvailablePlayerCommands(playerCommandsFor(app = controller.packageName == packageName && !session.isMediaNotificationController(controller)))
                             .build()
                     } else MediaSession.ConnectionResult.reject().also { Timber.i("music: a controller that is not the system's was turned away (%s)", controller.packageName) }
 
@@ -425,6 +427,16 @@ class MusicService : MediaLibraryService() {
     companion object {
         /** What the heart in the system's controls sends. */
         const val HEART_COMMAND = "tv.roxy.music.HEART"
+
+        /**
+         * What a controller may ask of the player: the app itself everything, any other
+         * (the system's controls, a car, a watch, the Assistant) all but shuffle and repeat.
+         * Those are the app's queue's: the player's own shuffle played another order than
+         * the one on screen, and its repeat was not the one the page showed.
+         */
+        fun playerCommandsFor(app: Boolean): Player.Commands =
+            if (app) MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
+            else MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon().removeAll(Player.COMMAND_SET_SHUFFLE_MODE, Player.COMMAND_SET_REPEAT_MODE).build()
 
         /** What a controller let in may send: the session's and the library's own, and the heart. */
         fun withHeart(commands: SessionCommands): SessionCommands = commands.buildUpon().add(SessionCommand(HEART_COMMAND, Bundle.EMPTY)).build()
