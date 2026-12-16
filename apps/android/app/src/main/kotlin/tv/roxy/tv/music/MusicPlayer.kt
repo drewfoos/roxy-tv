@@ -116,6 +116,8 @@ class MusicPlayer(
     private val kept: QueueFiles? = null, private val profile: () -> String? = { null },
     /** The songs of these ids as the server has them now (those it does not answer with are gone). */
     private val songsByIds: suspend (List<String>) -> List<MusicTrack> = { music().tracksByIds(it) },
+    /** The player's session to connect to: the service's (a test hands one of its own). */
+    private val session: () -> SessionToken = { SessionToken(context, ComponentName(context, MusicService::class.java)) },
 ) {
     private val _now = MutableStateFlow(NowPlaying())
     val now: StateFlow<NowPlaying> = _now
@@ -346,7 +348,7 @@ class MusicPlayer(
         if (q === _queue.value) return
         _queue.value = q
         keep()
-        withController { c -> orderAround(c, q) }
+        edit { c -> orderAround(c, q) }
         say()
     }
 
@@ -372,7 +374,7 @@ class MusicPlayer(
         val at = q.entries.indexOfFirst { e -> was.entries.none { it.key == e.key } }
         _queue.value = q
         keep()
-        withController { c -> c.addMediaItems(at, items(q.entries.subList(at, at + tracks.size))) }
+        edit { c -> c.addMediaItems(at, items(q.entries.subList(at, at + tracks.size))) }
         say()
     }
 
@@ -383,7 +385,7 @@ class MusicPlayer(
         if (r.queue.entries.isEmpty()) return stop()
         _queue.value = r.queue
         keep()
-        withController { c -> if (at < c.mediaItemCount) c.removeMediaItem(at) }
+        edit { c -> if (at < c.mediaItemCount) c.removeMediaItem(at) }
         say()
     }
 
@@ -393,7 +395,7 @@ class MusicPlayer(
         if (q === _queue.value) return
         _queue.value = q
         keep()
-        withController { c -> if (from < c.mediaItemCount && to < c.mediaItemCount) c.moveMediaItem(from, to) }
+        edit { c -> if (from < c.mediaItemCount && to < c.mediaItemCount) c.moveMediaItem(from, to) }
         say()
     }
 
@@ -463,7 +465,9 @@ class MusicPlayer(
      */
     private fun handOver(c: MediaController) {
         if (restoredAt == null) return
-        val items = if (c.mediaItemCount == 0) keptItems() else null
+        // A player with the songs of this very queue keeps them (and where it is in them); any other is handed the queue.
+        val same = c.mediaItemCount == _queue.value.entries.size && (0 until c.mediaItemCount).all { c.getMediaItemAt(it).mediaId == _queue.value.entries[it].track.id }
+        val items = if (!same) keptItems() else null
         restoredAt = null
         c.repeatMode = repeat.asPlayerMode()
         if (items != null) {
@@ -472,12 +476,24 @@ class MusicPlayer(
         }
     }
 
+    /**
+     * A change of the queue's songs or order ([run]) made on the player too, unless the
+     * player has not been handed the queue put back from earlier yet: it is handed the queue
+     * as it stands by then, this change in it ([handOver]), and the change must not be made
+     * on it a second time. It was: after the app was updated, the first song moved in the
+     * queue was moved twice in the player, and from then on the page named one song while
+     * another played (found on the phone, 2026-12-15).
+     */
+    private fun edit(run: (MediaController) -> Unit) {
+        if (restoredAt != null) return
+        withController(run)
+    }
+
     private fun withController(run: (MediaController) -> Unit) {
         controller?.let { handOver(it); return run(it) }
         waiting += run
         if (connecting != null) return
-        val token = SessionToken(context, ComponentName(context, MusicService::class.java))
-        val future = MediaController.Builder(context, token).buildAsync()
+        val future = MediaController.Builder(context, session()).buildAsync()
         connecting = future
         future.addListener({
             connecting = null
@@ -513,7 +529,12 @@ class MusicPlayer(
         if (restoredAt != null) return
         // The player moved on by itself: the queue follows. (While the queue is being put
         // in another order the two do not have the same songs for a moment: not then.)
-        if (p.mediaItemCount == _queue.value.entries.size) _queue.value = _queue.value.at(p.currentMediaItemIndex)
+        if (p.mediaItemCount == _queue.value.entries.size) {
+            _queue.value = _queue.value.at(p.currentMediaItemIndex)
+            // The page names the queue's song at the player's place: if that is not the song the player has, the two have parted.
+            val playing = p.currentMediaItem?.mediaId
+            if (playing != null && playing != _queue.value.current?.track?.id) Timber.w("music: the player plays %s at %d, the queue has %s there", playing, p.currentMediaItemIndex, _queue.value.current?.track?.id)
+        }
         if (fromAfter(from, p.playbackState) != from) {
             from = null
             keep()
