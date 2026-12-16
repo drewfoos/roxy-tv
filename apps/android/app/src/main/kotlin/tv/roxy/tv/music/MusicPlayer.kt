@@ -572,24 +572,34 @@ class MusicPlayer(
     /** The last entry songs were asked for after (autoplay asks once for each). */
     private var autoplayedAfter: Long? = null
     private var autoplayAgainAt = 0L // after a server that did not answer (elapsedRealtime)
+    private val autoplayAgain = Runnable { autoplayAtTheEnd() }
+
+    /** Whether autoplay is to put songs at the end of [q] now: its last song plays (or is meant to), nothing follows it. */
+    private fun autoplayWanted(q: PlayQueue, p: Player?): Boolean =
+        q.index >= 0 && q.index == q.entries.lastIndex && repeat == Repeat.Off && restoredAt == null && p?.playWhenReady == true && autoplay()
 
     /**
      * YouTube Music's autoplay (the owner: "yt music keeps music going by playing similar
      * music at the end of your queue"): when the queue's last song plays and nothing
      * follows it (repeat off), songs like it are asked for (the server's radio of that song)
      * and those not in the queue already are put at its end, as "Add to queue" would; they
-     * are seen there and can be taken out. Once for each last song, and only if the queue
-     * is still the one it was asked for (another queue, or songs added meanwhile, and
-     * nothing is put). A song that ended before they came goes on with the first of them.
+     * are seen there and can be taken out. Once for each last song, not while it is paused,
+     * and only if, when they come, all of that still holds and the queue is still the one
+     * they were asked for (autoplay turned off, repeat turned on, the queue changed in any
+     * way: nothing is put). A song that ended before they came goes on with the first of
+     * them. A queue autoplay would take past [AUTOPLAY_QUEUE_MAX] songs loses its oldest
+     * played songs to make room: hours of autoplay grew it without end.
      */
-    private fun autoplayAtTheEnd() {
+    private fun autoplayAtTheEnd(p: Player? = controller) {
         val q = _queue.value
         val last = q.entries.lastOrNull() ?: return
-        if (q.index != q.entries.lastIndex || repeat != Repeat.Off || restoredAt != null || !autoplay()) return
+        if (!autoplayWanted(q, p)) return
         val asked = autoplayedAfter == last.key
         if (asked && (autoplayAgainAt == 0L || android.os.SystemClock.elapsedRealtime() < autoplayAgainAt)) return
         autoplayedAfter = last.key
         autoplayAgainAt = 0L
+        main.removeCallbacks(autoplayAgain)
+        val keys = q.entries.map { it.key }
         scope.launch {
             val found = try {
                 radio(last.track.id)
@@ -597,22 +607,38 @@ class MusicPlayer(
                 throw e
             } catch (e: Exception) {
                 Timber.i("music: autoplay could not ask for songs like the last (%s)", e.message)
-                // Asked again at a word from the player once a while has gone by: every event
-                // of the player (a buffering, a pause) is a word, and a server away was asked
-                // at each.
-                if (autoplayedAfter == last.key) autoplayAgainAt = android.os.SystemClock.elapsedRealtime() + AUTOPLAY_AGAIN_MS
+                // Asked again once a while has gone by: then by itself, or at a word from the
+                // player after it (every event of the player is a word, and a server away
+                // was asked at each).
+                if (autoplayedAfter == last.key) {
+                    autoplayAgainAt = android.os.SystemClock.elapsedRealtime() + AUTOPLAY_AGAIN_MS
+                    main.postDelayed(autoplayAgain, AUTOPLAY_AGAIN_MS)
+                }
                 return@launch
             }
             val now = _queue.value
-            if (now.entries.lastOrNull()?.key != last.key) return@launch
+            if (!autoplayWanted(now, controller) || now.entries.map { it.key } != keys) return@launch
             val have = now.entries.map { it.track.id }.toSet()
             val more = found.filter { it.id !in have }.distinctBy { it.id }.take(AUTOPLAY_ADDS)
             if (more.isEmpty()) return@launch
             Timber.i("music: autoplay put %d songs like the last at the queue's end", more.size)
-            val firstAdded = now.entries.size
+            dropPlayed(now.entries.size + more.size - AUTOPLAY_QUEUE_MAX)
+            val firstAdded = _queue.value.entries.size
             playLast(more)
             withController { c -> if (c.playbackState == Player.STATE_ENDED && c.playWhenReady && firstAdded < c.mediaItemCount) { c.seekTo(firstAdded, 0L); c.prepare() } }
         }
+    }
+
+    /** The queue's first [n] songs, played ones only, taken out (room for autoplay's). */
+    private fun dropPlayed(n: Int) {
+        val was = _queue.value
+        val q = was.dropPlayed(n)
+        if (q === was) return
+        val gone = was.entries.size - q.entries.size
+        _queue.value = q
+        keep()
+        edit { c -> if (gone <= c.mediaItemCount) c.removeMediaItems(0, gone) }
+        say()
     }
 
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
@@ -670,7 +696,7 @@ class MusicPlayer(
         // under way (the songs a car chose, on their way to the player) is not taken for it.
         main.removeCallbacks(mendLater)
         if (parted(p)) main.postDelayed(mendLater, MEND_AFTER_MS)
-        autoplayAtTheEnd()
+        autoplayAtTheEnd(p)
         if (fromAfter(from, p.playbackState) != from) {
             from = null
             keep()
@@ -692,6 +718,7 @@ class MusicPlayer(
         const val AUTOPLAY_ASKED = 40
         const val AUTOPLAY_ADDS = 20
         const val AUTOPLAY_AGAIN_MS = 30_000L
+        const val AUTOPLAY_QUEUE_MAX = 300
 
         /** The cover the system's controls are handed: one of the server's own widths. */
         const val COVER_PX = 640

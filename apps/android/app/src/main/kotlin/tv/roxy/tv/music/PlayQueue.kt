@@ -128,6 +128,18 @@ data class PlayQueue(val entries: List<QueueEntry> = emptyList(), val index: Int
     class Removed(val queue: PlayQueue, val changed: Boolean)
 
     /**
+     * The first [n] entries taken out, songs already played only (at most as many as come
+     * before the one that plays): room made at the head of a queue that would grow without
+     * end (autoplay). The song that plays stays the one that plays.
+     */
+    fun dropPlayed(n: Int): PlayQueue {
+        val k = n.coerceAtMost(index)
+        if (k <= 0) return this
+        val gone = entries.take(k).map { it.key }.toSet()
+        return copy(entries = entries.drop(k), index = index - k, unshuffled = unshuffled?.filter { it.key !in gone })
+    }
+
+    /**
      * The queue with its songs as the server has them now ([found], by id): a song that is
      * gone is left out, and the others are what the server says of them today (a heart, a
      * measured length, another cover). The song that plays stays the one that plays; when
