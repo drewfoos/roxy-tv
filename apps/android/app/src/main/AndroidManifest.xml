@@ -111,9 +111,14 @@
         <meta-data
             android:name="com.google.android.gms.car.application"
             android:resource="@xml/automotive_app_desc" />
+        <!-- The app's mark on Android Auto's media card: Roxy's hat in one colour (it showed a stand-in without one). -->
+        <meta-data
+            android:name="androidx.car.app.TintableAttributionIcon"
+            android:resource="@drawable/ic_roxy_mark" />
 
         <!-- Covers for what browses the music without the app's sign-in (a car's screen). Who may
-             read is decided in the provider: the player's own controllers, and nobody else. -->
+             read is decided in the provider: the player's own controllers, a controller the system
+             vouches for, and an app the system ships (Android Auto); nobody else. -->
         <provider
             android:name=".music.CoverProvider"
             android:authorities="${applicationId}.covers"

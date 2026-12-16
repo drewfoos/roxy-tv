@@ -120,6 +120,17 @@ class AutoTest {
         assertFalse(CoverProvider.shippedWithTheSystem(context, null))
     }
 
+    // Android Auto's media card showed a stand-in mark for the app: a media app names its own, in one colour.
+    @Test fun aCarShowsRoxysMarkOnItsMediaCard() {
+        val pm = context.packageManager
+        val app = pm.getApplicationInfo(context.packageName, PackageManager.GET_META_DATA)
+        val mark = app.metaData.getInt("androidx.car.app.TintableAttributionIcon")
+        assertEquals(tv.roxy.tv.R.drawable.ic_roxy_mark, mark)
+        assertNotNull("it is a drawing", androidx.core.content.ContextCompat.getDrawable(context, mark))
+        val service = java.io.File("src/main/kotlin/tv/roxy/tv/music/MusicService.kt").readText()
+        assertTrue("and the notification wears it", "setSmallIcon(tv.roxy.tv.R.drawable.ic_roxy_mark)" in service)
+    }
+
     @Test fun aCoversNameCannotClimbOutOfItsFolderOrNameAnotherAddress() {
         assertTrue(CoverProvider.artName("0a1b2c3d4e5f60718293a4b5c6d7e8f901234567"))
         assertTrue(CoverProvider.artName("cover-a_1"))
