@@ -1,0 +1,316 @@
+package tv.roxy.tv.ui.phone
+
+import android.net.Uri
+import android.os.SystemClock
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import tv.roxy.tv.RoxyApp
+import tv.roxy.tv.api.ImportSummary
+import tv.roxy.tv.data.friendlyError
+import tv.roxy.tv.ui.components.LoadingCircle
+import tv.roxy.tv.music.NotAHistory
+import tv.roxy.tv.music.TakeoutEntries
+import tv.roxy.tv.music.takeoutHistory
+import tv.roxy.tv.ui.theme.RoxyColors
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.text.NumberFormat
+
+/**
+ * The profile's listening history brought in from a Google Takeout of YouTube Music (the
+ * web's Account → Listening History: pages/account/ImportHistory.tsx). On the phone the
+ * Takeout's zip can be picked as it came: the history file is found inside it. The file is
+ * read and sent a piece at a time (music/Takeout.kt), then matched to the library by the
+ * server, which says what it came to.
+ */
+@Composable
+fun PhoneListeningHistory(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val app = RoxyApp.get(context)
+    val scope = rememberCoroutineScope()
+    var summary by remember { mutableStateOf<ImportSummary?>(null) }
+    var working by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var said by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        runCatching { app.api.music.importState() }.onSuccess { summary = it }.onFailure { error = friendlyError(it) }
+    }
+
+    // A large history can be matched for longer than one answer is waited for: the server
+    // keeps what it settled, so asking again goes on from there.
+    suspend fun match(video: Boolean? = null): ImportSummary {
+        var tries = 0
+        while (true) {
+            try {
+                return app.api.music.importMatch(video)
+            } catch (e: InterruptedIOException) {
+                if (++tries >= MATCH_TRIES) throw e
+            }
+        }
+    }
+
+    fun importFrom(uri: Uri) = scope.launch {
+        error = null
+        said = null
+        working = "Reading the file…"
+        try {
+            var sent = 0
+            withContext(Dispatchers.IO) {
+                val input = context.contentResolver.openInputStream(uri) ?: throw NotAHistory("The file could not be opened.")
+                input.use {
+                    val entries = TakeoutEntries(takeoutHistory(it))
+                    while (true) {
+                        val piece = try {
+                            entries.next()
+                        } catch (e: IOException) {
+                            throw NotAHistory("The file could not be read: ${e.message ?: "it may be damaged"}.")
+                        }
+                        if (piece.isEmpty()) break
+                        app.api.music.importTakeout(piece)
+                        sent += piece.size
+                        withContext(Dispatchers.Main) { working = "Sent ${count(sent)} entries…" }
+                    }
+                }
+            }
+            if (sent == 0) throw NotAHistory("The history in this file is empty.")
+            working = "Matching them to your library…"
+            val r = match()
+            summary = r
+            said = if (r.added > 0) "${count(r.added)} listens added." else "No new listens: everything in this file was here already."
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = friendlyError(e)
+        } finally {
+            working = null
+        }
+    }
+
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) importFrom(uri) }
+
+    ListeningHistoryBody(
+        summary = summary, working = working, error = error, said = said, onBack = onBack,
+        onPick = { pick.launch(arrayOf("*/*")) },
+        onVideo = { on ->
+            scope.launch {
+                error = null
+                said = null
+                working = if (on) "Counting songs played on YouTube…" else "Saving…"
+                try {
+                    val r = match(on)
+                    summary = r
+                    if (r.added > 0) said = "${count(r.added)} listens added."
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    error = friendlyError(e)
+                } finally {
+                    working = null
+                }
+            }
+        },
+        onTakeBack = {
+            scope.launch {
+                error = null
+                said = null
+                working = "Removing…"
+                try {
+                    val gone = app.api.music.importForget()
+                    summary = app.api.music.importState()
+                    said = "The import was taken back: ${count(gone.listens)} listens removed."
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    error = friendlyError(e)
+                } finally {
+                    working = null
+                }
+            }
+        },
+    )
+}
+
+/** How often a match that ran past the wait for its answer is asked again. */
+private const val MATCH_TRIES = 5
+
+private fun count(n: Int): String = NumberFormat.getIntegerInstance().format(n)
+
+/** The page as drawn: [summary] null is not read yet; [working] says what is under way (nothing can be pressed meanwhile). */
+@Composable
+fun ListeningHistoryBody(
+    summary: ImportSummary?,
+    working: String?,
+    error: String?,
+    said: String?,
+    onBack: () -> Unit,
+    onPick: () -> Unit,
+    onVideo: (Boolean) -> Unit,
+    onTakeBack: () -> Unit,
+) {
+    val busy = working != null
+    Column(modifier = Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 24.dp)) {
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            BackCircle(onBack)
+            Text("Listening history", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.weight(1f).padding(start = 12.dp))
+        }
+        Text(
+            "Bring in what you played on YouTube Music. Songs that are in your library get their plays here, and the ones that are not keep theirs until you add them.",
+            fontSize = 13.sp, lineHeight = 18.sp, color = RoxyColors.muted, modifier = Modifier.padding(horizontal = PhonePad),
+        )
+        error?.let { Note(it, RoxyColors.error, Modifier.testTag("import-error")) }
+        said?.let { Note(it, RoxyColors.accent, Modifier.testTag("import-said")) }
+
+        SectionTitle("From Google Takeout", modifier = Modifier.padding(top = 12.dp))
+        for ((i, step) in STEPS.withIndex()) {
+            Row(modifier = Modifier.padding(horizontal = PhonePad, vertical = 3.dp)) {
+                Text("${i + 1}.", fontSize = 14.sp, lineHeight = 20.sp, color = RoxyColors.muted, modifier = Modifier.width(22.dp))
+                Text(step, fontSize = 14.sp, lineHeight = 20.sp, color = RoxyColors.onBackground)
+            }
+        }
+        Box(modifier = Modifier.padding(horizontal = PhonePad, vertical = 12.dp)) {
+            Text(
+                "Choose the Takeout file",
+                fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
+                modifier = Modifier.clip(RoundedCornerShape(100.dp)).background(if (busy) RoxyColors.muted else RoxyColors.accent)
+                    .clickable(enabled = !busy, onClick = onPick).padding(horizontal = 20.dp, vertical = 11.dp).testTag("import-pick"),
+            )
+        }
+        if (working != null) {
+            Row(modifier = Modifier.padding(horizontal = PhonePad, vertical = 4.dp).testTag("import-working"), verticalAlignment = Alignment.CenterVertically) {
+                LoadingCircle(size = 18.dp)
+                Spacer(Modifier.width(10.dp))
+                Text(working, fontSize = 14.sp, color = RoxyColors.onBackground)
+            }
+        }
+
+        if (summary == null) return@Column
+        Row(
+            modifier = Modifier.fillMaxWidth().clickable(enabled = !busy) { onVideo(!summary.video) }.padding(start = PhonePad, end = 12.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Count songs played on YouTube too", fontSize = 16.sp, color = RoxyColors.onBackground)
+                Text("Music videos of songs in your library, played on youtube.com rather than in YouTube Music.", fontSize = 13.sp, color = RoxyColors.muted)
+            }
+            Switch(
+                checked = summary.video, onCheckedChange = { onVideo(it) }, enabled = !busy, modifier = Modifier.testTag("import-video"),
+                colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = RoxyColors.accent, uncheckedThumbColor = RoxyColors.muted, uncheckedTrackColor = ChipGrey),
+            )
+        }
+        if (summary.entries == 0) return@Column
+
+        SectionTitle("What it came to", modifier = Modifier.padding(top = 12.dp))
+        Fact("Listens counted", summary.listens)
+        Fact("Too short to count", summary.short)
+        Fact("Plays of songs you don't have", summary.missing)
+        if (!summary.video && summary.other > 0) Fact("Played on YouTube, not counted", summary.other)
+
+        if (summary.misses.isNotEmpty()) {
+            SectionTitle("Played most, not in your library", modifier = Modifier.padding(top = 12.dp))
+            for (m in summary.misses) {
+                Row(modifier = Modifier.fillMaxWidth().padding(horizontal = PhonePad, vertical = 8.dp).testTag("import-miss"), verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(m.title, fontSize = 15.sp, color = RoxyColors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (m.artist.isNotEmpty()) Text(m.artist, fontSize = 13.sp, color = RoxyColors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text(if (m.plays == 1) "1 play" else "${count(m.plays)} plays", fontSize = 13.sp, color = RoxyColors.muted, modifier = Modifier.padding(start = 12.dp))
+                }
+            }
+        }
+
+        SectionTitle("Take it back", modifier = Modifier.padding(top = 12.dp))
+        Text("Removes every listen the import counted and everything it read. Listens from Roxy's own players stay.", fontSize = 13.sp, lineHeight = 18.sp, color = RoxyColors.muted, modifier = Modifier.padding(horizontal = PhonePad))
+        TakeBackButton(listens = summary.listens, enabled = !busy, onTakeBack = onTakeBack)
+    }
+}
+
+private val STEPS = listOf(
+    "At takeout.google.com, choose only \"YouTube and YouTube Music\".",
+    "Under its formats, set History to JSON, and under its data, keep \"history\".",
+    "When the export is ready, pick its zip here as it came (or watch-history.json from inside it).",
+)
+
+/** Pressed once it asks; pressed again (not in the same breath) it takes the import back. */
+@Composable
+private fun TakeBackButton(listens: Int, enabled: Boolean, onTakeBack: () -> Unit) {
+    var askedAt by remember { mutableLongStateOf(0L) }
+    val asked = askedAt != 0L
+    Box(modifier = Modifier.padding(horizontal = PhonePad, vertical = 12.dp)) {
+        Text(
+            if (asked) "Tap again to remove ${count(listens)} listens" else "Take back the import",
+            fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (asked) Color.White else RoxyColors.onBackground,
+            modifier = Modifier.clip(RoundedCornerShape(100.dp)).background(if (asked) RoxyColors.error else ChipGrey)
+                .clickable(enabled = enabled) {
+                    val now = SystemClock.uptimeMillis()
+                    when {
+                        !asked -> askedAt = now
+                        now - askedAt >= SECOND_PRESS_MS -> { askedAt = 0L; onTakeBack() }
+                    }
+                }
+                .padding(horizontal = 20.dp, vertical = 11.dp).testTag("import-take-back"),
+        )
+    }
+}
+
+/** A press this soon after the one that asked is the same press (a double tap), not the answer. */
+private const val SECOND_PRESS_MS = 600L
+
+@Composable
+private fun Fact(label: String, value: Int) {
+    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = PhonePad, vertical = 9.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, fontSize = 15.sp, color = RoxyColors.muted)
+        Text(count(value), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.onBackground)
+    }
+}
+
+@Composable
+private fun Note(text: String, colour: Color, modifier: Modifier = Modifier) {
+    Text(
+        text, fontSize = 14.sp, lineHeight = 19.sp, color = RoxyColors.onBackground,
+        modifier = modifier.padding(horizontal = PhonePad, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp))
+            .background(colour.copy(alpha = 0.16f)).padding(12.dp),
+    )
+}

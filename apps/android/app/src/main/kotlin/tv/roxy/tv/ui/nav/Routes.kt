@@ -29,6 +29,7 @@ sealed interface Route {
     @Serializable data class EditMetadata(val id: String, val title: String) : Route
     @Serializable data class DiscoverMoreDetails(val type: String, val tmdbId: Int, val title: String) : Route
     @Serializable data object Webhooks : Route
+    @Serializable data object ListeningHistory : Route
     // Admin: the server's other addresses (Tailscale, a domain).
     @Serializable data object ServerAddresses : Route
     @Serializable data class Legal(val doc: String) : Route
