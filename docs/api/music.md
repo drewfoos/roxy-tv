@@ -386,6 +386,30 @@ keeps lists and finds `marks` there the next time it looks knows the change was 
 
 A song whose file is replaced by another copy of the same song stays in its playlists.
 
+## A history brought in from elsewhere
+
+A profile's listening history from another service, read from a Google Takeout (the file
+`watch-history.json` of "YouTube and YouTube Music", in JSON). The client reads the file
+and sends its entries as the file has them, in pieces; the server keeps each entry, and
+matches it to a song of the library by its title and artist (what one side adds to a
+title, "(Official Video)", "[Remastered]", "feat. X", "- Remastered 2009", is not held
+against it; a channel's name may run the artist's words together or end in "VEVO"; a
+video titled "Artist - Title" is matched by those; never a song by its title alone). An
+entry that is a song is a listen of it when the next entry began late enough for the
+song to have played half its length or four minutes (Takeout says when a song began, not
+how long it played). A listen counted this way is one of the profile's listens, with the
+time of the entry; matching again counts none twice. Entries that are no song of the
+library are kept: a song that a scan brings in later takes its listens then.
+
+| Method | Path | Result |
+|---|---|---|
+| GET | `/v1/music/import` | `{entries, listens, short, other, missing, misses, video}`: entries kept; of them, listens counted; songs played too briefly; songs of the main site not counted (`video` false); entries of the music service that are no song of the library (`missing`), and the 50 such songs played most (`misses`: `[{title, artist, plays}]`). |
+| POST | `/v1/music/import/takeout` | `{entries}`: at most 5000 entries of the file, as the file has them -> `{read, added, skipped}`. `skipped`: advertisements, removed or private videos, other products' entries. `added`: entries not kept before (the same file sent again adds none). A profile keeps at most 500 000 entries (400 `import_full` past that). |
+| POST | `/v1/music/import/match` | `{video?}` -> the summary as above, with `added`: the listens that were new. `video` (when sent) says whether songs played on the main site count as well as the music service's, and is kept. |
+| DELETE | `/v1/music/import` | `{listens}`: the import is taken back. The listens it counted go and the songs' counts are lowered by them (a song's last time played is then its newest listen left); the entries go. The players' own listens stay. |
+
+The two writes that count or take back listens answer with `Roxy-Music-Marks`.
+
 ## Refusals by name
 
 An error is `{"error": "...", "code": "..."}` where a client may want to tell it from
@@ -403,6 +427,8 @@ another of the same status; the words are for people and may change, the codes d
 | 400 | `too_many_playlists` | the profile has 500 playlists |
 | 400 | `playlist_full` | the playlist would hold more than 10 000 entries |
 | 400 | `playlists_full` | the profile's playlists would hold more than 100 000 entries together |
+| 400 | `too_many_entries` | more than 5000 entries of an imported history in one request |
+| 400 | `import_full` | the profile keeps 500 000 entries of imported history |
 | 500 | `cannot_convert` | the song cannot be converted (asking again gets the same answer) |
 | 503 | `waveform_busy` | the song's shape cannot be made now (`Retry-After`): not "this song has none", which is 404 |
 

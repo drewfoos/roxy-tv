@@ -380,6 +380,25 @@ let reports = 0
 /** How many ids one request names (see tracksByIds). */
 export const IDS_AT_ONCE = 150
 
+/** What a profile's imported history came to (GET /v1/music/import). */
+export interface ImportSummary {
+  entries: number
+  listens: number
+  /** Songs of the library played too briefly to be listens. */
+  short: number
+  /** Songs of the library played on the main site, not counted (video off). */
+  other: number
+  /** Entries of the music service that are no song of the library. */
+  missing: number
+  /** Those songs, played most first. */
+  misses: { title: string; artist: string; plays: number }[]
+  /** Songs played on the main site count too. */
+  video: boolean
+}
+
+/** The most entries one request sends (the server's importPiece). */
+export const IMPORT_PIECE = 5000
+
 export const music = {
   home: () => get<MusicHome>('/v1/music'),
   tracks: (p: TracksQuery = {}) => get<{ total: number; tracks: MusicTrack[]; seed?: number; version?: number; shape?: number }>('/v1/music/tracks' + q({ ...p })),
@@ -471,6 +490,14 @@ export const music = {
     if (!hash || !/^[0-9A-Za-z_-]{1,128}$/.test(hash)) return null
     return '/v1/music/art/' + hash + (widthPx && widthPx > 0 ? '?w=' + Math.round(widthPx) : '')
   },
+
+  // ---- a history brought in from elsewhere (the profile's own; music/takeout.ts) ----
+  importState: () => get<ImportSummary>('/v1/music/import'),
+  /** Entries of a Takeout's history file, as the file has them: at most IMPORT_PIECE. */
+  importTakeout: (entries: unknown[]) => post<{ read: number; added: number; skipped: number }>('/v1/music/import/takeout', { entries }),
+  /** Matches what was sent to the library; `video` (when given) is kept as the profile's choice. */
+  importMatch: (video?: boolean) => post<ImportSummary & { added: number }>('/v1/music/import/match', video == null ? {} : { video }),
+  importForget: () => del<{ listens: number }>('/v1/music/import'),
 
   // ---- admin ----
   folders: () => get<{ folders: MusicFolder[]; scan: MusicScanStatus }>('/v1/music/folders'),

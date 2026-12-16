@@ -373,7 +373,7 @@ func TestAStartThatCannotCopyDoesNotMigrate(t *testing.T) {
 			}
 			defer st.Close()
 			var last string
-			if err := st.db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&last); err != nil || last != "0060_music_shape.sql" {
+			if err := st.db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&last); err != nil || last != newestMigration(t) {
 				t.Fatalf("migrated up to %s, %v", last, err)
 			}
 			if !strings.Contains(said.String(), "migrating without one") {
@@ -583,7 +583,7 @@ func TestAnUpgradeStoppedHalfWayKeepsTheCopyFromBeforeIt(t *testing.T) {
 	if got := sumOf(t, again+".before-0058"); got != was {
 		t.Fatal("once the upgrade is done the copy from before it is not the database as it was")
 	}
-	if got := appliedIn(t, again); got[len(got)-1] != "0060_music_shape.sql" {
+	if got := appliedIn(t, again); got[len(got)-1] != newestMigration(t) {
 		t.Fatalf("the upgrade ended at %s", got[len(got)-1])
 	}
 }
@@ -707,4 +707,26 @@ func TestOnlyCopiesAreForgotten(t *testing.T) {
 	if got := beside(t, path); strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Fatalf("after forgetting the old copies:\n got %v\nwant %v", got, want)
 	}
+}
+
+// newestMigration is the name of the last migration the server has (the one a database
+// that went through all of them was migrated up to).
+func newestMigration(t *testing.T) string {
+	t.Helper()
+	names, err := fs.Glob(migrationFS, "migrations/*.sql")
+	if err != nil || len(names) == 0 {
+		t.Fatalf("the migrations: %v, %v", names, err)
+	}
+	sort.Strings(names)
+	return filepath.Base(names[len(names)-1])
+}
+
+// migrationCount is how many migrations the server has.
+func migrationCount(t *testing.T) int {
+	t.Helper()
+	names, err := fs.Glob(migrationFS, "migrations/*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(names)
 }

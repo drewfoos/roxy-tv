@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -360,7 +361,7 @@ func TestADatabaseOfAnotherBuildIsSaidToBeOne(t *testing.T) {
 	if err != nil || !e.OK() {
 		t.Fatalf("an older database: %+v, %v", e, err)
 	}
-	if c := check(t, e, "Migrations"); !strings.Contains(c.Detail, "58 of 60 applied") || !strings.Contains(c.Detail, "0059_music_moves_and_folder_art.sql, 0060_music_shape.sql") {
+	if c := check(t, e, "Migrations"); !strings.Contains(c.Detail, "58 of "+strconv.Itoa(migrationCount(t))+" applied") || !strings.Contains(c.Detail, "0059_music_moves_and_folder_art.sql, 0060_music_shape.sql") {
 		t.Errorf("an older database's migrations: %q", c.Detail)
 	}
 	if e.Build != "older" {

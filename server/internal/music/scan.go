@@ -327,6 +327,12 @@ func (s *Service) AfterScan(ctx context.Context, background, all bool) {
 			if changed {
 				s.store.StatisticsStale() // (gathered again below, when the passes are over)
 			}
+			// Songs that came in may be ones an imported history played (music/imported.go).
+			if changed {
+				if err := s.matchImportedAgain(ctx); err != nil && ctx.Err() == nil {
+					slog.Warn("music: imported listens not matched to the songs that came in", "err", err)
+				}
+			}
 			if err := s.RefreshAlbumLoudness(ctx, nil); err != nil && ctx.Err() == nil {
 				slog.Warn("music: album loudness not worked out", "err", err)
 				// Not done: still to be done after the next scan.

@@ -891,6 +891,21 @@ button.setup__back:hover { background: rgba(255,255,255,0.08); }
 .facts div { display: flex; justify-content: space-between; gap: 16px; padding: 12px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.1); font-size: 15px; }
 .facts dt { color: #a0a0a0; }
 .facts dd { margin: 0; text-align: right; }
+/* Listening History (an import from a Takeout): the steps to make the file, what the
+   import came to, and the songs played most that the library does not have. */
+.import__steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; line-height: 20px; color: #c8c8c8; }
+.import__steps code { overflow-wrap: anywhere; font-size: 12.5px; color: #e6e6e6; }
+.import__pick { position: relative; align-self: flex-start; cursor: pointer; }
+.import__pick:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.import__pick--off { opacity: 0.5; pointer-events: none; }
+.import__input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.import__working { margin: 0; display: flex; align-items: center; gap: 10px; font-size: 14px; color: #c8c8c8; }
+.import__misses { list-style: none; margin: 0; padding: 0; border-top: 1px solid rgba(255, 255, 255, 0.1); }
+.import__misses li { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.1); font-size: 14px; line-height: 20px; }
+.import__miss { min-width: 0; overflow-wrap: anywhere; }
+.import__artist { color: #a0a0a0; }
+.import__plays { flex: none; color: #a0a0a0; font-variant-numeric: tabular-nums; }
+.import__note { margin: 0; font-size: 14px; line-height: 20px; color: #a0a0a0; }
 /* The Database page's statements: the text as the server wrote it (it wraps, it is never cut
    on the page), its figures under it. */
 .dbq { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border-top: 1px solid rgba(255, 255, 255, 0.1); }
