@@ -222,4 +222,14 @@ class PlayQueueTest {
     @Test fun theRepeatButtonGoesThroughItsThreeModes() {
         assertEquals(listOf(Repeat.All, Repeat.One, Repeat.Off), listOf(Repeat.Off, Repeat.All, Repeat.One).map { it.next() })
     }
+
+    // Room for autoplay's songs is made of songs already played, never of what is to come.
+    @Test fun onlyPlayedSongsAreDropped() {
+        val q = PlayQueue.start(songs("a", "b", "c", "d", "e"), 2)
+        val two = q.dropPlayed(10)
+        assertEquals("cde", ids(two))
+        assertEquals("c", playing(two))
+        assertEquals("bcde", ids(q.dropPlayed(1)))
+        assertEquals(q, q.dropPlayed(0))
+    }
 }
