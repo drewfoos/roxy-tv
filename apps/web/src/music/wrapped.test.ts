@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Wrapped } from '../api/music'
-import { dayName, hourName, partOfDay, peakOf, wrappedSlides } from './wrapped'
+import { dayName, hourName, partOfDay, peakOf, soundtrack, wrappedSlides } from './wrapped'
 
 const year: Wrapped = {
   year: 2025, years: [2026, 2025], listens: 100, minutes: 300, days: 20, songs: 40, artists: 10, notInLibrary: 5,
@@ -28,5 +28,35 @@ describe('Roxy Wrapped on the web', () => {
     hours[17] = 0
     expect(partOfDay(hours)).toBe('at night')
     expect(dayName('2025-12-15')).toBe('December 15')
+  })
+  it('plays a song over the two or three slides of a part, and no song twice while there are others', () => {
+    const w: Wrapped = {
+      ...year,
+      topSongs: ['s1', 's2', 's3', 's4', 's5'].map((id) => ({ title: id, artist: 'X', id, plays: 1, minutes: 1 })),
+      topArtists: [{ name: 'A', plays: 9, minutes: 30, song: 's1' }, { name: 'B', plays: 5, minutes: 20 }],
+      newArtistsTop: [{ name: 'N', plays: 2, minutes: 5, song: 'n1' }],
+    }
+    const slides = wrappedSlides(w)
+    const songs = soundtrack(slides, w)
+    const by = Object.fromEntries(slides.map((s, i) => [s, songs[i]]))
+    // The top song's part has the top song; the top artist's song is that same song, so their part has another.
+    expect([by.topSong, by.topSongs]).toEqual(['s1', 's1'])
+    expect(by.intro).toBe(by.topArtist)
+    expect(by.topArtists).toBe(by.topArtist)
+    expect(by.intro).not.toBe('s1')
+    expect([by.found, by.days]).toEqual(['n1', 'n1'])
+    expect(by.albums).toBe(by.when)
+    expect(by.missing).toBe(by.summary)
+    // Five parts, five songs.
+    expect(new Set(songs).size).toBe(5)
+    // Changes of song: one at each part's start, never at every slide.
+    const changes = songs.filter((s, i) => i > 0 && s !== songs[i - 1]).length
+    expect(changes).toBe(4)
+  })
+  it('with one song of the library, plays it all along; with none, nothing', () => {
+    const one: Wrapped = { ...year, topSongs: [{ title: 'S', artist: 'A', id: 't1', plays: 4, minutes: 12 }], topArtists: [{ name: 'A', plays: 9, minutes: 30 }], newArtistsTop: [] }
+    expect(new Set(soundtrack(wrappedSlides(one), one))).toEqual(new Set(['t1']))
+    const none: Wrapped = { ...year, topSongs: [{ title: 'S', artist: 'A', plays: 4, minutes: 12 }], topArtists: [{ name: 'A', plays: 9, minutes: 30 }], newArtistsTop: [] }
+    expect(new Set(soundtrack(wrappedSlides(none), none))).toEqual(new Set([null]))
   })
 })
