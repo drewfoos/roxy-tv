@@ -492,7 +492,8 @@ fun RatingLine(outOfTen: Double?, count: Int?, modifier: Modifier = Modifier) {
 }
 
 /**
- * A tab's header: its name at the left, Cast and Search at the right (Home's icons). Where
+ * A tab's header: its name at the left, Cast and Search at the right (Home's icons), and
+ * the crossed-out cloud before them while the server is away (OfflineMark). Where
  * the app has another side to go to, the hat that switches sides leads the name, as it
  * leads Home: it is on every tab, so a side is never more than one press away.
  */
@@ -512,6 +513,7 @@ fun TabHeader(
             Text(title, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground)
             Spacer(Modifier.weight(1f))
         }
+        OfflineMark()
         if (cast) CastIcon()
         if (onSearch != null) {
             Spacer(Modifier.size(18.dp))

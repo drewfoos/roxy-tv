@@ -61,9 +61,10 @@ import tv.roxy.tv.ui.components.widthPx
 import tv.roxy.tv.ui.theme.RoxyColors
 
 /*
- * The phone with the server out of reach, the way the big streaming apps do it: a quiet
- * strip over the bottom bar instead of a red alarm, pages that say "You're offline" and
- * point at the downloads, and the downloads themselves standing in wherever they can.
+ * The phone with the server out of reach: a crossed-out cloud in the tabs' heads and a
+ * word in passing when it goes and comes back (Notices.kt; no strip at the screen's foot,
+ * where the music's player lies), pages that say "You're offline" and point at the
+ * downloads, and the downloads themselves standing in wherever they can.
  */
 
 /** Where an offline page sends people: the Downloads page, or one downloaded title. */
@@ -72,9 +73,6 @@ class OfflineNav(val downloads: () -> Unit, val title: (String) -> Unit)
 /** Set by PhoneRoot; null in previews and tests (the buttons that need it are left out). */
 val LocalOfflineNav = staticCompositionLocalOf<OfflineNav?> { null }
 
-/** Height of [OfflineStrip]; the tab pages add it to their bottom padding while it shows. */
-val OfflineStripHeight = 26.dp
-
 /** The offline notices' words for the phone as it is now (see [offlineWords]). */
 @Composable
 fun rememberOfflineWords(): OfflineWords {
@@ -82,28 +80,6 @@ fun rememberOfflineWords(): OfflineWords {
     val hasNetwork by app.server.hasNetwork.collectAsStateWithLifecycle()
     val index by app.downloads.settled.collectAsStateWithLifecycle()
     return remember(hasNetwork, index) { offlineWords(hasNetwork, index.entries.values.count { it.isDone }) }
-}
-
-/**
- * The strip over the bottom bar: grey "No network connection" (or "Can't reach your Roxy
- * server") while the server is away, then green "Back online" for a moment when it answers.
- */
-@Composable
-fun OfflineStrip() {
-    val app = RoxyApp.get(LocalContext.current)
-    val online by app.server.online.collectAsStateWithLifecycle()
-    val words = rememberOfflineWords()
-    var back by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { app.server.backOnline.drop(1).collect { back = true; delay(2500); back = false } }
-    AnimatedVisibility(!online || back, enter = expandVertically(), exit = shrinkVertically()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().height(OfflineStripHeight).background(if (online) Color(0xFF1E8E3E) else Color(0xFF26262B)),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
-        ) {
-            Icon(if (online) Icons.Filled.Check else Icons.Outlined.CloudOff, contentDescription = null, tint = Color.White.copy(alpha = if (online) 1f else 0.8f), modifier = Modifier.size(14.dp))
-            Text(if (online) "Back online" else words.strip, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Color.White.copy(alpha = if (online) 1f else 0.9f), maxLines = 1, modifier = Modifier.padding(start = 6.dp))
-        }
-    }
 }
 
 /** "Try again" that says it is looking for a moment: the answer takes up to a few seconds either way. */

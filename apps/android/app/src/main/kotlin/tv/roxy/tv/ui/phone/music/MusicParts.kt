@@ -354,7 +354,7 @@ fun TileRowSkeleton(width: Dp, modifier: Modifier = Modifier) {
  * alone, so the bar stays quiet under a page full of covers.
  */
 @Composable
-internal fun MusicBottomBar(tabs: List<Tab>, current: Tab?, profileName: String, avatarUrl: String?, modifier: Modifier = Modifier, onSelect: (Tab) -> Unit) {
+internal fun MusicBottomBar(tabs: List<Tab>, current: Tab?, profileName: String, avatarUrl: String?, modifier: Modifier = Modifier, /** An app update waits: the Account tab carries a dot (Notices.kt). */ updateDot: Boolean = false, onSelect: (Tab) -> Unit) {
     val look = LocalMusicLook.current
     Row(modifier = modifier.fillMaxWidth().background(look.bar).navigationBarsPadding().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
         tabs.forEach { tab ->
@@ -369,9 +369,13 @@ internal fun MusicBottomBar(tabs: List<Tab>, current: Tab?, profileName: String,
             ) {
                 // The same places as on the shows' bar (a picture 26 high, its name under it, every tab's name always
                 // there), so nothing jumps when the side changes; the tab the app is on has a soft pill behind its picture.
-                Box(modifier = Modifier.width(54.dp).height(26.dp).clip(CircleShape).background(if (on) look.pill else androidx.compose.ui.graphics.Color.Transparent), contentAlignment = Alignment.Center) {
-                    if (tab == Tab.Account) AvatarCircle(name = profileName, imageUrl = avatarUrl, size = 24.dp)
-                    else Icon(musicTabIcon(tab), contentDescription = null, tint = if (on) look.accent else look.mid, modifier = Modifier.size(23.dp))
+                Box(modifier = Modifier.width(54.dp).height(26.dp)) {
+                    Box(modifier = Modifier.matchParentSize().clip(CircleShape).background(if (on) look.pill else androidx.compose.ui.graphics.Color.Transparent), contentAlignment = Alignment.Center) {
+                        if (tab == Tab.Account) AvatarCircle(name = profileName, imageUrl = avatarUrl, size = 24.dp)
+                        else Icon(musicTabIcon(tab), contentDescription = null, tint = if (on) look.accent else look.mid, modifier = Modifier.size(23.dp))
+                    }
+                    // At the avatar's upper right: the avatar is 24 wide in the middle of the 54.
+                    if (tab == Tab.Account && updateDot) tv.roxy.tv.ui.phone.UpdateDot(ring = look.bar, modifier = Modifier.align(Alignment.TopCenter).offset(x = 10.dp, y = (-2).dp))
                 }
                 Text(tab.label, fontSize = 11.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, color = if (on) look.accent else look.mid, maxLines = 1)
             }

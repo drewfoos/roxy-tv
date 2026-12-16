@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Explore
@@ -40,10 +41,7 @@ import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.ui.text.style.TextOverflow
-import tv.roxy.tv.data.UpdateState
-import tv.roxy.tv.data.downloads.formatBytes
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.ui.semantics.semantics
@@ -266,8 +264,14 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     LaunchedEffect(dock.isOpen) { if (dock.isOpen) { music.pause(); playerOpen = false; sheet.close(); names.close() } }
     LaunchedEffect(nowPlaying.playing) { if (nowPlaying.playing && dock.isOpen) dock.close() }
     LaunchedEffect(nowPlaying.active) { if (!nowPlaying.active) playerOpen = false }
-    // The offline strip sits on the bottom bar, and so does the music's bar: the tab pages end above them.
-    val bottomInset = BarHeight + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + (if (online) 0.dp else OfflineStripHeight) + (if (musicBar) MusicBarHeight else 0.dp)
+    // The music's bar lies on the bottom bar, and so does a remote's while one is chosen: the tab pages end above them.
+    // What is known before anything is drawn, or what the bars measured when they are taller than that (the remote's bar).
+    var barsHeight by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val bottomInset = maxOf(
+        BarHeight + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + (if (musicBar) MusicBarHeight else 0.dp),
+        with(density) { barsHeight.toDp() },
+    )
     val offlineNav = remember(nav) {
         OfflineNav(
             downloads = { nav.navigate(Route.Downloads) { launchSingleTop = true } },
@@ -607,17 +611,18 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
             BackHandler(enabled = dock.isOpen && dock.mini && entry != null && nav.previousBackStackEntry == null && linkActivity?.pipSupported == true && linkActivity.pipArmed) {
                 linkActivity?.enterPip()
             }
-            // How much of the screen's foot the bottom bar (and the strips on it) takes: the
+            // How much of the screen's foot the bottom bar (and the bars on it) takes: the
             // docked player rests above it. Pages without the bar give it the screen's foot,
             // and it glides between the two.
-            var barsHeight by remember { androidx.compose.runtime.mutableIntStateOf(0) }
             val dockFoot = androidx.compose.animation.core.animateIntAsState(if (barTab != null) barsHeight else 0, tween(200), label = "dock foot")
+            // The server away and an update offered are said in passing and marked in the tabs' heads and
+            // on the Account tab (Notices.kt), not by strips of their own on the bottom bar.
+            ShellNotices(toast)
+            val update by app.updates.state.collectAsStateWithLifecycle()
+            val updateDot = updateWaiting(update)
             if (barTab != null) {
-                val update by app.updates.state.collectAsStateWithLifecycle()
                 Column(modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { barsHeight = it.height }) {
-                    UpdateBar(update, onInstall = { app.updates.install() }, onDismiss = { app.updates.dismiss() })
                     RemoteBar()
-                    OfflineStrip()
                     if (musicBar) tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.MusicBar(nowPlaying, hands, note = musicNote, onDismiss = { if (music.putAway()) toast.show("Music closed", tv.roxy.tv.ui.phone.music.ToastAction("Undo") { music.bringBack() }) }, onOpen = { playerOpen = true }) }
                     val profileName = session.profileName.ifEmpty { session.userName }
                     val avatarUrl = session.profileId?.takeIf { session.profileHasAvatar }?.let { app.api.profileAvatarUrl(it, widthPx(22.dp) * 3, session.profileAvatarKey.ifEmpty { session.profileAvatarVersion.toString() }) }
@@ -633,17 +638,18 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                         }
                     }
                     // Each side has its own bar: the shows' grey one, and the music's in the music's colours.
-                    if (side == Side.Music) tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.MusicBottomBar(side.tabs, barTab, profileName, avatarUrl, onSelect = select) }
+                    if (side == Side.Music) tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.MusicBottomBar(side.tabs, barTab, profileName, avatarUrl, updateDot = updateDot, onSelect = select) }
                     // The shows' own bar: grey with Roxy's blue. While the music's bar lies on it, it wears the music's colours, so the two are one piece
                     // (the owner's word, after seeing both: "i liked the bottom bar following the song").
                     else if (musicBar) tv.roxy.tv.ui.phone.music.MusicColors {
-                        BottomBar(current = barTab, homeReloading = homeReloading, profileName = profileName, avatarUrl = avatarUrl, onSelect = select, look = tv.roxy.tv.ui.phone.music.LocalMusicLook.current)
+                        BottomBar(current = barTab, homeReloading = homeReloading, profileName = profileName, avatarUrl = avatarUrl, updateDot = updateDot, onSelect = select, look = tv.roxy.tv.ui.phone.music.LocalMusicLook.current)
                     }
                     else BottomBar(
                         current = barTab,
                         homeReloading = homeReloading,
                         profileName = profileName,
                         avatarUrl = avatarUrl,
+                        updateDot = updateDot,
                         onSelect = select,
                     )
                 }
@@ -680,53 +686,6 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     }
 }
 
-/**
- * A slim strip above the bottom bar when the server has a newer build: "Roxy 0.3.0 is
- * available" with Update and a close; shows download progress, then "Install" once the
- * APK is down (the installer opens by itself; this is the way back if it was dismissed).
- */
-@Composable
-private fun UpdateBar(state: UpdateState, onInstall: () -> Unit, onDismiss: () -> Unit) {
-    if (state is UpdateState.None) return
-    val update = when (state) {
-        is UpdateState.Available -> state.update
-        is UpdateState.Downloading -> state.update
-        is UpdateState.Ready -> state.update
-        is UpdateState.Failed -> state.update
-        UpdateState.None -> return
-    }
-    Column(modifier = Modifier.fillMaxWidth().background(RoxyColors.surfaceHigh)) {
-        Row(modifier = Modifier.fillMaxWidth().padding(start = PhonePad, end = 8.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.SystemUpdate, contentDescription = null, tint = RoxyColors.accent, modifier = Modifier.size(22.dp))
-            Column(modifier = Modifier.weight(1f).padding(start = 12.dp, end = 16.dp)) {
-                val title = when (state) {
-                    is UpdateState.Downloading -> "Downloading Roxy TV ${update.versionName}  ·  ${(state.fraction * 100).toInt()}%"
-                    is UpdateState.Ready -> if (state.installing) "Installing Roxy TV ${update.versionName}…" else "Roxy TV ${update.versionName} is ready to install"
-                    is UpdateState.Failed -> "Update failed  ·  ${state.message}"
-                    else -> "Roxy TV ${update.versionName} is available"
-                }
-                Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val sub = listOfNotNull(update.notes.takeIf { it.isNotBlank() }, update.size.takeIf { it > 0 }?.let { formatBytes(it) }).joinToString("  ·  ")
-                if (sub.isNotEmpty() && state !is UpdateState.Downloading) Text(sub, fontSize = 11.sp, color = RoxyColors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            // Nothing to press while it downloads or is being handed to Android.
-            if (state !is UpdateState.Downloading && !(state is UpdateState.Ready && state.installing)) {
-                Text(
-                    when (state) { is UpdateState.Ready -> "Install"; is UpdateState.Failed -> "Retry"; else -> "Update" },
-                    fontSize = 13.sp, fontWeight = FontWeight.Bold, color = OnBrand,
-                    modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(RoxyColors.accent).clickable(onClick = onInstall).padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-                Icon(Icons.Filled.Close, contentDescription = "Not now", tint = RoxyColors.muted, modifier = Modifier.padding(start = 10.dp).size(32.dp).clip(CircleShape).clickable(onClick = onDismiss).padding(7.dp))
-            }
-        }
-        if (state is UpdateState.Downloading) {
-            Box(modifier = Modifier.fillMaxWidth().height(2.dp).background(ChipGrey)) {
-                Box(modifier = Modifier.fillMaxHeight().fillMaxWidth(state.fraction.coerceIn(0.02f, 1f)).background(RoxyColors.accent))
-            }
-        }
-    }
-}
-
 internal val NavBarGrey = Color(0xFF23252B)
 
 internal enum class TabTap { Go, Stay, ReloadHome }
@@ -745,6 +704,8 @@ internal fun tabTap(current: Tab?, tapped: Tab): TabTap = when {
 @Composable
 internal fun BottomBar(
     current: Tab, profileName: String, avatarUrl: String?, modifier: Modifier = Modifier, homeReloading: Boolean = false, tabs: List<Tab> = Side.Video.tabs,
+    /** An app update waits: the Account tab carries a dot (Notices.kt). */
+    updateDot: Boolean = false,
     /** The music's colours, while its bar lies on this one (null: the bar's own grey and Roxy's blue). */
     look: tv.roxy.tv.ui.phone.music.MusicLook? = null,
     onSelect: (Tab) -> Unit,
@@ -763,8 +724,11 @@ internal fun BottomBar(
                 verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
             ) {
                 if (tab == Tab.Account) {
-                    Box(modifier = Modifier.size(28.dp).clip(CircleShape).background(if (selected) RoxyColors.accent else Color.Transparent), contentAlignment = Alignment.Center) {
-                        AvatarCircle(name = profileName, imageUrl = avatarUrl, size = if (selected) 24.dp else 26.dp)
+                    Box(modifier = Modifier.size(28.dp)) {
+                        Box(modifier = Modifier.size(28.dp).clip(CircleShape).background(if (selected) RoxyColors.accent else Color.Transparent), contentAlignment = Alignment.Center) {
+                            AvatarCircle(name = profileName, imageUrl = avatarUrl, size = if (selected) 24.dp else 26.dp)
+                        }
+                        if (updateDot) UpdateDot(ring = look?.bar ?: NavBarGrey, modifier = Modifier.align(Alignment.TopEnd).offset(x = 2.dp, y = (-2).dp))
                     }
                 } else if (tab == Tab.Home && selected && homeReloading) {
                     // Home tapped while on Home: its icon is the reload circle until the rows are in.
