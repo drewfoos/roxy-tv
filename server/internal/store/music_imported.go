@@ -32,6 +32,9 @@ type MusicImportedEntry struct {
 	At      time.Time
 	TrackID string // the song of the library it is ("" for none)
 	Outcome string
+	// What it was before a settling (SettleMusicImported): a listen that is no longer one
+	// is taken back.
+	WasTrack, WasOutcome string
 }
 
 // importedPiece is how many entries one write takes (a write holds the database for
@@ -48,16 +51,13 @@ var ErrImportedFull = errors.New("store: as many imported entries as a profile k
 
 // SaveMusicImported keeps entries of a profile's imported history. An entry kept before
 // (the same file read again) is not kept twice; added says how many were not there yet.
+// The limit is looked at inside each write, by what the profile keeps once the piece is
+// in (two imports at once each saw room for themselves when it was looked at before
+// them, and a file sent again near the limit was refused for entries it did not add).
 func (s *Store) SaveMusicImported(ctx context.Context, scope string, entries []MusicImportedEntry) (added int, err error) {
-	kept, _, err := one(ctx, s.db, value[int], `SELECT COUNT(*) FROM music_imported WHERE scope_id = ?`, scope)
-	if err != nil {
-		return 0, err
-	}
-	if kept+len(entries) > MaxMusicImported {
-		return 0, ErrImportedFull
-	}
 	for start := 0; start < len(entries); start += importedPiece {
 		piece := entries[start:min(start+importedPiece, len(entries))]
+		n := 0
 		err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
 			for _, e := range piece {
 				res, err := execSQL(ctx, tx, `INSERT OR IGNORE INTO music_imported (scope_id, service, video, title, artist, played_at)
@@ -65,25 +65,44 @@ func (s *Store) SaveMusicImported(ctx context.Context, scope string, entries []M
 				if err != nil {
 					return err
 				}
-				if n, _ := res.RowsAffected(); n > 0 {
-					added++
+				if k, _ := res.RowsAffected(); k > 0 {
+					n++
 				}
+			}
+			if n == 0 {
+				return nil
+			}
+			kept, _, err := one(ctx, tx, value[int], `SELECT COUNT(*) FROM music_imported WHERE scope_id = ?`, scope)
+			if err != nil {
+				return err
+			}
+			if kept > MaxMusicImported {
+				return ErrImportedFull // (the piece is taken back)
 			}
 			return nil
 		})
 		if err != nil {
 			return added, err
 		}
+		added += n
 	}
 	return added, nil
 }
 
-// MusicImported is every entry of a profile's imported history, oldest first.
-func (s *Store) MusicImported(ctx context.Context, scope string) ([]MusicImportedEntry, error) {
+// MusicImportedPage is a page of a profile's imported history, in the order it was played:
+// at most limit entries after the one at (afterAt, afterVideo) ("" for the first page). A
+// history of years is read a page at a time: whole, half a million entries were half a
+// gigabyte of a small server's memory.
+func (s *Store) MusicImportedPage(ctx context.Context, scope string, afterAt time.Time, afterVideo string, limit int) ([]MusicImportedEntry, error) {
+	after := ""
+	if !afterAt.IsZero() {
+		after = afterAt.UTC().Format(TimeFormat)
+	}
 	return all(ctx, s.db, func(r row) (e MusicImportedEntry, err error) {
 		return e, r.Scan(&e.Service, &e.Video, &e.Title, &e.Artist, timeOf(&e.At), text(&e.TrackID), &e.Outcome)
 	}, `SELECT service, video, title, artist, played_at, track_id, outcome FROM music_imported
-		WHERE scope_id = ? ORDER BY played_at, video`, scope)
+		WHERE scope_id = ? AND (played_at > ? OR (played_at = ? AND video > ?))
+		ORDER BY played_at, video LIMIT ?`, scope, after, after, afterVideo, limit)
 }
 
 // MusicImportScopes are the profiles with an imported entry that is not a listen of a
@@ -93,13 +112,17 @@ func (s *Store) MusicImportScopes(ctx context.Context) ([]string, error) {
 }
 
 // SettleMusicImported writes what became of entries of a profile's imported history (each
-// by its time and id: TrackID and Outcome as they are to be), and counts a listen of each
-// that became one, as a player's report would (music_user_data's count and last time), with
-// the listen's time as the entry's to the second: an entry settled twice is one listen.
-// listens says how many listens were new.
+// by its time and id: TrackID and Outcome as they are to be, WasTrack and WasOutcome as
+// they were read), and counts a listen of each that became one, as a player's report
+// would (music_user_data's count and last time), with the listen's time as the entry's to
+// the second: an entry settled twice is one listen. An entry that was a listen and is no
+// longer one (the profile no longer counts the main site's songs) takes its listen back.
+// An entry that is not there any more (the import was taken back meanwhile) is let be:
+// its listen would be one nothing could take back. listens says how many listens were new.
 func (s *Store) SettleMusicImported(ctx context.Context, scope string, entries []MusicImportedEntry) (listens int, err error) {
 	for start := 0; start < len(entries); start += importedPiece {
 		piece := entries[start:min(start+importedPiece, len(entries))]
+		n := 0
 		err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
 			for _, e := range piece {
 				stamp := e.At.UTC().Format(TimeFormat)
@@ -107,20 +130,31 @@ func (s *Store) SettleMusicImported(ctx context.Context, scope string, entries [
 				if e.TrackID != "" {
 					track = e.TrackID
 				}
-				if _, err := execSQL(ctx, tx, `UPDATE music_imported SET track_id = ?, outcome = ?
-					WHERE scope_id = ? AND played_at = ? AND video = ?`, track, e.Outcome, scope, stamp, e.Video); err != nil {
+				res, err := execSQL(ctx, tx, `UPDATE music_imported SET track_id = ?, outcome = ?
+					WHERE scope_id = ? AND played_at = ? AND video = ?`, track, e.Outcome, scope, stamp, e.Video)
+				if err != nil {
 					return err
 				}
-				if e.Outcome != ImportedListen || e.TrackID == "" {
+				if k, _ := res.RowsAffected(); k == 0 {
 					continue
 				}
 				at := e.At.Truncate(time.Second).UTC()
-				res, err := execSQL(ctx, tx, `INSERT OR IGNORE INTO music_plays (scope_id, track_id, reported, played_at, source)
+				was := e.WasOutcome == ImportedListen && e.WasTrack != ""
+				is := e.Outcome == ImportedListen && e.TrackID != ""
+				if was && (!is || e.WasTrack != e.TrackID) {
+					if err := forgetImportedListen(ctx, tx, scope, e.WasTrack, at); err != nil {
+						return err
+					}
+				}
+				if !is {
+					continue
+				}
+				res, err = execSQL(ctx, tx, `INSERT OR IGNORE INTO music_plays (scope_id, track_id, reported, played_at, source)
 					VALUES (?, ?, ?, ?, ?)`, scope, e.TrackID, at.UnixMilli(), at.Format(TimeFormat), ImportedSource)
 				if err != nil {
 					return err
 				}
-				if n, _ := res.RowsAffected(); n == 0 {
+				if k, _ := res.RowsAffected(); k == 0 {
 					continue // counted before
 				}
 				if _, err := execSQL(ctx, tx, `INSERT INTO music_user_data (scope_id, kind, ref_id, play_count, last_played_at) VALUES (?, 'track', ?, 1, ?)
@@ -129,15 +163,33 @@ func (s *Store) SettleMusicImported(ctx context.Context, scope string, entries [
 							THEN excluded.last_played_at ELSE music_user_data.last_played_at END`, scope, e.TrackID, at.Format(TimeFormat)); err != nil {
 					return err
 				}
-				listens++
+				n++
 			}
 			return nil
 		})
 		if err != nil {
 			return listens, err
 		}
+		listens += n
 	}
 	return listens, nil
+}
+
+// forgetImportedListen takes back one listen an imported entry counted: the log's line,
+// and the count it raised (the song's last time is then its newest listen left).
+func forgetImportedListen(ctx context.Context, tx *sql.Tx, scope, track string, at time.Time) error {
+	res, err := execSQL(ctx, tx, `DELETE FROM music_plays WHERE scope_id = ? AND track_id = ? AND reported = ? AND source = ?`,
+		scope, track, at.UnixMilli(), ImportedSource)
+	if err != nil {
+		return err
+	}
+	if k, _ := res.RowsAffected(); k == 0 {
+		return nil
+	}
+	_, err = execSQL(ctx, tx, `UPDATE music_user_data SET play_count = MAX(play_count - 1, 0),
+			last_played_at = (SELECT MAX(played_at) FROM music_plays WHERE scope_id = ? AND track_id = ?)
+		WHERE scope_id = ? AND kind = 'track' AND ref_id = ?`, scope, track, scope, track)
+	return err
 }
 
 // MusicImportSummary says what a profile's imported history came to.
@@ -189,10 +241,23 @@ func (s *Store) MusicImportSummaryOf(ctx context.Context, scope string, misses i
 	return out, err
 }
 
-// ForgetMusicImported takes a profile's import back: the listens it counted go, the counts
-// they raised are lowered again (a song's last time is then its newest listen left in the
-// log), and the entries go. listens says how many listens went.
+// ForgetMusicImported takes a profile's import back: the entries go, then the listens they
+// counted, and the counts those raised are lowered again (a song's last time is then its
+// newest listen left in the log). The entries go first: a matching that runs meanwhile
+// settles only an entry that is there, so it cannot count a listen after the listens were
+// taken back. listens says how many listens went.
 func (s *Store) ForgetMusicImported(ctx context.Context, scope string) (listens int, err error) {
+	// The entries, in pieces: a history of years is a hundred thousand of them.
+	for {
+		res, err := execSQL(ctx, s.db, `DELETE FROM music_imported WHERE rowid IN (
+			SELECT rowid FROM music_imported WHERE scope_id = ? LIMIT 1000)`, scope)
+		if err != nil {
+			return 0, err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			break
+		}
+	}
 	type counted struct {
 		track string
 		n     int
@@ -225,17 +290,7 @@ func (s *Store) ForgetMusicImported(ctx context.Context, scope string) (listens 
 			return listens, err
 		}
 	}
-	// The entries, in pieces too: a history of years is a hundred thousand of them.
-	for {
-		res, err := execSQL(ctx, s.db, `DELETE FROM music_imported WHERE rowid IN (
-			SELECT rowid FROM music_imported WHERE scope_id = ? LIMIT 1000)`, scope)
-		if err != nil {
-			return listens, err
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return listens, nil
-		}
-	}
+	return listens, nil
 }
 
 // MusicTrackToMatch is what an imported entry is matched against: a song of the library
