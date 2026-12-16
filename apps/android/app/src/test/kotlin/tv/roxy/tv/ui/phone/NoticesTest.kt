@@ -214,6 +214,20 @@ class NoticesTest {
         setFlow(app.updates, "_state", UpdateState.None)
     }
 
+    // ---- where the words said in passing stand (Drew 2026-12-16: lower with no music, above its bar with it)
+
+    @Test fun aWordInPassingStandsJustAboveWhatIsAtTheFoot() {
+        val bars = 150.androidx_dp()
+        val system = 24.androidx_dp()
+        assertEquals("above the bars (the music's bar counted in them)", bars, toastFoot(barShown = true, musicPlayerOpen = false, bars = bars, system = system))
+        assertEquals("a page without the bar: only the system's own", system, toastFoot(barShown = false, musicPlayerOpen = false, bars = bars, system = system))
+        assertEquals("the music's player open over everything: not over its buttons", system, toastFoot(barShown = true, musicPlayerOpen = true, bars = bars, system = system))
+        val root = File("src/main/kotlin/tv/roxy/tv/ui/phone/PhoneRoot.kt").readText()
+        assertTrue("ToastLayer(toast, toastFoot(barShown = barTab != null, musicPlayerOpen = playerOpen && musicBar, bars = bottomInset, system = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()))" in root)
+    }
+
+    private fun Int.androidx_dp() = androidx.compose.ui.unit.Dp(this.toFloat())
+
     // ---- the shell: nothing of the two at the screen's foot any more
 
     @Test fun theFootHoldsNoUpdateOrOfflineStrip() {

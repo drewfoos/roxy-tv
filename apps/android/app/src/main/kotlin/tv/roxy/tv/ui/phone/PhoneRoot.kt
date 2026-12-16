@@ -666,7 +666,8 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
             tv.roxy.tv.ui.phone.music.MusicColors {
                 tv.roxy.tv.ui.phone.music.SheetLayer(sheet)
                 tv.roxy.tv.ui.phone.music.NameLayer(names, scope)
-                tv.roxy.tv.ui.phone.music.ToastLayer(toast, bottomInset)
+                // Just above what is at the screen's foot just then (toastFoot).
+                tv.roxy.tv.ui.phone.music.ToastLayer(toast, toastFoot(barShown = barTab != null, musicPlayerOpen = playerOpen && musicBar, bars = bottomInset, system = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()))
             }
             // The player, over everything: open it covers the pages and the bar; docked it is
             // a small picture above the bar, and the rest of the screen is the app's.
@@ -685,6 +686,16 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
         }
     }
 }
+
+/**
+ * How high the words said in passing ("Back online", an update) stand: just above what is
+ * at the screen's foot. On a page with the bottom bar, above the bars ([bars]: the bar,
+ * and the music's bar on it while a song is in the player). On a page without it, or with
+ * the music's player open over everything, only the system's own bar ([system]) is
+ * there: they stood two bars up all the same, over the player's buttons.
+ */
+internal fun toastFoot(barShown: Boolean, musicPlayerOpen: Boolean, bars: androidx.compose.ui.unit.Dp, system: androidx.compose.ui.unit.Dp): androidx.compose.ui.unit.Dp =
+    if (barShown && !musicPlayerOpen) bars else system
 
 internal val NavBarGrey = Color(0xFF23252B)
 
