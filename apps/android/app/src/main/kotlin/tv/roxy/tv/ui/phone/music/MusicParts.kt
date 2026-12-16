@@ -191,11 +191,11 @@ fun RowHead(title: String, icon: ImageVector, modifier: Modifier = Modifier, /**
  * artist's (a circle, the words in the middle). [cover] draws the picture at the tile's width.
  */
 @Composable
-fun SquareTile(title: String, subtitle: String, width: Dp, modifier: Modifier = Modifier, round: Boolean = false, onClick: (() -> Unit)? = null, cover: @Composable (Dp) -> Unit) {
+fun SquareTile(title: String, subtitle: String, width: Dp, modifier: Modifier = Modifier, round: Boolean = false, onClick: (() -> Unit)? = null, onHold: (() -> Unit)? = null, cover: @Composable (Dp) -> Unit) {
     val look = LocalMusicLook.current
     if (round) {
         // An artist: no card, the picture in a thin ring, the name under its middle.
-        Column(modifier = modifier.width(width).tile(onClick), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(modifier = modifier.width(width).tile(onClick, onHold), horizontalAlignment = Alignment.CenterHorizontally) {
             Box(modifier = Modifier.size(width).clip(CircleShape).background(look.card.copy(alpha = 0.63f)).padding(3.dp)) { cover(width - 6.dp) }
             Text(title, fontSize = MusicType.small, lineHeight = 15.sp, fontWeight = FontWeight.Medium, color = look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
             Text(subtitle, fontSize = MusicType.small, lineHeight = 15.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
@@ -203,7 +203,7 @@ fun SquareTile(title: String, subtitle: String, width: Dp, modifier: Modifier = 
         return
     }
     // Anything else: a card with the cover across its top and its words inside it.
-    Column(modifier = modifier.width(width).tile(onClick).clip(MusicShape.card).background(look.card)) {
+    Column(modifier = modifier.width(width).tile(onClick, onHold).clip(MusicShape.card).background(look.card)) {
         cover(width)
         Text(title, fontSize = MusicType.medium, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp))
         // The second line keeps its place when it is empty, so every tile of a row is as tall.

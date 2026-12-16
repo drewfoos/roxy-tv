@@ -206,15 +206,17 @@ internal fun LazyListScope.songs(
     /** What this place adds to a song's menu (a playlist: "Remove from this playlist"). */
     extra: (Int, MusicTrack) -> List<SheetEntry> = { _, _ -> emptyList() },
     lead: (Int, MusicTrack) -> String? = { _, _ -> null },
+    /** Told of a song pressed, before it plays (a search keeps it among what was found and played). */
+    pressed: (MusicTrack) -> Unit = {},
 ) {
     items(tracks.size, key = { "s" + (tracks[it].entryId ?: tracks[it].id) + ":" + it }, contentType = { "song" }) { i ->
-        SongRow(tracks, i, marked, from, lead(i, tracks[i]), Modifier.songRow(), extra(i, tracks[i]))
+        SongRow(tracks, i, marked, from, lead(i, tracks[i]), Modifier.songRow(), extra(i, tracks[i]), pressed)
     }
 }
 
 /** The song at [i] of [tracks] as a row that plays the list from there (or pauses, on the row that plays). */
 @Composable
-internal fun SongRow(tracks: List<MusicTrack>, i: Int, marked: Int, from: PlayedFrom?, lead: String? = null, modifier: Modifier = Modifier, extra: List<SheetEntry> = emptyList()) {
+internal fun SongRow(tracks: List<MusicTrack>, i: Int, marked: Int, from: PlayedFrom?, lead: String? = null, modifier: Modifier = Modifier, extra: List<SheetEntry> = emptyList(), pressed: (MusicTrack) -> Unit = {}) {
     val hands = LocalPlayer.current
     val now = LocalNowPlaying.current
     val menus = LocalMenus.current
@@ -222,7 +224,10 @@ internal fun SongRow(tracks: List<MusicTrack>, i: Int, marked: Int, from: Played
         tracks[i], modifier = modifier, lead = lead, current = i == marked, playing = i == marked && (now.playing || now.loading),
         // The song's menu, with what this place adds to it ([extra]: a playlist's "Remove from this playlist").
         onMore = menus?.let { m -> { m.sheet.show(m.song(tracks[i], extra)) } },
-        onClick = { hands.press(tracks, i, marked, from) },
+        onClick = {
+            pressed(tracks[i])
+            hands.press(tracks, i, marked, from)
+        },
     )
 }
 
