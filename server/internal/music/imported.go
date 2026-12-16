@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"log/slog"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/roxy-media/roxy/server/internal/store"
 )
@@ -53,13 +56,24 @@ const (
 	importedArtistMax = 200
 )
 
-// ReadTakeout reads entries of a Takeout's history file. What cannot be a listen is left
+// ReadTakeout reads entries of a Takeout's history file: each an entry of the JSON file as
+// the file has it, or one entry of the web page's file (the page's text from one entry's
+// head to the next's, as a JSON string: readTakeoutPage). What cannot be a listen is left
 // out and counted in skipped: an advertisement, a video that was removed (its entry names
 // no video), another site's entry, an entry with no time.
 func ReadTakeout(raw []json.RawMessage) (out []store.MusicImportedEntry, skipped int) {
 	for _, r := range raw {
 		var e takeoutEntry
-		if json.Unmarshal(r, &e) != nil {
+		var page string
+		switch {
+		case len(r) > 0 && r[0] == '"' && json.Unmarshal(r, &page) == nil:
+			got, ok := readTakeoutPage(page)
+			if !ok {
+				skipped++
+				continue
+			}
+			e = got
+		case json.Unmarshal(r, &e) != nil:
 			skipped++
 			continue
 		}
@@ -106,6 +120,200 @@ func readTakeoutEntry(e takeoutEntry) (store.MusicImportedEntry, bool) {
 		Service: service, Video: video,
 		Title: cut(title, importedTitleMax), Artist: cut(artist, importedArtistMax), At: at.UTC(),
 	}, true
+}
+
+// TakeoutPageEntry is what begins an entry of a Takeout's history as a web page
+// (watch-history.html: the head of the entry, the site's name). A client cuts the page
+// into entries there and sends each from it to the next.
+const TakeoutPageEntry = `<p class="mdl-typography--title">`
+
+// readTakeoutPage reads one entry of the history as a web page. Its body is three lines:
+// "Watched <a href="VIDEO">TITLE</a>", "<a href="CHANNEL">CHANNEL</a>" (not always there),
+// and the date, "Feb 4, 2022, 4:20:56 PM CST" or "4 Feb 2022, 16:20:56 GMT+05:30". The
+// page is English only: in another language its dates are not read.
+func readTakeoutPage(entry string) (takeoutEntry, bool) {
+	var e takeoutEntry
+	head, ok := strings.CutPrefix(entry, TakeoutPageEntry)
+	if !ok {
+		return e, false
+	}
+	if i := strings.IndexByte(head, '<'); i >= 0 {
+		e.Header = strings.TrimSpace(html.UnescapeString(head[:i]))
+	}
+	const bodyStart = `mdl-typography--body-1">`
+	i := strings.Index(entry, bodyStart)
+	if i < 0 {
+		return e, false
+	}
+	body, rest, ok := strings.Cut(entry[i+len(bodyStart):], "</div>")
+	if !ok {
+		return e, false
+	}
+	if strings.Contains(rest, takeoutAd) {
+		e.Details = append(e.Details, struct {
+			Name string `json:"name"`
+		}{takeoutAd})
+	}
+	for _, br := range []string{"<br/>", "<br />"} {
+		body = strings.ReplaceAll(body, br, "<br>")
+	}
+	lines := strings.Split(body, "<br>")
+	last := len(lines) - 1
+	for last > 0 && strings.TrimSpace(pageText(lines[last])) == "" {
+		last--
+	}
+	if last < 1 {
+		return e, false
+	}
+	at, ok := pageTime(pageText(lines[last]))
+	if !ok {
+		return e, false
+	}
+	e.Time = at.UTC().Format(time.RFC3339)
+	address, title, ok := pageLink(lines[0])
+	if !ok {
+		return e, false // a removed video: no link
+	}
+	e.TitleURL, e.Title = address, title
+	if last > 1 {
+		if _, channel, ok := pageLink(lines[1]); ok {
+			e.Subtitles = append(e.Subtitles, struct {
+				Name string `json:"name"`
+			}{channel})
+		}
+	}
+	return e, true
+}
+
+// pageLink is the first link of a line of the page: where it goes and its words.
+func pageLink(line string) (address, words string, ok bool) {
+	const open = `<a href="`
+	i := strings.Index(line, open)
+	if i < 0 {
+		return "", "", false
+	}
+	rest := line[i+len(open):]
+	address, rest, ok = strings.Cut(rest, `">`)
+	if !ok {
+		return "", "", false
+	}
+	words, _, ok = strings.Cut(rest, "</a>")
+	if !ok {
+		return "", "", false
+	}
+	return html.UnescapeString(address), strings.TrimSpace(html.UnescapeString(words)), true
+}
+
+// pageText is a line of the page as words: its tags taken out, its entities read.
+func pageText(line string) string {
+	var b strings.Builder
+	in := false
+	for _, r := range line {
+		switch {
+		case r == '<':
+			in = true
+		case r == '>':
+			in = false
+		case !in:
+			b.WriteRune(r)
+		}
+	}
+	return html.UnescapeString(b.String())
+}
+
+// pageZones are the offsets of the zones a Takeout names its times in. It writes every
+// time with the offset of the export's zone, whatever daylight saving was on at that time.
+var pageZones = map[string]int{ // minutes east of UTC
+	"UTC": 0, "GMT": 0, "WET": 0, "WEST": 60, "BST": 60, "CET": 60, "CEST": 120, "EET": 120, "EEST": 180, "MSK": 180,
+	"PKT": 300, "IST": 330, "WIB": 420, "HKT": 480, "SGT": 480, "AWST": 480, "JST": 540, "KST": 540,
+	"ACST": 570, "ACDT": 630, "AEST": 600, "AEDT": 660, "NZST": 720, "NZDT": 780,
+	"HST": -600, "AKST": -540, "AKDT": -480, "PST": -480, "PDT": -420, "MST": -420, "MDT": -360,
+	"CST": -360, "CDT": -300, "EST": -300, "EDT": -240, "AST": -240, "ADT": -180, "NST": -210, "NDT": -150,
+}
+
+var pageMonths = map[string]time.Month{
+	"Jan": 1, "Feb": 2, "Mar": 3, "Apr": 4, "May": 5, "Jun": 6, "Jul": 7, "Aug": 8, "Sep": 9, "Sept": 9, "Oct": 10, "Nov": 11, "Dec": 12,
+}
+
+// pageTime reads a date of the page: "Feb 4, 2022, 4:20:56 PM CST" (the space before PM
+// may be a narrow one) or "4 Feb 2022, 16:20:56 GMT+05:30". A zone it does not know is
+// read as the server's own.
+func pageTime(text string) (time.Time, bool) {
+	parts := strings.FieldsFunc(text, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
+	if len(parts) < 4 {
+		return time.Time{}, false
+	}
+	var day, year int
+	month, monthFirst := pageMonths[parts[0]]
+	var err error
+	if monthFirst {
+		day, err = strconv.Atoi(parts[1])
+	} else {
+		month = pageMonths[parts[1]]
+		day, err = strconv.Atoi(parts[0])
+	}
+	if err != nil || month == 0 {
+		return time.Time{}, false
+	}
+	if year, err = strconv.Atoi(parts[2]); err != nil {
+		return time.Time{}, false
+	}
+	clock := strings.Split(parts[3], ":")
+	if len(clock) != 3 {
+		return time.Time{}, false
+	}
+	var hms [3]int
+	for i, c := range clock {
+		if hms[i], err = strconv.Atoi(c); err != nil {
+			return time.Time{}, false
+		}
+	}
+	rest := parts[4:]
+	if len(rest) > 0 && (rest[0] == "AM" || rest[0] == "PM") {
+		hms[0] %= 12
+		if rest[0] == "PM" {
+			hms[0] += 12
+		}
+		rest = rest[1:]
+	}
+	loc := time.Local
+	if len(rest) > 0 {
+		if l, ok := pageZone(rest[0]); ok {
+			loc = l
+		}
+	}
+	return time.Date(year, month, day, hms[0], hms[1], hms[2], 0, loc), true
+}
+
+// pageZone is the zone a page's time names: by its abbreviation, or as "GMT+05:30",
+// "GMT-6" or "UTC+0530".
+func pageZone(name string) (*time.Location, bool) {
+	if minutes, ok := pageZones[name]; ok {
+		return time.FixedZone(name, minutes*60), true
+	}
+	off, ok := strings.CutPrefix(name, "GMT")
+	if !ok {
+		off, ok = strings.CutPrefix(name, "UTC")
+	}
+	if !ok || len(off) < 2 || (off[0] != '+' && off[0] != '-') {
+		return nil, false
+	}
+	sign := 1
+	if off[0] == '-' {
+		sign = -1
+	}
+	h, m := off[1:], "0"
+	if a, b, found := strings.Cut(h, ":"); found {
+		h, m = a, b
+	} else if len(h) == 4 {
+		h, m = h[:2], h[2:]
+	}
+	hours, err1 := strconv.Atoi(h)
+	mins, err2 := strconv.Atoi(m)
+	if err1 != nil || err2 != nil || hours > 14 || mins > 59 {
+		return nil, false
+	}
+	return time.FixedZone(name, sign*(hours*3600+mins*60)), true
 }
 
 // videoOf is the id of the video an entry's address names ("…/watch?v=<id>"), or "".

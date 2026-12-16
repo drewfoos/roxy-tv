@@ -51,8 +51,7 @@ import tv.roxy.tv.api.ImportSummary
 import tv.roxy.tv.data.friendlyError
 import tv.roxy.tv.ui.components.LoadingCircle
 import tv.roxy.tv.music.NotAHistory
-import tv.roxy.tv.music.TakeoutEntries
-import tv.roxy.tv.music.takeoutHistory
+import tv.roxy.tv.music.takeoutEntriesOf
 import tv.roxy.tv.ui.theme.RoxyColors
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -98,10 +97,11 @@ fun PhoneListeningHistory(onBack: () -> Unit) {
         working = "Reading the file…"
         try {
             var sent = 0
+            var read = 0
             withContext(Dispatchers.IO) {
                 val input = context.contentResolver.openInputStream(uri) ?: throw NotAHistory("The file could not be opened.")
                 input.use {
-                    val entries = TakeoutEntries(takeoutHistory(it))
+                    val entries = takeoutEntriesOf(it)
                     while (true) {
                         val piece = try {
                             entries.next()
@@ -109,13 +109,14 @@ fun PhoneListeningHistory(onBack: () -> Unit) {
                             throw NotAHistory("The file could not be read: ${e.message ?: "it may be damaged"}.")
                         }
                         if (piece.isEmpty()) break
-                        app.api.music.importTakeout(piece)
+                        read += app.api.music.importTakeout(piece).read
                         sent += piece.size
                         withContext(Dispatchers.Main) { working = "Sent ${count(sent)} entries…" }
                     }
                 }
             }
             if (sent == 0) throw NotAHistory("The history in this file is empty.")
+            if (read == 0) throw NotAHistory("Nothing in this file was something played. Pick watch-history from Takeout/YouTube and YouTube Music/history (not search-history).")
             working = "Matching them to your library…"
             val r = match()
             summary = r
@@ -269,8 +270,8 @@ fun ListeningHistoryBody(
 
 private val STEPS = listOf(
     "At takeout.google.com, choose only \"YouTube and YouTube Music\".",
-    "Under its formats, set History to JSON, and under its data, keep \"history\".",
-    "When the export is ready, pick its zip here as it came (or watch-history.json from inside it).",
+    "Under its data, keep \"history\". Either format works: HTML (Takeout's own choice) or JSON.",
+    "When the export is ready, pick its zip here as it came, or watch-history.html (or .json) from inside it.",
 )
 
 /** Pressed once it asks; pressed again (not in the same breath) it takes the import back. */
