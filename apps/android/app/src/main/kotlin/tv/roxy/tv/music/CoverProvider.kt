@@ -1,5 +1,7 @@
 package tv.roxy.tv.music
 
+import android.content.pm.PackageManager
+
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.database.Cursor
@@ -18,9 +20,14 @@ import java.io.FileNotFoundException
  * picture's name, and the app fetches the picture with its own sign-in and keeps it in its
  * cache folder.
  *
- * Who may read: the app itself, and whatever is connected to the player's session, which
- * is only what the system vouches for (MusicService.mayControl). Any other app on the
- * phone is refused: asked by name, it could otherwise learn which covers the library has.
+ * Who may read: the app itself, whatever is connected to the player's session (only what
+ * the system vouches for: MusicService.mayControl), and what the system vouches for as a
+ * controller of media whether it is connected just now or not (it holds
+ * MEDIA_CONTENT_CONTROL: Android Auto does). A car follows what plays through a connection
+ * of its own and may have let go of the one it browsed with: the picture of the song that
+ * plays, asked for then, was refused and the car showed none. Any other app on the phone is
+ * refused (and the refusal is logged with who asked): asked by name, it could otherwise
+ * learn which covers the library has.
  */
 class CoverProvider : ContentProvider() {
     override fun onCreate(): Boolean = true
@@ -29,7 +36,11 @@ class CoverProvider : ContentProvider() {
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         val context = context ?: throw FileNotFoundException("no app")
-        if (!mayRead(callingPackage, context.packageName, MusicService.connected)) throw SecurityException("covers are for the player's own controllers")
+        val vouched = context.checkCallingPermission(MEDIA_CONTROL) == PackageManager.PERMISSION_GRANTED
+        if (!mayRead(callingPackage, context.packageName, MusicService.connected, vouched)) {
+            Timber.i("music: a cover was refused to %s", callingPackage)
+            throw SecurityException("covers are for the player's own controllers")
+        }
         val art = uri.lastPathSegment?.takeIf(::artName) ?: throw FileNotFoundException("no such cover")
         val kept = File(File(context.cacheDir, FOLDER), art)
         if (!kept.isFile) fetch(art, kept)
@@ -89,7 +100,14 @@ class CoverProvider : ContentProvider() {
          */
         fun artName(art: String): Boolean = art.length in 1..128 && art.all { it.isLetterOrDigit() && it.code < 128 || it == '-' || it == '_' }
 
-        /** Whether [caller] may read covers: the app itself ([own]), or a package now connected to the player's session ([connected]). */
-        fun mayRead(caller: String?, own: String, connected: Set<String>): Boolean = caller != null && (caller == own || caller in connected)
+        /** What the system gives the controllers of media it vouches for (Android Auto, the system's own). */
+        const val MEDIA_CONTROL = "android.permission.MEDIA_CONTENT_CONTROL"
+
+        /**
+         * Whether [caller] may read covers: the app itself ([own]), a package now connected to
+         * the player's session ([connected]), or one the system vouches for as a controller of
+         * media ([vouched]: it holds [MEDIA_CONTROL]).
+         */
+        fun mayRead(caller: String?, own: String, connected: Set<String>, vouched: Boolean = false): Boolean = caller != null && (caller == own || caller in connected || vouched)
     }
 }

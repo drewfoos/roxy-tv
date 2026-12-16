@@ -78,6 +78,19 @@ class AutoTest {
         assertFalse("any other app on the phone could learn which covers the library has", CoverProvider.mayRead("com.example.curious", "tv.roxy.app", connected))
         assertFalse("nobody is connected: nobody but the app", CoverProvider.mayRead("com.google.android.projection.gearhead", "tv.roxy.app", emptySet()))
         assertFalse(CoverProvider.mayRead(null, "tv.roxy.app", connected))
+        // A car follows what plays through a connection of its own and may have let go of the one it browsed with:
+        // the picture of the song that plays was refused, and the car showed none.
+        assertTrue("the car, not connected just now, vouched for by the system as a controller of media", CoverProvider.mayRead("com.google.android.projection.gearhead", "tv.roxy.app", emptySet(), vouched = true))
+        assertFalse("nobody named", CoverProvider.mayRead(null, "tv.roxy.app", emptySet(), vouched = true))
+        assertFalse("not vouched for and not connected", CoverProvider.mayRead("com.example.curious", "tv.roxy.app", emptySet(), vouched = false))
+    }
+
+    @Test fun theProviderAsksTheSystemWhetherTheCallerIsVouchedForAndSaysWhomItRefused() {
+        val provider = java.io.File("src/main/kotlin/tv/roxy/tv/music/CoverProvider.kt").readText()
+        assertTrue("val vouched = context.checkCallingPermission(MEDIA_CONTROL) == PackageManager.PERMISSION_GRANTED" in provider)
+        assertTrue("if (!mayRead(callingPackage, context.packageName, MusicService.connected, vouched)) {" in provider)
+        assertTrue("Timber.i(\"music: a cover was refused to %s\", callingPackage)" in provider)
+        assertEquals("android.permission.MEDIA_CONTENT_CONTROL", CoverProvider.MEDIA_CONTROL)
     }
 
     @Test fun aCoversNameCannotClimbOutOfItsFolderOrNameAnotherAddress() {
