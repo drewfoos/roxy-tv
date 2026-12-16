@@ -238,6 +238,10 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
     val musicLevelling: StateFlow<Boolean> get() = _musicLevelling
     private val _musicLevelling: MutableStateFlow<Boolean>
 
+    /** Songs like the last one go on playing when the queue runs out (YouTube Music's autoplay): on unless turned off. */
+    val musicAutoplay: StateFlow<Boolean> get() = _musicAutoplay
+    private val _musicAutoplay: MutableStateFlow<Boolean>
+
     /** The sections the music's Home leaves out (the keys of HOME_SECTIONS): the device's own choice, as the levelling is. */
     val musicHomeHidden: StateFlow<Set<String>> get() = _musicHomeHidden
     private val _musicHomeHidden: MutableStateFlow<Set<String>>
@@ -246,6 +250,12 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         if (_musicHomeHidden.value == hidden) return
         _musicHomeHidden.value = hidden
         write { it[KEY_MUSIC_HOME_HIDDEN] = hidden }
+    }
+
+    suspend fun setMusicAutoplay(on: Boolean) {
+        if (_musicAutoplay.value == on) return
+        _musicAutoplay.value = on
+        write { it[KEY_MUSIC_AUTOPLAY] = on }
     }
 
     suspend fun setMusicLevelling(on: Boolean) {
@@ -307,6 +317,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         _side = MutableStateFlow(seed[KEY_SIDE] ?: "video")
         _hasMusic = MutableStateFlow(seed[KEY_HAS_MUSIC] ?: false)
         _musicLevelling = MutableStateFlow(seed[KEY_MUSIC_LEVELLING] ?: true)
+        _musicAutoplay = MutableStateFlow(seed[KEY_MUSIC_AUTOPLAY] ?: true)
         _musicHomeHidden = MutableStateFlow(seed[KEY_MUSIC_HOME_HIDDEN] ?: emptySet())
         _serverPins = MutableStateFlow(seed.toPins())
         scope.launch {
@@ -320,6 +331,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
                 _side.value = p[KEY_SIDE] ?: "video"
                 _hasMusic.value = p[KEY_HAS_MUSIC] ?: false
                 _musicLevelling.value = p[KEY_MUSIC_LEVELLING] ?: true
+                _musicAutoplay.value = p[KEY_MUSIC_AUTOPLAY] ?: true
                 _musicHomeHidden.value = p[KEY_MUSIC_HOME_HIDDEN] ?: emptySet()
                 _serverPins.value = p.toPins()
             }
@@ -610,6 +622,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         val KEY_SIDE = stringPreferencesKey("app_side")
         val KEY_HAS_MUSIC = booleanPreferencesKey("server_has_music")
         val KEY_MUSIC_LEVELLING = booleanPreferencesKey("music_levelling")
+        val KEY_MUSIC_AUTOPLAY = booleanPreferencesKey("music_autoplay")
         val KEY_MUSIC_HOME_HIDDEN = androidx.datastore.preferences.core.stringSetPreferencesKey("music_home_hidden")
         val KEY_SERVER_PINS = stringSetPreferencesKey("server_pins")
         const val PIN_SEP = "\u001f"

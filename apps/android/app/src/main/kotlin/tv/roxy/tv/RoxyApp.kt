@@ -150,7 +150,7 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         prefs.onProfileForgotten = { downloads.dropPendingOf(it) }
         updates = Updates(this, api, prefs, scope)
         remote = RemotePlay(this, api, prefs, scope)
-        musicPlayer = tv.roxy.tv.music.MusicPlayer(this, baseUrl = { api.baseUrl }, music = { api.music }, kept = tv.roxy.tv.music.QueueFiles(filesDir), profile = { prefs.session.value.profileId })
+        musicPlayer = tv.roxy.tv.music.MusicPlayer(this, baseUrl = { api.baseUrl }, music = { api.music }, kept = tv.roxy.tv.music.QueueFiles(filesDir), profile = { prefs.session.value.profileId }, autoplay = { prefs.musicAutoplay.value }, scope = scope)
         listens = tv.roxy.tv.music.ListenLog(File(filesDir, "music-listens.json"))
         hearts = tv.roxy.tv.music.Hearts(scope) { kind, id, on -> api.music.favorite(kind, id, on) }
         keptSongs = tv.roxy.tv.music.KeptSongs(

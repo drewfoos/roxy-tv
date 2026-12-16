@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.StateFlow
 import timber.log.Timber
 import tv.roxy.tv.api.MusicApi
 import tv.roxy.tv.api.MusicTrack
+import tv.roxy.tv.api.RadioOf
+import kotlinx.coroutines.launch
 
 /** What the music is doing, for the pages: the song, whether it sounds, where it stands in its queue. */
 data class NowPlaying(
@@ -126,6 +128,12 @@ class MusicPlayer(
      * writes at once.
      */
     private val disk: java.util.concurrent.Executor = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "music-queue-disk").apply { isDaemon = true } },
+    /** Whether songs like the last one go on when the queue runs out (the owner's setting; off where nobody says). */
+    private val autoplay: () -> Boolean = { false },
+    /** Songs that go with the song of this id (the server's radio of a song). */
+    private val radio: suspend (songId: String) -> List<MusicTrack> = { id -> music().radio(RadioOf("track", id), AUTOPLAY_ASKED) },
+    /** Where what waits for the server runs (the app's own; on the main thread). */
+    private val scope: kotlinx.coroutines.CoroutineScope = kotlinx.coroutines.MainScope(),
 ) {
     private val _now = MutableStateFlow(NowPlaying())
     val now: StateFlow<NowPlaying> = _now
@@ -561,6 +569,52 @@ class MusicPlayer(
         }, ContextCompat.getMainExecutor(context))
     }
 
+    /** The last entry songs were asked for after (autoplay asks once for each). */
+    private var autoplayedAfter: Long? = null
+    private var autoplayAgainAt = 0L // after a server that did not answer (elapsedRealtime)
+
+    /**
+     * YouTube Music's autoplay (the owner: "yt music keeps music going by playing similar
+     * music at the end of your queue"): when the queue's last song plays and nothing
+     * follows it (repeat off), songs like it are asked for (the server's radio of that song)
+     * and those not in the queue already are put at its end, as "Add to queue" would; they
+     * are seen there and can be taken out. Once for each last song, and only if the queue
+     * is still the one it was asked for (another queue, or songs added meanwhile, and
+     * nothing is put). A song that ended before they came goes on with the first of them.
+     */
+    private fun autoplayAtTheEnd() {
+        val q = _queue.value
+        val last = q.entries.lastOrNull() ?: return
+        if (q.index != q.entries.lastIndex || repeat != Repeat.Off || restoredAt != null || !autoplay()) return
+        val asked = autoplayedAfter == last.key
+        if (asked && (autoplayAgainAt == 0L || android.os.SystemClock.elapsedRealtime() < autoplayAgainAt)) return
+        autoplayedAfter = last.key
+        autoplayAgainAt = 0L
+        scope.launch {
+            val found = try {
+                radio(last.track.id)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.i("music: autoplay could not ask for songs like the last (%s)", e.message)
+                // Asked again at a word from the player once a while has gone by: every event
+                // of the player (a buffering, a pause) is a word, and a server away was asked
+                // at each.
+                if (autoplayedAfter == last.key) autoplayAgainAt = android.os.SystemClock.elapsedRealtime() + AUTOPLAY_AGAIN_MS
+                return@launch
+            }
+            val now = _queue.value
+            if (now.entries.lastOrNull()?.key != last.key) return@launch
+            val have = now.entries.map { it.track.id }.toSet()
+            val more = found.filter { it.id !in have }.distinctBy { it.id }.take(AUTOPLAY_ADDS)
+            if (more.isEmpty()) return@launch
+            Timber.i("music: autoplay put %d songs like the last at the queue's end", more.size)
+            val firstAdded = now.entries.size
+            playLast(more)
+            withController { c -> if (c.playbackState == Player.STATE_ENDED && c.playWhenReady && firstAdded < c.mediaItemCount) { c.seekTo(firstAdded, 0L); c.prepare() } }
+        }
+    }
+
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private val mendLater = Runnable { controller?.let { c -> if (restoredAt == null && parted(c)) mend(c) } }
 
@@ -616,6 +670,7 @@ class MusicPlayer(
         // under way (the songs a car chose, on their way to the player) is not taken for it.
         main.removeCallbacks(mendLater)
         if (parted(p)) main.postDelayed(mendLater, MEND_AFTER_MS)
+        autoplayAtTheEnd()
         if (fromAfter(from, p.playbackState) != from) {
             from = null
             keep()
@@ -632,6 +687,11 @@ class MusicPlayer(
     private companion object {
         /** How long the player and the queue may hold other songs (a change on its way) before they are put back together. */
         const val MEND_AFTER_MS = 2_000L
+
+        /** How many songs autoplay asks for, and puts at most (some are in the queue already). */
+        const val AUTOPLAY_ASKED = 40
+        const val AUTOPLAY_ADDS = 20
+        const val AUTOPLAY_AGAIN_MS = 30_000L
 
         /** The cover the system's controls are handed: one of the server's own widths. */
         const val COVER_PX = 640
