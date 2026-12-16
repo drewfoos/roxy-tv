@@ -241,6 +241,16 @@ fun NameLayer(host: NameHost, scope: CoroutineScope, modifier: Modifier = Modifi
 /** The player's own entry of its song's menu: volume levelling, with how it stands; a press turns it the other way. */
 fun levellingEntry(on: Boolean, set: (Boolean) -> Unit): SheetEntry = SheetEntry("Volume levelling", detail = if (on) "On" else "Off") { set(!on) }
 
+/** The player's menu entry that changes its background: the cover, its colours drifting, or none (Backdrop.kt). */
+fun backdropEntry(kind: String, set: (String) -> Unit): SheetEntry =
+    SheetEntry("Background", detail = BACKDROP_NAMES[kind] ?: "Off") { set(BACKDROP_ORDER[(BACKDROP_ORDER.indexOf(kind) + 1) % BACKDROP_ORDER.size]) }
+
+/** The player's menu entry that has its background move with the music or keep still. */
+fun backdropMovesEntry(on: Boolean, set: (Boolean) -> Unit): SheetEntry = SheetEntry("Background moves with the music", detail = if (on) "On" else "Off") { set(!on) }
+
+private val BACKDROP_ORDER = listOf("cover", "mesh", "off")
+private val BACKDROP_NAMES = mapOf("cover" to "Cover", "mesh" to "Colours", "off" to "Off")
+
 /** The player's menu entry that turns autoplay (songs like the last go on when the queue runs out) on or off. */
 fun autoplayEntry(on: Boolean, set: (Boolean) -> Unit): SheetEntry = SheetEntry("Autoplay similar songs", detail = if (on) "On" else "Off") { set(!on) }
 

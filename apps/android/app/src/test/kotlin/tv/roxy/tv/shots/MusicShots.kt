@@ -170,21 +170,41 @@ class MusicShots {
     private val warm = Color(0xFF9A4A32)
 
     @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
-    fun nowPlaying() {
-        val song = track(1, "Blue Hour", "Mara Voss").copy(album = "Tidelands", lyrics = "synced")
+    fun nowPlaying() = nowPlayingWith(tv.roxy.tv.ui.phone.music.BackdropChoice(), "music-now")
+
+    /** The open player over its cover, blurred and dimmed (a painted stand-in for the cover: no picture loads here). */
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun nowPlayingOverItsCover() = nowPlayingWith(tv.roxy.tv.ui.phone.music.BackdropChoice("cover", moves = false) { _ -> paintedCover() }, "music-now-cover")
+
+    /** The open player over its cover's colours, drifting. */
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun nowPlayingOverItsColours() = nowPlayingWith(tv.roxy.tv.ui.phone.music.BackdropChoice("mesh", moves = false), "music-now-mesh", advance = 9_000)
+
+    /** A cover to blur: warm sky over a dark sea, a pale sun. */
+    @androidx.compose.runtime.Composable
+    private fun paintedCover() {
+        androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+            drawRect(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFFE08A4E), Color(0xFF9A4A32), Color(0xFF2B2440))))
+            drawCircle(Color(0xFFFFE3B0), radius = size.minDimension * 0.18f, center = androidx.compose.ui.geometry.Offset(size.width * 0.66f, size.height * 0.38f))
+            drawRect(Color(0xFF1C3550), topLeft = androidx.compose.ui.geometry.Offset(0f, size.height * 0.62f), size = androidx.compose.ui.geometry.Size(size.width, size.height * 0.38f))
+        }
+    }
+
+    private fun nowPlayingWith(backdrop: tv.roxy.tv.ui.phone.music.BackdropChoice, name: String, advance: Long = 1500) {
+        val song = track(1, "Blue Hour", "Mara Voss").copy(album = "Tidelands", lyrics = "synced", art = "abc123")
         val hands = tv.roxy.tv.ui.phone.music.PlayerHands(position = { 65_000 }, duration = { 187_000 })
         compose.mainClock.autoAdvance = false
         compose.setContent {
             PhoneTheme {
-                CompositionLocalProvider(tv.roxy.tv.ui.phone.music.LocalHearts provides tv.roxy.tv.music.Hearts(kotlinx.coroutines.MainScope()) { _, _, _ -> }) {
+                CompositionLocalProvider(tv.roxy.tv.ui.phone.music.LocalHearts provides tv.roxy.tv.music.Hearts(kotlinx.coroutines.MainScope()) { _, _, _ -> }, tv.roxy.tv.ui.phone.music.LocalBackdrop provides backdrop) {
                     MusicColors(seed = warm) {
                         tv.roxy.tv.ui.phone.music.NowPlayingPage(tv.roxy.tv.music.NowPlaying(track = song, playing = true, index = 2, count = 9, shuffled = true), hands, note = null, queue = tv.roxy.tv.music.PlayQueue(), lyrics = { tv.roxy.tv.api.Lyrics() }, playback = emptyList(), wave = { List(400) { i -> (60 + 150 * kotlin.math.abs(kotlin.math.sin(i / 23.0)) * (0.55 + 0.45 * kotlin.math.sin(i / 3.1))).toInt().coerceIn(8, 255) } }, onClose = {})
                     }
                 }
             }
         }
-        compose.mainClock.advanceTimeBy(1500)
-        shot("music-now")
+        compose.mainClock.advanceTimeBy(advance)
+        shot(name)
     }
 
     @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")

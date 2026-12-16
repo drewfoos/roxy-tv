@@ -323,9 +323,14 @@ private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, p
     // with rounded shoulders that carries the song's colour, strong at its top and gone by
     // its foot; the cover stands across the panel's upper edge.
     Box(modifier = Modifier.fillMaxSize().background(look.page)) {
+        // Under everything: the background the player wears (the cover blurred, or its colours drifting: Backdrop.kt).
+        val backdrop = LocalBackdrop.current
+        val worn = backdropWorn(backdrop.kind)
+        PlayerBackdrop(backdrop.kind, track.art, look.seed, look.page, backdrop.moves, picture = backdrop.picture)
+        // Over a background the panel lets it through, shaded so the words on it read whatever the picture (Backdrop.kt).
         Box(
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.583f).clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
-                .background(Brush.verticalGradient(listOf(look.panelTop(0.34f), look.panelFoot(0.10f)))),
+                .background(Brush.verticalGradient(panelColours(look, worn))),
         )
     }
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 24.dp).testTag("now-playing"), horizontalAlignment = Alignment.CenterHorizontally) {

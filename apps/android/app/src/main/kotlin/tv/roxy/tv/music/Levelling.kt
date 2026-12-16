@@ -138,13 +138,20 @@ class LevelSink(sink: AudioSink) : ForwardingAudioSink(sink) {
         super.configure(audioSinkConfig)
     }
 
+    /** The levels of what was handed on, by when it is heard (SoundLevel: only while somebody looks). */
+    private val heard = LevelTimeline()
+    private var saidAtNs = 0L
+
     override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
         val by = factor
         if (of !== buffer) {
             // A new buffer: turned into a copy, unless there is nothing to turn.
             of = buffer
             turned = if (encoding == Format.NO_VALUE || by == 1f || !buffer.hasRemaining()) null else turn(buffer, by)
+            // The level of what is heard: the levelled copy where there is one.
+            if (SoundLevel.watched && encoding != Format.NO_VALUE) heard.add(presentationTimeUs, SoundLevel.of(turned ?: buffer, encoding == C.ENCODING_PCM_FLOAT))
         }
+        sayLevel()
         val copy = turned ?: return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount).also { if (it) of = null }
         val taken = super.handleBuffer(copy, presentationTimeUs, encodedAccessUnitCount)
         if (taken) {
@@ -154,6 +161,15 @@ class LevelSink(sink: AudioSink) : ForwardingAudioSink(sink) {
             of = null
         }
         return taken
+    }
+
+    /** Says the level of the sound heard now, at most every 25 ms (the player asks this step every 10 or so). */
+    private fun sayLevel() {
+        if (!SoundLevel.watched) return
+        val now = System.nanoTime()
+        if (now - saidAtNs < 25_000_000L) return
+        saidAtNs = now
+        heard.at(super.getCurrentPositionUs(false))?.let { SoundLevel.say(it, now) }
     }
 
     private fun turn(buffer: ByteBuffer, by: Float): ByteBuffer {
@@ -170,6 +186,7 @@ class LevelSink(sink: AudioSink) : ForwardingAudioSink(sink) {
     override fun flush() {
         turned = null
         of = null
+        heard.clear()
         super.flush()
     }
 

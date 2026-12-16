@@ -101,10 +101,11 @@ class MusicLook(
 
     /**
      * The colour as it lies on the player's panel: made paler first (39% white in it at the
-     * panel's top, 16% at its foot), then laid over the page ([strength]: how much of it).
+     * panel's top, 16% at its foot), then laid over the page ([strength]: how much of it;
+     * [under]: what it lies on, the page unless the player wears a background).
      */
-    fun panelTop(strength: Float): Color = Color.White.copy(alpha = 0.39f).compositeOver(fill).copy(alpha = strength).compositeOver(page)
-    fun panelFoot(strength: Float): Color = Color.White.copy(alpha = 0.16f).compositeOver(fill).copy(alpha = strength).compositeOver(page)
+    fun panelTop(strength: Float, under: Color = page): Color = Color.White.copy(alpha = 0.39f).compositeOver(fill).copy(alpha = strength).compositeOver(under)
+    fun panelFoot(strength: Float, under: Color = page): Color = Color.White.copy(alpha = 0.16f).compositeOver(fill).copy(alpha = strength).compositeOver(under)
 
     /** The play button's disc: the colour, paler towards its top left, and the glow about it. */
     val disc: Color = Color.White.copy(alpha = 0.26f).compositeOver(fill)

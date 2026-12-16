@@ -242,6 +242,26 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
     val musicAutoplay: StateFlow<Boolean> get() = _musicAutoplay
     private val _musicAutoplay: MutableStateFlow<Boolean>
 
+    /** The open player's background (ui/phone/music/Backdrop.kt): "cover", "mesh" or "off". */
+    val musicBackdrop: StateFlow<String> get() = _musicBackdrop
+    private val _musicBackdrop: MutableStateFlow<String>
+
+    /** Whether that background moves with the music. */
+    val musicBackdropMoves: StateFlow<Boolean> get() = _musicBackdropMoves
+    private val _musicBackdropMoves: MutableStateFlow<Boolean>
+
+    suspend fun setMusicBackdrop(kind: String) {
+        if (_musicBackdrop.value == kind) return
+        _musicBackdrop.value = kind
+        write { it[KEY_MUSIC_BACKDROP] = kind }
+    }
+
+    suspend fun setMusicBackdropMoves(on: Boolean) {
+        if (_musicBackdropMoves.value == on) return
+        _musicBackdropMoves.value = on
+        write { it[KEY_MUSIC_BACKDROP_MOVES] = on }
+    }
+
     /** The sections the music's Home leaves out (the keys of HOME_SECTIONS): the device's own choice, as the levelling is. */
     val musicHomeHidden: StateFlow<Set<String>> get() = _musicHomeHidden
     private val _musicHomeHidden: MutableStateFlow<Set<String>>
@@ -318,6 +338,8 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         _hasMusic = MutableStateFlow(seed[KEY_HAS_MUSIC] ?: false)
         _musicLevelling = MutableStateFlow(seed[KEY_MUSIC_LEVELLING] ?: true)
         _musicAutoplay = MutableStateFlow(seed[KEY_MUSIC_AUTOPLAY] ?: true)
+        _musicBackdrop = MutableStateFlow(seed[KEY_MUSIC_BACKDROP] ?: "cover")
+        _musicBackdropMoves = MutableStateFlow(seed[KEY_MUSIC_BACKDROP_MOVES] ?: true)
         _musicHomeHidden = MutableStateFlow(seed[KEY_MUSIC_HOME_HIDDEN] ?: emptySet())
         _serverPins = MutableStateFlow(seed.toPins())
         scope.launch {
@@ -332,6 +354,8 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
                 _hasMusic.value = p[KEY_HAS_MUSIC] ?: false
                 _musicLevelling.value = p[KEY_MUSIC_LEVELLING] ?: true
                 _musicAutoplay.value = p[KEY_MUSIC_AUTOPLAY] ?: true
+                _musicBackdrop.value = p[KEY_MUSIC_BACKDROP] ?: "cover"
+                _musicBackdropMoves.value = p[KEY_MUSIC_BACKDROP_MOVES] ?: true
                 _musicHomeHidden.value = p[KEY_MUSIC_HOME_HIDDEN] ?: emptySet()
                 _serverPins.value = p.toPins()
             }
@@ -623,6 +647,8 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         val KEY_HAS_MUSIC = booleanPreferencesKey("server_has_music")
         val KEY_MUSIC_LEVELLING = booleanPreferencesKey("music_levelling")
         val KEY_MUSIC_AUTOPLAY = booleanPreferencesKey("music_autoplay")
+        val KEY_MUSIC_BACKDROP = stringPreferencesKey("music_backdrop")
+        val KEY_MUSIC_BACKDROP_MOVES = booleanPreferencesKey("music_backdrop_moves")
         val KEY_MUSIC_HOME_HIDDEN = androidx.datastore.preferences.core.stringSetPreferencesKey("music_home_hidden")
         val KEY_SERVER_PINS = stringSetPreferencesKey("server_pins")
         const val PIN_SEP = "\u001f"

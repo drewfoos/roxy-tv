@@ -672,11 +672,16 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                 val queue by music.queue.collectAsStateWithLifecycle()
                 val levelling by app.prefs.musicLevelling.collectAsStateWithLifecycle()
                 val autoplay by app.prefs.musicAutoplay.collectAsStateWithLifecycle()
+                val backdrop by app.prefs.musicBackdrop.collectAsStateWithLifecycle()
+                val backdropMoves by app.prefs.musicBackdropMoves.collectAsStateWithLifecycle()
                 val playback = listOf(
                     tv.roxy.tv.ui.phone.music.levellingEntry(levelling) { scope.launch { app.prefs.setMusicLevelling(it) } },
                     tv.roxy.tv.ui.phone.music.autoplayEntry(autoplay) { scope.launch { app.prefs.setMusicAutoplay(it) } },
-                )
+                    tv.roxy.tv.ui.phone.music.backdropEntry(backdrop) { scope.launch { app.prefs.setMusicBackdrop(it) } },
+                ) + (if (backdrop != "off") listOf(tv.roxy.tv.ui.phone.music.backdropMovesEntry(backdropMoves) { scope.launch { app.prefs.setMusicBackdropMoves(it) } }) else emptyList())
+                androidx.compose.runtime.CompositionLocalProvider(tv.roxy.tv.ui.phone.music.LocalBackdrop provides tv.roxy.tv.ui.phone.music.BackdropChoice(backdrop, backdropMoves)) {
                 tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.NowPlayingPage(nowPlaying, hands, note = musicNote, queue = queue, lyrics = { app.api.music.lyrics(it) }, playback = playback, wave = { app.api.music.waveform(it) }, wordsShown = musicWords, onClose = { playerOpen = false }) }
+                }
             }
             tv.roxy.tv.ui.phone.music.MusicColors {
                 tv.roxy.tv.ui.phone.music.SheetLayer(sheet)
