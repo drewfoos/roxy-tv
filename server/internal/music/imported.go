@@ -351,10 +351,14 @@ func utf8Start(b byte) bool { return b&0xC0 != 0x80 }
 type matcher struct {
 	byTitle  map[string][]matched // the folded bare title -> the songs with it
 	duration map[string]int64     // song -> its length, ms
+	// Names a profile's history gives an artist of the library, learned from it
+	// (learnAliases): the folded name -> the artist's folded name.
+	aliases map[string]string
 }
 
 type matched struct {
 	id      string
+	artist  string          // the first artist it credits, folded
 	title   string          // the whole title, folded
 	version string          // the words that tell its release from another (versionWords)
 	names   map[string]bool // every credited artist, folded, and run together
@@ -371,7 +375,11 @@ func newMatcher(tracks []store.MusicTrackToMatch) *matcher {
 		}
 		m.duration[t.ID] = t.DurationMs
 		key := Fold(bareTitle(t.Title))
-		m.byTitle[key] = append(m.byTitle[key], matched{id: t.ID, title: Fold(t.Title), version: versionWords(t.Title), names: names})
+		first := t.Artist
+		if len(t.Credits) > 0 {
+			first = t.Credits[0]
+		}
+		m.byTitle[key] = append(m.byTitle[key], matched{id: t.ID, artist: Fold(first), title: Fold(t.Title), version: versionWords(t.Title), names: names})
 	}
 	return m
 }
@@ -479,7 +487,7 @@ func splitArtists(credit string) []string {
 // title that credits one of those artists. Never a song by its title alone: a library
 // holds more than one "Home".
 func (m *matcher) match(title, artist string) string {
-	if id := m.byCredit(title, channelKeys(artist)); id != "" {
+	if id := m.byCredit(title, append(channelKeys(artist), m.aliasOf(artist)...)); id != "" {
 		return id
 	}
 	for _, dash := range []string{" - ", " – ", " — "} {
@@ -487,6 +495,7 @@ func (m *matcher) match(title, artist string) string {
 			var keys []string
 			for _, a := range splitArtists(who) {
 				keys = append(keys, nameKeys(a)...)
+				keys = append(keys, m.aliasOf(a)...)
 			}
 			if id := m.byCredit(what, keys); id != "" {
 				return id
@@ -494,6 +503,78 @@ func (m *matcher) match(title, artist string) string {
 		}
 	}
 	return ""
+}
+
+// aliasOf is the artist of the library a name of the history was learned to be, as keys.
+func (m *matcher) aliasOf(name string) []string {
+	if a, ok := m.aliases[Fold(name)]; ok {
+		return nameKeys(a)
+	}
+	return nil
+}
+
+// withAliases is the matcher with a profile's learned names.
+func (m *matcher) withAliases(aliases map[string]string) *matcher {
+	c := *m
+	c.aliases = aliases
+	return &c
+}
+
+// aliasEvidence is what a history says of the names it gives artists: a name -> an artist
+// of the library -> the titles that name played that are that artist's songs alone.
+type aliasEvidence map[string]map[string]map[string]bool
+
+// aliasTitles is how many different songs must agree before a name is taken for an artist.
+const aliasTitles = 2
+
+// note looks at an entry no song was found for: a song of the music service, under a name
+// the library does not credit (米津玄師 where the library says Kenshi Yonezu). When every
+// song of the library with its title is one artist's, the entry says the name may be that
+// artist's.
+func (m *matcher) note(ev aliasEvidence, e store.MusicImportedEntry) {
+	if e.Service != "music" || e.Artist == "" || (e.Outcome == store.ImportedListen && e.TrackID != "") {
+		return
+	}
+	title := Fold(bareTitle(e.Title))
+	songs := m.byTitle[title]
+	if len(songs) == 0 || m.match(e.Title, e.Artist) != "" {
+		return
+	}
+	artist := songs[0].artist
+	for _, c := range songs[1:] {
+		if c.artist != artist {
+			return // the title is more than one artist's: it says nothing of the name
+		}
+	}
+	name := Fold(e.Artist)
+	if name == "" || name == artist {
+		return
+	}
+	if ev[name] == nil {
+		ev[name] = map[string]map[string]bool{}
+	}
+	if ev[name][artist] == nil {
+		ev[name][artist] = map[string]bool{}
+	}
+	ev[name][artist][title] = true
+}
+
+// learnAliases are the names a history gives artists of the library: a name whose songs
+// are all one artist's, at least aliasTitles different ones. A name that also played
+// another artist's song is none: never a guess from one title.
+func (ev aliasEvidence) learnAliases() map[string]string {
+	out := map[string]string{}
+	for name, artists := range ev {
+		if len(artists) != 1 {
+			continue
+		}
+		for artist, titles := range artists {
+			if len(titles) >= aliasTitles {
+				out[name] = artist
+			}
+		}
+	}
+	return out
 }
 
 func (m *matcher) byCredit(title string, keys []string) string {
@@ -692,11 +773,41 @@ func (s *Service) MatchImported(ctx context.Context, scope string) (listens int,
 // importPage is how many entries a matching reads at a time. (A variable for the tests.)
 var importPage = 2000
 
+// eachImportedPage reads a profile's imported history a page at a time, in order.
+func (s *Service) eachImportedPage(ctx context.Context, scope string, fn func([]store.MusicImportedEntry) error) error {
+	var afterAt time.Time
+	afterVideo := ""
+	for {
+		page, err := s.store.MusicImportedPage(ctx, scope, afterAt, afterVideo, importPage)
+		if err != nil {
+			return err
+		}
+		if err := fn(page); err != nil {
+			return err
+		}
+		if len(page) < importPage {
+			return nil
+		}
+		afterAt, afterVideo = page[len(page)-1].At, page[len(page)-1].Video
+	}
+}
+
 func (s *Service) matchImported(ctx context.Context, m *matcher, scope string) (int, error) {
 	videoToo, err := s.ImportVideoToo(ctx, scope)
 	if err != nil {
 		return 0, err
 	}
+	// First what the history says of the names it gives artists, then the matching with them.
+	ev := aliasEvidence{}
+	if err := s.eachImportedPage(ctx, scope, func(page []store.MusicImportedEntry) error {
+		for _, e := range page {
+			m.note(ev, e)
+		}
+		return nil
+	}); err != nil {
+		return 0, err
+	}
+	m = m.withAliases(ev.learnAliases())
 	listens := 0
 	var changed []store.MusicImportedEntry
 	settle := func() error {
@@ -705,15 +816,9 @@ func (s *Service) matchImported(ctx context.Context, m *matcher, scope string) (
 		changed = changed[:0]
 		return err
 	}
-	// Read a page at a time, in order; an entry is settled once the one after it is read.
+	// An entry is settled once the one after it is read.
 	var held *store.MusicImportedEntry
-	var afterAt time.Time
-	afterVideo := ""
-	for {
-		page, err := s.store.MusicImportedPage(ctx, scope, afterAt, afterVideo, importPage)
-		if err != nil {
-			return listens, err
-		}
+	if err := s.eachImportedPage(ctx, scope, func(page []store.MusicImportedEntry) error {
 		for i := range page {
 			if held != nil {
 				if c, ok := m.settleOne(*held, &page[i].At, videoToo); ok {
@@ -724,14 +829,11 @@ func (s *Service) matchImported(ctx context.Context, m *matcher, scope string) (
 			held = &e
 		}
 		if len(changed) >= importPage {
-			if err := settle(); err != nil {
-				return listens, err
-			}
+			return settle()
 		}
-		if len(page) < importPage {
-			break
-		}
-		afterAt, afterVideo = page[len(page)-1].At, page[len(page)-1].Video
+		return nil
+	}); err != nil {
+		return listens, err
 	}
 	if held != nil {
 		if c, ok := m.settleOne(*held, nil, videoToo); ok {

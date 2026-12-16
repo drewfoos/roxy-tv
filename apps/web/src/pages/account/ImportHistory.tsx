@@ -5,22 +5,12 @@ import { LoadError } from '../../components/Connection'
 import { ConfirmButton, Notice, PanelHead, SectionHead, ToggleRow, errorText } from '../../components/Form'
 import { Spinner } from '../../components/Skeleton'
 import { useAsync } from '../../hooks/useAsync'
-import { sendInPieces, takeoutEntries } from '../../music/takeout'
+import { sendTakeout } from '../../music/takeout'
 
 const n = (x: number) => x.toLocaleString()
 
 /** What a stopped import adds to its error: how far it came, and how to finish it. */
 export const stoppedAfter = (sent: number) => (sent === 0 ? '' : ` ${n(sent)} entries were sent before it stopped: pick the file again to send the rest. Nothing is counted twice.`)
-
-/** A file's text (FileReader: read the same in every browser). */
-function readText(f: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const r = new FileReader()
-    r.onload = () => resolve(String(r.result ?? ''))
-    r.onerror = () => reject(new Error('The file could not be read.'))
-    r.readAsText(f)
-  })
-}
 
 /**
  * The profile's listening history brought in from a Google Takeout of YouTube Music: the
@@ -44,10 +34,9 @@ export function ImportHistoryPage() {
     let sentSoFar = 0
     try {
       setWorking('Reading the file…')
-      const entries = takeoutEntries(await readText(f))
-      const { read } = await sendInPieces(entries, (piece) => music.importTakeout(piece), (done) => {
+      const { read } = await sendTakeout(f, (piece) => music.importTakeout(piece), (done, bytes) => {
         sentSoFar = done
-        setWorking(`Sending ${n(done)} of ${n(entries.length)} entries…`)
+        setWorking(`Sent ${n(done)} entries (${Math.floor((bytes / Math.max(f.size, 1)) * 100)}% of the file)…`)
       })
       if (read === 0) throw new Error('Nothing in this file was something played. Pick watch-history from Takeout/YouTube and YouTube Music/history (not search-history).')
       setWorking('Matching them to your library…')

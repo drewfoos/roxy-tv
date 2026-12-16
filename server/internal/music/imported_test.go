@@ -2,6 +2,7 @@ package music
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -303,5 +304,77 @@ func TestAnImportedSongBeforeAStopIsNotCounted(t *testing.T) {
 	got := m.settleImported(entries, false)
 	if len(got) != 3 || got[0].Outcome != store.ImportedListen || got[1].Outcome != store.ImportedShort || got[2].Outcome != store.ImportedShort {
 		t.Errorf("outcomes: %+v", got)
+	}
+}
+
+// A history that names an artist otherwise than the library does (the music service
+// writes 米津玄師 where the files say Kenshi Yonezu) is matched once two of the songs it
+// played under that name are that artist's alone; never from one title, and not when the
+// name also played another artist's song.
+func TestAnArtistsOtherNameIsLearnedFromTheHistory(t *testing.T) {
+	m := newMatcher([]store.MusicTrackToMatch{
+		{ID: "lemon", Title: "Lemon", Artist: "Kenshi Yonezu", Credits: []string{"Kenshi Yonezu"}},
+		{ID: "kick", Title: "KICK BACK", Artist: "Kenshi Yonezu", Credits: []string{"Kenshi Yonezu"}},
+		{ID: "pale", Title: "Pale Blue", Artist: "Kenshi Yonezu", Credits: []string{"Kenshi Yonezu"}},
+		{ID: "crossing", Title: "Crossing Field", Artist: "LiSA", Credits: []string{"LiSA"}},
+		{ID: "gurenge", Title: "Gurenge", Artist: "LiSA", Credits: []string{"LiSA"}},
+		{ID: "home-1", Title: "Home", Artist: "One", Credits: []string{"One"}},
+		{ID: "home-2", Title: "Home", Artist: "Two", Credits: []string{"Two"}},
+	})
+	entry := func(title, artist string) store.MusicImportedEntry {
+		return store.MusicImportedEntry{Service: "music", Title: title, Artist: artist}
+	}
+	history := []store.MusicImportedEntry{
+		entry("Lemon", "米津玄師"), entry("KICK BACK", "米津玄師"), entry("Lemon", "米津玄師"),
+		// One title only: not enough to say.
+		entry("Crossing Field", "織部里沙"),
+		// A name whose songs are two artists': not one of them.
+		entry("Gurenge", "Mixed"), entry("Pale Blue", "Mixed"), entry("Lemon", "Mixed"),
+		// A title that is more than one artist's says nothing.
+		entry("Home", "ホーム"), entry("Home", "ホーム"),
+	}
+	ev := aliasEvidence{}
+	for _, e := range history {
+		m.note(ev, e)
+	}
+	learned := ev.learnAliases()
+	if len(learned) != 1 || learned[Fold("米津玄師")] != Fold("Kenshi Yonezu") {
+		t.Fatalf("learned: %v", learned)
+	}
+	ma := m.withAliases(learned)
+	for _, c := range []struct{ title, artist, want string }{
+		{"Pale Blue", "米津玄師", "pale"},                // a third song, never seen before, under the learned name
+		{"Lemon", "米津玄師", "lemon"},                   //
+		{"Crossing Field", "織部里沙", ""},               // one title: not learned
+		{"Gurenge", "Mixed", ""},                     //
+		{"Home", "ホーム", ""},                          //
+		{"米津玄師 - Lemon (MV)", "Some Label", "lemon"}, // "Artist - Title" under the learned name
+	} {
+		if got := ma.match(c.title, c.artist); got != c.want {
+			t.Errorf("%q by %q: %q, want %q", c.title, c.artist, got, c.want)
+		}
+	}
+	if m.match("Lemon", "米津玄師") != "" {
+		t.Error("a matcher without the profile's learned names took them")
+	}
+}
+
+// The names learned from a history are used when it is matched: its songs under the other
+// name become listens.
+func TestAnImportedHistoryUsesTheNamesItTeaches(t *testing.T) {
+	l := newTestLib(t)
+	l.put("Kenshi/Lemon.mp3", song{tags: tags("title", "Lemon", "artist", "Kenshi Yonezu"), seconds: 120})
+	l.put("Kenshi/KICK BACK.mp3", song{tags: tags("title", "KICK BACK", "artist", "Kenshi Yonezu"), seconds: 120})
+	l.scan(false)
+	t0 := time.Date(2024, 3, 1, 12, 0, 0, 0, time.UTC)
+	var history []store.MusicImportedEntry
+	for i, title := range []string{"Lemon", "KICK BACK", "Lemon", "KICK BACK"} {
+		history = append(history, store.MusicImportedEntry{Service: "music", Video: fmt.Sprintf("v%010d", i), Title: title, Artist: "米津玄師", At: t0.Add(time.Duration(i*5) * time.Minute)})
+	}
+	if _, err := l.st.SaveMusicImported(l.ctx, l.scope, history); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := l.svc.MatchImported(l.ctx, l.scope); err != nil || n != 3 {
+		t.Errorf("listens: %d, %v (want 3: the newest says nothing of how long it played)", n, err)
 	}
 }
