@@ -414,8 +414,12 @@ library are kept: a song that a scan brings in later takes its listens then.
 | POST | `/v1/music/import/match` | `{video?}` -> the summary as above, with `added`: the listens that were new. `video` (when sent) says whether songs played on the main site count as well as the music service's, and is kept; turned off, the listens it counted go. |
 | DELETE | `/v1/music/import` | `{listens}`: the import is taken back. The listens it counted go and the songs' counts are lowered by them (a song's last time played is then its newest listen left); the entries go. The players' own listens stay. |
 
-| GET | `/v1/music/import/aliases` | `{aliases: [{name, artist}]}`: the names the profile said its history gives artists of the library. |
-| PUT | `/v1/music/import/aliases` | `{name, artistId}` -> the summary as above, with `added`: says the history's name (as the history writes it: "Lilas") is that artist of the library (by its id: 幾田りら), and matches again. `artistId` "" takes the word back (the listens it counted stay until the import is taken back). 404 `unknown_artist`; at most 1000 names a profile (400 `too_many_aliases`). The matching also learns such names by itself, when two different songs under one are one artist's alone; what the profile said goes first. |
+| GET | `/v1/music/import/aliases` | `{aliases: [{name, artist, gone?}]}`: the names the profile said its history gives artists of the library; `gone`: the library has no artist of that name any more (renamed by a retag), and the name matches nothing until it is said again. |
+| PUT | `/v1/music/import/aliases` | `{name, artistId}` -> the summary as above, with `added`: says the history's name (as the history writes it: "Lilas") is that artist of the library (by its id: 幾田りら), and matches again. `artistId` "" takes the word back; taken back or pointed elsewhere, the listens the name brought go or move with it. 404 `unknown_artist`; at most 1000 names a profile (400 `too_many_aliases`). The matching also learns such names by itself, when two different songs under one are one artist's alone; what the profile said goes first. |
+
+| GET | `/v1/music/import/matches` | `{matches: [{title, artist, plays, track: {id, title, artist}}]}`: the entries taken for a song of the library under another title or another artist's name, played most first (at most 200): what to look at when a match seems wrong. |
+
+A start matches the imported histories again only when the build's matching rules are not the ones they were last matched with; songs that a scan brings in are matched every time.
 
 The writes that count or take back listens answer with `Roxy-Music-Marks`.
 

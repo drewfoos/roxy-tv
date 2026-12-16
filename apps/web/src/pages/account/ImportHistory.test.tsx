@@ -11,7 +11,8 @@ const music = vi.hoisted(() => ({
   importTakeout: vi.fn(async (entries: unknown[]) => ({ read: entries.length, added: entries.length, skipped: 0 })),
   importMatch: vi.fn(),
   importForget: vi.fn(async () => ({ listens: 2 })),
-  importAliases: vi.fn(async (): Promise<{ name: string; artist: string }[]> => []),
+  importAliases: vi.fn(async (): Promise<{ name: string; artist: string; gone?: boolean }[]> => []),
+  importMatches: vi.fn(async (): Promise<{ title: string; artist: string; plays: number; track: { id: string; title: string; artist: string } }[]> => []),
   setImportAlias: vi.fn(),
   allArtists: vi.fn(async () => [{ id: 'a1', name: '幾田りら' }, { id: 'a2', name: 'Joost' }]),
 }))
@@ -128,5 +129,15 @@ describe('Listening History', () => {
     await act(async () => {})
     expect(music.setImportAlias).toHaveBeenCalledWith('Lilas', 'a1')
     expect(host.textContent).toContain('"Lilas" is 幾田りら now: 2 listens added.')
+  })
+
+  it('lists the names said with a word for one whose artist is gone, and what was matched under another name', async () => {
+    music.importState.mockResolvedValue({ ...empty, entries: 3, listens: 3 })
+    music.importAliases.mockResolvedValue([{ name: 'Lilas', artist: '幾田りら', gone: true }])
+    music.importMatches.mockResolvedValue([{ title: '百花繚乱', artist: 'Lilas', plays: 128, track: { id: 't1', title: '百花繚乱', artist: '幾田りら' } }])
+    await open()
+    expect(host.textContent).toContain('no artist of that name now')
+    expect(host.textContent).toContain('Matched under another name')
+    expect(host.textContent).toContain('128 plays')
   })
 })

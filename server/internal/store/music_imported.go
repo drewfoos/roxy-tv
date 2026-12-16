@@ -333,3 +333,22 @@ func (s *Store) MusicTracksToMatch(ctx context.Context) ([]MusicTrackToMatch, er
 	})
 	return out, err
 }
+
+// MusicImportedMatch is entries of an imported history that were taken for one song: the
+// title and artist they gave, how many, and the song.
+type MusicImportedMatch struct {
+	Title, Artist                    string
+	Plays                            int
+	TrackID, TrackTitle, TrackArtist string
+}
+
+// MusicImportedMatches are a profile's imported entries that were taken for songs of the
+// library, one line for each title and artist they gave and the song they were taken for.
+func (s *Store) MusicImportedMatches(ctx context.Context, scope string) ([]MusicImportedMatch, error) {
+	return all(ctx, s.db, func(r row) (m MusicImportedMatch, err error) {
+		return m, r.Scan(&m.Title, &m.Artist, &m.TrackID, &m.TrackTitle, &m.TrackArtist, &m.Plays)
+	}, `SELECT mi.title, mi.artist, mi.track_id, t.title, t.artist, COUNT(*) FROM music_imported mi
+		JOIN music_tracks t ON t.id = mi.track_id
+		WHERE mi.scope_id = ? AND mi.track_id IS NOT NULL
+		GROUP BY mi.title, mi.artist, mi.track_id`, scope)
+}

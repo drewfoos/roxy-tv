@@ -8,6 +8,7 @@ import (
 	"html"
 	"log/slog"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -355,8 +356,11 @@ type matcher struct {
 	artistKeys map[string]bool      // every artist the library credits, as nameKeys
 	duration   map[string]int64     // song -> its length, ms
 	// Names a profile's history gives an artist of the library, learned from it
-	// (learnAliases): the folded name -> the artist's folded name.
+	// (learnAliases) or said by the profile: the folded name -> the artist's folded name.
 	aliases map[string]string
+	// Names (folded) whose word was changed: their entries that are listens are looked at
+	// again too, so that a name taken back or pointed elsewhere takes its listens with it.
+	reconsider map[string]bool
 }
 
 type matched struct {
@@ -849,7 +853,7 @@ func playedLongEnough(gap time.Duration, durationMs int64) bool {
 func (m *matcher) settleOne(e store.MusicImportedEntry, next *time.Time, videoToo bool) (store.MusicImportedEntry, bool) {
 	out := e
 	out.WasTrack, out.WasOutcome = e.TrackID, e.Outcome
-	if e.Outcome == store.ImportedListen && e.TrackID != "" {
+	if e.Outcome == store.ImportedListen && e.TrackID != "" && !m.reconsider[Fold(e.Artist)] {
 		if e.Service != "video" || videoToo {
 			return e, false
 		}
@@ -963,15 +967,34 @@ func (s *Service) SetImportAlias(ctx context.Context, scope, name, artist string
 	return s.store.SetSetting(ctx, importAliasesKey(scope), aliases)
 }
 
+// importRules names the matching's rules: raise it when what an entry matches changes, so
+// that a start matches the imported histories again (and only then: a history of a
+// hundred thousand entries is two walks over it). Set for a profile once a matching of
+// its whole history with these rules is done.
+const importRules = 1
+
+func importRulesKey(scope string) string { return "music.import.rules." + scope }
+
 // MatchImported matches a profile's imported history to the library as it is and counts
-// the listens it has; listens says how many were new.
-func (s *Service) MatchImported(ctx context.Context, scope string) (listens int, err error) {
+// the listens it has; listens says how many were new. The listens under the names in
+// reconsider (as the history writes them) are matched again as well (their word changed).
+func (s *Service) MatchImported(ctx context.Context, scope string, reconsider ...string) (listens int, err error) {
 	began := time.Now().UnixNano()
 	tracks, err := s.store.MusicTracksToMatch(ctx)
 	if err != nil {
 		return 0, err
 	}
-	if listens, err = s.matchImported(ctx, newMatcher(tracks), scope); err != nil {
+	m := newMatcher(tracks)
+	for _, name := range reconsider {
+		if m.reconsider == nil {
+			m.reconsider = map[string]bool{}
+		}
+		m.reconsider[Fold(name)] = true
+	}
+	if listens, err = s.matchImported(ctx, m, scope); err != nil {
+		return listens, err
+	}
+	if err := s.store.SetSetting(ctx, importRulesKey(scope), importRules); err != nil {
 		return listens, err
 	}
 	return listens, s.store.SetSetting(ctx, importMatchedKey(scope), began)
@@ -1059,29 +1082,84 @@ func (s *Service) matchImported(ctx context.Context, m *matcher, scope string) (
 }
 
 // matchImportedAgain matches every profile's imported history that has entries no song
-// was found for: a scan brought songs in.
-func (s *Service) matchImportedAgain(ctx context.Context) error {
+// was found for: a scan brought songs in. newRules: only the histories last matched with
+// other rules (a start: nothing came in, but the build may match more than the last).
+func (s *Service) matchImportedAgain(ctx context.Context, newRules bool) error {
 	scopes, err := s.store.MusicImportScopes(ctx)
 	if err != nil || len(scopes) == 0 {
 		return err
 	}
-	tracks, err := s.store.MusicTracksToMatch(ctx)
-	if err != nil {
-		return err
-	}
-	m := newMatcher(tracks)
+	var m *matcher
 	for _, scope := range scopes {
+		if newRules {
+			var rules int
+			if _, err := s.store.GetSetting(ctx, importRulesKey(scope), &rules); err != nil {
+				return err
+			}
+			if rules == importRules {
+				continue
+			}
+		}
+		if m == nil {
+			tracks, err := s.store.MusicTracksToMatch(ctx)
+			if err != nil {
+				return err
+			}
+			m = newMatcher(tracks)
+		}
+		began := time.Now()
 		n, err := s.matchImported(ctx, m, scope)
 		if err != nil {
 			return fmt.Errorf("profile %s: %w", scope, err)
 		}
+		if err := s.store.SetSetting(ctx, importRulesKey(scope), importRules); err != nil {
+			return err
+		}
 		if n > 0 {
-			s.logImported(scope, n)
+			slog.Info("music: an imported history was matched again", "profile", scope, "listens", n, "took", time.Since(began).Round(time.Millisecond))
 		}
 	}
 	return nil
 }
 
-func (s *Service) logImported(scope string, n int) {
-	slog.Info("music: songs that came in took their imported listens", "profile", scope, "listens", n)
+// ImportMatch is a song of the library that entries of a history were taken for under
+// another title or another artist's name: what a listener checks when a match looks wrong.
+type ImportMatch struct {
+	Title  string `json:"title"`
+	Artist string `json:"artist"`
+	Plays  int    `json:"plays"`
+	Track  struct {
+		ID     string `json:"id"`
+		Title  string `json:"title"`
+		Artist string `json:"artist"`
+	} `json:"track"`
+}
+
+// ImportMatchesElsewhere are a profile's imported entries taken for a song whose title or
+// artist is not the one they gave, the ones played most first (at most limit).
+func (s *Service) ImportMatchesElsewhere(ctx context.Context, scope string, limit int) ([]ImportMatch, error) {
+	all, err := s.store.MusicImportedMatches(ctx, scope)
+	if err != nil {
+		return nil, err
+	}
+	out := []ImportMatch{}
+	for _, m := range all {
+		if Fold(m.Title) == Fold(m.TrackTitle) && strings.Contains(Fold(m.TrackArtist), Fold(m.Artist)) {
+			continue // the song as the history named it
+		}
+		var x ImportMatch
+		x.Title, x.Artist, x.Plays = m.Title, m.Artist, m.Plays
+		x.Track.ID, x.Track.Title, x.Track.Artist = m.TrackID, m.TrackTitle, m.TrackArtist
+		out = append(out, x)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Plays != out[j].Plays {
+			return out[i].Plays > out[j].Plays
+		}
+		return out[i].Title < out[j].Title
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
 }

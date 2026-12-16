@@ -328,9 +328,9 @@ func (s *Service) AfterScan(ctx context.Context, background, all bool) {
 				s.store.StatisticsStale() // (gathered again below, when the passes are over)
 			}
 			// Songs that came in may be ones an imported history played (music/imported.go);
-			// at a start, the build's matching may find more than the last one did.
+			// at a start, a build with other matching rules may find more than the last.
 			if changed || all {
-				if err := s.matchImportedAgain(ctx); err != nil && ctx.Err() == nil {
+				if err := s.matchImportedAgain(ctx, !changed); err != nil && ctx.Err() == nil {
 					slog.Warn("music: imported listens not matched to the songs that came in", "err", err)
 				}
 			}

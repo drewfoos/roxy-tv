@@ -22,6 +22,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import tv.roxy.tv.api.ArtistsQuery
+import tv.roxy.tv.api.MusicArtist
+import tv.roxy.tv.api.ImportMatch
+import tv.roxy.tv.api.ImportAlias
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -75,8 +82,35 @@ fun PhoneListeningHistory(onBack: () -> Unit) {
     var said by remember { mutableStateOf<String?>(null) }
     var sentSoFar by remember { mutableStateOf(0) }
 
+    var aliases by remember { mutableStateOf<List<ImportAlias>>(emptyList()) }
+    var matches by remember { mutableStateOf<List<ImportMatch>>(emptyList()) }
+    var artists by remember { mutableStateOf<List<MusicArtist>?>(null) }
+    suspend fun readNames() {
+        runCatching { app.api.music.importAliases() }.onSuccess { aliases = it }
+        runCatching { app.api.music.importMatches() }.onSuccess { matches = it }
+    }
+
     LaunchedEffect(Unit) {
         runCatching { app.api.music.importState() }.onSuccess { summary = it }.onFailure { error = friendlyError(it) }
+        readNames()
+    }
+
+    fun naming(run: suspend () -> ImportSummary, done: (ImportSummary) -> String?) = scope.launch {
+        error = null
+        said = null
+        working = "Matching them to your library…"
+        try {
+            val r = run()
+            summary = r
+            said = done(r)
+            readNames()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = friendlyError(e)
+        } finally {
+            working = null
+        }
     }
 
     // A large history can be matched for longer than one answer is waited for: the server
@@ -126,6 +160,7 @@ fun PhoneListeningHistory(onBack: () -> Unit) {
             val r = match()
             summary = r
             said = if (r.added > 0) "${count(r.added)} listens added." else "No new listens: everything in this file was here already."
+            readNames()
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -141,6 +176,17 @@ fun PhoneListeningHistory(onBack: () -> Unit) {
     ListeningHistoryBody(
         summary = summary, working = working, error = error, said = said, onBack = onBack,
         onPick = { pick.launch(arrayOf("*/*")) },
+        aliases = aliases, matches = matches, artists = artists,
+        onNaming = {
+            if (artists == null) scope.launch {
+                runCatching { app.api.music.allArtists(ArtistsQuery(sort = "name")) }.onSuccess { artists = it }.onFailure { error = friendlyError(it) }
+            }
+        },
+        onName = { name, id ->
+            val artist = artists?.firstOrNull { it.id == id }?.name ?: "that artist"
+            naming({ app.api.music.setImportAlias(name, id) }) { "\"$name\" is $artist now: ${count(it.added)} listens added." }
+        },
+        onForgetName = { name -> naming({ app.api.music.setImportAlias(name, "") }) { null } },
         onFinish = {
             scope.launch {
                 error = null
@@ -219,8 +265,15 @@ fun ListeningHistoryBody(
     onVideo: (Boolean) -> Unit,
     onTakeBack: () -> Unit,
     onFinish: () -> Unit = {},
+    aliases: List<ImportAlias> = emptyList(),
+    matches: List<ImportMatch> = emptyList(),
+    artists: List<MusicArtist>? = null,
+    onNaming: () -> Unit = {},
+    onName: (name: String, artistId: String) -> Unit = { _, _ -> },
+    onForgetName: (String) -> Unit = {},
 ) {
     val busy = working != null
+    var naming by remember { mutableStateOf<String?>(null) }
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 24.dp)) {
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             BackCircle(onBack)
@@ -300,6 +353,46 @@ fun ListeningHistoryBody(
                     }
                     Text(if (m.plays == 1) "1 play" else "${count(m.plays)} plays", fontSize = 13.sp, color = RoxyColors.muted, modifier = Modifier.padding(start = 12.dp))
                 }
+                if (m.artist.isNotEmpty() && naming != m.artist) {
+                    Text(
+                        "${m.artist} is in my library", fontSize = 13.sp, color = RoxyColors.accent,
+                        modifier = Modifier.padding(horizontal = PhonePad).clickable(enabled = !busy) { naming = m.artist; onNaming() }.padding(vertical = 4.dp).testTag("import-same"),
+                    )
+                }
+                if (naming == m.artist) {
+                    NamePicker(m.artist, artists, onPick = { id -> naming = null; onName(m.artist, id) }, onCancel = { naming = null })
+                }
+            }
+        }
+
+        if (aliases.isNotEmpty()) {
+            SectionTitle("Names you matched", modifier = Modifier.padding(top = 12.dp))
+            for (a in aliases) {
+                Row(modifier = Modifier.fillMaxWidth().padding(horizontal = PhonePad, vertical = 8.dp).testTag("import-alias"), verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("${a.name} is ${a.artist}", fontSize = 15.sp, color = RoxyColors.onBackground)
+                        if (a.gone) Text("No artist of that name now: say it again above", fontSize = 13.sp, color = RoxyColors.error)
+                    }
+                    Text(
+                        "Undo", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.accent,
+                        modifier = Modifier.clickable(enabled = !busy) { onForgetName(a.name) }.padding(8.dp).testTag("import-undo-name"),
+                    )
+                }
+            }
+            Text("Undo stops matching the name and takes back the listens it brought.", fontSize = 13.sp, lineHeight = 18.sp, color = RoxyColors.muted, modifier = Modifier.padding(horizontal = PhonePad))
+        }
+
+        if (matches.isNotEmpty()) {
+            SectionTitle("Matched under another name", modifier = Modifier.padding(top = 12.dp))
+            Text("What your history played under another title or artist, and the song in your library it counts for.", fontSize = 13.sp, lineHeight = 18.sp, color = RoxyColors.muted, modifier = Modifier.padding(horizontal = PhonePad))
+            for (m in matches.take(50)) {
+                Row(modifier = Modifier.fillMaxWidth().padding(horizontal = PhonePad, vertical = 8.dp).testTag("import-match"), verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("${m.title} · ${m.artist}", fontSize = 14.sp, color = RoxyColors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("→ ${m.track.title} · ${m.track.artist}", fontSize = 14.sp, color = RoxyColors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text(if (m.plays == 1) "1 play" else "${count(m.plays)} plays", fontSize = 13.sp, color = RoxyColors.muted, modifier = Modifier.padding(start = 12.dp))
+                }
             }
         }
 
@@ -355,4 +448,40 @@ private fun Note(text: String, colour: Color, modifier: Modifier = Modifier) {
         modifier = modifier.padding(horizontal = PhonePad, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp))
             .background(colour.copy(alpha = 0.16f)).padding(12.dp),
     )
+}
+
+/** Asks which artist of the library [name] is: typed to narrow the library's artists, one picked. */
+@Composable
+private fun NamePicker(name: String, artists: List<MusicArtist>?, onPick: (String) -> Unit, onCancel: () -> Unit) {
+    var query by remember { mutableStateOf("") }
+    Column(modifier = Modifier.padding(horizontal = PhonePad, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(RoxyColors.surfaceHigh).padding(12.dp).testTag("import-picker")) {
+        Text("Which artist in your library is $name?", fontSize = 14.sp, color = RoxyColors.onBackground)
+        Box(modifier = Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(ChipGrey).padding(horizontal = 10.dp, vertical = 9.dp)) {
+            if (query.isEmpty()) Text("Type a name", fontSize = 14.sp, color = RoxyColors.muted)
+            BasicTextField(
+                query, { query = it }, singleLine = true, textStyle = TextStyle(color = RoxyColors.onBackground, fontSize = 14.sp),
+                cursorBrush = SolidColor(RoxyColors.accent), modifier = Modifier.fillMaxWidth().testTag("import-picker-field"),
+            )
+        }
+        if (artists == null) {
+            Box(modifier = Modifier.padding(top = 10.dp)) { LoadingCircle(size = 18.dp) }
+        } else {
+            val shown = pickable(artists, query)
+            for (a in shown) {
+                Text(
+                    a.name, fontSize = 15.sp, color = RoxyColors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth().clickable { onPick(a.id) }.padding(vertical = 9.dp).testTag("import-pick-artist"),
+                )
+            }
+            if (shown.isEmpty()) Text("No artist in your library is called that.", fontSize = 13.sp, color = RoxyColors.muted, modifier = Modifier.padding(top = 8.dp))
+        }
+        Text("Cancel", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.muted, modifier = Modifier.padding(top = 6.dp).clickable(onClick = onCancel).padding(vertical = 6.dp))
+    }
+}
+
+/** The artists a picker offers for what was typed: those whose name holds it, the first eight. */
+internal fun pickable(artists: List<MusicArtist>, query: String): List<MusicArtist> {
+    val q = query.trim()
+    if (q.isEmpty()) return emptyList()
+    return artists.filter { it.name.contains(q, ignoreCase = true) }.sortedBy { !it.name.startsWith(q, ignoreCase = true) }.take(8)
 }

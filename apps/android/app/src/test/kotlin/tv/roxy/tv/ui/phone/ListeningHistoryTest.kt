@@ -15,6 +15,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowSystemClock
+import androidx.compose.ui.test.performTextInput
+import tv.roxy.tv.api.ImportAlias
+import tv.roxy.tv.api.ImportMatch
+import tv.roxy.tv.api.ImportMatchedTrack
+import tv.roxy.tv.api.MusicArtist
 import tv.roxy.tv.api.ImportMiss
 import tv.roxy.tv.api.ImportSummary
 import java.time.Duration
@@ -78,5 +83,41 @@ class ListeningHistoryTest {
     @Test fun nothingSaysAnImportStoppedWhenItWasCounted() {
         compose.setContent { ListeningHistoryBody(done, null, null, null, {}, {}, {}, {}) }
         assertEquals(0, compose.onAllNodesWithTag("import-pending").fetchSemanticsNodes().size)
+    }
+
+    @Test fun aNameOfTheHistoryIsSaidToBeAnArtistOfTheLibrary() {
+        val summary = done.copy(misses = listOf(ImportMiss("百花繚乱", "Lilas", 144)))
+        val artists = listOf(MusicArtist(id = "a1", name = "幾田りら"), MusicArtist(id = "a2", name = "Joost"), MusicArtist(id = "a3", name = "Joost Klein"))
+        var opened = 0
+        var named: Pair<String, String>? = null
+        compose.setContent { ListeningHistoryBody(summary, null, null, null, {}, {}, {}, {}, artists = artists, onNaming = { opened++ }, onName = { n, id -> named = n to id }) }
+        compose.onNodeWithText("Lilas is in my library").performClick()
+        assertEquals(1, opened)
+        compose.onNodeWithTag("import-picker-field").performTextInput("幾田")
+        compose.onNodeWithText("幾田りら").performClick()
+        assertEquals("Lilas" to "a1", named)
+    }
+
+    @Test fun theNamesSaidAreListedWithUndoAndAWordForOneWhoseArtistIsGone() {
+        var undone: String? = null
+        compose.setContent {
+            ListeningHistoryBody(
+                done, null, null, null, {}, {}, {}, {},
+                aliases = listOf(ImportAlias("Lilas", "幾田りら", gone = true)),
+                matches = listOf(ImportMatch("百花繚乱", "Lilas", 128, ImportMatchedTrack("t1", "百花繚乱", "幾田りら"))),
+                onForgetName = { undone = it },
+            )
+        }
+        compose.onNodeWithText("Lilas is 幾田りら").assertIsDisplayed()
+        compose.onNodeWithText("No artist of that name now", substring = true).assertIsDisplayed()
+        compose.onNodeWithTag("import-undo-name").performClick()
+        assertEquals("Lilas", undone)
+        compose.onNodeWithText("→ 百花繚乱 · 幾田りら").assertIsDisplayed()
+    }
+
+    @Test fun thePickerOffersTheArtistsThatHoldWhatWasTypedTheOnesThatBeginWithItFirst() {
+        val artists = listOf(MusicArtist(id = "1", name = "Klein Joost"), MusicArtist(id = "2", name = "Joost"), MusicArtist(id = "3", name = "Other"))
+        assertEquals(listOf("Joost", "Klein Joost"), pickable(artists, "joost").map { it.name })
+        assertEquals(emptyList<MusicArtist>(), pickable(artists, "  "))
     }
 }
