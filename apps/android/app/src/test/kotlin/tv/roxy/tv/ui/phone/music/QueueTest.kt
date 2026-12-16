@@ -282,12 +282,13 @@ class QueueTest {
         assertEquals("this test's queue never moves", listOf("a", "b", "c", "d"), order())
     }
 
-    @Test fun aPressOnARowPlaysFromThereAndOnTheRowThatPlaysPauses() {
+    // On the row that plays: back to the player, the music going on (Drew 2026-12-16: "I dont pause songs from queue ever").
+    @Test fun aPressOnARowPlaysFromThereAndOnTheRowThatPlaysGoesBackToThePlayer() {
         queuePage()
         compose.onNodeWithText("Song d").performClick()
         compose.onNodeWithText("Song b").performClick()
         compose.onNodeWithText("Song a").performClick() // one that was played: back to it
-        assertEquals(listOf("jump 3", "toggle", "jump 0"), did)
+        assertEquals(listOf("jump 3", "close", "jump 0"), did)
     }
 
     @Test fun aRowsThreeDotsOpenItsMenuInTheSheetAndClearEmptiesTheQueue() {

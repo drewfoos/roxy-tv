@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertTrue
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import kotlinx.coroutines.CoroutineScope
@@ -397,10 +398,13 @@ class TvMusicTest {
         for (says in listOf("Next", "Previous", "Pause", "Shuffle", "Forward ten seconds", "Back ten seconds")) compose.onNode(hasContentDescription(says)).performClick()
         assertEquals(listOf("next", "previous", "toggle", "shuffle is true", "seek 75000", "seek 55000"), did)
         did.clear()
-        // The queue: OK on another song goes to it, OK on the one that plays holds it.
+        // The queue: OK on another song goes to it; OK on the one that plays goes back to the player's buttons, on
+        // Play/Pause, and does not pause it (Drew 2026-12-16).
         compose.onNodeWithText("Song c").performClick()
         compose.onAllNodes(hasText("Song a")).onLast().performClick() // (the first is the page's own title)
-        assertEquals(listOf("jump 2", "toggle"), did)
+        drawn()
+        assertEquals(listOf("jump 2"), did)
+        compose.onNode(hasContentDescription("Pause")).assertIsFocused()
         compose.onNode(hasContentDescription("Show the lyrics")).performClick()
         drawn()
         compose.onNodeWithTag("now-lyrics").assertExists()
