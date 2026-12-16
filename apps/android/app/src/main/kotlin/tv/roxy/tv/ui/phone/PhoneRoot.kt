@@ -621,7 +621,9 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
             val update by app.updates.state.collectAsStateWithLifecycle()
             val updateDot = updateWaiting(update)
             if (barTab != null) {
-                Column(modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { barsHeight = it.height }) {
+                // Every touch on the bars is theirs (takesTouches): on their margins and the strip over the system's bar a
+                // press went through to the row scrolled under them, and played a song (Drew 2026-12-16, the music's Library).
+                Column(modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { barsHeight = it.height }.takesTouches()) {
                     RemoteBar()
                     if (musicBar) tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.MusicBar(nowPlaying, hands, note = musicNote, onDismiss = { if (music.putAway()) toast.show("Music closed", tv.roxy.tv.ui.phone.music.ToastAction("Undo") { music.bringBack() }) }, onOpen = { playerOpen = true }) }
                     val profileName = session.profileName.ifEmpty { session.userName }

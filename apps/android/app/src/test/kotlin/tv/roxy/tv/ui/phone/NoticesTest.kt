@@ -232,7 +232,7 @@ class NoticesTest {
 
     @Test fun theFootHoldsNoUpdateOrOfflineStrip() {
         val root = File("src/main/kotlin/tv/roxy/tv/ui/phone/PhoneRoot.kt").readText()
-        val at = root.indexOf("Column(modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { barsHeight = it.height }) {")
+        val at = root.indexOf("Column(modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { barsHeight = it.height }.takesTouches()) {")
         assertTrue(at > 0)
         val foot = root.substring(at, root.indexOf("// The music's now-playing page lies over the pages and the bar", at))
         assertFalse(foot, "UpdateBar(" in foot || "UpdateCard(" in foot || "OfflineStrip(" in foot)
