@@ -63,6 +63,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -521,6 +522,15 @@ fun TabHeader(
         }
     }
 }
+
+/**
+ * Every touch inside it is this layer's, and none reaches what lies under it: what it
+ * holds still gets its presses first. A layer over a page (the bars at the screen's foot,
+ * the queue over the player) catches touches only where something in it does: a press on
+ * its margins, its gaps, or the strip over the system's bar went through to the row under
+ * it (Drew 2026-12-16: Home pressed on the music's Library started the song under the bar).
+ */
+fun Modifier.takesTouches(): Modifier = pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
 
 /** Small translucent pill over a card ("Dub | Sub"). */
 @Composable

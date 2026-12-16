@@ -76,6 +76,7 @@ import androidx.compose.runtime.SideEffect
 import tv.roxy.tv.music.QueueEntry
 import kotlin.math.roundToInt
 import tv.roxy.tv.music.NowPlaying
+import tv.roxy.tv.ui.phone.takesTouches
 import tv.roxy.tv.music.PlayQueue
 
 /*
@@ -154,7 +155,7 @@ fun QueuePage(queue: PlayQueue, now: NowPlaying, hands: PlayerHands, onClose: ()
     val playingKey = entries.getOrNull(queue.index)?.key
     val inHand = if (stepping) entries.firstOrNull { it.key == drag.key } else null
     // The reference's queue: a sheet with round shoulders that rises over the player (whose top shows above it), and its buttons as pills along its foot.
-    Column(modifier = Modifier.fillMaxSize().statusBarsPadding().padding(top = 10.dp).clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)).background(look.page).navigationBarsPadding().testTag("music-queue")) {
+    Column(modifier = Modifier.fillMaxSize().statusBarsPadding().padding(top = 10.dp).clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)).background(look.page).navigationBarsPadding().takesTouches().testTag("music-queue")) {
         Row(modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 12.dp, top = 10.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClose).semantics { contentDescription = "Back to the player" }.testTag("queue-close"),
