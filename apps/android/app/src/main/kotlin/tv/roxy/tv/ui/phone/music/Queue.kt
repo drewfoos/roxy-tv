@@ -57,6 +57,8 @@ import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.layout.LocalPinnableContainer
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.draw.shadow
@@ -110,7 +112,7 @@ fun queueEntries(key: Long, queue: () -> PlayQueue, hands: PlayerHands): List<Sh
 
 /** The queue as a page over the now-playing page. */
 @Composable
-fun QueuePage(queue: PlayQueue, now: NowPlaying, hands: PlayerHands, onClose: () -> Unit) {
+fun QueuePage(queue: PlayQueue, now: NowPlaying, hands: PlayerHands, onClose: () -> Unit, /** Hands the page's carry to a test. */ onDrag: (QueueDrag) -> Unit = {}) {
     val look = LocalMusicLook.current
     val sheet = LocalSheet.current
     val menus = LocalMenus.current
@@ -118,7 +120,7 @@ fun QueuePage(queue: PlayQueue, now: NowPlaying, hands: PlayerHands, onClose: ()
     // Opened on the song that plays, not at the top of a long queue.
     val list = rememberLazyListState(initialFirstVisibleItemIndex = (queue.index - 2).coerceAtLeast(0))
     // A row carried by its handle (QueueDrag.kt): the page's own order while it is carried, told to the player where it is let go.
-    val drag = remember(list) { QueueDrag(list) }
+    val drag = remember(list) { QueueDrag(list) }.also { onDrag(it) }
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
@@ -134,6 +136,7 @@ fun QueuePage(queue: PlayQueue, now: NowPlaying, hands: PlayerHands, onClose: ()
         val most = with(density) { QueueScrollMost.toPx() }
         while (true) {
             withFrameNanos { }
+            if (drag.recover()) continue
             val speed = drag.scrollSpeed(edge, most)
             if (speed != 0f) { list.scrollBy(speed); if (drag.pass()) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
         }
@@ -158,6 +161,12 @@ fun QueuePage(queue: PlayQueue, now: NowPlaying, hands: PlayerHands, onClose: ()
             itemsIndexed(shown, key = { _, e -> e.key }, contentType = { _, _ -> "song" }) { i, e ->
                 val current = e.key == playingKey
                 val carried = drag.carrying == e.key
+                // The carried row is pinned: the list keeps it while it is out of view, and the finger keeps hold of it (QueueDrag.recover).
+                val pins = LocalPinnableContainer.current
+                DisposableEffect(carried, pins) {
+                    val pinned = if (carried) pins?.pin() else null
+                    onDispose { pinned?.release() }
+                }
                 // A row is a rounded card with air around it, as the reference draws its queues; the one that plays is filled with the colour from end to end.
                 Row(
                     // The others slide to their places; the carried one goes with the finger, lifted over them.

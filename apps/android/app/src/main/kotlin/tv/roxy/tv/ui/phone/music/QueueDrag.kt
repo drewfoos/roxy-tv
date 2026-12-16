@@ -113,18 +113,49 @@ class QueueDrag(private val list: LazyListState) {
         val shown = order ?: return false
         val row = info(key) ?: return false
         // The list has not laid out the last change yet: its places are the old ones, and the row would be put back.
-        if (shown.indexOfFirst { it.key == key } != row.index) return false
+        if (!laidOut()) return false
         val rows = list.layoutInfo.visibleItemsInfo.map { RowSpan(it.index, it.offset.toFloat(), it.size.toFloat()) }
         val to = passedRow(RowSpan(row.index, top, row.size.toFloat()), rows) ?: return false
-        keepFirstRowInView(row.index, to)
         order = shown.moved(row.index, to)
+        keepFirstRowInView(row.index, to)
         return true
+    }
+
+    /** The last move is laid out: the list's places are the carried order's (until then they are the old ones). */
+    fun laidOut(): Boolean {
+        val key = carrying ?: return true
+        val shown = order ?: return true
+        val row = info(key) ?: return true
+        return shown.indexOfFirst { it.key == key } == row.index
     }
 
     /** A move from or to the first row in view: the list stays where it is, instead of following that row. */
     private fun keepFirstRowInView(from: Int, to: Int) {
         val first = list.firstVisibleItemIndex
         if (from == first || to == first) list.requestScrollToItem(first, list.firstVisibleItemScrollOffset)
+    }
+
+    /**
+     * The carried row went out of view all the same: a layout made between a move and the
+     * new order's drawing (with the old order) spends the request to stay put
+     * ([keepFirstRowInView]), and the list follows its old first row past the move. The list
+     * is brought back to it, with it where the finger holds it. Its row is pinned while it
+     * is carried (the page), so it is still there to come back to and the finger keeps it;
+     * before, the list let go of it and the carry ended in the middle. True when it did.
+     */
+    /** How many times [recover] had to: a test of the page counts on none in a carry of its own. */
+    var recoveries = 0
+        private set
+
+    fun recover(): Boolean {
+        val key = carrying ?: return false
+        val shown = order ?: return false
+        if (info(key) != null) return false
+        val at = shown.indexOfFirst { it.key == key }
+        if (at < 0) return false
+        list.requestScrollToItem(at, -(top - list.layoutInfo.viewportStartOffset).toInt().coerceAtLeast(0))
+        recoveries++
+        return true
     }
 
     /** How fast the list scrolls under the carried row (see [edgeSpeed]). */

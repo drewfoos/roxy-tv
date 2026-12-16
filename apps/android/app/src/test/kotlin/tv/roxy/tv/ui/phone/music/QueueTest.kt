@@ -182,6 +182,57 @@ class QueueTest {
         assertEquals(listOf("move 3 to 2"), moves())
     }
 
+    /** A long queue on a phone's screen, on its 21st song: the page opens two rows above it. */
+    private fun longQueue(): () -> QueueDrag? {
+        val many = (1..40).map { song("s$it") }
+        queue = PlayQueue.start(many, 20)
+        var drag: QueueDrag? = null
+        compose.mainClock.autoAdvance = false
+        compose.setContent { CompositionLocalProvider(LocalSheet provides sheet) { PhoneTheme { QueuePage(queue, NowPlaying(many[20], playing = true, index = 20, count = 40), hands, onClose = {}, onDrag = { drag = it }) } } }
+        compose.mainClock.advanceTimeBy(200)
+        return { drag }
+    }
+
+    /**
+     * The song [id] taken up by its handle, carried [rows] rows in small steps, and held there for [holdMs]; the move
+     * the player is told. [held] is told how many times the list lost the row while it was held: then nothing but the
+     * page itself is at work (each step of the test's finger lays the list out the old way first, as a phone does not).
+     */
+    private fun carryAndHold(id: String, rows: Float, holdMs: Long, drag: () -> QueueDrag?, held: (Int) -> Unit): String {
+        val handle = compose.onNode(hasContentDescription("Move Song $id"), useUnmergedTree = true)
+        handle.performTouchInput { down(center) }
+        drawn()
+        repeat(20) { handle.performTouchInput { moveBy(androidx.compose.ui.geometry.Offset(0f, rows * rowPx / 20)) }; drawn() }
+        val before = drag()!!.recoveries
+        compose.mainClock.advanceTimeBy(holdMs)
+        held(drag()!!.recoveries - before)
+        drawn()
+        handle.performTouchInput { up() }
+        repeat(5) { drawn() }
+        return moves().single()
+    }
+
+    // Carried up past the queue's head and held there: the list scrolls up under it, row after row, and the row keeps
+    // the places it passes (found on the phone: it "freaks out" going up). A layout made with the old order between a
+    // move and its drawing sent the list after its old first row: the carried row went out of view, the list let go of
+    // it, the carry ended and the finger scrolled the list. Now its row is pinned and the list comes back to it.
+    @Test @Config(sdk = [35], qualifiers = "w412dp-h915dp-port-xxhdpi")
+    fun aRowHeldAboveTheListCarriesOnUpToTheTop() {
+        val drag = longQueue()
+        var lost = -1
+        assertEquals("all the way to the top", "move 20 to 0", carryAndHold("s21", -6f, holdMs = 8_000, drag) { lost = it })
+        assertEquals("and the list never lost it while it scrolled under it", 0, lost)
+    }
+
+    // And down past the queue's foot, to the end.
+    @Test @Config(sdk = [35], qualifiers = "w412dp-h915dp-port-xxhdpi")
+    fun aRowHeldBelowTheListCarriesOnDownToTheEnd() {
+        val drag = longQueue()
+        var lost = -1
+        assertEquals("move 20 to 39", carryAndHold("s21", 8f, holdMs = 10_000, drag) { lost = it })
+        assertEquals(0, lost)
+    }
+
     // The player's answer can come after another change (the next song began): the carried order stays until the answer says it.
     @Test fun theCarriedOrderStaysUntilThePlayersQueueSaysTheSame() {
         val live = androidx.compose.runtime.mutableStateOf(queue)
