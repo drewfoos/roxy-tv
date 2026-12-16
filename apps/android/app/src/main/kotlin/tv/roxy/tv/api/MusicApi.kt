@@ -158,6 +158,22 @@ class MusicApi(private val api: RoxyApi) : MusicActions, MusicBrowse {
     suspend fun played(id: String, at: Long, profileId: String? = null): Played =
         api.send("POST", "/v1/music/tracks/" + id.inPath() + "/played", """{"at":$at}""", Played.serializer(), profileId)!!
 
+    // ---- a listening history brought in from a Google Takeout (music/Takeout.kt) ----
+
+    /** What the profile's imported history came to. */
+    suspend fun importState(): ImportSummary = api.read("/v1/music/import", ImportSummary.serializer())
+
+    /** Entries of a Takeout's history file, each as the file has it (JSON text), at most [tv.roxy.tv.music.TAKEOUT_PIECE]. */
+    suspend fun importTakeout(entries: List<String>): ImportSent =
+        api.send("POST", "/v1/music/import/takeout", entries.joinToString(",", prefix = "{\"entries\":[", postfix = "]}"), ImportSent.serializer())!!
+
+    /** Matches what was sent to the library and counts its listens; [video] (when given) is kept as the profile's choice. */
+    suspend fun importMatch(video: Boolean? = null): ImportSummary =
+        api.send("POST", "/v1/music/import/match", if (video == null) "{}" else """{"video":$video}""", ImportSummary.serializer())!!
+
+    /** Takes the import back: its listens go, the players' own stay. */
+    suspend fun importForget(): ImportForgot = api.send("DELETE", "/v1/music/import", null, ImportForgot.serializer())!!
+
     /**
      * What this player is doing, for the owner's "Now playing" page and nothing else (it
      * counts no listen and keeps no place). [state]: playing, paused or stopped; [player] is
@@ -518,3 +534,29 @@ data class PlaylistDetail(val playlist: MusicPlaylist, val tracks: List<MusicTra
 
 @Serializable
 data class MusicSearch(val artists: List<MusicArtist> = emptyList(), val albums: List<MusicAlbum> = emptyList(), val tracks: List<MusicTrack> = emptyList())
+
+/** What a profile's imported history came to (GET /v1/music/import, and the match's answer with [added]). */
+@Serializable
+data class ImportSummary(
+    val entries: Int = 0,
+    val listens: Int = 0,
+    /** Songs of the library played too briefly to be listens. */
+    val short: Int = 0,
+    /** Songs of the library played on the main site, not counted ([video] off). */
+    val other: Int = 0,
+    /** Entries of the music service that are no song of the library. */
+    val missing: Int = 0,
+    val misses: List<ImportMiss> = emptyList(),
+    val video: Boolean = false,
+    /** Listens the match counted that were not counted before (only in a match's answer). */
+    val added: Int = 0,
+)
+
+@Serializable
+data class ImportMiss(val title: String = "", val artist: String = "", val plays: Int = 0)
+
+@Serializable
+data class ImportSent(val read: Int = 0, val added: Int = 0, val skipped: Int = 0)
+
+@Serializable
+data class ImportForgot(val listens: Int = 0)
