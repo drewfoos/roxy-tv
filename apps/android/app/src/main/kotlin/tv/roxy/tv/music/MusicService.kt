@@ -339,6 +339,9 @@ class MusicService : MediaLibraryService() {
             }
         })
 
+        // The music's notification wears Roxy's hat in the status bar (Media3's own play mark stood there).
+        setMediaNotificationProvider(androidx.media3.session.DefaultMediaNotificationProvider.Builder(this).build().apply { setSmallIcon(tv.roxy.tv.R.drawable.ic_roxy_mark) })
+
         // Whoever started this service (the app's pages, the system, a headset), the app follows it.
         app.musicPlayer.attach()
 
