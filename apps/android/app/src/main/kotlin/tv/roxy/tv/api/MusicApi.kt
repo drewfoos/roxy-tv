@@ -171,6 +171,20 @@ class MusicApi(private val api: RoxyApi) : MusicActions, MusicBrowse {
     suspend fun importMatch(video: Boolean? = null): ImportSummary =
         api.send("POST", "/v1/music/import/match", if (video == null) "{}" else """{"video":$video}""", ImportSummary.serializer())!!
 
+    /** The names the profile said its history gives artists of the library ("Lilas" for 幾田りら). */
+    suspend fun importAliases(): List<ImportAlias> = api.read("/v1/music/import/aliases", ImportAliases.serializer()).aliases
+
+    /** Says the history's [name] is the artist [artistId] ("" takes it back) and matches again: the listens it brought go or move with it. */
+    suspend fun setImportAlias(name: String, artistId: String): ImportSummary =
+        api.send(
+            "PUT", "/v1/music/import/aliases",
+            kotlinx.serialization.json.buildJsonObject { put("name", kotlinx.serialization.json.JsonPrimitive(name)); put("artistId", kotlinx.serialization.json.JsonPrimitive(artistId)) }.toString(),
+            ImportSummary.serializer(),
+        )!!
+
+    /** What was taken for a song under another title or artist's name, played most first. */
+    suspend fun importMatches(): List<ImportMatch> = api.read("/v1/music/import/matches", ImportMatches.serializer()).matches
+
     /** Takes the import back: its listens go, the players' own stay. */
     suspend fun importForget(): ImportForgot = api.send("DELETE", "/v1/music/import", null, ImportForgot.serializer())!!
 
@@ -562,3 +576,18 @@ data class ImportSent(val read: Int = 0, val added: Int = 0, val skipped: Int = 
 
 @Serializable
 data class ImportForgot(val listens: Int = 0)
+
+@Serializable
+data class ImportAlias(val name: String = "", val artist: String = "", val gone: Boolean = false)
+
+@Serializable
+private data class ImportAliases(val aliases: List<ImportAlias> = emptyList())
+
+@Serializable
+data class ImportMatchedTrack(val id: String = "", val title: String = "", val artist: String = "")
+
+@Serializable
+data class ImportMatch(val title: String = "", val artist: String = "", val plays: Int = 0, val track: ImportMatchedTrack = ImportMatchedTrack())
+
+@Serializable
+private data class ImportMatches(val matches: List<ImportMatch> = emptyList())

@@ -425,4 +425,25 @@ func TestAStartMatchesImportedHistoriesAgain(t *testing.T) {
 	if got := l.track("Song").PlayCount; got != 2 {
 		t.Errorf("plays after a start: %d, want 2", got)
 	}
+	// Matched with this build's rules, a start does not walk the history again: more of it
+	// (sent and not matched) waits for a matching that has a reason.
+	var more []store.MusicImportedEntry
+	for i := 3; i < 6; i++ {
+		more = append(more, store.MusicImportedEntry{Service: "music", Video: fmt.Sprintf("v%010d", i), Title: "Song", Artist: "A", At: t0.Add(time.Duration(i*5) * time.Minute)})
+	}
+	if _, err := l.st.SaveMusicImported(l.ctx, l.scope, more); err != nil {
+		t.Fatal(err)
+	}
+	l.svc.takeChanged()
+	l.svc.AfterScan(l.ctx, false, true)
+	if got := l.track("Song").PlayCount; got != 2 {
+		t.Errorf("a start with the same rules matched again: %d plays", got)
+	}
+	// Songs that came in are a reason.
+	l.put("A/Other.mp3", song{tags: tags("title", "Other", "artist", "A"), seconds: 120})
+	l.scan(false)
+	l.svc.AfterScan(l.ctx, false, false)
+	if got := l.track("Song").PlayCount; got != 5 {
+		t.Errorf("after songs came in: %d plays, want 5", got)
+	}
 }

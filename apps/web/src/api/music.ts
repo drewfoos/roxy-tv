@@ -501,7 +501,9 @@ export const music = {
   importMatch: (video?: boolean) => post<ImportSummary & { added: number }>('/v1/music/import/match', video == null ? {} : { video }),
   importForget: () => del<{ listens: number }>('/v1/music/import'),
   /** The names the profile said its history gives artists of the library ("Lilas" for 幾田りら). */
-  importAliases: () => get<{ aliases: { name: string; artist: string }[] }>('/v1/music/import/aliases').then((r) => r.aliases),
+  importAliases: () => get<{ aliases: { name: string; artist: string; gone?: boolean }[] }>('/v1/music/import/aliases').then((r) => r.aliases),
+  /** What was taken for a song under another title or artist's name, played most first. */
+  importMatches: () => get<{ matches: { title: string; artist: string; plays: number; track: { id: string; title: string; artist: string } }[] }>('/v1/music/import/matches').then((r) => r.matches),
   /** Says the history's name is that artist of the library ("" takes it back), and matches again. */
   setImportAlias: (name: string, artistId: string) => call.put<ImportSummary & { added: number }>('/v1/music/import/aliases', { name, artistId }),
 

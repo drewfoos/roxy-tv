@@ -158,10 +158,18 @@ func (s *Server) musicImportAliases(w http.ResponseWriter, r *http.Request) {
 	type alias struct {
 		Name   string `json:"name"`
 		Artist string `json:"artist"`
+		// The library has no artist of that name any more (renamed by a retag): the name
+		// matches nothing until it is pointed at the artist again.
+		Gone bool `json:"gone,omitempty"`
 	}
 	out := make([]alias, 0, len(aliases))
 	for name, artist := range aliases {
-		out = append(out, alias{name, artist})
+		a, err := s.store.GetMusicArtist(r.Context(), p.ScopeID, music.ArtistID(artist))
+		if err != nil {
+			serverError(w, r, err)
+			return
+		}
+		out = append(out, alias{name, artist, a == nil})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	writeJSON(w, 200, map[string]any{"aliases": out})
@@ -169,8 +177,8 @@ func (s *Server) musicImportAliases(w http.ResponseWriter, r *http.Request) {
 
 // PUT /v1/music/import/aliases {name, artistId} -> the summary (as GET /v1/music/import), with {added}
 // Says that the name the history writes ("Lilas") is an artist of the library (by its id:
-// 幾田りら), and matches the history again; artistId "" takes the word back (the listens
-// it counted stay until the import is taken back).
+// 幾田りら), and matches the history again; artistId "" takes the word back. The listens
+// the name brought go or move with it.
 func (s *Server) musicImportSetAlias(w http.ResponseWriter, r *http.Request) {
 	p := userFrom(w, r)
 	if p == nil {
@@ -211,10 +219,29 @@ func (s *Server) musicImportSetAlias(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, err)
 		return
 	}
-	added, err := s.music.MatchImported(r.Context(), p.ScopeID)
+	// The name's entries that are listens are matched again too: taken back or pointed
+	// elsewhere, the listens it brought go or move with it.
+	added, err := s.music.MatchImported(r.Context(), p.ScopeID, name)
 	if err != nil {
 		serverError(w, r, err)
 		return
 	}
 	s.writeImportSummary(w, r, p.ScopeID, map[string]any{"added": added})
+}
+
+// GET /v1/music/import/matches -> {matches: [{title, artist, plays, track: {id, title, artist}}]}
+// The profile's imported entries taken for a song of the library under another title or
+// another artist's name, played most first (at most 200): what to look at when a match
+// seems wrong (a name the profile said is in GET /v1/music/import/aliases).
+func (s *Server) musicImportMatches(w http.ResponseWriter, r *http.Request) {
+	p := userFrom(w, r)
+	if p == nil {
+		return
+	}
+	matches, err := s.music.ImportMatchesElsewhere(r.Context(), p.ScopeID, 200)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"matches": matches})
 }

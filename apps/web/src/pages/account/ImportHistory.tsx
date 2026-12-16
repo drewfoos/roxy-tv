@@ -26,6 +26,7 @@ export function ImportHistoryPage() {
   const [said, setSaid] = useState<string | null>(null)
   const [shown, setShown] = useState<ImportSummary | null>(null)
   const aliases = useAsync('music-import-aliases', () => music.importAliases())
+  const matches = useAsync('music-import-matches', () => music.importMatches())
   // The history's name being said to be an artist of the library, and the artists to say it of.
   const [naming, setNaming] = useState<string | null>(null)
   const [artists, setArtists] = useState<MusicArtist[] | null>(null)
@@ -114,6 +115,7 @@ export function ImportHistoryPage() {
       setNaming(null)
       setSaid(`"${name}" is ${artist.name} now: ${n(r.added)} listens added.`)
       aliases.reload(true)
+      matches.reload(true)
     } catch (e) {
       setErr(errorText(e))
     } finally {
@@ -127,6 +129,7 @@ export function ImportHistoryPage() {
     try {
       setShown(await music.setImportAlias(name, ''))
       aliases.reload(true)
+      matches.reload(true)
     } catch (e) {
       setErr(errorText(e))
     }
@@ -259,6 +262,7 @@ export function ImportHistoryPage() {
                         <div className="import__row">
                           <span className="import__miss">
                             {a.name} <span className="import__artist">is {a.artist}</span>
+                            {a.gone && <span className="import__gone"> · no artist of that name now: say it again below</span>}
                           </span>
                           <button type="button" className="link-brand import__same" disabled={working != null} onClick={() => void forgetName(a.name)}>
                             Undo
@@ -267,7 +271,29 @@ export function ImportHistoryPage() {
                       </li>
                     ))}
                   </ul>
-                  <p className="import__note">Undo stops matching the name; the listens it brought stay until the import is taken back.</p>
+                  <p className="import__note">Undo stops matching the name and takes back the listens it brought.</p>
+                </>
+              )}
+              {(matches.data?.length ?? 0) > 0 && (
+                <>
+                  <SectionHead>Matched under another name</SectionHead>
+                  <p className="import__note">What your history played under another title or artist, and the song in your library it counts for.</p>
+                  <ol className="import__misses">
+                    {matches.data!.slice(0, 50).map((m) => (
+                      <li key={m.title + '\u001f' + m.artist + '\u001f' + m.track.id}>
+                        <div className="import__row">
+                          <span className="import__miss">
+                            {m.title}
+                            {m.artist && <span className="import__artist"> · {m.artist}</span>}
+                            <span className="import__artist"> → </span>
+                            {m.track.title}
+                            <span className="import__artist"> · {m.track.artist}</span>
+                          </span>
+                          <span className="import__plays">{m.plays === 1 ? '1 play' : `${n(m.plays)} plays`}</span>
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
                 </>
               )}
               <SectionHead>Take it back</SectionHead>

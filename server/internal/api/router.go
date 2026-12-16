@@ -318,6 +318,7 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 			r.Delete("/music/import", s.sayMarks(s.musicImportForget))
 			r.Get("/music/import/aliases", s.musicImportAliases)
 			r.Put("/music/import/aliases", s.sayMarks(s.musicImportSetAlias))
+			r.Get("/music/import/matches", s.musicImportMatches)
 			r.Get("/music/artists", s.musicArtists)
 			r.Get("/music/artists/{id}", s.musicArtist)
 			r.Get("/music/albums", s.musicAlbums)
