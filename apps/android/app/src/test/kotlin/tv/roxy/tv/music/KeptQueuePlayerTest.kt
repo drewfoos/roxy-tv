@@ -32,7 +32,7 @@ class KeptQueuePlayerTest {
 
     private fun files() = QueueFiles(folder.root)
     private val player by lazy {
-        MusicPlayer(ApplicationProvider.getApplicationContext(), baseUrl = { "http://roxy" }, music = { error("this test asks the server through songsByIds") }, kept = files(), profile = { profile }, songsByIds = { ids -> asked += ids; answer(ids) })
+        MusicPlayer(ApplicationProvider.getApplicationContext(), baseUrl = { "http://roxy" }, music = { error("this test asks the server through songsByIds") }, kept = files(), profile = { profile }, songsByIds = { ids -> asked += ids; answer(ids) }, disk = { it.run() })
     }
 
     /** Profile p-1 left a queue of the three songs, on the second, 42 s in, repeating. */

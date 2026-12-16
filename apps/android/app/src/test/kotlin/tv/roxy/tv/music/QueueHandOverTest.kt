@@ -41,7 +41,7 @@ class QueueHandOverTest {
     private fun player(): MusicPlayer {
         QueueFiles(folder.root).save("p-1", PlayQueue.start(songs, 1), Repeat.Off, 0, null)
         QueueFiles(folder.root).savePlace("p-1", QueuePlace(1, 0))
-        return MusicPlayer(context, baseUrl = { "http://roxy" }, music = { error("not asked") }, kept = QueueFiles(folder.root), profile = { "p-1" }, songsByIds = { ids -> songs.filter { it.id in ids } }, session = { session.token })
+        return MusicPlayer(context, baseUrl = { "http://roxy" }, music = { error("not asked") }, kept = QueueFiles(folder.root), profile = { "p-1" }, songsByIds = { ids -> songs.filter { it.id in ids } }, session = { session.token }, disk = { it.run() })
     }
 
     private fun idle() = repeat(20) { shadowOf(Looper.getMainLooper()).idle() }
@@ -87,5 +87,24 @@ class QueueHandOverTest {
         p.attach()
         idle()
         assertEquals(listOf("t1", "t2", "t3", "t4"), inPlayer())
+    }
+
+    // The queue is written down at every change of it, whole, and waited for on the storage: on the main thread that
+    // was a stall at every song moved, added or taken out. It is written on a thread of its own, in the order asked,
+    // and a reading of it waits for what was asked before.
+    @Test fun theKeptQueueIsWrittenOffTheCallersThreadInTheOrderAsked() {
+        val threads = java.util.Collections.synchronizedList(ArrayList<String>())
+        val files = QueueFiles(folder.root) { file, text, sync -> threads += Thread.currentThread().name; writeWhole(file, text, sync) }
+        files.save("p-1", PlayQueue.start(songs, 1), Repeat.Off, 0, null)
+        threads.clear()
+        val p = MusicPlayer(context, baseUrl = { "http://roxy" }, music = { error("not asked") }, kept = files, profile = { "p-1" }, songsByIds = { ids -> songs.filter { it.id in ids } }, session = { session.token })
+        p.restore()
+        p.move(3, 0)
+        p.move(3, 1)
+        p.putAway() // reads the queue kept: after the two writings, whatever thread they were on
+        assertEquals("the second move's order is what was read back", listOf("t4", "t3", "t1", "t2"), p.let { it.bringBack(); inQueue(it) })
+        idle()
+        Thread.sleep(200)
+        assertEquals("written, and never on the caller's thread", true, threads.isNotEmpty() && threads.none { it == Thread.currentThread().name })
     }
 }

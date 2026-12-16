@@ -103,7 +103,7 @@ class AutoTest {
     @Test fun whatACarAsksToPlayBecomesTheQueueAsARowsPressMakesItOne() {
         val songs = listOf(MusicTrack(id = "t1", title = "Blue Hour"), MusicTrack(id = "t2", title = "Zero"), MusicTrack(id = "t3", title = "Lanterns"))
         val files = QueueFiles(folder.root)
-        val player = MusicPlayer(context, baseUrl = { "http://roxy" }, music = { tv.roxy.tv.RoxyApp.get(context).api.music }, kept = files, profile = { "p-1" })
+        val player = MusicPlayer(context, baseUrl = { "http://roxy" }, music = { tv.roxy.tv.RoxyApp.get(context).api.music }, kept = files, profile = { "p-1" }, disk = { it.run() })
         val items = player.adopt(songs, 1, PlayedFrom.album("al-1"))
         assertEquals("the songs as the player takes them, in the list's order", listOf("t1", "t2", "t3"), items.map { it.mediaId })
         assertEquals("http://roxy/v1/music/tracks/t2/stream", items[1].localConfiguration?.uri.toString())
