@@ -68,6 +68,18 @@ import tv.roxy.tv.api.MusicAlbum
 import tv.roxy.tv.api.MusicApi
 import tv.roxy.tv.api.MusicArtist
 import tv.roxy.tv.api.MusicSearch
+import androidx.compose.runtime.remember
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import tv.roxy.tv.api.MusicTrack
+import tv.roxy.tv.music.RecentSearch
+import tv.roxy.tv.music.RecentItem
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material.icons.outlined.NorthWest
+import androidx.compose.material.icons.outlined.History
 import tv.roxy.tv.ui.phone.Bone
 import tv.roxy.tv.ui.phone.PhonePad
 import tv.roxy.tv.ui.phone.TabHeader
@@ -125,18 +137,68 @@ class MusicSearchViewModel(private val music: MusicApi, private val restMs: Long
     }
 }
 
-/** The music side's Search: a field, and under it a few artists, albums and songs for the words in it. */
+/** The music side's Search: a field, and under it a few artists, albums and songs for the words in it; with no words, what was searched last (RecentSearch). */
 @Composable
 fun MusicSearchPage(bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit, onOpenArtist: (MusicArtist) -> Unit) {
     val app = RoxyApp.get(LocalContext.current)
     val vm: MusicSearchViewModel = viewModel { MusicSearchViewModel(app.api.music) }
     val words by vm.words.collectAsStateWithLifecycle()
     val found by vm.found.collectAsStateWithLifecycle()
-    MusicSearchBody(words, found, bottomInset, onType = vm::type, onAgain = vm::again, onOpenAlbum = onOpenAlbum, onOpenArtist = onOpenArtist)
+    val profile = app.prefs.session.collectAsStateWithLifecycle().value.profileId
+    val scope = rememberCoroutineScope()
+    val hands = LocalPlayer.current
+    val toast = LocalToast.current
+    var recent by remember(profile) { mutableStateOf(RecentSearch()) }
+    LaunchedEffect(profile) { recent = withContext(Dispatchers.IO) { app.recentSearches.read(profile) } }
+    fun keep(next: RecentSearch) {
+        if (next == recent) return
+        recent = next
+        scope.launch(Dispatchers.IO) { app.recentSearches.write(profile, next) }
+    }
+    // A search counts once it was meant: its words, and what was opened from what it found.
+    fun meant(item: RecentItem? = null) {
+        var next = recent.searched(vm.words.value)
+        if (item != null) next = next.opened(item)
+        keep(next)
+    }
+    MusicSearchBody(
+        words, found, bottomInset, onType = vm::type,
+        onAgain = { meant(); vm.again() },
+        onOpenAlbum = { a -> meant(RecentItem("album", a.id, a.title, a.artist, a.art)); onOpenAlbum(a) },
+        onOpenArtist = { a -> meant(RecentItem("artist", a.id, a.name, "", a.art)); onOpenArtist(a) },
+        onPlayed = { t -> meant(RecentItem("track", t.id, t.title, t.artist, t.art)) },
+        recent = recent,
+        onSearchWords = { w -> vm.type(w); keep(recent.searched(w)); vm.again() },
+        onForgetWords = { w -> keep(recent.withoutWords(w)); toast.show("Removed from recent searches") },
+        onOpenRecent = { item ->
+            keep(recent.opened(item))
+            when (item.kind) {
+                "album" -> onOpenAlbum(MusicAlbum(id = item.id, title = item.title, artist = item.subtitle, art = item.art))
+                "artist" -> onOpenArtist(MusicArtist(id = item.id, name = item.title, art = item.art))
+                else -> scope.launch {
+                    // The song alone, as it is now (its file may have changed since).
+                    val songs = runCatching { app.api.music.tracksByIds(listOf(item.id)) }.getOrDefault(emptyList())
+                    if (songs.isEmpty()) toast.show("That song is not in the library any more") else hands.press(songs, 0, -1, null)
+                }
+            }
+        },
+        onForgetItem = { item -> keep(recent.withoutItem(item)); toast.show("Removed from recent searches") },
+        onClearRecent = { keep(RecentSearch()) },
+    )
 }
 
 @Composable
-internal fun MusicSearchBody(words: String, found: Found, bottomInset: Dp, onType: (String) -> Unit = {}, onAgain: () -> Unit = {}, onOpenAlbum: (MusicAlbum) -> Unit = {}, onOpenArtist: (MusicArtist) -> Unit = {}) {
+internal fun MusicSearchBody(
+    words: String, found: Found, bottomInset: Dp, onType: (String) -> Unit = {}, onAgain: () -> Unit = {},
+    onOpenAlbum: (MusicAlbum) -> Unit = {}, onOpenArtist: (MusicArtist) -> Unit = {},
+    onPlayed: (MusicTrack) -> Unit = {},
+    recent: RecentSearch = RecentSearch(),
+    onSearchWords: (String) -> Unit = {},
+    onForgetWords: (String) -> Unit = {},
+    onOpenRecent: (RecentItem) -> Unit = {},
+    onForgetItem: (RecentItem) -> Unit = {},
+    onClearRecent: () -> Unit = {},
+) {
     val look = LocalMusicLook.current
     val focus = LocalFocusManager.current
     MusicPage {
@@ -168,7 +230,8 @@ internal fun MusicSearchBody(words: String, found: Found, bottomInset: Dp, onTyp
             }
             androidx.compose.foundation.layout.Spacer(Modifier.height(12.dp))
             when (found) {
-                Found.Nothing -> Hint("Search your music", "Every word must be found; capitals and accents do not matter.")
+                Found.Nothing -> if (recent.isEmpty) Hint("Search your music", "Every word must be found; capitals and accents do not matter.")
+                else RecentPanel(recent, bottomInset, onType, onSearchWords, onForgetWords, onOpenRecent, onForgetItem, onClearRecent)
                 Found.Searching -> Column(modifier = Modifier.fillMaxSize().testTag("music-search-loading"), verticalArrangement = Arrangement.spacedBy(SongRowGap)) {
                     repeat(6) { Bone(Modifier.fillMaxWidth().height(SongRowHeight), shape = androidx.compose.ui.graphics.RectangleShape) }
                 }
@@ -201,11 +264,60 @@ internal fun MusicSearchBody(words: String, found: Found, bottomInset: Dp, onTyp
                             }
                             if (r.tracks.isNotEmpty() && showsKind(only, "songs")) {
                                 item(key = "songs-head") { RowHead("Songs", Icons.Outlined.MusicNote, count = r.tracks.size) }
-                                songs(r.tracks, null, marked)
+                                songs(r.tracks, null, marked, pressed = onPlayed)
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * What was searched last, as YouTube Music shows it with nothing typed: what was opened from
+ * a search as a row of tiles, then the words searched, each with an arrow that puts it in
+ * the field to be changed. A press on words searches them again; one held takes it away,
+ * as a tile held does.
+ */
+@Composable
+private fun RecentPanel(
+    recent: RecentSearch, bottomInset: Dp, onFill: (String) -> Unit, onSearch: (String) -> Unit, onForgetWords: (String) -> Unit,
+    onOpen: (RecentItem) -> Unit, onForgetItem: (RecentItem) -> Unit, onClear: () -> Unit,
+) {
+    val look = LocalMusicLook.current
+    LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-search-recent"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
+        item(key = "head") {
+            Row(modifier = Modifier.fillMaxWidth().padding(start = PhonePad, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Recent searches", fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = look.mid, modifier = Modifier.weight(1f))
+                Text(
+                    "Clear", fontSize = MusicType.small, color = look.soft,
+                    modifier = Modifier.clip(CircleShape).clickable(onClick = onClear).padding(horizontal = 12.dp, vertical = 10.dp).testTag("recent-clear"),
+                )
+            }
+        }
+        if (recent.opened.isNotEmpty()) item(key = "opened") {
+            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp, bottom = 12.dp)) {
+                items(recent.opened, key = { it.kind + ":" + it.id }) { item ->
+                    val round = item.kind == "artist"
+                    SquareTile(
+                        item.title, item.subtitle, if (round) 90.dp else 106.dp, round = round,
+                        modifier = Modifier.testTag("recent-item"), onClick = { onOpen(item) }, onHold = { onForgetItem(item) },
+                    ) { Cover(item.art, item.title, it, shape = if (round) CircleShape else MusicShape.cover) }
+                }
+            }
+        }
+        items(recent.words, key = { "w:$it" }) { w ->
+            Row(
+                modifier = Modifier.fillMaxWidth().tile(onClick = { onSearch(w) }, onHold = { onForgetWords(w) }).padding(start = PhonePad, end = 4.dp).height(52.dp).testTag("recent-words"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Outlined.History, contentDescription = null, tint = look.soft, modifier = Modifier.size(24.dp))
+                Text(w, fontSize = MusicType.medium, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 18.dp))
+                Icon(
+                    Icons.Outlined.NorthWest, contentDescription = "Put “$w” in the search", tint = look.soft,
+                    modifier = Modifier.size(44.dp).clip(CircleShape).clickable { onFill(w) }.padding(10.dp).testTag("recent-fill"),
+                )
             }
         }
     }

@@ -286,7 +286,8 @@ internal fun MusicPlaylistBody(state: Read<PlaylistDetail>, bottomInset: Dp, onB
             songs(
                 tracks, from, marked,
                 extra = { _, t -> t.entryId?.let { id -> menus?.takeOut(d.playlist.id, id, removed = { takenOut = takenOut + id }, back = { takenOut = takenOut - id }, changed = onRetry) }?.let(::listOf) ?: emptyList() },
-            ) { i, _ -> (i + 1).toString() }
+                lead = { i, _ -> (i + 1).toString() },
+            )
             if (tracks.isEmpty()) item(key = "none") {
                 Text("Nothing in this playlist yet.", fontSize = 14.sp, color = look.soft, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(32.dp))
             }

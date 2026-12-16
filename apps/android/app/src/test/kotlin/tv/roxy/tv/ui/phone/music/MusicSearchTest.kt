@@ -7,6 +7,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -85,5 +87,56 @@ class MusicSearchTest {
         compose.onAllNodes(hasText("Retry")).fetchSemanticsNodes().isNotEmpty()
         compose.onAllNodes(hasText("Retry"))[0].performClick()
         assertEquals(1, again)
+    }
+
+    // ---- what was searched last
+
+    private val recent = tv.roxy.tv.music.RecentSearch(
+        words = listOf("dream lantern", "ready or not"),
+        opened = listOf(tv.roxy.tv.music.RecentItem("album", "al1", "Your Name", "RADWIMPS"), tv.roxy.tv.music.RecentItem("artist", "ar1", "Joost")),
+    )
+
+    @Test fun withNothingTypedThePageShowsWhatWasSearchedLast() {
+        val searched = ArrayList<String>()
+        val forgotten = ArrayList<String>()
+        val opened = ArrayList<String>()
+        var cleared = 0
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            PhoneTheme {
+                MusicSearchBody(
+                    "", Found.Nothing, bottomInset = 0.dp, onType = { typed += it }, recent = recent,
+                    onSearchWords = { searched += it }, onForgetWords = { forgotten += it }, onOpenRecent = { opened += it.id },
+                    onClearRecent = { cleared++ },
+                )
+            }
+        }
+        compose.mainClock.advanceTimeBy(200)
+        assertEquals("the hint has made room for them", 0, texts("Search your music"))
+        assertEquals(listOf(1, 1, 1, 1, 1), listOf("Recent searches", "dream lantern", "ready or not", "Your Name", "Joost").map { texts(it) })
+        compose.onAllNodes(hasTestTag("recent-words"))[0].performClick()
+        assertEquals(listOf("dream lantern"), searched)
+        compose.onAllNodes(hasTestTag("recent-fill"), useUnmergedTree = true)[1].performClick()
+        assertEquals("the arrow puts the words in the field", listOf("ready or not"), typed)
+        compose.onAllNodes(hasTestTag("recent-words"))[1].performTouchInput { longClick() }
+        compose.mainClock.advanceTimeBy(1000)
+        assertEquals(listOf("ready or not"), forgotten)
+        compose.onAllNodes(hasTestTag("recent-item"))[0].performClick()
+        assertEquals(listOf("al1"), opened)
+        compose.onNodeWithTag("recent-clear", useUnmergedTree = true).performClick()
+        assertEquals(1, cleared)
+    }
+
+    @Test fun aSongPlayedFromWhatWasFoundIsToldOf() {
+        val played = ArrayList<String>()
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            PhoneTheme {
+                MusicSearchBody("blue", Found.Results("blue", MusicSearch(tracks = listOf(MusicTrack(id = "t1", title = "Blue Hour", artist = "Kite")))), bottomInset = 0.dp, onPlayed = { played += it.id })
+            }
+        }
+        compose.mainClock.advanceTimeBy(200)
+        compose.onAllNodes(hasText("Blue Hour"), useUnmergedTree = true)[0].performClick()
+        assertEquals(listOf("t1"), played)
     }
 }

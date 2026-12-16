@@ -30,6 +30,8 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
      * Process-wide scope for work that must outlive an activity (final progress report, logout).
      * A failure in one launch is logged, never fatal: a server restart mid-call must not crash the app.
      */
+    /** What the profiles searched the music for on this phone (music/RecentSearches.kt). */
+    val recentSearches by lazy { tv.roxy.tv.music.RecentSearches(java.io.File(filesDir, "recent-searches")) }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, t -> Timber.e(t, "uncaught in app scope") })
 
     lateinit var prefs: Prefs
