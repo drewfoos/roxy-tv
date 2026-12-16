@@ -277,6 +277,36 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         write { it[KEY_MUSIC_VISUALISERS] = on }
     }
 
+    /** The theme behind the music's pages (music/Themes.kt): "auto" (by the calendar, as the reference starts), "none", or one of Themes.ALL. */
+    val musicThemeBehind: StateFlow<String> get() = _musicThemeBehind
+    private val _musicThemeBehind: MutableStateFlow<String>
+
+    /** The theme over the whole app: "none" at first. */
+    val musicThemeOver: StateFlow<String> get() = _musicThemeOver
+    private val _musicThemeOver: MutableStateFlow<String>
+
+    /** The seasons already announced (Themes.occasion): each is said once. */
+    val musicThemesAnnounced: StateFlow<Set<String>> get() = _musicThemesAnnounced
+    private val _musicThemesAnnounced: MutableStateFlow<Set<String>>
+
+    suspend fun setMusicThemeBehind(theme: String) {
+        if (_musicThemeBehind.value == theme) return
+        _musicThemeBehind.value = theme
+        write { it[KEY_MUSIC_THEME_BEHIND] = theme }
+    }
+
+    suspend fun setMusicThemeOver(theme: String) {
+        if (_musicThemeOver.value == theme) return
+        _musicThemeOver.value = theme
+        write { it[KEY_MUSIC_THEME_OVER] = theme }
+    }
+
+    suspend fun setMusicThemesAnnounced(said: Set<String>) {
+        if (_musicThemesAnnounced.value == said) return
+        _musicThemesAnnounced.value = said
+        write { it[KEY_MUSIC_THEMES_ANNOUNCED] = said }
+    }
+
     /** The sections the music's Home leaves out (the keys of HOME_SECTIONS): the device's own choice, as the levelling is. */
     val musicHomeHidden: StateFlow<Set<String>> get() = _musicHomeHidden
     private val _musicHomeHidden: MutableStateFlow<Set<String>>
@@ -357,6 +387,9 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         _musicBackdropMoves = MutableStateFlow(seed[KEY_MUSIC_BACKDROP_MOVES] ?: true)
         _musicHomeHidden = MutableStateFlow(seed[KEY_MUSIC_HOME_HIDDEN] ?: emptySet())
         _musicVisualisers = MutableStateFlow(seed[KEY_MUSIC_VISUALISERS] ?: VISUALISERS_AT_FIRST)
+        _musicThemeBehind = MutableStateFlow(seed[KEY_MUSIC_THEME_BEHIND] ?: "auto")
+        _musicThemeOver = MutableStateFlow(seed[KEY_MUSIC_THEME_OVER] ?: "none")
+        _musicThemesAnnounced = MutableStateFlow(seed[KEY_MUSIC_THEMES_ANNOUNCED] ?: emptySet())
         _serverPins = MutableStateFlow(seed.toPins())
         scope.launch {
             ds.data.collect { p ->
@@ -374,6 +407,9 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
                 _musicBackdropMoves.value = p[KEY_MUSIC_BACKDROP_MOVES] ?: true
                 _musicHomeHidden.value = p[KEY_MUSIC_HOME_HIDDEN] ?: emptySet()
                 _musicVisualisers.value = p[KEY_MUSIC_VISUALISERS] ?: VISUALISERS_AT_FIRST
+                _musicThemeBehind.value = p[KEY_MUSIC_THEME_BEHIND] ?: "auto"
+                _musicThemeOver.value = p[KEY_MUSIC_THEME_OVER] ?: "none"
+                _musicThemesAnnounced.value = p[KEY_MUSIC_THEMES_ANNOUNCED] ?: emptySet()
                 _serverPins.value = p.toPins()
             }
         }
@@ -669,6 +705,9 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         val KEY_MUSIC_HOME_HIDDEN = androidx.datastore.preferences.core.stringSetPreferencesKey("music_home_hidden")
         val KEY_MUSIC_VISUALISERS = androidx.datastore.preferences.core.stringSetPreferencesKey("music_visualisers")
         val VISUALISERS_AT_FIRST = setOf("rings", "burst", "particles")
+        val KEY_MUSIC_THEME_BEHIND = stringPreferencesKey("music_theme_behind")
+        val KEY_MUSIC_THEME_OVER = stringPreferencesKey("music_theme_over")
+        val KEY_MUSIC_THEMES_ANNOUNCED = androidx.datastore.preferences.core.stringSetPreferencesKey("music_themes_announced")
         val KEY_SERVER_PINS = stringSetPreferencesKey("server_pins")
         const val PIN_SEP = "\u001f"
         const val MAX_PINS = 8

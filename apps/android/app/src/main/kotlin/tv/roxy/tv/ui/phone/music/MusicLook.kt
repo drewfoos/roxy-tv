@@ -201,6 +201,11 @@ fun MusicColors(seed: Color = LocalMusicSeed.current, content: @Composable () ->
 @Composable
 fun MusicPage(seed: Color = LocalMusicSeed.current, content: @Composable () -> Unit) {
     MusicColors(seed) {
-        Box(modifier = Modifier.fillMaxSize().background(LocalMusicLook.current.page)) { content() }
+        Box(modifier = Modifier.fillMaxSize().background(LocalMusicLook.current.page)) {
+            // The theme behind the page's own (ThemeLayer.kt), when one is on.
+            val theme = LocalTheme.current.behindShown
+            if (theme != tv.roxy.tv.music.Themes.NONE) ThemeLayer(theme, over = false)
+            content()
+        }
     }
 }
