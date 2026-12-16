@@ -561,6 +561,37 @@ class MusicPlayer(
         }, ContextCompat.getMainExecutor(context))
     }
 
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val mendLater = Runnable { controller?.let { c -> if (restoredAt == null && parted(c)) mend(c) } }
+
+    /** The player's songs are not the queue's, one for one. */
+    private fun parted(p: Player): Boolean {
+        val entries = _queue.value.entries
+        if (p.mediaItemCount != entries.size) return true
+        return (0 until p.mediaItemCount).any { p.getMediaItemAt(it).mediaId != entries[it].track.id }
+    }
+
+    /**
+     * Lays the player out in the queue's order again, around the song it plays (found in the
+     * queue: the one of its id nearest the player's place), which goes on untouched; a song
+     * the queue does not have at all, and the player is handed the queue. Found 2026-12-16:
+     * a queue parted from its player stayed parted until the music was closed, every song on
+     * the page another than the one heard.
+     */
+    private fun mend(c: MediaController) {
+        val q = _queue.value
+        if (q.entries.isEmpty()) return
+        val playing = c.currentMediaItem?.mediaId
+        val at = q.entries.indices.filter { q.entries[it].track.id == playing }.minByOrNull { kotlin.math.abs(it - c.currentMediaItemIndex) }
+        Timber.w("music: the player's songs were not the queue's (%d against %d): put back in the queue's order", c.mediaItemCount, q.entries.size)
+        if (at != null) {
+            val now = q.at(at)
+            _queue.value = now
+            orderAround(c, now)
+        } else c.setMediaItems(items(q.entries), q.index.coerceAtLeast(0), 0L)
+        say()
+    }
+
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             tell(player)
@@ -579,12 +610,12 @@ class MusicPlayer(
         if (restoredAt != null) return
         // The player moved on by itself: the queue follows. (While the queue is being put
         // in another order the two do not have the same songs for a moment: not then.)
-        if (p.mediaItemCount == _queue.value.entries.size) {
-            _queue.value = _queue.value.at(p.currentMediaItemIndex)
-            // The page names the queue's song at the player's place: if that is not the song the player has, the two have parted.
-            val playing = p.currentMediaItem?.mediaId
-            if (playing != null && playing != _queue.value.current?.track?.id) Timber.w("music: the player plays %s at %d, the queue has %s there", playing, p.currentMediaItemIndex, _queue.value.current?.track?.id)
-        }
+        if (p.mediaItemCount == _queue.value.entries.size) _queue.value = _queue.value.at(p.currentMediaItemIndex)
+        // The page names the queue's song at the player's place, so the two must hold the same songs in the same
+        // order. Parted (whatever did it), they are put back together if they still are a moment later: a change
+        // under way (the songs a car chose, on their way to the player) is not taken for it.
+        main.removeCallbacks(mendLater)
+        if (parted(p)) main.postDelayed(mendLater, MEND_AFTER_MS)
         if (fromAfter(from, p.playbackState) != from) {
             from = null
             keep()
@@ -599,6 +630,9 @@ class MusicPlayer(
     }
 
     private companion object {
+        /** How long the player and the queue may hold other songs (a change on its way) before they are put back together. */
+        const val MEND_AFTER_MS = 2_000L
+
         /** The cover the system's controls are handed: one of the server's own widths. */
         const val COVER_PX = 640
     }
