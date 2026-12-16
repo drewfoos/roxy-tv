@@ -135,6 +135,37 @@ class QueueAuditTest {
         assertEquals("what is added is the queue now, as with nothing playing", listOf("t1"), p.queue.value.entries.map { it.track.id })
     }
 
+    // Asked by Drew after the queue had parted from the player: a bad queue stayed until the music was closed. Whatever
+    // parted them, the app sees the player's songs are not the queue's and, if they still are not a moment later (a
+    // change under way passes), lays the player out in the queue's order again around the song that plays.
+    @Test fun aPlayerThatPartedFromTheQueueIsPutBackInItsOrder() {
+        val p = player().apply { restore() }
+        p.attach()
+        idle()
+        exo.seekTo(1, 30_000) // 30 s into the song that plays
+        idle()
+        exo.moveMediaItem(3, 0) // behind the app's back: the player's order is t4 t1 t2 t3, the queue's t1 t2 t3 t4
+        idle()
+        assertEquals("not at once: a change may be under way", listOf("t4", "t1", "t2", "t3"), inPlayer())
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(3))
+        idle()
+        assertEquals("the queue's order again", listOf("t1", "t2", "t3", "t4"), inPlayer())
+        assertEquals("on the song that played, untouched", "t2", exo.currentMediaItem?.mediaId)
+        assertTrue("where it was in it", exo.currentPosition >= 30_000)
+        assertEquals("t2", p.now.value.track?.id)
+    }
+
+    @Test fun aPlayerHoldingASongTheQueueDoesNotHaveIsHandedTheQueue() {
+        val p = player().apply { restore() }
+        p.attach()
+        idle()
+        exo.replaceMediaItem(1, songItem(MusicTrack(id = "t9", title = "Song 9", art = "c9"), "http://roxy", null))
+        idle()
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(3))
+        idle()
+        assertEquals(listOf("t1", "t2", "t3", "t4"), inPlayer())
+    }
+
     // 8. The Undo of a bar swiped away brought back one profile's queue under another, a profile that took over (or
     // nobody signed in) in the seconds it was offered.
     @Test fun anotherProfileCannotUndoTheBarSwipedAwayByTheOne() {
