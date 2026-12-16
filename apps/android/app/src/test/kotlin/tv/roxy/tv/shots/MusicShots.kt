@@ -207,6 +207,52 @@ class MusicShots {
     @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
     fun nowPlayingOverItsColours() = nowPlayingWith(tv.roxy.tv.ui.phone.music.BackdropChoice("mesh", moves = false), "music-now-mesh", advance = 9_000)
 
+    /**
+     * The player with visualisers [on], driven by hand: music-like bands (the lows strongest),
+     * a steady level, then a beat a little before the picture, so rings and sparks are out.
+     */
+    private fun visualiserShot(on: Set<String>, name: String, backdrop: tv.roxy.tv.ui.phone.music.BackdropChoice = tv.roxy.tv.ui.phone.music.BackdropChoice()) {
+        val running = tv.roxy.tv.ui.phone.music.VisualiserState()
+        val choice = tv.roxy.tv.ui.phone.music.VisualiserChoice(on, running)
+        val song = track(1, "Blue Hour", "Mara Voss").copy(album = "Tidelands", lyrics = "synced", art = "abc123")
+        val hands = tv.roxy.tv.ui.phone.music.PlayerHands(position = { 65_000 }, duration = { 187_000 })
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            PhoneTheme {
+                CompositionLocalProvider(
+                    tv.roxy.tv.ui.phone.music.LocalHearts provides tv.roxy.tv.music.Hearts(kotlinx.coroutines.MainScope()) { _, _, _ -> },
+                    tv.roxy.tv.ui.phone.music.LocalBackdrop provides backdrop,
+                    tv.roxy.tv.ui.phone.music.LocalVisualiser provides choice,
+                ) {
+                    MusicColors(seed = Color(0xFF6A60C8)) {
+                        tv.roxy.tv.ui.phone.music.NowPlayingPage(tv.roxy.tv.music.NowPlaying(track = song, playing = true, index = 2, count = 9), hands, note = null, queue = tv.roxy.tv.music.PlayQueue(), lyrics = { tv.roxy.tv.api.Lyrics() }, playback = emptyList(), wave = { List(400) { i -> (60 + 150 * kotlin.math.abs(kotlin.math.sin(i / 23.0)) * (0.55 + 0.45 * kotlin.math.sin(i / 3.1))).toInt().coerceIn(8, 255) } }, onClose = {})
+                    }
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(1500)
+        val bands = FloatArray(tv.roxy.tv.music.SoundBands.COUNT) { b -> (0.95f - b * 0.025f + 0.06f * kotlin.math.sin(b * 1.7f)).coerceIn(0f, 1f) }
+        repeat(60) { running.step(0.05f, playing = true, loudness = 0.45f, bands = bands, motesOn = true) }
+        running.step(0.016f, true, 0.95f, bands, true)
+        repeat(8) { running.step(0.05f, true, 0.6f, bands, true) }
+        compose.mainClock.advanceTimeBy(100)
+        shot(name)
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun visualiserBarsAndTheExtras() = visualiserShot(setOf("bars", "glow", "rings", "burst", "particles"), "music-vis-bars")
+
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun visualiserWavesAndEdges() = visualiserShot(setOf("waves", "edges"), "music-vis-waves")
+
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun visualiserMirroredBars() = visualiserShot(setOf("mirrored", "glow"), "music-vis-mirrored")
+
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun visualiserOutline() = visualiserShot(setOf("outline", "rings", "burst", COLOURS_FROM_COVER), "music-vis-outline")
+
+    private val COLOURS_FROM_COVER = tv.roxy.tv.ui.phone.music.COVER_COLOURS
+
     /** A cover to blur: warm sky over a dark sea, a pale sun. */
     @androidx.compose.runtime.Composable
     private fun paintedCover() {

@@ -338,4 +338,41 @@ class LevellingTest {
             SoundLevel.forget()
         }
     }
+
+    @Test fun theSoundIsSplitIntoBandsOnlyWhileAVisualiserLooks() {
+        SoundLevel.forget()
+        val stop = SoundLevel.watch()
+        try {
+            val step = sink(C.ENCODING_PCM_FLOAT)
+            // 2048 samples of a 1 kHz tone at 96 kHz, two channels, in buffers of 64 bytes (8 frames).
+            fun tone(frames: Int, from: Int) = ByteBuffer.allocateDirect(frames * 8).order(ByteOrder.nativeOrder()).also { b ->
+                for (i in 0 until frames) repeat(2) { b.putFloat(0.5f * kotlin.math.sin(2 * Math.PI * 1000 * (from + i) / 96_000).toFloat()) }
+                b.flip()
+            }
+            val out = FloatArray(SoundBands.COUNT)
+            assertTrue(step.handleBuffer(tone(SoundBands.SIZE, 0), 0, 1))
+            assertFalse("nobody looks at the bands: none said", SoundLevel.bandsNow(out))
+            val bands = SoundLevel.watchBands()
+            try {
+                Thread.sleep(30)
+                // What played while nobody looked was not gathered: a small buffer alone fills no window.
+                assertTrue(step.handleBuffer(tone(64, SoundBands.SIZE), 0, 1))
+                assertFalse("nothing gathered before", SoundLevel.bandsNow(out))
+                Thread.sleep(30)
+                assertTrue(step.handleBuffer(tone(SoundBands.SIZE, SoundBands.SIZE + 64), 0, 1))
+                assertTrue(SoundLevel.bandsNow(out))
+                val own = (0 until SoundBands.COUNT).first { 1000f >= SoundBands.edges(96_000)[it] && 1000f < SoundBands.edges(96_000)[it + 1] }
+                assertEquals("the tone's band is the loudest: ${out.toList()}", own, out.indices.maxBy { out[it] })
+            } finally {
+                bands()
+            }
+            assertFalse("no longer looked at: none", SoundLevel.bandsNow(out))
+            Thread.sleep(30)
+            assertTrue(step.handleBuffer(tone(64, 3 * SoundBands.SIZE), 0, 1))
+            assertFalse("and none said again from what was gathered", SoundLevel.bandsNow(out))
+        } finally {
+            stop()
+            SoundLevel.forget()
+        }
+    }
 }

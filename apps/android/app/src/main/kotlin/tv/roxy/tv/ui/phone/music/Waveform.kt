@@ -47,7 +47,7 @@ fun barsPlayed(at: Float, n: Int = WAVE_BARS): Int = (at.coerceIn(0f, 1f) * n + 
  * is down, [onLetGo] when it lifts). The bars rise from flat when the shape arrives.
  */
 @Composable
-fun WaveSeek(bars: List<Float>, at: Float, enabled: Boolean, onDrag: (Float) -> Unit, onLetGo: () -> Unit, modifier: Modifier = Modifier) {
+fun WaveSeek(bars: List<Float>, at: Float, enabled: Boolean, onDrag: (Float) -> Unit, onLetGo: () -> Unit, modifier: Modifier = Modifier, mirrored: MirroredBars? = null) {
     val look = LocalMusicLook.current
     val grown by animateFloatAsState(if (bars.any { it > 0f }) 1f else 0f, tween(600), label = "wave")
     val drag by rememberUpdatedState(onDrag)
@@ -73,8 +73,14 @@ fun WaveSeek(bars: List<Float>, at: Float, enabled: Boolean, onDrag: (Float) -> 
         val wide = slot * 0.54f
         val least = 3.dp.toPx()
         val done = barsPlayed(at, n)
+        mirrored?.frame()
         for (i in 0 until n) {
             val tall = maxOf(least, bars[i] * grown * size.height)
+            // Behind the bar, the visualiser's: the same bar reaching out above and below with the music.
+            mirrored?.let { m ->
+                val reach = m.reach(i, n, (tall / 2 - wide / 2) / density) * density
+                drawRoundRect(m.colour(i, n), topLeft = Offset(i * slot + (slot - wide) / 2, size.height / 2 - reach - wide / 2), size = Size(wide, 2 * reach + wide), cornerRadius = CornerRadius(wide / 2))
+            }
             drawRoundRect(if (i < done) played else rest, topLeft = Offset(i * slot + (slot - wide) / 2, (size.height - tall) / 2), size = Size(wide, tall), cornerRadius = CornerRadius(wide / 2))
         }
     }

@@ -131,6 +131,9 @@ class LevelSink(sink: AudioSink) : ForwardingAudioSink(sink) {
         val format = audioSinkConfig.format
         val samples = format.sampleMimeType == MimeTypes.AUDIO_RAW && (format.pcmEncoding == C.ENCODING_PCM_16BIT || format.pcmEncoding == C.ENCODING_PCM_FLOAT)
         encoding = if (samples) format.pcmEncoding else Format.NO_VALUE
+        channels = format.channelCount.coerceAtLeast(1)
+        split = if (samples && format.sampleRate > 0) SoundBands(format.sampleRate) else null
+        heardBands.clear()
         // Said once a stream: which sound the step was given, for the log of a phone it is tried on.
         Timber.i("music: the levelling step %s (%s, %d Hz)", if (samples) "has the sound" else "is passed by", soundName(format), format.sampleRate)
         turned = null
@@ -142,6 +145,12 @@ class LevelSink(sink: AudioSink) : ForwardingAudioSink(sink) {
     private val heard = LevelTimeline()
     private var saidAtNs = 0L
 
+    /** The sound split into bands for a visualiser (only while one looks: SoundLevel.bandsWatched), by when it is heard. */
+    private var split: SoundBands? = null
+    private var channels = 1
+    private val heardBands = BandTimeline()
+    private val bandsNow = FloatArray(SoundBands.COUNT)
+
     override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
         val by = factor
         if (of !== buffer) {
@@ -150,6 +159,11 @@ class LevelSink(sink: AudioSink) : ForwardingAudioSink(sink) {
             turned = if (encoding == Format.NO_VALUE || by == 1f || !buffer.hasRemaining()) null else turn(buffer, by)
             // The level of what is heard: the levelled copy where there is one.
             if (SoundLevel.watched && encoding != Format.NO_VALUE) heard.add(presentationTimeUs, SoundLevel.of(turned ?: buffer, encoding == C.ENCODING_PCM_FLOAT))
+            val bands = split
+            if (bands != null && SoundLevel.bandsWatched) {
+                bands.take(turned ?: buffer, encoding == C.ENCODING_PCM_FLOAT, channels)
+                if (bands.bands(bandsNow)) heardBands.add(presentationTimeUs, bandsNow)
+            }
         }
         sayLevel()
         val copy = turned ?: return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount).also { if (it) of = null }
@@ -169,7 +183,9 @@ class LevelSink(sink: AudioSink) : ForwardingAudioSink(sink) {
         val now = System.nanoTime()
         if (now - saidAtNs < 25_000_000L) return
         saidAtNs = now
-        heard.at(super.getCurrentPositionUs(false))?.let { SoundLevel.say(it, now) }
+        val position = super.getCurrentPositionUs(false)
+        heard.at(position)?.let { SoundLevel.say(it, now) }
+        if (SoundLevel.bandsWatched) heardBands.at(position)?.let { SoundLevel.sayBands(it, now) }
     }
 
     private fun turn(buffer: ByteBuffer, by: Float): ByteBuffer {
@@ -187,6 +203,8 @@ class LevelSink(sink: AudioSink) : ForwardingAudioSink(sink) {
         turned = null
         of = null
         heard.clear()
+        heardBands.clear()
+        split?.clear()
         super.flush()
     }
 

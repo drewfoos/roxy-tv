@@ -42,6 +42,39 @@ object SoundLevel {
         }
     }
 
+    private val bandWatchers = AtomicInteger()
+
+    @Volatile private var saidBands: FloatArray? = null
+    @Volatile private var bandsAtNs = Long.MIN_VALUE
+
+    /** Whether anybody looks at the bands (a visualiser): the sound path splits the sound only then (SoundBands). */
+    val bandsWatched: Boolean get() = bandWatchers.get() > 0
+
+    /** Starts looking at the bands as well; the answer ends it. */
+    fun watchBands(): () -> Unit {
+        bandWatchers.incrementAndGet()
+        var ended = false
+        return {
+            if (!ended) {
+                ended = true
+                if (bandWatchers.decrementAndGet() == 0) saidBands = null
+            }
+        }
+    }
+
+    /** The bands of the sound heard now into [out] (SoundBands.COUNT values); false, and [out] left, when none were said for [STALE_NS]. */
+    fun bandsNow(out: FloatArray, atNs: Long = System.nanoTime()): Boolean {
+        val bands = saidBands ?: return false
+        if (bandsAtNs == Long.MIN_VALUE || atNs - bandsAtNs > STALE_NS) return false
+        bands.copyInto(out)
+        return true
+    }
+
+    internal fun sayBands(bands: FloatArray, atNs: Long = System.nanoTime()) {
+        saidBands = bands.copyOf()
+        bandsAtNs = atNs
+    }
+
     internal fun say(level: Float, atNs: Long = System.nanoTime()) {
         said = level
         saidAtNs = atNs
@@ -51,6 +84,8 @@ object SoundLevel {
     internal fun forget() {
         said = 0f
         saidAtNs = Long.MIN_VALUE
+        saidBands = null
+        bandsAtNs = Long.MIN_VALUE
     }
 
     /** How long a level said stands: the sound path says one every 25 ms or so while it plays. */
@@ -113,6 +148,38 @@ internal class LevelTimeline(size: Int = 128) {
             }
         }
         return level
+    }
+
+    fun clear() {
+        times.fill(Long.MIN_VALUE)
+        next = 0
+    }
+}
+
+/** The bands of the buffers handed to the player, each with the time it is heard at (as [LevelTimeline] does for the level). */
+internal class BandTimeline(size: Int = 64) {
+    private val times = LongArray(size) { Long.MIN_VALUE }
+    private val bands = Array(size) { FloatArray(SoundBands.COUNT) }
+    private var next = 0
+
+    fun add(atUs: Long, of: FloatArray) {
+        times[next] = atUs
+        of.copyInto(bands[next])
+        next = (next + 1) % times.size
+    }
+
+    /** The bands of the latest buffer whose time has come by [nowUs], or null when none has. */
+    fun at(nowUs: Long): FloatArray? {
+        var best = Long.MIN_VALUE
+        var found: FloatArray? = null
+        for (i in times.indices) {
+            val t = times[i]
+            if (t != Long.MIN_VALUE && t <= nowUs && t > best) {
+                best = t
+                found = bands[i]
+            }
+        }
+        return found
     }
 
     fun clear() {
