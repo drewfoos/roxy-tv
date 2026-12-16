@@ -232,6 +232,8 @@ class MusicPlayer(
      * and the new profile gets its own back.
      */
     fun profileIs(profileId: String?) {
+        // The Undo of a bar swiped away is that profile's own.
+        if (putAway?.first != profileId) putAway = null
         if (_now.value.active && owner != profileId) {
             keepPlace()
             empty()
@@ -242,6 +244,7 @@ class MusicPlayer(
 
     /** Nobody is signed in any more: the music ends, and every profile's kept queue goes with the sign-in. */
     fun signedOut() {
+        putAway = null
         empty()
         repeat = Repeat.Off
         toDisk { forgetAll() }
@@ -252,10 +255,13 @@ class MusicPlayer(
             stop()
             clearMediaItems()
         }
+        // What waited for the player to be reached belongs to the music that just ended (a start before the
+        // first joining, then the bar swiped away): made after this, it played with no bar.
+        waiting.clear()
         restoredAt = null
         owner = null
         from = null
-        _queue.value = PlayQueue()
+        _queue.value = PlayQueue(lastKey = _queue.value.lastKey)
         _now.value = NowPlaying()
     }
 
@@ -265,6 +271,10 @@ class MusicPlayer(
         val whose = profile()
         val (q, at) = if (waits != null) _queue.value to waits else fromDisk { read(whose) }?.let { it.queue to it.positionMs } ?: return null
         val song = q.current?.track ?: return null
+        // Handed out, the queue that waited is the player's: the app follows the player from here
+        // (as after its own hand-over). Left waiting, it heard nothing of a player resumed from
+        // outside it (a headset's button, the lock screen) and its Play paused the music.
+        restoredAt = null
         return Triple(items(q.entries), q.index, resumeAt(at, song.measuredMs ?: song.durationMs))
     }
 
@@ -305,7 +315,7 @@ class MusicPlayer(
 
     /** [tracks] become the queue, here and on disk, and the pages are told at once: the bar is there before the player has answered. */
     private fun queued(tracks: List<MusicTrack>, index: Int, shuffle: Boolean, from: PlayedFrom?): PlayQueue {
-        val q = PlayQueue.start(tracks, index, shuffle)
+        val q = PlayQueue.start(tracks, index, shuffle, after = _queue.value.lastKey)
         restoredAt = null
         owner = profile()
         this.from = from
@@ -416,7 +426,13 @@ class MusicPlayer(
         if (r.queue.entries.isEmpty()) return stop()
         _queue.value = r.queue
         keep()
-        edit { c -> if (at < c.mediaItemCount) c.removeMediaItem(at) }
+        edit { c ->
+            if (at >= c.mediaItemCount) return@edit
+            c.removeMediaItem(at)
+            // The one that played was taken out: the player picks its next by its own repeat (repeat-one: itself,
+            // so none) and fell back to the first song. The queue's rule is the song that followed it.
+            if (r.changed && r.queue.index != c.currentMediaItemIndex) c.seekTo(r.queue.index, 0L)
+        }
         say()
     }
 
@@ -532,7 +548,9 @@ class MusicPlayer(
             val c = runCatching { future.get() }.onFailure { Timber.e(it, "music: the player could not be reached") }.getOrNull()
             if (c == null) {
                 waiting.clear()
-                if (restoredAt == null) _now.value = NowPlaying()
+                // The queue is in no player: emptied as the bar is, so the next "Add to queue" starts one (added to
+                // songs the player never had, the two parted for good).
+                if (restoredAt == null) { _queue.value = PlayQueue(lastKey = _queue.value.lastKey); _now.value = NowPlaying() }
                 return@addListener
             }
             controller = c

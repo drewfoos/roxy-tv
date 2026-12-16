@@ -49,7 +49,7 @@ enum class Repeat {
  * Every change returns the queue after it; a queue is never changed in place.
  */
 @Serializable
-data class PlayQueue(val entries: List<QueueEntry> = emptyList(), val index: Int = -1, val unshuffled: List<QueueEntry>? = null, private val lastKey: Long = 0) {
+data class PlayQueue(val entries: List<QueueEntry> = emptyList(), val index: Int = -1, val unshuffled: List<QueueEntry>? = null, val lastKey: Long = 0) {
     val current: QueueEntry? get() = entries.getOrNull(index)
     val shuffled: Boolean get() = unshuffled != null
 
@@ -164,14 +164,17 @@ data class PlayQueue(val entries: List<QueueEntry> = emptyList(), val index: Int
     companion object {
         /**
          * A new queue: [tracks] starting at [start]. With [shuffle] the chosen song still
-         * plays first and the rest follow in a random order.
+         * plays first and the rest follow in a random order. Its entries are numbered on
+         * from [after] (the last number of the queue before it): a row's menu left open over
+         * a new queue then finds no entry of its number there, instead of another song.
          */
-        fun start(tracks: List<MusicTrack>, start: Int, shuffle: Boolean = false, random: Random = Random.Default): PlayQueue {
-            if (tracks.isEmpty()) return PlayQueue()
-            val entries = tracks.mapIndexed { i, t -> QueueEntry(i + 1L, t) }
+        fun start(tracks: List<MusicTrack>, start: Int, shuffle: Boolean = false, random: Random = Random.Default, after: Long = 0): PlayQueue {
+            if (tracks.isEmpty()) return PlayQueue(lastKey = after)
+            val entries = tracks.mapIndexed { i, t -> QueueEntry(after + i + 1L, t) }
             val at = start.coerceIn(entries.indices)
-            if (!shuffle) return PlayQueue(entries, at, null, entries.size.toLong())
-            return PlayQueue(listOf(entries[at]) + entries.filterIndexed { i, _ -> i != at }.shuffled(random), 0, entries, entries.size.toLong())
+            val last = after + entries.size
+            if (!shuffle) return PlayQueue(entries, at, null, last)
+            return PlayQueue(listOf(entries[at]) + entries.filterIndexed { i, _ -> i != at }.shuffled(random), 0, entries, last)
         }
     }
 }
