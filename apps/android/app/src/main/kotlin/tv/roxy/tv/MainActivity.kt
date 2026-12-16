@@ -107,6 +107,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Back from Android's window that asks to install an update, without installing: Install is offered again.
+        RoxyApp.get(this).updates.appBack()
         pipByHand = false
         // Left towards PiP and back without one (the system did not make the window).
         if (!isInPictureInPictureMode) pipLeaving = false
@@ -140,6 +142,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        RoxyApp.get(this).updates.appLeft()
         // On every way into the PiP window the app is in PiP by the time it is paused (the
         // system pins it first). Paused outside it, the app was left some other way: the
         // recent-apps overview, another app or a dialog over it, the screen going off. The
