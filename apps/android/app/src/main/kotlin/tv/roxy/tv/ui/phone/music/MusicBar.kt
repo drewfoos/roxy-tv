@@ -326,11 +326,12 @@ private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, p
         // Under everything: the background the player wears (the cover blurred, or its colours drifting: Backdrop.kt).
         val backdrop = LocalBackdrop.current
         val worn = backdropWorn(backdrop.kind)
-        PlayerBackdrop(backdrop.kind, track.art, look.seed, look.page, backdrop.moves, picture = backdrop.picture)
-        // Over a background the panel lets it through, shaded so the words on it read whatever the picture (Backdrop.kt).
+        val shade = rememberShade(backdrop.kind, track.art, look, backdrop.light)
+        PlayerBackdrop(backdrop.kind, track.art, look, shade, backdrop.moves, picture = backdrop.picture)
+        // Over a background the panel lets it through, shaded as much as this picture needs for the words on it to read (Backdrop.kt).
         Box(
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.583f).clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
-                .background(Brush.verticalGradient(panelColours(look, worn))),
+                .background(Brush.verticalGradient(panelColours(look, worn, shade.panel))),
         )
     }
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 24.dp).testTag("now-playing"), horizontalAlignment = Alignment.CenterHorizontally) {

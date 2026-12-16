@@ -25,6 +25,52 @@ internal object CoverSeeds {
 }
 
 /**
+ * How light each cover is where words lie over it as the player's background: its
+ * lightest patch at the top of the screen and in the player's lower part ([CoverLight]).
+ * Kept while the app runs, as state, so the player lightens its shading the moment a
+ * cover has been read (by rememberCoverSeed, in the same reading).
+ */
+internal object CoverLights {
+    private val known = androidx.compose.runtime.mutableStateMapOf<String, CoverLight>()
+    private val order = ArrayDeque<String>()
+
+    fun of(art: String): CoverLight? = known[art]
+
+    fun keep(art: String, light: CoverLight) {
+        if (known.put(art, light) == null) {
+            order.addLast(art)
+            if (order.size > CoverSeeds.MOST) known.remove(order.removeFirst())
+        }
+    }
+
+    fun forget() {
+        known.clear()
+        order.clear()
+    }
+}
+
+/** A cover's lightest patch at the screen's top and in its lower part (the player's panel), as colours, and its own vivid colours (CoverColour.vivid). */
+data class CoverLight(val top: Int, val low: Int, val vivid: List<Int> = emptyList()) {
+    companion object {
+        /**
+         * Of a cover's pixels ([side] by [side]; the picture is cut to a tall screen's shape,
+         * so only its middle half across shows on a phone held upright, and of that, its
+         * top third behind the album's name and its lower half behind the song's name, its
+         * line and the buttons; the blur reaches a patch further each way).
+         */
+        fun of(pixels: IntArray, side: Int): CoverLight {
+            val patches = side / 2
+            val middle = patches / 4 until patches - patches / 4
+            return CoverLight(
+                top = CoverColour.lightest(pixels, side, 0 until patches / 3, middle),
+                low = CoverColour.lightest(pixels, side, patches / 2 until patches, middle),
+                vivid = CoverColour.vivid(pixels),
+            )
+        }
+    }
+}
+
+/**
  * The colour the side shows: the cover's of what plays once it is known; until then the
  * one it [had] (a song whose cover is still being read does not flash Roxy's blue between
  * two covers); Roxy's blue again when nothing is in the player.
@@ -53,16 +99,17 @@ fun rememberCoverSeed(art: String?): Color? {
     return produceState(initialValue = art?.let(CoverSeeds::of)?.let { Color(it) }, art) {
         value = art?.let(CoverSeeds::of)?.let { Color(it) }
         // (A test run on a computer has no server to ask.)
-        if (art == null || value != null || RoxyApp.underUnitTest()) return@produceState
+        if (art == null || (value != null && CoverLights.of(art) != null) || RoxyApp.underUnitTest()) return@produceState
         val url = app.api.music.artUrl(art, 96) ?: return@produceState
-        val mix = withContext(Dispatchers.IO) {
+        val read = withContext(Dispatchers.IO) {
             runCatching {
                 app.api.http.newCall(Request.Builder().url(url).build()).execute().use { resp ->
-                    if (resp.isSuccessful) pixelsOf(resp.body.bytes())?.let(CoverColour::mix) else null
+                    if (resp.isSuccessful) pixelsOf(resp.body.bytes())?.let { px -> CoverColour.mix(px)?.let { it to CoverLight.of(px, 32) } } else null
                 }
             }.getOrNull()
         } ?: return@produceState
-        CoverSeeds.keep(art, mix)
-        value = Color(mix)
+        CoverSeeds.keep(art, read.first)
+        CoverLights.keep(art, read.second)
+        value = Color(read.first)
     }.value
 }

@@ -31,9 +31,11 @@ object Mesh {
     /**
      * Four colours of one: the cover's hue turned by 0, +14, -14 and +26 degrees and its
      * lightness by 0, +0.07, -0.06 and -0.02, its saturation held to 0.22-0.55 and lightness
-     * to 0.35-0.68 (soft, never black or white).
+     * to 0.35-0.68 (soft, never black or white); the second to the fourth mixed 45% with
+     * the cover's own [vivid] colours (CoverColour.vivid) where it has them, so a cover of
+     * several colours drifts in several.
      */
-    fun palette(seed: Int): IntArray {
+    fun palette(seed: Int, vivid: List<Int> = emptyList()): IntArray {
         val hsl = FloatArray(3)
         ColorUtils.colorToHSL(seed, hsl)
         val saturation = hsl[1].coerceIn(0.22f, 0.55f)
@@ -41,7 +43,14 @@ object Mesh {
         val lights = floatArrayOf(0f, 0.07f, -0.06f, -0.02f)
         return IntArray(4) { i ->
             val hue = ((hsl[0] + turns[i]) % 360f + 360f) % 360f
-            ColorUtils.HSLToColor(floatArrayOf(hue, saturation, (hsl[2] + lights[i]).coerceIn(0.35f, 0.68f)))
+            val turned = ColorUtils.HSLToColor(floatArrayOf(hue, saturation, (hsl[2] + lights[i]).coerceIn(0.35f, 0.68f)))
+            // The second to the fourth take 45% of the cover's own vivid colours, where it has them, kept as light as the others.
+            val own = if (i > 0) vivid.getOrNull(i - 1) else null
+            if (own == null) turned else ColorUtils.blendARGB(turned, own, 0.45f).let { mixed ->
+                val m = FloatArray(3).also { ColorUtils.colorToHSL(mixed, it) }
+                m[2] = m[2].coerceIn(0.35f, 0.68f)
+                ColorUtils.HSLToColor(m)
+            }
         }
     }
 
