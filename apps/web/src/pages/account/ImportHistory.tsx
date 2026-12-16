@@ -141,7 +141,7 @@ export function ImportHistoryPage() {
                   <dd>{n(state.listens)}</dd>
                 </div>
                 <div>
-                  <dt>Skipped after a few seconds</dt>
+                  <dt>Too short to count</dt>
                   <dd>{n(state.short)}</dd>
                 </div>
                 <div>

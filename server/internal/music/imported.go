@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
-	"sort"
 	"strings"
 	"time"
 
@@ -147,8 +146,10 @@ type matcher struct {
 }
 
 type matched struct {
-	id    string
-	names map[string]bool // every credited artist, folded, and run together
+	id      string
+	title   string          // the whole title, folded
+	version string          // the words that tell its release from another (versionWords)
+	names   map[string]bool // every credited artist, folded, and run together
 }
 
 func newMatcher(tracks []store.MusicTrackToMatch) *matcher {
@@ -162,7 +163,7 @@ func newMatcher(tracks []store.MusicTrackToMatch) *matcher {
 		}
 		m.duration[t.ID] = t.DurationMs
 		key := Fold(bareTitle(t.Title))
-		m.byTitle[key] = append(m.byTitle[key], matched{id: t.ID, names: names})
+		m.byTitle[key] = append(m.byTitle[key], matched{id: t.ID, title: Fold(t.Title), version: versionWords(t.Title), names: names})
 	}
 	return m
 }
@@ -288,14 +289,77 @@ func (m *matcher) match(title, artist string) string {
 }
 
 func (m *matcher) byCredit(title string, keys []string) string {
+	var credited []matched
 	for _, c := range m.byTitle[Fold(bareTitle(title))] {
 		for _, k := range keys {
 			if c.names[k] {
-				return c.id
+				credited = append(credited, c)
+				break
 			}
 		}
 	}
-	return ""
+	return pickVersion(credited, title)
+}
+
+// pickVersion is the one of the songs (same bare title, same artist) that the entry's title
+// names: the only one; the one whose whole title is the entry's; the one whose version
+// words are the entry's ("Live", "Acoustic", "Remastered 2011", none for the plain song).
+// Several that the title does not tell apart are none: a listen not counted is better than
+// one counted for another recording.
+func pickVersion(songs []matched, title string) string {
+	if len(songs) <= 1 {
+		if len(songs) == 1 {
+			return songs[0].id
+		}
+		return ""
+	}
+	whole := Fold(title)
+	var found string
+	for _, c := range songs {
+		if c.title == whole {
+			if found != "" {
+				return ""
+			}
+			found = c.id
+		}
+	}
+	if found != "" {
+		return found
+	}
+	words := versionWords(title)
+	for _, c := range songs {
+		if c.version == words {
+			if found != "" {
+				return ""
+			}
+			found = c.id
+		}
+	}
+	return found
+}
+
+// versionWords are the words of a title that its bare title leaves out, folded and in
+// order, without what a site adds to any upload ("Official Video", "Lyrics", "HD"): what
+// tells a live or a remastered recording from the song.
+func versionWords(title string) string {
+	bare := map[string]bool{}
+	for _, w := range strings.Fields(Fold(bareTitle(title))) {
+		bare[w] = true
+	}
+	var out []string
+	for _, w := range strings.Fields(Fold(title)) {
+		if !bare[w] && !uploadWords[w] {
+			out = append(out, w)
+		}
+	}
+	return strings.Join(out, " ")
+}
+
+// uploadWords are what a site adds to the title of an upload, whatever recording it is.
+var uploadWords = map[string]bool{
+	"official": true, "video": true, "music": true, "audio": true, "lyric": true, "lyrics": true,
+	"hd": true, "hq": true, "4k": true, "mv": true, "visualizer": true, "visualiser": true, "clip": true,
+	"topic": true, "full": true, "explicit": true, "clean": true,
 }
 
 // listenNeeds is how long a song must have played to be a listen: half of it or four
@@ -305,29 +369,45 @@ func listenNeeds(durationMs int64) time.Duration {
 	return min(half, 4*time.Minute)
 }
 
-// settleImported says what each entry of a history (oldest first) is: its song and
-// whether it is a listen. Takeout says when a song began and not how long it played: a
-// song is taken to have played until the next entry began, and is a listen when that was
-// long enough. An entry that is a listen already stays one.
+// settleOne says what an entry of a history is: its song and whether it is a listen.
+// Takeout says when a song began and not how long it played: a song is taken to have
+// played until the next entry began ([next]), and is a listen when that was long enough;
+// the newest entry has nothing after it, and is not a listen until a later import shows
+// it played long enough. A listen stays one, except a song of the main site once the
+// profile no longer counts those. changed is false when the entry stays as it was.
+func (m *matcher) settleOne(e store.MusicImportedEntry, next *time.Time, videoToo bool) (store.MusicImportedEntry, bool) {
+	out := e
+	out.WasTrack, out.WasOutcome = e.TrackID, e.Outcome
+	if e.Outcome == store.ImportedListen && e.TrackID != "" {
+		if e.Service != "video" || videoToo {
+			return e, false
+		}
+		out.Outcome = store.ImportedOther
+		return out, true
+	}
+	out.TrackID = m.match(e.Title, e.Artist)
+	switch {
+	case out.TrackID == "":
+		out.Outcome = store.ImportedMissing
+	case e.Service == "video" && !videoToo:
+		out.Outcome = store.ImportedOther
+	case next == nil || next.Sub(e.At) < listenNeeds(m.duration[out.TrackID]):
+		out.Outcome = store.ImportedShort
+	default:
+		out.Outcome = store.ImportedListen
+	}
+	return out, out.TrackID != e.TrackID || out.Outcome != e.Outcome
+}
+
+// settleImported settles a run of entries, oldest first (the last of them the newest).
 func (m *matcher) settleImported(entries []store.MusicImportedEntry, videoToo bool) (changed []store.MusicImportedEntry) {
 	for i, e := range entries {
-		if e.Outcome == store.ImportedListen && e.TrackID != "" {
-			continue
+		var next *time.Time
+		if i+1 < len(entries) {
+			next = &entries[i+1].At
 		}
-		next := e
-		next.TrackID = m.match(e.Title, e.Artist)
-		switch {
-		case next.TrackID == "":
-			next.Outcome = store.ImportedMissing
-		case e.Service == "video" && !videoToo:
-			next.Outcome = store.ImportedOther
-		case i+1 < len(entries) && entries[i+1].At.Sub(e.At) < listenNeeds(m.duration[next.TrackID]):
-			next.Outcome = store.ImportedShort
-		default:
-			next.Outcome = store.ImportedListen
-		}
-		if next.TrackID != e.TrackID || next.Outcome != e.Outcome {
-			changed = append(changed, next)
+		if c, ok := m.settleOne(e, next, videoToo); ok {
+			changed = append(changed, c)
 		}
 	}
 	return changed
@@ -360,17 +440,56 @@ func (s *Service) MatchImported(ctx context.Context, scope string) (listens int,
 	return s.matchImported(ctx, newMatcher(tracks), scope)
 }
 
+// importPage is how many entries a matching reads at a time. (A variable for the tests.)
+var importPage = 2000
+
 func (s *Service) matchImported(ctx context.Context, m *matcher, scope string) (int, error) {
 	videoToo, err := s.ImportVideoToo(ctx, scope)
 	if err != nil {
 		return 0, err
 	}
-	entries, err := s.store.MusicImported(ctx, scope)
-	if err != nil {
-		return 0, err
+	listens := 0
+	var changed []store.MusicImportedEntry
+	settle := func() error {
+		n, err := s.store.SettleMusicImported(ctx, scope, changed)
+		listens += n
+		changed = changed[:0]
+		return err
 	}
-	sort.SliceStable(entries, func(i, j int) bool { return entries[i].At.Before(entries[j].At) })
-	return s.store.SettleMusicImported(ctx, scope, m.settleImported(entries, videoToo))
+	// Read a page at a time, in order; an entry is settled once the one after it is read.
+	var held *store.MusicImportedEntry
+	var afterAt time.Time
+	afterVideo := ""
+	for {
+		page, err := s.store.MusicImportedPage(ctx, scope, afterAt, afterVideo, importPage)
+		if err != nil {
+			return listens, err
+		}
+		for i := range page {
+			if held != nil {
+				if c, ok := m.settleOne(*held, &page[i].At, videoToo); ok {
+					changed = append(changed, c)
+				}
+			}
+			e := page[i]
+			held = &e
+		}
+		if len(changed) >= importPage {
+			if err := settle(); err != nil {
+				return listens, err
+			}
+		}
+		if len(page) < importPage {
+			break
+		}
+		afterAt, afterVideo = page[len(page)-1].At, page[len(page)-1].Video
+	}
+	if held != nil {
+		if c, ok := m.settleOne(*held, nil, videoToo); ok {
+			changed = append(changed, c)
+		}
+	}
+	return listens, settle()
 }
 
 // matchImportedAgain matches every profile's imported history that has entries no song

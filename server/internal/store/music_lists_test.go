@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -559,14 +560,84 @@ func TestMusicImportedHasALimit(t *testing.T) {
 		}
 		return out
 	}
-	if n, err := st.SaveMusicImported(ctx, "p1", entries(2)); err != nil || n != 2 {
+	first := entries(2)
+	if n, err := st.SaveMusicImported(ctx, "p1", first); err != nil || n != 2 {
 		t.Fatalf("two entries: %d, %v", n, err)
 	}
-	if _, err := st.SaveMusicImported(ctx, "p1", entries(2)); !errors.Is(err, ErrImportedFull) {
+	// The same file again with one entry more: what is kept already does not count twice.
+	if n, err := st.SaveMusicImported(ctx, "p1", append(first, entries(1)...)); err != nil || n != 1 {
+		t.Errorf("sent again with one more, at the limit: %d, %v", n, err)
+	}
+	if _, err := st.SaveMusicImported(ctx, "p1", entries(1)); !errors.Is(err, ErrImportedFull) {
 		t.Errorf("past the limit: %v", err)
 	}
 	if n, err := st.SaveMusicImported(ctx, "p2", entries(3)); err != nil || n != 3 {
 		t.Errorf("another profile's own: %d, %v", n, err)
+	}
+}
+
+// Two imports at once cannot take a profile past its limit between them: each piece looks
+// at what is kept once it is in.
+func TestMusicImportedLimitHoldsForTwoAtOnce(t *testing.T) {
+	during(t, &MaxMusicImported, 300)
+	st, ctx, _ := bigMusic(t, 10, 0, 0)
+	batch := func(from int) []MusicImportedEntry {
+		var out []MusicImportedEntry
+		for i := 0; i < 200; i++ {
+			out = append(out, MusicImportedEntry{Service: "music", Video: "aaaaaaaaaaa", Title: "T", Artist: "A", At: time.Date(2024, 3, 1, 0, from+i, 0, 0, time.UTC)})
+		}
+		return out
+	}
+	var wg sync.WaitGroup
+	for _, from := range []int{0, 1000} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = st.SaveMusicImported(ctx, "p1", batch(from))
+		}()
+	}
+	wg.Wait()
+	if sum, err := st.MusicImportSummaryOf(ctx, "p1", 1); err != nil || sum.Entries > 300 {
+		t.Errorf("kept after two imports at once: %d (the limit is 300), %v", sum.Entries, err)
+	}
+}
+
+// A settling that comes after its entry went (the import was taken back meanwhile) counts
+// nothing: its listen would be one that nothing could take back.
+func TestAnImportedListenOfAnEntryThatWentIsNotCounted(t *testing.T) {
+	st, ctx, ids := bigMusic(t, 10, 0, 0)
+	logged, _ := st.MusicPlayCount(ctx, "p1", ids[0])
+	e := MusicImportedEntry{Service: "music", Video: "aaaaaaaaaaa", Title: "T", Artist: "A", At: time.Date(2024, 3, 1, 12, 0, 0, 0, time.UTC), TrackID: ids[0], Outcome: ImportedListen}
+	if n, err := st.SettleMusicImported(ctx, "p1", []MusicImportedEntry{e}); err != nil || n != 0 {
+		t.Errorf("settled an entry that is not there: %d listens, %v", n, err)
+	}
+	if n, _ := st.MusicPlayCount(ctx, "p1", ids[0]); n != logged {
+		t.Errorf("listens in the log: %d, were %d", n, logged)
+	}
+}
+
+// A listen an entry counted is taken back when the entry is no longer one (the profile no
+// longer counts the main site's songs), the count with it.
+func TestAnImportedListenThatIsNoLongerOneGoes(t *testing.T) {
+	st, ctx, ids := bigMusic(t, 10, 0, 0)
+	before, _ := st.GetMusicTrack(ctx, "p1", ids[0])
+	e := MusicImportedEntry{Service: "video", Video: "aaaaaaaaaaa", Title: "T", Artist: "A", At: time.Date(2024, 3, 1, 12, 0, 0, 0, time.UTC)}
+	if _, err := st.SaveMusicImported(ctx, "p1", []MusicImportedEntry{e}); err != nil {
+		t.Fatal(err)
+	}
+	e.TrackID, e.Outcome = ids[0], ImportedListen
+	if n, err := st.SettleMusicImported(ctx, "p1", []MusicImportedEntry{e}); err != nil || n != 1 {
+		t.Fatalf("counted: %d, %v", n, err)
+	}
+	e.WasTrack, e.WasOutcome, e.Outcome = ids[0], ImportedListen, ImportedOther
+	if _, err := st.SettleMusicImported(ctx, "p1", []MusicImportedEntry{e}); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := st.GetMusicTrack(ctx, "p1", ids[0]); after.PlayCount != before.PlayCount {
+		t.Errorf("the song's count: %d, was %d before the listen", after.PlayCount, before.PlayCount)
+	}
+	if sum, _ := st.MusicImportSummaryOf(ctx, "p1", 1); sum.Listens != 0 || sum.Other != 1 {
+		t.Errorf("the summary: %+v", sum)
 	}
 }
 

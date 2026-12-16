@@ -61,6 +61,12 @@ func TestImportedEntriesAreMatchedToSongs(t *testing.T) {
 		{ID: "accents", Title: "Fryslân", Artist: "Björk", Credits: []string{"Björk"}},
 		{ID: "dash", Title: "Here Comes The Sun - Remastered 2009", Artist: "The Beatles", Credits: []string{"The Beatles"}},
 		{ID: "feat", Title: "Outside feat. Someone", Artist: "Lead Two", Credits: []string{"Lead Two", "Someone"}},
+		{ID: "plain", Title: "Twice", Artist: "Band", Credits: []string{"Band"}},
+		{ID: "live", Title: "Twice (Live)", Artist: "Band", Credits: []string{"Band"}},
+		{ID: "acoustic", Title: "Other Song (Acoustic)", Artist: "Band", Credits: []string{"Band"}},
+		{ID: "unplugged", Title: "Other Song (Unplugged)", Artist: "Band", Credits: []string{"Band"}},
+		{ID: "echo-1", Title: "Echo (Live)", Artist: "Band", Credits: []string{"Band"}},
+		{ID: "echo-2", Title: "Echo (Live) [Official]", Artist: "Band", Credits: []string{"Band"}},
 	})
 	for _, c := range []struct{ title, artist, want string }{
 		{"Shrek", "Joost", "shrek"},                                          // the music service's own entry
@@ -76,9 +82,16 @@ func TestImportedEntriesAreMatchedToSongs(t *testing.T) {
 		{"Lead & Guest Star - Duet", "Music Channel", "guest"},               // two artists named
 		{"Fryslan", "Bjork", "accents"},                                      // without the accents
 		{"Here Comes The Sun", "The Beatles", "dash"},
-		{"Outside", "Lead Two", "feat"}, // a guest named after "feat." with no brackets                        // a version after a dash
-		{"Believer", "", ""},            // no artist: never by the title alone
-		{"Something Else", "Joost", ""}, //
+		{"Outside", "Lead Two", "feat"},             // a guest named after "feat." with no brackets
+		{"Twice", "Band", "plain"},                  // two recordings: the one the title names
+		{"Twice (Live)", "Band", "live"},            //
+		{"Twice (Official Video)", "Band", "plain"}, // what a site adds names no recording
+		{"Twice [Live at Wembley]", "Band", ""},     // a recording the library does not have
+		{"Other Song", "Band", ""},                  // two versions, neither named: none
+		{"Other Song (Acoustic)", "Band", "acoustic"},
+		{"Echo (Live) (HD)", "Band", ""}, // two the title does not tell apart: none //                        // a version after a dash
+		{"Believer", "", ""},             // no artist: never by the title alone
+		{"Something Else", "Joost", ""},  //
 	} {
 		if got := m.match(c.title, c.artist); got != c.want {
 			t.Errorf("%q by %q: %q, want %q", c.title, c.artist, got, c.want)
@@ -97,14 +110,15 @@ func TestImportedEntriesAreListensWhenTheyPlayedLongEnough(t *testing.T) {
 	t0 := time.Date(2024, 3, 1, 12, 0, 0, 0, time.UTC)
 	at := func(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }
 	entries := []store.MusicImportedEntry{
-		{Service: "music", Title: "Short", Artist: "A", At: at(0)},                                                   // next at 60 s: skipped
-		{Service: "music", Title: "Short", Artist: "A", At: at(60)},                                                  // next at 170 s: a listen
-		{Service: "music", Title: "Long", Artist: "A", At: at(170)},                                                  // next at 400 s (230 s): skipped
-		{Service: "music", Title: "Long", Artist: "A", At: at(400)},                                                  // next at 700 s (300 s): a listen
-		{Service: "music", Title: "Nothing", Artist: "Z", At: at(700)},                                               // no such song
-		{Service: "video", Title: "Short", Artist: "A", At: at(1000)},                                                // the main site
-		{Service: "music", Title: "Long", Artist: "A", At: at(1200), Outcome: store.ImportedListen, TrackID: "long"}, // a listen already (by today's look it would be too short)
-		{Service: "music", Title: "Long", Artist: "A", At: at(1400)},                                                 // the last: a listen
+		{Service: "music", Title: "Short", Artist: "A", At: at(0)},                                                     // next at 60 s: skipped
+		{Service: "music", Title: "Short", Artist: "A", At: at(60)},                                                    // next at 170 s: a listen
+		{Service: "music", Title: "Long", Artist: "A", At: at(170)},                                                    // next at 400 s (230 s): skipped
+		{Service: "music", Title: "Long", Artist: "A", At: at(400)},                                                    // next at 700 s (300 s): a listen
+		{Service: "music", Title: "Nothing", Artist: "Z", At: at(700)},                                                 // no such song
+		{Service: "video", Title: "Short", Artist: "A", At: at(1000)},                                                  // the main site
+		{Service: "music", Title: "Long", Artist: "A", At: at(1200), Outcome: store.ImportedListen, TrackID: "long"},   // a listen already (by today's look it would be too short)
+		{Service: "video", Title: "Short", Artist: "A", At: at(1300), Outcome: store.ImportedListen, TrackID: "short"}, // the main site's, counted when it was asked for
+		{Service: "music", Title: "Long", Artist: "A", At: at(1400)},                                                   // the newest: nothing says how long it played
 	}
 	outcomes := func(changed []store.MusicImportedEntry) map[time.Time]string {
 		out := map[time.Time]string{}
@@ -114,7 +128,7 @@ func TestImportedEntriesAreListensWhenTheyPlayedLongEnough(t *testing.T) {
 		return out
 	}
 	got := outcomes(m.settleImported(entries, false))
-	for s, want := range map[int]string{0: "short:short", 60: "short:listen", 170: "long:short", 400: "long:listen", 1000: "short:other", 1400: "long:listen"} {
+	for s, want := range map[int]string{0: "short:short", 60: "short:listen", 170: "long:short", 400: "long:listen", 1000: "short:other", 1300: "short:other", 1400: "long:short"} {
 		if got[at(s)] != want {
 			t.Errorf("the entry at %d s: %q, want %q", s, got[at(s)], want)
 		}
@@ -125,8 +139,18 @@ func TestImportedEntriesAreListensWhenTheyPlayedLongEnough(t *testing.T) {
 	if _, ok := got[at(1200)]; ok {
 		t.Error("a listen was looked at again")
 	}
-	if got := outcomes(m.settleImported(entries, true)); got[at(1000)] != "short:listen" {
-		t.Errorf("the main site's song, asked for: %q", got[at(1000)])
+	asked := outcomes(m.settleImported(entries, true))
+	if asked[at(1000)] != "short:listen" {
+		t.Errorf("the main site's song, asked for: %q", asked[at(1000)])
+	}
+	if _, ok := asked[at(1300)]; ok {
+		t.Error("the main site's listen, still asked for, was looked at again")
+	}
+	// What the store is told it was: a listen taken back is named.
+	for _, c := range m.settleImported(entries, false) {
+		if c.At == at(1300) && (c.WasOutcome != store.ImportedListen || c.WasTrack != "short") {
+			t.Errorf("the main site's listen no longer asked for: was %q %q", c.WasTrack, c.WasOutcome)
+		}
 	}
 }
 
@@ -159,20 +183,24 @@ func TestAnImportedHistoryBecomesListens(t *testing.T) {
 		}
 		return n
 	}
-	if n := importIt(); n != 3 {
-		t.Errorf("listens counted: %d, want 3", n)
+	// (read two at a time: what is read in pages is settled as if read whole)
+	was := importPage
+	importPage = 2
+	defer func() { importPage = was }()
+	if n := importIt(); n != 2 {
+		t.Errorf("listens counted: %d, want 2 (the newest entry says nothing of how long it played)", n)
 	}
 	if n := importIt(); n != 0 {
 		t.Errorf("the same file read again counted %d more", n)
 	}
-	if got := l.tracks()[0].PlayCount; got != 4 {
-		t.Errorf("Shrek's plays: %d, want 4 (one of the player's, three imported)", got)
+	if got := l.tracks()[0].PlayCount; got != 3 {
+		t.Errorf("Shrek's plays: %d, want 3 (one of the player's, two imported)", got)
 	}
 	sum, err := l.st.MusicImportSummaryOf(l.ctx, l.scope, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sum.Entries != 6 || sum.Listens != 3 || sum.Missing != 3 || len(sum.Misses) != 2 || sum.Misses[0] != (store.MusicImportMiss{Title: "Gone", Artist: "Nobody", Plays: 2}) {
+	if sum.Entries != 6 || sum.Listens != 2 || sum.Short != 1 || sum.Missing != 3 || len(sum.Misses) != 2 || sum.Misses[0] != (store.MusicImportMiss{Title: "Gone", Artist: "Nobody", Plays: 2}) {
 		t.Errorf("the summary: %+v", sum)
 	}
 
@@ -186,7 +214,7 @@ func TestAnImportedHistoryBecomesListens(t *testing.T) {
 
 	// Taken back: the player's own listen stays, the imported ones go.
 	n, err := l.st.ForgetMusicImported(l.ctx, l.scope)
-	if err != nil || n != 4 {
+	if err != nil || n != 3 {
 		t.Fatalf("taken back: %d listens, %v", n, err)
 	}
 	if got := l.track("Shrek").PlayCount; got != 1 {
