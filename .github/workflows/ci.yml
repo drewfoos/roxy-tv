@@ -201,6 +201,14 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
+      # Robolectric fetches the Android it runs the tests on (android-all-instrumented) from Maven
+      # Central itself, into ~/.m2, which nothing else keeps: a fetch that failed failed the job
+      # ("Failed to fetch maven artifact org.robolectric", eleven classes at once). Kept across runs.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('apps/android/app/build.gradle.kts') }}
+          restore-keys: robolectric-
       # The script that publishes a build to the server's update channel, against a
       # made-up build tree (no Gradle needed).
       - run: bash tools/publish-apk-test.sh
