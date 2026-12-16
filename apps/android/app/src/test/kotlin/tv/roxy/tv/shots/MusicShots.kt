@@ -177,8 +177,12 @@ class MusicShots {
     @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
     fun nowPlayingOverItsCover() = nowPlayingWith(tv.roxy.tv.ui.phone.music.BackdropChoice("cover", moves = false, picture = { _ -> paintedCover() }, light = tv.roxy.tv.ui.phone.music.CoverLight(top = 0xFFE08A4E.toInt(), low = 0xFF1C3550.toInt())), "music-now-cover")
 
+    /** The open player over a picture of the listener's own (a painted stand-in). */
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun nowPlayingOverYourPicture() = nowPlayingWith(tv.roxy.tv.ui.phone.music.BackdropChoice("image", moves = false, picture = { _ -> paintedCover() }, light = tv.roxy.tv.ui.phone.music.CoverLight(top = 0xFFE08A4E.toInt(), low = 0xFF1C3550.toInt())), "music-now-picture")
+
     /**
-     * The player over real covers, both backgrounds: local files named in ROXY_SHOT_COVERS
+     * The player over real covers, any background (ROXY_SHOT_KIND): local files named in ROXY_SHOT_COVERS
      * (paths, comma between), read as the app reads a cover (its colour, its light, its
      * vivid colours). Nothing is drawn without it: the covers are not in the repo.
      */
@@ -196,7 +200,7 @@ class MusicShots {
         val choice = tv.roxy.tv.ui.phone.music.BackdropChoice(kind, moves = false, picture = { _ ->
             androidx.compose.foundation.Image(bitmap, null, modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
         }, light = light)
-        nowPlayingWith(choice, "music-real-$kind-${File(path).nameWithoutExtension}", advance = 9_000, seed = seed)
+        nowPlayingWith(choice, "music-real-$kind-${File(path).nameWithoutExtension}", advance = 9_000, seed = seed, settle = 4_000)
     }
 
     /** The open player over its cover's colours, drifting. */
@@ -213,7 +217,7 @@ class MusicShots {
         }
     }
 
-    private fun nowPlayingWith(backdrop: tv.roxy.tv.ui.phone.music.BackdropChoice, name: String, advance: Long = 1500, seed: Color = warm) {
+    private fun nowPlayingWith(backdrop: tv.roxy.tv.ui.phone.music.BackdropChoice, name: String, advance: Long = 1500, seed: Color = warm, settle: Long = 0) {
         val song = track(1, "Blue Hour", "Mara Voss").copy(album = "Tidelands", lyrics = "synced", art = "abc123")
         val hands = tv.roxy.tv.ui.phone.music.PlayerHands(position = { 65_000 }, duration = { 187_000 })
         compose.mainClock.autoAdvance = false
@@ -227,6 +231,13 @@ class MusicShots {
             }
         }
         compose.mainClock.advanceTimeBy(advance)
+        // A scene's shading is worked out off the main thread: given time, then eased in.
+        if (settle > 0) {
+            repeat((settle / 100).toInt()) {
+                compose.mainClock.advanceTimeBy(100)
+                Thread.sleep(30)
+            }
+        }
         shot(name)
     }
 
