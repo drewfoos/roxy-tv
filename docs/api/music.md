@@ -423,6 +423,27 @@ A start matches the imported histories again only when the build's matching rule
 
 The writes that count or take back listens answer with `Roxy-Music-Marks`.
 
+## A year in music
+
+`GET /v1/music/wrapped?year=&tz=` -> the profile's year in music (Roxy Wrapped): `year`
+(the current one when left out), `tz` the listener's time zone by its name
+(`America/Chicago`; the server's own when left out: the days, the hours, the streaks and
+where the year begins are counted in it; 400 `unknown_time_zone`). Its listens are the
+profile's listens of the library's songs and, from an imported history, the entries that
+are songs the library does not have (`notInLibrary`): such a song is known by its title and
+artist, counts for its artist and among the songs (`id` left out), not for an album or a
+genre, and its minutes are the year's average song.
+
+`{year, years, listens, minutes, days, songs, artists, notInLibrary, topArtists, topSongs,
+topAlbums, topGenres, missing, months, weekdays, hours, newArtists, newArtistsTop,
+biggestDay?, streak?, first?}`: `years` the years with listens, the latest first; the tops
+10 (albums and genres 5), an album only when two or more of its songs were heard;
+`missing` the songs not in the library played most; `months` January first, `weekdays`
+Monday first, `hours` 0-23; `newArtists` the artists first heard that year (never before,
+in the library or elsewhere); `biggestDay` `{date, listens}` (the earliest of equals);
+`streak` `{days, from, to}` the longest run of days with one or more; `first` `{title,
+artist, at}` the year's first listen.
+
 ## Refusals by name
 
 An error is `{"error": "...", "code": "..."}` where a client may want to tell it from
@@ -443,6 +464,7 @@ another of the same status; the words are for people and may change, the codes d
 | 400 | `too_many_entries` | more than 5000 entries of an imported history in one request |
 | 400 | `import_full` | the profile keeps 500 000 entries of imported history |
 | 404 | `unknown_artist` | the artist a name of the imported history is said to be is not in the library |
+| 400 | `unknown_time_zone` | the time zone a year in music is asked in has no such name |
 | 400 | `too_many_aliases` | the profile has said 1000 names of its imported history are artists |
 | 500 | `cannot_convert` | the song cannot be converted (asking again gets the same answer) |
 | 503 | `waveform_busy` | the song's shape cannot be made now (`Retry-After`): not "this song has none", which is 404 |
