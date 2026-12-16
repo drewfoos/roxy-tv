@@ -23,7 +23,12 @@ java {
 }
 
 android {
-    testOptions { unitTests.isIncludeAndroidResources = true }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        // The suite runs in one JVM: Gradle's own 512 MB ran out (2026-12-16, with tests that run a real player and look
+        // at drawn frames), and the run died of OutOfMemoryError with no test failed.
+        unitTests.all { it.maxHeapSize = "2g" }
+    }
     namespace = "tv.roxy.tv"
     compileSdk = 37 // current AndroidX (okhttp-android 5.5, etc.) requires API 37+ to compile
 
