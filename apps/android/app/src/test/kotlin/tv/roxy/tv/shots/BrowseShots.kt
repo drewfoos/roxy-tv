@@ -6,6 +6,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.padding
@@ -81,6 +82,13 @@ class BrowseShots {
         val dir = File(System.getProperty("user.dir"), "build/shots").apply { mkdirs() }
         val bmp = compose.onRoot().captureToImage().asAndroidBitmap()
         File(dir, (System.getenv("SHOT_NAME") ?: "phone-browse") + ".png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        // The genres' list, opened.
+        if (compose.onAllNodes(androidx.compose.ui.test.hasTestTag("browse-genres")).fetchSemanticsNodes().isNotEmpty()) {
+            compose.onNode(androidx.compose.ui.test.hasTestTag("browse-genres")).performClick()
+            compose.waitForIdle()
+            val open = compose.onRoot().captureToImage().asAndroidBitmap()
+            File(dir, (System.getenv("SHOT_NAME") ?: "phone-browse") + "-genres.png").outputStream().use { open.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
         runBlocking { app.prefs.clearSession() }
     }
 }
