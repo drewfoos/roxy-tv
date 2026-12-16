@@ -665,6 +665,15 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     )
                 }
             }
+            // A picture of the listener's own for the player's background: Android's photo picker (no permission), kept on the phone only.
+            val pickBackdrop = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()) { uri ->
+                if (uri != null) {
+                    scope.launch {
+                        if (tv.roxy.tv.music.BackdropPicture.take(app, uri)) app.prefs.setMusicBackdrop(tv.roxy.tv.ui.phone.music.IMAGE)
+                        else toast.show("That picture could not be read")
+                    }
+                }
+            }
             // The music's now-playing page lies over the pages and the bar; Back puts it away.
             if (playerOpen && musicBar) {
                 BackHandler { playerOpen = false }
@@ -677,7 +686,15 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                 val playback = listOf(
                     tv.roxy.tv.ui.phone.music.levellingEntry(levelling) { scope.launch { app.prefs.setMusicLevelling(it) } },
                     tv.roxy.tv.ui.phone.music.autoplayEntry(autoplay) { scope.launch { app.prefs.setMusicAutoplay(it) } },
-                    tv.roxy.tv.ui.phone.music.backdropEntry(backdrop) { scope.launch { app.prefs.setMusicBackdrop(it) } },
+                    tv.roxy.tv.ui.phone.music.backdropEntry(backdrop) {
+                        sheet.show(
+                            tv.roxy.tv.ui.phone.music.backdropChoices(
+                                backdrop, tv.roxy.tv.music.BackdropPicture.has(app),
+                                set = { scope.launch { app.prefs.setMusicBackdrop(it) } },
+                                pickPicture = { pickBackdrop.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                            ),
+                        )
+                    },
                 ) + (if (backdrop != "off") listOf(tv.roxy.tv.ui.phone.music.backdropMovesEntry(backdropMoves) { scope.launch { app.prefs.setMusicBackdropMoves(it) } }) else emptyList())
                 androidx.compose.runtime.CompositionLocalProvider(tv.roxy.tv.ui.phone.music.LocalBackdrop provides tv.roxy.tv.ui.phone.music.BackdropChoice(backdrop, backdropMoves)) {
                 tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.NowPlayingPage(nowPlaying, hands, note = musicNote, queue = queue, lyrics = { app.api.music.lyrics(it) }, playback = playback, wave = { app.api.music.waveform(it) }, wordsShown = musicWords, onClose = { playerOpen = false }) }

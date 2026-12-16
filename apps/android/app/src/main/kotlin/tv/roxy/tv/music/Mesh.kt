@@ -22,7 +22,7 @@ object Mesh {
         Point(0.76f, 0.74f, 0.20f, 0.26f, 0.12f, 0.09f, 4.6f),
     )
 
-    /** How many columns the grid has (its rows follow the screen's shape, 8 to 28). */
+    /** How many columns the mesh's grid has (its rows follow the screen's shape, 8 to 28). */
     const val COLUMNS = 12
 
     private const val SOFTNESS = 0.05f
@@ -54,22 +54,23 @@ object Mesh {
         }
     }
 
-    fun rowsFor(width: Float, height: Float): Int = (COLUMNS * height / width).toInt().coerceIn(8, 28)
+    /** How many rows a grid of [columns] has for a box of this shape: square cells, held to 2/3 to 7/3 of the columns. */
+    fun rowsFor(width: Float, height: Float, columns: Int = COLUMNS): Int = (columns * height / width).toInt().coerceIn(columns * 2 / 3, columns * 7 / 3)
 
     /** The grid's corners (x, y pairs), row by row, and the triangles that join them. */
-    fun grid(width: Float, height: Float): Pair<FloatArray, ShortArray> {
-        val rows = rowsFor(width, height)
-        val verts = FloatArray((COLUMNS + 1) * (rows + 1) * 2)
-        for (row in 0..rows) for (col in 0..COLUMNS) {
-            val at = (row * (COLUMNS + 1) + col) * 2
-            verts[at] = width * col / COLUMNS
+    fun grid(width: Float, height: Float, columns: Int = COLUMNS): Pair<FloatArray, ShortArray> {
+        val rows = rowsFor(width, height, columns)
+        val verts = FloatArray((columns + 1) * (rows + 1) * 2)
+        for (row in 0..rows) for (col in 0..columns) {
+            val at = (row * (columns + 1) + col) * 2
+            verts[at] = width * col / columns
             verts[at + 1] = height * row / rows
         }
-        val indices = ShortArray(COLUMNS * rows * 6)
+        val indices = ShortArray(columns * rows * 6)
         var at = 0
-        for (row in 0 until rows) for (col in 0 until COLUMNS) {
-            val v = row * (COLUMNS + 1) + col
-            val below = v + COLUMNS + 1
+        for (row in 0 until rows) for (col in 0 until columns) {
+            val v = row * (columns + 1) + col
+            val below = v + columns + 1
             indices[at++] = v.toShort(); indices[at++] = (v + 1).toShort(); indices[at++] = below.toShort()
             indices[at++] = (v + 1).toShort(); indices[at++] = (below + 1).toShort(); indices[at++] = below.toShort()
         }

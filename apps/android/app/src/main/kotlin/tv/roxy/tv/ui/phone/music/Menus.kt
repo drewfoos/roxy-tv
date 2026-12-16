@@ -1,5 +1,10 @@
 package tv.roxy.tv.ui.phone.music
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AddPhotoAlternate
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.RadioButtonChecked
+import androidx.compose.material.icons.outlined.Wallpaper
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -241,15 +246,28 @@ fun NameLayer(host: NameHost, scope: CoroutineScope, modifier: Modifier = Modifi
 /** The player's own entry of its song's menu: volume levelling, with how it stands; a press turns it the other way. */
 fun levellingEntry(on: Boolean, set: (Boolean) -> Unit): SheetEntry = SheetEntry("Volume levelling", detail = if (on) "On" else "Off") { set(!on) }
 
-/** The player's menu entry that changes its background: the cover, its colours drifting, or none (Backdrop.kt). */
-fun backdropEntry(kind: String, set: (String) -> Unit): SheetEntry =
-    SheetEntry("Background", detail = BACKDROP_NAMES[kind] ?: "Off") { set(BACKDROP_ORDER[(BACKDROP_ORDER.indexOf(kind) + 1) % BACKDROP_ORDER.size]) }
+/** The player's menu entry that says which background it wears and opens the list of them ([backdropChoices]; Backdrop.kt). */
+fun backdropEntry(kind: String, open: () -> Unit): SheetEntry =
+    SheetEntry("Background", icon = Icons.Outlined.Wallpaper, detail = BACKDROPS.firstOrNull { it.first == kind }?.second ?: "Off") { open() }
+
+/**
+ * The list of backgrounds, the one worn marked; a press wears it. "Your picture" with no
+ * picture chosen yet asks for one first ([pickPicture]: Android's photo picker), and once
+ * there is one, the list offers to choose another.
+ */
+fun backdropChoices(kind: String, hasPicture: Boolean, set: (String) -> Unit, pickPicture: () -> Unit): SheetAsk = SheetAsk(
+    "Background", "Behind the player",
+    entries = BACKDROPS.map { (k, name) ->
+        val worn = k == kind || (k == "off" && !backdropWorn(kind))
+        SheetEntry(name, icon = if (worn) Icons.Filled.RadioButtonChecked else Icons.Outlined.RadioButtonUnchecked, detail = if (k == IMAGE && !hasPicture) "Choose one" else null) {
+            if (k == IMAGE && !hasPicture) pickPicture() else set(k)
+        }
+    } + listOfNotNull(if (hasPicture) SheetEntry("Choose another picture", icon = Icons.Outlined.AddPhotoAlternate) { pickPicture() } else null),
+)
 
 /** The player's menu entry that has its background move with the music or keep still. */
 fun backdropMovesEntry(on: Boolean, set: (Boolean) -> Unit): SheetEntry = SheetEntry("Background moves with the music", detail = if (on) "On" else "Off") { set(!on) }
 
-private val BACKDROP_ORDER = listOf("cover", "mesh", "off")
-private val BACKDROP_NAMES = mapOf("cover" to "Cover", "mesh" to "Colours", "off" to "Off")
 
 /** The player's menu entry that turns autoplay (songs like the last go on when the queue runs out) on or off. */
 fun autoplayEntry(on: Boolean, set: (Boolean) -> Unit): SheetEntry = SheetEntry("Autoplay similar songs", detail = if (on) "On" else "Off") { set(!on) }

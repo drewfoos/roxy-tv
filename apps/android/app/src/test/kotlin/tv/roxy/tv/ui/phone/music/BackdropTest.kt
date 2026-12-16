@@ -1,6 +1,7 @@
 package tv.roxy.tv.ui.phone.music
 
 import android.provider.Settings
+import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
@@ -112,7 +113,7 @@ class BackdropTest {
         var moves by mutableStateOf(true)
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            if (shown) PlayerBackdrop("cover", "abc123", MusicLook(Color.Red), Shade.MOST, moves, picture = {})
+            if (shown) PlayerBackdrop("cover", "abc123", MusicLook(Color.Red), { Shade.MOST }, moves, picture = {})
         }
         step()
         assertTrue(SoundLevel.watched)
@@ -130,22 +131,47 @@ class BackdropTest {
     @Test fun nothingMovesWhereThePhonesAnimationsAreOff() {
         Settings.Global.putFloat(ApplicationProvider.getApplicationContext<android.app.Application>().contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
         compose.mainClock.autoAdvance = false
-        compose.setContent { PlayerBackdrop("mesh", "abc123", MusicLook(Color.Red), Shade.MOST, moves = true) }
+        compose.setContent { PlayerBackdrop("mesh", "abc123", MusicLook(Color.Red), { Shade.MOST }, moves = true) }
         step()
         compose.onNodeWithTag("player-mesh", useUnmergedTree = true).assertExists()
         assertFalse(SoundLevel.watched)
     }
 
-    @Test fun theMenuGoesRoundTheBackgroundsAndNamesThem() {
-        var set = ""
-        val names = listOf("cover", "mesh", "off").map { kind -> backdropEntry(kind) { set = it }.let { e -> e.onSelect(); e.detail to set } }
-        assertEquals(listOf("Cover" to "mesh", "Colours" to "off", "Off" to "cover"), names)
-        assertEquals("anything else is read as none, and leads to the first", "Off" to "cover", backdropEntry("sparkles") { set = it }.let { e -> e.onSelect(); e.detail to set })
+    @Test fun theMenuSaysTheBackgroundWornAndOpensTheListOfThem() {
+        var opened = 0
+        val entry = backdropEntry("lights") { opened++ }
+        assertEquals("Lights", entry.detail)
+        entry.onSelect()
+        assertEquals(1, opened)
+        assertEquals("anything not known is read as none", "Off", backdropEntry("sparkles") {}.detail)
         var moves: Boolean? = null
         backdropMovesEntry(true) { moves = it }.let { e -> assertEquals("On", e.detail); e.onSelect() }
         assertEquals(false, moves)
         backdropMovesEntry(false) { moves = it }.let { e -> assertEquals("Off", e.detail); e.onSelect() }
         assertEquals(true, moves)
+    }
+
+    private val marked = androidx.compose.material.icons.Icons.Filled.RadioButtonChecked
+
+    @Test fun theListOffersEveryBackgroundAndMarksTheOneWorn() {
+        var set = ""
+        var picked = 0
+        val list = backdropChoices("bokeh", hasPicture = false, set = { set = it }, pickPicture = { picked++ })
+        assertEquals(listOf("Off", "Cover", "Colours", "Lights", "Bokeh", "Your picture"), list.entries.map { it.label })
+        assertEquals("only the one worn is marked", listOf("Bokeh"), list.entries.filter { it.icon == marked }.map { it.label })
+        list.entries.first { it.label == "Colours" }.onSelect()
+        assertEquals("mesh", set)
+        // No picture of one's own yet: it is asked for first, and nothing is worn meanwhile.
+        set = ""
+        list.entries.first { it.label == "Your picture" }.let { assertEquals("Choose one", it.detail); it.onSelect() }
+        assertEquals(1 to "", picked to set)
+        // With one, it is worn at once, and another can be chosen.
+        val withOne = backdropChoices("image", hasPicture = true, set = { set = it }, pickPicture = { picked++ })
+        withOne.entries.first { it.label == "Your picture" }.onSelect()
+        assertEquals("image", set)
+        withOne.entries.first { it.label == "Choose another picture" }.onSelect()
+        assertEquals(2, picked)
+        assertEquals("none worn: Off is marked", listOf("Off"), backdropChoices("off", false, {}, {}).entries.filter { it.icon == marked }.map { it.label })
     }
 
     private fun contrast(a: Color, b: Color): Float {
@@ -157,7 +183,7 @@ class BackdropTest {
     private val pictures = listOf(Color.White, Color.Black, Color(0xFF808080), Color(0xFFFFFF00), Color(0xFFF6D5DE), Color(0xFF14286E), Color(0xFFE020C0), Color(0xFF9A4A32))
 
     @Test fun theWordsReadWhateverThePictureBehindThem() {
-        for (seed in seeds) for (kind in listOf("cover", "mesh")) for (picture in pictures) {
+        for (seed in seeds) for (kind in BACKDROPS.map { it.first }.filter(::backdropWorn)) for (picture in pictures) {
             val look = MusicLook(seed)
             val shade = shadeFor(look, kind, topLight = picture, lowLight = picture)
             val what = "${seed.toArgb().toUInt().toString(16)} $kind over ${picture.toArgb().toUInt().toString(16)}"
@@ -186,7 +212,7 @@ class BackdropTest {
         val look = MusicLook(Color(0xFF5A5AC8))
         var shade: Shade? = null
         compose.mainClock.autoAdvance = false
-        compose.setContent { shade = rememberShade("cover", "abc123", look) }
+        compose.setContent { shade = rememberShade("cover", "abc123", look)() }
         step()
         assertEquals("no word is ever unreadable while it is not known", Shade.MOST, shade)
         CoverLights.keep("abc123", CoverLight(top = 0xFF14286E.toInt(), low = 0xFF101830.toInt()))
@@ -199,7 +225,7 @@ class BackdropTest {
     @Test fun offIsNotShaded() {
         var shade: Shade? = null
         compose.mainClock.autoAdvance = false
-        compose.setContent { shade = rememberShade("off", "abc123", MusicLook(Color.Red)) }
+        compose.setContent { shade = rememberShade("off", "abc123", MusicLook(Color.Red))() }
         step()
         assertEquals(Shade(0f, 0f), shade)
     }
@@ -232,6 +258,95 @@ class BackdropTest {
             for (c in tv.roxy.tv.music.Mesh.palette(seed.toArgb(), vivid)) {
                 val lifted = Color.White.copy(alpha = MESH_LIFT).compositeOver(Color(c))
                 assertTrue("${seed.toArgb().toUInt().toString(16)}: no colour of the mesh is lighter than its light", lifted.luminance() <= light.luminance() + 0.0001f)
+            }
+        }
+    }
+
+    @Test fun aMovingSceneIsShadedAtOnceForWhatComesBehindTheWordsAndEasesOffAfter() {
+        val look = MusicLook(Color(0xFF6A3AC8))
+        val scene = SceneLight()
+        var shade: Shade? = null
+        compose.mainClock.autoAdvance = false
+        compose.setContent { shade = rememberShade(tv.roxy.tv.music.Ambient.LIGHTS, null, look, scene = scene)() }
+        step()
+        assertEquals("nothing said yet: all of it", Shade.MOST, shade)
+        val dark = CoverLight(0xFF101018.toInt(), 0xFF101018.toInt())
+        val bright = CoverLight(0xFFE0E0F0.toInt(), 0xFFE0E0F0.toInt())
+        scene.say(dark)
+        step()
+        assertTrue("easing off, not there yet: $shade", shade!!.panel > shadeFor(look, tv.roxy.tv.music.Ambient.LIGHTS, Color(dark.top), Color(dark.low)).panel)
+        compose.mainClock.advanceTimeBy(EASE_OFF_MS.toLong())
+        step()
+        assertEquals(shadeFor(look, tv.roxy.tv.music.Ambient.LIGHTS, Color(dark.top), Color(dark.low)), shade)
+        // A bright beam comes behind the words: shaded for it at once, not over a second.
+        scene.say(bright)
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        compose.mainClock.advanceTimeByFrame()
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals(shadeFor(look, tv.roxy.tv.music.Ambient.LIGHTS, Color(bright.top), Color(bright.low)), shade)
+    }
+
+    @Test fun theLightsSayWhatIsBehindTheWordsAsTheyMove() {
+        val scene = SceneLight()
+        compose.mainClock.autoAdvance = false
+        compose.setContent { PlayerBackdrop(tv.roxy.tv.music.Ambient.LIGHTS, null, MusicLook(Color(0xFF6A3AC8)), { Shade.MOST }, moves = false, scene = scene) }
+        // Worked out off the main thread: the clock is moved a frame at a time until it is said.
+        for (i in 0 until 400) {
+            if (scene.light != null) break
+            compose.mainClock.advanceTimeByFrame()
+            Thread.sleep(10)
+        }
+        val config = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>().resources.configuration
+        val opening = sceneLight(tv.roxy.tv.music.Ambient.LIGHTS, tv.roxy.tv.music.Mesh.palette(MusicLook(Color(0xFF6A3AC8)).seed.toArgb()), config.screenWidthDp.toFloat(), config.screenHeightDp.toFloat(), 0f, 0f)
+        assertEquals("said for the scene as it stands (here, as it opens)", opening, scene.light)
+    }
+
+    @Test fun aSceneSaysOnlyAChange() {
+        val scene = SceneLight()
+        var reads = 0
+        val light = CoverLight(0xFF202020.toInt(), 0xFF303030.toInt())
+        scene.say(light)
+        val seen = scene.light
+        scene.say(light.copy())
+        assertTrue("the same light is not written again", seen === scene.light)
+        assertEquals(0, reads)
+    }
+
+    @Test fun aSceneLightIsTakenUpToTheNextSixteenth() {
+        assertEquals(0xFF102030.toInt(), upToSixteenths(0xFF0F1F2F.toInt()))
+        assertEquals(0xFF102030.toInt(), upToSixteenths(0xFF102030.toInt()))
+        assertEquals("never past white", 0xFFFFFFFF.toInt(), upToSixteenths(0xFFFAFBFC.toInt()))
+    }
+
+    @Test fun theListenersPictureIsShadedByItsOwnLight() {
+        val look = MusicLook(Color(0xFF6A3AC8))
+        var bare: Shade? = null
+        var read: Shade? = null
+        val dark = CoverLight(top = 0xFF101020.toInt(), low = 0xFF101020.toInt())
+        // The song's cover is known to be dark: that says nothing of the listener's own picture.
+        CoverLights.keep("abc123", dark)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            bare = rememberShade(IMAGE, "abc123", look)()
+            read = rememberShade(IMAGE, "abc123", look, light = dark)()
+        }
+        step()
+        assertEquals("not read yet (and never the cover's light): all of it", Shade.MOST, bare)
+        assertEquals(shadeFor(look, IMAGE, Color(dark.top), Color(dark.low)), read)
+        CoverLights.forget()
+    }
+
+    @Test fun theMusicNeverOutrunsTheShading() {
+        // What is said is the scene at its loudest: a hit can only make it darker than said.
+        val palette = tv.roxy.tv.music.Mesh.palette(0xFF6A3AC8.toInt())
+        for (kind in listOf(tv.roxy.tv.music.Ambient.LIGHTS, tv.roxy.tv.music.Ambient.BOKEH)) for (t in listOf(0f, 5f, 40f, 130f)) {
+            val said = sceneLight(kind, palette, 412f, 915f, t, t)
+            val columns = if (kind == tv.roxy.tv.music.Ambient.LIGHTS) LIGHTS_COLUMNS else BOKEH_COLUMNS
+            for (glow in listOf(0f, 0.5f, 1f)) {
+                val m = tv.roxy.tv.music.Ambient.moment(kind, 412f, 915f, t, t, glow, palette)
+                for ((place, light) in listOf(said.top to tv.roxy.tv.music.Ambient.lightestIn(m, columns, 0f, 0.14f), said.low to tv.roxy.tv.music.Ambient.lightestIn(m, columns, 0.6f, 1f))) {
+                    for (shift in listOf(16, 8, 0)) assertTrue("$kind at $t s, glow $glow", ((light shr shift) and 0xFF) <= ((place shr shift) and 0xFF))
+                }
             }
         }
     }
