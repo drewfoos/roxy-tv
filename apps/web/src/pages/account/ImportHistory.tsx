@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { music, type ImportSummary } from '../../api/music'
+import { music, type ImportSummary, type MusicArtist } from '../../api/music'
 import { useSession } from '../../app/useSession'
 import { LoadError } from '../../components/Connection'
 import { ConfirmButton, Notice, PanelHead, SectionHead, ToggleRow, errorText } from '../../components/Form'
@@ -25,6 +25,10 @@ export function ImportHistoryPage() {
   const [err, setErr] = useState<string | null>(null)
   const [said, setSaid] = useState<string | null>(null)
   const [shown, setShown] = useState<ImportSummary | null>(null)
+  const aliases = useAsync('music-import-aliases', () => music.importAliases())
+  // The history's name being said to be an artist of the library, and the artists to say it of.
+  const [naming, setNaming] = useState<string | null>(null)
+  const [artists, setArtists] = useState<MusicArtist[] | null>(null)
   const file = useRef<HTMLInputElement>(null)
   const state = shown ?? data
 
@@ -81,6 +85,50 @@ export function ImportHistoryPage() {
       setErr(errorText(e))
     } finally {
       setWorking(null)
+    }
+  }
+
+  const openNaming = async (name: string) => {
+    setNaming(name)
+    if (!artists) {
+      try {
+        setArtists(await music.allArtists({ sort: 'name' }))
+      } catch (e) {
+        setErr(errorText(e))
+      }
+    }
+  }
+
+  const saveName = async (name: string, typed: string) => {
+    setErr(null)
+    setSaid(null)
+    const artist = artists?.find((a) => a.name.toLocaleLowerCase() === typed.trim().toLocaleLowerCase())
+    if (!artist) {
+      setErr(`No artist in your library is called "${typed.trim()}". Pick one from the list.`)
+      return
+    }
+    try {
+      setWorking('Matching them to your library…')
+      const r = await music.setImportAlias(name, artist.id)
+      setShown(r)
+      setNaming(null)
+      setSaid(`"${name}" is ${artist.name} now: ${n(r.added)} listens added.`)
+      aliases.reload(true)
+    } catch (e) {
+      setErr(errorText(e))
+    } finally {
+      setWorking(null)
+    }
+  }
+
+  const forgetName = async (name: string) => {
+    setErr(null)
+    setSaid(null)
+    try {
+      setShown(await music.setImportAlias(name, ''))
+      aliases.reload(true)
+    } catch (e) {
+      setErr(errorText(e))
     }
   }
 
@@ -184,14 +232,42 @@ export function ImportHistoryPage() {
                   <ol className="import__misses">
                     {state.misses.map((m) => (
                       <li key={m.title + '\u001f' + m.artist}>
-                        <span className="import__miss">
-                          {m.title}
-                          {m.artist && <span className="import__artist"> · {m.artist}</span>}
-                        </span>
-                        <span className="import__plays">{m.plays === 1 ? '1 play' : `${n(m.plays)} plays`}</span>
+                        <div className="import__row">
+                          <span className="import__miss">
+                            {m.title}
+                            {m.artist && <span className="import__artist"> · {m.artist}</span>}
+                          </span>
+                          <span className="import__plays">{m.plays === 1 ? '1 play' : `${n(m.plays)} plays`}</span>
+                        </div>
+                        {m.artist && naming !== m.artist && (
+                          <button type="button" className="link-brand import__same" disabled={working != null} onClick={() => void openNaming(m.artist)}>
+                            {m.artist} is in my library
+                          </button>
+                        )}
+                        {naming === m.artist && <NameAs name={m.artist} artists={artists} busy={working != null} onSave={(typed) => void saveName(m.artist, typed)} onCancel={() => setNaming(null)} />}
                       </li>
                     ))}
                   </ol>
+                </>
+              )}
+              {(aliases.data?.length ?? 0) > 0 && (
+                <>
+                  <SectionHead>Names you matched</SectionHead>
+                  <ul className="import__misses">
+                    {aliases.data!.map((a) => (
+                      <li key={a.name}>
+                        <div className="import__row">
+                          <span className="import__miss">
+                            {a.name} <span className="import__artist">is {a.artist}</span>
+                          </span>
+                          <button type="button" className="link-brand import__same" disabled={working != null} onClick={() => void forgetName(a.name)}>
+                            Undo
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="import__note">Undo stops matching the name; the listens it brought stay until the import is taken back.</p>
                 </>
               )}
               <SectionHead>Take it back</SectionHead>
@@ -202,5 +278,36 @@ export function ImportHistoryPage() {
         </>
       )}
     </section>
+  )
+}
+
+/** Asks which artist of the library a name of the history is: typed, with the library's artists offered. */
+function NameAs({ name, artists, busy, onSave, onCancel }: { name: string; artists: MusicArtist[] | null; busy: boolean; onSave: (typed: string) => void; onCancel: () => void }) {
+  const [typed, setTyped] = useState('')
+  return (
+    <form
+      className="import__name"
+      onSubmit={(e) => {
+        e.preventDefault()
+        onSave(typed)
+      }}
+    >
+      <input
+        className="finput"
+        list="import-artists"
+        value={typed}
+        autoFocus
+        placeholder={artists ? `Which artist is ${name}?` : 'Reading your artists…'}
+        aria-label={`The artist in your library that ${name} is`}
+        onChange={(e) => setTyped(e.target.value)}
+      />
+      <datalist id="import-artists">{artists?.map((a) => <option key={a.id} value={a.name} />)}</datalist>
+      <button type="submit" className="btn btn--brand" disabled={busy || !artists || !typed.trim()}>
+        Save
+      </button>
+      <button type="button" className="btn btn--grey" onClick={onCancel}>
+        Cancel
+      </button>
+    </form>
   )
 }

@@ -414,7 +414,10 @@ library are kept: a song that a scan brings in later takes its listens then.
 | POST | `/v1/music/import/match` | `{video?}` -> the summary as above, with `added`: the listens that were new. `video` (when sent) says whether songs played on the main site count as well as the music service's, and is kept; turned off, the listens it counted go. |
 | DELETE | `/v1/music/import` | `{listens}`: the import is taken back. The listens it counted go and the songs' counts are lowered by them (a song's last time played is then its newest listen left); the entries go. The players' own listens stay. |
 
-The two writes that count or take back listens answer with `Roxy-Music-Marks`.
+| GET | `/v1/music/import/aliases` | `{aliases: [{name, artist}]}`: the names the profile said its history gives artists of the library. |
+| PUT | `/v1/music/import/aliases` | `{name, artistId}` -> the summary as above, with `added`: says the history's name (as the history writes it: "Lilas") is that artist of the library (by its id: 幾田りら), and matches again. `artistId` "" takes the word back (the listens it counted stay until the import is taken back). 404 `unknown_artist`; at most 1000 names a profile (400 `too_many_aliases`). The matching also learns such names by itself, when two different songs under one are one artist's alone; what the profile said goes first. |
+
+The writes that count or take back listens answer with `Roxy-Music-Marks`.
 
 ## Refusals by name
 
@@ -435,6 +438,8 @@ another of the same status; the words are for people and may change, the codes d
 | 400 | `playlists_full` | the profile's playlists would hold more than 100 000 entries together |
 | 400 | `too_many_entries` | more than 5000 entries of an imported history in one request |
 | 400 | `import_full` | the profile keeps 500 000 entries of imported history |
+| 404 | `unknown_artist` | the artist a name of the imported history is said to be is not in the library |
+| 400 | `too_many_aliases` | the profile has said 1000 names of its imported history are artists |
 | 500 | `cannot_convert` | the song cannot be converted (asking again gets the same answer) |
 | 503 | `waveform_busy` | the song's shape cannot be made now (`Retry-After`): not "this song has none", which is 404 |
 

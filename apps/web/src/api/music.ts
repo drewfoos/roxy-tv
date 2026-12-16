@@ -500,6 +500,10 @@ export const music = {
   /** Matches what was sent to the library; `video` (when given) is kept as the profile's choice. */
   importMatch: (video?: boolean) => post<ImportSummary & { added: number }>('/v1/music/import/match', video == null ? {} : { video }),
   importForget: () => del<{ listens: number }>('/v1/music/import'),
+  /** The names the profile said its history gives artists of the library ("Lilas" for 幾田りら). */
+  importAliases: () => get<{ aliases: { name: string; artist: string }[] }>('/v1/music/import/aliases').then((r) => r.aliases),
+  /** Says the history's name is that artist of the library ("" takes it back), and matches again. */
+  setImportAlias: (name: string, artistId: string) => call.put<ImportSummary & { added: number }>('/v1/music/import/aliases', { name, artistId }),
 
   // ---- admin ----
   folders: () => get<{ folders: MusicFolder[]; scan: MusicScanStatus }>('/v1/music/folders'),

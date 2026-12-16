@@ -5,7 +5,9 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/roxy-media/roxy/server/internal/music"
 	"github.com/roxy-media/roxy/server/internal/store"
@@ -139,4 +141,80 @@ func (s *Server) musicImportForget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]int{"listens": n})
+}
+
+// GET /v1/music/import/aliases -> {aliases: [{name, artist}]}
+// The names the profile said its history gives artists of the library.
+func (s *Server) musicImportAliases(w http.ResponseWriter, r *http.Request) {
+	p := userFrom(w, r)
+	if p == nil {
+		return
+	}
+	aliases, err := s.music.ImportAliases(r.Context(), p.ScopeID)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	type alias struct {
+		Name   string `json:"name"`
+		Artist string `json:"artist"`
+	}
+	out := make([]alias, 0, len(aliases))
+	for name, artist := range aliases {
+		out = append(out, alias{name, artist})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	writeJSON(w, 200, map[string]any{"aliases": out})
+}
+
+// PUT /v1/music/import/aliases {name, artistId} -> the summary (as GET /v1/music/import), with {added}
+// Says that the name the history writes ("Lilas") is an artist of the library (by its id:
+// 幾田りら), and matches the history again; artistId "" takes the word back (the listens
+// it counted stay until the import is taken back).
+func (s *Server) musicImportSetAlias(w http.ResponseWriter, r *http.Request) {
+	p := userFrom(w, r)
+	if p == nil {
+		return
+	}
+	var b struct {
+		Name     string `json:"name"`
+		ArtistID string `json:"artistId"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&b); err != nil {
+		writeError(w, 400, "invalid request body")
+		return
+	}
+	name := strings.TrimSpace(b.Name)
+	if name == "" || len(name) > 200 {
+		writeError(w, 400, "a name of 1 to 200 bytes is needed")
+		return
+	}
+	artist := ""
+	if b.ArtistID != "" {
+		a, err := s.store.GetMusicArtist(r.Context(), p.ScopeID, b.ArtistID)
+		if err != nil {
+			serverError(w, r, err)
+			return
+		}
+		if a == nil {
+			writeErrorCode(w, 404, "unknown_artist", "no artist of the library has that id")
+			return
+		}
+		artist = a.Name
+	}
+	err := s.music.SetImportAlias(r.Context(), p.ScopeID, name, artist)
+	if errors.Is(err, music.ErrTooManyAliases) {
+		writeErrorCode(w, 400, "too_many_aliases", "that is as many names as a profile may give artists ("+strconv.Itoa(music.MaxImportAliases)+")")
+		return
+	}
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	added, err := s.music.MatchImported(r.Context(), p.ScopeID)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	s.writeImportSummary(w, r, p.ScopeID, map[string]any{"added": added})
 }

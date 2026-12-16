@@ -3,6 +3,7 @@ package music
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"log/slog"
@@ -923,6 +924,45 @@ func (s *Service) ImportPending(ctx context.Context, scope string) (bool, error)
 	return sent > matched, nil
 }
 
+// importAliasesKey is the setting of the names a profile said its history gives artists of
+// the library (a map: the name as the history writes it -> the artist's name in the
+// library): "Lilas" for 幾田りら, where the library has one song of hers and the matching
+// cannot learn it (learnAliases needs two).
+func importAliasesKey(scope string) string { return "music.import.aliases." + scope }
+
+// MaxImportAliases is how many names a profile may say are artists of the library.
+const MaxImportAliases = 1000
+
+// ErrTooManyAliases is SetImportAlias's answer past MaxImportAliases.
+var ErrTooManyAliases = errors.New("music: as many names as a profile may give artists")
+
+// ImportAliases are the names a profile said its history gives artists of the library.
+func (s *Service) ImportAliases(ctx context.Context, scope string) (map[string]string, error) {
+	out := map[string]string{}
+	if _, err := s.store.GetSetting(ctx, importAliasesKey(scope), &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// SetImportAlias says that the name the history writes is the artist (by the library's
+// name of them); an empty artist takes the word back.
+func (s *Service) SetImportAlias(ctx context.Context, scope, name, artist string) error {
+	aliases, err := s.ImportAliases(ctx, scope)
+	if err != nil {
+		return err
+	}
+	if artist == "" {
+		delete(aliases, name)
+	} else {
+		if _, had := aliases[name]; !had && len(aliases) >= MaxImportAliases {
+			return ErrTooManyAliases
+		}
+		aliases[name] = artist
+	}
+	return s.store.SetSetting(ctx, importAliasesKey(scope), aliases)
+}
+
 // MatchImported matches a profile's imported history to the library as it is and counts
 // the listens it has; listens says how many were new.
 func (s *Service) MatchImported(ctx context.Context, scope string) (listens int, err error) {
@@ -974,7 +1014,15 @@ func (s *Service) matchImported(ctx context.Context, m *matcher, scope string) (
 	}); err != nil {
 		return 0, err
 	}
-	m = m.withAliases(ev.learnAliases())
+	aliases := ev.learnAliases()
+	said, err := s.ImportAliases(ctx, scope)
+	if err != nil {
+		return 0, err
+	}
+	for name, artist := range said { // what the profile said goes before what was learned
+		aliases[Fold(name)] = Fold(artist)
+	}
+	m = m.withAliases(aliases)
 	listens := 0
 	var changed []store.MusicImportedEntry
 	settle := func() error {

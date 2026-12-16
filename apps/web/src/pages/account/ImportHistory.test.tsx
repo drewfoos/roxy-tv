@@ -11,6 +11,9 @@ const music = vi.hoisted(() => ({
   importTakeout: vi.fn(async (entries: unknown[]) => ({ read: entries.length, added: entries.length, skipped: 0 })),
   importMatch: vi.fn(),
   importForget: vi.fn(async () => ({ listens: 2 })),
+  importAliases: vi.fn(async (): Promise<{ name: string; artist: string }[]> => []),
+  setImportAlias: vi.fn(),
+  allArtists: vi.fn(async () => [{ id: 'a1', name: '幾田りら' }, { id: 'a2', name: 'Joost' }]),
 }))
 vi.mock('../../api/music', async (orig) => ({ ...(await orig<typeof import('../../api/music')>()), music }))
 vi.mock('../../app/useSession', () => ({ useSession: () => ({ profileName: 'Drew', userName: 'drew' }) }))
@@ -103,5 +106,27 @@ describe('Listening History', () => {
     await act(async () => {})
     expect(music.importMatch).toHaveBeenCalledTimes(1)
     expect(host.textContent).toContain('1 listens added.')
+  })
+
+  it('says a name of the history is an artist of the library, and shows the listens it brought', async () => {
+    music.importState.mockResolvedValue({ ...empty, entries: 3, missing: 3, misses: [{ title: '百花繚乱', artist: 'Lilas', plays: 3 }] })
+    music.setImportAlias.mockResolvedValue({ ...empty, entries: 3, listens: 2, added: 2 })
+    await open()
+    const same = host.querySelector('.import__same') as HTMLButtonElement
+    expect(same.textContent).toBe('Lilas is in my library')
+    await act(async () => same.click())
+    await act(async () => {})
+    const input = host.querySelector('.import__name input') as HTMLInputElement
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    // An artist the library does not have is said to be none, and nothing is sent.
+    await act(async () => { set.call(input, 'Nobody'); input.dispatchEvent(new Event('input', { bubbles: true })) })
+    await act(async () => (host.querySelector('.import__name') as HTMLFormElement).requestSubmit())
+    expect(music.setImportAlias).not.toHaveBeenCalled()
+    expect(host.querySelector('.notice--error')?.textContent).toMatch(/No artist in your library is called "Nobody"/)
+    await act(async () => { set.call(input, '幾田りら'); input.dispatchEvent(new Event('input', { bubbles: true })) })
+    await act(async () => (host.querySelector('.import__name') as HTMLFormElement).requestSubmit())
+    await act(async () => {})
+    expect(music.setImportAlias).toHaveBeenCalledWith('Lilas', 'a1')
+    expect(host.textContent).toContain('"Lilas" is 幾田りら now: 2 listens added.')
   })
 })
