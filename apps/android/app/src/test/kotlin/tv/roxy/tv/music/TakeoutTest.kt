@@ -21,6 +21,8 @@ class TakeoutTest {
 
     private fun read(text: String, max: Int) = TakeoutEntries(StringReader(text)).pieces(max).toList()
 
+    private fun of(bytes: ByteArray) = takeoutEntriesOf(ByteArrayInputStream(bytes))
+
     @Test fun aListIsCutIntoPiecesOfItsEntriesAsTheFileHasThem() {
         val entries = (0 until 12).map(::entry)
         val pieces = read("[" + entries.joinToString(",") + "]", 5)
@@ -75,16 +77,37 @@ class TakeoutTest {
             "Takeout/YouTube and YouTube Music/history/search-history.json" to "[]",
             "Takeout/YouTube and YouTube Music/history/watch-history.json" to history,
         )
-        val pieces = TakeoutEntries(takeoutHistory(ByteArrayInputStream(z))).pieces(5).toList()
-        assertEquals(listOf(entry(1), entry(2)), pieces.flatten())
+        assertEquals(listOf(entry(1), entry(2)), of(z).pieces(5).toList().flatten())
         // The history file picked by itself.
-        assertEquals(listOf(entry(1), entry(2)), TakeoutEntries(takeoutHistory(ByteArrayInputStream(history.toByteArray()))).pieces(5).toList().flatten())
+        assertEquals(listOf(entry(1), entry(2)), of(history.toByteArray()).pieces(5).toList().flatten())
+    }
+
+    /** The history as a web page, as Takeout writes it by default: a head, then entries each begun by its site's name. */
+    private fun page(n: Int) = "<html><head><style>p { color: red }</style></head><body><div class=\"mdl-grid\">" +
+        (0 until n).joinToString("") { i -> "<div class=\"outer-cell\"><div class=\"header-cell\">$TAKEOUT_PAGE_ENTRY" + "YouTube Music<br></p></div><div class=\"content-cell mdl-typography--body-1\">Watched&nbsp;<a href=\"https://music.youtube.com/watch?v=abcdefghij$i\">Song &lt;p class=&quot;x&quot;&gt; $i</a><br>Dec 15, 2025, 6:45:12 PM CST<br></div></div>" } +
+        "</div></body></html>"
+
+    @Test fun theHistoryAsAWebPageIsCutAtEachEntryAndSentAsText() {
+        val got = of(page(5).toByteArray())
+        assertEquals(TAKEOUT_PAGE_PIECE, got.piece)
+        val pieces = got.pieces(2).toList()
+        assertEquals(listOf(2, 2, 1), pieces.map { it.size })
+        val texts = pieces.flatten().map { kotlinx.serialization.json.Json.decodeFromString<String>(it) }
+        for ((i, t) in texts.withIndex()) {
+            assertTrue(t, t.startsWith(TAKEOUT_PAGE_ENTRY + "YouTube Music<br>") && t.contains("abcdefghij$i") && t.indexOf(TAKEOUT_PAGE_ENTRY, 1) == -1)
+        }
+        assertTrue(texts.last().endsWith("</html>"))
+        // Inside the zip as it came, too.
+        assertEquals(5, of(zip("Takeout/YouTube and YouTube Music/history/watch-history.html" to page(5))).pieces().toList().flatten().size)
+    }
+
+    @Test fun aPageWithNoHistorySaysSo() {
+        val none = assertThrows(NotAHistory::class.java) { of("<html><body>nothing here</body></html>".toByteArray()).next() }
+        assertTrue(none.message!!.contains("holds no history"))
     }
 
     @Test fun aZipWithoutTheHistorySaysWhy() {
-        val page = assertThrows(NotAHistory::class.java) { takeoutHistory(ByteArrayInputStream(zip("Takeout/YouTube and YouTube Music/history/watch-history.html" to "<html>"))) }
-        assertTrue(page.message!!.contains("JSON"))
-        val none = assertThrows(NotAHistory::class.java) { takeoutHistory(ByteArrayInputStream(zip("Takeout/YouTube and YouTube Music/videos/a.mp4" to "x"))) }
-        assertTrue(none.message!!.contains("no watch-history.json"))
+        val none = assertThrows(NotAHistory::class.java) { of(zip("Takeout/YouTube and YouTube Music/videos/a.mp4" to "x")) }
+        assertTrue(none.message!!.contains("no watch-history"))
     }
 }

@@ -230,3 +230,62 @@ func TestAnImportedHistoryBecomesListens(t *testing.T) {
 		t.Errorf("entries left: %+v", sum)
 	}
 }
+
+// takeoutPage is one entry of a Takeout's history as a web page, as watch-history.html has
+// it: the head with the site's name, the body (the video, its channel, the date) and the
+// caption cell with what it was and why it is there.
+func takeoutPage(site, body, caption string) string {
+	return TakeoutPageEntry + site + `<br></p></div><div class="content-cell mdl-cell mdl-cell--6-col mdl-typography--body-1">` + body +
+		`</div><div class="content-cell mdl-cell mdl-cell--6-col mdl-typography--body-1 mdl-typography--text-right"></div>` +
+		`<div class="content-cell mdl-cell mdl-cell--12-col mdl-typography--caption"><b>Products:</b><br>&emsp;YouTube<br>` + caption +
+		`<b>Why is this here?</b><br>&emsp;This activity was saved to your Google Account.</div></div></div><div class="outer-cell mdl-cell mdl-cell--12-col mdl-shadow--2dp"><div class="mdl-grid"><div class="header-cell mdl-cell mdl-cell--12-col">`
+}
+
+// The history as a web page (Takeout's own default) is read as the JSON one is: an entry
+// cut from the page is sent as text, and its site, video, title, channel and time come out
+// of it; its time in the zone the page names.
+func TestReadTakeoutAsAWebPage(t *testing.T) {
+	str := func(s string) json.RawMessage { b, _ := json.Marshal(s); return b }
+	raw := []json.RawMessage{
+		str(takeoutPage("YouTube Music", `Watched&nbsp;<a href="https://music.youtube.com/watch?v=abcdefghijk">Rock &amp; Roll</a><br><a href="https://www.youtube.com/channel/UC1">Joost - Topic</a><br>Dec 15, 2025, 6:45:12`+" "+`PM CST<br>`, "")),
+		str(takeoutPage("YouTube", `Watched <a href="https://www.youtube.com/watch?v=ABCDEFGHIJ_">Song (Official Video)</a><br><a href="https://www.youtube.com/channel/UC2">ArtistVEVO</a><br>4 Feb 2022, 16:20:56 GMT+05:30<br>`, "")),
+		// An advertisement; a removed video (no link); a date in another language.
+		str(takeoutPage("YouTube", `Watched <a href="https://www.youtube.com/watch?v=aaaaaaaaaaa">Buy this</a><br>Feb 4, 2022, 4:20:56 PM EST<br>`, `<b>Details:</b><br>&emsp;From Google Ads<br>`)),
+		str(takeoutPage("YouTube", `Watched a video that has been removed<br>Feb 4, 2022, 4:20:56 PM EST<br>`, "")),
+		str(takeoutPage("YouTube", `Vu <a href="https://www.youtube.com/watch?v=bbbbbbbbbbb">X</a><br>4 févr. 2022, 16:20:56 UTC<br>`, "")),
+		str("not an entry of the page"),
+	}
+	got, skipped := ReadTakeout(raw)
+	if skipped != 4 || len(got) != 2 {
+		t.Fatalf("read %d, skipped %d: %+v", len(got), skipped, got)
+	}
+	want := store.MusicImportedEntry{Service: "music", Video: "abcdefghijk", Title: "Rock & Roll", Artist: "Joost", At: time.Date(2025, 12, 16, 0, 45, 12, 0, time.UTC)}
+	if got[0] != want {
+		t.Errorf("the music service's entry: %+v, want %+v", got[0], want)
+	}
+	if want := (store.MusicImportedEntry{Service: "video", Video: "ABCDEFGHIJ_", Title: "Song (Official Video)", Artist: "ArtistVEVO", At: time.Date(2022, 2, 4, 10, 50, 56, 0, time.UTC)}); got[1] != want {
+		t.Errorf("the main site's entry: %+v, want %+v", got[1], want)
+	}
+}
+
+// The zones a page's times are named in.
+func TestTakeoutPageTimes(t *testing.T) {
+	for text, want := range map[string]string{
+		"Feb 4, 2022, 4:20:56 PM EET":    "2022-02-04T14:20:56Z",
+		"Feb 4, 2022, 12:05:00 AM CDT":   "2022-02-04T05:05:00Z",
+		"Feb 4, 2022, 12:05:00 PM PST":   "2022-02-04T20:05:00Z",
+		"4 Feb 2022, 16:20:56 GMT+05:30": "2022-02-04T10:50:56Z",
+		"4 Feb 2022, 16:20:56 GMT-6":     "2022-02-04T22:20:56Z",
+		"Sept 4, 2022, 1:00:00 AM UTC":   "2022-09-04T01:00:00Z",
+	} {
+		at, ok := pageTime(text)
+		if !ok || at.UTC().Format(time.RFC3339) != want {
+			t.Errorf("%q: %v %v, want %s", text, at.UTC(), ok, want)
+		}
+	}
+	for _, text := range []string{"4 févr. 2022, 16:20:56 UTC", "Feb 4, 2022", "yesterday"} {
+		if _, ok := pageTime(text); ok {
+			t.Errorf("%q was read as a time", text)
+		}
+	}
+}

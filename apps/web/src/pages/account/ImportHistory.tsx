@@ -41,7 +41,8 @@ export function ImportHistoryPage() {
     try {
       setWorking('Reading the file…')
       const entries = takeoutEntries(await readText(f))
-      await sendInPieces(entries, (piece) => music.importTakeout(piece), (done) => setWorking(`Sending ${n(done)} of ${n(entries.length)} entries…`))
+      const { read } = await sendInPieces(entries, (piece) => music.importTakeout(piece), (done) => setWorking(`Sending ${n(done)} of ${n(entries.length)} entries…`))
+      if (read === 0) throw new Error('Nothing in this file was something played. Pick watch-history from Takeout/YouTube and YouTube Music/history (not search-history).')
       setWorking('Matching them to your library…')
       const r = await music.importMatch()
       setShown(r)
@@ -95,16 +96,16 @@ export function ImportHistoryPage() {
       <SectionHead>From Google Takeout</SectionHead>
       <ol className="import__steps">
         <li>At takeout.google.com, choose only "YouTube and YouTube Music".</li>
-        <li>Under its formats, set History to JSON, and under its data, keep "history".</li>
-        <li>When the export arrives, open the zip and pick <code>Takeout/YouTube and YouTube Music/history/watch-history.json</code> here.</li>
+        <li>Under its data, keep "history". Either format works: HTML (Takeout's own choice) or JSON.</li>
+        <li>When the export arrives, open the zip and pick <code>Takeout/YouTube and YouTube Music/history/watch-history.html</code> (or <code>.json</code>) here.</li>
       </ol>
       <label className={'btn btn--brand import__pick' + (working != null ? ' import__pick--off' : '')}>
-        Choose watch-history.json
+        Choose watch-history
         <input
           ref={file}
           className="import__input"
           type="file"
-          accept=".json,application/json"
+          accept=".html,.htm,.json,text/html,application/json"
           aria-label="Takeout history file"
           disabled={working != null}
           onChange={(e) => {

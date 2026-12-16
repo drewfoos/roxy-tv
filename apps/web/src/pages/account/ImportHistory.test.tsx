@@ -59,9 +59,18 @@ describe('Listening History', () => {
 
   it('says what is wrong with a file that is not the history, and sends nothing', async () => {
     await open()
-    await pick('<html>not it</html>')
+    await pick('not it')
     expect(music.importTakeout).not.toHaveBeenCalled()
-    expect(host.querySelector('.notice')?.textContent).toMatch(/not JSON/)
+    expect(host.querySelector('.notice')?.textContent).toMatch(/not a Takeout history file/)
+  })
+
+  it('says so when nothing in the file was something played (the search history), and matches nothing', async () => {
+    music.importTakeout.mockResolvedValueOnce({ read: 0, added: 0, skipped: 2 })
+    await open()
+    await pick('<html>' + '<p class="mdl-typography--title">YouTube<br></p>Searched for x' + '<p class="mdl-typography--title">YouTube<br></p>Searched for y')
+    expect(music.importTakeout).toHaveBeenCalledTimes(1)
+    expect(music.importMatch).not.toHaveBeenCalled()
+    expect(host.querySelector('.notice')?.textContent).toMatch(/Nothing in this file was something played/)
   })
 
   it('takes the import back when asked twice', async () => {
