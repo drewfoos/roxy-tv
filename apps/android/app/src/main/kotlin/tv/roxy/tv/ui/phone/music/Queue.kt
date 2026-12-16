@@ -52,6 +52,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.IntOffset
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import tv.roxy.tv.music.NowPlaying
 import tv.roxy.tv.music.PlayQueue
 
@@ -62,16 +76,13 @@ import tv.roxy.tv.music.PlayQueue
  * (apps/web/src/music/MusicBar.tsx, "the queue").
  */
 
-/** How tall a row of the queue is with the gap under it: a row that is carried moves by whole rows. */
-/** The air under a row of the queue. */
+/** The air under a row of the queue, and how tall a row is with it. */
 val QueueRowGap = 8.dp
 val QueueRowHeight = SongRowHeight + QueueRowGap
 
-/**
- * How many places a row carried [offsetPx] from where it lay has moved: it takes a
- * neighbour's place once it is past that neighbour's middle.
- */
-fun carried(offsetPx: Float, rowPx: Float): Int = if (rowPx <= 0f) 0 else ((offsetPx + (if (offsetPx < 0) -rowPx else rowPx) / 2) / rowPx).toInt()
+/** How near the list's top or foot a carried row makes it scroll, and how fast at most (a frame). */
+private val QueueEdge = 72.dp
+private val QueueScrollMost = 14.dp
 
 /** What the queue's head says: how many songs, and how long what is still to come is. */
 fun queueSays(queue: PlayQueue): String {
@@ -106,10 +117,31 @@ fun QueuePage(queue: PlayQueue, now: NowPlaying, hands: PlayerHands, onClose: ()
     val latest by rememberUpdatedState(queue)
     // Opened on the song that plays, not at the top of a long queue.
     val list = rememberLazyListState(initialFirstVisibleItemIndex = (queue.index - 2).coerceAtLeast(0))
-    // The row that is carried by its handle, and how far from where it lies now.
-    var carrying by remember { mutableStateOf<Long?>(null) }
-    var offset by remember { mutableFloatStateOf(0f) }
-    val rowPx = with(LocalDensity.current) { QueueRowHeight.toPx() }
+    // A row carried by its handle (QueueDrag.kt): the page's own order while it is carried, told to the player where it is let go.
+    val drag = remember(list) { QueueDrag(list) }
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    LaunchedEffect(queue) { drag.settled(queue) }
+    // Let go and the player did not answer with that order (it moved on under it): the queue's own order after a while.
+    LaunchedEffect(drag.order != null && drag.carrying == null) {
+        if (drag.order != null && drag.carrying == null) { delay(1_500); drag.settled(latest, giveUp = true) }
+    }
+    // Held near the list's top or foot, the list scrolls under the row, and the row takes the places it passes.
+    LaunchedEffect(drag.carrying) {
+        if (drag.carrying == null) return@LaunchedEffect
+        val edge = with(density) { QueueEdge.toPx() }
+        val most = with(density) { QueueScrollMost.toPx() }
+        while (true) {
+            withFrameNanos { }
+            val speed = drag.scrollSpeed(edge, most)
+            if (speed != 0f) { list.scrollBy(speed); if (drag.pass()) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+        }
+    }
+    // What is shown: the page's own order while a row is carried; the song that plays is marked by its entry, so the mark goes with it.
+    val shown = drag.order ?: queue.entries
+    val playingKey = queue.entries.getOrNull(queue.index)?.key
+    val playingAt = shown.indexOfFirst { it.key == playingKey }
     // The reference's queue: a sheet with round shoulders that rises over the player (whose top shows above it), and its buttons as pills along its foot.
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding().padding(top = 10.dp).clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)).background(look.page).navigationBarsPadding().testTag("music-queue")) {
         Row(modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 12.dp, top = 10.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -123,17 +155,22 @@ fun QueuePage(queue: PlayQueue, now: NowPlaying, hands: PlayerHands, onClose: ()
             }
         }
         LazyColumn(state = list, modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 12.dp)) {
-            itemsIndexed(queue.entries, key = { _, e -> e.key }, contentType = { _, _ -> "song" }) { i, e ->
-                val current = i == queue.index
+            itemsIndexed(shown, key = { _, e -> e.key }, contentType = { _, _ -> "song" }) { i, e ->
+                val current = e.key == playingKey
+                val carried = drag.carrying == e.key
                 // A row is a rounded card with air around it, as the reference draws its queues; the one that plays is filled with the colour from end to end.
                 Row(
-                    modifier = Modifier.fillMaxWidth().height(QueueRowHeight).padding(start = 8.dp, end = 8.dp, bottom = QueueRowGap)
+                    // The others slide to their places; the carried one goes with the finger, lifted over them.
+                    modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = if (carried) null else spring(stiffness = Spring.StiffnessMediumLow, visibilityThreshold = IntOffset.VisibilityThreshold))
+                        .zIndex(if (carried) 1f else 0f)
+                        .graphicsLayer { translationY = drag.lift(e.key) }
+                        .fillMaxWidth().height(QueueRowHeight).padding(start = 8.dp, end = 8.dp, bottom = QueueRowGap)
+                        .shadow(if (carried) 12.dp else 0.dp, RoundedCornerShape(16.dp))
                         .clip(RoundedCornerShape(16.dp))
                         .then(if (current) Modifier.background(Brush.linearGradient(0.6f to look.fill, 1f to look.fillEnd)) else Modifier.background(look.card))
-                        .zIndex(if (carrying == e.key) 1f else 0f)
-                        .graphicsLayer { translationY = if (carrying == e.key) offset else 0f }
                         // What was played already steps back; what plays and what is to come do not.
-                        .alpha(if (i < queue.index) 0.55f else 1f)
+                        .alpha(if (playingAt >= 0 && i < playingAt && !carried) 0.55f else 1f)
+                        .semantics { if (carried) stateDescription = "Carried" }
                         .testTag("queue-row"),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -141,19 +178,12 @@ fun QueuePage(queue: PlayQueue, now: NowPlaying, hands: PlayerHands, onClose: ()
                         modifier = Modifier.size(44.dp).semantics { contentDescription = "Move " + e.track.title }.testTag("queue-handle")
                             .pointerInput(e.key) {
                                 detectDragGestures(
-                                    onDragStart = { carrying = e.key; offset = 0f },
-                                    onDragEnd = { carrying = null; offset = 0f },
-                                    onDragCancel = { carrying = null; offset = 0f },
+                                    onDragStart = { drag.start(e.key, drag.order ?: latest.entries); haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
+                                    onDragEnd = { scope.launch { drag.drop({ latest }, hands.move) } },
+                                    onDragCancel = { drag.cancel() },
                                 ) { change, by ->
                                     change.consume()
-                                    offset += by.y
-                                    val at = latest.entries.indexOfFirst { it.key == e.key }
-                                    val to = (at + carried(offset, rowPx)).coerceIn(0, latest.entries.lastIndex)
-                                    if (at >= 0 && to != at) {
-                                        hands.move(at, to)
-                                        // It lies in its new place now: what is left of the carry is counted from there.
-                                        offset -= (to - at) * rowPx
-                                    }
+                                    if (drag.drag(by.y)) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 }
                             },
                         contentAlignment = Alignment.Center,
@@ -162,7 +192,7 @@ fun QueuePage(queue: PlayQueue, now: NowPlaying, hands: PlayerHands, onClose: ()
                     val more = { queueEntries(e.key, { latest }, hands).let { own -> sheet.show(menus?.song(e.track, own) ?: SheetAsk(e.track.title, e.track.artist, own)) } }
                     TrackCard(
                         e.track, modifier = Modifier.weight(1f), current = current, playing = current && (now.playing || now.loading), heart = false, plain = true, onHold = more,
-                        onClick = { if (current) hands.toggle() else hands.jump(i) },
+                        onClick = { if (current) hands.toggle() else latest.entries.indexOfFirst { it.key == e.key }.takeIf { it >= 0 }?.let(hands.jump) },
                     )
                     Box(
                         modifier = Modifier.size(44.dp).clip(CircleShape)
