@@ -23,3 +23,27 @@ describe('the stylesheets', () => {
     })
   }
 })
+
+// The music's stylesheet is loaded beside the app's: a rule of its own for one of the app's
+// classes, with nothing around it, restyles that class everywhere. The music's song rows
+// and the settings' switch rows were both ".trow": every switch row of the Account pages
+// was laid out as a song once the music had been opened (its title gone, the switch over
+// its hint). The music may restyle the app's classes only inside its own (".music .btn").
+describe('the music stylesheet', () => {
+  const read = (name: string) => readFileSync(join(__dirname, name), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+  const classesOf = (css: string) => new Set([...css.matchAll(/\.([A-Za-z][\w-]*)/g)].map((m) => m[1]))
+  it("gives none of the app's classes a look of its own outside its own pages", () => {
+    const app = classesOf(read('app.css'))
+    const clashes: string[] = []
+    for (const m of read('music.css').matchAll(/([^{}@;]+)\{/g)) {
+      for (const selector of m[1].split(',')) {
+        const s = selector.trim()
+        // A selector with nothing around its subject: one compound, no ancestor.
+        if (!s || /[\s>+~]/.test(s.replace(/\([^)]*\)/g, ''))) continue
+        const first = /^\.([A-Za-z][\w-]*)/.exec(s)
+        if (first && app.has(first[1])) clashes.push(s)
+      }
+    }
+    expect(clashes).toEqual([])
+  })
+})

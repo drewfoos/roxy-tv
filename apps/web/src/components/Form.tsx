@@ -145,14 +145,14 @@ export function TextArea({ value, onChange, rows = 4, placeholder }: { value: st
 /** A bold title with the switch at the right and a grey description under it. */
 export function ToggleRow({ title, hint, on, onChange, disabled }: { title: string; hint?: ReactNode; on: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
   return (
-    <div className="trow">
-      <div className="trow__top">
-        <span className="trow__title">{title}</span>
+    <div className="swrow">
+      <div className="swrow__top">
+        <span className="swrow__title">{title}</span>
         <button type="button" role="switch" aria-checked={on} aria-label={title} className={'switch' + (on ? ' switch--on' : '')} disabled={disabled} onClick={() => onChange(!on)}>
           <i>{on ? <IconCheck size={12} /> : <IconClose size={12} />}</i>
         </button>
       </div>
-      {hint && <div className="trow__hint">{hint}</div>}
+      {hint && <div className="swrow__hint">{hint}</div>}
     </div>
   )
 }

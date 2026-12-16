@@ -829,10 +829,10 @@ button.setup__back:hover { background: rgba(255,255,255,0.08); }
 .fsecret__toggle { flex: none; padding: 6px 10px; border-radius: 8px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
 .fsecret__toggle:hover, .fsecret__toggle:focus-visible { background: rgba(255, 255, 255, 0.08); color: #fff; }
 .finput--area { height: auto; padding: 8px 6px; line-height: 20px; resize: vertical; }
-.trow { display: flex; flex-direction: column; gap: 8px; padding: 6px 0; }
-.trow__top { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-.trow__title { font-size: 14px; font-weight: 700; }
-.trow__hint { font-size: 13px; line-height: 18px; color: #a0a0a0; }
+.swrow { display: flex; flex-direction: column; gap: 8px; padding: 6px 0; }
+.swrow__top { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.swrow__title { font-size: 14px; font-weight: 700; }
+.swrow__hint { font-size: 13px; line-height: 18px; color: #a0a0a0; }
 .switch { position: relative; width: 40px; height: 24px; flex: none; border-radius: 100px; border: 1.6px solid #8c8c8c; padding: 0 2px; display: flex; align-items: center; transition: border-color 150ms, background-color 150ms; }
 .switch i { width: 16px; height: 16px; border-radius: 50%; background: #8c8c8c; color: #272727; display: grid; place-items: center; transition: transform 150ms, background-color 150ms; }
 .switch--on { border-color: var(--accent); background: rgba(62, 166, 255, 0.12); }
