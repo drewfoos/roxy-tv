@@ -254,4 +254,88 @@ class LevellingTest {
         }
         assertEquals(listOf(android.media.AudioFormat.ENCODING_PCM_16BIT, android.media.AudioFormat.ENCODING_PCM_FLOAT), listOf(asked(C.ENCODING_PCM_16BIT), asked(C.ENCODING_PCM_24BIT)))
     }
+
+    // ---- the level the player's moving background follows (SoundLevel)
+
+    @Test fun theSoundPathSaysHowLoudItIsOnlyWhileSomebodyLooks() {
+        SoundLevel.forget()
+        try {
+            val step = sink(C.ENCODING_PCM_16BIT)
+            assertTrue(step.handleBuffer(buffer { b -> repeat(8) { b.putShort(if (it % 2 == 0) 3277 else -3277) } }, 0, 1))
+            assertEquals("nobody looks: nothing is read", 0f, SoundLevel.now(), 0f)
+            val stop = SoundLevel.watch()
+            try {
+                assertTrue(step.handleBuffer(buffer { b -> repeat(8) { b.putShort(if (it % 2 == 0) 3277 else -3277) } }, 0, 1))
+                // -20 dBFS, heard at the stand-in's position (0): the buffer's time has come.
+                assertEquals(0.6f, SoundLevel.now(), 0.01f)
+            } finally {
+                stop()
+            }
+        } finally {
+            SoundLevel.forget()
+        }
+    }
+
+    @Test fun theLevelSaidIsOfTheLevelledSound() {
+        SoundLevel.forget()
+        val stop = SoundLevel.watch()
+        try {
+            // Turned down by half: 6 dB less of the 50 the level spans.
+            val step = sink(C.ENCODING_PCM_FLOAT).apply { factor = 0.5f }
+            assertTrue(step.handleBuffer(buffer { b -> repeat(8) { b.putFloat(if (it % 2 == 0) 0.1f else -0.1f) } }, 0, 1))
+            assertEquals(0.6f - 6.02f / 50f, SoundLevel.now(), 0.01f)
+        } finally {
+            stop()
+            SoundLevel.forget()
+        }
+    }
+
+    @Test fun aLevelIsSaidWhenItsSoundIsHeardNotWhenItIsHandedOn() {
+        SoundLevel.forget()
+        val stop = SoundLevel.watch()
+        try {
+            val step = sink(C.ENCODING_PCM_16BIT)
+            // Handed on now, heard in half a second (the stand-in is still at 0): not said yet.
+            assertTrue(step.handleBuffer(buffer { b -> repeat(8) { b.putShort(32767) } }, 500_000, 1))
+            assertEquals(0f, SoundLevel.now(), 0f)
+        } finally {
+            stop()
+            SoundLevel.forget()
+        }
+    }
+
+    @Test fun aLookEndedIsNotSpokenInto() {
+        SoundLevel.forget()
+        try {
+            val step = sink(C.ENCODING_PCM_16BIT)
+            val stop = SoundLevel.watch()
+            assertTrue(step.handleBuffer(buffer { b -> repeat(8) { b.putShort(if (it % 2 == 0) 3277 else -3277) } }, 0, 1))
+            assertEquals(0.6f, SoundLevel.now(), 0.01f)
+            stop()
+            Thread.sleep(40) // past the 25 ms between two sayings
+            assertTrue(step.handleBuffer(buffer { b -> repeat(8) { b.putShort(0) } }, 1_000, 1))
+            assertEquals("nobody looks: what was heard before is not said", 0f, SoundLevel.now(), 0f)
+        } finally {
+            SoundLevel.forget()
+        }
+    }
+
+    @Test fun whatPlayedWhileNobodyLookedIsNotRead() {
+        SoundLevel.forget()
+        try {
+            val step = sink(C.ENCODING_PCM_16BIT)
+            // Loud, heard now, while nobody looks: not read (reading it would cost for nothing).
+            assertTrue(step.handleBuffer(buffer { b -> repeat(8) { b.putShort(32767) } }, 0, 1))
+            val stop = SoundLevel.watch()
+            try {
+                // Somebody looks: the next buffer is heard later, so there is no level of what is heard now.
+                assertTrue(step.handleBuffer(buffer { b -> repeat(8) { b.putShort(3277) } }, 500_000, 1))
+                assertEquals(0f, SoundLevel.now(), 0f)
+            } finally {
+                stop()
+            }
+        } finally {
+            SoundLevel.forget()
+        }
+    }
 }
