@@ -11,6 +11,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import androidx.compose.ui.unit.dp
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -148,6 +149,68 @@ class NoticesTest {
         setFlow(app.updates, "_state", UpdateState.Available(build))
         compose.waitForIdle()
         assertNull(toast.said)
+        setFlow(app.updates, "_state", UpdateState.None)
+    }
+
+    // ---- an update under way: said until Android's window opens (found on the phone: the word went, and Android's window came out of nowhere)
+
+    @Test fun whatIsSaidWhileAnUpdateIsUnderWay() {
+        assertEquals("Downloading Roxy TV 0.9.0  ·  42%", updateWork(UpdateState.Downloading(build, 0.42f)))
+        val file = File("x.apk")
+        assertEquals("Handing Roxy TV 0.9.0 to Android…", updateWork(UpdateState.Ready(build, file, installing = true)))
+        assertNull("Android's window is open: nothing under way", updateWork(UpdateState.Ready(build, file, installing = false)))
+        assertNull(updateWork(UpdateState.Available(build)))
+        assertNull(updateWork(UpdateState.Failed(build, "no room")))
+        assertNull(updateWork(UpdateState.None))
+    }
+
+    @Test fun aHeldSayingStaysAndChangesItsWordsWhereItStands() {
+        val toast = ToastHost()
+        toast.hold("Downloading  ·  1%")
+        val n = toast.said!!.first
+        toast.hold("Downloading  ·  2%")
+        assertEquals(n to "Downloading  ·  2%", toast.said)
+        toast.show("Added to the queue")
+        assertFalse("something said in passing takes its place for its own time", toast.held)
+        toast.letGo()
+        assertEquals("and letting go of the held one does not take that away", "Added to the queue", toast.said?.second)
+        toast.hold("Downloading  ·  3%")
+        toast.letGo()
+        assertNull(toast.said)
+    }
+
+    @Test fun anUpdateUnderWayIsSaidUntilAndroidsWindowOpens() {
+        val toast = ToastHost()
+        compose.mainClock.autoAdvance = false
+        compose.setContent { ShellNotices(toast); MusicColors { tv.roxy.tv.ui.phone.music.ToastLayer(toast, bottomInset = 0.dp) } }
+        fun now(state: UpdateState, ms: Long = 100) {
+            setFlow(app.updates, "_state", state)
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            compose.mainClock.advanceTimeBy(ms)
+        }
+        now(UpdateState.Downloading(build, 0.1f))
+        now(UpdateState.Downloading(build, 0.42f), ms = 10_000)
+        assertEquals("long past a word's own time", "Downloading Roxy TV 0.9.0  ·  42%", toast.said?.second)
+        val file = File("x.apk")
+        now(UpdateState.Ready(build, file, installing = true), ms = 10_000)
+        assertEquals("Handing Roxy TV 0.9.0 to Android…", toast.said?.second)
+        now(UpdateState.Ready(build, file, installing = false))
+        assertNull("Android's window is open", toast.said)
+        setFlow(app.updates, "_state", UpdateState.None)
+    }
+
+    @Test fun anUpdateThatFailsUnderWaySaysSoWithRetry() {
+        val toast = ToastHost()
+        compose.mainClock.autoAdvance = false
+        compose.setContent { ShellNotices(toast) }
+        setFlow(app.updates, "_state", UpdateState.Downloading(build, 0.5f))
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        compose.mainClock.advanceTimeBy(100)
+        setFlow(app.updates, "_state", UpdateState.Failed(build, "HTTP 500"))
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        compose.mainClock.advanceTimeBy(100)
+        assertEquals("The update failed", toast.said?.second)
+        assertEquals("Retry", toast.action?.label)
         setFlow(app.updates, "_state", UpdateState.None)
     }
 

@@ -74,6 +74,18 @@ internal fun updateWaiting(state: UpdateState): Boolean = state !is UpdateState.
 internal fun updateToTell(state: UpdateState, told: Int): AppUpdate? =
     (state as? UpdateState.Available)?.update?.takeIf { it.versionCode != told }
 
+/**
+ * What is said while an update is under way, until Android's own window asks to install
+ * it: its download with how far it is, then its hand-over to Android (a copy of the whole
+ * package, seconds on a phone). Null when nothing is under way. Said in passing only, it
+ * went before the download was done, and Android's window came out of nowhere.
+ */
+internal fun updateWork(state: UpdateState): String? = when {
+    state is UpdateState.Downloading -> "Downloading Roxy TV ${state.update.versionName}  ·  ${(state.fraction * 100).toInt()}%"
+    state is UpdateState.Ready && state.installing -> "Handing Roxy TV ${state.update.versionName} to Android…"
+    else -> null
+}
+
 /** The dot on the Account tab: something there waits for you. */
 private val UpdateDotColour = Color(0xFFFF5A5F)
 
@@ -109,7 +121,8 @@ fun OfflineMark(modifier: Modifier = Modifier) {
  * What the shell says in passing about the server and the app's updates ([toast] is the
  * one the music's side says its words with): the server gone ("No network connection",
  * "Can't reach your Roxy server") and back ("Back online"); an update offered, once a build,
- * with "Update" to press; an update that failed, with "Retry".
+ * with "Update" to press; an update under way, for as long as it is ([updateWork]); an update
+ * that failed, with "Retry".
  */
 @Composable
 fun ShellNotices(toast: ToastHost) {
@@ -129,11 +142,11 @@ fun ShellNotices(toast: ToastHost) {
         val u = updateToTell(update, told) ?: return@LaunchedEffect
         // Said first, then remembered outside this effect: remembering it changes [told], which ends this effect.
         scope.launch { app.prefs.setToldUpdate(u.versionCode) }
-        toast.show("Roxy TV ${u.versionName} is available", ToastAction("Update") {
-            app.updates.install()
-            toast.show("Downloading Roxy TV ${u.versionName}…")
-        })
+        toast.show("Roxy TV ${u.versionName} is available", ToastAction("Update") { app.updates.install() })
     }
+    // While it downloads and is handed to Android, it is said and stays said: it goes when Android's window opens.
+    val work = updateWork(update)
+    LaunchedEffect(work) { if (work != null) toast.hold(work) else toast.letGo() }
     LaunchedEffect(update is UpdateState.Failed) {
         if (update is UpdateState.Failed) toast.show("The update failed", ToastAction("Retry") { app.updates.install() })
     }

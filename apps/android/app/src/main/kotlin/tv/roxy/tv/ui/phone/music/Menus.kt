@@ -82,9 +82,29 @@ class ToastHost {
     var action by mutableStateOf<ToastAction?>(null)
         private set
 
+    /** What is said stays until [letGo]: something under way (an update downloading), its words changing as it goes. */
+    var held by mutableStateOf(false)
+        private set
+
     fun show(text: String, action: ToastAction? = null) {
+        held = false
         this.action = action
         said = ++count to text
+    }
+
+    /** Says [text] until [letGo], in place of what was said; a held saying keeps its number, so its words change where they stand. */
+    fun hold(text: String) {
+        val n = said?.first?.takeIf { held } ?: ++count
+        held = true
+        action = null
+        said = n to text
+    }
+
+    /** What was held is over: it goes (a saying that is not held has its own time). */
+    fun letGo() {
+        if (!held) return
+        held = false
+        said = null
     }
 
     /** The saying numbered [n] has had its time: it goes, unless another took its place. */
@@ -101,7 +121,9 @@ fun ToastLayer(host: ToastHost, bottomInset: Dp, modifier: Modifier = Modifier) 
     val said = host.said ?: return
     val look = LocalMusicLook.current
     val action = host.action
-    LaunchedEffect(said.first) {
+    val held = host.held
+    LaunchedEffect(said.first, held) {
+        if (held) return@LaunchedEffect
         delay(if (action != null) TOAST_WITH_ACTION_MS else TOAST_SHOWN_MS)
         host.gone(said.first)
     }
