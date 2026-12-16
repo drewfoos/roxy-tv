@@ -234,6 +234,9 @@ class MusicService : MediaLibraryService() {
                 }
             })
             .setSessionActivity(open)
+            // Previous and next keep their places when there is none (the first or the last song): the phone's controls
+            // drew the others into the gap, and the heart and shuffle moved (the owner, on the queue's last song).
+            .setSessionExtras(slotsKept())
             // Covers come from the server and need the sign-in: the session's own loader has none.
             // (A queue's song names its picture by the app's own cover address, which a car can read: fetched here from the server it stands for.)
             .setBitmapLoader(CacheBitmapLoader(CoverLoader(app.api.http) { uri -> if (uri.scheme == "content") CoverProvider.artOf(uri, packageName)?.let { app.api.music.artUrl(it, SESSION_COVER_PX) } else uri.toString() }.also { covers = it }))
@@ -439,6 +442,12 @@ class MusicService : MediaLibraryService() {
     }
 
     companion object {
+        /** The session's word to the system's controls: keep previous' and next's places when they cannot be pressed. */
+        fun slotsKept(): Bundle = Bundle().apply {
+            putBoolean(androidx.media3.session.MediaConstants.EXTRAS_KEY_SLOT_RESERVATION_SEEK_TO_PREV, true)
+            putBoolean(androidx.media3.session.MediaConstants.EXTRAS_KEY_SLOT_RESERVATION_SEEK_TO_NEXT, true)
+        }
+
         /** What the heart in the system's controls sends. */
         const val HEART_COMMAND = "tv.roxy.music.HEART"
 

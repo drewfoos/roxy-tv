@@ -87,4 +87,13 @@ class NotificationHeartTest {
         val body = service.substring(at, service.indexOf("override fun onDisconnected(", at))
         assertTrue(body, "SHUFFLE_COMMAND -> if (now.track != null) app.musicPlayer.shuffle(!now.shuffled)" in body)
     }
+
+    // The owner, on the queue's last song: "the heart is different and the next button goes away". With no next song
+    // the phone's controls drew the other buttons into its place; the session asks them to keep both places.
+    @Test fun previousAndNextKeepTheirPlacesWhenThereIsNone() {
+        val kept = MusicService.slotsKept()
+        assertTrue(kept.getBoolean(androidx.media3.session.MediaConstants.EXTRAS_KEY_SLOT_RESERVATION_SEEK_TO_NEXT))
+        assertTrue(kept.getBoolean(androidx.media3.session.MediaConstants.EXTRAS_KEY_SLOT_RESERVATION_SEEK_TO_PREV))
+        assertTrue(".setSessionExtras(slotsKept())" in service)
+    }
 }
