@@ -73,6 +73,7 @@ fun PhoneListeningHistory(onBack: () -> Unit) {
     var working by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var said by remember { mutableStateOf<String?>(null) }
+    var sentSoFar by remember { mutableStateOf(0) }
 
     LaunchedEffect(Unit) {
         runCatching { app.api.music.importState() }.onSuccess { summary = it }.onFailure { error = friendlyError(it) }
@@ -98,6 +99,7 @@ fun PhoneListeningHistory(onBack: () -> Unit) {
         try {
             var sent = 0
             var read = 0
+            sentSoFar = 0
             withContext(Dispatchers.IO) {
                 val input = context.contentResolver.openInputStream(uri) ?: throw NotAHistory("The file could not be opened.")
                 input.use {
@@ -111,7 +113,10 @@ fun PhoneListeningHistory(onBack: () -> Unit) {
                         if (piece.isEmpty()) break
                         read += app.api.music.importTakeout(piece).read
                         sent += piece.size
-                        withContext(Dispatchers.Main) { working = "Sent ${count(sent)} entries…" }
+                        withContext(Dispatchers.Main) {
+                            sentSoFar = sent
+                            working = "Sent ${count(sent)} entries…"
+                        }
                     }
                 }
             }
@@ -124,7 +129,8 @@ fun PhoneListeningHistory(onBack: () -> Unit) {
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            error = friendlyError(e)
+            error = friendlyError(e) + stoppedAfter(sentSoFar)
+            runCatching { app.api.music.importState() }.onSuccess { summary = it }
         } finally {
             working = null
         }
@@ -135,6 +141,24 @@ fun PhoneListeningHistory(onBack: () -> Unit) {
     ListeningHistoryBody(
         summary = summary, working = working, error = error, said = said, onBack = onBack,
         onPick = { pick.launch(arrayOf("*/*")) },
+        onFinish = {
+            scope.launch {
+                error = null
+                said = null
+                working = "Matching them to your library…"
+                try {
+                    val r = match()
+                    summary = r
+                    said = "${count(r.added)} listens added."
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    error = friendlyError(e)
+                } finally {
+                    working = null
+                }
+            }
+        },
         onVideo = { on ->
             scope.launch {
                 error = null
@@ -174,6 +198,10 @@ fun PhoneListeningHistory(onBack: () -> Unit) {
     )
 }
 
+/** What a stopped import adds to its error: how far it came, and how to finish it. */
+internal fun stoppedAfter(sent: Int): String =
+    if (sent == 0) "" else " ${count(sent)} entries were sent before it stopped: pick the file again to send the rest. Nothing is counted twice."
+
 /** How often a match that ran past the wait for its answer is asked again. */
 private const val MATCH_TRIES = 5
 
@@ -190,6 +218,7 @@ fun ListeningHistoryBody(
     onPick: () -> Unit,
     onVideo: (Boolean) -> Unit,
     onTakeBack: () -> Unit,
+    onFinish: () -> Unit = {},
 ) {
     val busy = working != null
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 24.dp)) {
@@ -223,11 +252,23 @@ fun ListeningHistoryBody(
             Row(modifier = Modifier.padding(horizontal = PhonePad, vertical = 4.dp).testTag("import-working"), verticalAlignment = Alignment.CenterVertically) {
                 LoadingCircle(size = 18.dp)
                 Spacer(Modifier.width(10.dp))
-                Text(working, fontSize = 14.sp, color = RoxyColors.onBackground)
+                Text("$working Keep this page open until it is done.", fontSize = 14.sp, color = RoxyColors.onBackground)
             }
         }
 
         if (summary == null) return@Column
+        if (summary.pending && !busy) {
+            Column(modifier = Modifier.padding(horizontal = PhonePad, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(RoxyColors.accent.copy(alpha = 0.16f)).padding(12.dp).testTag("import-pending")) {
+                Text(
+                    "The last import stopped before it was counted. Pick the file again to send the rest (nothing is counted twice), or count what was sent.",
+                    fontSize = 14.sp, lineHeight = 19.sp, color = RoxyColors.onBackground,
+                )
+                Text(
+                    "Count what was sent", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.accent,
+                    modifier = Modifier.padding(top = 8.dp).clickable(onClick = onFinish).padding(vertical = 4.dp).testTag("import-finish"),
+                )
+            }
+        }
         Row(
             modifier = Modifier.fillMaxWidth().clickable(enabled = !busy) { onVideo(!summary.video) }.padding(start = PhonePad, end = 12.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,

@@ -22,7 +22,7 @@ const importPiece = 5000
 // importMisses is how many of the songs not in the library a summary lists.
 const importMisses = 50
 
-// GET /v1/music/import -> {entries, listens, short, other, missing, misses: [{title, artist, plays}], video}
+// GET /v1/music/import -> {entries, listens, short, other, missing, misses: [{title, artist, plays}], video, pending}
 // What the profile's imported history came to.
 func (s *Server) musicImport(w http.ResponseWriter, r *http.Request) {
 	p := userFrom(w, r)
@@ -43,9 +43,14 @@ func (s *Server) writeImportSummary(w http.ResponseWriter, r *http.Request, scop
 		serverError(w, r, err)
 		return
 	}
+	pending, err := s.music.ImportPending(r.Context(), scope)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
 	out := map[string]any{
 		"entries": sum.Entries, "listens": sum.Listens, "short": sum.Short, "other": sum.Other,
-		"missing": sum.Missing, "misses": sum.Misses, "video": video,
+		"missing": sum.Missing, "misses": sum.Misses, "video": video, "pending": pending,
 	}
 	for k, v := range extra {
 		out[k] = v
@@ -80,6 +85,9 @@ func (s *Server) musicImportTakeout(w http.ResponseWriter, r *http.Request) {
 	if errors.Is(err, store.ErrImportedFull) {
 		writeErrorCode(w, 400, "import_full", "that is as much history as a profile keeps ("+strconv.Itoa(store.MaxMusicImported)+" entries)")
 		return
+	}
+	if err == nil && added > 0 {
+		err = s.music.ImportSent(r.Context(), p.ScopeID)
 	}
 	if err != nil {
 		serverError(w, r, err)

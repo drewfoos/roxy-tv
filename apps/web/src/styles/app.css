@@ -905,6 +905,7 @@ button.setup__back:hover { background: rgba(255,255,255,0.08); }
 .import__miss { min-width: 0; overflow-wrap: anywhere; }
 .import__artist { color: #a0a0a0; }
 .import__plays { flex: none; color: #a0a0a0; font-variant-numeric: tabular-nums; }
+.import__finish { padding: 0; border: 0; background: none; font: inherit; cursor: pointer; }
 .import__note { margin: 0; font-size: 14px; line-height: 20px; color: #a0a0a0; }
 /* The Database page's statements: the text as the server wrote it (it wraps, it is never cut
    on the page), its figures under it. */

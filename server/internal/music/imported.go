@@ -577,11 +577,25 @@ func listenNeeds(durationMs int64) time.Duration {
 	return min(half, 4*time.Minute)
 }
 
+// sessionGap is how much longer than the song the time to the next entry may be and still
+// say how long the song played: past it, the listening stopped there (the music was put
+// away, the phone left playing nothing), and whether the song was heard to its end or
+// left after a few seconds is not known. A stop costs a few minutes at most (a pause, an
+// advertisement between songs).
+const sessionGap = 15 * time.Minute
+
+// playedLongEnough says whether a song that began at the entry and was followed by the
+// next one after gap is a listen: long enough for one, and not so long that the gap was a
+// stop in the listening rather than the song.
+func playedLongEnough(gap time.Duration, durationMs int64) bool {
+	return gap >= listenNeeds(durationMs) && gap <= time.Duration(durationMs)*time.Millisecond+sessionGap
+}
+
 // settleOne says what an entry of a history is: its song and whether it is a listen.
 // Takeout says when a song began and not how long it played: a song is taken to have
-// played until the next entry began ([next]), and is a listen when that was long enough;
-// the newest entry has nothing after it, and is not a listen until a later import shows
-// it played long enough. A listen stays one, except a song of the main site once the
+// played until the next entry began ([next]), and is a listen when that was long enough
+// and not so long that the listening stopped there (playedLongEnough); the newest entry has
+// nothing after it, and is not a listen until a later import shows it played long enough. A listen stays one, except a song of the main site once the
 // profile no longer counts those. changed is false when the entry stays as it was.
 func (m *matcher) settleOne(e store.MusicImportedEntry, next *time.Time, videoToo bool) (store.MusicImportedEntry, bool) {
 	out := e
@@ -599,7 +613,7 @@ func (m *matcher) settleOne(e store.MusicImportedEntry, next *time.Time, videoTo
 		out.Outcome = store.ImportedMissing
 	case e.Service == "video" && !videoToo:
 		out.Outcome = store.ImportedOther
-	case next == nil || next.Sub(e.At) < listenNeeds(m.duration[out.TrackID]):
+	case next == nil || !playedLongEnough(next.Sub(e.At), m.duration[out.TrackID]):
 		out.Outcome = store.ImportedShort
 	default:
 		out.Outcome = store.ImportedListen
@@ -638,14 +652,41 @@ func (s *Service) SetImportVideoToo(ctx context.Context, scope string, on bool) 
 	return s.store.SetSetting(ctx, importVideoKey(scope), on)
 }
 
+// When entries last came in for a profile, and when the last matching that read them all
+// began (settings, Unix nanoseconds): entries that came after it are not matched yet (an
+// import stopped between its sending and its matching).
+func importSentKey(scope string) string    { return "music.import.sent." + scope }
+func importMatchedKey(scope string) string { return "music.import.matched." + scope }
+
+// ImportSent notes that entries of a profile's history came in and are not matched yet.
+func (s *Service) ImportSent(ctx context.Context, scope string) error {
+	return s.store.SetSetting(ctx, importSentKey(scope), time.Now().UnixNano())
+}
+
+// ImportPending says whether entries came in for a profile after its last matching began.
+func (s *Service) ImportPending(ctx context.Context, scope string) (bool, error) {
+	var sent, matched int64
+	if _, err := s.store.GetSetting(ctx, importSentKey(scope), &sent); err != nil {
+		return false, err
+	}
+	if _, err := s.store.GetSetting(ctx, importMatchedKey(scope), &matched); err != nil {
+		return false, err
+	}
+	return sent > matched, nil
+}
+
 // MatchImported matches a profile's imported history to the library as it is and counts
 // the listens it has; listens says how many were new.
 func (s *Service) MatchImported(ctx context.Context, scope string) (listens int, err error) {
+	began := time.Now().UnixNano()
 	tracks, err := s.store.MusicTracksToMatch(ctx)
 	if err != nil {
 		return 0, err
 	}
-	return s.matchImported(ctx, newMatcher(tracks), scope)
+	if listens, err = s.matchImported(ctx, newMatcher(tracks), scope); err != nil {
+		return listens, err
+	}
+	return listens, s.store.SetSetting(ctx, importMatchedKey(scope), began)
 }
 
 // importPage is how many entries a matching reads at a time. (A variable for the tests.)

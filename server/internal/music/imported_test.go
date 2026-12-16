@@ -289,3 +289,19 @@ func TestTakeoutPageTimes(t *testing.T) {
 		}
 	}
 }
+
+// A song followed by the next only long after it ended was where the listening stopped: it
+// may have played to its end or been left after a few seconds, and is not counted.
+func TestAnImportedSongBeforeAStopIsNotCounted(t *testing.T) {
+	m := newMatcher([]store.MusicTrackToMatch{{ID: "song", Title: "Song", Artist: "A", DurationMs: 200_000}})
+	t0 := time.Date(2024, 3, 1, 12, 0, 0, 0, time.UTC)
+	entries := []store.MusicImportedEntry{
+		{Service: "music", Title: "Song", Artist: "A", At: t0},                                   // next 18 minutes later: a listen (200 s + a pause)
+		{Service: "music", Title: "Song", Artist: "A", At: t0.Add(18 * time.Minute)},             // next 4 hours later: the listening stopped here
+		{Service: "music", Title: "Song", Artist: "A", At: t0.Add(18*time.Minute + 4*time.Hour)}, // the newest
+	}
+	got := m.settleImported(entries, false)
+	if len(got) != 3 || got[0].Outcome != store.ImportedListen || got[1].Outcome != store.ImportedShort || got[2].Outcome != store.ImportedShort {
+		t.Errorf("outcomes: %+v", got)
+	}
+}

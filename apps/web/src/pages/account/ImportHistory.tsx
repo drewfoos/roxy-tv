@@ -9,6 +9,9 @@ import { sendInPieces, takeoutEntries } from '../../music/takeout'
 
 const n = (x: number) => x.toLocaleString()
 
+/** What a stopped import adds to its error: how far it came, and how to finish it. */
+export const stoppedAfter = (sent: number) => (sent === 0 ? '' : ` ${n(sent)} entries were sent before it stopped: pick the file again to send the rest. Nothing is counted twice.`)
+
 /** A file's text (FileReader: read the same in every browser). */
 function readText(f: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -38,10 +41,14 @@ export function ImportHistoryPage() {
   const importFile = async (f: File) => {
     setErr(null)
     setSaid(null)
+    let sentSoFar = 0
     try {
       setWorking('Reading the file…')
       const entries = takeoutEntries(await readText(f))
-      const { read } = await sendInPieces(entries, (piece) => music.importTakeout(piece), (done) => setWorking(`Sending ${n(done)} of ${n(entries.length)} entries…`))
+      const { read } = await sendInPieces(entries, (piece) => music.importTakeout(piece), (done) => {
+        sentSoFar = done
+        setWorking(`Sending ${n(done)} of ${n(entries.length)} entries…`)
+      })
       if (read === 0) throw new Error('Nothing in this file was something played. Pick watch-history from Takeout/YouTube and YouTube Music/history (not search-history).')
       setWorking('Matching them to your library…')
       const r = await music.importMatch()
@@ -49,10 +56,27 @@ export function ImportHistoryPage() {
       setSaid(r.added > 0 ? `${n(r.added)} listens added.` : 'No new listens: everything in this file was here already.')
       reload(true)
     } catch (e) {
-      setErr(errorText(e))
+      setErr(errorText(e) + stoppedAfter(sentSoFar))
+      setShown(null)
+      reload(true)
     } finally {
       setWorking(null)
       if (file.current) file.current.value = ''
+    }
+  }
+
+  const finish = async () => {
+    setErr(null)
+    setSaid(null)
+    try {
+      setWorking('Matching them to your library…')
+      const r = await music.importMatch()
+      setShown(r)
+      setSaid(`${n(r.added)} listens added.`)
+    } catch (e) {
+      setErr(errorText(e))
+    } finally {
+      setWorking(null)
     }
   }
 
@@ -116,7 +140,7 @@ export function ImportHistoryPage() {
       </label>
       {working && (
         <p className="import__working" role="status">
-          <span className="spinner spinner--small" /> {working}
+          <span className="spinner spinner--small" /> {working} Keep this page open until it is done.
         </p>
       )}
 
@@ -126,6 +150,15 @@ export function ImportHistoryPage() {
         <Spinner />
       ) : !state ? null : (
         <>
+          {state.pending && working == null && (
+            <Notice kind="info">
+              The last import stopped before it was counted. Pick the file again to send the rest (nothing is counted twice), or{' '}
+              <button type="button" className="link-brand import__finish" onClick={() => void finish()}>
+                count what was sent
+              </button>
+              .
+            </Notice>
+          )}
           <ToggleRow
             title="Count songs played on YouTube too"
             hint="Music videos of songs in your library, played on youtube.com rather than in YouTube Music."

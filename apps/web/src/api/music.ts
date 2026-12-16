@@ -394,6 +394,8 @@ export interface ImportSummary {
   misses: { title: string; artist: string; plays: number }[]
   /** Songs played on the main site count too. */
   video: boolean
+  /** Entries came in after the last matching (an import stopped before it was counted). */
+  pending: boolean
 }
 
 /** The most entries one request sends (the server's importPiece). */
