@@ -128,13 +128,16 @@ describe('Roxy Wrapped on the web', () => {
     expect(host.textContent).toContain('music home')
   })
 
-  it("plays a song under the slides, the top artist's under theirs, and pauses the music that played until it closes", async () => {
+  it("plays a song over a part's slides (the top artist's under theirs), and pauses the music that played until it closes", async () => {
     await open()
     expect(played.pause).toHaveBeenCalled()
-    expect(sounds[0]?.src).toContain('/v1/music/tracks/t1/stream')
-    await key('ArrowRight')
-    await new Promise((r) => setTimeout(r, 650)) // the fade from one to the next
     expect(sounds[0]?.src).toContain('/v1/music/tracks/t9/stream')
+    await key('ArrowRight') // the top artist: the same song plays on
+    expect(sounds[0]?.src).toContain('/v1/music/tracks/t9/stream')
+    await key('ArrowRight')
+    await key('ArrowRight') // the top song's part: its song
+    await new Promise((r) => setTimeout(r, 650)) // the fade from one to the next
+    expect(sounds[0]?.src).toContain('/v1/music/tracks/t1/stream')
     // Silenced: it stops, and stays so for the next story.
     await act(async () => (host.querySelector('.wr__mute') as HTMLButtonElement).click())
     expect(localStorage.getItem('roxy.wrapped.muted')).toBe('1')

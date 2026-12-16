@@ -111,23 +111,47 @@ class ExoStorySound(context: Context, http: OkHttpClient, private val baseUrl: (
 }
 
 /**
- * What plays under each slide of a year's story (the web's music/wrapped.ts `soundtrack`,
- * the same): a song of the library by its id, null for none. [ours] the top songs the library
- * has, in order; [topArtists] and [newArtist] the songs played most of the top artists and of
- * the first new artist. The top song under the opening, the top song's slide and the
- * summary; an artist's slide their song; the others the next top songs in turn.
+ * The slides of a year's story that share a song (the web's music/wrapped.ts PARTS, the
+ * same): a song plays on over the two or three slides of one part of the story (the owner:
+ * "a lot of repeat songs, maybe stretch a song out over 2 to 3 cards"), and no song comes
+ * twice while there are others. In the order the parts choose: the top song's part (that
+ * song), the artists' (the top artist's song), the new artists' (the first one's), then the
+ * others the next top songs not heard yet.
  */
-fun storySoundtrack(slides: List<String>, ours: List<String>, topArtists: List<String?>, newArtist: String?): List<String?> {
-    fun pick(i: Int) = if (ours.isEmpty()) null else ours[i % ours.size]
-    var next = 2
-    return slides.map { s ->
-        when (s) {
-            "Intro", "TopSong", "Summary" -> pick(0)
-            "TopArtist" -> topArtists.getOrNull(0) ?: pick(0)
-            "TopArtists" -> topArtists.getOrNull(1) ?: pick(1)
-            "TopSongs" -> pick(1)
-            "Found" -> newArtist ?: pick(next++)
-            else -> pick(next++)
-        }
+private val PARTS: List<Pair<List<String>, String>> = listOf(
+    listOf("TopSong", "TopSongs") to "top",
+    listOf("Intro", "TopArtist", "TopArtists") to "artist",
+    listOf("Found", "Days") to "new",
+    listOf("Albums", "Genres", "When") to "",
+    listOf("Missing", "Summary") to "",
+)
+
+/**
+ * What plays under each slide: a song of the library by its id, null for none. [ours] the
+ * top songs the library has, in order; [topArtist] and [newArtist] the songs played most of
+ * the top artist and of the first new artist.
+ */
+fun storySoundtrack(slides: List<String>, ours: List<String>, topArtist: String?, newArtist: String?): List<String?> {
+    val pool = (ours + listOfNotNull(topArtist, newArtist)).distinct()
+    val used = HashSet<String>()
+    fun take(want: String?): String? {
+        val id = if (want != null && want !in used) want else pool.firstOrNull { it !in used } ?: want ?: pool.firstOrNull()
+        if (id != null) used += id
+        return id
     }
+    val song = HashMap<String, String?>()
+    for ((part, kind) in PARTS) {
+        val here = part.filter { it in slides }
+        if (here.isEmpty()) continue
+        val id = take(
+            when (kind) {
+                "top" -> ours.firstOrNull()
+                "artist" -> topArtist
+                "new" -> newArtist
+                else -> null
+            },
+        )
+        for (s in here) song[s] = id
+    }
+    return slides.map { song[it] }
 }

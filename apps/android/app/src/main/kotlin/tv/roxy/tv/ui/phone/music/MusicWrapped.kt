@@ -219,7 +219,7 @@ private fun Story(
     val pager = rememberPagerState { slides.size }
     val scope = rememberCoroutineScope()
     val songs = remember(w) {
-        tv.roxy.tv.music.storySoundtrack(slides.map { it.name }, w.topSongs.mapNotNull { it.id }, w.topArtists.take(2).map { it.song }, w.newArtistsTop.firstOrNull()?.song)
+        tv.roxy.tv.music.storySoundtrack(slides.map { it.name }, w.topSongs.mapNotNull { it.id }, w.topArtists.firstOrNull()?.song, w.newArtistsTop.firstOrNull()?.song)
     }
     LaunchedEffect(pager.currentPage, muted) { onSong(if (muted) null else songs.getOrNull(pager.currentPage)) }
     Box(modifier = Modifier.fillMaxSize()) {

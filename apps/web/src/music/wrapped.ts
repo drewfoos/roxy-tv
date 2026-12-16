@@ -65,33 +65,42 @@ export function dayName(date: string): string {
 export const ownZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 
 /**
- * What plays under each slide, as the services' stories have songs under theirs: a song of
- * the library by its id (null: none, the year has no song of the library). The top song
- * under the opening, the top song's slide and the summary; an artist's slide their song
- * played most; the others the next top songs in turn.
+ * The slides that share a song: a song plays on over the two or three slides that tell one
+ * part of the story (the owner: "a lot of repeat songs, maybe stretch a song out over 2 to 3
+ * cards"), and no song comes twice while there are others. The order is the one in which
+ * the parts choose their song: the top song's part first (its song is that song), then the
+ * artists' (the top artist's song played most), the new artists' (the first one's), and the
+ * others the next top songs not heard yet.
+ */
+const PARTS: { slides: Slide[]; want: (w: Wrapped, ours: string[]) => string | null | undefined }[] = [
+  { slides: ['topSong', 'topSongs'], want: (_, ours) => ours[0] },
+  { slides: ['intro', 'topArtist', 'topArtists'], want: (w) => w.topArtists[0]?.song },
+  { slides: ['found', 'days'], want: (w) => w.newArtistsTop[0]?.song },
+  { slides: ['albums', 'genres', 'when'], want: () => null },
+  { slides: ['missing', 'summary'], want: () => null },
+]
+
+/**
+ * What plays under each slide: a song of the library by its id (null: none, the year has no
+ * song of the library). See PARTS.
  */
 export function soundtrack(slides: Slide[], w: Wrapped): (string | null)[] {
   const ours = w.topSongs.flatMap((s) => (s.id ? [s.id] : []))
-  const pick = (i: number) => (ours.length > 0 ? ours[i % ours.length] : null)
-  let next = 2
-  return slides.map((s) => {
-    switch (s) {
-      case 'intro':
-      case 'topSong':
-      case 'summary':
-        return pick(0)
-      case 'topArtist':
-        return w.topArtists[0]?.song ?? pick(0)
-      case 'topArtists':
-        return w.topArtists[1]?.song ?? pick(1)
-      case 'topSongs':
-        return pick(1)
-      case 'found':
-        return w.newArtistsTop[0]?.song ?? pick(next++)
-      default:
-        return pick(next++)
-    }
-  })
+  const pool = [...ours, w.topArtists[0]?.song, w.newArtistsTop[0]?.song].filter((id): id is string => !!id)
+  const used = new Set<string>()
+  const take = (want: string | null | undefined): string | null => {
+    const id = want && !used.has(want) ? want : (pool.find((p) => !used.has(p)) ?? want ?? pool[0] ?? null)
+    if (id) used.add(id)
+    return id
+  }
+  const song = new Map<Slide, string | null>()
+  for (const part of PARTS) {
+    const here = part.slides.filter((s) => slides.includes(s))
+    if (here.length === 0) continue
+    const id = take(part.want(w, ours))
+    for (const s of here) song.set(s, id)
+  }
+  return slides.map((s) => song.get(s) ?? null)
 }
 
 /** Whether the story's songs are silenced, kept in this browser. */

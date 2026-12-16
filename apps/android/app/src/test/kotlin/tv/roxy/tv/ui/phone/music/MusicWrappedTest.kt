@@ -106,22 +106,35 @@ class MusicWrappedTest {
         var muted by androidx.compose.runtime.mutableStateOf(false)
         compose.setContent { PhoneTheme { MusicWrappedBody(Read.Ready(year), 0.dp, onBack = {}, muted = muted, onMute = { muted = it }, onSong = { heard += it }) } }
         compose.waitForIdle()
-        assertEquals("the top song under the opening", "t1", heard.last())
+        assertEquals("the top artist's song under the opening and the artists", "t9", heard.last())
         compose.onNodeWithTag("wrapped-slide-intro").performTouchInput { click(centerRight.copy(x = width * 0.8f)) }
         compose.waitForIdle()
-        assertEquals("the top artist's own under theirs", "t9", heard.last())
+        assertEquals("it plays on", "t9", heard.last())
+        repeat(2) {
+            compose.onNodeWithTag("wrapped-pager").performTouchInput { click(centerRight.copy(x = width * 0.8f)) }
+            compose.waitForIdle()
+        }
+        assertEquals("the top song's part: its song", "t1", heard.last())
         compose.onNodeWithTag("wrapped-mute").performClick()
         compose.waitForIdle()
         assertEquals("silenced", null, heard.last())
     }
 
-    @Test fun theSoundtrackFollowsTheSlides() {
-        val slides = listOf("Intro", "TopArtist", "TopArtists", "TopSong", "TopSongs", "Genres", "When", "Found", "Summary")
-        assertEquals(
-            listOf("s1", "a1", "s2", "s1", "s2", "s3", "s1", "n1", "s1"),
-            tv.roxy.tv.music.storySoundtrack(slides, listOf("s1", "s2", "s3"), listOf("a1", null), "n1"),
-        )
-        assertEquals(listOf<String?>(null, null), tv.roxy.tv.music.storySoundtrack(listOf("Intro", "When"), emptyList(), emptyList(), null))
+    @Test fun aSongPlaysOverAPartOfTheStoryAndNoneTwice() {
+        val slides = WrappedSlide.entries.map { it.name }
+        val songs = tv.roxy.tv.music.storySoundtrack(slides, listOf("s1", "s2", "s3", "s4", "s5"), topArtist = "s1", newArtist = "n1")
+        val by = slides.zip(songs).toMap()
+        assertEquals("the top song's part has the top song", listOf("s1", "s1"), listOf(by["TopSong"], by["TopSongs"]))
+        assertEquals("the artists' part one song", 1, setOf(by["Intro"], by["TopArtist"], by["TopArtists"]).size)
+        assertTrue("and not the top song again (the top artist's song is it)", by["Intro"] != "s1")
+        assertEquals(listOf("n1", "n1"), listOf(by["Found"], by["Days"]))
+        assertEquals(1, setOf(by["Albums"], by["Genres"], by["When"]).size)
+        assertEquals(1, setOf(by["Missing"], by["Summary"]).size)
+        assertEquals("five parts, five songs", 5, songs.toSet().size)
+        assertEquals("a change of song at each part's start, not at every slide", 4, songs.zipWithNext().count { (a, b) -> a != b })
+        // One song of the library: it all along; none: nothing.
+        assertEquals(setOf("t1"), tv.roxy.tv.music.storySoundtrack(slides, listOf("t1"), null, null).toSet())
+        assertEquals(setOf<String?>(null), tv.roxy.tv.music.storySoundtrack(slides, emptyList(), null, null).toSet())
     }
 
     @Test fun theSummaryIsDrawnIntoAPictureToSaveOrShare() {
