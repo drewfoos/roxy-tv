@@ -1601,6 +1601,20 @@ func (s *Store) ListMusicGenresAt(ctx context.Context) (list []model.MusicGenre,
 	return append([]model.MusicGenre{}, g.list...), g.version, g.shape, nil
 }
 
+// MusicScanning is told by the music's scanner when its passes begin (on) and when they
+// are over (off): only while a scan saves songs is a list of the genres that was slow to
+// work out used for a library that has changed since (musicGenresGoodFor).
+func (s *Store) MusicScanning(on bool) {
+	if on {
+		s.scanned.Add(1)
+	} else {
+		s.scanned.Add(-1)
+	}
+}
+
+// MusicBeingScanned reports whether the scanner said its passes are under way.
+func (s *Store) MusicBeingScanned() bool { return s.scanned.Load() > 0 }
+
 // musicGenreList is the library's genres as they were at one count of its changes.
 type musicGenreList struct {
 	version, shape int64
@@ -1639,7 +1653,27 @@ func (s *Store) musicGenres(ctx context.Context) (*musicGenreList, error) {
 	s.genreMu.Lock()
 	had := s.genres
 	s.genreMu.Unlock()
-	if had != nil && (had.version == version || time.Since(had.at) < musicGenresGoodFor(had.took)) {
+	switch {
+	case had == nil:
+	case had.shape == shape:
+		// The genres are made of what the shape counts (which songs there are, their
+		// genres, their albums): a pass measuring the library moves the version alone,
+		// and the list is the library's as it is.
+		if had.version == version {
+			return had, nil
+		}
+		now := *had
+		now.version = version
+		s.genreMu.Lock()
+		if s.genres == had {
+			s.genres = &now
+		}
+		s.genreMu.Unlock()
+		return &now, nil
+	case s.MusicBeingScanned() && time.Since(had.at) < musicGenresGoodFor(had.took):
+		// A scan is saving songs: each is another state, and a slow working-out is not
+		// done again at every look. Once the scan is over, the next look has the library
+		// as it is (the list was once that far behind a library that had stopped changing).
 		return had, nil
 	}
 	began := time.Now()
