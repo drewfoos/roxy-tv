@@ -262,6 +262,21 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         write { it[KEY_MUSIC_BACKDROP_MOVES] = on }
     }
 
+    /**
+     * The player's visualisers, by name (ui/phone/music/Visualisers.kt): at most one main
+     * style (bars, mirrored, waves, outline) and any of the extras (edges, glow, rings, burst,
+     * particles), and "cover-colours" to colour them with the cover's own. As the reference
+     * starts: beat rings, reactive particles and particles.
+     */
+    val musicVisualisers: StateFlow<Set<String>> get() = _musicVisualisers
+    private val _musicVisualisers: MutableStateFlow<Set<String>>
+
+    suspend fun setMusicVisualisers(on: Set<String>) {
+        if (_musicVisualisers.value == on) return
+        _musicVisualisers.value = on
+        write { it[KEY_MUSIC_VISUALISERS] = on }
+    }
+
     /** The sections the music's Home leaves out (the keys of HOME_SECTIONS): the device's own choice, as the levelling is. */
     val musicHomeHidden: StateFlow<Set<String>> get() = _musicHomeHidden
     private val _musicHomeHidden: MutableStateFlow<Set<String>>
@@ -341,6 +356,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         _musicBackdrop = MutableStateFlow(seed[KEY_MUSIC_BACKDROP] ?: "cover")
         _musicBackdropMoves = MutableStateFlow(seed[KEY_MUSIC_BACKDROP_MOVES] ?: true)
         _musicHomeHidden = MutableStateFlow(seed[KEY_MUSIC_HOME_HIDDEN] ?: emptySet())
+        _musicVisualisers = MutableStateFlow(seed[KEY_MUSIC_VISUALISERS] ?: VISUALISERS_AT_FIRST)
         _serverPins = MutableStateFlow(seed.toPins())
         scope.launch {
             ds.data.collect { p ->
@@ -357,6 +373,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
                 _musicBackdrop.value = p[KEY_MUSIC_BACKDROP] ?: "cover"
                 _musicBackdropMoves.value = p[KEY_MUSIC_BACKDROP_MOVES] ?: true
                 _musicHomeHidden.value = p[KEY_MUSIC_HOME_HIDDEN] ?: emptySet()
+                _musicVisualisers.value = p[KEY_MUSIC_VISUALISERS] ?: VISUALISERS_AT_FIRST
                 _serverPins.value = p.toPins()
             }
         }
@@ -650,6 +667,8 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         val KEY_MUSIC_BACKDROP = stringPreferencesKey("music_backdrop")
         val KEY_MUSIC_BACKDROP_MOVES = booleanPreferencesKey("music_backdrop_moves")
         val KEY_MUSIC_HOME_HIDDEN = androidx.datastore.preferences.core.stringSetPreferencesKey("music_home_hidden")
+        val KEY_MUSIC_VISUALISERS = androidx.datastore.preferences.core.stringSetPreferencesKey("music_visualisers")
+        val VISUALISERS_AT_FIRST = setOf("rings", "burst", "particles")
         val KEY_SERVER_PINS = stringSetPreferencesKey("server_pins")
         const val PIN_SEP = "\u001f"
         const val MAX_PINS = 8

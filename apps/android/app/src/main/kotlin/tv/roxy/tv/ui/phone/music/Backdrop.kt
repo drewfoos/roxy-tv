@@ -329,7 +329,7 @@ fun rememberOwnPicture(): OwnPicture? {
 
 /** Whether the phone's animations are off (Settings → Accessibility → Remove animations). */
 @Composable
-private fun rememberAnimationsOff(): Boolean {
+internal fun rememberAnimationsOff(): Boolean {
     val context = LocalContext.current
     return remember { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
 }

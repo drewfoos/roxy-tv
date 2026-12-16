@@ -1,5 +1,8 @@
 package tv.roxy.tv.ui.phone.music
 
+import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
+import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.outlined.Equalizer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
@@ -263,6 +266,24 @@ fun backdropChoices(kind: String, hasPicture: Boolean, set: (String) -> Unit, pi
             if (k == IMAGE && !hasPicture) pickPicture() else set(k)
         }
     } + listOfNotNull(if (hasPicture) SheetEntry("Choose another picture", icon = Icons.Outlined.AddPhotoAlternate) { pickPicture() } else null),
+)
+
+/** The player's menu entry that says which visualisers are on and opens the list of them ([visualiserChoices]; Visualisers.kt). */
+fun visualiserEntry(choice: VisualiserChoice, open: () -> Unit): SheetEntry =
+    SheetEntry("Visualiser", icon = Icons.Outlined.Equalizer, detail = choice.summary) { open() }
+
+/**
+ * The list of visualisers, as the reference lists them: the main styles (one at a time,
+ * the one on marked), then the extras that go with anything (each ticked or not), then the
+ * cover's colours. A press changes the choice ([set]); the list is shown again with it.
+ */
+fun visualiserChoices(choice: VisualiserChoice, set: (VisualiserChoice) -> Unit): SheetAsk = SheetAsk(
+    "Visualiser", "Moves with the music",
+    entries = VISUALISER_MAINS.map { (k, name) ->
+        SheetEntry(name, icon = if (choice.main == k) Icons.Filled.RadioButtonChecked else Icons.Outlined.RadioButtonUnchecked) { set(choice.withMain(k)) }
+    } + VISUALISER_EXTRAS.map { (k, name) ->
+        SheetEntry(name, icon = if (choice.has(k)) Icons.Filled.CheckBox else Icons.Outlined.CheckBoxOutlineBlank) { set(choice.toggled(k)) }
+    } + SheetEntry("Colours from the cover", icon = if (choice.coverColours) Icons.Filled.CheckBox else Icons.Outlined.CheckBoxOutlineBlank) { set(choice.toggled(COVER_COLOURS)) },
 )
 
 /** The player's menu entry that has its background move with the music or keep still. */

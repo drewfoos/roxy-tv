@@ -683,6 +683,11 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                 val autoplay by app.prefs.musicAutoplay.collectAsStateWithLifecycle()
                 val backdrop by app.prefs.musicBackdrop.collectAsStateWithLifecycle()
                 val backdropMoves by app.prefs.musicBackdropMoves.collectAsStateWithLifecycle()
+                val visualisers by app.prefs.musicVisualisers.collectAsStateWithLifecycle()
+                // A change from the list shows the list again with it, so several can be ticked in a row.
+                fun showVisualisers(choice: tv.roxy.tv.ui.phone.music.VisualiserChoice) {
+                    sheet.show(tv.roxy.tv.ui.phone.music.visualiserChoices(choice) { next -> scope.launch { app.prefs.setMusicVisualisers(next.on) }; showVisualisers(next) })
+                }
                 val playback = listOf(
                     tv.roxy.tv.ui.phone.music.levellingEntry(levelling) { scope.launch { app.prefs.setMusicLevelling(it) } },
                     tv.roxy.tv.ui.phone.music.autoplayEntry(autoplay) { scope.launch { app.prefs.setMusicAutoplay(it) } },
@@ -695,8 +700,12 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                             ),
                         )
                     },
-                ) + (if (backdrop != "off") listOf(tv.roxy.tv.ui.phone.music.backdropMovesEntry(backdropMoves) { scope.launch { app.prefs.setMusicBackdropMoves(it) } }) else emptyList())
-                androidx.compose.runtime.CompositionLocalProvider(tv.roxy.tv.ui.phone.music.LocalBackdrop provides tv.roxy.tv.ui.phone.music.BackdropChoice(backdrop, backdropMoves)) {
+                ) + (if (backdrop != "off") listOf(tv.roxy.tv.ui.phone.music.backdropMovesEntry(backdropMoves) { scope.launch { app.prefs.setMusicBackdropMoves(it) } }) else emptyList()) +
+                    tv.roxy.tv.ui.phone.music.visualiserEntry(tv.roxy.tv.ui.phone.music.VisualiserChoice(visualisers)) { showVisualisers(tv.roxy.tv.ui.phone.music.VisualiserChoice(visualisers)) }
+                androidx.compose.runtime.CompositionLocalProvider(
+                    tv.roxy.tv.ui.phone.music.LocalBackdrop provides tv.roxy.tv.ui.phone.music.BackdropChoice(backdrop, backdropMoves),
+                    tv.roxy.tv.ui.phone.music.LocalVisualiser provides tv.roxy.tv.ui.phone.music.VisualiserChoice(visualisers),
+                ) {
                 tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.NowPlayingPage(nowPlaying, hands, note = musicNote, queue = queue, lyrics = { app.api.music.lyrics(it) }, playback = playback, wave = { app.api.music.waveform(it) }, wordsShown = musicWords, onClose = { playerOpen = false }) }
                 }
             }

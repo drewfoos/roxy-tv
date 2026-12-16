@@ -1,5 +1,8 @@
 package tv.roxy.tv.ui.phone.music
 
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -322,7 +325,13 @@ private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, p
     // The reference's open player: the page's own colour, and over its lower part a panel
     // with rounded shoulders that carries the song's colour, strong at its top and gone by
     // its foot; the cover stands across the panel's upper edge.
-    Box(modifier = Modifier.fillMaxSize().background(look.page)) {
+    // The visualisers (Visualisers.kt): the cover's box is followed so that what is drawn round it lies behind it.
+    val visualiser = LocalVisualiser.current
+    val running = rememberVisualiser(visualiser, now.playing)
+    val visualColours = if (running != null) visualiserColours(visualiser, look, track.art) else emptyList()
+    var coverBox by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    var under by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    Box(modifier = Modifier.fillMaxSize().background(look.page).onGloballyPositioned { under = it.positionInRoot() }) {
         // Under everything: the background the player wears (the cover blurred, or its colours drifting: Backdrop.kt).
         val backdrop = LocalBackdrop.current
         val worn = backdropWorn(backdrop.kind)
@@ -331,10 +340,13 @@ private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, p
         val shade = rememberShade(backdrop.kind, track.art, look, backdrop.light ?: own?.light, scene)
         PlayerBackdrop(backdrop.kind, track.art, look, shade, backdrop.moves, picture = backdrop.picture, own = own?.bitmap, scene = scene)
         // Over a background the panel lets it through, shaded as much as this picture needs for the words on it to read (Backdrop.kt).
+        if (running != null && visualiser.has("particles")) VisualiserWallpaper(running, visualColours)
         Box(
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.583f).clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
                 .drawBehind { drawRect(Brush.verticalGradient(panelColours(look, worn, shade().panel))) },
-        )
+        ) { if (running != null) VisualiserPanel(running, visualiser.main, visualColours) }
+        if (running != null && visualiser.has("edges")) VisualiserEdges(running, visualColours)
+        if (running != null) VisualiserArtwork(running, visualiser, coverBox?.translate(-under), with(androidx.compose.ui.platform.LocalDensity.current) { 16.dp.toPx() }, visualColours)
     }
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 24.dp).testTag("now-playing"), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(modifier = Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -355,8 +367,8 @@ private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, p
                 val side = minOf(maxWidth, maxHeight)
                 // The song's words take the cover's place when they are asked for (asked for only then), and stay with the song as it changes.
                 // (They are told where the song is by this page, which asks the player already: one asking, not two.)
-                if (words != null) LyricsInPlace(track, position, hands.seekTo, words, modifier = Modifier.size(side).shadow(14.dp, RoundedCornerShape(16.dp), clip = false))
-                else Cover(track.art, track.title, side, shape = RoundedCornerShape(16.dp), modifier = Modifier.shadow(14.dp, RoundedCornerShape(16.dp), clip = false))
+                if (words != null) LyricsInPlace(track, position, hands.seekTo, words, modifier = Modifier.size(side).shadow(14.dp, RoundedCornerShape(16.dp), clip = false).onGloballyPositioned { coverBox = it.boundsInRoot() })
+                else Cover(track.art, track.title, side, shape = RoundedCornerShape(16.dp), modifier = Modifier.shadow(14.dp, RoundedCornerShape(16.dp), clip = false).onGloballyPositioned { coverBox = it.boundsInRoot() })
             }
         }
         Column(modifier = Modifier.fillMaxWidth().padding(top = 20.dp)) {
@@ -371,8 +383,9 @@ private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, p
             Text(note ?: "", fontSize = MusicType.small, lineHeight = 16.sp, color = look.accent, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp).testTag("now-playing-note"))
         }
         // Where the song is, drawn as the song; a press or a drag along it moves the song there when the finger lifts.
+        val mirrored = if (running != null && visualiser.main == "mirrored") remember(running, visualColours) { MirroredBars(running, visualColours) } else null
         WaveSeek(
-            shape, shownAt, enabled = duration > 0, onDrag = { dragged = it },
+            shape, shownAt, enabled = duration > 0, onDrag = { dragged = it }, mirrored = mirrored,
             onLetGo = { dragged?.let { hands.seekTo((it * duration).toLong()) }; dragged = null },
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp).height(64.dp).testTag("now-playing-seek"),
         )
