@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertTrue
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -412,6 +413,20 @@ class TvMusicTest {
         now.value = NowPlaying(track = sung, playing = false, index = 0, count = 3)
         drawn()
         compose.onNode(hasContentDescription("Play")).assertExists()
+    }
+
+    // Found in the audit of the queue: a row's menu and a row's press on the TV went by the queue as it was when the row
+    // was drawn. With the queue changed under an open menu (a song taken out, another queue), "Remove" took out another.
+    @Test fun aQueueRowActsOnTheQueueAsItIsWhenItIsChosen() {
+        // (A row's menu opens on OK held down, which a test cannot press: what its entries do is queueEntries, tested on
+        // the phone; here, that the TV hands them the queue as it is, and presses go by the entry.)
+        val page = java.io.File("src/main/kotlin/tv/roxy/tv/ui/tv/TvMusic.kt").readText()
+        val at = page.indexOf("fun TvNowPlaying(")
+        val body = page.substring(at, page.indexOf("\n}\n", at))
+        assertTrue("val latestQueue by androidx.compose.runtime.rememberUpdatedState(queue)" in body)
+        assertTrue("queueEntries(e.key, { latestQueue }, hands.player)" in body)
+        assertTrue("{ queue }" !in body)
+        assertTrue("q.entries.indexOfFirst { it.key == e.key }" in body && "hands.player.jump(i)" !in body)
     }
 
     @Test fun withNothingInThePlayerThePageSaysSo() {
