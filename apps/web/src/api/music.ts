@@ -398,6 +398,33 @@ export interface ImportSummary {
   pending: boolean
 }
 
+/** A profile's year in music (GET /v1/music/wrapped; the server's music.Wrapped). */
+export interface Wrapped {
+  year: number
+  years: number[]
+  listens: number
+  minutes: number
+  days: number
+  songs: number
+  artists: number
+  notInLibrary: number
+  topArtists: WrappedArtist[]
+  topSongs: WrappedSong[]
+  topAlbums: { title: string; artist: string; id: string; art?: string; plays: number }[]
+  topGenres: { name: string; plays: number }[]
+  missing: WrappedSong[]
+  months: number[]
+  weekdays: number[]
+  hours: number[]
+  newArtists: number
+  newArtistsTop: WrappedArtist[]
+  biggestDay?: { date: string; listens: number }
+  streak?: { days: number; from: string; to: string }
+  first?: { title: string; artist: string; at: string }
+}
+export interface WrappedArtist { name: string; id?: string; art?: string; plays: number; minutes: number; /** Their song of the library played most that year. */ song?: string }
+export interface WrappedSong { title: string; artist: string; id?: string; art?: string; plays: number; minutes: number }
+
 /** The most entries one request sends (the server's importPiece). */
 export const IMPORT_PIECE = 5000
 
@@ -506,6 +533,9 @@ export const music = {
   importMatches: () => get<{ matches: { title: string; artist: string; plays: number; track: { id: string; title: string; artist: string } }[] }>('/v1/music/import/matches').then((r) => r.matches),
   /** Says the history's name is that artist of the library ("" takes it back), and matches again. */
   setImportAlias: (name: string, artistId: string) => call.put<ImportSummary & { added: number }>('/v1/music/import/aliases', { name, artistId }),
+
+  /** The profile's year in music (null: the current one), counted in the time zone tz ("America/Chicago"). */
+  wrapped: (year: number | null, tz: string) => get<Wrapped>('/v1/music/wrapped' + q({ year: year ?? undefined, tz })),
 
   // ---- admin ----
   folders: () => get<{ folders: MusicFolder[]; scan: MusicScanStatus }>('/v1/music/folders'),

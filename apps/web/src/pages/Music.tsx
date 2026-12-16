@@ -381,6 +381,15 @@ function HomeTab({ home }: { home: AsyncState<MusicHome> }) {
   )
   return (
     <>
+      <div className="music__pad">
+        <Link to="/music/wrapped" className="wr-card" data-testid="wrapped-card">
+          <span>
+            <small>ROXY WRAPPED</small>
+            <b>Your {new Date().getFullYear()} in music</b>
+          </span>
+          <span aria-hidden="true">✦</span>
+        </Link>
+      </div>
       <div className="music__actions music__pad">
         <ShuffleAll />
         <button className="btn btn--grey" onClick={() => setParams({ tab: 'liked' }, { replace: true })}>

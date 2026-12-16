@@ -57,6 +57,8 @@ type WrappedArtist struct {
 	Art     string `json:"art,omitempty"`
 	Plays   int    `json:"plays"`
 	Minutes int    `json:"minutes"`
+	// Their song of the library played most that year (what the story plays under them).
+	Song string `json:"song,omitempty"`
 }
 
 type WrappedSong struct {
@@ -107,27 +109,36 @@ const (
 	wrappedMissing = 10
 )
 
+// wrappedNow is the time a Wrapped is asked at (a variable for the tests).
+var wrappedNow = time.Now
+
 // fallbackSongMs is a song's length when the year has no song of the library to average.
 const fallbackSongMs = 210_000
 
 // WrappedYear works out a profile's year (year 0: the current one), in loc.
 func (s *Service) WrappedYear(ctx context.Context, scope string, year int, loc *time.Location) (*Wrapped, error) {
+	years, err := s.store.MusicListeningYears(ctx, scope)
+	if err != nil {
+		return nil, err
+	}
 	if year == 0 {
-		year = time.Now().In(loc).Year()
+		// The current year, or the last one with listens when this one has none yet (the
+		// first days of January): a story of nothing is not what anybody opened.
+		year = wrappedNow().In(loc).Year()
+		if len(years) > 0 && years[0] < year {
+			year = years[0]
+		}
 	}
 	from := time.Date(year, 1, 1, 0, 0, 0, 0, loc)
 	to := from.AddDate(1, 0, 0)
 	w := &Wrapped{Year: year, TopArtists: []WrappedArtist{}, TopSongs: []WrappedSong{}, TopAlbums: []WrappedAlbum{},
 		TopGenres: []WrappedCount{}, Missing: []WrappedSong{}, NewArtistsTop: []WrappedArtist{}}
-	years, err := s.store.MusicListeningYears(ctx, scope)
-	if err != nil {
-		return nil, err
-	}
 	w.Years = append([]int{}, years...)
 
 	type artistTally struct {
 		WrappedArtist
-		ms int64
+		ms    int64
+		songs map[string]int // their songs of the library heard, how often
 	}
 	type songTally struct {
 		WrappedSong
@@ -137,7 +148,7 @@ func (s *Service) WrappedYear(ctx context.Context, scope string, year int, loc *
 	songs := map[string]*songTally{}     // by the song's id, or folded title and artist
 	albums := map[string]*WrappedAlbum{}
 	albumSongs := map[string]map[string]bool{} // an album's songs heard: a single is not an album here
-	genres := map[string]*WrappedCount{} // by the folded genre
+	genres := map[string]*WrappedCount{}       // by the folded genre
 	days := map[string]int{}
 	var knownMs, known int64
 	note := func(at time.Time) {
@@ -174,6 +185,10 @@ func (s *Service) WrappedYear(ctx context.Context, scope string, year int, loc *
 		a := artistOf(l.Artist, l.ArtistID, l.ArtistArt)
 		a.Plays++
 		a.ms += l.DurationMs
+		if a.songs == nil {
+			a.songs = map[string]int{}
+		}
+		a.songs[l.TrackID]++
 		sg := songs[l.TrackID]
 		if sg == nil {
 			art := l.TrackArt
@@ -256,6 +271,11 @@ func (s *Service) WrappedYear(ctx context.Context, scope string, year int, loc *
 	var artistList []WrappedArtist
 	for _, a := range artists {
 		a.Minutes = int(a.ms / 60000)
+		for id, n := range a.songs { // the most heard, the lowest id of equals
+			if n > a.songs[a.Song] || (n == a.songs[a.Song] && (a.Song == "" || id < a.Song)) {
+				a.Song = id
+			}
+		}
 		artistList = append(artistList, a.WrappedArtist)
 	}
 	sort.Slice(artistList, func(i, j int) bool { return artistBefore(artistList[i], artistList[j]) })

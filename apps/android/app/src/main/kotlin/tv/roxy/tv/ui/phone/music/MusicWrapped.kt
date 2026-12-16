@@ -25,6 +25,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -39,6 +41,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -144,8 +149,27 @@ fun MusicWrappedPage(bottomInset: Dp, onBack: () -> Unit) {
     val hands = LocalPlayer.current
     val toast = LocalToast.current
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    // The songs under the slides: a player of the story's own; the music that played waits for it.
+    val sound = remember { tv.roxy.tv.music.ExoStorySound(context, app.api.http) { app.api.baseUrl } }
+    val playing = LocalNowPlaying.current.playing
+    val prefs = remember { context.getSharedPreferences("roxy-wrapped", android.content.Context.MODE_PRIVATE) }
+    var muted by remember { mutableStateOf(prefs.getBoolean("muted", false)) }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val was = playing
+        if (was) hands.toggle()
+        onDispose {
+            sound.release()
+            if (was) hands.toggle()
+        }
+    }
     MusicWrappedBody(
         state, bottomInset, onBack, onRetry = { vm.load() }, onYear = { year = it },
+        muted = muted,
+        onMute = { on -> muted = on; prefs.edit().putBoolean("muted", on).apply(); sound.mute(on) },
+        onSong = { sound.play(it) },
+        onSaveImage = { bmp, y -> toast.show(if (saveWrappedImage(context, bmp, y)) "Saved to Pictures" else "The picture could not be saved") },
+        onShareImage = { bmp, y -> if (!shareWrappedImage(context, bmp, y)) toast.show("The picture could not be shared") },
         onPlay = { ids ->
             scope.launch {
                 // The songs as they are now, in the story's order; one gone from the library is left out.
@@ -160,6 +184,8 @@ fun MusicWrappedPage(bottomInset: Dp, onBack: () -> Unit) {
 @Composable
 internal fun MusicWrappedBody(
     state: Read<Wrapped>, bottomInset: Dp, onBack: () -> Unit, onRetry: () -> Unit = {}, onYear: (Int) -> Unit = {}, onPlay: (List<String>) -> Unit = {},
+    muted: Boolean = false, onMute: (Boolean) -> Unit = {}, onSong: (String?) -> Unit = {},
+    onSaveImage: (android.graphics.Bitmap, Int) -> Unit = { _, _ -> }, onShareImage: (android.graphics.Bitmap, Int) -> Unit = { _, _ -> },
 ) {
     Box(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(PALETTE[0].first, Color.Black))).testTag("wrapped")) {
         when (state) {
@@ -168,8 +194,14 @@ internal fun MusicWrappedBody(
                 Text(state.message, color = Color.White, fontSize = 16.sp, textAlign = TextAlign.Center)
                 Text("Try again", color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 16.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f)).clickable(onClick = onRetry).padding(horizontal = 18.dp, vertical = 10.dp))
             }
-            is Read.Ready -> Story(state.value, bottomInset, onYear, onPlay)
+            is Read.Ready -> Story(state.value, bottomInset, onYear, onPlay, muted, onSong, onSaveImage, onShareImage)
         }
+        if (state is Read.Ready && state.value.topSongs.any { it.id != null }) Icon(
+            if (muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+            contentDescription = null, tint = Color.White,
+            modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 14.dp, end = 56.dp).size(44.dp).clip(CircleShape).clickable { onMute(!muted) }
+                .semantics { contentDescription = if (muted) "Play the songs" else "Silence the songs" }.padding(10.dp).testTag("wrapped-mute"),
+        )
         Icon(
             Icons.Filled.Close, contentDescription = null, tint = Color.White,
             modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 14.dp, end = 8.dp).size(44.dp).clip(CircleShape).clickable(onClick = onBack)
@@ -179,10 +211,17 @@ internal fun MusicWrappedBody(
 }
 
 @Composable
-private fun Story(w: Wrapped, bottomInset: Dp, onYear: (Int) -> Unit, onPlay: (List<String>) -> Unit) {
+private fun Story(
+    w: Wrapped, bottomInset: Dp, onYear: (Int) -> Unit, onPlay: (List<String>) -> Unit, muted: Boolean, onSong: (String?) -> Unit,
+    onSaveImage: (android.graphics.Bitmap, Int) -> Unit, onShareImage: (android.graphics.Bitmap, Int) -> Unit,
+) {
     val slides = remember(w) { wrappedSlides(w) }
     val pager = rememberPagerState { slides.size }
     val scope = rememberCoroutineScope()
+    val songs = remember(w) {
+        tv.roxy.tv.music.storySoundtrack(slides.map { it.name }, w.topSongs.mapNotNull { it.id }, w.topArtists.take(2).map { it.song }, w.newArtistsTop.firstOrNull()?.song)
+    }
+    LaunchedEffect(pager.currentPage, muted) { onSong(if (muted) null else songs.getOrNull(pager.currentPage)) }
     Box(modifier = Modifier.fillMaxSize()) {
         HorizontalPager(pager, modifier = Modifier.fillMaxSize().testTag("wrapped-pager"), key = { slides[it].name }) { page ->
             val (top, bottom) = PALETTE[page % PALETTE.size]
@@ -198,7 +237,7 @@ private fun Story(w: Wrapped, bottomInset: Dp, onYear: (Int) -> Unit, onPlay: (L
                     .statusBarsPadding().padding(top = 64.dp, bottom = bottomInset + 24.dp, start = 24.dp, end = 24.dp)
                     .testTag("wrapped-slide-" + slides[page].name.lowercase()),
             ) {
-                Slide(slides[page], w, active = pager.currentPage == page, onYear, onPlay)
+                Slide(slides[page], w, active = pager.currentPage == page, onYear, onPlay, onSaveImage, onShareImage)
             }
         }
         // Where in the story: a bar a slide, the ones told filled.
@@ -227,7 +266,10 @@ private fun Big(text: String, size: Int = 34) = Text(text, fontSize = size.sp, l
 private fun Line(text: String, alpha: Float = 0.85f) = Text(text, fontSize = 16.sp, lineHeight = 22.sp, color = Color.White.copy(alpha = alpha))
 
 @Composable
-private fun Slide(slide: WrappedSlide, w: Wrapped, active: Boolean, onYear: (Int) -> Unit, onPlay: (List<String>) -> Unit) {
+private fun Slide(
+    slide: WrappedSlide, w: Wrapped, active: Boolean, onYear: (Int) -> Unit, onPlay: (List<String>) -> Unit,
+    onSaveImage: (android.graphics.Bitmap, Int) -> Unit = { _, _ -> }, onShareImage: (android.graphics.Bitmap, Int) -> Unit = { _, _ -> },
+) {
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
         when (slide) {
             WrappedSlide.Intro -> {
@@ -241,10 +283,10 @@ private fun Slide(slide: WrappedSlide, w: Wrapped, active: Boolean, onYear: (Int
                     Spacer(Modifier.height(16.dp))
                     Line("${n(w.listens)} songs played on ${n(w.days)} days, by ${n(w.artists)} artists.")
                 }
-                if (w.years.size > 1) {
+                if (w.years.any { it != w.year }) {
                     Spacer(Modifier.height(28.dp))
                     Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (y in w.years) {
+                        for (y in if (w.year in w.years) w.years else listOf(w.year) + w.years) {
                             Text(
                                 y.toString(), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (y == w.year) Color.Black else Color.White,
                                 modifier = Modifier.clip(CircleShape).background(if (y == w.year) Color.White else Color.White.copy(alpha = 0.2f))
@@ -359,7 +401,7 @@ private fun Slide(slide: WrappedSlide, w: Wrapped, active: Boolean, onYear: (Int
                 Spacer(Modifier.height(12.dp))
                 w.missing.take(5).forEachIndexed { i, s -> RankRow(i + 1, s.title, s.artist, null, small = true) }
             }
-            WrappedSlide.Summary -> Summary(w)
+            WrappedSlide.Summary -> ShareableSummary(w, onSaveImage, onShareImage)
         }
     }
 }
@@ -394,6 +436,66 @@ private fun Bars(counts: List<Int>, labels: List<String>, marked: Int) {
         }
     }
 }
+
+/**
+ * The summary as a picture to keep or share: the card drawn into a bitmap on the phone (in
+ * the slide's own colours), holding pixels and nothing else: no address of the server.
+ */
+@Composable
+private fun ShareableSummary(w: Wrapped, onSaveImage: (android.graphics.Bitmap, Int) -> Unit, onShareImage: (android.graphics.Bitmap, Int) -> Unit) {
+    val layer = androidx.compose.ui.graphics.rememberGraphicsLayer()
+    val scope = rememberCoroutineScope()
+    val (top, bottom) = PALETTE[0]
+    Box(
+        // The picture is recorded inside the rounding: on the screen the card is round-cornered, the picture whole.
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+            .drawWithContent {
+                layer.record { this@drawWithContent.drawContent() }
+                drawLayer(layer)
+            }
+            .background(Brush.verticalGradient(listOf(top, bottom))).padding(12.dp).testTag("wrapped-card-picture"),
+    ) { Summary(w) }
+    fun picture(then: (android.graphics.Bitmap) -> Unit) = scope.launch {
+        // A software copy: what the screen drew may be a bitmap a file cannot be written from.
+        val bmp = layer.toImageBitmap().asAndroidBitmap().copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+        then(bmp)
+    }
+    Row(modifier = Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            "Save image", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.Black,
+            modifier = Modifier.clip(CircleShape).background(Color.White).clickable { picture { onSaveImage(it, w.year) } }.padding(horizontal = 20.dp, vertical = 10.dp).testTag("wrapped-save"),
+        )
+        Text(
+            "Share", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White,
+            modifier = Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.2f)).clickable { picture { onShareImage(it, w.year) } }.padding(horizontal = 20.dp, vertical = 10.dp).testTag("wrapped-share"),
+        )
+    }
+}
+
+/** Keeps the picture in the phone's Pictures/Roxy (no leave needed from Android 10). */
+internal fun saveWrappedImage(context: android.content.Context, bmp: android.graphics.Bitmap, year: Int): Boolean = runCatching {
+    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) return shareWrappedImage(context, bmp, year)
+    val values = android.content.ContentValues().apply {
+        put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, "roxy-wrapped-$year.png")
+        put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png")
+        put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, android.os.Environment.DIRECTORY_PICTURES + "/Roxy")
+    }
+    val uri = context.contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+    context.contentResolver.openOutputStream(uri)?.use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) } ?: return false
+    true
+}.getOrDefault(false)
+
+/** Hands the picture to another app through Android's share sheet: a file of the app's own cache, read through its FileProvider. */
+internal fun shareWrappedImage(context: android.content.Context, bmp: android.graphics.Bitmap, year: Int): Boolean = runCatching {
+    val dir = java.io.File(context.cacheDir, "shared").apply { mkdirs() }
+    val file = java.io.File(dir, "roxy-wrapped-$year.png")
+    file.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+    val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".files", file)
+    val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("image/png")
+        .putExtra(android.content.Intent.EXTRA_STREAM, uri).addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    context.startActivity(android.content.Intent.createChooser(send, "Roxy Wrapped $year").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    true
+}.getOrDefault(false)
 
 /** The last slide: the year on one card, to be kept as a picture. */
 @Composable

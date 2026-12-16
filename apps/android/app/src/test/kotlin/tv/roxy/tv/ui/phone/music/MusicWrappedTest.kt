@@ -14,6 +14,9 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -41,7 +44,7 @@ class MusicWrappedTest {
 
     private val year = Wrapped(
         year = 2025, years = listOf(2026, 2025, 2024), listens = 12539, minutes = 41938, days = 342, songs = 3210, artists = 1836, notInLibrary = 3875,
-        topArtists = listOf(WrappedArtist("OneRepublic", "a1", null, 530, 1592), WrappedArtist("Kocchi no Kento", "a2", null, 400, 1139), WrappedArtist("League of Legends", "a3", null, 386, 1367)),
+        topArtists = listOf(WrappedArtist("OneRepublic", "a1", null, 530, 1592, song = "t9"), WrappedArtist("Kocchi no Kento", "a2", null, 400, 1139), WrappedArtist("League of Legends", "a3", null, 386, 1367)),
         topSongs = listOf(WrappedSong("Jaka Jaan", "Zedd", "t1", null, 172, 600), WrappedSong("Your Love", "The Outfield", "t2", null, 154, 500), WrappedSong("Gone Song", "Gamma", null, null, 90, 300)),
         topAlbums = listOf(WrappedAlbum("Arcane League of Legends: Season 2", "Various Artists", "al1", null, 148)),
         topGenres = listOf(WrappedCount("Soundtrack", 2249), WrappedCount("Pop", 1847)),
@@ -98,6 +101,56 @@ class MusicWrappedTest {
         assertEquals(1, closed)
     }
 
+    @Test fun songsPlayUnderTheSlidesAndASilencedStoryPlaysNone() {
+        val heard = ArrayList<String?>()
+        var muted by androidx.compose.runtime.mutableStateOf(false)
+        compose.setContent { PhoneTheme { MusicWrappedBody(Read.Ready(year), 0.dp, onBack = {}, muted = muted, onMute = { muted = it }, onSong = { heard += it }) } }
+        compose.waitForIdle()
+        assertEquals("the top song under the opening", "t1", heard.last())
+        compose.onNodeWithTag("wrapped-slide-intro").performTouchInput { click(centerRight.copy(x = width * 0.8f)) }
+        compose.waitForIdle()
+        assertEquals("the top artist's own under theirs", "t9", heard.last())
+        compose.onNodeWithTag("wrapped-mute").performClick()
+        compose.waitForIdle()
+        assertEquals("silenced", null, heard.last())
+    }
+
+    @Test fun theSoundtrackFollowsTheSlides() {
+        val slides = listOf("Intro", "TopArtist", "TopArtists", "TopSong", "TopSongs", "Genres", "When", "Found", "Summary")
+        assertEquals(
+            listOf("s1", "a1", "s2", "s1", "s2", "s3", "s1", "n1", "s1"),
+            tv.roxy.tv.music.storySoundtrack(slides, listOf("s1", "s2", "s3"), listOf("a1", null), "n1"),
+        )
+        assertEquals(listOf<String?>(null, null), tv.roxy.tv.music.storySoundtrack(listOf("Intro", "When"), emptyList(), emptyList(), null))
+    }
+
+    @Test fun theSummaryIsDrawnIntoAPictureToSaveOrShare() {
+        var saved: Pair<android.graphics.Bitmap, Int>? = null
+        var shared = 0
+        compose.setContent { PhoneTheme { MusicWrappedBody(Read.Ready(year), 0.dp, onBack = {}, onSaveImage = { b, y -> saved = b to y }, onShareImage = { _, _ -> shared++ }) } }
+        repeat(wrappedSlides(year).size - 1) {
+            compose.onNodeWithTag("wrapped-pager").performTouchInput { click(centerRight.copy(x = width * 0.8f)) }
+            compose.waitForIdle()
+        }
+        // (A device has drawn the card before it can be pressed; under Robolectric a capture draws it.)
+        compose.onRoot().captureToImage()
+        compose.onNodeWithTag("wrapped-save").performClick()
+        compose.waitForIdle()
+        val (bmp, y) = saved ?: error("nothing was saved")
+        assertEquals(2025, y)
+        assertTrue("a picture of the card: ${bmp.width}x${bmp.height}", bmp.width > 300 && bmp.height > 300)
+        compose.onNodeWithTag("wrapped-share").performClick()
+        compose.waitForIdle()
+        assertEquals(1, shared)
+    }
+
+    @Test fun anotherYearCanBeChosenWhenThisOneHasNothingYet() {
+        var asked: Int? = null
+        compose.setContent { PhoneTheme { MusicWrappedBody(Read.Ready(Wrapped(year = 2026, years = listOf(2025))), 0.dp, onBack = {}, onYear = { asked = it }) } }
+        compose.onNodeWithTag("wrapped-year-2025").performClick()
+        assertEquals(2025, asked)
+    }
+
     @Test fun aYearWithNothingSaysSo() {
         compose.setContent { PhoneTheme { MusicWrappedBody(Read.Ready(Wrapped(year = 2019, years = listOf(2025, 2019))), 0.dp, onBack = {}) } }
         compose.onNodeWithText("Nothing was played in 2019.").assertIsDisplayed()
@@ -108,7 +161,13 @@ class MusicWrappedTest {
     @Test fun drawEverySlide() {
         assumeTrue("set ROXY_SHOTS=1 to draw screens", System.getenv("ROXY_SHOTS") == "1")
         val dir = File(System.getProperty("user.dir"), "build/shots").apply { mkdirs() }
-        compose.setContent { PhoneTheme { MusicWrappedBody(Read.Ready(year), 0.dp, onBack = {}) } }
+        compose.setContent {
+            PhoneTheme {
+                MusicWrappedBody(Read.Ready(year), 0.dp, onBack = {}, onSaveImage = { b, _ ->
+                    File(dir, "wrapped-card.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                })
+            }
+        }
         val slides = wrappedSlides(year)
         slides.forEachIndexed { i, s ->
             compose.mainClock.advanceTimeBy(1500)
@@ -117,5 +176,7 @@ class MusicWrappedTest {
             File(dir, "wrapped-%02d-%s.png".format(i, s.name.lowercase())).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
             if (i + 1 < slides.size) compose.onNodeWithTag("wrapped-slide-" + s.name.lowercase()).performTouchInput { click(centerRight.copy(x = width * 0.8f)) }
         }
+        compose.onNodeWithTag("wrapped-save").performClick()
+        compose.waitForIdle()
     }
 }

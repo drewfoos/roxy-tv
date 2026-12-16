@@ -426,7 +426,8 @@ The writes that count or take back listens answer with `Roxy-Music-Marks`.
 ## A year in music
 
 `GET /v1/music/wrapped?year=&tz=` -> the profile's year in music (Roxy Wrapped): `year`
-(the current one when left out), `tz` the listener's time zone by its name
+(the current one when left out, or the last with listens while the current one has none),
+`tz` the listener's time zone by its name
 (`America/Chicago`; the server's own when left out: the days, the hours, the streaks and
 where the year begins are counted in it; 400 `unknown_time_zone`). Its listens are the
 profile's listens of the library's songs and, from an imported history, the entries that
@@ -442,7 +443,8 @@ biggestDay?, streak?, first?}`: `years` the years with listens, the latest first
 Monday first, `hours` 0-23; `newArtists` the artists first heard that year (never before,
 in the library or elsewhere); `biggestDay` `{date, listens}` (the earliest of equals);
 `streak` `{days, from, to}` the longest run of days with one or more; `first` `{title,
-artist, at}` the year's first listen.
+artist, at}` the year's first listen. An artist (`topArtists`, `newArtistsTop`) has `song`:
+their song of the library played most that year (what the story plays under them).
 
 ## Refusals by name
 
