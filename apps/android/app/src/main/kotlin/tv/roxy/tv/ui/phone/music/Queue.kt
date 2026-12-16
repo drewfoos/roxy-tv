@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -69,6 +70,11 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.IntOffset
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.animation.core.snap
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.SideEffect
+import tv.roxy.tv.music.QueueEntry
+import kotlin.math.roundToInt
 import tv.roxy.tv.music.NowPlaying
 import tv.roxy.tv.music.PlayQueue
 
@@ -120,36 +126,33 @@ fun QueuePage(queue: PlayQueue, now: NowPlaying, hands: PlayerHands, onClose: ()
     val latest by rememberUpdatedState(queue)
     // Opened on the song that plays, not at the top of a long queue.
     val list = rememberLazyListState(initialFirstVisibleItemIndex = (queue.index - 2).coerceAtLeast(0))
-    // A row carried by its handle (QueueDrag.kt): the page's own order while it is carried, told to the player where it is let go.
+    // A row carried by its handle (QueueDrag.kt): nothing moves in the list while it is carried; the player is told one move where it is let go.
     val drag = remember(list) { QueueDrag(list) }.also { onDrag(it) }
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
-    LaunchedEffect(queue) { drag.settled(queue) }
-    // Let go and the player did not answer with that order (it moved on under it): the queue's own order after a while.
-    LaunchedEffect(drag.order != null && drag.carrying == null) {
-        if (drag.order != null && drag.carrying == null) { delay(1_500); drag.settled(latest, giveUp = true) }
+    // The player's queue has the move (or changed otherwise): the carry ends in this very drawing, the list held where it is.
+    SideEffect { drag.landed(queue.entries) }
+    // Let go, and the player did not answer: the rows go back after a while.
+    LaunchedEffect(drag.key != null && !drag.holding) {
+        if (drag.key != null && !drag.holding) { delay(1_500); drag.landed(latest.entries, giveUp = true) }
     }
-    // Held near the list's top or foot, the list scrolls under the row, and the row takes the places it passes.
-    LaunchedEffect(drag.carrying) {
-        if (drag.carrying == null) return@LaunchedEffect
+    // Held near the list's top or foot, the list scrolls under the row, and the place it would land follows.
+    LaunchedEffect(drag.holding) {
+        if (!drag.holding) return@LaunchedEffect
         val edge = with(density) { QueueEdge.toPx() }
         val most = with(density) { QueueScrollMost.toPx() }
         while (true) {
             withFrameNanos { }
-            if (drag.recover()) continue
             val speed = drag.scrollSpeed(edge, most)
-            if (speed != 0f) { list.scrollBy(speed); if (drag.pass()) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+            if (speed != 0f) { list.scrollBy(speed); if (drag.aim()) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
         }
     }
-    // What is shown: the page's own order while a row is carried; the song that plays is marked by its entry, so the mark goes with it.
-    val shown = drag.order ?: queue.entries
-    val playingKey = queue.entries.getOrNull(queue.index)?.key
-    val playingAt = shown.indexOfFirst { it.key == playingKey }
-    // What reads as played steps back. While a row is carried, what read as played when it was taken up still does:
-    // carrying the song that plays, every row it passed turned from played to to-come at once, and a quick carry
-    // made the rows blink. Once it is let go they fade to how they stand.
-    val playedAtTakeUp = remember(drag.carrying) { if (drag.carrying == null) null else shown.take(playingAt.coerceAtLeast(0)).map { it.key }.toSet() }
+    val entries = queue.entries
+    val stepping = drag.stepping(entries)
+    // The song that plays is marked by its entry, wherever it is drawn.
+    val playingKey = entries.getOrNull(queue.index)?.key
+    val inHand = if (stepping) entries.firstOrNull { it.key == drag.key } else null
     // The reference's queue: a sheet with round shoulders that rises over the player (whose top shows above it), and its buttons as pills along its foot.
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding().padding(top = 10.dp).clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)).background(look.page).navigationBarsPadding().testTag("music-queue")) {
         Row(modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 12.dp, top = 10.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -162,68 +165,95 @@ fun QueuePage(queue: PlayQueue, now: NowPlaying, hands: PlayerHands, onClose: ()
                 Text(queueSays(queue), fontSize = MusicType.small, color = look.soft, modifier = Modifier.testTag("queue-says"))
             }
         }
-        LazyColumn(state = list, modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 12.dp)) {
-            itemsIndexed(shown, key = { _, e -> e.key }, contentType = { _, _ -> "song" }) { i, e ->
-                val current = e.key == playingKey
-                val carried = drag.carrying == e.key
-                val played = !carried && (playedAtTakeUp?.contains(e.key) ?: (playingAt >= 0 && i < playingAt))
-                val stepBack by animateFloatAsState(if (played) 0.55f else 1f, tween(250), label = "played")
-                // The carried row is pinned: the list keeps it while it is out of view, and the finger keeps hold of it (QueueDrag.recover).
-                val pins = LocalPinnableContainer.current
-                DisposableEffect(carried, pins) {
-                    val pinned = if (carried) pins?.pin() else null
-                    onDispose { pinned?.release() }
-                }
-                // A row is a rounded card with air around it, as the reference draws its queues; the one that plays is filled with the colour from end to end.
-                Row(
-                    // The others slide to their places; the carried one goes with the finger, lifted over them.
-                    modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = if (carried) null else spring(stiffness = Spring.StiffnessMediumLow, visibilityThreshold = IntOffset.VisibilityThreshold))
-                        .zIndex(if (carried) 1f else 0f)
-                        .graphicsLayer { translationY = drag.lift(e.key) }
-                        .fillMaxWidth().height(QueueRowHeight).padding(start = 8.dp, end = 8.dp, bottom = QueueRowGap)
-                        .shadow(if (carried) 12.dp else 0.dp, RoundedCornerShape(16.dp))
-                        .clip(RoundedCornerShape(16.dp))
-                        .then(if (current) Modifier.background(Brush.linearGradient(0.6f to look.fill, 1f to look.fillEnd)) else Modifier.background(look.card))
-                        // What was played already steps back; what plays and what is to come do not.
-                        .graphicsLayer { alpha = stepBack }
-                        .semantics { listOfNotNull("Carried".takeIf { carried }, "Played".takeIf { played }).joinToString(", ").takeIf { it.isNotEmpty() }?.let { stateDescription = it } }
-                        .testTag("queue-row"),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier.size(44.dp).semantics { contentDescription = "Move " + e.track.title }.testTag("queue-handle")
-                            .pointerInput(e.key) {
-                                detectDragGestures(
-                                    onDragStart = { drag.start(e.key, drag.order ?: latest.entries); haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
-                                    onDragEnd = { scope.launch { drag.drop({ latest }, hands.move) } },
-                                    onDragCancel = { drag.cancel() },
-                                ) { change, by ->
-                                    change.consume()
-                                    if (drag.drag(by.y)) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Filled.DragHandle, contentDescription = null, tint = if (current) look.onFill.copy(alpha = 0.8f) else look.soft, modifier = Modifier.size(22.dp)) }
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 12.dp)) {
+                itemsIndexed(entries, key = { _, e -> e.key }, contentType = { _, _ -> "song" }) { i, e ->
+                    val current = e.key == playingKey
+                    val hidden = inHand?.key == e.key
+                    // What was played steps back (the list does not change while a row is carried: nor does this).
+                    val played = !hidden && i < queue.index
+                    val stepBack by animateFloatAsState(if (played) 0.55f else 1f, tween(250), label = "played")
+                    // The rows between where the carried one was and where it would land step aside into the room it left.
+                    val aside by animateFloatAsState(drag.shift(i, entries), if (stepping) spring(stiffness = Spring.StiffnessMediumLow) else snap(), label = "aside")
+                    // Its place is pinned while the finger holds it: the list keeps it out of view, and the finger keeps hold of it.
+                    val pins = LocalPinnableContainer.current
+                    DisposableEffect(hidden && drag.holding, pins) {
+                        val pinned = if (hidden && drag.holding) pins?.pin() else null
+                        onDispose { pinned?.release() }
+                    }
                     // The song's menu, with the queue's own entries at its end: from its dots, and from the row held down.
                     val more = { queueEntries(e.key, { latest }, hands).let { own -> sheet.show(menus?.song(e.track, own) ?: SheetAsk(e.track.title, e.track.artist, own)) } }
-                    TrackCard(
-                        e.track, modifier = Modifier.weight(1f), current = current, playing = current && (now.playing || now.loading), heart = false, plain = true, onHold = more,
+                    QueueRow(
+                        e, current = current, playing = current && (now.playing || now.loading), played = played, stepBack = stepBack, hidden = hidden,
+                        // Placed at once while a row is carried (the one change at its end lands every row where it is drawn already); otherwise the rows slide.
+                        modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = if (drag.key != null) null else spring(stiffness = Spring.StiffnessMediumLow, visibilityThreshold = IntOffset.VisibilityThreshold))
+                            .graphicsLayer { translationY = if (stepping) aside else 0f; alpha = if (hidden) 0f else 1f },
+                        handle = Modifier.pointerInput(e.key) {
+                            detectDragGestures(
+                                onDragStart = { drag.start(e.key, latest.entries); haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
+                                onDragEnd = { scope.launch { drag.drop({ latest }, hands.move) } },
+                                onDragCancel = { drag.cancel() },
+                            ) { change, by ->
+                                change.consume()
+                                if (drag.drag(by.y)) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        },
+                        more = more,
                         onClick = { if (current) hands.toggle() else latest.entries.indexOfFirst { it.key == e.key }.takeIf { it >= 0 }?.let(hands.jump) },
                     )
-                    Box(
-                        modifier = Modifier.size(44.dp).clip(CircleShape)
-                            .clickable(role = Role.Button, onClick = more)
-                            .semantics { contentDescription = "More for " + e.track.title }.testTag("queue-more"),
-                        contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Filled.MoreVert, contentDescription = null, tint = if (current) look.onFill.copy(alpha = 0.8f) else look.soft, modifier = Modifier.size(22.dp)) }
                 }
             }
+            // The row in the hand, drawn over the list where the finger holds it, lifted.
+            if (inHand != null) QueueRow(
+                inHand, current = inHand.key == playingKey, playing = inHand.key == playingKey && (now.playing || now.loading), played = false, stepBack = 1f, lifted = true,
+                modifier = Modifier.offset { IntOffset(0, drag.top.roundToInt()) }.zIndex(1f),
+            )
         }
         // The queue's own buttons, as pills along its foot: empty it, or keep it as a playlist (its name is asked for).
         Row(modifier = Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
             if (menus != null) QueuePill("Save as playlist", Icons.AutoMirrored.Filled.PlaylistAdd, "Save the queue as a playlist", "queue-save") { menus.saveQueue(latest.entries.map { it.track }) }
             QueuePill("Clear", Icons.Filled.Close, "Clear the queue", "queue-clear", onClick = hands.clear)
         }
+    }
+}
+
+/**
+ * A row of the queue: a rounded card with air around it, as the reference draws its queues;
+ * the one that plays is filled with the colour from end to end. [handle]: what the handle
+ * does (the list's rows; the row drawn in the hand has none, nor anything to press).
+ * [hidden]: it is in the hand, drawn over the list, and its place says nothing.
+ */
+@Composable
+private fun QueueRow(
+    e: QueueEntry, current: Boolean, playing: Boolean, played: Boolean, stepBack: Float, modifier: Modifier = Modifier,
+    lifted: Boolean = false, hidden: Boolean = false, handle: Modifier? = null, more: (() -> Unit)? = null, onClick: (() -> Unit)? = null,
+) {
+    val look = LocalMusicLook.current
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        modifier = modifier.fillMaxWidth().height(QueueRowHeight).padding(start = 8.dp, end = 8.dp, bottom = QueueRowGap)
+            .shadow(if (lifted) 12.dp else 0.dp, shape)
+            .clip(shape)
+            .then(if (current) Modifier.background(Brush.linearGradient(0.6f to look.fill, 1f to look.fillEnd)) else Modifier.background(look.card))
+            // What was played already steps back; what plays and what is to come do not.
+            .graphicsLayer { alpha = stepBack }
+            .semantics { listOfNotNull("Carried".takeIf { lifted }, "Played".takeIf { played }).joinToString(", ").takeIf { it.isNotEmpty() }?.let { stateDescription = it } }
+            .testTag(if (lifted) "queue-carried" else "queue-row"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val tint = if (current) look.onFill.copy(alpha = 0.8f) else look.soft
+        Box(
+            modifier = Modifier.size(44.dp).then(if (handle != null) Modifier.semantics { contentDescription = "Move " + e.track.title }.testTag("queue-handle").then(handle) else Modifier),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Filled.DragHandle, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp)) }
+        // In the hand, its place keeps only its handle (which holds the finger): the song is drawn over the list.
+        if (hidden) Spacer(Modifier.weight(1f))
+        else TrackCard(e.track, modifier = Modifier.weight(1f), current = current, playing = playing, heart = false, plain = true, onHold = more, onClick = onClick)
+        Box(
+            modifier = Modifier.size(44.dp).clip(CircleShape)
+                .then(if (more != null && !hidden) Modifier.clickable(role = Role.Button, onClick = more).semantics { contentDescription = "More for " + e.track.title }.testTag("queue-more") else Modifier),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Filled.MoreVert, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp)) }
     }
 }
 
