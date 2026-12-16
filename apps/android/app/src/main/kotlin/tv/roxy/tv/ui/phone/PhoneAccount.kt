@@ -139,6 +139,10 @@ fun PhoneAccount(bottomInset: Dp, onOpenDownloads: () -> Unit = {}, onLinkTv: ()
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().padding(bottom = bottomInset + 24.dp)) {
         TabHeader("Account", cast = false)
 
+        // An update waiting (the Account tab's dot says so): first on the page.
+        val update by app.updates.state.collectAsStateWithLifecycle()
+        UpdateCard(update, onInstall = { app.updates.install() }, onDismiss = { app.updates.dismiss() }, modifier = Modifier.padding(start = PhonePad, end = PhonePad, bottom = 12.dp))
+
         // Profile header card: avatar, profile name, the login and server underneath.
         Row(
             modifier = Modifier.padding(horizontal = PhonePad).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(RoxyColors.surface).clickable { editingProfile = true }.padding(16.dp),

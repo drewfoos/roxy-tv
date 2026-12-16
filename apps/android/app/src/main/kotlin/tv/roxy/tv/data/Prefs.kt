@@ -206,6 +206,10 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
     val dismissedUpdate: StateFlow<Int> get() = _dismissedUpdate
     private val _dismissedUpdate: MutableStateFlow<Int>
 
+    /** versionCode of the app update the phone last said was there in passing (its toast is said once a build). */
+    val toldUpdate: StateFlow<Int> get() = _toldUpdate
+    private val _toldUpdate: MutableStateFlow<Int>
+
     /**
      * The side of the app last used (ui/phone/Sides.kt: "video", "music"): the app opens on
      * it. The device's, not a profile's.
@@ -286,6 +290,11 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         write { it[KEY_DISMISSED_UPDATE] = code }
     }
 
+    suspend fun setToldUpdate(code: Int) {
+        _toldUpdate.value = code
+        write { it[KEY_TOLD_UPDATE] = code }
+    }
+
     init {
         // The preferences file is tiny; reading it once at startup keeps every later read synchronous.
         val seed = runBlocking { ds.data.first() }
@@ -294,6 +303,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         _downloadsWifiOnly = MutableStateFlow(seed[KEY_DL_WIFI] ?: true)
         _cachedProfiles = MutableStateFlow(seed[KEY_PROFILES_CACHE])
         _dismissedUpdate = MutableStateFlow(seed[KEY_DISMISSED_UPDATE] ?: 0)
+        _toldUpdate = MutableStateFlow(seed[KEY_TOLD_UPDATE] ?: 0)
         _side = MutableStateFlow(seed[KEY_SIDE] ?: "video")
         _hasMusic = MutableStateFlow(seed[KEY_HAS_MUSIC] ?: false)
         _musicLevelling = MutableStateFlow(seed[KEY_MUSIC_LEVELLING] ?: true)
@@ -306,6 +316,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
                 _downloadsWifiOnly.value = p[KEY_DL_WIFI] ?: true
                 _cachedProfiles.value = p[KEY_PROFILES_CACHE]
                 _dismissedUpdate.value = p[KEY_DISMISSED_UPDATE] ?: 0
+                _toldUpdate.value = p[KEY_TOLD_UPDATE] ?: 0
                 _side.value = p[KEY_SIDE] ?: "video"
                 _hasMusic.value = p[KEY_HAS_MUSIC] ?: false
                 _musicLevelling.value = p[KEY_MUSIC_LEVELLING] ?: true
@@ -595,6 +606,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         val KEY_DL_WIFI = booleanPreferencesKey("downloads_wifi_only")
         val KEY_PROFILES_CACHE = stringPreferencesKey("profiles_cache")
         val KEY_DISMISSED_UPDATE = intPreferencesKey("dismissed_update")
+        val KEY_TOLD_UPDATE = intPreferencesKey("told_update")
         val KEY_SIDE = stringPreferencesKey("app_side")
         val KEY_HAS_MUSIC = booleanPreferencesKey("server_has_music")
         val KEY_MUSIC_LEVELLING = booleanPreferencesKey("music_levelling")

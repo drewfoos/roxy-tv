@@ -145,7 +145,7 @@ class Updates(private val context: Context, private val api: RoxyApi, private va
         }
     }
 
-    /** Hide the bar for this build until a newer one appears. */
+    /** Put the Account page's card and its tab's dot away for this build, until a newer one appears. */
     fun dismiss() {
         val u = (_state.value as? UpdateState.Available)?.update ?: (_state.value as? UpdateState.Failed)?.update ?: return
         scope.launch { prefs.setDismissedUpdate(u.versionCode) }

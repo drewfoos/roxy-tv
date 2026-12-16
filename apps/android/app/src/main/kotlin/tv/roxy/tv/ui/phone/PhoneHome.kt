@@ -310,6 +310,7 @@ private fun HomeHeader(alpha: Float, onSearch: () -> Unit, modifier: Modifier = 
     ) {
         SideHat(size = 32.dp)
         Spacer(Modifier.weight(1f))
+        OfflineMark()
         CastIcon()
         Spacer(Modifier.size(18.dp))
         Icon(Icons.Filled.Search, contentDescription = "Search", tint = Color.White, modifier = Modifier.size(26.dp).clickable(onClick = onSearch))

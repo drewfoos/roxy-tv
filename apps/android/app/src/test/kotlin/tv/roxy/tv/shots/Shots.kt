@@ -368,7 +368,6 @@ class Shots {
                 androidx.compose.runtime.CompositionLocalProvider(tv.roxy.tv.ui.phone.LocalOfflineNav provides offlineNav) {
                     androidx.compose.foundation.layout.Column(Modifier.fillMaxSize().background(tv.roxy.tv.ui.theme.RoxyColors.background)) {
                         Box(Modifier.fillMaxWidth().weight(1f)) { content() }
-                        tv.roxy.tv.ui.phone.OfflineStrip()
                         // Where the bottom bar sits.
                         Box(Modifier.fillMaxWidth().padding(0.dp).background(Color(0xFF121214)).padding(vertical = 28.dp))
                     }
@@ -377,6 +376,33 @@ class Shots {
         }
         compose.waitForIdle()
         shot(name)
+    }
+
+    // The server away and an update waiting, with no strip at the foot: the cloud in the head, the Account page's card,
+    // the word in passing over the bars, and the dot on the Account tab of both sides' bars.
+    @Test @Config(qualifiers = "w412dp-h915dp-port-xxhdpi")
+    fun phoneNotices() {
+        away(hasNetwork = true)
+        val build = tv.roxy.tv.data.AppUpdate(versionCode = 300, versionName = "0.6.78", notes = "Music on the phone and the TV", size = 48_200_000)
+        val toast = tv.roxy.tv.ui.phone.music.ToastHost().apply { show("Roxy TV 0.6.78 is available", tv.roxy.tv.ui.phone.music.ToastAction("Update") {}) }
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            tv.roxy.tv.ui.theme.RoxyTheme {
+                Box(Modifier.fillMaxSize().background(tv.roxy.tv.ui.theme.RoxyColors.background)) {
+                    androidx.compose.foundation.layout.Column(Modifier.fillMaxSize().padding(top = 30.dp)) {
+                        tv.roxy.tv.ui.phone.TabHeader("Account", cast = false)
+                        tv.roxy.tv.ui.phone.UpdateCard(tv.roxy.tv.data.UpdateState.Available(build), onInstall = {}, onDismiss = {}, modifier = Modifier.padding(horizontal = 16.dp))
+                        Box(Modifier.weight(1f))
+                        tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.MusicBottomBar(tv.roxy.tv.ui.phone.Side.Music.tabs, tv.roxy.tv.ui.phone.Tab.MusicHome, profileName = "Drew", avatarUrl = null, updateDot = true, onSelect = {}) }
+                        Box(Modifier.fillMaxWidth().padding(top = 12.dp))
+                        tv.roxy.tv.ui.phone.BottomBar(current = tv.roxy.tv.ui.phone.Tab.Home, profileName = "Drew", avatarUrl = null, updateDot = true, onSelect = {})
+                    }
+                    tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.ToastLayer(toast, bottomInset = 150.dp) }
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(500)
+        shot("phone-notices")
     }
 
     @Test @Config(qualifiers = "w412dp-h915dp-port-xxhdpi")
