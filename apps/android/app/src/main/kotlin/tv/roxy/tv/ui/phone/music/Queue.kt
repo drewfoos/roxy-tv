@@ -185,9 +185,11 @@ fun QueuePage(queue: PlayQueue, now: NowPlaying, hands: PlayerHands, onClose: ()
                     val more = { queueEntries(e.key, { latest }, hands).let { own -> sheet.show(menus?.song(e.track, own) ?: SheetAsk(e.track.title, e.track.artist, own)) } }
                     QueueRow(
                         e, current = current, playing = current && (now.playing || now.loading), played = played, stepBack = stepBack, hidden = hidden,
-                        // Placed at once while a row is carried (the one change at its end lands every row where it is drawn already); otherwise the rows slide.
-                        modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = if (drag.key != null) null else spring(stiffness = Spring.StiffnessMediumLow, visibilityThreshold = IntOffset.VisibilityThreshold))
-                            .graphicsLayer { translationY = if (stepping) aside else 0f; alpha = if (hidden) 0f else 1f },
+                        // Placed where the list lays them, never slid there by the list itself: the carry slides the rows
+                        // aside on its own, and the one change at its end lands every row where it is drawn already. The
+                        // list's own sliding remembered the carried song's place from before (far down, out of view) and,
+                        // a moment after it was let go at the head, flew it up from there, a gap in its row meanwhile.
+                        modifier = Modifier.graphicsLayer { translationY = if (stepping) aside else 0f; alpha = if (hidden) 0f else 1f },
                         handle = Modifier.pointerInput(e.key) {
                             detectDragGestures(
                                 onDragStart = { drag.start(e.key, latest.entries); haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
