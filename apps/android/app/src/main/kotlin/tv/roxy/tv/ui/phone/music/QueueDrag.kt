@@ -140,10 +140,12 @@ class QueueDrag(private val list: LazyListState) {
      */
     suspend fun drop(queue: () -> PlayQueue, move: (Int, Int) -> Unit) {
         if (!holding) return
+        // Where it lands is decided as it is let go: while it settled, the list near its ends went on scrolling
+        // under it and moved the place it would land, and it was put a row or two from where it was let go.
+        holding = false
         list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == over }?.let { landing ->
             animate(moved, landing.offset - startTop, animationSpec = tween(SETTLE_MS)) { v, _ -> moved = v }
         }
-        holding = false
         val entries = queue().entries
         if (from == over || base !== entries) end() else move(from, over)
     }

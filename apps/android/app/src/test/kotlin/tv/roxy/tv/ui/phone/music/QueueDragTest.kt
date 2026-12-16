@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -81,5 +82,34 @@ class QueueDragTest {
         assertEquals("the list stays where it was", 10 to 20, list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset)
         assertEquals("and the row let go is the one there", 13L, list.layoutInfo.visibleItemsInfo.first().key)
         assertNull("the carry is over", drag.key)
+    }
+
+    // Let go near the list's foot: the list stops scrolling under it at once, and where it lands is where it was let go.
+    @Test fun aRowLetGoNearTheEndsLandsWhereItWasLetGo() {
+        val entries = (1..40).map { QueueEntry(it.toLong(), MusicTrack(id = "s$it", title = "s$it", artist = "")) }
+        val queue = PlayQueue(entries, 0, null, 40)
+        val list = LazyListState(firstVisibleItemIndex = 10)
+        lateinit var drag: QueueDrag
+        lateinit var scope: CoroutineScope
+        compose.setContent {
+            drag = remember { QueueDrag(list) }
+            scope = rememberCoroutineScope()
+            LazyColumn(state = list, modifier = Modifier.height(400.dp)) { items(entries, key = { it.key }) { Box(Modifier.fillMaxWidth().height(50.dp)) } }
+        }
+        val row = with(compose.density) { 50.dp.toPx() }
+        compose.runOnIdle { drag.start(12L, entries) }
+        compose.runOnIdle { drag.drag(6.5f * row) } // into the foot's edge
+        val edge = row
+        compose.runOnIdle { assertTrue("held there, the list would scroll", drag.scrollSpeed(edge, 10f) > 0f) }
+        val landing = drag.over
+        compose.mainClock.autoAdvance = false
+        compose.runOnIdle { scope.launch { drag.drop({ queue }) { _, _ -> } } }
+        compose.mainClock.advanceTimeByFrame()
+        compose.runOnIdle {
+            assertEquals("let go: nothing scrolls under it", 0f, drag.scrollSpeed(edge, 10f))
+            list.dispatchRawDelta(row) // whatever moves the list now
+            assertEquals(false, drag.aim())
+            assertEquals("where it lands is where it was let go", landing, drag.over)
+        }
     }
 }
