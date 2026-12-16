@@ -201,7 +201,9 @@ fun QueuePage(queue: PlayQueue, now: NowPlaying, hands: PlayerHands, onClose: ()
                             }
                         },
                         more = more,
-                        onClick = { if (current) hands.toggle() else latest.entries.indexOfFirst { it.key == e.key }.takeIf { it >= 0 }?.let(hands.jump) },
+                        // The song that plays: back to the player (Drew 2026-12-16: "I dont pause songs from queue ever"; pausing is
+                        // the player's big button, just under the queue). Another: it plays from its start.
+                        onClick = { if (current) onClose() else latest.entries.indexOfFirst { it.key == e.key }.takeIf { it >= 0 }?.let(hands.jump) },
                     )
                 }
             }

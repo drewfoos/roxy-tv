@@ -711,7 +711,8 @@ fun TvNowPlaying(now: NowPlaying, queue: PlayQueue, note: String?, hands: TvMusi
                         e.track, place = i + 1, playing = i == now.index,
                         // By the entry, in the queue as it is when it is pressed or chosen (as the phone's queue does): a
                         // menu left open while the queue changed went by the queue it was drawn with and acted on another song.
-                        onClick = { latestQueue.let { q -> q.entries.indexOfFirst { it.key == e.key }.takeIf { it >= 0 }?.let { at -> if (at == q.index) hands.player.toggle() else hands.player.jump(at) } } },
+                        // The song that plays: back to the player's buttons, on Play/Pause (as the phone's queue goes back to its player); another: it plays.
+                        onClick = { latestQueue.let { q -> q.entries.indexOfFirst { it.key == e.key }.takeIf { it >= 0 }?.let { at -> if (at == q.index) runCatching { memory.requester("toggle").requestFocus() } else hands.player.jump(at) } } },
                         onLongClick = { hands.menus?.let { m -> hands.sheet.show(m.song(e.track, extra = queueEntries(e.key, { latestQueue }, hands.player))) } },
                         modifier = Modifier.focusKey(memory, "queue/$i").onFocusChanged { if (it.isFocused) lastRow[0] = i }.focusProperties { left = memory.requester("lyrics") },
                     )
