@@ -234,24 +234,24 @@ private fun MusicHomeRows(
         // Mixes, as the reference's Home begins: large cards. Each is a radio the server makes from an artist the
         // profile plays most (songs that go with theirs), started by a press; it is not a list kept anywhere.
         if ("mixes" !in hidden && menus != null && d.topArtists.isNotEmpty()) item(key = "mixes") {
-            CardRow("Mixes", Icons.Outlined.AutoAwesome, tag = "music-mixes") {
+            CardRow("Mixes", Icons.Outlined.AutoAwesome, tag = "music-mixes", keys = d.topArtists.take(MIXES).map { it.id }) {
                 items(d.topArtists.take(MIXES), key = { "mix" + it.id }) { a -> MixCard(a.name + " mix", "Songs that go with " + a.name, a.art) { menus.radio(RadioOf("artist", a.id)) } }
             }
         }
         if ("quick" !in hidden && quick.isNotEmpty()) item(key = "quick") {
-            CardRow("Jump back in", Icons.Outlined.History, tag = "music-quick", onSeeAll = all(MusicPlace.History)) {
+            CardRow("Jump back in", Icons.Outlined.History, tag = "music-quick", onSeeAll = all(MusicPlace.History), keys = quick.map { it.id }) {
                 // How long ago it was heard is a mark in its cover's corner, as the reference's "Recent listens" has.
                 itemsIndexed(quick, key = { _, t -> t.id }) { i, t -> SongCard(t, mark = ago(t.lastPlayedAt, nowMs), playing = now.track?.id == t.id, onClick = { play(quick, i) }) }
             }
         }
         if ("most" !in hidden && most.isNotEmpty()) item(key = "most") {
-            CardRow("Most played", Icons.AutoMirrored.Outlined.TrendingUp, tag = "music-most", onSeeAll = all(MusicPlace.MostPlayed)) {
+            CardRow("Most played", Icons.AutoMirrored.Outlined.TrendingUp, tag = "music-most", onSeeAll = all(MusicPlace.MostPlayed), keys = most.map { it.id }) {
                 // Its place among them is a mark in the cover's corner.
                 itemsIndexed(most, key = { _, t -> "m" + t.id }) { i, t -> SongCard(t, mark = (i + 1).toString(), playing = now.track?.id == t.id, onClick = { play(most, i) }) }
             }
         }
         if ("added" !in hidden && d.home.recentlyAdded.isNotEmpty()) item(key = "added") {
-            CardRow("Recently added", Icons.Outlined.LibraryAdd, onSeeAll = all(MusicPlace.Added)) {
+            CardRow("Recently added", Icons.Outlined.LibraryAdd, onSeeAll = all(MusicPlace.Added), keys = d.home.recentlyAdded.map { it.album?.id ?: it.track?.id.orEmpty() }) {
                 items(d.home.recentlyAdded, key = { it.album?.id?.let { id -> "a$id" } ?: "t" + it.track?.id }) { e ->
                     val album = e.album
                     val track = e.track
@@ -262,19 +262,19 @@ private fun MusicHomeRows(
             }
         }
         if ("explore" !in hidden && d.explore.isNotEmpty()) item(key = "explore") {
-            CardRow("Explore your albums", Icons.Outlined.Album, onSeeAll = all(MusicPlace.Albums)) {
+            CardRow("Explore your albums", Icons.Outlined.Album, onSeeAll = all(MusicPlace.Albums), keys = d.explore.map { it.id }) {
                 items(d.explore, key = { it.id }) { AlbumTile(it, AlbumCardWidth, onOpenAlbum) }
             }
         }
         if ("artists" !in hidden && d.topArtists.isNotEmpty()) item(key = "artists") {
-            CardRow("Top artists", Icons.Outlined.Person, onSeeAll = all(MusicPlace.Artists)) {
+            CardRow("Top artists", Icons.Outlined.Person, onSeeAll = all(MusicPlace.Artists), keys = d.topArtists.map { it.id }) {
                 items(d.topArtists, key = { it.id }) { a ->
                     SquareTile(a.name, plural(a.trackCount, "song"), ArtistCardWidth, round = true, onClick = { onOpenArtist(a) }) { Cover(a.art, a.name, it, shape = CircleShape) }
                 }
             }
         }
         if ("playlists" !in hidden && d.playlists.isNotEmpty()) item(key = "playlists") {
-            CardRow("Your playlists", Icons.AutoMirrored.Outlined.QueueMusic, onSeeAll = all(MusicPlace.Playlists)) {
+            CardRow("Your playlists", Icons.AutoMirrored.Outlined.QueueMusic, onSeeAll = all(MusicPlace.Playlists), keys = d.playlists.map { it.id }) {
                 items(d.playlists, key = { it.id }) { p ->
                     SquareTile(p.name, plural(p.trackCount, "song"), AlbumCardWidth, onClick = { onOpenPlaylist(p) }) { Collage(p.art, p.name, it) }
                 }
@@ -344,10 +344,18 @@ val MixCardWidth = 172.dp
 
 /** A section of Home: its head, and its cards in a row that scrolls sideways. */
 @Composable
-private fun CardRow(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, tag: String? = null, onSeeAll: (() -> Unit)? = null, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
+private fun CardRow(
+    title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, tag: String? = null, onSeeAll: (() -> Unit)? = null,
+    /** Its cards' keys, in order: a row at its start stays there when they change (tv.roxy.tv.ui.phone.KeepsItsStart). */
+    keys: List<Any>,
+    content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
+) {
     Column(modifier = Modifier.fillMaxWidth().padding(top = 14.dp)) {
         RowHead(title, icon, onSeeAll = onSeeAll)
+        val state = androidx.compose.foundation.lazy.rememberLazyListState()
+        tv.roxy.tv.ui.phone.KeepsItsStart(state, keys)
         LazyRow(
+            state = state,
             modifier = if (tag != null) Modifier.testTag(tag) else Modifier,
             contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), content = content,
         )

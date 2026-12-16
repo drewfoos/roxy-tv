@@ -212,6 +212,7 @@ fun ContinueRow(
         Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.padding(start = PhonePad, bottom = 10.dp))
         // Snaps card to card, so a swipe never leaves one half off the screen.
         val state = rememberLazyListState()
+        KeepsItsStart(state, items.map { it.id })
         LazyRow(state = state, flingBehavior = rememberSnapFlingBehavior(state), contentPadding = PaddingValues(horizontal = PhonePad), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items(items, key = { it.id }) { item -> ContinueCard(item, api, width = cardWidth, image = image, menu = menu, onClick = { onClick(item) }) }
         }
@@ -346,7 +347,9 @@ fun PhoneRow(title: String, items: List<Item>, api: RoxyApi, onClick: (Item) -> 
     val cardWidth = ((screen - PhonePad - 10.dp * 2) / 2.5f)
     Column(modifier = modifier.fillMaxWidth()) {
         Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.padding(start = PhonePad, bottom = 10.dp))
-        LazyRow(contentPadding = PaddingValues(horizontal = PhonePad), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        val state = rememberLazyListState()
+        KeepsItsStart(state, items.map { it.id })
+        LazyRow(state = state, contentPadding = PaddingValues(horizontal = PhonePad), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items(items, key = { it.id }) { item ->
                 if (item.isEpisode) ThumbTile(item, api, width = cardWidth, onClick = { onClick(item) })
                 else TitleCard(item, api, width = cardWidth, onClick = { onClick(item) })
@@ -533,6 +536,26 @@ fun TabHeader(
  * it (Drew 2026-12-16: Home pressed on the music's Library started the song under the bar).
  */
 fun Modifier.takesTouches(): Modifier = pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+
+/**
+ * A row that scrolls sideways and stood at its start stays at its start when its cards
+ * change ([keys]: theirs, in order): a card that comes first (a title just watched, a song
+ * just heard) is seen. A lazy row keeps the card it showed first in view, and the new one
+ * waited out of view at the left (2026-12-16). A row scrolled along stays where it was.
+ */
+@Composable
+fun KeepsItsStart(state: androidx.compose.foundation.lazy.LazyListState, keys: List<Any>) {
+    // Whether it stood at its start is written down as it moves: by the time the new cards are drawn the row has
+    // already gone after the card it showed first, so it cannot be asked then.
+    val atStart = remember { booleanArrayOf(true) }
+    LaunchedEffect(state) { androidx.compose.runtime.snapshotFlow { state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset == 0 }.collect { atStart[0] = it } }
+    val seen = remember { arrayOf<List<Any>?>(null) }
+    androidx.compose.runtime.SideEffect {
+        val before = seen[0]
+        seen[0] = keys
+        if (before != null && before != keys && atStart[0]) state.requestScrollToItem(0)
+    }
+}
 
 /** Small translucent pill over a card ("Dub | Sub"). */
 @Composable
