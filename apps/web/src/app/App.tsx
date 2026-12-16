@@ -25,6 +25,7 @@ const AccountSection = lazyPage(() => import("../pages/account/AccountLayout"), 
 const Discover = lazyPage(() => import("../pages/Discover"), (m) => m.Discover);
 const DiscoverTitle = lazyPage(() => import("../pages/DiscoverTitle"), (m) => m.DiscoverTitle);
 const Legal = lazyPage(() => import("../pages/Legal"), (m) => m.Legal);
+const MusicWrapped = lazyPage(() => import("../pages/MusicWrapped"), (m) => m.MusicWrapped);
 const LinkEnter = lazyPage(() => import("../pages/LinkTv"), (m) => m.LinkEnter);
 const LinkTv = lazyPage(() => import("../pages/LinkTv"), (m) => m.LinkTv);
 const Music = lazyPage(() => import("../pages/Music"), (m) => m.Music);
@@ -125,6 +126,7 @@ export default function App() {
         <Route path="/music/album/:id" element={<MusicAlbum />} />
         <Route path="/music/playlist/:id" element={<MusicPlaylist />} />
         <Route path="/music/song/:id" element={<MusicSong />} />
+        <Route path="/music/wrapped" element={<MusicWrapped />} />
         <Route path="/legal/:doc" element={<Legal />} />
         <Route path="/link" element={<LinkEnter />} />
         <Route path="/link/:code" element={<LinkTv />} />

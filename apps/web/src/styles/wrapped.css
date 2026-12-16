@@ -1,0 +1,69 @@
+/* Roxy Wrapped (pages/MusicWrapped.tsx): a year in music as a story. On a phone it fills the
+   screen; on a wide one it is a tall card in the middle of the page, as the services show
+   theirs. Every slide is a bold pair of colours with white words. */
+.wr { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: #050505; }
+.wr__frame { position: relative; width: min(100vw, calc(100vh * 9 / 16)); height: min(100vh, 920px); max-height: 100dvh; overflow: hidden; }
+@media (min-width: 700px) { .wr__frame { width: min(480px, calc((100vh - 48px) * 9 / 16)); height: min(860px, calc(100vh - 48px)); border-radius: 22px; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6); } }
+.wr__wait { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; background: linear-gradient(#4a1d96, #120420); padding: 24px; }
+.wr__close { position: absolute; top: 18px; right: 10px; z-index: 3; width: 44px; height: 44px; border: 0; border-radius: 50%; background: transparent; color: #fff; font-size: 30px; line-height: 1; cursor: pointer; }
+.wr__close:hover, .wr__close:focus-visible { background: rgba(255, 255, 255, 0.16); outline: none; }
+.wr__slide { position: absolute; inset: 0; display: flex; flex-direction: column; padding: 64px 26px 32px; color: #fff; background: linear-gradient(var(--wr-top), var(--wr-bottom)); cursor: pointer; user-select: none; overflow-y: auto; }
+.wr__bars { position: absolute; top: 10px; left: 12px; right: 12px; display: flex; gap: 4px; }
+.wr__bar { flex: 1; height: 3px; border-radius: 3px; background: rgba(255, 255, 255, 0.3); transition: background-color 200ms; }
+.wr__bar--on { background: rgba(255, 255, 255, 0.95); }
+.wr__body { margin: auto 0; display: flex; flex-direction: column; animation: wr-in 380ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+@keyframes wr-in { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .wr__body { animation: none; } }
+.wr__kicker { margin: 18px 0 6px; font-size: 13px; font-weight: 700; letter-spacing: 1.5px; text-transform: uppercase; color: rgba(255, 255, 255, 0.8); }
+.wr__body > .wr__kicker:first-child { margin-top: 0; }
+.wr__big { margin: 0; font-size: 34px; line-height: 1.12; font-weight: 900; overflow-wrap: anywhere; }
+.wr__big--xl { font-size: 40px; }
+.wr__big--m { font-size: 28px; }
+.wr__line { margin: 6px 0 0; font-size: 16px; line-height: 22px; color: rgba(255, 255, 255, 0.85); }
+.wr__line--soft { margin-top: 32px; color: rgba(255, 255, 255, 0.6); }
+.wr__count { display: block; margin-top: 26px; font-size: 64px; line-height: 1; font-weight: 900; font-variant-numeric: tabular-nums; }
+.wr__countLine { margin: 4px 0 0; display: flex; align-items: baseline; gap: 8px; }
+.wr__countLine .wr__count { margin-top: 0; font-size: 56px; }
+.wr__countLine span:last-child { font-size: 24px; font-weight: 700; }
+.wr__years { margin-top: 26px; display: flex; flex-wrap: wrap; gap: 8px; }
+.wr__year { border: 0; border-radius: 999px; padding: 8px 16px; font: inherit; font-size: 15px; font-weight: 600; color: #fff; background: rgba(255, 255, 255, 0.2); cursor: pointer; }
+.wr__year:hover { background: rgba(255, 255, 255, 0.3); }
+.wr__year--on, .wr__year--on:hover { color: #000; background: #fff; }
+.wr__hero { margin: 20px 0; display: flex; justify-content: center; }
+.wr__cover { display: block; flex: none; border-radius: 10px; object-fit: cover; background: rgba(0, 0, 0, 0.25); }
+.wr__cover--round { border-radius: 50%; }
+.wr__cover--none { display: grid; place-items: center; color: rgba(255, 255, 255, 0.6); font-size: 28px; }
+.wr__list { list-style: none; margin: 14px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.wr__rank { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.wr__rank--small { gap: 10px; }
+.wr__n { width: 26px; flex: none; font-size: 22px; font-weight: 900; }
+.wr__rank--small .wr__n { font-size: 18px; }
+.wr__rankText { display: flex; flex-direction: column; min-width: 0; }
+.wr__rankText b { font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wr__rank--small .wr__rankText b { font-size: 15px; }
+.wr__rankText small { font-size: 13px; color: rgba(255, 255, 255, 0.75); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wr__play { margin-top: 18px; align-self: flex-start; border: 0; border-radius: 999px; padding: 11px 22px; font: inherit; font-size: 16px; font-weight: 700; color: #000; background: #fff; cursor: pointer; }
+.wr__play:hover { transform: scale(1.03); }
+.wr__genres { margin-top: 20px; display: flex; flex-direction: column; gap: 10px; }
+.wr__genres span { font-size: 15px; font-weight: 600; }
+.wr__genres i { display: block; margin-top: 4px; height: 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.85); }
+.wr__months { margin: 18px 0 14px; height: 150px; display: flex; gap: 6px; }
+.wr__month { flex: 1; display: flex; flex-direction: column; align-items: center; }
+.wr__monthBar { flex: 1; width: 100%; display: flex; align-items: flex-end; }
+.wr__monthBar i { width: 100%; border-radius: 4px 4px 0 0; background: rgba(255, 255, 255, 0.45); }
+.wr__month--on .wr__monthBar i { background: #fff; }
+.wr__month small { margin-top: 4px; font-size: 11px; color: rgba(255, 255, 255, 0.8); }
+.wr__summary { padding: 20px; border-radius: 20px; background: rgba(0, 0, 0, 0.35); cursor: default; }
+.wr__sumTop { margin-top: 10px; display: flex; align-items: center; gap: 14px; }
+.wr__sumTop div, .wr__sumCols > div { display: flex; flex-direction: column; min-width: 0; }
+.wr__summary small { font-size: 14px; color: rgba(255, 255, 255, 0.7); }
+.wr__summary b { font-size: 22px; font-weight: 900; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wr__sumCols { margin-top: 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.wr__sumCols ol { margin: 4px 0 0; padding-left: 18px; font-size: 14px; font-weight: 600; }
+.wr__sumCols li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wr__mute { position: absolute; top: 18px; right: 56px; z-index: 3; width: 44px; height: 44px; border: 0; border-radius: 50%; background: transparent; font-size: 20px; cursor: pointer; }
+.wr__mute:hover, .wr__mute:focus-visible { background: rgba(255, 255, 255, 0.16); outline: none; }
+.wr__share { margin-top: 18px; display: flex; flex-wrap: wrap; gap: 10px; }
+.wr__share .wr__play { margin-top: 0; }
+.wr__play--ghost { color: #fff; background: rgba(255, 255, 255, 0.2); }
+.wr__play[disabled] { opacity: 0.6; cursor: default; }

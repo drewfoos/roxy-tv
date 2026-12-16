@@ -719,3 +719,9 @@ html.music-now body { padding-right: var(--music-sbw, 0px); }
   .mpage__main { padding-top: 40px; padding-bottom: 40px; }
   .mpage__main .mempty { padding-left: 0; padding-right: 0; }
 }
+/* The way to Roxy Wrapped (pages/MusicWrapped.tsx), at the head of Music's Home. */
+.wr-card { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 22px; border-radius: 16px; color: #fff; text-decoration: none; background: linear-gradient(90deg, #4a1d96, #e0457b); }
+.wr-card:hover { filter: brightness(1.08); }
+.wr-card small { display: block; font-size: 12px; font-weight: 700; letter-spacing: 1.5px; color: rgba(255, 255, 255, 0.8); }
+.wr-card b { font-size: 22px; font-weight: 900; }
+.wr-card span:last-child { font-size: 28px; }

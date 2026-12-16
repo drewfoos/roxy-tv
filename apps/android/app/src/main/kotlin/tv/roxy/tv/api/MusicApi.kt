@@ -623,7 +623,7 @@ data class Wrapped(
 )
 
 @Serializable
-data class WrappedArtist(val name: String = "", val id: String? = null, val art: String? = null, val plays: Int = 0, val minutes: Int = 0)
+data class WrappedArtist(val name: String = "", val id: String? = null, val art: String? = null, val plays: Int = 0, val minutes: Int = 0, /** Their song of the library played most that year. */ val song: String? = null)
 
 @Serializable
 data class WrappedSong(val title: String = "", val artist: String = "", val id: String? = null, val art: String? = null, val plays: Int = 0, val minutes: Int = 0)

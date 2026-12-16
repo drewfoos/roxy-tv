@@ -21,7 +21,9 @@ func TestAYearInMusic(t *testing.T) {
 		id[tr.Title] = tr.ID
 	}
 	chicago, _ := time.LoadLocation("America/Chicago")
-	at := func(month time.Month, day, hour int) time.Time { return time.Date(2025, month, day, hour, 0, 0, 0, chicago) }
+	at := func(month time.Month, day, hour int) time.Time {
+		return time.Date(2025, month, day, hour, 0, 0, 0, chicago)
+	}
 	listen := func(title string, when time.Time) {
 		t.Helper()
 		if _, err := l.st.RecordMusicPlay(l.ctx, l.scope, id[title], when, when.UnixMilli()); err != nil {
@@ -71,6 +73,14 @@ func TestAYearInMusic(t *testing.T) {
 	if len(w.TopArtists) != 3 || w.TopArtists[0].Name != "Alpha" || w.TopArtists[0].Plays != 8 || w.TopArtists[0].ID == "" {
 		t.Errorf("top artists: %+v", w.TopArtists)
 	}
+	if w.TopArtists[0].Song != id["One"] {
+		t.Errorf("Alpha's song played most: %q, want One's", w.TopArtists[0].Song)
+	}
+	for _, a := range w.TopArtists {
+		if a.Name == "Gamma" && a.Song != "" {
+			t.Errorf("an artist the library does not have has a song of it: %+v", a)
+		}
+	}
 	if w.TopSongs[0].Title != "One" || w.TopSongs[0].Plays != 5 || w.TopSongs[0].ID == "" {
 		t.Errorf("top songs: %+v", w.TopSongs)
 	}
@@ -106,5 +116,14 @@ func TestAYearInMusic(t *testing.T) {
 	none, err := l.svc.WrappedYear(l.ctx, l.scope, 2019, chicago)
 	if err != nil || none.Listens != 0 || none.TopArtists == nil || none.TopSongs == nil || none.Streak != nil {
 		t.Errorf("an empty year: %+v, %v", none, err)
+	}
+
+	// Asked for no year in a year with nothing yet, the story is the last year with listens.
+	was := wrappedNow
+	wrappedNow = func() time.Time { return time.Date(2027, 1, 2, 12, 0, 0, 0, chicago) }
+	defer func() { wrappedNow = was }()
+	latest, err := l.svc.WrappedYear(l.ctx, l.scope, 0, chicago)
+	if err != nil || latest.Year != 2026 {
+		t.Errorf("no year asked for, early in 2027: %d, %v (want 2026, the last with listens)", latest.Year, err)
 	}
 }
