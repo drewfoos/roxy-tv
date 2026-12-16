@@ -75,4 +75,34 @@ class CoverColourTest {
         assertEquals("#232323", hex(CoverColour.blend(0xFF335599.toInt(), 0f, 0xFF232323.toInt())))
         assertEquals("#335599", hex(CoverColour.blend(0xFF335599.toInt(), 1f, 0xFF232323.toInt())))
     }
+
+    // ---- what the player's background reads of a cover
+
+    private val black = 0xFF000000.toInt()
+    private val white = 0xFFFFFFFF.toInt()
+
+    @Test fun theLightestPatchIsTheLightestWithinWhereItLooks() {
+        val px = IntArray(64) { black }
+        for (y in 2..3) for (x in 4..5) px[y * 8 + x] = white
+        assertEquals("the white patch (row 1, column 2)", white, CoverColour.lightest(px, 8, 0 until 4, 0 until 4))
+        assertEquals("not looked for below it", black, CoverColour.lightest(px, 8, 2 until 4, 0 until 4))
+        assertEquals("nor to its left", black, CoverColour.lightest(px, 8, 0 until 4, 0 until 2))
+        // A patch is its pixels' mean: one white pixel of four is a dark grey.
+        val one = IntArray(64) { black }.also { it[0] = white }
+        assertEquals(0xFF3F3F3F.toInt(), CoverColour.lightest(one, 8, 0 until 1, 0 until 1))
+    }
+
+    @Test fun aCoversOwnVividColoursAreTakenMostFirstApartInHue() {
+        val red = 0xFFE02020.toInt()
+        val nearRed = 0xFFE04020.toInt()
+        val blue = 0xFF2040E0.toInt()
+        val grey = 0xFF808080.toInt()
+        val px = IntArray(100) { i -> when { i < 50 -> red; i < 60 -> nearRed; i < 85 -> blue; else -> grey } }
+        val vivid = CoverColour.vivid(px)
+        assertEquals("red, then blue: the near red is too near, the grey no colour", listOf(red, blue), vivid)
+        assertTrue("a picture of greys has none", CoverColour.vivid(IntArray(16) { if (it % 2 == 0) grey else white }).isEmpty())
+        assertTrue("nor one nearly black", CoverColour.vivid(IntArray(16) { 0xFF200000.toInt() }).isEmpty())
+        val many = IntArray(120) { i -> listOf(0xFFE02020, 0xFF20E020, 0xFF2020E0, 0xFFE0E020, 0xFFE020E0)[i / 24].toInt() }
+        assertEquals("three at most", 3, CoverColour.vivid(many).size)
+    }
 }

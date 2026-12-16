@@ -43,6 +43,7 @@ import tv.roxy.tv.ui.phone.music.MusicHomeBody
 import tv.roxy.tv.ui.phone.music.MusicHomeData
 import tv.roxy.tv.ui.phone.music.MusicHomeState
 import java.io.File
+import androidx.compose.ui.graphics.asImageBitmap
 
 /**
  * The music side drawn without a device: ROXY_SHOTS=1 ./gradlew :app:testDebugUnitTest
@@ -174,7 +175,29 @@ class MusicShots {
 
     /** The open player over its cover, blurred and dimmed (a painted stand-in for the cover: no picture loads here). */
     @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
-    fun nowPlayingOverItsCover() = nowPlayingWith(tv.roxy.tv.ui.phone.music.BackdropChoice("cover", moves = false) { _ -> paintedCover() }, "music-now-cover")
+    fun nowPlayingOverItsCover() = nowPlayingWith(tv.roxy.tv.ui.phone.music.BackdropChoice("cover", moves = false, picture = { _ -> paintedCover() }, light = tv.roxy.tv.ui.phone.music.CoverLight(top = 0xFFE08A4E.toInt(), low = 0xFF1C3550.toInt())), "music-now-cover")
+
+    /**
+     * The player over real covers, both backgrounds: local files named in ROXY_SHOT_COVERS
+     * (paths, comma between), read as the app reads a cover (its colour, its light, its
+     * vivid colours). Nothing is drawn without it: the covers are not in the repo.
+     */
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun nowPlayingOverRealCovers() {
+        val paths = System.getenv("ROXY_SHOT_COVERS")?.split(',')?.filter { it.isNotBlank() }.orEmpty()
+        org.junit.Assume.assumeTrue("no covers named", paths.isNotEmpty())
+        val kind = System.getenv("ROXY_SHOT_KIND") ?: "cover"
+        val path = paths[(System.getenv("ROXY_SHOT_INDEX") ?: "0").toInt()]
+        val bytes = File(path).readBytes()
+        val bitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size).asImageBitmap()
+        val small = tv.roxy.tv.ui.phone.music.pixelsOf(bytes)!!
+        val seed = Color(tv.roxy.tv.music.CoverColour.mix(small)!!)
+        val light = tv.roxy.tv.ui.phone.music.CoverLight.of(small, 32)
+        val choice = tv.roxy.tv.ui.phone.music.BackdropChoice(kind, moves = false, picture = { _ ->
+            androidx.compose.foundation.Image(bitmap, null, modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        }, light = light)
+        nowPlayingWith(choice, "music-real-$kind-${File(path).nameWithoutExtension}", advance = 9_000, seed = seed)
+    }
 
     /** The open player over its cover's colours, drifting. */
     @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
@@ -190,14 +213,14 @@ class MusicShots {
         }
     }
 
-    private fun nowPlayingWith(backdrop: tv.roxy.tv.ui.phone.music.BackdropChoice, name: String, advance: Long = 1500) {
+    private fun nowPlayingWith(backdrop: tv.roxy.tv.ui.phone.music.BackdropChoice, name: String, advance: Long = 1500, seed: Color = warm) {
         val song = track(1, "Blue Hour", "Mara Voss").copy(album = "Tidelands", lyrics = "synced", art = "abc123")
         val hands = tv.roxy.tv.ui.phone.music.PlayerHands(position = { 65_000 }, duration = { 187_000 })
         compose.mainClock.autoAdvance = false
         compose.setContent {
             PhoneTheme {
                 CompositionLocalProvider(tv.roxy.tv.ui.phone.music.LocalHearts provides tv.roxy.tv.music.Hearts(kotlinx.coroutines.MainScope()) { _, _, _ -> }, tv.roxy.tv.ui.phone.music.LocalBackdrop provides backdrop) {
-                    MusicColors(seed = warm) {
+                    MusicColors(seed = seed) {
                         tv.roxy.tv.ui.phone.music.NowPlayingPage(tv.roxy.tv.music.NowPlaying(track = song, playing = true, index = 2, count = 9, shuffled = true), hands, note = null, queue = tv.roxy.tv.music.PlayQueue(), lyrics = { tv.roxy.tv.api.Lyrics() }, playback = emptyList(), wave = { List(400) { i -> (60 + 150 * kotlin.math.abs(kotlin.math.sin(i / 23.0)) * (0.55 + 0.45 * kotlin.math.sin(i / 3.1))).toInt().coerceIn(8, 255) } }, onClose = {})
                     }
                 }

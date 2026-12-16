@@ -31,6 +31,20 @@ class MeshTest {
         }
     }
 
+    @Test fun aCoverOfSeveralColoursDriftsInSeveral() {
+        val seed = 0xFF6A3AC8.toInt()
+        val pink = 0xFFE020A0.toInt()
+        val cyan = 0xFF20C0E0.toInt()
+        val plain = Mesh.palette(seed)
+        val mixed = Mesh.palette(seed, listOf(pink, cyan))
+        assertEquals("the first is the cover's colour itself", plain[0], mixed[0])
+        assertEquals("the fourth has nothing to mix with", plain[3], mixed[3])
+        assertTrue("the second leans to the pink", hueApart(hsl(mixed[1])[0], hsl(pink)[0]).let { abs(it) } < abs(hueApart(hsl(plain[1])[0], hsl(pink)[0])))
+        assertTrue("the third to the cyan", abs(hueApart(hsl(mixed[2])[0], hsl(cyan)[0])) < abs(hueApart(hsl(plain[2])[0], hsl(cyan)[0])))
+        for (c in mixed) assertTrue("still soft: ${hsl(c)[2]}", hsl(c)[2] in 0.34f..0.69f)
+        assertTrue("a white cover's own colours do not make it white", Mesh.palette(seed, listOf(0xFFFFFFFF.toInt(), 0xFFFFFFF0.toInt(), 0xFFF0FFFF.toInt())).all { hsl(it)[2] <= 0.69f })
+    }
+
     @Test fun aBlackOrAWhiteCoverStillGivesColoursToMove() {
         for (seed in listOf(0xFF000000.toInt(), 0xFFFFFFFF.toInt())) {
             for (c in Mesh.palette(seed)) {

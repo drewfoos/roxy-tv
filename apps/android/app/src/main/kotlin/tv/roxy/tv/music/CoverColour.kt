@@ -63,6 +63,75 @@ object CoverColour {
         return rgb((r / n).roundToInt(), (g / n).roundToInt(), (b / n).roundToInt())
     }
 
+    /**
+     * The lightest patch of a picture ([pixels], [side] by [side]) within [rows] and
+     * [columns] (in patches of [patch] by [patch] pixels): the mean colour of each patch, and
+     * of those the one lightest to the eye. A picture blurred as the player's background is
+     * is about as light as its lightest patch of that size (a patch of a 32-pixel picture is
+     * about the blur's width on a phone), so the words over it are shaded by this.
+     */
+    fun lightest(pixels: IntArray, side: Int, rows: IntRange, columns: IntRange, patch: Int = 2): Int {
+        var best = 0xFF000000.toInt()
+        var bestLight = -1f
+        for (row in rows) for (col in columns) {
+            var r = 0
+            var g = 0
+            var b = 0
+            var n = 0
+            for (y in row * patch until minOf((row + 1) * patch, side)) for (x in col * patch until minOf((col + 1) * patch, side)) {
+                val p = pixels[y * side + x]
+                r += (p shr 16) and 0xFF
+                g += (p shr 8) and 0xFF
+                b += p and 0xFF
+                n++
+            }
+            if (n == 0) continue
+            val mean = rgb(r / n, g / n, b / n)
+            val light = luminance(mean)
+            if (light > bestLight) {
+                bestLight = light
+                best = mean
+            }
+        }
+        return best
+    }
+
+    /**
+     * A picture's own vivid colours, the most of it first: its pixels sorted into the coarse
+     * grid of [mix], the cells' mean colours that are colours (saturation 0.3 or more,
+     * neither nearly black nor nearly white), each at least 30 degrees of hue from those
+     * taken before it; at most [most]. What the player's moving mesh is mixed with.
+     */
+    fun vivid(pixels: IntArray, most: Int = 3): List<Int> {
+        val count = IntArray(4096)
+        val red = LongArray(4096)
+        val green = LongArray(4096)
+        val blue = LongArray(4096)
+        for (p in pixels) {
+            if ((p ushr 24) < 128) continue
+            val r = (p shr 16) and 0xFF
+            val g = (p shr 8) and 0xFF
+            val b = p and 0xFF
+            val cell = ((r shr 4) shl 8) or ((g shr 4) shl 4) or (b shr 4)
+            count[cell]++
+            red[cell] += r.toLong()
+            green[cell] += g.toLong()
+            blue[cell] += b.toLong()
+        }
+        val taken = ArrayList<Int>()
+        val hues = ArrayList<Float>()
+        for (cell in count.indices.filter { count[it] > 0 }.sortedWith(compareByDescending<Int> { count[it] }.thenBy { it })) {
+            val mean = rgb((red[cell] / count[cell]).toInt(), (green[cell] / count[cell]).toInt(), (blue[cell] / count[cell]).toInt())
+            val (h, sat, l) = hsl(mean)
+            if (sat < 0.3f || l < 0.2f || l > 0.8f) continue
+            if (hues.any { val d = abs(it - h) % 360f; minOf(d, 360f - d) < 30f }) continue
+            taken += mean
+            hues += h
+            if (taken.size == most) break
+        }
+        return taken
+    }
+
     /** How light a colour is to the eye, 0 (black) to 1 (white). */
     fun luminance(colour: Int): Float {
         fun linear(c: Int): Double = (c / 255.0).let { if (it <= 0.03928) it / 12.92 else ((it + 0.055) / 1.055).pow(2.4) }
