@@ -44,6 +44,7 @@ type Store struct {
 
 	genreMu sync.Mutex
 	genres  *musicGenreList // the music's genres as last worked out (music.go: musicGenres)
+	scanned atomic.Int32    // scans of the music under way (music.go: MusicScanning)
 }
 
 // Open opens the database at path, making it if it is not there and bringing it up to

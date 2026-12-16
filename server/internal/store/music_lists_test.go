@@ -440,6 +440,8 @@ func TestGenresAreNotWorkedOutAtEveryLookWhileTheLibraryChanges(t *testing.T) {
 	musicGenresGoodFor = func(time.Duration) time.Duration { return time.Hour }
 	t.Cleanup(func() { musicGenresGoodFor = old })
 	st, ctx, _ := bigMusic(t, 60, 0, 0)
+	st.MusicScanning(true)
+	defer st.MusicScanning(false)
 	first, version, shape, err := st.ListMusicGenresAt(ctx)
 	if err != nil || len(first) == 0 {
 		t.Fatalf("%d genres, %v", len(first), err)
@@ -471,6 +473,59 @@ func TestGenresAreNotWorkedOutAtEveryLookWhileTheLibraryChanges(t *testing.T) {
 	fresh, v3, _, err := st.ListMusicGenresAt(ctx)
 	if err != nil || len(fresh) != len(first)+1 || v3 != now {
 		t.Errorf("after its time: %d genres (were %d), of state %d (the library is at %d), %v", len(fresh), len(first), v3, now, err)
+	}
+}
+
+// Once no scan is under way, a look has the library as it is, however slow the last
+// working-out was: on CI's runner (the race detector) the genres were said as they were
+// before a scan for two seconds after it, and the list was that far behind in a library of
+// a hundred thousand, for as long as the time ran, after its last change.
+func TestGenresAreTheLibrarysOnceNoScanRuns(t *testing.T) {
+	during(t, &musicGenresGoodFor, func(time.Duration) time.Duration { return time.Hour })
+	st, ctx, _ := bigMusic(t, 60, 0, 0)
+	first, _, _, err := st.ListMusicGenresAt(ctx)
+	if err != nil || len(first) == 0 {
+		t.Fatalf("%d genres, %v", len(first), err)
+	}
+	if _, err := st.DB().ExecContext(ctx, `INSERT INTO music_tracks (id, folder_id, path, size, mtime, identity, title, sort_title, artist, artist_id, added_at, updated_at)
+		VALUES ('new', 1, '/m/new.mp3', 1, 1, 'i-new', 'New', 'new', 'Artist 0', 'ar0', 'now', 'now')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB().ExecContext(ctx, `INSERT INTO music_track_genres (track_id, genre_key, genre, position) VALUES ('new', 'zydeco', 'Zydeco', 0)`); err != nil {
+		t.Fatal(err)
+	}
+	now, _, _ := st.MusicVersions(ctx)
+	fresh, v, _, err := st.ListMusicGenresAt(ctx)
+	if err != nil || len(fresh) != len(first)+1 || v != now {
+		t.Errorf("no scan runs: %d genres (were %d), of state %d (the library is at %d), %v", len(fresh), len(first), v, now, err)
+	}
+}
+
+// A pass that measures the songs moves the library's version and not its shape: the
+// genres are not worked out again for it (it runs for hours in a large library, and every
+// album's page names its genres from the list), and the list says it is of the library as
+// it is, so that a client does not ask again for nothing.
+func TestGenresAreNotWorkedOutForWhatAMeasuringPassChanges(t *testing.T) {
+	st, ctx, _ := bigMusic(t, 60, 0, 0)
+	if _, _, _, err := st.ListMusicGenresAt(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st.genreMu.Lock()
+	was := st.genres.at
+	st.genreMu.Unlock()
+	if _, err := st.DB().ExecContext(ctx, `UPDATE music_tracks SET loudness = -9.5 WHERE id = (SELECT MIN(id) FROM music_tracks)`); err != nil {
+		t.Fatal(err)
+	}
+	version, shape, _ := st.MusicVersions(ctx)
+	_, v, sh, err := st.ListMusicGenresAt(ctx)
+	if err != nil || v != version || sh != shape {
+		t.Fatalf("the list says %d/%d, the library is at %d/%d (%v)", v, sh, version, shape, err)
+	}
+	st.genreMu.Lock()
+	again := st.genres.at
+	st.genreMu.Unlock()
+	if !again.Equal(was) {
+		t.Error("the genres were worked out again for a song's measured loudness")
 	}
 }
 

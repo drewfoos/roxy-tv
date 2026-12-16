@@ -374,6 +374,9 @@ func (s *Service) takeChanged() bool {
 	return was
 }
 
+// betweenPasses is called when a scan goes on to another pass (a variable for the tests).
+var betweenPasses = func() {}
+
 // Scan reads every music folder. force reads every file again, not only new and changed
 // ones. A call while a scan runs returns at once, and one more pass runs when it ends.
 func (s *Service) Scan(ctx context.Context, force bool) error {
@@ -385,15 +388,25 @@ func (s *Service) Scan(ctx context.Context, force bool) error {
 	}
 	s.scanning = true
 	s.mu.Unlock()
+	s.store.MusicScanning(true)
 	var failed error // of any pass, not only the last
 	for {
-		failed = errors.Join(failed, s.scanAll(ctx, force))
+		done, err := s.scanAll(ctx, force)
+		failed = errors.Join(failed, err)
 		s.mu.Lock()
 		if s.again && ctx.Err() == nil {
+			// The status goes on saying "scanning": one that said "finished" between two
+			// passes had someone who waited for the scan read the library before the pass
+			// that was asked for.
 			force, s.again, s.againAll = s.againAll, false, false
 			s.mu.Unlock()
+			betweenPasses()
 			continue
 		}
+		// The store hears it first: whoever reads "finished" is answered from the
+		// library as it is (Store.MusicScanning).
+		s.store.MusicScanning(false)
+		s.status = done
 		s.scanning = false
 		s.again, s.againAll = false, false
 		s.mu.Unlock()
@@ -401,7 +414,9 @@ func (s *Service) Scan(ctx context.Context, force bool) error {
 	}
 }
 
-func (s *Service) scanAll(ctx context.Context, force bool) error {
+// scanAll is one pass over every folder; it returns the status to show when no other pass
+// follows it.
+func (s *Service) scanAll(ctx context.Context, force bool) (Status, error) {
 	started := time.Now()
 	s.mu.Lock()
 	s.status = Status{Scanning: true, StartedAt: &started}
@@ -460,13 +475,11 @@ func (s *Service) scanAll(ctx context.Context, force bool) error {
 		}
 	}
 	finished := time.Now()
-	s.mu.Lock()
-	s.status = Status{StartedAt: &started, FinishedAt: &finished, Folders: results}
+	done := Status{StartedAt: &started, FinishedAt: &finished, Folders: results}
 	if err != nil {
-		s.status.Error = err.Error()
+		done.Error = err.Error()
 	}
-	s.mu.Unlock()
-	return err
+	return done, err
 }
 
 // FolderRemoved tells the service that a music folder was taken out of the library: the
