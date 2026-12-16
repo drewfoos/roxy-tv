@@ -34,6 +34,17 @@ class CoverProvider : ContentProvider() {
 
     override fun getType(uri: Uri): String = "image/*"
 
+    /**
+     * A cover asked for as a type (a reader may say "image/jpeg", "image/webp"): served as
+     * any other. Android's own handling compares that type with [getType] (an image of any kind) and
+     * refused it before [openFile] was asked, which nothing here saw (a car's screen showed
+     * no picture for the song that plays, with nothing refused in the log).
+     */
+    override fun openTypedAssetFile(uri: Uri, mimeTypeFilter: String, opts: android.os.Bundle?): android.content.res.AssetFileDescriptor {
+        Timber.i("music: cover asked for as %s by %s", mimeTypeFilter, callingPackage)
+        return android.content.res.AssetFileDescriptor(openFile(uri, "r"), 0, android.content.res.AssetFileDescriptor.UNKNOWN_LENGTH)
+    }
+
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         val context = context ?: throw FileNotFoundException("no app")
         val vouched = context.checkCallingPermission(MEDIA_CONTROL) == PackageManager.PERMISSION_GRANTED
@@ -43,7 +54,11 @@ class CoverProvider : ContentProvider() {
         }
         val art = uri.lastPathSegment?.takeIf(::artName) ?: throw FileNotFoundException("no such cover")
         val kept = File(File(context.cacheDir, FOLDER), art)
-        if (!kept.isFile) fetch(art, kept)
+        val had = kept.isFile
+        if (!had) fetch(art, kept)
+        // Who reads covers, and which: a car's screen showed no picture for the song that plays with nothing refused,
+        // so what it asks for (or that it asks at all) is written down.
+        Timber.i("music: cover %s served to %s (%s, %d bytes)", art.take(12), callingPackage, if (had) "kept" else "fetched", kept.length())
         return ParcelFileDescriptor.open(kept, ParcelFileDescriptor.MODE_READ_ONLY)
     }
 
