@@ -56,6 +56,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -181,33 +183,32 @@ fun PhoneBrowse(onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit, onSea
     OnUserDataChanged { vm.load(version = items.version) }
     val scope = rememberCoroutineScope()
     val gridState = rememberLazyGridState()
-    val chipState = rememberLazyListState()
 
-    Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-        TabHeader("Browse", onSearch = onSearch)
+    Column(modifier = Modifier.fillMaxSize()) {
+        // The music Library's head (Drew 2026-12-16, "carry it over"): a bar of its own across the top, in the bottom
+        // bar's grey, with the categories as chips where the page's name stood; the grid begins at its clear edge.
+        Box(modifier = Modifier.fillMaxWidth().background(NavBarGrey).statusBarsPadding().testTag("browse-top")) {
+            TabHeader("Browse", onSearch = onSearch, middle = {
+                Row(modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(start = 2.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    if (browse.categories.isEmpty()) listOf(96.dp, 48.dp, 62.dp, 66.dp).forEach { Bone(Modifier.width(it).height(30.dp), shape = RoundedCornerShape(8.dp)) }
+                    else browse.categories.forEach { c ->
+                        tv.roxy.tv.ui.phone.music.MusicChip(c.label, selected = c.key == browse.selected, modifier = Modifier.testTag("browse-" + c.key)) {
+                            if (c.key != browse.selected) {
+                                vm.selectCategory(c.key)
+                                scope.launch { gridState.scrollToItem(0) }
+                            }
+                        }
+                    }
+                }
+                // Room between the chips that scroll and Cast, so a chip half in view does not run into it.
+                Spacer(Modifier.width(10.dp))
+            })
+        }
         if (state.items == null && state.error != null) {
             tv.roxy.tv.ui.components.LoadError(state.error ?: "", onRetry = { vm.load(force = true) })
             return@Column
         }
-        if (browse.categories.isEmpty()) {
-            ChipRowSkeleton()
-        } else {
-            LazyRow(
-                state = chipState,
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = PhonePad, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(browse.categories, key = { it.key }) { c ->
-                    Chip(c.label, selected = c.key == browse.selected, onClick = {
-                        if (c.key != browse.selected) {
-                            vm.selectCategory(c.key)
-                            scope.launch { gridState.scrollToItem(0) }
-                        }
-                    })
-                }
-            }
-        }
+        Spacer(Modifier.height(6.dp))
         PullToRefreshBox(
             isRefreshing = state.refreshing,
             onRefresh = { vm.load(force = true, version = items.version) },
@@ -218,14 +219,6 @@ fun PhoneBrowse(onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit, onSea
                 onOpen = { if (it.isMovie) onOpenMovie(it) else onOpenSeries(it) },
             )
         }
-    }
-}
-
-/** Placeholder for the category chips while the library loads. */
-@Composable
-private fun ChipRowSkeleton() {
-    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = PhonePad, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(104.dp, 56.dp, 70.dp, 74.dp, 84.dp).forEach { Bone(Modifier.width(it).height(34.dp), shape = RoundedCornerShape(17.dp)) }
     }
 }
 

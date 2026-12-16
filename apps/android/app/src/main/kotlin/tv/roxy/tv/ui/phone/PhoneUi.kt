@@ -63,6 +63,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -713,15 +715,25 @@ fun GreyButton(text: String, modifier: Modifier = Modifier, icon: ImageVector? =
     }
 }
 
-/** Pill chip: white when selected, dark grey otherwise; [trailing] adds an icon (dropdown arrow). */
+/**
+ * A chip of a row of choices, in the music side's look (Drew 2026-12-16: "carry it over"):
+ * a hairline frame in Roxy's blue, and a breath of the blue inside the one that is chosen;
+ * its size and room are what they were, so no page moves. [trailing] adds an icon (a
+ * dropdown arrow).
+ */
 @Composable
 fun Chip(text: String, selected: Boolean, trailing: ImageVector? = null, onClick: () -> Unit) {
+    val on by androidx.compose.animation.core.animateFloatAsState(if (selected) 1f else 0f, androidx.compose.animation.core.tween(200), label = "chip")
+    val words = if (selected) Color.White.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.71f)
+    val shape = RoundedCornerShape(8.dp)
     Row(
-        modifier = Modifier.height(34.dp).clip(RoundedCornerShape(17.dp)).background(if (selected) Color.White else ChipGrey).clickable(onClick = onClick).padding(start = 16.dp, end = if (trailing != null) 8.dp else 16.dp),
+        modifier = Modifier.height(34.dp).clip(shape).background(RoxyColors.accent.copy(alpha = 0.18f * on))
+            .border(1.dp, RoxyColors.accent.copy(alpha = 0.22f + 0.38f * on), shape)
+            .clickable(onClick = onClick).semantics { this.selected = selected }.padding(start = 16.dp, end = if (trailing != null) 8.dp else 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text, color = if (selected) Color.Black else Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-        if (trailing != null) Icon(trailing, contentDescription = null, tint = if (selected) Color.Black else Color.White, modifier = Modifier.size(20.dp))
+        Text(text, color = words, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        if (trailing != null) Icon(trailing, contentDescription = null, tint = words, modifier = Modifier.size(20.dp))
     }
 }
 

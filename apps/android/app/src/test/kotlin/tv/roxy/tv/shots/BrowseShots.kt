@@ -1,0 +1,86 @@
+package tv.roxy.tv.shots
+
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import tv.roxy.tv.RoxyApp
+import tv.roxy.tv.data.Session
+import tv.roxy.tv.ui.phone.PhoneBrowse
+import tv.roxy.tv.ui.theme.RoxyTheme
+import java.io.File
+
+/**
+ * The shows' Browse tab drawn without a phone, over a stand-in library: to look at it
+ * before and after a change of its look. ROXY_SHOTS=1 ./gradlew :app:testDebugUnitTest
+ * --tests '*BrowseShots*' (pictures in app/build/shots/).
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w412dp-h915dp-port-xxhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class BrowseShots {
+    @get:Rule val compose = createComposeRule()
+    @Before fun only() = assumeTrue("set ROXY_SHOTS=1 to draw screens", System.getenv("ROXY_SHOTS") == "1")
+
+    private val app get() = ApplicationProvider.getApplicationContext<RoxyApp>()
+    private val items = listOf(
+        Triple("Bocchi the Rock!", "series", "Comedy\",\"Music"), Triple("Frieren", "series", "Adventure\",\"Fantasy"), Triple("Spirited Away", "movie", "Fantasy"),
+        Triple("Vinland Saga", "series", "Action\",\"Drama"), Triple("Your Name", "movie", "Drama\",\"Romance"), Triple("KonoSuba", "series", "Comedy\",\"Fantasy"),
+        Triple("Mob Psycho 100", "series", "Action\",\"Comedy"), Triple("Perfect Blue", "movie", "Thriller"), Triple("Toradora!", "series", "Romance\",\"Comedy"),
+    ).mapIndexed { i, (t, type, g) -> """{"id":"i$i","type":"$type","title":"$t","year":${2001 + i},"genres":["$g"]}""" }.joinToString(",")
+    private val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0).apply {
+        createContext("/") { ex ->
+            val body = when (ex.requestURI.path) {
+                "/v1/system/info" -> """{"product":"roxy","id":"srv-1"}"""
+                "/v1/items" -> """{"items":[$items],"total":9}"""
+                else -> "{}"
+            }.toByteArray()
+            ex.responseHeaders.add("Content-Type", "application/json")
+            ex.sendResponseHeaders(200, body.size.toLong())
+            ex.responseBody.use { it.write(body) }
+        }
+        start()
+    }
+
+    @After fun stop() = server.stop(0)
+
+    @Test fun phoneBrowse() {
+        runBlocking { app.prefs.saveSession(Session(serverUrl = "http://127.0.0.1:${server.address.port}", token = "t", profileId = "p1")) }
+        compose.setContent {
+            RoxyTheme {
+                androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.background(tv.roxy.tv.ui.theme.RoxyColors.background)) {
+                    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.weight(1f)) { PhoneBrowse(onOpenSeries = {}, onOpenMovie = {}, onSearch = {}, bottomInset = 0.dp) }
+                    // The shows' chips elsewhere (Discover, Requests, settings): chosen, not chosen, with an arrow.
+                    androidx.compose.foundation.layout.Row(androidx.compose.ui.Modifier.padding(16.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                        tv.roxy.tv.ui.phone.Chip("All · 12", selected = true) {}
+                        tv.roxy.tv.ui.phone.Chip("Waiting · 3", selected = false) {}
+                        tv.roxy.tv.ui.phone.Chip("Popular", selected = false, trailing = androidx.compose.material.icons.Icons.Filled.ArrowDropDown) {}
+                    }
+                }
+            }
+        }
+        compose.waitUntil(15_000) { compose.onAllNodesWithText("Bocchi the Rock!").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+        val dir = File(System.getProperty("user.dir"), "build/shots").apply { mkdirs() }
+        val bmp = compose.onRoot().captureToImage().asAndroidBitmap()
+        File(dir, (System.getenv("SHOT_NAME") ?: "phone-browse") + ".png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        runBlocking { app.prefs.clearSession() }
+    }
+}
