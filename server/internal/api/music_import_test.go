@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"testing"
+
+	"github.com/roxy-media/roxy/server/internal/music"
 )
 
 // A Takeout's history sent in pieces becomes the profile's listens, for that profile
@@ -106,5 +108,65 @@ func TestMusicImportFromATakeout(t *testing.T) {
 	w.get("/v1/music/import", w.aliceTok, 200, &sum)
 	if sum.Entries != 0 {
 		t.Errorf("after it was taken back: %+v", sum)
+	}
+}
+
+// A name the history gives an artist that the matching cannot learn (one song of theirs in
+// the library) is said by the profile: its plays become listens of that artist's songs.
+func TestMusicImportNamesAnArtistAsTheProfileSays(t *testing.T) {
+	w := newMusicWorld(t)
+	w.song("Ikuta/百花繚乱.mp3", nil, "title", "百花繚乱", "artist", "幾田りら", "__duration", "120")
+	if rec := w.do("POST", "/v1/music/folders", w.adminTok, map[string]string{"path": w.root}); rec.Code != 201 {
+		t.Fatalf("adding the folder: %d", rec.Code)
+	}
+	w.scanned()
+	var history []any
+	for i := 0; i < 3; i++ {
+		history = append(history, map[string]any{
+			"header": "YouTube Music", "title": "Watched 百花繚乱", "titleUrl": fmt.Sprintf("https://music.youtube.com/watch?v=hyakka%05d", i),
+			"subtitles": []map[string]string{{"name": "Lilas - Topic"}}, "time": fmt.Sprintf("2024-03-01T12:%02d:00Z", i*5),
+		})
+	}
+	if rec := w.do("POST", "/v1/music/import/takeout", w.aliceTok, map[string]any{"entries": history}); rec.Code != 200 {
+		t.Fatalf("sending: %d %s", rec.Code, rec.Body)
+	}
+	var sum struct{ Listens, Missing, Added int }
+	if rec := w.do("POST", "/v1/music/import/match", w.aliceTok, nil); rec.Code != 200 {
+		t.Fatalf("matching: %d", rec.Code)
+	} else if json.Unmarshal(rec.Body.Bytes(), &sum); sum.Listens != 0 || sum.Missing != 3 {
+		t.Fatalf("before the name is said: %+v", sum)
+	}
+	if rec := w.do("PUT", "/v1/music/import/aliases", w.aliceTok, map[string]string{"name": "Lilas", "artistId": "no-such-artist"}); rec.Code != 404 {
+		t.Errorf("an artist that is not there: %d", rec.Code)
+	}
+	rec := w.do("PUT", "/v1/music/import/aliases", w.aliceTok, map[string]string{"name": "Lilas", "artistId": music.ArtistID("幾田りら")})
+	if json.Unmarshal(rec.Body.Bytes(), &sum); rec.Code != 200 || sum.Added != 2 || sum.Listens != 2 || sum.Missing != 0 {
+		t.Errorf("once the name is said: %d %+v", rec.Code, sum)
+	}
+	if rec.Header().Get(musicMarksHeader) == "" {
+		t.Error("the listens moved what the profile noted, and the answer does not say so")
+	}
+	var said struct {
+		Aliases []struct{ Name, Artist string }
+	}
+	w.get("/v1/music/import/aliases", w.aliceTok, 200, &said)
+	if len(said.Aliases) != 1 || said.Aliases[0].Name != "Lilas" || said.Aliases[0].Artist != "幾田りら" {
+		t.Errorf("the names said: %+v", said)
+	}
+	// Another profile has said nothing.
+	var theirs struct {
+		Aliases []struct{ Name, Artist string }
+	}
+	w.get("/v1/music/import/aliases", w.adminTok, 200, &theirs)
+	if len(theirs.Aliases) != 0 {
+		t.Errorf("another profile's names: %+v", theirs)
+	}
+	// Taken back: the word goes, the listens it counted stay until the import is taken back.
+	if rec := w.do("PUT", "/v1/music/import/aliases", w.aliceTok, map[string]string{"name": "Lilas", "artistId": ""}); rec.Code != 200 {
+		t.Errorf("taking it back: %d", rec.Code)
+	}
+	w.get("/v1/music/import/aliases", w.aliceTok, 200, &said)
+	if len(said.Aliases) != 0 {
+		t.Errorf("after it was taken back: %+v", said)
 	}
 }

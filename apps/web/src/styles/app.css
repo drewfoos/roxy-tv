@@ -901,7 +901,11 @@ button.setup__back:hover { background: rgba(255,255,255,0.08); }
 .import__input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .import__working { margin: 0; display: flex; align-items: center; gap: 10px; font-size: 14px; color: #c8c8c8; }
 .import__misses { list-style: none; margin: 0; padding: 0; border-top: 1px solid rgba(255, 255, 255, 0.1); }
-.import__misses li { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.1); font-size: 14px; line-height: 20px; }
+.import__misses li { display: flex; flex-direction: column; gap: 6px; padding: 10px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.1); font-size: 14px; line-height: 20px; }
+.import__row { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
+.import__same { align-self: flex-start; padding: 0; border: 0; background: none; font: inherit; font-size: 13px; cursor: pointer; }
+.import__name { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.import__name .finput { flex: 1 1 200px; min-width: 0; }
 .import__miss { min-width: 0; overflow-wrap: anywhere; }
 .import__artist { color: #a0a0a0; }
 .import__plays { flex: none; color: #a0a0a0; font-variant-numeric: tabular-nums; }
