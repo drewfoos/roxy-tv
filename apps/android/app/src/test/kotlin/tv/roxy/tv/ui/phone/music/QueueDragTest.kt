@@ -50,4 +50,26 @@ class QueueDragTest {
         assertEquals("and the carried row is the first in view", 12L, list.layoutInfo.visibleItemsInfo.first().key)
         assertEquals(listOf(12L, 11L), drag.order!!.subList(10, 12).map { it.key })
     }
+
+    private fun aList(first: Int): Pair<LazyListState, () -> QueueDrag> {
+        val list = LazyListState(firstVisibleItemIndex = first)
+        var drag: QueueDrag? = null
+        compose.setContent {
+            val d = remember { QueueDrag(list) }
+            drag = d
+            LazyColumn(state = list, modifier = Modifier.height(400.dp)) {
+                items(d.order ?: entries, key = { it.key }) { Box(Modifier.fillMaxWidth().height(50.dp)) }
+            }
+        }
+        return list to { drag!! }
+    }
+
+    @Test fun aMoveIsLaidOutByTheNextFrame() {
+        val (_, drag) = aList(10)
+        val row = with(compose.density) { 50.dp.toPx() }
+        compose.runOnIdle { drag().start(12L, entries) }
+        compose.runOnIdle { drag().drag(-0.6f * row); assertEquals(false, drag().laidOut()) }
+        compose.waitForIdle()
+        assertEquals(true, drag().laidOut())
+    }
 }
