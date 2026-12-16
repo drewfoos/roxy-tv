@@ -185,6 +185,10 @@ class MusicApi(private val api: RoxyApi) : MusicActions, MusicBrowse {
     /** What was taken for a song under another title or artist's name, played most first. */
     suspend fun importMatches(): List<ImportMatch> = api.read("/v1/music/import/matches", ImportMatches.serializer()).matches
 
+    /** The profile's year in music ([year] null: the current one), counted in the time zone [tz] ("America/Chicago"). */
+    suspend fun wrapped(year: Int?, tz: String): Wrapped =
+        api.read("/v1/music/wrapped" + query("year" to year, "tz" to tz), Wrapped.serializer())
+
     /** Takes the import back: its listens go, the players' own stay. */
     suspend fun importForget(): ImportForgot = api.send("DELETE", "/v1/music/import", null, ImportForgot.serializer())!!
 
@@ -591,3 +595,50 @@ data class ImportMatch(val title: String = "", val artist: String = "", val play
 
 @Serializable
 private data class ImportMatches(val matches: List<ImportMatch> = emptyList())
+
+/** A profile's year in music (GET /v1/music/wrapped): see the server's music.Wrapped. */
+@Serializable
+data class Wrapped(
+    val year: Int = 0,
+    val years: List<Int> = emptyList(),
+    val listens: Int = 0,
+    val minutes: Int = 0,
+    val days: Int = 0,
+    val songs: Int = 0,
+    val artists: Int = 0,
+    val notInLibrary: Int = 0,
+    val topArtists: List<WrappedArtist> = emptyList(),
+    val topSongs: List<WrappedSong> = emptyList(),
+    val topAlbums: List<WrappedAlbum> = emptyList(),
+    val topGenres: List<WrappedCount> = emptyList(),
+    val missing: List<WrappedSong> = emptyList(),
+    val months: List<Int> = emptyList(),
+    val weekdays: List<Int> = emptyList(),
+    val hours: List<Int> = emptyList(),
+    val newArtists: Int = 0,
+    val newArtistsTop: List<WrappedArtist> = emptyList(),
+    val biggestDay: WrappedDay? = null,
+    val streak: WrappedStreak? = null,
+    val first: WrappedFirst? = null,
+)
+
+@Serializable
+data class WrappedArtist(val name: String = "", val id: String? = null, val art: String? = null, val plays: Int = 0, val minutes: Int = 0)
+
+@Serializable
+data class WrappedSong(val title: String = "", val artist: String = "", val id: String? = null, val art: String? = null, val plays: Int = 0, val minutes: Int = 0)
+
+@Serializable
+data class WrappedAlbum(val title: String = "", val artist: String = "", val id: String = "", val art: String? = null, val plays: Int = 0)
+
+@Serializable
+data class WrappedCount(val name: String = "", val plays: Int = 0)
+
+@Serializable
+data class WrappedDay(val date: String = "", val listens: Int = 0)
+
+@Serializable
+data class WrappedStreak(val days: Int = 0, val from: String = "", val to: String = "")
+
+@Serializable
+data class WrappedFirst(val title: String = "", val artist: String = "", val at: String = "")

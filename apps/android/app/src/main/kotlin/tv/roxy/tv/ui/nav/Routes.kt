@@ -50,6 +50,7 @@ sealed interface Route {
     @Serializable data object MusicLiked : Route
     @Serializable data object MusicKept : Route
     @Serializable data object MusicStats : Route
+    @Serializable data object MusicWrapped : Route
     @Serializable data object MusicHistory : Route
     /** A list of songs that is always there: [what] is "plays" (the most played) or "added" (the last to come in). */
     @Serializable data class MusicSongs(val what: String) : Route

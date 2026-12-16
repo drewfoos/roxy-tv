@@ -240,6 +240,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
             fun page(route: Any) = pages.navigate(route) { launchSingleTop = true }
             when (place) {
                 tv.roxy.tv.ui.phone.music.MusicPlace.Stats -> page(Route.MusicStats)
+                tv.roxy.tv.ui.phone.music.MusicPlace.Wrapped -> page(Route.MusicWrapped)
                 tv.roxy.tv.ui.phone.music.MusicPlace.History -> page(Route.MusicHistory)
                 tv.roxy.tv.ui.phone.music.MusicPlace.MostPlayed -> page(Route.MusicSongs("plays"))
                 tv.roxy.tv.ui.phone.music.MusicPlace.Added -> page(Route.MusicSongs("added"))
@@ -435,6 +436,9 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                 }
                 composable<Route.MusicStats> {
                     Page { tv.roxy.tv.ui.phone.music.MusicStatsPage(bottomInset, onBack = { nav.popBackStack() }) }
+                }
+                composable<Route.MusicWrapped> {
+                    Page { tv.roxy.tv.ui.phone.music.MusicWrappedPage(bottomInset, onBack = { nav.popBackStack() }) }
                 }
                 composable<Route.MusicHistory> {
                     Page { tv.roxy.tv.ui.phone.music.MusicHistoryPage(bottomInset, onBack = { nav.popBackStack() }) }

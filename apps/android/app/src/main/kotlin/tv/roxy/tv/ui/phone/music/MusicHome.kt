@@ -231,6 +231,8 @@ private fun MusicHomeRows(
     // Every section is a sideways row of small cards under its head, as the reference's Home is: nothing on it is a list.
     LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-home"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
         item(key = "name") { HomeName(onConfigure) }
+        // The year in music (Roxy Wrapped), a card of its own at the head of Home.
+        if ("wrapped" !in hidden && go != null) item(key = "wrapped") { WrappedCard(java.time.Year.now().value) { go(MusicPlace.Wrapped) } }
         // Mixes, as the reference's Home begins: large cards. Each is a radio the server makes from an artist the
         // profile plays most (songs that go with theirs), started by a press; it is not a list kept anywhere.
         if ("mixes" !in hidden && menus != null && d.topArtists.isNotEmpty()) item(key = "mixes") {
@@ -336,6 +338,23 @@ internal fun MixCard(name: String, line: String, art: String?, onClick: () -> Un
         }
         Text(name, fontSize = MusicType.medium, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp, start = 2.dp))
         Text(line, fontSize = 11.sp, lineHeight = 14.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 2.dp))
+    }
+}
+
+/** The way to the year in music: a card across Home in the story's own colours. */
+@Composable
+internal fun WrappedCard(year: Int, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = PhonePad).padding(top = 12.dp, bottom = 4.dp).clip(RoundedCornerShape(16.dp))
+            .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(androidx.compose.ui.graphics.Color(0xFF4A1D96), androidx.compose.ui.graphics.Color(0xFFE0457B))))
+            .tile(onClick).padding(horizontal = 18.dp, vertical = 16.dp).testTag("wrapped-card"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("ROXY WRAPPED", fontSize = 12.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold, color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.8f))
+            Text("Your $year in music", fontSize = 22.sp, fontWeight = FontWeight.Black, color = androidx.compose.ui.graphics.Color.White)
+        }
+        Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(30.dp))
     }
 }
 

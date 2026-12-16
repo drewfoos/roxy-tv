@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/roxy-media/roxy/server/internal/music"
+	"github.com/roxy-media/roxy/server/internal/store"
 )
 
 // A Takeout's history sent in pieces becomes the profile's listens, for that profile
@@ -207,5 +209,50 @@ func TestMusicImportNamesAnArtistAsTheProfileSays(t *testing.T) {
 	w.get("/v1/music/import/aliases", w.aliceTok, 200, &gone)
 	if len(gone.Aliases) != 1 || !gone.Aliases[0].Gone {
 		t.Errorf("a name whose artist was renamed: %+v", gone)
+	}
+}
+
+// A year in music, asked for in the listener's time zone.
+func TestMusicWrapped(t *testing.T) {
+	w := newMusicWorld(t)
+	w.song("Joost/Shrek.mp3", nil, "title", "Shrek", "artist", "Joost", "__duration", "120")
+	if rec := w.do("POST", "/v1/music/folders", w.adminTok, map[string]string{"path": w.root}); rec.Code != 201 {
+		t.Fatalf("adding the folder: %d", rec.Code)
+	}
+	w.scanned()
+	var list musicList
+	w.get("/v1/music/tracks?q=shrek", w.aliceTok, 200, &list)
+	// A listen at 23:30 on New Year's Eve in Chicago: 2025 there, 2026 in UTC.
+	at := time.Date(2026, 1, 1, 5, 30, 0, 0, time.UTC)
+	if rec := w.do("POST", "/v1/music/tracks/"+list.Tracks[0].ID+"/played", w.aliceTok, map[string]int64{"at": at.UnixMilli()}); rec.Code != 200 {
+		t.Fatalf("a listen: %d", rec.Code)
+	}
+	// (The listen is older than a report may be, and is taken as now: it is put back in place.)
+	if _, err := w.st.DB().Exec(`UPDATE music_plays SET played_at = ?`, at.Format(store.TimeFormat)); err != nil {
+		t.Fatal(err)
+	}
+	var y struct {
+		Year, Listens int
+		Hours         [24]int
+		TopSongs      []struct{ Title string }
+	}
+	w.get("/v1/music/wrapped?year=2025&tz=America/Chicago", w.aliceTok, 200, &y)
+	if y.Year != 2025 || y.Listens != 1 || y.Hours[23] != 1 || len(y.TopSongs) != 1 || y.TopSongs[0].Title != "Shrek" {
+		t.Errorf("2025 in Chicago: %+v", y)
+	}
+	w.get("/v1/music/wrapped?year=2025&tz=UTC", w.aliceTok, 200, &y)
+	if y.Listens != 0 {
+		t.Errorf("2025 in UTC holds a listen of 2026: %+v", y)
+	}
+	if rec := w.do("GET", "/v1/music/wrapped?tz=Mars/Olympus", w.aliceTok, nil); rec.Code != 400 {
+		t.Errorf("a zone that is none: %d", rec.Code)
+	}
+	if rec := w.do("GET", "/v1/music/wrapped?year=soon", w.aliceTok, nil); rec.Code != 400 {
+		t.Errorf("a year that is none: %d", rec.Code)
+	}
+	// Another profile's year is its own.
+	w.get("/v1/music/wrapped?year=2025&tz=America/Chicago", w.adminTok, 200, &y)
+	if y.Listens != 0 {
+		t.Errorf("another profile's year: %+v", y)
 	}
 }

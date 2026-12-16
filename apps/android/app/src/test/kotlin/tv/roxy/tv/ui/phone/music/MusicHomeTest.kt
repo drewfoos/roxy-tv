@@ -194,7 +194,8 @@ class MusicHomeTest {
         var again: Set<String>? = null
         val ask = homeSectionsAsk(setOf("most"), set = { set = it }, again = { again = it })
         assertEquals(HOME_SECTIONS.map { it.name }, ask.entries.map { it.label })
-        assertEquals(listOf("Shown", "Shown", "Hidden"), ask.entries.take(3).map { it.detail })
+        assertEquals("Hidden", ask.entries.first { it.label == "Most played" }.detail)
+        assertEquals(HOME_SECTIONS.size - 1, ask.entries.count { it.detail == "Shown" })
         ask.entries.first { it.label == "Top artists" }.onSelect()
         assertEquals(setOf("most", "artists"), set)
         assertEquals("asked again with the new choice, so several can be turned in one go", setOf("most", "artists"), again)

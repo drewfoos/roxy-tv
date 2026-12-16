@@ -20,6 +20,7 @@ import androidx.compose.material.icons.automirrored.outlined.TrendingUp
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Album
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.LibraryAdd
@@ -66,7 +67,7 @@ import tv.roxy.tv.ui.phone.PhonePad
  */
 
 /** A place of the music's side that a head's arrow, a card or a button leads to. */
-enum class MusicPlace { Stats, History, MostPlayed, Added, Liked, Kept, Playlists, Albums, Artists }
+enum class MusicPlace { Stats, History, MostPlayed, Added, Liked, Kept, Playlists, Albums, Artists, Wrapped }
 
 /** Goes to a [MusicPlace]; null where there is nowhere to go (a drawing, a test of something else), and what would lead there is then not drawn. */
 val LocalMusicGoTo = staticCompositionLocalOf<((MusicPlace) -> Unit)?> { null }
@@ -267,10 +268,12 @@ private fun statIcon(name: String): ImageVector = when (name) {
 internal fun MusicStatsBody(state: Read<StatsData>, bottomInset: Dp, onBack: () -> Unit = {}, onRetry: () -> Unit = {}) {
     val look = LocalMusicLook.current
     val kept = LocalKeptIds.current.size
+    val go = LocalMusicGoTo.current
     ReadPage(state, onBack, onRetry, skeleton = { PageSkeleton() }) { d ->
         val marked = rememberMarked(d.most, null)
         LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-stats"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
             item(key = "head") { PageName("Stats", "Your music in figures", MusicIcons.Chart) }
+            if (go != null) item(key = "wrapped") { WrappedCard(java.time.Year.now().value) { go(MusicPlace.Wrapped) } }
             items(statFigures(d, kept).chunked(2), key = { it.first().first }) { pair ->
                 Row(modifier = Modifier.fillMaxWidth().padding(horizontal = PhonePad).padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     pair.forEach { (name, n) -> FigureCard(name, n, statIcon(name), Modifier.weight(1f)) }
@@ -304,6 +307,7 @@ class HomeSection(val key: String, val name: String, val icon: ImageVector)
 /** Home's sections, in the order they stand. */
 val HOME_SECTIONS: List<HomeSection> by lazy {
     listOf(
+        HomeSection("wrapped", "Your year in music", Icons.Outlined.AutoAwesome),
         HomeSection("mixes", "Mixes", Icons.Outlined.MusicNote), HomeSection("quick", "Jump back in", Icons.Outlined.History),
         HomeSection("most", "Most played", Icons.AutoMirrored.Outlined.TrendingUp), HomeSection("added", "Recently added", Icons.Outlined.LibraryAdd),
         HomeSection("explore", "Explore your albums", Icons.Outlined.Album), HomeSection("artists", "Top artists", Icons.Outlined.Person),
