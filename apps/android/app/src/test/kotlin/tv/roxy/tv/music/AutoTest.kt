@@ -120,15 +120,18 @@ class AutoTest {
         assertFalse(CoverProvider.shippedWithTheSystem(context, null))
     }
 
-    // Android Auto's media card showed a stand-in mark for the app: a media app names its own, in one colour.
-    @Test fun aCarShowsRoxysMarkOnItsMediaCard() {
+    // Android Auto's media card showed a stand-in, then (with a one-colour attribution mark) a white hat, where the other
+    // apps' coloured icons stand (YouTube Music's is a picture, its service names none): a car shows the music
+    // service's icon, the app's own as a coloured picture, and the app's blue.
+    @Test fun aCarShowsRoxysOwnColouredIcon() {
         val pm = context.packageManager
+        val service = pm.getServiceInfo(android.content.ComponentName(context, MusicService::class.java), 0)
+        assertEquals(tv.roxy.tv.R.mipmap.ic_car_launcher, service.icon)
         val app = pm.getApplicationInfo(context.packageName, PackageManager.GET_META_DATA)
-        val mark = app.metaData.getInt("androidx.car.app.TintableAttributionIcon")
-        assertEquals(tv.roxy.tv.R.drawable.ic_roxy_mark, mark)
-        assertNotNull("it is a drawing", androidx.core.content.ContextCompat.getDrawable(context, mark))
-        val service = java.io.File("src/main/kotlin/tv/roxy/tv/music/MusicService.kt").readText()
-        assertTrue("and the notification wears it", "setSmallIcon(tv.roxy.tv.R.drawable.ic_roxy_mark)" in service)
+        assertEquals("no one-colour mark, which a car draws white", 0, app.metaData.getInt("androidx.car.app.TintableAttributionIcon"))
+        assertEquals(tv.roxy.tv.R.style.Theme_Roxy_Car, app.metaData.getInt("com.google.android.gms.car.application.theme"))
+        val src = java.io.File("src/main/kotlin/tv/roxy/tv/music/MusicService.kt").readText()
+        assertTrue("the notification's small icon is the hat (a status bar's are one colour)", "setSmallIcon(tv.roxy.tv.R.drawable.ic_roxy_mark)" in src)
     }
 
     @Test fun aCoversNameCannotClimbOutOfItsFolderOrNameAnotherAddress() {

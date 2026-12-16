@@ -94,9 +94,12 @@
         <!-- The music's player. Exported so the system's controls (the notification, the lock
              screen, a headset, a car) can find it; who may control it is decided in the
              service itself (MusicService.mayControl). -->
+        <!-- Its icon is what a car shows for the app (its launcher and its media card): the app's own icon as a
+             coloured picture, as the other apps' are (the adaptive vector icon came out as a stand-in). -->
         <service
             android:name=".music.MusicService"
             android:exported="true"
+            android:icon="@mipmap/ic_car_launcher"
             android:foregroundServiceType="mediaPlayback">
             <!-- The second and third names are how a car's screen (Android Auto) and other
                  browsers of media find it: the session lets the library be browsed (music/Browse.kt). -->
@@ -111,10 +114,11 @@
         <meta-data
             android:name="com.google.android.gms.car.application"
             android:resource="@xml/automotive_app_desc" />
-        <!-- The app's mark on Android Auto's media card: Roxy's hat in one colour (it showed a stand-in without one). -->
+        <!-- Roxy's blue for a car's own screens of the app. (No one-colour attribution mark: Android Auto drew it
+             white where the other apps' coloured icons stand; the music service's icon, the app's own, is shown.) -->
         <meta-data
-            android:name="androidx.car.app.TintableAttributionIcon"
-            android:resource="@drawable/ic_roxy_mark" />
+            android:name="com.google.android.gms.car.application.theme"
+            android:resource="@style/Theme.Roxy.Car" />
 
         <!-- Covers for what browses the music without the app's sign-in (a car's screen). Who may
              read is decided in the provider: the player's own controllers, a controller the system

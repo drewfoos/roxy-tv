@@ -11,4 +11,11 @@
         <item name="android:windowFullscreen">true</item>
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
     </style>
+    <!-- Android Auto's own screens for the app (com.google.android.gms.car.application.theme): Roxy's blue where
+         a car draws the app's accent (as YouTube Music gives its red). -->
+    <style name="Theme.Roxy.Car" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">#3EA6FF</item>
+        <item name="android:colorPrimaryDark">#0B0B0F</item>
+        <item name="android:colorAccent">#3EA6FF</item>
+    </style>
 </resources>
