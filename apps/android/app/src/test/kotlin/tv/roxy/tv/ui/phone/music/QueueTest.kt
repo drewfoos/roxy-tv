@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performTouchInput
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -54,14 +55,30 @@ class QueueTest {
 
     // ---- the rules by themselves
 
-    @Test fun aCarriedRowTakesANeighboursPlaceOncePastItsMiddle() {
-        assertEquals(0, carried(0f, 64f))
-        assertEquals("not yet at the middle of the row below", 0, carried(31f, 64f))
-        assertEquals(1, carried(33f, 64f))
-        assertEquals(1, carried(95f, 64f))
-        assertEquals(2, carried(97f, 64f))
-        assertEquals("upwards the same", listOf(0, -1, -2), listOf(-31f, -33f, -97f).map { carried(it, 64f) })
-        assertEquals("a row with no height moves nothing", 0, carried(500f, 0f))
+    @Test fun aCarriedRowTakesTheRowUnderItsMiddle() {
+        val rows = (0..3).map { RowSpan(it, it * 100f, 100f) }
+        assertNull("over its own place", passedRow(RowSpan(1, 140f, 100f), rows))
+        assertEquals("its middle over the next row", 2, passedRow(RowSpan(1, 151f, 100f), rows))
+        assertEquals("upwards the same", 0, passedRow(RowSpan(1, 49f, 100f), rows))
+        assertNull("past the last row", passedRow(RowSpan(3, 400f, 100f), rows))
+    }
+
+    @Test fun theListScrollsUnderARowHeldNearItsEnds() {
+        // A window 0..1000 with an edge of 100 and at most 10 a frame.
+        assertEquals(0f, edgeSpeed(400f, 500f, 0f, 1000f, 100f, 10f))
+        assertEquals("half way into the top's edge", -5f, edgeSpeed(50f, 150f, 0f, 1000f, 100f, 10f))
+        assertEquals("at the top", -10f, edgeSpeed(0f, 100f, 0f, 1000f, 100f, 10f))
+        assertEquals("into the foot's", 5f, edgeSpeed(850f, 950f, 0f, 1000f, 100f, 10f))
+        assertEquals(10f, edgeSpeed(900f, 1000f, 0f, 1000f, 100f, 10f))
+    }
+
+    @Test fun theOneMoveThePlayerIsToldIsFromWhereTheRowWasToWhereItIsLetGo() {
+        val entries = queue.entries
+        assertEquals(listOf("d", "a", "b", "c"), entries.moved(3, 0).map { it.track.id })
+        assertEquals(3 to 0, dropMove(entries[3].key, entries.moved(3, 0), queue))
+        assertEquals(1 to 2, dropMove(entries[1].key, entries.moved(1, 2), queue))
+        assertNull("let go where it was", dropMove(entries[2].key, entries, queue))
+        assertNull("no longer in the queue", dropMove(999, entries, queue))
     }
 
     @Test fun theQueuesHeadSaysHowManySongsAndHowLongWhatIsToComeIs() {
@@ -108,6 +125,97 @@ class QueueTest {
         compose.onAllNodes(hasTestTag("queue-row")).assertCountEquals(4)
         compose.onAllNodes(hasTestTag("song-current") and hasContentDescription("Playing"), useUnmergedTree = true).assertCountEquals(1)
         compose.onNode(hasTestTag("queue-says") and hasText("4 songs  ·  4 min left"), useUnmergedTree = true).assertExists()
+    }
+
+    // ---- carrying a row by its handle
+
+    private fun handle(id: String) = compose.onNode(hasContentDescription("Move Song $id"), useUnmergedTree = true)
+    private fun topOf(id: String) = compose.onNode(hasText("Song $id"), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top
+    private fun order() = listOf("a", "b", "c", "d").sortedBy { topOf(it) }
+    private val rowPx get() = with(compose.density) { QueueRowHeight.toPx() }
+    private fun moves() = did.filter { it.startsWith("move") }
+
+    /** The handle of [id] taken up and carried [rows] rows (less than 0: up), in small steps as a finger goes. */
+    private fun carry(id: String, rows: Float, steps: Int = 16) {
+        handle(id).performTouchInput { down(center) }
+        drawn()
+        repeat(steps) { handle(id).performTouchInput { moveBy(androidx.compose.ui.geometry.Offset(0f, rows * rowPx / steps)) }; drawn() }
+    }
+
+    private fun letGo(id: String) {
+        handle(id).performTouchInput { up() }
+        repeat(5) { drawn() }
+    }
+
+    @Test fun aRowCarriedToTheTopGoesThereAndThePlayerIsToldOnceWhereItIsLetGo() {
+        queuePage()
+        val firstPlace = topOf("a")
+        carry("d", -3.3f)
+        assertEquals("the rows make room as it passes", listOf("d", "a", "b", "c"), order())
+        // A lazy list follows its first row by its key: unguarded, it scrolled after "a" and the carried row went out of view above.
+        assertTrue("the list stays where it was", kotlin.math.abs(topOf("a") - (firstPlace + rowPx)) < rowPx / 2)
+        assertEquals("nothing is told while it is carried", emptyList<String>(), moves())
+        letGo("d")
+        assertEquals(listOf("move 3 to 0"), moves())
+        assertEquals("and the rows do not go back while the player answers", listOf("d", "a", "b", "c"), order())
+    }
+
+    @Test fun theMarkOfTheSongThatPlaysGoesWithItWhenItIsCarried() {
+        queuePage()
+        carry("b", 1.3f)
+        assertEquals(listOf("a", "c", "b", "d"), order())
+        val mark = compose.onNode(hasTestTag("song-current"), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top
+        assertTrue("the mark is on the carried song's row, not on the row that took its place", kotlin.math.abs(mark - topOf("b")) < rowPx / 2)
+        letGo("b")
+        assertEquals(listOf("move 1 to 2"), moves())
+    }
+
+    // Two moves of the finger before the list has laid the rows out again: the second must not see the old places and put the row back.
+    @Test fun aQuickFingerDoesNotPutTheRowBack() {
+        queuePage()
+        handle("d").performTouchInput { down(center) }
+        drawn()
+        handle("d").performTouchInput { moveBy(androidx.compose.ui.geometry.Offset(0f, -0.4f * rowPx)); moveBy(androidx.compose.ui.geometry.Offset(0f, -0.3f * rowPx)); moveBy(androidx.compose.ui.geometry.Offset(0f, -0.02f * rowPx)) }
+        drawn()
+        assertEquals(listOf("a", "b", "d", "c"), order())
+        letGo("d")
+        assertEquals(listOf("move 3 to 2"), moves())
+    }
+
+    // The player's answer can come after another change (the next song began): the carried order stays until the answer says it.
+    @Test fun theCarriedOrderStaysUntilThePlayersQueueSaysTheSame() {
+        val live = androidx.compose.runtime.mutableStateOf(queue)
+        val now = NowPlaying(songs[1], playing = true, index = 1, count = 4)
+        compose.mainClock.autoAdvance = false
+        compose.setContent { CompositionLocalProvider(LocalSheet provides sheet) { PhoneTheme { QueuePage(live.value, now, hands, onClose = {}) } } }
+        compose.mainClock.advanceTimeBy(200)
+        carry("d", -3.3f)
+        letGo("d")
+        live.value = live.value.copy(index = 2) // the next song, before the move is heard of
+        drawn()
+        assertEquals(listOf("d", "a", "b", "c"), order())
+        live.value = live.value.move(3, 0)
+        drawn()
+        compose.mainClock.advanceTimeBy(2_000)
+        drawn()
+        assertEquals("the player's own order now, the same", listOf("d", "a", "b", "c"), order())
+    }
+
+    @Test fun aRowLetGoOverItsOwnPlaceMovesNothing() {
+        queuePage()
+        carry("c", 0.3f)
+        letGo("c")
+        assertEquals(emptyList<String>(), moves())
+        assertEquals(listOf("a", "b", "c", "d"), order())
+    }
+
+    @Test fun whenThePlayerNeverAnswersTheQueuesOwnOrderComesBack() {
+        queuePage()
+        carry("d", -3.3f)
+        letGo("d")
+        compose.mainClock.advanceTimeBy(2_000)
+        drawn()
+        assertEquals("this test's queue never moves", listOf("a", "b", "c", "d"), order())
     }
 
     @Test fun aPressOnARowPlaysFromThereAndOnTheRowThatPlaysPauses() {
