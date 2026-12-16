@@ -33,6 +33,15 @@ import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
+import android.os.Bundle
+import androidx.media3.session.CommandButton
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionCommands
+import androidx.media3.session.SessionError
+import androidx.media3.session.SessionResult
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import kotlinx.coroutines.Job
@@ -75,6 +84,8 @@ class MusicService : MediaLibraryService() {
 
     /** Follows the levelling setting while the service lives. */
     private var levelling: Job? = null
+    /** Keeps the heart in the system's controls as the song that plays and its heart are. */
+    private var hearting: Job? = null
     private val main = Handler(Looper.getMainLooper())
 
     override fun onCreate() {
@@ -132,8 +143,19 @@ class MusicService : MediaLibraryService() {
                     if (mayControl(controller.packageName, packageName, trusted = controller.isTrusted || session.isMediaNotificationController(controller))) {
                         // What is let in may also read covers (CoverProvider).
                         connected = connected + controller.packageName
-                        super.onConnect(session, controller)
+                        // The heart in the system's controls (the notification, the lock screen, a car) sends a command of its own.
+                        MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                            .setAvailableSessionCommands(withHeart(MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS))
+                            .build()
                     } else MediaSession.ConnectionResult.reject().also { Timber.i("music: a controller that is not the system's was turned away (%s)", controller.packageName) }
+
+                override fun onCustomCommand(session: MediaSession, controller: MediaSession.ControllerInfo, customCommand: SessionCommand, args: Bundle): ListenableFuture<SessionResult> {
+                    if (customCommand.customAction != HEART_COMMAND) return super.onCustomCommand(session, controller, customCommand, args)
+                    // The song that plays, liked or not as everywhere else in the app (music/Hearts.kt: shown at once, then told to the server).
+                    val track = app.musicPlayer.now.value.track ?: return Futures.immediateFuture(SessionResult(SessionError.ERROR_BAD_VALUE))
+                    app.hearts.toggle("track", track.id, track.favorite)
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
 
                 override fun onDisconnected(session: MediaSession, controller: MediaSession.ControllerInfo) {
                     connected = session.connectedControllers.filter { it != controller }.map { it.packageName }.toSet()
@@ -221,6 +243,12 @@ class MusicService : MediaLibraryService() {
             override fun onTimelineChanged(timeline: Timeline, reason: Int) = level()
         })
         levelling = app.scope.launch { app.prefs.musicLevelling.collect { level() } }
+        // The heart beside the controls: the song that plays, filled when it is liked; it changes with the song and with a heart pressed anywhere.
+        hearting = app.scope.launch {
+            combine(app.musicPlayer.now.map { it.track }.distinctUntilChanged(), app.hearts.version) { track, _ -> track?.let { app.hearts.isOn("track", it.id, it.favorite) } }
+                .distinctUntilChanged()
+                .collect { on -> session?.setMediaButtonPreferences(listOfNotNull(heartButton(on))) }
+        }
 
         player.addListener(object : Player.Listener {
             // Another song, or the same one once more (a round of repeat-one): a play of its own.
@@ -378,6 +406,8 @@ class MusicService : MediaLibraryService() {
         asking = null
         levelling?.cancel()
         levelling = null
+        hearting?.cancel()
+        hearting = null
         RoxyApp.get(this).musicPlayer.tell(null)
         reports?.stopped()
         reports = null
@@ -393,6 +423,25 @@ class MusicService : MediaLibraryService() {
     }
 
     companion object {
+        /** What the heart in the system's controls sends. */
+        const val HEART_COMMAND = "tv.roxy.music.HEART"
+
+        /** What a controller let in may send: the session's and the library's own, and the heart. */
+        fun withHeart(commands: SessionCommands): SessionCommands = commands.buildUpon().add(SessionCommand(HEART_COMMAND, Bundle.EMPTY)).build()
+
+        /**
+         * The heart for the system's controls, for a song that is liked ([on]) or not; none
+         * with no song. It goes after previous, play and next (their places are the
+         * system's): Android draws it in the notification, on the lock screen and in a car.
+         */
+        fun heartButton(on: Boolean?): CommandButton? = on?.let {
+            CommandButton.Builder(if (it) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED)
+                .setDisplayName(if (it) "Unlike" else "Like")
+                .setSessionCommand(SessionCommand(HEART_COMMAND, Bundle.EMPTY))
+                .setSlots(CommandButton.SLOT_OVERFLOW)
+                .build()
+        }
+
         /** The packages now connected to the session: what was let in by [mayControl]. They may read covers (CoverProvider). */
         @Volatile var connected: Set<String> = emptySet()
             private set

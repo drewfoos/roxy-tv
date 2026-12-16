@@ -1,0 +1,60 @@
+package tv.roxy.tv.music
+
+import androidx.media3.session.CommandButton
+import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionCommand
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+/**
+ * The heart beside the system's controls of the music (the notification, the lock screen,
+ * a car): filled when the song that plays is liked, and a press on it likes or unlikes the
+ * song as a heart anywhere in the app does. There is no system's notification where these
+ * tests run: they hold the button, the command and how the service is wired to them; the
+ * phone is the check of the whole.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class NotificationHeartTest {
+    @Test fun theHeartIsFilledWhenTheSongIsLikedAndSaysWhatAPressDoes() {
+        val liked = MusicService.heartButton(true)!!
+        assertEquals(CommandButton.ICON_HEART_FILLED, liked.icon)
+        assertEquals("Unlike", liked.displayName)
+        val not = MusicService.heartButton(false)!!
+        assertEquals(CommandButton.ICON_HEART_UNFILLED, not.icon)
+        assertEquals("Like", not.displayName)
+        for (b in listOf(liked, not)) {
+            assertEquals(MusicService.HEART_COMMAND, b.sessionCommand?.customAction)
+            assertEquals("after previous, play and next, which are the system's", CommandButton.SLOT_OVERFLOW, b.slots[0])
+        }
+        assertNull("no song, no heart", MusicService.heartButton(null))
+    }
+
+    @Test fun aControllerLetInMaySendTheHeartAndStillBrowse() {
+        val commands = MusicService.withHeart(MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS)
+        assertTrue(commands.contains(SessionCommand(MusicService.HEART_COMMAND, android.os.Bundle.EMPTY)))
+        assertTrue("a car still browses the library", commands.contains(SessionCommand.COMMAND_CODE_LIBRARY_GET_CHILDREN))
+    }
+
+    private val service = File("src/main/kotlin/tv/roxy/tv/music/MusicService.kt").readText()
+
+    @Test fun thePressLikesTheSongThatPlaysAsAHeartInTheAppDoes() {
+        val at = service.indexOf("override fun onCustomCommand(")
+        val body = service.substring(at, service.indexOf("override fun onDisconnected(", at))
+        assertTrue(body, "if (customCommand.customAction != HEART_COMMAND) return super.onCustomCommand(" in body)
+        assertTrue(body, "app.hearts.toggle(\"track\", track.id, track.favorite)" in body)
+        assertTrue("let in with the heart's command", ".setAvailableSessionCommands(withHeart(MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS))" in service)
+    }
+
+    @Test fun theHeartFollowsTheSongAndAHeartPressedAnywhere() {
+        assertTrue("combine(app.musicPlayer.now.map { it.track }.distinctUntilChanged(), app.hearts.version) { track, _ -> track?.let { app.hearts.isOn(\"track\", it.id, it.favorite) } }" in service)
+        assertTrue(".collect { on -> session?.setMediaButtonPreferences(listOfNotNull(heartButton(on))) }" in service)
+        assertTrue("and stops with the service", "hearting?.cancel()" in service)
+    }
+}
