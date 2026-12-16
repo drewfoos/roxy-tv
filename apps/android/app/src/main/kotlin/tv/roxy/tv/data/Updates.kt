@@ -16,6 +16,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -357,6 +358,15 @@ class Updates(private val context: Context, private val api: RoxyApi, private va
         if (_state.value == ready) _state.value = ready.copy(installing = false)
     }
 
+    /** Android's window that asks to install: the update stays "installing" until the app has gone under it and come back. */
+    private val ask = InstallAsk(::settle)
+
+    /** The app's screen went under something (MainActivity.onPause): Android's window, once it is asked for. */
+    fun appLeft() = ask.appLeft()
+
+    /** The app's screen is back (MainActivity.onResume): left Android's window with Home or Back, Install is offered again. */
+    fun appBack() = ask.appBack()
+
     /** Android's answers about a session: confirm with the person, done, or failed. */
     private val statusReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context, intent: Intent) {
@@ -371,19 +381,24 @@ class Updates(private val context: Context, private val api: RoxyApi, private va
             val ready = attempt.ready
             when (status) {
                 PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                    // Install is offered again from here: someone who leaves the confirmation
-                    // with Home instead of Cancel can start over (the old session is abandoned).
-                    settle(ready)
+                    // Still "installing" until Android's window has come over the app: offered again
+                    // as soon as Android said it would ask, the update read as done with (Install
+                    // again, the progress gone) for the moment the window took to open, longer on a
+                    // TV. Offered again once the app is back from it (left with Home instead of
+                    // Cancel, the old session is abandoned by the next press), or if it never opened.
                     @Suppress("DEPRECATION")
-                    val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
+                    val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return settle(ready)
+                    ask.opened(ready)
                     runCatching { context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                        .onFailure { Timber.w(it, "could not open the install confirmation") }
+                        .onFailure { Timber.w(it, "could not open the install confirmation"); ask.over(); settle(ready) }
+                    scope.launch { delay(InstallAsk.SHOWS_WITHIN_MS); ask.neverShown(ready) }
                 }
                 PackageInstaller.STATUS_SUCCESS -> Timber.i("update installed") // this process is replaced right after
-                PackageInstaller.STATUS_FAILURE_ABORTED -> { Timber.i("update install cancelled"); current = null; settle(ready) } // Install offers it again
+                PackageInstaller.STATUS_FAILURE_ABORTED -> { Timber.i("update install cancelled"); current = null; ask.over(); settle(ready) } // Install offers it again
                 else -> {
                     Timber.w("update install failed: %d %s", status, message)
                     current = null
+                    ask.over()
                     if (ready.profile != null) {
                         // Refused with the profile (an Android that does not take one): the
                         // update matters more than the profile, so install it alone.
@@ -466,5 +481,41 @@ class Updates(private val context: Context, private val api: RoxyApi, private va
         const val ACTION_INSTALL_STATUS = "${BuildConfig.APPLICATION_ID}.UPDATE_INSTALL_STATUS"
         /** The build's profiles are ~15 KB; anything near this is not one. */
         const val MAX_PROFILE_BYTES = 8L shl 20
+    }
+}
+
+/**
+ * Android's window that asks to install an update: [opened] when it is asked for, the app
+ * [appLeft] when the window comes over it, and [appBack] when the person is back in the app
+ * without having installed (Home, Back): only then is Install offered again ([settle]). A
+ * window that never came over the app is given up after [SHOWS_WITHIN_MS] ([neverShown]).
+ */
+internal class InstallAsk(private val settle: (UpdateState.Ready) -> Unit) {
+    private var asked: UpdateState.Ready? = null
+    private var left = false
+
+    fun opened(ready: UpdateState.Ready) { asked = ready; left = false }
+
+    fun appLeft() { left = true }
+
+    fun appBack() {
+        val ready = asked ?: return
+        if (!left) return
+        asked = null
+        settle(ready)
+    }
+
+    fun neverShown(ready: UpdateState.Ready) {
+        if (asked !== ready || left) return
+        asked = null
+        settle(ready)
+    }
+
+    /** Android answered (cancelled, failed): nothing is asked any more. */
+    fun over() { asked = null }
+
+    companion object {
+        /** How long Android's window may take to come over the app before Install is offered again all the same. */
+        const val SHOWS_WITHIN_MS = 15_000L
     }
 }
