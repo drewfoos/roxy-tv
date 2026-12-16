@@ -252,6 +252,32 @@ class QueueTest {
         assertEquals("the player's own order now, the same", listOf("d", "a", "b", "c"), order())
     }
 
+    /** Whether the row holding song [id] reads as played: a row marked so whose box holds the song's title. */
+    private fun played(id: String): Boolean {
+        val title = compose.onNode(hasText("Song $id"), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.center
+        return compose.onAllNodes(hasTestTag("queue-row") and androidx.compose.ui.test.SemanticsMatcher("reads as played") { n -> n.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.StateDescription) { null }?.contains("Played") == true }, useUnmergedTree = true).fetchSemanticsNodes().any { it.boundsInRoot.contains(title) }
+    }
+
+    // Found on the phone: the song that plays carried up quickly made the rows blink. Each row it passed turned from
+    // played (stepped back) to to-come at once; while it is carried they now stay as they were when it was taken up.
+    @Test fun whileTheSongThatPlaysIsCarriedWhatWasPlayedStaysSo() {
+        queuePage()
+        assertTrue("a was played before b, which plays", played("a"))
+        carry("b", -1.3f)
+        assertEquals(listOf("b", "a", "c", "d"), order())
+        assertTrue("passed by the song that plays, it still reads as played while it is carried", played("a"))
+        assertTrue("the carried row is not stepped back", !played("b"))
+        letGo("b")
+    }
+
+    @Test fun aPlayedSongIsNotSteppedBackWhileItIsCarried() {
+        queuePage()
+        assertTrue(played("a"))
+        carry("a", 0.3f)
+        assertTrue("the row in the hand is drawn whole", !played("a"))
+        letGo("a")
+    }
+
     @Test fun aRowLetGoOverItsOwnPlaceMovesNothing() {
         queuePage()
         carry("c", 0.3f)

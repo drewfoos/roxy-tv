@@ -39,7 +39,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -53,6 +52,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.scrollBy
@@ -145,6 +146,10 @@ fun QueuePage(queue: PlayQueue, now: NowPlaying, hands: PlayerHands, onClose: ()
     val shown = drag.order ?: queue.entries
     val playingKey = queue.entries.getOrNull(queue.index)?.key
     val playingAt = shown.indexOfFirst { it.key == playingKey }
+    // What reads as played steps back. While a row is carried, what read as played when it was taken up still does:
+    // carrying the song that plays, every row it passed turned from played to to-come at once, and a quick carry
+    // made the rows blink. Once it is let go they fade to how they stand.
+    val playedAtTakeUp = remember(drag.carrying) { if (drag.carrying == null) null else shown.take(playingAt.coerceAtLeast(0)).map { it.key }.toSet() }
     // The reference's queue: a sheet with round shoulders that rises over the player (whose top shows above it), and its buttons as pills along its foot.
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding().padding(top = 10.dp).clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)).background(look.page).navigationBarsPadding().testTag("music-queue")) {
         Row(modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 12.dp, top = 10.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -161,6 +166,8 @@ fun QueuePage(queue: PlayQueue, now: NowPlaying, hands: PlayerHands, onClose: ()
             itemsIndexed(shown, key = { _, e -> e.key }, contentType = { _, _ -> "song" }) { i, e ->
                 val current = e.key == playingKey
                 val carried = drag.carrying == e.key
+                val played = !carried && (playedAtTakeUp?.contains(e.key) ?: (playingAt >= 0 && i < playingAt))
+                val stepBack by animateFloatAsState(if (played) 0.55f else 1f, tween(250), label = "played")
                 // The carried row is pinned: the list keeps it while it is out of view, and the finger keeps hold of it (QueueDrag.recover).
                 val pins = LocalPinnableContainer.current
                 DisposableEffect(carried, pins) {
@@ -178,8 +185,8 @@ fun QueuePage(queue: PlayQueue, now: NowPlaying, hands: PlayerHands, onClose: ()
                         .clip(RoundedCornerShape(16.dp))
                         .then(if (current) Modifier.background(Brush.linearGradient(0.6f to look.fill, 1f to look.fillEnd)) else Modifier.background(look.card))
                         // What was played already steps back; what plays and what is to come do not.
-                        .alpha(if (playingAt >= 0 && i < playingAt && !carried) 0.55f else 1f)
-                        .semantics { if (carried) stateDescription = "Carried" }
+                        .graphicsLayer { alpha = stepBack }
+                        .semantics { listOfNotNull("Carried".takeIf { carried }, "Played".takeIf { played }).joinToString(", ").takeIf { it.isNotEmpty() }?.let { stateDescription = it } }
                         .testTag("queue-row"),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
