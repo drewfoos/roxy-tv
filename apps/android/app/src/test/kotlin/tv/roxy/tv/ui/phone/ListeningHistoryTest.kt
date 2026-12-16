@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -59,8 +60,23 @@ class ListeningHistoryTest {
     @Test fun nothingCanBePressedWhileSomethingIsUnderWay() {
         var picked = 0
         compose.setContent { ListeningHistoryBody(done, "Sent 5,000 entries…", null, null, {}, { picked++ }, {}, {}) }
-        compose.onNodeWithText("Sent 5,000 entries…").assertIsDisplayed()
+        compose.onNodeWithText("Sent 5,000 entries…", substring = true).assertIsDisplayed()
         compose.onNodeWithTag("import-pick").performClick()
         assertEquals(0, picked)
+    }
+
+    @Test fun anImportThatStoppedSaysHowToFinishIt() {
+        var finished = 0
+        compose.setContent { ListeningHistoryBody(done.copy(pending = true), null, null, null, {}, {}, {}, {}, onFinish = { finished++ }) }
+        compose.onNodeWithTag("import-pending").assertIsDisplayed()
+        compose.onNodeWithTag("import-finish").performClick()
+        assertEquals(1, finished)
+        assertEquals("", stoppedAfter(0))
+        assertTrue(stoppedAfter(4000).contains("4,000 entries were sent") && stoppedAfter(4000).contains("Nothing is counted twice"))
+    }
+
+    @Test fun nothingSaysAnImportStoppedWhenItWasCounted() {
+        compose.setContent { ListeningHistoryBody(done, null, null, null, {}, {}, {}, {}) }
+        assertEquals(0, compose.onAllNodesWithTag("import-pending").fetchSemanticsNodes().size)
     }
 }

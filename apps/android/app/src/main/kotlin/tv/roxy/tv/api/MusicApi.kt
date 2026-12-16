@@ -548,6 +548,8 @@ data class ImportSummary(
     val missing: Int = 0,
     val misses: List<ImportMiss> = emptyList(),
     val video: Boolean = false,
+    /** Entries came in after the last matching (an import stopped before it was counted). */
+    val pending: Boolean = false,
     /** Listens the match counted that were not counted before (only in a match's answer). */
     val added: Int = 0,
 )

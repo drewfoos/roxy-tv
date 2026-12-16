@@ -47,11 +47,16 @@ func TestMusicImportFromATakeout(t *testing.T) {
 
 	var sum struct {
 		Entries, Listens, Missing, Added int
-		Video                            bool
+		Video, Pending                   bool
 		Misses                           []struct {
 			Title, Artist string
 			Plays         int
 		}
+	}
+	// Sent and not matched yet (an import that stopped there): the summary says so.
+	w.get("/v1/music/import", w.aliceTok, 200, &sum)
+	if !sum.Pending {
+		t.Error("entries sent and not matched are not said to be waiting")
 	}
 	rec := w.do("POST", "/v1/music/import/match", w.aliceTok, nil)
 	if rec.Code != 200 {
@@ -60,6 +65,9 @@ func TestMusicImportFromATakeout(t *testing.T) {
 	json.Unmarshal(rec.Body.Bytes(), &sum)
 	if sum.Entries != 4 || sum.Listens != 2 || sum.Added != 2 || sum.Missing != 1 || sum.Video || len(sum.Misses) != 1 || sum.Misses[0].Title != "Gone Song" || sum.Misses[0].Plays != 1 {
 		t.Errorf("matched: %+v", sum)
+	}
+	if sum.Pending {
+		t.Error("matched, the history is still said to be waiting")
 	}
 	if rec.Header().Get(musicMarksHeader) == "" {
 		t.Error("the listens moved what the profile noted, and the answer does not say so")

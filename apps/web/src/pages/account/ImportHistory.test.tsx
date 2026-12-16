@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const empty = { entries: 0, listens: 0, short: 0, other: 0, missing: 0, misses: [] as { title: string; artist: string; plays: number }[], video: false }
+const empty = { entries: 0, listens: 0, short: 0, other: 0, missing: 0, misses: [] as { title: string; artist: string; plays: number }[], video: false, pending: false }
 const music = vi.hoisted(() => ({
   importState: vi.fn(),
   importTakeout: vi.fn(async (entries: unknown[]) => ({ read: entries.length, added: entries.length, skipped: 0 })),
@@ -87,5 +87,21 @@ describe('Listening History', () => {
     expect(music.importForget).toHaveBeenCalledTimes(1)
     expect(host.textContent).toContain('2 listens removed')
     now.mockRestore()
+  })
+
+  it('says how far a stopped import came, and how to finish it', async () => {
+    music.importTakeout.mockResolvedValueOnce({ read: 1, added: 1, skipped: 0 }).mockRejectedValueOnce(new Error('The server did not answer.'))
+    music.importState.mockResolvedValue({ ...empty, entries: 1, missing: 1, pending: true })
+    music.importMatch.mockResolvedValue({ ...empty, entries: 1, listens: 1, added: 1 })
+    await open()
+    const entries = Array.from({ length: 2001 }, (_, i) => '<p class="mdl-typography--title">YouTube Music<br></p>' + i).join('')
+    await pick('<html>' + entries)
+    expect(host.querySelector('.notice--error')?.textContent).toMatch(/2,000 entries were sent before it stopped: pick the file again/)
+    const finish = host.querySelector('.import__finish') as HTMLButtonElement
+    expect(finish).toBeTruthy()
+    await act(async () => finish.click())
+    await act(async () => {})
+    expect(music.importMatch).toHaveBeenCalledTimes(1)
+    expect(host.textContent).toContain('1 listens added.')
   })
 })
