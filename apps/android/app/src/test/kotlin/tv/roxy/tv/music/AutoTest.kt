@@ -93,6 +93,16 @@ class AutoTest {
         assertEquals("android.permission.MEDIA_CONTENT_CONTROL", CoverProvider.MEDIA_CONTROL)
     }
 
+    // A reader that asks for a cover as a type ("image/jpeg") reaches the provider's own rule (served, or refused and
+    // logged): Android's own handling compared the type with the provider's ("image" of any kind) and refused it first,
+    // unseen (the car's screen showed no picture for the song that plays, with nothing in the log).
+    @Test fun aCoverAskedForAsATypeReachesTheProvidersOwnRule() {
+        val provider = org.robolectric.Robolectric.setupContentProvider(CoverProvider::class.java, context.packageName + ".covers")
+        val uri = CoverProvider.uri(context.packageName, "0a1b")
+        val refused = runCatching { provider.openTypedAssetFile(uri, "image/jpeg", null) }.exceptionOrNull()
+        assertTrue("refused by its own rule (nobody named is let in here), not for its type: $refused", refused is SecurityException)
+    }
+
     @Test fun aCoversNameCannotClimbOutOfItsFolderOrNameAnotherAddress() {
         assertTrue(CoverProvider.artName("0a1b2c3d4e5f60718293a4b5c6d7e8f901234567"))
         assertTrue(CoverProvider.artName("cover-a_1"))
