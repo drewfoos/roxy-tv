@@ -47,9 +47,10 @@ class CoverProvider : ContentProvider() {
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         val context = context ?: throw FileNotFoundException("no app")
-        // Vouched for: a controller of media by the system's word (the permission), or an app the phone's system itself
-        // ships (Android Auto is one, privileged, and holds no such permission: found in the owner's car, 2026-12-16).
-        val vouched = context.checkCallingPermission(MEDIA_CONTROL) == PackageManager.PERMISSION_GRANTED || shippedWithTheSystem(context, callingPackage)
+        // Vouched for: a controller of media by the system's word (the permission), or Android Auto as the phone's system
+        // ships it (privileged, with no such permission: found in the owner's car, 2026-12-16). Not every app the system
+        // ships: a phone's makers and carriers ship many (the owner's word on reading this).
+        val vouched = context.checkCallingPermission(MEDIA_CONTROL) == PackageManager.PERMISSION_GRANTED || aCarOfTheSystem(context, callingPackage)
         if (!mayRead(callingPackage, context.packageName, MusicService.connected, vouched)) {
             Timber.i("music: a cover was refused to %s", callingPackage)
             throw SecurityException("covers are for the player's own controllers")
@@ -117,8 +118,14 @@ class CoverProvider : ContentProvider() {
          */
         fun artName(art: String): Boolean = art.length in 1..128 && art.all { it.isLetterOrDigit() && it.code < 128 || it == '-' || it == '_' }
 
-        /** Whether [caller] is an app the phone's system ships (updated or not): ordinary apps cannot be one, nor take its name. */
-        fun shippedWithTheSystem(context: android.content.Context, caller: String?): Boolean = caller != null &&
+        /** The cars' apps that read covers: Android Auto. (A car with Google built in runs the player itself.) */
+        val CARS = setOf("com.google.android.projection.gearhead")
+
+        /**
+         * Whether [caller] is one of [CARS] as the phone's system ships it (updated or not): by its name, and only from
+         * the system's own copy, so an app installed as any other that took the name (where none is installed) is not.
+         */
+        fun aCarOfTheSystem(context: android.content.Context, caller: String?): Boolean = caller != null && caller in CARS &&
             runCatching { context.packageManager.getApplicationInfo(caller, 0).flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM != 0 }.getOrDefault(false)
 
         /** What the system gives the controllers of media it vouches for (the system's own). */
