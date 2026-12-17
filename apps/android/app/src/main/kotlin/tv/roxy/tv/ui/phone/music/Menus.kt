@@ -249,7 +249,22 @@ fun NameLayer(host: NameHost, scope: CoroutineScope, modifier: Modifier = Modifi
 }
 
 /** The player's own entry of its song's menu: volume levelling, with how it stands; a press turns it the other way. */
-fun levellingEntry(on: Boolean, set: (Boolean) -> Unit): SheetEntry = SheetEntry("Volume levelling", detail = if (on) "On" else "Off") { set(!on) }
+fun levellingEntry(mode: String, open: () -> Unit): SheetEntry = SheetEntry("Volume levelling", detail = LEVELLINGS.firstOrNull { it.first == mode }?.second ?: "Normal") { open() }
+
+/** Levelling's choices, in the list's order: the setting, its name, what it does. */
+val LEVELLINGS = listOf(
+    Triple(tv.roxy.tv.music.LEVEL_OFF, "Off", "Every song as loud as it was made"),
+    Triple(tv.roxy.tv.music.LEVEL_NORMAL, "Normal", "Songs as loud as each other, as Spotify and YouTube Music play them"),
+    Triple(tv.roxy.tv.music.LEVEL_LOUD, "Loud", "As even, and louder: Spotify's Loud"),
+)
+
+/** The list of levelling's choices, the one in use marked; a press uses it. */
+fun levellingChoices(mode: String, set: (String) -> Unit): SheetAsk = SheetAsk(
+    "Volume levelling", "How loud songs play",
+    entries = LEVELLINGS.map { (k, name, what) ->
+        SheetEntry(name, icon = if (k == mode) Icons.Filled.RadioButtonChecked else Icons.Outlined.RadioButtonUnchecked, detail = what) { set(k) }
+    },
+)
 
 /** The player's menu entry that says which background it wears and opens the list of them ([backdropChoices]; Backdrop.kt). */
 fun backdropEntry(kind: String, open: () -> Unit): SheetEntry =

@@ -24,6 +24,24 @@ import kotlin.math.roundToInt
 /** The loudness songs are brought to (LUFS): what the streaming services use. */
 const val TARGET_LUFS = -14.0
 
+/**
+ * The loudness of "Loud" (LUFS): Spotify's own Loud. Songs are mastered far louder (this
+ * library's median was -8.2 LUFS: levelled to -14 nearly every song was turned down about
+ * 6 dB, and Roxy sounded quiet beside an app that does not level). 3 dB louder, still even.
+ */
+const val LOUD_LUFS = -11.0
+
+/** Levelling's choices (the setting, as on the web: Prefs.musicLevelling). */
+const val LEVEL_OFF = "off"
+const val LEVEL_NORMAL = "normal"
+const val LEVEL_LOUD = "loud"
+
+/** The setting as stored ([mode]), or as it was before it had a Loud ([wasOn]: on or off): Normal until set. */
+fun levellingMode(mode: String?, wasOn: Boolean?): String = when (mode) {
+    LEVEL_OFF, LEVEL_NORMAL, LEVEL_LOUD -> mode
+    else -> if (wasOn == false) LEVEL_OFF else LEVEL_NORMAL
+}
+
 /** The most a quiet song is turned up, and a loud one down (dB). */
 private const val MAX_BOOST = 9.0
 private const val MAX_CUT = -18.0
@@ -46,7 +64,7 @@ fun inAlbumRun(tracks: List<MusicTrack>, index: Int): Boolean {
  * every song of the album is turned by the same amount: by each song's own peak the loud
  * ones would be held back and the quiet ones not, and the album's balance would be gone.
  */
-fun levelGain(t: MusicTrack, amongItsAlbum: Boolean): Double {
+fun levelGain(t: MusicTrack, amongItsAlbum: Boolean, target: Double = TARGET_LUFS): Double {
     var peak = t.peak
     val loudness: Double? = when {
         amongItsAlbum && t.albumLoudness != null -> {
@@ -59,39 +77,55 @@ fun levelGain(t: MusicTrack, amongItsAlbum: Boolean): Double {
         else -> null
     }
     if (loudness == null || loudness <= -70) return 0.0
-    var gain = TARGET_LUFS - loudness
+    var gain = target - loudness
     if (peak != null && gain > -peak) gain = -peak
     return (gain.coerceIn(MAX_CUT, MAX_BOOST) * 10).roundToInt() / 10.0
 }
 
-/** What the player's service knows of a song for its levelling: which song of which album, and by how much it is turned alone and among its album (dB). */
-data class Level(val id: String, val albumId: String?, val alone: Double, val amongAlbum: Double)
+/**
+ * What the player's service knows of a song for its levelling: which song of which album, and
+ * by how much it is turned alone and among its album (dB), to Normal and to Loud.
+ */
+data class Level(
+    val id: String, val albumId: String?, val alone: Double, val amongAlbum: Double,
+    val aloneLoud: Double = alone, val amongAlbumLoud: Double = amongAlbum,
+)
 
 private const val EXTRA_ALBUM = "roxy.album"
 private const val EXTRA_LEVEL = "roxy.level"
 private const val EXTRA_LEVEL_ALBUM = "roxy.level.album"
+private const val EXTRA_LEVEL_LOUD = "roxy.level.loud"
+private const val EXTRA_LEVEL_ALBUM_LOUD = "roxy.level.album.loud"
 
 /** What a song's levelling goes by, as it travels with the song to the player ([levelOf] reads it back). */
 fun levelExtras(t: MusicTrack): Bundle = Bundle().apply {
     t.albumId?.takeIf { it.isNotEmpty() }?.let { putString(EXTRA_ALBUM, it) }
     putDouble(EXTRA_LEVEL, levelGain(t, amongItsAlbum = false))
     putDouble(EXTRA_LEVEL_ALBUM, levelGain(t, amongItsAlbum = true))
+    putDouble(EXTRA_LEVEL_LOUD, levelGain(t, amongItsAlbum = false, target = LOUD_LUFS))
+    putDouble(EXTRA_LEVEL_ALBUM_LOUD, levelGain(t, amongItsAlbum = true, target = LOUD_LUFS))
 }
 
 fun levelOf(item: MediaItem): Level {
     val extras = item.mediaMetadata.extras
-    return Level(item.mediaId, extras?.getString(EXTRA_ALBUM), extras?.getDouble(EXTRA_LEVEL) ?: 0.0, extras?.getDouble(EXTRA_LEVEL_ALBUM) ?: 0.0)
+    val alone = extras?.getDouble(EXTRA_LEVEL) ?: 0.0
+    val amongAlbum = extras?.getDouble(EXTRA_LEVEL_ALBUM) ?: 0.0
+    // A song put in the player before Loud was there carries Normal's figures alone: those.
+    val aloneLoud = if (extras?.containsKey(EXTRA_LEVEL_LOUD) == true) extras.getDouble(EXTRA_LEVEL_LOUD) else alone
+    val amongAlbumLoud = if (extras?.containsKey(EXTRA_LEVEL_ALBUM_LOUD) == true) extras.getDouble(EXTRA_LEVEL_ALBUM_LOUD) else amongAlbum
+    return Level(item.mediaId, extras?.getString(EXTRA_ALBUM), alone, amongAlbum, aloneLoud, amongAlbumLoud)
 }
 
 /**
  * By how much the song [own] is turned (dB) between the songs [before] and [after] it in
  * the queue: by its album's figure beside another song of that album, else by its own.
- * [on]: levelling is on (it is a setting; off, nothing is turned).
+ * [mode]: the setting ([LEVEL_OFF]: nothing is turned; [LEVEL_LOUD]: Loud's figures).
  */
-fun gainFor(own: Level, before: Level?, after: Level?, on: Boolean): Double {
-    if (!on) return 0.0
+fun gainFor(own: Level, before: Level?, after: Level?, mode: String): Double {
+    if (mode == LEVEL_OFF) return 0.0
+    val loud = mode == LEVEL_LOUD
     fun beside(o: Level?) = o != null && own.albumId != null && o.id != own.id && o.albumId == own.albumId
-    return if (beside(before) || beside(after)) own.amongAlbum else own.alone
+    return if (beside(before) || beside(after)) (if (loud) own.amongAlbumLoud else own.amongAlbum) else (if (loud) own.aloneLoud else own.alone)
 }
 
 /** A gain in dB as what a sample is multiplied by. */

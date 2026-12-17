@@ -232,11 +232,13 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
     }
 
     /**
-     * Whether songs are brought to one loudness (music/Levelling.kt). On until turned off;
-     * the device's own setting, as on the web, and not a sign-in's.
+     * How songs are brought to one loudness (music/Levelling.kt): [tv.roxy.tv.music.LEVEL_OFF],
+     * [tv.roxy.tv.music.LEVEL_NORMAL] (until changed) or [tv.roxy.tv.music.LEVEL_LOUD]. The
+     * device's own setting, as on the web, and not a sign-in's. It was On/Off: a phone
+     * that had it Off keeps it off, On is Normal.
      */
-    val musicLevelling: StateFlow<Boolean> get() = _musicLevelling
-    private val _musicLevelling: MutableStateFlow<Boolean>
+    val musicLevelling: StateFlow<String> get() = _musicLevelling
+    private val _musicLevelling: MutableStateFlow<String>
 
     /** Songs like the last one go on playing when the queue runs out (YouTube Music's autoplay): on unless turned off. */
     val musicAutoplay: StateFlow<Boolean> get() = _musicAutoplay
@@ -323,10 +325,11 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         write { it[KEY_MUSIC_AUTOPLAY] = on }
     }
 
-    suspend fun setMusicLevelling(on: Boolean) {
-        if (_musicLevelling.value == on) return
-        _musicLevelling.value = on
-        write { it[KEY_MUSIC_LEVELLING] = on }
+    suspend fun setMusicLevelling(mode: String) {
+        val m = tv.roxy.tv.music.levellingMode(mode, null)
+        if (_musicLevelling.value == m) return
+        _musicLevelling.value = m
+        write { it[KEY_MUSIC_LEVELLING_MODE] = m }
     }
 
     suspend fun setHasMusic(on: Boolean) {
@@ -381,7 +384,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         _toldUpdate = MutableStateFlow(seed[KEY_TOLD_UPDATE] ?: 0)
         _side = MutableStateFlow(seed[KEY_SIDE] ?: "video")
         _hasMusic = MutableStateFlow(seed[KEY_HAS_MUSIC] ?: false)
-        _musicLevelling = MutableStateFlow(seed[KEY_MUSIC_LEVELLING] ?: true)
+        _musicLevelling = MutableStateFlow(tv.roxy.tv.music.levellingMode(seed[KEY_MUSIC_LEVELLING_MODE], seed[KEY_MUSIC_LEVELLING]))
         _musicAutoplay = MutableStateFlow(seed[KEY_MUSIC_AUTOPLAY] ?: true)
         _musicBackdrop = MutableStateFlow(seed[KEY_MUSIC_BACKDROP] ?: "cover")
         _musicBackdropMoves = MutableStateFlow(seed[KEY_MUSIC_BACKDROP_MOVES] ?: true)
@@ -401,7 +404,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
                 _toldUpdate.value = p[KEY_TOLD_UPDATE] ?: 0
                 _side.value = p[KEY_SIDE] ?: "video"
                 _hasMusic.value = p[KEY_HAS_MUSIC] ?: false
-                _musicLevelling.value = p[KEY_MUSIC_LEVELLING] ?: true
+                _musicLevelling.value = tv.roxy.tv.music.levellingMode(p[KEY_MUSIC_LEVELLING_MODE], p[KEY_MUSIC_LEVELLING])
                 _musicAutoplay.value = p[KEY_MUSIC_AUTOPLAY] ?: true
                 _musicBackdrop.value = p[KEY_MUSIC_BACKDROP] ?: "cover"
                 _musicBackdropMoves.value = p[KEY_MUSIC_BACKDROP_MOVES] ?: true
@@ -698,7 +701,9 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         val KEY_TOLD_UPDATE = intPreferencesKey("told_update")
         val KEY_SIDE = stringPreferencesKey("app_side")
         val KEY_HAS_MUSIC = booleanPreferencesKey("server_has_music")
+        /** What levelling was before it had a Loud: on or off. Read for [KEY_MUSIC_LEVELLING_MODE] when that is not set. */
         val KEY_MUSIC_LEVELLING = booleanPreferencesKey("music_levelling")
+        val KEY_MUSIC_LEVELLING_MODE = stringPreferencesKey("music_levelling_mode")
         val KEY_MUSIC_AUTOPLAY = booleanPreferencesKey("music_autoplay")
         val KEY_MUSIC_BACKDROP = stringPreferencesKey("music_backdrop")
         val KEY_MUSIC_BACKDROP_MOVES = booleanPreferencesKey("music_backdrop_moves")

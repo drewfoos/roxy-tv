@@ -248,7 +248,7 @@ class MusicService : MediaLibraryService() {
             val at = player.currentMediaItemIndex
             if (at !in 0 until player.mediaItemCount) return
             fun around(i: Int) = if (i in 0 until player.mediaItemCount) levelOf(player.getMediaItemAt(i)) else null
-            gain?.factor = gainFactor(gainFor(levelOf(player.getMediaItemAt(at)), around(at - 1), around(at + 1), on = app.prefs.musicLevelling.value))
+            gain?.factor = gainFactor(gainFor(levelOf(player.getMediaItemAt(at)), around(at - 1), around(at + 1), mode = app.prefs.musicLevelling.value))
         }
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(item: MediaItem?, reason: Int) = level()

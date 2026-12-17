@@ -1,5 +1,7 @@
 package tv.roxy.tv.music
 
+import androidx.compose.material.icons.filled.RadioButtonChecked
+
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
@@ -194,24 +196,63 @@ class LevellingTest {
 
     // ---- the setting and its switch
 
-    @Test fun levellingIsOnUntilItIsTurnedOffAndTheSwitchSaysHowItStands() {
+    @Test fun levellingIsNormalUntilChangedAndItsListSaysHowItStands() {
         val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Unconfined)
         try {
             val prefs = tv.roxy.tv.data.Prefs(androidx.test.core.app.ApplicationProvider.getApplicationContext(), scope)
-            assertTrue("on by itself, as on the web", prefs.musicLevelling.value)
-            kotlinx.coroutines.runBlocking { prefs.setMusicLevelling(false) }
-            assertFalse(prefs.musicLevelling.value)
-            kotlinx.coroutines.runBlocking { prefs.setMusicLevelling(true) } // as it was: the store is the whole test run's
+            assertEquals("Normal by itself, as on the web", LEVEL_NORMAL, prefs.musicLevelling.value)
+            for (m in listOf(LEVEL_LOUD, LEVEL_OFF, LEVEL_NORMAL)) { // Normal last: the store is the whole test run's
+                kotlinx.coroutines.runBlocking { prefs.setMusicLevelling(m) }
+                assertEquals(m, prefs.musicLevelling.value)
+            }
         } finally {
             scope.cancel()
         }
-        val set = ArrayList<Boolean>()
-        val on = tv.roxy.tv.ui.phone.music.levellingEntry(on = true) { set += it }
-        val off = tv.roxy.tv.ui.phone.music.levellingEntry(on = false) { set += it }
-        assertEquals(listOf("Volume levelling" to "On", "Volume levelling" to "Off"), listOf(on.label to on.detail, off.label to off.detail))
-        on.onSelect()
-        off.onSelect()
-        assertEquals("a press turns it the other way", listOf(false, true), set)
+        var opened = 0
+        val entry = tv.roxy.tv.ui.phone.music.levellingEntry(LEVEL_LOUD) { opened++ }
+        assertEquals("Volume levelling" to "Loud", entry.label to entry.detail)
+        entry.onSelect()
+        assertEquals("a press opens the list", 1, opened)
+        val set = ArrayList<String>()
+        val list = tv.roxy.tv.ui.phone.music.levellingChoices(LEVEL_LOUD) { set += it }
+        assertEquals(listOf("Off", "Normal", "Loud"), list.entries.map { it.label })
+        assertEquals("the one in use is marked", listOf(false, false, true), list.entries.map { it.icon == androidx.compose.material.icons.Icons.Filled.RadioButtonChecked })
+        list.entries.forEach { it.onSelect() }
+        assertEquals(listOf(LEVEL_OFF, LEVEL_NORMAL, LEVEL_LOUD), set)
+    }
+
+    // A phone that had it On or Off before Loud came keeps what it had: On is Normal.
+    @Test fun theOldOnOrOffIsKept() {
+        assertEquals(LEVEL_OFF, levellingMode(null, wasOn = false))
+        assertEquals(LEVEL_NORMAL, levellingMode(null, wasOn = true))
+        assertEquals(LEVEL_NORMAL, levellingMode(null, null))
+        assertEquals(LEVEL_LOUD, levellingMode(LEVEL_LOUD, wasOn = false))
+        assertEquals("anything else is Normal", LEVEL_NORMAL, levellingMode("louder", null))
+    }
+
+    // Drew 2026-12-17, "it feels a little quiet compared to other apps": the library's songs
+    // were mastered at a median -8.2 LUFS and Normal turned nearly every one down ~6 dB.
+    @Test fun loudBringsSongsToElevenAndIsThreeDecibelsLouder() {
+        assertEquals("a loud master comes down 3 dB, not 6", -3.0, levelGain(song(loudness = -8.0), false, target = LOUD_LUFS), 0.0)
+        assertEquals(3.0, levelGain(song(loudness = -8.0), false, target = LOUD_LUFS) - levelGain(song(loudness = -8.0), false), 0.0)
+        assertEquals("a quiet one is still never turned up into clipping", 2.0, levelGain(song(loudness = -20.0, peak = -2.0), false, target = LOUD_LUFS), 0.0)
+        assertEquals("nor past the limit", 9.0, levelGain(song(loudness = -40.0, peak = -30.0), false, target = LOUD_LUFS), 0.0)
+    }
+
+    @Test fun aSongCarriesItsLoudFiguresAndThePlayerTurnsByThemOnLoud() {
+        val t = MusicTrack(id = "t1", albumId = "al-1", loudness = -8.0, albumLoudness = -9.0)
+        val level = levelOf(songItem(t, "http://roxy", null))
+        assertEquals(listOf(-6.0, -5.0, -3.0, -2.0), listOf(level.alone, level.amongAlbum, level.aloneLoud, level.amongAlbumLoud))
+        assertEquals(-3.0, gainFor(level, before = null, after = null, mode = LEVEL_LOUD), 0.0)
+        assertEquals(-6.0, gainFor(level, before = null, after = null, mode = LEVEL_NORMAL), 0.0)
+        assertEquals(0.0, gainFor(level, before = null, after = null, mode = LEVEL_OFF), 0.0)
+        val sibling = Level("t2", "al-1", alone = 0.0, amongAlbum = -5.0, aloneLoud = 0.0, amongAlbumLoud = -2.0)
+        assertEquals("beside its album: the album's Loud figure", -2.0, gainFor(level, before = sibling, after = null, mode = LEVEL_LOUD), 0.0)
+        // A song put in the player before Loud came carries Normal's figures alone: Loud turns it by those.
+        val old = androidx.media3.common.MediaItem.Builder().setMediaId("t3").setMediaMetadata(
+            androidx.media3.common.MediaMetadata.Builder().setExtras(android.os.Bundle().apply { putDouble("roxy.level", -6.0); putDouble("roxy.level.album", -5.0) }).build(),
+        ).build()
+        assertEquals(-6.0, gainFor(levelOf(old), before = null, after = null, mode = LEVEL_LOUD), 0.0)
     }
 
     // ---- what the player's service goes by
@@ -228,14 +269,14 @@ class LevellingTest {
         val quiet = Level("a1", "A", alone = 8.0, amongAlbum = -4.0)
         val sibling = Level("a2", "A", alone = 1.0, amongAlbum = -4.0)
         val other = Level("b1", "B", alone = -6.0, amongAlbum = -6.0)
-        assertEquals("the album plays through: the quiet song stays quiet", -4.0, gainFor(quiet, before = null, after = sibling, on = true), 0.0)
-        assertEquals(-4.0, gainFor(quiet, before = sibling, after = other, on = true), 0.0)
-        assertEquals("among other albums' songs it is brought up by itself", 8.0, gainFor(quiet, before = other, after = other, on = true), 0.0)
-        assertEquals("the same song again is not a sibling", 8.0, gainFor(quiet, before = quiet, after = null, on = true), 0.0)
-        assertEquals("levelling turned off: nothing is turned", 0.0, gainFor(quiet, before = sibling, after = sibling, on = false), 0.0)
-        assertEquals(1.0, gainFor(sibling.copy(albumId = null), before = quiet, after = quiet, on = true), 0.0)
+        assertEquals("the album plays through: the quiet song stays quiet", -4.0, gainFor(quiet, before = null, after = sibling, mode = LEVEL_NORMAL), 0.0)
+        assertEquals(-4.0, gainFor(quiet, before = sibling, after = other, mode = LEVEL_NORMAL), 0.0)
+        assertEquals("among other albums' songs it is brought up by itself", 8.0, gainFor(quiet, before = other, after = other, mode = LEVEL_NORMAL), 0.0)
+        assertEquals("the same song again is not a sibling", 8.0, gainFor(quiet, before = quiet, after = null, mode = LEVEL_NORMAL), 0.0)
+        assertEquals("levelling turned off: nothing is turned", 0.0, gainFor(quiet, before = sibling, after = sibling, mode = LEVEL_OFF), 0.0)
+        assertEquals(1.0, gainFor(sibling.copy(albumId = null), before = quiet, after = quiet, mode = LEVEL_NORMAL), 0.0)
         // Two songs of no album side by side are not an album.
-        assertEquals(2.0, gainFor(Level("x", null, alone = 2.0, amongAlbum = 7.0), before = Level("y", null, alone = 0.0, amongAlbum = 0.0), after = null, on = true), 0.0)
+        assertEquals(2.0, gainFor(Level("x", null, alone = 2.0, amongAlbum = 7.0), before = Level("y", null, alone = 0.0, amongAlbum = 0.0), after = null, mode = LEVEL_NORMAL), 0.0)
     }
 
     @Test fun aDecoderIsAskedForFloatsOnlyWhereTheSongHasMoreThan16Bits() {
