@@ -1227,7 +1227,8 @@ class PlayerSession(
             qualityKey = if (transcoding) quality.key else QualityOption.Original.key,
             qualityNote = menu.note,
             castAvailable = !(local && serverAway),
-            bufferedSec = player.cacheEndSeconds() ?: 0.0,
+            // A download playing from this device is all there: the band reaches the end.
+            bufferedSec = loadedToSec(fromDisk, (if (transcoding) sourceDurationSec else null) ?: player.durationSeconds() ?: sourceDurationSec ?: 0.0, player.cacheEndSeconds()),
             paused = player.isPaused(),
             buffering = (player.isBuffering() || reconnecting || (switching && reloadTarget != null)) && !player.isPaused(),
             scrubSec = scrubTarget,
