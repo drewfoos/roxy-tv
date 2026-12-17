@@ -168,7 +168,8 @@ class MusicLookTest {
             assertTrue("$label has a picture", entryIcon(SheetEntry(label) {}) != null)
         }
         // Every entry any menu of the side makes: none stands without a picture, and no two of these share one by accident of falling through.
-        val every = listOf("Add to playlist\u2026", "Add to queue", "Delete", "Delete it for good", "Go to album", "Go to artist", "Keep it", "Keep on the phone", "Like", "Unlike", "Move to next", "Move to the end", "New playlist", "Play", "Play next", "Remove from the phone", "Remove from the queue", "Remove from this playlist", "Rename", "Shuffle", "Start radio", "Volume levelling")
+        val every = listOf("Add to playlist\u2026", "Add to queue", "Delete", "Delete it for good", "Go to album", "Go to artist", "Keep it", "Keep on the phone", "Like", "Unlike", "Move to next", "Move to the end", "New playlist", "Play", "Play next", "Remove from the phone", "Remove from the queue", "Remove from this playlist", "Rename", "Shuffle", "Start radio", "Volume levelling",
+            "Search", "Put in the search box", "Remove from recent searches")
         val list = androidx.compose.material.icons.Icons.AutoMirrored.Outlined.QueueMusic
         assertEquals("only adding to the queue wears the picture of a list", listOf("Add to queue"), every.filter { entryIcon(SheetEntry(it) {}) == list })
         assertTrue("moving a song in the queue has pictures of its own", entryIcon(SheetEntry("Move to the end") {}) != entryIcon(SheetEntry("Move to next") {}))

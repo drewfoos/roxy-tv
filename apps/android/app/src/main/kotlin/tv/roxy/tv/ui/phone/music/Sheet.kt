@@ -33,6 +33,8 @@ import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.NorthWest
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -95,6 +97,8 @@ fun entryIcon(e: SheetEntry): ImageVector = e.icon ?: when {
     e.label == "Go to artist" -> Icons.Outlined.Person
     e.label == "Go to album" -> Icons.Outlined.Album
     e.label == "Volume levelling" -> Icons.Outlined.GraphicEq
+    e.label == "Search" -> Icons.Outlined.Search
+    e.label == "Put in the search box" -> Icons.Outlined.NorthWest
     e.label.startsWith("Rename") -> Icons.Outlined.Edit
     e.label.startsWith("Delete") -> Icons.Outlined.Delete
     e.label == "Move to next" -> Icons.Filled.KeyboardArrowUp
