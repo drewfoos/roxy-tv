@@ -638,11 +638,10 @@ func (s *Store) SeriesForSeasons(ctx context.Context, seasonIDs []string) (map[s
 
 // RecentEpisodes returns the newest episodes (by date_created) with SeriesID and
 // SeriesTitle filled, one query.
-func (s *Store) RecentEpisodes(ctx context.Context, limit int) ([]model.Item, error) {
-	if limit <= 0 {
-		limit = 50
-	}
-
+// RecentEpisodesPerSeries is Home's "Recently Added Episodes": among the window newest
+// episodes that have a file (in a season folder), the newest of each series, newest
+// first, at most limit of them, and only those read in full.
+func (s *Store) RecentEpisodesPerSeries(ctx context.Context, window, limit int) ([]model.Item, error) {
 	var out []model.Item
 	if err := each(ctx, s.db, func(rows row) error {
 		var seriesID, seriesTitle string
@@ -653,11 +652,22 @@ func (s *Store) RecentEpisodes(ctx context.Context, limit int) ([]model.Item, er
 		it.SeriesID, it.SeriesTitle = seriesID, seriesTitle
 		out = append(out, *it)
 		return nil
-	}, `SELECT `+itemColsFor("e")+`, sr.id, sr.title FROM items e
-		JOIN items se ON se.id = e.parent_id JOIN items sr ON sr.id = se.parent_id
-		WHERE e.type = 'episode' AND EXISTS (SELECT 1 FROM media_sources ms WHERE ms.item_id = e.id)
-		ORDER BY e.date_created DESC, e.season_aired DESC, e.index_aired DESC LIMIT ?`, limit); err != nil {
+	}, recentEpisodesWith+` SELECT `+itemColsFor("e")+`, r.series, r.series_title `+recentEpisodesFrom, window, limit); err != nil {
 		return nil, err
 	}
 	return out, s.fillItemExtras(ctx, out)
 }
+
+// recentEpisodesWith walks the newest episodes in the order of items_type_created and
+// stops at the window; only those are numbered, and the first of each series is picked.
+// With a real library's statistics (nearly every item an episode) SQLite otherwise read
+// every episode by library and sorted them all: 15 of Home's 29 ms. The id settles ties.
+const recentEpisodesWith = `WITH newest AS (
+		SELECT e.id AS id, sr.id AS series, sr.title AS series_title, e.date_created AS dc, e.season_aired AS sa, e.index_aired AS ia
+		FROM items e INDEXED BY items_type_created JOIN items se ON se.id = e.parent_id JOIN items sr ON sr.id = se.parent_id
+		WHERE e.type = 'episode' AND EXISTS (SELECT 1 FROM media_sources ms WHERE ms.item_id = e.id)
+		ORDER BY e.date_created DESC, e.season_aired DESC, e.index_aired DESC, e.id DESC LIMIT ?),
+	recent AS (SELECT id, series, series_title, ROW_NUMBER() OVER (ORDER BY dc DESC, sa DESC, ia DESC, id DESC) AS pos FROM newest),
+	picked AS (SELECT MIN(pos) AS pos FROM recent GROUP BY series)`
+
+const recentEpisodesFrom = `FROM picked p JOIN recent r ON r.pos = p.pos JOIN items e ON e.id = r.id ORDER BY p.pos LIMIT ?`
