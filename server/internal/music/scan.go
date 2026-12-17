@@ -718,6 +718,18 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 		// that was nowhere, for good). Or its picture could not be copied out last time
 		// (tried a few times, not for ever).
 		if changed || force || pictureLost(st.Art) || s.pictureOwed(f.path) {
+			// A program, a script or an archive given a song's name (a fake share) is no
+			// song: never read as one, and a song's file replaced by one is a song whose
+			// file is gone (hidden, and back with a real file), not a song that plays it.
+			if err := fakefile.Check(f.path); err != nil {
+				slog.Warn("music: refused a file named as a song that is not one", "file", f.path, "err", err)
+				delete(onDisk, f.path)
+				res.Failed++
+				if len(res.Problems) < 5 {
+					res.Problems = append(res.Problems, filepath.Base(f.path)+": "+err.Error())
+				}
+				continue
+			}
 			toRead = append(toRead, f)
 			continue
 		}
@@ -1166,11 +1178,6 @@ func (s *Service) readFiles(ctx context.Context, files []diskFile) []read {
 
 func (s *Service) readOne(ctx context.Context, f diskFile) read {
 	r := read{file: f}
-	// A program, a script or an archive given a song's name (a fake share) is no song: it
-	// is counted and logged as a file that could not be read ("not media: it is …").
-	if r.err = fakefile.Check(f.path); r.err != nil {
-		return r
-	}
 	r.info, r.err = ReadFile(ctx, s.ff, f.path)
 	if r.err != nil {
 		return r

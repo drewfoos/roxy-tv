@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/roxy-media/roxy/server/internal/fakefile"
 	"github.com/roxy-media/roxy/server/internal/model"
 	"github.com/roxy-media/roxy/server/internal/safefs"
 	"github.com/roxy-media/roxy/server/internal/store"
@@ -286,6 +287,14 @@ func (s *Server) sendZip(w http.ResponseWriter, r *http.Request, name string, en
 		used[strings.ToLower(file)] = true
 		f, _, err := safefs.OpenMedia(e.path)
 		if err != nil {
+			left = append(left, file)
+			continue
+		}
+		// A song's file replaced by a program or an archive since the library read it is
+		// left out, as a file that cannot be read is (see notMedia).
+		if err := fakefile.CheckOpen(f); err != nil {
+			slog.Warn("music: left a file that is not media out of an archive", "file", e.path, "err", err)
+			f.Close()
 			left = append(left, file)
 			continue
 		}

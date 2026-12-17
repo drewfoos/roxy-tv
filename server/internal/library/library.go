@@ -708,6 +708,7 @@ func (l *Library) AddFileHinted(ctx context.Context, lib model.Library, path str
 	// an episode or a film, and the scan says so among its problems.
 	if err := fakefile.Check(path); err != nil {
 		slog.Warn("library: refused a file named as video that is not one", "path", path, "err", err)
+		l.dropReplaced(ctx, path)
 		return err
 	}
 	// A file new to the library may be one that left it elsewhere (moved, renamed,
@@ -859,6 +860,33 @@ func (l *Library) AddFileHinted(ctx context.Context, lib model.Library, path str
 		l.OnSourceIngested(sourceID)
 	}
 	return nil
+}
+
+// dropReplaced takes out of the library a file it knew that is no longer media (the same
+// name, and a fake in its place): its record goes as a removed file's does, so it is never
+// offered as the episode or the film it was. Its departure is noted first, so a real copy
+// that comes back takes its watch history. A scan prunes the emptied items once its walk
+// is over; anything else (an import's webhook: an "upgrade" that was a fake) has them
+// pruned here.
+func (l *Library) dropReplaced(ctx context.Context, path string) {
+	part, err := l.store.GetPartByPath(ctx, path)
+	if err != nil || part == nil {
+		return
+	}
+	if err := l.store.RecordDeparture(ctx, path); err != nil {
+		slog.Warn("library: noting a file replaced by one that is not media", "path", path, "err", err)
+	}
+	if err := l.store.DeleteSource(ctx, part.SourceID); err != nil {
+		slog.Warn("library: removing a file replaced by one that is not media", "path", path, "err", err)
+		return
+	}
+	slog.Warn("library: removed a file that was replaced by one that is not media", "path", path)
+	if ctx.Value(inScanKey{}) == nil {
+		l.settleDepartures(ctx) // before the old items are pruned
+		if _, err := l.store.PruneOrphans(ctx); err != nil {
+			slog.Warn("pruning orphaned items", "err", err)
+		}
+	}
 }
 
 // dropStaleCaches deletes the extracted subtitles, fonts, trickplay sheets and frame thumb
