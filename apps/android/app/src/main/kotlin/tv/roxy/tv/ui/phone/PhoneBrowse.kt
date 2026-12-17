@@ -1,5 +1,14 @@
 package tv.roxy.tv.ui.phone
 
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import tv.roxy.tv.ui.components.widthPx
+import tv.roxy.tv.ui.components.RoxyImage
+import androidx.compose.material.icons.outlined.Movie
+import tv.roxy.tv.ui.phone.music.tile
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -96,27 +105,50 @@ import tv.roxy.tv.ui.theme.RoxyColors
 
 data class LibraryUiState(val items: List<Item>? = null, val error: String? = null, val refreshing: Boolean = false)
 
-/** A way of slicing the library for Browse: a chip label and the rule (sort / filter). */
-class BrowseCategory(val key: String, val label: String, val pick: (List<Item>) -> List<Item>)
+/** Browse's kinds, as chips: everything, the series, the movies. */
+val BROWSE_KINDS = listOf("all" to "All", "series" to "Series", "movies" to "Movies")
 
-/** Browse's chips and the grid under the selected one; [items] is null until the library arrives. */
-data class BrowseUiState(val categories: List<BrowseCategory> = emptyList(), val selected: String = "new", val items: List<Item>? = null)
+/** What Browse can be sorted by, each its natural way round: the newest, A first, the newest year, the highest rated. */
+val BROWSE_SORTS = listOf("added" to "Newest", "title" to "A–Z", "year" to "Year", "rating" to "Rating")
 
 /**
- * Browse's categories, as the TV's Browse has them: Newly Added, A-Z, Series, Movies, then
- * every genre in the library, the most common first.
+ * Browse as it stands: the kind chosen, the genres filtered by ([chosen]: a title has
+ * every one), the sort, the library's genres (the most common first) and the grid's titles
+ * (null until the library arrives).
  */
-private fun browseCategories(all: List<Item>): List<BrowseCategory> {
+data class BrowseUiState(
+    val kind: String = "all",
+    val chosen: Set<String> = emptySet(),
+    val sort: String = "added",
+    val genres: List<String> = emptyList(),
+    val items: List<Item>? = null,
+)
+
+/** The library's genres, the most common first. */
+fun browseGenres(all: List<Item>): List<String> = all.flatMap { it.genres }.groupingBy { it }.eachCount().entries
+    .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).map { it.key }
+
+/**
+ * Browse's grid: the titles of the [kind] that have every genre [chosen] (a filter narrows:
+ * Comedy and Romance are the titles that are both), by [sort]: the newest come first, A
+ * first (as sorted: "The" set aside), the newest year, the highest rated; a tie kept by
+ * title; titles with nothing to sort by go last.
+ */
+fun browsePick(all: List<Item>, kind: String, chosen: Set<String>, sort: String): List<Item> {
     val byTitle = compareBy<Item> { it.sortTitle ?: it.title.lowercase() }
-    val fixed = listOf(
-        BrowseCategory("new", "Newly Added") { it.sortedByDescending { x -> x.dateCreated.orEmpty() } },
-        BrowseCategory("az", "A-Z") { it.sortedWith(byTitle) },
-        BrowseCategory("series", "Series") { it.filter { x -> x.isSeries }.sortedWith(byTitle) },
-        BrowseCategory("movies", "Movies") { it.filter { x -> x.isMovie }.sortedWith(byTitle) },
-    )
-    val genres = all.flatMap { it.genres }.groupingBy { it }.eachCount().entries
-        .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).map { it.key }
-    return fixed + genres.map { g -> BrowseCategory("genre:$g", g) { it.filter { x -> g in x.genres }.sortedWith(byTitle) } }
+    val kept = all.filter { x ->
+        (kind == "all" || (kind == "series" && x.isSeries) || (kind == "movies" && x.isMovie)) && x.genres.containsAll(chosen)
+    }
+    fun <T : Comparable<T>> highestFirst(key: (Item) -> T?): List<Item> {
+        val (has, none) = kept.partition { key(it) != null }
+        return has.sortedWith(compareByDescending<Item> { key(it)!! }.thenComparator { a, b -> byTitle.compare(a, b) }) + none.sortedWith(byTitle)
+    }
+    return when (sort) {
+        "title" -> kept.sortedWith(byTitle)
+        "year" -> highestFirst { it.year }
+        "rating" -> highestFirst { it.communityRating }
+        else -> highestFirst { it.dateCreated?.takeIf { d -> d.isNotEmpty() } }
+    }
 }
 
 /**
@@ -131,25 +163,30 @@ class LibraryViewModel(private val api: RoxyApi, private val favoritesOnly: Bool
     private var loadedAt = 0L
     private var seenVersion = -1L
 
-    private val category = MutableStateFlow("new")
+    private val choice = MutableStateFlow(BrowseUiState())
 
     /**
-     * Browse's chips and grid, sorted and filtered off the main thread. Kept in the view
-     * model so coming back from a title page shows the same category and list at once.
+     * Browse's chips, order and grid, sorted and filtered off the main thread. Kept in the
+     * view model so coming back from a title page shows the same choice and list at once.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    val browse: StateFlow<BrowseUiState> = combine(_state.map { it.items }.distinctUntilChanged(), category) { items, key -> items to key }
-        .mapLatest { (items, key) ->
-            if (items == null) BrowseUiState(selected = key)
+    val browse: StateFlow<BrowseUiState> = combine(_state.map { it.items }.distinctUntilChanged(), choice) { items, c -> items to c }
+        .mapLatest { (items, c) ->
+            if (items == null) c.copy(items = null)
             else withContext(Dispatchers.Default) {
-                val cats = browseCategories(items)
-                val cat = cats.firstOrNull { it.key == key } ?: cats.first()
-                BrowseUiState(categories = cats, selected = cat.key, items = cat.pick(items))
+                val genres = browseGenres(items)
+                val chosen = c.chosen.filter { it in genres }.toSet()
+                c.copy(genres = genres, chosen = chosen, items = browsePick(items, c.kind, chosen, c.sort))
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BrowseUiState())
 
-    fun selectCategory(key: String) { category.value = key }
+    fun selectKind(kind: String) { choice.value = choice.value.copy(kind = kind) }
+    fun filterGenres(chosen: Set<String>) { choice.value = choice.value.copy(chosen = chosen) }
+
+    /** How many titles a filter of [chosen] genres would show (the sheet's button says it before it is pressed). */
+    fun countWith(chosen: Set<String>): Int = _state.value.items?.let { browsePick(it, choice.value.kind, chosen, choice.value.sort).size } ?: 0
+    fun sortBy(sort: String) { choice.value = choice.value.copy(sort = sort) }
 
     /** [version] is the library version the caller sees (ItemCache.version); a change forces a refetch. */
     fun load(force: Boolean = false, version: Long = seenVersion) {
@@ -172,9 +209,9 @@ class LibraryViewModel(private val api: RoxyApi, private val favoritesOnly: Bool
 }
 
 /**
- * Browse tab, after Crunchyroll's phone app: under the page's head, a scrolling row of
- * category chips (Newly Added, A-Z, Series, Movies, and the genres in one chip that opens
- * their list) over a three-column poster grid
+ * Browse tab: under the page's head, the kinds as chips (All, Series, Movies) and the
+ * genres in one chip that opens their list, then the music Library's bar (how many, and
+ * the sorts as words to press: newest, A–Z, year, rating), over a three-column poster grid
  * with each title and "year · Series/Movie" under its poster. Pull down to refresh.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -195,42 +232,55 @@ fun PhoneBrowse(onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit, onSea
         Box(modifier = Modifier.fillMaxWidth().background(NavBarGrey).statusBarsPadding().testTag("browse-top")) {
             TabHeader("Browse", onSearch = onSearch)
         }
-        val choose = { key: String ->
-            if (key != browse.selected) {
-                vm.selectCategory(key)
-                scope.launch { gridState.scrollToItem(0) }
-            }
-        }
-        // The few kinds stand as chips that scroll; the genres, which are many, are one chip that opens their list
-        // (Drew 2026-12-16: "shouldn't it be a drop down since there's lots of categories?"), always whole at the row's end,
-        // and it names the genre chosen.
-        val (genres, kinds) = browse.categories.partition { it.key.startsWith("genre:") }
+        val toTop = { scope.launch { gridState.scrollToItem(0) } }
+        // The kinds as chips, and at the row's end a Filter that opens the genres, all of them at once as chips in a sheet
+        // (Drew 2026-12-16: "drop down should probably be a filter instead there's a lot of genres too long"); it says how many are on.
+        var filtering by remember { mutableStateOf(false) }
         Row(modifier = Modifier.fillMaxWidth().padding(start = PhonePad, end = PhonePad, top = 10.dp).testTag("browse-chips"), verticalAlignment = Alignment.CenterVertically) {
             Row(modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                if (browse.categories.isEmpty()) listOf(96.dp, 48.dp, 62.dp, 66.dp).forEach { Bone(Modifier.width(it).height(30.dp), shape = RoundedCornerShape(8.dp)) }
-                else kinds.forEach { c -> tv.roxy.tv.ui.phone.music.MusicChip(c.label, selected = c.key == browse.selected, modifier = Modifier.testTag("browse-" + c.key)) { choose(c.key) } }
-            }
-            if (genres.isNotEmpty()) Box(modifier = Modifier.padding(start = 6.dp)) {
-                var open by remember { mutableStateOf(false) }
-                val chosen = genres.firstOrNull { it.key == browse.selected }
-                tv.roxy.tv.ui.phone.music.MusicChip(chosen?.label ?: "Genres", selected = chosen != null, modifier = Modifier.widthIn(max = 120.dp).testTag("browse-genres"), trailing = Icons.Filled.ArrowDropDown) { open = true }
-                PageMenu(expanded = open, onDismissRequest = { open = false }) {
-                    genres.forEach { g ->
-                        DropdownMenuItem(
-                            text = { Text(g.label, color = RoxyColors.onBackground, fontWeight = if (g.key == browse.selected) FontWeight.Bold else FontWeight.Normal) },
-                            trailingIcon = if (g.key == browse.selected) ({ Icon(Icons.Filled.Check, contentDescription = null, tint = RoxyColors.accent) }) else null,
-                            onClick = { open = false; choose(g.key) },
-                            modifier = Modifier.testTag("browse-" + g.key),
-                        )
+                if (browse.items == null) listOf(44.dp, 62.dp, 66.dp).forEach { Bone(Modifier.width(it).height(30.dp), shape = RoundedCornerShape(8.dp)) }
+                else BROWSE_KINDS.forEach { (k, label) ->
+                    tv.roxy.tv.ui.phone.music.MusicChip(label, selected = k == browse.kind, modifier = Modifier.testTag("browse-$k")) {
+                        if (k != browse.kind) { vm.selectKind(k); toTop() }
                     }
                 }
+            }
+            if (browse.genres.isNotEmpty()) {
+                val on = browse.chosen.size
+                tv.roxy.tv.ui.phone.music.MusicChip(if (on == 0) "Filter" else "Filter · $on", selected = on > 0, modifier = Modifier.padding(start = 6.dp).testTag("browse-filter"), trailing = Icons.Filled.FilterList) { filtering = true }
+            }
+        }
+        if (filtering) GenreFilterSheet(browse.genres, browse.chosen, countWith = vm::countWith, onDismiss = { filtering = false }) {
+            filtering = false
+            if (it != browse.chosen) { vm.filterGenres(it); toTop() }
+        }
+        // The music Library's bar over its list: how many there are (its count chip) and, at its end, the sorts as words
+        // to press, the one in use lit (not a second dropdown beside the genres': Drew 2026-12-16, "two drop downs looks bad").
+        Row(modifier = Modifier.fillMaxWidth().height(48.dp).padding(start = PhonePad, end = PhonePad - 6.dp).testTag("browse-order"), verticalAlignment = Alignment.CenterVertically) {
+            browse.items?.let { titles ->
+                Row(
+                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(RoxyColors.accent.copy(alpha = 0.08f)).padding(horizontal = 8.dp, vertical = 7.dp).testTag("list-count"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Outlined.Movie, contentDescription = null, tint = RoxyColors.muted, modifier = Modifier.size(16.dp))
+                    Text(tv.roxy.tv.ui.phone.music.plural(titles.size, "title"), fontSize = tv.roxy.tv.ui.phone.music.MusicType.medium, fontWeight = FontWeight.SemiBold, color = RoxyColors.onBackground.copy(alpha = 0.78f), maxLines = 1, modifier = Modifier.padding(start = 5.dp))
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            BROWSE_SORTS.forEach { (k, label) ->
+                val on = k == browse.sort
+                Text(
+                    label, fontSize = tv.roxy.tv.ui.phone.music.MusicType.medium, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
+                    color = if (on) RoxyColors.accent else RoxyColors.muted, maxLines = 1,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = androidx.compose.ui.semantics.Role.Tab) { if (!on) { vm.sortBy(k); toTop() } }
+                        .semantics { selected = on }.padding(horizontal = 7.dp, vertical = 8.dp).testTag("browse-sort-$k"),
+                )
             }
         }
         if (state.items == null && state.error != null) {
             tv.roxy.tv.ui.components.LoadError(state.error ?: "", onRetry = { vm.load(force = true) })
             return@Column
         }
-        Spacer(Modifier.height(6.dp))
         PullToRefreshBox(
             isRefreshing = state.refreshing,
             onRefresh = { vm.load(force = true, version = items.version) },
@@ -382,27 +432,73 @@ private fun PosterGrid(
             state = state,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = PhonePad, end = PhonePad, top = 8.dp, bottom = bottomInset + 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             items(items, key = { it.id }) { CaptionedPoster(it, app.api, onClick = { onOpen(it) }) }
         }
     }
 }
 
-/** A grid poster with its title (two lines at most) and "2019 · Series" under it; the whole tile is the tap target. */
+/**
+ * Browse's filter (Discover's sheet's look): every genre of the library as a chip, the most
+ * common first, any number on (a title must have all of them); Clear; and a button that
+ * says how many titles it will show, pinned under them.
+ */
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun GenreFilterSheet(genres: List<String>, chosen: Set<String>, countWith: (Set<String>) -> Int, onDismiss: () -> Unit, onApply: (Set<String>) -> Unit) {
+    var picked by remember(chosen) { mutableStateOf(chosen) }
+    androidx.compose.material3.ModalBottomSheet(
+        onDismissRequest = onDismiss, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = RoxyColors.surface, dragHandle = { androidx.compose.material3.BottomSheetDefaults.DragHandle(color = RoxyColors.muted) },
+    ) {
+        TellsWhenUnfocused()
+        Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.8f).testTag("browse-filter-sheet")) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = PhonePad)) {
+                Text("Filter", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.weight(1f))
+                if (picked.isNotEmpty()) Text("Clear", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.accent, modifier = Modifier.clickable { picked = emptySet() }.padding(8.dp).testTag("browse-filter-clear"))
+            }
+            Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = PhonePad).padding(top = 12.dp, bottom = 16.dp)) {
+                Text("Genres", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.muted, modifier = Modifier.padding(bottom = 8.dp))
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    genres.forEach { g ->
+                        val on = g in picked
+                        Box(modifier = Modifier.testTag("browse-genre:$g")) { Chip(g, selected = on, onClick = { picked = if (on) picked - g else picked + g }) }
+                    }
+                }
+            }
+            val shows = countWith(picked)
+            Box(modifier = Modifier.fillMaxWidth().background(RoxyColors.surface).navigationBarsPadding().padding(horizontal = PhonePad, vertical = 12.dp)) {
+                PlayButton(
+                    if (shows == 1) "Show 1 title" else "Show $shows titles", pill = true, container = RoxyColors.accent, content = OnBrand,
+                    modifier = Modifier.fillMaxWidth().testTag("browse-filter-show"), icon = Icons.Filled.Check, onClick = { onApply(picked) },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * A grid poster as the music's cards are: the poster (rounder corners, the download's mark
+ * in its corner), the title on one line and "2019 · Series" softer under it; the whole tile
+ * is pressed with the music's flat light.
+ */
 @Composable
 private fun CaptionedPoster(item: Item, api: RoxyApi, onClick: () -> Unit) {
-    Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).clickable(onClick = onClick)) {
-        PosterTile(item, api, modifier = Modifier.fillMaxWidth(), onClick = onClick)
+    Column(modifier = Modifier.fillMaxWidth().tile(onClick).testTag("browse-tile")) {
+        Box(modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(RoxyColors.surfaceHigh)) {
+            RoxyImage(api.imageUrl(item, "poster", widthPx(PosterW) * 2), item.title, modifier = Modifier.fillMaxSize(), placeholderTextSize = 12)
+            DownloadCorner(item, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp))
+        }
         Text(
-            item.title, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.onBackground,
-            maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp),
+            item.title, fontSize = tv.roxy.tv.ui.phone.music.MusicType.medium, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.onBackground,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 7.dp),
         )
         Text(
             listOfNotNull(item.year?.toString(), if (item.isMovie) "Movie" else "Series").joinToString(" · "),
-            fontSize = 11.sp, lineHeight = 14.sp, color = RoxyColors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 2.dp),
+            fontSize = tv.roxy.tv.ui.phone.music.MusicType.small, lineHeight = 15.sp, color = RoxyColors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 1.dp),
         )
     }
 }
