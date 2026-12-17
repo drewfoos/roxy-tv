@@ -280,7 +280,7 @@ internal fun MusicStatsBody(state: Read<StatsData>, bottomInset: Dp, onBack: () 
                 }
             }
             // Roxy Wrapped under the figures and above Most played, with room on both sides (Drew 2026-12-16); always here, in season or not.
-            if (go != null) item(key = "wrapped") { WrappedCard(WrappedSeason.yearOf(java.time.LocalDate.now()), modifier = Modifier.padding(top = 16.dp, bottom = 10.dp)) { go(MusicPlace.Wrapped) } }
+            if (go != null) item(key = "wrapped") { WrappedCard(WrappedSeason.yearOf(LocalTheme.current.now.toLocalDate()), modifier = Modifier.padding(top = 16.dp, bottom = 10.dp)) { go(MusicPlace.Wrapped) } }
             if (d.most.isNotEmpty()) {
                 item(key = "most-head") { RowHead("Most played", Icons.AutoMirrored.Outlined.TrendingUp, modifier = Modifier.padding(top = 14.dp)) }
                 songs(d.most, null, marked, lead = { _, t -> t.playCount.takeIf { it > 0 }?.let { "$it×" } })

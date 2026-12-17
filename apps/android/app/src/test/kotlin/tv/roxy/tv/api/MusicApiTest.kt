@@ -253,6 +253,9 @@ class MusicApiTest {
         assertEquals("a heart in a radio gives way to the server's like any other", listOf("track t-bare,t-full"), seen)
         runBlocking { music.radio(RadioOf("track", "t-full"), limit = 20) }
         assertEquals("track=t-full&limit=20", asked("/v1/music/radio").last())
+        // A mix asks with its seed, so the same mix is the same songs.
+        runBlocking { music.radio(RadioOf("artist", "ar-1", seed = 77L)) }
+        assertEquals("artist=ar-1&limit=50&seed=77", asked("/v1/music/radio").last())
         assertEquals(404, (runCatching { runBlocking { music.radio(RadioOf("artist", "gone")) } }.exceptionOrNull() as ApiException).code)
     }
 

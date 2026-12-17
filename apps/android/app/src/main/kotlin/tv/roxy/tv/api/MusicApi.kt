@@ -140,7 +140,7 @@ class MusicApi(private val api: RoxyApi) : MusicActions, MusicBrowse {
 
     /** A radio: songs that go with one song, album or artist, picked by the server (docs/api/music.md, "Radio"). Not the same list every time. */
     override suspend fun radio(of: RadioOf, limit: Int): List<MusicTrack> =
-        told({ api.read("/v1/music/radio" + query(of.kind to of.id, "limit" to limit), RadioAnswer.serializer()) }, tracks = { it.tracks }).tracks
+        told({ api.read("/v1/music/radio" + query(of.kind to of.id, "limit" to limit, "seed" to of.seed), RadioAnswer.serializer()) }, tracks = { it.tracks }).tracks
 
     /** A playlist and its songs in its order; each carries its place ([MusicTrack.entryId]). */
     override suspend fun playlist(id: String): PlaylistDetail = told({ api.read("/v1/music/playlists/" + id.inPath(), PlaylistDetail.serializer()) }, tracks = { it.tracks })
@@ -339,7 +339,7 @@ fun boundedLyrics(l: Lyrics): Lyrics {
 }
 
 /** What a radio is made of: a song, an album or an artist ([kind]: track, album, artist). */
-class RadioOf(val kind: String, val id: String)
+class RadioOf(val kind: String, val id: String, /** The same seed is the same radio (a mix stays the same mix through its actions); null: a new one each time. */ val seed: Long? = null)
 
 /** How long a radio is when nothing else is asked for, as on the web. */
 const val RADIO_LENGTH = 50

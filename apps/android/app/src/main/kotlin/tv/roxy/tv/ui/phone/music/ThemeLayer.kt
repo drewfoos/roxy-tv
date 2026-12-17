@@ -221,9 +221,10 @@ private fun DrawScope.drawAurora(t: Float, level: Float, opacity: Float, held: A
 }
 
 /**
- * The moment the calendar is read for: now, read again when its answer may change
- * (midnight, or Christmas Eve's 18:00 and Christmas Day's 06:00) and whenever the app
- * comes back (a phone asleep does not count time for a timer).
+ * The moment the calendar is read for (the themes' seasons, Wrapped's, a mix's day): now,
+ * read again when its answer may change (midnight, or Christmas Eve's 18:00 and Christmas
+ * Day's 06:00), whenever the app comes back to a new day or another zone (a phone asleep
+ * does not count time for a timer), and when the phone's zone, time or date changes.
  */
 @Composable
 fun rememberCalendarNow(): LocalDateTime {
@@ -233,10 +234,27 @@ fun rememberCalendarNow(): LocalDateTime {
         delay(wait)
         now = LocalDateTime.now()
     }
+    // Back in the app: read again when the day moved on, or the phone is somewhere else now (its zone changed while away).
     androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
         val fresh = LocalDateTime.now()
-        if (!fresh.isBefore(Themes.nextLook(now))) now = fresh
+        if (fresh.toLocalDate() != now.toLocalDate() || !fresh.isBefore(Themes.nextLook(now))) now = fresh
         onPauseOrDispose { }
+    }
+    // While open: the phone's zone, time or date changed (a flight, a clock set by hand).
+    val context = androidx.compose.ui.platform.LocalContext.current
+    DisposableEffect(context) {
+        val told = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: android.content.Context?, i: android.content.Intent?) {
+                now = LocalDateTime.now()
+            }
+        }
+        val asked = android.content.IntentFilter().apply {
+            addAction(android.content.Intent.ACTION_TIMEZONE_CHANGED)
+            addAction(android.content.Intent.ACTION_TIME_CHANGED)
+            addAction(android.content.Intent.ACTION_DATE_CHANGED)
+        }
+        androidx.core.content.ContextCompat.registerReceiver(context, told, asked, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+        onDispose { context.unregisterReceiver(told) }
     }
     return now
 }

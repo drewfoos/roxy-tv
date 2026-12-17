@@ -221,6 +221,7 @@ class MusicHomeTest {
 
     // ---- held down: the menu, to queue what was held
 
+    private val radios = ArrayList<tv.roxy.tv.api.RadioOf>()
     private val sheet = SheetHost()
     private val menuScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined)
     private val menus = MusicMenus(
@@ -232,7 +233,10 @@ class MusicHomeTest {
             override suspend fun renamePlaylist(id: String, name: String) = MusicPlaylist(id = id, name = name)
             override suspend fun deletePlaylist(id: String) = Unit
             override suspend fun removeFromPlaylist(id: String, entryIds: List<Long>) = MusicPlaylist(id = id, name = "x")
-            override suspend fun radio(of: tv.roxy.tv.api.RadioOf, limit: Int) = emptyList<MusicTrack>()
+            override suspend fun radio(of: tv.roxy.tv.api.RadioOf, limit: Int): List<MusicTrack> {
+                radios += of
+                return emptyList()
+            }
         },
         menuScope,
     )
@@ -272,8 +276,6 @@ class MusicHomeTest {
         assertEquals("December: this year", 2026, WrappedSeason.yearOf(d(2026, 12, 16)))
         assertEquals("early January: the year just ended", 2026, WrappedSeason.yearOf(d(2027, 1, 10)))
         assertEquals("out of season, from the Stats page: the year so far", 2027, WrappedSeason.yearOf(d(2027, 6, 1)))
-        assertEquals("a story opened in January starts on the year just ended", 2026, WrappedSeason.startYear(d(2027, 1, 10)))
-        assertEquals("otherwise the server's own", null, WrappedSeason.startYear(d(2026, 12, 16)))
     }
 
     private fun ms(y: Int, m: Int, day: Int) = java.time.LocalDate.of(y, m, day).atStartOfDay(java.time.ZoneId.systemDefault()).plusHours(12).toInstant().toEpochMilli()
@@ -321,5 +323,35 @@ class MusicHomeTest {
         val ask = held(compose.onAllNodes(hasTestTag("mix-card"), useUnmergedTree = true)[0])
         assertEquals("Kite mix", ask?.title)
         assertTrue(ask!!.entries.map { it.label }.containsAll(listOf("Play", "Play next", "Add to queue", "Go to artist")))
+    }
+
+    @Test fun aMixIsTheSameSongsThroughADayAndAPressPlaysThatMix() {
+        val day = java.time.LocalDate.of(2026, 12, 16)
+        val a = mixOf("ar1", day)
+        assertEquals("artist", a.kind)
+        assertEquals("the same through the day", a.seed, mixOf("ar1", day).seed)
+        assertTrue("another day, another mix", a.seed != mixOf("ar1", day.plusDays(1)).seed)
+        assertTrue("another artist, another mix", a.seed != mixOf("ar2", day).seed)
+        for (k in 0 until 400) assertTrue(mixOf("ar$k", day.plusDays(k.toLong())).seed!! in 0L until 2_147_483_647L)
+        // A press on the card plays that very mix (the menu's entries ask for the same seed).
+        compose.mainClock.autoAdvance = false
+        compose.setContent { CompositionLocalProvider(LocalMenus provides menus) { PhoneTheme { MusicHomeBody(MusicHomeState.Ready(full), bottomInset = 0.dp, day = day) } } }
+        compose.mainClock.advanceTimeBy(500)
+        compose.onAllNodes(hasTestTag("mix-card"), useUnmergedTree = true)[0].performClick()
+        compose.mainClock.advanceTimeBy(1_000)
+        assertEquals(listOf("artist ar1 ${a.seed}"), radios.map { "${it.kind} ${it.id} ${it.seed}" })
+    }
+
+    @Test fun eachProfileHasItsOwnPutAwayWrapped() {
+        assertTrue(wrappedClosedKey("p1") != wrappedClosedKey("p2"))
+        assertEquals(wrappedClosedKey("p1"), wrappedClosedKey("p1"))
+    }
+
+    @Test fun theDayIsThePagesCalendarsWhenItHasOne() {
+        // nowMs says June (no Wrapped); the page's calendar clock says December: the clock wins.
+        compose.mainClock.autoAdvance = false
+        compose.setContent { CompositionLocalProvider(LocalMusicGoTo provides {}) { PhoneTheme { MusicHomeBody(MusicHomeState.Ready(full), bottomInset = 0.dp, nowMs = ms(2027, 6, 1), day = java.time.LocalDate.of(2026, 12, 16)) } } }
+        compose.mainClock.advanceTimeBy(500)
+        assertTrue(wrappedShown())
     }
 }

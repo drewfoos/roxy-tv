@@ -1,5 +1,7 @@
 package tv.roxy.tv.ui.phone
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.background
@@ -50,8 +52,11 @@ fun DownloadCorner(item: Item, modifier: Modifier = Modifier) {
             DownloadState.Failed -> Icon(Icons.Outlined.ErrorOutline, contentDescription = "Download failed", tint = RoxyColors.error, modifier = Modifier.size(20.dp))
             else -> {
                 val f = entry.fraction
-                if (f <= 0f) CircularProgressIndicator(modifier = Modifier.size(18.dp), color = RoxyColors.accent, trackColor = Color(0x55FFFFFF), strokeWidth = 2.5.dp)
-                else CircularProgressIndicator(progress = { f }, modifier = Modifier.size(18.dp), color = RoxyColors.accent, trackColor = Color(0x55FFFFFF), strokeWidth = 2.5.dp)
+                // Said for a screen reader: under way, or waiting its turn (the queue, a pause, Wi-Fi).
+                val says = if (entry.state == DownloadState.Downloading) "Downloading" else "Waiting to download"
+                val ring = Modifier.size(18.dp).semantics { contentDescription = says }
+                if (f <= 0f) CircularProgressIndicator(modifier = ring, color = RoxyColors.accent, trackColor = Color(0x55FFFFFF), strokeWidth = 2.5.dp)
+                else CircularProgressIndicator(progress = { f }, modifier = ring, color = RoxyColors.accent, trackColor = Color(0x55FFFFFF), strokeWidth = 2.5.dp)
             }
         }
     }

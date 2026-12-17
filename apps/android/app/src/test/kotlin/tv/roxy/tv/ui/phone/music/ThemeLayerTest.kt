@@ -96,4 +96,25 @@ class ThemeLayerTest {
         fields.step(f, 1_016_000_000L, 400f, 800f, playing = false)
         assertTrue(f.time > once)
     }
+
+    @Test fun theCalendarFollowsThePhonesZone() {
+        // A flight: the phone's zone changes while the app is open; the day and hour shown move with it.
+        val was = java.util.TimeZone.getDefault()
+        try {
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Pacific/Pago_Pago"))
+            var now: java.time.LocalDateTime? = null
+            compose.setContent { now = rememberCalendarNow() }
+            compose.waitForIdle()
+            val before = now!!
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Pacific/Kiritimati"))
+            androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>().sendBroadcast(android.content.Intent(android.content.Intent.ACTION_TIMEZONE_CHANGED))
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            compose.waitForIdle()
+            // Kiritimati is a day ahead of Pago Pago, to the hour.
+            val ahead = java.time.Duration.between(before, now!!).toHours()
+            assertTrue("moved with the zone: $before -> $now", ahead in 23..25)
+        } finally {
+            java.util.TimeZone.setDefault(was)
+        }
+    }
 }

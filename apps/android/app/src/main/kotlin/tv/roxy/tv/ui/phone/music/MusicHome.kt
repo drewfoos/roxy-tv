@@ -165,18 +165,21 @@ fun MusicHomePage(bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit = {}, onOpe
     val sheet = LocalSheet.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     fun ask(now: Set<String>): SheetAsk = homeSectionsAsk(now, set = { scope.launch { app.prefs.setMusicHomeHidden(it) } }, again = { sheet.show(ask(it)) })
-    // The years whose Wrapped card was put away on Home, kept on the phone beside Wrapped's own sound switch.
+    // The years whose Wrapped card was put away on Home, each profile its own (they share the phone), kept beside Wrapped's own sound switch.
     val context = LocalContext.current
+    val profile = app.prefs.session.collectAsStateWithLifecycle().value.profileId.orEmpty()
+    val closedKey = wrappedClosedKey(profile)
     val wrappedPrefs = androidx.compose.runtime.remember { context.getSharedPreferences("roxy-wrapped", android.content.Context.MODE_PRIVATE) }
-    var wrappedClosed by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(wrappedPrefs.getStringSet("closed", emptySet()).orEmpty().mapNotNull { it.toIntOrNull() }.toSet()) }
+    var wrappedClosed by androidx.compose.runtime.remember(closedKey) { androidx.compose.runtime.mutableStateOf(wrappedPrefs.getStringSet(closedKey, emptySet()).orEmpty().mapNotNull { it.toIntOrNull() }.toSet()) }
     MusicHomeBody(
         state, bottomInset, onRetry = { vm.load() }, onPull = { vm.load(pulled = true) }, onOpenAlbum = onOpenAlbum, onOpenArtist = onOpenArtist, onOpenPlaylist = onOpenPlaylist,
         hidden = hidden, onConfigure = { sheet.show(ask(hidden)) },
         wrappedClosed = wrappedClosed,
         onCloseWrapped = { year ->
             wrappedClosed = wrappedClosed + year
-            wrappedPrefs.edit().putStringSet("closed", wrappedClosed.map { it.toString() }.toSet()).apply()
+            wrappedPrefs.edit().putStringSet(closedKey, wrappedClosed.map { it.toString() }.toSet()).apply()
         },
+        day = LocalTheme.current.now.toLocalDate(),
     )
 }
 
@@ -193,6 +196,8 @@ internal fun MusicHomeBody(
     /** The years whose Wrapped card was put away on Home (its X), and the putting away; null: no X. */
     wrappedClosed: Set<Int> = emptySet(),
     onCloseWrapped: ((Int) -> Unit)? = null,
+    /** The day it is (the page's calendar clock); null: the day of [nowMs] where the phone is. */
+    day: java.time.LocalDate? = null,
 ) {
     MusicPage {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -209,7 +214,7 @@ internal fun MusicHomeBody(
                 is MusicHomeState.Ready ->
                     PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = onPull, modifier = Modifier.fillMaxSize()) {
                         if (state.data.home.counts.tracks == 0) NoMusicYet(scanning = state.data.home.scanning, bottomInset = bottomInset)
-                        else MusicHomeRows(state.data, bottomInset, onOpenAlbum, onOpenArtist, onOpenPlaylist, hidden, onConfigure, nowMs, wrappedClosed, onCloseWrapped)
+                        else MusicHomeRows(state.data, bottomInset, onOpenAlbum, onOpenArtist, onOpenPlaylist, hidden, onConfigure, nowMs, wrappedClosed, onCloseWrapped, day)
                     }
             }
         }
@@ -229,7 +234,7 @@ private val ArtistCardWidth = 86.dp
 private fun MusicHomeRows(
     d: MusicHomeData, bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit, onOpenArtist: (MusicArtist) -> Unit, onOpenPlaylist: (MusicPlaylist) -> Unit,
     hidden: Set<String> = emptySet(), onConfigure: (() -> Unit)? = null, nowMs: Long = System.currentTimeMillis(),
-    wrappedClosed: Set<Int> = emptySet(), onCloseWrapped: ((Int) -> Unit)? = null,
+    wrappedClosed: Set<Int> = emptySet(), onCloseWrapped: ((Int) -> Unit)? = null, day: java.time.LocalDate? = null,
 ) {
     val look = LocalMusicLook.current
     // A song played three times in a row is one card.
@@ -241,6 +246,8 @@ private fun MusicHomeRows(
     val addedSongs = d.home.recentlyAdded.mapNotNull { it.track }
     val most = d.home.mostPlayed.take(MOST_PLAYED)
     val menus = LocalMenus.current
+    // The day, as the phone's clock and zone have it now (the page's calendar clock moves it at midnight and when the zone changes).
+    val today = day ?: java.time.Instant.ofEpochMilli(nowMs).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
     // Anything on Home held down opens its menu (play next, add to queue, …): a song's own, or an album's, an artist's or a playlist's,
     // whose songs are read from the server only when an entry is chosen.
     val reads = RoxyApp.get(androidx.compose.ui.platform.LocalContext.current).api.music
@@ -249,7 +256,7 @@ private fun MusicHomeRows(
     fun holdArtist(a: MusicArtist): (() -> Unit)? = menus?.let { m -> { m.sheet.show(m.songsOf(a.name, null, PlayedFrom.artist(a.id), play = true) { reads.artist(a.id).tracks }) } }
     // A mix held down: its songs (the radio the server makes for it) to play, put next or add to the queue, and the way to its artist.
     fun holdMix(a: MusicArtist): (() -> Unit)? = menus?.let { m ->
-        { m.sheet.show(m.songsOf(a.name + " mix", "Songs that go with " + a.name, null, play = true, extra = listOf(SheetEntry("Go to artist") { onOpenArtist(a) })) { reads.radio(RadioOf("artist", a.id)) }) }
+        { m.sheet.show(m.songsOf(a.name + " mix", "Songs that go with " + a.name, null, play = true, extra = listOf(SheetEntry("Go to artist") { onOpenArtist(a) })) { reads.radio(mixOf(a.id, today)) }) }
     }
     fun holdPlaylist(p: MusicPlaylist): (() -> Unit)? = menus?.let { m -> { m.sheet.show(m.songsOf(p.name, null, PlayedFrom.playlist(p.id), play = true) { reads.playlist(p.id).tracks }) } }
     // A section's head has an arrow to the whole of what its row shows a little of, where there is a way there.
@@ -260,7 +267,6 @@ private fun MusicHomeRows(
         item(key = "name") { HomeName(onConfigure) }
         // The year in music (Roxy Wrapped), a card of its own at the head of Home.
         // Roxy Wrapped in its season only (Dec 1 - Jan 15), until it is put away (its X) for that year; out of it, on the Stats page.
-        val today = java.time.Instant.ofEpochMilli(nowMs).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
         val wrappedYear = WrappedSeason.yearOf(today)
         if ("wrapped" !in hidden && go != null && WrappedSeason.onHome(today) && wrappedYear !in wrappedClosed) item(key = "wrapped") {
             WrappedCard(wrappedYear, onClose = onCloseWrapped?.let { close -> { close(wrappedYear) } }) { go(MusicPlace.Wrapped) }
@@ -269,7 +275,7 @@ private fun MusicHomeRows(
         // profile plays most (songs that go with theirs), started by a press; it is not a list kept anywhere.
         if ("mixes" !in hidden && menus != null && d.topArtists.isNotEmpty()) item(key = "mixes") {
             CardRow("Mixes", Icons.Outlined.AutoAwesome, tag = "music-mixes", keys = d.topArtists.take(MIXES).map { it.id }) {
-                items(d.topArtists.take(MIXES), key = { "mix" + it.id }) { a -> MixCard(a.name + " mix", "Songs that go with " + a.name, a.art, onHold = holdMix(a)) { menus.radio(RadioOf("artist", a.id)) } }
+                items(d.topArtists.take(MIXES), key = { "mix" + it.id }) { a -> MixCard(a.name + " mix", "Songs that go with " + a.name, a.art, onHold = holdMix(a)) { menus.radio(mixOf(a.id, today)) } }
             }
         }
         if ("quick" !in hidden && quick.isNotEmpty()) item(key = "quick") {
@@ -411,9 +417,18 @@ object WrappedSeason {
     /** Whether Home shows the Wrapped card on [day]: from December 1 to January 15. */
     fun onHome(day: java.time.LocalDate): Boolean = day.monthValue == 12 || (day.monthValue == 1 && day.dayOfMonth <= 15)
 
-    /** The year a Wrapped opened on [day] starts on, or null for the server's own (the latest with listens): in January's part of the season, the year just ended. */
-    fun startYear(day: java.time.LocalDate): Int? = yearOf(day).takeIf { it != day.year }
 }
+
+/** Where a profile's put-away Wrapped years are kept: one key a profile, so one listener's X does not hide another's card. */
+fun wrappedClosedKey(profile: String): String = "closed:$profile"
+
+/**
+ * A mix: the radio of songs that go with an artist, the same through a day (its seed: the
+ * artist and the day), so a press that plays it and each entry of its menu (Play next, Add
+ * to queue, …) are the same songs; a new day, a new mix.
+ */
+fun mixOf(artistId: String, day: java.time.LocalDate): RadioOf =
+    RadioOf("artist", artistId, seed = ((artistId.hashCode().toLong() and 0x7fffffff) * 40_009 + day.toEpochDay()).mod(2_147_483_647L))
 
 /** How wide a mix's card is, and how high its picture: two stand whole on a phone and a third looks in. */
 val MixCardWidth = 172.dp
