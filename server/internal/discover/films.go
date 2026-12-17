@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/roxy-media/roxy/server/internal/metadata"
@@ -378,10 +379,11 @@ func (s *Service) story(ctx context.Context, det *Detail) (*storyCache, error) {
 	if have && saved.fresh() {
 		return &saved, nil
 	}
-	// One series at a time: AniList is paced, and two pages opened together would
-	// otherwise both walk the same chain.
-	s.storyMu.Lock()
-	defer s.storyMu.Unlock()
+	// One read of a series at a time: two pages opened together would otherwise both walk
+	// the same chain. Another series is never held up by it.
+	lock, _ := s.storyLocks.LoadOrStore(det.TMDBID, &sync.Mutex{})
+	lock.(*sync.Mutex).Lock()
+	defer lock.(*sync.Mutex).Unlock()
 	var again storyCache
 	if ok, _ := s.store.GetSetting(ctx, storyKey(det.TMDBID), &again); ok && again.fresh() {
 		return &again, nil
@@ -392,7 +394,10 @@ func (s *Service) story(ctx context.Context, det *Detail) (*storyCache, error) {
 			anilistID, _ = strconv.Atoi(v)
 		}
 	}
-	if at, ok := s.storyFailed[det.TMDBID]; ok && time.Since(at) < storyRetryAfter {
+	s.storyFailMu.Lock()
+	at, failed := s.storyFailed[det.TMDBID]
+	s.storyFailMu.Unlock()
+	if failed && time.Since(at) < storyRetryAfter {
 		if have {
 			return &saved, nil
 		}
@@ -401,10 +406,12 @@ func (s *Service) story(ctx context.Context, det *Detail) (*storyCache, error) {
 	g, err := s.storyGraph(ctx, anilistID, det.Title, det.Year)
 	if err != nil {
 		if ctx.Err() == nil { // the caller going away says nothing about AniList
+			s.storyFailMu.Lock()
 			if s.storyFailed == nil {
 				s.storyFailed = map[int]time.Time{}
 			}
 			s.storyFailed[det.TMDBID] = time.Now()
+			s.storyFailMu.Unlock()
 		}
 		if have {
 			slog.Warn("discover: AniList not reached, using the saved links", "title", det.Title, "err", err)
@@ -412,7 +419,9 @@ func (s *Service) story(ctx context.Context, det *Detail) (*storyCache, error) {
 		}
 		return nil, err
 	}
+	s.storyFailMu.Lock()
 	delete(s.storyFailed, det.TMDBID)
+	s.storyFailMu.Unlock()
 	fresh := storyCache{At: time.Now(), Read: storyGraphReading, Graph: g, TMDB: map[int]filmMatch{}}
 	for _, p := range placeFilms(g, det.Seasons, det.lastAir) {
 		// A match made before stays: the same film is not looked up every day.
@@ -652,6 +661,8 @@ func coversFilm(seasons []int, between [2]int) bool {
 // seasons that request covered or continuing the latest season if it covered that. Run after RetryPending, every 10 minutes; AniList is
 // read at most once a day per series.
 func (s *Service) AcquireStoryFilms(ctx context.Context) {
+	// Nobody waits on this pass: its AniList and TMDB calls give way to a page's.
+	ctx = metadata.Background(ctx)
 	if !s.RequestsEnabled("movie") {
 		return
 	}

@@ -42,10 +42,13 @@ type tmdbGroup struct {
 
 // groupedSeasons returns the seasons (and each season's episodes) of a "Seasons"
 // episode group that splits the show further than TMDB's own [regular] seasons holding
-// [regularEps] episodes, or ok=false to keep TMDB's layout.
-func (s *Service) groupedSeasons(ctx context.Context, tmdbID, regular, regularEps int) (seasons []Season, episodes map[int][]Episode, ok bool) {
+// [regularEps] episodes, or ok=false to keep TMDB's layout. groups is the show's list of
+// episode groups as it came with its details (asked for here when it did not).
+func (s *Service) groupedSeasons(ctx context.Context, tmdbID int, groups *tmdbGroupList, regular, regularEps int) (seasons []Season, episodes map[int][]Episode, ok bool) {
 	var list tmdbGroupList
-	if err := s.tmdb.Get(ctx, fmt.Sprintf("/tv/%d/episode_groups", tmdbID), nil, &list); err != nil {
+	if groups != nil {
+		list = *groups
+	} else if err := s.tmdb.Get(ctx, fmt.Sprintf("/tv/%d/episode_groups", tmdbID), nil, &list); err != nil {
 		return nil, nil, false
 	}
 	// Prefer "Seasons" in production order, then original air date order.
