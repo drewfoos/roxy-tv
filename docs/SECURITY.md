@@ -49,7 +49,8 @@ header. A script running in the page could read local storage, so the defence is
 no foreign script runs there:
 
 - the Content-Security-Policy allows scripts from the server only (no inline script, no
-  `eval` in the page; the subtitle renderer's worker alone may build functions);
+  `eval` anywhere: the subtitle renderer's worker runs under the same policy, and only
+  WebAssembly may be compiled);
 - the app never builds HTML from data (no `innerHTML`; a test fails if one appears);
 - files a library can carry (fonts, subtitles, pictures) are served as data: fixed
   content types, `nosniff`, and a sandbox policy on attachments;

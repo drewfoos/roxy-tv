@@ -4,23 +4,36 @@ import type { MediaStream } from '../api/types'
 
 // What the renderer (libass) was handed: it reads ASS only, and says nothing when it is
 // given something else. A SubRip track went to it as it was and drew nothing.
-const { made, setTracks, api } = vi.hoisted(() => ({
-  made: [] as { subContent: string; fonts: Uint8Array[] }[],
+// jassub 2: the renderer is in the worker, and its calls are messages answered later.
+const { made, setTracks, calls, held, api } = vi.hoisted(() => ({
+  made: [] as { subContent: string; fonts: Uint8Array[]; timeOffset?: number }[],
+  held: { fonts: null as Promise<void> | null }, // fonts still on their way to the worker
   setTracks: [] as string[],
+  calls: [] as string[],
   api: { source: vi.fn(), subtitleText: vi.fn(), attachmentBytes: vi.fn(async (_source: string, _index: number) => new Uint8Array([1, 2, 3])) },
 }))
 vi.mock('jassub', () => ({
   default: class {
     timeOffset = 0
-    constructor(o: { subContent: string; fonts: Uint8Array[] }) {
-      made.push({ subContent: o.subContent, fonts: o.fonts })
+    constructor(o: { subContent: string; fonts: Uint8Array[]; timeOffset?: number }) {
+      made.push({ subContent: o.subContent, fonts: o.fonts, timeOffset: o.timeOffset })
+      this.timeOffset = o.timeOffset ?? 0
     }
-    setTrack(text: string) {
-      setTracks.push(text)
+    renderer = {
+      setTrack: async (text: string) => {
+        calls.push('setTrack')
+        setTracks.push(text)
+      },
+      addFonts: async (fonts: Uint8Array[]) => {
+        calls.push(`addFonts:${fonts.length}`)
+        if (held.fonts) await held.fonts
+        return true
+      },
+      freeTrack: async () => {
+        calls.push('freeTrack')
+      },
     }
-    addFont() {}
-    freeTrack() {}
-    destroy() {}
+    async destroy() {}
   },
 }))
 
@@ -46,6 +59,8 @@ describe('the subtitle renderer', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {}) // a font that fails is logged
     made.length = 0
     setTracks.length = 0
+    calls.length = 0
+    held.fonts = null
     api.source.mockReset().mockResolvedValue(film)
     api.subtitleText.mockReset()
     api.attachmentBytes.mockClear()
@@ -89,8 +104,55 @@ describe('the subtitle renderer', () => {
     expect(failed).toHaveBeenCalledTimes(1) // the styled track's font did not load
     api.subtitleText.mockResolvedValue(SRT)
     await subs.setTrack('src', track(3))
-    expect(setTracks).toHaveLength(1)
+    await vi.waitFor(() => expect(setTracks).toHaveLength(1))
     expect(setTracks[0]).toMatch(/^\[Script Info\]/)
     expect(failed).toHaveBeenCalledTimes(1)
+  })
+
+  it('on a renderer already made, gives the worker the new fonts before the track that needs them', async () => {
+    const subs = createSubtitleRenderer(document.createElement('video'))
+    api.subtitleText.mockResolvedValue(SRT)
+    await subs.setTrack('src', track(3)) // made, with no font: a plain track wants none
+    api.subtitleText.mockResolvedValue(ASS)
+    await subs.setTrack('src', track(4))
+    await vi.waitFor(() => expect(calls).toEqual(['addFonts:1', 'setTrack']))
+  })
+
+  // jassub 2's freeTrack takes the track out of libass and draws nothing after it, so the
+  // last line drawn stayed on screen (seen in Chrome: C turned the subtitles "off").
+  it('turned off, is handed a script with no lines, which wipes what was drawn', async () => {
+    const subs = createSubtitleRenderer(document.createElement('video'))
+    api.subtitleText.mockResolvedValue(ASS)
+    await subs.setTrack('src', track(4))
+    await subs.setTrack('src', null)
+    await vi.waitFor(() => expect(setTracks).toHaveLength(1))
+    expect(setTracks[0]).toMatch(/^\[Script Info\]/)
+    expect(setTracks[0]).toContain('[Events]')
+    expect(setTracks[0]).not.toContain('Dialogue:')
+    expect(calls).not.toContain('freeTrack')
+  })
+
+  it('turned off while the fonts of the track before it go to the worker, stays off', async () => {
+    const subs = createSubtitleRenderer(document.createElement('video'))
+    api.subtitleText.mockResolvedValue(SRT)
+    await subs.setTrack('src', track(3)) // made, with no font
+    let letGo = () => {}
+    held.fonts = new Promise<void>((r) => (letGo = r))
+    api.subtitleText.mockResolvedValue(ASS)
+    await subs.setTrack('src', track(4)) // its font is on its way
+    await subs.setTrack('src', null)
+    letGo()
+    await vi.waitFor(() => expect(calls).toContain('addFonts:1'))
+    await new Promise((r) => setTimeout(r, 10))
+    expect(setTracks.at(-1)).not.toContain('Dialogue:')
+    expect(setTracks).toHaveLength(1)
+  })
+
+  it('starts its clock where the stream starts in the file', async () => {
+    const subs = createSubtitleRenderer(document.createElement('video'))
+    subs.setOffset(312.5)
+    api.subtitleText.mockResolvedValue(ASS)
+    await subs.setTrack('src', track(4))
+    expect(made[0].timeOffset).toBe(312.5)
   })
 })
