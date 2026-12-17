@@ -97,7 +97,7 @@ class HomeImageSizeTest {
         val requests = synchronized(asked) { asked.toList() }
         val wrong = requests.filter { a ->
             val drawn = compose.onAllNodes(hasContentDescription(title.getValue(a.item))).fetchSemanticsNodes().maxOfOrNull { it.size.width } ?: 0
-            a.width > drawn + 2
+            a.width > tv.roxy.tv.api.serverWidth(drawn + 2) // the server's step at or above what is drawn
         }
         assertTrue("asked wider than drawn: $wrong (all: $requests)", wrong.isEmpty())
     }

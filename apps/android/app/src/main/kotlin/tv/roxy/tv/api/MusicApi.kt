@@ -217,7 +217,7 @@ class MusicApi(private val api: RoxyApi) : MusicActions, MusicBrowse {
         // A picture's name is letters and digits. Anything else is no picture: it would
         // otherwise go into an address as it is.
         if (hash == null || !ART_NAME.matches(hash)) return null
-        return api.baseUrl + "/v1/music/art/" + hash + (if (widthPx != null && widthPx > 0) "?w=$widthPx" else "")
+        return api.baseUrl + "/v1/music/art/" + hash + (if (widthPx != null && widthPx > 0) "?w=${serverWidth(widthPx)}" else "")
     }
 
     companion object {

@@ -520,7 +520,7 @@ class RoxyApi(private val prefs: Prefs) {
         patchJson("/v1/library/folders/$id", json.encodeToString(FolderEdit.serializer(), FolderEdit("", name, kind, anime)))
     suspend fun removeMediaFolder(id: Long) = delete("/v1/library/folders/$id")
     /** Absolute URL for a relative image path from the server, sized for [widthPx]. */
-    fun absoluteImage(rel: String?, widthPx: Int): String? = rel?.let { (if (it.startsWith("http")) it else baseUrl + it) + (if ('?' in it) "&w=" else "?w=") + widthPx }
+    fun absoluteImage(rel: String?, widthPx: Int): String? = rel?.let { (if (it.startsWith("http")) it else baseUrl + it) + (if ('?' in it) "&w=" else "?w=") + serverWidth(widthPx) }
     /** mode: files (new / removed files) | missing (titles without a match) | replace (look everything up again). */
     suspend fun libraryScan(mode: String) = postNoBody("/v1/library/scan", json.encodeToString(ScanMode.serializer(), ScanMode(mode)))
     suspend fun identifySearch(itemId: String, provider: String, query: String): IdentifyResults =
@@ -719,7 +719,7 @@ class RoxyApi(private val prefs: Prefs) {
         val rel = item.images[type] ?: return null
         val abs = if (rel.startsWith("http")) rel else baseUrl + rel
         if (widthPx == null || widthPx <= 0) return abs
-        return abs + (if ('?' in abs) "&w=" else "?w=") + widthPx
+        return abs + (if ('?' in abs) "&w=" else "?w=") + serverWidth(widthPx)
     }
 
     // ---- player helpers ----

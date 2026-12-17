@@ -163,7 +163,7 @@ fun LyricsPage(track: MusicTrack, hands: PlayerHands, read: suspend (id: String)
 fun LyricsInPlace(track: MusicTrack, positionMs: Long, onSeek: (Long) -> Unit, read: suspend (id: String) -> Lyrics, modifier: Modifier = Modifier) {
     val look = LocalMusicLook.current
     val state = wordsOf(track, read)
-    val cover = RoxyApp.get(LocalContext.current).api.music.artUrl(track.art, 480)
+    val cover = RoxyApp.get(LocalContext.current).api.music.artUrl(track.art, BLURRED_COVER_PX)
     Box(modifier = modifier.clip(RoundedCornerShape(16.dp)).background(look.page).testTag("music-lyrics")) {
         if (cover != null) RoxyImage(cover, track.title, modifier = Modifier.fillMaxSize().blur(24.dp), placeholderTextSize = 0)
         Box(modifier = Modifier.fillMaxSize().background(look.page.copy(alpha = if (cover != null) 0.55f else 1f)))
@@ -180,7 +180,7 @@ fun LyricsInPlace(track: MusicTrack, positionMs: Long, onSeek: (Long) -> Unit, r
 internal fun LyricsBody(track: MusicTrack, state: LyricsState, positionMs: Long, now: () -> Long = System::currentTimeMillis, onSeek: (Long) -> Unit = {}, onClose: () -> Unit = {}) {
     val look = LocalMusicLook.current
     // The reference's way: the words lie over the song's own cover, blurred and washed with the page's colour.
-    val cover = RoxyApp.get(LocalContext.current).api.music.artUrl(track.art, 480)
+    val cover = RoxyApp.get(LocalContext.current).api.music.artUrl(track.art, BLURRED_COVER_PX)
     Box(modifier = Modifier.fillMaxSize().background(look.page)) {
         if (cover != null) RoxyImage(cover, track.title, modifier = Modifier.fillMaxSize().blur(28.dp), placeholderTextSize = 0)
         Box(modifier = Modifier.fillMaxSize().background(look.page.copy(alpha = if (cover != null) 0.62f else 1f)))
