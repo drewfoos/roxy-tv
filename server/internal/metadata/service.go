@@ -275,7 +275,8 @@ func (s *Service) Start(ctx context.Context) {
 				s.mu.Lock()
 				delete(s.pending, j.key())
 				s.mu.Unlock()
-				s.processSafe(ctx, j)
+				// Nobody waits on a lookup: its TMDB and AniList calls give way to a page's.
+				s.processSafe(Background(ctx), j)
 				s.working.Store(0)
 			}
 		}

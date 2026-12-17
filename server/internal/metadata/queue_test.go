@@ -67,3 +67,38 @@ func TestQueueLengthCountsTheLookupInHand(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+// laneProvider says whether the lookup's calls were marked as work nobody waits for.
+type laneProvider struct{ background chan bool }
+
+func (l *laneProvider) Name() string { return "tmdb" }
+func (l *laneProvider) Match(ctx context.Context, it *model.Item, hints Hints) (*Result, error) {
+	select {
+	case l.background <- InBackground(ctx):
+	default:
+	}
+	return nil, nil
+}
+func (l *laneProvider) Episodes(ctx context.Context, r *Result, n int) (*Season, error) {
+	return nil, nil
+}
+
+// The library's lookups run behind the pages: nobody waits on them, and their TMDB and
+// AniList calls gave Discover's title pages 10-35 s waits when they shared one queue.
+func TestLibraryLookupsGiveWayToPages(t *testing.T) {
+	f := newFixture(t, false)
+	lane := &laneProvider{background: make(chan bool, 1)}
+	f.svc.providers = []Provider{lane}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.svc.Start(ctx)
+	f.svc.Refresh(f.series.ID)
+	select {
+	case bg := <-lane.background:
+		if !bg {
+			t.Fatal("a library lookup went as a page's call")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the lookup never started")
+	}
+}

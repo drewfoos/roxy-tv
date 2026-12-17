@@ -344,7 +344,8 @@ func (s *Server) fillVoiceCast(ctx context.Context, ask castAsk, ready func()) b
 	if linked(&saved, rest) {
 		return true
 	}
-	asked = s.linkPeople(ctx, ask, &saved, rest)
+	// Nobody waits for these (the page has its answer): behind every page's own calls.
+	asked = s.linkPeople(metadata.Background(ctx), ask, &saved, rest)
 	return save() && asked
 }
 

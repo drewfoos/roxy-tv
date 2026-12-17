@@ -81,12 +81,12 @@ func inverseRelation(t string) string {
 // returns its seasons and their films. Nil when AniList does not know the series.
 func (a *AniList) StoryGraph(ctx context.Context, anilistID int, title string, year int) (*StoryGraph, error) {
 	var media *anilistMedia
+	known := map[int]*anilistMedia{}
 	if anilistID > 0 {
-		resp, err := a.query(ctx, anilistByIDQuery, map[string]any{"id": anilistID})
-		if err != nil {
+		var err error
+		if media, err = a.mediaAround(ctx, anilistID, known); err != nil {
 			return nil, err
 		}
-		media = resp.Data.Media
 	}
 	if media == nil {
 		if title == "" {
@@ -98,7 +98,7 @@ func (a *AniList) StoryGraph(ctx context.Context, anilistID int, title string, y
 			return nil, err
 		}
 	}
-	w, err := a.walkChain(ctx, media)
+	w, err := a.walkChain(ctx, media, known)
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +129,6 @@ func (a *AniList) filmsThroughSpecials(ctx context.Context, w *chainWalk) ([]thr
 	}
 	var out []throughFilm
 	looks := 0
-	read := map[int]*anilistMedia{}
 	var follow func(season int, m *anilistMedia, via []int) error
 	follow = func(season int, m *anilistMedia, via []int) error {
 		for i := range m.Relations.Edges {
@@ -141,20 +140,19 @@ func (a *AniList) filmsThroughSpecials(ctx context.Context, w *chainWalk) ([]thr
 			if !isSpecial(e) || w.seen[e.Node.ID] || len(via) >= maxDeep || containsInt(via, e.Node.ID) {
 				continue
 			}
-			sp := read[e.Node.ID]
+			sp := w.known[e.Node.ID] // read on the way, as a season's relation
 			if sp == nil {
 				if looks >= maxLooks {
 					continue
 				}
 				looks++
-				resp, err := a.query(ctx, anilistByIDQuery, map[string]any{"id": e.Node.ID})
-				if err != nil {
+				var err error
+				if sp, err = a.mediaAround(ctx, e.Node.ID, w.known); err != nil {
 					return err // a failed look must not pass for "no film": the graph is kept a day
 				}
-				if sp = resp.Data.Media; sp == nil {
+				if sp == nil {
 					continue
 				}
-				read[e.Node.ID] = sp
 			}
 			if err := follow(season, sp, append(append([]int(nil), via...), e.Node.ID)); err != nil {
 				return err
