@@ -7,7 +7,7 @@
 # Run:                         see deploy/docker-compose.yml
 
 ARG GO_VERSION=1.27
-ARG JELLYFIN_FFMPEG_VERSION=8.1.3-1
+ARG JELLYFIN_FFMPEG_VERSION=8.1.3-2
 
 # Roxy Web: the browser app, embedded in the server binary (server/internal/web/dist).
 FROM node:24-bookworm-slim AS web
@@ -38,7 +38,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 # APT_REFRESH, when it is given a value that changes (the deploy script gives the week),
 # has the layer made again.
 ARG APT_REFRESH=unset
-# Asset naming verified against the v8.1.3-1 release: jellyfin-ffmpeg8_8.1.3-1-bookworm_{amd64,arm64}.deb
+# Asset naming verified against the v8.1.3-2 release: jellyfin-ffmpeg8_8.1.3-2-bookworm_{amd64,arm64}.deb
 RUN echo "system packages as of: ${APT_REFRESH}" \
   && apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
       ca-certificates curl wget gosu tzdata \
