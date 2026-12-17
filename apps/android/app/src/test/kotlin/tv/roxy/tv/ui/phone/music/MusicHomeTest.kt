@@ -1,5 +1,9 @@
 package tv.roxy.tv.ui.phone.music
 
+import kotlinx.coroutines.cancel
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
@@ -213,5 +217,50 @@ class MusicHomeTest {
             "2026-12-15T11:59:40Z", "2026-12-15T11:01:00Z", "2026-12-15T11:00:00Z", "2026-12-14T12:30:00Z", "2026-12-14T12:00:00Z", "2026-11-16T11:00:00Z",
             "2026-11-10T12:00:00Z", "2026-12-15T12:05:00Z", "not a time", null,
         ).map { ago(it, now) })
+    }
+
+    // ---- held down: the menu, to queue what was held
+
+    private val sheet = SheetHost()
+    private val menuScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined)
+    private val menus = MusicMenus(
+        PlayerHands(), sheet, NameHost(), ToastHost(), MusicGo(album = {}, artist = {}),
+        object : tv.roxy.tv.api.MusicActions {
+            override suspend fun playlists() = emptyList<MusicPlaylist>()
+            override suspend fun createPlaylist(name: String, trackIds: List<String>) = MusicPlaylist(id = "x", name = name)
+            override suspend fun addToPlaylist(id: String, trackIds: List<String>) = MusicPlaylist(id = id, name = "x")
+            override suspend fun renamePlaylist(id: String, name: String) = MusicPlaylist(id = id, name = name)
+            override suspend fun deletePlaylist(id: String) = Unit
+            override suspend fun removeFromPlaylist(id: String, entryIds: List<Long>) = MusicPlaylist(id = id, name = "x")
+            override suspend fun radio(of: tv.roxy.tv.api.RadioOf, limit: Int) = emptyList<MusicTrack>()
+        },
+        menuScope,
+    )
+
+    @org.junit.After fun endMenus() = menuScope.cancel()
+
+    private fun held(node: androidx.compose.ui.test.SemanticsNodeInteraction): SheetAsk? {
+        sheet.close()
+        compose.mainClock.advanceTimeBy(1_000)
+        node.performTouchInput { longClick() }
+        compose.mainClock.advanceTimeBy(1_000)
+        return sheet.ask
+    }
+
+    @Test fun anythingOnHomeHeldDownOpensItsMenuToQueueIt() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent { CompositionLocalProvider(LocalMenus provides menus) { PhoneTheme { MusicHomeBody(MusicHomeState.Ready(full), bottomInset = 0.dp) } } }
+        compose.mainClock.advanceTimeBy(500)
+        fun queues(ask: SheetAsk?, title: String) {
+            assertEquals(title, ask?.title)
+            assertTrue("$title: ${ask?.entries?.map { it.label }}", ask!!.entries.map { it.label }.containsAll(listOf("Play next", "Add to queue")))
+        }
+        queues(held(compose.onAllNodes(hasTestTag("song-card"), useUnmergedTree = true)[0]), "Blue Hour")
+        queues(held(compose.onNode(hasTestTag("added-song"), useUnmergedTree = true)), "A lone song")
+        queues(held(compose.onAllNodes(hasText("Tidelands"), useUnmergedTree = true)[0]), "Tidelands")
+        queues(held(compose.onAllNodes(hasText("Lo-files"), useUnmergedTree = true)[0]), "Lo-files")
+        queues(held(compose.onAllNodes(hasText("Kite"), useUnmergedTree = true)[0]), "Kite")
+        queues(held(compose.onAllNodes(hasText("Late drives"), useUnmergedTree = true)[0]), "Late drives")
+        assertTrue("an album's menu can play it too", held(compose.onAllNodes(hasText("Tidelands"), useUnmergedTree = true)[0])!!.entries.any { it.label == "Play" })
     }
 }
