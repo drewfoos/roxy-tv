@@ -114,8 +114,9 @@ func (s *Server) fillRows(ctx context.Context, rows []homeRow) {
 }
 
 // fillAudioLanguages sets AudioLanguages on the series and movies in a batch, EpisodeCount
-// on series, and IsAnime on series, movies and episodes (an episode inherits its series'). Two queries; runs
-// after fillSeriesRefs so episodes know their series.
+// on series, and IsAnime on series, movies and episodes (an episode inherits its series').
+// Two statements when the titles' facts are kept, four when not; runs after fillSeriesRefs
+// so episodes know their series.
 func (s *Server) fillAudioLanguages(ctx context.Context, items []model.Item) {
 	var ids []string
 	seen := map[string]bool{}
@@ -135,18 +136,21 @@ func (s *Server) fillAudioLanguages(ctx context.Context, items []model.Item) {
 	if len(ids) == 0 {
 		return
 	}
-	langs, err := s.store.AudioLanguagesFor(ctx, ids)
-	if err != nil {
-		return
-	}
-	anime, _ := s.store.AniListTagged(ctx, ids)
 	var series []string
 	for i := range items {
 		if items[i].Type == model.TypeSeries {
 			series = append(series, items[i].ID)
 		}
 	}
-	episodes, _ := s.store.EpisodeCountsFor(ctx, series) // the cards' hover panel: "8 Episodes"
+	// Kept by the store until the items or their files change (store/titlefacts.go): worked
+	// out on every list, they were most of Browse's time. Episodes: the cards' hover panel,
+	// "8 Episodes".
+	facts, err := s.store.TitleFactsFor(ctx, ids, series)
+	if err != nil {
+		return
+	}
+	langs, episodes := facts.Languages, facts.Episodes
+	anime, _ := s.store.AniListTagged(ctx, ids)
 	for i := range items {
 		switch items[i].Type {
 		case model.TypeSeries, model.TypeMovie:
