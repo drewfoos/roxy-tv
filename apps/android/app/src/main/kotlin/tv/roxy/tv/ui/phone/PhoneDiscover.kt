@@ -462,15 +462,20 @@ internal fun StatusBadge(inLibrary: Boolean, requestStatus: String?, modifier: M
         ShadowedMark(Icons.Filled.Check, "In the library", RoxyColors.accent, 20.dp, modifier.size(22.dp).testTag("in-library"))
         return
     }
-    val (icon, bg) = when {
-        requestStatus == "failed" || requestStatus == "declined" || download?.state == "failed" || download?.state == "attention" -> Icons.Filled.Close to RoxyColors.error
-        download?.state == "downloading" || download?.state == "importing" -> Icons.Filled.Download to RoxyColors.accent
-        requestStatus != null -> Icons.Outlined.Schedule to Color(0xFF4B4B57)
-        else -> return
+    val (icon, bg, says) = badgeOf(requestStatus, download?.state) ?: return
+    Box(modifier = modifier.size(22.dp).clip(CircleShape).background(bg).border(1.5.dp, Color(0x66000000), CircleShape).testTag("status-badge"), contentAlignment = Alignment.Center) {
+        Icon(icon, contentDescription = says, tint = Color.White, modifier = Modifier.size(14.dp))
     }
-    Box(modifier = modifier.size(22.dp).clip(CircleShape).background(bg).border(1.5.dp, Color(0x66000000), CircleShape), contentAlignment = Alignment.Center) {
-        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
-    }
+}
+
+/** A title's badge on Discover when the library has it not (yet): its picture, its colour, and what a screen reader says of it; null: none. */
+internal fun badgeOf(requestStatus: String?, download: String?): Triple<androidx.compose.ui.graphics.vector.ImageVector, Color, String>? = when {
+    requestStatus == "declined" -> Triple(Icons.Filled.Close, RoxyColors.error, "Request declined")
+    requestStatus == "failed" -> Triple(Icons.Filled.Close, RoxyColors.error, "Request failed")
+    download == "failed" || download == "attention" -> Triple(Icons.Filled.Close, RoxyColors.error, "The download needs attention")
+    download == "downloading" || download == "importing" -> Triple(Icons.Filled.Download, RoxyColors.accent, "Downloading")
+    requestStatus != null -> Triple(Icons.Outlined.Schedule, Color(0xFF4B4B57), "Requested")
+    else -> null
 }
 
 /**

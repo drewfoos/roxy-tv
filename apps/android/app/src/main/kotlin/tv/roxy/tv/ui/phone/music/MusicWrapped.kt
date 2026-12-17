@@ -141,8 +141,8 @@ private val PALETTE = listOf(
 @Composable
 fun MusicWrappedPage(bottomInset: Dp, onBack: () -> Unit) {
     val app = RoxyApp.get(LocalContext.current)
-    // In January's part of the season the story is of the year just ended (the server's own choice would be the new year's few days).
-    var year by rememberSaveable { mutableStateOf(WrappedSeason.startYear(java.time.LocalDate.now())) }
+    // The server chooses the year when none is asked for (in January's part of the season, the year just ended), as for the web.
+    var year by rememberSaveable { mutableStateOf<Int?>(null) }
     val tz = remember { java.time.ZoneId.systemDefault().id }
     val vm: ReadViewModel<Wrapped> = viewModel(key = "music-wrapped-" + (year ?: 0)) { ReadViewModel("your year in music") { app.api.music.wrapped(year, tz) } }
     LaunchedEffect(vm) { vm.load() }

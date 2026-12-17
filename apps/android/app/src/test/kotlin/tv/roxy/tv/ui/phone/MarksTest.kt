@@ -70,6 +70,19 @@ class MarksTest {
         compose.waitForIdle()
         assertEquals(1, compose.onAllNodes(hasTestTag("download-done"), useUnmergedTree = true).fetchSemanticsNodes().size)
         assertEquals("said once (its shadow says nothing)", 1, compose.onAllNodes(hasContentDescription("Downloaded"), useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals("the one under way says so", 1, compose.onAllNodes(hasContentDescription("Downloading"), useUnmergedTree = true).fetchSemanticsNodes().size)
+    }
+
+    @Test fun everyBadgeSaysWhatItMeans() {
+        assertEquals("Requested", badgeOf("pending", null)?.third)
+        assertEquals("Request failed", badgeOf("failed", null)?.third)
+        assertEquals("Request declined", badgeOf("declined", null)?.third)
+        assertEquals("The download needs attention", badgeOf("sent", "attention")?.third)
+        assertEquals("Downloading", badgeOf("sent", "downloading")?.third)
+        assertEquals(null, badgeOf(null, null))
+        compose.setContent { RoxyTheme { StatusBadge(inLibrary = false, requestStatus = "pending") } }
+        compose.waitForIdle()
+        assertEquals(1, compose.onAllNodes(hasContentDescription("Requested"), useUnmergedTree = true).fetchSemanticsNodes().size)
     }
 
     @Test fun theLibrarysOwnWearAPlainCheckAndTheRestTheirBadge() {
