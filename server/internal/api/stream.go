@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/roxy-media/roxy/server/internal/activity"
+	"github.com/roxy-media/roxy/server/internal/fakefile"
 	"github.com/roxy-media/roxy/server/internal/model"
 	"github.com/roxy-media/roxy/server/internal/probe"
 	"github.com/roxy-media/roxy/server/internal/safefs"
@@ -60,16 +61,16 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		}
 		part = src.Parts[n]
 	}
-	path, ok := mediaFile(w, part.Path)
+	// Opened and then checked, so that what is sent is what was checked: the name checked
+	// and then opened again could be another file by then (see safefs.OpenMedia).
+	f, ok := openMediaFile(w, part.Path)
 	if !ok {
 		return
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		writeError(w, 404, "file missing on disk")
+	defer f.Close()
+	if notMedia(w, r, f) {
 		return
 	}
-	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
 		serverError(w, r, err)
@@ -113,6 +114,19 @@ func openMediaFile(w http.ResponseWriter, path string) (*os.File, bool) {
 		return nil, false
 	}
 	return f, true
+}
+
+// notMedia refuses a media file that is open to be sent and is not media: a program, a
+// script or an archive put in its place since the library read it (the next scan takes it
+// out). 415, and the log names the file.
+func notMedia(w http.ResponseWriter, r *http.Request, f *os.File) bool {
+	err := fakefile.CheckOpen(f)
+	if err == nil {
+		return false
+	}
+	slog.Warn("refused to send a file that is not media", "file", f.Name(), "err", err)
+	refuse(w, r, http.StatusUnsupportedMediaType, err)
+	return true
 }
 
 // GET /v1/sources/{id}/attachments/{index}: an extracted font. The MKV names its own

@@ -645,6 +645,10 @@ func (s *Server) sendSong(w http.ResponseWriter, r *http.Request, download bool)
 		if file, ok = openMediaFile(w, t.Path); !ok {
 			return
 		}
+		if notMedia(w, r, file) {
+			file.Close()
+			return
+		}
 	}
 	f := file
 	defer f.Close()
