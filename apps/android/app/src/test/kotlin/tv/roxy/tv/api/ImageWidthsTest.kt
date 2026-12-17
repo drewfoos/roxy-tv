@@ -27,9 +27,9 @@ class ImageWidthsTest {
 
     @Test fun theWidthsAreTheServers() {
         // The server's list, as its source has it (the app's tests run in apps/android/app).
-        val source = File("../../../server/internal/api/images.go").readText()
-        val listed = Regex("""var imageWidths = \[]int\{([^}]*)}""").find(source)?.groupValues?.get(1)
-            ?: error("imageWidths not found in the server's images.go")
+        val source = File("../../../server/internal/imaging/widths.go").readText()
+        val listed = Regex("""var Widths = \[]int\{([^}]*)}""").find(source)?.groupValues?.get(1)
+            ?: error("Widths not found in the server's imaging/widths.go")
         assertEquals(listed.split(",").map { it.trim().toInt() }, SERVER_IMAGE_WIDTHS.toList())
     }
 
