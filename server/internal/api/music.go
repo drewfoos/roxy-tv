@@ -1,11 +1,13 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/jpeg"
 	"io"
 	"log/slog"
 	"math/rand"
@@ -1377,12 +1379,38 @@ func resizeSmaller(src, dst string, width int) error {
 		return err
 	}
 	if cfg.Width <= width {
-		return errNoSmaller
+		// No wider than asked: sent as it is, unless it is not a JPEG. Covers are often PNGs
+		// (510 KB at 1280 px, where the same picture as a JPEG is 103 KB): a JPEG copy at its
+		// own size is made when it is the lighter.
+		if bytes.HasPrefix(data, []byte{0xFF, 0xD8, 0xFF}) {
+			return errNoSmaller
+		}
+		if coverResizing != nil {
+			coverResizing()
+		}
+		return lighterAsJPEG(data, dst)
 	}
 	if coverResizing != nil {
 		coverResizing()
 	}
 	return resizeToFile(src, dst, width)
+}
+
+// lighterAsJPEG writes a picture as a JPEG at its own size when that is lighter than it is
+// (errNoSmaller when it is not: the picture is sent as it is).
+func lighterAsJPEG(data []byte, dst string) error {
+	img, _, err := imaging.Decode(data) // refuses decompression bombs
+	if err != nil {
+		return err
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 85}); err != nil {
+		return err
+	}
+	if buf.Len() >= len(data) {
+		return errNoSmaller
+	}
+	return safefs.WriteFileAtomic(dst, buf.Bytes(), 0o644)
 }
 
 // coverResizing, when a test sets it, is called as a picture is about to be decoded.

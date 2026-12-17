@@ -5,7 +5,9 @@ import (
 	"context"
 	"image"
 	"image/color"
+	"image/jpeg"
 	"image/png"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"sync"
@@ -15,6 +17,75 @@ import (
 
 	"github.com/roxy-media/roxy/server/internal/safefs"
 )
+
+// detailed: a picture like a photograph (smooth shading with a little grain), as a cover is:
+// one colour, or a regular pattern, packs smaller as a PNG than as a JPEG.
+func detailed(w, h int) *image.RGBA {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	rng := rand.New(rand.NewSource(1))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			g := func(base int) uint8 { return uint8(max(0, min(255, base+rng.Intn(17)-8))) }
+			img.Set(x, y, color.RGBA{g(x * 200 / w), g(y * 200 / h), g(120 + (x+y)*60/(w+h)), 255})
+		}
+	}
+	return img
+}
+
+func jpegOf(t *testing.T, w, h int) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, detailed(w, h), &jpeg.Options{Quality: 90}); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// A PNG cover no wider than what is asked for (most covers are 1280 px PNGs: 510 KB
+// where the same picture as a JPEG is 103 KB; a banner or a large screen asked for them
+// whole) is copied once as a JPEG at its own size, when that is the lighter.
+func TestAPNGCoverIsSentAsALighterJPEG(t *testing.T) {
+	dir := t.TempDir()
+	safefs.Init(dir)
+	c := newCoverResizer(2)
+	ctx := context.Background()
+	var b bytes.Buffer
+	if err := png.Encode(&b, detailed(640, 640)); err != nil {
+		t.Fatal(err)
+	}
+	cover := filepath.Join(dir, "cover")
+	if err := os.WriteFile(cover, b.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	variant := cover + ".w960.jpg"
+	if !c.smaller(ctx, cover, variant, 960) {
+		t.Fatal("a 640 px PNG asked for at 960 px: no lighter copy")
+	}
+	data, err := os.ReadFile(variant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, format, err := image.Decode(bytes.NewReader(data))
+	if err != nil || format != "jpeg" || img.Bounds().Dx() != 640 {
+		t.Fatalf("the copy: %v, %s, %v; want a 640 px JPEG", err, format, img)
+	}
+	if len(data)*2 > b.Len() {
+		t.Errorf("the copy is %d bytes of the PNG's %d", len(data), b.Len())
+	}
+	// A PNG that is lighter than its JPEG (a small flat picture: a JPEG's tables alone
+	// outweigh it) is sent as it is.
+	var flat bytes.Buffer
+	if err := png.Encode(&flat, image.NewRGBA(image.Rect(0, 0, 64, 64))); err != nil {
+		t.Fatal(err)
+	}
+	plain := filepath.Join(dir, "plain")
+	if err := os.WriteFile(plain, flat.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if c.smaller(ctx, plain, plain+".w320.jpg", 320) {
+		t.Error("a PNG lighter than its JPEG got a copy")
+	}
+}
 
 func pngOf(t *testing.T, w, h int) []byte {
 	t.Helper()
@@ -109,10 +180,10 @@ func TestCoverCopiesAreMadeOnceAndAFewAtATime(t *testing.T) {
 		t.Errorf("a picture that does not decode was decoded %d times in 25 requests, want once", decodes.Load())
 	}
 
-	// A picture no wider than what is asked for: no copy, no decode, nothing written.
+	// A JPEG no wider than what is asked for: no copy, no decode, nothing written.
 	decodes.Store(0)
 	small := filepath.Join(dir, "small")
-	if err := os.WriteFile(small, pngOf(t, 150, 150), 0o644); err != nil {
+	if err := os.WriteFile(small, jpegOf(t, 150, 150), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	for _, w := range []int{160, 320, 3840} {
