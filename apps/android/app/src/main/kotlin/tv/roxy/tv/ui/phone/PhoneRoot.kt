@@ -708,7 +708,9 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     sheet.show(tv.roxy.tv.ui.phone.music.visualiserChoices(choice) { next -> scope.launch { app.prefs.setMusicVisualisers(next.on) }; showVisualisers(next) })
                 }
                 val playback = listOf(
-                    tv.roxy.tv.ui.phone.music.levellingEntry(levelling) { scope.launch { app.prefs.setMusicLevelling(it) } },
+                    tv.roxy.tv.ui.phone.music.levellingEntry(levelling) {
+                        sheet.show(tv.roxy.tv.ui.phone.music.levellingChoices(levelling) { scope.launch { app.prefs.setMusicLevelling(it) } })
+                    },
                     tv.roxy.tv.ui.phone.music.autoplayEntry(autoplay) { scope.launch { app.prefs.setMusicAutoplay(it) } },
                     tv.roxy.tv.ui.phone.music.backdropEntry(backdrop) {
                         sheet.show(
