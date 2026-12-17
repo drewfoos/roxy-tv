@@ -95,8 +95,20 @@ func (s *Server) writeImage(w http.ResponseWriter, r *http.Request, img *store.I
 		}
 	}
 	w.Header().Set("Content-Type", ctype)
-	w.Header().Set("Cache-Control", "private, max-age=86400") // signed-in only: no shared cache
+	w.Header().Set("Cache-Control", imageCaching(r, img)) // signed-in only: no shared cache
 	http.ServeContent(w, r, "", fi.ModTime(), f)
+}
+
+// imageCaching is how long a client may keep a picture. An address with the picture's
+// version tag (?v=, the time it was fetched: store.ImageURLAt) names those very bytes:
+// another picture gets another address, so it is kept for good, as music covers are.
+// Kept a day instead, the phones, the TV and the browser asked for every picture again
+// after one. Without the tag, or with an older one, a day still.
+func imageCaching(r *http.Request, img *store.ItemImage) string {
+	if v := r.URL.Query().Get("v"); v != "" && !img.FetchedAt.IsZero() && v == strconv.FormatInt(img.FetchedAt.Unix(), 36) {
+		return "private, max-age=31536000, immutable"
+	}
+	return "private, max-age=86400"
 }
 
 // variantFresh says whether a resized copy exists and was made from the original as it is
@@ -112,17 +124,8 @@ func variantFresh(variant, original string) bool {
 	return err != nil || !v.ModTime().Before(o.ModTime())
 }
 
-// imageWidths are the only resized variants made: a request snaps up to the next one.
-var imageWidths = []int{160, 320, 480, 640, 960, 1280, 1920, 2560, 3840}
-
-func snapWidth(w int) int {
-	for _, b := range imageWidths {
-		if w <= b {
-			return b
-		}
-	}
-	return imageWidths[len(imageWidths)-1]
-}
+// snapWidth is imaging.SnapWidth: copies are made at a few fixed widths only.
+func snapWidth(w int) int { return imaging.SnapWidth(w) }
 
 // resizeToFile writes a resized copy; PNG (alpha kept) when dst ends in .png, else JPEG.
 func resizeToFile(src, dst string, width int) error {

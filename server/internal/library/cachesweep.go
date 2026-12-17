@@ -5,10 +5,13 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/roxy-media/roxy/server/internal/imaging"
 	"github.com/roxy-media/roxy/server/internal/safefs"
 )
 
@@ -99,6 +102,60 @@ func (l *Library) SweepCaches(ctx context.Context) (int, error) {
 	}
 	if removed > 0 {
 		slog.Info("cache: removed what was kept for titles and files no longer in the library", "entries", removed)
+	}
+	copies, err := l.sweepUnusedCopies(ctx)
+	return removed + copies, err
+}
+
+// copyName is a smaller copy of a picture: <type>.w<width>.<jpg|png> beside the original
+// (an item's), or <profile>.w<width>.jpg (a profile picture).
+var copyName = regexp.MustCompile(`^[^.]+\.w(\d+)\.(jpg|png)$`)
+
+// sweepUnusedCopies removes the copies of pictures at a width no request is sent any
+// more: they were made before requests were snapped to imaging.Widths, and nothing reads
+// them (about 100 MB of them had gathered). An original, any other file and a copy
+// written in the last hour are left.
+func (l *Library) sweepUnusedCopies(ctx context.Context) (int, error) {
+	root := l.cfg.ImagesDir()
+	dirs, err := os.ReadDir(root)
+	if err != nil {
+		return 0, nil // not made yet
+	}
+	removed := 0
+	for _, d := range dirs {
+		if !d.IsDir() {
+			continue
+		}
+		dir := filepath.Join(root, d.Name())
+		files, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, f := range files {
+			if ctx.Err() != nil {
+				return removed, ctx.Err()
+			}
+			m := copyName.FindStringSubmatch(f.Name())
+			if m == nil || !f.Type().IsRegular() {
+				continue
+			}
+			if w, err := strconv.Atoi(m[1]); err != nil || imaging.IsWidth(w) {
+				continue
+			}
+			path := filepath.Join(dir, f.Name())
+			fi, err := os.Lstat(path)
+			if err != nil || time.Since(fi.ModTime()) < cacheSettle {
+				continue
+			}
+			if err := safefs.RemoveAll(path); err != nil {
+				slog.Warn("cache: removing a picture's copy at a width no longer made", "path", path, "err", err)
+				continue
+			}
+			removed++
+		}
+	}
+	if removed > 0 {
+		slog.Info("cache: removed copies of pictures at widths no longer made", "files", removed)
 	}
 	return removed, nil
 }

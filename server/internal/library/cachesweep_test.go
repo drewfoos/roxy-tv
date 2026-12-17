@@ -169,3 +169,56 @@ func TestSweepCachesLeavesEverythingWhenInDoubt(t *testing.T) {
 		}
 	})
 }
+
+// Copies of pictures made at widths no request is sent any more (before requests were
+// snapped to the fixed widths: 274, 300, 756, 1050 px...) are never read again: about
+// 100 MB of them had gathered. They go; an original, a copy at a width still made, a copy
+// written in the last hour and any other file stay.
+func TestSweepCachesRemovesCopiesAtWidthsNoLongerMade(t *testing.T) {
+	l, _ := sweepFixture(t)
+	old := 48 * time.Hour
+	write := func(dir, name string, age time.Duration) string {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		at := time.Now().Add(-age)
+		if err := os.Chtimes(p, at, at); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	entries, err := os.ReadDir(l.cfg.ImagesDir())
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("no item folder to plant in: %v", err)
+	}
+	item := filepath.Join(l.cfg.ImagesDir(), entries[0].Name())
+	profiles := filepath.Join(l.cfg.ImagesDir(), "profiles")
+	profile := uuid.NewString()
+	stay := []string{
+		write(item, "poster.jpg", old), write(item, "poster.w320.jpg", old), write(item, "logo.w480.png", old),
+		write(item, "poster.w300.jpg", 10*time.Minute), write(item, "notes.w12.txt", old),
+		write(profiles, profile+".jpg", old), write(profiles, profile+".w160.jpg", old),
+	}
+	gone := []string{
+		write(item, "poster.w274.jpg", old), write(item, "backdrop.w2940.jpg", old), write(item, "logo.w450.png", old),
+		write(profiles, profile+".w52.jpg", old),
+	}
+	if _, err := l.SweepCaches(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range stay {
+		if !there(p) {
+			t.Errorf("%s was removed", filepath.Base(p))
+		}
+	}
+	for _, p := range gone {
+		if there(p) {
+			t.Errorf("%s, a copy at a width no longer made, is still there", filepath.Base(p))
+		}
+	}
+}
