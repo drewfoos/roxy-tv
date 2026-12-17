@@ -98,7 +98,8 @@ class MusicSearchTest {
 
     @Test fun withNothingTypedThePageShowsWhatWasSearchedLast() {
         val searched = ArrayList<String>()
-        val forgotten = ArrayList<String>()
+        val heldWords = ArrayList<String>()
+        val heldItems = ArrayList<String>()
         val opened = ArrayList<String>()
         var cleared = 0
         compose.mainClock.autoAdvance = false
@@ -106,7 +107,7 @@ class MusicSearchTest {
             PhoneTheme {
                 MusicSearchBody(
                     "", Found.Nothing, bottomInset = 0.dp, onType = { typed += it }, recent = recent,
-                    onSearchWords = { searched += it }, onForgetWords = { forgotten += it }, onOpenRecent = { opened += it.id },
+                    onSearchWords = { searched += it }, onHoldWords = { heldWords += it }, onOpenRecent = { opened += it.id }, onHoldRecent = { heldItems += it.id },
                     onClearRecent = { cleared++ },
                 )
             }
@@ -118,9 +119,16 @@ class MusicSearchTest {
         assertEquals(listOf("dream lantern"), searched)
         compose.onAllNodes(hasTestTag("recent-fill"), useUnmergedTree = true)[1].performClick()
         assertEquals("the arrow puts the words in the field", listOf("ready or not"), typed)
+        // Held, words or a tile asks for its menu (Drew 2026-12-17: a hold that took it away at once was not wanted):
+        // nothing is searched, opened or taken away by it.
         compose.onAllNodes(hasTestTag("recent-words"))[1].performTouchInput { longClick() }
         compose.mainClock.advanceTimeBy(1000)
-        assertEquals(listOf("ready or not"), forgotten)
+        assertEquals(listOf("ready or not"), heldWords)
+        compose.onAllNodes(hasTestTag("recent-item"))[1].performTouchInput { longClick() }
+        compose.mainClock.advanceTimeBy(1000)
+        assertEquals(listOf("ar1"), heldItems)
+        assertEquals("a hold searches nothing", listOf("dream lantern"), searched)
+        assertEquals("a hold opens nothing", emptyList<String>(), opened)
         compose.onAllNodes(hasTestTag("recent-item"))[0].performClick()
         assertEquals(listOf("al1"), opened)
         compose.onNodeWithTag("recent-clear", useUnmergedTree = true).performClick()
@@ -138,5 +146,16 @@ class MusicSearchTest {
         compose.mainClock.advanceTimeBy(200)
         compose.onAllNodes(hasText("Blue Hour"), useUnmergedTree = true)[0].performClick()
         assertEquals(listOf("t1"), played)
+    }
+
+    // The menu of words searched before: search them again, put them in the field, or take them off the list; each
+    // entry does its own thing and nothing else.
+    @Test fun wordsHeldHaveAMenuThatEndsWithTakingThemAway() {
+        val done = ArrayList<String>()
+        val ask = recentWordsMenu("ready or not", onSearch = { done += "search" }, onFill = { done += "fill" }, onForget = { done += "forget" })
+        assertEquals("ready or not", ask.title)
+        assertEquals(listOf("Search", "Put in the search box", "Remove from recent searches"), ask.entries.map { it.label })
+        ask.entries.forEach { it.onSelect() }
+        assertEquals(listOf("search", "fill", "forget"), done)
     }
 }

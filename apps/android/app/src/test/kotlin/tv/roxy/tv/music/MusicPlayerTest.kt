@@ -24,6 +24,11 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import org.junit.Test
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.geometry.Offset
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -194,7 +199,10 @@ class MusicPlayerTest {
     private var closed = 0
     private val soughtTo = ArrayList<Long>()
     private var cleared = 0
-    private val hands = PlayerHands(toggle = { toggled++ }, next = { nexts++ }, previous = { previouses++ }, seekTo = { soughtTo += it }, position = { 50_000 }, duration = { 200_000 }, clear = { cleared++ })
+    // Where the song is: a seek moves it at once, as the real player's controller does (it says the place sought
+    // before the player has got there).
+    private var at = 50_000L
+    private val hands = PlayerHands(toggle = { toggled++ }, next = { nexts++ }, previous = { previouses++ }, seekTo = { soughtTo += it; at = it }, position = { at }, duration = { 200_000 }, clear = { cleared++ })
 
     private fun bar(now: NowPlaying) {
         compose.mainClock.autoAdvance = false // the bar asks where the song is for as long as it is shown
@@ -322,6 +330,60 @@ class MusicPlayerTest {
         assertEquals(listOf(1, 1, 1, 0), listOf(previouses, toggled, nexts, closed))
         compose.onNodeWithTag("now-playing-close").performClick()
         assertEquals(1, closed)
+    }
+
+    // The line let go of stays where it was let go: the page read the song's place again only every quarter of a
+    // second, and in between the line went back to where the song had been, then forward (Drew 2026-12-17: "dragging
+    // on the slider causes a flash"). One frame after the finger lifts it already says the new place.
+    @Test fun theLineLetGoOfDoesNotGoBackFirst() {
+        page(NowPlaying(song, playing = true, index = 0, count = 1))
+        compose.mainClock.advanceTimeBy(300) // past a reading of the place: the next is a quarter of a second off
+        assertEquals("where the song was", 1, texts("0:50"))
+        compose.onNodeWithTag("now-playing-seek").performTouchInput {
+            down(Offset(width * 0.25f, centerY))
+            moveTo(Offset(width * 0.6f, centerY))
+            moveTo(Offset(width * 0.9f, centerY))
+            up()
+        }
+        // Drawn by the next frame: before the page's next look at the song (the gesture leaves the clock at 448 ms, the
+        // looks are a quarter of a second apart: the next is at 500). (A held clock is told of what the lift changed.)
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        repeat(2) { compose.mainClock.advanceTimeBy(16) }
+        assertEquals("let go at nine tenths of 3:20: it says 3:00 at once", listOf(1, 0), listOf(texts("3:00"), texts("0:50")))
+        compose.mainClock.advanceTimeBy(600)
+        assertEquals("and keeps saying it", 1, texts("3:00"))
+    }
+
+    // The open player takes the keyboard's focus from what is under it: the Search tab's field kept it, and the keyboard
+    // came up over the player when the app was come back to (Drew 2026-12-17). What is looked at is that the field is
+    // told it lost its focus: the test's window is not in touch mode, where Android hands the first thing that can
+    // have the focus its focus back at once (a phone that is touched is in touch mode, and the field stays without).
+    @Test fun theOpenPlayerTakesTheKeyboardFromThePageUnderIt() {
+        val open = androidx.compose.runtime.mutableStateOf(false)
+        val field = androidx.compose.ui.focus.FocusRequester()
+        val told = ArrayList<Boolean>()
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            PhoneTheme {
+                MusicColors {
+                    androidx.compose.foundation.layout.Box {
+                        androidx.compose.foundation.text.BasicTextField("", {}, modifier = androidx.compose.ui.Modifier.focusRequester(field).onFocusChanged { told += it.isFocused }.testTag("under-field"))
+                        if (open.value) NowPlayingPage(NowPlaying(song, playing = true, index = 0, count = 1), hands, onClose = { closed++ })
+                    }
+                }
+            }
+        }
+        repeat(6) { compose.mainClock.advanceTimeBy(16) }
+        compose.runOnIdle { field.requestFocus() }
+        repeat(6) { compose.mainClock.advanceTimeBy(16) }
+        compose.onNodeWithTag("under-field").assertIsFocused()
+        val before = told.size
+        repeat(6) { compose.mainClock.advanceTimeBy(16) }
+        assertEquals("nothing takes it while the player is not open", before, told.size)
+        open.value = true
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        repeat(6) { compose.mainClock.advanceTimeBy(16) } // frame by frame: one long step runs one frame
+        assertTrue("the field lost its focus when the player opened: $told", told.drop(before).contains(false))
     }
 
     @Test fun lettingGoOfTheLineSendsTheSongThere() {

@@ -62,6 +62,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import tv.roxy.tv.music.PlayedFrom
 import timber.log.Timber
 import tv.roxy.tv.RoxyApp
 import tv.roxy.tv.api.MusicAlbum
@@ -148,6 +149,7 @@ fun MusicSearchPage(bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit, onOpenAr
     val scope = rememberCoroutineScope()
     val hands = LocalPlayer.current
     val toast = LocalToast.current
+    val menus = LocalMenus.current
     var recent by remember(profile) { mutableStateOf(RecentSearch()) }
     LaunchedEffect(profile) { recent = withContext(Dispatchers.IO) { app.recentSearches.read(profile) } }
     fun keep(next: RecentSearch) {
@@ -169,7 +171,6 @@ fun MusicSearchPage(bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit, onOpenAr
         onPlayed = { t -> meant(RecentItem("track", t.id, t.title, t.artist, t.art)) },
         recent = recent,
         onSearchWords = { w -> vm.type(w); keep(recent.searched(w)); vm.again() },
-        onForgetWords = { w -> keep(recent.withoutWords(w)); toast.show("Removed from recent searches") },
         onOpenRecent = { item ->
             keep(recent.opened(item))
             when (item.kind) {
@@ -182,10 +183,39 @@ fun MusicSearchPage(bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit, onOpenAr
                 }
             }
         },
-        onForgetItem = { item -> keep(recent.withoutItem(item)); toast.show("Removed from recent searches") },
+        onHoldRecent = { item ->
+            // Held: its menu, as a tile held anywhere else on the side gives, and "Remove from recent searches" at its
+            // foot (Drew 2026-12-17: a hold that took it away at once was not wanted; a song held is for Play next).
+            menus?.let { m ->
+                val remove = listOf(SheetEntry("Remove from recent searches") { keep(recent.withoutItem(item)); toast.show("Removed from recent searches") })
+                when (item.kind) {
+                    "album" -> m.sheet.show(m.songsOf(item.title, item.subtitle.ifEmpty { null }, PlayedFrom.album(item.id), play = true, extra = remove) { app.api.music.album(item.id).tracks })
+                    "artist" -> m.sheet.show(m.songsOf(item.title, null, PlayedFrom.artist(item.id), play = true, extra = remove) { app.api.music.artist(item.id).tracks })
+                    // The song as it is now (its menu goes by its album and artist), or, gone from the library, only the way off the list.
+                    else -> scope.launch {
+                        val song = runCatching { app.api.music.tracksByIds(listOf(item.id)) }.getOrDefault(emptyList()).firstOrNull()
+                        m.sheet.show(if (song != null) m.song(song, extra = remove) else SheetAsk(item.title, item.subtitle.ifEmpty { null }, remove, art = item.art))
+                    }
+                }
+            }
+        },
+        onHoldWords = { w ->
+            menus?.sheet?.show(recentWordsMenu(
+                w,
+                onSearch = { vm.type(w); keep(recent.searched(w)); vm.again() },
+                onFill = { vm.type(w) },
+                onForget = { keep(recent.withoutWords(w)); toast.show("Removed from recent searches") },
+            ))
+        },
         onClearRecent = { keep(RecentSearch()) },
     )
 }
+
+/** The menu of words searched before: search them again, put them in the field to be changed, or take them off the list. */
+internal fun recentWordsMenu(words: String, onSearch: () -> Unit, onFill: () -> Unit, onForget: () -> Unit) = SheetAsk(
+    words, "Searched before",
+    listOf(SheetEntry("Search") { onSearch() }, SheetEntry("Put in the search box") { onFill() }, SheetEntry("Remove from recent searches") { onForget() }),
+)
 
 @Composable
 internal fun MusicSearchBody(
@@ -194,9 +224,9 @@ internal fun MusicSearchBody(
     onPlayed: (MusicTrack) -> Unit = {},
     recent: RecentSearch = RecentSearch(),
     onSearchWords: (String) -> Unit = {},
-    onForgetWords: (String) -> Unit = {},
+    onHoldWords: (String) -> Unit = {},
     onOpenRecent: (RecentItem) -> Unit = {},
-    onForgetItem: (RecentItem) -> Unit = {},
+    onHoldRecent: (RecentItem) -> Unit = {},
     onClearRecent: () -> Unit = {},
 ) {
     val look = LocalMusicLook.current
@@ -231,7 +261,7 @@ internal fun MusicSearchBody(
             androidx.compose.foundation.layout.Spacer(Modifier.height(12.dp))
             when (found) {
                 Found.Nothing -> if (recent.isEmpty) Hint("Search your music", "Every word must be found; capitals and accents do not matter.")
-                else RecentPanel(recent, bottomInset, onType, onSearchWords, onForgetWords, onOpenRecent, onForgetItem, onClearRecent)
+                else RecentPanel(recent, bottomInset, onType, onSearchWords, onHoldWords, onOpenRecent, onHoldRecent, onClearRecent)
                 Found.Searching -> Column(modifier = Modifier.fillMaxSize().testTag("music-search-loading"), verticalArrangement = Arrangement.spacedBy(SongRowGap)) {
                     repeat(6) { Bone(Modifier.fillMaxWidth().height(SongRowHeight), shape = androidx.compose.ui.graphics.RectangleShape) }
                 }
@@ -277,13 +307,14 @@ internal fun MusicSearchBody(
 /**
  * What was searched last, as YouTube Music shows it with nothing typed: what was opened from
  * a search as a row of tiles, then the words searched, each with an arrow that puts it in
- * the field to be changed. A press on words searches them again; one held takes it away,
- * as a tile held does.
+ * the field to be changed. A press on words searches them again; one held, words or a tile,
+ * opens its menu (the page's: a song's has Play next, and every one ends with "Remove from
+ * recent searches").
  */
 @Composable
 private fun RecentPanel(
-    recent: RecentSearch, bottomInset: Dp, onFill: (String) -> Unit, onSearch: (String) -> Unit, onForgetWords: (String) -> Unit,
-    onOpen: (RecentItem) -> Unit, onForgetItem: (RecentItem) -> Unit, onClear: () -> Unit,
+    recent: RecentSearch, bottomInset: Dp, onFill: (String) -> Unit, onSearch: (String) -> Unit, onHoldWords: (String) -> Unit,
+    onOpen: (RecentItem) -> Unit, onHoldItem: (RecentItem) -> Unit, onClear: () -> Unit,
 ) {
     val look = LocalMusicLook.current
     LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-search-recent"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
@@ -302,14 +333,14 @@ private fun RecentPanel(
                     val round = item.kind == "artist"
                     SquareTile(
                         item.title, item.subtitle, if (round) 90.dp else 106.dp, round = round,
-                        modifier = Modifier.testTag("recent-item"), onClick = { onOpen(item) }, onHold = { onForgetItem(item) },
+                        modifier = Modifier.testTag("recent-item"), onClick = { onOpen(item) }, onHold = { onHoldItem(item) },
                     ) { Cover(item.art, item.title, it, shape = if (round) CircleShape else MusicShape.cover) }
                 }
             }
         }
         items(recent.words, key = { "w:$it" }) { w ->
             Row(
-                modifier = Modifier.fillMaxWidth().tile(onClick = { onSearch(w) }, onHold = { onForgetWords(w) }).padding(start = PhonePad, end = 4.dp).height(52.dp).testTag("recent-words"),
+                modifier = Modifier.fillMaxWidth().tile(onClick = { onSearch(w) }, onHold = { onHoldWords(w) }).padding(start = PhonePad, end = 4.dp).height(52.dp).testTag("recent-words"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Outlined.History, contentDescription = null, tint = look.soft, modifier = Modifier.size(24.dp))

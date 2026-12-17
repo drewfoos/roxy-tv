@@ -66,6 +66,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableLongState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -100,13 +101,18 @@ fun musicBarShown(music: NowPlaying, videoOpen: Boolean): Boolean = music.active
 /** How far through the song the player is, from 0 to 1; 0 while its length is not known. */
 fun played(positionMs: Long, durationMs: Long): Float = if (durationMs <= 0) 0f else (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
 
-/** The song's place as the player says it, read again [everyMs] while this is on screen. */
+/**
+ * The song's place as the player says it, read again [everyMs] while this is on screen. A page
+ * that moves the song sets it too, at once: read only at the next look, the line let go of
+ * went back to where the song had been for up to [everyMs] and then forward (Drew 2026-12-17,
+ * "dragging on the slider causes a flash").
+ */
 @Composable
-private fun rememberPosition(hands: PlayerHands, song: String?, everyMs: Long): Long {
-    var position by remember(song) { mutableLongStateOf(hands.position()) }
+private fun rememberPosition(hands: PlayerHands, song: String?, everyMs: Long): MutableLongState {
+    val position = remember(song) { mutableLongStateOf(hands.position()) }
     LaunchedEffect(song) {
         while (true) {
-            position = hands.position()
+            position.longValue = hands.position()
             delay(everyMs)
         }
     }
@@ -146,7 +152,7 @@ val MusicBarHeight = MusicBarPanel + 10.dp
 fun MusicBar(now: NowPlaying, hands: PlayerHands, modifier: Modifier = Modifier, note: String? = null, /** The bar was swiped away. Null: the player is simply emptied. */ onDismiss: (() -> Unit)? = null, onOpen: () -> Unit) {
     val track = now.track ?: return
     val look = LocalMusicLook.current
-    val position = rememberPosition(hands, track.id, everyMs = 1000)
+    val position = rememberPosition(hands, track.id, everyMs = 1000).longValue
     // The reference's closed player: a rounded panel that floats over the page's foot, the
     // page's own colour with the song's laid over it (more at its top than at its foot), a
     // soft shadow around it, and where the song is as a thin line along its lower edge.
@@ -260,6 +266,10 @@ fun NowPlayingPage(
     onClose: () -> Unit,
 ) {
     val track = now.track ?: return
+    // Nothing under the open player keeps the keyboard's focus: the Search tab's field kept it under the player, and
+    // the keyboard came up over the player when the app was come back to (Drew 2026-12-17).
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    LaunchedEffect(Unit) { focus.clearFocus(force = true) }
     var queueOpen by rememberSaveable { mutableStateOf(false) }
     // (A page drawn by itself, with nobody to hold it, holds it for as long as it is there.)
     val ownWords = rememberSaveable { mutableStateOf(false) }
@@ -304,7 +314,8 @@ fun NowPlayingPage(
 private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, playback: List<SheetEntry>, wave: (suspend (id: String) -> List<Int>)?, onQueue: () -> Unit, onLyrics: (() -> Unit)?, onClose: () -> Unit, /** The song's words are shown in the cover's place ([words] reads them); null: the cover. */ words: (suspend (id: String) -> Lyrics)? = null) {
     val track = now.track ?: return
     val look = LocalMusicLook.current
-    val position = rememberPosition(hands, track.id, everyMs = 250)
+    val positionState = rememberPosition(hands, track.id, everyMs = 250)
+    val position = positionState.longValue
     val duration = hands.duration()
     // While the line is dragged it shows the finger's place, and the song goes there when it is let go.
     var dragged by remember(track.id) { mutableStateOf<Float?>(null) }
@@ -386,7 +397,14 @@ private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, p
         val mirrored = if (running != null && visualiser.main == "mirrored") remember(running, visualColours) { MirroredBars(running, visualColours) } else null
         WaveSeek(
             shape, shownAt, enabled = duration > 0, onDrag = { dragged = it }, mirrored = mirrored,
-            onLetGo = { dragged?.let { hands.seekTo((it * duration).toLong()) }; dragged = null },
+            onLetGo = {
+                dragged?.let { at ->
+                    val ms = (at * duration).toLong()
+                    hands.seekTo(ms)
+                    positionState.longValue = ms // where it was let go, from the next frame on (see rememberPosition)
+                }
+                dragged = null
+            },
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp).height(64.dp).testTag("now-playing-seek"),
         )
         // The times stand at the two ends of the row of previous, play and next, as the reference has them.
