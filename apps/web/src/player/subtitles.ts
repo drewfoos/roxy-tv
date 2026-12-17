@@ -1,17 +1,28 @@
 // ASS/SSA over the video with jassub (libass in WebAssembly), using the MKV's own fonts.
 // Every URL handed to jassub is absolute: Vite's ?url imports resolve to root-relative
-// paths that the worker, which fetches the wasm relative to itself, can follow.
+// paths that the worker, which loads libass relative to itself, can follow.
+// jassub 2 (libass 0.17.5: CVE-2026-61627, an out-of-bounds write in its line wrapping
+// that a crafted subtitle reaches, is fixed there; 1.8 carried libass 0.17.3). Its
+// worker is a module built by Vite from jassub's own files (?worker&url), and nothing of
+// it evaluates text as code: the worker runs under the page's policy, with no
+// 'unsafe-eval' (1.8's needed it, and had a 3.7 MB asm.js fallback that 2 has not).
 import JASSUB from 'jassub'
-import workerUrl from 'jassub/dist/jassub-worker.js?url'
-import wasmUrl from 'jassub/dist/jassub-worker.wasm?url'
-import modernWasmUrl from 'jassub/dist/jassub-worker-modern.wasm?url'
-import legacyWasmUrl from 'jassub/dist/jassub-worker.wasm.js?url'
+import workerUrl from 'jassub/dist/worker/worker.js?worker&url'
+import wasmUrl from 'jassub/dist/wasm/jassub-worker.wasm?url'
+import wasmWorkerUrl from 'jassub/dist/wasm/jassub-worker.js?url'
+import modernWasmUrl from 'jassub/dist/wasm/jassub-worker-modern.wasm?url'
+import modernWasmWorkerUrl from 'jassub/dist/wasm/jassub-worker-modern.js?url'
 import defaultFontUrl from 'jassub/dist/default.woff2?url'
 import { api, ApiError } from '../api/client'
 import type { Attachment, MediaStream } from '../api/types'
 import { isAss, plainToAss } from './plainSubs'
 
 const abs = (u: string) => new URL(u, window.location.href).href
+
+// "Off" is a script with no lines on the same renderer. jassub 2's freeTrack takes the
+// track out of libass and draws nothing after it, so the last line drawn stayed on the
+// canvas; setting a track repaints at once, also while the video is paused.
+const NO_LINES = '[Script Info]\nScriptType: v4.00+\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n'
 
 const FONT_MIME = /font|ttf|otf|truetype|opentype|woff/i
 const FONT_EXT = /\.(ttf|otf|ttc|woff2?)$/i
@@ -59,10 +70,15 @@ export function createSubtitleRenderer(video: HTMLVideoElement, onFontsFailed?: 
   let gen = 0
   let offset = 0
 
-  const ensure = (subContent: string, fonts: Uint8Array[]) => {
+  const ensure = (subContent: string, fonts: Uint8Array[], my: number) => {
     if (instance) {
-      instance.setTrack(subContent)
-      for (const f of fonts) instance.addFont(f)
+      // The renderer lives in the worker: its calls are messages, answered later. Fonts
+      // first, so the new track's lines are laid out in them; a track chosen (or "off")
+      // while they were on their way goes in after them and must not be undone.
+      const r = instance.renderer
+      void (fonts.length ? r.addFonts(fonts) : Promise.resolve(true))
+        .then(() => (my === gen ? r.setTrack(subContent) : undefined))
+        .catch((e: unknown) => console.warn('subtitles:', e))
       return
     }
     instance = new JASSUB({
@@ -71,14 +87,15 @@ export function createSubtitleRenderer(video: HTMLVideoElement, onFontsFailed?: 
       fonts,
       workerUrl: abs(workerUrl),
       wasmUrl: abs(wasmUrl),
+      wasmWorkerUrl: abs(wasmWorkerUrl),
       modernWasmUrl: abs(modernWasmUrl),
-      legacyWasmUrl: abs(legacyWasmUrl),
+      modernWasmWorkerUrl: abs(modernWasmWorkerUrl),
       availableFonts: { 'liberation sans': abs(defaultFontUrl) },
-      fallbackFont: 'liberation sans',
-      useLocalFonts: false,
+      defaultFont: 'liberation sans',
+      queryFonts: false,
       prescaleFactor: 1,
+      timeOffset: offset,
     })
-    instance.timeOffset = offset
   }
 
   return {
@@ -89,7 +106,7 @@ export function createSubtitleRenderer(video: HTMLVideoElement, onFontsFailed?: 
     async setTrack(sourceId, stream) {
       const my = ++gen
       if (!stream) {
-        instance?.freeTrack()
+        instance?.renderer.setTrack(NO_LINES).catch((e: unknown) => console.warn('subtitles:', e))
         return
       }
       const source = await api.source(sourceId)
@@ -109,14 +126,14 @@ export function createSubtitleRenderer(video: HTMLVideoElement, onFontsFailed?: 
       // libass reads ASS only: SubRip and WebVTT are written as ASS first (see plainSubs).
       const video = (source.streams ?? []).find((s) => s.type === 'video')
       const script = styled ? text : plainToAss(text, video ? { width: video.width ?? 0, height: video.height ?? 0 } : null)
-      ensure(script, fonts.filter((f): f is Uint8Array => !!f))
+      ensure(script, fonts.filter((f): f is Uint8Array => !!f), my)
       const failed: string[] = []
       wanted.forEach((a, i) => (fonts[i] ? loadedFonts.add(`${sourceId}/${a.index}`) : failed.push(a.filename || `font ${a.index}`)))
       if (failed.length) onFontsFailed?.(failed)
     },
     destroy() {
       gen++
-      instance?.destroy()
+      void instance?.destroy().catch(() => {}) // the worker is ended either way
       instance = null
     },
   }

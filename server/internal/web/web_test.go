@@ -47,12 +47,22 @@ func TestHandlerSetsCSP(t *testing.T) {
 	}
 }
 
-func TestOnlyTheSubtitleWorkerMayEval(t *testing.T) {
+// Nothing Roxy serves may evaluate text as code: not the page, and not the subtitle
+// worker, which had a policy of its own with 'unsafe-eval' while jassub 1 was used.
+func TestNothingMayEval(t *testing.T) {
 	if strings.Contains(CSP, "'unsafe-eval'") {
 		t.Fatalf("the page CSP must not allow eval: %q", CSP)
 	}
-	if !isJassubWorker("/assets/jassub-worker-CpwfHrci.js") || !isJassubWorker("/assets/jassub-worker.wasm-D-S1Mcrm.js") || isJassubWorker("/assets/index-abc.js") || isJassubWorker("/jassub-worker.js") {
-		t.Fatalf("isJassubWorker matches the wrong files")
+	build := testBuild()
+	build["assets/worker-Ab12Cd.js"] = &fstest.MapFile{Data: []byte("self.onmessage = () => {}")}
+	build["assets/jassub-worker-Ab12Cd.js"] = &fstest.MapFile{Data: []byte("self.onmessage = () => {}")}
+	h := handlerFor(build)
+	for _, p := range []string{"/", "/assets/index-abc123.js", "/assets/worker-Ab12Cd.js", "/assets/jassub-worker-Ab12Cd.js"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
+		if csp := rec.Header().Get("Content-Security-Policy"); csp != CSP || strings.Contains(csp, "'unsafe-eval'") {
+			t.Errorf("%s is served under %q, want the page's policy", p, csp)
+		}
 	}
 }
 

@@ -37,15 +37,9 @@ const CSP = "default-src 'self'; " +
 	"base-uri 'self'; " +
 	"form-action 'self'"
 
-// workerCSP is for jassub's worker script only. A dedicated worker runs under the policy
-// of its own script response, and libass's embind glue builds functions with new
-// Function (and falls back to eval'ing asm.js without WebAssembly), so the worker needs
-// 'unsafe-eval'. The page itself never gets it.
-const workerCSP = "default-src 'self'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; connect-src 'self'; img-src 'self' data: blob:; font-src 'self' data: blob:"
-
-func isJassubWorker(p string) bool {
-	return strings.HasPrefix(p, "/assets/jassub-worker") && strings.HasSuffix(p, ".js")
-}
+// Every file, the subtitle worker's included, is served under CSP: nothing of Roxy
+// evaluates text as code. (jassub 1's worker had a policy of its own with 'unsafe-eval':
+// its libass glue built functions with new Function. jassub 2's builds none.)
 
 // Handler serves the built app: real files as they are (hashed assets with a long
 // cache), a missing file under /assets/ as 404, anything else as index.html so the
@@ -83,9 +77,6 @@ func handlerFor(sub fs.FS) http.Handler {
 			if f, err := sub.Open(strings.TrimPrefix(p, "/")); err == nil {
 				if st, err := f.Stat(); err == nil && !st.IsDir() {
 					f.Close()
-					if isJassubWorker(p) {
-						w.Header().Set("Content-Security-Policy", workerCSP)
-					}
 					if strings.HasPrefix(p, "/assets/") {
 						w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 					}

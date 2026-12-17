@@ -18,6 +18,9 @@ const keepFile = (): Plugin => ({
 
 export default defineConfig({
   plugins: [react(), keepFile()],
+  // The subtitle worker (jassub 2) is a module that loads libass with import(): built as
+  // one, as jassub starts it (new Worker(url, { type: 'module' })).
+  worker: { format: 'es' },
   build: {
     outDir,
     emptyOutDir: true,
