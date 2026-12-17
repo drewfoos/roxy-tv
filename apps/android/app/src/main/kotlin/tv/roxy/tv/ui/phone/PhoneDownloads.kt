@@ -30,7 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.OfflinePin
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -163,7 +163,7 @@ fun DownloadButton(item: Item, onDownload: () -> Unit, modifier: Modifier = Modi
     Box(modifier = modifier.size(size + 12.dp).clickable(enabled = item.isPlayable || entry != null) { if (entry == null) onDownload() else open = true }, contentAlignment = Alignment.Center) {
         when (entry?.state) {
             null -> Icon(DownloadArrow, contentDescription = "Download", tint = if (item.isPlayable) RoxyColors.onBackground.copy(alpha = 0.85f) else RoxyColors.muted, modifier = Modifier.size(size))
-            DownloadState.Done -> Icon(Icons.Filled.OfflinePin, contentDescription = "Downloaded", tint = RoxyColors.accent, modifier = Modifier.size(size))
+            DownloadState.Done -> Icon(Icons.Filled.DownloadDone, contentDescription = "Downloaded", tint = RoxyColors.accent, modifier = Modifier.size(size))
             DownloadState.Failed -> Icon(Icons.Outlined.ErrorOutline, contentDescription = "Download failed", tint = RoxyColors.error, modifier = Modifier.size(size))
             DownloadState.Queued, DownloadState.Downloading, DownloadState.Paused, DownloadState.WaitingForWifi -> {
                 val running = entry.state == DownloadState.Downloading
@@ -246,7 +246,7 @@ fun SeasonDownloadRow(episodes: List<Item>, seasonLabel: String, onDownloadAll: 
             Triple(Icons.Outlined.Download, "Downloading $seasonLabel  ·  $done of ${playable.size}  ·  $pct%", RoxyColors.accent)
         }
         paused.isNotEmpty() && remaining.isEmpty() -> Triple(Icons.Filled.Pause, "Season download paused  ·  $done of ${playable.size}", RoxyColors.muted)
-        remaining.isEmpty() -> Triple(Icons.Filled.OfflinePin, "$seasonLabel downloaded  ·  ${formatBytes(entries.sumOf { it.bytesTotal })}", RoxyColors.accent)
+        remaining.isEmpty() -> Triple(Icons.Filled.DownloadDone, "$seasonLabel downloaded  ·  ${formatBytes(entries.sumOf { it.bytesTotal })}", RoxyColors.accent)
         done > 0 || paused.isNotEmpty() -> Triple(Icons.Outlined.Download, "Download ${remaining.size} remaining  ·  ${formatBytes(remainingBytes)}", RoxyColors.onBackground)
         else -> Triple(Icons.Outlined.Download, "Download $seasonLabel  ·  ${formatBytes(remainingBytes)}", RoxyColors.onBackground)
     }
