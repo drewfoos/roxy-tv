@@ -13,7 +13,7 @@ import (
 )
 
 // fontScript stands in for ffmpeg dumping attachments: it notes the call in calls and
-// writes "font-<stream>" into each file a "-dump_attachment:<stream> <file>" pair names,
+// writes "OTTOfont-<stream>" (an OpenType font's start, then its number) into each file a "-dump_attachment:<stream> <file>" pair names,
 // except for the streams in skip (ffmpeg writes nothing for a stream it has nothing for,
 // and still exits 0).
 func fontScript(calls, skip string) string {
@@ -23,7 +23,7 @@ while [ $# -gt 0 ]; do
 	case "$1" in -dump_attachment:*)
 		n="${1#-dump_attachment:}"
 		shift
-		case " ` + skip + ` " in *" $n "*) ;; *) printf 'font-%s' "$n" > "$1"; sleep 0.05 ;; esac
+		case " ` + skip + ` " in *" $n "*) ;; *) printf 'OTTOfont-%s' "$n" > "$1"; sleep 0.05 ;; esac
 	esac
 	shift
 done
@@ -101,7 +101,7 @@ func TestFontThatCannotBeExtractedDoesNotTakeTheOthersWithIt(t *testing.T) {
 			t.Errorf("%s is recorded at %q, want %q", a.Filename, a.ExtractedPath, want)
 		}
 	}
-	for p, want := range map[string]string{"/v1/sources/src3/attachments/3": "font-3", "/v1/sources/src3/attachments/5": "font-5"} {
+	for p, want := range map[string]string{"/v1/sources/src3/attachments/3": "OTTOfont-3", "/v1/sources/src3/attachments/5": "OTTOfont-5"} {
 		if rec := get(h, p); rec.Code != 200 || rec.Body.String() != want {
 			t.Errorf("%s: %d %q, want 200 %q", p, rec.Code, rec.Body.String(), want)
 		}
@@ -162,9 +162,9 @@ func TestUnextractedFontsAreExtractedOnce(t *testing.T) {
 	}
 	wg.Wait()
 	for i, p := range paths {
-		want := "font-3"
+		want := "OTTOfont-3"
 		if strings.HasSuffix(p, "/4") {
-			want = "font-4"
+			want = "OTTOfont-4"
 		}
 		if codes[i] != 200 || bodies[i] != want {
 			t.Errorf("%s: %d %q, want 200 %q", p, codes[i], bodies[i], want)
@@ -190,7 +190,7 @@ func TestUnextractedFontsAreExtractedOnce(t *testing.T) {
 	}
 	// Recorded: a later request does not look at the folder or run anything.
 	s.ff = &ffmpeg.FFmpeg{FFmpeg: filepath.Join(t.TempDir(), "gone")}
-	if rec := get(h, "/v1/sources/src2/attachments/4"); rec.Code != 200 || rec.Body.String() != "font-4" {
+	if rec := get(h, "/v1/sources/src2/attachments/4"); rec.Code != 200 || rec.Body.String() != "OTTOfont-4" {
 		t.Fatalf("a later request: %d %q", rec.Code, rec.Body.String())
 	}
 	if n := ran(); n != 1 {

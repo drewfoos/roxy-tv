@@ -85,6 +85,7 @@ func streamFixture(t *testing.T) (*Server, http.Handler, string) {
 	}
 	write(filepath.Join(attDir, "evil.html"), "<script>alert(document.domain)</script>")
 	write(filepath.Join(attDir, "Font.ttf"), "\x00\x01\x00\x00font")
+	write(filepath.Join(attDir, "DFHsr4.ttc"), "ttcf a collection")
 
 	safefs.Init(data)
 	safefs.SetMediaRoots([]string{media})
@@ -110,6 +111,7 @@ func streamFixture(t *testing.T) (*Server, http.Handler, string) {
 			{SourceID: "src1", Index: 3, Filename: "evil.html", Mime: "text/html", ExtractedPath: filepath.Join(attDir, "evil.html")},
 			{SourceID: "src1", Index: 4, Filename: "Font.ttf", Mime: "application/x-truetype-font", ExtractedPath: filepath.Join(attDir, "Font.ttf")},
 			{SourceID: "src1", Index: 7, Filename: "db.ttf", Mime: "font/ttf", ExtractedPath: db},
+			{SourceID: "src1", Index: 8, Filename: "DFHsr4.ttc", Mime: "application/octet-stream", ExtractedPath: filepath.Join(attDir, "DFHsr4.ttc")},
 		},
 	}
 	if err := st.ReplaceSource(ctx, src, "{}"); err != nil {
@@ -129,16 +131,20 @@ func get(h http.Handler, path string) *httptest.ResponseRecorder {
 	return rec
 }
 
+// Attachments are the subtitles' fonts, and only fonts are handed out: a page (or a program,
+// an archive) riding along in a file is not served from the server's own address at all
+// (it used to be, as a download). A font is served whatever its type says: one of the
+// library's is a .ttc typed application/octet-stream.
 func TestAttachmentNeverServedAsHTML(t *testing.T) {
 	_, h, _ := streamFixture(t)
-	rec := get(h, "/v1/sources/src1/attachments/3")
-	if rec.Code != 200 {
-		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	if rec := get(h, "/v1/sources/src1/attachments/3"); rec.Code != 404 || strings.Contains(rec.Body.String(), "<script>") {
+		t.Fatalf("an HTML attachment: %d %q", rec.Code, rec.Body.String())
+	}
+	rec := get(h, "/v1/sources/src1/attachments/8")
+	if rec.Code != 200 || rec.Body.String() != "ttcf a collection" {
+		t.Fatalf("a font typed octet-stream: %d %q", rec.Code, rec.Body.String())
 	}
 	hd := rec.Header()
-	if ct := hd.Get("Content-Type"); ct != "application/octet-stream" {
-		t.Errorf("an HTML attachment must be octet-stream, got %q", ct)
-	}
 	if hd.Get("X-Content-Type-Options") != "nosniff" {
 		t.Errorf("missing nosniff")
 	}

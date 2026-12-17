@@ -232,3 +232,65 @@ func TestManySubtitleTracksAreNotEachReadOnImport(t *testing.T) {
 		t.Errorf("%d tracks extracted on import, want %d", made, maxSniffed)
 	}
 }
+
+// A file is added by one at a time: a scan and an import's webhook that come to the same
+// file at once take turns, and the second looks at the file as it is by then. (A scan that
+// found a fake could otherwise take out the record an import had just written for the real
+// file put in its place.)
+func TestAFileIsAddedByOneAtATime(t *testing.T) {
+	ctx := context.Background()
+	l, _, lib, root, _ := fakeProbeLib(t)
+	bin := filepath.Dir(l.ff.FFprobe)
+	if err := os.WriteFile(l.ff.FFprobe, []byte(`#!/bin/sh
+while [ $# -gt 0 ]; do if [ "$1" = "-i" ]; then in="$2"; fi; shift; done
+echo x >> "`+bin+`/probes"
+while [ -f "$in.hold" ]; do sleep 0.02; done
+cat "$in.json"
+`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	probes := func() int {
+		b, _ := os.ReadFile(filepath.Join(bin, "probes"))
+		return strings.Count(string(b), "x")
+	}
+	film := filepath.Join(root, "Film (2001)", "Film (2001).mkv")
+	if err := os.MkdirAll(filepath.Dir(film), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(film, []byte("\x1a\x45\xdf\xa3 a film"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeProbe(t, film, fakeStream{"video", "h264", ""})
+	if err := os.WriteFile(film+".hold", nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 2)
+	go func() { done <- l.AddFile(ctx, lib, film) }()
+	for began := time.Now(); probes() < 1; time.Sleep(10 * time.Millisecond) {
+		if time.Since(began) > 10*time.Second {
+			t.Fatal("the first addition never looked at the file")
+		}
+	}
+	go func() { done <- l.AddFile(ctx, lib, film) }()
+	time.Sleep(300 * time.Millisecond)
+	if n := probes(); n != 1 {
+		t.Errorf("the second addition looked at the file while the first was still at it (%d looks)", n)
+	}
+	os.Remove(film + ".hold")
+	for range 2 {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("an addition never ended")
+		}
+	}
+	if n := probes(); n != 2 {
+		t.Errorf("%d looks at the file, want one each", n)
+	}
+	if len(l.adding.held) != 0 {
+		t.Errorf("a file is still held after both: %v", l.adding.held)
+	}
+}

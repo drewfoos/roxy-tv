@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"mime"
 	"net/http"
@@ -207,6 +208,14 @@ func (s *Server) getAttachment(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 404, "attachment missing")
 			return
 		}
+		// Fonts are what attachments are for (the subtitles' typefaces), and nothing asks for
+		// anything else: whatever else a file carries (a program, a page, an archive; the
+		// library has chapter lists and subtitles riding along too) is not handed out from
+		// the server's own address, whatever it is called.
+		if !fontStart(f) {
+			writeError(w, 404, "attachment is not a font")
+			return
+		}
 		setAttachmentHeaders(w.Header(), a)
 		http.ServeContent(w, r, "", fi.ModTime(), f)
 		return
@@ -216,6 +225,20 @@ func (s *Server) getAttachment(w http.ResponseWriter, r *http.Request) {
 
 // setAttachmentHeaders: a font type from the allow-list (else octet-stream), no sniffing,
 // always a download, and a CSP that forbids everything should a browser render it anyway.
+// fontStart says whether a file begins as a font: TrueType, OpenType, a collection of
+// them, WOFF, Type 1 or Embedded OpenType. Read where the file begins, leaving its place.
+func fontStart(f io.ReaderAt) bool {
+	head := make([]byte, 64)
+	n, _ := f.ReadAt(head, 0)
+	head = head[:n]
+	for _, p := range []string{"\x00\x01\x00\x00", "OTTO", "true", "typ1", "ttcf", "wOFF", "wOF2", "\x80\x01", "%!PS-AdobeFont", "%!FontType1"} {
+		if strings.HasPrefix(string(head), p) {
+			return true
+		}
+	}
+	return n >= 36 && string(head[34:36]) == "LP" // Embedded OpenType's magic number
+}
+
 func setAttachmentHeaders(h http.Header, a model.Attachment) {
 	h.Set("Content-Type", attachmentMime(a.Mime, a.Filename))
 	h.Set("X-Content-Type-Options", "nosniff")

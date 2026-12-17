@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -718,5 +719,30 @@ func TestAFenceThatIsRequiredAndNotUpStopsEverything(t *testing.T) {
 	}
 	if _, err := SetFence("maybe", broken, sh); err == nil {
 		t.Error("a policy that is no policy was taken")
+	}
+}
+
+// Nothing ffmpeg writes is larger than the fence's file limit: an attachment is written as
+// large as the file says it is, and every other output has a cap of its own. Past the
+// limit the write is refused (or the program ended); below it, nothing changes.
+func TestTheFenceHoldsAFileToItsLimit(t *testing.T) {
+	_, cache, _, _ := needFence(t)
+	fenceMu.Lock()
+	fence.FileLimit = 8192
+	fenceMu.Unlock()
+	sh := tool(t, "sh")
+	big, small := filepath.Join(cache, "big.ttf"), filepath.Join(cache, "small.ttf")
+	run(t, sh, "-c", "head -c 100000 /dev/zero > "+big)
+	if fi, err := os.Stat(big); err == nil && fi.Size() > 8192 {
+		t.Errorf("a file of %d bytes was written past a limit of 8192", fi.Size())
+	}
+	if out, err := run(t, sh, "-c", "head -c 4000 /dev/zero > "+small); err != nil {
+		t.Errorf("a file below the limit: %q %v", out, err)
+	}
+	if fi, err := os.Stat(small); err != nil || fi.Size() != 4000 {
+		t.Errorf("the file below the limit: %v %v", fi, err)
+	}
+	if spec := fenceSpec(&Fence{Data: t.TempDir(), Cache: cache}, sh); !slices.Contains(spec, "fsize=4294967296") {
+		t.Errorf("the limit when none is set: %q", spec)
 	}
 }

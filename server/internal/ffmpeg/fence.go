@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -75,7 +76,16 @@ type Fence struct {
 	// Env names more environment variables to hand to ffmpeg (ROXY_FFMPEG_ENV), for a
 	// GPU whose libraries read one this program does not know of.
 	Env []string
+	// FileLimit is the most one file ffmpeg writes may hold (0: fileLimit). What it writes
+	// has caps of its own (a song's conversion 2 GB, a subtitle 32 MB; video goes out
+	// through a pipe, which no limit of a file's size touches), but not all of it: an
+	// attachment is written as large as the file says it is.
+	FileLimit int64
 }
+
+// fileLimit is the size past which ffmpeg may not write a file: twice the largest cap of
+// its own (a song's conversion).
+const fileLimit = 4 << 30
 
 // FenceState is how things stand, for the log and for the admin's page.
 type FenceState struct {
@@ -285,6 +295,11 @@ func fenceSpec(f *Fence, bin string) []string {
 	add("rx", programOwn(bin)...)
 	add("ro", "/sys")
 	spec = append(spec, "rw="+cache)
+	limit := f.FileLimit
+	if limit <= 0 {
+		limit = fileLimit
+	}
+	spec = append(spec, "fsize="+strconv.FormatInt(limit, 10))
 	for _, p := range procFacts {
 		spec = append(spec, "ro="+p) // /proc/self is the helper's own, as it stands when it reads this
 	}
