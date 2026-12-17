@@ -57,6 +57,12 @@ import tv.roxy.tv.music.SoundLevel
 import tv.roxy.tv.ui.components.RoxyImage
 
 /**
+ * The width a blurred cover is asked for at (the player's background, the lyrics' ground):
+ * blurred by 24-28 dp, it needs no more than the mini-player's copy, and asks that very one.
+ */
+const val BLURRED_COVER_PX = 320
+
+/**
  * The open player's background (Namida's "player background", namida-effects.md): one of
  * [BACKDROPS]. The cover of what plays (or a picture of the listener's own, [own]),
  * blurred, breathing with the music; a mesh of the cover's colours drifting; stage lights
@@ -65,6 +71,7 @@ import tv.roxy.tv.ui.components.RoxyImage
  * The scene is shaded a little everywhere and more only where words lie on it, as much as
  * THIS scene needs there ([shade]: [rememberShade]).
  */
+
 @Composable
 fun PlayerBackdrop(
     kind: String,
@@ -85,7 +92,7 @@ fun PlayerBackdrop(
         when (kind) {
             COVER -> {
                 val app = RoxyApp.get(LocalContext.current)
-                val url = remember(art) { app.api.music.artUrl(art, 240) }
+                val url = remember(art) { app.api.music.artUrl(art, BLURRED_COVER_PX) }
                 BlurredBackdrop(url, level, picture ?: { RoxyImage(it, "", modifier = Modifier.fillMaxSize(), placeholderTextSize = 0) })
             }
             IMAGE -> if (own == null && picture != null) BlurredBackdrop(IMAGE, level, picture) else BlurredBackdrop(own, level) { Image(it, null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }

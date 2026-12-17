@@ -365,7 +365,7 @@ internal fun MixCard(name: String, line: String, art: String?, onHold: (() -> Un
             // The picture is a cover, and a cover is square: so is its place, and the whole of it shows. (The reference's
             // card is a wide one, for pictures that are wide; in that form a cover lost its top and its foot.)
             Box(modifier = Modifier.align(Alignment.BottomCenter).size(MixCardWidth).clip(MusicShape.smallCover).background(look.card).testTag("mix-cover"), contentAlignment = Alignment.Center) {
-                val url = RoxyApp.get(LocalContext.current).api.music.artUrl(art, 720)
+                val url = RoxyApp.get(LocalContext.current).api.music.artUrl(art, tv.roxy.tv.ui.components.widthPx(MixCardWidth)) // drawn 172 dp square: 720 fetched twice its pixels
                 if (url != null) RoxyImage(url, name, modifier = Modifier.fillMaxSize(), placeholderTextSize = 0)
                 else Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = look.soft, modifier = Modifier.size(44.dp))
                 // What a press does, said in the picture's corner.

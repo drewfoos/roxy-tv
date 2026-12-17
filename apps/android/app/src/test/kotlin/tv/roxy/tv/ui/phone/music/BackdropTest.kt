@@ -104,7 +104,8 @@ class BackdropTest {
         player(standIn)
         compose.onNodeWithTag("player-backdrop-cover", useUnmergedTree = true).assertExists()
         compose.onNodeWithTag("cover-stand-in", useUnmergedTree = true).assert(
-            SemanticsMatcher("the song's cover at 240 wide") { n -> n.config[androidx.compose.ui.semantics.SemanticsProperties.ContentDescription].single().endsWith("/v1/music/art/abc123?w=240") },
+            // Small (it is blurred), and the mini-player's very copy: one download for both.
+            SemanticsMatcher("the song's cover at the blurred size") { n -> n.config[androidx.compose.ui.semantics.SemanticsProperties.ContentDescription].single().endsWith("/v1/music/art/abc123?w=$BLURRED_COVER_PX") },
         )
     }
 

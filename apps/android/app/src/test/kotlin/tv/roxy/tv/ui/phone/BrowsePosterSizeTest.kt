@@ -72,6 +72,7 @@ class BrowsePosterSizeTest {
         compose.waitUntil(15_000) { asked.size >= 6 }
         val drawn = compose.onAllNodes(hasTestTag("browse-tile")).fetchSemanticsNodes().first().size.width
         val widths = synchronized(asked) { asked.toList() }
-        assertTrue("posters asked for at $widths px for tiles $drawn px wide", widths.all { it in drawn - 2..drawn + 2 })
+        // The server's width at or above the tile's (its copies come in steps: tv.roxy.tv.api.serverWidth).
+        assertTrue("posters asked for at $widths px for tiles $drawn px wide", widths.all { it == tv.roxy.tv.api.serverWidth(drawn) })
     }
 }
