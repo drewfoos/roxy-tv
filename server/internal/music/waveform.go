@@ -78,6 +78,9 @@ func NewWavesWith(dir string, levels func(ctx context.Context, path string, buck
 
 var reWaveID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
+// waveLongest is the longest a song is taken to be for its waveform: a day.
+const waveLongest = 24 * 3600 * 1000
+
 // waveBucket is how many samples (at waveRate) one level covers, for a song of this
 // length: the whole of it in WaveBuckets levels. A song of unknown length is read as if
 // it were four minutes long (its shape is brought to WaveBuckets afterwards either way).
@@ -85,6 +88,10 @@ func waveBucket(durationMs int64) int {
 	if durationMs <= 0 {
 		durationMs = 4 * 60 * 1000
 	}
+	// The length is the file's own word: one that says it lasts a year would have ffmpeg
+	// hold a stretch of 50 million samples at once. A song of more than a day is read as
+	// a day long (the levels past it are brought to WaveBuckets with the rest).
+	durationMs = min(durationMs, waveLongest)
 	n := int(math.Ceil(float64(durationMs) / 1000 * waveRate / WaveBuckets))
 	if n < 1 {
 		n = 1

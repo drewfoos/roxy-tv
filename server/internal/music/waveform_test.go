@@ -16,7 +16,9 @@ import (
 
 func TestWaveBucket(t *testing.T) {
 	// A song is read whole in WaveBuckets stretches, whatever its length.
-	for _, c := range []struct{ ms, want int64 }{{258000, 5160}, {1000, 20}, {10, 1}, {0, 4800}, {-5, 4800}, {3600000, 72000}} {
+	// A length past a day is the file's own word, not a song's: read as a day.
+	for _, c := range []struct{ ms, want int64 }{{258000, 5160}, {1000, 20}, {10, 1}, {0, 4800}, {-5, 4800}, {3600000, 72000},
+		{24 * 3600000, 1728000}, {365 * 24 * 3600000, 1728000}, {math.MaxInt64, 1728000}} {
 		if got := waveBucket(c.ms); int64(got) != c.want {
 			t.Errorf("a song of %d ms: stretches of %d samples, want %d", c.ms, got, c.want)
 		}

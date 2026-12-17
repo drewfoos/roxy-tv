@@ -62,9 +62,13 @@ type Library struct {
 	// ingested (trickplay generation).
 	OnSourceIngested func(sourceID string)
 	scanMu           sync.Mutex
-	scanning         bool
-	lastScan         time.Time
-	lastScanErr      error // what the last full scan's last pass failed on (nil: every library scanned)
+	// adding holds a file while it is being added: a scan and an import's webhook (an
+	// "upgrade" put in its place) can come to the same file at once, and the one that
+	// looked at it first must not write over what the other found after (see AddFileHinted).
+	adding      pathLocks
+	scanning    bool
+	lastScan    time.Time
+	lastScanErr error // what the last full scan's last pass failed on (nil: every library scanned)
 	// forcedNext holds one queued forced pass: ScanAll(ctx, true) called while a scan runs.
 	// A channel (capacity 1), so repeated requests merge and no flag is shared.
 	forcedNext chan struct{}
@@ -700,6 +704,10 @@ func (l *Library) AddFile(ctx context.Context, lib model.Library, path string) e
 
 // AddFileHinted is AddFile with the arr app's season/episode for the file (may be nil).
 func (l *Library) AddFileHinted(ctx context.Context, lib model.Library, path string, hint *EpisodeHint) error {
+	// One at a time for a file: the second to come looks at it as it is by then. (A scan
+	// that found a fake and an import of the real file put in its place, at once: the
+	// scan's taking the fake's record out could follow the import's writing the real one.)
+	defer l.adding.lock(path)()
 	// The file must really be inside the library: a symlink out of it is not media.
 	if _, err := safefs.ResolveUnder(path, lib.Root); err != nil {
 		return err
@@ -1914,4 +1922,39 @@ func readHead(path string, n int64) ([]byte, error) {
 	}
 	defer f.Close()
 	return io.ReadAll(io.LimitReader(f, n))
+}
+
+// pathLocks holds paths one at a time, each by itself (a map of locks kept while in use).
+type pathLocks struct {
+	mu   sync.Mutex
+	held map[string]*pathLock
+}
+
+type pathLock struct {
+	sync.Mutex
+	users int
+}
+
+// lock holds path until the function it returns is called.
+func (p *pathLocks) lock(path string) (unlock func()) {
+	p.mu.Lock()
+	if p.held == nil {
+		p.held = map[string]*pathLock{}
+	}
+	pl := p.held[path]
+	if pl == nil {
+		pl = &pathLock{}
+		p.held[path] = pl
+	}
+	pl.users++
+	p.mu.Unlock()
+	pl.Lock()
+	return func() {
+		pl.Unlock()
+		p.mu.Lock()
+		if pl.users--; pl.users == 0 {
+			delete(p.held, path)
+		}
+		p.mu.Unlock()
+	}
 }

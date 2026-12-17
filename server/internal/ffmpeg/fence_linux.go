@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -120,6 +121,16 @@ func confine(spec []string) error {
 		}
 		var allow uint64
 		switch kind {
+		case "fsize":
+			// The most one file may hold, for the helper and the program it becomes.
+			n, err := strconv.ParseUint(path, 10, 64)
+			if err != nil || n == 0 {
+				return fmt.Errorf("a file size limit that says nothing: %q", s)
+			}
+			if err := unix.Setrlimit(unix.RLIMIT_FSIZE, &unix.Rlimit{Cur: n, Max: n}); err != nil {
+				return fmt.Errorf("the file size limit: %w", err)
+			}
+			continue
 		case "rx":
 			allow = fsRun
 		case "ro":
