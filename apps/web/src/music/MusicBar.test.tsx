@@ -748,7 +748,10 @@ describe('the player bar', () => {
     vi.stubGlobal('innerHeight', 2160)
     await click($('.mbar__cover'))
     await click($$('.mnow__switch button').find((b) => b.getAttribute('aria-label') === 'Queue')!)
-    expect(width('.mnow__queue .qrow__art img')).toBeGreaterThan(drawer * 2)
+    // Asked for at least the size it is drawn on a 4K screen (40 px rows at 2.1: 84). Both
+    // are the server's copies (imageWidths.ts), and both at least as wide as drawn.
+    expect(drawer).toBeGreaterThanOrEqual(40)
+    expect(width('.mnow__queue .qrow__art img')).toBeGreaterThanOrEqual(Math.round(40 * nowScale(3840, 2160)))
   })
 
   it('redraws only the lines that change as the song goes on, not every line several times a second', async () => {
