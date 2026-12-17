@@ -273,13 +273,14 @@ internal fun MusicStatsBody(state: Read<StatsData>, bottomInset: Dp, onBack: () 
         val marked = rememberMarked(d.most, null)
         LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-stats"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
             item(key = "head") { PageName("Stats", "Your music in figures", MusicIcons.Chart) }
-            if (go != null) item(key = "wrapped") { WrappedCard(java.time.Year.now().value) { go(MusicPlace.Wrapped) } }
             items(statFigures(d, kept).chunked(2), key = { it.first().first }) { pair ->
                 Row(modifier = Modifier.fillMaxWidth().padding(horizontal = PhonePad).padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     pair.forEach { (name, n) -> FigureCard(name, n, statIcon(name), Modifier.weight(1f)) }
                     if (pair.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
+            // Roxy Wrapped under the figures and above Most played, with room on both sides (Drew 2026-12-16); always here, in season or not.
+            if (go != null) item(key = "wrapped") { WrappedCard(WrappedSeason.yearOf(java.time.LocalDate.now()), modifier = Modifier.padding(top = 16.dp, bottom = 10.dp)) { go(MusicPlace.Wrapped) } }
             if (d.most.isNotEmpty()) {
                 item(key = "most-head") { RowHead("Most played", Icons.AutoMirrored.Outlined.TrendingUp, modifier = Modifier.padding(top = 14.dp)) }
                 songs(d.most, null, marked, lead = { _, t -> t.playCount.takeIf { it > 0 }?.let { "$it×" } })
@@ -292,7 +293,7 @@ internal fun MusicStatsBody(state: Read<StatsData>, bottomInset: Dp, onBack: () 
 @Composable
 private fun FigureCard(name: String, n: Int, icon: ImageVector, modifier: Modifier = Modifier) {
     val look = LocalMusicLook.current
-    Row(modifier = modifier.clip(MusicShape.card).background(look.card).padding(horizontal = 12.dp, vertical = 13.dp).testTag("stat"), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier = modifier.clip(MusicShape.card).background(look.card).testTag("stat").padding(horizontal = 12.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, contentDescription = null, tint = look.accent.copy(alpha = 0.8f), modifier = Modifier.size(22.dp))
         Text(name, fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 10.dp))
         Text("%,d".format(n), fontSize = MusicType.head, fontWeight = FontWeight.Bold, color = look.text, maxLines = 1)

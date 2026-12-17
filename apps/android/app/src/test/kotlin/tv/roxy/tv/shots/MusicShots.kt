@@ -108,14 +108,14 @@ class MusicShots {
     @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
     fun musicHome() {
         val heard = data.copy(home = data.home.copy(recentlyPlayed = data.home.recentlyPlayed.mapIndexed { i, t -> t.copy(lastPlayedAt = java.time.Instant.ofEpochMilli(1_800_000_000_000L - (i * i * 40L + 3) * 60_000).toString()) }))
-        phone(Side.Music, Tab.MusicHome) { MusicHomeBody(MusicHomeState.Ready(heard), bottomInset = 0.dp, onConfigure = {}, nowMs = 1_800_000_000_000L) }
+        phone(Side.Music, Tab.MusicHome) { CompositionLocalProvider(tv.roxy.tv.ui.phone.music.LocalMusicGoTo provides {}) { MusicHomeBody(MusicHomeState.Ready(heard), bottomInset = 0.dp, onConfigure = {}, nowMs = 1_800_000_000_000L, onCloseWrapped = {}) } }
         shot("music-home")
     }
 
     @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
     fun theFigures() {
         val d = tv.roxy.tv.ui.phone.music.StatsData(songs = 816, albums = 57, artists = 300, genres = 41, playlists = 2, liked = 12, played = 205, most = data.home.mostPlayed.mapIndexed { i, t -> t.copy(playCount = 40 - i * 9) })
-        phone(Side.Music, Tab.MusicHome) { CompositionLocalProvider(tv.roxy.tv.ui.phone.music.LocalKeptIds provides setOf("t1", "t2", "t3")) { tv.roxy.tv.ui.phone.music.MusicStatsBody(tv.roxy.tv.ui.phone.music.Read.Ready(d), bottomInset = 0.dp) } }
+        phone(Side.Music, Tab.MusicHome) { CompositionLocalProvider(tv.roxy.tv.ui.phone.music.LocalKeptIds provides setOf("t1", "t2", "t3"), tv.roxy.tv.ui.phone.music.LocalMusicGoTo provides {}) { tv.roxy.tv.ui.phone.music.MusicStatsBody(tv.roxy.tv.ui.phone.music.Read.Ready(d), bottomInset = 0.dp) } }
         shot("music-stats")
     }
 
