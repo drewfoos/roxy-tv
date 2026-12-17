@@ -101,6 +101,11 @@ android {
 }
 
 dependencies {
+    // Guava comes with Media3 (33.3.1 there), which has GHSA-xxph-c9ww-hj94 (deserializing its collections
+    // allocates without bound): held at the release that fixes it until Media3 brings a newer one itself.
+    constraints {
+        implementation("com.google.guava:guava:33.7.2-android") { because("GHSA-xxph-c9ww-hj94, fixed in 33.7.2") }
+    }
     implementation(libs.androidx.core)
     // Installs src/main/baseline-prof.txt on sideloaded installs (no Play Store to do it).
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
@@ -132,7 +137,7 @@ dependencies {
     // film-grain fixes) and libass 0.17.5; mpv 0.41.0. With Roxy's patches (tools/libmpv-patches):
     // FFmpeg's MediaCodec decoder ends its stream (p1), and mpv draws its subtitles on a second
     // surface over a native-HDR picture, MPVLib.attachOsdSurface (p2 to p4). Recipe: tools/build-libmpv.md.
-    implementation(files("libs/libmpv-roxy-1.0.0-pl7.387-p8.aar"))
+    implementation(files("libs/libmpv-roxy-1.0.0-pl7.387-p9.aar"))
     implementation(libs.timber)
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.session)

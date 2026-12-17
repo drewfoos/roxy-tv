@@ -1,7 +1,7 @@
 # Building libmpv-roxy (custom libmpv-android AAR)
 
-Output: `app/libs/libmpv-roxy-1.0.0-pl7.387-p8.aar` (22,804,648 bytes,
-sha256 `96DA51F395A8B6F460FE6DF6B5F1E83ACA7C2D875DD1A640120944132DBE8C5F`, built 2026-12-17 in the
+Output: `app/libs/libmpv-roxy-1.0.0-pl7.387-p9.aar` (22,871,717 bytes,
+sha256 `504F99AC5D3ECE147922EF91C743367D96D8A926FD6984657FAF0B9CF1A0D5B1`, built 2026-12-17 in the
 container, see "Environment"), with Roxy's patches (see "Patches"). Earlier ones are listed under
 "History" at the end.
 
@@ -13,6 +13,9 @@ of FFmpeg's options:
 |------------|----------|-------------|-----|
 | libplacebo | 7.360.1  | **7.387.0** | GL sync-object leak fix c93aa134 (vo=gpu-next purple/frozen after 15-20 min), AV1 film-grain GLES fix a701ba4 |
 | libass     | 0.17.4   | **0.17.5**  | latest release |
+| FFmpeg     | 8.1      | **8.1.4**   | the app plays files as they are, so FFmpeg's decoders read whatever a download carries: 8.1.0 has PixelSmash (CVE-2026-8461, a heap overflow in the MagicYUV decoder, CVSS 8.8, fixed in 8.1.2) and the decoder and demuxer fixes of 8.1.3 and 8.1.4 |
+| mbedtls    | 3.6.6    | **3.6.8**   | FFmpeg's TLS (an https address): the fixes of 3.6.7 and 3.6.8 |
+| libxml2    | 2.15.2   | **2.15.4**  | fontconfig's: the heap and stack overflows fixed in 2.15.4 (CVE-2026-86140, CVE-2026-86142; fontconfig reads only its own configuration with it) |
 | FreeType   | 2.14.3   | **2.15.0**  | fonts come inside the files (Matroska attachments) and FreeType reads them in the app: 2.14.3 has an out-of-bounds read in variable fonts (CVE-2026-50811), a heap overflow from a crafted colour font (CVE-2026-49919) and a CID loader denial of service fixed in 2.15.0 (CVE-2026-95512) |
 | FFmpeg, option | every muxer off | **`--enable-muxer=spdif`** | mpv wraps AC3 and DTS for a soundbar ("passthrough", `audio-spdif`) with FFmpeg's S/PDIF muxer. Without the muxer mpv's passthrough decoder fails on its first packet and says nothing: no sound output is opened, and the file's start never ends (a spinner for good). So it was in every library up to p4, and in `dev.jdtech.mpv:libmpv:1.0.0` itself. |
 | FFmpeg, option | every encoder off | **`--enable-encoder=ac3`** | For surround in a format a soundbar on HDMI ARC does not take (E-AC3, AAC, Opus, FLAC, TrueHD): decoded, it arrives there as stereo, because ARC carries PCM with two channels. mpv's `lavcac3enc` filter encodes it once to Dolby Digital (640 kbit/s) with this encoder and wraps it as a passthrough stream, which goes out like a track's own AC-3 (mpv/0002). The app puts the filter into the chain only for such a track (`SoundWay`): what the soundbar takes goes untouched, stereo is decoded and never encoded, and an output that takes PCM surround gets the decoded sound. |
@@ -135,7 +138,7 @@ plus ~5 min of downloads.
 ## Copy to the app and verify
 ```powershell
 Copy-Item \wsl.localhost\<distro>\home\<you>\build\libmpv-android\libmpv\build\outputs\aar\libmpv-release.aar `
-  <repo>\apps\android\app\libs\libmpv-roxy-1.0.0-pl7.387-p8.aar
+  <repo>\apps\android\app\libs\libmpv-roxy-1.0.0-pl7.387-p9.aar
 ```
 ```sh
 unzip -q libmpv-release.aar -d x
@@ -194,3 +197,9 @@ more.
   whole recipe ran (about six minutes, the other sources cached). Against p7 only `libmpv.so`
   (FreeType is linked into it) and `libavcodec.so` (rebuilt by the clean build from the same source
   and patches) changed, in both ABIs; the other 21 files are p7's byte for byte.
+- 2026-12-17, `...-p9.aar` (22,871,717 bytes, sha256
+  `504F99AC5D3ECE147922EF91C743367D96D8A926FD6984657FAF0B9CF1A0D5B1`): FFmpeg 8.1.4 (PixelSmash,
+  CVE-2026-8461, was in every library before this one), mbedtls 3.6.8, libxml2 2.15.4; the three
+  source folders were removed first and the whole recipe ran. Our FFmpeg and mpv patches applied
+  unchanged. Against p8 the FFmpeg libraries and `libmpv.so` changed, `libplayer.so` and
+  `classes.jar` are p8's byte for byte. `strings` says `n8.1.4` and `Mbed TLS 3.6.8`.
