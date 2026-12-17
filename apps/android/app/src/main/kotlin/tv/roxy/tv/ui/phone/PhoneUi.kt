@@ -147,7 +147,7 @@ fun TitleCard(item: Item, api: RoxyApi, width: Dp, image: String? = null, captio
         Box(
             modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)).background(RoxyColors.surfaceHigh).clickable(onClick = onClick),
         ) {
-            RoxyImage(image ?: api.imageUrl(item, "poster", widthPx(width) * 2), item.title, modifier = Modifier.fillMaxSize(), placeholderTextSize = 14)
+            RoxyImage(image ?: api.imageUrl(item, "poster", widthPx(width)), item.title, modifier = Modifier.fillMaxSize(), placeholderTextSize = 14)
             DownloadCorner(item, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp))
         }
         // One line, so every card in a row is the same height (the full name is on the title page).
@@ -173,7 +173,7 @@ fun ThumbTile(item: Item, api: RoxyApi, width: Dp = ThumbW, onClick: () -> Unit)
         Box(
             modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp)).background(RoxyColors.surfaceHigh).clickable(onClick = onClick),
         ) {
-            val url = if (isMovie) api.imageUrl(item, "backdrop", widthPx(width) * 2) ?: api.imageUrl(item, "poster", widthPx(width) * 2) else api.imageUrl(item, "thumb", widthPx(width) * 2)
+            val url = if (isMovie) api.imageUrl(item, "backdrop", widthPx(width)) ?: api.imageUrl(item, "poster", widthPx(width)) else api.imageUrl(item, "thumb", widthPx(width))
             RoxyImage(url, item.episodeCode.ifEmpty { item.title }, modifier = Modifier.fillMaxSize(), placeholderTextSize = 12)
             PlayBadge(size = 38.dp, modifier = Modifier.align(Alignment.Center))
             audioBadge(item)?.let { BadgePill(it, modifier = Modifier.align(Alignment.TopStart).padding(6.dp)) }
@@ -225,7 +225,9 @@ private fun ContinueCard(item: Item, api: RoxyApi, width: Dp, image: ((Item, Str
     // Square corners: the progress bar runs along the bottom edge, and rounded corners
     // clipped its ends.
     Box(modifier = Modifier.width(width).aspectRatio(16f / 9f).background(RoxyColors.surfaceHigh).clickable(onClick = onClick)) {
-        val px = widthPx(width) * 2
+        // At the width drawn: asked for at twice it, a film's card was sent a 1,920 px
+        // backdrop (317 KB) where 960 px (104 KB) fills it.
+        val px = widthPx(width)
         val pick = image ?: { i, type, w -> api.imageUrl(i, type, w) }
         val url = if (isMovie) pick(item, "backdrop", px) ?: pick(item, "poster", px) else pick(item, "thumb", px)
         RoxyImage(url, item.seriesTitle ?: item.title, modifier = Modifier.fillMaxSize(), placeholderTextSize = 0)

@@ -366,7 +366,7 @@ internal fun OfflineState(serverUrl: String, titles: List<DownloadedTitle>, bott
                 items(titles, key = { it.id }) { t ->
                     TitleCard(
                         t.title, app.api, width = cardWidth, menu = false,
-                        image = saved(t.title, "poster", widthPx(cardWidth) * 2),
+                        image = saved(t.title, "poster", widthPx(cardWidth)),
                         caption = if (t.title.isMovie) "Movie" else "${t.doneCount} episode${if (t.doneCount == 1) "" else "s"}",
                         onClick = { onOpenTitle(t.id) },
                     )
@@ -459,7 +459,9 @@ private fun HeroSlide(hero: HeroPick, api: RoxyApi, onOpen: () -> Unit, onPlay: 
     Box(modifier = Modifier.fillMaxSize().background(RoxyColors.surfaceHigh).clickable(onClick = onOpen)) {
         // Textless key art when the server has one (the logo is drawn over it, so a poster
         // with the title on it would show the name twice), else the poster.
-        val art = api.imageUrl(title, "hero", widthPx(480.dp)) ?: api.imageUrl(title, "poster", widthPx(480.dp)) ?: api.imageUrl(hero.play, "thumb", widthPx(480.dp))
+        // At the screen's width (the slide's): a fixed 480 dp asked for more than it draws.
+        val px = widthPx(LocalConfiguration.current.screenWidthDp.dp)
+        val art = api.imageUrl(title, "hero", px) ?: api.imageUrl(title, "poster", px) ?: api.imageUrl(hero.play, "thumb", px)
         RoxyImage(art, title.title, modifier = Modifier.fillMaxSize(), placeholderTextSize = 18)
         // Top scrim under the header; a long bottom fade so the picture shows through behind the text.
         Box(modifier = Modifier.matchParentSize().background(Brush.verticalGradient(0f to Color(0x80000000), 0.2f to Color.Transparent)))
