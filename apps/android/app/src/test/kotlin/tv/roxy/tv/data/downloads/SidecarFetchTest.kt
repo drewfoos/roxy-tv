@@ -63,6 +63,25 @@ class SidecarFetchTest {
     private fun asked(): List<String> = server.seen.map { it.path }
     private fun files(id: String): Set<String> = downloads.dir(id).list().orEmpty().toSet()
 
+    // A subtitle file is the library's and may be of any size: it is written as it comes
+    // and no more than maxSidecarBytes is taken (it was read whole into memory, and a file
+    // of gigabytes would end the app). One larger is not kept and not asked for again.
+    @Test fun aSubtitleFileLargerThanASubtitleIsNotKept() {
+        val old = maxSidecarBytes
+        maxSidecarBytes = 1000
+        try {
+            queue("e1")
+            answer = { if (it == 1000) 200 to "x".repeat(5000) else 200 to "the ass file" }
+
+            assertTrue("the server answered", runBlocking { downloads.fetchSidecars(api, "e1") })
+
+            assertEquals("only the one of a sane size is kept", setOf("video.jpn.1001.ass"), files("e1"))
+            assertEquals("the large one is not asked for again", emptyList<Int>(), downloads.entry("e1")!!.missingSidecars)
+        } finally {
+            maxSidecarBytes = old
+        }
+    }
+
     // Found in review: a subtitle file the server did not give (an error, a restart) was
     // only written to the debug log. The download ended Done without it and nothing ever
     // asked again: that episode had no subtitles offline, for good.

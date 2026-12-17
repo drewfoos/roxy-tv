@@ -1713,6 +1713,9 @@ func (s *Service) SetImage(ctx context.Context, itemID, typ, srcURL string) erro
 	return nil
 }
 
+// maxLocalArt is the most a picture beside the media may hold.
+const maxLocalArt = 20 << 20
+
 // readImageSource fetches an image's bytes: over HTTP, or from disk for "file://<path>"
 // sources (artwork next to the media: poster.jpg, fanart.jpg, episode thumbs). A local
 // source may carry "#<mtime>" so a replaced file counts as a new source.
@@ -1721,16 +1724,20 @@ func (s *Service) readImageSource(ctx context.Context, srcURL string) ([]byte, e
 		if i := strings.LastIndex(local, "#"); i > 0 {
 			local = local[:i]
 		}
-		// Artwork symlinked out of the media folders is not read (or cached and served).
-		if err := safefs.NoEscape(local); err != nil {
-			return nil, err
-		}
-		f, err := os.Open(local)
+		// Only artwork in a library's own folders, where the library's own scan found it: an
+		// address a provider answered with is never a file of the server's (a provider's
+		// "file:///config/…" was read), and artwork symlinked out of the media folders, a
+		// pipe in its place or one larger than 20 MB is not read either. Checked of the file
+		// that was opened: a name checked and then opened again could be another file.
+		libs, err := s.store.ListLibraries(ctx)
 		if err != nil {
 			return nil, err
 		}
-		defer f.Close()
-		return io.ReadAll(io.LimitReader(f, 20<<20))
+		roots := make([]string, 0, len(libs))
+		for _, l := range libs {
+			roots = append(roots, l.Root)
+		}
+		return safefs.ReadUnder(local, maxLocalArt, roots...)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srcURL, nil)
 	if err != nil {

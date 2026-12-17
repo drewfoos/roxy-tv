@@ -929,10 +929,24 @@ func (l *Library) dropStaleCaches(ctx context.Context, path, sourceID string, si
 	}
 }
 
+// maxSniffed is how many text subtitle tracks of one file are extracted on import to tell
+// their language by. Real releases carry a few dozen at the most.
+const maxSniffed = 32
+
 // detectSubtitleLanguages fills DetectedLanguage for every text subtitle stream by
 // reading its text (sidecar file directly, embedded track via extraction into the
 // subtitle cache). Failures are logged and leave the field empty.
 func (l *Library) detectSubtitleLanguages(ctx context.Context, path string, src *model.MediaSource) {
+	// The number of tracks is the file's own word, and each extraction is a read of the
+	// whole file: a file of thousands of tracks was read whole once a track. Past
+	// maxSniffed the rest keep the language their tags say, and are extracted when they
+	// are asked for.
+	extracted, passed := 0, 0
+	defer func() {
+		if passed > 0 {
+			slog.Info("subtitle languages: more text tracks than are extracted on import", "file", filepath.Base(path), "extracted", extracted, "left", passed)
+		}
+	}()
 	for i := range src.Streams {
 		st := &src.Streams[i]
 		if st.Type != model.StreamSubtitle || !st.IsTextFormat {
@@ -946,6 +960,11 @@ func (l *Library) detectSubtitleLanguages(ctx context.Context, path string, src 
 			if st.ExternalIndex != nil {
 				index = *st.ExternalIndex
 			}
+			if extracted >= maxSniffed {
+				passed++
+				continue
+			}
+			extracted++
 			if err := probe.EnsureTextSubtitle(ctx, l.ff, input, index, st.Codec, cache); err != nil {
 				slog.Warn("subtitle extraction failed", "file", filepath.Base(input), "stream", index, "err", err)
 				continue
@@ -960,6 +979,11 @@ func (l *Library) detectSubtitleLanguages(ctx context.Context, path string, src 
 			}
 			textPath = filepath.Join(l.cfg.SubtitlesDir(), src.ID, fmt.Sprintf("%d%s", st.Index, ext))
 			if _, err := os.Stat(textPath); err != nil {
+				if extracted >= maxSniffed {
+					passed++
+					continue
+				}
+				extracted++
 				if err := probe.EnsureTextSubtitle(ctx, l.ff, path, st.Index, st.Codec, textPath); err != nil {
 					slog.Warn("subtitle extraction failed", "file", filepath.Base(path), "stream", st.Index, "err", err)
 					continue
@@ -1852,6 +1876,14 @@ func sidecarFiles(videoPath, root string, entries []os.DirEntry) ([]string, erro
 			}
 			continue
 		}
+		// A pipe, a device or a folder with a subtitle's name is not one: ffmpeg and the
+		// language sniffing would wait on a pipe for good (Stat does not wait on one).
+		if fi, err := os.Stat(full); err != nil || !fi.Mode().IsRegular() {
+			if err == nil {
+				slog.Warn("skipping a sidecar that is not a file", "path", full, "mode", fi.Mode().Type().String())
+			}
+			continue
+		}
 		out = append(out, full)
 	}
 	return out, nil
@@ -1873,9 +1905,10 @@ func hashHex(s string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// readHead reads at most n bytes from the start of a file.
+// readHead reads at most n bytes from the start of a regular file (a pipe in its place is
+// refused, not waited on).
 func readHead(path string, n int64) ([]byte, error) {
-	f, err := os.Open(path)
+	f, _, err := safefs.OpenRegular(path)
 	if err != nil {
 		return nil, err
 	}

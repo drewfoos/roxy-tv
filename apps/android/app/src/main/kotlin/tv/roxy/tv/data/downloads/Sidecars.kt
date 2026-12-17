@@ -32,6 +32,30 @@ internal enum class SidecarFetch {
 }
 
 /**
+ * The most a subtitle file of a download may hold: the server's own cap on a text subtitle
+ * it extracts (MaxTextSubtitle). A var for tests.
+ */
+internal var maxSidecarBytes = 32L shl 20
+
+/**
+ * Copies [input] into [out], stopping once more than [max] bytes have come: the number
+ * written, which is more than [max] when the input was longer than that.
+ */
+internal fun copyAtMost(input: java.io.InputStream, out: java.io.File, max: Long): Long {
+    var total = 0L
+    out.outputStream().use { o ->
+        val buf = ByteArray(64 * 1024)
+        while (total <= max) {
+            val n = input.read(buf)
+            if (n < 0) break
+            o.write(buf, 0, n)
+            total += n
+        }
+    }
+    return total
+}
+
+/**
  * What an answer with status [code] and [bodyLength] bytes means for a sidecar. A 4xx will
  * not get better by asking again, except the ones that are about the moment and not the file
  * (401 signed out, 408 took too long, 429 slow down).

@@ -24,7 +24,7 @@ func TestNewImageDropsPNGAndJPEGVariants(t *testing.T) {
 	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 8, 4))); err != nil {
 		t.Fatal(err)
 	}
-	src := filepath.Join(t.TempDir(), "logo.png")
+	src := filepath.Join(f.lib.Root, "logo.png") // a picture beside the media: in the library's folder
 	if err := os.WriteFile(src, buf.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestPickingTheCurrentImagePinsIt(t *testing.T) {
 	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 8, 4))); err != nil {
 		t.Fatal(err)
 	}
-	art := t.TempDir()
+	art := f.lib.Root // pictures beside the media: in the library's folder
 	first, second := filepath.Join(art, "a.png"), filepath.Join(art, "b.png")
 	for _, p := range []string{first, second} {
 		if err := os.WriteFile(p, buf.Bytes(), 0o644); err != nil {

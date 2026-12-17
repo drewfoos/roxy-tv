@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/xml"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -76,20 +78,26 @@ type nfoDoc struct {
 	ID        string `xml:"id"`
 }
 
+// maxNFO is the most an .nfo may hold: text of a few kilobytes as a rule.
+const maxNFO = 4 << 20
+
+// readNFOFile reads an .nfo whole (nil, nil when there is none): never one symlinked out of
+// the media folders, nor a pipe in its place, nor one larger than maxNFO (each was read with
+// os.ReadFile: a pipe held the metadata pass for good, and a file of gigabytes filled the
+// memory).
+func readNFOFile(path string) ([]byte, error) {
+	b, err := safefs.ReadBeside(path, maxNFO)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return b, err
+}
+
 // readNFO parses an .nfo file. Kodi allows a URL line after the XML; anything after the
 // root element is ignored. A missing file returns (nil, nil).
 func readNFO(path string) (*nfoDoc, error) {
-	if err := safefs.NoEscape(path); err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, err // symlinked out of the media folders: not read
-	}
-	b, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
+	b, err := readNFOFile(path)
+	if b == nil || err != nil {
 		return nil, err
 	}
 	docs, err := decodeNFO(b)
@@ -102,17 +110,8 @@ func readNFO(path string) (*nfoDoc, error) {
 // readNFOAll is readNFO for a multi-episode file's .nfo, which holds one <episodedetails>
 // block per episode one after the other: all of them, in order (nil for no file).
 func readNFOAll(path string) ([]*nfoDoc, error) {
-	if err := safefs.NoEscape(path); err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	b, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
+	b, err := readNFOFile(path)
+	if b == nil || err != nil {
 		return nil, err
 	}
 	docs, err := decodeNFO(b)

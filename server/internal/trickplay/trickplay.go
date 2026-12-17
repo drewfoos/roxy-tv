@@ -455,20 +455,16 @@ func (s *Service) generate(ctx context.Context, sourceID string) (err error) {
 		return &sourceError{path, errors.New("ffmpeg produced no frames")}
 	}
 	interval := float64(IntervalMs) / 1000
-	count := int(math.Ceil(float64(src.DurationMs) / float64(IntervalMs)))
-	if count <= 0 { // no known length: as far as the pictures go
-		last := 0.0
-		for _, f := range frames {
-			last = math.Max(last, f.at)
-		}
-		count = int(last/interval) + 1
-	}
+	count := tileCount(src.DurationMs, frames)
 	picks := pickTiles(frames, count, interval)
 	frames, picks = s.fillGaps(ctx, tmp, path, frames, picks, interval)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	width, height, sheets, err := writeSheets(tmp, frames, picks)
+	if errors.Is(err, errTileTooLarge) {
+		return &sourceError{path, err}
+	}
 	if err != nil {
 		return err
 	}
@@ -622,9 +618,12 @@ func (s *Service) fillGaps(ctx context.Context, tmp, path string, frames []frame
 // ScaleToWidth is the arguments of ffmpeg's scale filter for a picture w wide in the
 // shape the video is shown in (its display aspect, height even), to be followed by
 // setsar=1. "scale=w:-2" keeps the stored shape instead, which is squeezed for video
-// with non-square pixels (DVDs, some 1440x1080 broadcasts).
+// with non-square pixels (DVDs, some 1440x1080 broadcasts). The shape is the file's own
+// word: a picture is never made more than twice as tall as it is wide (a phone's upright
+// video is 16:9 the other way; one that said its pixels were 200 times as tall as wide
+// was 320x32000).
 func ScaleToWidth(w int) string {
-	return fmt.Sprintf("%d:trunc(%d/dar/2)*2", w, w)
+	return fmt.Sprintf("%d:trunc(min(%d/dar\\,%d)/2)*2", w, w, 2*w)
 }
 
 // readTimes reads the list ffmpeg's metadata filter prints, one "frame:N pts:P
@@ -650,6 +649,35 @@ func readTimes(r io.Reader) ([]float64, error) {
 		times = append(times, at)
 	}
 	return times, sc.Err()
+}
+
+// maxTiles is the most tiles a video is given, whatever length it says it has: 48 hours of
+// them. The length is the file's own word (a file may say it lasts for ever, and one that
+// said 10^12 seconds made a list of 10^11 tiles: the server died of it), and so are the
+// times of its pictures.
+const maxTiles = 48 * 3600 * 1000 / IntervalMs
+
+// pastLastPicture is how many tiles may follow the last picture found (five minutes of
+// them): a video's last keyframe may come a little before its end, never hours before.
+const pastLastPicture = 30
+
+// tileCount is how many tiles a video of durationMs (0: not known) gets: as many as its
+// length holds, but no more than its pictures reach and never more than maxTiles.
+func tileCount(durationMs int64, frames []frame) int {
+	interval := float64(IntervalMs) / 1000
+	last := 0.0
+	for _, f := range frames {
+		if f.at > last { // (a time that is not a number is no time)
+			last = f.at
+		}
+	}
+	byPictures := int(math.Min(last/interval, maxTiles)) + 1
+	count := byPictures
+	if durationMs > 0 {
+		count = int(math.Min(math.Ceil(float64(durationMs)/float64(IntervalMs)), maxTiles))
+		count = min(count, byPictures+pastLastPicture)
+	}
+	return min(count, maxTiles)
 }
 
 // pickTiles chooses the frame for each of count tiles: tile n covers the interval
@@ -680,6 +708,13 @@ func pickTiles(frames []frame, count int, interval float64) []int {
 	}
 	return picks
 }
+
+// maxTileSide is the most a tile may measure either way: ScaleToWidth holds a picture to
+// twice as tall as it is wide.
+const maxTileSide = 2 * TileWidth
+
+// errTileTooLarge is a picture larger than a tile may be: the file's own doing.
+var errTileTooLarge = errors.New("the video's pictures are larger than a tile may be")
 
 // writeSheets puts the picked frames together, Columns x Rows tiles to a sheet, as
 // sheet_001.jpg... in dir. Every sheet is full size (unused tiles black), as the tile
@@ -718,6 +753,12 @@ func writeSheets(dir string, frames []frame, picks []int) (width, height, sheets
 		}
 		if width == 0 {
 			continue // nothing readable yet: the size of a tile is not known
+		}
+		if width > maxTileSide || height > maxTileSide {
+			// A picture the scale filter did not hold to a tile's shape: a sheet of them is
+			// a hundred times as large (a file that said its pixels were 200 times as tall
+			// as wide made tiles of 320x32000, and a sheet of 4 GB).
+			return 0, 0, 0, fmt.Errorf("%w: %dx%d", errTileTooLarge, width, height)
 		}
 		if canvas == nil {
 			canvas = image.NewRGBA(image.Rect(0, 0, width*Columns, height*Rows))
