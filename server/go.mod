@@ -3,11 +3,11 @@ module github.com/roxy-media/roxy/server
 // The patch release is a floor, not a habit: older ones have known holes in the standard
 // library (1.27.4: a request could crash the HTTP server; see the Security workflow,
 // which runs govulncheck and says when this needs raising).
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/fsnotify/fsnotify v1.9.0
-	github.com/go-chi/chi/v5 v5.4.0
+	github.com/go-chi/chi/v5 v5.5.0
 	github.com/google/uuid v1.6.0
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	golang.org/x/crypto v0.58.0
