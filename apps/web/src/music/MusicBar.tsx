@@ -12,7 +12,7 @@ import { FloatingMenu, MoreButton, NameDialog, SongsMenu, useKeyboardInside, typ
 import { ArtistLinks, Cover, Empty, Equalizer, HeartButton } from './Parts'
 import { playlistsChanged } from './changes'
 import { claimMediaKeys, currentTrack, player, type PlayerState } from './player'
-import { musicPrefs, QUALITIES } from './prefs'
+import { musicPrefs, QUALITIES, type Levelling } from './prefs'
 import { entryKey, lyricIndexAt } from './queue'
 import { tabStripKeys } from './tabs'
 import { useReorder } from './Reorder'
@@ -26,6 +26,13 @@ import { VisualizerPanel } from './Visualizer'
 import { eqFact, eqName, EqSettings } from './EqPanel'
 import { WAVE_BARS, waveBars, wavePath } from './wave'
 import '../styles/music.css'
+
+/** Volume levelling's choices (Levelling: prefs.ts; the loudness of each: stream.ts). An album keeps its own balance in each. */
+const LEVELLINGS: { id: Levelling; label: string; hint: string }[] = [
+  { id: 'off', label: 'Off', hint: 'As loud as each song was made' },
+  { id: 'on', label: 'Normal', hint: 'Even, as Spotify plays them' },
+  { id: 'loud', label: 'Loud', hint: 'Even, and louder' },
+]
 
 type Open = 'none' | 'queue' | 'now'
 type NowTab = 'lyrics' | 'visualizer' | 'queue'
@@ -541,13 +548,15 @@ function PlaybackSettings({ at, track, state, onClose }: { at: MenuAt; track: Mu
             </button>
           ))}
         </div>
-        <label className="mset__switch">
-          <span>
-            <b>Volume levelling</b>
-            <small>Songs play as loud as each other; an album keeps its own balance.</small>
-          </span>
-          <input type="checkbox" checked={prefs.levelling === 'on'} onChange={(e) => musicPrefs.set({ levelling: e.target.checked ? 'on' : 'off' })} />
-        </label>
+        <h3>Volume levelling</h3>
+        <div className="mset__options" role="radiogroup" aria-label="Volume levelling">
+          {LEVELLINGS.map((l) => (
+            <button key={l.id} type="button" role="radio" aria-checked={prefs.levelling === l.id} className={prefs.levelling === l.id ? 'on' : ''} onClick={() => musicPrefs.set({ levelling: l.id })}>
+              <b>{l.label}</b>
+              <span>{l.hint}</span>
+            </button>
+          ))}
+        </div>
         <label className="mset__switch">
           <span>
             <b>Gapless albums</b>

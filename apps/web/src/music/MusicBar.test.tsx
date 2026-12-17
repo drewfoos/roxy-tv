@@ -513,12 +513,18 @@ describe('the player bar', () => {
     await act(async () => musicPrefs.set({ visualizer: 'bars' }))
     expect(facts()['In memory']).toContain('One song, 70 MB')
     held.mockRestore()
-    const switches = $$('.mset__switch input') as HTMLInputElement[]
-    expect(switches.map((i) => i.checked)).toEqual([true, true, true]) // levelling, gapless, the waveform
-    await click(switches[0])
+    // Volume levelling: Off, Normal (as it was: 'on') and Loud, the one in use marked.
+    const levelling = $$('[aria-label="Volume levelling"] [role="radio"]') as HTMLButtonElement[]
+    expect(levelling.map((b) => b.querySelector('b')!.textContent)).toEqual(['Off', 'Normal', 'Loud'])
+    expect(levelling.map((b) => b.getAttribute('aria-checked'))).toEqual(['false', 'true', 'false'])
+    await click(levelling[2])
+    expect(musicPrefs.get().levelling).toBe('loud')
+    await click(levelling[0])
     expect(musicPrefs.get().levelling).toBe('off')
     expect(facts()['Levelling']).toBe('Off')
-    await click(switches[1])
+    const switches = $$('.mset__switch input') as HTMLInputElement[]
+    expect(switches.map((i) => i.checked)).toEqual([true, true]) // gapless, the waveform
+    await click(switches[0])
     expect(musicPrefs.get().gapless).toBe(false)
   })
 

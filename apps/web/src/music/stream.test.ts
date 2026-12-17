@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { MusicTrack } from '../api/music'
 import { startQueue } from './queue'
-import { chooseStream, inAlbumRun, levelGain, nativeMime, runsOn, TARGET_LUFS } from './stream'
+import { chooseStream, inAlbumRun, levelGain, LOUD_LUFS, nativeMime, runsOn, TARGET_LUFS } from './stream'
 
 const song = (over: Partial<MusicTrack> = {}): MusicTrack => ({ id: 's', title: 'S', artist: 'A', artistId: 'a', durationMs: 200000, container: 'mp3', codec: 'mp3', bitrate: 320000, lossless: false, size: 1, favorite: false, playCount: 0, addedAt: '', ...over })
 const flac = (over: Partial<MusicTrack> = {}) => song({ container: 'flac', codec: 'flac', lossless: true, bitrate: 2800000, bitDepth: 24, sampleRate: 96000, ...over })
@@ -52,6 +52,11 @@ describe('levelling', () => {
     expect(levelGain(song({ loudness: -20, peak: -9 }), 'on', false)).toBe(6) // a quiet one goes up
     expect(levelGain(song({ loudness: -8 }), 'off', false)).toBe(0)
     expect(levelGain(song(), 'on', false)).toBe(0) // not measured, not tagged: left alone
+    // Loud (-11 LUFS, Spotify's Loud): a loud master comes down 3 dB, not 6; a quiet one still
+    // never into clipping (Drew 2026-12-17: "a little quiet compared to other apps").
+    expect(levelGain(song({ loudness: -8 }), 'loud', false)).toBe(LOUD_LUFS + 8)
+    expect(levelGain(song({ loudness: -8 }), 'loud', false) - levelGain(song({ loudness: -8 }), 'on', false)).toBe(3)
+    expect(levelGain(song({ loudness: -20, peak: -2 }), 'loud', false)).toBe(2)
   })
 
   it('never turns a song up into clipping, nor by more than a limit either way', () => {
