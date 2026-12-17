@@ -137,7 +137,7 @@ dependencies {
     // film-grain fixes) and libass 0.17.5; mpv 0.41.0. With Roxy's patches (tools/libmpv-patches):
     // FFmpeg's MediaCodec decoder ends its stream (p1), and mpv draws its subtitles on a second
     // surface over a native-HDR picture, MPVLib.attachOsdSurface (p2 to p4). Recipe: tools/build-libmpv.md.
-    implementation(files("libs/libmpv-roxy-1.0.0-pl7.387-p9.aar"))
+    implementation(files("libs/libmpv-roxy-1.0.0-pl7.387-p10.aar"))
     implementation(libs.timber)
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.session)

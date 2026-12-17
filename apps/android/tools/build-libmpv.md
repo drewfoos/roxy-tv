@@ -1,7 +1,7 @@
 # Building libmpv-roxy (custom libmpv-android AAR)
 
-Output: `app/libs/libmpv-roxy-1.0.0-pl7.387-p9.aar` (22,871,717 bytes,
-sha256 `504F99AC5D3ECE147922EF91C743367D96D8A926FD6984657FAF0B9CF1A0D5B1`, built 2026-12-17 in the
+Output: `app/libs/libmpv-roxy-1.0.0-pl7.387-p10.aar` (23,312,198 bytes,
+sha256 `81437AC8DF7FC1A43766C2BD0CE96D5F4E198B6BABC580CF589665A942E2D0BF`, built 2026-12-17 in the
 container, see "Environment"), with Roxy's patches (see "Patches"). Earlier ones are listed under
 "History" at the end.
 
@@ -13,6 +13,8 @@ of FFmpeg's options:
 |------------|----------|-------------|-----|
 | libplacebo | 7.360.1  | **7.387.0** | GL sync-object leak fix c93aa134 (vo=gpu-next purple/frozen after 15-20 min), AV1 film-grain GLES fix a701ba4 |
 | libass     | 0.17.4   | **0.17.5**  | latest release |
+| mpv        | 0.41.0   | **0.42.0**  | an OSS-Fuzz stack over-read in external-file autoloading (OSV-2026-728; the phone's downloads load their sidecars that way) and the ytdl_hook advisory (CVE-2026-123095; the app turns scripts off). Every option and property name the app uses was looked for in 0.42's source before it shipped |
+| HarfBuzz, dav1d, fribidi, fontconfig | 14.1.0, 1.5.3, 1.0.16, 2.17.1 | **15.2.0, 1.5.5, 1.0.18, 2.18.4** | the newest of each, so the nightly CVE check (`~/ops/cve-check`) has nothing to accept for them (HarfBuzz's WebAssembly shaper advisories end at 14.6.0) |
 | FFmpeg     | 8.1      | **8.1.4**   | the app plays files as they are, so FFmpeg's decoders read whatever a download carries: 8.1.0 has PixelSmash (CVE-2026-8461, a heap overflow in the MagicYUV decoder, CVSS 8.8, fixed in 8.1.2) and the decoder and demuxer fixes of 8.1.3 and 8.1.4 |
 | mbedtls    | 3.6.6    | **3.6.8**   | FFmpeg's TLS (an https address): the fixes of 3.6.7 and 3.6.8 |
 | libxml2    | 2.15.2   | **2.15.4**  | fontconfig's: the heap and stack overflows fixed in 2.15.4 (CVE-2026-86140, CVE-2026-86142; fontconfig reads only its own configuration with it) |
@@ -138,7 +140,7 @@ plus ~5 min of downloads.
 ## Copy to the app and verify
 ```powershell
 Copy-Item \wsl.localhost\<distro>\home\<you>\build\libmpv-android\libmpv\build\outputs\aar\libmpv-release.aar `
-  <repo>\apps\android\app\libs\libmpv-roxy-1.0.0-pl7.387-p9.aar
+  <repo>\apps\android\app\libs\libmpv-roxy-1.0.0-pl7.387-p10.aar
 ```
 ```sh
 unzip -q libmpv-release.aar -d x
@@ -203,3 +205,9 @@ more.
   source folders were removed first and the whole recipe ran. Our FFmpeg and mpv patches applied
   unchanged. Against p8 the FFmpeg libraries and `libmpv.so` changed, `libplayer.so` and
   `classes.jar` are p8's byte for byte. `strings` says `n8.1.4` and `Mbed TLS 3.6.8`.
+- 2026-12-17, `...-p10.aar` (23,312,198 bytes, sha256
+  `81437AC8DF7FC1A43766C2BD0CE96D5F4E198B6BABC580CF589665A942E2D0BF`): mpv 0.42.0, HarfBuzz 15.2.0,
+  dav1d 1.5.5, fribidi 1.0.18, fontconfig 2.18.4 (Drew: "upgrade so no cves"). The recipe's hunk got the
+  blank line after `v_mpv` as trailing context: with its last line a change, git applies a hunk only at
+  a file's end. Our mpv patches applied unchanged. Against p9 `libmpv.so`, `libplayer.so` (rebuilt
+  against 0.42) and `libavcodec.so` changed; `classes.jar` is p9's byte for byte.
