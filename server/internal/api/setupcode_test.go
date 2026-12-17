@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -181,6 +182,20 @@ func TestNoSetupCodeOnceThereIsAnAccount(t *testing.T) {
 	for _, r := range strings.ReplaceAll(a.code, "-", "") {
 		if !strings.ContainsRune(setupCodeAlphabet, r) {
 			t.Fatalf("the code %q has a letter outside its alphabet", a.code)
+		}
+	}
+}
+
+// A server that could not count its accounts at start makes a setup code all the same:
+// without one, the first account could be made by anybody on the home network.
+func TestASetupCodeIsMadeWhenTheAccountsCannotBeCounted(t *testing.T) {
+	for _, c := range []struct {
+		users int
+		err   error
+		want  bool
+	}{{0, nil, true}, {2, nil, false}, {0, errors.New("database is locked"), true}, {1, errors.New("x"), true}} {
+		if got := wantsSetupCode(c.users, c.err); got != c.want {
+			t.Errorf("%d accounts, %v: %v, want %v", c.users, c.err, got, c.want)
 		}
 	}
 }

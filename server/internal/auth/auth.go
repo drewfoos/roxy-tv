@@ -531,5 +531,6 @@ func APIKeyPath(path string) bool {
 	return strings.HasPrefix(path, "/v1/webhooks/") && path != "/v1/webhooks/events" || strings.HasPrefix(path, "/v1/ingest/")
 }
 
-// DeviceIdleExpiry: a device token unused this long stops working.
-const DeviceIdleExpiry = 180 * 24 * time.Hour
+// DeviceIdleExpiry: a device token unused this long stops working (the store's, which
+// keeps the media cookie and media tokens to it too).
+const DeviceIdleExpiry = store.DeviceIdleExpiry

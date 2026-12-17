@@ -90,6 +90,14 @@ func (c *setupCode) required() bool {
 	return c.code != ""
 }
 
+// wantsSetupCode says whether a server starting with this count of accounts makes a setup
+// code: when it has none, and when the count could not be read. Without a code the first
+// account can be made by anybody on the home network (matches takes any code when there
+// is none), and a count that failed at start used to leave the server without one.
+func wantsSetupCode(users int, err error) bool {
+	return err != nil || users == 0
+}
+
 // matches checks a typed code: letters in either case, the dash and spaces left out or
 // not. Too many wrong ones and the code is replaced.
 func (c *setupCode) matches(typed string) bool {
