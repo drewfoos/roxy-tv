@@ -1,5 +1,6 @@
 package tv.roxy.tv.ui.phone
 
+import androidx.compose.ui.platform.testTag
 import tv.roxy.tv.ui.FilmState
 import tv.roxy.tv.ui.buttonFilms
 import tv.roxy.tv.ui.filmLine
@@ -449,18 +450,26 @@ private fun DiscoverCard(item: DiscoverItem, modifier: Modifier = Modifier, onCl
     }
 }
 
-/** Small round badge: brand check when the library has it, clock while requested. */
+/**
+ * A poster's state in its corner: a check, on its own and in the brand's blue, when the
+ * library has it (Drew 2026-12-16: "I prefer only a check", as the music side marks a song
+ * kept on the phone); otherwise a small round badge: a clock while requested, a cross when
+ * it failed, an arrow while it downloads.
+ */
 @Composable
 internal fun StatusBadge(inLibrary: Boolean, requestStatus: String?, modifier: Modifier = Modifier, download: tv.roxy.tv.api.DownloadStatus? = null) {
+    if (inLibrary) {
+        ShadowedMark(Icons.Filled.Check, "In the library", RoxyColors.accent, 20.dp, modifier.size(22.dp).testTag("in-library"))
+        return
+    }
     val (icon, bg) = when {
-        inLibrary -> Icons.Filled.Check to RoxyColors.accent
         requestStatus == "failed" || requestStatus == "declined" || download?.state == "failed" || download?.state == "attention" -> Icons.Filled.Close to RoxyColors.error
         download?.state == "downloading" || download?.state == "importing" -> Icons.Filled.Download to RoxyColors.accent
         requestStatus != null -> Icons.Outlined.Schedule to Color(0xFF4B4B57)
         else -> return
     }
     Box(modifier = modifier.size(22.dp).clip(CircleShape).background(bg).border(1.5.dp, Color(0x66000000), CircleShape), contentAlignment = Alignment.Center) {
-        Icon(icon, contentDescription = null, tint = if (inLibrary) OnBrand else Color.White, modifier = Modifier.size(14.dp))
+        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
     }
 }
 
