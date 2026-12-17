@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/roxy-media/roxy/server/internal/room"
 	"github.com/roxy-media/roxy/server/internal/safefs"
 	"image"
 	"image/color"
@@ -142,7 +143,7 @@ func (s *Service) work(ctx context.Context, id string) {
 	s.mu.Lock()
 	s.running = id
 	s.mu.Unlock()
-	s.attempt(ctx, id)
+	s.attempt(ffmpeg.Background(ctx), id) // nobody waits for previews: see ffmpeg.Background
 	s.mu.Lock()
 	s.running = ""
 	delete(s.pending, id)
@@ -429,6 +430,10 @@ func (s *Service) generate(ctx context.Context, sourceID string) (err error) {
 		return err
 	}
 	dir := s.dir(sourceID)
+	// Not the file's doing: made once there is room (only a sourceError is noted as one).
+	if err := room.Check(filepath.Dir(dir)); err != nil {
+		return err
+	}
 	tmp := dir + ".tmp"
 	safefs.RemoveAll(tmp)
 	if err := safefs.MkdirAll(tmp, 0o755); err != nil {

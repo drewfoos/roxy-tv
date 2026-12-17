@@ -27,7 +27,8 @@ import (
 //     no comparing itself with one;
 //   - none of the kernel's keyrings, no tracing or profiling, no io_uring (which opens
 //     sockets by another door), no truncating a file by its name (which Landlock only
-//     decides about from version 3).
+//     decides about from version 3);
+//   - no namespaces of its own, no mounting, no files by handle, no kernel modules.
 //
 // A refused call fails with an error, as it would on a machine without a network; it
 // does not kill ffmpeg.
@@ -59,7 +60,20 @@ var refused = []uintptr{
 	unix.SYS_KEYCTL, unix.SYS_ADD_KEY, unix.SYS_REQUEST_KEY,
 	unix.SYS_BPF, unix.SYS_PERF_EVENT_OPEN, unix.SYS_USERFAULTFD, unix.SYS_IO_URING_SETUP,
 	unix.SYS_TRUNCATE,
+	// Namespaces of its own (a user namespace is where most of the kernel's attack surface
+	// opens up to somebody without privileges), and what a namespace is for: mounting,
+	// changing its root, files opened by a handle instead of a path (the classic way out
+	// of a container), the kernel's modules and its replacement. Docker refuses them as
+	// well, but the fence does not lean on what runs around it.
+	unix.SYS_UNSHARE, unix.SYS_SETNS, unix.SYS_MOUNT, unix.SYS_UMOUNT2, unix.SYS_PIVOT_ROOT, unix.SYS_CHROOT,
+	unix.SYS_OPEN_BY_HANDLE_AT, unix.SYS_NAME_TO_HANDLE_AT,
+	unix.SYS_INIT_MODULE, unix.SYS_FINIT_MODULE, unix.SYS_DELETE_MODULE, unix.SYS_KEXEC_LOAD,
 }
+
+// namespaceFlags are clone's flags that make a namespace (CLONE_NEWNS, NEWCGROUP, NEWUTS,
+// NEWIPC, NEWUSER, NEWPID, NEWNET): a clone with any of them is refused, a thread is not.
+const namespaceFlags = unix.CLONE_NEWNS | unix.CLONE_NEWCGROUP | unix.CLONE_NEWUTS | unix.CLONE_NEWIPC |
+	unix.CLONE_NEWUSER | unix.CLONE_NEWPID | unix.CLONE_NEWNET
 
 // onlyToItself are the calls that send a signal: allowed when their first argument is
 // this process, refused for any other (and for "everybody" and "my group").
@@ -71,6 +85,7 @@ func syscallFilterFor(pid int) []unix.SockFilter {
 		load = unix.BPF_LD | unix.BPF_W | unix.BPF_ABS
 		jeq  = unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K
 		jge  = unix.BPF_JMP | unix.BPF_JGE | unix.BPF_K
+		jset = unix.BPF_JMP | unix.BPF_JSET | unix.BPF_K
 		ret  = unix.BPF_RET | unix.BPF_K
 	)
 	stmt := func(code uint16, k uint32) unix.SockFilter { return unix.SockFilter{Code: code, K: k} }
@@ -93,6 +108,16 @@ func syscallFilterFor(pid int) []unix.SockFilter {
 	for _, nr := range append(append([]uintptr{}, refused...), moreRefused...) {
 		p = append(p, jump(jeq, uint32(nr), 0, 1), deny(unix.EPERM))
 	}
+	// clone3 hands its flags over in memory, where the filter cannot look: it is "not
+	// there", and the C library falls back to clone, whose flags it can.
+	p = append(p, jump(jeq, uint32(unix.SYS_CLONE3), 0, 1), deny(unix.ENOSYS))
+	p = append(p,
+		jump(jeq, uint32(unix.SYS_CLONE), 0, 4),
+		stmt(load, offArg0),
+		jump(jset, namespaceFlags, 0, 1),
+		deny(unix.EPERM),
+		allow,
+	)
 	// A socket: a netlink one or none.
 	p = append(p,
 		jump(jeq, uint32(unix.SYS_SOCKET), 0, 4),

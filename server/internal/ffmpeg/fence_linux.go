@@ -65,6 +65,11 @@ func RunFenced() {
 	if sep < 0 || sep+1 >= len(os.Args) {
 		fenceFail("no program to run")
 	}
+	// When the machine runs out of memory, the kernel ends an ffmpeg first: never the
+	// server it works for, nor anything else on the machine (a game server, by size alone,
+	// would be the kernel's first pick). One's own score may always be raised. A system
+	// without it is not stopped for it.
+	_ = os.WriteFile("/proc/self/oom_score_adj", []byte(strconv.Itoa(OOMScore)), 0)
 	// The fence is put on this thread, and the program this thread becomes keeps it.
 	runtime.LockOSThread()
 	if err := confine(os.Args[2:sep]); err != nil {
@@ -74,6 +79,10 @@ func RunFenced() {
 	err := syscall.Exec(prog, os.Args[sep+1:], os.Environ())
 	fenceFail(fmt.Sprintf("starting %s: %v", prog, err))
 }
+
+// OOMScore is what a fenced ffmpeg adds to its badness in the kernel's eyes (of -1000 to
+// 1000; everything else here is at 0).
+const OOMScore = 500
 
 // fenceFail ends the helper: nothing runs outside a fence that was asked for.
 func fenceFail(why string) {

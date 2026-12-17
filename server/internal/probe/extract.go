@@ -3,6 +3,7 @@ package probe
 import (
 	"context"
 	"fmt"
+	"github.com/roxy-media/roxy/server/internal/room"
 	"github.com/roxy-media/roxy/server/internal/safefs"
 	"os"
 	"path/filepath"
@@ -178,6 +179,9 @@ const extractTemp = ".extract-"
 // folder in it, "fonts/A.ttf") and still exits 0, a missing tag stops it, and two
 // attachments with one name are written over each other.
 func extractAttachments(ctx context.Context, ff *ffmpeg.FFmpeg, path, dir string, atts []model.Attachment) error {
+	if err := room.Check(dir); err != nil {
+		return err
+	}
 	if err := safefs.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
@@ -253,6 +257,9 @@ func EnsureTextSubtitle(ctx context.Context, ff *ffmpeg.FFmpeg, path string, str
 	defer subtitleLocks.lock(dst)()
 	if _, err := os.Stat(dst); err == nil {
 		return nil
+	}
+	if err := room.Check(filepath.Dir(dst)); err != nil {
+		return err
 	}
 	// A few at a time across all files: each reads its whole video to find the track's
 	// packets, and nothing limited how many ran at once (a season's worth of episodes

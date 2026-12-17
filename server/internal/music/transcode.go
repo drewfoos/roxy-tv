@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/roxy-media/roxy/server/internal/ffmpeg"
+	"github.com/roxy-media/roxy/server/internal/room"
 	"github.com/roxy-media/roxy/server/internal/safefs"
 )
 
@@ -236,6 +237,11 @@ func (t *Transcoder) File(ctx context.Context, client string, src Source, f Audi
 	// is a run of up to Limit, in one of two places, and it was made for every request.
 	if t.failed.has(key) {
 		return "", ErrCannotConvert
+	}
+	// Nothing new is made on a disk that is nearly full (its own budget holds the cache's
+	// size, not what else is on the disk).
+	if err := room.Check(t.dir); err != nil {
+		return "", err
 	}
 	t.mu.Lock()
 	c := t.calls[key]

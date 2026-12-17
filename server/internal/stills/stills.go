@@ -19,6 +19,7 @@ import (
 	"github.com/roxy-media/roxy/server/internal/config"
 	"github.com/roxy-media/roxy/server/internal/ffmpeg"
 	"github.com/roxy-media/roxy/server/internal/model"
+	"github.com/roxy-media/roxy/server/internal/room"
 	"github.com/roxy-media/roxy/server/internal/safefs"
 	"github.com/roxy-media/roxy/server/internal/store"
 	"github.com/roxy-media/roxy/server/internal/trickplay"
@@ -117,6 +118,9 @@ func Grab(ctx context.Context, ff *ffmpeg.FFmpeg, st *store.Store, cfg *config.C
 	}
 	at := seekPoint(src.DurationMs)
 	dir := filepath.Join(cfg.ImagesDir(), id)
+	if err := room.Check(cfg.ImagesDir()); err != nil {
+		return nil, err // made again once there is room
+	}
 	if err := safefs.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}

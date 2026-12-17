@@ -100,6 +100,38 @@ func try(what string, args []string) int {
 		err = unix.Truncate(args[0], 0)
 	case "keyring":
 		_, err = unix.KeyctlGetKeyringID(unix.KEY_SPEC_SESSION_KEYRING, true)
+	case "userns":
+		// In a thread of its own: unshare changes the thread that asks.
+		runtime.LockOSThread()
+		err = unix.Unshare(unix.CLONE_NEWUSER)
+	case "clone-userns":
+		// clone itself with a namespace flag; the child (if any) leaves at once.
+		r, _, errno := unix.RawSyscall6(unix.SYS_CLONE, uintptr(unix.CLONE_NEWUSER|unix.SIGCHLD), 0, 0, 0, 0, 0)
+		if errno != 0 {
+			err = errno
+		} else if r == 0 {
+			unix.RawSyscall(unix.SYS_EXIT_GROUP, 0, 0, 0)
+		} else {
+			var ws unix.WaitStatus
+			_, _ = unix.Wait4(int(r), &ws, 0, nil)
+		}
+	case "clone3":
+		// An empty request: the kernel answers EINVAL, the fence that it is not there.
+		_, _, errno := unix.Syscall(unix.SYS_CLONE3, 0, 0, 0)
+		if errno == unix.ENOSYS {
+			err = errno
+		}
+	case "mount":
+		err = unix.Mount("none", args[0], "tmpfs", 0, "")
+	case "threads":
+		// A program's threads are clones without namespace flags: Go makes some.
+		done := make(chan struct{})
+		for range 8 {
+			go func() { runtime.LockOSThread(); time.Sleep(20 * time.Millisecond); done <- struct{}{} }()
+		}
+		for range 8 {
+			<-done
+		}
 	default:
 		fmt.Println("refused: no such thing to try")
 		return 2
@@ -578,7 +610,9 @@ func TestTheSyscallFilterNamesWhatItRefuses(t *testing.T) {
 	}
 	for name, nr := range map[string]uintptr{"socket": unix.SYS_SOCKET, "ptrace": unix.SYS_PTRACE, "process_vm_readv": unix.SYS_PROCESS_VM_READV,
 		"kill": unix.SYS_KILL, "tgkill": unix.SYS_TGKILL, "pidfd_open": unix.SYS_PIDFD_OPEN, "io_uring_setup": unix.SYS_IO_URING_SETUP,
-		"keyctl": unix.SYS_KEYCTL, "bpf": unix.SYS_BPF, "truncate": unix.SYS_TRUNCATE, "kcmp": unix.SYS_KCMP} {
+		"keyctl": unix.SYS_KEYCTL, "bpf": unix.SYS_BPF, "truncate": unix.SYS_TRUNCATE, "kcmp": unix.SYS_KCMP,
+		"unshare": unix.SYS_UNSHARE, "setns": unix.SYS_SETNS, "mount": unix.SYS_MOUNT, "open_by_handle_at": unix.SYS_OPEN_BY_HANDLE_AT,
+		"finit_module": unix.SYS_FINIT_MODULE, "clone": unix.SYS_CLONE, "clone3": unix.SYS_CLONE3} {
 		if !named[uint32(nr)] {
 			t.Errorf("the filter says nothing about %s", name)
 		}
@@ -744,5 +778,73 @@ func TestTheFenceHoldsAFileToItsLimit(t *testing.T) {
 	}
 	if spec := fenceSpec(&Fence{Data: t.TempDir(), Cache: cache}, sh); !slices.Contains(spec, "fsize=4294967296") {
 		t.Errorf("the limit when none is set: %q", spec)
+	}
+}
+
+// When the machine runs out of memory the kernel ends a fenced ffmpeg first, never the
+// server nor another program on the machine: its score is raised before it starts.
+func TestAFencedProgramIsTheFirstToGoWhenMemoryRunsOut(t *testing.T) {
+	needFence(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := Command(ctx, tool(t, "sleep"), "5")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	proc := "/proc/" + strconv.Itoa(cmd.Process.Pid)
+	for began := time.Now(); ; time.Sleep(10 * time.Millisecond) {
+		if b, _ := os.ReadFile(proc + "/comm"); strings.TrimSpace(string(b)) == "sleep" {
+			break // the helper has become the program
+		}
+		if time.Since(began) > 10*time.Second {
+			t.Fatal("the program never started")
+		}
+	}
+	b, err := os.ReadFile(proc + "/oom_score_adj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(b)); got != strconv.Itoa(OOMScore) {
+		t.Errorf("a fenced program's score is %s, want %d", got, OOMScore)
+	}
+	own, _ := os.ReadFile("/proc/self/oom_score_adj")
+	if strings.TrimSpace(string(own)) == strconv.Itoa(OOMScore) {
+		t.Error("the server's own score was raised with it")
+	}
+}
+
+// Nothing inside the fence makes namespaces of its own (the door to most of the kernel for
+// somebody without privileges), mounts, or reaches clone3, whose flags the filter cannot
+// see; threads are made as before. Outside the fence the same is allowed where the system
+// allows it.
+func TestTheFenceRefusesNamespacesAndMounts(t *testing.T) {
+	_, cache, _, _ := needFence(t)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The fence's own answer, "operation not permitted": a Go program's unshare of a user
+	// namespace is refused anyway for having threads ("invalid argument"), which would
+	// say nothing about the fence.
+	for _, a := range [][]string{{"userns"}, {"clone-userns"}, {"mount", cache}} {
+		if out, err := run(t, self, append([]string{"try"}, a...)...); err == nil || !strings.Contains(out, "operation not permitted") {
+			t.Errorf("%s inside the fence: %q %v", a[0], out, err)
+		}
+	}
+	if out, err := run(t, self, "try", "clone3"); !strings.Contains(out, "function not implemented") {
+		t.Errorf("clone3 inside the fence must look absent (so the C library falls back to clone): %q %v", out, err)
+	}
+	if out, err := run(t, self, "try", "threads"); err != nil || !strings.Contains(out, "done") {
+		t.Errorf("threads inside the fence: %q %v", out, err)
+	}
+	DisableFence()
+	for _, a := range [][]string{{"userns"}, {"clone-userns"}, {"clone3"}} {
+		out, err := run(t, self, append([]string{"try"}, a...)...)
+		if err != nil {
+			// A system that refuses everybody this (a container, a distribution that keeps
+			// user namespaces to itself) says nothing either way about the fence.
+			t.Logf("outside the fence %s is refused here too (%s)", a[0], strings.TrimSpace(out))
+		}
 	}
 }
