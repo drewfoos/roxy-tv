@@ -1,5 +1,7 @@
 package tv.roxy.tv.ui.phone
 
+import org.junit.Assert.assertTrue
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -67,5 +69,20 @@ class BrowseGenresTest {
         compose.waitForIdle()
         compose.onNode(hasTestTag("browse-genres") and hasText("Fantasy")).assertExists()
         assertEquals("the grid is the genre's", listOf(true, false, false), listOf("Frieren", "Bocchi the Rock!", "Perfect Blue").map(::shown))
+    }
+
+    @Test fun theHeadNamesThePageAndTheCategoriesStandUnderIt() {
+        // Drew 2026-12-16: "I don't think the categories should be in the header".
+        runBlocking { app.prefs.saveSession(Session(serverUrl = "http://127.0.0.1:${server.address.port}", token = "t", profileId = "p1")) }
+        compose.setContent { RoxyTheme { PhoneBrowse(onOpenSeries = {}, onOpenMovie = {}, onSearch = {}, bottomInset = 0.dp) } }
+        compose.waitUntil(15_000) { shown("Frieren") }
+        val head = compose.onNodeWithTag("browse-top").fetchSemanticsNode().boundsInRoot
+        val name = compose.onNode(hasText("Browse") and hasAnyAncestor(hasTestTag("browse-top")), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue("the page's name is in the head", head.contains(name.center))
+        for (tag in listOf("browse-new", "browse-az", "browse-series", "browse-movies", "browse-genres")) {
+            val chip = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+            assertTrue("$tag stands under the head", chip.top >= head.bottom)
+        }
+        assertEquals("no chip in the head", 0, compose.onAllNodes(hasAnyAncestor(hasTestTag("browse-top")) and hasTestTag("browse-az")).fetchSemanticsNodes().size)
     }
 }
