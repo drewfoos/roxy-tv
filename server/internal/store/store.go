@@ -35,6 +35,8 @@ type Store struct {
 	watch *dbwatch.Watch // times every statement and transaction (watch.go)
 
 	signIns atomic.Uint64 // changes to users, devices, profiles and API keys (signins.go)
+	media   atomic.Uint64 // changes to media_sources and media_streams (titlefacts.go)
+	facts   titleFacts    // titles' audio languages and episode counts, kept (titlefacts.go)
 	stats   statistics    // when the planner's statistics were gathered (statistics.go)
 	stmts   *statements   // the statements kept prepared (prepared.go)
 	up      *upgrade      // the upgrade this start made, if it had migrations to apply (premigrate.go)

@@ -620,3 +620,64 @@ func TestStatementTextIsTyped(t *testing.T) {
 		t.Fatalf("only %d files of the server's other packages were read", others)
 	}
 }
+
+// A write to media_sources or media_streams is counted (titlefacts.go): what a title's
+// card says of its files is kept until they change, and a function that writes them and
+// does not say so would leave a title showing the languages of a file that is gone.
+func TestEveryWriteToAMediaTableIsCounted(t *testing.T) {
+	writes := regexp.MustCompile(`(?i)\b(INSERT\s+(OR\s+\w+\s+)?INTO|UPDATE(\s+OR\s+\w+)?|DELETE\s+FROM)\s+(media_sources|media_streams)\b`)
+	writer := map[string]token.Position{}
+	counts := map[string]bool{}
+	callers := map[string][]string{}
+	storeFuncs(t, func(fset *token.FileSet, file string, fn *ast.FuncDecl) {
+		name := fn.Name.Name
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.BasicLit:
+				if x.Kind == token.STRING && writes.MatchString(x.Value) {
+					if _, seen := writer[name]; !seen {
+						writer[name] = fset.Position(x.Pos())
+					}
+				}
+			case *ast.CallExpr:
+				called := ""
+				switch fun := x.Fun.(type) {
+				case *ast.Ident:
+					called = fun.Name
+				case *ast.SelectorExpr:
+					called = fun.Sel.Name
+				}
+				if called == "mediaChanged" {
+					counts[name] = true
+				} else if called != "" {
+					callers[called] = append(callers[called], name)
+				}
+			}
+			return true
+		})
+	})
+	if len(writer) < 4 {
+		t.Fatalf("only %d functions found that write a media table: the check is not reading what it should", len(writer))
+	}
+	var covered func(name string, seen map[string]bool) bool
+	covered = func(name string, seen map[string]bool) bool {
+		if counts[name] {
+			return true
+		}
+		if seen[name] || ast.IsExported(name) || len(callers[name]) == 0 {
+			return false
+		}
+		seen[name] = true
+		for _, c := range callers[name] {
+			if !covered(c, seen) {
+				return false
+			}
+		}
+		return true
+	}
+	for name, at := range writer {
+		if !covered(name, map[string]bool{}) {
+			t.Errorf("%s: %s writes a media table and does not call s.mediaChanged()", at, name)
+		}
+	}
+}

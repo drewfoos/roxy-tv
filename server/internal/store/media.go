@@ -17,6 +17,7 @@ import (
 // ffprobe's own output (the last argument) is no longer kept: it was stored with every
 // source and never read, and had grown to a third of the database (migration 0047).
 func (s *Store) ReplaceSource(ctx context.Context, src *model.MediaSource, _ string) error {
+	defer s.mediaChanged()
 	ctx, tx, err := s.begin(ctx)
 	if err != nil {
 		return err
@@ -224,6 +225,7 @@ func (s *Store) ItemGUIDForPath(ctx context.Context, path string) (string, error
 // as the version labels go by (resolutionClass): by height, a 720x576 DVD beat a
 // 1280x536 widescreen 720p encode, so the apps played the version labelled lower.
 func (s *Store) RankVersions(ctx context.Context, itemID string) error {
+	defer s.mediaChanged()
 	_, err := execSQL(ctx, s.db, `UPDATE media_sources SET is_primary = CASE WHEN id = (
 			SELECT ms.id FROM media_sources ms
 			LEFT JOIN media_streams st ON st.source_id = ms.id AND st.type = 'video'
@@ -354,6 +356,7 @@ func (s *Store) RemapSubtitleChoices(ctx context.Context, guid string, moved map
 // RecordSidecarStat fills in a sidecar's size and modification time where none is
 // recorded (rows from before they were kept), without re-ingesting its video.
 func (s *Store) RecordSidecarStat(ctx context.Context, sourceID, path string, size int64, modTime time.Time) error {
+	defer s.mediaChanged()
 	_, err := execSQL(ctx, s.db, `UPDATE media_streams SET external_size = ?, external_mtime = ?
 		WHERE source_id = ? AND external_path = ? AND is_external = 1 AND external_mtime IS NULL`,
 		size, modTime.UTC().Truncate(time.Millisecond).Format(TimeFormat), sourceID, path)
@@ -439,6 +442,7 @@ func (s *Store) SidecarNextIndex(ctx context.Context, sourceID string) (int, err
 }
 
 func (s *Store) DeleteSource(ctx context.Context, id string) error {
+	defer s.mediaChanged()
 	_, err := execSQL(ctx, s.db, `DELETE FROM media_sources WHERE id = ?`, id)
 	return err
 }
