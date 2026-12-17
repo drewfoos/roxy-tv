@@ -427,15 +427,22 @@ private fun PosterGrid(
         items.isEmpty() -> Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp), contentAlignment = Alignment.TopCenter) {
             Text(emptyText, color = RoxyColors.muted, textAlign = TextAlign.Center, lineHeight = 20.sp)
         }
-        else -> LazyVerticalGrid(
-            columns = GridCells.Fixed(3),
-            state = state,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = PhonePad, end = PhonePad, top = 8.dp, bottom = bottomInset + 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            items(items, key = { it.id }) { CaptionedPoster(it, app.api, onClick = { onOpen(it) }) }
+        else -> androidx.compose.foundation.layout.BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            // Each poster is asked for at the width of its cell (the server keeps a copy that
+            // size): asked for at twice a fixed 108 dp, the phone was sent the whole original
+            // for most of them, 178 KB a poster on average, where a 46 KB copy fills the cell.
+            val gap = 10.dp
+            val cellPx = with(androidx.compose.ui.platform.LocalDensity.current) { ((maxWidth - PhonePad * 2 - gap * 2) / 3).roundToPx() }
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                state = state,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = PhonePad, end = PhonePad, top = 8.dp, bottom = bottomInset + 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(gap),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                items(items, key = { it.id }) { CaptionedPoster(it, app.api, posterPx = cellPx, onClick = { onOpen(it) }) }
+            }
         }
     }
 }
@@ -485,10 +492,10 @@ private fun GenreFilterSheet(genres: List<String>, chosen: Set<String>, countWit
  * is pressed with the music's flat light.
  */
 @Composable
-private fun CaptionedPoster(item: Item, api: RoxyApi, onClick: () -> Unit) {
+private fun CaptionedPoster(item: Item, api: RoxyApi, posterPx: Int, onClick: () -> Unit) {
     Column(modifier = Modifier.fillMaxWidth().tile(onClick).testTag("browse-tile")) {
         Box(modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(RoxyColors.surfaceHigh)) {
-            RoxyImage(api.imageUrl(item, "poster", widthPx(PosterW) * 2), item.title, modifier = Modifier.fillMaxSize(), placeholderTextSize = 12)
+            RoxyImage(api.imageUrl(item, "poster", posterPx), item.title, modifier = Modifier.fillMaxSize(), placeholderTextSize = 12)
             DownloadCorner(item, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp))
         }
         Text(
