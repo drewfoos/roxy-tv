@@ -41,14 +41,37 @@ class BrowseShots {
     @Before fun only() = assumeTrue("set ROXY_SHOTS=1 to draw screens", System.getenv("ROXY_SHOTS") == "1")
 
     private val app get() = ApplicationProvider.getApplicationContext<RoxyApp>()
-    private val items = listOf(
+
+    /**
+     * Real posters for a drawing that looks as the phone will: a local folder named in
+     * ROXY_SHOT_POSTERS holding n.jpg and items.json ([{title, type, year}], in that order).
+     * Nothing of it is in the repo.
+     */
+    private val posters = System.getenv("ROXY_SHOT_POSTERS")?.let(::File)?.takeIf { File(it, "items.json").isFile }
+    private val realItems: String? = posters?.let { dir ->
+        val list = org.json.JSONArray(File(dir, "items.json").readText())
+        (0 until list.length()).joinToString(",") { i ->
+            val o = list.getJSONObject(i)
+            val year = if (o.isNull("year")) "null" else o.getInt("year").toString()
+            """{"id":"r$i","type":"${o.getString("type")}","title":${org.json.JSONObject.quote(o.getString("title"))},"year":$year,"genres":["Drama"],"images":{"poster":"/img/$i.jpg"}}"""
+        }
+    }
+    private val items = realItems ?: listOf(
         Triple("Bocchi the Rock!", "series", "Comedy\",\"Music"), Triple("Frieren", "series", "Adventure\",\"Fantasy"), Triple("Spirited Away", "movie", "Fantasy"),
         Triple("Vinland Saga", "series", "Action\",\"Drama"), Triple("Your Name", "movie", "Drama\",\"Romance"), Triple("KonoSuba", "series", "Comedy\",\"Fantasy"),
         Triple("Mob Psycho 100", "series", "Action\",\"Comedy"), Triple("Perfect Blue", "movie", "Thriller"), Triple("Toradora!", "series", "Romance\",\"Comedy"),
     ).mapIndexed { i, (t, type, g) -> """{"id":"i$i","type":"$type","title":"$t","year":${2001 + i},"genres":["$g"]}""" }.joinToString(",")
     private val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0).apply {
         createContext("/") { ex ->
-            val body = when (ex.requestURI.path) {
+            val path = ex.requestURI.path
+            if (posters != null && path.startsWith("/img/")) {
+                val picture = File(posters, path.removePrefix("/img/")).readBytes()
+                ex.responseHeaders.add("Content-Type", "image/jpeg")
+                ex.sendResponseHeaders(200, picture.size.toLong())
+                ex.responseBody.use { it.write(picture) }
+                return@createContext
+            }
+            val body = when (path) {
                 "/v1/system/info" -> """{"product":"roxy","id":"srv-1"}"""
                 "/v1/items" -> """{"items":[$items],"total":9}"""
                 else -> "{}"
@@ -77,14 +100,16 @@ class BrowseShots {
                 }
             }
         }
-        compose.waitUntil(15_000) { compose.onAllNodesWithText("Bocchi the Rock!").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(15_000) { compose.onAllNodes(androidx.compose.ui.test.hasTestTag("browse-chips")).fetchSemanticsNodes().isNotEmpty() && compose.onAllNodesWithText(if (realItems != null) "Drama" else "Bocchi the Rock!", substring = true).fetchSemanticsNodes().isNotEmpty() || compose.onAllNodesWithText(if (realItems != null) "·" else "Bocchi the Rock!", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        // (Real posters are fetched and decoded on threads of their own: given time.)
+        if (realItems != null) repeat(30) { Thread.sleep(100); compose.waitForIdle() }
         compose.waitForIdle()
         val dir = File(System.getProperty("user.dir"), "build/shots").apply { mkdirs() }
         val bmp = compose.onRoot().captureToImage().asAndroidBitmap()
         File(dir, (System.getenv("SHOT_NAME") ?: "phone-browse") + ".png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        // The genres' list, opened.
-        if (compose.onAllNodes(androidx.compose.ui.test.hasTestTag("browse-genres")).fetchSemanticsNodes().isNotEmpty()) {
-            compose.onNode(androidx.compose.ui.test.hasTestTag("browse-genres")).performClick()
+        // The filter of the genres, opened.
+        if (compose.onAllNodes(androidx.compose.ui.test.hasTestTag("browse-filter")).fetchSemanticsNodes().isNotEmpty()) {
+            compose.onNode(androidx.compose.ui.test.hasTestTag("browse-filter")).performClick()
             compose.waitForIdle()
             val open = compose.onRoot().captureToImage().asAndroidBitmap()
             File(dir, (System.getenv("SHOT_NAME") ?: "phone-browse") + "-genres.png").outputStream().use { open.compress(Bitmap.CompressFormat.PNG, 100, it) }

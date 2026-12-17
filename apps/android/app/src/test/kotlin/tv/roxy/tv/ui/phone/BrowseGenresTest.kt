@@ -1,5 +1,7 @@
 package tv.roxy.tv.ui.phone
 
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyDescendant
 import org.junit.Assert.assertTrue
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -23,9 +25,9 @@ import tv.roxy.tv.data.Session
 import tv.roxy.tv.ui.theme.RoxyTheme
 
 /**
- * Browse's head (Drew 2026-12-16: "shouldn't it be a drop down since there's lots of
- * categories?"): the few kinds as chips, the genres behind one chip that opens their list
- * and then names the genre chosen. Over a stand-in library.
+ * Browse's head and chips (Drew 2026-12-16): the page's name in its head; under it the
+ * kinds as chips and a Filter of the genres; the bar's count and sort words. Over a
+ * stand-in library.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w412dp-h915dp-port-xxhdpi")
@@ -56,19 +58,59 @@ class BrowseGenresTest {
 
     private fun shown(title: String) = compose.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty()
 
-    @Test fun theGenresAreOneChipThatOpensTheirListAndNamesTheOneChosen() {
+    @Test fun theGenresAreAFilterOfChipsThatNarrowsTheGrid() {
+        // Drew 2026-12-16: "drop down should probably be a filter instead there's a lot of genres too long".
         runBlocking { app.prefs.saveSession(Session(serverUrl = "http://127.0.0.1:${server.address.port}", token = "t", profileId = "p1")) }
         compose.setContent { RoxyTheme { PhoneBrowse(onOpenSeries = {}, onOpenMovie = {}, onSearch = {}, bottomInset = 0.dp) } }
         compose.waitUntil(15_000) { shown("Frieren") }
-        for (kind in listOf("new", "az", "series", "movies")) compose.onNodeWithTag("browse-$kind").assertExists()
-        assertEquals("no genre stands as a chip of its own", 0, compose.onAllNodes(hasTestTag("browse-genre:Comedy")).fetchSemanticsNodes().size)
-        compose.onNode(hasTestTag("browse-genres") and hasText("Genres")).performClick()
+        for (kind in listOf("all", "series", "movies")) compose.onNodeWithTag("browse-$kind").assertExists()
+        assertEquals("no genre on the page itself", 0, compose.onAllNodes(hasTestTag("browse-genre:Comedy")).fetchSemanticsNodes().size)
+        compose.onNode(hasTestTag("browse-filter") and hasText("Filter")).performClick()
         compose.waitForIdle()
         for (g in listOf("Comedy", "Fantasy", "Music", "Thriller")) compose.onNodeWithTag("browse-genre:$g").assertExists()
-        compose.onNodeWithTag("browse-genre:Fantasy").performClick()
+        compose.onNode(hasTestTag("browse-filter-show") and hasAnyDescendant(hasText("Show 3 titles")), useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("browse-genre:Comedy").performClick()
         compose.waitForIdle()
-        compose.onNode(hasTestTag("browse-genres") and hasText("Fantasy")).assertExists()
-        assertEquals("the grid is the genre's", listOf(true, false, false), listOf("Frieren", "Bocchi the Rock!", "Perfect Blue").map(::shown))
+        compose.onNode(hasTestTag("browse-filter-show") and hasAnyDescendant(hasText("Show 1 title")), useUnmergedTree = true).assertExists()
+        assertEquals("nothing changes until it is shown", true, shown("Perfect Blue"))
+        compose.onNodeWithTag("browse-filter-show").performClick()
+        compose.waitForIdle()
+        compose.onNode(hasTestTag("browse-filter") and hasText("Filter · 1")).assertExists()
+        assertEquals("the grid is the genre's", listOf(true, false, false), listOf("Bocchi the Rock!", "Frieren", "Perfect Blue").map(::shown))
+        // A kind goes with it: Comedy among the movies is nothing.
+        compose.onNodeWithTag("browse-movies").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(false, false, false), listOf("Bocchi the Rock!", "Frieren", "Perfect Blue").map(::shown))
+        compose.onNodeWithTag("browse-all").performClick()
+        compose.waitForIdle()
+        // Cleared: everything again.
+        compose.onNodeWithTag("browse-filter").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("browse-filter-clear").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("browse-filter-show").performClick()
+        compose.waitForIdle()
+        compose.onNode(hasTestTag("browse-filter") and hasText("Filter")).assertExists()
+        assertEquals(listOf(true, true, true), listOf("Bocchi the Rock!", "Frieren", "Perfect Blue").map(::shown))
+    }
+
+    @Test fun theBarSaysHowManyAndItsWordsSortTheGrid() {
+        runBlocking { app.prefs.saveSession(Session(serverUrl = "http://127.0.0.1:${server.address.port}", token = "t", profileId = "p1")) }
+        compose.setContent { RoxyTheme { PhoneBrowse(onOpenSeries = {}, onOpenMovie = {}, onSearch = {}, bottomInset = 0.dp) } }
+        compose.waitUntil(15_000) { shown("Frieren") }
+        compose.onNode(hasTestTag("list-count") and hasAnyDescendant(hasText("3 titles")), useUnmergedTree = true).assertExists()
+        assertEquals("no dropdown for the sort", 0, compose.onAllNodes(hasTestTag("order-sort"), useUnmergedTree = true).fetchSemanticsNodes().size)
+        compose.onNodeWithTag("browse-sort-added").assertIsSelected()
+        fun order() = compose.onAllNodes(hasTestTag("browse-tile"), useUnmergedTree = true).fetchSemanticsNodes().sortedWith(compareBy({ it.boundsInRoot.top }, { it.boundsInRoot.left })).map { n ->
+            listOf("Bocchi the Rock!", "Frieren", "Perfect Blue").first { t -> compose.onAllNodes(hasText(t) and hasAnyAncestor(hasTestTag("browse-tile")), useUnmergedTree = true).fetchSemanticsNodes().any { n.boundsInRoot.contains(it.boundsInRoot.center) } }
+        }
+        compose.onNodeWithTag("browse-sort-title").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("browse-sort-title").assertIsSelected()
+        assertEquals(listOf("Bocchi the Rock!", "Frieren", "Perfect Blue"), order())
+        compose.onNodeWithTag("browse-sort-year").performClick()
+        compose.waitForIdle()
+        assertEquals("the newest first", listOf("Frieren", "Bocchi the Rock!", "Perfect Blue"), order())
     }
 
     @Test fun theHeadNamesThePageAndTheCategoriesStandUnderIt() {
@@ -79,10 +121,10 @@ class BrowseGenresTest {
         val head = compose.onNodeWithTag("browse-top").fetchSemanticsNode().boundsInRoot
         val name = compose.onNode(hasText("Browse") and hasAnyAncestor(hasTestTag("browse-top")), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         assertTrue("the page's name is in the head", head.contains(name.center))
-        for (tag in listOf("browse-new", "browse-az", "browse-series", "browse-movies", "browse-genres")) {
+        for (tag in listOf("browse-all", "browse-series", "browse-movies", "browse-filter")) {
             val chip = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
             assertTrue("$tag stands under the head", chip.top >= head.bottom)
         }
-        assertEquals("no chip in the head", 0, compose.onAllNodes(hasAnyAncestor(hasTestTag("browse-top")) and hasTestTag("browse-az")).fetchSemanticsNodes().size)
+        assertEquals("no chip in the head", 0, compose.onAllNodes(hasAnyAncestor(hasTestTag("browse-top")) and hasTestTag("browse-all")).fetchSemanticsNodes().size)
     }
 }

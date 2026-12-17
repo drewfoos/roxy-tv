@@ -142,7 +142,7 @@ class PlayerLayerTest {
         // The app is in use under it: another tab opens, and the player is where it was.
         compose.onAllNodesWithText("My Lists").fetchSemanticsNodes() // (the bar is there)
         compose.onRoot().performTouchInput { click(Offset(bar.center.x, bar.center.y)) }
-        until("the Browse tab's page") { compose.onAllNodesWithText("Newly Added").fetchSemanticsNodes().isNotEmpty() }
+        until("the Browse tab's page") { compose.onAllNodesWithText("Newest").fetchSemanticsNodes().isNotEmpty() }
         assertTrue("still docked", docked())
 
         // A tap on it opens it again.
@@ -155,7 +155,7 @@ class PlayerLayerTest {
         until("docked again") { docked() }
         compose.onNodeWithTag("dock-close").performClick()
         until("the player gone") { !there("dock-video") }
-        assertTrue("and the page it was over is the one in front", compose.onAllNodesWithText("Newly Added").fetchSemanticsNodes().isNotEmpty())
+        assertTrue("and the page it was over is the one in front", compose.onAllNodesWithText("Newest").fetchSemanticsNodes().isNotEmpty())
         assertEquals(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, compose.activity.requestedOrientation)
     }
 
