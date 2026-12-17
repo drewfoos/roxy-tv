@@ -1,5 +1,7 @@
 package tv.roxy.tv.ui.phone.music
 
+import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.filled.Close
 import tv.roxy.tv.music.PlayedFrom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -163,9 +165,18 @@ fun MusicHomePage(bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit = {}, onOpe
     val sheet = LocalSheet.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     fun ask(now: Set<String>): SheetAsk = homeSectionsAsk(now, set = { scope.launch { app.prefs.setMusicHomeHidden(it) } }, again = { sheet.show(ask(it)) })
+    // The years whose Wrapped card was put away on Home, kept on the phone beside Wrapped's own sound switch.
+    val context = LocalContext.current
+    val wrappedPrefs = androidx.compose.runtime.remember { context.getSharedPreferences("roxy-wrapped", android.content.Context.MODE_PRIVATE) }
+    var wrappedClosed by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(wrappedPrefs.getStringSet("closed", emptySet()).orEmpty().mapNotNull { it.toIntOrNull() }.toSet()) }
     MusicHomeBody(
         state, bottomInset, onRetry = { vm.load() }, onPull = { vm.load(pulled = true) }, onOpenAlbum = onOpenAlbum, onOpenArtist = onOpenArtist, onOpenPlaylist = onOpenPlaylist,
         hidden = hidden, onConfigure = { sheet.show(ask(hidden)) },
+        wrappedClosed = wrappedClosed,
+        onCloseWrapped = { year ->
+            wrappedClosed = wrappedClosed + year
+            wrappedPrefs.edit().putStringSet("closed", wrappedClosed.map { it.toString() }.toSet()).apply()
+        },
     )
 }
 
@@ -179,6 +190,9 @@ internal fun MusicHomeBody(
     /** Opens the choosing of what Home shows; null: there is no such button (a drawing, a test of something else). */
     onConfigure: (() -> Unit)? = null,
     nowMs: Long = System.currentTimeMillis(),
+    /** The years whose Wrapped card was put away on Home (its X), and the putting away; null: no X. */
+    wrappedClosed: Set<Int> = emptySet(),
+    onCloseWrapped: ((Int) -> Unit)? = null,
 ) {
     MusicPage {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -195,7 +209,7 @@ internal fun MusicHomeBody(
                 is MusicHomeState.Ready ->
                     PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = onPull, modifier = Modifier.fillMaxSize()) {
                         if (state.data.home.counts.tracks == 0) NoMusicYet(scanning = state.data.home.scanning, bottomInset = bottomInset)
-                        else MusicHomeRows(state.data, bottomInset, onOpenAlbum, onOpenArtist, onOpenPlaylist, hidden, onConfigure, nowMs)
+                        else MusicHomeRows(state.data, bottomInset, onOpenAlbum, onOpenArtist, onOpenPlaylist, hidden, onConfigure, nowMs, wrappedClosed, onCloseWrapped)
                     }
             }
         }
@@ -215,6 +229,7 @@ private val ArtistCardWidth = 86.dp
 private fun MusicHomeRows(
     d: MusicHomeData, bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit, onOpenArtist: (MusicArtist) -> Unit, onOpenPlaylist: (MusicPlaylist) -> Unit,
     hidden: Set<String> = emptySet(), onConfigure: (() -> Unit)? = null, nowMs: Long = System.currentTimeMillis(),
+    wrappedClosed: Set<Int> = emptySet(), onCloseWrapped: ((Int) -> Unit)? = null,
 ) {
     val look = LocalMusicLook.current
     // A song played three times in a row is one card.
@@ -232,6 +247,10 @@ private fun MusicHomeRows(
     fun holdSong(t: MusicTrack): (() -> Unit)? = menus?.let { m -> { m.sheet.show(m.song(t)) } }
     fun holdAlbum(a: MusicAlbum): (() -> Unit)? = menus?.let { m -> { m.sheet.show(m.songsOf(a.title, a.artist, PlayedFrom.album(a.id), play = true) { reads.album(a.id).tracks }) } }
     fun holdArtist(a: MusicArtist): (() -> Unit)? = menus?.let { m -> { m.sheet.show(m.songsOf(a.name, null, PlayedFrom.artist(a.id), play = true) { reads.artist(a.id).tracks }) } }
+    // A mix held down: its songs (the radio the server makes for it) to play, put next or add to the queue, and the way to its artist.
+    fun holdMix(a: MusicArtist): (() -> Unit)? = menus?.let { m ->
+        { m.sheet.show(m.songsOf(a.name + " mix", "Songs that go with " + a.name, null, play = true, extra = listOf(SheetEntry("Go to artist") { onOpenArtist(a) })) { reads.radio(RadioOf("artist", a.id)) }) }
+    }
     fun holdPlaylist(p: MusicPlaylist): (() -> Unit)? = menus?.let { m -> { m.sheet.show(m.songsOf(p.name, null, PlayedFrom.playlist(p.id), play = true) { reads.playlist(p.id).tracks }) } }
     // A section's head has an arrow to the whole of what its row shows a little of, where there is a way there.
     val go = LocalMusicGoTo.current
@@ -240,12 +259,17 @@ private fun MusicHomeRows(
     LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-home"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
         item(key = "name") { HomeName(onConfigure) }
         // The year in music (Roxy Wrapped), a card of its own at the head of Home.
-        if ("wrapped" !in hidden && go != null) item(key = "wrapped") { WrappedCard(java.time.Year.now().value) { go(MusicPlace.Wrapped) } }
+        // Roxy Wrapped in its season only (Dec 1 - Jan 15), until it is put away (its X) for that year; out of it, on the Stats page.
+        val today = java.time.Instant.ofEpochMilli(nowMs).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+        val wrappedYear = WrappedSeason.yearOf(today)
+        if ("wrapped" !in hidden && go != null && WrappedSeason.onHome(today) && wrappedYear !in wrappedClosed) item(key = "wrapped") {
+            WrappedCard(wrappedYear, onClose = onCloseWrapped?.let { close -> { close(wrappedYear) } }) { go(MusicPlace.Wrapped) }
+        }
         // Mixes, as the reference's Home begins: large cards. Each is a radio the server makes from an artist the
         // profile plays most (songs that go with theirs), started by a press; it is not a list kept anywhere.
         if ("mixes" !in hidden && menus != null && d.topArtists.isNotEmpty()) item(key = "mixes") {
             CardRow("Mixes", Icons.Outlined.AutoAwesome, tag = "music-mixes", keys = d.topArtists.take(MIXES).map { it.id }) {
-                items(d.topArtists.take(MIXES), key = { "mix" + it.id }) { a -> MixCard(a.name + " mix", "Songs that go with " + a.name, a.art) { menus.radio(RadioOf("artist", a.id)) } }
+                items(d.topArtists.take(MIXES), key = { "mix" + it.id }) { a -> MixCard(a.name + " mix", "Songs that go with " + a.name, a.art, onHold = holdMix(a)) { menus.radio(RadioOf("artist", a.id)) } }
             }
         }
         if ("quick" !in hidden && quick.isNotEmpty()) item(key = "quick") {
@@ -326,9 +350,9 @@ private const val MIXES = 6
  * it (a pile of covers), its name and a line under it. A press starts it.
  */
 @Composable
-internal fun MixCard(name: String, line: String, art: String?, onClick: () -> Unit) {
+internal fun MixCard(name: String, line: String, art: String?, onHold: (() -> Unit)? = null, onClick: () -> Unit) {
     val look = LocalMusicLook.current
-    Column(modifier = Modifier.width(MixCardWidth).tile(onClick).testTag("mix-card")) {
+    Column(modifier = Modifier.width(MixCardWidth).tile(onClick, onHold).testTag("mix-card")) {
         Box(modifier = Modifier.fillMaxWidth().height(MixCardWidth + 7.dp)) {
             Box(modifier = Modifier.align(Alignment.TopCenter).width(MixCardWidth - 36.dp).height(24.dp).clip(RoundedCornerShape(10.dp)).background(look.cardHigh.copy(alpha = 0.55f)))
             Box(modifier = Modifier.align(Alignment.TopCenter).padding(top = 3.dp).width(MixCardWidth - 22.dp).height(24.dp).clip(RoundedCornerShape(10.dp)).background(look.cardHigh))
@@ -351,19 +375,44 @@ internal fun MixCard(name: String, line: String, art: String?, onClick: () -> Un
 
 /** The way to the year in music: a card across Home in the story's own colours. */
 @Composable
-internal fun WrappedCard(year: Int, onClick: () -> Unit) {
+internal fun WrappedCard(year: Int, modifier: Modifier = Modifier.padding(top = 12.dp, bottom = 4.dp), onClose: (() -> Unit)? = null, onClick: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = PhonePad).padding(top = 12.dp, bottom = 4.dp).clip(RoundedCornerShape(16.dp))
+        modifier = modifier.fillMaxWidth().padding(horizontal = PhonePad).clip(RoundedCornerShape(16.dp))
             .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(androidx.compose.ui.graphics.Color(0xFF4A1D96), androidx.compose.ui.graphics.Color(0xFFE0457B))))
-            .tile(onClick).padding(horizontal = 18.dp, vertical = 16.dp).testTag("wrapped-card"),
+            .tile(onClick).testTag("wrapped-card").padding(horizontal = 18.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text("ROXY WRAPPED", fontSize = 12.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold, color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.8f))
             Text("Your $year in music", fontSize = 22.sp, fontWeight = FontWeight.Black, color = androidx.compose.ui.graphics.Color.White)
         }
-        Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(30.dp))
+        // On Home it can be put away for the season (an X); elsewhere it shines.
+        if (onClose != null) {
+            Box(
+                modifier = Modifier.size(36.dp).clip(CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClose)
+                    .semantics { contentDescription = "Put Roxy Wrapped away until next season" }.testTag("wrapped-close"),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Filled.Close, contentDescription = null, tint = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.85f), modifier = Modifier.size(22.dp)) }
+        } else {
+            Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(30.dp))
+        }
     }
+}
+
+/**
+ * When Roxy Wrapped is about which year, and when Home shows it (as the yearly recaps of
+ * other apps come: through December and the first half of January). Out of its season it
+ * is on the Stats page only.
+ */
+object WrappedSeason {
+    /** The year Wrapped is about on [day]: the year that is ending, or in the first half of January the year just ended. */
+    fun yearOf(day: java.time.LocalDate): Int = if (day.monthValue == 1 && day.dayOfMonth <= 15) day.year - 1 else day.year
+
+    /** Whether Home shows the Wrapped card on [day]: from December 1 to January 15. */
+    fun onHome(day: java.time.LocalDate): Boolean = day.monthValue == 12 || (day.monthValue == 1 && day.dayOfMonth <= 15)
+
+    /** The year a Wrapped opened on [day] starts on, or null for the server's own (the latest with listens): in January's part of the season, the year just ended. */
+    fun startYear(day: java.time.LocalDate): Int? = yearOf(day).takeIf { it != day.year }
 }
 
 /** How wide a mix's card is, and how high its picture: two stand whole on a phone and a third looks in. */

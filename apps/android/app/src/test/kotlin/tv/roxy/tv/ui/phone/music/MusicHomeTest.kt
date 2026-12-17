@@ -263,4 +263,63 @@ class MusicHomeTest {
         queues(held(compose.onAllNodes(hasText("Late drives"), useUnmergedTree = true)[0]), "Late drives")
         assertTrue("an album's menu can play it too", held(compose.onAllNodes(hasText("Tidelands"), useUnmergedTree = true)[0])!!.entries.any { it.label == "Play" })
     }
+
+    // ---- Roxy Wrapped on Home: in its season, until it is put away
+
+    @Test fun wrappedsSeasonIsDecemberAndTheFirstHalfOfJanuary() {
+        fun d(y: Int, m: Int, day: Int) = java.time.LocalDate.of(y, m, day)
+        assertEquals(listOf(false, true, true, true, true, false), listOf(d(2026, 11, 30), d(2026, 12, 1), d(2026, 12, 31), d(2027, 1, 1), d(2027, 1, 15), d(2027, 1, 16)).map(WrappedSeason::onHome))
+        assertEquals("December: this year", 2026, WrappedSeason.yearOf(d(2026, 12, 16)))
+        assertEquals("early January: the year just ended", 2026, WrappedSeason.yearOf(d(2027, 1, 10)))
+        assertEquals("out of season, from the Stats page: the year so far", 2027, WrappedSeason.yearOf(d(2027, 6, 1)))
+        assertEquals("a story opened in January starts on the year just ended", 2026, WrappedSeason.startYear(d(2027, 1, 10)))
+        assertEquals("otherwise the server's own", null, WrappedSeason.startYear(d(2026, 12, 16)))
+    }
+
+    private fun ms(y: Int, m: Int, day: Int) = java.time.LocalDate.of(y, m, day).atStartOfDay(java.time.ZoneId.systemDefault()).plusHours(12).toInstant().toEpochMilli()
+
+    private fun homeOn(nowMs: Long, closed: Set<Int> = emptySet(), onClose: ((Int) -> Unit)? = null) {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            CompositionLocalProvider(LocalMusicGoTo provides {}) {
+                PhoneTheme { MusicHomeBody(MusicHomeState.Ready(full), bottomInset = 0.dp, nowMs = nowMs, wrappedClosed = closed, onCloseWrapped = onClose) }
+            }
+        }
+        compose.mainClock.advanceTimeBy(500)
+    }
+
+    private fun wrappedShown() = compose.onAllNodes(hasTestTag("wrapped-card")).fetchSemanticsNodes().isNotEmpty()
+
+    @Test fun inSeasonHomeShowsWrappedWithAnX() {
+        var closed: Int? = null
+        homeOn(ms(2026, 12, 16), onClose = { closed = it })
+        assertTrue(wrappedShown())
+        assertEquals(1, texts("Your 2026 in music"))
+        compose.onNodeWithTag("wrapped-close").performClick()
+        assertEquals("put away for its year", 2026, closed)
+    }
+
+    @Test fun inJanuaryItIsTheYearJustEnded() {
+        homeOn(ms(2027, 1, 10))
+        assertEquals(1, texts("Your 2026 in music"))
+    }
+
+    @Test fun outOfSeasonOrPutAwayHomeHasNone() {
+        homeOn(ms(2027, 6, 1))
+        assertTrue(!wrappedShown())
+    }
+
+    @Test fun putAwayItStaysAwayThatYear() {
+        homeOn(ms(2026, 12, 20), closed = setOf(2026))
+        assertTrue(!wrappedShown())
+    }
+
+    @Test fun aMixHeldDownOffersItsSongsAndItsArtist() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent { CompositionLocalProvider(LocalMenus provides menus) { PhoneTheme { MusicHomeBody(MusicHomeState.Ready(full), bottomInset = 0.dp) } } }
+        compose.mainClock.advanceTimeBy(500)
+        val ask = held(compose.onAllNodes(hasTestTag("mix-card"), useUnmergedTree = true)[0])
+        assertEquals("Kite mix", ask?.title)
+        assertTrue(ask!!.entries.map { it.label }.containsAll(listOf("Play", "Play next", "Add to queue", "Go to artist")))
+    }
 }

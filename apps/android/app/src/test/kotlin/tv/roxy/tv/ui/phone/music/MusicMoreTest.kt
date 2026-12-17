@@ -1,5 +1,6 @@
 package tv.roxy.tv.ui.phone.music
 
+import androidx.compose.ui.test.onRoot
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -85,5 +86,19 @@ class MusicMoreTest {
         assertEquals(listOf(1, 1, 1, 1, 1, 1), listOf("Stats", "Songs", "816", "On this phone", "Most played", "12\u00d7").map { texts(it) })
         assertEquals(8, compose.onAllNodes(hasTestTag("stat")).fetchSemanticsNodes().size)
         assertTrue("two across", top("Songs") == top("Albums") && top("Artists") > top("Songs"))
+    }
+
+    @Test fun wrappedStandsUnderTheFiguresAndAboveMostPlayedWithRoomAboutIt() {
+        // Drew 2026-12-16: "on the stats page roxy wrapped should be above most played and have good spacing".
+        val d = StatsData(songs = 816, albums = 57, artists = 300, genres = 41, playlists = 2, liked = 12, played = 205, most = listOf(song("a", plays = 12)))
+        compose.setContent { PhoneTheme { CompositionLocalProvider(LocalMusicGoTo provides {}) { MusicStatsBody(Read.Ready(d), bottomInset = 0.dp) } } }
+        val card = compose.onNode(hasTestTag("wrapped-card")).fetchSemanticsNode().boundsInRoot
+        val lastFigure = compose.onAllNodes(hasTestTag("stat")).fetchSemanticsNodes().maxOf { it.boundsInRoot.bottom }
+        val most = compose.onNode(hasText("Most played")).fetchSemanticsNode().boundsInRoot
+        assertTrue("under the figures", card.top > lastFigure)
+        assertTrue("above Most played", card.bottom < most.top)
+        val density = compose.onRoot().fetchSemanticsNode().layoutInfo.density.density
+        assertTrue("room above it: ${(card.top - lastFigure) / density} dp", (card.top - lastFigure) / density >= 20f)
+        assertTrue("and under it: ${(most.top - card.bottom) / density} dp", (most.top - card.bottom) / density >= 20f)
     }
 }
