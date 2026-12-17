@@ -115,12 +115,15 @@ type Service struct {
 	tmdb   *metadata.TMDB
 	sonarr *arr.Client
 	radarr *arr.Client
-	// storyGraph reads a series' seasons and films from AniList (films.go); storyMu lets
-	// one series be read at a time; radarrHas remembers which films Radarr holds.
+	// storyGraph reads a series' seasons and films from AniList (films.go); storyLocks
+	// (TMDB id -> *sync.Mutex) lets each series be read once at a time, and never holds
+	// up another series: a page's films once waited for a background read of another
+	// one; radarrHas remembers which films Radarr holds.
 	storyGraph func(ctx context.Context, anilistID int, title string, year int) (*metadata.StoryGraph, error)
-	storyMu    sync.Mutex
+	storyLocks sync.Map
 	// storyFailed: when AniList last could not be read for a series (by TMDB id); under
-	// storyMu.
+	// storyFailMu.
+	storyFailMu sync.Mutex
 	storyFailed map[int]time.Time
 	radarrHas   *ttlCache[bool]
 	arrCfg      ArrSettings
@@ -137,6 +140,11 @@ type Service struct {
 	genres map[string]map[int]string // "tv"/"movie" -> id -> name
 	rows   []Row
 	rowsAt time.Time
+	// rowsJob is the making of the rows under way (one at a time); life ends with the
+	// server (Start), and the rows are made and their titles warmed on it.
+	rowsJob *rowsJob
+	life    context.Context
+	warming sync.WaitGroup // a front page's titles being warmed (tests wait on it)
 	// TMDB is a shared public service: besides the client's own token bucket (shared
 	// with metadata matching), details and searches are cached so typing in the search
 	// box or reopening a page does not cost another call.
@@ -194,7 +202,7 @@ func (c *ttlCache[T]) put(k string, v T) {
 }
 
 func New(st *store.Store, cfg *config.Config, tmdb *metadata.TMDB) *Service {
-	s := &Service{store: st, cfg: cfg, tmdb: tmdb, genres: map[string]map[int]string{}, details: newTTLCache[*Detail](10*time.Minute, 500), search: newTTLCache[[]Item](5*time.Minute, 300), browse: newTTLCache[*BrowseResult](5*time.Minute, 300), people: newTTLCache[*Person](time.Hour, 300), similar: newTTLCache[[]Item](time.Hour, 500), episodes: newTTLCache[[]Episode](10*time.Minute, 500), radarrHas: newTTLCache[bool](2*time.Minute, 500)}
+	s := &Service{store: st, cfg: cfg, tmdb: tmdb, genres: map[string]map[int]string{}, details: newTTLCache[*Detail](detailsLife, 1000), search: newTTLCache[[]Item](5*time.Minute, 300), browse: newTTLCache[*BrowseResult](5*time.Minute, 300), people: newTTLCache[*Person](time.Hour, 300), similar: newTTLCache[[]Item](time.Hour, 500), episodes: newTTLCache[[]Episode](10*time.Minute, 500), radarrHas: newTTLCache[bool](2*time.Minute, 500), life: context.Background()}
 	s.storyGraph = metadata.NewAniList().StoryGraph
 	s.dl = tracker{status: map[string]*Download{}, progress: map[string]progressMark{}, kick: make(chan struct{}, 1), refresh: map[string]time.Time{}, stalled: map[string]time.Time{}}
 	s.loadArr(context.Background())
@@ -315,6 +323,9 @@ func (s *Service) RetryPending(ctx context.Context) {
 // Start runs the pending-request retry and the films of film-bringing requests (films.go)
 // every 10 minutes, and the download tracker.
 func (s *Service) Start(ctx context.Context) {
+	s.mu.Lock()
+	s.life = ctx
+	s.mu.Unlock()
 	s.startTracker(ctx)
 	s.startPackSweep(ctx)
 	go func() {
@@ -640,25 +651,43 @@ func (s *Service) list(ctx context.Context, path string, q url.Values, kind stri
 	return out, nil
 }
 
-// Rows is the Discover front page, cached for 30 minutes (library / request state is
-// refreshed on every call since it is local and cheap).
+// rowsLife: how long the front page's rows stand. Older ones are still answered at once,
+// and made again behind the answer.
+const rowsLife = 30 * time.Minute
+
+// detailsLife: how long a title's TMDB facts are kept: longer than rowsLife, so the
+// titles warmed when the front page is made are still there when they are opened. (The
+// library's and the requests' state is read anew on every call.)
+const detailsLife = 3 * time.Hour
+
+// rowsJob is one making of the front page's rows.
+type rowsJob struct {
+	done chan struct{}
+	rows []Row
+	err  error
+}
+
+// Rows is the Discover front page: its TMDB lists are kept for rowsLife, the library and
+// request state is read on every call (it is local and cheap). Only the very first call
+// waits for TMDB: rows that have aged are answered as they are while new ones are made.
 func (s *Service) Rows(ctx context.Context) ([]Row, error) {
 	s.mu.Lock()
 	cached, at := s.rows, s.rowsAt
+	var job *rowsJob
+	if cached == nil || time.Since(at) > rowsLife {
+		job = s.makeRowsLocked(cached != nil)
+	}
 	s.mu.Unlock()
-	if cached == nil || time.Since(at) > 30*time.Minute {
-		rows, err := s.buildRows(ctx)
-		if err != nil {
-			if cached == nil {
-				return nil, err
-			}
-			slog.Warn("discover: refresh failed; serving cached rows", "err", err)
-		} else {
-			s.mu.Lock()
-			s.rows, s.rowsAt = rows, time.Now()
-			s.mu.Unlock()
-			cached = rows
+	if cached == nil {
+		select {
+		case <-job.done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
 		}
+		if job.err != nil {
+			return nil, job.err
+		}
+		cached = job.rows
 	}
 	// Copy so annotation does not race with other readers.
 	out := make([]Row, len(cached))
@@ -669,6 +698,112 @@ func (s *Service) Rows(ctx context.Context) ([]Row, error) {
 	}
 	return out, nil
 }
+
+// makeRowsLocked starts making the rows, or joins the making under way (s.mu held). The
+// making goes on when the call that started it has gone. behind: rows are being answered
+// meanwhile, so nobody waits for these calls (Background work). When it is done, the
+// titles on the new rows are warmed.
+func (s *Service) makeRowsLocked(behind bool) *rowsJob {
+	if s.rowsJob != nil {
+		return s.rowsJob
+	}
+	job := &rowsJob{done: make(chan struct{})}
+	s.rowsJob = job
+	life := s.life
+	go func() {
+		ctx, cancel := context.WithTimeout(life, time.Minute)
+		defer cancel()
+		if behind {
+			ctx = metadata.Background(ctx)
+		}
+		rows, err := s.buildRows(ctx)
+		s.mu.Lock()
+		if err == nil {
+			s.rows, s.rowsAt = rows, time.Now()
+		} else if s.rows != nil {
+			slog.Warn("discover: the rows could not be made again; the old ones stand", "err", err)
+			s.rowsAt = time.Now().Add(time.Minute - rowsLife) // tried again in a minute, not on every call
+		}
+		s.rowsJob = nil
+		s.mu.Unlock()
+		job.rows, job.err = rows, err
+		close(job.done)
+		if err == nil {
+			s.warm(rows)
+		}
+	}()
+	return job
+}
+
+// warm reads the TMDB facts of the front page's titles and of the requests (shown beside
+// them as "Your requests") that are not kept yet, as Background work, so a title opened
+// from the page, and the page's requests, are answered from memory.
+func (s *Service) warm(rows []Row) {
+	s.mu.Lock()
+	life := s.life
+	s.mu.Unlock()
+	s.warming.Add(1)
+	go func() {
+		defer s.warming.Done()
+		ctx := metadata.Background(life)
+		titles := []Item{}
+		for _, r := range rows {
+			titles = append(titles, r.Items...)
+		}
+		if reqs, err := s.store.ListRequests(ctx); err == nil {
+			for _, r := range reqs {
+				titles = append(titles, Item{Type: r.MediaType, TMDBID: r.TMDBID, Title: r.Title})
+			}
+		}
+		seen := map[string]bool{}
+		var todo []Item
+		for _, it := range titles {
+			key := fmt.Sprintf("%s:%d", it.Type, it.TMDBID)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			if _, ok := s.details.get(key); !ok {
+				todo = append(todo, it)
+			}
+		}
+		sem := make(chan struct{}, 4)
+		var wg sync.WaitGroup
+		for _, it := range todo {
+			if ctx.Err() != nil {
+				break
+			}
+			wg.Add(1)
+			sem <- struct{}{}
+			go func(it Item) {
+				defer wg.Done()
+				defer func() { <-sem }()
+				if _, err := s.detailBase(ctx, it.Type, it.TMDBID); err != nil && ctx.Err() == nil {
+					slog.Debug("discover: warming a title", "title", it.Title, "err", err)
+				}
+			}(it)
+		}
+		wg.Wait()
+		// Then the films of the anime series near the head of each row (what is opened
+		// most), one series at a time: AniList is paced, and the page that is open goes first.
+		for _, r := range rows {
+			for i, it := range r.Items {
+				if i >= warmFilmsPerRow || ctx.Err() != nil {
+					break
+				}
+				if it.Type != "tv" {
+					continue
+				}
+				if det, err := s.Detail(ctx, "tv", it.TMDBID); err == nil && det.IsAnime {
+					_, _ = s.story(ctx, det)
+				}
+			}
+		}
+	}()
+}
+
+// warmFilmsPerRow: how many titles of each front-page row have their films read ahead.
+const warmFilmsPerRow = 10
 
 func (s *Service) buildRows(ctx context.Context) ([]Row, error) {
 	today := time.Now().UTC()
@@ -689,10 +824,34 @@ func (s *Service) buildRows(ctx context.Context) ([]Row, error) {
 		{"movies-upcoming", "Upcoming movies", "/movie/upcoming", "movie", url.Values{"region": {"US"}}},
 		{"tv-popular", "Popular series", "/tv/popular", "tv", nil},
 	}
+	// The genre names first (every row's items are named by them), then all rows at once.
+	var wg sync.WaitGroup
+	for _, kind := range []string{"tv", "movie"} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.genreNames(ctx, kind)
+		}()
+	}
+	wg.Wait()
+	type listed struct {
+		items []Item
+		err   error
+	}
+	got := make([]listed, len(specs))
+	for i, sp := range specs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			items, err := s.list(ctx, sp.path, sp.q, sp.kind, 20)
+			got[i] = listed{items, err}
+		}()
+	}
+	wg.Wait()
 	var rows []Row
 	var firstErr error
-	for _, sp := range specs {
-		items, err := s.list(ctx, sp.path, sp.q, sp.kind, 20)
+	for i, sp := range specs {
+		items, err := got[i].items, got[i].err
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err
@@ -792,6 +951,7 @@ type tmdbDetail struct {
 			} `json:"release_dates"`
 		} `json:"results"`
 	} `json:"release_dates"`
+	EpisodeGroups *tmdbGroupList `json:"episode_groups"` // tv: asked with the details, not apart
 }
 
 type tmdbArt struct {
@@ -836,11 +996,24 @@ func (s *Service) Detail(ctx context.Context, kind string, tmdbID int) (*Detail,
 	if kind != "tv" && kind != "movie" {
 		return nil, errors.New("type must be tv or movie")
 	}
+	base, err := s.detailBase(ctx, kind, tmdbID)
+	if err != nil {
+		return nil, err
+	}
+	// Local state (library, requests) is fresh on every call; the TMDB part is the cached copy.
+	return s.withLocalState(ctx, kind, tmdbID, base), nil
+}
+
+// detailBase is a title's TMDB facts, kept for detailsLife (shared: never changed).
+func (s *Service) detailBase(ctx context.Context, kind string, tmdbID int) (*Detail, error) {
+	if kind != "tv" && kind != "movie" {
+		return nil, errors.New("type must be tv or movie")
+	}
 	key := fmt.Sprintf("%s:%d", kind, tmdbID)
 	base, ok := s.details.get(key)
 	if !ok {
 		var d tmdbDetail
-		extra := "external_ids,images,content_ratings"
+		extra := "external_ids,images,content_ratings,episode_groups"
 		if kind == "movie" {
 			extra = "external_ids,images,release_dates"
 		}
@@ -895,7 +1068,7 @@ func (s *Service) Detail(ctx context.Context, kind string, tmdbID int) (*Detail,
 					regularEps += sn.Episodes
 				}
 			}
-			if seasons, eps, ok := s.groupedSeasons(ctx, tmdbID, regular, regularEps); ok {
+			if seasons, eps, ok := s.groupedSeasons(ctx, tmdbID, d.EpisodeGroups, regular, regularEps); ok {
 				base.Seasons, base.groupEpisodes, base.SeasonLayout = seasons, eps, "episodeGroup"
 				base.SeasonCount = 0
 				for _, sn := range seasons {
@@ -910,7 +1083,12 @@ func (s *Service) Detail(ctx context.Context, kind string, tmdbID int) (*Detail,
 		}
 		s.details.put(key, base)
 	}
-	// Local state (library, requests) is fresh on every call; the TMDB part is the cached copy.
+	return base, nil
+}
+
+// withLocalState is a copy of a title's TMDB facts with the library's and the requests'
+// state as it is now.
+func (s *Service) withLocalState(ctx context.Context, kind string, tmdbID int, base *Detail) *Detail {
 	det := *base
 	items := []Item{det.Item}
 	s.annotate(ctx, items)
@@ -942,7 +1120,7 @@ func (s *Service) Detail(ctx context.Context, kind string, tmdbID int) (*Detail,
 			det.Seasons[i].Requested = len(det.Request.Seasons) == 0 || contains(det.Request.Seasons, det.Seasons[i].Number)
 		}
 	}
-	return &det, nil
+	return &det
 }
 
 // ---- requests ----
@@ -1215,15 +1393,24 @@ func (s *Service) Requests(ctx context.Context) ([]Item, error) {
 	if err != nil {
 		return nil, err
 	}
-	items := make([]Item, 0, len(all))
-	for _, r := range all {
-		it := Item{TMDBID: r.TMDBID, Type: r.MediaType, Title: r.Title, Year: r.Year, Poster: r.PosterPath, RequestStatus: r.Status, Download: s.Download(r.ID)}
-		// "Anime" under the title, as on every other row (the detail is cached).
-		if det, err := s.Detail(ctx, r.MediaType, r.TMDBID); err == nil {
-			it.IsAnime = det.IsAnime
-		}
-		items = append(items, it)
+	items := make([]Item, len(all))
+	// "Anime" under the title, as on every other row: from each title's TMDB facts (kept),
+	// read side by side when they are not.
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 6)
+	for i, r := range all {
+		items[i] = Item{TMDBID: r.TMDBID, Type: r.MediaType, Title: r.Title, Year: r.Year, Poster: r.PosterPath, RequestStatus: r.Status, Download: s.Download(r.ID)}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			if det, err := s.detailBase(ctx, r.MediaType, r.TMDBID); err == nil {
+				items[i].IsAnime = det.IsAnime
+			}
+		}()
 	}
+	wg.Wait()
 	s.annotate(ctx, items)
 	return items, nil
 }

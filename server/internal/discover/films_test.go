@@ -966,11 +966,32 @@ func TestAniListAwayIsNotAskedAtEveryLook(t *testing.T) {
 	if w.reads != 1 {
 		t.Fatalf("AniList asked %d times in a row while away, want 1", w.reads)
 	}
-	w.s.storyMu.Lock()
+	w.s.storyFailMu.Lock()
 	w.s.storyFailed[100] = time.Now().Add(-storyRetryAfter - time.Second)
-	w.s.storyMu.Unlock()
+	w.s.storyFailMu.Unlock()
 	w.failGraph = false
 	if fs := w.films(); len(fs) != 4 {
 		t.Fatalf("%d films once AniList is back, want 4", len(fs))
+	}
+}
+
+// The pass that brings requested films is work nobody waits for: its AniList reads give
+// way to a page's.
+func TestRequestedFilmsArePassedBehindThePages(t *testing.T) {
+	ctx := context.Background()
+	w := newFilmWorld(t)
+	if _, err := w.s.RequestWithFilms(ctx, 100, w.admin, nil, []int{dreamingGirl}); err != nil {
+		t.Fatal(err)
+	}
+	var lanes []bool
+	inner := w.s.storyGraph
+	w.s.storyGraph = func(ctx context.Context, anilistID int, title string, year int) (*metadata.StoryGraph, error) {
+		lanes = append(lanes, metadata.InBackground(ctx))
+		return inner(ctx, anilistID, title, year)
+	}
+	w.aDayLater()
+	w.s.AcquireStoryFilms(ctx)
+	if len(lanes) != 1 || !lanes[0] {
+		t.Fatalf("reads in the pass: %v, want one, in the background", lanes)
 	}
 }
