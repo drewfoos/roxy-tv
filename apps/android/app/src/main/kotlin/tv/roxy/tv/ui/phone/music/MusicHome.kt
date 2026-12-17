@@ -1,5 +1,6 @@
 package tv.roxy.tv.ui.phone.music
 
+import tv.roxy.tv.music.PlayedFrom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -225,6 +226,13 @@ private fun MusicHomeRows(
     val addedSongs = d.home.recentlyAdded.mapNotNull { it.track }
     val most = d.home.mostPlayed.take(MOST_PLAYED)
     val menus = LocalMenus.current
+    // Anything on Home held down opens its menu (play next, add to queue, …): a song's own, or an album's, an artist's or a playlist's,
+    // whose songs are read from the server only when an entry is chosen.
+    val reads = RoxyApp.get(androidx.compose.ui.platform.LocalContext.current).api.music
+    fun holdSong(t: MusicTrack): (() -> Unit)? = menus?.let { m -> { m.sheet.show(m.song(t)) } }
+    fun holdAlbum(a: MusicAlbum): (() -> Unit)? = menus?.let { m -> { m.sheet.show(m.songsOf(a.title, a.artist, PlayedFrom.album(a.id), play = true) { reads.album(a.id).tracks }) } }
+    fun holdArtist(a: MusicArtist): (() -> Unit)? = menus?.let { m -> { m.sheet.show(m.songsOf(a.name, null, PlayedFrom.artist(a.id), play = true) { reads.artist(a.id).tracks }) } }
+    fun holdPlaylist(p: MusicPlaylist): (() -> Unit)? = menus?.let { m -> { m.sheet.show(m.songsOf(p.name, null, PlayedFrom.playlist(p.id), play = true) { reads.playlist(p.id).tracks }) } }
     // A section's head has an arrow to the whole of what its row shows a little of, where there is a way there.
     val go = LocalMusicGoTo.current
     fun all(place: MusicPlace): (() -> Unit)? = go?.let { { it(place) } }
@@ -258,27 +266,27 @@ private fun MusicHomeRows(
                     val album = e.album
                     val track = e.track
                     // (A lone song among albums is a card of their size: a smaller one beside them read as a mistake.)
-                    if (album != null) AlbumTile(album, AlbumCardWidth, onOpenAlbum)
-                    else if (track != null) SquareTile(track.title, track.artist, AlbumCardWidth, modifier = Modifier.testTag("added-song"), onClick = { play(addedSongs, addedSongs.indexOf(track)) }) { Cover(track.art, track.title, it) }
+                    if (album != null) AlbumTile(album, AlbumCardWidth, onOpenAlbum, holdAlbum(album))
+                    else if (track != null) SquareTile(track.title, track.artist, AlbumCardWidth, modifier = Modifier.testTag("added-song"), onClick = { play(addedSongs, addedSongs.indexOf(track)) }, onHold = holdSong(track)) { Cover(track.art, track.title, it) }
                 }
             }
         }
         if ("explore" !in hidden && d.explore.isNotEmpty()) item(key = "explore") {
             CardRow("Explore your albums", Icons.Outlined.Album, onSeeAll = all(MusicPlace.Albums), keys = d.explore.map { it.id }) {
-                items(d.explore, key = { it.id }) { AlbumTile(it, AlbumCardWidth, onOpenAlbum) }
+                items(d.explore, key = { it.id }) { AlbumTile(it, AlbumCardWidth, onOpenAlbum, holdAlbum(it)) }
             }
         }
         if ("artists" !in hidden && d.topArtists.isNotEmpty()) item(key = "artists") {
             CardRow("Top artists", Icons.Outlined.Person, onSeeAll = all(MusicPlace.Artists), keys = d.topArtists.map { it.id }) {
                 items(d.topArtists, key = { it.id }) { a ->
-                    SquareTile(a.name, plural(a.trackCount, "song"), ArtistCardWidth, round = true, onClick = { onOpenArtist(a) }) { Cover(a.art, a.name, it, shape = CircleShape) }
+                    SquareTile(a.name, plural(a.trackCount, "song"), ArtistCardWidth, round = true, onClick = { onOpenArtist(a) }, onHold = holdArtist(a)) { Cover(a.art, a.name, it, shape = CircleShape) }
                 }
             }
         }
         if ("playlists" !in hidden && d.playlists.isNotEmpty()) item(key = "playlists") {
             CardRow("Your playlists", Icons.AutoMirrored.Outlined.QueueMusic, onSeeAll = all(MusicPlace.Playlists), keys = d.playlists.map { it.id }) {
                 items(d.playlists, key = { it.id }) { p ->
-                    SquareTile(p.name, plural(p.trackCount, "song"), AlbumCardWidth, onClick = { onOpenPlaylist(p) }) { Collage(p.art, p.name, it) }
+                    SquareTile(p.name, plural(p.trackCount, "song"), AlbumCardWidth, onClick = { onOpenPlaylist(p) }, onHold = holdPlaylist(p)) { Collage(p.art, p.name, it) }
                 }
             }
         }
@@ -405,7 +413,7 @@ internal fun SongCard(track: MusicTrack, mark: String? = null, playing: Boolean 
 }
 
 @Composable
-private fun AlbumTile(a: MusicAlbum, width: Dp, onOpen: (MusicAlbum) -> Unit) = SquareTile(a.title, a.artist, width, onClick = { onOpen(a) }) { Cover(a.art, a.title, it) }
+private fun AlbumTile(a: MusicAlbum, width: Dp, onOpen: (MusicAlbum) -> Unit, onHold: (() -> Unit)? = null) = SquareTile(a.title, a.artist, width, onClick = { onOpen(a) }, onHold = onHold) { Cover(a.art, a.title, it) }
 
 /** Home before it is read: the header's place is taken already; then three rows of small cards. */
 @Composable
