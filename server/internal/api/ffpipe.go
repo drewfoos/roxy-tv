@@ -45,7 +45,9 @@ func (s *Server) pipeAgain(w http.ResponseWriter, r *http.Request, what string, 
 func (s *Server) pipe(w http.ResponseWriter, r *http.Request, what string, args []string, begun bool, attrs []any) (sent int64, failed bool) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	cmd := ffmpeg.Command(ctx, s.ff.FFmpeg, args...)
+	// Every input with what it may be opened through and read as, whoever made the command
+	// (its callers do it too: applied twice it is the same).
+	cmd := ffmpeg.Command(ctx, s.ff.FFmpeg, ffmpeg.LocalInputs(args)...)
 	cmd.WaitDelay = ffmpegWaitDelay
 	stderr := &tailBuffer{max: 64 << 10} // only the end is logged; a chatty ffmpeg cannot grow it
 	cmd.Stderr = stderr

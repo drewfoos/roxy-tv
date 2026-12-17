@@ -3,9 +3,12 @@ package library
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -157,5 +160,75 @@ func TestAFilmReplacedByAFakeLeavesTheLibraryOnImport(t *testing.T) {
 	}
 	if left, _ := st.GetItem(ctx, item.ID); left != nil {
 		t.Fatalf("the film stayed: %+v", left)
+	}
+}
+
+// A pipe named as a subtitle beside a film, or as a folder's .ignore, does not hold the
+// scan (both were opened by their names, which waits on a pipe for good): the film is
+// added without it.
+func TestPipesBesideTheMediaDoNotHoldTheScan(t *testing.T) {
+	ctx := context.Background()
+	l, st, lib, root, _ := fakeProbeLib(t)
+	film := filepath.Join(root, "Film (2001)", "Film (2001).mkv")
+	if err := os.MkdirAll(filepath.Dir(film), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(film, []byte("\x1a\x45\xdf\xa3 a film"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeProbe(t, film, fakeStream{"video", "h264", ""})
+	for _, p := range []string{filepath.Join(filepath.Dir(film), "Film (2001).en.srt"), filepath.Join(filepath.Dir(film), ".ignore")} {
+		if err := syscall.Mkfifo(p, 0o644); err != nil {
+			t.Skip("no named pipes here:", err)
+		}
+	}
+	done := make(chan error, 1)
+	go func() { done <- l.Scan(ctx, lib) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the scan was held by a pipe beside the media")
+	}
+	src := sourceFor(t, st, film)
+	for _, s := range src.Streams {
+		if s.ExternalPath != "" {
+			t.Errorf("a pipe was taken for a subtitle: %+v", s)
+		}
+	}
+}
+
+// A file of more text subtitle tracks than any release carries is not read whole once a
+// track on import: maxSniffed of them are extracted, the rest when they are asked for.
+func TestManySubtitleTracksAreNotEachReadOnImport(t *testing.T) {
+	ctx := context.Background()
+	l, _, lib, root, cfg := fakeProbeLib(t)
+	film := filepath.Join(root, "Many (2001)", "Many (2001).mkv")
+	if err := os.MkdirAll(filepath.Dir(film), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(film, []byte("\x1a\x45\xdf\xa3 many tracks"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	streams := []fakeStream{{"video", "h264", ""}}
+	for n := 1; n <= maxSniffed+20; n++ {
+		streams = append(streams, fakeStream{"subtitle", "subrip", "eng"})
+		os.WriteFile(film+".s"+strconv.Itoa(n), []byte("1\n00:00:01,000 --> 00:00:02,000\nhello there\n"), 0o644)
+	}
+	writeProbe(t, film, streams...)
+	if err := l.AddFile(ctx, lib, film); err != nil {
+		t.Fatal(err)
+	}
+	var made int
+	filepath.WalkDir(cfg.SubtitlesDir(), func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			made++
+		}
+		return nil
+	})
+	if made != maxSniffed {
+		t.Errorf("%d tracks extracted on import, want %d", made, maxSniffed)
 	}
 }

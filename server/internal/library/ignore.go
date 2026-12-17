@@ -1,11 +1,15 @@
 package library
 
 import (
-	"os"
+	"errors"
+	"io/fs"
+	"log/slog"
 	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/roxy-media/roxy/server/internal/safefs"
 )
 
 // .ignore / .roxyignore files with patterns, read the way Jellyfin reads them (gitignore
@@ -31,11 +35,19 @@ type ignoreRules struct {
 	rules []ignoreRule
 }
 
+// maxIgnore is the most an .ignore may hold.
+const maxIgnore = 1 << 20
+
 // readIgnore reads dir's .ignore or .roxyignore; nil when it has none.
 func readIgnore(dir string) *ignoreRules {
 	for _, m := range IgnoreMarkers {
-		b, err := os.ReadFile(filepath.Join(dir, m))
+		// A regular file of a sane size only: a pipe named .ignore held the scan for good,
+		// and the rules are a few lines.
+		b, err := safefs.ReadRegular(filepath.Join(dir, m), maxIgnore)
 		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				slog.Warn("library: an .ignore that cannot be read is left out", "folder", dir, "err", err)
+			}
 			continue
 		}
 		r := &ignoreRules{}

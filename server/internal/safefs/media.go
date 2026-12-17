@@ -208,6 +208,31 @@ func underAny(real string, roots []string) bool {
 	return false
 }
 
+// ReadBeside is NoEscape for a small file read whole (an .nfo), made of the file that was
+// opened: a regular file (a pipe in its place is refused, not waited on), no larger than
+// max, whose real place is the place it was found at or inside a media folder. A name
+// checked and then opened again could be another file by then.
+func ReadBeside(path string, max int64) ([]byte, error) {
+	if err := NoEscape(path); err != nil {
+		return nil, err
+	}
+	f, fi, err := OpenRegular(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if at, ok := openedPath(f); ok {
+		mu.RLock()
+		roots := append([]string(nil), mediaDirs...)
+		mu.RUnlock()
+		abs, err := filepath.Abs(path)
+		if err != nil || (filepath.Clean(at) != filepath.Clean(abs) && !underAny(at, roots)) {
+			return nil, fmt.Errorf("%w: %s", ErrEscapes, path)
+		}
+	}
+	return readAll(f, fi, max)
+}
+
 // NoEscape allows a path that involves no symlink at all (the scanner found it by walking
 // a media folder, so it is inside one by construction) and otherwise requires the real
 // path to be inside a media folder. Used where a path is read on the strength of having

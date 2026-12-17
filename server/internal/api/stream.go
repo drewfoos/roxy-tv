@@ -324,14 +324,17 @@ func (s *Server) getSubtitle(w http.ResponseWriter, r *http.Request) {
 		mime = "subrip" // served converted (see probe.ConvertedToSRT)
 	}
 	sidecarCache := probe.SidecarCachePath(s.cfg.SubtitlesDir(), src.ID, *st)
+	var f *os.File // the sidecar, opened and then checked
 	if st.ExternalPath != "" && sidecarCache == "" {
 		// A sidecar next to the media: must really be inside a media folder (a symlink to
-		// /config/roxy.db is refused).
-		p, ok := mediaFile(w, st.ExternalPath)
-		if !ok {
+		// /config/roxy.db is refused), checked of the file that was opened and is sent (a
+		// name checked and then opened again could be another file by then, or a pipe
+		// that never answers).
+		var ok bool
+		if f, ok = openMediaFile(w, st.ExternalPath); !ok {
 			return
 		}
-		path = p
+		defer f.Close()
 	} else {
 		ext := map[string]string{"ass": ".ass", "ssa": ".ass", "subrip": ".srt", "srt": ".srt", "webvtt": ".vtt", "vtt": ".vtt"}[st.Codec]
 		if probe.ConvertedToSRT(st.Codec) {
@@ -371,12 +374,15 @@ func (s *Server) getSubtitle(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		writeError(w, 404, "subtitle file missing")
-		return
+	if f == nil {
+		// The server's own copy, in its own cache.
+		var err error
+		if f, err = os.Open(path); err != nil {
+			writeError(w, 404, "subtitle file missing")
+			return
+		}
+		defer f.Close()
 	}
-	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil || fi.IsDir() {
 		writeError(w, 404, "subtitle file missing")

@@ -64,6 +64,9 @@ type FFmpeg struct {
 	Version string
 }
 
+// versionLimit is how long "ffmpeg -version" may take at start.
+var versionLimit = 30 * time.Second
+
 // New resolves the binaries: explicit paths, then PATH, then well-known install dirs.
 func New(ffmpegPath, ffprobePath string) (*FFmpeg, error) {
 	ff := &FFmpeg{}
@@ -74,7 +77,12 @@ func New(ffmpegPath, ffprobePath string) (*FFmpeg, error) {
 	if ff.FFprobe, err = resolve(ffprobePath, "ffprobe"); err != nil {
 		return nil, err
 	}
-	out, err := exec.Command(ff.FFmpeg, "-version").Output()
+	// Asked of the program itself, no file of anybody's: outside the fence (it is not set
+	// up yet), but with ffmpeg's own environment (the server's keys are not handed to it)
+	// and a time to answer in.
+	ctx, cancel := context.WithTimeout(context.Background(), versionLimit)
+	defer cancel()
+	out, err := CommandUnfenced(ctx, ff.FFmpeg, "-version").Output()
 	if err != nil {
 		return nil, fmt.Errorf("running %s -version: %w", ff.FFmpeg, err)
 	}
@@ -155,17 +163,24 @@ const MediaFormats = "matroska,mov,avi,mpegts,mpeg,mpegvideo,m4v,h264,hevc,asf,a
 // pictures ffmpeg draws itself).
 func LocalInputs(args []string) []string {
 	out := make([]string, 0, len(args)+8)
-	named := false // since the last input: the caller named what the next one is
-	for _, a := range args {
+	named := false  // since the last input: the caller named what the next one is
+	opened := false // since the last input: how it may be opened is said (LocalInputs again)
+	for i, a := range args {
 		switch a {
 		case "-format_whitelist", "-f":
 			named = true
+		case "-protocol_whitelist":
+			// Said by LocalInputs before (it is safe to apply twice): kept as it is. Said by
+			// anybody else, it is replaced at the input by the local list.
+			opened = i+1 < len(args) && args[i+1] == localProtocols
 		case "-i":
-			out = append(out, "-protocol_whitelist", localProtocols)
+			if !opened {
+				out = append(out, "-protocol_whitelist", localProtocols)
+			}
 			if !named {
 				out = append(out, "-format_whitelist", MediaFormats)
 			}
-			named = false
+			named, opened = false, false
 		}
 		out = append(out, a)
 	}

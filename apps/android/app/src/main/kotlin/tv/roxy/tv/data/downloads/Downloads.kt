@@ -675,14 +675,24 @@ class Downloads(
     /** One sidecar, written under another name first so a stopped write is never taken for the file. */
     private fun fetchSidecar(api: RoxyApi, url: String, target: File): SidecarFetch = try {
         api.http.newCall(okhttp3.Request.Builder().url(url).get().build()).execute().use { resp ->
-            val bytes = if (resp.isSuccessful) resp.body.bytes() else ByteArray(0)
-            val result = sidecarAnswer(resp.code, bytes.size)
+            if (!resp.isSuccessful) {
+                Timber.d("sidecar %s: HTTP %d", target.name, resp.code)
+                return@use sidecarAnswer(resp.code, 0)
+            }
+            // Written as it comes and no more than maxSidecarBytes: a subtitle file is the
+            // library's, of any size, and one read whole into memory could end the app.
+            target.parentFile?.mkdirs()
+            val tmp = File(target.parentFile, "sidecar.tmp")
+            val written = resp.body.byteStream().use { copyAtMost(it, tmp, maxSidecarBytes) }
+            if (written > maxSidecarBytes) {
+                tmp.delete()
+                Timber.w("sidecar %s: larger than %d bytes, not kept", target.name, maxSidecarBytes)
+                return@use SidecarFetch.Gone
+            }
+            val result = sidecarAnswer(resp.code, written.toInt())
             if (result == SidecarFetch.Saved) {
-                target.parentFile?.mkdirs()
-                val tmp = File(target.parentFile, "sidecar.tmp")
-                tmp.writeBytes(bytes)
                 if (!tmp.renameTo(target)) { tmp.delete(); throw java.io.IOException("could not move ${target.name} into place") }
-            } else Timber.d("sidecar %s: HTTP %d", target.name, resp.code)
+            } else tmp.delete()
             result
         }
     } catch (t: Exception) {
