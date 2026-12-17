@@ -456,3 +456,29 @@ func TestNeedsRead(t *testing.T) {
 		}
 	}
 }
+
+// The page waits for the casts it shows first; the other languages' people are looked
+// up as work nobody waits for, behind every page's own TMDB calls (hundreds of them for a
+// long-running anime once held Discover's title pages for 10-35 s).
+func TestOtherLanguagesAreLookedUpBehindThePages(t *testing.T) {
+	ctx := context.Background()
+	v := newVoiceServer(t)
+	lanes := map[string]bool{}
+	inner := v.voice.person
+	v.voice.person = func(ctx context.Context, name string) (int, error) {
+		v.mu.Lock()
+		lanes[name] = metadata.InBackground(ctx)
+		v.mu.Unlock()
+		return inner(ctx, name)
+	}
+	ask := castAsk{tmdbID: 1, title: "Bunny Girl", audio: []string{"jpn", "eng"}}
+	v.casts(ctx, ask)
+	v.settle(ask)
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	for name, want := range map[string]bool{"Stephen Fu": false, "Erica Mendez": false, "Eins": true, "Un": true} {
+		if bg, asked := lanes[name]; !asked || bg != want {
+			t.Errorf("%s: asked %v, in the background %v; want in the background %v", name, asked, bg, want)
+		}
+	}
+}

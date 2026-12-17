@@ -3,7 +3,9 @@ package metadata
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"sort"
@@ -27,9 +29,16 @@ const anilistEndpoint = "https://graphql.anilist.co"
 
 // anilistLimiter is shared by every AniList client in the process (matching, Identify
 // search, profile avatars): AniList allows 90 requests a minute, 30 when it runs
-// degraded, and also limits bursts. One request every 2 s with a burst of 3 stays
-// under the degraded limit; a 429 pauses it for the Retry-After.
-var anilistLimiter = newLimiter(3, 6*time.Second)
+// degraded, and also limits bursts. It starts at the degraded 30 (a burst of 3, then
+// one every 2 s) and follows the X-RateLimit-Limit each answer carries, so it speeds up
+// by itself when AniList does; a 429 pauses it for the Retry-After. Background work
+// (library matching, profile avatars, warming) gets a third of it and leaves the last
+// token to the page someone is looking at.
+var anilistLimiter = func() *limiter {
+	l := newLimiter(3, 6*time.Second).withBehind(1, 6*time.Second, 1)
+	l.followsLimit = true
+	return l
+}()
 
 func NewAniList() *AniList {
 	return &AniList{
@@ -41,7 +50,9 @@ func NewAniList() *AniList {
 
 func (a *AniList) Name() string { return "anilist" }
 
-const anilistMediaFields = `
+// anilistOwnFields: an entry's own facts; anilistMediaFields adds its relations, each
+// related entry in brief.
+const anilistOwnFields = `
 	id idMal
 	title { romaji english native }
 	synonyms
@@ -58,7 +69,9 @@ const anilistMediaFields = `
 	episodes
 	duration
 	studios(isMain: true) { nodes { name } }
-	streamingEpisodes { title thumbnail }
+	streamingEpisodes { title thumbnail }`
+
+const anilistMediaFields = anilistOwnFields + `
 	relations { edges { relationType node { id idMal type format episodes title { romaji english } startDate { year month day } coverImage { extraLarge } } } }`
 
 const anilistSearchQuery = `query ($search: String, $format: [MediaFormat]) {
@@ -72,6 +85,88 @@ const anilistByIDQuery = `query ($id: Int) {
   Media(id: $id, type: ANIME) {` + anilistMediaFields + `
   }
 }`
+
+// anilistAroundQuery is anilistByIDQuery that also brings every related entry in full
+// (with its own relations in brief), so a walk along a series reads two steps a query:
+// AniList allows 30 queries a minute while it runs degraded, and a long series' films
+// took 20-40 s one entry at a time. A related entry here is what a query by its own id
+// answers (compared on AniList: only the order of its tags differed, and nothing here
+// reads them in order).
+const anilistAroundQuery = `query ($id: Int) {
+  Media(id: $id, type: ANIME) {` + anilistOwnFields + `
+	relations { edges { relationType node { type ` + anilistMediaFields + ` } } }
+  }
+}`
+
+// mediaAround is an entry by id, from known when it was read already (on its own or as
+// another's relation); otherwise it is asked for with its relations in full, and every
+// ANIME entry in the answer is added to known. Nil without error: AniList has no such
+// anime. Should AniList refuse the larger query, the entry alone is asked for.
+func (a *AniList) mediaAround(ctx context.Context, id int, known map[int]*anilistMedia) (*anilistMedia, error) {
+	if m, ok := known[id]; ok {
+		return m, nil
+	}
+	body, _ := json.Marshal(map[string]any{"query": anilistAroundQuery, "variables": map[string]any{"id": id}})
+	alone := func(why string) (*anilistMedia, error) {
+		slog.Debug("anilist: the larger query was refused; asking for the entry alone", "id", id, "why", why)
+		resp, err := a.query(ctx, anilistByIDQuery, map[string]any{"id": id})
+		if err != nil {
+			return nil, err
+		}
+		if resp.Data.Media != nil {
+			known[id] = resp.Data.Media
+		}
+		return resp.Data.Media, nil
+	}
+	var raw json.RawMessage
+	err := getJSON(ctx, a.client, a.lim, http.MethodPost, a.endpoint, map[string]string{"Content-Type": "application/json"}, body, &raw)
+	var refused *httpError
+	switch {
+	case err == nil:
+	case isNotFound(err):
+		return nil, nil // AniList answers 404 for an unknown Media id
+	case errors.As(err, &refused) && refused.Status >= 400 && refused.Status < 500 && refused.Status != http.StatusTooManyRequests:
+		return alone(err.Error()) // the query itself (too large for AniList, say), not the entry
+	default:
+		return nil, err
+	}
+	var resp anilistResponse
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, err
+	}
+	if len(resp.Errors) > 0 {
+		if resp.Errors[0].Status == 404 {
+			return nil, nil
+		}
+		return alone(resp.Errors[0].Message)
+	}
+	m := resp.Data.Media
+	if m == nil {
+		return nil, nil
+	}
+	known[id] = m
+	var around struct {
+		Data struct {
+			Media *struct {
+				Relations struct {
+					Edges []struct {
+						Node *anilistMedia `json:"node"`
+					} `json:"edges"`
+				} `json:"relations"`
+			} `json:"Media"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(raw, &around) == nil && around.Data.Media != nil && len(around.Data.Media.Relations.Edges) == len(m.Relations.Edges) {
+		for i, e := range around.Data.Media.Relations.Edges {
+			if n := e.Node; n != nil && n.ID != 0 && m.Relations.Edges[i].Node.Type == "ANIME" {
+				if _, ok := known[n.ID]; !ok {
+					known[n.ID] = n
+				}
+			}
+		}
+	}
+	return m, nil
+}
 
 // ---- wire types ----
 
@@ -366,7 +461,7 @@ func (a *AniList) Match(ctx context.Context, item *model.Item, hints Hints) (*Re
 // entries 1..n. Each hop is one by-id query (relations are only one level deep).
 // Related entries (movies, OVAs, side stories) of every hop are merged, de-duplicated.
 func (a *AniList) followChain(ctx context.Context, start *anilistMedia) (*Result, error) {
-	w, err := a.walkChain(ctx, start)
+	w, err := a.walkChain(ctx, start, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -424,11 +519,17 @@ type chainWalk struct {
 	paths []StoryPath
 	// through: films a season leads to only through specials (StoryGraph fills it).
 	through []throughFilm
+	// known: every entry read in full on the way (see mediaAround).
+	known map[int]*anilistMedia
 }
 
 // walkChain walks PREQUEL edges back to the first TV entry, then SEQUEL edges forward.
-func (a *AniList) walkChain(ctx context.Context, start *anilistMedia) (*chainWalk, error) {
+func (a *AniList) walkChain(ctx context.Context, start *anilistMedia, known map[int]*anilistMedia) (*chainWalk, error) {
 	const maxHops = 12
+	if known == nil {
+		known = map[int]*anilistMedia{}
+	}
+	known[start.ID] = start
 	var paths []StoryPath
 	addPath := func(after, before int, films []int) {
 		for _, p := range paths {
@@ -438,13 +539,7 @@ func (a *AniList) walkChain(ctx context.Context, start *anilistMedia) (*chainWal
 		}
 		paths = append(paths, StoryPath{After: after, Before: before, Films: films})
 	}
-	fetch := func(id int) (*anilistMedia, error) {
-		resp, err := a.query(ctx, anilistByIDQuery, map[string]any{"id": id})
-		if err != nil {
-			return nil, err
-		}
-		return resp.Data.Media, nil
-	}
+	fetch := func(id int) (*anilistMedia, error) { return a.mediaAround(ctx, id, known) }
 	next := func(m *anilistMedia, relType string) int {
 		for _, e := range m.Relations.Edges {
 			if e.RelationType == relType && e.Node.Type == "ANIME" && isSeasonFormat(e.Node.Format) {
@@ -555,7 +650,7 @@ func (a *AniList) walkChain(ctx context.Context, start *anilistMedia) (*chainWal
 		chain = append(chain, m)
 		cur = m
 	}
-	return &chainWalk{chain: chain, seen: seen, films: storyFilms, paths: paths}, nil
+	return &chainWalk{chain: chain, seen: seen, films: storyFilms, paths: paths, known: known}, nil
 }
 
 // chainSeasons numbers the chain's entries as seasons 1..n.

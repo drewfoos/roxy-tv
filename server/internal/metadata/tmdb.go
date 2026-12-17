@@ -38,7 +38,10 @@ func NewTMDB(key string) *TMDB {
 		base:   tmdbBase,
 		images: tmdbImageBase,
 		client: &http.Client{Timeout: 20 * time.Second},
-		lim:    newLimiter(35, 10*time.Second),
+		// TMDB allows "somewhere in the 40 requests per second range" (its rate-limiting
+		// page; the old 40 per 10 s ended in 2019): half of that, Background work at most
+		// 5 a second and never into the last 10.
+		lim: newLimiter(20, time.Second).withBehind(5, time.Second, 10),
 	}
 }
 
@@ -47,6 +50,14 @@ func NewTMDBAt(key, base string) *TMDB {
 	t := NewTMDB(key)
 	t.base = strings.TrimRight(base, "/")
 	t.lim = newLimiter(1000, time.Second)
+	return t
+}
+
+// NewTMDBThrough is NewTMDBAt with every request made through rt (a test that watches
+// them: which lane each call went in is on its request's context).
+func NewTMDBThrough(key, base string, rt http.RoundTripper) *TMDB {
+	t := NewTMDBAt(key, base)
+	t.client = &http.Client{Timeout: 20 * time.Second, Transport: rt}
 	return t
 }
 

@@ -88,9 +88,10 @@ func TestStoryGraphFollowsSpecialsToTheFilm(t *testing.T) {
 	if len(got) != len(want) || got[movie] != want[movie] || got[own] != want[own] {
 		t.Errorf("films %v, want %v", got, want)
 	}
-	// Read: the two seasons, the film season 2 names (the chain walk looks past it for
-	// a third season) and one special. The side story OVA is not followed.
-	if *calls != 4 {
-		t.Errorf("%d queries, want 4", *calls)
+	// Read: season 1 (season 2 comes with it in full), the film season 2 names (the chain
+	// walk looks past it for a third season) and one special. The side story OVA is not
+	// followed. (Four before the related entries came with each answer.)
+	if *calls != 3 {
+		t.Errorf("%d queries, want 3", *calls)
 	}
 }

@@ -25,10 +25,66 @@ type limiter struct {
 	// until holds every caller back after the server said "slow down" (a 429 with
 	// Retry-After), so the other requests sharing the limiter do not hit it too.
 	until time.Time
+	// behind paces the work nobody is waiting for (a context marked Background), which
+	// takes a token here only while more than reserve are left: a page's call is never
+	// queued behind a library refresh or a few hundred cast lookups (Discover's title
+	// pages once waited 10-35 s that way). Nil: Background work goes as everyone else.
+	behind  *limiter
+	reserve float64
+	// followsLimit: the server says its limit a minute in X-RateLimit-Limit (AniList:
+	// 90, 30 while it runs degraded) and the rate follows it (see follow).
+	followsLimit bool
 }
 
 func newLimiter(burst int, per time.Duration) *limiter {
 	return &limiter{tokens: float64(burst), burst: float64(burst), rate: float64(burst) / per.Seconds(), last: time.Now()}
+}
+
+// withBehind gives Background work a lane of its own: at most n per period, and only
+// while more than reserve tokens are left for the calls someone waits for.
+func (l *limiter) withBehind(n int, per time.Duration, reserve int) *limiter {
+	l.behind = newLimiter(n, per)
+	l.reserve = min(float64(reserve), l.burst-1)
+	return l
+}
+
+type backgroundKey struct{}
+
+// Background marks work nobody is waiting for (a library refresh, warming a cache,
+// looking up the people of casts a page does not show yet): its calls to TMDB and
+// AniList give way to the ones a page is waiting for.
+func Background(ctx context.Context) context.Context {
+	return context.WithValue(ctx, backgroundKey{}, true)
+}
+
+// InBackground reports whether ctx was marked by Background.
+func InBackground(ctx context.Context) bool {
+	b, _ := ctx.Value(backgroundKey{}).(bool)
+	return b
+}
+
+// follow sets the rate from the server's own word (X-RateLimit-Limit, a minute): at
+// most that many in any minute, the burst included. Background work keeps a third of it.
+func (l *limiter) follow(h http.Header) {
+	if !l.followsLimit {
+		return
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(h.Get("X-RateLimit-Limit")))
+	if err != nil || n <= 0 {
+		return
+	}
+	l.mu.Lock()
+	perMinute := float64(n) - l.burst
+	if perMinute < float64(n)/2 {
+		perMinute = float64(n) / 2
+	}
+	l.rate = perMinute / 60
+	l.mu.Unlock()
+	if l.behind != nil {
+		l.behind.mu.Lock()
+		l.behind.rate = perMinute / 3 / 60
+		l.behind.mu.Unlock()
+	}
 }
 
 // Pause stops handing out tokens for d (extends, never shortens, a pause in force).
@@ -41,8 +97,16 @@ func (l *limiter) Pause(d time.Duration) {
 	l.tokens = 0
 }
 
-// Wait blocks until a token is available or ctx ends.
+// Wait blocks until a token is available or ctx ends. Background work first waits for
+// its own lane, then for a token beyond the reserve.
 func (l *limiter) Wait(ctx context.Context) error {
+	need := 1.0
+	if l.behind != nil && InBackground(ctx) {
+		if err := l.behind.Wait(ctx); err != nil {
+			return err
+		}
+		need += l.reserve
+	}
 	for {
 		l.mu.Lock()
 		now := time.Now()
@@ -62,12 +126,12 @@ func (l *limiter) Wait(ctx context.Context) error {
 			l.tokens = l.burst
 		}
 		l.last = now
-		if l.tokens >= 1 {
+		if l.tokens >= need {
 			l.tokens--
 			l.mu.Unlock()
 			return nil
 		}
-		wait := time.Duration((1 - l.tokens) / l.rate * float64(time.Second))
+		wait := time.Duration((need - l.tokens) / l.rate * float64(time.Second))
 		l.mu.Unlock()
 		select {
 		case <-ctx.Done():
@@ -125,6 +189,9 @@ func getJSON(ctx context.Context, client *http.Client, lim *limiter, method, url
 				continue
 			}
 			return err
+		}
+		if lim != nil {
+			lim.follow(resp.Header)
 		}
 		data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 		resp.Body.Close()

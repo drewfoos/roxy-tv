@@ -3,10 +3,12 @@ package metadata
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 )
@@ -21,16 +23,30 @@ type aniNode struct {
 
 func fakeAniList(t *testing.T, nodes map[int]aniNode) (*AniList, *int) {
 	t.Helper()
+	return fakeAniListAnswering(t, nodes, 0)
+}
+
+// fakeAniListAnswering is fakeAniList that refuses the query for an entry with its
+// related entries in full with this HTTP status (0: answers it), as AniList might for a
+// query it finds too large.
+func fakeAniListAnswering(t *testing.T, nodes map[int]aniNode, refuseAround int) (*AniList, *int) {
+	t.Helper()
 	calls := 0
-	media := func(id int) map[string]any {
+	var media func(id int, around bool) map[string]any
+	media = func(id int, around bool) map[string]any {
 		n := nodes[id]
 		var edges []map[string]any
 		for rel, ids := range n.edges {
 			for _, to := range ids {
 				m := nodes[to]
-				edges = append(edges, map[string]any{"relationType": rel, "node": map[string]any{
+				node := map[string]any{
 					"id": to, "type": "ANIME", "format": m.format, "title": map[string]any{"english": m.title}, "startDate": map[string]any{"year": m.year}, "coverImage": map[string]any{},
-				}})
+				}
+				if around { // asked for the related entries in full, as AniList answers it
+					node = media(to, false)
+					node["type"] = "ANIME"
+				}
+				edges = append(edges, map[string]any{"relationType": rel, "node": node})
 			}
 		}
 		eps := 13
@@ -40,6 +56,7 @@ func fakeAniList(t *testing.T, nodes map[int]aniNode) (*AniList, *int) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		var req struct {
+			Query     string         `json:"query"`
 			Variables map[string]any `json:"variables"`
 		}
 		b, _ := io.ReadAll(r.Body)
@@ -48,7 +65,13 @@ func fakeAniList(t *testing.T, nodes map[int]aniNode) (*AniList, *int) {
 		if _, ok := nodes[id]; !ok {
 			t.Errorf("asked for unknown id %d", id)
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"Media": media(id)}})
+		around := strings.Contains(req.Query, "relations { edges { relationType node { type ")
+		if around && refuseAround != 0 {
+			w.WriteHeader(refuseAround)
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": nil, "errors": []map[string]any{{"message": "Max query complexity exceeded", "status": refuseAround}}})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"Media": media(id, around)}})
 	}))
 	t.Cleanup(srv.Close)
 	a := NewAniList()
@@ -143,4 +166,68 @@ func fmtList(xs []string) string {
 		out += x
 	}
 	return out
+}
+
+// A series is walked two entries a query: each answer brings the related entries in
+// full (AniList allows 30 queries a minute while degraded: a long series' films took
+// 20-40 s one entry at a time). Six seasons, three queries; the same graph.
+func TestAWalkReadsTwoEntriesAQuery(t *testing.T) {
+	nodes := map[int]aniNode{}
+	for i := 1; i <= 6; i++ {
+		e := map[string][]int{}
+		if i > 1 {
+			e["PREQUEL"] = []int{i - 1}
+		}
+		if i < 6 {
+			e["SEQUEL"] = []int{i + 1}
+		}
+		nodes[i] = aniNode{"TV", fmt.Sprint("Season ", i), 2010 + i, e}
+	}
+	a, calls := fakeAniList(t, nodes)
+	g, err := a.StoryGraph(context.Background(), 1, "", 0)
+	if err != nil || g == nil || len(g.Seasons) != 6 {
+		t.Fatalf("graph %+v, %v: want six seasons", g, err)
+	}
+	if *calls != 3 {
+		t.Errorf("%d queries for six seasons, want 3", *calls)
+	}
+	// Started from the last season (the library's match can be any of them): back and
+	// forth, still half.
+	a, calls = fakeAniList(t, nodes)
+	w, err := a.walkChain(context.Background(), &anilistMedia{ID: 6, Format: "TV", Relations: struct {
+		Edges []anilistRelationEdge `json:"edges"`
+	}{Edges: edgesOf(t, a, 6)}}, nil)
+	if err != nil || len(w.chain) != 6 {
+		t.Fatalf("walk from the last season: %v, %v", w, err)
+	}
+	if *calls > 4 {
+		t.Errorf("%d queries walking back from season 6", *calls)
+	}
+}
+
+// edgesOf is an entry's relations as a by-id query answers them.
+func edgesOf(t *testing.T, a *AniList, id int) []anilistRelationEdge {
+	t.Helper()
+	resp, err := a.query(context.Background(), anilistByIDQuery, map[string]any{"id": id})
+	if err != nil || resp.Data.Media == nil {
+		t.Fatalf("entry %d: %v", id, err)
+	}
+	return resp.Data.Media.Relations.Edges
+}
+
+// Should AniList refuse the larger query (too complex, say), each entry is asked for
+// alone: the walk is as slow as before, never wrong or empty.
+func TestAWalkGoesOnWhenTheLargerQueryIsRefused(t *testing.T) {
+	nodes := map[int]aniNode{
+		1: {"TV", "One", 2011, map[string][]int{"SEQUEL": {2}}},
+		2: {"TV", "Two", 2012, map[string][]int{"PREQUEL": {1}, "SEQUEL": {3}}},
+		3: {"TV", "Three", 2013, map[string][]int{"PREQUEL": {2}}},
+	}
+	for _, status := range []int{http.StatusBadRequest, http.StatusOK} {
+		a, _ := fakeAniListAnswering(t, nodes, status)
+		g, err := a.StoryGraph(context.Background(), 1, "", 0)
+		if err != nil || g == nil || len(g.Seasons) != 3 {
+			t.Errorf("refused with %d: graph %+v, %v; want three seasons", status, g, err)
+		}
+	}
 }
