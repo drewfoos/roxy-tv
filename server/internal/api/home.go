@@ -46,22 +46,8 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Latest episodes, one per series (the newest), up to 20.
-	recent, err := s.store.RecentEpisodes(ctx, 200)
-	var perSeries []model.Item
-	if err == nil {
-		seen := map[string]bool{}
-		for _, ep := range recent {
-			if seen[ep.SeriesID] {
-				continue
-			}
-			seen[ep.SeriesID] = true
-			perSeries = append(perSeries, ep)
-			if len(perSeries) == 20 {
-				break
-			}
-		}
-	}
+	// Latest episodes, one per series (the newest), up to 20, among the 200 newest.
+	perSeries, err := s.store.RecentEpisodesPerSeries(ctx, 200, 20)
 	// Streams ride along on the "recently added" rows too (Dub | Sub on the cards).
 	if err == nil {
 		err = s.attachSources(ctx, perSeries)
