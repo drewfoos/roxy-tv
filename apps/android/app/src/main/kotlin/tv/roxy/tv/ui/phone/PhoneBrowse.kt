@@ -172,8 +172,9 @@ class LibraryViewModel(private val api: RoxyApi, private val favoritesOnly: Bool
 }
 
 /**
- * Browse tab, after Crunchyroll's phone app: a scrolling row of category chips (Newly
- * Added, A-Z, Series, Movies, then the library's genres) over a three-column poster grid
+ * Browse tab, after Crunchyroll's phone app: under the page's head, a scrolling row of
+ * category chips (Newly Added, A-Z, Series, Movies, and the genres in one chip that opens
+ * their list) over a three-column poster grid
  * with each title and "year · Series/Movie" under its poster. Pull down to refresh.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -189,42 +190,41 @@ fun PhoneBrowse(onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit, onSea
     val gridState = rememberLazyGridState()
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // The music Library's head (Drew 2026-12-16, "carry it over"): a bar of its own across the top, in the bottom
-        // bar's grey, with the categories as chips where the page's name stood; the grid begins at its clear edge.
+        // A bar of its own across the top, in the bottom bar's grey, with the page's name and search: the categories are not in it
+        // (Drew 2026-12-16: "I don't think the categories should be in the header"); they are a row of their own under it, over the grid.
         Box(modifier = Modifier.fillMaxWidth().background(NavBarGrey).statusBarsPadding().testTag("browse-top")) {
-            TabHeader("Browse", onSearch = onSearch, middle = {
-                val choose = { key: String ->
-                    if (key != browse.selected) {
-                        vm.selectCategory(key)
-                        scope.launch { gridState.scrollToItem(0) }
+            TabHeader("Browse", onSearch = onSearch)
+        }
+        val choose = { key: String ->
+            if (key != browse.selected) {
+                vm.selectCategory(key)
+                scope.launch { gridState.scrollToItem(0) }
+            }
+        }
+        // The few kinds stand as chips that scroll; the genres, which are many, are one chip that opens their list
+        // (Drew 2026-12-16: "shouldn't it be a drop down since there's lots of categories?"), always whole at the row's end,
+        // and it names the genre chosen.
+        val (genres, kinds) = browse.categories.partition { it.key.startsWith("genre:") }
+        Row(modifier = Modifier.fillMaxWidth().padding(start = PhonePad, end = PhonePad, top = 10.dp).testTag("browse-chips"), verticalAlignment = Alignment.CenterVertically) {
+            Row(modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                if (browse.categories.isEmpty()) listOf(96.dp, 48.dp, 62.dp, 66.dp).forEach { Bone(Modifier.width(it).height(30.dp), shape = RoundedCornerShape(8.dp)) }
+                else kinds.forEach { c -> tv.roxy.tv.ui.phone.music.MusicChip(c.label, selected = c.key == browse.selected, modifier = Modifier.testTag("browse-" + c.key)) { choose(c.key) } }
+            }
+            if (genres.isNotEmpty()) Box(modifier = Modifier.padding(start = 6.dp)) {
+                var open by remember { mutableStateOf(false) }
+                val chosen = genres.firstOrNull { it.key == browse.selected }
+                tv.roxy.tv.ui.phone.music.MusicChip(chosen?.label ?: "Genres", selected = chosen != null, modifier = Modifier.widthIn(max = 120.dp).testTag("browse-genres"), trailing = Icons.Filled.ArrowDropDown) { open = true }
+                PageMenu(expanded = open, onDismissRequest = { open = false }) {
+                    genres.forEach { g ->
+                        DropdownMenuItem(
+                            text = { Text(g.label, color = RoxyColors.onBackground, fontWeight = if (g.key == browse.selected) FontWeight.Bold else FontWeight.Normal) },
+                            trailingIcon = if (g.key == browse.selected) ({ Icon(Icons.Filled.Check, contentDescription = null, tint = RoxyColors.accent) }) else null,
+                            onClick = { open = false; choose(g.key) },
+                            modifier = Modifier.testTag("browse-" + g.key),
+                        )
                     }
                 }
-                // The few kinds stand as chips that scroll; the genres, which are many, are one chip that opens their list
-                // (Drew 2026-12-16: "shouldn't it be a drop down since there's lots of categories?"), always whole before
-                // Cast, and it names the genre chosen.
-                val (genres, kinds) = browse.categories.partition { it.key.startsWith("genre:") }
-                Row(modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(start = 2.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    if (browse.categories.isEmpty()) listOf(96.dp, 48.dp, 62.dp, 66.dp).forEach { Bone(Modifier.width(it).height(30.dp), shape = RoundedCornerShape(8.dp)) }
-                    else kinds.forEach { c -> tv.roxy.tv.ui.phone.music.MusicChip(c.label, selected = c.key == browse.selected, modifier = Modifier.testTag("browse-" + c.key)) { choose(c.key) } }
-                }
-                if (genres.isNotEmpty()) Box(modifier = Modifier.padding(start = 6.dp)) {
-                    var open by remember { mutableStateOf(false) }
-                    val chosen = genres.firstOrNull { it.key == browse.selected }
-                    tv.roxy.tv.ui.phone.music.MusicChip(chosen?.label ?: "Genres", selected = chosen != null, modifier = Modifier.widthIn(max = 120.dp).testTag("browse-genres"), trailing = Icons.Filled.ArrowDropDown) { open = true }
-                    PageMenu(expanded = open, onDismissRequest = { open = false }) {
-                        genres.forEach { g ->
-                            DropdownMenuItem(
-                                text = { Text(g.label, color = RoxyColors.onBackground, fontWeight = if (g.key == browse.selected) FontWeight.Bold else FontWeight.Normal) },
-                                trailingIcon = if (g.key == browse.selected) ({ Icon(Icons.Filled.Check, contentDescription = null, tint = RoxyColors.accent) }) else null,
-                                onClick = { open = false; choose(g.key) },
-                                modifier = Modifier.testTag("browse-" + g.key),
-                            )
-                        }
-                    }
-                }
-                // Room between the chips and Cast.
-                Spacer(Modifier.width(10.dp))
-            })
+            }
         }
         if (state.items == null && state.error != null) {
             tv.roxy.tv.ui.components.LoadError(state.error ?: "", onRetry = { vm.load(force = true) })
