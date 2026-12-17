@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Wrapped } from '../api/music'
-import { dayName, hourName, partOfDay, peakOf, soundtrack, wrappedSlides } from './wrapped'
+import { dayName, hourName, partOfDay, peakOf, soundtrack, wrappedSlides, wrappedYearOf } from './wrapped'
 
 const year: Wrapped = {
   year: 2025, years: [2026, 2025], listens: 100, minutes: 300, days: 20, songs: 40, artists: 10, notInLibrary: 5,
@@ -58,5 +58,15 @@ describe('Roxy Wrapped on the web', () => {
     expect(new Set(soundtrack(wrappedSlides(one), one))).toEqual(new Set(['t1']))
     const none: Wrapped = { ...year, topSongs: [{ title: 'S', artist: 'A', plays: 4, minutes: 12 }], topArtists: [{ name: 'A', plays: 9, minutes: 30 }], newArtistsTop: [] }
     expect(new Set(soundtrack(wrappedSlides(none), none))).toEqual(new Set([null]))
+  })
+})
+
+describe('wrappedYearOf', () => {
+  it('is the year ending, and in the first half of January the year just ended', () => {
+    expect(wrappedYearOf(new Date(2026, 11, 16))).toBe(2026)
+    expect(wrappedYearOf(new Date(2027, 0, 1))).toBe(2026)
+    expect(wrappedYearOf(new Date(2027, 0, 15, 23, 59))).toBe(2026)
+    expect(wrappedYearOf(new Date(2027, 0, 16))).toBe(2027)
+    expect(wrappedYearOf(new Date(2027, 5, 1))).toBe(2027)
   })
 })
