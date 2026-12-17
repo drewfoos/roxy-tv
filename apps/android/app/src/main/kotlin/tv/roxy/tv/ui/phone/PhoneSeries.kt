@@ -796,7 +796,7 @@ internal fun PhoneEpisodeRow(ep: Item, api: RoxyApi, onClick: () -> Unit, onDown
         // centred on the thumbnail; no synopsis in the list.
         Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(modifier = Modifier.width(thumbWidth).aspectRatio(16f / 9f).clip(RoundedCornerShape(4.dp)).background(RoxyColors.surfaceHigh)) {
-                RoxyImage(api.imageUrl(ep, "thumb", widthPx(thumbWidth) * 2) ?: api.imageUrl(ep, "backdrop", widthPx(thumbWidth) * 2), ep.episodeCode.ifEmpty { ep.title }, modifier = Modifier.fillMaxSize().alpha(if (watched) 0.45f else 1f), placeholderTextSize = 12)
+                RoxyImage(api.imageUrl(ep, "thumb", widthPx(thumbWidth)) ?: api.imageUrl(ep, "backdrop", widthPx(thumbWidth)), ep.episodeCode.ifEmpty { ep.title }, modifier = Modifier.fillMaxSize().alpha(if (watched) 0.45f else 1f), placeholderTextSize = 12)
                 if (!placeholder) {
                     if (watched) ReplayBadge(size = 34.dp, modifier = Modifier.align(Alignment.Center)) else PlayBadge(size = 34.dp, modifier = Modifier.align(Alignment.Center))
                     if (!watched) ProgressBar(ep.progressFraction, modifier = Modifier.align(Alignment.BottomCenter))
@@ -997,8 +997,10 @@ internal fun RelatedGridRow(row: List<RelatedEntry>, api: RoxyApi, onOpen: (Rela
         row.forEach { rel ->
             val item = rel.item
             Column(modifier = Modifier.weight(1f)) {
-                Box(modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)).background(RoxyColors.surfaceHigh).clickable { onOpen(rel) }) {
-                    val url = if (rel.inLibrary && item != null) api.imageUrl(item, "poster", widthPx(PosterW) * 2) else rel.posterUrl
+                androidx.compose.foundation.layout.BoxWithConstraints(modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)).background(RoxyColors.surfaceHigh).clickable { onOpen(rel) }) {
+                    // At the cell's own width (a row of two has wider cells than one of three): asked for
+                    // at twice a fixed 108 dp, a poster was sent at 640 px, 124 KB where 45 KB fills it.
+                    val url = if (rel.inLibrary && item != null) api.imageUrl(item, "poster", widthPx(maxWidth)) else rel.posterUrl
                     if (url != null) AsyncImage(model = url, contentDescription = rel.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     else Text(rel.title, fontSize = 11.sp, color = RoxyColors.muted, textAlign = TextAlign.Center, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.Center).padding(6.dp))
                     StatusBadge(rel.inLibrary, null, modifier = Modifier.align(Alignment.TopEnd).padding(5.dp))

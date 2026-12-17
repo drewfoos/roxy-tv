@@ -105,8 +105,11 @@ fun PhoneDetails(itemId: String, fallbackTitle: String, onBack: () -> Unit, onOp
     Box(modifier = Modifier.fillMaxSize()) {
         val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + HeaderRow
         Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = top).navigationBarsPadding().padding(bottom = 24.dp)) {
-            Box(modifier = Modifier.fillMaxWidth().height(220.dp)) {
-                RoxyImage(d.backdrop ?: app.api.imageUrl(item, "backdrop", widthPx(420.dp) * 2) ?: app.api.imageUrl(item, "poster", widthPx(420.dp) * 2), item.title, modifier = Modifier.fillMaxSize(), placeholderTextSize = 14)
+            androidx.compose.foundation.layout.BoxWithConstraints(modifier = Modifier.fillMaxWidth().height(220.dp).testTag("details-art")) {
+                // The width the picture is drawn at: a 16:9 picture filling this box needs the box's
+                // width, or its height's 16:9 if that is wider (asked for at 2 x 420 dp, it was 2,560 px).
+                val px = widthPx(maxOf(maxWidth, maxHeight * 16f / 9f))
+                RoxyImage(d.backdrop ?: app.api.imageUrl(item, "backdrop", px) ?: app.api.imageUrl(item, "poster", px), item.title, modifier = Modifier.fillMaxSize(), placeholderTextSize = 14)
                 Box(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to RoxyColors.background)))
             }
             DetailsSections(d, onOpenPerson = onOpenPerson)
