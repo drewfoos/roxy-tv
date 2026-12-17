@@ -92,8 +92,7 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 	s.board = activity.New()
 	s.conv = newConversions()
 	// A server without an account makes its setup code now, so it is in the log from the start.
-	users, uerr := st.CountUsers(ctx)
-	s.setup = newSetupCode(cfg.DataDir, uerr == nil && users == 0)
+	s.setup = newSetupCode(cfg.DataDir, wantsSetupCode(st.CountUsers(ctx)))
 	s.links = newLinkStore()
 	s.links.abandoned = func(deviceID string) {
 		// Approved, and the device never came for its token: nobody can be using it.

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/roxy-media/roxy/server/internal/model"
 )
@@ -143,9 +144,18 @@ func (s *Store) DeleteDevice(ctx context.Context, id string) error {
 // DeviceSignedIn: deviceID is a device of userID that is still signed in.
 func (s *Store) DeviceSignedIn(ctx context.Context, userID, deviceID string) (bool, error) {
 	var n int
-	err := queryRowSQL(ctx, s.db, `SELECT COUNT(*) FROM devices WHERE id = ? AND user_id = ?`, deviceID, userID).Scan(&n)
+	// Not one unused for DeviceIdleExpiry either: its token stops at its next use (auth),
+	// and what is opened in its name (the media cookie, a media token, "play on") with it.
+	// The cookie and media tokens never move last_seen, and outlived it: a cookie taken
+	// from a device nobody had used for a year still opened its songs and pictures.
+	cutoff := time.Now().Add(-DeviceIdleExpiry).UTC().Format(TimeFormat)
+	err := queryRowSQL(ctx, s.db, `SELECT COUNT(*) FROM devices WHERE id = ? AND user_id = ?
+		AND (last_seen IS NULL OR last_seen = '' OR last_seen >= ?)`, deviceID, userID, cutoff).Scan(&n)
 	return n > 0, err
 }
+
+// DeviceIdleExpiry: a device whose sign-in nobody has used this long is signed out.
+const DeviceIdleExpiry = 180 * 24 * time.Hour
 
 // ---- API keys ----
 
