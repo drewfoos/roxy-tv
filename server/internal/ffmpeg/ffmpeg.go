@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -121,6 +122,11 @@ func resolve(explicit, name string) (string, error) {
 // Run executes ffmpeg with args and returns stdout; stderr is included in the error.
 // Without a deadline on ctx it is stopped after RunLimit.
 func (f *FFmpeg) Run(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	release, err := takeTurn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	ctx, cancel := limited(ctx, RunLimit)
 	defer cancel()
 	return runBin(ctx, f.FFmpeg, dir, LocalInputs(args)...)
@@ -129,6 +135,11 @@ func (f *FFmpeg) Run(ctx context.Context, dir string, args ...string) ([]byte, e
 // RunMax is Run for output that is kept only up to max bytes (a picture copied out of a
 // file): past it ffmpeg is stopped and the answer is ErrTooMuchOutput.
 func (f *FFmpeg) RunMax(ctx context.Context, max int, args ...string) ([]byte, error) {
+	release, err := takeTurn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	ctx, cancel := limited(ctx, RunLimit)
 	defer cancel()
 	return runBinMax(ctx, f.FFmpeg, "", max, LocalInputs(args)...)
@@ -200,6 +211,11 @@ var ErrOutputTooLarge = errors.New("ffmpeg printed more output than expected; st
 // as silencedetect that report on stderr). It used to collect all of it, so a run that
 // printed without end (a damaged file reported frame by frame) grew without bound.
 func (f *FFmpeg) RunCombined(ctx context.Context, args ...string) ([]byte, error) {
+	release, err := takeTurn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	ctx, cancel := limited(ctx, RunLimit)
 	defer cancel()
 	ctx, stop := context.WithCancel(ctx)
@@ -209,7 +225,7 @@ func (f *FFmpeg) RunCombined(ctx context.Context, args ...string) ([]byte, error
 	out := &capWriter{max: MaxCombined, full: stop}
 	cmd.Stdout = out
 	cmd.Stderr = out
-	err := cmd.Run()
+	err = runAs(ctx, cmd)
 	if out.over {
 		return nil, ErrOutputTooLarge
 	}
@@ -225,17 +241,21 @@ func (f *FFmpeg) RunCombined(ctx context.Context, args ...string) ([]byte, error
 // printed ten times a second reaches in under an hour of sound). A line longer than 64
 // KiB comes in pieces. The slice handed to line is only good until line returns.
 func (f *FFmpeg) RunLines(ctx context.Context, line func([]byte), args ...string) error {
-	return f.runLines(ctx, false, line, args)
+	return f.runLines(ctx, line, args)
 }
 
-// RunLinesLow is RunLines for work nobody is waiting for (measuring a library): the
-// process runs at a low priority, so a film being converted for somebody who is watching
-// it gets the processors first.
+// RunLinesLow is RunLines for work nobody is waiting for (measuring a library): it is
+// RunLines under Background.
 func (f *FFmpeg) RunLinesLow(ctx context.Context, line func([]byte), args ...string) error {
-	return f.runLines(ctx, true, line, args)
+	return f.runLines(Background(ctx), line, args)
 }
 
-func (f *FFmpeg) runLines(ctx context.Context, low bool, line func([]byte), args []string) error {
+func (f *FFmpeg) runLines(ctx context.Context, line func([]byte), args []string) error {
+	release, err := takeTurn(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	ctx, cancel := limited(ctx, RunLimit)
 	defer cancel()
 	cmd := Command(ctx, f.FFmpeg, LocalInputs(args)...)
@@ -267,13 +287,7 @@ func (f *FFmpeg) runLines(ctx context.Context, low bool, line func([]byte), args
 			}
 		}
 	}()
-	err := cmd.Start()
-	if err == nil {
-		if low {
-			lowPriority(cmd.Process.Pid)
-		}
-		err = cmd.Wait()
-	}
+	err = runAs(ctx, cmd)
 	_ = pw.Close()
 	last := <-read
 	if err != nil {
@@ -305,6 +319,11 @@ func (c *capWriter) Write(p []byte) (int, error) {
 
 // Probe executes ffprobe with args and returns stdout.
 func (f *FFmpeg) Probe(ctx context.Context, args ...string) ([]byte, error) {
+	release, err := takeTurn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	// ffprobe takes one input; the option applies to it wherever it stands. Without a
 	// deadline on ctx it is stopped after ProbeLimit.
 	ctx, cancel := limited(ctx, ProbeLimit)
@@ -359,7 +378,7 @@ func runBinMax(ctx context.Context, bin, dir string, max int, args ...string) ([
 		cmd.Stdout = capped
 	}
 	cmd.Stderr = stderr
-	err := cmd.Run()
+	err := runAs(ctx, cmd)
 	if capped != nil {
 		if capped.over {
 			return nil, fmt.Errorf("%s: %w (%d MB)", filepath.Base(bin), ErrTooMuchOutput, max>>20)
@@ -381,6 +400,66 @@ func runBinMax(ctx context.Context, bin, dir string, max int, args ...string) ([
 		return stdout.Bytes(), stopped{fmt.Errorf("%s: %w: %s", filepath.Base(bin), err, tail(stderr.String(), 2000))}
 	}
 	return stdout.Bytes(), nil
+}
+
+// backgroundKey marks a context as work nobody is waiting for (see Background).
+type backgroundKey struct{}
+
+// Background marks ctx as work nobody is waiting for: a library's previews, its intro
+// detection, its stills and its loudness. An ffmpeg run under it starts at a low priority,
+// so what is played gets the processors first, and all such runs together take turns for
+// BackgroundSlots places: each kind had a limit of its own, and nothing held them all at
+// once (four measurements, four extractions, two stills, previews and intro detection,
+// beside four conversions). What is played, imported or asked for by a player is never
+// marked and waits for nothing.
+func Background(ctx context.Context) context.Context {
+	return context.WithValue(ctx, backgroundKey{}, true)
+}
+
+func isBackground(ctx context.Context) bool {
+	b, _ := ctx.Value(backgroundKey{}).(bool)
+	return b
+}
+
+// BackgroundSlots is how many background runs there are at once: a quarter of the
+// processors, two at the least.
+var BackgroundSlots = max(2, runtime.NumCPU()/4)
+
+var (
+	backgroundMu sync.Mutex
+	background   chan struct{} // made at the first turn, BackgroundSlots long
+)
+
+// takeTurn waits for a background place when ctx is marked (nothing to wait for
+// otherwise), and gives back the function that returns it. Taken before a run's own time
+// limit starts, so waiting does not use it up. An error: ctx ended while it waited.
+func takeTurn(ctx context.Context) (release func(), err error) {
+	if !isBackground(ctx) {
+		return func() {}, nil
+	}
+	backgroundMu.Lock()
+	if background == nil || cap(background) != BackgroundSlots {
+		background = make(chan struct{}, BackgroundSlots)
+	}
+	slots := background
+	backgroundMu.Unlock()
+	select {
+	case slots <- struct{}{}:
+		return func() { <-slots }, nil
+	case <-ctx.Done():
+		return nil, stopped{fmt.Errorf("waiting for a place among the background runs: %w", ctx.Err())}
+	}
+}
+
+// runAs starts cmd and waits for it; under Background it is put at a low priority first.
+func runAs(ctx context.Context, cmd *exec.Cmd) error {
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	if isBackground(ctx) {
+		lowPriority(cmd.Process.Pid)
+	}
+	return cmd.Wait()
 }
 
 // ErrStopped: the program did not end by itself. It ran too long and was stopped, was

@@ -93,6 +93,7 @@ func (s *Service) Start(ctx context.Context) {
 // (at this DetectorVersion), or when forced; otherwise only AniSkip, for episodes it was
 // not yet asked about with the season's current MAL id.
 func (s *Service) runSeason(ctx context.Context, seasonID string, force bool) error {
+	ctx = ffmpeg.Background(ctx) // nobody waits for intro detection: see ffmpeg.Background
 	if !force {
 		eps, err := s.store.SeasonEpisodes(ctx, seasonID)
 		if err != nil {

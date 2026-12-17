@@ -1679,7 +1679,7 @@ func (s *Service) fillStills(ctx context.Context, it *model.Item) {
 		if img, err := s.store.GetItemImage(ctx, targets[i].ID, "thumb"); err != nil || img != nil {
 			continue
 		}
-		img, err := stills.Grab(ctx, s.ff, s.store, s.cfg, targets[i].ID)
+		img, err := stills.Grab(ffmpeg.Background(ctx), s.ff, s.store, s.cfg, targets[i].ID) // a refresh's, nobody waits
 		if err != nil {
 			slog.Warn("metadata: frame still failed", "item", targets[i].Title, "err", err)
 			continue

@@ -8,7 +8,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/roxy-media/roxy/server/internal/room"
 )
 
 // How many tiles a video gets goes by its length, but the length and the pictures' times
@@ -98,5 +101,52 @@ func TestPreviewsOfAFileThatLiesAboutItselfAreBounded(t *testing.T) {
 	}
 	if m := s.Manifest(id); m == nil || m.Count > 2+pastLastPicture || m.Sheets != 1 {
 		t.Errorf("a video that says it lasts for ever: %+v", m)
+	}
+}
+
+// Previews are work nobody waits for: their ffmpeg runs at a low priority, among the
+// background runs (ffmpeg.Background), so a film being played gets the processors first.
+func TestPreviewsAreMadeInTheBackground(t *testing.T) {
+	cfg, media := setup(t)
+	video := filepath.Join(media, "Film.mkv")
+	if err := os.WriteFile(video, []byte("a film"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	nice := filepath.Join(t.TempDir(), "nice")
+	s, id := service(t, cfg, fakeFFmpeg(t, "sleep 0.2; cut -d' ' -f19 /proc/$$/stat >> "+nice+"; exit 1"), video, 30_000)
+	s.work(context.Background(), id)
+	b, err := os.ReadFile(nice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range strings.Fields(string(b)) {
+		if n != "10" {
+			t.Errorf("a preview's ffmpeg ran at nice %s, want 10", n)
+		}
+	}
+}
+
+// No previews are made on a disk that is nearly full (the cache shares it with the
+// database), and that is not the file's doing: it is not written down as the file's
+// failure, and the previews are made once there is room.
+func TestNoPreviewsAreMadeOnANearlyFullDisk(t *testing.T) {
+	old := room.Floor
+	room.Floor = 1 << 62
+	t.Cleanup(func() { room.Floor = old })
+	cfg, media := setup(t)
+	video := filepath.Join(media, "Film.mkv")
+	if err := os.WriteFile(video, []byte("a film"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ran := filepath.Join(t.TempDir(), "ran")
+	s, id := service(t, cfg, fakeFFmpeg(t, "touch "+ran+"; exit 1"), video, 30_000)
+	s.attempt(context.Background(), id)
+	if _, err := os.Stat(ran); err == nil {
+		t.Error("ffmpeg was started on a full disk")
+	}
+	// Tried again later (an hour's wait, as any failed try), but never written down as the
+	// file's own failure, which only a file's doing is (sourceError).
+	if _, err := os.Stat(s.failurePath(id)); err == nil {
+		t.Error("a full disk was noted as the file's failure")
 	}
 }
