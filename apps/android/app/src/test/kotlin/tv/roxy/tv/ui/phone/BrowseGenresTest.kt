@@ -104,13 +104,18 @@ class BrowseGenresTest {
         fun order() = compose.onAllNodes(hasTestTag("browse-tile"), useUnmergedTree = true).fetchSemanticsNodes().sortedWith(compareBy({ it.boundsInRoot.top }, { it.boundsInRoot.left })).map { n ->
             listOf("Bocchi the Rock!", "Frieren", "Perfect Blue").first { t -> compose.onAllNodes(hasText(t) and hasAnyAncestor(hasTestTag("browse-tile")), useUnmergedTree = true).fetchSemanticsNodes().any { n.boundsInRoot.contains(it.boundsInRoot.center) } }
         }
+        // The list is sorted off the main thread (the view model's Dispatchers.Default), which
+        // waitForIdle does not wait for: wait for the order itself (CI once read the grid
+        // before the new sort was drawn).
+        val byTitle = listOf("Bocchi the Rock!", "Frieren", "Perfect Blue")
+        val byYear = listOf("Frieren", "Bocchi the Rock!", "Perfect Blue")
         compose.onNodeWithTag("browse-sort-title").performClick()
-        compose.waitForIdle()
+        compose.waitUntil(5_000) { order() == byTitle }
         compose.onNodeWithTag("browse-sort-title").assertIsSelected()
-        assertEquals(listOf("Bocchi the Rock!", "Frieren", "Perfect Blue"), order())
+        assertEquals(byTitle, order())
         compose.onNodeWithTag("browse-sort-year").performClick()
-        compose.waitForIdle()
-        assertEquals("the newest first", listOf("Frieren", "Bocchi the Rock!", "Perfect Blue"), order())
+        compose.waitUntil(5_000) { order() == byYear }
+        assertEquals("the newest first", byYear, order())
     }
 
     @Test fun theHeadNamesThePageAndTheCategoriesStandUnderIt() {
