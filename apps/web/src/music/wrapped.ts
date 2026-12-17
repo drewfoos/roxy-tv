@@ -105,3 +105,13 @@ export function soundtrack(slides: Slide[], w: Wrapped): (string | null)[] {
 
 /** Whether the story's songs are silenced, kept in this browser. */
 export const MUTED_KEY = 'roxy.wrapped.muted'
+
+/**
+ * The year Roxy Wrapped is about on [day] (where the listener is): the year that is ending,
+ * or in the first half of January the year just ended. Its season is December 1 to January
+ * 15; the server chooses the same year when none is asked for, and the phone's card says
+ * the same.
+ */
+export function wrappedYearOf(day: Date): number {
+  return day.getMonth() === 0 && day.getDate() <= 15 ? day.getFullYear() - 1 : day.getFullYear()
+}

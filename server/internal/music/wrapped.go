@@ -2,6 +2,7 @@ package music
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -115,19 +116,30 @@ var wrappedNow = time.Now
 // fallbackSongMs is a song's length when the year has no song of the library to average.
 const fallbackSongMs = 210_000
 
-// WrappedYear works out a profile's year (year 0: the current one), in loc.
+// WrappedDefaultYear is the year a Wrapped asked for with no year is about, at now (in the
+// listener's own zone): the current year; in the first half of January (Wrapped's season is
+// December 1 to January 15, when the apps show its card) the year just ended, when it has
+// listens; and the last year with listens when the one chosen has none (a story of nothing is
+// not what anybody opened). years: the years with listens, the latest first.
+func WrappedDefaultYear(now time.Time, years []int) int {
+	year := now.Year()
+	if now.Month() == time.January && now.Day() <= 15 && slices.Contains(years, year-1) {
+		year--
+	}
+	if len(years) > 0 && years[0] < year {
+		year = years[0]
+	}
+	return year
+}
+
+// WrappedYear works out a profile's year (year 0: WrappedDefaultYear), in loc.
 func (s *Service) WrappedYear(ctx context.Context, scope string, year int, loc *time.Location) (*Wrapped, error) {
 	years, err := s.store.MusicListeningYears(ctx, scope)
 	if err != nil {
 		return nil, err
 	}
 	if year == 0 {
-		// The current year, or the last one with listens when this one has none yet (the
-		// first days of January): a story of nothing is not what anybody opened.
-		year = wrappedNow().In(loc).Year()
-		if len(years) > 0 && years[0] < year {
-			year = years[0]
-		}
+		year = WrappedDefaultYear(wrappedNow().In(loc), years)
 	}
 	from := time.Date(year, 1, 1, 0, 0, 0, 0, loc)
 	to := from.AddDate(1, 0, 0)

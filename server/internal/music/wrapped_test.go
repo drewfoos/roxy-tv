@@ -126,4 +126,37 @@ func TestAYearInMusic(t *testing.T) {
 	if err != nil || latest.Year != 2026 {
 		t.Errorf("no year asked for, early in 2027: %d, %v (want 2026, the last with listens)", latest.Year, err)
 	}
+
+	// In January's first half the story is of the year just ended even when the new one has
+	// listens already (Wrapped's season, Dec 1 - Jan 15, as the apps show its card); from the
+	// 16th, the new year's. Read in the listener's own zone.
+	listen("One", time.Date(2027, 1, 1, 10, 0, 0, 0, chicago))
+	for _, c := range []struct {
+		now  time.Time
+		loc  *time.Location
+		want int
+	}{
+		{time.Date(2027, 1, 10, 12, 0, 0, 0, chicago), chicago, 2026},
+		{time.Date(2027, 1, 16, 12, 0, 0, 0, chicago), chicago, 2027},
+		// 05:00 UTC on the 16th: still the 15th in Chicago, already the 16th in Tokyo.
+		{time.Date(2027, 1, 16, 5, 0, 0, 0, time.UTC), chicago, 2026},
+		{time.Date(2027, 1, 16, 5, 0, 0, 0, time.UTC), tokyo(t), 2027},
+	} {
+		wrappedNow = func() time.Time { return c.now }
+		w, err := l.svc.WrappedYear(l.ctx, l.scope, 0, c.loc)
+		if err != nil || w.Year != c.want {
+			t.Errorf("no year asked for at %v in %v: %d, %v (want %d)", c.now, c.loc, w.Year, err, c.want)
+		}
+	}
+	if got := WrappedDefaultYear(time.Date(2027, 1, 5, 0, 0, 0, 0, time.UTC), []int{2027, 2025}); got != 2027 {
+		t.Errorf("the year just ended has no listens: %d (want 2027)", got)
+	}
+}
+
+func tokyo(t *testing.T) *time.Location {
+	loc, err := time.LoadLocation("Asia/Tokyo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return loc
 }

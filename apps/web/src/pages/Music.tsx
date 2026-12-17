@@ -22,6 +22,7 @@ import { usePlayingFrom } from '../music/usePlayer'
 import { toast } from '../music/toast'
 import { tabStripKeys } from '../music/tabs'
 import '../styles/music.css'
+import { wrappedYearOf } from '../music/wrapped'
 
 type Tab = 'home' | 'songs' | 'artists' | 'albums' | 'genres' | 'playlists' | 'liked'
 const TABS: { id: Tab; label: string }[] = [
@@ -385,7 +386,7 @@ function HomeTab({ home }: { home: AsyncState<MusicHome> }) {
         <Link to="/music/wrapped" className="wr-card" data-testid="wrapped-card">
           <span>
             <small>ROXY WRAPPED</small>
-            <b>Your {new Date().getFullYear()} in music</b>
+            <b>Your {wrappedYearOf(new Date())} in music</b>
           </span>
           <span aria-hidden="true">✦</span>
         </Link>
