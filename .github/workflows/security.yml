@@ -36,6 +36,37 @@ jobs:
       # calls is listed, not failed on.
       - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
+  # The server's fuzz targets, ten minutes each: CI's own run (go test) tries only their
+  # seeds. Weekly and by hand, not on every change of what is depended on. A new
+  # `func Fuzz...` goes into this list. What made one fail is kept as an artifact (the
+  # input is in testdata/fuzz/, ready to be committed as a seed with the fix).
+  fuzz:
+    name: Fuzz ${{ matrix.target.name }}
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - { pkg: ./internal/fakefile, name: FuzzWhat }
+          - { pkg: ./internal/probe, name: FuzzMatroskaEditions }
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - run: go test -run '^$' -fuzz '^${{ matrix.target.name }}$' -fuzztime 10m ${{ matrix.target.pkg }}
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-${{ matrix.target.name }}
+          path: server/internal/**/testdata/fuzz/
+          if-no-files-found: ignore
+
   web:
     name: Web (npm audit)
     runs-on: ubuntu-latest
