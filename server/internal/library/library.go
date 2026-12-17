@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/roxy-media/roxy/server/internal/fakefile"
 	"github.com/roxy-media/roxy/server/internal/safefs"
 	"io"
 	"io/fs"
@@ -701,6 +702,12 @@ func (l *Library) AddFile(ctx context.Context, lib model.Library, path string) e
 func (l *Library) AddFileHinted(ctx context.Context, lib model.Library, path string, hint *EpisodeHint) error {
 	// The file must really be inside the library: a symlink out of it is not media.
 	if _, err := safefs.ResolveUnder(path, lib.Root); err != nil {
+		return err
+	}
+	// Nor is a program, a script or an archive given a video's name (a fake download): never
+	// an episode or a film, and the scan says so among its problems.
+	if err := fakefile.Check(path); err != nil {
+		slog.Warn("library: refused a file named as video that is not one", "path", path, "err", err)
 		return err
 	}
 	// A file new to the library may be one that left it elsewhere (moved, renamed,
