@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/google/uuid"
+	"github.com/roxy-media/roxy/server/internal/fakefile"
 	"github.com/roxy-media/roxy/server/internal/ffmpeg"
 	"github.com/roxy-media/roxy/server/internal/model"
 	"github.com/roxy-media/roxy/server/internal/store"
@@ -1165,6 +1166,11 @@ func (s *Service) readFiles(ctx context.Context, files []diskFile) []read {
 
 func (s *Service) readOne(ctx context.Context, f diskFile) read {
 	r := read{file: f}
+	// A program, a script or an archive given a song's name (a fake share) is no song: it
+	// is counted and logged as a file that could not be read ("not media: it is …").
+	if r.err = fakefile.Check(f.path); r.err != nil {
+		return r
+	}
 	r.info, r.err = ReadFile(ctx, s.ff, f.path)
 	if r.err != nil {
 		return r
