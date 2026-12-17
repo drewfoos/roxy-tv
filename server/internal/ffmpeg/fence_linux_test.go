@@ -785,6 +785,21 @@ func TestTheFenceHoldsAFileToItsLimit(t *testing.T) {
 // server nor another program on the machine: its score is raised before it starts.
 func TestAFencedProgramIsTheFirstToGoWhenMemoryRunsOut(t *testing.T) {
 	needFence(t)
+	score := func(path string) int {
+		t.Helper()
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(string(b)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	// (A machine may run the server at a score of its own already: CI's runner runs at 500. A score is only ever
+	// raised by a process itself, so the program's is the higher of the two.)
+	own := score("/proc/self/oom_score_adj")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := Command(ctx, tool(t, "sleep"), "5")
@@ -801,16 +816,11 @@ func TestAFencedProgramIsTheFirstToGoWhenMemoryRunsOut(t *testing.T) {
 			t.Fatal("the program never started")
 		}
 	}
-	b, err := os.ReadFile(proc + "/oom_score_adj")
-	if err != nil {
-		t.Fatal(err)
+	if got, want := score(proc+"/oom_score_adj"), max(OOMScore, own); got != want {
+		t.Errorf("a fenced program's score is %d, want %d (the server's is %d)", got, want, own)
 	}
-	if got := strings.TrimSpace(string(b)); got != strconv.Itoa(OOMScore) {
-		t.Errorf("a fenced program's score is %s, want %d", got, OOMScore)
-	}
-	own, _ := os.ReadFile("/proc/self/oom_score_adj")
-	if strings.TrimSpace(string(own)) == strconv.Itoa(OOMScore) {
-		t.Error("the server's own score was raised with it")
+	if after := score("/proc/self/oom_score_adj"); after != own {
+		t.Errorf("the server's own score went from %d to %d", own, after)
 	}
 }
 
