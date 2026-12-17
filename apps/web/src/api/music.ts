@@ -2,6 +2,7 @@
 // tags; an album is listed once two of its songs are there; plays and favourites belong
 // to the profile.
 import { call } from './client'
+import { serverWidth } from './imageWidths'
 
 // Read from the client when a call is made, not when this file loads: a test that stands
 // in for the client need not know about music to load a page that links to it.
@@ -517,7 +518,7 @@ export const music = {
     // addresses and into a style as it is, so anything else is no picture: a name with
     // a bracket and a comma in it would be two pictures in a style, one of them anywhere.
     if (!hash || !/^[0-9A-Za-z_-]{1,128}$/.test(hash)) return null
-    return '/v1/music/art/' + hash + (widthPx && widthPx > 0 ? '?w=' + Math.round(widthPx) : '')
+    return '/v1/music/art/' + hash + (widthPx && widthPx > 0 ? '?w=' + serverWidth(Math.round(widthPx)) : '')
   },
 
   // ---- a history brought in from elsewhere (the profile's own; music/takeout.ts) ----

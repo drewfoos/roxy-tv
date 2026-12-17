@@ -6,6 +6,7 @@ import { session, deviceName } from './session'
 import { connection, connectionWords } from './connection'
 import type { AccountUser, ActiveSessions, AddressSettings, ApiKeyRow, ArrSettings, ArrTest, AvatarCharacter, BrowseResponse, DatabaseExamination, DatabaseInfo, IdentifyCandidate, LibraryFolder, ManageStatus, MediaRequest, SignedInDevice, TranscodingSettings, WebhookEvent } from './admin'
 import type { DiscoverDetail, DiscoverEpisode, DiscoverFilms, DiscoverItem, DiscoverResponse, ItemDetails, HomeResponse, Item, ItemsResponse, LegalDoc, RequestRow, LoginResponse, MediaSource, MediaTokenResponse, Profile, ProfilesResponse, RelatedResponse, Section, SetupStatus, SystemInfo, TrickplayManifest, UserData, Me } from './types'
+import { serverWidth } from './imageWidths'
 
 export const APP_VERSION = '0.1.0'
 
@@ -447,7 +448,7 @@ export const api = {
     const rel = item.images?.[type]
     if (!rel) return null
     if (!widthPx || widthPx <= 0) return rel
-    return rel + (rel.includes('?') ? '&w=' : '?w=') + Math.round(widthPx)
+    return rel + (rel.includes('?') ? '&w=' : '?w=') + serverWidth(Math.round(widthPx))
   },
 }
 
