@@ -1,7 +1,7 @@
 # Building libmpv-roxy (custom libmpv-android AAR)
 
-Output: `app/libs/libmpv-roxy-1.0.0-pl7.387-p7.aar` (22,777,358 bytes,
-sha256 `6AAE76F56BE9E5C324DB18B18F80937F1AC4E62EEF016CF645CE7FAA09216DB9`, built 2026-12-07 in the
+Output: `app/libs/libmpv-roxy-1.0.0-pl7.387-p8.aar` (22,804,648 bytes,
+sha256 `96DA51F395A8B6F460FE6DF6B5F1E83ACA7C2D875DD1A640120944132DBE8C5F`, built 2026-12-17 in the
 container, see "Environment"), with Roxy's patches (see "Patches"). Earlier ones are listed under
 "History" at the end.
 
@@ -13,6 +13,7 @@ of FFmpeg's options:
 |------------|----------|-------------|-----|
 | libplacebo | 7.360.1  | **7.387.0** | GL sync-object leak fix c93aa134 (vo=gpu-next purple/frozen after 15-20 min), AV1 film-grain GLES fix a701ba4 |
 | libass     | 0.17.4   | **0.17.5**  | latest release |
+| FreeType   | 2.14.3   | **2.15.0**  | fonts come inside the files (Matroska attachments) and FreeType reads them in the app: 2.14.3 has an out-of-bounds read in variable fonts (CVE-2026-50811), a heap overflow from a crafted colour font (CVE-2026-49919) and a CID loader denial of service fixed in 2.15.0 (CVE-2026-95512) |
 | FFmpeg, option | every muxer off | **`--enable-muxer=spdif`** | mpv wraps AC3 and DTS for a soundbar ("passthrough", `audio-spdif`) with FFmpeg's S/PDIF muxer. Without the muxer mpv's passthrough decoder fails on its first packet and says nothing: no sound output is opened, and the file's start never ends (a spinner for good). So it was in every library up to p4, and in `dev.jdtech.mpv:libmpv:1.0.0` itself. |
 | FFmpeg, option | every encoder off | **`--enable-encoder=ac3`** | For surround in a format a soundbar on HDMI ARC does not take (E-AC3, AAC, Opus, FLAC, TrueHD): decoded, it arrives there as stereo, because ARC carries PCM with two channels. mpv's `lavcac3enc` filter encodes it once to Dolby Digital (640 kbit/s) with this encoder and wraps it as a passthrough stream, which goes out like a track's own AC-3 (mpv/0002). The app puts the filter into the chain only for such a track (`SoundWay`): what the soundbar takes goes untouched, stereo is decoded and never encoded, and an output that takes PCM surround gets the decoded sound. |
 
@@ -134,7 +135,7 @@ plus ~5 min of downloads.
 ## Copy to the app and verify
 ```powershell
 Copy-Item \wsl.localhost\<distro>\home\<you>\build\libmpv-android\libmpv\build\outputs\aar\libmpv-release.aar `
-  <repo>\apps\android\app\libs\libmpv-roxy-1.0.0-pl7.387-p7.aar
+  <repo>\apps\android\app\libs\libmpv-roxy-1.0.0-pl7.387-p8.aar
 ```
 ```sh
 unzip -q libmpv-release.aar -d x
@@ -187,3 +188,9 @@ more.
   (see the table at the top). App 0.6.69. On the television: an E-AC3 5.1 episode goes out as a
   track of AC-3 with six channels, the filter set before the file is loaded; the busiest thread of
   the app at 13 % of one core.
+- 2026-12-17, `...-p8.aar` (22,804,648 bytes, sha256
+  `96DA51F395A8B6F460FE6DF6B5F1E83ACA7C2D875DD1A640120944132DBE8C5F`): FreeType 2.15.0 (see the
+  table); its source folder was removed first (the download keeps a folder that is there), then the
+  whole recipe ran (about six minutes, the other sources cached). Against p7 only `libmpv.so`
+  (FreeType is linked into it) and `libavcodec.so` (rebuilt by the clean build from the same source
+  and patches) changed, in both ABIs; the other 21 files are p7's byte for byte.
