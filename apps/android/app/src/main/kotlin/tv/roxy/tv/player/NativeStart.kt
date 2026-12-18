@@ -2,7 +2,7 @@ package tv.roxy.tv.player
 
 import tv.roxy.tv.api.MediaStream
 
-/** What the server says of a file's picture before it is opened: how it is encoded for light, and its size. */
+/** What the server says of a file's picture before it is opened: how it is encoded for light, and its size as shown. */
 internal data class KnownPicture(val gamma: String, val width: Int, val height: Int)
 
 /**
@@ -22,8 +22,11 @@ internal fun knownPicture(streams: List<MediaStream>?): KnownPicture? {
         video.rangeType == "HLG" -> "hlg"
         else -> return null
     }
-    if (video.width <= 0 || video.height <= 0) return null
-    return KnownPicture(gamma, video.width, video.height)
+    // The shape as shown (pixels that are not square, a turned picture), as mpv's own word is
+    // once the file is open (video-params/dw, dh): the stored size boxed it wrongly until then.
+    val (w, h) = video.shownSize
+    if (w <= 0 || h <= 0) return null
+    return KnownPicture(gamma, w, h)
 }
 
 /**

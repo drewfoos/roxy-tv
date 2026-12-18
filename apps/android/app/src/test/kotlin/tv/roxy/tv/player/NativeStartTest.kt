@@ -34,6 +34,13 @@ class NativeStartTest {
         assertEquals(KnownPicture("pq", 3840, 1604), knownPicture(listOf(video("DV", transfer = "smpte2084", dv = 7))))
     }
 
+    // The native output's box takes the picture's shape: as it is shown (an anamorphic
+    // 1440x1080 HDR10 is 16:9), as mpv's own word is once the file is open.
+    @Test fun theShapeIsThePictureAsShown() {
+        val anamorphic = video("HDR10", 1440, 1080).copy(displayWidth = 1920, displayHeight = 1080)
+        assertEquals(KnownPicture("pq", 1920, 1080), knownPicture(listOf(anamorphic)))
+    }
+
     @Test fun whatIsNotKnownToBeHdrIsLeftToMpv() {
         assertNull("ordinary video", knownPicture(listOf(video("SDR"))))
         assertNull("not said", knownPicture(listOf(video(null))))
