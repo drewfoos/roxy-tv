@@ -46,8 +46,8 @@ private const val STATE_RETRY_MAX_MS = 60_000L
  * "Play on": this device as a player other devices can drive, and as a remote for them.
  *
  * As a player, while the app is on screen and signed in, it long-polls the server for
- * commands ("play this", pause, seek, next) and reports what it is playing; the TV app
- * is the main case. As a remote, the phone picks a [target] from the login's connected
+ * commands ("play this", pause, seek, next; and the server's own "watchState": reload the
+ * lists) and reports what it is playing; the TV app is the main case. As a remote, the phone picks a [target] from the login's connected
  * players; every play then goes there instead of starting locally, and a bar above the
  * navigation drives it. Both sides are the same class because both apps are one APK.
  */
@@ -102,7 +102,7 @@ class RemotePlay(private val app: RoxyApp, private val api: RoxyApi, private val
      * this returns the poll is not asked again, so the commands sent meanwhile wait on the
      * server (well inside its 30 s CommandTTL) and then drive the new player.
      */
-    private suspend fun handle(cmd: RemoteCommand) {
+    internal suspend fun handle(cmd: RemoteCommand) {
         if (cmd.type == "play") {
             val itemId = runCatching {
                 val item = api.item(cmd.itemId)
@@ -136,6 +136,10 @@ class RemotePlay(private val app: RoxyApp, private val api: RoxyApi, private val
             "seekBy" -> p?.remoteSeekBy(cmd.seconds)
             "next" -> p?.remoteNext()
             "stop" -> p?.remoteStop()
+            // Sent by the server, not a sender: this profile's watch state changed on another
+            // device (finished, marked, taken off Continue Watching). Home and the lists read
+            // it again, as after a change made here.
+            "watchState" -> app.items.userDataChanged()
         }
     }
 

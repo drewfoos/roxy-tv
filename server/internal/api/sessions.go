@@ -36,7 +36,7 @@ func (s *Server) sessionCommands(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(wait)*time.Second)
 	defer cancel()
-	cmd, ok := s.hub.Wait(ctx, p.DeviceID, p.UserID, r.URL.Query().Get("name"), r.URL.Query().Get("client"), pollCaps(r.URL.Query().Get("caps")))
+	cmd, ok := s.hub.Wait(ctx, p.DeviceID, p.UserID, p.ScopeID, r.URL.Query().Get("name"), r.URL.Query().Get("client"), pollCaps(r.URL.Query().Get("caps")))
 	if !ok {
 		w.WriteHeader(http.StatusNoContent)
 		return
