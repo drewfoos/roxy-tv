@@ -24,6 +24,22 @@ const abs = (u: string) => new URL(u, window.location.href).href
 // canvas; setting a track repaints at once, also while the video is paused.
 const NO_LINES = '[Script Info]\nScriptType: v4.00+\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n'
 
+// The renderer's own font (Liberation Sans, from jassub) has no Chinese, Japanese or
+// Korean: a plain track in those scripts was drawn as boxes. libass looks for a letter its
+// line's font lacks in the default family, so a plain track (written as ASS in Liberation
+// Sans, see plainSubs) with such letters gets the server's font for them (GET
+// /v1/subtitles/fallback-font) as its default. Not a styled track: one of its styles may
+// name a font that is not there (Arial), whose lines then fall to the default family
+// whole, and the server's font (Droid Sans Fallback) has no Latin letters. Such a track
+// keeps its own fonts as before.
+const DEFAULT_FONT = 'liberation sans'
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
+
+/** Whether a script has letters only the fallback font draws. */
+export function wantsFallbackFont(script: string): boolean {
+  return CJK.test(script)
+}
+
 const FONT_MIME = /font|ttf|otf|truetype|opentype|woff/i
 const FONT_EXT = /\.(ttf|otf|ttc|woff2?)$/i
 
@@ -69,18 +85,35 @@ export function createSubtitleRenderer(video: HTMLVideoElement, onFontsFailed?: 
   const loadedFonts = new Set<string>()
   let gen = 0
   let offset = 0
+  // The server's font for Chinese, Japanese and Korean: asked for once, by the first
+  // script that has such letters (none: null). handed: it is in the renderer's fonts.
+  let fallback: Promise<{ family: string; bytes: Uint8Array } | null> | null = null
+  let fallbackHanded = false
+  let defaultFont = DEFAULT_FONT
+  const fallbackFont = () => {
+    fallback ??= api.subtitleFallbackFont().catch((e: unknown) => {
+      console.warn('subtitles: the font for Chinese, Japanese and Korean did not load:', e)
+      fallback = null // asked again by the next such track
+      return null
+    })
+    return fallback
+  }
 
-  const ensure = (subContent: string, fonts: Uint8Array[], my: number) => {
+  const ensure = (subContent: string, fonts: Uint8Array[], my: number, family: string) => {
     if (instance) {
       // The renderer lives in the worker: its calls are messages, answered later. Fonts
       // first, so the new track's lines are laid out in them; a track chosen (or "off")
       // while they were on their way goes in after them and must not be undone.
       const r = instance.renderer
+      const refamily = family !== defaultFont
+      defaultFont = family
       void (fonts.length ? r.addFonts(fonts) : Promise.resolve(true))
+        .then(() => (my === gen && refamily ? r.setDefaultFont(family) : undefined))
         .then(() => (my === gen ? r.setTrack(subContent) : undefined))
         .catch((e: unknown) => console.warn('subtitles:', e))
       return
     }
+    defaultFont = family
     instance = new JASSUB({
       video,
       subContent,
@@ -90,8 +123,8 @@ export function createSubtitleRenderer(video: HTMLVideoElement, onFontsFailed?: 
       wasmWorkerUrl: abs(wasmWorkerUrl),
       modernWasmUrl: abs(modernWasmUrl),
       modernWasmWorkerUrl: abs(modernWasmWorkerUrl),
-      availableFonts: { 'liberation sans': abs(defaultFontUrl) },
-      defaultFont: 'liberation sans',
+      availableFonts: { [DEFAULT_FONT]: abs(defaultFontUrl) },
+      defaultFont: family,
       queryFonts: false,
       prescaleFactor: 1,
       timeOffset: offset,
@@ -126,7 +159,11 @@ export function createSubtitleRenderer(video: HTMLVideoElement, onFontsFailed?: 
       // libass reads ASS only: SubRip and WebVTT are written as ASS first (see plainSubs).
       const video = (source.streams ?? []).find((s) => s.type === 'video')
       const script = styled ? text : plainToAss(text, video ? { width: video.width ?? 0, height: video.height ?? 0 } : null)
-      ensure(script, fonts.filter((f): f is Uint8Array => !!f), my)
+      const extra = !styled && wantsFallbackFont(script) ? await fallbackFont() : null
+      if (my !== gen) return
+      const handing = extra && !fallbackHanded ? [extra.bytes] : []
+      ensure(script, [...fonts.filter((f): f is Uint8Array => !!f), ...handing], my, extra ? extra.family.trim().toLowerCase() : DEFAULT_FONT)
+      if (extra) fallbackHanded = true
       const failed: string[] = []
       wanted.forEach((a, i) => (fonts[i] ? loadedFonts.add(`${sourceId}/${a.index}`) : failed.push(a.filename || `font ${a.index}`)))
       if (failed.length) onFontsFailed?.(failed)
@@ -135,6 +172,8 @@ export function createSubtitleRenderer(video: HTMLVideoElement, onFontsFailed?: 
       gen++
       void instance?.destroy().catch(() => {}) // the worker is ended either way
       instance = null
+      fallbackHanded = false // a renderer made after this one is handed the font again
+      defaultFont = DEFAULT_FONT
     },
   }
 }

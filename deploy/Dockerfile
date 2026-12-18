@@ -31,6 +31,10 @@ ARG JELLYFIN_FFMPEG_VERSION
 ARG TARGETARCH
 ENV DEBIAN_FRONTEND=noninteractive
 
+# fonts-droid-fallback (Apache 2.0) draws Chinese, Japanese and Korean: the server hands
+# its 3.4 MB DroidSansFallback.ttf to the web's subtitle renderer for plain subtitles in
+# those scripts (GET /v1/subtitles/fallback-font). No font is kept in the repository.
+#
 # Debian's security fixes come out between two builds of the base image, so the packages
 # are brought up to date here (upgrade): the weekly scan found six fixed holes (PAM, zlib,
 # zstd) in an image built that day from the newest base. A build from Docker's cache
@@ -41,7 +45,7 @@ ARG APT_REFRESH=unset
 # Asset naming verified against the v8.1.3-2 release: jellyfin-ffmpeg8_8.1.3-2-bookworm_{amd64,arm64}.deb
 RUN echo "system packages as of: ${APT_REFRESH}" \
   && apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
-      ca-certificates curl wget gosu tzdata \
+      ca-certificates curl wget gosu tzdata fonts-droid-fallback \
   && curl -fsSL -o /tmp/jellyfin-ffmpeg.deb \
       "https://github.com/jellyfin/jellyfin-ffmpeg/releases/download/v${JELLYFIN_FFMPEG_VERSION}/jellyfin-ffmpeg8_${JELLYFIN_FFMPEG_VERSION}-bookworm_${TARGETARCH:-amd64}.deb" \
   && apt-get install -y --no-install-recommends /tmp/jellyfin-ffmpeg.deb \

@@ -411,6 +411,15 @@ export const api = {
     if (!res.ok) throw new ApiError(res.status, `attachment ${index}: ${res.status}`)
     return new Uint8Array(await res.arrayBuffer())
   },
+  /** The server's font for Chinese, Japanese and Korean, with its family name; null when it has none. */
+  async subtitleFallbackFont(): Promise<{ family: string; bytes: Uint8Array } | null> {
+    const res = await signedFetch('/v1/subtitles/fallback-font')
+    if (res.status === 404) return null
+    if (!res.ok) throw new ApiError(res.status, `fallback font: ${res.status}`)
+    const family = res.headers.get('X-Roxy-Font-Family') ?? ''
+    if (!family) return null
+    return { family, bytes: new Uint8Array(await res.arrayBuffer()) }
+  },
 
   // ---- legal ----
   legal: (doc: 'terms' | 'privacy') => get<LegalDoc>(`/v1/legal/${doc}`, false),
