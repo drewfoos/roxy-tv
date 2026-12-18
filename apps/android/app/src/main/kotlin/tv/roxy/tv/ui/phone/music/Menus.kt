@@ -254,8 +254,8 @@ fun levellingEntry(mode: String, open: () -> Unit): SheetEntry = SheetEntry("Vol
 /** Levelling's choices, in the list's order: the setting, its name, what it does. */
 val LEVELLINGS = listOf(
     Triple(tv.roxy.tv.music.LEVEL_OFF, "Off", "Every song as loud as it was made"),
-    Triple(tv.roxy.tv.music.LEVEL_NORMAL, "Normal", "Songs as loud as each other, as Spotify and YouTube Music play them"),
-    Triple(tv.roxy.tv.music.LEVEL_LOUD, "Loud", "As even, and louder: Spotify's Loud"),
+    Triple(tv.roxy.tv.music.LEVEL_QUIET, "Quiet", "Songs as loud as each other, a little quieter"),
+    Triple(tv.roxy.tv.music.LEVEL_NORMAL, "Normal", "Songs as loud as each other"),
 )
 
 /** The list of levelling's choices, the one in use marked; a press uses it. */

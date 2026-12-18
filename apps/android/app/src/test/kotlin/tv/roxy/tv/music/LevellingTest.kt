@@ -31,8 +31,8 @@ class LevellingTest {
     ) = MusicTrack(id = id, loudness = loudness, peak = peak, albumLoudness = albumLoudness, albumPeak = albumPeak, gainTrack = gainTrack, gainAlbum = gainAlbum, albumId = albumId)
 
     @Test fun bringsASongToTheCommonLoudness() {
-        assertEquals("a loud master comes down 6 dB", TARGET_LUFS + 8, levelGain(song(loudness = -8.0), false), 0.0)
-        assertEquals("a quiet one goes up", 6.0, levelGain(song(loudness = -20.0, peak = -9.0), false), 0.0)
+        assertEquals("a loud master comes down 3 dB", TARGET_LUFS + 8, levelGain(song(loudness = -8.0), false), 0.0)
+        assertEquals("a quiet one goes up", 6.0, levelGain(song(loudness = -17.0, peak = -9.0), false), 0.0)
         assertEquals("not measured, not tagged: left alone", 0.0, levelGain(song(), false), 0.0)
     }
 
@@ -45,14 +45,14 @@ class LevellingTest {
     }
 
     @Test fun usesTheAlbumsLoudnessAmongTheAlbumsSongs() {
-        val quiet = song(loudness = -22.0, albumLoudness = -10.0)
-        assertEquals("as the album: the quiet song stays quiet", -4.0, levelGain(quiet, true), 0.0)
+        val quiet = song(loudness = -19.0, albumLoudness = -10.0)
+        assertEquals("as the album: the quiet song stays quiet", -1.0, levelGain(quiet, true), 0.0)
         assertEquals("by itself: brought up", 8.0, levelGain(quiet, false), 0.0)
-        assertEquals("album not measured yet: the song's own", -5.0, levelGain(song(loudness = -9.0), true), 0.0)
+        assertEquals("album not measured yet: the song's own", -2.0, levelGain(song(loudness = -9.0), true), 0.0)
     }
 
     @Test fun turnsEverySongOfAnAlbumByTheSameAmount() {
-        // A quiet album (-20 LUFS): 6 dB up would bring it to the common loudness. Its
+        // A quiet album (-20 LUFS): 9 dB up would bring it to the common loudness. Its
         // loudest song peaks at -3 dBTP, so the album can go up 3 dB, all of it.
         val loudSong = song(loudness = -17.0, peak = -3.0, albumLoudness = -20.0, albumPeak = -3.0)
         val softSong = song(loudness = -27.0, peak = -14.0, albumLoudness = -20.0, albumPeak = -3.0)
@@ -61,14 +61,14 @@ class LevellingTest {
         // Each by itself is another matter: its own loudness, its own peak.
         assertEquals(9.0, levelGain(softSong, false), 0.0)
         assertEquals(3.0, levelGain(loudSong, false), 0.0)
-        assertEquals("an album whose peak is not known yet: the song's own is the best there is", 6.0, levelGain(song(loudness = -27.0, peak = -14.0, albumLoudness = -20.0), true), 0.0)
-        assertEquals("an album that is to come down is not held by any peak", -6.0, levelGain(song(loudness = -6.0, peak = 0.2, albumLoudness = -8.0, albumPeak = 0.8), true), 0.0)
+        assertEquals("an album whose peak is not known yet: the song's own is the best there is", 6.0, levelGain(song(loudness = -27.0, peak = -6.0, albumLoudness = -20.0), true), 0.0)
+        assertEquals("an album that is to come down is not held by any peak", -3.0, levelGain(song(loudness = -6.0, peak = 0.2, albumLoudness = -8.0, albumPeak = 0.8), true), 0.0)
     }
 
     @Test fun fallsBackOnTheReplayGainTag() {
-        assertEquals("-18 - (-7) = -11 LUFS", -3.0, levelGain(song(gainTrack = -7.0), false), 0.0)
-        assertEquals(-1.0, levelGain(song(gainTrack = -7.0, gainAlbum = -5.0), true), 0.0)
-        assertEquals("the measurement wins", 0.0, levelGain(song(gainTrack = -7.0, loudness = -14.0), false), 0.0)
+        assertEquals("-18 - (-10) = -8 LUFS", -3.0, levelGain(song(gainTrack = -10.0), false), 0.0)
+        assertEquals(-1.0, levelGain(song(gainTrack = -10.0, gainAlbum = -8.0), true), 0.0)
+        assertEquals("the measurement wins", 0.0, levelGain(song(gainTrack = -10.0, loudness = -11.0), false), 0.0)
     }
 
     @Test fun aSongIsAmongItsAlbumWhenAnotherSongOfThatAlbumIsBesideItInTheQueue() {
@@ -201,7 +201,7 @@ class LevellingTest {
         try {
             val prefs = tv.roxy.tv.data.Prefs(androidx.test.core.app.ApplicationProvider.getApplicationContext(), scope)
             assertEquals("Normal by itself, as on the web", LEVEL_NORMAL, prefs.musicLevelling.value)
-            for (m in listOf(LEVEL_LOUD, LEVEL_OFF, LEVEL_NORMAL)) { // Normal last: the store is the whole test run's
+            for (m in listOf(LEVEL_QUIET, LEVEL_OFF, LEVEL_NORMAL)) { // Normal last: the store is the whole test run's
                 kotlinx.coroutines.runBlocking { prefs.setMusicLevelling(m) }
                 assertEquals(m, prefs.musicLevelling.value)
             }
@@ -209,59 +209,64 @@ class LevellingTest {
             scope.cancel()
         }
         var opened = 0
-        val entry = tv.roxy.tv.ui.phone.music.levellingEntry(LEVEL_LOUD) { opened++ }
-        assertEquals("Volume levelling" to "Loud", entry.label to entry.detail)
+        val entry = tv.roxy.tv.ui.phone.music.levellingEntry(LEVEL_QUIET) { opened++ }
+        assertEquals("Volume levelling" to "Quiet", entry.label to entry.detail)
         entry.onSelect()
         assertEquals("a press opens the list", 1, opened)
         val set = ArrayList<String>()
-        val list = tv.roxy.tv.ui.phone.music.levellingChoices(LEVEL_LOUD) { set += it }
-        assertEquals(listOf("Off", "Normal", "Loud"), list.entries.map { it.label })
+        val list = tv.roxy.tv.ui.phone.music.levellingChoices(LEVEL_NORMAL) { set += it }
+        assertEquals(listOf("Off", "Quiet", "Normal"), list.entries.map { it.label })
         assertEquals("the one in use is marked", listOf(false, false, true), list.entries.map { it.icon == androidx.compose.material.icons.Icons.Filled.RadioButtonChecked })
         list.entries.forEach { it.onSelect() }
-        assertEquals(listOf(LEVEL_OFF, LEVEL_NORMAL, LEVEL_LOUD), set)
+        assertEquals(listOf(LEVEL_OFF, LEVEL_QUIET, LEVEL_NORMAL), set)
     }
 
-    // A phone that had it On or Off before Loud came keeps what it had: On is Normal.
-    @Test fun theOldOnOrOffIsKept() {
+    // What a phone had before keeps playing as loud as Drew wants: Off stays off; On, the
+    // Normal of -14 and the day's Loud of -11 are all Normal now (-11).
+    @Test fun whatWasChosenBeforeIsCarriedOver() {
         assertEquals(LEVEL_OFF, levellingMode(null, wasOn = false))
         assertEquals(LEVEL_NORMAL, levellingMode(null, wasOn = true))
         assertEquals(LEVEL_NORMAL, levellingMode(null, null))
-        assertEquals(LEVEL_LOUD, levellingMode(LEVEL_LOUD, wasOn = false))
+        // Turned off in a version before the choices, then Loud chosen: the old flag still says
+        // off, and what was chosen last, Loud, is Normal now.
+        assertEquals(LEVEL_NORMAL, levellingMode("loud", wasOn = false))
+        assertEquals(LEVEL_QUIET, levellingMode(LEVEL_QUIET, wasOn = false))
         assertEquals("anything else is Normal", LEVEL_NORMAL, levellingMode("louder", null))
     }
 
-    // Drew 2026-12-17, "it feels a little quiet compared to other apps": the library's songs
-    // were mastered at a median -8.2 LUFS and Normal turned nearly every one down ~6 dB.
-    @Test fun loudBringsSongsToElevenAndIsThreeDecibelsLouder() {
-        assertEquals("a loud master comes down 3 dB, not 6", -3.0, levelGain(song(loudness = -8.0), false, target = LOUD_LUFS), 0.0)
-        assertEquals(3.0, levelGain(song(loudness = -8.0), false, target = LOUD_LUFS) - levelGain(song(loudness = -8.0), false), 0.0)
-        assertEquals("a quiet one is still never turned up into clipping", 2.0, levelGain(song(loudness = -20.0, peak = -2.0), false, target = LOUD_LUFS), 0.0)
-        assertEquals("nor past the limit", 9.0, levelGain(song(loudness = -40.0, peak = -30.0), false, target = LOUD_LUFS), 0.0)
+    // Drew 2026-12-17: -11 "sounds more similar to YT Music", so it is Normal; -14, which
+    // sounded quiet (the library is mastered at a median -8.2 LUFS), is the choice Quiet.
+    @Test fun normalIsElevenAndQuietIsFourteen() {
+        assertEquals(-11.0, TARGET_LUFS, 0.0)
+        assertEquals("a loud master comes down 3 dB", -3.0, levelGain(song(loudness = -8.0), false), 0.0)
+        assertEquals("on Quiet, 6", -6.0, levelGain(song(loudness = -8.0), false, target = QUIET_LUFS), 0.0)
+        assertEquals("a quiet one is still never turned up into clipping", 2.0, levelGain(song(loudness = -20.0, peak = -2.0), false), 0.0)
+        assertEquals("nor past the limit", 9.0, levelGain(song(loudness = -40.0, peak = -30.0), false), 0.0)
     }
 
-    @Test fun aSongCarriesItsLoudFiguresAndThePlayerTurnsByThemOnLoud() {
+    @Test fun aSongCarriesItsQuietFiguresAndThePlayerTurnsByThemOnQuiet() {
         val t = MusicTrack(id = "t1", albumId = "al-1", loudness = -8.0, albumLoudness = -9.0)
         val level = levelOf(songItem(t, "http://roxy", null))
-        assertEquals(listOf(-6.0, -5.0, -3.0, -2.0), listOf(level.alone, level.amongAlbum, level.aloneLoud, level.amongAlbumLoud))
-        assertEquals(-3.0, gainFor(level, before = null, after = null, mode = LEVEL_LOUD), 0.0)
-        assertEquals(-6.0, gainFor(level, before = null, after = null, mode = LEVEL_NORMAL), 0.0)
+        assertEquals(listOf(-3.0, -2.0, -6.0, -5.0), listOf(level.alone, level.amongAlbum, level.aloneQuiet, level.amongAlbumQuiet))
+        assertEquals(-3.0, gainFor(level, before = null, after = null, mode = LEVEL_NORMAL), 0.0)
+        assertEquals(-6.0, gainFor(level, before = null, after = null, mode = LEVEL_QUIET), 0.0)
         assertEquals(0.0, gainFor(level, before = null, after = null, mode = LEVEL_OFF), 0.0)
-        val sibling = Level("t2", "al-1", alone = 0.0, amongAlbum = -5.0, aloneLoud = 0.0, amongAlbumLoud = -2.0)
-        assertEquals("beside its album: the album's Loud figure", -2.0, gainFor(level, before = sibling, after = null, mode = LEVEL_LOUD), 0.0)
-        // A song put in the player before Loud came carries Normal's figures alone: Loud turns it by those.
+        val sibling = Level("t2", "al-1", alone = 0.0, amongAlbum = -2.0, aloneQuiet = 0.0, amongAlbumQuiet = -5.0)
+        assertEquals("beside its album: the album's Quiet figure", -5.0, gainFor(level, before = sibling, after = null, mode = LEVEL_QUIET), 0.0)
+        // A song put in the player without Quiet's figures carries Normal's alone: Quiet turns it by those.
         val old = androidx.media3.common.MediaItem.Builder().setMediaId("t3").setMediaMetadata(
-            androidx.media3.common.MediaMetadata.Builder().setExtras(android.os.Bundle().apply { putDouble("roxy.level", -6.0); putDouble("roxy.level.album", -5.0) }).build(),
+            androidx.media3.common.MediaMetadata.Builder().setExtras(android.os.Bundle().apply { putDouble("roxy.level", -3.0); putDouble("roxy.level.album", -2.0) }).build(),
         ).build()
-        assertEquals(-6.0, gainFor(levelOf(old), before = null, after = null, mode = LEVEL_LOUD), 0.0)
+        assertEquals(-3.0, gainFor(levelOf(old), before = null, after = null, mode = LEVEL_QUIET), 0.0)
     }
 
     // ---- what the player's service goes by
 
     @Test fun aSongCarriesWhatItIsTurnedByAloneAndAmongItsAlbumAndTheAlbumItIsOf() {
-        val t = MusicTrack(id = "t1", albumId = "al-1", loudness = -22.0, albumLoudness = -10.0)
+        val t = MusicTrack(id = "t1", albumId = "al-1", loudness = -19.0, albumLoudness = -10.0)
         val item = songItem(t, "http://roxy", null)
         val level = levelOf(item)
-        assertEquals(listOf<Any?>("t1", "al-1", 8.0, -4.0), listOf(level.id, level.albumId, level.alone, level.amongAlbum))
+        assertEquals(listOf<Any?>("t1", "al-1", 8.0, -1.0), listOf(level.id, level.albumId, level.alone, level.amongAlbum))
         assertEquals("a song with no album and no measurement", listOf<Any?>("t2", null, 0.0, 0.0), levelOf(songItem(MusicTrack(id = "t2"), "http://roxy", null)).let { listOf(it.id, it.albumId, it.alone, it.amongAlbum) })
     }
 
