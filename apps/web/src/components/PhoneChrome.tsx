@@ -14,7 +14,7 @@ import { useHasMusic } from '../music/MusicBarHost'
 /** BottomBar (PhoneRoot.kt:437): five tabs, 56 dp over the safe area, #23252B, the current one in blue. */
 export function BottomNav() {
   const s = useSession()
-  const avatar = s?.profileId && s.profileHasAvatar ? api.profileAvatarUrl(s.profileId, px(26) * 2, s.profileAvatarKey) : null
+  const avatar = s?.profileId && s.profileHasAvatar ? api.profileAvatarUrl(s.profileId, px(26), s.profileAvatarKey) : null
   const cls = ({ isActive }: { isActive: boolean }) => 'bnav__tab' + (isActive ? ' bnav__tab--on' : '')
   const hasMusic = useHasMusic()
   return (

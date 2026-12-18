@@ -2,7 +2,7 @@
 // tiles for songs, albums, artists and playlists, and the favourite mark.
 import { Fragment, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Link } from 'react-router'
-import { px } from '../api/client'
+import { useDrawnWidth } from '../hooks/useDrawnWidth'
 import { clock, music, onRowsSeen, qualityLabel, qualityMark, tick, type FavoriteKind, type MusicAlbum, type MusicArtist, type MusicPlaylist, type MusicTrack } from '../api/music'
 import { session } from '../api/session'
 import { IconAlbum, IconDrag, IconHeart, IconHeartOutline, IconMusicNote, IconPause, IconPerson, IconPlay, IconPlaylist } from '../components/Icons'
@@ -118,12 +118,14 @@ export function HeartButton({ kind, id, loaded, size = 20, className = '' }: { k
  * disc) on the placeholder colour.
  */
 export function Cover({ art, size, round = false, kind = 'track', className = '' }: { art?: string; size: number; round?: boolean; kind?: 'track' | 'album' | 'artist' | 'playlist'; className?: string }) {
-  const url = music.artUrl(art, px(size))
+  // At the width the cover is drawn (a tile's grows with its column; `size` stands in where nothing is laid out).
+  const [box, w] = useDrawnWidth<HTMLSpanElement>(size)
+  const url = w == null ? null : music.artUrl(art, w)
   const [broken, setBroken] = useState(false)
   useEffect(() => setBroken(false), [url])
   const Icon = kind === 'artist' ? IconPerson : kind === 'album' ? IconAlbum : kind === 'playlist' ? IconPlaylist : IconMusicNote
   return (
-    <span className={'mcover' + (round ? ' mcover--round' : '') + (className ? ' ' + className : '')}>
+    <span ref={box} className={'mcover' + (round ? ' mcover--round' : '') + (className ? ' ' + className : '')}>
       <Icon size={Math.max(16, Math.round(size * 0.4))} />
       {url && !broken && <img src={url} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setBroken(true)} />}
     </span>
@@ -133,11 +135,15 @@ export function Cover({ art, size, round = false, kind = 'track', className = ''
 /** A playlist's cover: the pictures of its first songs, four in a square when it has four. */
 export function PlaylistCover({ art, size, className = '' }: { art: string[]; size: number; className?: string }) {
   if (art.length < 4) return <Cover art={art[0]} size={size} kind="playlist" className={className} />
+  return <FourCovers art={art} size={size} className={className} />
+}
+
+/** Four pictures in a square, each half the width the square is drawn at. */
+function FourCovers({ art, size, className }: { art: string[]; size: number; className: string }) {
+  const [box, w] = useDrawnWidth<HTMLSpanElement>(size)
   return (
-    <span className={'mcover mcover--four' + (className ? ' ' + className : '')}>
-      {art.slice(0, 4).map((hash, i) => (
-        <img key={i} src={music.artUrl(hash, px(size / 2)) ?? undefined} alt="" loading="lazy" decoding="async" draggable={false} />
-      ))}
+    <span ref={box} className={'mcover mcover--four' + (className ? ' ' + className : '')}>
+      {w != null && art.slice(0, 4).map((hash, i) => <img key={i} src={music.artUrl(hash, w / 2) ?? undefined} alt="" loading="lazy" decoding="async" draggable={false} />)}
     </span>
   )
 }

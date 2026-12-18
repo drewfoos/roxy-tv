@@ -1,5 +1,5 @@
 import { Link } from 'react-router'
-import { api, orEmpty, px } from '../api/client'
+import { api, orEmpty } from '../api/client'
 import { runtimeLabel } from '../api/items'
 import { useAsync } from '../hooks/useAsync'
 import { Art, Row } from './Cards'
@@ -28,7 +28,7 @@ export function ExtrasRow({ id }: { id: string }) {
       {items.map((x) => (
         <div key={x.id} className="card">
           <Link to={`/watch/${x.id}`} className="card__art card__art--thumb">
-            <Art url={api.imageUrl(x, 'thumb', px(420))} title={x.title} />
+            <Art pick={(w) => api.imageUrl(x, 'thumb', w)} hint={420} title={x.title} />
             <div className="play-ring">
               <IconPlay size={28} />
             </div>

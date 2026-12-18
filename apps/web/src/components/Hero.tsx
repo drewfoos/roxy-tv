@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
-import { api, px } from '../api/client'
+import { api } from '../api/client'
+import { useDrawnWidth } from '../hooks/useDrawnWidth'
 import { ageLabel, audioBadge, isEpisode, isMovie, playLabel, starScore } from '../api/items'
 import type { Item } from '../api/types'
 import { IconChevronLeft, IconChevronRight, IconPlay } from './Icons'
@@ -40,6 +41,18 @@ export function Hero({ heroes }: { heroes: HeroPick[] }) {
   const [round, setRound] = useState(0)
   const nav = useNavigate()
   const count = heroes.length
+  // Every slide is drawn in the same boxes: the first that has a picture (a logo) is
+  // measured for all. The art fills its box (cover): wide art by 16:9, the tall art the
+  // phone layout shows by 2:3; the logo is drawn inside its box.
+  const [bg, wide] = useDrawnWidth<HTMLDivElement>(1800, { aspect: 16 / 9 })
+  const [bgTall, tallW] = useDrawnWidth<HTMLDivElement>(800, { aspect: 2 / 3 })
+  const [logoBox, logoW] = useDrawnWidth<HTMLAnchorElement>(360)
+  const bgBox = useCallback((el: HTMLDivElement | null) => {
+    bg(el)
+    bgTall(el)
+  }, [bg, bgTall])
+  const firstArt = heroes.findIndex((h) => heroArt(h, 1) != null)
+  const firstLogo = heroes.findIndex((h) => api.imageUrl(h.title, 'logo') != null)
 
   useEffect(() => {
     if (count < 2) return
@@ -69,29 +82,37 @@ export function Hero({ heroes }: { heroes: HeroPick[] }) {
       <div className="hero__cards">
         {heroes.map((h, i) => {
           const t = h.title
-          // Wide art first: the phone's "hero" is tall key art and crops badly at desktop width.
-          const art = api.imageUrl(t, 'backdrop', px(1800)) ?? api.imageUrl(t, 'hero', px(1800)) ?? api.imageUrl(h.play, 'thumb', px(1800)) ?? api.imageUrl(t, 'poster', px(900))
+          const hasArt = heroArt(h, 1) != null
+          const art = wide == null ? null : heroArt(h, wide)
           // Under 800 px the art is a tall poster: textless key art, else the poster, else the still.
-          const tall = api.imageUrl(t, 'hero', px(800)) ?? api.imageUrl(t, 'poster', px(800)) ?? api.imageUrl(h.play, 'thumb', px(800))
+          const tall = tallW == null ? null : (api.imageUrl(t, 'hero', tallW) ?? api.imageUrl(t, 'poster', tallW) ?? api.imageUrl(h.play, 'thumb', tallW))
           const rating = starScore(t.communityRating)
-          const logo = api.imageUrl(t, 'logo', px(360))
+          const hasLogo = api.imageUrl(t, 'logo') != null
+          const logo = logoW == null ? null : api.imageUrl(t, 'logo', logoW)
           const genres = (t.genres ?? []).slice(0, 4).join(', ')
           const badge = audioBadge(h.play) ?? audioBadge(t)
           const label = heroPlayLabel(h.play)
           const playTo = isEpisode(h.play) || isMovie(h.play) ? `/watch/${h.play.id}` : itemPath(h.play)
           return (
             <div key={t.id} className={'hero__slide' + (i === index ? ' hero__slide--on' : '')} aria-hidden={i !== index} inert={i !== index}>
-              {art && (
-                <div className="hero__bg">
-                  <picture>
-                    {tall && <source media="(max-width: 799px)" srcSet={tall} />}
-                    <img className="hero__art" src={art} alt="" />
-                  </picture>
+              {hasArt && (
+                <div
+                  className="hero__bg"
+                  ref={i === firstArt ? bgBox : undefined}
+                >
+                  {art && (
+                    <picture>
+                      {tall && <source media="(max-width: 799px)" srcSet={tall} />}
+                      <img className="hero__art" src={art} alt="" />
+                    </picture>
+                  )}
                 </div>
               )}
               <div className="hero__grid">
                 <div className="hero__head">
-                  <Link to={itemPath(t)}>{logo ? <img className="hero__logo" src={logo} alt={t.title} /> : <h1 className="hero__title">{t.title}</h1>}</Link>
+                  <Link to={itemPath(t)} ref={i === firstLogo ? logoBox : undefined}>
+                    {hasLogo ? logo && <img className="hero__logo" src={logo} alt={t.title} /> : <h1 className="hero__title">{t.title}</h1>}
+                  </Link>
                 </div>
                 <div className="hero__body">
                   <div className="hero__meta">
@@ -134,4 +155,10 @@ export function Hero({ heroes }: { heroes: HeroPick[] }) {
       </div>
     </section>
   )
+}
+
+/** A slide's wide art at `w` device pixels: the backdrop, the key art, the episode's still, the poster. */
+function heroArt(h: HeroPick, w: number): string | null {
+  // Wide art first: the phone's "hero" is tall key art and crops badly at desktop width.
+  return api.imageUrl(h.title, 'backdrop', w) ?? api.imageUrl(h.title, 'hero', w) ?? api.imageUrl(h.play, 'thumb', w) ?? api.imageUrl(h.title, 'poster', w)
 }

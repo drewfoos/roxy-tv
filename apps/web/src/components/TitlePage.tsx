@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { api, px } from '../api/client'
+import { useDrawnWidth } from '../hooks/useDrawnWidth'
 import { ageLabel, languageName, primarySource, starScore } from '../api/items'
 import type { Item } from '../api/types'
 import { IconMore } from './Icons'
@@ -14,11 +15,14 @@ import { PhoneTitleHeader } from './PhoneChrome'
  * languages.
  */
 export function TitleBanner({ item, badge, extra, actions, menu }: { item: Item; badge: string | null; extra?: string | null; actions?: ReactNode; menu?: ReactNode }) {
-  const url = api.imageUrl(item, 'backdrop', px(1800)) ?? api.imageUrl(item, 'poster', px(1000))
+  // The art fills the banner (cover): asked for at the width a 16:9 picture is drawn at
+  // there. The logo sizes itself by its own shape inside 360 px, so it is asked for at that.
+  const [banner, w] = useDrawnWidth<HTMLDivElement>(1800, { aspect: 16 / 9 })
+  const url = w == null ? null : (api.imageUrl(item, 'backdrop', w) ?? api.imageUrl(item, 'poster', w))
   const logo = api.imageUrl(item, 'logo', px(360))
   const genres = (item.genres ?? []).slice(0, 4)
   return (
-    <div className="title__banner">
+    <div className="title__banner" ref={banner}>
       <PhoneTitleHeader title={item.title} menu={menu} />
       {url && <img src={url} alt="" />}
       {menu && (

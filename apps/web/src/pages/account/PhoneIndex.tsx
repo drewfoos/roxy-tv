@@ -18,7 +18,7 @@ export function PhoneAccountIndex() {
   const { data: info } = useAsync('system-info', () => api.systemInfo())
   const { data: reqs } = useAsync(s?.isAdmin ? 'requests-admin' : null, () => api.requests())
   if (!s) return null
-  const avatar = s.profileId && s.profileHasAvatar ? api.profileAvatarUrl(s.profileId, px(60) * 2, s.profileAvatarKey) : null
+  const avatar = s.profileId && s.profileHasAvatar ? api.profileAvatarUrl(s.profileId, px(60), s.profileAvatarKey) : null
   const langName = (c: string) => LANGUAGES.find((l) => l.code === c)?.name ?? c
   const subMode = SUB_MODES.find((m) => m.id === p.subMode)
   const waiting = reqs?.waiting ?? 0

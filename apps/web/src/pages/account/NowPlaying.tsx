@@ -164,7 +164,7 @@ function SessionCard({ s, sinceAnswerMs }: { s: ActiveSession; sinceAnswerMs: nu
             {left && <span>{left}</span>}
           </div>
           <div className="np-who">
-            <Avatar name={who} url={s.profile.id && s.profile.hasAvatar ? api.profileAvatarUrl(s.profile.id, px(32) * 2, s.profile.avatarKey ?? '') : null} size={32} />
+            <Avatar name={who} url={s.profile.id && s.profile.hasAvatar ? api.profileAvatarUrl(s.profile.id, px(32), s.profile.avatarKey ?? '') : null} size={32} />
             <div className="np-who__text">
               <b>
                 {who}

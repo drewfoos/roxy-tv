@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { api } from '../../api/client'
+import { SizedImg } from '../../components/Cards'
 import type { MediaRequest } from '../../api/admin'
 import { useAsync } from '../../hooks/useAsync'
 import { ActionButton, Notice, PanelHead, TextInput, errorText, formatWhen } from '../../components/Form'
@@ -129,7 +130,7 @@ export function RequestsPage() {
           {shown.map((r) => (
             <div key={r.id} className={'req' + (isProblem(r) ? ' req--problem' : '')}>
               <Link to={`/discover/${r.type === 'movie' ? 'movie' : 'tv'}/${r.tmdbId}`} className="req__poster">
-                {r.poster ? <img src={r.poster} alt="" loading="lazy" /> : <span />}
+                {r.poster ? <SizedImg src={r.poster} hint={64} /> : <span />}
               </Link>
               <div className="req__body">
                 <div className="req__title">

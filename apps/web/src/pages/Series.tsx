@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
-import { api, px } from '../api/client'
+import { api } from '../api/client'
 import { audioBadge, episodeCode, isPlayable, nextToPlay, runtimeLabel, seriesPlayLabel, sortEpisodes, timeLeftLabel } from '../api/items'
 import type { Item, ItemsResponse } from '../api/types'
 import { useAsync, useReloadOnFocus } from '../hooks/useAsync'
@@ -292,7 +292,7 @@ export function EpisodeCard({ ep: given, seriesTitle, number }: { ep: Item; seri
   const art = (
     <div className="ep__art">
       {/* A film's row (a film entry of the season list) has no still: its backdrop, else its poster. */}
-      <Art url={api.imageUrl(ep, 'thumb', px(420)) ?? api.imageUrl(ep, 'backdrop', px(420)) ?? api.imageUrl(ep, 'poster', px(420))} title={episodeCode(ep) || ep.title} />
+      <Art pick={(w) => api.imageUrl(ep, 'thumb', w) ?? api.imageUrl(ep, 'backdrop', w) ?? api.imageUrl(ep, 'poster', w)} hint={420} title={episodeCode(ep) || ep.title} />
       {playable &&
         (watched ? (
           <div className="watched-overlay">

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
-import { api, orEmpty, px } from '../api/client'
+import { api, orEmpty } from '../api/client'
 import { audioBadge, isPlayable, runtimeLabel, timeLeftLabel } from '../api/items'
 import type { Item } from '../api/types'
 import { useAsync, useReloadOnFocus } from '../hooks/useAsync'
@@ -58,7 +58,7 @@ export function Movie() {
             <div className={'ep' + (playable ? '' : ' ep--unavailable')}>
               <Link to={playable ? `/watch/${movie.id}` : '#'}>
                 <div className="ep__art">
-                  <Art url={api.imageUrl(movie, 'backdrop', px(420)) ?? api.imageUrl(movie, 'poster', px(420))} title={movie.title} />
+                  <Art pick={(w) => api.imageUrl(movie, 'backdrop', w) ?? api.imageUrl(movie, 'poster', w)} hint={420} title={movie.title} />
                   {playable &&
                     (isWatched(movie) ? (
                       <div className="watched-overlay">

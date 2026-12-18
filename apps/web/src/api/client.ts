@@ -7,6 +7,7 @@ import { connection, connectionWords } from './connection'
 import type { AccountUser, ActiveSessions, AddressSettings, ApiKeyRow, ArrSettings, ArrTest, AvatarCharacter, BrowseResponse, DatabaseExamination, DatabaseInfo, IdentifyCandidate, LibraryFolder, ManageStatus, MediaRequest, SignedInDevice, TranscodingSettings, WebhookEvent } from './admin'
 import type { DiscoverDetail, DiscoverEpisode, DiscoverFilms, DiscoverItem, DiscoverResponse, ItemDetails, HomeResponse, Item, ItemsResponse, LegalDoc, RequestRow, LoginResponse, MediaSource, MediaTokenResponse, Profile, ProfilesResponse, RelatedResponse, Section, SetupStatus, SystemInfo, TrickplayManifest, UserData, Me } from './types'
 import { serverWidth } from './imageWidths'
+import { tmdbSized } from './tmdbSizes'
 
 export const APP_VERSION = '0.1.0'
 
@@ -259,7 +260,7 @@ export const api = {
   // ---- profiles ----
   profiles: () => get<ProfilesResponse>('/v1/me/profiles'),
   createProfile: (name: string, avatarUrl?: string, avatarName?: string) => post<Profile>('/v1/me/profiles', { name, avatarUrl, avatarName }),
-  profileAvatarUrl: (id: string, widthPx: number, key = '') => `/v1/me/profiles/${id}/avatar?w=${widthPx}&v=${encodeURIComponent(key)}`,
+  profileAvatarUrl: (id: string, widthPx: number, key = '') => `/v1/me/profiles/${id}/avatar?w=${serverWidth(Math.round(widthPx))}&v=${encodeURIComponent(key)}`,
   /** `avatarUrl` "-" clears the picture; undefined leaves it alone. */
   updateProfile: (id: string, body: { name?: string; avatarUrl?: string; avatarName?: string }) => patch<Profile>(`/v1/me/profiles/${id}`, body),
   deleteProfile: (id: string) => del<void>(`/v1/me/profiles/${id}`),
@@ -448,11 +449,11 @@ export const api = {
     const rel = item.images?.[type]
     if (!rel) return null
     if (!widthPx || widthPx <= 0) return rel
+    // A title of Discover's carries TMDB's addresses: TMDB's size for the width, not ?w=.
+    if (rel.startsWith('https://image.tmdb.org/')) return tmdbSized(rel, widthPx)
     return rel + (rel.includes('?') ? '&w=' : '?w=') + serverWidth(Math.round(widthPx))
   },
 }
 
-/** Pixel width for the server's `?w=` resizing: CSS size times the device pixel ratio. */
-export function px(cssWidth: number): number {
-  return Math.round(cssWidth * Math.min(window.devicePixelRatio || 1, 3))
-}
+/** Pixel width for the server's `?w=` resizing (imageWidths.ts). */
+export { px } from './imageWidths'
