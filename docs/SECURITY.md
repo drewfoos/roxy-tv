@@ -233,6 +233,17 @@ current remains the defence against a hole that gets past the kernel's rules. On
 other kinds of machine than x86-64 and ARM there is no system-call layer (the server
 says so), and off Linux there is no fence at all.
 
+## Finding the server on the network
+
+The apps find a server on the home network by a probe to UDP port 8096
+(`ROXY_DISCOVERY_PORT`; 0 turns it off). The answer names the server, its version and
+its address on the home network, and it goes only to a sender on a private network,
+link-local, Tailscale's range (`100.64.0.0/10`) or the machine itself; a probe from
+anywhere else is not answered. (A UDP answer goes to whatever address the probe names as
+its sender: answered from the internet, a forwarded port would make the server send
+answers fifteen times the probe's size to anyone named.) There is no reason to forward
+UDP 8096.
+
 ## What leaves the house
 
 The server asks outside services about what is in the library only for what the owner

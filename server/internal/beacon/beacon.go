@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 )
@@ -39,6 +40,11 @@ func Run(ctx context.Context, udpPort int, info func(ctx context.Context) Info) 
 		return
 	}
 	slog.Info("discovery beacon listening", "udp", udpPort)
+	serve(ctx, pc, info)
+}
+
+// serve answers the probes that come to pc until ctx ends.
+func serve(ctx context.Context, pc net.PacketConn, info func(ctx context.Context) Info) {
 	go func() { <-ctx.Done(); pc.Close() }()
 	buf := make([]byte, 512)
 	for {
@@ -50,7 +56,7 @@ func Run(ctx context.Context, udpPort int, info func(ctx context.Context) Info) 
 			slog.Debug("beacon read", "err", err)
 			continue
 		}
-		if !strings.EqualFold(strings.TrimSpace(string(buf[:n])), Probe) {
+		if !strings.EqualFold(strings.TrimSpace(string(buf[:n])), Probe) || !nearby(from) {
 			continue
 		}
 		i := info(ctx)
@@ -69,6 +75,29 @@ func Run(ctx context.Context, udpPort int, info func(ctx context.Context) Info) 
 		}
 	}
 }
+
+// nearby reports whether a probe's sender is one the beacon answers: on a private network,
+// link-local, Tailscale's range (100.64.0.0/10) or this machine; the same networks as the
+// server's own "home network". Anyone else is not answered at all. A datagram's sender is
+// whatever it says: with UDP 8096 forwarded from the internet (a "forward 8096" is often
+// taken for TCP and UDP) an answer about 15 times the size of the probe could be sent to
+// any address named as the sender, and would tell the internet the server's version and
+// its address on the home network.
+func nearby(from net.Addr) bool {
+	u, ok := from.(*net.UDPAddr)
+	if !ok {
+		return false
+	}
+	a, ok := netip.AddrFromSlice(u.IP)
+	if !ok {
+		return false
+	}
+	a = a.Unmap()
+	return a.IsPrivate() || a.IsLoopback() || a.IsLinkLocalUnicast() || tailscale.Contains(a)
+}
+
+// tailscale is the shared address space (RFC 6598) Tailscale and similar private networks use.
+var tailscale = netip.MustParsePrefix("100.64.0.0/10")
 
 // localIPFor is the address of the interface that faces peer: the OS picks the route,
 // and the socket's local end is what the peer can reach.
