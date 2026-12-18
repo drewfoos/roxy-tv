@@ -1421,7 +1421,8 @@ func movieIdentity(root, path, cleanTitle, existing string) (movieID, error) {
 }
 
 // folderHoldsOneFilm reports whether the videos directly in dir are one film: at most
-// one video, or all named after the folder, or all parsing to the same title and year.
+// one video, or all named after the folder (namedAfter) with one year among them, or all
+// parsing to the same title and year.
 // FolderHoldsOneFilm reports whether a folder is one film's own folder (its versions, its
 // extras), not a collection of films: what folder-wide files (movie.nfo, poster.jpg)
 // belong to.
@@ -1448,19 +1449,38 @@ func folderHoldsOneFilm(dir string) (bool, error) {
 		return true, nil
 	}
 	named := true
-	films := map[string]bool{}
+	films, years := map[string]bool{}, map[string]bool{}
 	for _, st := range stems {
-		if !strings.HasPrefix(strings.ToLower(st), folder) {
+		if !namedAfter(st, folder) {
 			named = false
 		}
 		t, y, _ := ParseMovieName(st)
-		k := strings.ToLower(t)
+		k, year := strings.ToLower(t), ""
 		if y != nil {
+			year = fmt.Sprint(*y)
 			k = fmt.Sprintf("%s (%d)", k, *y)
 		}
-		films[k] = true
+		films[k], years[year] = true, true
 	}
-	return named || len(films) == 1, nil
+	return named && len(years) == 1 || len(films) == 1, nil
+}
+
+// namedAfter says whether a film file's name (stem) is its folder's name (folder, lower
+// case) and what tells a version apart: nothing, or after a separator, a bracket or a
+// release tag ("Film (2020) - 2160p", "Film_4K", "Film [Bluray-1080p]", "Film 1080p").
+// Merely beginning with the folder's name made a franchise's folder one film: "Aliens
+// (1986)" and "Batman Returns" were versions of "Alien" and "Batman".
+func namedAfter(stem, folder string) bool {
+	lower := strings.ToLower(stem)
+	if !strings.HasPrefix(lower, folder) {
+		return false
+	}
+	rest := strings.TrimLeft(lower[len(folder):], " ")
+	if rest == "" || strings.ContainsRune("-_.[({", rune(rest[0])) {
+		return true
+	}
+	loc := reReleaseTag.FindStringIndex(rest)
+	return loc != nil && loc[0] == 0
 }
 
 func guidFor(ids map[string]string, kind, root, dir string) string {
