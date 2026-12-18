@@ -555,6 +555,49 @@ func (s *Store) RefreshMusicCatalog(ctx context.Context, folderID int64, albumAr
 	return nil
 }
 
+// ResortMusic makes every artist's, album's and song's sort name anew from its name by
+// sortName (the rule changed: music.SortName), where it differs, and says how many it
+// changed. Read first, then written in pieces of musicCatalogAtOnce rows, each a write of
+// its own (see RefreshMusicCatalog): one that stops half-way is finished by the next.
+func (s *Store) ResortMusic(ctx context.Context, sortName func(string) string) (int, error) {
+	type change struct{ id, sort string }
+	changed := 0
+	for _, t := range []struct{ read, write SQL }{
+		{`SELECT id, name, sort_name FROM music_artists`, `UPDATE music_artists SET sort_name = ? WHERE id = ?`},
+		{`SELECT id, title, sort_title FROM music_albums`, `UPDATE music_albums SET sort_title = ? WHERE id = ?`},
+		{`SELECT id, title, sort_title FROM music_tracks`, `UPDATE music_tracks SET sort_title = ? WHERE id = ?`},
+	} {
+		var changes []change
+		if err := each(ctx, s.db, func(rows row) error {
+			var id, name, sorted string
+			if err := rows.Scan(&id, &name, &sorted); err != nil {
+				return err
+			}
+			if want := sortName(name); want != sorted {
+				changes = append(changes, change{id, want})
+			}
+			return nil
+		}, t.read); err != nil {
+			return changed, err
+		}
+		for start := 0; start < len(changes); start += musicCatalogAtOnce {
+			part := changes[start:min(len(changes), start+musicCatalogAtOnce)]
+			if err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+				for _, c := range part {
+					if _, err := execSQL(ctx, tx, t.write, c.sort, c.id); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				return changed, err
+			}
+			changed += len(part)
+		}
+	}
+	return changed, nil
+}
+
 // MusicArtAsItIs, in place of a picture, says that the folder could not be looked into:
 // what the album or artist shows is left as it is.
 const MusicArtAsItIs = "?"

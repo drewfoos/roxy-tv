@@ -42,15 +42,53 @@ func Fold(s string) string {
 	return b.String()
 }
 
-// SortName is the name a list is ordered by: folded, without a leading article.
+// SortName is the name a list is ordered by: without a leading article, folded (accents
+// off: "Ōkami" among the O's, not after Z), and with every run of digits as long as any
+// other, so that numbers go by their size ("Vol. 2" before "Vol. 10", "Part 9" before
+// "Part 10"). The article is one only when a space follows it as the name is written:
+// folding first made "a-ha" "a ha", and then "ha", under H (so too "A.R. Rahman" under R
+// and "The-Dream" under D). Lists of songs, albums and artists are ordered by it, and so
+// is a list of the library's titles (an .nfo's sort title, where there is one, in the
+// title's place).
 func SortName(s string) string {
-	f := Fold(s)
+	name := strings.TrimSpace(s)
 	for _, article := range []string{"the ", "a ", "an "} {
-		if rest, ok := strings.CutPrefix(f, article); ok && rest != "" {
-			return rest
+		if len(name) > len(article) && strings.EqualFold(name[:len(article)], article) {
+			if rest := strings.TrimSpace(name[len(article):]); rest != "" {
+				name = rest
+				break
+			}
 		}
 	}
-	return f
+	return padNumbers(Fold(name))
+}
+
+// sortDigits is how long every run of digits is made in a sort name.
+const sortDigits = 10
+
+// padNumbers puts zeros before every run of digits shorter than sortDigits.
+func padNumbers(s string) string {
+	if !strings.ContainsAny(s, "0123456789") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		if s[i] < '0' || s[i] > '9' {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		j := i
+		for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+			j++
+		}
+		if n := j - i; n < sortDigits {
+			b.WriteString(strings.Repeat("0", sortDigits-n))
+		}
+		b.WriteString(s[i:j])
+		i = j
+	}
+	return b.String()
 }
 
 // keyID makes an id from what a thing is (an artist's folded name, an album's key): the
