@@ -70,17 +70,25 @@ func SkipDirReason(path string) string {
 }
 
 // SkipFileReason says why a video file is skipped, or "" to scan it. Only exact sample
-// names count, so a show called "Shomin Sample" is still found.
+// names count, so a show called "Shomin Sample" is still found. A number after the word
+// counts as part of it ("sample1", "Film-sample2"), as Jellyfin reads them; "- sample"
+// after an episode's number is that episode's title.
 func SkipFileReason(name string) string {
 	stem := strings.ToLower(strings.TrimSuffix(name, filepath.Ext(name)))
 	if strings.HasPrefix(stem, ".") {
 		return "Hidden"
 	}
-	if stem == "sample" || stem == "minta" || strings.HasPrefix(stem, "sample.") || strings.HasPrefix(stem, "sample-") {
+	word := strings.TrimRight(strings.TrimRight(stem, "0123456789"), " ")
+	if word == "sample" || word == "minta" || strings.HasPrefix(stem, "sample.") || strings.HasPrefix(stem, "sample-") {
 		return "Sample"
 	}
-	for _, suf := range []string{".sample", "-sample", "_sample", ".minta", "-minta"} {
-		if strings.HasSuffix(stem, suf) {
+	for _, suf := range []string{".sample", "-sample", "_sample", ".minta", "-minta", "_minta"} {
+		if strings.HasSuffix(word, suf) {
+			return "Sample"
+		}
+	}
+	for _, suf := range []string{" - sample", " - minta"} {
+		if strings.HasSuffix(word, suf) && !numberedEpisode(stem[:len(word)-len(suf)]) {
 			return "Sample"
 		}
 	}

@@ -43,19 +43,42 @@ var extraFolders = map[string]string{
 // The_Short"), which used to be taken for extras and dropped from their season.
 var reExtraSuffix = regexp.MustCompile(`(?i)(?:[-._](trailer)|-(featurette|behindthescenes|deletedscene|deleted|interview|scene|clip|short|extra|other|theme))(\d*)$`)
 
+// The other ways a trailer is named, as Jellyfin reads them: the word alone with its
+// number ("trailer.mkv", "trailer2.mkv"), and after " - " ("Film (2020) - trailer.mkv").
+// Taken for films, the first became films called "trailer" and the second a version of
+// its film (a 2160p trailer the version that played).
+var (
+	reTrailerAlone  = regexp.MustCompile(`(?i)^(trailer)\s?(\d*)$`)
+	reTrailerSpaced = regexp.MustCompile(`(?i)\s+-\s+(trailer)\s?(\d*)$`)
+)
+
 // extraSuffix finds an extra suffix at the end of a file name without extension: where it
-// starts, its kind word (lower case) and its number ("" when none).
+// starts, its kind word (lower case) and its number ("" when none). A name that is only
+// "trailer" starts at 0.
 func extraSuffix(stem string) (start int, kind, num string, ok bool) {
-	m := reExtraSuffix.FindStringSubmatchIndex(stem)
-	if m == nil || m[0] == 0 {
-		return 0, "", "", false
+	if m := reExtraSuffix.FindStringSubmatchIndex(stem); m != nil && m[0] > 0 {
+		if m[2] >= 0 {
+			kind = stem[m[2]:m[3]]
+		} else {
+			kind = stem[m[4]:m[5]]
+		}
+		return m[0], strings.ToLower(kind), stem[m[6]:m[7]], true
 	}
-	if m[2] >= 0 {
-		kind = stem[m[2]:m[3]]
-	} else {
-		kind = stem[m[4]:m[5]]
+	if m := reTrailerAlone.FindStringSubmatchIndex(stem); m != nil {
+		return 0, "trailer", stem[m[4]:m[5]], true
 	}
-	return m[0], strings.ToLower(kind), stem[m[6]:m[7]], true
+	if m := reTrailerSpaced.FindStringSubmatchIndex(stem); m != nil && m[0] > 0 && !numberedEpisode(stem[:m[0]]) {
+		return m[0], "trailer", stem[m[4]:m[5]], true
+	}
+	return 0, "", "", false
+}
+
+// numberedEpisode says whether a name carries an episode's number or date: " - Trailer"
+// after one is the episode's title ("Show - S00E01 - Trailer" is a special a show's guide
+// calls so), never an extra's mark.
+func numberedEpisode(name string) bool {
+	p := ParseEpisodeFile(name + ".mkv") // as a file name: a dot in it is no extension
+	return p.Episode != nil || p.Absolute != nil || p.AirDate != ""
 }
 
 var extraSuffixKind = map[string]string{"deletedscene": "deleted", "other": "extra"}
@@ -74,7 +97,8 @@ func ExtraOf(rel string) (kind, ownerDir, base string, ok bool) {
 	}
 	name := parts[len(parts)-1]
 	stem := strings.TrimSuffix(name, filepath.Ext(name))
-	if start, k, _, found := extraSuffix(stem); found {
+	// "trailer.mkv" belongs to the title whose folder it is in: at the root it has none.
+	if start, k, _, found := extraSuffix(stem); found && (start > 0 || len(parts) > 1) {
 		if alt, ok := extraSuffixKind[k]; ok {
 			k = alt
 		}
