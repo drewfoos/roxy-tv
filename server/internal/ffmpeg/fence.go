@@ -199,6 +199,7 @@ func Command(ctx context.Context, bin string, args ...string) *exec.Cmd {
 	if f == nil {
 		cmd := exec.CommandContext(ctx, bin, args...)
 		cmd.Env = childEnv(os.Environ(), "", nil)
+		endsWithServer(cmd)
 		if required {
 			cmd.Err = ErrNoFence
 		}
@@ -207,6 +208,7 @@ func Command(ctx context.Context, bin string, args ...string) *exec.Cmd {
 	spec := fenceSpec(f, bin)
 	cmd := exec.CommandContext(ctx, f.Helper, append(append([]string{fenceWord}, spec...), append([]string{"--", bin}, args...)...)...)
 	cmd.Env = childEnv(os.Environ(), filepath.Join(f.Cache, "ffmpeg"), f.Env)
+	endsWithServer(cmd) // the helper becomes ffmpeg in the same process, which keeps it
 	return cmd
 }
 
@@ -217,6 +219,7 @@ func Command(ctx context.Context, bin string, args ...string) *exec.Cmd {
 func CommandUnfenced(ctx context.Context, bin string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Env = childEnv(os.Environ(), "", nil)
+	endsWithServer(cmd)
 	return cmd
 }
 

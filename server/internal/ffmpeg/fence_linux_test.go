@@ -42,6 +42,9 @@ func TestMain(m *testing.M) {
 	if len(os.Args) >= 3 && os.Args[1] == "try" {
 		os.Exit(try(os.Args[2], os.Args[3:]))
 	}
+	if len(os.Args) >= 3 && os.Args[1] == "serve-a-run" {
+		serveARun(os.Args[2], os.Args[3:])
+	}
 	os.Exit(m.Run())
 }
 
