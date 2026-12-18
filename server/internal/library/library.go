@@ -447,6 +447,7 @@ func (l *Library) scan(ctx context.Context, lib model.Library, force bool) error
 	// that went (or was put back) while the walk ran is not the folder that was listed,
 	// and what the walk did not see in it says nothing about what was removed.
 	before, beforeErr := rootIdentity(lib.Root)
+	dirs := map[string]bool{} // every folder the walk went into (mountsAway)
 
 	err = walkDir(lib.Root, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -471,6 +472,7 @@ func (l *Library) scan(ctx context.Context, lib model.Library, force bool) error
 				hidden++
 				return filepath.SkipDir
 			}
+			dirs[path] = true
 			return nil
 		}
 		if ignores.ignored(lib.Root, path, false) {
@@ -594,13 +596,8 @@ func (l *Library) scan(ctx context.Context, lib model.Library, force bool) error
 	if rootErr != nil {
 		return fmt.Errorf("the library folder %s cannot be read (%v); nothing was removed", lib.Root, rootErr)
 	}
-	// Files are recorded but the walk found none at all. Most likely the drive is not
-	// mounted and what is there is the empty folder Docker creates for a missing bind
-	// mount: removing everything would empty the library, so nothing is. But if the folder
-	// is provably the directory a scan found files in before (same device, inode and
-	// creation time), its files really were removed, and their records go; so they do
-	// when an admin confirms it (AcceptEmpty). Otherwise an emptied library kept its
-	// records, and failed every scan, for good.
+	// What the walk found, before the files kept for a drive that is away are counted in.
+	found := len(seen)
 	identity, idErr := rootIdentity(lib.Root)
 	if idErr != nil {
 		slog.Warn("reading the library folder's identity", "library", lib.Name, "err", idErr)
@@ -624,11 +621,38 @@ func (l *Library) scan(ctx context.Context, lib model.Library, force bool) error
 	// for the library's. "No media at all" used to be the only test: one file in the
 	// stand-in and the whole library was removed, its recorded identity the stand-in's.
 	// A drive replaced by a copy of it holds all its files and passes.
-	if len(seen) > 0 && len(known) > 0 && !accepted && identity != "" && stored != "" && identity != stored && len(seen)*2 < len(known) {
+	if found > 0 && len(known) > 0 && !accepted && identity != "" && stored != "" && identity != stored && found*2 < len(known) {
 		l.setEmptyRefused(lib.ID, len(known))
-		slog.Warn("library folder is another directory holding far fewer files than recorded: nothing was removed", "library", lib.Name, "root", lib.Root, "found", len(seen), "recorded", len(known), "identity", identity, "recorded identity", stored)
-		return fmt.Errorf("the library folder %s is not the directory scanned before and holds %d media file(s) where %d are recorded; nothing was removed (is the drive mounted? If the folder really changed, confirm it on the Library page)", lib.Root, len(seen), len(known))
+		slog.Warn("library folder is another directory holding far fewer files than recorded: nothing was removed", "library", lib.Name, "root", lib.Root, "found", found, "recorded", len(known), "identity", identity, "recorded identity", stored)
+		return fmt.Errorf("the library folder %s is not the directory scanned before and holds %d media file(s) where %d are recorded; nothing was removed (is the drive mounted? If the folder really changed, confirm it on the Library page)", lib.Root, found, len(known))
 	}
+	// A folder inside the library where a drive was mounted, now empty: the drive is away,
+	// and its files were not found, not removed. Their records are kept as they are.
+	away, saveMounts, err := l.mountsAway(ctx, lib, dirs)
+	if err != nil {
+		return err
+	}
+	var awayKept []string
+	for _, dir := range away {
+		kept := 0
+		for path := range known {
+			if !seen[path] && inside(path, dir) {
+				seen[path] = true
+				kept++
+			}
+		}
+		if kept > 0 {
+			slog.Warn("a drive mounted inside the library is away: its files were kept", "library", lib.Name, "folder", dir, "files", kept)
+			awayKept = append(awayKept, fmt.Sprintf("%s is empty where a drive was mounted: its %d file(s) were kept as they are (is the drive mounted?)", filepath.Base(dir), kept))
+		}
+	}
+	// Files are recorded but the walk found none at all. Most likely the drive is not
+	// mounted and what is there is the empty folder Docker creates for a missing bind
+	// mount: removing everything would empty the library, so nothing is. But if the folder
+	// is provably the directory a scan found files in before (same device, inode and
+	// creation time), its files really were removed, and their records go; so they do
+	// when an admin confirms it (AcceptEmpty). Otherwise an emptied library kept its
+	// records, and failed every scan, for good.
 	if len(seen) == 0 && len(known) > 0 {
 		switch {
 		case hidden > 0 && !accepted:
@@ -642,6 +666,10 @@ func (l *Library) scan(ctx context.Context, lib model.Library, force bool) error
 			l.setEmptyRefused(lib.ID, len(known))
 			return fmt.Errorf("the library folder %s has no media files but %d are recorded; nothing was removed (is the drive mounted? If the files really are gone, confirm it on the Library page)", lib.Root, len(known))
 		}
+	}
+	// The scan goes on: the mounts it found are written down.
+	if err := saveMounts(); err != nil {
+		slog.Warn("noting the drives mounted inside the library", "library", lib.Name, "err", err)
 	}
 	if len(seen) > 0 && identity != "" && stored != identity {
 		if err := l.store.SetLibraryRootIdentity(ctx, lib.ID, identity); err != nil {
@@ -684,7 +712,7 @@ func (l *Library) scan(ctx context.Context, lib model.Library, force bool) error
 	// One line for the library (the admin screens show a line per library): unreadable
 	// folders, then files that failed, each with its own count, so one odd file reads as
 	// that and not as the library being unavailable.
-	var problems []string
+	problems := awayKept
 	if len(unreadable) > 0 {
 		shown := unreadable
 		if len(shown) > 3 {
