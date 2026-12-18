@@ -3,6 +3,7 @@ package music
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -101,6 +102,13 @@ var wholeNames = map[string]bool{
 	"me first and the gimme gimmes":   true,
 	"sofi tukker":                     true,
 	"zeds dead":                       true,
+	// Names that hold what always separates two artists (" / ", ";"), kept whole even
+	// where a tag credits them beside others.
+	"loona odd eye circle": true,
+	"loona yyxy":           true,
+	"r n gemie":            true, // R!N / Gemie
+	"we na":                true, // We;Na
+	"kairon irse":          true, // Kairon; IRSE!
 }
 
 // Separators that always stand between two artists.
@@ -132,11 +140,53 @@ func Credits(tag, hint string, known func(folded string) bool) []string {
 	if isWhole(tag) {
 		out = []string{tag}
 	} else {
-		for _, part := range splitAny(tag, strongSeps) {
+		for _, part := range splitStrong(tag, isWhole) {
 			out = append(out, splitList(part, isWhole)...)
 		}
 	}
 	return orderCredits(out, tag, hint)
+}
+
+// splitStrong cuts a tag at its strong separators, except inside a name kept whole that
+// holds one ("Kairon; IRSE!", "LOONA / ODD EYE CIRCLE"): the longest run of words between
+// separators and commas that is such a name, what stands between them and all, is not cut.
+func splitStrong(tag string, isWhole func(string) bool) []string {
+	words, seps := cutAll(tag, append(append([]string{}, strongSeps...), ", "))
+	strong := func(sep string) bool { return sep != ", " }
+	joined := func(i, j int) string {
+		var b strings.Builder
+		for k := i; k < j; k++ {
+			if k > i {
+				b.WriteString(seps[k-1])
+			}
+			b.WriteString(words[k])
+		}
+		return strings.TrimSpace(b.String())
+	}
+	// kept[k]: the separator after word k is inside a name kept whole.
+	kept := make([]bool, len(seps))
+	for i := 0; i < len(words); {
+		j := i + 1
+		for k := min(len(words), i+4); k > i+1; k-- {
+			if slices.ContainsFunc(seps[i:k-1], strong) && isWhole(joined(i, k)) {
+				j = k
+				break
+			}
+		}
+		for k := i; k < j-1; k++ {
+			kept[k] = true
+		}
+		i = j
+	}
+	var out []string
+	from := 0
+	for k, sep := range seps {
+		if strong(sep) && !kept[k] {
+			out = append(out, joined(from, k+1))
+			from = k + 1
+		}
+	}
+	return append(out, joined(from, len(words)))
 }
 
 // orderCredits tidies a list of credited names: one of each, in order, the artist whose
@@ -245,7 +295,12 @@ func splitPair(s string, isWhole func(string) bool, listEnd bool) []string {
 
 // splitAny cuts s at every occurrence of any of seps (matched without regard to case).
 func splitAny(s string, seps []string) []string {
-	var out []string
+	parts, _ := cutAll(s, seps)
+	return parts
+}
+
+// cutAll is splitAny that also says what stood between each piece and the next, as written.
+func cutAll(s string, seps []string) (parts, between []string) {
 	start := 0
 	for i := 0; i < len(s); {
 		matched := 0
@@ -259,9 +314,10 @@ func splitAny(s string, seps []string) []string {
 			i++
 			continue
 		}
-		out = append(out, s[start:i])
+		parts = append(parts, s[start:i])
+		between = append(between, s[i:i+matched])
 		i += matched
 		start = i
 	}
-	return append(out, s[start:])
+	return append(parts, s[start:]), between
 }

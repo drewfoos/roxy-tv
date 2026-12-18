@@ -93,6 +93,13 @@ func TestCredits(t *testing.T) {
 		{"Artist FEAT. Guest", "", []string{"Artist", "Guest"}},
 		{"Artist ft. Guest", "", []string{"Artist", "Guest"}},
 		{"AC/DC", "", []string{"AC/DC"}}, // no spaces around the slash: one name
+		// Names that hold a strong separator, met as guests outside their own folder.
+		{"Kairon; IRSE!", "", []string{"Kairon; IRSE!"}},
+		{"Someone feat. Kairon; IRSE!", "", []string{"Someone", "Kairon; IRSE!"}},
+		{"LOONA / ODD EYE CIRCLE feat. Guest", "", []string{"LOONA / ODD EYE CIRCLE", "Guest"}},
+		{"Guest / LOONA / yyxy", "", []string{"Guest", "LOONA / yyxy"}},
+		{"R!N / Gemie, Someone", "", []string{"R!N / Gemie", "Someone"}},
+		{"We;Na; Other", "", []string{"We;Na", "Other"}},
 		// Brackets inside a name stay; brackets around a whole name go.
 		{"Nodoka Toyohama(CV:Maaya Uchida)", "", []string{"Nodoka Toyohama(CV:Maaya Uchida)"}},
 		{"Artist feat. (Guest)", "", []string{"Artist", "Guest"}},
