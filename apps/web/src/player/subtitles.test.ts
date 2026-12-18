@@ -6,23 +6,31 @@ import type { MediaStream } from '../api/types'
 // given something else. A SubRip track went to it as it was and drew nothing.
 // jassub 2: the renderer is in the worker, and its calls are messages answered later.
 const { made, setTracks, calls, held, api } = vi.hoisted(() => ({
-  made: [] as { subContent: string; fonts: Uint8Array[]; timeOffset?: number }[],
+  made: [] as { subContent: string; fonts: Uint8Array[]; timeOffset?: number; defaultFont?: string }[],
   held: { fonts: null as Promise<void> | null }, // fonts still on their way to the worker
   setTracks: [] as string[],
   calls: [] as string[],
-  api: { source: vi.fn(), subtitleText: vi.fn(), attachmentBytes: vi.fn(async (_source: string, _index: number) => new Uint8Array([1, 2, 3])) },
+  api: {
+    source: vi.fn(),
+    subtitleText: vi.fn(),
+    attachmentBytes: vi.fn(async (_source: string, _index: number) => new Uint8Array([1, 2, 3])),
+    subtitleFallbackFont: vi.fn(),
+  },
 }))
 vi.mock('jassub', () => ({
   default: class {
     timeOffset = 0
-    constructor(o: { subContent: string; fonts: Uint8Array[]; timeOffset?: number }) {
-      made.push({ subContent: o.subContent, fonts: o.fonts, timeOffset: o.timeOffset })
+    constructor(o: { subContent: string; fonts: Uint8Array[]; timeOffset?: number; defaultFont?: string }) {
+      made.push({ subContent: o.subContent, fonts: o.fonts, timeOffset: o.timeOffset, defaultFont: o.defaultFont })
       this.timeOffset = o.timeOffset ?? 0
     }
     renderer = {
       setTrack: async (text: string) => {
         calls.push('setTrack')
         setTracks.push(text)
+      },
+      setDefaultFont: async (name: string) => {
+        calls.push(`setDefaultFont:${name}`)
       },
       addFonts: async (fonts: Uint8Array[]) => {
         calls.push(`addFonts:${fonts.length}`)
@@ -53,6 +61,8 @@ const film = {
   ],
 }
 const track = (index: number) => film.streams.find((s) => s.index === index) as MediaStream
+const CJK_FONT = new Uint8Array([7, 7, 7])
+const JAPANESE = '1\n00:00:01,000 --> 00:00:02,500\nこんにちは、世界\n'
 
 describe('the subtitle renderer', () => {
   beforeEach(() => {
@@ -64,6 +74,7 @@ describe('the subtitle renderer', () => {
     api.source.mockReset().mockResolvedValue(film)
     api.subtitleText.mockReset()
     api.attachmentBytes.mockClear()
+    api.subtitleFallbackFont.mockReset().mockResolvedValue({ family: 'Droid Sans Fallback', bytes: CJK_FONT })
   })
 
   it('is handed a SubRip track as ASS, in the proportions of the picture', async () => {
@@ -146,6 +157,44 @@ describe('the subtitle renderer', () => {
     await new Promise((r) => setTimeout(r, 10))
     expect(setTracks.at(-1)).not.toContain('Dialogue:')
     expect(setTracks).toHaveLength(1)
+  })
+
+  // A Japanese line was drawn as boxes: the renderer's own font has no such letters. A
+  // script that has them gets the server's font for them, as the family libass falls
+  // back to, asked for once.
+  it('is handed the font for Chinese, Japanese and Korean for a script that has such letters', async () => {
+    const subs = createSubtitleRenderer(document.createElement('video'))
+    api.subtitleText.mockResolvedValue(JAPANESE)
+    await subs.setTrack('src', track(3))
+    expect(made[0].fonts).toEqual([CJK_FONT])
+    expect(made[0].defaultFont).toBe('droid sans fallback')
+    // Another such track: the font is in the renderer already.
+    await subs.setTrack('src', track(3))
+    await vi.waitFor(() => expect(setTracks).toHaveLength(1))
+    // A track without such letters: the default goes back.
+    api.subtitleText.mockResolvedValue(SRT)
+    await subs.setTrack('src', track(3))
+    await vi.waitFor(() => expect(calls).toEqual(['setTrack', 'setDefaultFont:liberation sans', 'setTrack']))
+    expect(api.subtitleFallbackFont).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not change the default font of a styled track', async () => {
+    api.subtitleText.mockResolvedValue(ASS.replace('Hello there', '東京へようこそ'))
+    await createSubtitleRenderer(document.createElement('video')).setTrack('src', track(4))
+    expect(api.subtitleFallbackFont).not.toHaveBeenCalled()
+    expect(made[0].defaultFont).toBe('liberation sans')
+  })
+
+  it('does not ask for that font for a script without such letters, nor use it when there is none', async () => {
+    api.subtitleText.mockResolvedValue(SRT)
+    await createSubtitleRenderer(document.createElement('video')).setTrack('src', track(3))
+    expect(api.subtitleFallbackFont).not.toHaveBeenCalled()
+    expect(made[0].defaultFont).toBe('liberation sans')
+    api.subtitleFallbackFont.mockResolvedValue(null) // a server without one
+    api.subtitleText.mockResolvedValue(JAPANESE)
+    await createSubtitleRenderer(document.createElement('video')).setTrack('src', track(3))
+    expect(made[1].fonts).toEqual([])
+    expect(made[1].defaultFont).toBe('liberation sans')
   })
 
   it('starts its clock where the stream starts in the file', async () => {

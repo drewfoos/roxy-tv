@@ -288,6 +288,7 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 			r.Get("/sources/{id}/attachments/{index}", s.getAttachment)
 			r.Get("/sources/{id}/fonts", s.sourceFonts)
 			r.Get("/sources/{id}/subtitles/{index}", s.getSubtitle)
+			r.Get("/subtitles/fallback-font", s.subtitleFallbackFont)
 			r.Get("/sources/{id}/trickplay", s.trickplayManifest)
 			r.Get("/sources/{id}/trickplay/{n}", s.trickplaySheet)
 			r.Get("/stream/{id}", s.stream)
