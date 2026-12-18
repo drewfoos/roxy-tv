@@ -122,8 +122,8 @@ class DownloadService : Service() {
         super.onDestroy()
     }
 
-    /** What became of one attempt at an item. */
-    private enum class Outcome { Done, Stopped, Retry, Failed }
+    /** What became of one attempt at an item. [Moved]: it follows a new file now, and is fetched again at once. */
+    private enum class Outcome { Done, Stopped, Retry, Failed, Moved }
 
     private suspend fun runQueue() {
         // Failures in a row per item, so one that keeps failing on a working server gives up.
@@ -242,6 +242,8 @@ class DownloadService : Service() {
                     part.delete(); offset = 0
                     throw IOException("range rejected; restarting")
                 }
+                // No file at this source: the library may have replaced it (see followReplacedFile below).
+                if (resp.code == 404) throw SourceGone()
                 // 4xx (gone, no access) will not get better by retrying; 5xx and the rest may.
                 if (!resp.isSuccessful) throw if (resp.code in 400..499 && resp.code != 408 && resp.code != 429) PermanentFailure("HTTP ${resp.code}") else IOException("HTTP ${resp.code}")
                 // A 200 to a ranged request is the whole file: the range was ignored or the
@@ -309,6 +311,9 @@ class DownloadService : Service() {
             }
             val cur = live(itemId) ?: run { dir.deleteRecursively(); return Outcome.Stopped }
             if (cur.state != DownloadState.Downloading) return Outcome.Stopped // paused or deleted mid-stream
+            // The file was replaced on the server since this was queued (or since it failed: Retry
+            // comes here too): the download follows the item's new file, from its first byte.
+            if (t is SourceGone && downloads.followReplacedFile(app.api, itemId)) return Outcome.Moved
             if (t is PermanentFailure) {
                 Timber.w(t, "download %s failed", label)
                 downloads.update(itemId) { it.copy(state = DownloadState.Failed, bytesDone = part.length(), error = t.message) }
@@ -323,7 +328,10 @@ class DownloadService : Service() {
     }
 
     /** A failure that retrying will not fix (not found, no space). */
-    private class PermanentFailure(message: String) : IOException(message)
+    private open class PermanentFailure(message: String) : IOException(message)
+
+    /** The server has no file at the download's source (404): gone, unless the item has another now. */
+    private class SourceGone : PermanentFailure("HTTP 404")
 
     /** Poster, backdrop and logo of the show (once), and the episode's thumb. Failures are ignored. */
     private suspend fun fetchImages(e: DownloadEntry) {

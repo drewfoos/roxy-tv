@@ -352,12 +352,56 @@ class Downloads(
                     validator = if (keep) existing!!.validator else null,
                     bytesTotal = src.size,
                     addedAt = existing?.addedAt ?: now,
-                    container = (src.container ?: "mkv").lowercase().filter { it.isLetterOrDigit() }.ifEmpty { "mkv" },
+                    container = containerOf(src),
                 )
             }
             idx.copy(entries = entries, titles = idx.titles + (title.id to TitleSnapshot(title, idx.titles[title.id]?.images.orEmpty())))
         } }
         kick()
+    }
+
+    /** The file extension a download of [src] is saved under ("mkv"). */
+    private fun containerOf(src: Item.Source): String = (src.container ?: "mkv").lowercase().filter { it.isLetterOrDigit() }.ifEmpty { "mkv" }
+
+    /**
+     * The server answered 404 for [itemId]'s source. A download queue lives for days (Wi-Fi
+     * only, a phone away from home) while the library changes under it: an upgrade of the
+     * file gives the item a new source (its id comes from the file's path) and the old one is
+     * gone, though the item keeps its id and its watch state. The item is asked for; when its
+     * source now is another one, the download follows it and starts over from its first byte
+     * (another file: the part, its validator and the old file's subtitle files go), and true
+     * is the answer. False: the item is gone, still names the same source, or could not be
+     * asked about (the download fails as before).
+     */
+    suspend fun followReplacedFile(api: RoxyApi, itemId: String): Boolean {
+        val was = entry(itemId) ?: return false
+        val fresh = try { api.item(itemId) } catch (t: kotlinx.coroutines.CancellationException) { throw t } catch (t: Throwable) {
+            Timber.i("download %s: the server has no file at its source; the item could not be asked about (%s)", itemId, t.message)
+            return false
+        }
+        val src = replacementSource(was.sourceId, fresh) ?: return false
+        var moved = false
+        synchronized(foldersLock) {
+            _index.update { idx ->
+                val e = idx.entries[itemId]?.takeIf { it.sourceId == was.sourceId } ?: return@update idx // changed meanwhile
+                moved = true
+                idx.copy(entries = idx.entries + (itemId to e.copy(
+                    sourceId = src.id,
+                    // The item as it was saved (its watch state may hold what was watched offline), with its file now.
+                    item = e.item.copy(mediaSources = fresh.mediaSources),
+                    state = if (e.state == DownloadState.Paused) e.state else DownloadState.Queued,
+                    bytesDone = 0, bytesTotal = src.size, validator = null, container = containerOf(src),
+                    missingSidecars = emptyList(), error = null, completedAt = null,
+                )))
+            }
+            if (moved) runCatching {
+                partFile(was).delete()
+                videoFile(was).delete() // (none: it was never finished)
+                for (s in sidecarsOf(was.item)) File(dir(itemId), s.fileName).delete()
+            }
+        }
+        if (moved) Timber.i("download %s: the file was replaced on the server; following it from the start", itemId)
+        return moved
     }
 
     /** Whether [e]'s bytes on disk came from [src]: same source id and (when both are known) same size. */
