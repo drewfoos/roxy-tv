@@ -75,7 +75,7 @@ func (s *Server) musicImportTakeout(w http.ResponseWriter, r *http.Request) {
 	}
 	// A piece of entries as Takeout writes them is about 400 bytes an entry.
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<20)).Decode(&b); err != nil {
-		writeError(w, 400, "invalid request body")
+		badBody(w, err)
 		return
 	}
 	if len(b.Entries) > importPiece {

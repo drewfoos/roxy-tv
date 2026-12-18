@@ -1,8 +1,14 @@
 package api
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -254,5 +260,66 @@ func TestMusicWrapped(t *testing.T) {
 	w.get("/v1/music/wrapped?year=2025&tz=America/Chicago", w.adminTok, 200, &y)
 	if y.Listens != 0 {
 		t.Errorf("another profile's year: %+v", y)
+	}
+}
+
+// A piece of a listening history sent over a slow line is taken while it keeps coming:
+// the whole request had two minutes, so a 7.6 MB piece over 40 KB/s was cut 4.9 MB in and
+// answered "invalid request body", which reads as a broken file. A body that stops is
+// still cut, and the answer says it timed out. (The times are shortened: the read limit
+// is 400 ms here, and a body must average 2 KB a second to be given more.)
+func TestASlowImportPieceIsTakenWhileItMoves(t *testing.T) {
+	w := newMusicWorld(t)
+	oldGrace, oldRate := bodyGrace, bodyMinRate
+	bodyGrace, bodyMinRate = 400*time.Millisecond, 2<<10
+	t.Cleanup(func() { bodyGrace, bodyMinRate = oldGrace, oldRate })
+	srv := httptest.NewUnstartedServer(w.h)
+	srv.Config.ReadTimeout = bodyGrace
+	srv.Config.ReadHeaderTimeout = time.Second
+	srv.Start()
+	defer srv.Close()
+
+	var entries []any
+	for i := 0; i < 24; i++ {
+		entries = append(entries, map[string]any{"header": "YouTube Music", "title": fmt.Sprintf("Watched Song %d", i),
+			"titleUrl": "https://music.youtube.com/watch?v=abcdefghijk", "subtitles": []map[string]string{{"name": "Someone - Topic"}},
+			"time": fmt.Sprintf("2024-03-01T12:%02d:00Z", i)})
+	}
+	body, _ := json.Marshal(map[string]any{"entries": entries})
+
+	// send writes the request, then its body in pieces of 256 bytes every pause, up to
+	// upTo bytes (and then nothing more), and reads the answer.
+	send := func(pause time.Duration, upTo int) (int, string) {
+		conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		fmt.Fprintf(conn, "POST /v1/music/import/takeout HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n", w.aliceTok, len(body))
+		for at := 0; at < upTo; at += 256 {
+			end := min(at+256, upTo)
+			if _, err := conn.Write(body[at:end]); err != nil {
+				break // cut: the answer says why
+			}
+			time.Sleep(pause)
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatalf("no answer: %v", err)
+		}
+		defer resp.Body.Close()
+		got, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(got)
+	}
+
+	start := time.Now()
+	code, answer := send(60*time.Millisecond, len(body)) // ~4 KB/s, for over twice the read limit
+	if took := time.Since(start); code != 200 || took < 2*bodyGrace {
+		t.Errorf("a body arriving steadily over %v (the limit is %v): %d %s", took, bodyGrace, code, answer)
+	}
+	code, answer = send(10*time.Millisecond, 1024) // a kilobyte, then nothing
+	if code != http.StatusRequestTimeout || !strings.Contains(answer, `"code":"body_timeout"`) {
+		t.Errorf("a body that stopped: %d %s, want 408 body_timeout", code, answer)
 	}
 }
