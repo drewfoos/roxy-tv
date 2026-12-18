@@ -1,6 +1,9 @@
 package tv.roxy.tv.player
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -37,6 +40,8 @@ class FontStore(
     private val kept = File(root, "kept")
     private val folders = File(root, "now")
     private val lock = Mutex()
+    /** The fonts being fetched now, by their content: a second asker waits for the first. */
+    private val fetching = HashMap<String, CompletableDeferred<Unit>>()
     private val lists = object : LinkedHashMap<String, List<FontFile>>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<FontFile>>?) = size > 64
     }
@@ -73,23 +78,46 @@ class FontStore(
         if (missing.isNotEmpty()) {
             kept.mkdirs()
             val gate = Semaphore(AT_ONCE)
-            coroutineScope {
-                missing.map { f ->
-                    async {
-                        gate.withPermit {
-                            val bytes = fetch(sourceId, f.index)
-                            check(bytes.size.toLong() == f.size && sha256(bytes) == f.sha256) { "font ${f.index} is not what its name says" }
-                            val part = File(kept, ".${f.sha256}.${java.util.UUID.randomUUID()}.part")
-                            part.writeBytes(bytes)
-                            check(part.renameTo(fileOf(f))) { "font ${f.index} not kept" }
-                        }
-                    }
-                }.awaitAll()
-            }
+            coroutineScope { missing.map { f -> async { fetchOnce(sourceId, f, gate) } }.awaitAll() }
         }
         val now = System.currentTimeMillis()
         fonts.forEach { fileOf(it).setLastModified(now) }
         return fonts
+    }
+
+    /**
+     * One font fetched and kept, once however many ask for it at the same moment (the next
+     * episode's fonts fetched ahead while this one's are fetched to play: a font both carry
+     * was fetched twice). One that waited for a fetch that failed fetches it itself.
+     */
+    private suspend fun fetchOnce(sourceId: String, f: FontFile, gate: Semaphore) {
+        val (mine, done) = synchronized(fetching) {
+            fetching[f.sha256]?.let { false to it } ?: (true to CompletableDeferred<Unit>().also { fetching[f.sha256] = it })
+        }
+        if (!mine) {
+            try {
+                done.await()
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive() // this one's own end, not the other's failure
+            }
+            if (!fileOf(f).isFile) fetchOnce(sourceId, f, gate)
+            return
+        }
+        try {
+            gate.withPermit {
+                val bytes = fetch(sourceId, f.index)
+                check(bytes.size.toLong() == f.size && sha256(bytes) == f.sha256) { "font ${f.index} is not what its name says" }
+                val part = File(kept, ".${f.sha256}.${java.util.UUID.randomUUID()}.part")
+                part.writeBytes(bytes)
+                check(part.renameTo(fileOf(f))) { "font ${f.index} not kept" }
+            }
+            done.complete(Unit)
+        } catch (t: Throwable) {
+            done.completeExceptionally(t)
+            throw t
+        } finally {
+            synchronized(fetching) { fetching.remove(f.sha256) }
+        }
     }
 
     private fun fileOf(f: FontFile) = File(kept, f.sha256)
