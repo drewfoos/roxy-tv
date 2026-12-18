@@ -12,6 +12,11 @@ import (
 // Fallback filename parsing for libraries not fed by Sonarr/Radarr webhooks (ADR-0005).
 // Handles TRaSH-style names and the common anime shapes. Webhook ingest supersedes this.
 
+// seasonYear is a season numbered by its year ("S2017E368", "Season 2009"), as TVDB
+// and Sonarr number some variety, talk and wrestling shows: 1900 to 2099 only, so a
+// four-digit number that is a resolution or a code ("S2160E01") is not a season.
+const seasonYear = `(?:19|20)\d{2}`
+
 var (
 	// "S02E01", "S02E01v2" (a release-version suffix glued on), and more episodes after it:
 	// "S01E01-E02", "S01E01E02E03", "S01E01-02" (the chain; "-1080p" is not one: a word
@@ -21,8 +26,8 @@ var (
 	// episode). Go's regexp has no look-behind: the guards are matched and the token is
 	// group 1 (see findSxxExx). The season and the episode may stand apart, "S3 E9",
 	// "S01.E02", "S01 - E02", or be joined by an x, "S01x02", "S01xE02" (Kodi's shapes,
-	// as Jellyfin reads them).
-	reSxxExx   = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(S(\d{1,3})(?:[ ._-]*E|xE?)(\d{1,4})((?:-?E\d{1,4}|-\d{1,4})*)(?:v\d)?)(?:$|[^a-z0-9])`)
+	// as Jellyfin reads them). A season of four digits is a year (seasonYear).
+	reSxxExx   = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(S(\d{1,3}|` + seasonYear + `)(?:[ ._-]*E|xE?)(\d{1,4})((?:-?E\d{1,4}|-\d{1,4})*)(?:v\d)?)(?:$|[^a-z0-9])`)
 	reChainNum = regexp.MustCompile(`\d{1,4}`)
 	reAbsDash  = regexp.MustCompile(`\s-\s(\d{1,4})(?:v\d)?\s-\s`) // "Title - S01E01 - 001 - Ep"  or "Title - 001 - Ep"
 	// "[Group] Title S2 - 01 (1080p)", "Title 2nd Season - 03", "Title Season 2 - 03": a
@@ -42,12 +47,12 @@ var (
 	reNxM     = regexp.MustCompile(`(?i)(?:^|[\s._\-\[(])(\d{1,2})x(\d{2,3})((?:-?(?:\d{1,2})?x\d{2,3})*)(?:$|[\s._\-\])])`)
 	reNxMMore = regexp.MustCompile(`(?i)x(\d{2,3})`)
 	// "Season 1 Episode 2", "Season 01 - Episode 02".
-	reSeasonEpisodeWords = regexp.MustCompile(`(?i)season[\s._]*(\d{1,3})[\s._\-]*episode[\s._]*(\d{1,4})`)
+	reSeasonEpisodeWords = regexp.MustCompile(`(?i)season[\s._]*(\d{1,3}|` + seasonYear + `)[\s._\-]*episode[\s._]*(\d{1,4})`)
 	reYear               = regexp.MustCompile(`\((19|20)\d{2}\)`)
 	// Season folders: "Season 2", "S2", "Season 2 - Arc name", "Season 02 (2023)", the word
 	// in other languages ("Staffel 2", "Saison 2", "Temporada 2", ...), "2nd Season",
 	// "第2季", "シーズン2", "시즌 2".
-	reSeasonDir     = regexp.MustCompile(`(?i)^(?:season|series|s|staffel|saison|temporada|temporadas|stagione|seizoen|sezon|sezona|säsong|sæson|sesong|kausi|évad|evad|sezóna|сезон|сезона|σεζόν|mevsim|musim)[\s._-]*(\d{1,3})(?:$|[\s._\-(\[])`)
+	reSeasonDir     = regexp.MustCompile(`(?i)^(?:season|series|s|staffel|saison|temporada|temporadas|stagione|seizoen|sezon|sezona|säsong|sæson|sesong|kausi|évad|evad|sezóna|сезон|сезона|σεζόν|mevsim|musim)[\s._-]*(\d{1,3}|` + seasonYear + `)(?:$|[\s._\-(\[])`)
 	reSeasonOrdinal = regexp.MustCompile(`(?i)^(\d{1,3})(?:st|nd|rd|th)[\s._-]+season\b`)
 	reSeasonCJK     = regexp.MustCompile(`^(?:第\s*(\d{1,3})\s*季|シーズン\s*(\d{1,3})|시즌\s*(\d{1,3})|(\d{1,3})\s*시즌)`)
 	// A release folder holding a season pack: "Show.S02.1080p.WEB" / "Show S02 [1080p]".
@@ -414,12 +419,16 @@ var resolutions = map[string]bool{"240": true, "360": true, "480": true, "540": 
 var (
 	reNotAnEpisode     = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}])(?:nc ?op|nc ?ed|ova|oad|recap|preview|menu|teaser|trailer)\d*(?:[^\p{L}\p{N}]|$)`)
 	reNotAnEpisodeTags = regexp.MustCompile(`(?:^|[^\p{L}\p{N}])(?:OP|ED|PV|CM|SP)\d*(?:[^\p{L}\p{N}]|$)`)
+	reAnySxxExx        = regexp.MustCompile(`(?i)(?:^|[^a-z])S\d+E\d+`)
 )
 
 func ParseWeakEpisode(stem string) (n int, ok bool) {
 	// Loose numbers are a guess: an NCED, OVA or recap carrying the same number became
-	// that episode (several of them one item, as "versions", beside the real one).
-	if reNotAnEpisode.MatchString(stem) || reNotAnEpisodeTags.MatchString(stem) {
+	// that episode (several of them one item, as "versions", beside the real one). A name
+	// that holds an SxxExx the main parser could not read (a season that is no year, in
+	// "S2160E01-E02") is not guessed at either: its loose "-E02" is the second episode,
+	// and "S2009E23-E24" once came out as episode 24.
+	if reNotAnEpisode.MatchString(stem) || reNotAnEpisodeTags.MatchString(stem) || reAnySxxExx.MatchString(stem) {
 		return 0, false
 	}
 	// The first bracket is usually the release group; any later one holding only a

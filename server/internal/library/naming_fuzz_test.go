@@ -4,14 +4,14 @@ import "testing"
 
 // A file's or folder's name (it comes with a download) is read whatever it holds: no
 // panic, and the numbers taken from it are what the name can say (a season of three
-// digits, an episode of four, a range that ends after it begins).
+// digits or a year, an episode of four, a range that ends after it begins).
 func FuzzParseNames(f *testing.F) {
 	for _, s := range []string{"Show - S01E01-E03 - Title [Group].mkv", "Show 2x05x06.mkv", "[Group] Show - 012 [1080p].mkv", "Show (2019)", "Season 02", "Film (2020) {tmdb-123}.mkv"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, name string) {
 		p := ParseEpisodeFile(name)
-		if p.Season != nil && (*p.Season < 0 || *p.Season > 999) {
+		if p.Season != nil && (*p.Season < 0 || *p.Season > 999 && (*p.Season < 1900 || *p.Season > 2099)) {
 			t.Fatalf("%q: season %d", name, *p.Season)
 		}
 		for _, n := range []*int{p.Episode, p.EpisodeEnd, p.Absolute} {
