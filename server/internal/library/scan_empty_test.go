@@ -2,6 +2,7 @@ package library
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -280,5 +281,135 @@ func TestSymlinkLoopDoesNotBlockRemovals(t *testing.T) {
 	}
 	if err := l.Scan(ctx, lib); err != nil || recorded() != 1 {
 		t.Fatalf("a symlink loop: err %v, %d left (want the deleted film removed)", err, recorded())
+	}
+}
+
+// A folder that is another directory than the one scanned before (the stand-in Docker
+// makes for a drive that is not mounted), holding a single file: the library is left
+// alone as for an empty one, and the stand-in's identity is not taken for its own. The
+// guard was "no media at all", so one file written into the stand-in removed the whole
+// library and made the stand-in the library's directory.
+func TestAStandInHoldingAFewFilesWaitsForConfirmation(t *testing.T) {
+	ctx := context.Background()
+	l, st, lib, root, _ := moveFixture(t, model.KindMovies)
+	for i, name := range []string{"One (2001)", "Two (2002)", "Three (2003)", "Four (2004)"} {
+		writeSized(t, filepath.Join(root, name, name+".mkv"), 50+i)
+	}
+	if err := l.Scan(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	drive, _ := st.LibraryRootIdentity(ctx, lib.ID)
+	if drive == "" {
+		t.Skip("this file system does not tell a directory's identity")
+	}
+	if err := os.Rename(root, root+".away"); err != nil {
+		t.Fatal(err)
+	}
+	writeSized(t, filepath.Join(root, "New (2024)", "New (2024).mkv"), 99)
+	err := l.Scan(ctx, lib)
+	if err == nil || !strings.Contains(err.Error(), "is the drive mounted") {
+		t.Fatalf("scan of a stand-in holding one file: %v", err)
+	}
+	paths, _ := st.ListPartPaths(ctx, lib.ID)
+	for _, name := range []string{"One (2001)", "Two (2002)", "Three (2003)", "Four (2004)"} {
+		if _, ok := paths[filepath.Join(root, name, name+".mkv")]; !ok {
+			t.Errorf("%s was removed", name)
+		}
+	}
+	if got, _ := st.LibraryRootIdentity(ctx, lib.ID); got != drive {
+		t.Errorf("the library's directory is now the stand-in's: %q, was %q", got, drive)
+	}
+	if n := l.EmptyRefused()[lib.ID]; n != 4 {
+		t.Errorf("not offered for confirmation: EmptyRefused = %v", l.EmptyRefused())
+	}
+	// Confirmed by an admin (the folder really is another now): the records go and the
+	// folder is the library's from then on.
+	l.AcceptEmpty(lib.ID)
+	if err := l.Scan(ctx, lib); err != nil {
+		t.Fatalf("confirmed: %v", err)
+	}
+	if paths, _ := st.ListPartPaths(ctx, lib.ID); len(paths) != 1 {
+		t.Errorf("confirmed: %d records, want the new file's only", len(paths))
+	}
+	if got, _ := st.LibraryRootIdentity(ctx, lib.ID); got == drive || got == "" {
+		t.Errorf("confirmed: identity %q", got)
+	}
+}
+
+// This box's own failure (~/CLAUDE.md, Storage): the NTFS drive is dirty after a power
+// cut and does not mount, Docker makes an empty root-owned folder in its place, something
+// writes a file into it, and later the real drive is mounted again. Nothing of the
+// library may be lost on the way: not its files' records, item ids, watch history, nor
+// its recorded directory. (The stand-in's owner makes no difference to a scan, which only
+// reads: a folder of this user's stands in for it here.)
+func TestADockerStandInWrittenIntoThenTheDriveBack(t *testing.T) {
+	ctx := context.Background()
+	l, st, lib, root, scope := moveFixture(t, model.KindSeries)
+	var eps []string
+	for _, show := range []string{"Alpha", "Beta"} {
+		for e := 1; e <= 3; e++ {
+			p := filepath.Join(root, show, "Season 01", fmt.Sprintf("%s - S01E%02d.mkv", show, e))
+			writeSized(t, p, 100*e+len(show))
+			eps = append(eps, p)
+		}
+	}
+	if err := l.Scan(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	drive, _ := st.LibraryRootIdentity(ctx, lib.ID)
+	if drive == "" {
+		t.Skip("this file system does not tell a directory's identity")
+	}
+	ids := map[string]string{}
+	for _, p := range eps {
+		ids[p] = itemAt(t, st, p).ID
+	}
+	watched := itemAt(t, st, eps[1])
+	if err := st.SetProgress(ctx, scope, watched.GUID, 300_000, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// The drive does not mount; Docker's empty folder is there instead.
+	if err := os.Rename(root, root+".unmounted"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Scan(ctx, lib); err == nil {
+		t.Fatal("an empty stand-in: no error")
+	}
+	// A file is written into the stand-in (a download, an import), and the library scanned.
+	writeSized(t, filepath.Join(root, "Gamma", "Season 01", "Gamma - S01E01.mkv"), 777)
+	if err := l.Scan(ctx, lib); err == nil || !strings.Contains(err.Error(), "nothing was removed") {
+		t.Fatalf("a stand-in holding one file: %v", err)
+	}
+	if got, _ := st.LibraryRootIdentity(ctx, lib.ID); got != drive {
+		t.Fatalf("the stand-in's identity was taken: %q", got)
+	}
+
+	// The real drive is mounted again (the stand-in, and what was written into it, gone).
+	if err := os.RemoveAll(root); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(root+".unmounted", root); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Scan(ctx, lib); err != nil {
+		t.Fatalf("the drive back: %v", err)
+	}
+	for _, p := range eps {
+		if it := itemAt(t, st, p); it.ID != ids[p] {
+			t.Errorf("%s: a new item %s (was %s): it was removed and added again", filepath.Base(p), it.ID, ids[p])
+		}
+	}
+	if d, _ := st.GetUserItemData(ctx, scope, watched.GUID); d == nil || d.PositionMs != 300_000 {
+		t.Errorf("watch history: %+v", d)
+	}
+	if got, _ := st.LibraryRootIdentity(ctx, lib.ID); got != drive {
+		t.Errorf("the library's directory after the drive came back: %q, want %q", got, drive)
+	}
+	if n, _ := st.ListPartPaths(ctx, lib.ID); len(n) != len(eps) {
+		t.Errorf("%d files recorded, want %d", len(n), len(eps))
 	}
 }
