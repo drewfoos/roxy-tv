@@ -372,6 +372,16 @@ class RoxyApi(private val prefs: Prefs) {
 
     fun trickplaySheetUrl(sourceId: String, sheet: Int): String = "$baseUrl/v1/sources/$sourceId/trickplay/$sheet"
 
+    /**
+     * The fonts a file carries, by their content: a player opening the file with its fonts
+     * apart (streamUrl + attachments=apart) is handed them as a folder (player/Fonts.kt).
+     * A server from before 2026-12-17 answers 404.
+     */
+    suspend fun fonts(sourceId: String): List<FontFile> = get<FontsResponse>("/v1/sources/$sourceId/fonts").fonts
+
+    /** One of a file's attachments (a font): /v1/sources/{id}/attachments/{index}. */
+    fun attachmentUrl(sourceId: String, index: Int): String = "$baseUrl/v1/sources/$sourceId/attachments/$index"
+
     /** Raw bytes of an authenticated URL (sheets, attachments). */
     suspend fun bytes(url: String): ByteArray = withContext(Dispatchers.IO) {
         http.newCall(okhttp3.Request.Builder().url(url).get().build()).execute().use { resp ->
@@ -1487,6 +1497,13 @@ data class MediaStream(
 
 @Serializable
 data class Attachment(val index: Int = 0, val filename: String = "", val mime: String? = null)
+
+/** A font a file carries, by its content (GET /v1/sources/{id}/fonts). */
+@Serializable
+data class FontFile(val index: Int = 0, val filename: String = "", val size: Long = 0, val sha256: String = "")
+
+@Serializable
+data class FontsResponse(val fonts: List<FontFile> = emptyList())
 
 /** A TMDB title on Discover, with what the library and the request list know about it. */
 @Serializable

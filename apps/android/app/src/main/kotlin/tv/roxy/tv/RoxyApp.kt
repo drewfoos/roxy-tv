@@ -58,6 +58,11 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
     /** What a play request just read about its file, for the player it opens (see FetchedSources). */
     val fetchedSources = tv.roxy.tv.data.FetchedSources()
 
+    /** Fonts of the files the player opens with their fonts apart, kept by their content (player/Fonts.kt). */
+    val fonts by lazy {
+        tv.roxy.tv.player.FontStore(java.io.File(cacheDir, "fonts"), list = { api.fonts(it) }, fetch = { s, i -> api.bytes(api.attachmentUrl(s, i)) })
+    }
+
     /** "Play on": this device as a player others drive, and as a remote for them. */
     lateinit var remote: RemotePlay
         private set

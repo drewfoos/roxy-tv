@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -335,6 +336,8 @@ class PlayerSession(
     /** This item's subtitle streams and container as the server (or the download's snapshot) lists them; empty when unknown. */
     private var itemSubs: List<SubtitleInfo> = emptyList()
     private var itemContainer: String? = null
+    /** The playing file's own fonts, in a folder, when it was opened with them apart (Fonts.kt); a reload of it opens the same way. */
+    private var itemFonts: String? = null
     /** The subtitle files beside this item's video: added to every load of it (see [addSidecars]). */
     private var itemSidecars: List<Sidecar> = emptyList()
     /** Counts the viewer's own track choices: one made while subtitle files are still being added stands. */
@@ -701,6 +704,7 @@ class PlayerSession(
         itemSubs = emptyList()
         itemContainer = null
         itemSidecars = emptyList()
+        itemFonts = null
         player.subtitleLanguageOverrides = emptyMap()
         itemTracks = null
         itemPreload = TrackIds(null, null)
@@ -763,7 +767,13 @@ class PlayerSession(
             // Ask the server which language each subtitle track really is (the same source
             // lookup as above), then play.
             scope.launch {
-                val streams = source.await()?.streams
+                val src = source.await()
+                val streams = src?.streams
+                // The file's fonts apart (Fonts.kt): fetched (once, by their content) while the
+                // rest is worked out, and handed to the player as a folder; the file then skips
+                // them. Anything that goes wrong opens it as before, its fonts inside it.
+                val fonts = if (src != null && fontsApartWanted(src.container, src.attachments.size, local = false, transcoded = false))
+                    async { withTimeoutOrNull(FONTS_WAIT_MS) { app.fonts.folderFor(sourceId)?.path } } else null
                 if (streams != null) {
                     val subs = subtitleInfos(streams)
                     subs.forEach { Timber.i("server sub mpvId=%d idx=%d tag=%s detected=%s title=%s", it.mpvId, it.index, it.language, it.detectedLanguage, it.title) }
@@ -779,6 +789,8 @@ class PlayerSession(
                 // Without a token the file itself plays: it is not a transcode (its track
                 // numbers are the file's own, see savedAudioStart / subtitleStart).
                 transcoding = use && mt != null
+                itemFonts = if (transcoding) { fonts?.cancel(); null } else fonts?.await()
+                Timber.i("fonts: %s", if (fonts == null) "in the file" else if (itemFonts != null) "apart" else "in the file (not had apart)")
                 applyLanguageOverrides() // numbered as what is about to be opened numbers them
                 life.fileRequested()
                 // The original file's numbering; a transcode is opened on mpv's own choice.
@@ -788,7 +800,7 @@ class PlayerSession(
                     sid = itemPreload.sid, aid = itemPreload.aid, picture = itemPicture,
                     // A transcode's sound is what the server made of it: looked at once it is open.
                     audio = if (use && mt != null) null else Sound.expected(streams.orEmpty(), itemPreload.aid, params.audioLangs),
-                    audioTracks = if (use && mt != null) null else streams?.let { Sound.tracks(it) })
+                    audioTracks = if (use && mt != null) null else streams?.let { Sound.tracks(it) }, fontsDir = itemFonts)
             }
         } else {
             life.fileRequested()
@@ -829,6 +841,11 @@ class PlayerSession(
             if (itemId != id || destroyed) return@launch
             r.onSuccess { n ->
                 next = n; life.lookupAnswered()
+                // Its fonts fetched while this one plays: it then opens at once (Fonts.kt).
+                n?.takeIf { !it.local }?.let { req ->
+                    val s = req.item.mediaSources.firstOrNull { it.id == req.sourceId }
+                    if (s != null && fontsApartWanted(s.container, s.attachments.size, local = false, transcoded = false)) app.scope.launch { app.fonts.fetchAhead(req.sourceId) }
+                }
                 Timber.i("next episode: %s", n?.item?.displayLabel ?: "none"); refreshUi()
             }.onFailure {
                 Timber.w(it, "next episode: could not find out; asking again at the end")
@@ -998,7 +1015,7 @@ class PlayerSession(
             // On the tracks it played on: opened on mpv's choice, the session's picks then
             // switched after the load, and each switch is one of mpv's refresh seeks.
             val tracks = reloadTracks()
-            player.play(url, at.toInt(), sid = tracks.sid, aid = tracks.aid, picture = itemPicture)
+            player.play(url, at.toInt(), sid = tracks.sid, aid = tracks.aid, picture = itemPicture, fontsDir = itemFonts)
         }
     }
 
@@ -1406,7 +1423,7 @@ class PlayerSession(
         reloadTarget = at
         life.reloadStarted()
         val tracks = reloadTracks()
-        player.play(directUrl, at.toInt(), transcoded = false, sid = tracks.sid, aid = tracks.aid, picture = itemPicture)
+        player.play(directUrl, at.toInt(), transcoded = false, sid = tracks.sid, aid = tracks.aid, picture = itemPicture, fontsDir = itemFonts)
         watchReload(at)
     }
 
@@ -1724,3 +1741,6 @@ internal fun preloadAid(savedIndex: Int?, pick: TrackPick?, streams: List<tv.rox
  * 2026-12-17). The TV's player opens with them, as before.
  */
 internal fun controlsAtStart(fullscreen: Boolean?): Boolean = fullscreen == null
+
+/** How long a file waits for its fonts apart before it opens with them inside it, as before. */
+internal const val FONTS_WAIT_MS = 20_000L
