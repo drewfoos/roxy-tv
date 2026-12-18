@@ -5,6 +5,9 @@
 //	                      every file, not only new and changed ones)
 //	roxy probe <file>     print the normalized probe result for one file
 //	roxy doctor [file]    look at a database's health and change nothing (doctor.go)
+//	roxy restore <backup archive or database file> [--anyway]
+//	                      put a backup in the database's place, the server stopped
+//	                      (restore.go)
 //	roxy migrate          apply the migrations to ROXY_DATA_DIR's database and end, 0 or
 //	                      1 with the reason: the deploy's rehearsal on a copy (migrate.go)
 //	roxy reset-password <account> [--stdin]
@@ -75,6 +78,10 @@ func run(args []string) error {
 	// A look at a database's health (doctor.go): it needs no ffmpeg and starts no server.
 	if cmd == "doctor" {
 		return doctor(cfg.DBPath(), args[1:], os.Stdout)
+	}
+	// A backup put in the database's place (restore.go): no ffmpeg, no server.
+	if cmd == "restore" {
+		return restore(cfg, args[1:], os.Stdout)
 	}
 	// A forgotten password (resetpassword.go): no ffmpeg, no server, nothing on the network.
 	if cmd == "reset-password" {

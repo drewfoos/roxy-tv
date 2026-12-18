@@ -17,6 +17,7 @@ import (
 	"syscall"
 
 	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/roxy-media/roxy/server/internal/room"
 )
@@ -376,6 +377,9 @@ func noSuchThing(err error) bool {
 	return errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOTSUP) || errors.Is(err, errors.ErrUnsupported)
 }
 
+// errInUse: something else has the database open.
+var errInUse = errors.New("the database is in use")
+
 // retireLog has SQLite fold a closed database's write-ahead log into its file and take
 // the log away, which it does only when nothing else, of this program or another, has
 // the database open: that is how it is known that the file may be changed for another.
@@ -395,8 +399,11 @@ var retireLog = func(path string) error {
 	if err != nil || !strings.EqualFold(mode, "delete") {
 		// (SQLite answers "locked", or leaves the log as it is, when another connection
 		// is there.)
-		if err == nil {
-			err = errors.New("its write-ahead log is in use")
+		switch {
+		case err == nil:
+			err = fmt.Errorf("its write-ahead log is in use: %w", errInUse)
+		case sqliteCode(err) == sqlite3.SQLITE_BUSY || sqliteCode(err) == sqlite3.SQLITE_LOCKED:
+			err = fmt.Errorf("%w: %w", errInUse, err)
 		}
 		return fmt.Errorf("something else has the database open, or its write-ahead log cannot be retired: %w", err)
 	}

@@ -78,6 +78,44 @@ database, cache or monitoring service.
   run in between), and says in the log and in its refusal where the copy from before
   the upgrade is. However often an upgrade is stopped, the copy kept when it is done is
   the one from before it began.
+- **A failed migration leaves room for nothing it does not need.** When the first
+  migration of a start fails nothing of the start went in (each migration is a
+  transaction of its own), so nothing is put back and the copy the start made is
+  removed: on a full disk that copy is the room the next start needs. When one went in,
+  the copy is moved into the database's place (no room needed) and copied back to its
+  own name only if there is room; the refusal says which. A copy that cannot fit is
+  refused before a byte is written, and a full data disk is named with its free room
+  (`ErrDiskFull`, "the data disk is full (N MB free in /data)"), where SQLite said only
+  "database or disk is full" or "disk I/O error (4874)".
+- **A refused upgrade is remembered** (`store/refused.go`): a refusal for a migration's
+  own statements (not a full disk, a lock or an I/O error, which change by themselves) is
+  written beside the database (`<file>.refused`: the build's mark, made of its
+  migrations and its program's file; the migration; the reason; the database file's size
+  and time and whether a log lies beside it). The same build on the same database is then
+  refused at once with that reason, nothing opened, copied or written. Another build,
+  the database changed, or the note removed is tried again. (Under a restart policy the
+  same build otherwise copied the database and put it back once a minute, about 300 MB a
+  start on this server.) `roxy serve` refused at its start for its database waits a
+  minute before it ends, answering 503 `{"status":"failing","problems":["migration"]}`
+  (or `disk`, `database`) on its port meanwhile; a stop ends the wait at once.
+- **An upgrade is closed only by the build it belongs to.** The note of an upgrade under
+  way names the newest migration of the build that began it, and only a start whose
+  database has that migration takes the note away. An older build run on a newer
+  build's half-done upgrade (a rollback) applies what it knows of, says so in its log and
+  leaves the note, so the newer build's next start goes on with the upgrade and keeps
+  the copy from before it.
+- **One server to a data folder** (`store/held.go`): `roxy serve`, `scan`, `migrate` and
+  `restore` hold `<file>.lock` (flock) for their whole run, and a second is refused with
+  who holds it (process, host, command, since when). The system lets go of the lock
+  when the process ends however it ends: a kill leaves nothing to refuse the next start.
+  The doctor and `reset-password`, made beside a running server, take nothing.
+- **`roxy migrate`** applies the migrations to `ROXY_DATA_DIR`'s database and nothing
+  else (no ffmpeg, scan or server) and ends 0, or 1 with the reason: the deploy's
+  rehearsal on an online copy of the live database, before the running server is
+  replaced. It makes no database where there is none, and fails when the doctor's quick
+  look finds something after migrating that it did not find before.
+- **Putting a backup back: `roxy restore <archive | file> [--anyway]`**
+  (`cmd/roxy/restore.go`, `store/restore.go`). See "Putting a backup back" below.
 - **A look at the database's health, when a person asks for one** (`store/doctor.go`,
   `Store.Examine`): SQLite's own check of its pages (`quick_check`, or
   `integrity_check` when every index is to be read against its table), the rows that
@@ -91,7 +129,11 @@ database, cache or monitoring service.
   asks the same of a database with no server on it: the server's own (no argument), a
   copy, or the `roxy.db` inside a backup archive. The command opens for reading only,
   makes nothing beside a file that stands alone, and ends with status 1 when something
-  is wrong.
+  is wrong. **It also reads the write-ahead log beside the database** when no Roxy holds
+  it (`store/logbeside.go`): a log there is what the next open lays over the file, and
+  the doctor says so and what it means for a file just put back; a log that cannot be
+  the file's (pages of another size, or written before the file last changed) is a
+  finding ("The log beside it": wrong).
 - **The whole schema is one file**, `store/schema.sql`: what the migrations together
   leave, written by a test (`ROXY_WRITE_SCHEMA=1 go test ./internal/store -run
   TestTheSchemaFileIsWhatTheMigrationsMake`) and held to them by the same test. Nothing
@@ -148,6 +190,39 @@ database, cache or monitoring service.
 - **Queries**: written by hand. A list finds its page's ids first and reads the rows
   after; the plans of the queries that matter are asserted in tests (`plans_test.go`,
   `music_lists_test.go`); a few name their index with `INDEXED BY`.
+
+## Putting a backup back
+
+A backup archive (the owner's nightly one) holds `roxy.db` as one moment of the
+database, taken by SQLite's own backup. To put it back:
+
+1. Stop the server (`docker compose stop roxy`). The restore refuses while a server, a
+   scan or a migration holds the data folder, and while anything else (an `sqlite3`
+   shell) has the database open.
+2. `roxy restore <archive.tar.gz>` with the server's data folder as `ROXY_DATA_DIR`. In
+   the image: copy the archive into the data folder, then
+   `docker compose run --rm roxy roxy restore /config/<archive>.tar.gz` (the entrypoint
+   runs it as the server's user). A database file works too: a copy the server made
+   before an upgrade (`roxy.db.before-NNNN`), or a `roxy.db` taken out of an archive by
+   hand (it must stand alone: a file with a log beside it is not all of its database).
+3. It writes the database to put back into the data folder, looks at it with the
+   doctor (every page), and refuses when something is wrong with it (`--anyway` puts it
+   back all the same). Then the database in place goes aside whole as
+   `roxy.db.replaced-<time>`, **its write-ahead log folded into it by SQLite**, the
+   backup takes its place with no log beside it, the server's notes of the database
+   replaced go, and the doctor looks at the result. It says what it did.
+4. Start the server. A backup of an older build is brought up to date by the start (with
+   a copy first, as any upgrade). Delete `roxy.db.replaced-<time>` once the restore has
+   held.
+
+**Never copy a backup over `roxy.db` and start the server with the old `roxy.db-wal`
+beside it.** SQLite lays the log beside a file over that file at the next open, and does
+not ask whether it is that file's: the restore is undone (every write after the backup
+is back) or, when the log had been emptied into the old file in between, the database is
+damaged, and the server starts on it. A server stopped hard (a kill, a crash, a power
+cut, a container restarting) leaves such a log. `roxy doctor` says when one lies beside
+a database no Roxy has open.
+
 
 ## Rules
 
