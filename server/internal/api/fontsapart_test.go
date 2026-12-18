@@ -191,3 +191,30 @@ func TestOnlyRealFontsInTheAttachmentsAreNamed(t *testing.T) {
 		t.Errorf("named attachments %v, want the fonts 4 and 8", idx)
 	}
 }
+
+// What a file's head says is remembered by its path, size and time; a file put in its place
+// with the same size and time (a copy that keeps dates) is not the file it was. Its bytes
+// are sent as they are, not with the patches of the other one written over them.
+func TestAFileReplacedWithTheSameSizeAndTimeIsReadAgain(t *testing.T) {
+	s, h, video := streamFixture(t)
+	file, attachAt := mkvWithFonts()
+	videoSource(t, s, video, "fa4", "fa4.mkv", "matroska,webm", file, nil)
+	if got := get(h, "/v1/stream/fa4?attachments=apart").Body.Bytes()[attachAt]; got != 0xEC {
+		t.Fatalf("first: %#x, not a Void", got)
+	}
+	path := filepath.Join(filepath.Dir(video), "fa4.mkv")
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := bytes.Repeat([]byte{0x42}, len(file)) // not Matroska at all, the same length
+	if err := os.WriteFile(path, other, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, fi.ModTime(), fi.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(h, "/v1/stream/fa4?attachments=apart").Body.Bytes(); !bytes.Equal(got, other) {
+		t.Errorf("the file put in its place was sent with the old one's patches over it")
+	}
+}

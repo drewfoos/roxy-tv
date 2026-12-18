@@ -10,9 +10,11 @@
 package mkvfonts
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"io"
+	"sort"
 )
 
 // The Matroska element IDs this reads (with their length markers, as they are written).
@@ -28,10 +30,11 @@ const (
 	idVoid        = 0xEC
 )
 
-// A Patch is bytes written over the file's at Offset.
+// A Patch is bytes written over the file's at Offset; Was is what the file holds there.
 type Patch struct {
 	Offset int64
 	Data   []byte
+	Was    []byte
 }
 
 // Apart holds the patches that put a file's fonts apart, and how many bytes of
@@ -44,6 +47,14 @@ type Apart struct {
 // maxLevel1 is how many top-level elements are looked at before the first cluster: a
 // Matroska header holds a handful.
 const maxLevel1 = 256
+
+// maxSeekHead and maxSeeks bound a SeekHead: a real one is a few hundred bytes naming a
+// dozen elements. One that says it is longer is not read (the file is sent as it is): read
+// an element at a time, a SeekHead of megabytes of empty elements was millions of reads.
+const (
+	maxSeekHead = 64 << 10
+	maxSeeks    = 1024
+)
 
 // errNotMatroska: not a file this reads; it is then served as it is.
 var errNotMatroska = errors.New("not a Matroska file this reads")
@@ -86,6 +97,9 @@ func Find(r io.ReaderAt, size int64) (Apart, error) {
 		}
 		switch id {
 		case idSeekHead:
+			if n > maxSeekHead {
+				return Apart{}, errNotMatroska
+			}
 			ps, found, err := seekHead(r, a, a+n, segment)
 			if err != nil {
 				return Apart{}, err
@@ -97,26 +111,85 @@ func Find(r io.ReaderAt, size int64) (Apart, error) {
 		}
 		at = a + n
 	}
-	// Attachments the SeekHeads name that lie after the first cluster: hidden too.
+	// Attachments the SeekHeads name that lie after the first cluster: hidden too. A
+	// position outside the segment (or past what a number holds) names nothing.
 	for _, pos := range listed {
-		if pos < size && !attachments[pos] {
+		if pos >= segment && pos < size && !attachments[pos] {
 			if id, _, err := readID(r, pos); err == nil && id == idAttachments {
 				attachments[pos] = true
 			}
 		}
 	}
+	var voids []span
 	for pos := range attachments {
-		p, hidden, err := asVoid(r, pos)
+		p, hidden, err := asVoid(r, pos, size)
 		if err != nil {
 			return Apart{}, err
 		}
 		out.Patches = append(out.Patches, p)
 		out.Hidden += hidden
+		voids = append(voids, span{pos, pos + (p.Offset - pos) + int64(len(p.Data)) + hidden})
 	}
 	if out.Hidden == 0 {
 		return Apart{}, nil // nothing to put apart: the SeekHead patches alone change nothing worth having
 	}
-	return out, nil
+	out, err = settled(out, voids)
+	if err != nil {
+		return Apart{}, err
+	}
+	return withWas(r, out)
+}
+
+type span struct{ from, to int64 }
+
+// settled leaves out a SeekHead patch that lies inside a Void (it is skipped whole anyway)
+// and refuses patches that overlap otherwise: two elements of one file never do, so such
+// a file is not one this reads.
+func settled(a Apart, voids []span) (Apart, error) {
+	var kept []Patch
+	for _, p := range a.Patches {
+		inside := false
+		for _, v := range voids {
+			if p.Offset > v.from && p.Offset < v.to {
+				inside = true
+			}
+		}
+		if !inside {
+			kept = append(kept, p)
+		}
+	}
+	sort.Slice(kept, func(i, j int) bool { return kept[i].Offset < kept[j].Offset })
+	for i := 1; i < len(kept); i++ {
+		if kept[i].Offset < kept[i-1].Offset+int64(len(kept[i-1].Data)) {
+			return Apart{}, errNotMatroska
+		}
+	}
+	a.Patches = kept
+	return a, nil
+}
+
+// withWas records what the file holds where each patch goes (see Holds).
+func withWas(r io.ReaderAt, a Apart) (Apart, error) {
+	for i := range a.Patches {
+		was := make([]byte, len(a.Patches[i].Data))
+		if _, err := r.ReadAt(was, a.Patches[i].Offset); err != nil {
+			return Apart{}, errNotMatroska
+		}
+		a.Patches[i].Was = was
+	}
+	return a, nil
+}
+
+// Holds says whether the file still holds, where each patch goes, what it held when the
+// patches were found: a file put in its place with the same size and time is another file.
+func (a Apart) Holds(r io.ReaderAt) bool {
+	for _, p := range a.Patches {
+		got := make([]byte, len(p.Was))
+		if _, err := r.ReadAt(got, p.Offset); err != nil || !bytes.Equal(got, p.Was) {
+			return false
+		}
+	}
+	return true
 }
 
 // seekHead reads a SeekHead's entries: an entry for attachments has its SeekID's bytes
@@ -124,7 +197,10 @@ func Find(r io.ReaderAt, size int64) (Apart, error) {
 func seekHead(r io.ReaderAt, at, end, segment int64) ([]Patch, []int64, error) {
 	var patches []Patch
 	var found []int64
-	for at < end {
+	for seeks := 0; at < end; seeks++ {
+		if seeks == maxSeeks {
+			return nil, nil, errNotMatroska
+		}
 		id, a, err := readID(r, at)
 		if err != nil {
 			return nil, nil, errNotMatroska
@@ -154,11 +230,13 @@ func seekHead(r io.ReaderAt, at, end, segment int64) ([]Patch, []int64, error) {
 				case idSeekID:
 					seekID, idAt = buf, ca
 				case idSeekPos:
-					var v int64
+					var v uint64
 					for _, b := range buf {
-						v = v<<8 | int64(b)
+						v = v<<8 | uint64(b)
 					}
-					pos = v
+					if v < 1<<62 {
+						pos = int64(v)
+					}
 				}
 				c = ca + cn
 			}
@@ -175,14 +253,15 @@ func seekHead(r io.ReaderAt, at, end, segment int64) ([]Patch, []int64, error) {
 }
 
 // asVoid is the patch that makes the element at pos (attachments) a Void element of the
-// same length: its ID and size become the Void's ID and a size that covers the rest.
-func asVoid(r io.ReaderAt, pos int64) (Patch, int64, error) {
+// same length: its ID and size become the Void's ID and a size that covers the rest. An
+// element that says it runs past the end of the file is not one this reads.
+func asVoid(r io.ReaderAt, pos, size int64) (Patch, int64, error) {
 	_, a, err := readID(r, pos)
 	if err != nil {
 		return Patch{}, 0, errNotMatroska
 	}
 	n, data, err := readSize(r, a)
-	if err != nil || n < 0 {
+	if err != nil || n < 0 || n > size-data {
 		return Patch{}, 0, errNotMatroska
 	}
 	head := data - pos       // the attachments' ID and size
