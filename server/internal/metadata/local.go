@@ -1,21 +1,26 @@
 package metadata
 
 import (
-	"bytes"
+	"cmp"
 	"context"
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/roxy-media/roxy/server/internal/library"
 	"github.com/roxy-media/roxy/server/internal/model"
+	"github.com/roxy-media/roxy/server/internal/music"
 	"github.com/roxy-media/roxy/server/internal/safefs"
 	"github.com/roxy-media/roxy/server/internal/store"
 )
@@ -76,6 +81,16 @@ type nfoDoc struct {
 	IMDBID    string `xml:"imdbid"`
 	AniListID string `xml:"anilistid"`
 	ID        string `xml:"id"`
+	// Kodi 17's ratings: <ratings><rating name="imdb" max="10" default="true"><value>.
+	Ratings []struct {
+		Default string `xml:"default,attr"`
+		Max     string `xml:"max,attr"`
+		Value   string `xml:"value"`
+	} `xml:"ratings>rating"`
+
+	// links are the ids named by a provider's address outside the XML: a file that is
+	// nothing but the address (Kodi's own form), or the line after the XML.
+	links map[string]string
 }
 
 // maxNFO is the most an .nfo may hold: text of a few kilobytes as a rule.
@@ -123,7 +138,10 @@ func readNFO(path string) (*nfoDoc, error) {
 }
 
 // readNFOAll is readNFO for a multi-episode file's .nfo, which holds one <episodedetails>
-// block per episode one after the other: all of them, in order (nil for no file).
+// block per episode one after the other: all of them, by their episode numbers (nil for
+// no file). The blocks are not always written in that order: taken as written, a file
+// whose .nfo held episode 2 before episode 1 was numbered 2, with no end, titled "B / A".
+// A block with no number of its own goes after the numbered ones.
 func readNFOAll(path string) ([]*nfoDoc, error) {
 	b, err := readNFOFile(path)
 	if b == nil || err != nil {
@@ -133,27 +151,99 @@ func readNFOAll(path string) ([]*nfoDoc, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", filepath.Base(path), err)
 	}
+	slices.SortStableFunc(docs, func(a, b *nfoDoc) int {
+		x, xok := nfoNumber(a.Episode, nfoMaxEpisode)
+		y, yok := nfoNumber(b.Episode, nfoMaxEpisode)
+		switch {
+		case xok && yok:
+			return cmp.Compare(x, y)
+		case xok:
+			return -1
+		case yok:
+			return 1
+		}
+		return 0
+	})
 	return docs, nil
 }
 
 // decodeNFO reads the root elements of an .nfo in order; anything that is not XML after
-// them (Kodi's trailing URL line) ends the list. At least one, or an error.
+// them (Kodi's trailing URL line) ends the list, and the ids its addresses name are kept
+// (links). A file that is only an address (Kodi's other form) is one with only those.
+// At least one, or an error.
 func decodeNFO(b []byte) ([]*nfoDoc, error) {
-	dec := xml.NewDecoder(bytes.NewReader(b))
+	text := nfoText(b)
+	dec := xml.NewDecoder(strings.NewReader(text))
 	dec.Strict = false
 	dec.AutoClose = xml.HTMLAutoClose
 	dec.Entity = xml.HTMLEntity
+	// The text is UTF-8 by now whatever its declaration says (nfoText): an .nfo that
+	// declared ISO-8859-1 or windows-1252 was refused whole ("encoding declared but
+	// Decoder.CharsetReader is nil"), as was one in UTF-16 ("invalid UTF-8").
+	dec.CharsetReader = func(_ string, r io.Reader) (io.Reader, error) { return r, nil }
 	var docs []*nfoDoc
+	var end int64
 	for {
 		var doc nfoDoc
-		if err := dec.Decode(&doc); err != nil {
-			if len(docs) > 0 {
-				return docs, nil
-			}
-			return nil, err
+		err := dec.Decode(&doc)
+		if err == nil {
+			docs = append(docs, &doc)
+			end = dec.InputOffset()
+			continue
 		}
-		docs = append(docs, &doc)
+		if end > int64(len(text)) {
+			end = int64(len(text))
+		}
+		links := providerLinks(text[end:])
+		if len(docs) == 0 {
+			if len(links) == 0 {
+				return nil, err
+			}
+			return []*nfoDoc{{links: links}}, nil
+		}
+		for _, d := range docs {
+			d.links = links
+		}
+		return docs, nil
 	}
+}
+
+// nfoText is an .nfo's bytes as UTF-8 text: read as a lyrics file is (music.LyricsText:
+// UTF-8, UTF-16 by its mark or its look, else Windows-1252, which ISO-8859-1 is a part
+// of), or as they are when that finds no text in them.
+func nfoText(b []byte) string {
+	if t, ok := music.LyricsText(b); ok {
+		return t
+	}
+	return string(b)
+}
+
+var (
+	reIMDbLink   = regexp.MustCompile(`\btt\d{7,12}\b`)
+	reTMDBLink   = regexp.MustCompile(`(?i)themoviedb\.org/(movie|tv)/(\d+)`)
+	reTVDBLink   = regexp.MustCompile(`(?i)thetvdb\.com/\S*?(?:[?&;]id=|/series/)(\d+)\b`)
+	tmdbLinkKind = map[string]string{"movie": "tmdb:movie", "tv": "tmdb:tv"}
+)
+
+// providerLinks finds the ids in providers' addresses: IMDb's title id, TMDB's film or
+// series (kept apart: which one counts depends on what the .nfo is of), TVDB's series.
+func providerLinks(text string) map[string]string {
+	out := map[string]string{}
+	if m := reIMDbLink.FindString(text); m != "" {
+		out["imdb"] = m
+	}
+	for _, m := range reTMDBLink.FindAllStringSubmatch(text, -1) {
+		if k := tmdbLinkKind[strings.ToLower(m[1])]; out[k] == "" {
+			out[k] = m[2]
+		}
+	}
+	if m := reTVDBLink.FindStringSubmatch(text); m != nil {
+		out["tvdb"] = m[1]
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // placement is where a special belongs in story order: airsbefore_season /
@@ -186,26 +276,38 @@ func (d *nfoDoc) placement() (beforeSeason, beforeEp, afterSeason *int) {
 // locked reports <lockdata>true</lockdata>.
 func (d *nfoDoc) locked() bool { return strings.EqualFold(strings.TrimSpace(d.LockData), "true") }
 
-// ids collects the provider ids the .nfo names.
-func (d *nfoDoc) ids() map[string]string {
+// ids collects the provider ids the .nfo names for an item of kind t: only those of their
+// provider's shape (model.ProviderIDValid: a tool that knew no id leaves "0" or another
+// provider's in its place, and such a one was saved, and saved again at every refresh).
+// An address after the XML (links) counts last, and a TMDB or TVDB address only for what
+// it names: a film's for a film, a series' for a series.
+func (d *nfoDoc) ids(t model.ItemType) map[string]string {
 	out := map[string]string{}
 	for _, u := range d.UniqueIDs {
-		t, v := strings.ToLower(strings.TrimSpace(u.Type)), strings.TrimSpace(u.Value)
-		if v == "" {
-			continue
-		}
-		switch t {
+		k, v := strings.ToLower(strings.TrimSpace(u.Type)), strings.TrimSpace(u.Value)
+		switch k {
 		case "tmdb", "tvdb", "imdb", "anilist", "mal":
-			out[t] = v
+			if model.ProviderIDValid(k, v) {
+				out[k] = v
+			}
 		}
 	}
-	for k, v := range map[string]string{"tmdb": d.TMDBID, "tvdb": d.TVDBID, "imdb": d.IMDBID, "anilist": d.AniListID} {
-		if v = strings.TrimSpace(v); v != "" && out[k] == "" {
+	put := func(k, v string) {
+		if v = strings.TrimSpace(v); out[k] == "" && model.ProviderIDValid(k, v) {
 			out[k] = v
 		}
 	}
-	if v := strings.TrimSpace(d.ID); strings.HasPrefix(v, "tt") && out["imdb"] == "" {
-		out["imdb"] = v
+	for k, v := range map[string]string{"tmdb": d.TMDBID, "tvdb": d.TVDBID, "imdb": d.IMDBID, "anilist": d.AniListID} {
+		put(k, v)
+	}
+	put("imdb", d.ID)
+	put("imdb", d.links["imdb"])
+	switch t {
+	case model.TypeMovie:
+		put("tmdb", d.links["tmdb:movie"])
+	case model.TypeSeries:
+		put("tmdb", d.links["tmdb:tv"])
+		put("tvdb", d.links["tvdb"])
 	}
 	return out
 }
@@ -221,15 +323,20 @@ func (d *nfoDoc) meta() store.ItemMetadata {
 		Premiered:      dateOnly(firstNonEmpty(d.Premiered, d.Aired)),
 		Status:         strings.TrimSpace(d.Status),
 	}
+	// "Action / Comedy" in one <genre> is two genres (tools that write one tag).
+	seen := map[string]bool{}
 	for _, g := range d.Genres {
-		if g = strings.TrimSpace(g); g != "" {
-			m.Genres = append(m.Genres, g)
+		for _, part := range strings.Split(g, "/") {
+			if part = strings.TrimSpace(part); part != "" && !seen[strings.ToLower(part)] {
+				seen[strings.ToLower(part)] = true
+				m.Genres = append(m.Genres, part)
+			}
 		}
 	}
 	if len(d.Studios) > 0 {
 		m.Studio = strings.TrimSpace(d.Studios[0])
 	}
-	if r, err := strconv.ParseFloat(strings.TrimSpace(d.Rating), 64); err == nil && r > 0 && r <= 10 {
+	if r, ok := d.rating(); ok {
 		m.CommunityRating = r
 	}
 	y, _ := nfoNumber(d.Year, 9999)
@@ -240,6 +347,36 @@ func (d *nfoDoc) meta() store.ItemMetadata {
 		m.Year = &y
 	}
 	return m
+}
+
+// rating is the .nfo's rating out of ten: <rating> (with a decimal comma too, "7,5"), or
+// else Kodi 17's <ratings>, the one marked default first, brought to ten from its max.
+func (d *nfoDoc) rating() (float64, bool) {
+	read := func(v string) (float64, bool) {
+		r, err := strconv.ParseFloat(strings.Replace(strings.TrimSpace(v), ",", ".", 1), 64)
+		return r, err == nil && r > 0 && !math.IsInf(r, 0)
+	}
+	if r, ok := read(d.Rating); ok && r <= 10 {
+		return r, true
+	}
+	for _, def := range []bool{true, false} {
+		for _, rt := range d.Ratings {
+			if strings.EqualFold(strings.TrimSpace(rt.Default), "true") != def {
+				continue
+			}
+			r, ok := read(rt.Value)
+			if !ok {
+				continue
+			}
+			if most, ok := read(rt.Max); ok && most != 10 {
+				r = r * 10 / most
+			}
+			if r <= 10 {
+				return r, true
+			}
+		}
+	}
+	return 0, false
 }
 
 func dateOnly(s string) string {
@@ -302,7 +439,7 @@ func (s *Service) applyLocal(ctx context.Context, it *model.Item) (handled bool,
 		return false, err
 	}
 	nfo := loc.nfo
-	if ids := nfo.ids(); len(ids) > 0 {
+	if ids := nfo.ids(it.Type); len(ids) > 0 {
 		if it.ProviderIDs == nil {
 			it.ProviderIDs = map[string]string{}
 		}
@@ -481,7 +618,7 @@ func (s *Service) localRest(ctx context.Context, it *model.Item, loc *local) (in
 			if err := s.store.UpdateItemMetadata(ctx, p.ItemID, em); err != nil {
 				return n, err
 			}
-			if ids := ep.ids(); len(ids) > 0 {
+			if ids := ep.ids(model.TypeEpisode); len(ids) > 0 {
 				if err := s.store.SetProviderIDs(ctx, p.ItemID, ids); err != nil {
 					return n, err
 				}

@@ -367,6 +367,11 @@ func (s *Service) process(ctx context.Context, j job) error {
 	if locked, err := s.store.MetadataLocked(ctx, it.ID); err == nil && locked {
 		return nil
 	}
+	// An id not of its provider's shape (an .nfo's "0" saved before ids were checked) is
+	// dropped, or the title would go on failing the same way at every refresh.
+	if err := s.dropMisshapenIDs(ctx, it); err != nil {
+		return err
+	}
 	// Kodi .nfo files and artwork next to the media (One Pace ships them) come first:
 	// an .nfo with provider ids steers the lookup below; one without ids is the metadata.
 	if handled, err := s.applyLocal(ctx, it); handled || err != nil {
@@ -537,6 +542,22 @@ func (s *Service) process(ctx context.Context, j job) error {
 		_ = s.store.SetMetadataAttempted(ctx, it.ID, startedAt)
 	}
 	return nil
+}
+
+// dropMisshapenIDs removes the ids of it that are not of their provider's shape.
+func (s *Service) dropMisshapenIDs(ctx context.Context, it *model.Item) error {
+	var dropped []string
+	for k, v := range it.ProviderIDs {
+		if !model.ProviderIDValid(k, v) {
+			dropped = append(dropped, k+"="+v)
+			delete(it.ProviderIDs, k)
+		}
+	}
+	if len(dropped) == 0 {
+		return nil
+	}
+	slog.Info("metadata: ids not of their provider's shape dropped", "item", it.Title, "ids", dropped)
+	return s.store.ReplaceProviderIDs(ctx, it.ID, it.ProviderIDs)
 }
 
 // retryLater re-queues a job whose lookup a provider failed to answer, after a delay
