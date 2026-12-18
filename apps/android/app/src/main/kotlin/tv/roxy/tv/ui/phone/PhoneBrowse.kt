@@ -306,6 +306,9 @@ fun PhoneWatchlist(
     // Opened with the server away, it starts on the one list that works: Downloads.
     val server = RoxyApp.get(LocalContext.current).server
     var tab by rememberSaveable { mutableStateOf(if (server.online.value) 0 else 2) }
+    // History is read behind the tab first shown, so the first move to it is at once too.
+    val app = RoxyApp.get(LocalContext.current)
+    LaunchedEffect(Unit) { tv.roxy.tv.ui.MyLists.readAhead(tv.roxy.tv.ui.MyLists.key(app, "history:200")) { app.api.history(200).items } }
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
         TabHeader("My Lists", onSearch = onSearch)
         SectionTabs(listOf("Watchlist", "History", "Downloads"), tab) { tab = it }
@@ -339,11 +342,13 @@ private fun HistoryGrid(bottomInset: Dp) {
     val context = LocalContext.current
     val app = RoxyApp.get(context)
     val scope = rememberCoroutineScope()
-    var items by remember { mutableStateOf<List<Item>?>(null) }
+    // The list as last read, at once (tv.roxy.tv.ui.MyLists), and read again behind it.
+    val kept = remember { tv.roxy.tv.ui.MyLists.key(app, "history:200") }
+    var items by remember { mutableStateOf(tv.roxy.tv.ui.MyLists.get(kept)) }
     var error by remember { mutableStateOf<String?>(null) }
     fun reload() = scope.launch {
         runCatching { app.api.history(200).items }
-            .onSuccess { items = it; error = null }
+            .onSuccess { items = it; error = null; tv.roxy.tv.ui.MyLists.put(kept, it) }
             .onFailure { Timber.w(it, "history"); error = tv.roxy.tv.data.friendlyError(it, "your history") }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { reload() }
