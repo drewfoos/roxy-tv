@@ -71,6 +71,34 @@ runs out as it would have.
   instead, and the server logs a warning each time a password arrives unencrypted from
   outside the private networks.
 
+### Behind a reverse proxy
+
+What to set in the proxy (nginx's names; Caddy and Traefik have the same settings):
+
+- **Buffering off for streams.** Roxy sends `X-Accel-Buffering: no` with every stream,
+  conversion, song, archive and long poll, which nginx goes by with nothing set on its
+  side; another proxy needs it set (`proxy_buffering off;`, or Traefik's buffering
+  middleware left out). A buffering proxy reads a conversion to its end for a player
+  that has paused: the pipe that holds ffmpeg back is then the proxy's disk.
+- **Timeouts of 10 minutes** for reading from Roxy and sending to the player
+  (`proxy_read_timeout 600s; send_timeout 600s;`), if a paused player is to keep its
+  stream: Roxy keeps a stream whose player reads nothing for 10 minutes, nginx's default
+  is 60 seconds. (A player opens a cut stream again where it was, so shorter only costs a
+  moment when play resumes.) "Play on" waits 25 seconds for a command: any timeout above
+  that suits it.
+- **Uploads**: `client_max_body_size 32m;` (Roxy's own cap on a request's body; nginx's
+  default of 1 MB refuses a picture uploaded for a title and a piece of an imported
+  listening history, up to 8 MB), and `proxy_request_buffering off;` so a slow upload
+  reaches Roxy as it comes.
+- **Logs**: Roxy Web puts a media token in a video's address (`?mt=`): it opens that one
+  file for a day, for that device. Leave query strings out of the proxy's access log, or
+  write the log without them (nginx: a `log_format` with `$uri` in place of
+  `$request_uri`).
+- Name the proxy in `ROXY_TRUSTED_PROXIES` (above), or every client is the proxy's one
+  address: one person's wrong passwords then hold everybody's sign-in back, and the rate
+  limit counts everybody as one client.
+- No WebSocket set-up is needed: "Play on" is a long poll.
+
 ## The web app and its token
 
 The web app keeps its sign-in token in the browser's local storage and sends it as a

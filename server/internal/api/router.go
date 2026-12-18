@@ -146,6 +146,7 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 	r.Use(cors)
 	r.Use(securityHeaders)
 	r.Use(withRoute(r)) // which route this is, for the rate limit and the media cookie
+	r.Use(noProxyBuffering)
 	limiter := newRateLimiter(20, 60)
 	r.Use(limiter.middleware)
 	authSvc.SignInRefused = limiter.signInFailed

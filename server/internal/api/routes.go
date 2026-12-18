@@ -54,6 +54,40 @@ var unmeteredRoutes = map[string]bool{
 	"HEAD /v1/music/tracks/{id}/download": true,
 }
 
+// unbufferedRoutes are answers a reverse proxy must pass on as they come
+// (X-Accel-Buffering: no, which nginx goes by answer by answer, with nothing set on its
+// side): a stream, a conversion, a song, an archive made as it is sent, a long poll.
+// Behind nginx with its defaults a conversion was read to its end into the proxy's
+// temporary file for a player that had taken 2 MB and paused (a whole film in 62 s):
+// the pipe that holds ffmpeg back while a player is paused only works if nothing in
+// between swallows what it is sent.
+var unbufferedRoutes = map[string]bool{
+	"GET /v1/stream/{id}":                   true,
+	"HEAD /v1/stream/{id}":                  true,
+	"GET /v1/sources/{id}/transcode":        true,
+	"GET /v1/sources/{id}/remux":            true,
+	"GET /v1/music/tracks/{id}/stream":      true, // (and its conversions: ?format=)
+	"HEAD /v1/music/tracks/{id}/stream":     true,
+	"GET /v1/music/tracks/{id}/download":    true,
+	"HEAD /v1/music/tracks/{id}/download":   true,
+	"GET /v1/music/albums/{id}/download":    true,
+	"GET /v1/music/playlists/{id}/download": true,
+	"GET /v1/apps/{app}/download":           true,
+	"GET /v1/sessions/commands":             true, // long polls
+	"GET /v1/link/{code}/wait":              true,
+}
+
+// noProxyBuffering asks a reverse proxy in front not to buffer the answers of
+// unbufferedRoutes (docs/SECURITY.md, "Behind a reverse proxy").
+func noProxyBuffering(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if unbufferedRoutes[routeOf(r)] {
+			w.Header().Set("X-Accel-Buffering", "no")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 type routeKey struct{}
 
 // withRoute finds, once a request, the route the router will hand it to ("GET
