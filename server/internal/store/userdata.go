@@ -203,16 +203,22 @@ const primaryNow SQL = `(SELECT ms.id FROM media_sources ms JOIN items i ON i.id
 		WHERE i.guid = user_item_data.item_guid ORDER BY ms.is_primary DESC, ms.id LIMIT 1)`
 
 // savedAudio and savedSubtitle are the saved choices as read back (see trackKey): two
-// columns of a read of user_item_data.
+// columns of a read of user_item_data. The saved number while it is still the track, else
+// the first track of the primary version that is (written as two reads: an ORDER BY that
+// names the outer row is refused by the SQLite of other tools reading the file).
 const (
 	savedAudio = `CASE WHEN audio_stream_index IS NULL OR audio_stream_key IS NULL THEN audio_stream_index
-		ELSE (SELECT st.stream_index FROM media_streams st WHERE st.source_id = ` + primaryNow + ` AND st.type = 'audio'
-			AND ` + trackKey + ` = user_item_data.audio_stream_key
-			ORDER BY st.stream_index = user_item_data.audio_stream_index DESC, st.stream_index LIMIT 1) END`
+		ELSE COALESCE(
+			(SELECT st.stream_index FROM media_streams st WHERE st.source_id = ` + primaryNow + ` AND st.stream_index = user_item_data.audio_stream_index
+				AND st.type = 'audio' AND ` + trackKey + ` = user_item_data.audio_stream_key),
+			(SELECT MIN(st.stream_index) FROM media_streams st WHERE st.source_id = ` + primaryNow + ` AND st.type = 'audio'
+				AND ` + trackKey + ` = user_item_data.audio_stream_key)) END`
 	savedSubtitle = `CASE WHEN subtitle_stream_index IS NULL OR subtitle_stream_index < 0 OR subtitle_stream_key IS NULL THEN subtitle_stream_index
-		ELSE (SELECT st.stream_index FROM media_streams st WHERE st.source_id = ` + primaryNow + ` AND st.type = 'subtitle'
-			AND ` + trackKey + ` = user_item_data.subtitle_stream_key
-			ORDER BY st.stream_index = user_item_data.subtitle_stream_index DESC, st.stream_index LIMIT 1) END`
+		ELSE COALESCE(
+			(SELECT st.stream_index FROM media_streams st WHERE st.source_id = ` + primaryNow + ` AND st.stream_index = user_item_data.subtitle_stream_index
+				AND st.type = 'subtitle' AND ` + trackKey + ` = user_item_data.subtitle_stream_key),
+			(SELECT MIN(st.stream_index) FROM media_streams st WHERE st.source_id = ` + primaryNow + ` AND st.type = 'subtitle'
+				AND ` + trackKey + ` = user_item_data.subtitle_stream_key)) END`
 )
 
 func applied(res sql.Result, err error) (bool, error) {
