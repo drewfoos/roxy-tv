@@ -199,6 +199,7 @@ type MediaStream struct {
 	Width          int        `json:"width,omitempty"`
 	Height         int        `json:"height,omitempty"`
 	FPS            float64    `json:"fps,omitempty"`
+	FieldOrder     string     `json:"fieldOrder,omitempty"` // ffprobe's: tt, bb, tb, bt (see Interlaced) or progressive; "" = not known
 	ColorPrimaries string     `json:"colorPrimaries,omitempty"`
 	ColorTransfer  string     `json:"colorTransfer,omitempty"`
 	ColorSpace     string     `json:"colorSpace,omitempty"`
@@ -259,6 +260,17 @@ func (s MediaStream) IsDVOnly() bool {
 // Dolby Vision alone, whose light is its own (the transfer says nothing of it).
 func (s MediaStream) NeedsToneMapping() bool {
 	return s.ColorTransfer == "smpte2084" || s.ColorTransfer == "arib-std-b67" || s.IsDVOnly()
+}
+
+// Interlaced reports whether the video is interlaced by the only word worth trusting, its
+// field order (a guess from the frame rate or time base marked progressive files
+// interlaced elsewhere).
+func (s MediaStream) Interlaced() bool {
+	switch s.FieldOrder {
+	case "tt", "bb", "tb", "bt":
+		return true
+	}
+	return false
 }
 
 // IsTextSubtitleCodec is the single classifier used everywhere (Jellyfin's IsTextFormat).

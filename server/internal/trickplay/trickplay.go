@@ -473,12 +473,13 @@ func (s *Service) generate(ctx context.Context, sourceID string) (err error) {
 		}
 	}()
 	start := time.Now()
-	toneMap := ToneMapFor(s.ff, src.Streams)
-	frames, err := s.keyframes(ctx, tmp, path, toneMap, true)
+	// What the frames go through before they are scaled: deinterlacing, then tone mapping.
+	pre := PictureFilters(src) + ToneMapFor(s.ff, src.Streams)
+	frames, err := s.keyframes(ctx, tmp, path, pre, true)
 	if err == nil && len(frames) == 0 {
 		// No frame the decoder calls a keyframe (some streams flag none): decode everything
 		// and keep one frame per interval. Slow, and rare.
-		frames, err = s.keyframes(ctx, tmp, path, toneMap, false)
+		frames, err = s.keyframes(ctx, tmp, path, pre, false)
 	}
 	if err != nil {
 		return &sourceError{path, err}
@@ -489,7 +490,7 @@ func (s *Service) generate(ctx context.Context, sourceID string) (err error) {
 	interval := float64(IntervalMs) / 1000
 	count := tileCount(src.DurationMs, frames)
 	picks := pickTiles(frames, count, interval)
-	frames, picks = s.fillGaps(ctx, tmp, path, toneMap, frames, picks, interval)
+	frames, picks = s.fillGaps(ctx, tmp, path, pre, frames, picks, interval)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -559,19 +560,20 @@ type frame struct {
 //
 // The scale keeps the picture's shape as it is shown: by display aspect, so a video with
 // non-square pixels is not squeezed. Full-range 4:2:0 before the JPEG encoder: it
-// refuses limited-range input it cannot map itself.
-func (s *Service) keyframes(ctx context.Context, tmp, path, toneMap string, keysOnly bool) ([]frame, error) {
+// refuses limited-range input it cannot map itself. pre: what the frames go through before
+// they are scaled, ending in a comma (PictureFilters, ToneMapFor), or "".
+func (s *Service) keyframes(ctx context.Context, tmp, path, pre string, keysOnly bool) ([]frame, error) {
 	dir := filepath.Join(tmp, framesDir)
 	safefs.RemoveAll(dir)
 	if err := safefs.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	vf := fmt.Sprintf("metadata=mode=add:key=roxy:value=1,metadata=mode=print:file=%s,setpts=N/TB,%sscale=%s:out_range=full,setsar=1,format=yuvj420p", timesFile, toneMap, ScaleToWidth(TileWidth))
+	vf := fmt.Sprintf("metadata=mode=add:key=roxy:value=1,metadata=mode=print:file=%s,setpts=N/TB,%sscale=%s:out_range=full,setsar=1,format=yuvj420p", timesFile, pre, ScaleToWidth(TileWidth))
 	args := []string{"-y", "-v", "error"}
 	if keysOnly {
 		args = append(args, "-skip_frame", "nokey")
 	} else {
-		vf = fmt.Sprintf("fps=1/%d,", IntervalMs/1000) + vf
+		vf = fmt.Sprintf("fps=1/%d,", IntervalMs/1000) + vf // the interval's frames first: pre runs on those alone
 	}
 	args = append(args, "-i", path, "-map", VideoStream, "-an", "-sn", "-dn", "-fps_mode", "passthrough", "-vf", vf, "-qscale:v", "5", "-f", "image2", "kf_%07d.jpg")
 	if _, err := s.ff.Run(ctx, dir, args...); err != nil {
@@ -622,10 +624,10 @@ func staleTiles(frames []frame, picks []int, interval float64) []int {
 // duplicate), and with evenly spaced keyframes far apart it drops many. Seeking may be
 // slow (a file with no index is read from its start each time), so this is given up
 // when one fetch takes long or all of them do: the tiles keep the frame they had.
-func (s *Service) fillGaps(ctx context.Context, tmp, path, toneMap string, frames []frame, picks []int, interval float64) ([]frame, []int) {
+func (s *Service) fillGaps(ctx context.Context, tmp, path, pre string, frames []frame, picks []int, interval float64) ([]frame, []int) {
 	dir := filepath.Join(tmp, framesDir)
 	began := time.Now()
-	vf := fmt.Sprintf("%sscale=%s:out_range=full,setsar=1,format=yuvj420p", toneMap, ScaleToWidth(TileWidth))
+	vf := fmt.Sprintf("%sscale=%s:out_range=full,setsar=1,format=yuvj420p", pre, ScaleToWidth(TileWidth))
 	for _, n := range staleTiles(frames, picks, interval) {
 		if ctx.Err() != nil || time.Since(began) > fillBudget {
 			break
@@ -672,6 +674,29 @@ func ToneMapFor(ff *ffmpeg.FFmpeg, streams []model.MediaStream) string {
 // default, and a file with a second, larger one (a cover stored as a video track) gave
 // previews of that.
 const VideoStream = "0:V:0"
+
+// DeinterlacePicture deinterlaces a picture taken of an interlaced video (each of whose
+// pictures holds two moments: taken as it is, every moving edge is combed). It looks at
+// the picture alone (estdif, edge slope tracing): previews are made of keyframes seconds
+// apart, and a deinterlacer that looks at the frames around (bwdif, as conversions use)
+// would mix two scenes. One picture a frame, and only frames the decoder says are
+// interlaced.
+const DeinterlacePicture = "estdif=mode=frame:parity=auto:deint=interlaced"
+
+// PictureFilters is what a picture taken of the source's video goes through first, as
+// decoded, ending in a comma: the deinterlacer when its field order says it is interlaced
+// (and nothing is guessed when it does not say); else nothing.
+func PictureFilters(src *model.MediaSource) string {
+	for _, st := range src.Streams {
+		if st.Type == model.StreamVideo && !st.IsExternal {
+			if st.Interlaced() {
+				return DeinterlacePicture + ","
+			}
+			return ""
+		}
+	}
+	return ""
+}
 
 // ScaleToWidth is the arguments of ffmpeg's scale filter for a picture w wide in the
 // shape the video is shown in (its display aspect, height even), to be followed by
