@@ -2,17 +2,18 @@ package api
 
 import (
 	"context"
-	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 )
 
 // Client addresses. A reverse proxy (nginx, Caddy, Traefik) in front of Roxy puts the
 // real client in X-Forwarded-For / X-Real-IP; anyone else can write those headers too.
-// So they are believed only when the connection itself comes from a private address
-// (where a proxy would be), and then the last X-Forwarded-For entry (the one the proxy
-// added) wins. This keeps per-address rate limits and the sign-in lockout honest.
+// So they are believed only when the connection itself comes from a proxy the owner
+// named (ROXY_TRUSTED_PROXIES), and then read from the end, past the proxies
+// (trustedRealIP). This keeps per-address rate limits and the sign-in lockout honest.
 
 var privateNets = func() []*net.IPNet {
 	var out []*net.IPNet
@@ -67,33 +68,50 @@ func forwardedChain(r *http.Request) []string {
 // peerKey carries the connection's own address, before any forwarding header.
 type peerKey struct{}
 
-// parseNets reads "10.0.0.5" / "10.0.0.0/8" entries; bad ones are skipped.
-func parseNets(list []string) []*net.IPNet {
-	var out []*net.IPNet
+// parseNets reads ROXY_TRUSTED_PROXIES: "10.0.0.5", "2001:db8::7" (one address) or
+// "10.0.0.0/8" (a network). An IPv4 address written in its IPv6 form ("::ffff:10.0.0.5", as
+// a dual-stack proxy or log shows it) is the IPv4 address: read as written it was the
+// network ::/32, which held ::1 and not the proxy. An entry that cannot be read is said in
+// the log, once, at start: skipped in silence, a mistyped proxy meant no proxy at all.
+func parseNets(list []string) []netip.Prefix {
+	var out []netip.Prefix
 	for _, v := range list {
-		if !strings.Contains(v, "/") {
-			if ip := net.ParseIP(v); ip != nil {
-				bits := 32
-				if ip.To4() == nil {
-					bits = 128
-				}
-				v = fmt.Sprintf("%s/%d", v, bits)
+		var p netip.Prefix
+		var err error
+		if strings.Contains(v, "/") {
+			p, err = netip.ParsePrefix(v)
+		} else {
+			var a netip.Addr
+			if a, err = netip.ParseAddr(v); err == nil {
+				p = netip.PrefixFrom(a, a.BitLen())
 			}
 		}
-		if _, n, err := net.ParseCIDR(v); err == nil {
-			out = append(out, n)
+		if err != nil {
+			slog.Warn("ROXY_TRUSTED_PROXIES: an entry that is not an address or a network is left out", "entry", v)
+			continue
 		}
+		if a := p.Addr(); a.Is4In6() && p.Bits() >= 96 {
+			p = netip.PrefixFrom(a.Unmap(), p.Bits()-96)
+		}
+		out = append(out, p.Masked())
 	}
 	return out
 }
 
-func inNets(ip string, nets []*net.IPNet) bool {
-	p := net.ParseIP(strings.Trim(ip, "[] "))
-	if p == nil {
-		return false
+// addrOf reads one address as a peer or a forwarding header writes it ("10.0.0.5",
+// "2001:db8::7", "[2001:db8::7]", "::ffff:10.0.0.5"): an IPv4 address in its IPv6 form is
+// the IPv4 address, and a zone is left out.
+func addrOf(s string) (netip.Addr, bool) {
+	a, err := netip.ParseAddr(strings.Trim(s, "[] "))
+	if err != nil {
+		return netip.Addr{}, false
 	}
+	return a.WithZone("").Unmap(), true
+}
+
+func inNets(a netip.Addr, nets []netip.Prefix) bool {
 	for _, n := range nets {
-		if n.Contains(p) {
+		if n.Contains(a) {
 			return true
 		}
 	}
@@ -102,28 +120,58 @@ func inNets(ip string, nets []*net.IPNet) bool {
 
 // trustedRealIP replaces chi's RealIP. Forwarding headers count only when the connection
 // comes from a configured reverse proxy (ROXY_TRUSTED_PROXIES); anyone else could write
-// them. (Believing every private peer let any LAN, Tailscale, container or IPv6-via-Docker
-// client pick its own address: past the sign-in throttle and the rate limit, and into
-// "home network".) The real peer is kept for fromHomeNetwork.
-func trustedRealIP(trusted []*net.IPNet) func(http.Handler) http.Handler {
+// them. (Believing every private peer let any LAN, Tailscale, container or IPv6-via-
+// Docker client pick its own address: past the sign-in throttle and the rate limit, and
+// into "home network".) The real peer is kept for fromHomeNetwork.
+//
+// Each proxy adds the address it was reached from at the END of X-Forwarded-For, so the
+// list is read from its end: past every address that is itself a trusted proxy (a tunnel
+// or a CDN in front of nginx), and the first one that is not is the client. Taking the
+// last entry alone made the first proxy everybody's address behind two of them: one
+// person's wrong passwords then held everybody's sign-in back. Whatever stands left of
+// the client was written by the client and is never read. When every entry is a
+// trusted proxy the leftmost is the client; an entry that is not an address stops the
+// reading, and the nearest proxy it got to stands for the client.
+func trustedRealIP(trusted []netip.Prefix) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			peer := peerIP(r)
 			r = r.WithContext(context.WithValue(r.Context(), peerKey{}, peer))
-			if len(trusted) > 0 && inNets(peer, trusted) {
+			if a, ok := addrOf(peer); ok && len(trusted) > 0 && inNets(a, trusted) {
 				r = r.WithContext(context.WithValue(r.Context(), viaProxyKey{}, true))
-				xff := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
-				client := strings.TrimSpace(xff[len(xff)-1])
-				if client == "" {
-					client = strings.TrimSpace(r.Header.Get("X-Real-IP"))
-				}
-				if net.ParseIP(client) != nil {
-					r.RemoteAddr = net.JoinHostPort(client, "0")
+				if client, ok := forwardedClient(r, trusted); ok {
+					r.RemoteAddr = net.JoinHostPort(client.String(), "0")
 				}
 			}
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// forwardedClient is the client a trusted proxy names (see trustedRealIP), and false when
+// it names none that can be read.
+func forwardedClient(r *http.Request, trusted []netip.Prefix) (netip.Addr, bool) {
+	var chain []string
+	for _, part := range strings.Split(r.Header.Get("X-Forwarded-For"), ",") {
+		if p := strings.TrimSpace(part); p != "" {
+			chain = append(chain, p)
+		}
+	}
+	if len(chain) == 0 {
+		return addrOf(r.Header.Get("X-Real-IP"))
+	}
+	var nearest netip.Addr
+	for i := len(chain) - 1; i >= 0; i-- {
+		a, ok := addrOf(chain[i])
+		if !ok {
+			break
+		}
+		nearest = a
+		if !inNets(a, trusted) {
+			return a, true
+		}
+	}
+	return nearest, nearest.IsValid()
 }
 
 // viaProxyKey marks a request that came through a configured reverse proxy.
