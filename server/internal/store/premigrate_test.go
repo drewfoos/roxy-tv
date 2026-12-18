@@ -881,3 +881,64 @@ func TestAFullDiskIsNamed(t *testing.T) {
 		t.Errorf("with room to spare: %v", err)
 	}
 }
+
+// An older build run on a database a newer one was stopped in the middle of upgrading (a
+// rollback, a container restarted on the old image) applied nothing, or only what it
+// knew of, called the newer build's upgrade "complete" and took its note away; the
+// newer build's next start then copied the half-upgraded database, with the older
+// build's writes in it, as the one "from before the upgrade". The note now names the
+// newest migration of the build that began the upgrade, and only a start whose
+// database has it closes it.
+func TestAnOlderBuildLeavesANewerUpgradesNote(t *testing.T) {
+	path := olderDatabase(t, "0057_music_folder_art.sql")
+	was := sumOf(t, path)
+	stopped := stoppedAfter(t, path, "0058_music_audit.sql")
+	if note, there := noteOf(stopped); !there || note.To != newestMigration(t) {
+		t.Fatalf("the note of the newer build's upgrade: %+v %v (want it to name %s)", note, there, newestMigration(t))
+	}
+	var said bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&said, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	// An older build that knows nothing past what the database has: nothing to apply.
+	st, err := openUpTo(stopped, "0058_music_audit.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if _, there := noteOf(stopped); !there {
+		t.Fatalf("an older build with nothing to apply took the newer build's note away: %v", beside(t, stopped))
+	}
+	if strings.Contains(said.String(), "is complete") || !strings.Contains(said.String(), "a newer build began") {
+		t.Fatalf("the older build's log:\n%s", said.String())
+	}
+	// An older build that knows one more: it applies it, and the upgrade is still not done.
+	said.Reset()
+	st, err = openUpTo(stopped, "0059_music_moves_and_folder_art.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if got := beside(t, stopped); len(got) != 2 || got[0] != "roxy.db.before-0058" || got[1] != "roxy.db.upgrading" {
+		t.Fatalf("beside the database after the older build applied what it knew: %v (want the first copy and the note alone)", got)
+	}
+	if note, _ := noteOf(stopped); note.To != newestMigration(t) || note.Copy != "roxy.db.before-0058" {
+		t.Fatalf("the note after the older build: %+v", note)
+	}
+	// The newer build goes on with its upgrade, and the copy kept is the one from before it.
+	st, err = Open(stopped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if got := beside(t, stopped); len(got) != 1 || got[0] != "roxy.db.before-0058" {
+		t.Fatalf("beside the database once the upgrade is done: %v", got)
+	}
+	if got := sumOf(t, stopped+".before-0058"); got != was {
+		t.Fatal("the copy kept is not the database from before the upgrade")
+	}
+	if got := appliedIn(t, stopped); got[len(got)-1] != newestMigration(t) {
+		t.Fatalf("the upgrade ended at %s", got[len(got)-1])
+	}
+}

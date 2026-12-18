@@ -92,13 +92,15 @@ type upgrade struct {
 	original string // the copy from before the upgrade began: the same, unless an earlier start was stopped in the middle of it
 	resumed  bool   // an earlier start was stopped in the middle of this upgrade
 	had      int    // how many migrations the database had when this start copied it
+	until    string // the migration the upgrade is done with (the note's; "": this start's last)
 }
 
 // upgradeNote is what the note of an upgrade under way says.
 type upgradeNote struct {
-	Copy    string `json:"copy"`    // the copy from before the upgrade, by its name beside the database
-	From    string `json:"from"`    // the last migration the database had then
-	Started string `json:"started"` // when the upgrade began
+	Copy    string `json:"copy"`         // the copy from before the upgrade, by its name beside the database
+	From    string `json:"from"`         // the last migration the database had then
+	To      string `json:"to,omitempty"` // the newest migration of the build that began it: the upgrade is done when the database has it
+	Started string `json:"started"`      // when the upgrade began
 }
 
 // copyNameFor is where the copy made before the migration named first goes:
@@ -120,8 +122,9 @@ func noteOf(path string) (upgradeNote, bool) {
 }
 
 // beginUpgrade is called before the first migration of a start is applied to a database
-// that holds something (first: that migration; last: the newest one the database has).
-func (s *Store) beginUpgrade(ctx context.Context, first, last string, had int) (*upgrade, error) {
+// that holds something (first: that migration; last: the newest one the database has;
+// target: the newest one this build has).
+func (s *Store) beginUpgrade(ctx context.Context, first, last, target string, had int) (*upgrade, error) {
 	if note, there := noteOf(s.path); there {
 		original := filepath.Join(filepath.Dir(s.path), note.Copy)
 		slog.Warn("store: an earlier start was stopped in the middle of an upgrade; going on with it. The database from before the upgrade is kept",
@@ -130,13 +133,13 @@ func (s *Store) beginUpgrade(ctx context.Context, first, last string, had int) (
 		if err := s.copyAsItStands(ctx, to); err != nil {
 			return nil, err
 		}
-		return &upgrade{back: to, original: original, resumed: true, had: had}, nil
+		return &upgrade{back: to, original: original, resumed: true, had: had, until: note.To}, nil
 	}
 	to := copyNameFor(s.path, first)
 	if err := s.copyAsItStands(ctx, to); err != nil {
 		return nil, err
 	}
-	note, err := json.Marshal(upgradeNote{Copy: filepath.Base(to), From: last, Started: Now()})
+	note, err := json.Marshal(upgradeNote{Copy: filepath.Base(to), From: last, To: target, Started: Now()})
 	if err != nil {
 		return nil, err
 	}
@@ -147,21 +150,55 @@ func (s *Store) beginUpgrade(ctx context.Context, first, last string, had int) (
 	return &upgrade{back: to, original: to, had: had}, nil
 }
 
-// upgradeDone is called when every migration of a start went through.
+// upgradeDone is called, with the database open, when every migration of a start went
+// through.
+//
+// An upgrade is done when the database has the newest migration of the build that began
+// it, which its note names. An older build (one run on the database meanwhile: a
+// rollback) applies nothing, or only what it knows of, and its migrations being in says
+// nothing of the newer build's: it called the newer build's upgrade complete and took
+// the note away, and the newer build's next start then copied the half-upgraded database
+// as the one "from before the upgrade". So a note is closed only by a start whose
+// database has what it names; one written before notes named it is of a build no newer
+// than this one, and closed as it always was.
 func (s *Store) upgradeDone() {
 	if s.up == nil {
 		// Nothing was applied at this start. A note that is still there is of an upgrade
-		// that was stopped after its last migration: it is done.
+		// that was stopped after its last migration (done), or of a newer build's.
 		if _, err := os.Stat(s.path + upgradingMark); err == nil {
+			note, _ := noteOf(s.path)
+			if !s.holds(note.To) {
+				slog.Warn("store: the database is in the middle of an upgrade a newer build began; this build runs on it as it is, and the note of that upgrade is left for that build",
+					"to", note.To, "copy from before it", note.Copy)
+				return
+			}
 			slog.Info("store: an upgrade that an earlier start was stopped in is complete")
 			forget(s.path+upgradingMark, s.path+resumingMark)
 		}
+		return
+	}
+	if !s.holds(s.up.until) {
+		// (This start went on with a newer build's upgrade as far as it knows how: the
+		// upgrade is not done, and its note stays.)
+		slog.Warn("store: the database is in the middle of an upgrade a newer build began; this build applied what it knows of, and the note of that upgrade is left for that build",
+			"to", s.up.until, "copy from before it", s.up.original)
+		forget(s.path + resumingMark)
 		return
 	}
 	forget(s.path+upgradingMark, s.path+resumingMark)
 	if s.up.back != "" {
 		forgetOldCopies(s.path)
 	}
+}
+
+// holds says whether the database has the migration named ("": yes, nothing is asked).
+// When it cannot be asked, it is taken that it does: the note goes, as it always did.
+func (s *Store) holds(migration string) bool {
+	if migration == "" {
+		return true
+	}
+	n, _, err := one(context.Background(), s.db, value[int], `SELECT COUNT(*) FROM schema_migrations WHERE version = ?`, migration)
+	return err != nil || n > 0
 }
 
 // upgradeFailed is called, with the database closed, when a migration failed: what the
