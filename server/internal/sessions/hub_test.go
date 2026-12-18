@@ -2,6 +2,7 @@ package sessions
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -109,7 +110,8 @@ func TestQueuedCommandsDoNotSurviveAnAbsence(t *testing.T) {
 	poll := func(d time.Duration) (Command, bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), d)
 		defer cancel()
-		return h.Wait(ctx, "tv", "u1", "p1", "TV", "android", nil)
+		c, ok, _ := h.Wait(ctx, "tv", "u1", "p1", "TV", "android", nil)
+		return c, ok
 	}
 	poll(0) // the TV connects
 
@@ -154,7 +156,7 @@ func TestHandoffIdRoundTrip(t *testing.T) {
 	}
 	wctx, wcancel := context.WithTimeout(context.Background(), time.Second)
 	defer wcancel()
-	c, ok := h.Wait(wctx, "tv", "u1", "p1", "TV", "android", []string{"handoff"})
+	c, ok, _ := h.Wait(wctx, "tv", "u1", "p1", "TV", "android", []string{"handoff"})
 	if !ok || c.Handoff != "h1" {
 		t.Fatalf("command lost its handoff id: %+v %v", c, ok)
 	}
@@ -176,7 +178,7 @@ func TestRemoveEndsPollAndCommands(t *testing.T) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, ok := h.Wait(ctx, "tv", "u1", "p1", "TV", "android", nil)
+		_, ok, _ := h.Wait(ctx, "tv", "u1", "p1", "TV", "android", nil)
 		polled <- ok
 	}()
 	for i := 0; len(h.Connected("u1")) == 0; i++ { // wait until it is registered
@@ -256,7 +258,8 @@ func TestNudgeReachesTheProfilesOtherPlayers(t *testing.T) {
 	poll := func(device, user, scope string) (Command, bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 		defer cancel()
-		return h.Wait(ctx, device, user, scope, device, "x", nil)
+		c, ok, _ := h.Wait(ctx, device, user, scope, device, "x", nil)
+		return c, ok
 	}
 	if c, ok := poll("tv", "u1", "p1"); !ok || c.Type != "watchState" {
 		t.Fatalf("the TV's poll: %+v %v, want a watchState nudge", c, ok)
@@ -277,4 +280,94 @@ func TestNudgeReachesTheProfilesOtherPlayers(t *testing.T) {
 	}
 	var nilHub *Hub
 	nilHub.Nudge("u1", "p1", "") // a server without the hub (tests) nudges nobody
+}
+
+// A player whose network changed polls again from its new connection while its old poll
+// is still open on the server (the old connection is half-open: the server cannot know
+// it is gone). A command must reach the NEW poll: the old one would write it into a dead
+// connection and it would be lost, the sender holding a 202. (Found live: a pause sent
+// then never arrived; this failed 3 of 3 before.) The old poll ends, saying why.
+func TestACommandGoesToThePlayersNewestPoll(t *testing.T) {
+	for _, kind := range []string{"command", "nudge"} {
+		t.Run(kind, func(t *testing.T) {
+			h := New()
+			got := make(chan string, 2)
+			poll := func(who string, ctx context.Context) {
+				c, ok, replaced := h.Wait(ctx, "tv", "u1", "p1", "TV", "android", nil)
+				switch {
+				case ok:
+					got <- who + ":" + c.Type
+				case replaced:
+					got <- who + ":replaced"
+				}
+			}
+			oldCtx, cancelOld := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancelOld()
+			go poll("old", oldCtx) // the poll of the connection that died
+			time.Sleep(50 * time.Millisecond)
+			newCtx, cancelNew := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancelNew()
+			go poll("new", newCtx) // the same device, from its new connection
+			time.Sleep(50 * time.Millisecond)
+			want := "new:pause"
+			if kind == "command" {
+				if !h.Send("tv", "u1", Command{Type: "pause"}) {
+					t.Fatal("not sent")
+				}
+			} else {
+				h.Nudge("u1", "p1", "phone")
+				want = "new:" + WatchState
+			}
+			seen := map[string]bool{}
+			for len(seen) < 2 {
+				select {
+				case g := <-got:
+					seen[g] = true
+				case <-time.After(3 * time.Second):
+					t.Fatalf("after the %s: %v; want %s, and the old poll ended as replaced", kind, seen, want)
+				}
+			}
+			if !seen[want] || !seen["old:replaced"] {
+				t.Fatalf("the %s went to %v: the old poll's connection is dead, so the player never gets it", kind, seen)
+			}
+		})
+	}
+}
+
+// What was queued for a device between two of its polls (none waiting) is not lost when
+// the next poll comes: it moves to it, in order.
+func TestCommandsQueuedBetweenPollsReachTheNextOne(t *testing.T) {
+	h := New()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	h.Wait(ctx, "tv", "u1", "p1", "TV", "android", nil) // polled once; its answer is on its way
+	for _, c := range []string{"pause", "seekBy", "resume"} {
+		if !h.Send("tv", "u1", Command{Type: c}) {
+			t.Fatalf("%s not queued", c)
+		}
+	}
+	h.Nudge("u1", "p1", "phone")
+	var got []string
+	for i := 0; i < 4; i++ {
+		wctx, wcancel := context.WithTimeout(context.Background(), time.Second)
+		c, ok, _ := h.Wait(wctx, "tv", "u1", "p1", "TV", "android", nil)
+		wcancel()
+		if !ok {
+			t.Fatalf("poll %d got nothing; so far %v", i, got)
+		}
+		got = append(got, c.Type)
+	}
+	// (The nudge waits apart from the commands: it may come between them.)
+	var commands []string
+	nudges := 0
+	for _, c := range got {
+		if c == WatchState {
+			nudges++
+		} else {
+			commands = append(commands, c)
+		}
+	}
+	if strings.Join(commands, ",") != "pause,seekBy,resume" || nudges != 1 {
+		t.Errorf("the next polls got %v: the commands in order, and the nudge once", got)
+	}
 }

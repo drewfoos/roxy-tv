@@ -49,7 +49,7 @@ func TestWatchStateChangesNudgeTheProfilesOtherPlayers(t *testing.T) {
 		t.Helper()
 		pctx, cancel := context.WithTimeout(ctx, 30*time.Millisecond)
 		defer cancel()
-		c, _ := hub.Wait(pctx, "tv", u.ID, scope, "TV", "x", nil)
+		c, _, _ := hub.Wait(pctx, "tv", u.ID, scope, "TV", "x", nil)
 		return c.Type
 	}
 	poll() // the TV is polling
@@ -95,5 +95,33 @@ func TestWatchStateChangesNudgeTheProfilesOtherPlayers(t *testing.T) {
 		if got := poll(); got != sessions.WatchState {
 			t.Fatalf("after %s: %q, want %q", c.name, got, sessions.WatchState)
 		}
+	}
+}
+
+// A device's newer poll ends its older one, which is answered 409 "poll_replaced": not
+// 204, which a player answers by polling again at once (two polls of one device would
+// end each other without a pause); an app waits after any other answer.
+func TestAReplacedPollIsToldSo(t *testing.T) {
+	w := newAuthWorld(t)
+	first := make(chan *httptest.ResponseRecorder, 1)
+	go func() { first <- w.do(http.MethodGet, "/v1/sessions/commands?wait=5", bearer(w.aliceTok)) }()
+	for i := 0; !strings.Contains(w.do(http.MethodGet, "/v1/devices", bearer(w.aliceTok)).Body.String(), `"online":true`); i++ {
+		if i > 200 {
+			t.Fatal("the first poll never registered")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	second := make(chan *httptest.ResponseRecorder, 1)
+	go func() { second <- w.do(http.MethodGet, "/v1/sessions/commands?wait=1", bearer(w.aliceTok)) }()
+	select {
+	case rec := <-first:
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"code":"poll_replaced"`) {
+			t.Errorf("the replaced poll: %d %s", rec.Code, rec.Body)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the first poll was not ended by the second")
+	}
+	if rec := <-second; rec.Code != http.StatusNoContent {
+		t.Errorf("the newest poll: %d %s", rec.Code, rec.Body)
 	}
 }
