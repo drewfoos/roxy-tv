@@ -97,10 +97,46 @@ type Service struct {
 	again   map[string]bool // Regenerate asked for while the source was being made
 	failed  map[string]time.Time
 	hdr     map[string]bool // sources whose pictures are tone-mapped (as of the last sweep)
+	// Sources asked for while their channel was full, in order (under mu): next moves
+	// them in as it takes. They were dropped, without a word. Bounded by the library: a
+	// source waits once (pending).
+	queueOver, redoOver []string
+	// remake: Library > Refresh > Trickplay asked for the source. Its sheets are removed
+	// when it is taken up, not when it is asked for (they were removed first, and a
+	// source the full queue then dropped had no previews until the next restart).
+	remake map[string]bool
+	// sweptAt is when SweepMissing last began (SweepAfterScans).
+	sweptAt time.Time
 }
 
 func New(st *store.Store, ff *ffmpeg.FFmpeg, cfg *config.Config) *Service {
-	return &Service{store: st, ff: ff, cfg: cfg, queue: make(chan string, queueSize), redo: make(chan string, redoSize), pending: map[string]bool{}, again: map[string]bool{}, failed: map[string]time.Time{}}
+	return &Service{store: st, ff: ff, cfg: cfg, queue: make(chan string, queueSize), redo: make(chan string, redoSize), pending: map[string]bool{}, again: map[string]bool{}, failed: map[string]time.Time{}, remake: map[string]bool{}}
+}
+
+// pushLocked puts a source in line (mu held): into ch while it has room and nothing
+// waits in over, else at the end of over.
+func pushLocked(ch chan string, over *[]string, id string) {
+	if len(*over) == 0 {
+		select {
+		case ch <- id:
+			return
+		default:
+		}
+	}
+	*over = append(*over, id)
+}
+
+// refillLocked moves what waits in over into ch while it has room (mu held).
+func refillLocked(ch chan string, over *[]string) {
+	for len(*over) > 0 {
+		select {
+		case ch <- (*over)[0]:
+			*over = (*over)[1:]
+		default:
+			return
+		}
+	}
+	*over = nil
 }
 
 func (s *Service) dir(sourceID string) string {
@@ -148,7 +184,13 @@ func (s *Service) Start(ctx context.Context) {
 func (s *Service) work(ctx context.Context, id string) {
 	s.mu.Lock()
 	s.running = id
+	remake := s.remake[id]
+	delete(s.remake, id)
 	s.mu.Unlock()
+	if remake {
+		// Asked to be made again (Regenerate): the old sheets go now that it is its turn.
+		safefs.RemoveAll(s.dir(id))
+	}
 	s.attempt(ffmpeg.Background(ctx), id) // nobody waits for previews: see ffmpeg.Background
 	s.mu.Lock()
 	s.running = ""
@@ -164,6 +206,17 @@ func (s *Service) work(ctx context.Context, id string) {
 // next waits for the next source to work on: one with no sheets at all before one whose
 // sheets are only old. It reports false when the server is stopping.
 func (s *Service) next(ctx context.Context) (string, bool) {
+	id, ok := s.nextIn(ctx)
+	if ok {
+		s.mu.Lock()
+		refillLocked(s.queue, &s.queueOver)
+		refillLocked(s.redo, &s.redoOver)
+		s.mu.Unlock()
+	}
+	return id, ok
+}
+
+func (s *Service) nextIn(ctx context.Context) (string, bool) {
 	select {
 	case <-ctx.Done():
 		return "", false
@@ -370,40 +423,32 @@ func (s *Service) Enqueue(sourceID string) bool {
 	if s.currentFor(sourceID, m) || s.failedBefore(sourceID) {
 		return false
 	}
-	queue := s.queue
-	if m != nil {
-		queue = s.redo
-	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.pending[sourceID] {
-		s.mu.Unlock()
 		return false
 	}
 	if t, ok := s.failed[sourceID]; ok && time.Since(t) < time.Hour {
-		s.mu.Unlock()
 		return false
 	}
 	s.pending[sourceID] = true
-	s.mu.Unlock()
-	select {
-	case queue <- sourceID:
-		return true
-	default:
-		s.mu.Lock()
-		delete(s.pending, sourceID)
-		s.mu.Unlock()
-		return false
+	if m != nil {
+		pushLocked(s.redo, &s.redoOver, sourceID)
+	} else {
+		pushLocked(s.queue, &s.queueOver, sourceID)
 	}
+	return true
 }
 
-// Regenerate drops a source's thumbnails and queues them again (Library > Refresh >
-// Trickplay), e.g. after the file was replaced or the sheets came out wrong.
+// Regenerate makes a source's thumbnails again (Library > Refresh > Trickplay), e.g.
+// after the file was replaced or the sheets came out wrong. It is queued at once, ahead
+// of the remakes, and its old sheets are removed when its turn comes (work); until then
+// they are served as they are.
 func (s *Service) Regenerate(sourceID string) {
 	if sourceID == "" {
 		return
 	}
 	s.mu.Lock()
-	queued := s.pending[sourceID]
 	if s.running == sourceID {
 		// Being made right now, from before this was asked: its sheets must not be
 		// removed under it, nor kept. Made again once it is done (work).
@@ -412,19 +457,22 @@ func (s *Service) Regenerate(sourceID string) {
 		return
 	}
 	delete(s.failed, sourceID)
-	s.mu.Unlock()
-	if queued {
-		return // waiting its turn: it will be made from the file as it is then
+	s.remake[sourceID] = true
+	if !s.pending[sourceID] { // (one waiting its turn is made from the file as it is then)
+		s.pending[sourceID] = true
+		pushLocked(s.queue, &s.queueOver, sourceID)
 	}
-	safefs.Remove(s.failurePath(sourceID))
-	safefs.RemoveAll(s.dir(sourceID))
-	s.Enqueue(sourceID)
+	s.mu.Unlock()
+	safefs.Remove(s.failurePath(sourceID)) // a failure noted before is not held against it
 }
 
 // SweepMissing enqueues every source without a manifest, and every one whose sheets an
-// older generator made (startup, after scans). Sources that are not tried again (they
-// failed as the file they still are) are not counted.
+// older generator made (startup, and after scans: SweepAfterScans). Sources that are not
+// tried again (they failed as the file they still are) are not counted.
 func (s *Service) SweepMissing(ctx context.Context) {
+	s.mu.Lock()
+	s.sweptAt = time.Now()
+	s.mu.Unlock()
 	ids, err := s.store.AllSourceIDs(ctx)
 	if err != nil {
 		return
@@ -452,6 +500,35 @@ func (s *Service) SweepMissing(ctx context.Context) {
 		slog.Info("trickplay: queued", "sources", n, "remakes", old)
 	}
 }
+
+// SweepAfterScans runs SweepMissing once each full library scan is over (scanned says
+// when the last one ended; the library's ScanStatus), unless a sweep began after it
+// (the one after the first scan at start). The comment above always said "after scans";
+// only the start swept: previews a scan's files did not get queued for (a source that
+// failed an hour before, sheets lost from the cache) waited for the next restart. It
+// returns when ctx ends.
+func (s *Service) SweepAfterScans(ctx context.Context, scanned func() time.Time) {
+	t := time.NewTicker(scanLookEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		last := scanned()
+		s.mu.Lock()
+		due := !last.IsZero() && last.After(s.sweptAt)
+		s.mu.Unlock()
+		if due {
+			s.SweepMissing(ctx)
+		}
+	}
+}
+
+// scanLookEvery is how often SweepAfterScans asks whether a scan has ended (a variable
+// for tests).
+var scanLookEvery = time.Minute
 
 func (s *Service) generate(ctx context.Context, sourceID string) (err error) {
 	src, err := s.store.GetSource(ctx, sourceID)

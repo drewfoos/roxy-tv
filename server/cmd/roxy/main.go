@@ -213,9 +213,11 @@ func serve(cfg *config.Config, db *store.Store, lib *library.Library, ff *ffmpeg
 	meta.UseFFmpeg(ff)
 	lib.OnItemIngested = meta.Enqueue
 
-	// Seek-preview thumbnails, generated after ingest (and swept for anything missing).
+	// Seek-preview thumbnails, generated after ingest (and swept for anything missing,
+	// at start and after every full scan).
 	trick := trickplay.New(db, ff, cfg)
 	trick.Start(ctx)
+	go trick.SweepAfterScans(ctx, lastScanEnded(lib))
 	// Intro/outro detection by audio fingerprint for files without chapter markers; runs
 	// per season once its episodes have settled.
 	segs := segments.New(db, ff, cfg)
@@ -274,6 +276,14 @@ func serve(cfg *config.Config, db *store.Store, lib *library.Library, ff *ffmpeg
 	}
 	slog.Info("roxy server listening", "addr", cfg.Listen, "data", cfg.DataDir)
 	return serveHTTP(ctx, ln, api.NewRouterContext(ctx, cfg, db, lib, ff, authSvc, meta, trick, segs))
+}
+
+// lastScanEnded says when the library's last full scan ended (zero: none yet).
+func lastScanEnded(lib *library.Library) func() time.Time {
+	return func() time.Time {
+		_, last, _ := lib.ScanStatus()
+		return last
+	}
 }
 
 // recheckChapterSegments corrects skip markers an older build took from chapters, once
