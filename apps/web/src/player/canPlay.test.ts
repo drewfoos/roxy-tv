@@ -37,6 +37,15 @@ describe('canPlayVideo', () => {
   it('is yes when the browser decodes it smoothly', async () => {
     expect(await canPlayVideo(film, probe({ supported: true, smooth: true }))).toBe(true)
   })
+  // A browser shows an interlaced video's two fields woven into one picture, every moving
+  // edge combed; the server's conversion deinterlaces it. Only the field order counts.
+  it('is no for an interlaced video, which a conversion deinterlaces', async () => {
+    const dvd = { codec: 'h264', bitDepth: 8, width: 720, height: 480, fps: 29.97 }
+    const p = probe({ supported: true, smooth: true })
+    for (const fieldOrder of ['tt', 'bb', 'tb', 'bt']) expect(await canPlayVideo({ ...dvd, fieldOrder }, p), fieldOrder).toBe(false)
+    expect(p.asked).toEqual([])
+    for (const fieldOrder of ['progressive', '', undefined]) expect(await canPlayVideo({ ...dvd, fieldOrder }, p), String(fieldOrder)).toBe(true)
+  })
   it('is no when the browser has no decoder for it', async () => {
     expect(await canPlayVideo(film, probe({ supported: false, smooth: false }))).toBe(false)
   })
