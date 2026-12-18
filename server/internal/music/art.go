@@ -208,8 +208,9 @@ func EmbeddedPicture(ctx context.Context, ff *ffmpeg.FFmpeg, path string, stream
 	return out, nil
 }
 
-// folderArtNames are the pictures a folder may hold of the album in it, best first.
-var folderArtNames = []string{"cover", "folder", "front", "album"}
+// folderArtNames are the pictures a folder may hold of the album in it, best first
+// ("jacket" is what Japanese CD rips call it, "albumart" what Windows wrote).
+var folderArtNames = []string{"cover", "folder", "front", "album", "jacket", "albumart"}
 
 var artExts = map[string]bool{".jpg": true, ".jpeg": true, ".png": true, ".webp": true}
 

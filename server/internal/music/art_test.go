@@ -111,6 +111,15 @@ func TestPickFolderArt(t *testing.T) {
 	if got := pickFolderArt([]string{"back.jpg", "cover.txt"}); got != "" {
 		t.Errorf("%q", got)
 	}
+	// The names rips use as well: "jacket" in Japanese CD rips, "AlbumArt" from Windows.
+	for _, n := range []string{"jacket.jpg", "AlbumArt.jpg"} {
+		if got := pickFolderArt([]string{"01 - Song.flac", "back.jpg", n}); got != n {
+			t.Errorf("a folder with %s: %q", n, got)
+		}
+	}
+	if got := pickFolderArt([]string{"jacket.jpg", "cover.jpg"}); got != "cover.jpg" {
+		t.Errorf("cover.jpg did not come before jacket.jpg: %q", got)
+	}
 }
 
 // Most pictures looking unused is not believed at once (a drive that is away looks so).
