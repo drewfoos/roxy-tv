@@ -603,13 +603,37 @@ var (
 )
 
 func ParseWeakEpisode(stem string) (n int, ok bool) {
+	n, _, ok = weakEpisode(stem)
+	return n, ok
+}
+
+// weakShape is which loose shape gave a number: how sure it is that the name is an
+// episode's, against a year that says film (see beatsYear).
+type weakShape int
+
+const (
+	weakBracket weakShape = iota // "[Group] Show [07]"
+	weakToken                    // "Show ep07", "Show.E07"
+	weakLeading                  // "07 - Title", "300"
+)
+
+// beatsYear says whether a loose episode number of this shape outweighs the year
+// that makes a file look like a film (LooksLikeMovie): a mark that only an episode has
+// ("ep07", "E07") over any year; a number in its own brackets after the group's over a
+// year on the folder alone (Sonarr names a show's folder "Title (Year)"). A name that
+// begins with a number never does: "300 (2006)/300.mkv" is a film.
+func (w weakShape) beatsYear(yearInName bool) bool {
+	return w == weakToken || w == weakBracket && !yearInName
+}
+
+func weakEpisode(stem string) (n int, how weakShape, ok bool) {
 	// Loose numbers are a guess: an NCED, OVA or recap carrying the same number became
 	// that episode (several of them one item, as "versions", beside the real one). A name
 	// that holds an SxxExx the main parser could not read (a season that is no year, in
 	// "S2160E01-E02") is not guessed at either: its loose "-E02" is the second episode,
 	// and "S2009E23-E24" once came out as episode 24.
 	if reNotAnEpisode.MatchString(stem) || reNotAnEpisodeTags.MatchString(stem) || reAnySxxExx.MatchString(stem) {
-		return 0, false
+		return 0, 0, false
 	}
 	// The first bracket is usually the release group; any later one holding only a
 	// number is the episode.
@@ -619,19 +643,19 @@ func ParseWeakEpisode(stem string) (n int, ok bool) {
 			continue
 		}
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			return n, true
+			return n, weakBracket, true
 		}
 	}
 	if m := reEpToken.FindStringSubmatch(stem); m != nil {
 		v := firstNonEmpty(m[1], m[2])
 		if n, err := strconv.Atoi(v); err == nil && n > 0 && !isYear(v) {
-			return n, true
+			return n, weakToken, true
 		}
 	}
 	if m := reLeadingNumber.FindStringSubmatch(stem); m != nil && !isYear(m[1]) && !resolutions[m[1]] {
 		if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
-			return n, true
+			return n, weakLeading, true
 		}
 	}
-	return 0, false
+	return 0, 0, false
 }

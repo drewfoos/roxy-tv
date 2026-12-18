@@ -141,3 +141,43 @@ func TestShowFolderNamedAsARelease(t *testing.T) {
 		t.Errorf("year %v, ids %v", year, ids)
 	}
 }
+
+// In a series library, a show folder named "Title (Year)" (Sonarr's own default) holding
+// loosely numbered files: the year made every one of them a film. An explicit episode
+// mark ("ep07", "E07", a number in its own brackets after the group's) now wins over the
+// folder's year, and "E07" over a year in the name itself (Jellyfin's "The.Legend.of.
+// Condor.Heroes.2017.E07", an Emby test); a film named by a bare number stays a film.
+func TestYearNamedShowWithLooseNumbers(t *testing.T) {
+	l, _, lib, ctx := testLibrary(t)
+	for rel, want := range map[string]int{
+		"Show (2017)/Show ep07.mkv":                7,
+		"Show (2017)/[Group] Show [08][1080p].mkv": 8,
+		"Show (2017)/Show E09 1080p.mkv":           9,
+		"Show (2017)/Show.E10.WEB.x264.mkv":        10,
+		"The.Legend.of.Condor.Heroes.2017.V2.web-dl.1080p.h264.aac-hdctv/The.Legend.of.Condor.Heroes.2017.E07.V2.web-dl.1080p.h264.aac-hdctv.mkv": 7,
+	} {
+		touch(t, lib.Root, rel) // a film's folder is listed to tell its versions
+		it, err := l.resolveItem(ctx, lib, filepath.Join(lib.Root, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if it.Type != model.TypeEpisode || it.IndexAired == nil || *it.IndexAired != want {
+			t.Errorf("%s: %s %v, want episode %d", rel, it.Type, deref(it.IndexAired), want)
+		}
+	}
+	for _, rel := range []string{
+		"300 (2006)/300.mkv",
+		"Film (2017)/Film (2017).mkv",
+		"Other Film (2018)/Other.Film.2018.1080p.BluRay.x264-GRP.mkv",
+		"Third Film (2019)/[Group] Third Film (2019) [1080p].mkv",
+	} {
+		touch(t, lib.Root, rel)
+		it, err := l.resolveItem(ctx, lib, filepath.Join(lib.Root, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if it.Type != model.TypeMovie {
+			t.Errorf("%s: %s, want a film", rel, it.Type)
+		}
+	}
+}

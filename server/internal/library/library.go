@@ -1054,14 +1054,15 @@ func (l *Library) parseEpisodePath(ctx context.Context, lib model.Library, path 
 	}
 	// Still no number: the looser shapes (a bracketed number, "ep01", a name starting with
 	// its number), then the number in the episode's own folder name ("Show - 05/video.mkv").
-	// After the hint, so they never override the arr app's numbers. Not for a file that
-	// looks like a film (its year would be read as an episode).
+	// After the hint, so they never override the arr app's numbers. A file that looks like
+	// a film (a year in its name, or on its folder) takes only the shapes that outweigh
+	// that year: "Show (2017)/Show ep07.mkv" in a series library was a film.
 	weakStem := strings.TrimSuffix(fileName, filepath.Ext(fileName))
-	if lib.Kind != model.KindMovies && parsed.Episode == nil && parsed.Absolute == nil && len(parts) > 1 &&
-		!LooksLikeMovie(parsed, weakStem, parts[0], len(parts)) {
-		if n, ok := ParseWeakEpisode(weakStem); ok {
+	if lib.Kind != model.KindMovies && parsed.Episode == nil && parsed.Absolute == nil && len(parts) > 1 {
+		film := LooksLikeMovie(parsed, weakStem, parts[0], len(parts))
+		if n, how, ok := weakEpisode(weakStem); ok && (!film || how.beatsYear(reSceneYear.MatchString(weakStem))) {
 			parsed.Episode = &n
-		} else if len(parts) > 2 {
+		} else if !film && len(parts) > 2 {
 			if _, isSeason := seasonDirIn(parts[len(parts)-2], parts[SeriesFolderIndex(parts)]); !isSeason {
 				folder := ParseEpisodeFile(parts[len(parts)-2])
 				switch {
