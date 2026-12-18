@@ -14,9 +14,13 @@ import (
 
 var (
 	// "S02E01", "S02E01v2" (a release-version suffix glued on), and more episodes after it:
-	// "S01E01-E02", "S01E01E02E03", "S01E01-02" (group 3; "-1080p" is not one: a word
-	// follows the digits).
-	reSxxExx   = regexp.MustCompile(`(?i)\bS(\d{1,3})E(\d{1,4})((?:-?E\d{1,4}|-\d{1,4})*)(?:v\d)?\b`)
+	// "S01E01-E02", "S01E01E02E03", "S01E01-02" (the chain; "-1080p" is not one: a word
+	// follows the digits). Either side is the name's end or anything but a letter or a
+	// digit, an underscore too ("Show_S01E02_720p", "MOONLIGHTING_s01e01-e04"): \b takes
+	// "_" for a letter, so those names had no SxxExx at all (or a loose "-e04" as the
+	// episode). Go's regexp has no look-behind: the guards are matched and the token is
+	// group 1 (see findSxxExx).
+	reSxxExx   = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(S(\d{1,3})E(\d{1,4})((?:-?E\d{1,4}|-\d{1,4})*)(?:v\d)?)(?:$|[^a-z0-9])`)
 	reChainNum = regexp.MustCompile(`\d{1,4}`)
 	reAbsDash  = regexp.MustCompile(`\s-\s(\d{1,4})(?:v\d)?\s-\s`) // "Title - S01E01 - 001 - Ep"  or "Title - 001 - Ep"
 	// "[Group] Title S2 - 01 (1080p)", "Title 2nd Season - 03", "Title Season 2 - 03": a
@@ -144,18 +148,18 @@ type ParsedName struct {
 func ParseEpisodeFile(name string) ParsedName {
 	stem := strings.TrimSuffix(name, filepath.Ext(name))
 	p := ParsedName{ProviderIDs: idTags(stem)}
-	if loc := reSxxExx.FindStringSubmatchIndex(stem); loc != nil {
-		s, _ := strconv.Atoi(stem[loc[2]:loc[3]])
-		e, _ := strconv.Atoi(stem[loc[4]:loc[5]])
+	if m, ok := findSxxExx(stem); ok {
+		s, _ := strconv.Atoi(m.season)
+		e, _ := strconv.Atoi(m.episode)
 		p.Season, p.Episode = &s, &e
 		// The last number of the chain is the last episode the file holds.
-		if nums := reChainNum.FindAllString(stem[loc[6]:loc[7]], -1); len(nums) > 0 {
+		if nums := reChainNum.FindAllString(m.chain, -1); len(nums) > 0 {
 			if ee, _ := strconv.Atoi(nums[len(nums)-1]); ee > e {
 				p.EpisodeEnd = &ee
 			}
 		}
 		// "... - S01E01 - 001 - ..." : the first " - NNN - " after SxxExx is the absolute number
-		if a := reAbsDash.FindStringSubmatch(stem[loc[1]:]); a != nil {
+		if a := reAbsDash.FindStringSubmatch(stem[m.end:]); a != nil {
 			n, _ := strconv.Atoi(a[1])
 			p.Absolute = &n
 		}
@@ -201,6 +205,22 @@ func ParseEpisodeFile(name string) ParsedName {
 		p.CleanTitle = cleanTitle(stem)
 	}
 	return p
+}
+
+// sxxexx is an SxxExx token found in a name: where it starts and ends (its guards left
+// out), and its season, first episode and chain of more episodes as written.
+type sxxexx struct {
+	start, end             int
+	season, episode, chain string
+}
+
+// findSxxExx finds the first SxxExx token in s.
+func findSxxExx(s string) (sxxexx, bool) {
+	m := reSxxExx.FindStringSubmatchIndex(s)
+	if m == nil {
+		return sxxexx{}, false
+	}
+	return sxxexx{start: m[2], end: m[3], season: s[m[4]:m[5]], episode: s[m[6]:m[7]], chain: s[m[8]:m[9]]}, true
 }
 
 func firstNonEmpty(vals ...string) string {
@@ -322,8 +342,8 @@ func stripBrackets(s string) string { return strings.TrimSpace(reBrackets.Replac
 
 func cleanTitle(stem string) string {
 	s := stripBrackets(stem)
-	if i := reSxxExx.FindStringIndex(s); i != nil {
-		s = s[:i[0]]
+	if m, ok := findSxxExx(s); ok {
+		s = s[:m.start]
 	}
 	if i := reSeasonDash.FindStringIndex(s); i != nil {
 		s = s[:i[0]]
