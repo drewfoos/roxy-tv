@@ -35,6 +35,7 @@ const casts = [
 
 ;(globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
   observe() {}
+  unobserve() {}
   disconnect() {}
 }
 

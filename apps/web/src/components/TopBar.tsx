@@ -50,7 +50,7 @@ export function TopBar({ phone = 'bar' }: { phone?: PhoneChrome }) {
     }
   }
   const close = () => setDrawer('none')
-  const avatar = s?.profileId && s.profileHasAvatar ? api.profileAvatarUrl(s.profileId, px(40) * 2, s.profileAvatarKey) : null
+  const avatar = s?.profileId && s.profileHasAvatar ? api.profileAvatarUrl(s.profileId, px(40), s.profileAvatarKey) : null
   const name = s?.profileName || s?.userName || '?'
   const link = ({ isActive }: { isActive: boolean }) => 'tile tile--link' + (isActive ? ' tile--active' : '')
 

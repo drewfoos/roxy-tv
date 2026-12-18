@@ -51,7 +51,7 @@ export function ProfilesPage() {
                 key={p.id}
                 title={
                   <span className="prow">
-                    <Avatar name={p.name} url={p.hasAvatar ? api.profileAvatarUrl(p.id, px(44) * 2, p.avatarKey ?? '') : null} size={44} />
+                    <Avatar name={p.name} url={p.hasAvatar ? api.profileAvatarUrl(p.id, px(44), p.avatarKey ?? '') : null} size={44} />
                     <span>
                       {p.name}
                       {p.id === s?.profileId && <span className="tag">Current</span>}
@@ -134,7 +134,7 @@ export function ProfileEditor({ profile, onDone }: { profile: Profile | null; on
     }
   }
 
-  const preview = picked ? picked.image : profile?.hasAvatar ? api.profileAvatarUrl(profile.id, px(96) * 2, profile.avatarKey ?? '') : null
+  const preview = picked ? picked.image : profile?.hasAvatar ? api.profileAvatarUrl(profile.id, px(96), profile.avatarKey ?? '') : null
   const grid = (chars: AvatarCharacter[]) => (
     <div className="avatar-grid">
       {chars.map((c) => (

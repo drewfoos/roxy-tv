@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
-import { api, px } from '../api/client'
+import { api } from '../api/client'
 import { ageLabel, audioBadge, episodeNumber, isEpisode, isMovie, isPlayable, languageName, primarySource, sortEpisodes, timeLeftLabel } from '../api/items'
 import type { Item } from '../api/types'
 import { useAsync } from '../hooks/useAsync'
@@ -163,7 +163,7 @@ function SideEpisode({ label, ep }: { label: string; ep: Item }) {
       <h3>{label}</h3>
       <Link to={`/watch/${ep.id}`} className="upnext">
         <div className="ep__art">
-          <Art url={api.imageUrl(ep, 'thumb', px(320))} title={ep.title} />
+          <Art pick={(w) => api.imageUrl(ep, 'thumb', w)} hint={320} title={ep.title} />
           <div className={watched ? 'watched-overlay' : 'play-ring'}>{watched ? <IconReplay size={40} /> : <IconPlay size={24} />}</div>
           {watched ? <span className="badge badge--br">Watched</span> : left ? <span className="badge badge--br">{left}</span> : null}
           <ProgressBar item={ep} />

@@ -11,3 +11,8 @@ export const SERVER_IMAGE_WIDTHS: readonly number[] = [160, 320, 480, 640, 960, 
 export function serverWidth(px: number): number {
   return SERVER_IMAGE_WIDTHS.find((w) => px <= w) ?? SERVER_IMAGE_WIDTHS[SERVER_IMAGE_WIDTHS.length - 1]
 }
+
+/** Pixel width for the server's `?w=` resizing: CSS size times the device pixel ratio (at most 3). */
+export function px(cssWidth: number): number {
+  return Math.round(cssWidth * Math.min(window.devicePixelRatio || 1, 3))
+}

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { px } from '../api/client'
 import { useNavigate } from 'react-router'
 import { music, type Wrapped, type WrappedArtist } from '../api/music'
 import { LoadError } from '../components/Connection'
@@ -214,7 +215,7 @@ function CountUp({ value, className }: { value: number; className?: string }) {
 const Kicker = ({ children }: { children: ReactNode }) => <p className="wr__kicker">{children}</p>
 
 function Cover({ art, size, round }: { art?: string; name: string; size: number; round?: boolean }) {
-  const url = music.artUrl(art, size * 2)
+  const url = music.artUrl(art, px(size))
   const cls = 'wr__cover' + (round ? ' wr__cover--round' : '')
   return url ? (
     <img className={cls} src={url} alt="" width={size} height={size} />

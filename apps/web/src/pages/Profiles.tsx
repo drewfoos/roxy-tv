@@ -101,7 +101,7 @@ export function Profiles() {
             return (
               <button key={p.id} className={'profiles__one' + (last && !managing ? ' profiles__one--last' : '')} onClick={() => choose(p)}>
                 <span className="profiles__ring">
-                  <Avatar name={p.name} url={p.hasAvatar ? api.profileAvatarUrl(p.id, px(size) * 2, p.avatarKey ?? '') : null} size={size} />
+                  <Avatar name={p.name} url={p.hasAvatar ? api.profileAvatarUrl(p.id, px(size), p.avatarKey ?? '') : null} size={size} />
                   {managing && (
                     <span className="profiles__edit">
                       <IconEdit size={36} />

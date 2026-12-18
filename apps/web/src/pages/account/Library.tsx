@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef } from 'react'
 import { Link } from 'react-router'
 import { api } from '../../api/client'
+import { SizedImg } from '../../components/Cards'
 import { music, type MusicFolder, type MusicScanStatus } from '../../api/music'
 import type { BrowseResponse, IdentifyCandidate, LibraryFolder, ManageTitle } from '../../api/admin'
 import type { Item } from '../../api/types'
@@ -500,7 +501,7 @@ function Identify({ title, onDone, run }: { title: ManageTitle; onDone: () => vo
               key={String(c.id)}
               title={
                 <span className="prow">
-                  {c.poster ? <img className="prow__poster" src={c.poster} alt="" /> : null}
+                  {c.poster ? <SizedImg className="prow__poster" src={c.poster} hint={40} lazy={false} /> : null}
                   <span>
                     {c.title}
                     {c.year ? ` (${c.year})` : ''}

@@ -5,7 +5,8 @@ import { usePrefs } from '../api/prefs'
 import type { DiscoverDetail, DiscoverEpisode, DiscoverFilm, DiscoverSeason, Item, ItemDetails } from '../api/types'
 import { useAsync, markStale, usePoll } from '../hooks/useAsync'
 import { useSession } from '../app/useSession'
-import { Art, Row } from '../components/Cards'
+import { Art, Row, SizedImg } from '../components/Cards'
+import { tmdbSized, tmdbWidth } from '../api/tmdbSizes'
 import { TitleBanner, TitleBelow } from '../components/TitlePage'
 import { TopBar } from '../components/TopBar'
 import { LoadError } from '../components/Connection'
@@ -577,7 +578,7 @@ function EpisodeRow({
       </div>
       {open && (
         <div className="dep__more">
-          {e.still && <img src={e.still} alt="" loading="lazy" />}
+          {e.still && <SizedImg src={e.still} hint={160} />}
           {e.overview && <p>{e.overview}</p>}
         </div>
       )}
@@ -641,7 +642,7 @@ function MovieDetails({ details }: { details: ItemDetails | null }) {
           {cast.slice(0, 20).map((c, i) => (
             <div key={`${shown.language}:${c.name}:${i}`} className="card dcast">
               <div className="card__art">
-                <Art url={c.photo ?? null} title={c.name} />
+                <Art pick={(w) => tmdbSized(c.photo, w)} snap={tmdbWidth} hint={150} title={c.name} />
               </div>
               <div className="card__name">{c.name}</div>
               {c.character && (

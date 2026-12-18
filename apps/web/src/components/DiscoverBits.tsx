@@ -2,6 +2,8 @@ import { Link } from 'react-router'
 import type { DiscoverItem, DownloadGroup, DownloadStatus, EpisodeDownload } from '../api/types'
 import { starScore } from '../api/items'
 import { Art, PlayButton, useHoverPanel } from './Cards'
+import { tmdbSized, tmdbWidth } from '../api/tmdbSizes'
+import { useDrawnWidth } from '../hooks/useDrawnWidth'
 import { IconAdd, IconCheck, IconClose, IconDownload, IconHistory, IconPlay } from './Icons'
 
 /*
@@ -222,10 +224,13 @@ export function DiscoverCard({ item }: { item: DiscoverItem }) {
   const rating = item.rating ? starScore(item.rating) : null
   const rs = item.requestStatus
   const asked = rs && rs !== 'failed' && rs !== 'declined'
+  // TMDB's size for the width the card is drawn (the hover panel shows the same one).
+  const [box, w] = useDrawnWidth<HTMLAnchorElement>(260, { snap: tmdbWidth })
+  const poster = tmdbSized(item.poster, w)
   return (
     <div className="card dcard" onMouseEnter={hover.enter} onMouseLeave={hover.leave}>
-      <Link to={discoverPath(item)} className="card__art" title={item.title}>
-        <Art url={item.poster ?? null} title={item.title} />
+      <Link ref={box} to={discoverPath(item)} className="card__art" title={item.title}>
+        <Art url={poster} title={item.title} />
         <Corner item={item} />
         {dl && isMoving(dl) && <DownloadBar progress={dl.progress} state={dl.state} className="dcard__bar" />}
       </Link>
@@ -237,7 +242,7 @@ export function DiscoverCard({ item }: { item: DiscoverItem }) {
       </div>
       {hover.on && (
         <div className="card__hover">
-          {item.poster && <img className="card__hover-art" src={item.poster} alt="" />}
+          {poster && <img className="card__hover-art" src={poster} alt="" />}
           <Link to={discoverPath(item)} className="card__hover-body">
             <h3>{item.title}</h3>
             <div className="card__hover-meta">

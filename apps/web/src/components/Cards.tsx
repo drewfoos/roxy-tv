@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate } from 'react-router'
-import { api, px } from '../api/client'
+import { api } from '../api/client'
+import { tmdbSized, tmdbWidth } from '../api/tmdbSizes'
+import { useDrawnWidth } from '../hooks/useDrawnWidth'
 import { audioBadge, episodeCode, episodeNumber, isEpisode, isMovie, isSeries, minutesLabel, progressFraction, ratingCountLabel, runtimeLabel, starScore, timeLeftLabel, yearOf } from '../api/items'
 import type { Item } from '../api/types'
 import { IconBookmark, IconBookmarkOutline, IconCalendar, IconCheckCircle, IconChevronLeft, IconChevronRight, IconMore, IconPlay, IconReplay, WitchHat } from './Icons'
@@ -65,8 +67,13 @@ export function PlayButton({ id, type, className, children }: { id: string; type
  * Art with the designed fallback: a gradient tinted per title, a faint hat and the name,
  * so a row of posterless titles is not a row of grey boxes.
  */
-export function Art({ url, title }: { url: string | null; title: string }) {
+export function Art({ url: given, pick, hint = 320, snap, title }: { url?: string | null; pick?: (widthPx: number) => string | null; hint?: number; snap?: (px: number) => number; title: string }) {
   const [failed, setFailed] = useState(false)
+  // With `pick` the picture is asked for at the width of the box Art fills (its parent),
+  // measured before it is painted (useDrawnWidth); `hint` (CSS pixels) where nothing is laid out.
+  const [box, w] = useDrawnWidth<HTMLElement>(hint, { snap })
+  const inBox = useCallback((el: HTMLElement | null) => box(el?.parentElement ?? null), [box])
+  const url = pick ? (w == null ? null : pick(w)) : (given ?? null)
   useEffect(() => setFailed(false), [url])
   const hue = useMemo(() => {
     let h = 0
@@ -75,7 +82,7 @@ export function Art({ url, title }: { url: string | null; title: string }) {
   }, [title])
   if (!url || failed) {
     return (
-      <div className="art-fallback" style={{ background: `linear-gradient(to bottom, hsl(${hue} 55% 30%), hsl(${hue} 45% 11%))`, fontSize: 13 }}>
+      <div className="art-fallback" ref={pick ? inBox : undefined} style={{ background: `linear-gradient(to bottom, hsl(${hue} 55% 30%), hsl(${hue} 45% 11%))`, fontSize: 13 }}>
         <div>
           <WitchHat size={40} />
           <div>{title.replace(/([-_.])(?=\S)/g, '$1​')}</div>
@@ -83,7 +90,18 @@ export function Art({ url, title }: { url: string | null; title: string }) {
       </div>
     )
   }
-  return <img className="card__img" src={url} alt="" loading="lazy" onError={() => setFailed(true)} />
+  return <img className="card__img" ref={pick ? inBox : undefined} src={url} alt="" loading="lazy" onError={() => setFailed(true)} />
+}
+
+/**
+ * A plain picture sized by the stylesheet, asked for at the width it is drawn: a TMDB
+ * address at TMDB's size for it (a request's 64 px poster came as a 500 px one), any other
+ * as it is. Nothing is asked for until it is measured (before it is painted).
+ */
+export function SizedImg({ src, hint, className, lazy = true }: { src: string | null | undefined; hint: number; className?: string; lazy?: boolean }) {
+  const [box, w] = useDrawnWidth<HTMLImageElement>(hint, { snap: tmdbWidth })
+  const url = tmdbSized(src, w)
+  return <img ref={box} className={className} src={url ?? undefined} alt="" loading={lazy ? 'lazy' : undefined} />
 }
 
 export function ProgressBar({ item }: { item: Item }) {
@@ -106,6 +124,9 @@ export function ProgressBar({ item }: { item: Item }) {
 export function TitleCard({ item, width = 260, sub: subLine }: { item: Item; width?: number; sub?: string }) {
   const sub = subLine ?? audioBadge(item) ??[yearOf(item), isMovie(item) ? 'Movie' : null].filter(Boolean).join('  ·  ')
   const { on: hover, enter, leave } = useHoverPanel()
+  // The poster at the width the card is drawn (its hover panel shows the same one).
+  const [box, w] = useDrawnWidth<HTMLAnchorElement>(width)
+  const poster = w == null ? null : api.imageUrl(item, 'poster', w)
   const rating = starScore(item.communityRating)
   // Under the rating, one to a line (theirs): "2 Seasons", "24 Episodes"; a film's length.
   const facts = isMovie(item)
@@ -113,8 +134,8 @@ export function TitleCard({ item, width = 260, sub: subLine }: { item: Item; wid
     : [item.seasonCount ? (item.seasonCount === 1 ? '1 Season' : `${item.seasonCount} Seasons`) : null, item.episodeCount ? (item.episodeCount === 1 ? '1 Episode' : `${item.episodeCount} Episodes`) : null]
   return (
     <div className="card" onMouseEnter={enter} onMouseLeave={leave}>
-      <Link to={itemPath(item)} className="card__art">
-        <Art url={api.imageUrl(item, 'poster', px(width))} title={item.title} />
+      <Link ref={box} to={itemPath(item)} className="card__art">
+        <Art url={poster} title={item.title} />
         {item.userData?.isFavorite && (
           <span className="card__saved">
             <IconBookmark size={14} />
@@ -132,7 +153,7 @@ export function TitleCard({ item, width = 260, sub: subLine }: { item: Item; wid
       </div>
       {hover && (
         <div className="card__hover card__hover--title">
-          {api.imageUrl(item, 'poster', px(width)) && <img className="card__hover-art" src={api.imageUrl(item, 'poster', px(width)) ?? undefined} alt="" />}
+          {poster && <img className="card__hover-art" src={poster} alt="" />}
           <Link to={itemPath(item)} className="card__hover-body">
             <h3>{item.title}</h3>
             {rating && (
@@ -164,10 +185,11 @@ export function TitleCard({ item, width = 260, sub: subLine }: { item: Item; wid
 
 /** Poster alone (grids). */
 export function PosterTile({ item, width = 200 }: { item: Item; width?: number }) {
+  const [box, w] = useDrawnWidth<HTMLDivElement>(width)
   return (
     <Link to={itemPath(item)} className="card" title={item.title}>
-      <div className="card__art">
-        <Art url={api.imageUrl(item, 'poster', px(width))} title={item.title} />
+      <div className="card__art" ref={box}>
+        <Art url={w == null ? null : api.imageUrl(item, 'poster', w)} title={item.title} />
       </div>
     </Link>
   )
@@ -188,7 +210,8 @@ export function PosterTile({ item, width = 200 }: { item: Item; width?: number }
  */
 export function ContinueTile({ item, width = 420 }: { item: Item; width?: number }) {
   const movie = isMovie(item)
-  const url = movie ? (api.imageUrl(item, 'backdrop', px(width)) ?? api.imageUrl(item, 'poster', px(width))) : api.imageUrl(item, 'thumb', px(width))
+  const [box, w] = useDrawnWidth<HTMLAnchorElement>(width)
+  const url = stillOf(item, w)
   const [played, setPlayed] = useWatchedState(item)
   const shown = useMemo(() => withPlayed(item, played), [item, played])
   const left = minutesLabel(shown)
@@ -197,7 +220,7 @@ export function ContinueTile({ item, width = 420 }: { item: Item; width?: number
   const [menuOpen, setMenuOpen] = useState(false)
   return (
     <div className="card ctile" onMouseEnter={hover.enter} onMouseLeave={hover.leave}>
-      <Link to={itemPath(item)} className="card__art card__art--thumb ctile__art">
+      <Link ref={box} to={itemPath(item)} className="card__art card__art--thumb ctile__art">
         <Art url={url} title="" />
         <span className="ctile__center">
           <IconPlay size={44} />
@@ -229,9 +252,16 @@ export function continueTitle(item: Item): string {
   return [episodeCode(item), item.title].filter(Boolean).join(' - ')
 }
 
+/** A 16:9 card's picture at `w` device pixels: an episode's still, a film's backdrop (or poster). */
+export function stillOf(item: Item, w: number | null): string | null {
+  if (w == null) return null
+  return isMovie(item) ? (api.imageUrl(item, 'backdrop', w) ?? api.imageUrl(item, 'poster', w)) : api.imageUrl(item, 'thumb', w)
+}
+
 export function ThumbTile({ item, width = 320 }: { item: Item; width?: number }) {
   const movie = isMovie(item)
-  const url = movie ? (api.imageUrl(item, 'backdrop', px(width)) ?? api.imageUrl(item, 'poster', px(width))) : api.imageUrl(item, 'thumb', px(width))
+  const [box, w] = useDrawnWidth<HTMLAnchorElement>(width)
+  const url = stillOf(item, w)
   const badge = audioBadge(item)
   const [played, setPlayed] = useWatchedState(item)
   const shown = useMemo(() => withPlayed(item, played), [item, played])
@@ -243,7 +273,7 @@ export function ThumbTile({ item, width = 320 }: { item: Item; width?: number })
   const name = movie ? item.title : (item.seriesTitle ?? item.title)
   return (
     <div className="card" onMouseEnter={hover.enter} onMouseLeave={hover.leave}>
-      <Link to={itemPath(item)} className="card__art card__art--thumb">
+      <Link ref={box} to={itemPath(item)} className="card__art card__art--thumb">
         <Art url={url} title={episodeCode(item) || item.title} />
         {watched ? (
           <div className="watched-overlay">
