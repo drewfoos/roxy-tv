@@ -24,7 +24,7 @@ func TestVAAPILeavesCaptionsOut(t *testing.T) {
 	}
 	// The encoder's own test runs with the same options, so a spelling the ffmpeg in use
 	// does not know shows as "VAAPI unavailable", never as every conversion failing.
-	if got := strings.Join(videoCodec(VAAPI, 2000), " "); !strings.Contains(got, "-sei -a53_cc") {
+	if got := strings.Join(videoCodec(VAAPI, 2000, true), " "); !strings.Contains(got, "-sei -a53_cc") {
 		t.Errorf("videoCodec(VAAPI): %s", got)
 	}
 }

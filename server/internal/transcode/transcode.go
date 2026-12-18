@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/roxy-media/roxy/server/internal/ffmpeg"
@@ -248,6 +249,10 @@ type Detector struct {
 	// test). A lock of its own: test runs with and without mu held.
 	fenceMu     sync.Mutex
 	fenceBlocks map[Encoder]bool
+
+	// vaapiNoVBR: the VAAPI driver found by the encoder's test is Intel's old i965, whose
+	// VBR is known to give pixelated pictures; there the driver keeps its own choice.
+	vaapiNoVBR atomic.Bool
 }
 
 // BlockedByFence lists the hardware encoders this machine has that work, but not inside
@@ -417,7 +422,7 @@ func (d *Detector) speed(e Encoder) float64 {
 	args = append(args, hwInit(e, d.device)...)
 	args = append(args, "-f", "lavfi", "-i", fmt.Sprintf("testsrc2=s=%dx%d:r=24:d=%d", w, h, frames/24))
 	args = append(args, "-vf", videoFilter(e, h, false, false))
-	args = append(args, videoCodec(e, 8000)...)
+	args = append(args, d.codec(e, 8000)...)
 	args = append(args, "-f", "null", "-")
 	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
 	defer cancel()
@@ -538,20 +543,27 @@ func (d *Detector) works(e Encoder) bool {
 }
 
 func (d *Detector) test(e Encoder) bool {
-	args := []string{"-hide_banner", "-loglevel", "error"}
+	level := "error"
+	if e == VAAPI {
+		level = "verbose" // ffmpeg names the driver it opened (see vaapiNoVBR)
+	}
+	args := []string{"-hide_banner", "-loglevel", level}
 	args = append(args, hwInit(e, d.device)...)
 	args = append(args, "-f", "lavfi", "-i", "testsrc2=s=1280x720:d=1:r=24")
 	args = append(args, "-vf", videoFilter(e, 720, false, false))
-	args = append(args, videoCodec(e, 2000)...)
+	args = append(args, d.codec(e, 2000)...)
 	args = append(args, "-f", "null", "-")
-	inside := d.testRun(e, args, true)
+	inside, said := d.testRun(e, args, true)
+	if inside && e == VAAPI {
+		d.vaapiNoVBR.Store(intelI965(said))
+	}
 	blocked := false
 	// It does not work inside the fence: is it the fence? The same test once more outside
 	// it. (Its input is a picture ffmpeg draws itself: no file of anybody's is read, which
 	// is the only thing ever run out there.) An encoder that works out there and not in
 	// here is said loudly, at every start, and is not used: the fence does not come down
 	// for it by itself.
-	if !inside && e != Software && ffmpeg.Fenced() && d.testRun(e, args, false) {
+	if !inside && e != Software && ffmpeg.Fenced() && worked(d.testRun(e, args, false)) {
 		blocked = true
 		slog.Error("transcode: this encoder works, but NOT inside the fence around ffmpeg, so it is not used and conversions run on the CPU. "+
 			"Please report it (what the GPU's driver needs is missing from the fence). Until then ROXY_FFMPEG_FENCE=off brings the encoder back, without the fence.", "encoder", e)
@@ -568,8 +580,23 @@ func (d *Detector) test(e Encoder) bool {
 	return inside
 }
 
+// worked is the first of testRun's answers.
+func worked(ok bool, _ string) bool { return ok }
+
+// intelI965 reports whether ffmpeg's output names Intel's old VAAPI driver as the one it
+// opened ("VAAPI driver: Intel i965 driver for Intel(R) ...", printed at -loglevel verbose).
+func intelI965(out string) bool {
+	for _, line := range strings.Split(out, "\n") {
+		if _, driver, ok := strings.Cut(line, "VAAPI driver: "); ok {
+			return strings.Contains(driver, "i965")
+		}
+	}
+	return false
+}
+
 // testRun runs one test encode: inside the fence, as every conversion runs, or outside.
-func (d *Detector) testRun(e Encoder, args []string, fenced bool) bool {
+// The answer says whether it worked and what ffmpeg printed (the first 64 KB).
+func (d *Detector) testRun(e Encoder, args []string, fenced bool) (bool, string) {
 	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
 	defer cancel()
 	out := &capped{max: 64 << 10}
@@ -581,9 +608,9 @@ func (d *Detector) testRun(e Encoder, args []string, fenced bool) bool {
 	cmd.Stdout, cmd.Stderr, cmd.WaitDelay = out, out, 5*time.Second
 	if err := cmd.Run(); err != nil {
 		slog.Debug("transcode: encoder test", "encoder", e, "fenced", fenced, "err", err, "out", strings.TrimSpace(out.String()))
-		return false
+		return false, out.String()
 	}
-	return true
+	return true, out.String()
 }
 
 func (d *Detector) hasFilter(name string) bool {
@@ -662,7 +689,7 @@ func (d *Detector) ArgsWith(r Request, e Encoder) []string {
 	if bitrate <= 0 {
 		bitrate = 8000
 	}
-	args = append(args, videoCodec(e, bitrate)...)
+	args = append(args, d.codec(e, bitrate)...)
 	if r.Web {
 		// One track, in a codec the browser decodes; small stereo AAC / Opus is copied.
 		codec, channels := "", 2
@@ -783,7 +810,26 @@ func videoFilter(e Encoder, height int, hdr, tonemapx bool) string {
 	return strings.Join(f, ",")
 }
 
-func videoCodec(e Encoder, kbps int) []string {
+// x264CRF is the quality x264 encodes at under a quality's bitrate. Measured on 40 s of
+// three episodes at 1080p / 8 Mb/s (x264 veryfast): anime came out at 1.7-2.0 Mb/s with
+// an SSIM 0.003-0.005 below the 7.4 Mb/s an average of 8 Mb/s gave; a grainy Blu-ray
+// film at 5.2 Mb/s with the same SSIM. 23 (x264's default) halved those again at a
+// visibly softer picture (SSIM 0.009 below); 18 gave 2.3-2.9 Mb/s for 0.002 more.
+const x264CRF = "20"
+
+// codec is videoCodec with what the encoder's test found out about this machine.
+func (d *Detector) codec(e Encoder, kbps int) []string {
+	return videoCodec(e, kbps, !d.vaapiNoVBR.Load())
+}
+
+// videoCodec is the encoder's arguments for a picture of at most kbps: the quality's
+// bitrate is a ceiling for the network, not a rate to fill. x264 encodes at a constant
+// quality under it (-crf with VBV); NVENC, VAAPI and AMF in VBR up to it. (VAAPI on an
+// RX 550 was measured: its VBR aims at the target it is given, so a target equal to the
+// ceiling gave 1-3% less than the CBR it replaces, with the same speed and quality; a
+// lower target would lower every picture alike. vaapiVBR false: the driver's own choice.)
+// Quick Sync keeps the rate as it was: untried here.
+func videoCodec(e Encoder, kbps int, vaapiVBR bool) []string {
 	br := strconv.Itoa(kbps) + "k"
 	buf := strconv.Itoa(kbps*2) + "k"
 	rate := []string{"-b:v", br, "-maxrate", br, "-bufsize", buf}
@@ -796,9 +842,13 @@ func videoCodec(e Encoder, kbps int) []string {
 		// No A/53 captions: ffmpeg's VAAPI encoder writes those the decoder found in the
 		// file as SEI, and a frame with real captions can outgrow the driver's buffer
 		// ("Access unit too large"), which ends the conversion.
-		return append([]string{"-c:v", "h264_vaapi", "-profile:v", "high", "-sei", "-a53_cc"}, rate...)
+		args := []string{"-c:v", "h264_vaapi", "-profile:v", "high", "-sei", "-a53_cc"}
+		if vaapiVBR {
+			args = append(args, "-rc_mode", "VBR")
+		}
+		return append(args, rate...)
 	case AMF:
 		return append([]string{"-c:v", "h264_amf", "-quality", "speed", "-rc", "vbr_peak", "-profile:v", "high"}, rate...)
 	}
-	return append([]string{"-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high"}, rate...)
+	return []string{"-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", "-crf", x264CRF, "-maxrate", br, "-bufsize", buf}
 }
