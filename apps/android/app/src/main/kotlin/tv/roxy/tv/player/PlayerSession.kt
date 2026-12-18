@@ -219,7 +219,7 @@ class PlayerSession(
      */
     val startState = kotlinx.coroutines.flow.MutableStateFlow(StartState.Loading)
     private var startProbeSec: Double? = null // last tick's position once the file loaded
-    var controlsVisible by mutableStateOf(true); private set
+    var controlsVisible by mutableStateOf(controlsAtStart(host.fullscreen)); private set
     var sheet by mutableStateOf(Sheet.None)
     private var hideJob: Job? = null
     var trickplay by mutableStateOf<TrickplayPreview?>(null); private set
@@ -1716,3 +1716,11 @@ internal fun preloadAid(savedIndex: Int?, pick: TrackPick?, streams: List<tv.rox
     if (savedIndex == null) return null
     return idOf(audio.indexOfFirst { it.index == savedIndex })
 }
+
+/**
+ * Whether a video opens with its controls up. On a page (the phone: [fullscreen] is not
+ * null) it opens with them away and only the spinner over it, as YouTube's does, and a tap
+ * brings them: they were up at the start, Pause over the spinner while it loaded (Drew
+ * 2026-12-17). The TV's player opens with them, as before.
+ */
+internal fun controlsAtStart(fullscreen: Boolean?): Boolean = fullscreen == null

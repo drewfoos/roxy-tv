@@ -288,6 +288,8 @@ fun PlayerControls(
     trickplay: TrickplayPreview? = null,
     /** The app is being left with the settings page open (see [SheetHost]): everything of the player's goes. */
     onLeaving: () -> Unit = { onSheet(Sheet.None) },
+    /** The video waits (the network, a seek, a load) past the spinner's grace: on the page it turns where Pause is. */
+    spinning: Boolean = false,
 ) {
     // In the page's 16:9 box everything is scaled down: smaller discs and icons, no clock,
     // tighter popups that stay inside the box.
@@ -402,7 +404,12 @@ fun PlayerControls(
         if (sheet == Sheet.None && cr) {
             Row(modifier = Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(if (compact) 36.dp else 48.dp), verticalAlignment = Alignment.CenterVertically) {
                 RoundButton(Icons.Filled.Replay10, "Back 10 seconds", size = if (compact) 48.dp else 60.dp, iconSize = if (compact) 32.dp else if (cr) 36.dp else 30.dp, disc = !cr, onClick = { actions.seekBy(-10); onInteraction() }, onFocus = onInteraction)
-                RoundButton(if (state.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (state.paused) "Play" else "Pause", size = if (compact) 64.dp else 76.dp, iconSize = if (compact) 50.dp else if (cr) 56.dp else 42.dp, disc = !cr, onClick = { actions.togglePause(); onInteraction() }, onFocus = onInteraction, focusRequester = playFocus)
+                // While the video waits, the spinner stands where Pause is (YouTube's), never
+                // both at once: the two were drawn over each other while a video loaded.
+                if (spinning) Box(modifier = Modifier.size(if (compact) 64.dp else 76.dp), contentAlignment = Alignment.Center) {
+                    androidx.compose.material3.CircularProgressIndicator(color = Color.White, strokeWidth = if (compact) 3.dp else 4.dp, modifier = Modifier.size(if (compact) 36.dp else 56.dp).testTag("buffering"))
+                }
+                else RoundButton(if (state.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (state.paused) "Play" else "Pause", size = if (compact) 64.dp else 76.dp, iconSize = if (compact) 50.dp else if (cr) 56.dp else 42.dp, disc = !cr, onClick = { actions.togglePause(); onInteraction() }, onFocus = onInteraction, focusRequester = playFocus)
                 RoundButton(Icons.Filled.Forward10, "Forward 10 seconds", size = if (compact) 48.dp else 60.dp, iconSize = if (compact) 32.dp else if (cr) 36.dp else 30.dp, disc = !cr, onClick = { actions.seekBy(10); onInteraction() }, onFocus = onInteraction)
             }
         }

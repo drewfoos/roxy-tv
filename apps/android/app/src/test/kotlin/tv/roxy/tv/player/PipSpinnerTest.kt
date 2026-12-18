@@ -35,7 +35,7 @@ class PipSpinnerTest {
     /** The PiP window on a phone: about 225 x 127 dp. */
     private fun show() {
         compose.mainClock.autoAdvance = false
-        compose.setContent { Box(Modifier.size(225.dp, 127.dp)) { BufferingSpinner(buffering, compact) } }
+        compose.setContent { Box(Modifier.size(225.dp, 127.dp)) { BufferingSpinner(spinnerShown(buffering), compact) } }
     }
     private fun spinner() = compose.onNodeWithTag("buffering")
     /** A change made from the test, told to the composition, and [ms] of the test's clock. */
@@ -86,7 +86,9 @@ class PipSpinnerTest {
 
     @Test fun thePipWindowKeepsTheSpinnerAndNothingElse() {
         val src = File("src/main/kotlin/tv/roxy/tv/player/PlayerSurface.kt").readText()
-        val spinner = src.indexOf("BufferingSpinner(session.ui.buffering, compact = session.host.inPip || session.ui.fullscreen == false)")
+        // (In PiP the spinner never stands in the controls' place: inTransport needs them up, and not in PiP.)
+        val spinner = src.indexOf("BufferingSpinner(spinning && !inTransport, compact = session.host.inPip || session.ui.fullscreen == false)")
+        assertTrue("not in the transport in PiP", src.contains("session.sheet == Sheet.None && !session.host.inPip"))
         val pipStop = src.indexOf("if (session.host.inPip) return@Box")
         val controls = src.indexOf("PlayerControls(")
         assertTrue("the spinner is drawn, small in PiP", spinner > 0)

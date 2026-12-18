@@ -136,9 +136,14 @@ fun PlayerSurface(
         // still loading there, or starved on a slow link, was a plain black window with
         // nothing to say it was coming. (One call for both, so going into PiP while it
         // turns does not start its wait again.)
-        BufferingSpinner(session.ui.buffering, compact = session.host.inPip || session.ui.fullscreen == false)
+        val spinning = spinnerShown(session.ui.buffering)
+        // On the page with its controls up the spinner stands where Pause is (PlayerControls):
+        // not a second one over it.
+        val inTransport = session.ui.fullscreen != null && session.controlsVisible && session.sheet == Sheet.None && !session.host.inPip
+        BufferingSpinner(spinning && !inTransport, compact = session.host.inPip || session.ui.fullscreen == false)
         if (session.host.inPip) return@Box
         PlayerControls(
+            spinning = spinning,
             state = session.ui,
             visible = session.controlsVisible,
             sheet = session.sheet,
@@ -215,17 +220,23 @@ private fun SurfaceView.applyRenderSize(size: Pair<Int, Int>?) {
 }
 
 /**
- * The spinner over the picture while mpv waits on the network, a seek or a (re)load. It
- * appears only after a short grace period, so a quick seek inside the cache shows nothing.
+ * Whether the spinner shows: the video has waited (the network, a seek, a load) longer than
+ * a short grace, so a quick seek inside the cache shows nothing.
  */
 @Composable
-internal fun BufferingSpinner(buffering: Boolean, compact: Boolean) {
+internal fun spinnerShown(buffering: Boolean): Boolean {
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(buffering) {
         if (!buffering) { shown = false; return@LaunchedEffect }
         kotlinx.coroutines.delay(BUFFERING_GRACE_MS)
         shown = true
     }
+    return shown
+}
+
+/** The spinner over the picture ([shown]: past its grace, see [spinnerShown]). */
+@Composable
+internal fun BufferingSpinner(shown: Boolean, compact: Boolean) {
     if (!shown) return
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         CircularProgressIndicator(
