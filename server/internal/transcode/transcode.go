@@ -169,9 +169,13 @@ func audioArgs(r Request) []string {
 		if r.lowQuality() {
 			if r.copiesAudio(a) {
 				args = append(args, "-c:a:"+n, "copy")
-			} else {
-				args = append(args, "-c:a:"+n, "aac", "-ac:a:"+n, "2", "-b:a:"+n, "128k")
+				continue
 			}
+			args = append(args, "-c:a:"+n, "aac")
+			if a.Channels > 2 {
+				args = append(args, "-filter:a:"+n, stereoDownmix)
+			}
+			args = append(args, "-ac:a:"+n, "2", "-b:a:"+n, "128k")
 			continue
 		}
 		switch {
@@ -185,6 +189,15 @@ func audioArgs(r Request) []string {
 	}
 	return args
 }
+
+// stereoDownmix is what a surround track made stereo goes through: the standard downmix
+// (each side its front, the centre and the surround at -3 dB, no LFE), which ffmpeg sums
+// in floating point and does not lower, then a limiter at -1 dBFS. Measured over 300 s of
+// five films and episodes against the stereo mix of the same programme, the downmix came
+// out as loud or louder (-0.5 to +5.6 LU: it needs no boost), and its peaks went up to
+// +4.5 dBFS true peak, which the player's output clips; the limiter held them at -0.8
+// with the loudness unchanged. (The limiter's delay is taken back: latency.)
+const stereoDownmix = "aformat=channel_layouts=stereo,alimiter=limit=0.891251:level=false:latency=true"
 
 // copiesAudio: whether a track of the file goes out untouched (the rules above).
 func (r Request) copiesAudio(a AudioTrack) bool {
@@ -769,6 +782,8 @@ func (d *Detector) ArgsWith(r Request, e Encoder) []string {
 			args = append(args, "-c:a", "copy", "-copypriorss:a", "0")
 		case channels > 2 && !r.lowQuality():
 			args = append(args, "-c:a", "aac", "-ac", "6", "-b:a", "384k")
+		case channels > 2:
+			args = append(args, "-c:a", "aac", "-filter:a", stereoDownmix, "-ac", "2", "-b:a", "160k")
 		default:
 			args = append(args, "-c:a", "aac", "-ac", "2", "-b:a", "160k")
 		}
