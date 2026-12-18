@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -42,4 +43,22 @@ func Device(path string) (uint64, bool) {
 		return 0, false
 	}
 	return uint64(st.Dev), true
+}
+
+// Arrived is when a file came to this disk: its creation time where the file system keeps
+// one, else its modified time (false when neither can be read). A file moved within a
+// disk, or found again after its drive was away, keeps its creation time; a download
+// client that sets a file's modified time to the release's own does not move it.
+func Arrived(path string) (time.Time, bool) {
+	var st unix.Statx_t
+	if err := unix.Statx(unix.AT_FDCWD, path, 0, unix.STATX_BTIME|unix.STATX_MTIME, &st); err != nil {
+		return time.Time{}, false
+	}
+	if st.Mask&unix.STATX_BTIME != 0 && st.Btime.Sec > 0 {
+		return time.Unix(st.Btime.Sec, int64(st.Btime.Nsec)), true
+	}
+	if st.Mask&unix.STATX_MTIME != 0 {
+		return time.Unix(st.Mtime.Sec, int64(st.Mtime.Nsec)), true
+	}
+	return time.Time{}, false
 }

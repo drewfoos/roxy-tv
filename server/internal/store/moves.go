@@ -259,6 +259,12 @@ func (s *Store) carryLevel(ctx context.Context, from ChainEntry, to *model.Item)
 			return err
 		}
 	}
+	// The title was in the library since the old item came (only while it exists): a file
+	// found again, re-encoded or moved is not a title added today.
+	if _, err := execSQL(ctx, tx, `UPDATE items SET date_created = (SELECT o.date_created FROM items o WHERE o.id = ?)
+		WHERE id = ? AND date_created > (SELECT o.date_created FROM items o WHERE o.id = ?)`, from.ID, to.ID, from.ID); err != nil {
+		return err
+	}
 	// Artwork picked by hand (locked) wins over whatever the new item fetched on its own
 	// (only while the old item exists: pruning takes its artwork with it).
 	if _, err := execSQL(ctx, tx, `DELETE FROM item_images WHERE item_id = ? AND locked = 0

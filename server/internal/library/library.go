@@ -153,6 +153,13 @@ func (l *Library) setEmptyRefused(id int64, files int) {
 	l.emptyRefused[id] = files
 }
 
+// arrived is when a file came to its disk (rootid.Arrived; zero when it cannot be told):
+// what a title it brings is dated by.
+func arrived(path string) time.Time {
+	t, _ := rootid.Arrived(path)
+	return t
+}
+
 // rootIdentity is rootid.Of; tests replace it.
 var rootIdentity = rootid.Of
 
@@ -1299,7 +1306,7 @@ func (l *Library) resolveParsed(ctx context.Context, lib model.Library, path str
 		if err != nil {
 			return nil, err
 		}
-		it := &model.Item{ID: uuid.NewString(), GUID: m.guid, LibraryID: lib.ID, Type: model.TypeMovie, Title: m.title, Year: m.year, ProviderIDs: m.ids}
+		it := &model.Item{ID: uuid.NewString(), GUID: m.guid, LibraryID: lib.ID, Type: model.TypeMovie, Title: m.title, Year: m.year, ProviderIDs: m.ids, DateCreated: arrived(path)}
 		if err := l.store.UpsertItem(ctx, it); err != nil {
 			return nil, err
 		}
@@ -1316,7 +1323,10 @@ func (l *Library) resolveParsed(ctx context.Context, lib model.Library, path str
 		}
 	}
 	title, year, ids := ParseSeriesDir(seriesDir)
-	series := &model.Item{ID: uuid.NewString(), GUID: guidFor(ids, "series", lib.Root, filepath.Join(parts[:si+1]...)), LibraryID: lib.ID, Type: model.TypeSeries, Title: title, Year: year, ProviderIDs: ids}
+	// A title made now is as new as the file that brings it (when it came to the disk),
+	// not as new as the scan that found it.
+	added := arrived(path)
+	series := &model.Item{ID: uuid.NewString(), GUID: guidFor(ids, "series", lib.Root, filepath.Join(parts[:si+1]...)), LibraryID: lib.ID, Type: model.TypeSeries, Title: title, Year: year, ProviderIDs: ids, DateCreated: added}
 	if err := l.store.UpsertItem(ctx, series); err != nil {
 		return nil, err
 	}
@@ -1327,7 +1337,7 @@ func (l *Library) resolveParsed(ctx context.Context, lib model.Library, path str
 	}
 	season := &model.Item{
 		ID: uuid.NewString(), GUID: fmt.Sprintf("%s:season:%d", series.GUID, seasonNum), LibraryID: lib.ID, Type: model.TypeSeason,
-		ParentID: &series.ID, Title: seasonTitle(seasonNum), IndexAired: &seasonNum,
+		ParentID: &series.ID, Title: seasonTitle(seasonNum), IndexAired: &seasonNum, DateCreated: added,
 	}
 	// Ids on the season's folder ("Season 2 [anidbid-5678]"): anime seasons are often
 	// separate entries at AniDB / AniList.
@@ -1392,6 +1402,7 @@ func (l *Library) resolveParsed(ctx context.Context, lib model.Library, path str
 	ep := &model.Item{
 		ID: uuid.NewString(), GUID: epGUID, LibraryID: lib.ID, Type: model.TypeEpisode, ParentID: &season.ID,
 		Title: epTitle, IndexAired: epNum, SeasonAired: &seasonNum, IndexAbsolute: parsed.Absolute, IndexAiredEnd: epEnd,
+		DateCreated: added,
 	}
 	if err := l.store.UpsertItem(ctx, ep); err != nil {
 		return nil, err

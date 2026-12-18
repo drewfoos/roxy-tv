@@ -172,7 +172,7 @@ func (l *Library) resolveExtra(ctx context.Context, lib model.Library, path, kin
 		return nil, fmt.Errorf("extra %s: no single title in %s to belong to (%d found)", filepath.Base(path), dir, len(owners))
 	}
 	it := &model.Item{ID: uuid.NewString(), GUID: "extra:" + hashHex(path), LibraryID: lib.ID, Type: model.TypeExtra,
-		ParentID: &owner, Title: extraTitle(filepath.Base(path), kind), ExtraType: kind}
+		ParentID: &owner, Title: extraTitle(filepath.Base(path), kind), ExtraType: kind, DateCreated: arrived(path)}
 	if err := l.store.UpsertItem(ctx, it); err != nil {
 		return nil, err
 	}
