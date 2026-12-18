@@ -37,6 +37,20 @@ var (
 	pipeSilence      = 60 * time.Second
 )
 
+// streamType is the Content-Type of what ffmpeg writes with args: the last -f is its
+// output's format (fragmented MP4 for a browser that asked for it, else Matroska).
+func streamType(args []string) string {
+	for i := len(args) - 2; i >= 0; i-- {
+		if args[i] == "-f" {
+			if args[i+1] == "mp4" {
+				return "video/mp4"
+			}
+			break
+		}
+	}
+	return "video/x-matroska"
+}
+
 // pipeFFmpeg runs ffmpeg with args and streams its stdout to the player as Matroska,
 // returning once ffmpeg has exited. what ("transcode", "remux") and attrs label the logs.
 //
@@ -84,7 +98,7 @@ func (s *Server) pipe(w http.ResponseWriter, r *http.Request, what string, args 
 	}
 	slog.Info(what+": start", attrs...)
 	if !begun {
-		w.Header().Set("Content-Type", "video/x-matroska")
+		w.Header().Set("Content-Type", streamType(args))
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(200)
 	}

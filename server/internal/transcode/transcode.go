@@ -73,6 +73,10 @@ type Request struct {
 	// the offset back) instead of keeping the file's clock.
 	Web      bool
 	WebAudio *WebAudioTrack
+	// MP4 (with Web): fragmented MP4 instead of Matroska, for Firefox and Safari (see
+	// RemuxRequest.MP4). Audio is copied into it only when every browser plays it from
+	// MP4; the rest becomes AAC.
+	MP4 bool
 }
 
 // WebAudioTrack names the one audio track a web stream carries.
@@ -914,7 +918,7 @@ func (d *Detector) ArgsWith(r Request, e Encoder) []string {
 			codec, channels = strings.ToLower(r.WebAudio.Codec), r.WebAudio.Channels
 		}
 		switch {
-		case browserAudio[codec] && !r.lowQuality():
+		case copiesInto(codec, r.MP4) && !r.lowQuality():
 			// Copied sound is not decoded, so the seek's cut at the start point (which the
 			// converted picture gets) does not reach it: it would begin at the keyframe
 			// the seek landed on, up to a GOP early, and the stream's zero with it, while
@@ -928,9 +932,8 @@ func (d *Detector) ArgsWith(r Request, e Encoder) []string {
 			args = append(args, "-c:a", "aac", "-ac", "2", "-b:a", "160k")
 		}
 		args = append(args, "-sn", "-dn", "-map_chapters", "-1",
-			"-avoid_negative_ts", "make_zero", "-max_muxing_queue_size", "4096",
-			"-f", "matroska", "pipe:1")
-		return args
+			"-avoid_negative_ts", "make_zero", "-max_muxing_queue_size", "4096")
+		return append(args, muxing(r.MP4)...)
 	}
 	// Audio: every track (dub and sub stay switchable), each copied or converted on its own.
 	args = append(args, audioArgs(r)...)

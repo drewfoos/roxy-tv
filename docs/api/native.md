@@ -145,8 +145,8 @@ It is absent for bitmap subtitles and for tracks too short to classify.
 | GET | `/v1/sources/{id}/fonts` | `{"fonts": [{index, filename, size, sha256}]}`: the source's attachments that are fonts, by their content, so a client keeps each font once for every file that carries it. Each is served by the address below. |
 | GET | `/v1/sources/{id}/attachments/{index}` | attachment bytes (fonts), extracted eagerly at scan |
 | GET | `/v1/sources/{id}/subtitles/{index}` | text subtitle track, byte for byte |
-| GET | `/v1/sources/{id}/transcode?height=&bitrate=&start=` | the source re-encoded, as a Matroska stream (see Transcoding). `web=1` (Roxy Web) carries one audio track (`audio=<stream index>`, else the first) in a browser codec, no subtitles, and restarts timestamps at zero at `start`. |
-| GET | `/v1/sources/{id}/remux?audio=&start=` | the video copied untouched with one audio track (`audio` = the track's stream index; AC3, E-AC3, DTS, TrueHD and PCM become AAC, the rest are copied), as Matroska with timestamps restarting at zero at `start`. For browsers, which cannot switch MKV audio tracks or decode those codecs. Eight at a time, then 503. |
+| GET | `/v1/sources/{id}/transcode?height=&bitrate=&start=` | the source re-encoded, as a Matroska stream (see Transcoding). `web=1` (Roxy Web) carries one audio track (`audio=<stream index>`, else the first) in a browser codec, no subtitles, and restarts timestamps at zero at `start`; with `web=1`, `container=mp4` sends fragmented MP4 instead of Matroska (see "Streams for browsers"). |
+| GET | `/v1/sources/{id}/remux?audio=&start=` | the video copied untouched with one audio track (`audio` = the track's stream index; AC3, E-AC3, DTS, TrueHD and PCM become AAC, the rest are copied), as Matroska with timestamps restarting at zero at `start`. For browsers, which cannot switch MKV audio tracks or decode those codecs. `container=mp4` sends fragmented MP4 instead (see "Streams for browsers"). Eight at a time, then 503. |
 
 ## Transcoding
 
@@ -203,6 +203,28 @@ as-is (MP4 `mov_text` becomes SRT), so it plays like direct play at a lower bitr
   `"newer"` when a later build migrated the database (the schema is then not compared).
   It changes nothing, and is only ever run when asked for. One at a time: a second while one runs is
   `409 {"error": "...", "code": "check_running"}`.
+
+### Streams for browsers: `container=mp4`
+
+`GET /v1/sources/{id}/remux?container=mp4` and `GET /v1/sources/{id}/transcode?web=1&container=mp4`
+send the same stream as **fragmented MP4** (`Content-Type: video/mp4`) instead of Matroska.
+`container=mkv` (or nothing) is Matroska, the default for everyone. Anything else is `400`,
+and so is `container=mp4` without `web=1` (Roxy's own players' conversion carries every
+subtitle track, font and chapter, which only Matroska holds).
+
+- Why: Firefox (145 and later) waits for the WHOLE of a Matroska file before it plays, and
+  a stream through a pipe has no whole: measured with Firefox 157 at 4 MB/s, a remux never
+  started in 30 s (121 MB fetched) and a conversion started only once all of it had come
+  (15.6 s); the same streams as fragmented MP4 played after 2.4 s (9.8 MB) and 1.1 s
+  (4.5 MB). Chromium plays both containers alike. Roxy Web asks for MP4 in Firefox and
+  Safari.
+- What changes inside: the same video (copied, or converted to H.264), the same start
+  and clock (timestamps from zero at `start`); fragments at every keyframe and at least
+  every second (`-movflags frag_keyframe+empty_moov+default_base_moof -frag_duration
+  1000000`). Audio is copied into MP4 only when it is AAC or MP3 (every browser plays
+  those from MP4); anything else becomes AAC (5.1 at 384 kb/s or stereo at 160 kb/s).
+  HEVC copied into MP4 is tagged `hvc1` (Safari plays it only under that name).
+- `GET /v1/sources/{id}/remux/start` is the same for both containers.
 
 ### Transcoding settings (admin)
 

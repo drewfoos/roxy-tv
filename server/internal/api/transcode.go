@@ -20,7 +20,8 @@ var transcodeSlots = make(chan struct{}, 4)
 
 // GET /v1/sources/{id}/transcode?height=720&bitrate=4000&start=123.4
 // Streams the source re-encoded as Matroska (H.264 + AAC, subtitles, fonts and chapters
-// copied) for Roxy's players; see internal/transcode. Auth: Bearer or ?api_key=.
+// copied) for Roxy's players; see internal/transcode. With web=1, container=mp4 sends
+// fragmented MP4 instead (see remuxStream). Auth: Bearer or ?api_key=.
 func (s *Server) transcodeStream(w http.ResponseWriter, r *http.Request) {
 	src, err := s.store.GetSource(r.Context(), chi.URLParam(r, "id"))
 	if err != nil {
@@ -47,6 +48,16 @@ func (s *Server) transcodeStream(w http.ResponseWriter, r *http.Request) {
 	req := transcode.Request{Path: video, StartSec: start, MaxHeight: height, BitrateK: bitrate, Container: src.Container}
 	// web=1: one browser-safe audio track (audio=<stream index>, else the first), no
 	// subtitles, timestamps from zero at start. See transcode.Request.Web.
+	mp4, ok := containerAsked(w, q.Get("container"))
+	if !ok {
+		return
+	}
+	if mp4 && q.Get("web") != "1" {
+		// Roxy's own players read Matroska: every subtitle track, font and chapter is in it.
+		writeError(w, 400, "container=mp4 is for web=1 streams")
+		return
+	}
+	req.MP4 = mp4
 	if q.Get("web") == "1" {
 		req.Web = true
 		want, hasWant := strconv.Atoi(q.Get("audio"))
