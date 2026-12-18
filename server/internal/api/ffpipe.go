@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -21,6 +22,21 @@ const ffmpegWaitDelay = 5 * time.Second
 // well before the end of the file is a dropped connection to it). A variable for tests.
 var pipeStall = 10 * time.Minute
 
+// pipeSilenceFirst and pipeSilence are how long ffmpeg may send nothing while the stream
+// waits for it: before its first bytes (it opens the file, seeks, starts its encoder and
+// writes the header: a second or two), and between two reads afterwards (it runs faster
+// than playback). An ffmpeg that sent nothing was never ended: a GPU that stalled in the
+// middle of an encode held every conversion, and its place, until each player gave up,
+// with no word in the log but an ordinary end, and nothing tried again on the CPU. Past
+// the limit the run is ended and counted as a failure of ffmpeg's, so a conversion's
+// encoder is tested again and, when nothing has gone out yet, the CPU takes over in the
+// same answer (transcodeStream). Only time spent waiting for ffmpeg counts: a player
+// that is slow to read is pipeStall's business. Variables for tests.
+var (
+	pipeSilenceFirst = 30 * time.Second
+	pipeSilence      = 60 * time.Second
+)
+
 // pipeFFmpeg runs ffmpeg with args and streams its stdout to the player as Matroska,
 // returning once ffmpeg has exited. what ("transcode", "remux") and attrs label the logs.
 //
@@ -31,7 +47,8 @@ var pipeStall = 10 * time.Minute
 // a transcode. WaitDelay caps the wait in any case.
 //
 // The answer says how many bytes went out and whether ffmpeg itself failed (it ended in
-// an error with the player still there), so the caller can try another way.
+// an error, or sent nothing for too long, with the player still there), so the caller
+// can try another way.
 func (s *Server) pipeFFmpeg(w http.ResponseWriter, r *http.Request, what string, args []string, attrs ...any) (sent int64, failed bool) {
 	return s.pipe(w, r, what, args, false, attrs)
 }
@@ -79,9 +96,22 @@ func (s *Server) pipe(w http.ResponseWriter, r *http.Request, what string, args 
 	// reads nothing would keep this handler in its write, and the conversion's place with
 	// it, until pipeStall. The write is given up now.
 	defer context.AfterFunc(ctx, func() { _ = rc.SetWriteDeadline(time.Now()) })()
+	// The silence limit runs only while this waits for ffmpeg (see pipeSilence). Past it
+	// ffmpeg is killed and its output closed, which ends the read even when the process
+	// cannot die at once (stuck in a driver). Not by cancelling ctx: that would cut the
+	// answer's connection, which the CPU's run may still use.
+	var silenced atomic.Bool
+	silence := pipeSilenceFirst
+	quiet := time.AfterFunc(silence, func() {
+		silenced.Store(true)
+		_ = cmd.Process.Kill()
+		_ = stdout.Close()
+	})
+	defer quiet.Stop()
 	playerGone := false
 	for {
 		n, rerr := stdout.Read(buf)
+		quiet.Stop()
 		if n > 0 {
 			_ = rc.SetWriteDeadline(time.Now().Add(pipeStall)) // not supported by every writer: then no limit
 			// Looked at after the deadline was set: an ending that comes from here on
@@ -103,9 +133,17 @@ func (s *Server) pipe(w http.ResponseWriter, r *http.Request, what string, args 
 		if rerr != nil {
 			break
 		}
+		if sent > 0 {
+			silence = pipeSilence
+		}
+		quiet.Reset(silence)
 	}
 	werr := cmd.Wait()
 	playerThere := !playerGone && r.Context().Err() == nil
+	if silenced.Load() {
+		slog.Warn(what+": ffmpeg sent nothing for "+silence.String()+"; it was stopped", append(attrs, "bytes", sent)...)
+		return sent, playerThere
+	}
 	if playerThere && stderr.Len() > 0 {
 		slog.Warn(what+": ffmpeg", append(attrs, "err", strings.TrimSpace(tailString(stderr.String(), 600)))...)
 	}
