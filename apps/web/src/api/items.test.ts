@@ -42,6 +42,19 @@ describe('nextToPlay', () => {
   it('starts over when everything is watched', () => {
     expect(nextToPlay([ep(1, 1, { played: true }), ep(1, 2, { played: true })])?.id).toBe('s1e1')
   })
+  // An episode in progress wins only when it comes after the last watched one, or was
+  // played after the latest finish: Continue Watching's rule (the server's nextToPlay and
+  // the apps' upNextOf have the same cases). It won always, so an old episode left
+  // part-way made Play say "Resume E2" while Continue Watching offered E5.
+  it('resumes only what is still where the show stands', () => {
+    const at = (e: Item, d: number) => ({ ...e, userData: { ...e.userData!, lastPlayedAt: `2026-11-${String(d).padStart(2, '0')}T20:00:00Z` } })
+    expect(nextToPlay([at(ep(1, 1, { played: true }), 1), at(ep(1, 2, { positionMs: 300000 }), 2), at(ep(1, 3, { played: true }), 3), at(ep(1, 4, { played: true }), 4), ep(1, 5)])?.id).toBe('s1e5')
+    expect(nextToPlay([at(ep(1, 1, { played: true }), 1), at(ep(1, 2, { positionMs: 300000 }), 4), at(ep(1, 3, { played: true }), 3), ep(1, 4)])?.id).toBe('s1e2')
+    // Of two in progress, the one played last.
+    expect(nextToPlay([at(ep(1, 4, { positionMs: 5000 }), 2), at(ep(2, 1, { positionMs: 9000 }), 1), ep(2, 2)])?.id).toBe('s1e4')
+    // No dates: one before the last watched is not resumed.
+    expect(nextToPlay([ep(1, 1, { played: true }), ep(1, 2, { positionMs: 5000 }), ep(1, 3, { played: true }), ep(1, 4)])?.id).toBe('s1e4')
+  })
   it('leaves specials until nothing else is left, and skips what cannot play', () => {
     expect(nextToPlay([ep(0, 1), ep(1, 1)])?.id).toBe('s1e1')
     expect(nextToPlay([ep(0, 1)])?.id).toBe('s0e1')

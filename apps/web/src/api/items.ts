@@ -179,9 +179,10 @@ export function sortEpisodes(eps: Item[]): Item[] {
 }
 
 /**
- * The episode a title page's Play means, across every season (upNextOf in the apps): the
- * latest one in progress, else the first unwatched after the last watched, else the first
- * unwatched, else the first (watch again). Specials count only when there is nothing else.
+ * The episode a title page's Play means, across every season (upNextOf in the apps, the
+ * server's nextToPlay): one in progress that is still where the show stands (see
+ * resumeIn), else the first unwatched after the last watched, else the first unwatched,
+ * else the first (watch again). Specials count only when there is nothing else.
  */
 export function nextToPlay(eps: Item[]): Item | null {
   const playable = eps.filter(isPlayable)
@@ -189,13 +190,44 @@ export function nextToPlay(eps: Item[]): Item | null {
   const ordered = (regular.length ? regular : playable)
     .slice()
     .sort((a, b) => (a.seasonAired ?? 1) - (b.seasonAired ?? 1) || (a.indexAired ?? a.indexAbsolute ?? 0) - (b.indexAired ?? b.indexAbsolute ?? 0))
-  const started = ordered.filter((e) => (e.userData?.positionMs ?? 0) > 0)
-  if (started.length) return started[started.length - 1]
   let lastWatched = -1
   ordered.forEach((e, i) => {
     if (e.userData?.played) lastWatched = i
   })
+  const resumed = resumeIn(eps, ordered, lastWatched)
+  if (resumed) return resumed
   return ordered.slice(lastWatched + 1).find((e) => !e.userData?.played) ?? ordered.find((e) => !e.userData?.played) ?? ordered[0] ?? null
+}
+
+/** When an episode was last played, in ms; null when unknown. */
+function playedAt(e: Item): number | null {
+  const t = e.userData?.lastPlayedAt ? Date.parse(e.userData.lastPlayedAt) : NaN
+  return Number.isNaN(t) ? null : t
+}
+
+/**
+ * The episode in progress a show's Play resumes, or null: Continue Watching's rule, so the
+ * two name the same episode. One counts only when it was played at or after the show's
+ * latest finish (of all its episodes) or, where either time is unknown, when it comes
+ * after the last watched one in order. Of those, the one played last; on equal or unknown
+ * times the later in order. It took any episode in progress, however old: one left
+ * part-way months ago made Play say "Resume E2" while Continue Watching offered E5.
+ */
+function resumeIn(eps: Item[], ordered: Item[], lastWatched: number): Item | null {
+  let finished: number | null = null
+  for (const e of eps) {
+    const t = e.userData?.played ? playedAt(e) : null
+    if (t != null && (finished == null || t > finished)) finished = t
+  }
+  let best: Item | null = null
+  ordered.forEach((e, i) => {
+    if ((e.userData?.positionMs ?? 0) <= 0) return
+    const t = playedAt(e)
+    if (t != null && finished != null ? t < finished : i < lastWatched) return
+    // ordered goes forward: on equal or unknown times the later wins.
+    if (!best || !((t ?? -Infinity) < (playedAt(best) ?? -Infinity))) best = e
+  })
+  return best
 }
 
 export function playLabel(next: Item | null): string {

@@ -53,7 +53,36 @@ class OfflineShelfTest {
     @Test fun ofTwoPartWayTheOnePlayedLastIsResumed() {
         val next = upNextOf(listOf(ep("a", 1, 1, pos = 5_000, at = "2026-11-09T10:00:00Z"), ep("a", 1, 4, pos = 9_000, at = "2026-11-10T10:00:00Z")))!!
         assertEquals("a-s1e4", next.entry.itemId)
+        // Played last though earlier in order.
+        assertEquals("a-s1e4", upNextOf(listOf(ep("a", 1, 4, pos = 5_000, at = day(2)), ep("a", 2, 1, pos = 9_000, at = day(1)), ep("a", 2, 2)))!!.entry.itemId)
     }
+
+    /*
+     * An episode stopped part-way wins only when it comes after the last watched one, or was
+     * played after the latest finish: Continue Watching's rule (the server's nextToPlay and
+     * the web's have the same cases). It won always, so an old episode left part-way made
+     * Play say "Resume E2" while Continue Watching offered E5.
+     */
+    @Test fun anOldEpisodeLeftPartWayLosesToLaterFinishes() {
+        val next = upNextOf(listOf(ep("a", 1, 1, played = true, at = day(1)), ep("a", 1, 2, pos = 300_000, at = day(2)), ep("a", 1, 3, played = true, at = day(3)), ep("a", 1, 4, played = true, at = day(4)), ep("a", 1, 5)))!!
+        assertEquals("a-s1e5", next.entry.itemId)
+    }
+
+    @Test fun oneStoppedAfterTheLatestFinishIsResumed() {
+        val next = upNextOf(listOf(ep("a", 1, 1, played = true, at = day(1)), ep("a", 1, 2, pos = 300_000, at = day(4)), ep("a", 1, 3, played = true, at = day(3)), ep("a", 1, 4)))!!
+        assertEquals("a-s1e2", next.entry.itemId)
+    }
+
+    @Test fun ofTwoPartWayWithNoDatesTheLaterOne() {
+        assertEquals("a-s2e1", upNextOf(listOf(ep("a", 2, 1, pos = 9_000), ep("a", 1, 4, pos = 5_000), ep("a", 1, 5)))!!.entry.itemId)
+    }
+
+    @Test fun withNoDatesOneBeforeTheLastWatchedIsNotResumed() {
+        val next = upNextOf(listOf(ep("a", 1, 1, played = true), ep("a", 1, 2, pos = 5_000), ep("a", 1, 3, played = true), ep("a", 1, 4)))!!
+        assertEquals("a-s1e4", next.entry.itemId)
+    }
+
+    private fun day(d: Int) = "2026-11-%02dT20:00:00Z".format(d)
 
     @Test fun afterAWatchedEpisodeComesTheNextUnwatchedOne() {
         // Episode 1 was skipped; 2 and 3 are watched: carry on at 4, not back at 1.
