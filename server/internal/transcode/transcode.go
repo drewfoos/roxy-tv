@@ -635,8 +635,11 @@ func (d *Detector) ArgsWith(r Request, e Encoder) []string {
 		// Input seek (fast, keyframe-accurate) keeping the file's own clock.
 		args = append(args, "-ss", strconv.FormatFloat(r.StartSec, 'f', 3, 64))
 	}
+	// The video is 0:V:0, the first video stream that is not a cover picture: the one the
+	// probe calls the video (0:v:0 counts covers, and converted a file whose cover is
+	// listed first as a still of the cover).
 	if r.Web {
-		args = append(args, "-i", r.Path, "-map", "0:v:0")
+		args = append(args, "-i", r.Path, "-map", "0:V:0")
 		if r.WebAudio != nil {
 			args = append(args, "-map", "0:"+strconv.Itoa(r.WebAudio.Index))
 		} else {
@@ -645,7 +648,7 @@ func (d *Detector) ArgsWith(r Request, e Encoder) []string {
 	} else {
 		args = append(args, "-copyts", "-i", r.Path)
 		args = append(args,
-			"-map", "0:v:0", "-map", "0:a?", "-map", "0:s?", "-map", "0:t?",
+			"-map", "0:V:0", "-map", "0:a?", "-map", "0:s?", "-map", "0:t?",
 			"-map_metadata", "0", "-map_chapters", "0",
 		)
 	}

@@ -15,7 +15,7 @@ import (
 
 func TestRemuxArgs(t *testing.T) {
 	got := strings.Join(RemuxArgs(RemuxRequest{Path: "/m/a.mkv", StartSec: 90.5, AudioIndex: 2, Codec: "eac3", Channels: 6}), " ")
-	for _, want := range []string{"-ss 90.500 -i /m/a.mkv", "-map 0:v:0 -map 0:2", "-c:v copy", "-c:a aac -ac 6 -b:a 384k", "-sn -dn", "-f matroska pipe:1"} {
+	for _, want := range []string{"-ss 90.500 -i /m/a.mkv", "-map 0:V:0 -map 0:2", "-c:v copy", "-c:a aac -ac 6 -b:a 384k", "-sn -dn", "-f matroska pipe:1"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in %s", want, got)
 		}

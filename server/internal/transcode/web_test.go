@@ -10,7 +10,7 @@ import (
 func TestWebArgs(t *testing.T) {
 	d := NewDetector("ffmpeg", string(Software), "")
 	web := strings.Join(d.Args(Request{Path: "/m/a.mkv", StartSec: 30, MaxHeight: 720, BitrateK: 4000, SrcHeight: 1080, Web: true, WebAudio: &WebAudioTrack{Index: 2, Codec: "eac3", Channels: 6}}), " ")
-	for _, want := range []string{"-ss 30.000 -i /m/a.mkv -map 0:v:0 -map 0:2", "-c:a aac -ac 6 -b:a 384k", "-sn -dn", "-avoid_negative_ts make_zero", "-f matroska pipe:1"} {
+	for _, want := range []string{"-ss 30.000 -i /m/a.mkv -map 0:V:0 -map 0:2", "-c:a aac -ac 6 -b:a 384k", "-sn -dn", "-avoid_negative_ts make_zero", "-f matroska pipe:1"} {
 		if !strings.Contains(web, want) {
 			t.Errorf("missing %q in %s", want, web)
 		}

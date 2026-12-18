@@ -573,7 +573,7 @@ func (s *Service) keyframes(ctx context.Context, tmp, path, toneMap string, keys
 	} else {
 		vf = fmt.Sprintf("fps=1/%d,", IntervalMs/1000) + vf
 	}
-	args = append(args, "-i", path, "-an", "-sn", "-dn", "-fps_mode", "passthrough", "-vf", vf, "-qscale:v", "5", "-f", "image2", "kf_%07d.jpg")
+	args = append(args, "-i", path, "-map", VideoStream, "-an", "-sn", "-dn", "-fps_mode", "passthrough", "-vf", vf, "-qscale:v", "5", "-f", "image2", "kf_%07d.jpg")
 	if _, err := s.ff.Run(ctx, dir, args...); err != nil {
 		return nil, err
 	}
@@ -634,7 +634,7 @@ func (s *Service) fillGaps(ctx context.Context, tmp, path, toneMap string, frame
 		name := fmt.Sprintf("fill_%07d.jpg", n)
 		one := time.Now()
 		_, err := s.ff.Run(ctx, dir, "-y", "-v", "error", "-noaccurate_seek", "-ss", strconv.FormatFloat(middle, 'f', 3, 64), "-i", path,
-			"-an", "-sn", "-dn", "-frames:v", "1", "-vf", vf, "-qscale:v", "5", "-f", "image2", name)
+			"-map", VideoStream, "-an", "-sn", "-dn", "-frames:v", "1", "-vf", vf, "-qscale:v", "5", "-f", "image2", name)
 		if err == nil {
 			if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
 				frames = append(frames, frame{filepath.Join(dir, name), middle})
@@ -665,6 +665,13 @@ func ToneMapFor(ff *ffmpeg.FFmpeg, streams []model.MediaStream) string {
 	}
 	return ""
 }
+
+// VideoStream is ffmpeg's name for the video a picture of a file is taken from: its first
+// video stream that is not a cover picture, the one the probe records and conversions
+// map. Left to itself ffmpeg takes the largest picture when no track is marked the
+// default, and a file with a second, larger one (a cover stored as a video track) gave
+// previews of that.
+const VideoStream = "0:V:0"
 
 // ScaleToWidth is the arguments of ffmpeg's scale filter for a picture w wide in the
 // shape the video is shown in (its display aspect, height even), to be followed by

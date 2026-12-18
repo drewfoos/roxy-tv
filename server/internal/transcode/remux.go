@@ -41,7 +41,7 @@ func RemuxArgs(r RemuxRequest) []string {
 	if r.StartSec > 0 {
 		args = append(args, "-ss", strconv.FormatFloat(r.StartSec, 'f', 3, 64))
 	}
-	args = append(args, "-i", r.Path, "-map", "0:v:0")
+	args = append(args, "-i", r.Path, "-map", "0:V:0")
 	if r.AudioIndex >= 0 {
 		args = append(args, "-map", "0:"+strconv.Itoa(r.AudioIndex))
 	} else {
@@ -72,7 +72,7 @@ func RemuxStartArgs(path string, startSec float64) []string {
 	if startSec > 0 {
 		args = append(args, "-ss", strconv.FormatFloat(startSec, 'f', 3, 64))
 	}
-	return append(args, "-i", path, "-map", "0:v:0", "-c", "copy", "-copyts", "-frames:v", "1", "-f", "framecrc", "pipe:1")
+	return append(args, "-i", path, "-map", "0:V:0", "-c", "copy", "-copyts", "-frames:v", "1", "-f", "framecrc", "pipe:1")
 }
 
 // ParseRemuxStart reads RemuxStartArgs' output: the first packet's decode time in seconds
