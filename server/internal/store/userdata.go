@@ -125,7 +125,10 @@ const unlessNewer = ` WHERE ? = '' OR ((user_item_data.last_played_at IS NULL OR
 	AND (user_item_data.marked_at IS NULL OR user_item_data.marked_at <= ?))`
 
 // setProgress writes a position. On a watched item one under [minMs] is a peek and
-// changes nothing; on an unwatched item one under [unwatchedMin] keeps no resume point
+// changes nothing, and one past it begins a rewatch: the item is in progress again and
+// counts at least the one play it had (a watched row brought in from elsewhere may count
+// none, and its rewatch would then look like a first viewing: see regularIn); on an
+// unwatched item one under [unwatchedMin] keeps no resume point
 // (see SetProgressMin). The callers from before minimum resume points pass 0 there: an
 // unwatched item keeps any position. The two are separate arguments because the minimum
 // of a short item IS [RewatchMinMs]: telling "no minimum" from the value let a peek at a
@@ -142,9 +145,10 @@ func (s *Store) setProgress(ctx context.Context, userID, guid string, positionMs
 				WHEN excluded.position_ms < ? THEN 0 ELSE excluded.position_ms END,
 			last_played_at = CASE WHEN excluded.position_ms < ? THEN user_item_data.last_played_at ELSE COALESCE(excluded.last_played_at, user_item_data.last_played_at) END,
 			played = CASE WHEN user_item_data.played = 1 AND excluded.position_ms < ? THEN 1 ELSE 0 END,
+			play_count = CASE WHEN user_item_data.played = 1 AND excluded.position_ms >= ? THEN MAX(user_item_data.play_count, 1) ELSE user_item_data.play_count END,
 			audio_stream_index = COALESCE(excluded.audio_stream_index, user_item_data.audio_stream_index),
 			subtitle_stream_index = COALESCE(excluded.subtitle_stream_index, user_item_data.subtitle_stream_index)`+unlessNewer,
-		userID, guid, newPos, newStamp, intPtrNull(audio), intPtrNull(sub), minMs, unwatchedMin, minMs, minMs, asOf, asOf, asOf)
+		userID, guid, newPos, newStamp, intPtrNull(audio), intPtrNull(sub), minMs, unwatchedMin, minMs, minMs, minMs, asOf, asOf, asOf)
 	return applied(res, err)
 }
 

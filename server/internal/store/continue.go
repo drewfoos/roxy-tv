@@ -82,20 +82,21 @@ func (s *Store) ContinueItems(ctx context.Context, scopeID string, limit int) ([
 		series, item string
 		at           string
 		marked       bool // the latest thing done to it was a "mark as watched", not a viewing
+		plays        int  // the viewings it counts, this one included
 	}
 	var done []finished
 	if err := each(ctx, s.db, func(rows row) error {
 		var f finished
 		var marked string
-		if err := rows.Scan(&f.series, &f.item, &f.at, &marked); err != nil {
+		if err := rows.Scan(&f.series, &f.item, &f.at, &marked, &f.plays); err != nil {
 			return err
 		}
 		f.marked = marked != "" && marked >= f.at
 		done = append(done, f)
 		return nil
-	}, `SELECT series, item, at, marked FROM (
+	}, `SELECT series, item, at, marked, plays FROM (
 			SELECT se.parent_id AS series, i.id AS item,
-				u.last_played_at AS at, COALESCE(u.marked_at, '') AS marked,
+				u.last_played_at AS at, COALESCE(u.marked_at, '') AS marked, u.play_count AS plays,
 				ROW_NUMBER() OVER (PARTITION BY se.parent_id
 					ORDER BY u.last_played_at DESC, COALESCE(se.index_aired, 0) DESC, COALESCE(i.index_aired, 0) DESC, i.id DESC) AS rn
 			FROM user_item_data u
@@ -149,7 +150,7 @@ func (s *Store) ContinueItems(ctx context.Context, scopeID string, limit int) ([
 			// A rewatch is a viewing: an episode that was only marked watched ("mark all
 			// as watched" on a series) is not one, and used to bring up an episode the
 			// profile had just marked.
-			if id == "" && !f.marked && allPlayedIn(eps) {
+			if id == "" && !f.marked && f.plays >= 2 && regularIn(eps, f.item) && allPlayedIn(eps) {
 				id = nextIn(eps, f.item, false)
 			}
 			if id != "" {
@@ -323,6 +324,24 @@ func nextIn(eps []watchEpisode, afterID string, unplayedOnly bool) string {
 		}
 	}
 	return best
+}
+
+// regularIn reports whether the episode id of a series is a regular one: in a numbered
+// season, and not one of the extras at the foot of the season list. Only the second
+// viewing of one starts a rewatch (ContinueItems: plays >= 2): a special or an OVA
+// watched for the first time after the finale, or the last gap of a show watched out of
+// order filled in, offered the first episode again, the season after the OVA, or the
+// episode after the gap, as if the show were being watched again (Jellyfin leaves the
+// specials out of its rewatch too). A watched row brought in from elsewhere that counts
+// no play is one viewing: its rewatch begins at one play (setProgress), so finishing it
+// counts the second.
+func regularIn(eps []watchEpisode, id string) bool {
+	for _, e := range eps {
+		if e.ID == id {
+			return e.Season > 0 && e.Season != seasonlist.Unnumbered && !watchKeys(eps)[id].Extra
+		}
+	}
+	return false
 }
 
 // allPlayedIn reports whether the profile has watched every real regular episode of a
