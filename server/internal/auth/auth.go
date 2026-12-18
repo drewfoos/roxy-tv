@@ -32,6 +32,10 @@ type Service struct {
 	// opens (the router knows them by the route it matched, not by the look of the
 	// path). Nil, the default, means the cookie opens nothing.
 	CookieRoute func(*http.Request) bool
+	// SignInRefused, when set, is told of every request the sign-in refuses (the rate
+	// limit counts them: an address that keeps failing is held back before it is looked
+	// up again).
+	SignInRefused func(*http.Request)
 }
 
 func New(st *store.Store) *Service {
@@ -483,6 +487,9 @@ func (s *Service) Middleware(required bool) func(http.Handler) http.Handler {
 				dropLegacyCookie(w)
 			}
 			if p == nil && required {
+				if s.SignInRefused != nil {
+					s.SignInRefused(r)
+				}
 				// In the form every other error has ({"error", "code"}): it was {"Message":
 				// "Unauthorized"}, a shape no client of Roxy's reads and the documents never had.
 				refuseJSON(w, http.StatusUnauthorized, `{"error":"Not signed in.","code":"unauthorized"}`)

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,6 +39,7 @@ type authWorld struct {
 	adminProf  string // the admin's default profile id
 	apiKey     string
 	mediaPaths []string // every path that serves src1's media
+	asked      atomic.Int64 // requests sent by do
 }
 
 func newAuthWorld(t *testing.T) *authWorld {
@@ -157,7 +159,10 @@ func newAuthWorld(t *testing.T) *authWorld {
 // do sends a request through the whole router, with whatever credential set adds.
 func (w *authWorld) do(method, path string, set func(r *http.Request)) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, path, nil)
-	r.RemoteAddr = "192.168.1.50:5000"
+	// Each request from an address of its own on the home network: these tests are about
+	// who may, not how often (an address that keeps failing the sign-in is held back).
+	n := w.asked.Add(1)
+	r.RemoteAddr = fmt.Sprintf("192.168.%d.%d:5000", n/250%250, n%250+1)
 	if set != nil {
 		set(r)
 	}

@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -126,5 +127,36 @@ func TestServeGivesUpAfterTheGracePeriod(t *testing.T) {
 	case <-served:
 	case <-time.After(5 * time.Second):
 		t.Fatal("serveHTTP waited for a request that never ends")
+	}
+}
+
+// A request whose headers are past the limit is refused before anything reads them (Go's
+// default let 1 MB in, and every made-up header went on to the rate limiter and the
+// sign-in); one of ordinary size passes.
+func TestHeadersPastTheLimitAreRefused(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- serveHTTP(ctx, ln, h) }()
+	defer func() { cancel(); <-served }()
+	ask := func(size int) int {
+		req, _ := http.NewRequest(http.MethodGet, "http://"+ln.Addr().String()+"/v1/auth/me", nil)
+		req.Header.Set("Authorization", "Bearer "+strings.Repeat("x", size))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if code := ask(100 << 10); code != http.StatusRequestHeaderFieldsTooLarge {
+		t.Errorf("a 100 KB header was answered %d, want 431", code)
+	}
+	if code := ask(8 << 10); code != http.StatusNoContent {
+		t.Errorf("an 8 KB header was answered %d", code)
 	}
 }
