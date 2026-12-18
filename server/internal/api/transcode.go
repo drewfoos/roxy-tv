@@ -39,6 +39,7 @@ func (s *Server) transcodeStream(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "bad height, bitrate or start")
 		return
 	}
+	start = clampStart(start, src)
 	video, ok := mediaFile(w, src.Parts[0].Path)
 	if !ok {
 		return
@@ -117,6 +118,28 @@ func (s *Server) transcodeStream(w http.ResponseWriter, r *http.Request) {
 	// Nothing has gone out, so the player need not know: the same picture from the CPU.
 	slog.Info("transcode: again with the software encoder", "source", src.ID, "failed", encoder)
 	s.pipeAgain(w, r, "transcode", ffmpeg.LocalInputs(s.transcoder.ArgsWith(req, transcode.Software)), attrs(transcode.Software)...)
+}
+
+// lastStart is how near the end of the file a conversion or remux may begin, in seconds.
+const lastStart = 5.0
+
+// clampStart holds a start to the file: no later than lastStart before its end (from its
+// beginning, for a file shorter than that). A start past the end left ffmpeg nothing to
+// convert: with VAAPI on an RX 550 it crashed after the stream's header, which was taken
+// for a GPU that stopped working (its test run again); on the CPU an empty stream. A
+// file whose length is not known keeps the start asked for. The app's conversion keeps
+// the file's clock and a remux tells its zero, so they show the right time from there;
+// a browser's conversion counts from the start it asked for, which is off only inside
+// the last seconds, where the page takes a stream that ends for the end of the file.
+func clampStart(start float64, src *model.MediaSource) float64 {
+	ms := src.DurationMs
+	if ms <= 0 && len(src.Parts) > 0 {
+		ms = src.Parts[0].DurationMs
+	}
+	if ms <= 0 || start <= float64(ms)/1000-lastStart {
+		return start
+	}
+	return max(0, float64(ms)/1000-lastStart)
 }
 
 // GET /v1/system/transcoding -> {encoder}: which encoder the server uses.
