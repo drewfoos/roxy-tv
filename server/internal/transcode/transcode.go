@@ -744,10 +744,17 @@ func hwInit(e Encoder, device string) []string {
 	return nil
 }
 
+// ToneMap is the filter that makes an HDR picture SDR (jellyfin-ffmpeg's tonemapx): the
+// conversion's, and the seek previews' and stills' (trickplay, stills), so the three look
+// alike. It reads a Dolby Vision picture's own metadata (apply_dovi, on unless told
+// otherwise), which is what a picture of Dolby Vision alone (profile 5) needs to come out
+// in its colours.
+const ToneMap = "tonemapx=tonemap=bt2390:desat=0:peak=100:t=bt709:m=bt709:p=bt709:format=yuv420p"
+
 func videoFilter(e Encoder, height int, hdr, tonemapx bool) string {
 	var f []string
 	if hdr && tonemapx {
-		f = append(f, "tonemapx=tonemap=bt2390:desat=0:peak=100:t=bt709:m=bt709:p=bt709:format=yuv420p")
+		f = append(f, ToneMap)
 	}
 	if height > 0 {
 		f = append(f, fmt.Sprintf("scale=-2:%d", height-height%2))

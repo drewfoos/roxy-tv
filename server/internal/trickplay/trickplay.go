@@ -35,7 +35,9 @@ import (
 
 	"github.com/roxy-media/roxy/server/internal/config"
 	"github.com/roxy-media/roxy/server/internal/ffmpeg"
+	"github.com/roxy-media/roxy/server/internal/model"
 	"github.com/roxy-media/roxy/server/internal/store"
+	"github.com/roxy-media/roxy/server/internal/transcode"
 )
 
 const (
@@ -77,6 +79,9 @@ type Manifest struct {
 	Count      int    `json:"count"`  // number of tiles overall
 	Sheets     int    `json:"sheets"` // number of sheet images (0-based: /trickplay/{n})
 	Generated  string `json:"generatedAt"`
+	// ToneMaps: made by a generator that tone-maps an HDR picture (where its ffmpeg can).
+	// An HDR file's sheets made before it are made again (see current).
+	ToneMaps bool `json:"toneMaps,omitempty"`
 }
 
 type Service struct {
@@ -91,6 +96,7 @@ type Service struct {
 	running string          // the source being made now
 	again   map[string]bool // Regenerate asked for while the source was being made
 	failed  map[string]time.Time
+	hdr     map[string]bool // sources whose pictures are tone-mapped (as of the last sweep)
 }
 
 func New(st *store.Store, ff *ffmpeg.FFmpeg, cfg *config.Config) *Service {
@@ -178,10 +184,22 @@ func (s *Service) next(ctx context.Context) (string, bool) {
 // current reports whether a manifest's sheets are this generator's.
 func current(m *Manifest) bool { return m != nil && m.Version >= manifestVersion }
 
+// currentFor is current for the source's own sheets: those of an HDR file must also have
+// been tone-mapped (they were grey and washed out before), which is not worth making every
+// other file's again for (manifestVersion).
+func (s *Service) currentFor(sourceID string, m *Manifest) bool {
+	if !current(m) {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return m.ToneMaps || !s.hdr[sourceID]
+}
+
 // attempt generates one source's thumbnails and remembers a failure: for an hour in
 // memory whatever it was, and in a note on disk when it was the file's own.
 func (s *Service) attempt(ctx context.Context, id string) {
-	if current(s.Manifest(id)) {
+	if s.currentFor(id, s.Manifest(id)) {
 		return // made while this waited in the queue (asked for twice)
 	}
 	before := s.fileMark(ctx, id)
@@ -339,7 +357,7 @@ func (s *Service) Enqueue(sourceID string) bool {
 		return false
 	}
 	m := s.Manifest(sourceID)
-	if current(m) || s.failedBefore(sourceID) {
+	if s.currentFor(sourceID, m) || s.failedBefore(sourceID) {
 		return false
 	}
 	queue := s.queue
@@ -401,6 +419,14 @@ func (s *Service) SweepMissing(ctx context.Context) {
 	if err != nil {
 		return
 	}
+	if hdr, err := s.store.ToneMappedSourceIDs(ctx); err == nil {
+		s.mu.Lock()
+		s.hdr = map[string]bool{}
+		for _, id := range hdr {
+			s.hdr[id] = true
+		}
+		s.mu.Unlock()
+	}
 	n, old := 0, 0
 	for _, id := range ids {
 		had := s.Manifest(id) != nil
@@ -447,11 +473,12 @@ func (s *Service) generate(ctx context.Context, sourceID string) (err error) {
 		}
 	}()
 	start := time.Now()
-	frames, err := s.keyframes(ctx, tmp, path, true)
+	toneMap := ToneMapFor(s.ff, src.Streams)
+	frames, err := s.keyframes(ctx, tmp, path, toneMap, true)
 	if err == nil && len(frames) == 0 {
 		// No frame the decoder calls a keyframe (some streams flag none): decode everything
 		// and keep one frame per interval. Slow, and rare.
-		frames, err = s.keyframes(ctx, tmp, path, false)
+		frames, err = s.keyframes(ctx, tmp, path, toneMap, false)
 	}
 	if err != nil {
 		return &sourceError{path, err}
@@ -462,7 +489,7 @@ func (s *Service) generate(ctx context.Context, sourceID string) (err error) {
 	interval := float64(IntervalMs) / 1000
 	count := tileCount(src.DurationMs, frames)
 	picks := pickTiles(frames, count, interval)
-	frames, picks = s.fillGaps(ctx, tmp, path, frames, picks, interval)
+	frames, picks = s.fillGaps(ctx, tmp, path, toneMap, frames, picks, interval)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -489,6 +516,7 @@ func (s *Service) generate(ctx context.Context, sourceID string) (err error) {
 		Count:      count,
 		Sheets:     sheets,
 		Generated:  time.Now().UTC().Format(time.RFC3339),
+		ToneMaps:   true,
 	}
 	b, _ := json.MarshalIndent(m, "", "  ")
 	if err := safefs.WriteFile(filepath.Join(tmp, "manifest.json"), b, 0o644); err != nil {
@@ -532,13 +560,13 @@ type frame struct {
 // The scale keeps the picture's shape as it is shown: by display aspect, so a video with
 // non-square pixels is not squeezed. Full-range 4:2:0 before the JPEG encoder: it
 // refuses limited-range input it cannot map itself.
-func (s *Service) keyframes(ctx context.Context, tmp, path string, keysOnly bool) ([]frame, error) {
+func (s *Service) keyframes(ctx context.Context, tmp, path, toneMap string, keysOnly bool) ([]frame, error) {
 	dir := filepath.Join(tmp, framesDir)
 	safefs.RemoveAll(dir)
 	if err := safefs.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	vf := fmt.Sprintf("metadata=mode=add:key=roxy:value=1,metadata=mode=print:file=%s,setpts=N/TB,scale=%s:out_range=full,setsar=1,format=yuvj420p", timesFile, ScaleToWidth(TileWidth))
+	vf := fmt.Sprintf("metadata=mode=add:key=roxy:value=1,metadata=mode=print:file=%s,setpts=N/TB,%sscale=%s:out_range=full,setsar=1,format=yuvj420p", timesFile, toneMap, ScaleToWidth(TileWidth))
 	args := []string{"-y", "-v", "error"}
 	if keysOnly {
 		args = append(args, "-skip_frame", "nokey")
@@ -594,10 +622,10 @@ func staleTiles(frames []frame, picks []int, interval float64) []int {
 // duplicate), and with evenly spaced keyframes far apart it drops many. Seeking may be
 // slow (a file with no index is read from its start each time), so this is given up
 // when one fetch takes long or all of them do: the tiles keep the frame they had.
-func (s *Service) fillGaps(ctx context.Context, tmp, path string, frames []frame, picks []int, interval float64) ([]frame, []int) {
+func (s *Service) fillGaps(ctx context.Context, tmp, path, toneMap string, frames []frame, picks []int, interval float64) ([]frame, []int) {
 	dir := filepath.Join(tmp, framesDir)
 	began := time.Now()
-	vf := fmt.Sprintf("scale=%s:out_range=full,setsar=1,format=yuvj420p", ScaleToWidth(TileWidth))
+	vf := fmt.Sprintf("%sscale=%s:out_range=full,setsar=1,format=yuvj420p", toneMap, ScaleToWidth(TileWidth))
 	for _, n := range staleTiles(frames, picks, interval) {
 		if ctx.Err() != nil || time.Since(began) > fillBudget {
 			break
@@ -618,6 +646,24 @@ func (s *Service) fillGaps(ctx context.Context, tmp, path string, frames []frame
 		}
 	}
 	return frames, picks
+}
+
+// ToneMapFor is the start of a picture's filters for a file whose video is HDR (or Dolby
+// Vision alone): the conversion's tone mapping (transcode.ToneMap), then a comma, so its
+// pictures look as it does converted. They were grey and washed out. "" for any other
+// file, and where this ffmpeg has no such filter (the conversion is not tone-mapped
+// there either).
+func ToneMapFor(ff *ffmpeg.FFmpeg, streams []model.MediaStream) string {
+	for _, st := range streams {
+		if st.Type != model.StreamVideo {
+			continue
+		}
+		if st.NeedsToneMapping() && ff.HasFilter("tonemapx") {
+			return transcode.ToneMap + ","
+		}
+		return ""
+	}
+	return ""
 }
 
 // ScaleToWidth is the arguments of ffmpeg's scale filter for a picture w wide in the

@@ -416,6 +416,15 @@ func (s *Store) SourceIDsUnder(ctx context.Context, itemID string) ([]string, er
 }
 
 // AllSourceIDs lists every media source id, newest items first.
+// ToneMappedSourceIDs lists the sources whose video is made SDR wherever the server makes
+// a picture of it (model.MediaStream.NeedsToneMapping, said in SQL): HDR10's or HLG's
+// light, or Dolby Vision alone. Seek previews made of them before previews were
+// tone-mapped are made again (trickplay).
+func (s *Store) ToneMappedSourceIDs(ctx context.Context) ([]string, error) {
+	return all(ctx, s.db, value[string], `SELECT DISTINCT source_id FROM media_streams WHERE type = 'video'
+		AND (color_transfer IN ('smpte2084', 'arib-std-b67') OR dv_only = 1 OR (range_type = 'DV' AND dv_profile = 5))`)
+}
+
 func (s *Store) AllSourceIDs(ctx context.Context) ([]string, error) {
 	var out []string
 	if err := each(ctx, s.db, func(rows row) error {
