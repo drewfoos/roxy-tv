@@ -103,8 +103,10 @@ type Library struct {
 }
 
 // EmptyRefused is the libraries the last scan found with no media files but records of
-// some, and left alone (id -> files recorded): an unmounted drive, or files really removed
-// from a folder that is not provably the one scanned before. AcceptEmpty confirms one.
+// some, or as another directory than the one scanned before holding far fewer files than
+// recorded, and left alone (id -> files recorded): an unmounted drive (and the folder
+// standing in its place), or files really removed from a folder that is not provably the
+// one scanned before. AcceptEmpty confirms one.
 func (l *Library) EmptyRefused() map[int64]int {
 	l.emptyMu.Lock()
 	defer l.emptyMu.Unlock()
@@ -610,11 +612,23 @@ func (l *Library) scan(ctx context.Context, lib model.Library, force bool) error
 		slog.Warn("the library folder changed during the scan: nothing was removed", "library", lib.Name, "root", lib.Root, "before", before, "after", identity, "err", idErr)
 		return fmt.Errorf("the library folder %s changed while it was being scanned (is the drive mounted?); nothing was removed", lib.Root)
 	}
+	stored, err := l.store.LibraryRootIdentity(ctx, lib.ID)
+	if err != nil {
+		return err
+	}
+	// Another directory than the one scanned before (both known, and they differ), holding
+	// far fewer files than are recorded: the drive is not there and something was written
+	// into the folder that stands in its place (Docker makes it; one download, one copied
+	// file is enough). It is left alone as an empty one is, and its identity is not taken
+	// for the library's. "No media at all" used to be the only test: one file in the
+	// stand-in and the whole library was removed, its recorded identity the stand-in's.
+	// A drive replaced by a copy of it holds all its files and passes.
+	if len(seen) > 0 && len(known) > 0 && !accepted && identity != "" && stored != "" && identity != stored && len(seen)*2 < len(known) {
+		l.setEmptyRefused(lib.ID, len(known))
+		slog.Warn("library folder is another directory holding far fewer files than recorded: nothing was removed", "library", lib.Name, "root", lib.Root, "found", len(seen), "recorded", len(known), "identity", identity, "recorded identity", stored)
+		return fmt.Errorf("the library folder %s is not the directory scanned before and holds %d media file(s) where %d are recorded; nothing was removed (is the drive mounted? If the folder really changed, confirm it on the Library page)", lib.Root, len(seen), len(known))
+	}
 	if len(seen) == 0 && len(known) > 0 {
-		stored, err := l.store.LibraryRootIdentity(ctx, lib.ID)
-		if err != nil {
-			return err
-		}
 		switch {
 		case hidden > 0 && !accepted:
 			l.setEmptyRefused(lib.ID, len(known))
@@ -628,11 +642,9 @@ func (l *Library) scan(ctx context.Context, lib model.Library, force bool) error
 			return fmt.Errorf("the library folder %s has no media files but %d are recorded; nothing was removed (is the drive mounted? If the files really are gone, confirm it on the Library page)", lib.Root, len(known))
 		}
 	}
-	if len(seen) > 0 && identity != "" {
-		if stored, err := l.store.LibraryRootIdentity(ctx, lib.ID); err == nil && stored != identity {
-			if err := l.store.SetLibraryRootIdentity(ctx, lib.ID, identity); err != nil {
-				slog.Warn("recording the library folder's identity", "library", lib.Name, "err", err)
-			}
+	if len(seen) > 0 && identity != "" && stored != identity {
+		if err := l.store.SetLibraryRootIdentity(ctx, lib.ID, identity); err != nil {
+			slog.Warn("recording the library folder's identity", "library", lib.Name, "err", err)
 		}
 	}
 
