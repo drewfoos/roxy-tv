@@ -75,6 +75,7 @@ type ffStream struct {
 	SampleAspect     string            `json:"sample_aspect_ratio"`
 	RFrameRate       string            `json:"r_frame_rate"`
 	AvgFrameRate     string            `json:"avg_frame_rate"`
+	FieldOrder       string            `json:"field_order"`
 	ColorPrimaries   string            `json:"color_primaries"`
 	ColorTransfer    string            `json:"color_transfer"`
 	ColorSpace       string            `json:"color_space"`
@@ -329,6 +330,9 @@ func videoStream(s ffStream) model.MediaStream {
 	st.FPS = parseRate(s.AvgFrameRate)
 	if st.FPS == 0 {
 		st.FPS = parseRate(s.RFrameRate)
+	}
+	if s.FieldOrder != "unknown" {
+		st.FieldOrder = s.FieldOrder
 	}
 	st.ColorPrimaries, st.ColorTransfer, st.ColorSpace = s.ColorPrimaries, s.ColorTransfer, s.ColorSpace
 	st.BitDepth = bitDepth(s.PixFmt, s.BitsPerRawSample)

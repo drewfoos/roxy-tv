@@ -57,6 +57,8 @@ type Request struct {
 	SrcKbps     int
 	Container   string // source container, for the subtitle codec choice
 	VAAPIDevice string
+	// SrcInterlaced: the source's field order says it is interlaced (deinterlaced first).
+	SrcInterlaced bool
 	// Audio lists the file's embedded audio tracks in order (what `-map 0:a` picks up).
 	Audio []AudioTrack
 	// Subtitles lists the codecs of the file's embedded subtitle tracks in order (what
@@ -487,7 +489,7 @@ func (d *Detector) speed(e Encoder) float64 {
 	args := []string{"-hide_banner", "-loglevel", "error"}
 	args = append(args, hwInit(e, d.device)...)
 	args = append(args, "-f", "lavfi", "-i", fmt.Sprintf("testsrc2=s=%dx%d:r=24:d=%d", w, h, frames/24))
-	args = append(args, "-vf", videoFilter(e, h, false, false))
+	args = append(args, "-vf", videoFilter(e, h, false, false, false))
 	args = append(args, d.codec(e, 8000)...)
 	args = append(args, "-f", "null", "-")
 	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
@@ -616,7 +618,7 @@ func (d *Detector) test(e Encoder) bool {
 	args := []string{"-hide_banner", "-loglevel", level}
 	args = append(args, hwInit(e, d.device)...)
 	args = append(args, "-f", "lavfi", "-i", "testsrc2=s=1280x720:d=1:r=24")
-	args = append(args, "-vf", videoFilter(e, 720, false, false))
+	args = append(args, "-vf", videoFilter(e, 720, false, false, false))
 	args = append(args, d.codec(e, 2000)...)
 	args = append(args, "-f", "null", "-")
 	inside, said := d.testRun(e, args, true)
@@ -750,7 +752,7 @@ func (d *Detector) ArgsWith(r Request, e Encoder) []string {
 		)
 	}
 	_, height := OutputSize(r.SrcWidth, r.SrcHeight, r.MaxHeight)
-	args = append(args, "-vf", videoFilter(e, height, r.SrcHDR, tonemapx))
+	args = append(args, "-vf", videoFilter(e, height, r.SrcHDR, tonemapx, r.SrcInterlaced))
 	args = append(args, d.codec(e, r.videoKbps())...)
 	if r.Web {
 		// One track, in a codec the browser decodes; small stereo AAC / Opus is copied.
@@ -851,8 +853,17 @@ func hwInit(e Encoder, device string) []string {
 // in its colours.
 const ToneMap = "tonemapx=tonemap=bt2390:desat=0:peak=100:t=bt709:m=bt709:p=bt709:format=yuv420p"
 
-func videoFilter(e Encoder, height int, hdr, tonemapx bool) string {
+// Deinterlace is the deinterlacer of a conversion of an interlaced video: bwdif (motion
+// adaptive, field by field from the frames around), one picture a frame, and only frames
+// the decoder says are interlaced (a soft-telecined film's progressive frames pass).
+const Deinterlace = "bwdif=mode=send_frame:parity=auto:deint=interlaced"
+
+func videoFilter(e Encoder, height int, hdr, tonemapx, interlaced bool) string {
 	var f []string
+	if interlaced {
+		// First, on the frames as decoded: scaled, the two fields would be blended.
+		f = append(f, Deinterlace)
+	}
 	if hdr && tonemapx {
 		f = append(f, ToneMap)
 	}

@@ -75,6 +75,7 @@ func (s *Server) transcodeStream(w http.ResponseWriter, r *http.Request) {
 			req.SrcHDR = st.NeedsToneMapping() // Dolby Vision alone too: green and purple otherwise
 			// The video's own rate, else the whole file's (Matroska rarely says the
 			// video's): what the conversion's rate is held under (transcode.Request).
+			req.SrcInterlaced = st.Interlaced()
 			req.SrcCodec, req.SrcBitDepth, req.SrcKbps = st.Codec, st.BitDepth, int(st.Bitrate/1000)
 			if req.SrcKbps <= 0 {
 				req.SrcKbps = int(src.Bitrate / 1000)
