@@ -38,7 +38,7 @@ type authWorld struct {
 	aliceProf  string // alice's default profile id
 	adminProf  string // the admin's default profile id
 	apiKey     string
-	mediaPaths []string // every path that serves src1's media
+	mediaPaths []string     // every path that serves src1's media
 	asked      atomic.Int64 // requests sent by do
 }
 

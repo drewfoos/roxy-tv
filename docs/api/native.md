@@ -318,8 +318,11 @@ and mostly recaps.
 - Rate limiting: the JSON API allows 20 requests/s sustained with a burst of 60 per
   client (IP + token), answering `429` with `Retry-After: 1` beyond that. Media bytes
   (`/v1/stream`, images, trickplay, attachments, subtitles, music covers, a song's
-  stream and its download) are exempt; an album's or a playlist's archive is one request
-  and is counted.
+  stream and its download) are exempt for callers that are signed in; an album's or a
+  playlist's archive is one request and is counted. An address whose requests keep
+  failing the sign-in (60 at once, then 20 a second) is answered `429` on the media routes
+  too, before anything is looked up. The address as a whole has three times a client's
+  burst and rate. Request headers past 64 KB are refused with `431`.
 - Placeholders the provider stops listing are removed on the next refresh.
 
 ## Details page
