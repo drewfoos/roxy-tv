@@ -4,6 +4,10 @@
 //	roxy scan [--force]   scan all configured libraries once and exit (--force: re-read
 //	                      every file, not only new and changed ones)
 //	roxy probe <file>     print the normalized probe result for one file
+//	roxy doctor [file]    look at a database's health and change nothing (doctor.go)
+//	roxy reset-password <account> [--stdin]
+//	                      give an account a new password and sign it out of every
+//	                      device, on the server's machine only (resetpassword.go)
 package main
 
 import (
@@ -69,6 +73,10 @@ func run(args []string) error {
 	// A look at a database's health (doctor.go): it needs no ffmpeg and starts no server.
 	if cmd == "doctor" {
 		return doctor(cfg.DBPath(), args[1:], os.Stdout)
+	}
+	// A forgotten password (resetpassword.go): no ffmpeg, no server, nothing on the network.
+	if cmd == "reset-password" {
+		return resetPassword(cfg.DBPath(), args[1:], os.Stdin, os.Stdout)
 	}
 
 	ff, err := ffmpeg.New(cfg.FFmpegPath, cfg.FFprobePath)

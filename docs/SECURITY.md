@@ -25,6 +25,25 @@ Ten wrong codes and a new one is made. Once the admin exists the code and its fi
 gone and setup is closed for good. `ROXY_ADMIN_PASSWORD` creates the admin at start
 instead, with no wizard and no code.
 
+## A forgotten password
+
+Nothing over the network resets a password without the old one: an admin can give
+another account a new one (Users), and that is all a request can do. For the only admin,
+or for anyone, there is a command on the server's own machine:
+
+    docker exec -it -u roxy roxy roxy reset-password <account>
+
+It prints a new password made for the account, and signs the account out of every
+device in the same change (a running server stops taking those devices within ten
+seconds). With `--stdin` it takes the first line of standard input as the password
+instead, and prints none (`docker exec -i -u roxy roxy roxy reset-password <account>
+--stdin`). A name it does not know is answered with the names there are. Being able to
+run it there is the proof of ownership, as reading the setup code is; `-u roxy` runs it as
+the server's own user, so nothing beside the database is made as another. Without Docker
+it is `roxy reset-password <account>` with the server's `ROXY_DATA_DIR`. A wait the
+server put on sign-ins from your address after wrong passwords (at most 15 minutes) still
+runs out as it would have.
+
 ## Sign-in and transport
 
 - Passwords are bcrypt hashes; sign-in is throttled per address and per name; every
