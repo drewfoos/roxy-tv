@@ -25,12 +25,16 @@ func (s *Store) ReplaceSource(ctx context.Context, src *model.MediaSource, _ str
 	defer tx.Rollback()
 
 	now := Now()
-	if _, err := execSQL(ctx, tx, `INSERT INTO media_sources (id, item_id, name, container, size, duration_ms, bitrate, version_label, is_primary, probed_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?)
+	// Which prober read it, and at which write (probe_version_at = probed_at): an older
+	// build reading the file again sets probed_at and leaves these (SourcesToProbeAgain).
+	if _, err := execSQL(ctx, tx, `INSERT INTO media_sources (id, item_id, name, container, size, duration_ms, bitrate, version_label, is_primary, probed_at,
+			probe_version, probe_version_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET item_id=excluded.item_id, name=excluded.name, container=excluded.container, size=excluded.size,
 		duration_ms=excluded.duration_ms, bitrate=excluded.bitrate, version_label=excluded.version_label, is_primary=excluded.is_primary,
-		probed_at=excluded.probed_at`,
-		src.ID, src.ItemID, nullStr(src.Name), nullStr(src.Container), src.Size, src.DurationMs, nullInt64(src.Bitrate), nullStr(src.VersionLabel), boolInt(src.IsPrimary), now); err != nil {
+		probed_at=excluded.probed_at, probe_version=excluded.probe_version, probe_version_at=excluded.probe_version_at`,
+		src.ID, src.ItemID, nullStr(src.Name), nullStr(src.Container), src.Size, src.DurationMs, nullInt64(src.Bitrate), nullStr(src.VersionLabel), boolInt(src.IsPrimary), now,
+		model.ProbeRevision, now); err != nil {
 		return err
 	}
 	// Raise the sidecar high-water mark past every sidecar number this ingest gives out
@@ -348,7 +352,9 @@ func (s *Store) RemapSubtitleChoices(ctx context.Context, guid string, moved map
 		return err
 	}
 	for _, c := range changes {
-		if _, err := execSQL(ctx, tx, `UPDATE user_item_data SET subtitle_stream_index = ? WHERE scope_id = ? AND item_guid = ?`, c.to, c.scope, guid); err != nil {
+		// (The key is the same track's: it is now made for the new number.)
+		if _, err := execSQL(ctx, tx, `UPDATE user_item_data SET subtitle_stream_index = ?,
+			subtitle_stream_key_for = CASE WHEN subtitle_stream_key_for IS NULL THEN NULL ELSE ? END WHERE scope_id = ? AND item_guid = ?`, c.to, c.to, c.scope, guid); err != nil {
 			return err
 		}
 	}
@@ -605,4 +611,38 @@ func sameFiles(ctx context.Context, tx *sql.Tx, src *model.MediaSource) (bool, e
 		return false, err
 	}
 	return same && n == len(src.Parts), nil
+}
+
+// ProbeAgain is a file the library read with an older prober than this build's.
+type ProbeAgain struct {
+	SourceID  string
+	Path      string
+	LibraryID int64
+}
+
+// toProbeAgain is the condition on media_sources ms of a source read by an older
+// prober: before the revision of this build, or by an older build since (it set
+// probed_at and left probe_version_at as it was).
+const toProbeAgain SQL = `(ms.probe_version < ? OR ms.probe_version_at IS NOT ms.probed_at)`
+
+// SourcesToProbeAgain is the next at most limit files, after the source after (by id),
+// that were read by an older prober than this build's and are one file each.
+func (s *Store) SourcesToProbeAgain(ctx context.Context, after string, limit int) ([]ProbeAgain, error) {
+	return all(ctx, s.db, func(r row) (ProbeAgain, error) {
+		var p ProbeAgain
+		err := r.Scan(&p.SourceID, &p.Path, &p.LibraryID)
+		return p, err
+	}, `SELECT ms.id, mp.path, i.library_id FROM media_sources ms
+		JOIN media_parts mp ON mp.source_id = ms.id
+		JOIN items i ON i.id = ms.item_id
+		WHERE `+toProbeAgain+` AND ms.id > ?
+			AND (SELECT COUNT(*) FROM media_parts p2 WHERE p2.source_id = ms.id) = 1
+		ORDER BY ms.id LIMIT ?`, model.ProbeRevision, after, limit)
+}
+
+// CountSourcesToProbeAgain is how many files were read by an older prober than this
+// build's.
+func (s *Store) CountSourcesToProbeAgain(ctx context.Context) (int, error) {
+	n, _, err := one(ctx, s.db, value[int], `SELECT COUNT(*) FROM media_sources ms WHERE `+toProbeAgain, model.ProbeRevision)
+	return n, err
 }

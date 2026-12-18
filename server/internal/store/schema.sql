@@ -210,7 +210,7 @@ CREATE TABLE media_sources (
     is_primary    INTEGER NOT NULL DEFAULT 1,
     probed_at     TEXT,
     probe_json    TEXT
-, sidecar_next_index INTEGER NOT NULL DEFAULT 0);
+, sidecar_next_index INTEGER NOT NULL DEFAULT 0, probe_version INTEGER NOT NULL DEFAULT 0, probe_version_at TEXT);
 CREATE INDEX media_sources_item ON media_sources(item_id);
 
 -- media_streams
@@ -645,7 +645,7 @@ CREATE TABLE "user_item_data" (
     is_favorite           INTEGER NOT NULL DEFAULT 0,
     last_played_at        TEXT,
     audio_stream_index    INTEGER,
-    subtitle_stream_index INTEGER, marked_at TEXT, audio_stream_key TEXT, subtitle_stream_key TEXT, continue_hidden_at TEXT,
+    subtitle_stream_index INTEGER, marked_at TEXT, audio_stream_key TEXT, subtitle_stream_key TEXT, continue_hidden_at TEXT, audio_stream_key_for INTEGER, subtitle_stream_key_for INTEGER,
     PRIMARY KEY (scope_id, item_guid)
 );
 CREATE INDEX user_item_data_guid ON user_item_data(item_guid);

@@ -151,8 +151,8 @@ func (s *Store) setProgress(ctx context.Context, userID, guid, sourceID string, 
 	}
 	a, b := intPtrNull(audio), intPtrNull(sub)
 	res, err := execSQL(ctx, s.db, `INSERT INTO user_item_data (scope_id, item_guid, position_ms, last_played_at, audio_stream_index, subtitle_stream_index,
-			audio_stream_key, subtitle_stream_key)
-		VALUES (?, ?, ?, ?, ?, ?, `+chosenAudio+`, `+chosenSubtitle+`)
+			audio_stream_key, subtitle_stream_key, audio_stream_key_for, subtitle_stream_key_for)
+		VALUES (?, ?, ?, ?, ?, ?, `+chosenAudio+`, `+chosenSubtitle+`, ?, ?)
 		ON CONFLICT(scope_id, item_guid) DO UPDATE SET
 			position_ms = CASE WHEN user_item_data.played = 1 AND excluded.position_ms < ? THEN user_item_data.position_ms
 				WHEN excluded.position_ms < ? THEN 0 ELSE excluded.position_ms END,
@@ -162,8 +162,10 @@ func (s *Store) setProgress(ctx context.Context, userID, guid, sourceID string, 
 			audio_stream_index = COALESCE(excluded.audio_stream_index, user_item_data.audio_stream_index),
 			subtitle_stream_index = COALESCE(excluded.subtitle_stream_index, user_item_data.subtitle_stream_index),
 			audio_stream_key = CASE WHEN excluded.audio_stream_index IS NULL THEN user_item_data.audio_stream_key ELSE excluded.audio_stream_key END,
-			subtitle_stream_key = CASE WHEN excluded.subtitle_stream_index IS NULL THEN user_item_data.subtitle_stream_key ELSE excluded.subtitle_stream_key END`+unlessNewer,
-		userID, guid, newPos, newStamp, a, b, a, a, guid, sourceID, b, b, guid, sourceID,
+			subtitle_stream_key = CASE WHEN excluded.subtitle_stream_index IS NULL THEN user_item_data.subtitle_stream_key ELSE excluded.subtitle_stream_key END,
+			audio_stream_key_for = CASE WHEN excluded.audio_stream_index IS NULL THEN user_item_data.audio_stream_key_for ELSE excluded.audio_stream_key_for END,
+			subtitle_stream_key_for = CASE WHEN excluded.subtitle_stream_index IS NULL THEN user_item_data.subtitle_stream_key_for ELSE excluded.subtitle_stream_key_for END`+unlessNewer,
+		userID, guid, newPos, newStamp, a, b, a, a, guid, sourceID, b, b, guid, sourceID, a, b,
 		minMs, unwatchedMin, minMs, minMs, minMs, asOf, asOf, asOf)
 	return applied(res, err)
 }
@@ -178,6 +180,13 @@ func (s *Store) setProgress(ctx context.Context, userID, guid, sourceID string, 
 // is better than another language. A choice saved with no key (none is made now) is read
 // as it is. Subtitles off (-1) is no track and stays as it is. Jellyfin checks only that a
 // stream of that number exists.
+//
+// The number a key was taken from is kept beside it (audio_stream_key_for,
+// subtitle_stream_key_for: migration 0069). A build from before keys saved the number
+// alone and left the key as it was, so after a rollback the key named the track chosen
+// before and undid the choice made under the older build. A key made for another number
+// than the one saved, whose track is not at that number, is the older build's leftover:
+// the number is read as it is.
 const trackKey SQL = `COALESCE(st.language, '') || char(31) || COALESCE(st.title, '')`
 
 // chosenIn ends chosenAudio and chosenSubtitle: the stream of that number in the version
@@ -211,12 +220,14 @@ const (
 		ELSE COALESCE(
 			(SELECT st.stream_index FROM media_streams st WHERE st.source_id = ` + primaryNow + ` AND st.stream_index = user_item_data.audio_stream_index
 				AND st.type = 'audio' AND ` + trackKey + ` = user_item_data.audio_stream_key),
+			CASE WHEN audio_stream_key_for <> audio_stream_index THEN audio_stream_index END,
 			(SELECT MIN(st.stream_index) FROM media_streams st WHERE st.source_id = ` + primaryNow + ` AND st.type = 'audio'
 				AND ` + trackKey + ` = user_item_data.audio_stream_key)) END`
 	savedSubtitle = `CASE WHEN subtitle_stream_index IS NULL OR subtitle_stream_index < 0 OR subtitle_stream_key IS NULL THEN subtitle_stream_index
 		ELSE COALESCE(
 			(SELECT st.stream_index FROM media_streams st WHERE st.source_id = ` + primaryNow + ` AND st.stream_index = user_item_data.subtitle_stream_index
 				AND st.type = 'subtitle' AND ` + trackKey + ` = user_item_data.subtitle_stream_key),
+			CASE WHEN subtitle_stream_key_for <> subtitle_stream_index THEN subtitle_stream_index END,
 			(SELECT MIN(st.stream_index) FROM media_streams st WHERE st.source_id = ` + primaryNow + ` AND st.type = 'subtitle'
 				AND ` + trackKey + ` = user_item_data.subtitle_stream_key)) END`
 )
