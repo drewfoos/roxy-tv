@@ -28,6 +28,14 @@ func TestParseSidecarTags(t *testing.T) {
 		{".ja.Signs & Songs", "jpn", "Signs & Songs", false, false, false},
 		{".Signs & Songs", "", "Signs & Songs", false, false, false},
 		{".cc", "", "", false, true, false},
+		// "hi" is Hindi alone, the hearing-impaired flag beside another language.
+		{".hi", "hin", "", false, false, false},
+		{".hi.forced", "hin", "", true, false, false},
+		{".Signs.hi", "hin", "Signs", false, false, false},
+		{".hi.en", "eng", "", false, true, false},
+		{".pt-BR.hi", "por", "pt-BR", false, true, false},
+		{".Hindi.hi", "hin", "", false, true, false},
+		{".hi.sdh", "hin", "", false, true, false},
 		{"", "", "", false, false, false},
 	}
 	for _, c := range cases {

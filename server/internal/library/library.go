@@ -1882,9 +1882,14 @@ type sidecarTags struct {
 // name, a regional tag, which is also kept in the title), and everything else is the
 // title, in its original order. The language used to have to be the first tag and a
 // bare 2-3 letter code, so "Show.English.ass" or "Show.forced.en.srt" lost it.
+//
+// "hi" is Hindi's code as well as "hearing impaired": with no other language beside it
+// ("Film.hi.srt") it is Hindi, and with one ("Film.en.hi.srt", Bazarr's) it is the flag.
+// It was always the flag, and a Hindi sidecar had no language.
 func parseSidecarTags(tokens []string) sidecarTags {
 	var t sidecarTags
 	var title []string
+	hindi := false // the language is a "hi" that may yet turn out to be the flag
 	for i := len(tokens) - 1; i >= 0; i-- {
 		raw := strings.TrimSpace(tokens[i])
 		tok := strings.Trim(raw, "[]() ")
@@ -1894,11 +1899,18 @@ func parseSidecarTags(tokens []string) sidecarTags {
 			t.isDefault = true
 		case lt == "forced" || lt == "foreign":
 			t.forced = true
+		case lt == "hi" && t.language == "":
+			if code, _, ok := subtitleLanguage(tok); ok {
+				t.language, hindi = code, true
+			}
 		case lt == "sdh" || lt == "cc" || lt == "hi" || lt == "hearing impaired":
 			t.hi = true
 		default:
-			if t.language == "" {
+			if t.language == "" || hindi {
 				if code, region, ok := subtitleLanguage(tok); ok {
+					if hindi { // another language: the "hi" was the flag
+						t.hi, hindi = true, false
+					}
 					t.language = code
 					if region != "" {
 						title = append([]string{region}, title...)
