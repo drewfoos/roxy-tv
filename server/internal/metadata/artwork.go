@@ -79,7 +79,7 @@ func (t *TMDB) Candidates(ctx context.Context, isMovie bool, tmdbID int, typ str
 	case "hero":
 		// The Home banner: posters without a title on them.
 		for _, im := range list.Posters {
-			if im.Lang == "" {
+			if Textless(im.Lang) {
 				src = append(src, im)
 			}
 		}
@@ -94,6 +94,9 @@ func (t *TMDB) Candidates(ctx context.Context, isMovie bool, tmdbID int, typ str
 	for _, im := range src {
 		if typ == "logo" && strings.HasSuffix(strings.ToLower(im.FilePath), ".svg") {
 			continue
+		}
+		if Textless(im.Lang) {
+			im.Lang = "" // one way of saying "no words on it", as fanart.tv's "00" is
 		}
 		out = append(out, Candidate{
 			Source: "tmdb", URL: t.image("original", im.FilePath), Preview: t.image(preview, im.FilePath),

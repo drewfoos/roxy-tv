@@ -960,9 +960,10 @@ type tmdbArt struct {
 }
 
 // pickArt returns the first (most voted) image in lang, skipping SVGs the app can't draw.
+// lang "" is a picture with no words on it, which TMDB also marks "xx".
 func pickArt(list []tmdbArt, lang string) string {
 	for _, a := range list {
-		if a.Lang == lang && !strings.HasSuffix(strings.ToLower(a.FilePath), ".svg") {
+		if (a.Lang == lang || lang == "" && metadata.Textless(a.Lang)) && !strings.HasSuffix(strings.ToLower(a.FilePath), ".svg") {
 			return a.FilePath
 		}
 	}
