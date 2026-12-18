@@ -454,6 +454,11 @@ func (d *Detector) retryLost() {
 	}()
 }
 
+// hwMaxSide: no picture with more lines or columns than this is asked of a hardware
+// encoder (an 8K file kept at its size): it is beyond the H.264 encoders of GPUs, and went
+// to the CPU only after the GPU failed (which cost the GPU a test too).
+const hwMaxSide = 4096
+
 // hwHeadroom: a hardware encoder is used for a conversion it can make at least this many
 // times faster than the video plays; a seek, a second viewer or a busy scene need the rest.
 const hwHeadroom = 1.5
@@ -477,6 +482,9 @@ func (d *Detector) EncoderFor(r Request) Encoder {
 	hw, sw := d.hwRate, d.swRate
 	d.mu.Unlock()
 	w, h := OutputSize(r.SrcWidth, r.SrcHeight, r.MaxHeight)
+	if w > hwMaxSide || h > hwMaxSide {
+		return Software
+	}
 	if hw <= 0 || sw <= 0 || w <= 0 || h <= 0 {
 		return e
 	}
@@ -962,6 +970,10 @@ func videoCodec(e Encoder, kbps int, vaapiVBR bool) []string {
 	case NVENC:
 		return append([]string{"-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-profile:v", "high"}, rate...)
 	case QSV:
+		if kbps < 1000 { // Quick Sync's H.264 encoder refuses less
+			br, buf = "1000k", "2000k"
+			rate = []string{"-b:v", br, "-maxrate", br, "-bufsize", buf}
+		}
 		return append([]string{"-c:v", "h264_qsv", "-preset", "veryfast", "-profile:v", "high"}, rate...)
 	case VAAPI:
 		// No A/53 captions: ffmpeg's VAAPI encoder writes those the decoder found in the
