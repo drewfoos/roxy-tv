@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/roxy-media/roxy/server/internal/room"
 )
 
 // The text subtitle tracks of a file are extracted on import in one read of it. One run a
@@ -61,5 +63,34 @@ func TestTextTracksOfAFileAreExtractedInOneRead(t *testing.T) {
 		if got[n+1] != lang {
 			t.Errorf("track %d: detected %q, want %q", n+1, got[n+1], lang)
 		}
+	}
+}
+
+// An import's extraction is the server's own work: held to the whole floor of free room
+// (room.Floor), not to the small one a player's request is held to.
+func TestAnImportsSubtitlesAreHeldToTheWholeFloor(t *testing.T) {
+	ctx := context.Background()
+	l, _, lib, root, _ := fakeProbeLib(t)
+	oldFloor, oldWaited := room.Floor, room.WaitedFloor
+	t.Cleanup(func() { room.Floor, room.WaitedFloor = oldFloor, oldWaited })
+	room.Floor, room.WaitedFloor = 1<<62, 1
+	film := filepath.Join(root, "Tracks (2001)", "Tracks (2001).mkv")
+	if err := os.MkdirAll(filepath.Dir(film), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(film, []byte("\x1a\x45\xdf\xa3 tracks"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(film+".s1", []byte("1\n00:00:01,000 --> 00:00:01,900\nWhere are you going tonight?\n\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeProbe(t, film, fakeStream{"video", "h264", ""}, fakeStream{"subtitle", "subrip", ""})
+	runs := filepath.Join(filepath.Dir(l.ff.FFmpeg), "ffmpeg-runs")
+	os.Remove(runs)
+	if err := l.AddFile(ctx, lib, film); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(runs); strings.Contains(string(b), "run") {
+		t.Errorf("an import extracted subtitles below the floor: %q", b)
 	}
 }

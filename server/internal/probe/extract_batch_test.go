@@ -184,10 +184,10 @@ func TestABatchKeepsTheGuards(t *testing.T) {
 	tracks := []TextTrack{{2, "ass", filepath.Join(dir, "2.ass")}, {3, "ass", filepath.Join(dir, "3.ass")}}
 	ff := batchFFmpeg(t, runs, "", "")
 
-	old := room.Floor
-	room.Floor = 1 << 62
+	old, oldWaited := room.Floor, room.WaitedFloor
+	room.Floor, room.WaitedFloor = 1<<62, 1<<62 // full for a player too
 	errs := EnsureTextSubtitles(context.Background(), ff, "/media/x.mkv", tracks)
-	room.Floor = old
+	room.Floor, room.WaitedFloor = old, oldWaited
 	if !errors.Is(errs[0], room.ErrFull) || !errors.Is(errs[1], room.ErrFull) {
 		t.Errorf("on a full disk: %v", errs)
 	}
