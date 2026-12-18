@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -108,6 +109,8 @@ func parseProbe(out []byte, path string) (*FileInfo, error) {
 	}
 	put(raw.Format.Tags)
 	audio := false
+	pictureBest := 0
+	streamRate := 0
 	for _, s := range raw.Streams {
 		switch s.CodecType {
 		case "audio":
@@ -124,15 +127,20 @@ func parseProbe(out []byte, path string) (*FileInfo, error) {
 			} else if s.BitsPerSample > 0 {
 				info.BitDepth = s.BitsPerSample
 			}
-			if n, err := strconv.Atoi(s.BitRate); err == nil {
-				info.Bitrate = n
+			if n, err := strconv.Atoi(s.BitRate); err == nil && n > 0 {
+				streamRate = n
 			}
 			if d, err := strconv.ParseFloat(s.Duration, 64); err == nil && d > 0 {
 				info.DurationMs = int64(d * 1000)
 			}
 		case "video":
-			if info.PictureStream < 0 && s.Disposition["attached_pic"] == 1 {
-				info.PictureStream = s.Index
+			// The front cover among the pictures a file carries: a rip may hold the back
+			// cover, the disc and the booklet's pages as well, in any order. ffprobe gives
+			// each picture's kind ("Cover (front)") as its comment.
+			if s.Disposition["attached_pic"] == 1 {
+				if rank := pictureRank(s.Tags); info.PictureStream < 0 || rank > pictureBest {
+					info.PictureStream, pictureBest = s.Index, rank
+				}
 			}
 		}
 	}
@@ -142,10 +150,7 @@ func parseProbe(out []byte, path string) (*FileInfo, error) {
 	if d, err := strconv.ParseFloat(raw.Format.Duration, 64); err == nil && d > 0 {
 		info.DurationMs = int64(d * 1000)
 	}
-	// The file's overall rate is the honest one (a lossless stream reports none of its own).
-	if n, err := strconv.Atoi(raw.Format.BitRate); err == nil && n > 0 {
-		info.Bitrate = n
-	}
+	info.Bitrate = songRate(streamRate, raw.Format.BitRate)
 
 	tag := func(names ...string) string {
 		for _, n := range names {
@@ -262,26 +267,75 @@ func genresOf(s string) []string {
 	return out
 }
 
+// songRate is a song's bitrate in bits a second: its audio stream's own, or the file's
+// (its size over its length) where the stream says none (FLAC, ALAC). The file's counts
+// everything else it holds as well: a cover picture of a few hundred kilobytes put a
+// 320 kbit/s MP3 at 367, above what an MP3 can be, and one in five MP3s of the library
+// more than a tenth above its own rate (the web then converted songs that needed no
+// converting). Where both are known the lower is taken: what else the file holds only
+// ever adds to the file's, and an MP3 with no header of its own length (its rate read
+// from its first frame) has its length worked out from that same rate, so the file's is
+// no truer there.
+func songRate(stream int, file string) int {
+	whole, err := strconv.Atoi(file)
+	if err != nil || whole <= 0 {
+		return stream
+	}
+	if stream > 0 && stream < whole {
+		return stream
+	}
+	return whole
+}
+
+// pictureRank is how good a cover a picture in a file is, by its kind as ffprobe gives it
+// (the ID3 or FLAC picture type, "Cover (front)", as the stream's comment): the front
+// cover, then any other kind named a cover, then the rest.
+func pictureRank(tags map[string]string) int {
+	var comment string
+	for k, v := range tags {
+		if strings.EqualFold(k, "comment") {
+			comment = strings.ToLower(v)
+		}
+	}
+	switch {
+	case strings.Contains(comment, "front"):
+		return 2
+	case strings.Contains(comment, "cover"):
+		return 1
+	}
+	return 0
+}
+
+// maxGain is the largest ReplayGain value kept, either way: real ones are within ±20 dB.
+const maxGain = 60
+
 // decibels reads a ReplayGain value ("-7.25 dB"). An R128 tag holds the gain in 1/256 dB
-// against a reference 5 dB lower, which is brought to the ReplayGain scale.
+// against a reference 5 dB lower, which is brought to the ReplayGain scale. A value that
+// is no number ("inf", "nan": ParseFloat takes both) or none a song could have is not
+// kept: an infinite gain was stored as it was and then could not be written as JSON, so
+// every list, album and search holding the song answered with an error.
 func decibels(s string, r128 bool) *float64 {
 	s = strings.TrimSpace(strings.TrimSuffix(strings.ToLower(strings.TrimSpace(s)), "db"))
 	if s == "" {
 		return nil
 	}
 	v, err := strconv.ParseFloat(s, 64)
-	if err != nil {
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
 		return nil
 	}
 	if r128 {
 		v = v/256 + 5
 	}
+	if math.Abs(v) > maxGain {
+		return nil
+	}
 	return &v
 }
 
+// number reads a ReplayGain peak: a finite amount, not below nothing (see decibels).
 func number(s string) *float64 {
 	v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
-	if err != nil {
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
 		return nil
 	}
 	return &v
