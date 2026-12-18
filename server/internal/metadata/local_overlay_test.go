@@ -119,6 +119,36 @@ func TestNFOMultiEpisode(t *testing.T) {
 	}
 }
 
+// An .nfo comes with whatever a download carries. One that says an episode runs to episode
+// two billion was believed: the season's refresh then counted every number up to it into a
+// map (gigabytes) and a multi-episode title made room for as many: one file put the server
+// out of memory. Episode numbers past what any file name can say (9999) are not taken.
+func TestNFONumbersPastAnyEpisodeAreNotTaken(t *testing.T) {
+	f := newFixture(t, false)
+	show := filepath.Join(f.lib.Root, "Show")
+	if err := os.MkdirAll(show, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.nfoEpisode(show, "Show - S01E03.mkv", "b", 1, 3)
+	writeFile(t, filepath.Join(show, "Show - S01E03.nfo"), `<episodedetails><title>Three</title><season>1</season><episode>3</episode><episodenumberend>2000000000</episodenumberend></episodedetails>`)
+	f.nfoEpisode(show, "Show - S01E04.mkv", "c", 1, 4)
+	writeFile(t, filepath.Join(show, "Show - S01E04.nfo"), `<episodedetails><title>Four</title><season>1</season><episode>1999999999</episode></episodedetails>`)
+	f.nfoEpisode(show, "Show - S01E05.mkv", "d", 1, 5)
+	writeFile(t, filepath.Join(show, "Show - S01E05.nfo"), `<episodedetails><title>Five</title><season>1000000</season><episode>5</episode></episodedetails>`)
+	if err := f.run(false); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := f.st.GetItem(f.ctx, "b"); b.IndexAiredEnd != nil && *b.IndexAiredEnd > 9999 {
+		t.Errorf("an episode was taken to run to episode %d", *b.IndexAiredEnd)
+	}
+	if c, _ := f.st.GetItem(f.ctx, "c"); c.IndexAired != nil && *c.IndexAired > 9999 {
+		t.Errorf("an episode was taken to be episode %d", *c.IndexAired)
+	}
+	if d, _ := f.st.GetItem(f.ctx, "d"); d.SeasonAired != nil && *d.SeasonAired > 999 {
+		t.Errorf("an episode was put in season %d", *d.SeasonAired)
+	}
+}
+
 // <lockdata>true</lockdata>: the .nfo is the metadata even though it names an id; no
 // provider is asked.
 func TestNFOLockData(t *testing.T) {

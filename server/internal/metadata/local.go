@@ -85,6 +85,21 @@ const maxNFO = 4 << 20
 // the media folders, nor a pipe in its place, nor one larger than maxNFO (each was read with
 // os.ReadFile: a pipe held the metadata pass for good, and a file of gigabytes filled the
 // memory).
+// The numbers an .nfo gives are no larger than a file name can give (a season of three
+// digits, an episode of four): an .nfo comes with whatever a download carries, and one
+// that said an episode ran to episode two billion was believed, and put the server out of
+// memory (a season's refresh counted every number up to it).
+const (
+	nfoMaxSeason  = 999
+	nfoMaxEpisode = 9999
+)
+
+// nfoNumber reads a whole number from 0 to most.
+func nfoNumber(v string, most int) (int, bool) {
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	return n, err == nil && n >= 0 && n <= most
+}
+
 func readNFOFile(path string) ([]byte, error) {
 	b, err := safefs.ReadBeside(path, maxNFO)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -146,21 +161,21 @@ func decodeNFO(b []byte) ([]*nfoDoc, error) {
 // (an episode of 4096, Kodi's "after the season", or none means after the season).
 // All nil when the .nfo places it nowhere.
 func (d *nfoDoc) placement() (beforeSeason, beforeEp, afterSeason *int) {
-	num := func(v string) *int {
-		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n > 0 {
+	num := func(v string, most int) *int {
+		if n, ok := nfoNumber(v, most); ok && n > 0 {
 			return &n
 		}
 		return nil
 	}
-	beforeSeason, beforeEp, afterSeason = num(d.AirsBeforeSeason), num(d.AirsBeforeEpisode), num(d.AirsAfterSeason)
+	beforeSeason, beforeEp, afterSeason = num(d.AirsBeforeSeason, nfoMaxSeason), num(d.AirsBeforeEpisode, nfoMaxEpisode), num(d.AirsAfterSeason, nfoMaxSeason)
 	if beforeSeason != nil {
 		return beforeSeason, beforeEp, nil // airsbefore wins: it is the more precise place
 	}
 	if afterSeason != nil {
 		return nil, nil, afterSeason
 	}
-	if ds := num(d.DisplaySeason); ds != nil {
-		if de := num(d.DisplayEpisode); de != nil && *de < 4096 {
+	if ds := num(d.DisplaySeason, nfoMaxSeason); ds != nil {
+		if de := num(d.DisplayEpisode, nfoMaxEpisode); de != nil && *de < 4096 {
 			return ds, de, nil
 		}
 		return nil, nil, ds
@@ -217,7 +232,7 @@ func (d *nfoDoc) meta() store.ItemMetadata {
 	if r, err := strconv.ParseFloat(strings.TrimSpace(d.Rating), 64); err == nil && r > 0 && r <= 10 {
 		m.CommunityRating = r
 	}
-	y, _ := strconv.Atoi(strings.TrimSpace(d.Year))
+	y, _ := nfoNumber(d.Year, 9999)
 	if y == 0 {
 		y = dateYear(m.Premiered)
 	}
@@ -413,9 +428,9 @@ func (s *Service) localRest(ctx context.Context, it *model.Item, loc *local) (in
 	}
 	if loc.nfo != nil {
 		for _, ns := range loc.nfo.NamedSeasons {
-			num, err := strconv.Atoi(strings.TrimSpace(ns.Number))
+			num, ok := nfoNumber(ns.Number, nfoMaxSeason)
 			title := strings.TrimSpace(ns.Value)
-			if err != nil || num < 0 || title == "" {
+			if !ok || title == "" {
 				continue
 			}
 			if se := s.seasonByNumber(ctx, it, num, ""); se != nil && se.Title != title {
@@ -439,17 +454,17 @@ func (s *Service) localRest(ctx context.Context, it *model.Item, loc *local) (in
 		var seasonNum *int  // the .nfo's <season>
 		if len(docs) > 0 {
 			ep := docs[0]
-			if v, err := strconv.Atoi(strings.TrimSpace(ep.Episode)); err == nil && v > 0 {
+			if v, ok := nfoNumber(ep.Episode, nfoMaxEpisode); ok && v > 0 {
 				index = &v
 			}
-			if v, err := strconv.Atoi(strings.TrimSpace(ep.Season)); err == nil && v >= 0 {
+			if v, ok := nfoNumber(ep.Season, nfoMaxSeason); ok {
 				seasonNum = &v
 			}
 			last := strings.TrimSpace(ep.EpisodeNumberEnd)
 			if len(docs) > 1 {
 				last = strings.TrimSpace(docs[len(docs)-1].Episode)
 			}
-			if v, err := strconv.Atoi(last); err == nil && index != nil && v > *index {
+			if v, ok := nfoNumber(last, nfoMaxEpisode); ok && index != nil && v > *index {
 				end = &v
 			}
 			em := ep.meta()
@@ -611,8 +626,8 @@ func (s *Service) localSeason(ctx context.Context, series *model.Item, dir strin
 	if err != nil || doc == nil {
 		return nil
 	}
-	num, err := strconv.Atoi(strings.TrimSpace(doc.SeasonNumber))
-	if err != nil || num < 0 {
+	num, ok := nfoNumber(doc.SeasonNumber, nfoMaxSeason)
+	if !ok {
 		return nil
 	}
 	title := strings.TrimSpace(doc.Title)
