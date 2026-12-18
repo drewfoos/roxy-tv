@@ -945,9 +945,9 @@ func videoFilter(e Encoder, height int, hdr, tonemapx, interlaced bool) string {
 
 // x264CRF is the quality x264 encodes at under a quality's bitrate. Measured on 40 s of
 // three episodes at 1080p / 8 Mb/s (x264 veryfast): anime came out at 1.7-2.0 Mb/s with
-// an SSIM 0.003-0.005 below the 7.4 Mb/s an average of 8 Mb/s gave; a grainy Blu-ray
-// film at 5.2 Mb/s with the same SSIM. 23 (x264's default) halved those again at a
-// visibly softer picture (SSIM 0.009 below); 18 gave 2.3-2.9 Mb/s for 0.002 more.
+// an SSIM 0.004-0.005 below the 7.4 Mb/s an average of 8 Mb/s gave; a grainy Blu-ray
+// film at 5.2 Mb/s with the same SSIM. 23 (x264's default) gave anime 57-59% of that at
+// an SSIM 0.005-0.009 below the 7.4 Mb/s; 18 gave 2.3-2.9 Mb/s for 0.001-0.002 more.
 const x264CRF = "20"
 
 // codec is videoCodec with what the encoder's test found out about this machine.

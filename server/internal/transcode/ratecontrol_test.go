@@ -10,8 +10,8 @@ import (
 // A quality's bitrate is a ceiling, not a target. x264 was given -b:v, an average to
 // reach, so a flat anime episode at "1080p" went out at the full 8 Mb/s anyway. It now
 // encodes at a constant quality under the rate as a ceiling (VBV). Measured on 40 s of
-// three episodes at 1080p / 8 Mb/s: anime 7.3-7.4 Mb/s -> 1.7-2.0 Mb/s (SSIM 0.003-0.005
-// lower), a grainy Blu-ray film 7.8 -> 5.2 Mb/s (SSIM the same), each 10-25% faster.
+// three episodes at 1080p / 8 Mb/s: anime 7.3-7.4 Mb/s -> 1.7-2.0 Mb/s (SSIM 0.004-0.005
+// lower), a grainy Blu-ray film 7.8 -> 5.2 Mb/s (SSIM the same), each 7-16% faster.
 func TestX264EncodesAtAQualityUnderTheRate(t *testing.T) {
 	d := NewDetector("ffmpeg", string(Software), "")
 	args := strings.Join(d.Args(Request{Path: "/m/a.mkv", MaxHeight: 1080, BitrateK: 8000, SrcWidth: 1920, SrcHeight: 1080}), " ")
