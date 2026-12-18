@@ -354,7 +354,11 @@ func serveHTTP(ctx context.Context, ln net.Listener, h http.Handler) error {
 		// WriteTimeout: streams legitimately run for hours.
 		ReadTimeout: 2 * time.Minute,
 		IdleTimeout: 2 * time.Minute,
-		BaseContext: func(net.Listener) context.Context { return ctx },
+		// A request's line and headers (Go's own default is 1 MB): every client of Roxy's
+		// sends a few hundred bytes, a browser its cookies for the whole host. A header
+		// past this is answered 431 before anything reads it.
+		MaxHeaderBytes: maxHeaderBytes,
+		BaseContext:    func(net.Listener) context.Context { return ctx },
 	}
 	// Serve returns the moment Shutdown is called, not when it is done: without waiting
 	// here the caller closed the database under requests that were still finishing.
@@ -373,6 +377,9 @@ func serveHTTP(ctx context.Context, ln net.Listener, h http.Handler) error {
 	<-stopped
 	return nil
 }
+
+// maxHeaderBytes is the most a request's line and headers may hold.
+const maxHeaderBytes = 64 << 10
 
 // shutdownGrace is how long requests in flight get to finish once the server is told to stop.
 var shutdownGrace = 5 * time.Second
