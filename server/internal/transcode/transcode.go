@@ -17,6 +17,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -362,6 +364,14 @@ type Detector struct {
 	lostAt    time.Time
 	retrying  bool
 	rechecked time.Time // the last test run on the word of a failed conversion
+	// Hardware encoders asked for (Auto's candidates, or the one named) of which none
+	// passed its test when the choice was made: the server runs on the CPU, and they are
+	// tried again every lostRetry as a lost one is (a GPU whose driver was not loaded yet
+	// at start, a container started before its device). missingGen counts such lists, so a
+	// test of one since replaced is dropped.
+	missing    []Encoder
+	missingAt  time.Time
+	missingGen int
 
 	// Hardware encoders that work outside the fence around ffmpeg and not inside it (see
 	// test). A lock of its own: test runs with and without mu held.
@@ -428,9 +438,14 @@ func (d *Detector) Failed(e Encoder) Encoder {
 }
 
 // retryLost runs with mu held: once lostRetry has passed, the encoder that stopped working
-// is tested again in the background, and chosen again when it passes.
+// is tested again in the background, and chosen again when it passes; so are the ones
+// that did not work when the choice was made (retryMissing).
 func (d *Detector) retryLost() {
-	if d.lost == "" || d.retrying || time.Since(d.lostAt) < lostRetry {
+	if d.lost == "" {
+		d.retryMissing()
+		return
+	}
+	if d.retrying || time.Since(d.lostAt) < lostRetry {
 		return
 	}
 	d.retrying = true
@@ -452,6 +467,77 @@ func (d *Detector) retryLost() {
 		d.lost = ""
 		d.decide()
 	}()
+}
+
+// retryMissing runs with mu held: once lostRetry has passed since the hardware encoders
+// asked for were last found not to work, they are tested again in the background, in
+// their order, and the first that passes is chosen. One whose device is not there is
+// not tested (nothing to find: a machine with no GPU runs no tests for nothing), nor one
+// the fence keeps out (it says so loudly at every test; see BlockedByFence). A GPU that
+// failed its test at start was never tried again: the server ran on the CPU until it
+// was restarted by hand.
+func (d *Detector) retryMissing() {
+	if len(d.missing) == 0 || d.retrying || time.Since(d.missingAt) < lostRetry {
+		return
+	}
+	d.retrying = true
+	list, gen := append([]Encoder(nil), d.missing...), d.missingGen
+	go func() {
+		found := Encoder("")
+		for _, e := range list {
+			if !d.deviceThere(e) || d.fenceBlocked(e) {
+				continue
+			}
+			if d.test(e) {
+				found = e
+				break
+			}
+		}
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		d.retrying = false
+		if gen != d.missingGen {
+			return // the choice was made again meanwhile
+		}
+		if found == "" {
+			d.missingAt = time.Now()
+			return
+		}
+		slog.Info("transcode: a hardware encoder that did not work before works now", "encoder", found)
+		d.tested[found] = true // (the others keep their answers: the choice runs no test under the lock)
+		d.decide()
+	}()
+}
+
+// deviceThere says whether the device a hardware encoder is driven through exists, where
+// that can be known (Linux): NVIDIA's for NVENC, the VAAPI device named for VAAPI, a
+// render node for the others. Elsewhere it is always taken to be there.
+func (d *Detector) deviceThere(e Encoder) bool {
+	if runtime.GOOS != "linux" {
+		return true
+	}
+	some := func(pattern string) bool {
+		found, _ := filepath.Glob(pattern)
+		return len(found) > 0
+	}
+	switch e {
+	case NVENC:
+		return some("/dev/nvidia*")
+	case VAAPI:
+		_, err := os.Stat(d.device)
+		return err == nil
+	default:
+		return some(renderNodes)
+	}
+}
+
+// renderNodes are the GPUs' render nodes (a variable for tests).
+var renderNodes = "/dev/dri/renderD*"
+
+func (d *Detector) fenceBlocked(e Encoder) bool {
+	d.fenceMu.Lock()
+	defer d.fenceMu.Unlock()
+	return d.fenceBlocks[e]
 }
 
 // hwMaxSide: no picture with more lines or columns than this is asked of a hardware
@@ -639,12 +725,21 @@ func (d *Detector) decide() {
 		order = []Encoder{Encoder(d.want)}
 	}
 	d.chosen = Software
+	var failed []Encoder
 	for _, e := range order {
 		if d.works(e) {
 			d.chosen = e
 			break
 		}
+		failed = append(failed, e)
 		slog.Info("transcode: encoder unavailable", "encoder", e)
+	}
+	// None of the hardware asked for works: it is tried again (retryMissing). An encoder
+	// that stopped working while the server ran has a retry of its own (lost).
+	d.missing, d.missingAt = nil, time.Now()
+	d.missingGen++
+	if d.chosen == Software && d.lost == "" {
+		d.missing = failed
 	}
 	if !d.decided {
 		d.tonemapx = d.hasFilter("tonemapx")

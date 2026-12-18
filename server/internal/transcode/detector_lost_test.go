@@ -143,3 +143,87 @@ func TestALostEncoderIsTriedAgainAndReturns(t *testing.T) {
 		t.Error("an encoder that is back is still being tested")
 	}
 }
+
+// A GPU missing at start (a driver loaded after the server started, a container started
+// before its device, no /dev/dri at all): the server starts on the CPU, and the hardware
+// encoder is tried again every lostRetry, as one lost later is, and used once it works.
+// It was never tried again: the server ran on the CPU until it was restarted by hand.
+func TestAHardwareEncoderMissingAtStartIsTriedAgain(t *testing.T) {
+	shorten(t, &lostRetry, 200*time.Millisecond)
+	base := t.TempDir()
+	device := filepath.Join(base, "dri", "renderD128") // not there at start
+	tests := filepath.Join(base, "tests")
+	fake := filepath.Join(base, "ffmpeg")
+	script := "#!/bin/sh\ncase \"$*\" in *-filters*) exit 0;; esac\n" +
+		"case \"$*\" in *h264_vaapi*) echo x >> '" + tests + "'; [ -e '" + device + "' ] && exit 0; echo 'No VA display found for device' >&2; exit 1;; esac\n" +
+		"case \"$*\" in *testsrc2*) exit 1;; esac\nexit 0\n"
+	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := renderNodes
+	renderNodes = filepath.Join(base, "none", "renderD*")
+	t.Cleanup(func() { renderNodes = old })
+	d := NewDetector(fake, "auto", device)
+	d.measures = false
+	if e := d.Encoder(); e != Software {
+		t.Fatalf("at start with no device: %s, want software", e)
+	}
+	tested := func() int {
+		b, _ := os.ReadFile(tests)
+		return strings.Count(string(b), "x")
+	}
+	// While the device is not there, it is not tested for nothing.
+	atStart := tested()
+	time.Sleep(300 * time.Millisecond)
+	for i := 0; i < 5; i++ {
+		if e := d.Encoder(); e != Software {
+			t.Fatalf("still no device, yet %s", e)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if n := tested() - atStart; n != 0 {
+		t.Errorf("the encoder was tested %d times while its device was not there", n)
+	}
+	// The device comes.
+	if err := os.MkdirAll(filepath.Dir(device), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(device, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for d.Encoder() != VAAPI {
+		if time.Now().After(deadline) {
+			t.Fatal("the GPU came and was never used")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	// Found: no more tests.
+	settled := tested()
+	time.Sleep(300 * time.Millisecond)
+	d.Encoder()
+	time.Sleep(50 * time.Millisecond)
+	if tested() != settled {
+		t.Error("an encoder that works is still being tested")
+	}
+}
+
+// One named in the setting (ROXY_HWACCEL=vaapi) that fails at start is tried again too.
+func TestANamedEncoderThatFailedAtStartIsTriedAgain(t *testing.T) {
+	shorten(t, &lostRetry, 200*time.Millisecond)
+	w := newLostWorld(t)
+	w.leave(t) // gone before the start
+	if e := w.d.Encoder(); e != Software {
+		t.Fatalf("at start: %s, want software", e)
+	}
+	if err := os.Remove(w.gone); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for w.d.Encoder() != VAAPI {
+		if time.Now().After(deadline) {
+			t.Fatal("the GPU came back and was never used")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
