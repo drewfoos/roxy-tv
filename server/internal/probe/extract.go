@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/roxy-media/roxy/server/internal/ffmpeg"
+	"github.com/roxy-media/roxy/server/internal/keylock"
 	"github.com/roxy-media/roxy/server/internal/model"
 )
 
@@ -33,7 +34,7 @@ func ExtractAttachments(ctx context.Context, ff *ffmpeg.FFmpeg, path, dir string
 	if len(atts) == 0 {
 		return nil
 	}
-	defer attachmentLocks.lock(dir)()
+	defer attachmentLocks.Lock(dir)()
 	// An import's: the server's own work, held to the whole floor.
 	return extractAttachments(room.ByItself(ctx), ff, path, dir, atts)
 }
@@ -49,7 +50,7 @@ func EnsureAttachments(ctx context.Context, ff *ffmpeg.FFmpeg, path, dir string,
 	if len(atts) == 0 {
 		return nil
 	}
-	defer attachmentLocks.lock(dir)()
+	defer attachmentLocks.Lock(dir)()
 	missing := attachmentsPresent(dir, atts)
 	if len(missing) == 0 {
 		return nil
@@ -78,7 +79,7 @@ func (e *MissingAttachments) Error() string {
 
 func (e *MissingAttachments) Unwrap() error { return e.Err }
 
-var attachmentLocks keyLocks
+var attachmentLocks keylock.Map
 
 // attachmentGaps remembers, per attachment folder, what a finished ffmpeg run did not
 // produce from the video as it was then (its size and modification time).
@@ -253,7 +254,7 @@ func extractAttachments(ctx context.Context, ff *ffmpeg.FFmpeg, path, dir string
 // subtitleLocks serialises extraction per cache file, so a burst of requests for the same
 // track (a player retrying, ingest warming the cache while someone presses play) runs
 // ffmpeg once instead of several times over the same file.
-var subtitleLocks keyLocks
+var subtitleLocks keylock.Map
 
 // TextTrack is one text subtitle track of a file to be copied out: its stream number in
 // the file, its codec, and where its copy goes.
@@ -294,7 +295,7 @@ func EnsureTextSubtitles(ctx context.Context, ff *ffmpeg.FFmpeg, path string, tr
 	}
 	sort.Strings(dsts)
 	for _, d := range dsts {
-		defer subtitleLocks.lock(d)()
+		defer subtitleLocks.Lock(d)()
 	}
 	var todo []int // places in tracks still to copy
 	for i, t := range tracks {
