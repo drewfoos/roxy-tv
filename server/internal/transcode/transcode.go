@@ -101,14 +101,30 @@ func (r Request) lowQuality() bool {
 // none past 30 Mb/s. (Jellyfin's rule, from its testing; it is generous: a 1.2 Mb/s
 // 10-bit HEVC episode keeps 7.5 Mb/s of 8.) The web asked for a class's whole rate (8000
 // kb/s at 1080p) whatever the file, and VAAPI, whose VBR aims at its target, sent 8 Mb/s
-// of a 2 Mb/s H.264 encode. A source of unknown rate gets the rate asked for.
+// of a 2 Mb/s H.264 encode. A source of unknown rate gets the rate asked for. The 480p
+// class counts its sound inside the rate (audioKbps).
 func (r Request) videoKbps() int {
 	asked := r.BitrateK
 	if asked <= 0 {
 		asked = 8000
 	}
+	video := asked
+	if c := r.sourceCeiling(); c > 0 {
+		video = min(video, c)
+	}
+	if r.lowQuality() {
+		// The 480p class's rate is the whole stream's: the sound comes out of it, the
+		// video keeping half at least (see audioKbps).
+		video = min(video, max(asked-r.audioKbps(), asked/2))
+	}
+	return video
+}
+
+// sourceCeiling is the most the source's video can use, in kb/s (see videoKbps); 0 when
+// its rate is not known.
+func (r Request) sourceCeiling() int {
 	if r.SrcKbps <= 0 {
-		return asked
+		return 0
 	}
 	src := float64(r.SrcKbps)
 	room := src
@@ -149,7 +165,28 @@ func (r Request) videoKbps() int {
 	case room >= 30000:
 		codec = 1
 	}
-	return min(asked, int(room*codec))
+	return int(room * codec)
+}
+
+// audioKbps is what the sound of a 480p-class stream takes, in kb/s: each track as it is
+// sent (a copied one at its rate, 128 when the file does not say; a converted one at
+// 128), a browser's one track at 160, 160 when the tracks are not known. The 480p class
+// is for slow connections: its rate was the video's alone, with every audio track on top
+// (all of them, so the app switches dub and sub at once), and "1500 kb/s" of a
+// dual-audio episode sent 1756.
+func (r Request) audioKbps() int {
+	if r.Web || len(r.Audio) == 0 {
+		return 160
+	}
+	total := 0
+	for _, a := range r.Audio {
+		if r.copiesAudio(a) && a.Bitrate > 0 {
+			total += int(a.Bitrate / 1000)
+		} else {
+			total += 128
+		}
+	}
+	return total
 }
 
 // audioArgs decides each audio track on its own; every track stays in the stream so the
