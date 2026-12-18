@@ -6,15 +6,18 @@ import (
 	"math/rand"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/roxy-media/roxy/server/internal/ffmpeg"
 	"github.com/roxy-media/roxy/server/internal/model"
 	"github.com/roxy-media/roxy/server/internal/store"
 )
 
-// seasonFixture is a season of count 24-minute episodes, each with a file on record.
+// seasonFixture is a season of count 24-minute episodes, each with a file on record and
+// on disk.
 func seasonFixture(t *testing.T, count int) (*Service, *store.Store, string) {
 	t.Helper()
 	ctx := context.Background()
@@ -41,7 +44,11 @@ func seasonFixture(t *testing.T, count int) (*Service, *store.Store, string) {
 		if err := st.UpsertItem(ctx, ep); err != nil {
 			t.Fatal(err)
 		}
-		if err := st.ReplaceSource(ctx, episodeFile(lib.Root, e, 1000), "{}"); err != nil {
+		src := episodeFile(lib.Root, e, 1000)
+		if err := os.WriteFile(src.Parts[0].Path, make([]byte, 1000), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.ReplaceSource(ctx, src, "{}"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -188,5 +195,71 @@ func TestAniSkipCarriesOnPastOneFailedEpisode(t *testing.T) {
 	}
 	if !eps[2].AniSkipAsked {
 		t.Error("the episode after the failed one was not asked about")
+	}
+}
+
+// The drive is away (the files are not there): a pass that could fingerprint nothing is
+// not the files' doing. Three starts with the drive away gave every pending season up
+// "until the file changes", which a drive coming back does not do.
+func TestADriveAwayIsNotAFailedPass(t *testing.T) {
+	ctx := context.Background()
+	s, st, season := seasonFixture(t, 3)
+	eps, err := st.SeasonEpisodes(ctx, season)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range eps {
+		if err := os.Remove(e.Path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	none := [][]uint32{nil, nil, nil}
+	for pass := 0; pass < maxFailedPasses+1; pass++ {
+		eps, _ = st.SeasonEpisodes(ctx, season)
+		s.markDetected(ctx, season, eps, none, none)
+	}
+	eps, _ = st.SeasonEpisodes(ctx, season)
+	for _, e := range eps {
+		if e.DetectVersion != 0 || e.FailedPasses != 0 {
+			t.Errorf("%s with its drive away: version %d, %d failed passes", e.ItemID, e.DetectVersion, e.FailedPasses)
+		}
+	}
+	if !needsFingerprints(eps) {
+		t.Error("the season is no longer looked at: it will not be when the drive is back")
+	}
+}
+
+// A pass whose fingerprints all fail (the drive away after a detector change) leaves the
+// segments an earlier pass found: it wrote "none" over every episode's.
+func TestAFailedPassDoesNotWriteOverSegments(t *testing.T) {
+	ctx := context.Background()
+	s, st, season := seasonFixture(t, 3)
+	// An ffmpeg that gives no fingerprint.
+	fails := filepath.Join(t.TempDir(), "ffmpeg")
+	if err := os.WriteFile(fails, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.ff = &ffmpeg.FFmpeg{FFmpeg: fails, FFprobe: fails}
+	eps, err := st.SeasonEpisodes(ctx, season)
+	if err != nil {
+		t.Fatal(err)
+	}
+	intro := []model.MediaSegment{{Type: "intro", StartMs: 60_000, EndMs: 150_000, Origin: Origin}}
+	for _, e := range eps {
+		if err := st.ReplaceSegmentsByOrigin(ctx, e.SourceID, Origin, intro); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(e.Path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.DetectSeason(ctx, season, false); err != nil {
+		t.Fatal(err)
+	}
+	eps, _ = st.SeasonEpisodes(ctx, season)
+	for _, e := range eps {
+		if !hasType(e.Segments, "intro") {
+			t.Errorf("%s: the intro an earlier pass found was written over by a pass that read nothing", e.ItemID)
+		}
 	}
 }
