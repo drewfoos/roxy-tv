@@ -249,3 +249,53 @@ func TestLegacyMergedFilmsSplit(t *testing.T) {
 		}
 	}
 }
+
+// A franchise's folder ("Alien", "Batman", "Toy Story") holding its films: every film
+// whose name merely began with the folder's was taken for a version of one film, so the
+// sequels shared the first one's item and watch history (and the widest picture, maybe a
+// sequel's, played). Named after the folder now means the folder's name, then a
+// separator, a bracket or a release tag, and all of them one year, as Jellyfin groups
+// versions (and its pinned false positives, "Bad Boys (2006)/(2007)", "Star Trek 1 - The
+// motion picture", "Red Riding in the Year of Our Lord 1983 (2009)").
+func TestFranchiseFolderHoldsItsFilms(t *testing.T) {
+	root := t.TempDir()
+	for folder, films := range map[string][]string{
+		"Alien":      {"Alien (1979).mkv", "Aliens (1986).mkv"},
+		"Batman":     {"Batman (1989).mkv", "Batman Returns (1992).mkv", "Batman Begins (2005).mkv"},
+		"Halloween":  {"Halloween (1978).mkv", "Halloween (2018).mkv"},
+		"Toy Story":  {"Toy Story (1995).mkv", "Toy Story 2 (1999).mkv"},
+		"Bad Boys":   {"Bad Boys (2006).mkv", "Bad Boys (2007).mkv"},
+		"Star Trek":  {"Star Trek 1 - The motion picture.mkv", "Star Trek 2- The wrath of khan.mkv"},
+		"Red Riding": {"Red Riding in the Year of Our Lord 1983 (2009).mkv", "Red Riding in the Year of Our Lord 1980 (2009).mkv"},
+	} {
+		guids := map[string]bool{}
+		for _, f := range films {
+			touch(t, root, folder+"/"+f)
+		}
+		for _, f := range films {
+			guids[identity(t, root, folder+"/"+f).guid] = true
+		}
+		if len(guids) != len(films) {
+			t.Errorf("%s: %d films on %d item(s)", folder, len(films), len(guids))
+		}
+	}
+	// Versions of one film named after its folder are still one item.
+	for folder, versions := range map[string][]string{
+		"Film (2020)":  {"Film (2020) - 1080p.mkv", "Film (2020) - 2160p.mkv"},
+		"Movie":        {"Movie_4K.mkv", "Movie.UHD.mkv"},
+		"Other (2021)": {"Other (2021) [Bluray-1080p].mkv", "Other (2021) [WEBDL-2160p].mkv"},
+		"Third (2022)": {"Third (2022) 1080p.mkv", "Third (2022) 2160p HDR.mkv"},
+		"Fourth":       {"Fourth.mkv", "Fourth.mp4"},
+	} {
+		guids := map[string]bool{}
+		for _, f := range versions {
+			touch(t, root, folder+"/"+f)
+		}
+		for _, f := range versions {
+			guids[identity(t, root, folder+"/"+f).guid] = true
+		}
+		if len(guids) != 1 {
+			t.Errorf("%s: its versions are %d items", folder, len(guids))
+		}
+	}
+}
