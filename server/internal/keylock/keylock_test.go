@@ -1,4 +1,4 @@
-package probe
+package keylock
 
 import (
 	"testing"
@@ -8,12 +8,12 @@ import (
 // A caller that arrives as the holder lets go must still wait for whoever was already
 // waiting: forgetting the name on release gave the newcomer a lock of its own.
 func TestKeyLocksHoldAcrossAHandOver(t *testing.T) {
-	var k keyLocks
-	releaseA := k.lock("x")
+	var k Map
+	releaseA := k.Lock("x")
 
 	bIn, bOut := make(chan struct{}), make(chan struct{})
 	go func() {
-		release := k.lock("x")
+		release := k.Lock("x")
 		close(bIn)
 		<-bOut
 		release()
@@ -29,7 +29,7 @@ func TestKeyLocksHoldAcrossAHandOver(t *testing.T) {
 
 	cIn := make(chan struct{})
 	go func() {
-		release := k.lock("x")
+		release := k.Lock("x")
 		close(cIn)
 		release()
 	}()
@@ -56,8 +56,8 @@ func TestKeyLocksHoldAcrossAHandOver(t *testing.T) {
 
 	// Another name is never held up.
 	done := make(chan struct{})
-	hold := k.lock("y")
-	go func() { k.lock("z")(); close(done) }()
+	hold := k.Lock("y")
+	go func() { k.Lock("z")(); close(done) }()
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
@@ -67,7 +67,7 @@ func TestKeyLocksHoldAcrossAHandOver(t *testing.T) {
 }
 
 // users is how many callers hold or wait for the name's lock.
-func (k *keyLocks) users(name string) int {
+func (k *Map) users(name string) int {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if l := k.m[name]; l != nil {

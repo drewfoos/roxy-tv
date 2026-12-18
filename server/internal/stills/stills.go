@@ -18,6 +18,7 @@ import (
 
 	"github.com/roxy-media/roxy/server/internal/config"
 	"github.com/roxy-media/roxy/server/internal/ffmpeg"
+	"github.com/roxy-media/roxy/server/internal/keylock"
 	"github.com/roxy-media/roxy/server/internal/model"
 	"github.com/roxy-media/roxy/server/internal/room"
 	"github.com/roxy-media/roxy/server/internal/safefs"
@@ -26,7 +27,13 @@ import (
 )
 
 // locks serialises grabs per item, so a page of cards asking at once runs ffmpeg once.
-var locks sync.Map
+// A name is kept while anybody holds OR waits for it (keylock): a sync.Map entry deleted
+// by its holder on release let one already waiting take the old lock while a newcomer
+// made a new one, and after a grab that saved nothing both ran ffmpeg into the same file.
+var locks keylock.Map
+
+// lockItem waits for the item's lock and returns what releases it.
+func lockItem(id string) (unlock func()) { return locks.Lock(id) }
 
 // slots caps how many ffmpeg frame grabs run at once across all items: a page of a
 // hundred thumb-less episodes must not start a hundred decoders.
@@ -98,10 +105,7 @@ func Grab(ctx context.Context, ff *ffmpeg.FFmpeg, st *store.Store, cfg *config.C
 		return nil, err
 	}
 	src := srcs[0]
-	mu, _ := locks.LoadOrStore(id, &sync.Mutex{})
-	mu.(*sync.Mutex).Lock()
-	defer mu.(*sync.Mutex).Unlock()
-	defer locks.Delete(id)
+	defer lockItem(id)()
 	if existing, err := st.GetItemImage(ctx, id, "thumb"); err != nil || existing != nil {
 		return existing, err
 	}

@@ -1,13 +1,16 @@
-package probe
+// Package keylock is one lock per name (a file, a folder, an item), kept only while
+// somebody holds or waits for it.
+package keylock
 
 import "sync"
 
-// keyLocks is one lock per name, kept only while somebody holds or waits for it.
+// Map is one lock per name, kept only while somebody holds or waits for it. The zero
+// value is ready to use.
 //
 // A plain map of mutexes that forgot a name as its holder let go did not hold: someone
 // already waiting kept the old mutex while the next caller made a new one, and the two
 // ran together.
-type keyLocks struct {
+type Map struct {
 	mu sync.Mutex
 	m  map[string]*keyLock
 }
@@ -17,8 +20,8 @@ type keyLock struct {
 	users int // holding or waiting
 }
 
-// lock waits for the name's lock and returns what releases it.
-func (k *keyLocks) lock(name string) (unlock func()) {
+// Lock waits for the name's lock and returns what releases it.
+func (k *Map) Lock(name string) (unlock func()) {
 	k.mu.Lock()
 	if k.m == nil {
 		k.m = map[string]*keyLock{}
