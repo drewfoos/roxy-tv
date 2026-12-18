@@ -122,7 +122,12 @@ class Updates(private val context: Context, private val api: RoxyApi, private va
                     _checked.value = Checked.Found
                     _checkNote.value = "Roxy TV ${u.versionName} is available"
                     prefs.setDismissedUpdate(0)
-                    _state.value = UpdateState.Available(u)
+                    // Not over this build on its way (downloading, or handed to Android): asked
+                    // again then, the card said "Update" while the download went on, and a press
+                    // started a second one. A newer build than that one is offered.
+                    val going = _state.value
+                    val busy = going is UpdateState.Downloading || going is UpdateState.Ready
+                    if (!busy || u.versionCode > (updateOfState(going)?.versionCode ?: 0)) _state.value = UpdateState.Available(u)
                 }
             }
         }
@@ -518,4 +523,13 @@ internal class InstallAsk(private val settle: (UpdateState.Ready) -> Unit) {
         /** How long Android's window may take to come over the app before Install is offered again all the same. */
         const val SHOWS_WITHIN_MS = 15_000L
     }
+}
+
+/** The build an update state is about (null for none). */
+internal fun updateOfState(state: UpdateState): AppUpdate? = when (state) {
+    is UpdateState.Available -> state.update
+    is UpdateState.Downloading -> state.update
+    is UpdateState.Ready -> state.update
+    is UpdateState.Failed -> state.update
+    UpdateState.None -> null
 }
