@@ -118,26 +118,24 @@ func (s *Service) Identify(ctx context.Context, itemID, provider, id string) err
 
 // RefreshAll re-runs lookups for the whole library. missingOnly limits it to titles with
 // no match yet (and ignores their back-off); otherwise every title is looked up again,
-// replacing what it had (locked titles and locked images are kept). It blocks while the
-// queue is full, so run it in a goroutine.
+// replacing what it had (locked titles and locked images are kept). Every title is
+// queued (the queue drops none), at once.
 func (s *Service) RefreshAll(ctx context.Context, missingOnly bool) error {
 	titles, err := s.store.LibraryTitles(ctx)
 	if err != nil {
 		return err
 	}
 	for _, t := range titles {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if t.Locked || (missingOnly && t.Matched) {
 			continue
 		}
 		s.mu.Lock()
 		delete(s.failed, t.ID)
-		s.pending[t.ID] = true
 		s.mu.Unlock()
-		select {
-		case s.queue <- job{itemID: t.ID, force: true}:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+		s.enqueueJob(job{itemID: t.ID, force: true})
 	}
 	return nil
 }
@@ -146,4 +144,9 @@ func (s *Service) RefreshAll(ctx context.Context, missingOnly bool) error {
 // has in hand (Library settings shows it as progress and reloads its lists until it is 0;
 // counted without the one in hand, the page stopped before the last result, and with a
 // single title to look up it never started).
-func (s *Service) QueueLength() int { return len(s.queue) + int(s.working.Load()) }
+func (s *Service) QueueLength() int {
+	s.mu.Lock()
+	waiting := len(s.queue) + len(s.overflow)
+	s.mu.Unlock()
+	return waiting + int(s.working.Load())
+}

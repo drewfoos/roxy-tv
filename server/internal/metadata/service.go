@@ -48,7 +48,9 @@ const (
 	// maxRetries is how many times in a row a lookup a provider failed to answer is
 	// re-queued (after retryDelay, doubling) before it waits for the next scan.
 	maxRetries = 4
-	queueSize  = 1024
+	// queueSize is how many lookups wait in the worker's channel; more wait behind it in
+	// overflow, in order.
+	queueSize = 1024
 )
 
 // Service runs metadata lookups off a work queue: one worker goroutine, items by id.
@@ -62,6 +64,12 @@ type Service struct {
 	ff        *ffmpeg.FFmpeg // frame grabs for episodes with no still; nil without ffmpeg
 
 	queue chan job
+	// overflow holds the lookups asked for while the queue was full, in the order asked,
+	// under mu; the worker moves them into the queue as it takes from it (refillLocked).
+	// They were dropped: a sweep after every scan asked for every title at once, and past
+	// the queue's 1,024 the same oldest titles were dropped each time, never refreshed.
+	// Bounded by the library: a title waits once (pending).
+	overflow []job
 	// working is 1 while the worker has a lookup in hand: it is off the queue by then, and
 	// the queue alone said "nothing left" while the last one (or the only one) still ran.
 	working atomic.Int32
@@ -269,24 +277,50 @@ func (s *Service) Start(ctx context.Context) {
 	go s.SweepArt(ctx)
 	go func() {
 		for {
-			select {
-			case <-ctx.Done():
+			j, ok := s.take(ctx)
+			if !ok {
 				return
-			case j := <-s.queue:
-				s.working.Store(1)
-				s.mu.Lock()
-				delete(s.pending, j.key())
-				s.mu.Unlock()
-				// Nobody waits on a lookup: its TMDB and AniList calls give way to a page's.
-				s.processSafe(Background(ctx), j)
-				s.working.Store(0)
 			}
+			// Nobody waits on a lookup: its TMDB and AniList calls give way to a page's.
+			s.processSafe(Background(ctx), j)
+			s.working.Store(0)
 		}
 	}()
 }
 
+// take waits for the next lookup and hands it to the worker (working is 1 from then on);
+// false when the server is stopping.
+func (s *Service) take(ctx context.Context) (job, bool) {
+	select {
+	case <-ctx.Done():
+		return job{}, false
+	case j := <-s.queue:
+		s.working.Store(1)
+		s.mu.Lock()
+		delete(s.pending, j.key())
+		s.refillLocked()
+		s.mu.Unlock()
+		return j, true
+	}
+}
+
+// refillLocked moves waiting lookups from overflow into the queue while it has room
+// (mu held).
+func (s *Service) refillLocked() {
+	for len(s.overflow) > 0 {
+		select {
+		case s.queue <- s.overflow[0]:
+			s.overflow[0] = job{}
+			s.overflow = s.overflow[1:]
+		default:
+			return
+		}
+	}
+	s.overflow = nil // (lets go of the array the slice was cut from)
+}
+
 // Enqueue schedules a lookup for an item (or the series/movie above it). Cheap and
-// non-blocking; duplicates already waiting in the queue are dropped.
+// non-blocking; a title already waiting is not queued twice, and none is ever dropped.
 func (s *Service) Enqueue(itemID string) { s.enqueue(itemID, false) }
 
 // Refresh schedules a forced lookup, ignoring the 7-day freshness window.
@@ -311,15 +345,15 @@ func (s *Service) enqueueJob(j job) {
 		return
 	}
 	s.pending[itemID] = true
-	s.mu.Unlock()
-	select {
-	case s.queue <- j:
-	default:
-		s.mu.Lock()
-		delete(s.pending, itemID)
-		s.mu.Unlock()
-		slog.Warn("metadata: queue full, dropping", "item", itemID)
+	defer s.mu.Unlock()
+	if len(s.overflow) == 0 {
+		select {
+		case s.queue <- j:
+			return
+		default:
+		}
 	}
+	s.overflow = append(s.overflow, j) // behind what waits already: the order stays as asked
 }
 
 func (s *Service) processSafe(ctx context.Context, j job) {
