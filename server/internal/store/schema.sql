@@ -319,7 +319,7 @@ CREATE TABLE music_folders (
     name       TEXT NOT NULL,
     root       TEXT NOT NULL UNIQUE,
     created_at TEXT NOT NULL
-);
+, root_identity TEXT NOT NULL DEFAULT '');
 
 -- music_imported
 CREATE TABLE music_imported (

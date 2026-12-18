@@ -34,6 +34,7 @@ import (
 	"github.com/roxy-media/roxy/server/internal/langdetect"
 	"github.com/roxy-media/roxy/server/internal/model"
 	"github.com/roxy-media/roxy/server/internal/probe"
+	"github.com/roxy-media/roxy/server/internal/rootid"
 	"github.com/roxy-media/roxy/server/internal/store"
 	"github.com/roxy-media/roxy/server/internal/trickplay"
 )
@@ -151,8 +152,8 @@ func (l *Library) setEmptyRefused(id int64, files int) {
 	l.emptyRefused[id] = files
 }
 
-// rootIdentity is dirIdentity; tests replace it.
-var rootIdentity = dirIdentity
+// rootIdentity is rootid.Of; tests replace it.
+var rootIdentity = rootid.Of
 
 // ScanStatus reports whether a full scan is running, when the last one finished, and what
 // it failed on (nil when every library was scanned).

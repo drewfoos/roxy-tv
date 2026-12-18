@@ -3,12 +3,15 @@ package music
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/roxy-media/roxy/server/internal/rootid"
 )
 
 // What an audit found in the reading of the music folders (2026-12-13), each as the case
@@ -766,5 +769,70 @@ func TestAnIdlePassDoesNotWorkTheAlbumsOutAgain(t *testing.T) {
 	l.scan(false)
 	if songs() != 4 {
 		t.Errorf("a server started anew: the album has %d songs", songs())
+	}
+}
+
+// The folder Docker makes for a drive that did not mount, with one song written into it:
+// another directory than the one read before, holding far fewer songs. It is left alone
+// as an empty one is. Every other song was "gone": hidden, and purged a month later with
+// its plays, its favourite and its playlist places.
+func TestAMusicFolderThatIsAnotherDirectoryWithFewSongs(t *testing.T) {
+	l := newTestLib(t)
+	for i, title := range []string{"One", "Two", "Three", "Four"} {
+		l.put(fmt.Sprintf("Band/Album/%02d.mp3", i+1), song{tags: tags("title", title, "artist", "Band", "album", "Album", "track", fmt.Sprint(i+1))})
+	}
+	drive, _ := rootid.Of(l.root)
+	if drive == "" {
+		t.Skip("this file system does not tell a directory's identity")
+	}
+	l.scan(false)
+	if got, _ := l.st.MusicFolderRootIdentity(l.ctx, l.folder.ID); got != drive {
+		t.Errorf("the folder's identity is not recorded: %q, want %q", got, drive)
+	}
+	one := l.track("One")
+	l.markHeard(one.ID, 3)
+	list, err := l.st.CreateMusicPlaylist(l.ctx, l.scope, "Mix", []string{one.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hidden := func() (n int) {
+		t.Helper()
+		if err := l.st.DB().QueryRow(`SELECT COUNT(*) FROM music_tracks WHERE missing_since IS NOT NULL`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	// The drive does not mount; the stand-in gets one song.
+	if err := os.Rename(l.root, l.root+".unmounted"); err != nil {
+		t.Fatal(err)
+	}
+	l.put("New/Single/01.mp3", song{tags: tags("title", "New", "artist", "New")})
+	res := l.scan(false)
+	if !strings.Contains(res.LeftAlone, "is the drive mounted") {
+		t.Errorf("not left alone: %+v", res)
+	}
+	if n := hidden(); n != 0 {
+		t.Errorf("%d songs hidden in a stand-in holding one", n)
+	}
+	if got, _ := l.st.MusicFolderRootIdentity(l.ctx, l.folder.ID); got != drive {
+		t.Errorf("the stand-in's identity was taken: %q, was %q", got, drive)
+	}
+
+	// The drive is back: nothing happened to its songs.
+	if err := os.RemoveAll(l.root); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(l.root+".unmounted", l.root); err != nil {
+		t.Fatal(err)
+	}
+	if res := l.scan(false); res.LeftAlone != "" || res.Missing+res.Added+res.Moved != 0 {
+		t.Errorf("the drive back: %+v", res)
+	}
+	if got := l.track("One"); got.ID != one.ID || got.PlayCount != 3 {
+		t.Errorf("the song heard: same %v, plays %d", got.ID == one.ID, got.PlayCount)
+	}
+	if entries, _ := l.st.MusicPlaylistEntries(l.ctx, l.scope, list.ID); len(entries) != 1 {
+		t.Errorf("the playlist: %d entries", len(entries))
 	}
 }

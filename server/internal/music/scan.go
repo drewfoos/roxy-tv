@@ -20,12 +20,16 @@ import (
 	"github.com/roxy-media/roxy/server/internal/fakefile"
 	"github.com/roxy-media/roxy/server/internal/ffmpeg"
 	"github.com/roxy-media/roxy/server/internal/model"
+	"github.com/roxy-media/roxy/server/internal/rootid"
 	"github.com/roxy-media/roxy/server/internal/store"
 )
 
 // missingKept is how long the row of a file that is gone is kept (hidden), so that the
 // file coming back, or the song coming back as another file, has its history.
 var missingKept = 30 * 24 * time.Hour
+
+// rootIdentity tells a music folder as a directory (rootid.Of); tests replace it.
+var rootIdentity = rootid.Of
 
 // Service scans the music folders and keeps the cover pictures.
 type Service struct {
@@ -692,6 +696,30 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 	if len(files) == 0 && known > 0 {
 		res.LeftAlone = "no music files were found in it, so its songs were kept (is the drive mounted?)"
 		return res, nil
+	}
+	// Another directory than the one read before, holding far fewer songs: the drive is
+	// not there, and something was written into the folder standing in its place. It is
+	// left alone as an empty one is, and its identity is not taken for the folder's. One
+	// song in the stand-in used to be enough for every other song to be "gone": hidden,
+	// and a month later purged with its plays and playlist places. A drive replaced by a
+	// copy holds all its songs and passes; a folder that really changed is taken as it is
+	// once it is removed and added again.
+	identity, idErr := rootIdentity(folder.Root)
+	if idErr != nil {
+		identity = ""
+	}
+	stored, err := s.store.MusicFolderRootIdentity(ctx, folder.ID)
+	if err != nil {
+		return res, err
+	}
+	if identity != "" && stored != "" && identity != stored && len(files)*2 < known {
+		res.LeftAlone = fmt.Sprintf("it is not the folder that was read before and holds %d music files where %d songs are known, so its songs were kept (is the drive mounted? If the folder really changed, remove it and add it again)", len(files), known)
+		return res, nil
+	}
+	if identity != "" && identity != stored {
+		if err := s.store.SetMusicFolderRootIdentity(ctx, folder.ID, identity); err != nil {
+			return res, err
+		}
 	}
 
 	byPath := make(map[string]store.MusicFileState, len(states))
