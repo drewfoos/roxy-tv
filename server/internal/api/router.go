@@ -91,6 +91,10 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 	s := &Server{cfg: cfg, store: st, lib: lib, ff: ff, authSvc: authSvc, meta: meta, trick: trick, segs: segs, start: time.Now(), base: ctx}
 	s.hooks = arrhook.New(st, lib)
 	s.hub = sessions.New()
+	// Players that stopped polling go, and devices nobody uses (tidy.go).
+	safe.Go("play on: players that stopped polling", func() { s.hub.Tidy(ctx, sessions.Stale) })
+	first, every := deviceSweepFirst, deviceSweepEvery
+	safe.Work("devices nobody uses", func() { s.sweepIdleDevices(ctx, first, every) })
 	s.board = activity.New()
 	s.conv = newConversions()
 	// A server without an account makes its setup code now, so it is in the log from the start.

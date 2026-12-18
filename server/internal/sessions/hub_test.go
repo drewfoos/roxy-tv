@@ -2,10 +2,12 @@ package sessions
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // Polling (Wait refreshes the player) and command delivery (Send) run on different
@@ -369,5 +371,74 @@ func TestCommandsQueuedBetweenPollsReachTheNextOne(t *testing.T) {
 	}
 	if strings.Join(commands, ",") != "pause,seekBy,resume" || nudges != 1 {
 		t.Errorf("the next polls got %v: the commands in order, and the nudge once", got)
+	}
+}
+
+// Players that stopped polling are forgotten on a timer: they were forgotten only when
+// somebody opened "Play on" (List), and four thousand players that had polled once were
+// still kept after a long run (7.7 MB of a 26 MB heap). One that keeps polling stays.
+func TestPlayersThatStoppedPollingAreForgotten(t *testing.T) {
+	clock := time.Now()
+	var mu sync.Mutex
+	nowFn = func() time.Time { mu.Lock(); defer mu.Unlock(); return clock }
+	t.Cleanup(func() { nowFn = time.Now })
+	h := New()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for i := 0; i < 1000; i++ {
+		h.Wait(ctx, "dev"+strconv.Itoa(i), "u1", "p1", "Player", "x", nil)
+	}
+	mu.Lock()
+	clock = clock.Add(Stale + time.Second)
+	mu.Unlock()
+	h.Wait(ctx, "tv", "u1", "p1", "TV", "x", nil) // still polling
+	tidy, stop := context.WithCancel(context.Background())
+	defer stop()
+	go h.Tidy(tidy, 5*time.Millisecond)
+	for i := 0; ; i++ {
+		h.mu.Lock()
+		n := len(h.players)
+		h.mu.Unlock()
+		if n == 1 {
+			break
+		}
+		if i > 400 {
+			t.Fatalf("%d players kept a while after 1000 of them stopped polling", n)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if _, ok := h.Connected("u1")["tv"]; !ok {
+		t.Error("the player that kept polling was forgotten")
+	}
+}
+
+// What a player says of itself is shown to the login's other devices, and is kept to a
+// length (never cut inside a character): a poll's name of 120 KB came back whole in
+// another device's list.
+func TestWhatAPlayerSaysOfItselfIsKeptShort(t *testing.T) {
+	h := New()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	long := strings.Repeat("é", 100<<10)
+	h.Wait(ctx, "tv", "u1", "p1", long, long, nil)
+	h.SetNowPlaying("tv", &NowPlaying{ItemID: "x", Title: long, Handoff: long, HandoffError: long}, 1)
+	p := h.List("u1", "phone")[0]
+	for what, got := range map[string]struct {
+		s   string
+		max int
+	}{"name": {p.Name, MaxName}, "client": {p.Client, MaxClient}, "title": {p.NowPlaying.Title, MaxTitle},
+		"handoff": {p.NowPlaying.Handoff, MaxHandoff}, "handoff error": {p.NowPlaying.HandoffError, MaxTitle}} {
+		if n := utf8.RuneCountInString(got.s); n != got.max || !utf8.ValidString(got.s) {
+			t.Errorf("the %s is kept as %d characters (valid: %v), want %d", what, n, utf8.ValidString(got.s), got.max)
+		}
+	}
+	h.Wait(ctx, "tv", "u1", "p1", "TV", "x", nil)
+	if !h.Send("tv", "u1", Command{Type: "pause", From: long}) {
+		t.Fatal("not sent")
+	}
+	wctx, wcancel := context.WithTimeout(context.Background(), time.Second)
+	defer wcancel()
+	if c, ok, _ := h.Wait(wctx, "tv", "u1", "p1", "TV", "x", nil); !ok || utf8.RuneCountInString(c.From) != MaxName {
+		t.Errorf("a command's sender reached the player as %d characters", utf8.RuneCountInString(c.From))
 	}
 }
