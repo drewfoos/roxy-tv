@@ -197,4 +197,17 @@ class MpvWiringTest {
         val b = body("private fun loadPending()")
         assertTrue("the load is told to the gate only after the pending-URL check", b.indexOf("pendingUrl ?: return") in 0 until b.indexOf("frameRateGate.loadRequested()"))
     }
+
+    // A file opened with its fonts apart (Fonts.kt) is opened on the apart address and given
+    // its fonts folder before the load; any other file sets the option back to none (the
+    // app's bundled fonts stay with fontconfig, opened when a subtitle asks: never this
+    // option, 0.6.42). A retry of the load (a token in the address) opens the same way.
+    @Test fun eachLoadSetsTheFilesOwnFontsOrNone() {
+        val load = body("private fun loadPending()")
+        assertTrue("the address is the apart one when a folder was given", "val url = apartAddress(pendingUrl ?: return, fontsDir, pendingTranscode)" in load)
+        val set = load.indexOf("mpv.setPropertyString(\"sub-fonts-dir\", fontsDir ?: \"\")")
+        assertTrue("set at every load, before it", set in 0 until load.indexOf("\"loadfile\""))
+        assertTrue("a retry keeps the folder", "pendingFontsDir = lastFontsDir" in src)
+        assertTrue("never the bundled fonts' folder at start", "opt(\"sub-fonts-dir\"" !in src)
+    }
 }

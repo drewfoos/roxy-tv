@@ -385,7 +385,8 @@ class MpvPlayer(
         // fonts are found through fontconfig (writeFontsConf lists their folder), which
         // opens a font only when a subtitle asks for it. They are NOT given as
         // sub-fonts-dir: libass then read all of them (39 MB) into memory before every
-        // file could start, about 0.4 s on the TV.
+        // file could start, about 0.4 s on the TV. That option holds only a file's own
+        // fonts, when it is opened with them apart (Fonts.kt, set at each load).
         opt("sub-ass-override", "no")
         // mpv's default sid=auto only picks a track that is flagged default/forced or
         // matches slang; fansub MKVs often flag nothing, so prefer English subs explicitly.
@@ -443,7 +444,7 @@ class MpvPlayer(
      * [startNative]); a transcode is ordinary video whatever its source was.
      */
     internal fun play(url: String, start: Int = options.startSeconds, transcoded: Boolean = false, sid: Int? = null, aid: Int? = null, picture: KnownPicture? = null,
-                      audio: Sound.Track? = null, audioTracks: List<Sound.Track>? = null) {
+                      audio: Sound.Track? = null, audioTracks: List<Sound.Track>? = null, fontsDir: String? = null) {
         if (destroyed) return
         // [audio]: the track the file is expected to open on, so its sound goes out the right
         // way from the first frame (null: not known, looked at once it is open).
@@ -456,9 +457,16 @@ class MpvPlayer(
         pendingSid = if (transcoded) null else sid
         pendingAid = if (transcoded) null else aid
         pendingPicture = if (transcoded) null else picture
+        // [fontsDir]: the file's own fonts in a folder (Fonts.kt): it is opened with them
+        // apart (attachments=apart), and mpv is given them from there.
+        pendingFontsDir = if (transcoded) null else fontsDir
         pendingUrl = url
         if (surfaceReady) loadPending()
     }
+
+    @Volatile private var pendingFontsDir: String? = null
+    /** The fonts folder the last loadfile was given: a retry of that load opens with it too. */
+    @Volatile private var lastFontsDir: String? = null
 
     @Volatile private var pendingPicture: KnownPicture? = null
     @Volatile private var pendingAudio: Sound.Track? = null
@@ -519,8 +527,11 @@ class MpvPlayer(
     private fun loadPending() {
         // A surface coming back with nothing to load must not touch the frame-rate gate:
         // the gate is reset on the new file's START_FILE (in event order, see FrameRateGate).
-        val url = pendingUrl ?: return
+        val fontsDir = pendingFontsDir
+        val url = apartAddress(pendingUrl ?: return, fontsDir, pendingTranscode)
         pendingUrl = null
+        pendingFontsDir = null
+        lastFontsDir = fontsDir
         frameRateGate.loadRequested()
         // The passthrough watch belongs to the file it was armed for: left running, it
         // reopened THIS file at the old one's position.
@@ -554,6 +565,10 @@ class MpvPlayer(
         for ((name, value) in MpvTracks.loadTrackOptions(pendingSid, pendingAid)) mpv.setPropertyString(name, value)
         pendingSid = null; pendingAid = null
         for ((name, value) in loadCacheOptions(loadUrl)) mpv.setPropertyString(name, value)
+        // The file's own fonts, when it is opened with them apart: a folder of that file's
+        // fonts only (libass loads each, as it did the file's). Otherwise none: the app's
+        // bundled fonts stay with fontconfig, opened when a subtitle asks (never this option).
+        mpv.setPropertyString("sub-fonts-dir", fontsDir ?: "")
         nativeFromStart = startNative(pendingPicture)
         pendingPicture = null
         // The way this file's sound goes out, before it is loaded: from the track it is
@@ -1201,7 +1216,7 @@ class MpvPlayer(
                     // An older server: it only takes the token in the URL.
                     Timber.w("open with the token header failed; retrying with it in the URL")
                     tokenInHeader = false
-                    post { if (pendingUrl == null) { pendingUrl = lastUrl; pendingSid = lastLoadSid; pendingAid = lastLoadAid; if (surfaceReady) loadPending() } }
+                    post { if (pendingUrl == null) { pendingUrl = lastUrl; pendingSid = lastLoadSid; pendingAid = lastLoadAid; pendingFontsDir = lastFontsDir; if (surfaceReady) loadPending() } }
                 } else if (failed) {
                     Timber.w("the file failed to open: %s", lastUrl?.substringBefore("?"))
                     post { listener?.onLoadFailed() }
