@@ -111,9 +111,6 @@ func (s *Server) progress(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid request body")
 		return
 	}
-	if body.PositionMs < 0 {
-		body.PositionMs = 0
-	}
 	// subtitleIndex -1 means "subtitles off" and is stored as such, so the choice sticks
 	// (omitting it keeps the saved one, which used to bring subtitles back next time).
 	// Any other negative is read as off too, so a stored index is a real stream or -1.
@@ -130,7 +127,18 @@ func (s *Server) progress(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "item not found")
 		return
 	}
+	if body.PositionMs < 0 {
+		body.PositionMs = 0
+	}
 	s.nowPlaying(p, it.ID, body.SourceID, body.PositionMs, body.DurationMs, body.AudioIndex, body.SubtitleIndex, body.State, body.At != 0)
+	// A position at 0 or below says nothing of where the viewer is (a player that lost its
+	// clock, a stream stalled at its start: Jellyfin met one sending a negative position):
+	// it changes no watch state. Taken as 0, it was under the minimum resume point and
+	// cleared the item's resume point. Roxy's own players never send one.
+	if body.PositionMs == 0 {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	runtime := int64(0)
 	if it.RuntimeMs != nil {
 		runtime = *it.RuntimeMs
