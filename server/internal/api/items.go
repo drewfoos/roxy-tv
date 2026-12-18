@@ -1,14 +1,17 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/roxy-media/roxy/server/internal/auth"
 	"github.com/roxy-media/roxy/server/internal/model"
+	"github.com/roxy-media/roxy/server/internal/music"
 	"github.com/roxy-media/roxy/server/internal/store"
 )
 
@@ -105,6 +108,17 @@ func (s *Server) listItems(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	sortTitles(items)
+	if q.SortBy == "title" && q.Offset == 0 && len(items) == total {
+		// The whole list, in the order of those keys (the database's own knows nothing of
+		// articles, numbers or accents). Pages past the first keep the database's order.
+		slices.SortStableFunc(items, func(a, b model.Item) int {
+			if q.Desc {
+				return strings.Compare(b.SortTitle, a.SortTitle)
+			}
+			return strings.Compare(a.SortTitle, b.SortTitle)
+		})
+	}
 	s.fillSeriesRefs(r.Context(), items)
 	s.fillWatchOrder(r.Context(), items)
 	fillAvailability(items)
@@ -115,6 +129,19 @@ func (s *Server) listItems(w http.ResponseWriter, r *http.Request) {
 	// order: items rows), not what each item carries besides (sources, availability, the
 	// caller's user data, audio languages): no snapshot of the whole response.
 	writeJSON(w, 200, map[string]any{"items": items, "total": total, "version": version})
+}
+
+// sortTitles gives each item of a list the key titles are ordered by as its sortTitle:
+// music.SortName of its .nfo's sort title, or of its title (no leading article where a
+// space follows it, accents off, numbers by their size). The web, the phone and the TV
+// order Browse by sortTitle, else by the title lowercased: "The Apothecary Diaries" was
+// under T, "Part 10" before "Part 2", and on the phone and the TV (which compare letters
+// by their number) "Ōkami" after Z and an .nfo's "Monogatari 01" before every title
+// written in lower case.
+func sortTitles(items []model.Item) {
+	for i := range items {
+		items[i].SortTitle = music.SortName(cmp.Or(items[i].SortTitle, items[i].Title))
+	}
 }
 
 // attachSources fills Sources for every item of a page in one batched lookup. A failed
