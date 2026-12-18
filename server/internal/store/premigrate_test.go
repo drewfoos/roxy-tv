@@ -145,8 +145,8 @@ func TestAFailedMigrationPutsTheDatabaseBack(t *testing.T) {
 	if got := sumOf(t, path); got != was {
 		t.Fatal("after a failed migration the database's file is not what it was before the start")
 	}
-	if got := beside(t, path); len(got) != 1 || got[0] != "roxy.db.before-0059" {
-		t.Fatalf("beside the database after the failed start: %v (want the copy alone: no log, nothing half written)", got)
+	if got := beside(t, path); len(got) != 2 || got[0] != "roxy.db.before-0059" || got[1] != "roxy.db.refused" {
+		t.Fatalf("beside the database after the failed start: %v (want the copy and the note of the refusal alone: no log, nothing half written)", got)
 	}
 	if got := sumOf(t, path+".before-0059"); got != was {
 		t.Fatal("the copy kept is not the database as it was")
@@ -178,7 +178,7 @@ func TestAFailedMigrationPutsTheDatabaseBack(t *testing.T) {
 	if got := sumOf(t, path); got != was {
 		t.Fatal("after a second failed start the database is not what it was")
 	}
-	if got := beside(t, path); len(got) != 1 || got[0] != "roxy.db.before-0059" {
+	if got := beside(t, path); len(got) != 2 || got[0] != "roxy.db.before-0059" || got[1] != "roxy.db.refused" {
 		t.Fatalf("beside the database after the second failed start: %v", got)
 	}
 
@@ -189,6 +189,9 @@ func TestAFailedMigrationPutsTheDatabaseBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
+	if _, err := os.Stat(path + ".refused"); !os.IsNotExist(err) {
+		t.Fatalf("once the upgrade went through the note of the refusal is still there: %v", beside(t, path))
+	}
 	if ok, err := st.GetSetting(context.Background(), "mine", &mine); err != nil || !ok || mine != "what the owner had" {
 		t.Fatalf("after the upgrade, what the owner had: %q, %v, %v", mine, ok, err)
 	}
@@ -615,8 +618,8 @@ func TestAResumedUpgradeThatFailsGoesBackToWhereItWasFound(t *testing.T) {
 	if got := sumOf(t, stopped+".before-0058"); got != was {
 		t.Fatal("the copy from before the upgrade is not what it was")
 	}
-	if got := beside(t, stopped); len(got) != 2 || got[0] != "roxy.db.before-0058" || got[1] != "roxy.db.upgrading" {
-		t.Fatalf("beside the database: %v (want the copy from before the upgrade and the note of it)", got)
+	if got := beside(t, stopped); len(got) != 3 || got[0] != "roxy.db.before-0058" || got[1] != "roxy.db.refused" || got[2] != "roxy.db.upgrading" {
+		t.Fatalf("beside the database: %v (want the copy from before the upgrade, the note of it and the note of the refusal)", got)
 	}
 	// Put right, the upgrade is gone on with and finished.
 	migrations = real
@@ -940,5 +943,96 @@ func TestAnOlderBuildLeavesANewerUpgradesNote(t *testing.T) {
 	}
 	if got := appliedIn(t, stopped); got[len(got)-1] != newestMigration(t) {
 		t.Fatalf("the upgrade ended at %s", got[len(got)-1])
+	}
+}
+
+// A start refused for a migration that fails on the database's data: under a restart
+// policy the same build started again, copied the database again, failed the same way
+// and put the copy back again, about 300 MB written a start for as long as nobody
+// looked. The refusal is remembered: the same build on the same database is refused
+// at once, with the reason, and copies and writes nothing. Another build, a changed
+// database, or the note removed is tried again.
+func TestARefusedUpgradeIsNotCopiedAgainByTheSameBuild(t *testing.T) {
+	path := olderDatabase(t, "0058_music_audit.sql")
+	failing := migrationsWith(t, map[string]string{"0060_music_shape.sql": "INSERT INTO no_such_table VALUES (1);\n"})
+	during(t, &migrations, failing)
+	copies := 0
+	during(t, &copyWhole, func(from, to string) error { copies++; return copyFileSynced(from, to) })
+	first := func() error {
+		t.Helper()
+		st, err := Open(path)
+		if err == nil {
+			st.Close()
+			t.Fatal("a start with a migration that fails went through")
+		}
+		return err
+	}
+	err := first()
+	if !errors.Is(err, ErrMigration) || errors.Is(err, ErrRefusedBefore) || copies != 2 {
+		t.Fatalf("the first start: %d copies (the one before and the one put back), %v", copies, err)
+	}
+	info, _ := os.Stat(path)
+	was, wasAt := sumOf(t, path), info.ModTime()
+
+	for i := 0; i < 3; i++ {
+		copies = 0
+		err := first()
+		for _, want := range []string{"refused before", "0060_music_shape.sql", "no such table: no_such_table", "neither the build nor the database has changed", path + ".refused"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("a later start's refusal does not say %q: %v", want, err)
+			}
+		}
+		if !errors.Is(err, ErrRefusedBefore) || !errors.Is(err, ErrMigration) {
+			t.Errorf("a later start's refusal is not one remembered: %v", err)
+		}
+		if copies != 0 {
+			t.Errorf("a later start copied %d times", copies)
+		}
+	}
+	info, _ = os.Stat(path)
+	if sumOf(t, path) != was || !info.ModTime().Equal(wasAt) {
+		t.Fatal("the database was written by a start that was refused from the note")
+	}
+	if got := beside(t, path); len(got) != 2 || got[1] != "roxy.db.refused" {
+		t.Fatalf("beside the database: %v", got)
+	}
+
+	// Another build (its migration written otherwise, and still failing): tried again.
+	copies = 0
+	during(t, &migrations, migrationsWith(t, map[string]string{"0060_music_shape.sql": "INSERT INTO no_such_table_either VALUES (1);\n"}))
+	if err := first(); errors.Is(err, ErrRefusedBefore) || copies == 0 || !strings.Contains(err.Error(), "no_such_table_either") {
+		t.Fatalf("another build: %d copies, %v", copies, err)
+	}
+	// The database changed (the older build ran on it and wrote): tried again.
+	old, err := openUpTo(path, "0058_music_audit.sql")
+	if err != nil {
+		t.Fatalf("the older build on the database: %v", err)
+	}
+	if err := old.SetSetting(context.Background(), "after", "the older build wrote"); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	copies = 0
+	if err := first(); errors.Is(err, ErrRefusedBefore) || copies == 0 {
+		t.Fatalf("a changed database: %d copies, %v", copies, err)
+	}
+	// The note removed: tried again.
+	if err := os.Remove(path + ".refused"); err != nil {
+		t.Fatal(err)
+	}
+	copies = 0
+	if err := first(); errors.Is(err, ErrRefusedBefore) || copies == 0 {
+		t.Fatalf("the note removed: %d copies, %v", copies, err)
+	}
+	// A refusal that is the disk's, not the migration's, is not remembered.
+	if err := os.Remove(path + ".refused"); err != nil {
+		t.Fatal(err)
+	}
+	during(t, &migrations, migrationsWith(t, map[string]string{"0060_music_shape.sql": fillsTheDisk}))
+	if err := first(); errors.Is(err, ErrRefusedBefore) {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path + ".refused"); !os.IsNotExist(err) {
+		t.Fatalf("a full disk's refusal was remembered: %v", beside(t, path))
 	}
 }

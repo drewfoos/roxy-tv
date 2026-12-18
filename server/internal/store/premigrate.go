@@ -93,6 +93,7 @@ type upgrade struct {
 	resumed  bool   // an earlier start was stopped in the middle of this upgrade
 	had      int    // how many migrations the database had when this start copied it
 	until    string // the migration the upgrade is done with (the note's; "": this start's last)
+	whole    bool   // after a failed migration: the database is as it was before this start
 }
 
 // upgradeNote is what the note of an upgrade under way says.
@@ -219,6 +220,7 @@ func (s *Store) upgradeFailed(err error, applied bool) error {
 	}
 	stopped := fmt.Sprintf("An earlier start was stopped in the middle of this upgrade: the database from before the upgrade is kept at %s (to run the older build, put that file in the database's place)", s.up.original)
 	if !applied {
+		s.up.whole = true
 		forget(s.up.back)
 		if s.up.resumed {
 			// (The note stays: the upgrade is still not done.)
@@ -231,6 +233,7 @@ func (s *Store) upgradeFailed(err error, applied bool) error {
 	if back != nil {
 		return fmt.Errorf("%w; and the database could NOT be put back as it was before this start (%v): the copy from before the upgrade is %s", err, back, s.up.original)
 	}
+	s.up.whole = true
 	if s.up.resumed {
 		// (The note stays: the upgrade is still not done.)
 		forget(s.path + resumingMark)
