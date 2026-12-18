@@ -145,6 +145,33 @@ jobs:
         env:
           ROXY_REQUIRE_INTEGRATION: "1"
 
+  rollback:
+    # The other way: a rollback after a bad deploy is the build from before, started on the
+    # database this build migrated, with no restore. This build scans a library and its
+    # database gets watch history; the build from before the newest migration (the one a
+    # rollback goes to) rescans it, forced, with its own statements; this build opens it
+    # again. TestMigrationsLeaveOlderBuildsWorking holds the migrations' text to the rule;
+    # this runs the older build's code on it.
+    name: Roll back to the previous release
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: The build from before the newest migration
+        run: git worktree add --detach ../old-release "$(git log -1 --format=%H -- internal/store/migrations)^"
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - run: scripts/rollback-to-release.sh ../old-release "$RUNNER_TEMP/rollback"
+        env:
+          ROXY_REQUIRE_INTEGRATION: "1"
+
   web:
     name: Web (Vite)
     runs-on: ubuntu-latest

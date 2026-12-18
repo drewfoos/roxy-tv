@@ -289,6 +289,20 @@ a database no Roxy has open.
   does not (a `WHERE` inside brackets is a sub-question's, not the statement's). The
   four shipped before the rule are logged by the test. Nothing destructive is generated
   or applied by a tool.
+- **A migration leaves older builds working** (a rollback is the build from before, on
+  the database as it is): from 0067 on, no column `NOT NULL` without a `DEFAULT`, none
+  with a `CHECK` or `UNIQUE` of its own, no `RENAME`, no `DROP COLUMN`, no `DROP TABLE` or
+  `UNIQUE` index on a table an earlier migration made, unless the file says why on a
+  line of its own (`-- roxy:breaks-rollback: <why, and what an older build then cannot
+  do>`). `TestMigrationsLeaveOlderBuildsWorking` reads the text; CI's "Roll back to the
+  previous release" (`server/scripts/rollback-to-release.sh <older checkout>`) runs the
+  build from before the newest migration on this build's database, forced rescan
+  included, and this build again after it. **A newer build's derived data names what
+  made it**, so an older build's writes are not undone or mistaken for its own: a track
+  choice's key keeps the number it was taken from, a source the prober revision that
+  read it (`model.ProbeRevision`: raise it when the probe stores something new, and the
+  files read before are read again in the background), the note of an upgrade the
+  migration it is done with.
 - **A migration changes `schema.sql` in the same commit**: the test names the first
   line that differs and the command that writes the file again.
 - **Rows are read through `each`, `all` and `one`, which close them whatever the row
