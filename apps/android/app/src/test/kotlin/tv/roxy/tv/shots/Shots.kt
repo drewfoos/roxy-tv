@@ -405,6 +405,33 @@ class Shots {
         shot("phone-notices")
     }
 
+    // The shows' bar in its own colours, then the music's bar and the shows' bar while a song plays (a warm cover):
+    // both mark the tab the app is on with the same pill (BottomBarHighlightTest).
+    @Test @Config(qualifiers = "w412dp-h915dp-port-xxhdpi")
+    fun phoneBarsWithMusic() {
+        val look = tv.roxy.tv.ui.phone.music.MusicLook(androidx.compose.ui.graphics.Color(0xFF9A4A32))
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            tv.roxy.tv.ui.theme.RoxyTheme {
+                Box(Modifier.fillMaxSize().background(tv.roxy.tv.ui.theme.RoxyColors.background)) {
+                    androidx.compose.foundation.layout.Column(Modifier.fillMaxSize().padding(top = 60.dp)) {
+                        tv.roxy.tv.ui.phone.BottomBar(current = tv.roxy.tv.ui.phone.Tab.Discover, profileName = "Drew", avatarUrl = null, onSelect = {})
+                        Box(Modifier.fillMaxWidth().padding(top = 24.dp))
+                        androidx.compose.runtime.CompositionLocalProvider(tv.roxy.tv.ui.phone.music.LocalMusicLook provides look) {
+                            tv.roxy.tv.ui.phone.music.MusicBottomBar(tv.roxy.tv.ui.phone.Side.Music.tabs, tv.roxy.tv.ui.phone.Tab.MusicLibrary, profileName = "Drew", avatarUrl = null, onSelect = {})
+                        }
+                        Box(Modifier.fillMaxWidth().padding(top = 24.dp))
+                        tv.roxy.tv.ui.phone.BottomBar(current = tv.roxy.tv.ui.phone.Tab.Discover, profileName = "Drew", avatarUrl = null, look = look, onSelect = {})
+                        Box(Modifier.fillMaxWidth().padding(top = 24.dp))
+                        tv.roxy.tv.ui.phone.BottomBar(current = tv.roxy.tv.ui.phone.Tab.Account, profileName = "Drew", avatarUrl = null, look = look, onSelect = {})
+                    }
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(500)
+        shot("phone-bars-with-music")
+    }
+
     @Test @Config(qualifiers = "w412dp-h915dp-port-xxhdpi")
     fun phoneOfflinePage() { away(hasNetwork = false); seedDownloads(); phoneOffline("phone-offline-page") { tv.roxy.tv.ui.phone.OfflinePage(onRetry = {}) } }
 
