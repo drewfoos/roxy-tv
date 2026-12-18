@@ -52,7 +52,8 @@ func TestMediaPathFor(t *testing.T) {
 			t.Errorf("%s should be allowed", p)
 		}
 	}
-	bad := []string{"/v1/stream/abd", "/v1/sources/abc", "/v1/sources/abc/token", "/v1/home", "/v1/sources/abcd/transcode", "/v1/settings/arr"}
+	// The font list and the start report are the app's (its sign-in), not a media token's.
+	bad := []string{"/v1/stream/abd", "/v1/sources/abc", "/v1/sources/abc/token", "/v1/home", "/v1/sources/abcd/transcode", "/v1/settings/arr", "/v1/sources/abc/fonts", "/v1/diagnostics/start"}
 	for _, p := range bad {
 		if mediaPathFor(p, "abc") {
 			t.Errorf("%s must not be allowed", p)

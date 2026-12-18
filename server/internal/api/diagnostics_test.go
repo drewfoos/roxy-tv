@@ -84,3 +84,29 @@ func TestAStartReportIsOneLineInTheLog(t *testing.T) {
 		t.Errorf("no item: %d, want 400", c)
 	}
 }
+
+// A device that sends start reports in a loop (a fault, or on purpose) writes a few lines
+// to the log, not twenty a second: more than real plays need, then 429.
+func TestStartReportsFromOneDeviceAreLimited(t *testing.T) {
+	s, _, _ := streamFixture(t)
+	var logged strings.Builder
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	ok, refused := 0, 0
+	for i := 0; i < 100; i++ {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/v1/diagnostics/start", strings.NewReader(`{"itemId":"item1","way":"file","playingMs":900}`))
+		req.RemoteAddr = "192.168.1.50:4444"
+		s.clientStart(rec, req)
+		switch rec.Code {
+		case 204:
+			ok++
+		case 429:
+			refused++
+		}
+	}
+	if lines := strings.Count(logged.String(), "player start"); ok > 20 || lines > 20 || refused == 0 {
+		t.Errorf("100 reports at once: %d taken (%d lines), %d refused", ok, lines, refused)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"sync"
 	"unicode"
 
 	"github.com/roxy-media/roxy/server/internal/auth"
@@ -42,12 +43,26 @@ const maxStartBody = 4 << 10
 // startStepMax: a step later than this after the press is not a start being timed.
 const startStepMax = 10 * 60 * 1000
 
+// startReports: a few start reports in a burst, then one each 2 s, for each device (its
+// sign-in, else its address): what real plays need many times over, where the general limit
+// (20 a second) let a looping device write twenty lines a second to the log.
+// Made at the first report (a limiter sweeps its buckets on a goroutine of its own).
+var startReports = sync.OnceValue(func() *rateLimiter { return newRateLimiter(0.5, 10) })
+
 // POST /v1/diagnostics/start: how long a video took to start on an app and where the time
 // went, from the press: its file's facts known, its fonts at hand (when they come apart),
 // the file asked for, open, and its picture moving (ms; a step that did not happen is left
 // out). Logged, so a start can be read from the server's log (docker logs roxy | grep
 // "player start"): the device's own timings, from every play.
 func (s *Server) clientStart(w http.ResponseWriter, r *http.Request) {
+	who := auth.RemoteIP(r)
+	if p := auth.PrincipalFrom(r.Context()); p != nil && p.DeviceID != "" {
+		who = "device:" + p.DeviceID
+	}
+	if !startReports().allow(who) {
+		writeError(w, http.StatusTooManyRequests, "too many start reports")
+		return
+	}
 	var body struct {
 		ItemID    string `json:"itemId"`
 		Way       string `json:"way"`       // apart | file | local | transcode

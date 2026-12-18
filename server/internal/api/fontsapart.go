@@ -48,7 +48,9 @@ func (c *apartCache) find(path string, fi os.FileInfo, f io.ReaderAt) mkvfonts.A
 	c.mu.Lock()
 	a, ok := c.seen[key]
 	c.mu.Unlock()
-	if ok {
+	// Remembered, and the file still holds what it did where the patches go (a few bytes
+	// read): a file put in its place with the same size and time is read again.
+	if ok && a.Holds(f) {
 		return a
 	}
 	a, err := mkvfonts.Find(f, fi.Size())
@@ -57,7 +59,9 @@ func (c *apartCache) find(path string, fi os.FileInfo, f io.ReaderAt) mkvfonts.A
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if _, ok := c.seen[key]; !ok {
+	if _, ok := c.seen[key]; ok {
+		c.seen[key] = a
+	} else {
 		c.seen[key] = a
 		c.order = append(c.order, key)
 		for len(c.order) > apartKept {
