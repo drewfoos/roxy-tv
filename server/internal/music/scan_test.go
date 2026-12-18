@@ -917,3 +917,45 @@ func TestAFolderAroundARemovedOneTakesItsSongsBack(t *testing.T) {
 		}
 	}
 }
+
+// The music copied to a new folder and read there while the old folder was still in the
+// library (each song twice: the old rows with their history, unplayable once the old path
+// is gone, and new ones with none), then the old folder removed, the obvious tidy-up: the
+// copies that stay take the history. It all went: listens, favourites, playlist places.
+func TestAMusicFolderMovedThenTheOldOneRemoved(t *testing.T) {
+	l := newTestLib(t)
+	l.put("A/one.mp3", song{tags: tags("title", "One", "artist", "A"), contents: "the bytes of one"})
+	l.put("A/two.mp3", song{tags: tags("title", "Two", "artist", "A"), contents: "the bytes of two"})
+	l.scan(false)
+	one := l.track("One")
+	l.markHeard(one.ID, 4)
+	list, err := l.st.CreateMusicPlaylist(l.ctx, l.scope, "Mix", []string{one.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, put := l.secondFolder("NewPath")
+	put("A/one.mp3", song{tags: tags("title", "One", "artist", "A"), contents: "the bytes of one"})
+	put("A/two.mp3", song{tags: tags("title", "Two", "artist", "A"), contents: "the bytes of two"})
+	l.scanAll()
+	// The old path goes (the drive was mounted elsewhere), and the old folder is removed.
+	if err := os.RemoveAll(l.root); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.st.DeleteMusicFolder(l.ctx, l.folder.ID); err != nil {
+		t.Fatal(err)
+	}
+	l.svc.FolderRemoved()
+	l.scanAll()
+	got := l.track("One")
+	if got.PlayCount != 4 || !got.Favorite {
+		t.Errorf("the copy that stays: plays %d, favourite %v", got.PlayCount, got.Favorite)
+	}
+	if entries, _ := l.st.MusicPlaylistEntries(l.ctx, l.scope, list.ID); len(entries) != 1 || entries[0].ID != got.ID {
+		t.Errorf("the playlist: %+v", entries)
+	}
+	var rows int
+	l.st.DB().QueryRow(`SELECT COUNT(*) FROM music_tracks`).Scan(&rows)
+	if rows != 2 {
+		t.Errorf("%d song rows, want the two that stay", rows)
+	}
+}
