@@ -48,6 +48,8 @@ class PlayerSession(
     data class Params(
         val url: String,
         val title: String,
+        /** When Play was pressed (elapsedRealtime), for the start's timing; null: when the player began. */
+        val askedAt: Long? = null,
         val subtitleLine: String,
         val itemId: String?,
         val sourceId: String?,
@@ -72,7 +74,7 @@ class PlayerSession(
     ) {
         companion object {
             fun from(req: PlayRequest, settings: PlayerSettings) = Params(
-                url = req.url, title = req.title, subtitleLine = req.subtitleLine, itemId = req.item.id, sourceId = req.sourceId,
+                url = req.url, title = req.title, subtitleLine = req.subtitleLine, itemId = req.item.id, sourceId = req.sourceId, askedAt = req.askedAt,
                 startSeconds = req.startSeconds, local = req.local, hwdec = settings.hwdec, vo = settings.vo, subMode = settings.subMode,
                 forceSid = 0, audioLangs = settings.mpvAudioLangs, subLangs = settings.mpvSubLangs, anime = req.item.isAnime, showStats = settings.showStats,
                 subtitlesOff = req.item.userData?.subtitleIndex == -1,
@@ -338,6 +340,11 @@ class PlayerSession(
     private var itemContainer: String? = null
     /** The playing file's own fonts, in a folder, when it was opened with them apart (Fonts.kt); a reload of it opens the same way. */
     private var itemFonts: String? = null
+    /** This item's start as it is timed (StartTimeline), until it is said; the position it was last seen at; where it began; whether from the device. */
+    private var timeline: StartTimeline? = null
+    private var timelineProbe: Double? = null
+    private var timelineResume = 0
+    private var timelineLocal = false
     /** The subtitle files beside this item's video: added to every load of it (see [addSidecars]). */
     private var itemSidecars: List<Sidecar> = emptyList()
     /** Counts the viewer's own track choices: one made while subtitle files are still being added stands. */
@@ -411,6 +418,7 @@ class PlayerSession(
                 val wasReconnecting = reconnecting
                 if (!life.fileLoaded()) { Timber.w("old file reloaded during a switch: ignored"); return }
                 if (startState.value == StartState.Loading && startProbeSec == null) startProbeSec = player.timePosSeconds() ?: 0.0
+                timeline?.let { it.mark("loaded"); if (timelineProbe == null) timelineProbe = player.timePosSeconds() ?: 0.0 }
                 if (wasReconnecting) flashOsd(null)
                 stallTicks = 0; stallShown = false
                 applyTrackPicks()
@@ -495,7 +503,7 @@ class PlayerSession(
         // (Called once at once with the outputs that are there: nothing has changed then.)
         runCatching { context.getSystemService(android.media.AudioManager::class.java)?.registerAudioDeviceCallback(soundDevices, main) }
         quality = QualityOption.byKey(if (onMeteredNetwork()) settings.qualityMobile else settings.qualityWifi)
-        prepareAndPlay(params.url, params.sourceId, params.local, params.startSeconds)
+        prepareAndPlay(params.url, params.sourceId, params.local, params.startSeconds, askedAt = params.askedAt)
         showAdvisory(params.itemId)
         app.remote.activePlayer = this
         app.server.playerActive.value = true
@@ -581,6 +589,13 @@ class PlayerSession(
                 // Real playback (not a reconnect or a switch in progress) far enough past the
                 // last reconnect: the stream recovered.
                 if (!reconnecting && !switching) player.timePosSeconds()?.let { reconnects.progress(it) }
+                timelineProbe?.let { prev ->
+                    val pos = player.timePosSeconds()
+                    if (pos != null) {
+                        if (!player.isPaused() && pos - prev in 0.1..2.0) sayStart()
+                        if (timeline != null) timelineProbe = pos
+                    }
+                }
                 if (startState.value == StartState.Loading) startProbeSec?.let { prev ->
                     val pos = player.timePosSeconds()
                     if (pos != null) {
@@ -691,7 +706,13 @@ class PlayerSession(
      * trickplay) and start the file. For a download the snapshot answers instead, so
      * playback never waits on the network. Then resolve the episode after this one.
      */
-    private fun prepareAndPlay(url: String, sourceId: String?, local: Boolean, start: Int) {
+    private fun prepareAndPlay(url: String, sourceId: String?, local: Boolean, start: Int, askedAt: Long? = null) {
+        // Timed from the press (the first item) or from now (the next one: its request was
+        // made while the last one played), and said to the server once it plays (StartTimeline).
+        timeline = StartTimeline(askedAt)
+        timelineProbe = null
+        timelineResume = start
+        timelineLocal = local
         directUrl = url
         pendingStart = start.toDouble()
         sourceHeight = 0
@@ -726,6 +747,7 @@ class PlayerSession(
             life.fileRequested()
             itemPreload = preloadTracks(src?.streams.orEmpty())
             itemPicture = knownPicture(src?.streams)
+            timeline?.mark("facts"); timeline?.mark("load")
             player.play(url, start, sid = itemPreload.sid, aid = itemPreload.aid, picture = itemPicture,
                 audio = Sound.expected(src?.streams.orEmpty(), itemPreload.aid, params.audioLangs),
                 audioTracks = src?.streams?.let { Sound.tracks(it) })
@@ -768,6 +790,7 @@ class PlayerSession(
             // lookup as above), then play.
             scope.launch {
                 val src = source.await()
+                timeline?.mark("facts")
                 val streams = src?.streams
                 // The file's fonts apart (Fonts.kt): fetched (once, by their content) while the
                 // rest is worked out, and handed to the player as a folder; the file then skips
@@ -790,6 +813,8 @@ class PlayerSession(
                 // numbers are the file's own, see savedAudioStart / subtitleStart).
                 transcoding = use && mt != null
                 itemFonts = if (transcoding) { fonts?.cancel(); null } else fonts?.await()
+                if (itemFonts != null) timeline?.mark("fonts")
+                timeline?.mark("load")
                 Timber.i("fonts: %s", if (fonts == null) "in the file" else if (itemFonts != null) "apart" else "in the file (not had apart)")
                 applyLanguageOverrides() // numbered as what is about to be opened numbers them
                 life.fileRequested()
@@ -804,6 +829,7 @@ class PlayerSession(
             }
         } else {
             life.fileRequested()
+            timeline?.mark("load")
             player.play(url, start)
         }
         // What comes after this one (null for movies and the last episode).
@@ -833,6 +859,23 @@ class PlayerSession(
 
     /** A reload of this item (reconnect, quality, passthrough): the tracks it plays on, else those it was opened on. */
     private fun reloadTracks(): TrackIds = itemTracks ?: itemPreload
+
+    /**
+     * The picture moves: this start is over, and said to the server (its log, "player start")
+     * with how the file was opened, over which address and on what. Once an item.
+     */
+    private fun sayStart() {
+        val tl = timeline ?: return
+        timeline = null
+        timelineProbe = null
+        tl.mark("playing")
+        val id = itemId ?: return
+        if (!app.prefs.session.value.isLoggedIn) return
+        val device = (if (host.fullscreen == null) "tv " else "phone ") + android.os.Build.MODEL
+        val r = tl.report(id, StartTimeline.wayOf(timelineLocal, transcoding, itemFonts != null), StartTimeline.viaOf(app.api.baseUrl), device, timelineResume) ?: return
+        Timber.i("start: %s", r)
+        app.scope.launch { runCatching { app.api.startReport(r) }.onFailure { Timber.i("start not said: %s", it.message) } }
+    }
 
     private fun lookUpNext(id: String) {
         life.lookupStarted()

@@ -379,6 +379,9 @@ class RoxyApi(private val prefs: Prefs) {
      */
     suspend fun fonts(sourceId: String): List<FontFile> = get<FontsResponse>("/v1/sources/$sourceId/fonts").fonts
 
+    /** A video's start, as this device timed it: written in the server's log (a server from before 2026-12-17 answers 404). */
+    suspend fun startReport(r: StartReport) = postNoBody("/v1/diagnostics/start", json.encodeToString(StartReport.serializer(), r))
+
     /** One of a file's attachments (a font): /v1/sources/{id}/attachments/{index}. */
     fun attachmentUrl(sourceId: String, index: Int): String = "$baseUrl/v1/sources/$sourceId/attachments/$index"
 
@@ -1497,6 +1500,13 @@ data class MediaStream(
 
 @Serializable
 data class Attachment(val index: Int = 0, val filename: String = "", val mime: String? = null)
+
+/** How long a video took to start on this device, and where the time went (POST /v1/diagnostics/start; player/StartTimeline.kt). */
+@Serializable
+data class StartReport(
+    val itemId: String, val way: String, val via: String, val device: String, val resumeSec: Int,
+    val factsMs: Long? = null, val fontsMs: Long? = null, val loadMs: Long? = null, val loadedMs: Long? = null, val playingMs: Long? = null,
+)
 
 /** A font a file carries, by its content (GET /v1/sources/{id}/fonts). */
 @Serializable
