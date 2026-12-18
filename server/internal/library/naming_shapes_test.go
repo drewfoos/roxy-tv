@@ -74,3 +74,38 @@ func TestSeasonAndEpisodeApart(t *testing.T) {
 		"Show S01 Ep 3 Part.mkv":                          {"-", "-", "-", "-"},
 	})
 }
+
+// Seasons numbered by their year, as TVDB and Sonarr number some variety, talk and
+// wrestling shows: "S2017E368" gave nothing, and "S2009E23-E24-E26" episode 24 of season
+// 1 (the loose "-E24"). A four-digit season is a year from 1900 to 2099, so a resolution
+// or a code is still not one. Jellyfin's cases (Emby's tests and #7741).
+func TestSeasonsNumberedByYear(t *testing.T) {
+	checkShapes(t, map[string]episodeShape{
+		"Running Man S2017E368.mkv":                      {"2017", "368", "-", "-"},
+		"S2009E23-E24-E26 - The Woman.mp4":               {"2009", "23", "26", "-"},
+		"Elementary - S2009E23-E24-E26 - The Woman.mp4":  {"2009", "23", "26", "-"},
+		"seriesname S2009E02 blah.avi":                   {"2009", "2", "-", "-"},
+		"S2009xE02 blah.avi":                             {"2009", "2", "-", "-"},
+		"WWE Raw - S2024E10 - Episode Title [1080p].mkv": {"2024", "10", "-", "-"},
+		"Show - Season 2009 Episode 4.mkv":               {"2009", "4", "-", "-"},
+		// Not a season: four digits that are no year.
+		"Show S2160E01.mkv": {"-", "-", "-", "-"},
+		"Show S1234E12.mkv": {"-", "-", "-", "-"},
+	})
+	// The loose rules never take the second episode of an SxxExx they could not read.
+	for _, stem := range []string{"Show S1234E12-E13", "Show S2160E01-E02", "Show.S999E1000.E05"} {
+		if n, ok := ParseWeakEpisode(stem); ok {
+			t.Errorf("%q read as episode %d", stem, n)
+		}
+	}
+	for dir, want := range map[string]int{"Season 2009": 2009, "Staffel 2010": 2010, "Season 2009 (Spring)": 2009} {
+		if n, ok := ParseSeasonDir(dir); !ok || n != want {
+			t.Errorf("%q: %d %v, want %d", dir, n, ok, want)
+		}
+	}
+	for _, dir := range []string{"2009", "Season 2160", "Season 1080"} {
+		if n, ok := ParseSeasonDir(dir); ok {
+			t.Errorf("%q read as season %d", dir, n)
+		}
+	}
+}
