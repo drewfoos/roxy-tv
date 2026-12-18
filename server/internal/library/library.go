@@ -18,7 +18,9 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1402,6 +1404,17 @@ func movieIdentity(root, path, cleanTitle, existing string) (movieID, error) {
 	}
 	folder.guid = guidFor(folder.ids, "movie", root, relDir)
 
+	// The second part of a film or a later one, beside its first: an item of its own.
+	if base, n, err := laterPart(filepath.Dir(path), stem); err != nil {
+		return movieID{}, err
+	} else if n > 1 {
+		t, y, _ := ParseMovieName(base)
+		if t == "" {
+			t = title
+		}
+		return movieID{guid: guidFor(nil, "movie", root, relDir+"/"+strings.ToLower(stem)), title: fmt.Sprintf("%s (Part %d)", t, n), year: y}, nil
+	}
+
 	one, err := folderHoldsOneFilm(filepath.Dir(path))
 	if err != nil {
 		return movieID{}, err
@@ -1418,6 +1431,43 @@ func movieIdentity(root, path, cleanTitle, existing string) (movieID, error) {
 		m.guid = existing
 	}
 	return m, nil
+}
+
+// rePart is a film's part at the end of a file's name: "cd2", "Part 2", "disc2", "pt.2".
+var rePart = regexp.MustCompile(`(?i)[\s._-]+(cd|dvd|part|pt|disc|disk)[\s._-]?(\d{1,2})$`)
+
+// laterPart says which part of a film a file is (stem, its name without extension, in
+// dir) when it is part 2 or later and part 1 lies beside it under the same name ("Movie
+// (1999) CD2" beside "Movie (1999) CD1"): its name without the part, and the number; 0
+// otherwise. Named after the folder, such parts were versions of one film, of which only
+// one played. Real stacking (one item playing its parts in turn) is not built: until it
+// is, part 1 is the film and each later part an item of its own, "Movie (Part 2)".
+func laterPart(dir, stem string) (base string, n int, err error) {
+	m := rePart.FindStringSubmatchIndex(stem)
+	if m == nil {
+		return "", 0, nil
+	}
+	n, _ = strconv.Atoi(stem[m[4]:m[5]])
+	if n < 2 {
+		return "", 0, nil
+	}
+	base, word := stem[:m[0]], stem[m[2]:m[3]]
+	entries, err := readDir(dir)
+	if err != nil {
+		return "", 0, fmt.Errorf("listing %s: %w", dir, err)
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !videoExts[strings.ToLower(filepath.Ext(name))] {
+			continue
+		}
+		other := strings.TrimSuffix(name, filepath.Ext(name))
+		if o := rePart.FindStringSubmatchIndex(other); o != nil && strings.EqualFold(other[:o[0]], base) &&
+			strings.EqualFold(other[o[2]:o[3]], word) && strings.TrimLeft(other[o[4]:o[5]], "0") == "1" {
+			return base, n, nil
+		}
+	}
+	return "", 0, nil
 }
 
 // folderHoldsOneFilm reports whether the videos directly in dir are one film: at most
