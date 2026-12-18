@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -101,14 +100,7 @@ func TestRemuxStartsAtTheKeyframe(t *testing.T) {
 			t.Fatal(err)
 		}
 		// The audio is cut at the start point: its first packet sits (start - zero) in.
-		probe, err := ff.Probe(ctx, "-v", "error", "-select_streams", "a:0", "-show_entries", "packet=pts_time", "-read_intervals", "%+#1", "-of", "csv=p=0", remux)
-		if err != nil {
-			t.Fatal(err)
-		}
-		first, err := strconv.ParseFloat(strings.TrimSpace(strings.SplitN(string(probe), "\n", 2)[0]), 64)
-		if err != nil {
-			t.Fatalf("audio pts %q: %v", probe, err)
-		}
+		first := firstPacket(t, ff, remux, "a:0")
 		if want := c.start - k; math.Abs(first-want) > 0.1 {
 			t.Errorf("start %v: the remux's audio begins at %.3f, want %.3f (start - keyframe %.3f)", c.start, first, want, k)
 		}
