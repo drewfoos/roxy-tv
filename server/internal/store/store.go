@@ -212,6 +212,14 @@ func (s *Store) migrateCounting(ctx context.Context, last string, ran *int) erro
 		}
 	}
 	sort.Strings(names)
+	// The newest migration this build applies: an upgrade begun here is done when the
+	// database has it (premigrate.go).
+	target := ""
+	for _, name := range names {
+		if last == "" || name <= last {
+			target = name
+		}
+	}
 	vacuum := false
 	for _, name := range names {
 		if last != "" && name > last {
@@ -228,7 +236,7 @@ func (s *Store) migrateCounting(ctx context.Context, last string, ran *int) erro
 		// of it as it stands, and a note of the upgrade begun (premigrate.go). A start
 		// that cannot make its copy does not migrate, unless the owner said to.
 		if *ran == 0 && len(applied) > 0 && s.up == nil {
-			if s.up, err = s.beginUpgrade(ctx, name, newest(applied), len(applied)); err != nil {
+			if s.up, err = s.beginUpgrade(ctx, name, newest(applied), target, len(applied)); err != nil {
 				if os.Getenv(withoutCopy) != "1" {
 					return fmt.Errorf("the database was not migrated: no copy of it could be made first (%w). Make room beside it for a copy of its size, or set %s=1 to migrate without one", err, withoutCopy)
 				}
