@@ -1,8 +1,10 @@
+import { useRef } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { api, px } from '../api/client'
 import { audioBadge, isMovie, yearOf } from '../api/items'
 import type { Item } from '../api/types'
 import { useAsync } from '../hooks/useAsync'
+import { useCellWidth } from '../hooks/useCellWidth'
 import { TopBar } from '../components/TopBar'
 import { Footer } from '../components/Footer'
 import { Art, PosterTile, ThumbTile, itemPath } from '../components/Cards'
@@ -49,6 +51,9 @@ export function Lists() {
 
 function Watchlist() {
   const { data, error, loading, reload } = useAsync('watchlist', () => api.favorites())
+  // Each card's picture at the width the card is drawn (the grid's columns stretch).
+  const grid = useRef<HTMLDivElement>(null)
+  const cell = useCellWidth(grid, 320, data)
   if (loading && !data) return <GridSkeleton thumbs count={8} />
   if (error && !data) return <LoadError error={error} onRetry={() => reload()} />
   const items = data?.items ?? []
@@ -58,14 +63,14 @@ function Watchlist() {
       <div className="lists__head">
         <h2>Recent Activity</h2>
       </div>
-      <div className="lists__grid">
+      <div className="lists__grid" ref={grid}>
         {items.map((it) => (
           <div key={it.id} className="lists__one">
             <div className="desk-only">
-              <WideCard item={it} />
+              <WideCard item={it} width={cell} />
             </div>
             <div className="phone-only">
-              <PosterTile item={it} width={120} />
+              <PosterTile item={it} width={cell} />
             </div>
           </div>
         ))}
@@ -76,6 +81,8 @@ function Watchlist() {
 
 function History() {
   const { data, error, loading, reload } = useAsync('history', () => api.history(200))
+  const grid = useRef<HTMLDivElement>(null)
+  const cell = useCellWidth(grid, 320, data)
   if (loading && !data) return <GridSkeleton thumbs count={8} />
   if (error && !data) return <LoadError error={error} onRetry={() => reload()} />
   const items = data?.items ?? []
@@ -85,9 +92,9 @@ function History() {
       <div className="lists__head">
         <h2>Recently watched</h2>
       </div>
-      <div className="lists__grid">
+      <div className="lists__grid" ref={grid}>
         {items.map((it) => (
-          <ThumbTile key={it.id} item={it} width={320} />
+          <ThumbTile key={it.id} item={it} width={cell} />
         ))}
       </div>
     </>
@@ -95,8 +102,8 @@ function History() {
 }
 
 /** A saved title as a wide card: backdrop, name, "2023 · Anime", "Sub | Dub". */
-function WideCard({ item }: { item: Item }) {
-  const url = api.imageUrl(item, 'backdrop', px(320)) ?? api.imageUrl(item, 'thumb', px(320)) ?? api.imageUrl(item, 'poster', px(320))
+function WideCard({ item, width }: { item: Item; width: number }) {
+  const url = api.imageUrl(item, 'backdrop', px(width)) ?? api.imageUrl(item, 'thumb', px(width)) ?? api.imageUrl(item, 'poster', px(width))
   return (
     <div className="card">
       <Link to={itemPath(item)} className="card__art card__art--thumb">
