@@ -233,6 +233,7 @@ func serve(cfg *config.Config, db *store.Store, lib *library.Library, ff *ffmpeg
 			recheckChapterSegments(ctx, lib)
 			trick.SweepMissing(ctx)
 			segs.SweepAll(ctx)
+			go reprobeOlder(ctx, db, readAgain(lib)) // (reprobe.go)
 			sweepCaches(ctx, lib)
 		}()
 	} else {
@@ -246,6 +247,7 @@ func serve(cfg *config.Config, db *store.Store, lib *library.Library, ff *ffmpeg
 			recheckChapterSegments(ctx, lib)
 			trick.SweepMissing(ctx)
 			segs.SweepAll(ctx)
+			go reprobeOlder(ctx, db, readAgain(lib)) // (reprobe.go)
 			sweepCaches(ctx, lib)
 		}()
 	}

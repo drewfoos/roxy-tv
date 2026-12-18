@@ -186,8 +186,10 @@ func (s *Store) carryLevel(ctx context.Context, from ChainEntry, to *model.Item)
 		last        string
 		marked      string // marked watched or unwatched by hand ('' never)
 		audio, sub  sql.NullInt64
-		// The tracks the choices were made on (userdata.go, trackKey): they go with them.
+		// The tracks the choices were made on (userdata.go, trackKey), and the numbers the
+		// keys were taken from: they go with them.
 		audioKey, subKey sql.NullString
+		audioFor, subFor sql.NullInt64
 	}
 	// activity is the row's latest time: played, or marked watched / unwatched.
 	activity := func(r kept) string {
@@ -202,14 +204,15 @@ func (s *Store) carryLevel(ctx context.Context, from ChainEntry, to *model.Item)
 			var scope string
 			var r kept
 			var played, fav int
-			if err := rows.Scan(&scope, &r.pos, &r.plays, &played, &fav, &r.last, &r.marked, &r.audio, &r.sub, &r.audioKey, &r.subKey); err != nil {
+			if err := rows.Scan(&scope, &r.pos, &r.plays, &played, &fav, &r.last, &r.marked, &r.audio, &r.sub, &r.audioKey, &r.subKey, &r.audioFor, &r.subFor); err != nil {
 				return err
 			}
 			r.played, r.fav = played == 1, fav == 1
 			out[scope] = r
 			return nil
 		}, `SELECT scope_id, position_ms, play_count, played, is_favorite, COALESCE(last_played_at, ''),
-			COALESCE(marked_at, ''), audio_stream_index, subtitle_stream_index, audio_stream_key, subtitle_stream_key
+			COALESCE(marked_at, ''), audio_stream_index, subtitle_stream_index, audio_stream_key, subtitle_stream_key,
+			audio_stream_key_for, subtitle_stream_key_for
 			FROM user_item_data WHERE item_guid = ?`, guid); err != nil {
 			return nil, err
 		}
@@ -242,17 +245,17 @@ func (s *Store) carryLevel(ctx context.Context, from ChainEntry, to *model.Item)
 		if n.marked > marked {
 			marked = n.marked
 		}
-		audio, sub, audioKey, subKey := latest.audio, latest.sub, latest.audioKey, latest.subKey
+		audio, sub, audioKey, subKey, audioFor, subFor := latest.audio, latest.sub, latest.audioKey, latest.subKey, latest.audioFor, latest.subFor
 		if !audio.Valid {
-			audio, audioKey = other.audio, other.audioKey
+			audio, audioKey, audioFor = other.audio, other.audioKey, other.audioFor
 		}
 		if !sub.Valid {
-			sub, subKey = other.sub, other.subKey
+			sub, subKey, subFor = other.sub, other.subKey, other.subFor
 		}
 		if _, err := execSQL(ctx, tx, `UPDATE user_item_data SET position_ms = ?, play_count = ?, played = ?, is_favorite = ?,
 			last_played_at = NULLIF(?, ''), marked_at = NULLIF(?, ''), audio_stream_index = ?, subtitle_stream_index = ?,
-			audio_stream_key = ?, subtitle_stream_key = ? WHERE scope_id = ? AND item_guid = ?`,
-			latest.pos, o.plays+n.plays, boolInt(latest.played), boolInt(o.fav || n.fav), last, marked, audio, sub, audioKey, subKey, scope, to.GUID); err != nil {
+			audio_stream_key = ?, subtitle_stream_key = ?, audio_stream_key_for = ?, subtitle_stream_key_for = ? WHERE scope_id = ? AND item_guid = ?`,
+			latest.pos, o.plays+n.plays, boolInt(latest.played), boolInt(o.fav || n.fav), last, marked, audio, sub, audioKey, subKey, audioFor, subFor, scope, to.GUID); err != nil {
 			return err
 		}
 		if _, err := execSQL(ctx, tx, `DELETE FROM user_item_data WHERE scope_id = ? AND item_guid = ?`, scope, from.GUID); err != nil {
