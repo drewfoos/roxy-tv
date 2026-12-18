@@ -27,9 +27,9 @@ func TestAudioArgs(t *testing.T) {
 
 	low := strings.Join(audioArgs(Request{MaxHeight: 480, BitrateK: 1500, Audio: tracks[:4]}), " ")
 	wantLow := "-c:a:0 copy " +
-		"-c:a:1 aac -ac:a:1 2 -b:a:1 128k " +
-		"-c:a:2 aac -ac:a:2 2 -b:a:2 128k " +
-		"-c:a:3 aac -ac:a:3 2 -b:a:3 128k"
+		"-c:a:1 aac -filter:a:1 " + stereoDownmix + " -ac:a:1 2 -b:a:1 128k " +
+		"-c:a:2 aac -filter:a:2 " + stereoDownmix + " -ac:a:2 2 -b:a:2 128k " +
+		"-c:a:3 aac -filter:a:3 " + stereoDownmix + " -ac:a:3 2 -b:a:3 128k"
 	if low != wantLow {
 		t.Errorf("480p:\n got  %s\n want %s", low, wantLow)
 	}
