@@ -161,3 +161,35 @@ func TestLastEpisodeMarked(t *testing.T) {
 		}
 	}
 }
+
+// An IMDb id standing bare in a name, as Radarr's {ImdbId} writes it ("Film (2020)
+// tt1234567"): only the bracketed forms were read, and the id stayed in the title.
+// Jellyfin falls back to "tt" and 7 or 8 digits anywhere (PathExtensionsTests).
+func TestBareImdbID(t *testing.T) {
+	for name, want := range map[string]string{
+		"Superman: Red Son - tt10985510":           "tt10985510",
+		"Film (2020) tt1234567":                    "tt1234567",
+		"Film.2020.tt1234567.1080p":                "tt1234567",
+		"Film (2020) [imdbid-tt0000001] tt0000002": "tt0000001", // a bracketed id wins
+		"Film att1234567":                          "",
+		"Film tt123456":                            "",
+		"Film tt123456789":                         "",
+		"Film tt1234567b":                          "",
+	} {
+		if got := idTags(name)["imdb"]; got != want {
+			t.Errorf("%q: imdb %q, want %q", name, got, want)
+		}
+	}
+	for name, want := range map[string]string{
+		"Superman: Red Son - tt10985510": "Superman: Red Son",
+		"Film (2020) tt1234567":          "Film",
+		"tt1234567 Film (2020)":          "Film",
+	} {
+		if got, _, ids := ParseMovieName(name); got != want || ids["imdb"] == "" {
+			t.Errorf("%q: %q %v, want %q with its id", name, got, ids, want)
+		}
+	}
+	if got, _, ids := ParseSeriesDir("Show (2019) tt7654321"); got != "Show" || ids["imdb"] != "tt7654321" {
+		t.Errorf("show folder: %q %v", got, ids)
+	}
+}
