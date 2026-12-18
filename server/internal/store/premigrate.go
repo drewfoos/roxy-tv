@@ -17,6 +17,8 @@ import (
 	"syscall"
 
 	"modernc.org/sqlite"
+
+	"github.com/roxy-media/roxy/server/internal/room"
 )
 
 // A copy before migrating, and the way back (docs/DATABASE.md, stage 8).
@@ -80,6 +82,7 @@ var (
 	removeFile     = os.Remove
 	copyWhole      = copyFileSynced
 	syncFolder     = syncDir
+	freeSpace      = room.Free
 	afterMigration func(name string)
 )
 
@@ -88,6 +91,7 @@ type upgrade struct {
 	back     string // the copy this start puts back if a migration fails; "": none (the owner said to go on without)
 	original string // the copy from before the upgrade began: the same, unless an earlier start was stopped in the middle of it
 	resumed  bool   // an earlier start was stopped in the middle of this upgrade
+	had      int    // how many migrations the database had when this start copied it
 }
 
 // upgradeNote is what the note of an upgrade under way says.
@@ -117,7 +121,7 @@ func noteOf(path string) (upgradeNote, bool) {
 
 // beginUpgrade is called before the first migration of a start is applied to a database
 // that holds something (first: that migration; last: the newest one the database has).
-func (s *Store) beginUpgrade(ctx context.Context, first, last string) (*upgrade, error) {
+func (s *Store) beginUpgrade(ctx context.Context, first, last string, had int) (*upgrade, error) {
 	if note, there := noteOf(s.path); there {
 		original := filepath.Join(filepath.Dir(s.path), note.Copy)
 		slog.Warn("store: an earlier start was stopped in the middle of an upgrade; going on with it. The database from before the upgrade is kept",
@@ -126,7 +130,7 @@ func (s *Store) beginUpgrade(ctx context.Context, first, last string) (*upgrade,
 		if err := s.copyAsItStands(ctx, to); err != nil {
 			return nil, err
 		}
-		return &upgrade{back: to, original: original, resumed: true}, nil
+		return &upgrade{back: to, original: original, resumed: true, had: had}, nil
 	}
 	to := copyNameFor(s.path, first)
 	if err := s.copyAsItStands(ctx, to); err != nil {
@@ -140,7 +144,7 @@ func (s *Store) beginUpgrade(ctx context.Context, first, last string) (*upgrade,
 		return nil, fmt.Errorf("the note of the upgrade could not be written: %w", err)
 	}
 	slog.Info("store: the database was copied before migrating it", "copy", to, "first", first)
-	return &upgrade{back: to, original: to}, nil
+	return &upgrade{back: to, original: to, had: had}, nil
 }
 
 // upgradeDone is called when every migration of a start went through.
@@ -161,20 +165,44 @@ func (s *Store) upgradeDone() {
 }
 
 // upgradeFailed is called, with the database closed, when a migration failed: what the
-// start did is undone, and the answer is the error the start is refused with.
-func (s *Store) upgradeFailed(err error) error {
+// start did is undone, and the answer is the error the start is refused with. applied
+// says whether a migration of this start went in (or that it cannot be told).
+//
+// When none did, the database is as this start found it (each migration is a transaction
+// of its own, and the one that failed was rolled back): nothing is put back, which on a
+// full disk needed room for another copy, could not be made, and refused every later
+// start though nothing had changed. The copy this start made is that same database, and
+// it goes: on a full disk it is the room the next start needs.
+//
+// When one did, the copy is moved into the database's place (no room is needed for
+// that), and copied back to its own name only if there is room for it.
+func (s *Store) upgradeFailed(err error, applied bool) error {
 	if s.up == nil || s.up.back == "" {
 		return err
 	}
-	if back := putBack(s.path, s.up.back); back != nil {
+	stopped := fmt.Sprintf("An earlier start was stopped in the middle of this upgrade: the database from before the upgrade is kept at %s (to run the older build, put that file in the database's place)", s.up.original)
+	if !applied {
+		forget(s.up.back)
+		if s.up.resumed {
+			// (The note stays: the upgrade is still not done.)
+			return fmt.Errorf("%w; nothing of this start was applied, and the database is as this start found it. %s", err, stopped)
+		}
+		forget(s.path + upgradingMark)
+		return fmt.Errorf("%w; nothing of this start was applied: the database is as it was before this start", err)
+	}
+	kept, back := putBack(s.path, s.up.back, !s.up.resumed)
+	if back != nil {
 		return fmt.Errorf("%w; and the database could NOT be put back as it was before this start (%v): the copy from before the upgrade is %s", err, back, s.up.original)
 	}
 	if s.up.resumed {
 		// (The note stays: the upgrade is still not done.)
 		forget(s.path + resumingMark)
-		return fmt.Errorf("%w; the database was put back as it was when this start began. An earlier start was stopped in the middle of this upgrade: the database from before the upgrade is kept at %s (to run the older build, put that file in the database's place)", err, s.up.original)
+		return fmt.Errorf("%w; the database was put back as it was when this start began. %s", err, stopped)
 	}
 	forget(s.path + upgradingMark)
+	if kept != nil {
+		return fmt.Errorf("%w; the database was put back as it was before this start, but no copy of it could be kept beside it (%v): it is the only copy of itself now. Make room for one before the next upgrade", err, kept)
+	}
 	return fmt.Errorf("%w; the database was put back as it was before this start (the copy made before migrating is kept at %s)", err, s.up.back)
 }
 
@@ -207,7 +235,20 @@ func (s *Store) copyAsItStands(ctx context.Context, to string) error {
 	if size := sizeOfFile(s.path + "-wal"); size != 0 {
 		return fmt.Errorf("the write-ahead log holds %d bytes again: the file alone is not all of the database", size)
 	}
+	if err := roomFor(s.path, filepath.Dir(to)); err != nil {
+		return err
+	}
 	return copyWhole(s.path, to)
+}
+
+// roomFor says, before anything is written, that a copy of the file at path cannot fit
+// in dir: a copy that would not fit wrote until the disk was full, at every start.
+func roomFor(path, dir string) error {
+	size := sizeOfFile(path)
+	if free, known := freeSpace(dir); known && free < size {
+		return fmt.Errorf("%w: there is no room for a copy of it (%d MB free, the database is %d MB)", ErrDiskFull, free>>20, (size+1<<20-1)>>20)
+	}
+	return nil
 }
 
 // copyFileSynced copies from to to: written beside it under another name, put on the
@@ -330,16 +371,30 @@ var retireLog = func(path string) error {
 	return nil
 }
 
-// putBack makes the database at path what the copy holds again. The database must be
-// closed. The copy stays where it is.
-func putBack(path, copied string) error {
+// putBack makes the database at path what the copy holds again: the copy is moved into
+// its place, which needs no room on the disk. The database must be closed. With keep,
+// the copy is then made again under its own name, if there is room for it; kept is why
+// it could not be (nil: it was). err is why nothing was put back.
+func putBack(path, copied string, keep bool) (kept, err error) {
 	if sizeOfFile(copied) == 0 {
-		return fmt.Errorf("the copy %s is not there", copied)
+		return nil, fmt.Errorf("the copy %s is not there", copied)
 	}
 	if err := retireLog(path); err != nil {
-		return fmt.Errorf("nothing was put back: %w", err)
+		return nil, fmt.Errorf("nothing was put back: %w", err)
 	}
-	return copyWhole(copied, path)
+	if err := os.Rename(copied, path); err != nil {
+		return nil, err
+	}
+	if err := syncFolder(filepath.Dir(path)); err != nil {
+		slog.Warn("store: the database was put back, and its folder could not be made safe on the disk", "err", err)
+	}
+	if !keep {
+		return nil, nil
+	}
+	if err := roomFor(path, filepath.Dir(copied)); err != nil {
+		return err, nil
+	}
+	return copyWhole(path, copied), nil
 }
 
 // forgetOldCopies removes all but the newest copiesKept copies made before migrations.
@@ -385,4 +440,16 @@ func forgetOldCopies(path string) {
 			}
 		}
 	}
+}
+
+// appliedThisStart says, after a migration failed and before the database is closed,
+// whether a migration of this start went in: the database says how many it holds, and
+// this start knows how many it found. When the database cannot be asked, it is taken
+// that one did (the copy is then put back, as it always was).
+func (s *Store) appliedThisStart() bool {
+	if s.up == nil {
+		return false
+	}
+	n, _, err := one(context.Background(), s.db, value[int], `SELECT COUNT(*) FROM schema_migrations`)
+	return err != nil || n != s.up.had
 }

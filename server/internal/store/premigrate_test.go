@@ -460,7 +460,8 @@ func TestNoCopyIsPutBackWhileSomethingElseHasTheDatabaseOpen(t *testing.T) {
 		st.Close()
 		t.Fatal("the second start went through with the migration that fails")
 	}
-	for _, want := range []string{"put back as it was when this start began", path + ".before-0059"} {
+	// (Its first migration fails: nothing of it went in, and nothing is put back.)
+	for _, want := range []string{"the database is as this start found it", path + ".before-0059"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the second refusal does not say %q: %v", want, err)
 		}
@@ -729,4 +730,154 @@ func migrationCount(t *testing.T) int {
 		t.Fatal(err)
 	}
 	return len(names)
+}
+
+// fillsTheDisk is a migration body that fails as a full disk makes a migration fail:
+// SQLite's own "database or disk is full", the database held to the pages it has.
+const fillsTheDisk = "PRAGMA max_page_count = 1;\nINSERT INTO settings (key, value, updated_at) VALUES ('big', zeroblob(4000000), 'x');\n"
+
+// A full disk during a migration. The put-back copied the copy back through a file of
+// its own beside the database: a second database's worth of room, which a full disk
+// does not have. It failed, and every later start was refused, also when nothing of
+// the failed start had gone in. And a full disk was named "disk I/O error".
+func TestAMigrationThatFailsOnAFullDiskLeavesTheDatabaseAsItWas(t *testing.T) {
+	copies := 0
+	full := func(t *testing.T) {
+		copies = 0
+		during(t, &freeSpace, func(string) (int64, bool) { return 5 << 20, true })
+		during(t, &copyWhole, func(from, to string) error {
+			copies++
+			if copies > 1 {
+				return &os.PathError{Op: "write", Path: to + ".part", Err: syscall.ENOSPC}
+			}
+			return copyFileSynced(from, to)
+		})
+	}
+	retired := 0
+	countRetired := func(t *testing.T) {
+		retired = 0
+		real := retireLog
+		during(t, &retireLog, func(path string) error { retired++; return real(path) })
+	}
+
+	t.Run("the first migration of the start fails", func(t *testing.T) {
+		path := olderDatabase(t, "0058_music_audit.sql")
+		was := sumOf(t, path)
+		during(t, &migrations, migrationsWith(t, map[string]string{"0059_music_moves_and_folder_art.sql": fillsTheDisk}))
+		full(t)
+		countRetired(t)
+		st, err := Open(path)
+		if err == nil {
+			st.Close()
+			t.Fatal("the start went through")
+		}
+		for _, want := range []string{"0059_music_moves_and_folder_art.sql", "database or disk is full", "the data disk is full (5 MB free", "nothing of this start was applied"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("the refusal does not say %q: %v", want, err)
+			}
+		}
+		if !errors.Is(err, ErrDiskFull) {
+			t.Errorf("the refusal is not one of a full disk: %v", err)
+		}
+		if strings.Contains(err.Error(), "could NOT be put back") {
+			t.Errorf("a put-back was tried: %v", err)
+		}
+		if copies != 1 || retired != 0 {
+			t.Errorf("%d copies made and %d logs retired: nothing should have been put back", copies, retired)
+		}
+		if got := sumOf(t, path); got != was {
+			t.Fatal("the database is not what it was")
+		}
+		// No note, and not the copy: it was the database itself, and on a full disk it
+		// is the room the next start needs.
+		if got := beside(t, path); len(got) != 0 {
+			t.Fatalf("beside the database: %v", got)
+		}
+	})
+
+	t.Run("a migration went in and the next fails", func(t *testing.T) {
+		path := olderDatabase(t, "0058_music_audit.sql")
+		was := sumOf(t, path)
+		during(t, &migrations, migrationsWith(t, map[string]string{"0060_music_shape.sql": fillsTheDisk}))
+		full(t)
+		st, err := Open(path)
+		if err == nil {
+			st.Close()
+			t.Fatal("the start went through")
+		}
+		for _, want := range []string{"0060_music_shape.sql", "the data disk is full (5 MB free", "put back as it was before this start", "no copy of it could be kept", "the only copy of itself"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("the refusal does not say %q: %v", want, err)
+			}
+		}
+		if strings.Contains(err.Error(), "could NOT be put back") {
+			t.Errorf("the put-back failed: %v", err)
+		}
+		if got := sumOf(t, path); got != was {
+			t.Fatal("the database was not put back as it was")
+		}
+		if got := appliedIn(t, path); got[len(got)-1] != "0058_music_audit.sql" {
+			t.Fatalf("the database put back is at %s", got[len(got)-1])
+		}
+		if got := beside(t, path); len(got) != 0 {
+			t.Fatalf("beside the database: %v (no copy had room, no note, nothing half written)", got)
+		}
+		// With room again and the migration put right, the upgrade goes through.
+		copies = -100
+		during(t, &migrations, fs.FS(migrationFS))
+		st, err = Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.Close()
+		if got := appliedIn(t, path); got[len(got)-1] != newestMigration(t) {
+			t.Fatalf("upgraded to %s", got[len(got)-1])
+		}
+	})
+
+	t.Run("there is no room for the copy at all", func(t *testing.T) {
+		path := olderDatabase(t, "0058_music_audit.sql")
+		was := sumOf(t, path)
+		during(t, &freeSpace, func(string) (int64, bool) { return 4096, true })
+		made := 0
+		during(t, &copyWhole, func(from, to string) error { made++; return copyFileSynced(from, to) })
+		st, err := Open(path)
+		if err == nil {
+			st.Close()
+			t.Fatal("the start went through")
+		}
+		for _, want := range []string{"was not migrated", "the data disk is full", "no room for a copy of it (0 MB free"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("the refusal does not say %q: %v", want, err)
+			}
+		}
+		if made != 0 {
+			t.Errorf("a copy was begun that could not fit: %d", made)
+		}
+		if got := sumOf(t, path); got != was {
+			t.Fatal("the database is not what it was")
+		}
+		if got := beside(t, path); len(got) != 0 {
+			t.Fatalf("beside the database: %v", got)
+		}
+	})
+}
+
+// A full disk is named where the error is the disk's and the disk has next to no room;
+// another error, or the same with room to spare, is left as it is.
+func TestAFullDiskIsNamed(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "roxy.db")
+	noRoom := &os.PathError{Op: "write", Path: path + "-shm", Err: syscall.ENOSPC}
+	during(t, &freeSpace, func(string) (int64, bool) { return 3 << 20, true })
+	if err := diskTrouble(path, noRoom); !errors.Is(err, ErrDiskFull) || !strings.Contains(err.Error(), "the data disk is full (3 MB free in "+filepath.Dir(path)) || !errors.Is(err, syscall.ENOSPC) {
+		t.Errorf("no room: %v", err)
+	}
+	other := errors.New("no such table: x")
+	if err := diskTrouble(path, other); err != other {
+		t.Errorf("another error: %v", err)
+	}
+	during(t, &freeSpace, func(string) (int64, bool) { return 10 << 30, true })
+	if err := diskTrouble(path, noRoom); errors.Is(err, ErrDiskFull) {
+		t.Errorf("with room to spare: %v", err)
+	}
 }
