@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/roxy-media/roxy/server/internal/model"
 )
 
 func writeFile(t *testing.T, path, body string) {
@@ -31,7 +33,7 @@ https://onepace.net`)
 	if err != nil || d == nil {
 		t.Fatalf("readNFO: %v %v", d, err)
 	}
-	if ids := d.ids(); len(ids) != 0 {
+	if ids := d.ids(model.TypeSeries); len(ids) != 0 {
 		t.Errorf("ids = %v, want none", ids)
 	}
 	m := d.meta()
@@ -51,7 +53,7 @@ func TestReadNFOIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ids := d.ids()
+	ids := d.ids(model.TypeMovie)
 	if ids["tmdb"] != "129" || ids["imdb"] != "tt0245429" || ids["tvdb"] != "77" {
 		t.Errorf("ids = %v", ids)
 	}

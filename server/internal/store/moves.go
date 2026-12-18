@@ -634,7 +634,9 @@ func (s *Store) SettleByProvider(ctx context.Context, topID string) (int, error)
 		}
 		same := false
 		for p, v := range d.topIDs {
-			if p != "nfo" && ids[p] == v {
+			// A placeholder ("0", a tool's "-1") is nobody's id: two films whose .nfo
+			// files both said tmdb "0" were taken for one, and one's history the other's.
+			if p != "nfo" && ids[p] == v && model.ProviderIDValid(p, v) {
 				same = true
 				break
 			}

@@ -428,7 +428,9 @@ func (t *TMDB) Match(ctx context.Context, item *model.Item, hints Hints) (*Resul
 	}
 	isMovie := item.Type == model.TypeMovie
 	id := 0
-	if v, ok := item.ProviderIDs["tmdb"]; ok {
+	if v, ok := item.ProviderIDs["tmdb"]; ok && model.ProviderIDValid("tmdb", v) {
+		// Only an id of TMDB's shape: a negative one was looked up as it was, answered
+		// 404, and the title ended as "no match" without a search.
 		id, _ = strconv.Atoi(v)
 	}
 	if id == 0 {
