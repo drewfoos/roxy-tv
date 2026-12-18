@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -43,10 +44,21 @@ func isIgnoreFile(name string) bool {
 }
 
 // folderWatcher is the system's watcher, which also says each folder whose watch Watch
-// takes off (to removed, when set: see Library.watchRemoved).
+// takes off (to removed, when set: see Library.watchRemoved), and refuses the watches a
+// test says to (addFails: see Library.watchAddFails).
 type folderWatcher struct {
 	*fsnotify.Watcher
-	removed func(dir string)
+	removed  func(dir string)
+	addFails func(dir string) error
+}
+
+func (w folderWatcher) Add(dir string) error {
+	if w.addFails != nil {
+		if err := w.addFails(dir); err != nil {
+			return err
+		}
+	}
+	return w.Watcher.Add(dir)
 }
 
 func (w folderWatcher) Remove(dir string) error {
@@ -56,6 +68,11 @@ func (w folderWatcher) Remove(dir string) error {
 	}
 	return err
 }
+
+// UnwatchedFolders is how many library folders the watcher could not watch when it last
+// looked (the system's limit of watched folders reached, a folder that cannot be
+// entered): changes in them are found only by a scan. The log says which and why.
+func (l *Library) UnwatchedFolders() int { return int(l.unwatched.Load()) }
 
 // Watch rescans when files change in a library folder, as Jellyfin's library monitor does:
 // a file copied in by hand (or by anything that sends no webhook) shows up within a minute
@@ -68,7 +85,7 @@ func (l *Library) Watch(ctx context.Context) {
 		slog.Warn("watching library folders: not available", "err", err)
 		return
 	}
-	w := folderWatcher{fw, l.watchRemoved}
+	w := folderWatcher{fw, l.watchRemoved, l.watchAddFails}
 	defer w.Close()
 	var scans sync.WaitGroup
 	defer scans.Wait() // the scans it started end before it returns
@@ -79,8 +96,54 @@ func (l *Library) Watch(ctx context.Context) {
 	// was set up: a watch belongs to that directory, not to its path, so a drive mounted
 	// again at the same path (or a folder made again) sends nothing until it is re-added.
 	roots := map[string]fs.FileInfo{}
+	// failed holds the folders whose watch the system refused, and why: the limit of watched
+	// folders reached (ENOSPC), a folder that cannot be entered. They were dropped without
+	// a word, and changes in them went unseen until a restart. Each refresh of the library
+	// list tries them again; report says how many there are when that changes.
+	failed := map[string]error{}
+	reported := 0
+	watch := func(p string) bool {
+		if err := w.Add(p); err != nil {
+			failed[p] = err
+			return false
+		}
+		delete(failed, p)
+		return true
+	}
+	forget := func(root string) {
+		for p := range failed {
+			if p == root || strings.HasPrefix(p, root+string(filepath.Separator)) {
+				delete(failed, p)
+			}
+		}
+	}
+	report := func() {
+		n := len(failed)
+		l.unwatched.Store(int64(n))
+		if n == reported {
+			return
+		}
+		reported = n
+		if n == 0 {
+			slog.Info("every library folder is watched again")
+			return
+		}
+		first := ""
+		for p := range failed {
+			if first == "" || p < first {
+				first = p
+			}
+		}
+		err := failed[first]
+		if errors.Is(err, syscall.ENOSPC) {
+			slog.Warn("library folders cannot be watched: the system's limit of watched folders is reached; changes in them are found only by a scan (raise fs.inotify.max_user_watches)", "folders", n, "first", first, "err", err)
+			return
+		}
+		slog.Warn("library folders cannot be watched: changes in them are found only by a scan", "folders", n, "first", first, "err", err)
+	}
 	// unwatch removes the watches on a root and every folder below it.
 	unwatch := func(root string) {
+		forget(root)
 		for _, p := range w.WatchList() {
 			if p == root || strings.HasPrefix(p, root+string(filepath.Separator)) {
 				_ = w.Remove(p)
@@ -137,9 +200,16 @@ func (l *Library) Watch(ctx context.Context) {
 				}
 			}
 		}
+		if drop {
+			for p := range failed {
+				if (p == dir || strings.HasPrefix(p, dir+string(filepath.Separator))) && !want[p] {
+					delete(failed, p) // no longer wanted: not a folder missing its watch
+				}
+			}
+		}
 		for p := range want {
 			if !have[p] {
-				_ = w.Add(p)
+				watch(p)
 			}
 		}
 	}
@@ -155,7 +225,7 @@ func (l *Library) Watch(ctx context.Context) {
 	add := func(dir, root string) int {
 		n := 0
 		for _, p := range wanted(dir, root) {
-			if err := w.Add(p); err == nil {
+			if watch(p) {
 				n++
 			}
 		}
@@ -242,6 +312,18 @@ func (l *Library) Watch(ctx context.Context) {
 			unwatch(root)
 			slog.Info("no longer watching a removed library folder", "root", root)
 		}
+		// Folders refused before are tried again (a limit raised since, a folder made
+		// readable); one gone since is no longer missing a watch.
+		for p := range failed {
+			if root := libRootOf(p); root == "" {
+				delete(failed, p)
+			} else if fi, err := statFile(p); err != nil || !fi.IsDir() {
+				delete(failed, p)
+			} else {
+				watch(p)
+			}
+		}
+		report()
 		if first {
 			slog.Info("watching library folders", "libraries", len(roots), "folders", folders)
 		}
@@ -297,6 +379,7 @@ func (l *Library) Watch(ctx context.Context) {
 					isDir = true
 					if SkipDirReason(ev.Name) == "" {
 						add(ev.Name, libRootOf(ev.Name)) // a new folder (and anything already in it)
+						report()
 					}
 				}
 			}
@@ -309,6 +392,7 @@ func (l *Library) Watch(ctx context.Context) {
 				if root := libRootOf(ev.Name); root != "" {
 					dir := filepath.Dir(ev.Name)
 					reconcile(dir, root, false)
+					report()
 					rulesChanged[dir] = true
 				}
 			}
@@ -330,6 +414,7 @@ func (l *Library) Watch(ctx context.Context) {
 					reconcile(dir, root, true)
 				}
 			}
+			report()
 			slog.Info("library folders changed: scanning")
 			// Beside the loop, which keeps reading events meanwhile: a long scan used to stop
 			// them being read, until the kernel's queue overflowed. Requests made while a
