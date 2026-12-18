@@ -138,10 +138,11 @@ func openUpTo(path, last string) (*Store, error) {
 	s := &Store{db: db, path: path, watch: watch}
 	migrated := 0
 	if err := s.migrateCounting(context.Background(), last, &migrated); err != nil {
+		applied := s.appliedThisStart()
 		db.Close()
 		// What this start did to the database is undone: the copy it made before its
-		// first migration is put back (premigrate.go).
-		return nil, s.upgradeFailed(err)
+		// first migration is put back (premigrate.go). A disk that is full is named.
+		return nil, diskTrouble(path, s.upgradeFailed(err, applied))
 	}
 	s.upgradeDone()
 	s.statisticsAtStart(migrated > 0)
@@ -227,7 +228,7 @@ func (s *Store) migrateCounting(ctx context.Context, last string, ran *int) erro
 		// of it as it stands, and a note of the upgrade begun (premigrate.go). A start
 		// that cannot make its copy does not migrate, unless the owner said to.
 		if *ran == 0 && len(applied) > 0 && s.up == nil {
-			if s.up, err = s.beginUpgrade(ctx, name, newest(applied)); err != nil {
+			if s.up, err = s.beginUpgrade(ctx, name, newest(applied), len(applied)); err != nil {
 				if os.Getenv(withoutCopy) != "1" {
 					return fmt.Errorf("the database was not migrated: no copy of it could be made first (%w). Make room beside it for a copy of its size, or set %s=1 to migrate without one", err, withoutCopy)
 				}
