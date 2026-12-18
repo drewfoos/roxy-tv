@@ -226,6 +226,17 @@ type MediaStream struct {
 	// stream number in that file; nil when the sidecar is the track itself.
 	ExternalIndex *int `json:"-"`
 	IsTextFormat  bool `json:"isTextFormat"`
+	// DisplayWidth and DisplayHeight are a video's size as it is shown: Width stretched by
+	// the shape of its pixels (a DVD's 720x480 at 10:11 is 655x480) and turned by the
+	// file's rotation. 0 when not known (a stream probed before they were recorded): the
+	// stored size stands for it then.
+	DisplayWidth  int `json:"displayWidth,omitempty"`
+	DisplayHeight int `json:"displayHeight,omitempty"`
+	// DVOnly: the picture is Dolby Vision and nothing else, with no picture underneath that
+	// a player without Dolby Vision shows in the right colours (profile 5, or a record that
+	// names no compatible base layer). Played as it is by such a player, it is green and
+	// purple.
+	DVOnly bool `json:"dvOnly,omitempty"`
 }
 
 type Attachment struct {

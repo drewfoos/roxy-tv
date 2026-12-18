@@ -242,7 +242,7 @@ CREATE TABLE media_streams (
     is_hearing_impaired INTEGER NOT NULL DEFAULT 0,
     is_external         INTEGER NOT NULL DEFAULT 0,
     external_path       TEXT,
-    is_text_format      INTEGER NOT NULL DEFAULT 0, detected_language TEXT, external_size INTEGER, external_mtime TEXT, external_index INTEGER,
+    is_text_format      INTEGER NOT NULL DEFAULT 0, detected_language TEXT, external_size INTEGER, external_mtime TEXT, external_index INTEGER, display_width INTEGER, display_height INTEGER, dv_only INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (source_id, stream_index)
 );
 
