@@ -5,8 +5,10 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"unicode"
 
 	"github.com/roxy-media/roxy/server/internal/auth"
+	"github.com/roxy-media/roxy/server/internal/model"
 )
 
 // maxCrashBody is the most of a crash report's request that is read. The app sends up to
@@ -32,4 +34,88 @@ func (s *Server) clientCrash(w http.ResponseWriter, r *http.Request) {
 	}
 	slog.Error("client crash", "user", user, "from", auth.RemoteIP(r), "report", body.Report)
 	w.WriteHeader(204)
+}
+
+// maxStartBody is the most of a start report that is read: it is a few hundred bytes.
+const maxStartBody = 4 << 10
+
+// startStepMax: a step later than this after the press is not a start being timed.
+const startStepMax = 10 * 60 * 1000
+
+// POST /v1/diagnostics/start: how long a video took to start on an app and where the time
+// went, from the press: its file's facts known, its fonts at hand (when they come apart),
+// the file asked for, open, and its picture moving (ms; a step that did not happen is left
+// out). Logged, so a start can be read from the server's log (docker logs roxy | grep
+// "player start"): the device's own timings, from every play.
+func (s *Server) clientStart(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ItemID    string `json:"itemId"`
+		Way       string `json:"way"`       // apart | file | local | transcode
+		Via       string `json:"via"`       // home | tailscale | other
+		Device    string `json:"device"`    // the app's own word for what it runs on
+		ResumeSec int    `json:"resumeSec"` // where it began
+		FactsMs   *int64 `json:"factsMs"`
+		FontsMs   *int64 `json:"fontsMs"`
+		LoadMs    *int64 `json:"loadMs"`
+		LoadedMs  *int64 `json:"loadedMs"`
+		PlayingMs *int64 `json:"playingMs"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, maxStartBody)).Decode(&body); err != nil || body.ItemID == "" {
+		writeError(w, 400, "invalid request body")
+		return
+	}
+	attrs := []any{"way", oneOf(body.Way, "apart", "file", "local", "transcode"), "via", oneOf(body.Via, "home", "tailscale", "other"),
+		"device", printable(body.Device, 40), "resume", max(body.ResumeSec, 0)}
+	for _, step := range []struct {
+		name string
+		ms   *int64
+	}{{"facts", body.FactsMs}, {"fonts", body.FontsMs}, {"load", body.LoadMs}, {"loaded", body.LoadedMs}, {"playing", body.PlayingMs}} {
+		if step.ms != nil && *step.ms >= 0 && *step.ms <= startStepMax {
+			attrs = append(attrs, step.name, *step.ms)
+		}
+	}
+	item := ""
+	if it, err := s.store.GetItem(r.Context(), body.ItemID); err == nil && it != nil {
+		item = it.Title
+		// An episode by its show too: a title alone ("What's Been Built Up") says little.
+		series := it.SeriesTitle
+		if series == "" && it.Type == model.TypeEpisode && it.ParentID != nil {
+			if refs, err := s.store.SeriesForSeasons(r.Context(), []string{*it.ParentID}); err == nil {
+				series = refs[*it.ParentID].Title
+			}
+		}
+		if series != "" {
+			item = series + " / " + it.Title
+		}
+	}
+	user := ""
+	if p := auth.PrincipalFrom(r.Context()); p != nil && p.User != nil {
+		user = p.User.Name
+	}
+	slog.Info("player start", append([]any{"user", user, "item", printable(item, 80)}, attrs...)...)
+	w.WriteHeader(204)
+}
+
+// oneOf is v when it is one of the words, else "other".
+func oneOf(v string, words ...string) string {
+	for _, w := range words {
+		if v == w {
+			return v
+		}
+	}
+	return "other"
+}
+
+// printable is s with anything but printable letters left out, at most n runes long.
+func printable(s string, n int) string {
+	out := make([]rune, 0, len(s))
+	for _, r := range s {
+		if len(out) == n {
+			break
+		}
+		if unicode.IsPrint(r) {
+			out = append(out, r)
+		}
+	}
+	return string(out)
 }

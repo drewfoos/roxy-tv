@@ -150,6 +150,7 @@ GET    /v1/comments/{id}/replies               user
 DELETE /v1/devices/{id}                        user
 GET    /v1/devices                             user
 POST   /v1/diagnostics/crash                   user
+POST   /v1/diagnostics/start                   user
 GET    /v1/discover/browse                     user
 GET    /v1/discover/genres                     user
 POST   /v1/discover/request                    user
