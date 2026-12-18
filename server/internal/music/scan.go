@@ -511,6 +511,20 @@ func (s *Service) scanAll(ctx context.Context, force bool) (Status, error) {
 		}
 	}
 	if err == nil && ctx.Err() == nil {
+		// The songs of folders taken out of the library are kept as long as those of files
+		// that are gone (see store.DeleteMusicFolder); then they go, with the folders.
+		if n, perr := s.store.PurgeRemovedMusicFolders(ctx, time.Now().Add(-missingKept)); perr != nil {
+			slog.Warn("music: the songs of removed folders were not purged", "err", perr)
+		} else if n > 0 {
+			s.catalogTouched()
+			s.mu.Lock()
+			s.changed = true
+			s.sweepSure = true // rows went for good: so may the pictures only they showed
+			s.mu.Unlock()
+			slog.Info("music: songs of folders removed a while ago were purged", "songs", n)
+		}
+	}
+	if err == nil && ctx.Err() == nil {
 		// Pictures nothing shows any more go; a failure here loses nothing.
 		s.mu.Lock()
 		sure := s.sweepSure
@@ -883,6 +897,17 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 			}
 		}
 	}
+	// And from the folders taken out of the library, whatever is in them: they were taken
+	// out on purpose (not a drive that is away), and their songs wait, hidden, for a folder
+	// that brings them back (the folder moved to another path, or another holding the
+	// same files): see store.DeleteMusicFolder.
+	if len(toRead) > 0 {
+		rows, rerr := s.store.RemovedMusicFolderStates(ctx)
+		if rerr != nil {
+			return res, rerr
+		}
+		elsewhere = append(elsewhere, rows...)
+	}
 	isKnown := func(folded string) bool { return knownNames[folded] }
 
 	// Rows whose file is not where it was: a new file of the same song takes one over.
@@ -934,8 +959,13 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 			}
 		default:
 			// Whose row a new file takes over, the surest first:
-			// the same song's, of this size (the file itself, moved);
-			old, ok := gone.sameFile(row.Identity, r.file.size)
+			// the row at this very path, of a folder taken out of the library (added
+			// again, or one around it: the file itself);
+			old, ok := others.at(r.file.path)
+			if !ok {
+				// the same song's, of this size (the file itself, moved);
+				old, ok = gone.sameFile(row.Identity, r.file.size)
+			}
 			if !ok {
 				// the same bytes with the same date under another name: a file whose song
 				// is told by its place (no title tag: the file's name; an artist tag of

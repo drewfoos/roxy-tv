@@ -20,6 +20,7 @@ type departed struct {
 	byIdentity map[string][]*departedRow
 	byBytes    map[[2]int64][]*departedRow
 	byTags     map[string][]*departedRow
+	byPath     map[string]*departedRow
 	// away is set for the rows of other music folders: such a row is one to take only
 	// when its own file is gone (a row whose file is where it was is another copy).
 	away bool
@@ -39,7 +40,7 @@ func TagKey(artistTag, title string) string { return Fold(artistTag) + keySep + 
 // newDeparted makes the set. The rows are put in a fixed order first (by song, then by
 // place), so that of two rows a file could take the same one is taken every time.
 func newDeparted(rows []store.MusicFileState, away bool) *departed {
-	d := &departed{byIdentity: map[string][]*departedRow{}, byBytes: map[[2]int64][]*departedRow{}, byTags: map[string][]*departedRow{}, away: away}
+	d := &departed{byIdentity: map[string][]*departedRow{}, byBytes: map[[2]int64][]*departedRow{}, byTags: map[string][]*departedRow{}, byPath: map[string]*departedRow{}, away: away}
 	sorted := append([]store.MusicFileState(nil), rows...)
 	sort.SliceStable(sorted, func(i, j int) bool {
 		if sorted[i].Identity != sorted[j].Identity {
@@ -51,6 +52,7 @@ func newDeparted(rows []store.MusicFileState, away bool) *departed {
 		r := &departedRow{st: st}
 		d.rows = append(d.rows, r)
 		d.byIdentity[st.Identity] = append(d.byIdentity[st.Identity], r)
+		d.byPath[st.Path] = r
 		if st.Size > 0 {
 			d.byBytes[[2]int64{st.Size, st.Mtime}] = append(d.byBytes[[2]int64{st.Size, st.Mtime}], r)
 		}
@@ -79,6 +81,17 @@ func (d *departed) free(r *departedRow) bool {
 func (d *departed) take(r *departedRow) (store.MusicFileState, bool) {
 	r.taken = true
 	return r.st, true
+}
+
+// at takes the row that was this very path. Only a row of another folder can be (a path
+// has one row): one taken out of the library, whose folder this one is again or lies in.
+// Taken before anything else, it is also the only row the file can be saved under
+// without another row holding its path.
+func (d *departed) at(path string) (store.MusicFileState, bool) {
+	if r, ok := d.byPath[path]; ok && d.free(r) {
+		return d.take(r)
+	}
+	return store.MusicFileState{}, false
 }
 
 // sameFile takes the row of the same song whose file had this size: the file itself, at

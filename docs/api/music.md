@@ -477,7 +477,7 @@ another of the same status; the words are for people and may change, the codes d
 |---|---|---|
 | GET | `/v1/music/folders` | `{folders: [{id, name, root, reachable, tracks}], scan, loudness}` |
 | POST | `/v1/music/folders` | `{path, name}` -> the folder; a scan starts. Refused (400) for a path that is not a readable folder, is already a music folder, or is inside or around one. |
-| DELETE | `/v1/music/folders/{id}` | 204. The folder's songs, with their play counts and favourite marks, are forgotten; the files stay. |
+| DELETE | `/v1/music/folders/{id}` | 204. The folder leaves the library (the files stay). Its songs are hidden but kept for 30 days, with their listens, favourite marks and playlist places, as songs whose file is gone are: a folder that brings them back (the same folder added again, the music moved to another folder) takes them over; after that they go. |
 | POST | `/v1/music/scan` | `{force}` -> 202. `force` reads every file again, not only new and changed ones. Loudness is measured after it. |
 | GET | `/v1/music/scan` | `{scanning, startedAt, finishedAt, done, total, folders, error, loudness}`. `loudness` is `{measured, total, measuring}`: how many songs have a measured loudness. `folders` is what the last pass did in each: `{folderId, name, files, added, updated, moved, missing, removed, failed, leftAlone, problems}`. |
 
