@@ -18,6 +18,7 @@ import (
 	"github.com/roxy-media/roxy/server/internal/library"
 	"github.com/roxy-media/roxy/server/internal/model"
 	"github.com/roxy-media/roxy/server/internal/music"
+	"github.com/roxy-media/roxy/server/internal/safe"
 	"github.com/roxy-media/roxy/server/internal/store"
 )
 
@@ -88,7 +89,7 @@ func (s *Server) addFolder(w http.ResponseWriter, r *http.Request) {
 	_ = s.store.SetRootRemoved(r.Context(), root, false)
 	library.GuardMediaRoots(r.Context(), s.store, s.cfg.MediaRoots)
 	slog.Info("library added", "name", lib.Name, "root", root, "kind", kind, "anime", lib.AnimeMode)
-	go func() { _ = s.lib.ScanAll(context.Background(), false) }()
+	safe.Work("library scan", func() { _ = s.lib.ScanAll(s.life(), false) })
 	writeJSON(w, 201, lib)
 }
 
@@ -124,7 +125,7 @@ func (s *Server) updateFolder(w http.ResponseWriter, r *http.Request) {
 	}
 	// A new type or anime setting changes how titles are matched: look them up again.
 	if changed && s.meta != nil {
-		go func() { _ = s.meta.RefreshAll(context.Background(), false) }()
+		safe.Work("metadata refresh", func() { _ = s.meta.RefreshAll(s.life(), false) })
 	}
 	writeJSON(w, 200, lib)
 }
@@ -147,7 +148,7 @@ func (s *Server) acceptEmptyFolder(w http.ResponseWriter, r *http.Request) {
 	}
 	s.lib.AcceptEmpty(lib.ID)
 	slog.Info("library confirmed empty by an admin", "name", lib.Name, "root", lib.Root)
-	go func() { _ = s.lib.ScanAll(context.Background(), false) }()
+	safe.Work("library scan", func() { _ = s.lib.ScanAll(s.life(), false) })
 	w.WriteHeader(http.StatusAccepted)
 }
 

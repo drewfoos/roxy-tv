@@ -13,6 +13,8 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+
+	"github.com/roxy-media/roxy/server/internal/safe"
 )
 
 // Probe is the datagram a client broadcasts; anything else is ignored.
@@ -45,7 +47,7 @@ func Run(ctx context.Context, udpPort int, info func(ctx context.Context) Info) 
 
 // serve answers the probes that come to pc until ctx ends.
 func serve(ctx context.Context, pc net.PacketConn, info func(ctx context.Context) Info) {
-	go func() { <-ctx.Done(); pc.Close() }()
+	safe.Go("discovery beacon closing", func() { <-ctx.Done(); pc.Close() })
 	buf := make([]byte, 512)
 	for {
 		n, from, err := pc.ReadFrom(buf)
@@ -59,20 +61,25 @@ func serve(ctx context.Context, pc net.PacketConn, info func(ctx context.Context
 		if !strings.EqualFold(strings.TrimSpace(string(buf[:n])), Probe) || !nearby(from) {
 			continue
 		}
-		i := info(ctx)
-		i.Product = "roxy"
-		if i.Address == "" {
-			if ip := localIPFor(from); ip != "" {
-				i.Address = "http://" + net.JoinHostPort(ip, strconv.Itoa(i.Port))
-			}
+		_ = safe.Do("discovery beacon: an answer", from.String(), func() { answer(ctx, pc, from, info) })
+	}
+}
+
+// answer answers one probe from a sender nearby.
+func answer(ctx context.Context, pc net.PacketConn, from net.Addr, info func(ctx context.Context) Info) {
+	i := info(ctx)
+	i.Product = "roxy"
+	if i.Address == "" {
+		if ip := localIPFor(from); ip != "" {
+			i.Address = "http://" + net.JoinHostPort(ip, strconv.Itoa(i.Port))
 		}
-		b, err := json.Marshal(i)
-		if err != nil {
-			continue
-		}
-		if _, err := pc.WriteTo(b, from); err != nil {
-			slog.Debug("beacon reply", "to", from.String(), "err", err)
-		}
+	}
+	b, err := json.Marshal(i)
+	if err != nil {
+		return
+	}
+	if _, err := pc.WriteTo(b, from); err != nil {
+		slog.Debug("beacon reply", "to", from.String(), "err", err)
 	}
 }
 

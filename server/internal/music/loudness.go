@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/roxy-media/roxy/server/internal/ffmpeg"
+	"github.com/roxy-media/roxy/server/internal/safe"
 	"github.com/roxy-media/roxy/server/internal/store"
 )
 
@@ -580,7 +581,7 @@ func (s *Service) MeasureLoudness(ctx context.Context) (int, error) {
 	var wg sync.WaitGroup
 	for w := 0; w < loudnessWorkers(); w++ {
 		wg.Add(1)
-		go func() {
+		safe.Go("music: loudness", func() {
 			defer wg.Done()
 			for t := range jobs {
 				if ctx.Err() != nil {
@@ -617,7 +618,8 @@ func (s *Service) MeasureLoudness(ctx context.Context) (int, error) {
 				if !fi.Mode().IsRegular() {
 					err = fmt.Errorf("%s is not a file", filepath.Base(t.Path))
 				} else {
-					l, err = MeasureFile(ctx, s.ff, t.Path)
+					// A panic is the file's failure: noted below, not met again at every pass.
+					err = safe.DoErr("music: loudness", t.Path, func() (err error) { l, err = MeasureFile(ctx, s.ff, t.Path); return err })
 				}
 				if err != nil {
 					if ctx.Err() != nil {
@@ -676,7 +678,7 @@ func (s *Service) MeasureLoudness(ctx context.Context) (int, error) {
 				flush(false)
 				mu.Unlock()
 			}
-		}()
+		})
 	}
 feed:
 	for _, t := range list {

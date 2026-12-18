@@ -15,6 +15,7 @@ import (
 	"modernc.org/sqlite"
 
 	"github.com/roxy-media/roxy/server/internal/dbwatch"
+	"github.com/roxy-media/roxy/server/internal/safe"
 )
 
 // One writer and a few read-only connections (docs/DATABASE.md, stage 7).
@@ -134,7 +135,7 @@ func (s *Store) openReaders(n int) error {
 	// The log is looked at now and then. (Its file is cut back to walEmptiedPast each time
 	// it starts over: journal_size_limit, set on the connection that writes, openUpTo.)
 	r.watcher.Add(1)
-	go func() {
+	safe.Go("store: the log's watch", func() {
 		defer r.watcher.Done()
 		tick := time.NewTicker(walLookedAtEvery)
 		defer tick.Stop()
@@ -153,7 +154,7 @@ func (s *Store) openReaders(n int) error {
 				if size <= walEmptiedPast || now.Before(notBefore) {
 					continue
 				}
-				if _, err := s.Checkpoint(ctx); err == nil {
+				if err := safe.DoErr("store: emptying the log", nil, func() error { _, err := s.Checkpoint(ctx); return err }); err == nil {
 					wait, tries, notBefore = 0, 0, time.Time{}
 					r.mu.Lock()
 					r.again = 0
@@ -175,7 +176,7 @@ func (s *Store) openReaders(n int) error {
 				}
 			}
 		}
-	}()
+	})
 	slog.Info("store: read-only connections opened", "readers", n)
 	return nil
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/roxy-media/roxy/server/internal/arr"
+	"github.com/roxy-media/roxy/server/internal/safe"
 	"github.com/roxy-media/roxy/server/internal/store"
 )
 
@@ -182,9 +183,10 @@ func (s *Service) KickDownloads() {
 }
 
 func (s *Service) startTracker(ctx context.Context) {
-	go func() {
+	safe.Work("discover: the download tracker", func() {
 		for {
-			wait := s.trackOnce(ctx)
+			wait := time.Minute // after a pass that panicked
+			_ = safe.Do("discover: the download tracker", nil, func() { wait = s.trackOnce(ctx) })
 			select {
 			case <-ctx.Done():
 				return
@@ -194,7 +196,7 @@ func (s *Service) startTracker(ctx context.Context) {
 			case <-time.After(wait):
 			}
 		}
-	}()
+	})
 }
 
 // trackOnce refreshes every sent request and says how long to wait before the next pass.

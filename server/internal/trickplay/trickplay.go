@@ -36,6 +36,7 @@ import (
 	"github.com/roxy-media/roxy/server/internal/config"
 	"github.com/roxy-media/roxy/server/internal/ffmpeg"
 	"github.com/roxy-media/roxy/server/internal/model"
+	"github.com/roxy-media/roxy/server/internal/safe"
 	"github.com/roxy-media/roxy/server/internal/store"
 	"github.com/roxy-media/roxy/server/internal/transcode"
 )
@@ -166,7 +167,8 @@ func (s *Service) Manifest(sourceID string) *Manifest {
 }
 
 func (s *Service) Start(ctx context.Context) {
-	go func() {
+	safe.Work("previews", func() {
+		// safe: each source is made under safe.Do (work), and noted failed when it panics
 		for {
 			id, ok := s.next(ctx)
 			if !ok {
@@ -174,7 +176,7 @@ func (s *Service) Start(ctx context.Context) {
 			}
 			s.work(ctx, id)
 		}
-	}()
+	})
 }
 
 // work makes one queued source's thumbnails. The source stays pending until they are
@@ -191,7 +193,12 @@ func (s *Service) work(ctx context.Context, id string) {
 		// Asked to be made again (Regenerate): the old sheets go now that it is its turn.
 		safefs.RemoveAll(s.dir(id))
 	}
-	s.attempt(ffmpeg.Background(ctx), id) // nobody waits for previews: see ffmpeg.Background
+	// Nobody waits for previews: see ffmpeg.Background. A panic is noted as the file's
+	// failure, for good (until the file or the generator changes): it would be met again
+	// at every start's sweep.
+	if err := safe.Do("previews", id, func() { s.attempt(ffmpeg.Background(ctx), id) }); err != nil {
+		s.notePanic(ctx, id, err)
+	}
 	s.mu.Lock()
 	s.running = ""
 	delete(s.pending, id)
@@ -249,9 +256,33 @@ func (s *Service) currentFor(sourceID string, m *Manifest) bool {
 	return m.ToneMaps || !s.hdr[sourceID]
 }
 
+// notePanic notes a source whose previews panicked the generator as failed: in memory, and
+// on disk with every attempt used up, so that no sweep tries it again until the file, or
+// the generator, changes.
+func (s *Service) notePanic(ctx context.Context, id string, err error) {
+	s.mu.Lock()
+	s.failed[id] = time.Now()
+	s.mu.Unlock()
+	src, gerr := s.store.GetSource(ctx, id)
+	if gerr != nil || src == nil || len(src.Parts) == 0 {
+		return
+	}
+	path, perr := safefs.MediaPath(src.Parts[0].Path)
+	if perr != nil {
+		return
+	}
+	s.noteFailure(id, &sourceError{path: path, err: err, final: true})
+}
+
+// testHookAttempt, when set (tests), is called as an attempt begins.
+var testHookAttempt func(id string)
+
 // attempt generates one source's thumbnails and remembers a failure: for an hour in
 // memory whatever it was, and in a note on disk when it was the file's own.
 func (s *Service) attempt(ctx context.Context, id string) {
+	if testHookAttempt != nil {
+		testHookAttempt(id)
+	}
 	if s.currentFor(id, s.Manifest(id)) {
 		return // made while this waited in the queue (asked for twice)
 	}
@@ -312,6 +343,8 @@ func (s *Service) fileMark(ctx context.Context, sourceID string) string {
 type sourceError struct {
 	path string
 	err  error
+	// final: no further attempt can go otherwise (the generator panicked on the file).
+	final bool
 }
 
 func (e *sourceError) Error() string { return e.err.Error() }
@@ -379,6 +412,9 @@ func (s *Service) noteFailure(sourceID string, e *sourceError) {
 	attempts := 1
 	if old := s.readFailure(sourceID); old != nil && old.Path == e.path {
 		attempts = old.Attempts + 1
+	}
+	if e.final {
+		attempts = max(attempts, failureAttempts)
 	}
 	reason := e.Error()
 	if len(reason) > 500 {
@@ -521,7 +557,7 @@ func (s *Service) SweepAfterScans(ctx context.Context, scanned func() time.Time)
 		due := !last.IsZero() && last.After(s.sweptAt)
 		s.mu.Unlock()
 		if due {
-			s.SweepMissing(ctx)
+			_ = safe.Do("previews: the sweep after a scan", nil, func() { s.SweepMissing(ctx) })
 		}
 	}
 }
@@ -569,10 +605,10 @@ func (s *Service) generate(ctx context.Context, sourceID string) (err error) {
 		frames, err = s.keyframes(ctx, tmp, path, pre, false)
 	}
 	if err != nil {
-		return &sourceError{path, err}
+		return &sourceError{path: path, err: err}
 	}
 	if len(frames) == 0 {
-		return &sourceError{path, errors.New("ffmpeg produced no frames")}
+		return &sourceError{path: path, err: errors.New("ffmpeg produced no frames")}
 	}
 	interval := float64(IntervalMs) / 1000
 	count := tileCount(src.DurationMs, frames)
@@ -583,13 +619,13 @@ func (s *Service) generate(ctx context.Context, sourceID string) (err error) {
 	}
 	width, height, sheets, err := writeSheets(tmp, frames, picks)
 	if errors.Is(err, errTileTooLarge) {
-		return &sourceError{path, err}
+		return &sourceError{path: path, err: err}
 	}
 	if err != nil {
 		return err
 	}
 	if sheets == 0 {
-		return &sourceError{path, errors.New("no frame ffmpeg wrote could be read")}
+		return &sourceError{path: path, err: errors.New("no frame ffmpeg wrote could be read")}
 	}
 	if err := safefs.RemoveAll(filepath.Join(tmp, framesDir)); err != nil {
 		return err

@@ -31,6 +31,7 @@ import (
 	"github.com/roxy-media/roxy/server/internal/library"
 	"github.com/roxy-media/roxy/server/internal/metadata"
 	"github.com/roxy-media/roxy/server/internal/music"
+	"github.com/roxy-media/roxy/server/internal/safe"
 	"github.com/roxy-media/roxy/server/internal/segments"
 	"github.com/roxy-media/roxy/server/internal/sessions"
 	"github.com/roxy-media/roxy/server/internal/store"
@@ -104,11 +105,11 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 	}
 	s.transcoder = transcode.NewDetector(ff.FFmpeg, cfg.HWAccel, cfg.VAAPIDevice)
 	startingUp.Add(1)
-	go func() { // probe the GPU now, not on the first play; a saved choice beats ROXY_HWACCEL
+	safe.Go("the encoder's choice", func() { // probe the GPU now, not on the first play; a saved choice beats ROXY_HWACCEL
 		defer startingUp.Done()
 		s.loadTranscodingSetting()
 		s.transcoder.Encoder()
-	}()
+	})
 	// Music: read the music folders at start and look at them again every so often, as
 	// the video libraries are scanned at start and watched (the same two switches).
 	s.music = music.New(st, ff, filepath.Join(cfg.CacheDir(), "music", "art"))
@@ -119,7 +120,7 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 	s.musicWaves = music.NewWaves(ff, filepath.Join(cfg.CacheDir(), "music", "wave"))
 	s.zips = newZipSlots()
 	if cfg.ScanOnStart || cfg.Watch {
-		go s.music.Run(ctx, musicScanEvery, cfg.ScanOnStart, cfg.Watch)
+		safe.Work("music scan", func() { s.music.Run(ctx, musicScanEvery, cfg.ScanOnStart, cfg.Watch) })
 	}
 	s.loadSavedTMDBKey(context.Background())
 	// Discover is set up even before a TMDB key exists; it switches on when one is entered.

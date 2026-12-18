@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/roxy-media/roxy/server/internal/ffmpeg"
+	"github.com/roxy-media/roxy/server/internal/safe"
 	"github.com/roxy-media/roxy/server/internal/safefs"
 )
 
@@ -314,13 +315,16 @@ func (w *Waves) Of(ctx context.Context, id, path string, size, mtime, durationMs
 	if run == nil {
 		run = &waveRun{done: make(chan struct{})}
 		w.running[file] = run
-		go func() {
-			run.out, run.err = w.make(id, path, file, durationMs)
+		safe.Go("music: a waveform", func() {
+			if err := safe.Do("music: a waveform", path, func() { run.out, run.err = w.make(id, path, file, durationMs) }); err != nil {
+				run.out, run.err = nil, ErrNoWave
+				w.failed.add(file) // not read again at every ask
+			}
 			w.mu.Lock()
 			delete(w.running, file)
 			w.mu.Unlock()
 			close(run.done)
-		}()
+		})
 	}
 	w.mu.Unlock()
 	select {

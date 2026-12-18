@@ -2,6 +2,7 @@ package segments
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/roxy-media/roxy/server/internal/config"
 	"github.com/roxy-media/roxy/server/internal/ffmpeg"
 	"github.com/roxy-media/roxy/server/internal/model"
+	"github.com/roxy-media/roxy/server/internal/safe"
 	"github.com/roxy-media/roxy/server/internal/safefs"
 	"github.com/roxy-media/roxy/server/internal/store"
 )
@@ -71,7 +73,7 @@ func New(st *store.Store, ff *ffmpeg.FFmpeg, cfg *config.Config) *Service {
 // Start runs the worker: seasons sit in the pending set until nothing new has arrived
 // for a while, then get detected one at a time.
 func (s *Service) Start(ctx context.Context) {
-	go func() {
+	safe.Work("intro detection", func() {
 		t := time.NewTicker(5 * time.Second)
 		defer t.Stop()
 		for {
@@ -82,12 +84,32 @@ func (s *Service) Start(ctx context.Context) {
 			case <-t.C:
 			}
 			for id, p := range s.due() {
-				if err := s.runSeason(ctx, id, p.force); err != nil {
+				err := safe.DoErr("intro detection", id, func() error { return s.runSeason(ctx, id, p.force) })
+				switch {
+				case errors.Is(err, safe.ErrPanicked):
+					_ = safe.Do("intro detection: leaving a season alone", id, func() { s.leaveAlone(ctx, id) })
+				case err != nil:
 					slog.Warn("segment detection failed", "season", id, "err", err)
 				}
 			}
 		}
-	}()
+	})
+}
+
+// leaveAlone marks a season whose detection panicked as detected, episode by episode,
+// so that no sweep brings it back until its files or the detector change: it would be
+// met again at every start.
+func (s *Service) leaveAlone(ctx context.Context, seasonID string) {
+	eps, err := s.store.SeasonEpisodes(ctx, seasonID)
+	if err != nil {
+		return
+	}
+	for _, e := range eps {
+		if err := s.store.MarkDetected(ctx, e.SourceID, DetectorVersion); err != nil {
+			slog.Warn("segments: recording the pass", "item", e.ItemID, "err", err)
+		}
+	}
+	slog.Warn("segments: detection panicked on this season; it is left alone until its files or the detector change", "season", seasonID)
 }
 
 // runSeason runs the fingerprint pass when an episode of the season was never detected
@@ -161,27 +183,29 @@ func (s *Service) SweepAll(ctx context.Context) {
 		return
 	}
 	for _, id := range ids {
-		eps, err := s.store.SeasonEpisodes(ctx, id)
-		if err != nil || len(eps) == 0 {
-			continue
-		}
-		if needsFingerprints(eps) {
-			s.EnqueueSeason(id)
-			continue
-		}
-		if s.aniskip == nil {
-			continue
-		}
-		mal, err := s.store.ProviderID(ctx, id, "mal")
-		if err != nil || mal == "" {
-			continue
-		}
-		for _, e := range eps {
-			if needsAniSkip(e, mal) {
-				s.EnqueueSeason(id)
-				break
+		_ = safe.Do("intro detection: sweep", id, func() {
+			eps, err := s.store.SeasonEpisodes(ctx, id)
+			if err != nil || len(eps) == 0 {
+				return
 			}
-		}
+			if needsFingerprints(eps) {
+				s.EnqueueSeason(id)
+				return
+			}
+			if s.aniskip == nil {
+				return
+			}
+			mal, err := s.store.ProviderID(ctx, id, "mal")
+			if err != nil || mal == "" {
+				return
+			}
+			for _, e := range eps {
+				if needsAniSkip(e, mal) {
+					s.EnqueueSeason(id)
+					break
+				}
+			}
+		})
 	}
 }
 

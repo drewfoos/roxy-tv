@@ -18,6 +18,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/roxy-media/roxy/server/internal/safe"
 )
 
 // Limits for a run whose caller set no deadline: a file that makes ffmpeg or ffprobe hang
@@ -260,13 +262,16 @@ func (f *FFmpeg) runLines(ctx context.Context, line func([]byte), args []string)
 	defer release()
 	ctx, cancel := limited(ctx, RunLimit)
 	defer cancel()
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
 	cmd := Command(ctx, f.FFmpeg, LocalInputs(args)...)
 	cmd.WaitDelay = waitDelay
 	pr, pw := io.Pipe()
 	cmd.Stdout = pw
 	cmd.Stderr = pw
 	read := make(chan string, 1)
-	go func() {
+	var broke error // the caller's line panicked: the run is stopped and fails
+	safe.Go("ffmpeg output", func() {
 		// The last of what was printed is kept, to say why a run failed.
 		var last []byte
 		r := bufio.NewReaderSize(pr, 64<<10)
@@ -274,7 +279,11 @@ func (f *FFmpeg) runLines(ctx context.Context, line func([]byte), args []string)
 			b, err := r.ReadSlice('\n')
 			if len(b) > 0 {
 				b = bytes.TrimRight(b, "\r\n")
-				line(b)
+				if broke == nil {
+					if broke = safe.Do("ffmpeg output", nil, func() { line(b) }); broke != nil {
+						stop() // what it prints is read no more
+					}
+				}
 				if len(b) > 0 {
 					last = append(append(last, b...), '\n')
 					if len(last) > 4000 {
@@ -288,10 +297,13 @@ func (f *FFmpeg) runLines(ctx context.Context, line func([]byte), args []string)
 				return
 			}
 		}
-	}()
+	})
 	err = runAs(ctx, cmd)
 	_ = pw.Close()
 	last := <-read
+	if broke != nil {
+		return fmt.Errorf("ffmpeg: reading what it printed: %w", broke)
+	}
 	if err != nil {
 		return fmt.Errorf("ffmpeg: %w: %s", err, tail(last, 2000))
 	}
@@ -491,13 +503,13 @@ func watchProgress(p *os.Process, limit time.Duration) (stuck func() bool) {
 	}
 	done := make(chan struct{})
 	var killed atomic.Bool
-	go func() {
+	safe.Go("ffmpeg progress watch", func() {
 		every := max(limit/8, 10*time.Millisecond)
 		t := time.NewTicker(every)
 		defer t.Stop()
 		last, _ := cpuTime(p.Pid)
 		moved := time.Now()
-		for {
+		for { // safe: one run's watch: a panic here ends the watch, not the run
 			select {
 			case <-done:
 				return
@@ -517,7 +529,7 @@ func watchProgress(p *os.Process, limit time.Duration) (stuck func() bool) {
 				}
 			}
 		}
-	}()
+	})
 	return func() bool {
 		close(done)
 		return killed.Load()

@@ -17,6 +17,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/roxy-media/roxy/server/internal/model"
+	"github.com/roxy-media/roxy/server/internal/safe"
 	"github.com/roxy-media/roxy/server/internal/store"
 )
 
@@ -36,7 +37,7 @@ type Service struct {
 func New(st *store.Store) *Service {
 	// Ready before the first sign-in: made at that moment, a name nobody has would take
 	// twice as long as a wrong password, once, and say so.
-	go dummyHash()
+	safe.Go("password check warm-up", func() { dummyHash() })
 	return &Service{store: st, throttle: newLoginThrottle(), who: newWho()}
 }
 

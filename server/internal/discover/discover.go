@@ -19,6 +19,7 @@ import (
 	"github.com/roxy-media/roxy/server/internal/config"
 	"github.com/roxy-media/roxy/server/internal/metadata"
 	"github.com/roxy-media/roxy/server/internal/model"
+	"github.com/roxy-media/roxy/server/internal/safe"
 	"github.com/roxy-media/roxy/server/internal/store"
 )
 
@@ -276,7 +277,10 @@ func (s *Service) SaveArrSettings(ctx context.Context, cfg ArrSettings) error {
 			}
 		}
 	}
-	go s.RetryPending(context.Background())
+	s.mu.Lock()
+	life := s.life // the server's: told when it stops
+	s.mu.Unlock()
+	safe.Work("discover: pending requests", func() { s.RetryPending(life) })
 	return nil
 }
 
@@ -301,22 +305,24 @@ func (s *Service) RetryPending(ctx context.Context) {
 	}
 	for i := range all {
 		r := &all[i]
-		// Sent ones are done; ones waiting for (or refused) approval wait for an admin.
-		if r.Status == "sent" || r.Status == "approval" || r.Status == "declined" || !s.RequestsEnabled(r.MediaType) {
-			continue
-		}
-		det, err := s.Detail(ctx, r.MediaType, r.TMDBID)
-		if err != nil {
-			slog.Warn("discover: retry detail", "title", r.Title, "err", err)
-			continue
-		}
-		if det.LibraryItemID != "" && r.MediaType == "movie" {
-			continue // already there; the request shows as available (a series may still lack seasons)
-		}
-		s.send(ctx, r, det)
-		if err := s.store.UpsertRequest(ctx, r); err != nil {
-			slog.Warn("discover: retry save", "title", r.Title, "err", err)
-		}
+		_ = safe.Do("discover: a pending request", r.Title, func() {
+			// Sent ones are done; ones waiting for (or refused) approval wait for an admin.
+			if r.Status == "sent" || r.Status == "approval" || r.Status == "declined" || !s.RequestsEnabled(r.MediaType) {
+				return
+			}
+			det, err := s.Detail(ctx, r.MediaType, r.TMDBID)
+			if err != nil {
+				slog.Warn("discover: retry detail", "title", r.Title, "err", err)
+				return
+			}
+			if det.LibraryItemID != "" && r.MediaType == "movie" {
+				return // already there; the request shows as available (a series may still lack seasons)
+			}
+			s.send(ctx, r, det)
+			if err := s.store.UpsertRequest(ctx, r); err != nil {
+				slog.Warn("discover: retry save", "title", r.Title, "err", err)
+			}
+		})
 	}
 }
 
@@ -328,7 +334,7 @@ func (s *Service) Start(ctx context.Context) {
 	s.mu.Unlock()
 	s.startTracker(ctx)
 	s.startPackSweep(ctx)
-	go func() {
+	safe.Work("discover: ten-minute pass", func() {
 		t := time.NewTicker(10 * time.Minute)
 		defer t.Stop()
 		for {
@@ -336,11 +342,11 @@ func (s *Service) Start(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				s.RetryPending(ctx)
-				s.AcquireStoryFilms(ctx)
+				_ = safe.Do("discover: pending requests", nil, func() { s.RetryPending(ctx) })
+				_ = safe.Do("discover: films of requests", nil, func() { s.AcquireStoryFilms(ctx) })
 			}
 		}
-	}()
+	})
 }
 
 // Enabled is false without a TMDB key.
@@ -710,13 +716,14 @@ func (s *Service) makeRowsLocked(behind bool) *rowsJob {
 	job := &rowsJob{done: make(chan struct{})}
 	s.rowsJob = job
 	life := s.life
-	go func() {
+	safe.Work("discover: the front page", func() {
 		ctx, cancel := context.WithTimeout(life, time.Minute)
 		defer cancel()
 		if behind {
 			ctx = metadata.Background(ctx)
 		}
-		rows, err := s.buildRows(ctx)
+		var rows []Row
+		err := safe.DoErr("discover: the front page", nil, func() (err error) { rows, err = s.buildRows(ctx); return err })
 		s.mu.Lock()
 		if err == nil {
 			s.rows, s.rowsAt = rows, time.Now()
@@ -731,7 +738,7 @@ func (s *Service) makeRowsLocked(behind bool) *rowsJob {
 		if err == nil {
 			s.warm(rows)
 		}
-	}()
+	})
 	return job
 }
 
@@ -743,20 +750,21 @@ func (s *Service) warm(rows []Row) {
 	life := s.life
 	s.mu.Unlock()
 	s.warming.Add(1)
-	go func() {
+	safe.Work("discover: warming the front page", func() {
 		defer s.warming.Done()
 		ctx := metadata.Background(life)
 		titles := []Item{}
-		for _, r := range rows {
+		for _, r := range rows { // safe: gathers only
 			titles = append(titles, r.Items...)
 		}
 		if reqs, err := s.store.ListRequests(ctx); err == nil {
-			for _, r := range reqs {
+			for _, r := range reqs { // safe: gathers only
 				titles = append(titles, Item{Type: r.MediaType, TMDBID: r.TMDBID, Title: r.Title})
 			}
 		}
 		seen := map[string]bool{}
 		var todo []Item
+		// safe: gathers only
 		for _, it := range titles {
 			key := fmt.Sprintf("%s:%d", it.Type, it.TMDBID)
 			if seen[key] {
@@ -775,13 +783,13 @@ func (s *Service) warm(rows []Row) {
 			}
 			wg.Add(1)
 			sem <- struct{}{}
-			go func(it Item) {
+			safe.Go("discover: warming a title", func() {
 				defer wg.Done()
 				defer func() { <-sem }()
 				if _, err := s.detailBase(ctx, it.Type, it.TMDBID); err != nil && ctx.Err() == nil {
 					slog.Debug("discover: warming a title", "title", it.Title, "err", err)
 				}
-			}(it)
+			})
 		}
 		wg.Wait()
 		// Then the films of the anime series near the head of each row (what is opened
@@ -794,12 +802,14 @@ func (s *Service) warm(rows []Row) {
 				if it.Type != "tv" {
 					continue
 				}
-				if det, err := s.Detail(ctx, "tv", it.TMDBID); err == nil && det.IsAnime {
-					_, _ = s.story(ctx, det)
-				}
+				_ = safe.Do("discover: warming a series' films", it.Title, func() {
+					if det, err := s.Detail(ctx, "tv", it.TMDBID); err == nil && det.IsAnime {
+						_, _ = s.story(ctx, det)
+					}
+				})
 			}
 		}
-	}()
+	})
 }
 
 // warmFilmsPerRow: how many titles of each front-page row have their films read ahead.
@@ -828,10 +838,10 @@ func (s *Service) buildRows(ctx context.Context) ([]Row, error) {
 	var wg sync.WaitGroup
 	for _, kind := range []string{"tv", "movie"} {
 		wg.Add(1)
-		go func() {
+		safe.Go("discover: genre names", func() {
 			defer wg.Done()
 			s.genreNames(ctx, kind)
-		}()
+		})
 	}
 	wg.Wait()
 	type listed struct {
@@ -841,11 +851,12 @@ func (s *Service) buildRows(ctx context.Context) ([]Row, error) {
 	got := make([]listed, len(specs))
 	for i, sp := range specs {
 		wg.Add(1)
-		go func() {
+		safe.Go("discover: a front-page row", func() {
 			defer wg.Done()
+			got[i] = listed{err: errors.New("the row could not be made")} // what a panic leaves
 			items, err := s.list(ctx, sp.path, sp.q, sp.kind, 20)
 			got[i] = listed{items, err}
-		}()
+		})
 	}
 	wg.Wait()
 	var rows []Row
@@ -1402,14 +1413,14 @@ func (s *Service) Requests(ctx context.Context) ([]Item, error) {
 	for i, r := range all {
 		items[i] = Item{TMDBID: r.TMDBID, Type: r.MediaType, Title: r.Title, Year: r.Year, Poster: r.PosterPath, RequestStatus: r.Status, Download: s.Download(r.ID)}
 		wg.Add(1)
-		go func() {
+		safe.Go("discover: a request's title", func() {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			if det, err := s.detailBase(ctx, r.MediaType, r.TMDBID); err == nil {
 				items[i].IsAnime = det.IsAnime
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	s.annotate(ctx, items)

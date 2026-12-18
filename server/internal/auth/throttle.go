@@ -5,6 +5,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/roxy-media/roxy/server/internal/safe"
 )
 
 // ErrTooManyAttempts: too many wrong passwords for this account or address; RetryAfter says how long.
@@ -35,18 +37,23 @@ const (
 
 func newLoginThrottle() *loginThrottle {
 	t := &loginThrottle{keys: map[string]*attempts{}}
-	go func() {
+	safe.Go("sign-in throttle sweep", func() {
 		for range time.Tick(10 * time.Minute) {
-			t.mu.Lock()
-			for k, a := range t.keys {
-				if time.Since(a.lastFail) > failWindow && time.Now().After(a.lockedTil) {
-					delete(t.keys, k)
-				}
-			}
-			t.mu.Unlock()
+			_ = safe.Do("sign-in throttle sweep", nil, t.forgetOld)
 		}
-	}()
+	})
 	return t
+}
+
+// forgetOld drops the keys whose failures are old and whose lockout is over.
+func (t *loginThrottle) forgetOld() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for k, a := range t.keys {
+		if time.Since(a.lastFail) > failWindow && time.Now().After(a.lockedTil) {
+			delete(t.keys, k)
+		}
+	}
 }
 
 func userKey(name string) string { return "u:" + strings.ToLower(strings.TrimSpace(name)) }

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/roxy-media/roxy/server/internal/safe"
 )
 
 // rateLimiter is a per-client token bucket for the JSON API: a misbehaving client
@@ -33,7 +35,7 @@ type bucket struct {
 
 func newRateLimiter(perSecond, burst float64) *rateLimiter {
 	rl := &rateLimiter{buckets: map[string]*bucket{}, rate: perSecond, burst: burst}
-	go rl.sweep()
+	safe.Go("rate limiter sweep", rl.sweep)
 	return rl
 }
 
@@ -92,14 +94,19 @@ func (rl *rateLimiter) refill(key string, scale float64, now time.Time) *bucket 
 // sweep drops buckets idle for a few minutes so the map does not grow forever.
 func (rl *rateLimiter) sweep() {
 	for range time.Tick(5 * time.Minute) {
-		cutoff := time.Now().Add(-5 * time.Minute)
-		rl.mu.Lock()
-		for k, b := range rl.buckets {
-			if b.last.Before(cutoff) {
-				delete(rl.buckets, k)
-			}
+		_ = safe.Do("rate limiter sweep", nil, rl.forgetOld)
+	}
+}
+
+// forgetOld drops the buckets not used for five minutes.
+func (rl *rateLimiter) forgetOld() {
+	cutoff := time.Now().Add(-5 * time.Minute)
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	for k, b := range rl.buckets {
+		if b.last.Before(cutoff) {
+			delete(rl.buckets, k)
 		}
-		rl.mu.Unlock()
 	}
 }
 

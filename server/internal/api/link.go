@@ -15,6 +15,7 @@ import (
 
 	"github.com/roxy-media/roxy/server/internal/auth"
 	"github.com/roxy-media/roxy/server/internal/model"
+	"github.com/roxy-media/roxy/server/internal/safe"
 )
 
 // Signing a TV in from a phone. The TV asks for a link code and shows it as a QR code
@@ -91,11 +92,11 @@ type linkStore struct {
 
 func newLinkStore() *linkStore {
 	ls := &linkStore{entries: map[string]*linkEntry{}, now: time.Now}
-	go func() {
+	safe.Go("link codes sweep", func() {
 		for range time.Tick(time.Minute) {
-			ls.sweep()
+			_ = safe.Do("link codes sweep", nil, ls.sweep)
 		}
-	}()
+	})
 	return ls
 }
 

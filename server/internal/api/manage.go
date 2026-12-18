@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/roxy-media/roxy/server/internal/model"
+	"github.com/roxy-media/roxy/server/internal/safe"
 	"github.com/roxy-media/roxy/server/internal/store"
 )
 
@@ -65,14 +65,14 @@ func (s *Server) libraryScan(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	switch body.Mode {
 	case "", "files":
-		go func() { _ = s.lib.ScanAll(context.Background(), false) }()
+		safe.Work("library scan", func() { _ = s.lib.ScanAll(s.life(), false) })
 	case "missing", "replace":
 		if s.meta == nil {
 			writeError(w, 503, "metadata service not running")
 			return
 		}
 		missing := body.Mode == "missing"
-		go func() { _ = s.meta.RefreshAll(context.Background(), missing) }()
+		safe.Work("metadata refresh", func() { _ = s.meta.RefreshAll(s.life(), missing) })
 	default:
 		writeError(w, 400, "mode must be files, missing or replace")
 		return
@@ -116,32 +116,37 @@ func (s *Server) libraryRefresh(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "no titles given")
 		return
 	}
-	go func() {
-		ctx := context.Background()
+	safe.Work("refresh of titles", func() {
+		ctx := s.life()
 		for _, id := range ids {
-			if s.meta != nil && (body.Metadata || body.Images) {
-				if body.Images {
-					s.meta.RefreshImages(id)
-				} else {
-					s.meta.Refresh(id)
-				}
+			if ctx.Err() != nil {
+				return
 			}
-			if body.Trickplay && s.trick != nil {
-				if srcs, err := s.store.SourceIDsUnder(ctx, id); err == nil {
-					for _, src := range srcs {
-						s.trick.Regenerate(src)
+			_ = safe.Do("refresh of a title", id, func() {
+				if s.meta != nil && (body.Metadata || body.Images) {
+					if body.Images {
+						s.meta.RefreshImages(id)
+					} else {
+						s.meta.Refresh(id)
 					}
 				}
-			}
-			if body.Segments && s.segs != nil {
-				if seasons, err := s.store.Children(ctx, id, model.TypeSeason); err == nil {
-					for _, se := range seasons {
-						s.segs.RedetectSeason(se.ID)
+				if body.Trickplay && s.trick != nil {
+					if srcs, err := s.store.SourceIDsUnder(ctx, id); err == nil {
+						for _, src := range srcs {
+							s.trick.Regenerate(src)
+						}
 					}
 				}
-			}
+				if body.Segments && s.segs != nil {
+					if seasons, err := s.store.Children(ctx, id, model.TypeSeason); err == nil {
+						for _, se := range seasons {
+							s.segs.RedetectSeason(se.ID)
+						}
+					}
+				}
+			})
 		}
-	}()
+	})
 	w.WriteHeader(http.StatusAccepted)
 }
 

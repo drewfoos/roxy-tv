@@ -180,3 +180,46 @@ func TestScansSweepForMissingPreviews(t *testing.T) {
 		t.Error("swept again for the same scan")
 	}
 }
+
+// A source whose previews panic the generator is noted failed for good (until the file
+// or the generator changes), and the worker goes on with the next. The panic ended the
+// server, and the start's sweep met the same file again: a loop of starts and crashes.
+func TestAPreviewThatPanicsIsNotedFailed(t *testing.T) {
+	cfg, media := setup(t)
+	video := filepath.Join(media, "Film.mkv")
+	if err := os.WriteFile(video, []byte("a video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, bad := service(t, cfg, fakeFFmpeg(t, "exit 1"), video, 30_000)
+	good := "other"
+	if err := s.store.ReplaceSource(context.Background(), &model.MediaSource{ID: good, ItemID: "film", DurationMs: 30_000,
+		Parts: []model.MediaPart{{ID: "part-other", Path: filepath.Join(media, "Other.mkv")}}}, "{}"); err != nil {
+		t.Fatal(err)
+	}
+	var reached atomic.Value
+	testHookAttempt = func(id string) {
+		if id == bad {
+			panic("a tile count out of range")
+		}
+		reached.Store(id)
+	}
+	t.Cleanup(func() { testHookAttempt = nil })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.Start(ctx)
+	s.Enqueue(bad)
+	s.Enqueue(good)
+	deadline := time.Now().Add(5 * time.Second)
+	for reached.Load() != good || s.Pending(bad) || s.Pending(good) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the worker did not go on past the source that panicked (reached %v)", reached.Load())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !s.Failed(bad) || !s.failedBefore(bad) {
+		t.Error("the source that panicked is not noted failed for good")
+	}
+	if s.Enqueue(bad) {
+		t.Error("the source that panicked is queued again (the next start's sweep would meet it again)")
+	}
+}
