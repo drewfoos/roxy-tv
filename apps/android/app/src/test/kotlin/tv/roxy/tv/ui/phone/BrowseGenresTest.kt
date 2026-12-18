@@ -76,10 +76,15 @@ class BrowseGenresTest {
         compose.onNodeWithTag("browse-filter-show").performClick()
         compose.waitForIdle()
         compose.onNode(hasTestTag("browse-filter") and hasText("Filter · 1")).assertExists()
+        // The grid is narrowed off the main thread (the view model's Dispatchers.Default), which
+        // waitForIdle does not wait for: wait for the grid itself (CI once read it a moment early).
+        fun grid(want: List<Boolean>) = compose.waitUntil(5_000) { listOf("Bocchi the Rock!", "Frieren", "Perfect Blue").map(::shown) == want }
+        grid(listOf(true, false, false))
         assertEquals("the grid is the genre's", listOf(true, false, false), listOf("Bocchi the Rock!", "Frieren", "Perfect Blue").map(::shown))
         // A kind goes with it: Comedy among the movies is nothing.
         compose.onNodeWithTag("browse-movies").performClick()
         compose.waitForIdle()
+        grid(listOf(false, false, false))
         assertEquals(listOf(false, false, false), listOf("Bocchi the Rock!", "Frieren", "Perfect Blue").map(::shown))
         compose.onNodeWithTag("browse-all").performClick()
         compose.waitForIdle()
@@ -91,6 +96,7 @@ class BrowseGenresTest {
         compose.onNodeWithTag("browse-filter-show").performClick()
         compose.waitForIdle()
         compose.onNode(hasTestTag("browse-filter") and hasText("Filter")).assertExists()
+        grid(listOf(true, true, true))
         assertEquals(listOf(true, true, true), listOf("Bocchi the Rock!", "Frieren", "Perfect Blue").map(::shown))
     }
 
