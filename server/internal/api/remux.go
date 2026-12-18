@@ -34,7 +34,7 @@ func (s *Server) remuxStream(w http.ResponseWriter, r *http.Request) {
 	ctx, superseded, end := s.conv.begin(r.Context(), "remux", client, clientShare(remuxSlots))
 	defer end()
 	r = r.WithContext(ctx)
-	if !takeSlot(ctx, remuxSlots, superseded) {
+	if !takeSlot(ctx, remuxSlots, superseded, func() bool { return s.conv.giveWay("remux") }) {
 		writeError(w, 503, "the server is already remuxing as much as it can")
 		return
 	}

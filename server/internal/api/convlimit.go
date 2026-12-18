@@ -2,9 +2,11 @@ package api
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/roxy-media/roxy/server/internal/auth"
@@ -39,6 +41,61 @@ type conversions struct {
 
 type runningConversion struct {
 	cancel context.CancelFunc
+	// waiting is when its stream began to wait for the player to take the next piece
+	// (unix nanoseconds), 0 while it is not waiting for the player (see stalledFor).
+	waiting atomic.Int64
+}
+
+// stalledFor is how long the conversion has been waiting for its player to read (0 when
+// it is not waiting for it): a paused player whose buffer is full, or one that is gone
+// without a word (a phone that changed network, a laptop shut).
+func (rc *runningConversion) stalledFor(now time.Time) time.Duration {
+	at := rc.waiting.Load()
+	if at == 0 {
+		return 0
+	}
+	return now.Sub(time.Unix(0, at))
+}
+
+// writing is told when the stream begins to wait for its player (true) and when the
+// player has taken the piece (false).
+func (rc *runningConversion) writing(on bool) {
+	if rc == nil {
+		return
+	}
+	if on {
+		rc.waiting.Store(time.Now().UnixNano())
+	} else {
+		rc.waiting.Store(0)
+	}
+}
+
+// Stalled conversions give way (A9). A paused player holds its conversion's place for
+// up to pipeStall (a player that comes back goes on where it was), and so does one that
+// vanished without closing the connection: four of those and every new viewer was told
+// the server was busy, for up to ten minutes.
+//   - giveWayOwn: a client's new conversion ends its own that has waited this long for
+//     its player, even within its share (a phone back on another network asks again;
+//     its old stream, on the old address, is not coming back).
+//   - giveWayFull: with every place taken, a new conversion ends the one that has
+//     waited longest for its player, once that is this long, instead of being refused.
+//     Its player, if it is only paused, asks again when it plays on (every Roxy player
+//     reopens a stream that ended before the end of its file).
+//
+// Variables for tests.
+var (
+	giveWayOwn  = 30 * time.Second
+	giveWayFull = 60 * time.Second
+)
+
+// conversionKey carries a conversion's entry in its context, for the stream to say when
+// it waits for its player (see runningConversion.writing).
+type conversionKey struct{}
+
+// conversionOf is the conversion ctx belongs to, or nil.
+func conversionOf(ctx context.Context) *runningConversion {
+	rc, _ := ctx.Value(conversionKey{}).(*runningConversion)
+	return rc
 }
 
 const (
@@ -89,9 +146,23 @@ func clientShare(slots chan struct{}) int {
 func (c *conversions) begin(parent context.Context, kind, client string, share int) (ctx context.Context, superseded bool, end func()) {
 	ctx, cancel := context.WithCancel(parent)
 	mine := &runningConversion{cancel: cancel}
+	ctx = context.WithValue(ctx, conversionKey{}, mine)
 	key := kind + "|" + client
+	now := time.Now()
 	c.mu.Lock()
 	list := c.running[key]
+	// Its own that waited long for the player give way at once (giveWayOwn).
+	kept := list[:0:0]
+	for _, rc := range list {
+		if d := rc.stalledFor(now); d >= giveWayOwn {
+			slog.Info("conversions: a stalled stream gave way to its client's next", "kind", kind, "stalled", d.Round(time.Second))
+			rc.cancel()
+			superseded = true
+			continue
+		}
+		kept = append(kept, rc)
+	}
+	list = kept
 	for len(list) >= share {
 		list[0].cancel()
 		list = list[1:]
@@ -125,14 +196,52 @@ func (c *conversions) count(kind, client string) int {
 	return len(c.running[kind+"|"+client])
 }
 
+// giveWay ends the conversion of kind that has waited longest for its player, when that
+// is at least giveWayFull (see the comment there), and says whether one was ended: its
+// place is on its way to being free.
+func (c *conversions) giveWay(kind string) bool {
+	now := time.Now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var longest time.Duration
+	var key string
+	at := -1
+	for k, list := range c.running {
+		if !strings.HasPrefix(k, kind+"|") {
+			continue
+		}
+		for i, rc := range list {
+			if d := rc.stalledFor(now); d >= giveWayFull && d > longest {
+				longest, key, at = d, k, i
+			}
+		}
+	}
+	if at < 0 {
+		return false
+	}
+	list := c.running[key]
+	list[at].cancel()
+	if list = append(list[:at:at], list[at+1:]...); len(list) == 0 {
+		delete(c.running, key)
+	} else {
+		c.running[key] = list
+	}
+	slog.Info("conversions: every place was taken; the longest-stalled stream gave way to a new one", "kind", kind, "stalled", longest.Round(time.Second))
+	return true
+}
+
 // takeSlot takes one of the server's places for a kind of conversion. With wait (the
 // client has just ended a conversion of its own, whose place is being given up) it
-// waits a moment for one instead of failing at once.
-func takeSlot(ctx context.Context, slots chan struct{}, wait bool) bool {
+// waits a moment for one instead of failing at once. With every place taken, makeRoom
+// (when given) may end a stalled conversion (conversions.giveWay), and then it waits too.
+func takeSlot(ctx context.Context, slots chan struct{}, wait bool, makeRoom func() bool) bool {
 	select {
 	case slots <- struct{}{}:
 		return true
 	default:
+	}
+	if !wait && makeRoom != nil {
+		wait = makeRoom()
 	}
 	if !wait {
 		return false
