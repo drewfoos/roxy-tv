@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/roxy-media/roxy/server/internal/metadata"
 	"github.com/roxy-media/roxy/server/internal/model"
 	"github.com/roxy-media/roxy/server/internal/store"
 )
@@ -130,7 +131,32 @@ func (s *Server) tmdbExtras(ctx context.Context, movie bool, tmdbID int) *tmdbEx
 		return c.v
 	}
 	detailsMu.Unlock()
+	x := readTMDBExtras(ctx, s.meta.TMDB(), movie, tmdbID)
+	if x == nil {
+		return nil
+	}
+	detailsMu.Lock()
+	detailsCache[key] = struct {
+		at time.Time
+		v  *tmdbExtras
+	}{time.Now(), x}
+	if len(detailsCache) > 300 {
+		for k, c := range detailsCache {
+			if time.Since(c.at) > 10*time.Minute {
+				delete(detailsCache, k)
+			}
+		}
+	}
+	detailsMu.Unlock()
+	return x
+}
 
+// readTMDBExtras asks TMDB about a title for its details page (nil when it does not answer).
+func readTMDBExtras(ctx context.Context, t *metadata.TMDB, movie bool, tmdbID int) *tmdbExtras {
+	kind, extra := "tv", "credits,aggregate_credits,keywords"
+	if movie {
+		kind, extra = "movie", "credits,keywords"
+	}
 	var d struct {
 		Title         string `json:"title"`
 		Name          string `json:"name"`
@@ -160,14 +186,10 @@ func (s *Server) tmdbExtras(ctx context.Context, movie bool, tmdbID int) *tmdbEx
 			EnglishName string `json:"english_name"`
 		} `json:"spoken_languages"`
 		Credits struct {
-			Cast []struct {
-				ID          int    `json:"id"`
-				Name        string `json:"name"`
-				Character   string `json:"character"`
-				ProfilePath string `json:"profile_path"`
-			} `json:"cast"`
+			Cast []tmdbPerson `json:"cast"`
 		} `json:"credits"`
-		Keywords struct {
+		AggregateCredits tmdbAggregate `json:"aggregate_credits"`
+		Keywords         struct {
 			Keywords []struct {
 				Name string `json:"name"`
 			} `json:"keywords"`
@@ -176,7 +198,6 @@ func (s *Server) tmdbExtras(ctx context.Context, movie bool, tmdbID int) *tmdbEx
 			} `json:"results"`
 		} `json:"keywords"`
 	}
-	t := s.meta.TMDB()
 	// TMDB's CDN resets a fair share of connections from some networks; a page that
 	// shows no cast because of one reset is worse than a short wait.
 	var err error
@@ -188,7 +209,7 @@ func (s *Server) tmdbExtras(ctx context.Context, movie bool, tmdbID int) *tmdbEx
 			case <-time.After(time.Duration(attempt) * 300 * time.Millisecond):
 			}
 		}
-		if err = t.Get(ctx, fmt.Sprintf("/%s/%d", kind, tmdbID), url.Values{"append_to_response": {"credits,keywords"}}, &d); err == nil {
+		if err = t.Get(ctx, fmt.Sprintf("/%s/%d", kind, tmdbID), url.Values{"append_to_response": {extra}}, &d); err == nil {
 			break
 		}
 	}
@@ -233,31 +254,24 @@ func (s *Server) tmdbExtras(ctx context.Context, movie bool, tmdbID int) *tmdbEx
 	if len(x.Keywords) > 20 {
 		x.Keywords = x.Keywords[:20]
 	}
+	cast := d.Credits.Cast
+	if !movie {
+		cast = seriesCast(d.AggregateCredits, cast)
+	}
 	x.byName, x.byRole = map[string]int{}, map[string]int{}
-	for i, c := range d.Credits.Cast {
+	for i, c := range cast {
 		if k := foldName(c.Name); k != "" && x.byName[k] == 0 {
 			x.byName[k] = c.ID
 		}
-		if k := foldName(c.Character); k != "" && x.byRole[k] == 0 {
-			x.byRole[k] = c.ID
+		for _, role := range append([]string{c.Character}, c.roles...) {
+			if k := foldName(role); k != "" && x.byRole[k] == 0 {
+				x.byRole[k] = c.ID
+			}
 		}
 		if i >= 15 {
 			continue
 		}
 		x.Cast = append(x.Cast, castMember{TMDBID: c.ID, Name: c.Name, Character: c.Character, Photo: t.ImageURL("w185", c.ProfilePath)})
 	}
-	detailsMu.Lock()
-	detailsCache[key] = struct {
-		at time.Time
-		v  *tmdbExtras
-	}{time.Now(), x}
-	if len(detailsCache) > 300 {
-		for k, c := range detailsCache {
-			if time.Since(c.at) > 10*time.Minute {
-				delete(detailsCache, k)
-			}
-		}
-	}
-	detailsMu.Unlock()
 	return x
 }

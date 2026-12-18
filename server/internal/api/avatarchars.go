@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"net/url"
 	"strings"
 	"time"
 
@@ -111,18 +110,11 @@ func (s *Server) lookupCharacters(ctx context.Context, seriesID string) ([]store
 	if tmdb == "" || !t.HasKey() {
 		return nil, nil // nothing to look it up by: done, with no characters
 	}
-	var credits struct {
-		Cast []struct {
-			ID          int    `json:"id"`
-			Name        string `json:"name"`
-			Character   string `json:"character"`
-			ProfilePath string `json:"profile_path"`
-		} `json:"cast"`
-	}
-	if err := t.Get(ctx, "/tv/"+tmdb+"/credits", url.Values{}, &credits); err != nil {
+	cast, err := tmdbSeriesCast(ctx, t, tmdb)
+	if err != nil {
 		return nil, err
 	}
-	for _, c := range credits.Cast {
+	for _, c := range cast {
 		if len(out) == charactersPerSeries {
 			break
 		}
