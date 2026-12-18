@@ -241,8 +241,16 @@ func (l *Library) ScanAll(ctx context.Context, force bool) error {
 	}
 	l.scanning = true
 	l.scanMu.Unlock()
+	return l.scanPasses(ctx, ctx, force)
+}
+
+// scanPasses runs a full scan under first, and then the passes asked for while it ran
+// under ctx (first is ctx, or ctx marked quietly by the periodic scan: what is asked for
+// meanwhile is not). The caller has set l.scanning; it is cleared when no pass is left.
+func (l *Library) scanPasses(first, ctx context.Context, force bool) error {
+	pass := first
 	for {
-		err := l.scanAll(ctx, force)
+		err := l.scanAll(pass, force)
 		// The queue is checked under the lock that clears `scanning`, so a forced request
 		// cannot arrive between "nothing queued" and "not scanning" and be left waiting.
 		l.scanMu.Lock()
@@ -273,7 +281,7 @@ func (l *Library) ScanAll(ctx context.Context, force bool) error {
 		} else {
 			slog.Info("a scan was requested during the scan: scanning again")
 		}
-		force = forced
+		force, pass = forced, ctx
 	}
 }
 

@@ -227,9 +227,11 @@ func serve(cfg *config.Config, db *store.Store, lib *library.Library, ff *ffmpeg
 		}()
 	}
 
-	// Rescan when files change in a library folder (copied in by hand, renamed, removed).
+	// Rescan when files change in a library folder (copied in by hand, renamed, removed),
+	// and in full when none has been for 12 hours: what the watcher cannot see.
 	if cfg.Watch {
 		go lib.Watch(ctx)
+		go lib.ScanPeriodically(ctx)
 	}
 
 	// LAN discovery: answer the clients' "who is roxy?" broadcast with our name and port.

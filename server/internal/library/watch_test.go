@@ -19,7 +19,7 @@ import (
 
 // A file copied into a library folder while the server runs is added after the folders go
 // quiet, and removed again when deleted, with no scan asked for. Roxy used to see such a
-// file only at the next restart (or a manual scan): there is no scheduled scan.
+// file only at the next restart (or a manual scan); the periodic scan comes 12 hours later.
 func TestWatchPicksUpChanges(t *testing.T) {
 	old := watchQuiet
 	watchQuiet = 200 * time.Millisecond
