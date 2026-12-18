@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/roxy-media/roxy/server/internal/model"
 )
@@ -327,6 +328,21 @@ func (s *Store) ListItems(ctx context.Context, q ItemQuery) ([]model.Item, int, 
 // filed as a season's last episode), so it starts over from the file, without the
 // provider still (its air date too), as a newly added episode; the next metadata pass
 // fills it again.
+// addedAt is when an item made now is said to have been added: the time it was given (the
+// time its file came to the disk, set by the library), never later than now; now when it
+// was given none. A title added again (its records removed while its drive was away, a
+// library moved) was "added" the minute of that scan: 4,443 of 4,837 films and episodes
+// of one library shared one day.
+func addedAt(given time.Time, now string) string {
+	if given.IsZero() {
+		return now
+	}
+	if at := given.UTC().Format(TimeFormat); at < now {
+		return at
+	}
+	return now
+}
+
 func (s *Store) UpsertItem(ctx context.Context, it *model.Item) error {
 	// An item and its provider ids are saved together or not at all: they were up to
 	// five writes of their own, and a save cut short between them left an item without
@@ -339,15 +355,17 @@ func (s *Store) UpsertItem(ctx context.Context, it *model.Item) error {
 		}
 		if found {
 			it.ID = existing.ID
-			it.DateCreated = existing.DateCreated
 			if existing.IsVirtual && !it.IsVirtual {
-				if _, err := execSQL(ctx, tx, `UPDATE items SET metadata_refreshed_at = NULL, overview = NULL, premiere_date = NULL, date_created = ? WHERE id = ?`, now, it.ID); err != nil {
+				added := addedAt(it.DateCreated, now)
+				if _, err := execSQL(ctx, tx, `UPDATE items SET metadata_refreshed_at = NULL, overview = NULL, premiere_date = NULL, date_created = ? WHERE id = ?`, added, it.ID); err != nil {
 					return err
 				}
 				if _, err := execSQL(ctx, tx, `DELETE FROM item_images WHERE item_id = ? AND type = 'thumb' AND locked = 0`, it.ID); err != nil {
 					return err
 				}
-				it.DateCreated = ParseTime(now)
+				it.DateCreated = ParseTime(added)
+			} else {
+				it.DateCreated = existing.DateCreated
 			}
 			_, err = execSQL(ctx, tx, `UPDATE items SET library_id=?, type=?, parent_id=?,
 				title = CASE WHEN metadata_refreshed_at IS NULL THEN ? ELSE title END,
@@ -363,12 +381,13 @@ func (s *Store) UpsertItem(ctx context.Context, it *model.Item) error {
 			if it.ID == "" {
 				return errors.New("UpsertItem: new item needs an ID")
 			}
-			it.DateCreated = ParseTime(now)
+			added := addedAt(it.DateCreated, now)
+			it.DateCreated = ParseTime(added)
 			_, err = execSQL(ctx, tx, `INSERT INTO items (id, guid, library_id, type, parent_id, title, sort_title, year, overview,
 				index_aired, season_aired, index_absolute, index_aired_end, runtime_ms, is_virtual, extra_type, date_created, date_modified) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 				it.ID, it.GUID, it.LibraryID, it.Type, strPtrNull(it.ParentID), it.Title, nullStr(it.SortTitle), intPtrNull(it.Year), nullStr(it.Overview),
 				intPtrNull(it.IndexAired), intPtrNull(it.SeasonAired), intPtrNull(it.IndexAbsolute), intPtrNull(it.IndexAiredEnd), int64PtrNull(it.RuntimeMs), boolInt(it.IsVirtual),
-				nullStr(it.ExtraType), now, now)
+				nullStr(it.ExtraType), added, now)
 		}
 		if err != nil {
 			return err
