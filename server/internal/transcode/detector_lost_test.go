@@ -26,7 +26,14 @@ func newLostWorld(t *testing.T) *lostWorld {
 	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	w.d = NewDetector(fake, "vaapi", "")
+	// A device of the world's own: the machine's (/dev/dri/renderD128) is not there in a
+	// container or on CI, where a hardware encoder is (rightly) never tried again, and the
+	// tests that it is failed there while passing on the box.
+	device := filepath.Join(base, "renderD128")
+	if err := os.WriteFile(device, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w.d = NewDetector(fake, "vaapi", device)
 	w.d.measures = false
 	return w
 }
