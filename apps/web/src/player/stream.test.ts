@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chooseStream, classHeight, fallbackStep, MAX_REOPENS, offeredQualities, playedQuality, QUALITY_KBPS, QUALITY_STEPS, RECOVERED_AFTER_SEC, ReopenBudget, reopenAt, resolutionLabel, smallerSteps, startQuality, StreamClock, streamEnded, type Mode } from './stream'
+import { chooseStream, classHeight, fallbackStep, isMatroska, MAX_REOPENS, offeredQualities, playedQuality, prefersMp4, QUALITY_KBPS, QUALITY_STEPS, RECOVERED_AFTER_SEC, ReopenBudget, reopenAt, resolutionLabel, smallerSteps, startQuality, StreamClock, streamEnded, type Mode } from './stream'
 
 const aac = { index: 1, codec: 'aac' }
 const ac3 = { index: 1, codec: 'AC3' }
@@ -21,6 +21,35 @@ describe('chooseStream', () => {
   it('transcodes for any quality but the original', () => {
     expect(chooseStream(720, [aac], null)).toBe('transcode')
     expect(chooseStream(1080, [ac3], null)).toBe('transcode')
+  })
+  it('remuxes a file whose container the browser does not play as it comes', () => {
+    expect(chooseStream('original', [aac, opus2], null, false)).toBe('remux')
+    expect(chooseStream('original', [], null, false)).toBe('remux')
+    expect(chooseStream(720, [aac], null, false)).toBe('transcode')
+  })
+})
+
+// Firefox (145 and later) waits for the whole of a Matroska file before it plays, and never
+// starts a piped one (a remux, a conversion): measured with Firefox 157, a 300 MB file took
+// 14.5 s, a pipe nothing in 40 s. Safari plays no Matroska. They are sent fragmented MP4.
+describe('prefersMp4', () => {
+  const ua = {
+    firefox: 'Mozilla/5.0 (X11; Linux x86_64; rv:157.0) Gecko/20100101 Firefox/157.0',
+    firefoxAndroid: 'Mozilla/5.0 (Android 16; Mobile; rv:157.0) Gecko/157.0 Firefox/157.0',
+    safari: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Safari/605.1.15',
+    iphoneChrome: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/156.0 Mobile/15E148 Safari/604.1',
+    chrome: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36',
+    edge: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0',
+    androidChrome: 'Mozilla/5.0 (Linux; Android 16; SM-S938U) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Mobile Safari/537.36',
+  }
+  it('asks for MP4 in Firefox and in Safari (every browser on an iPhone is Safari inside)', () => {
+    expect([prefersMp4(ua.firefox), prefersMp4(ua.firefoxAndroid), prefersMp4(ua.safari), prefersMp4(ua.iphoneChrome)]).toEqual([true, true, true, true])
+  })
+  it('keeps Matroska in Chromium, which plays it as it comes', () => {
+    expect([prefersMp4(ua.chrome), prefersMp4(ua.edge), prefersMp4(ua.androidChrome)]).toEqual([false, false, false])
+  })
+  it('knows a Matroska file by the container the server names', () => {
+    expect([isMatroska('mkv'), isMatroska('MKV'), isMatroska('webm'), isMatroska('mp4'), isMatroska(undefined)]).toEqual([true, true, false, false, false])
   })
 })
 

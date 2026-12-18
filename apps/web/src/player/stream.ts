@@ -15,15 +15,37 @@ export interface AudioTrack {
 /**
  * How to play: the file itself when the quality is the original and the chosen audio
  * track is the file's first and one browsers decode; a remux when only the audio is the
- * problem (another track chosen, or AC3/DTS and the like); a transcode for any other
- * quality.
+ * problem (another track chosen, or AC3/DTS and the like), or when this browser does not
+ * play the file's container as it comes ([fileAsIs] false: see prefersMp4); a transcode for
+ * any other quality.
  */
-export function chooseStream(quality: 'original' | number, tracks: AudioTrack[], audio: number | null): 'direct' | 'remux' | 'transcode' {
+export function chooseStream(quality: 'original' | number, tracks: AudioTrack[], audio: number | null, fileAsIs = true): 'direct' | 'remux' | 'transcode' {
   if (quality !== 'original') return 'transcode'
+  if (!fileAsIs) return 'remux'
   const first = tracks[0]
   const chosen = tracks.find((t) => t.index === audio) ?? first
   if (!chosen || (chosen.index === first?.index && BROWSER_AUDIO.has(chosen.codec.toLowerCase()))) return 'direct'
   return 'remux'
+}
+
+/**
+ * Whether this browser is sent fragmented MP4 for the streams the server makes (a remux, a
+ * conversion: `container=mp4`), and a Matroska file is remuxed for it rather than played as
+ * it is. Firefox (145 and later) waits for the WHOLE of a Matroska file before it plays
+ * (measured, Firefox 157: a 300 MB file 14.5 s, the whole of it fetched; a remux or a
+ * conversion through a pipe, which has no whole: never), and before 145 it played no
+ * Matroska at all; Safari plays none, and on an iPhone or an iPad every browser is Safari's
+ * engine. The same streams as fragmented MP4 start as they come. Chromium plays both as they
+ * come and keeps Matroska. (Jellyfin's web turns Firefox's Matroska off for the same reason.)
+ */
+export function prefersMp4(userAgent: string): boolean {
+  if (/\bFirefox\//.test(userAgent)) return true
+  return /AppleWebKit\//.test(userAgent) && !/\b(Chrome|Chromium|Edg|OPR|SamsungBrowser)\//.test(userAgent)
+}
+
+/** A file in Matroska (as the server names its container): what prefersMp4 browsers do not play as it comes. */
+export function isMatroska(container: string | undefined | null): boolean {
+  return (container ?? '').toLowerCase() === 'mkv'
 }
 
 /**

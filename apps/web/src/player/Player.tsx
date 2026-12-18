@@ -7,7 +7,7 @@ import { pictureShape } from './shape'
 import { SUBTITLES_OFF, type Item, type MediaSegment, type MediaStream, type TrickplayManifest } from '../api/types'
 import { IconFullscreen, IconPause, IconPlay, IconSettings, IconSkipNext, IconSubtitles, IconVolume, IconVolumeOff, IconForward10, IconReplay10 } from '../components/Icons'
 import { fmt } from './format'
-import { chooseStream, classHeight, MOVED_SEC, offeredQualities, playedQuality, QUALITY_KBPS, ReopenBudget, startQuality, StreamClock, streamEnded, type Mode } from './stream'
+import { chooseStream, classHeight, isMatroska, MOVED_SEC, offeredQualities, playedQuality, prefersMp4, QUALITY_KBPS, ReopenBudget, startQuality, StreamClock, streamEnded, type Mode } from './stream'
 import { canPlayVideo } from './canPlay'
 import { SettingsPanel, SpeedPanel, TracksPanel, type Quality } from './PlayerPanels'
 import { SeekBar } from './SeekBar'
@@ -364,7 +364,10 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       const chosen = audioTracks.find((t) => t.index === audio) ?? first
       askedStart.current = startSec
       const q = playedQuality(qualityRef.current, playableRef.current, srcHeight)
-      const kind = chooseStream(q, audioTracks, audio)
+      // Firefox and Safari: what the server makes comes as fragmented MP4, and a Matroska
+      // file is remuxed for them rather than played as it is (see prefersMp4).
+      const mp4 = prefersMp4(navigator.userAgent)
+      const kind = chooseStream(q, audioTracks, audio, !(mp4 && isMatroska(source.container)))
       const direct = kind === 'direct'
       // Playing, or meant to by a load this one replaces: a new src pauses the element, so
       // a seek made while the last one still waits (for its media token, its metadata or
@@ -374,7 +377,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       meantToPlay.current = wasPlaying || resume || firstLoad.current
       if (q !== 'original') {
         modeRef.current = { kind: 'server', audio: chosen?.index ?? null, offset: startSec }
-        v.src = api.transcodeUrl(source.id, q, QUALITY_KBPS[q], chosen?.index ?? null, startSec, tokenRef.current)
+        v.src = api.transcodeUrl(source.id, q, QUALITY_KBPS[q], chosen?.index ?? null, startSec, tokenRef.current, mp4)
         subsRef.current?.setOffset(startSec)
       } else if (direct) {
         modeRef.current = { kind: 'direct' }
@@ -419,7 +422,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
           subsRef.current?.setOffset(at)
         }
         setZero(startSec)
-        v.src = api.remuxUrl(source.id, audio, startSec, tokenRef.current)
+        v.src = api.remuxUrl(source.id, audio, startSec, tokenRef.current, mp4)
         if (startSec > 0) {
           const early = await Promise.race([zero, new Promise<null>((r) => window.setTimeout(() => r(null), REMUX_ZERO_WAIT_MS))])
           if (stale()) return

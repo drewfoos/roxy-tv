@@ -12,8 +12,8 @@ import { SUBTITLES_OFF, type Item, type MediaStream } from '../api/types'
 const api = vi.hoisted(() => ({
   mediaToken: vi.fn(async () => ({ token: 'tok' })),
   streamUrl: (id: string) => `/v1/stream/${id}`,
-  remuxUrl: (id: string, audio: number | null, start: number) => `/v1/sources/${id}/remux?start=${start}&audio=${audio}`,
-  transcodeUrl: (id: string, height: number) => `/v1/sources/${id}/transcode?h=${height}`,
+  remuxUrl: (id: string, audio: number | null, start: number, _mt?: string, mp4?: boolean) => `/v1/sources/${id}/remux?start=${start}&audio=${audio}${mp4 ? '&container=mp4' : ''}`,
+  transcodeUrl: (id: string, height: number, _kbps?: number, _audio?: number | null, _start?: number, _mt?: string, mp4?: boolean) => `/v1/sources/${id}/transcode?h=${height}${mp4 ? '&container=mp4' : ''}`,
   remuxStart: vi.fn(async (_id: string, start: number) => start),
   progress: vi.fn(async (..._args: unknown[]) => undefined),
   playState: vi.fn(async (..._args: unknown[]) => undefined),
@@ -134,8 +134,11 @@ async function mount(first: Item) {
   fire('loadstart')
 }
 
+const CHROMIUM = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36'
 beforeEach(() => {
   localStorage.clear()
+  // The browser is Chromium unless a test says otherwise (jsdom names itself as WebKit, which is Safari's engine: see prefersMp4).
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(CHROMIUM)
   // The server answers (its health, and a look at a stream): what a failure means is asked of it.
   vi.stubGlobal('fetch', vi.fn(async (url: string) => (url === '/healthz' ? { ok: true, status: 200, json: async () => ({ status: 'ok' }) } : { ok: true, status: 200 })))
   prefs.set({ subMode: 'full', audioLang: 'jpn', subLang: 'eng', quality: 'original', autoplay: true, autoSkip: false })
@@ -680,6 +683,40 @@ describe('Player', () => {
       await act(async () => setShown(tall('b', 720)))
       await flush()
       expect(video().src).toBe('/v1/sources/src-b/transcode?h=720')
+    })
+  })
+
+  // Firefox waits for the whole of a Matroska file and never starts a piped one: it is sent
+  // fragmented MP4, and a Matroska file is remuxed for it instead of played as it is.
+  describe('in Firefox', () => {
+    const firefox = 'Mozilla/5.0 (X11; Linux x86_64; rv:157.0) Gecko/20100101 Firefox/157.0'
+    beforeEach(() => vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(firefox))
+    const mkv = (id: string, codec: string): Item => {
+      const it = item(id, codec)
+      it.mediaSources![0].container = 'mkv'
+      return it
+    }
+    it('remuxes a Matroska file as MP4 instead of playing it whole', async () => {
+      await mount(mkv('a', 'aac'))
+      expect(video().src).toBe('/v1/sources/src-a/remux?start=0&audio=1&container=mp4')
+    })
+    it('plays an MP4 file as it is', async () => {
+      await mount(item('a', 'aac'))
+      expect(video().src).toBe('/v1/stream/src-a')
+    })
+    it('asks for MP4 conversions', async () => {
+      prefs.set({ quality: 720 })
+      await mount(mkv('a', 'aac'))
+      expect(video().src).toBe('/v1/sources/src-a/transcode?h=720&container=mp4')
+    })
+    it('in Chromium a Matroska file plays as it is, and remuxes stay Matroska', async () => {
+      vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(CHROMIUM)
+      await mount(mkv('a', 'aac'))
+      expect(video().src).toBe('/v1/stream/src-a')
+      act(() => root.unmount())
+      host.remove()
+      await mount(mkv('b', 'ac3'))
+      expect(video().src).toBe('/v1/sources/src-b/remux?start=0&audio=1')
     })
   })
 
