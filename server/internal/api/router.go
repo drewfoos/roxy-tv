@@ -119,6 +119,7 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 	s.musicTC = music.NewTranscoder(ff, filepath.Join(cfg.CacheDir(), "music", "converted"), musicConvertedMax)
 	s.musicWaves = music.NewWaves(ff, filepath.Join(cfg.CacheDir(), "music", "wave"))
 	s.zips = newZipSlots()
+	watchMemory() // the process's memory against its mark, in the log (process.go)
 	if cfg.ScanOnStart || cfg.Watch {
 		safe.Work("music scan", func() { s.music.Run(ctx, musicScanEvery, cfg.ScanOnStart, cfg.Watch) })
 	}
@@ -302,6 +303,7 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 			r.Get("/system/transcoding", s.transcodingInfo)
 			r.Get("/system/database", s.databaseInfo)
 			r.Post("/system/database/check", s.databaseCheck)
+			r.Get("/system/process", s.processInfo)
 			// Music (music.go, docs/api/music.md).
 			r.Get("/music", s.musicHome)
 			r.Get("/music/version", s.musicVersionOf)

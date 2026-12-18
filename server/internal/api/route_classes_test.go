@@ -307,6 +307,7 @@ HEAD   /v1/stream/{id}                         user
 GET    /v1/subtitles/fallback-font             user
 POST   /v1/system/database/check               admin
 GET    /v1/system/database                     admin
+GET    /v1/system/process                      admin
 GET    /v1/system/info                         public
 GET    /v1/system/transcoding                  user
 DELETE /v1/users/{id}                          admin
