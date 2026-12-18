@@ -1,0 +1,101 @@
+package music
+
+import (
+	"strings"
+	"testing"
+)
+
+// What a song's file carries (its tags, its lyrics) and what a listening history brings in
+// are read whatever they hold: no panic, and the promises their readers make.
+
+func FuzzParseLyrics(f *testing.F) {
+	f.Add("[00:12.34]Hello\n[00:15.00]World\n")
+	f.Add("[ar:Artist]\n[offset:-500]\n[01:02]x\n")
+	f.Add("plain words\nand more")
+	f.Fuzz(func(t *testing.T, text string) {
+		for _, src := range []string{"lrc", "txt", "embedded", "online"} {
+			l := ParseLyrics(text, src)
+			for _, line := range l.Lines {
+				if line.Ms < 0 {
+					t.Fatalf("%s: a line at %d ms", src, line.Ms)
+				}
+			}
+		}
+	})
+}
+
+// A name folded is what songs and artists are known by: folded again it is the same.
+func FuzzFold(f *testing.F) {
+	for _, s := range []string{"Beyoncé", "AC/DC", "  The Beatles ", "米津玄師", "Ｆｕｌｌ", "ǅ", "ß"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		once := Fold(s)
+		if twice := Fold(once); twice != once {
+			t.Fatalf("Fold(%q) = %q, folded again %q", s, once, twice)
+		}
+		SortName(s)
+		ArtistID(s)
+	})
+}
+
+func FuzzCredits(f *testing.F) {
+	f.Add("A feat. B & C", "A")
+	f.Add("Simon & Garfunkel", "")
+	f.Fuzz(func(t *testing.T, tag, hint string) {
+		for _, n := range Credits(tag, hint, func(string) bool { return false }) {
+			if strings.TrimSpace(n) == "" {
+				t.Fatalf("an empty name credited from %q", tag)
+			}
+		}
+	})
+}
+
+func FuzzReadTakeoutPage(f *testing.F) {
+	f.Add(`<div class="content-cell">Listened to <a href="https://music.youtube.com/watch?v=x">Song</a><br><a href="https://www.youtube.com/channel/y">Artist - Topic</a><br>Dec 1, 2026, 10:00:00 PM PST<br></div>`)
+	f.Fuzz(func(t *testing.T, entry string) {
+		e, _ := readTakeoutPage(entry)
+		if len(e.Title) > len(entry) || len(e.Time) > len(entry) {
+			t.Fatalf("an entry of %d bytes read as more", len(entry))
+		}
+	})
+}
+
+func FuzzParseProbe(f *testing.F) {
+	f.Add([]byte(`{"format":{"format_name":"mp3","duration":"200.5","tags":{"title":"T","artist":"A","track":"3/12","date":"2020-01-01"}},"streams":[{"codec_type":"audio","codec_name":"mp3","sample_rate":"44100"}]}`))
+	f.Fuzz(func(t *testing.T, out []byte) {
+		fi, err := parseProbe(out, "/music/A/x.mp3")
+		if err != nil || fi == nil {
+			return
+		}
+		if fi.DurationMs < 0 {
+			t.Fatalf("a length of %d ms", fi.DurationMs)
+		}
+	})
+}
+
+func FuzzSquareOfPadded(f *testing.F) {
+	f.Add(pngOf(f, image160x90()))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		sq, ok := squareOfPadded(data)
+		if !ok {
+			return
+		}
+		cfg, err := decodeConfig(sq)
+		if err != nil || cfg.Width != cfg.Height {
+			t.Fatalf("not a square: %+v %v", cfg, err)
+		}
+	})
+}
+
+func FuzzTagHelpers(f *testing.F) {
+	f.Add("3/12", "2020-05-01", "Rock; Pop", "-6.5 dB", "/music/A/01 - Song.flac")
+	f.Fuzz(func(t *testing.T, a, b, c, d, path string) {
+		leadingNumber(a)
+		yearOf(b)
+		genresOf(c)
+		decibels(d, true)
+		decibels(d, false)
+		TitleFromName(path)
+	})
+}

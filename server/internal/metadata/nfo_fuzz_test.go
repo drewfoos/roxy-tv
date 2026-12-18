@@ -1,0 +1,31 @@
+package metadata
+
+import "testing"
+
+// Whatever an .nfo holds (it comes with a download): it is read without a panic, and the
+// numbers taken from it stay within what a file name can say.
+func FuzzDecodeNFO(f *testing.F) {
+	f.Add([]byte(`<episodedetails><title>Three</title><season>1</season><episode>3</episode><episodenumberend>5</episodenumberend></episodedetails>`))
+	f.Add([]byte(`<tvshow><title>Show</title><uniqueid type="tvdb" default="true">123</uniqueid><namedseason number="1">One</namedseason></tvshow>`))
+	f.Add([]byte(`<movie><title>Film</title><year>2020</year><rating>7.5</rating><airsbefore_season>2</airsbefore_season></movie>`))
+	f.Fuzz(func(t *testing.T, b []byte) {
+		docs, err := decodeNFO(b)
+		if err != nil {
+			return
+		}
+		for _, d := range docs {
+			d.meta()
+			d.ids()
+			d.locked()
+			bs, be, as := d.placement()
+			for _, p := range []*int{bs, as} {
+				if p != nil && (*p < 0 || *p > nfoMaxSeason) {
+					t.Fatalf("a season of %d", *p)
+				}
+			}
+			if be != nil && (*be < 0 || *be > nfoMaxEpisode) {
+				t.Fatalf("an episode of %d", *be)
+			}
+		}
+	})
+}

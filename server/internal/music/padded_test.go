@@ -43,7 +43,7 @@ func stripe(x int) color.RGBA {
 	return color.RGBA{uint8(20 + x/10*25), uint8(230 - x/10*20), uint8(40 + (x/10%2)*150), 255}
 }
 
-func pngOf(t *testing.T, img image.Image) []byte {
+func pngOf(t testing.TB, img image.Image) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, img); err != nil {
@@ -184,4 +184,25 @@ func TestSongsKeptWithAPaddedCoverAreReadAgainForTheSquare(t *testing.T) {
 	if calls() != read {
 		t.Errorf("songs were read again at later passes too (%d more)", calls()-read)
 	}
+}
+
+// image160x90 is paddedPicture's picture, for fuzzing seeds (no *testing.T there).
+func image160x90() image.Image {
+	img := image.NewRGBA(image.Rect(0, 0, 160, 90))
+	for y := 0; y < 90; y++ {
+		for x := 0; x < 160; x++ {
+			switch {
+			case x < 35 || x >= 125:
+				img.Set(x, y, bar)
+			default:
+				img.Set(x, y, stripe(x-35))
+			}
+		}
+	}
+	return img
+}
+
+func decodeConfig(b []byte) (image.Config, error) {
+	cfg, _, err := imaging.CheckConfig(b)
+	return cfg, err
 }
