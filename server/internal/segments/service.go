@@ -9,6 +9,7 @@ import (
 	"github.com/roxy-media/roxy/server/internal/config"
 	"github.com/roxy-media/roxy/server/internal/ffmpeg"
 	"github.com/roxy-media/roxy/server/internal/model"
+	"github.com/roxy-media/roxy/server/internal/safefs"
 	"github.com/roxy-media/roxy/server/internal/store"
 )
 
@@ -337,6 +338,14 @@ func (s *Service) DetectSeason(ctx context.Context, seasonID string, dry bool) (
 		if len(found) == 0 {
 			er.Note = "no shared audio with a neighbour"
 		}
+		// Its own fingerprint failed (the file not there: a drive away; or not readable
+		// now): this pass learnt nothing about it, and what an earlier one found stays. A
+		// pass with every fingerprint failing wrote "none" over every episode's segments.
+		if len(heads[i]) == 0 || len(tails[i]) == 0 {
+			er.Note = "no fingerprint of its own this pass; its segments were left as they were"
+			rep.Episodes = append(rep.Episodes, er)
+			continue
+		}
 		rep.Episodes = append(rep.Episodes, er)
 		if !dry {
 			// A measured segment outranks a crowd-sourced one of the same type.
@@ -519,6 +528,15 @@ func (s *Service) markDetected(ctx context.Context, seasonID string, eps []store
 		if heads != nil && !short && (len(heads[i]) == 0 || len(tails[i]) == 0) {
 			if ctx.Err() != nil {
 				continue // interrupted (shutting down): says nothing about the file
+			}
+			// Nor does a file that is not there, or cannot be opened now (a drive that is
+			// away, rights taken away): three starts with the drive away gave every season
+			// up "until the file changes", which a drive coming back does not do. Only a
+			// file that can be opened and still gives no fingerprint counts.
+			if f, _, err := safefs.OpenRegular(e.Path); err != nil {
+				continue
+			} else {
+				_ = f.Close()
 			}
 			if e.FailedPasses+1 < maxFailedPasses {
 				if err := s.store.NoteFingerprintFailure(ctx, e.SourceID); err != nil {
