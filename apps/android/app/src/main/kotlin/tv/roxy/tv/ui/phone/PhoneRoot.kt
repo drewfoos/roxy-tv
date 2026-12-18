@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -782,7 +783,13 @@ internal fun tabTap(current: Tab?, tapped: Tab): TabTap = when {
     else -> TabTap.Stay
 }
 
-/** Compact bottom bar: 26 dp icons, 11 sp labels, white tabs with the selected one in Roxy blue, the Account tab as the profile avatar. */
+/**
+ * Compact bottom bar: 26 dp icons, 11 sp labels, white tabs with the selected one in Roxy blue, the Account tab as the profile avatar.
+ * While the music's bar lies on it ([look]) it wears the music's colours AND its mark of the tab the app is on: a pill
+ * behind the icon, the icon and name in the song's accent, the other tabs in its quieter tone. (The accent alone was
+ * the mark at first, and on many covers it is close to the bar's own colour: Drew 2026-12-18, "otherwise there's no
+ * highlight".)
+ */
 @Composable
 internal fun BottomBar(
     current: Tab, profileName: String, avatarUrl: String?, modifier: Modifier = Modifier, homeReloading: Boolean = false, tabs: List<Tab> = Side.Video.tabs,
@@ -799,22 +806,32 @@ internal fun BottomBar(
     ) {
         tabs.forEach { tab ->
             val selected = tab == current
-            val tint = if (selected) (look?.accent ?: RoxyColors.accent) else Color.White
+            val tint = if (selected) (look?.accent ?: RoxyColors.accent) else (look?.mid ?: Color.White)
+            // The music's mark of the tab the app is on (MusicBottomBar): a pill behind its picture, in the same place.
+            val pill = if (selected && look != null) look.pill else Color.Transparent
             Column(
                 modifier = Modifier.weight(1f).fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onSelect(tab) },
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
             ) {
-                if (tab == Tab.Account) {
+                if (tab == Tab.Account && look != null) {
+                    // As on the music's bar: the avatar inside the pill.
+                    Box(modifier = Modifier.width(54.dp).height(26.dp)) {
+                        Box(modifier = Modifier.matchParentSize().clip(CircleShape).background(pill).then(if (selected) Modifier.semantics { testTag = "tab-pill" } else Modifier), contentAlignment = Alignment.Center) {
+                            AvatarCircle(name = profileName, imageUrl = avatarUrl, size = 24.dp)
+                        }
+                        if (updateDot) UpdateDot(ring = look.bar, modifier = Modifier.align(Alignment.TopCenter).offset(x = 10.dp, y = (-2).dp))
+                    }
+                } else if (tab == Tab.Account) {
                     Box(modifier = Modifier.size(28.dp)) {
                         Box(modifier = Modifier.size(28.dp).clip(CircleShape).background(if (selected) RoxyColors.accent else Color.Transparent), contentAlignment = Alignment.Center) {
                             AvatarCircle(name = profileName, imageUrl = avatarUrl, size = if (selected) 24.dp else 26.dp)
                         }
-                        if (updateDot) UpdateDot(ring = look?.bar ?: NavBarGrey, modifier = Modifier.align(Alignment.TopEnd).offset(x = 2.dp, y = (-2).dp))
+                        if (updateDot) UpdateDot(ring = NavBarGrey, modifier = Modifier.align(Alignment.TopEnd).offset(x = 2.dp, y = (-2).dp))
                     }
                 } else if (tab == Tab.Home && selected && homeReloading) {
                     // Home tapped while on Home: its icon is the reload circle until the rows are in.
-                    Box(modifier = Modifier.size(26.dp), contentAlignment = Alignment.Center) {
+                    Box(modifier = Modifier.width(54.dp).height(26.dp).clip(CircleShape).background(pill), contentAlignment = Alignment.Center) {
                         LoadingCircle(size = 20.dp, tag = "home-tab-reloading")
                     }
                 } else {
@@ -824,7 +841,12 @@ internal fun BottomBar(
                         Tab.Watchlist -> Icons.Outlined.Bookmark
                         else -> Icons.Outlined.GridView
                     }
-                    Icon(icon, contentDescription = tab.label, tint = tint, modifier = Modifier.size(26.dp))
+                    Box(
+                        modifier = Modifier.width(54.dp).height(26.dp).clip(CircleShape).background(pill).then(if (selected && look != null) Modifier.semantics { testTag = "tab-pill" } else Modifier),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(icon, contentDescription = tab.label, tint = tint, modifier = Modifier.size(26.dp))
+                    }
                 }
                 Text(tab.label, fontSize = 11.sp, color = tint, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
             }
