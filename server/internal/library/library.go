@@ -1461,7 +1461,7 @@ func episodeTitle(fileName string, p ParsedName) string {
 		if i := strings.LastIndex(last, "-"); i > 0 && p.ReleaseGroup != "" && strings.HasSuffix(last, "-"+p.ReleaseGroup) {
 			last = strings.TrimSpace(last[:i])
 		}
-		if last != "" && !reSxxExx.MatchString(last) && !allDigits(last) {
+		if last != "" && !reSxxExx.MatchString(last) && !reNumberOnly.MatchString(last) {
 			return last
 		}
 	}

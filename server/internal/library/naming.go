@@ -17,6 +17,9 @@ import (
 // four-digit number that is a resolution or a code ("S2160E01") is not a season.
 const seasonYear = `(?:19|20)\d{2}`
 
+// lastEpisodeWord marks a show's last episode after its number: "- 12 END".
+const lastEpisodeWord = `(?i:end|final)`
+
 var (
 	// "S02E01", "S02E01v2" (a release-version suffix glued on), and more episodes after it:
 	// "S01E01-E02", "S01E01E02E03", "S01E01-02" (the chain; "-1080p" is not one: a word
@@ -34,7 +37,12 @@ var (
 	// season token before the dash makes the number an episode of that season, not an
 	// absolute number.
 	reSeasonDash = regexp.MustCompile(`(?i)(?:^|[\s._\])])(?:S(\d{1,2})|(\d{1,2})(?:st|nd|rd|th)[\s._]+Season|Season[\s._]+(\d{1,2}))\s+-\s+(\d{1,4})(?:v\d)?(?:$|[\s._\[(])`)
-	reAbsBracket = regexp.MustCompile(`\s-\s(\d{1,4})(?:v\d)?\s*(?:\[|\(|$)`)
+	// "Show - 12 [1080p]", and "Show - 12 END [1080p]" / "- 24 Final": the word fansub
+	// groups put after a show's last episode (any other word after the number is a title,
+	// left to the arr app's numbers).
+	reAbsBracket = regexp.MustCompile(`\s-\s(\d{1,4})(?:v\d)?(?:\s+` + lastEpisodeWord + `)?\s*(?:\[|\(|$)`)
+	// "12 END", "12v2 Final": a dash part that is only the number, as a title would be.
+	reNumberOnly = regexp.MustCompile(`^\d{1,4}(?:v\d)?(?:\s+` + lastEpisodeWord + `)?$`)
 	// "[DB]Tokyo Magnitude 8.0_-_01_(Dual Audio_10bit_BD1080p_x265)": underscores for spaces.
 	reAbsUnderscore = regexp.MustCompile(`_-_(\d{1,4})(?:v\d)?(?:_|\(|\[|$)`)
 	// "Episode 1 - The Golden Age" (Berserk Memorial Edition): an episode of the folder's season.

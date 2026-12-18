@@ -138,3 +138,26 @@ func TestMoreEpisodesInOneFile(t *testing.T) {
 		"Show - 2x05 - x03 - Title.mkv":  {"2", "5", "-", "-"},
 	})
 }
+
+// "- 12 END": several fansub groups mark a show's last episode so, and the number was not
+// read ("- 12 (END)" was). Only the words END and Final: a free title after the number
+// ("- 100 Days") stays with the arr app's numbers. Jellyfin reads "blah - 01 blah"
+// (Emby, 2014).
+func TestLastEpisodeMarked(t *testing.T) {
+	checkShapes(t, map[string]episodeShape{
+		"[Group] Show - 12 END [1080p].mkv":    {"-", "-", "-", "12"},
+		"Show - 12 Final [1080p].mkv":          {"-", "-", "-", "12"},
+		"[Grp] Show - 24 FINAL (1080p).mkv":    {"-", "-", "-", "24"},
+		"[Grp] Show - 12v2 END [1080p].mkv":    {"-", "-", "-", "12"},
+		"Show - 12 END.mkv":                    {"-", "-", "-", "12"},
+		"[Grp] Show - 12 (END) [1080p].mkv":    {"-", "-", "-", "12"}, // as before
+		"Show - 100 Days [1080p].mkv":          {"-", "-", "-", "-"},
+		"Show - 12 Endless Summer [1080p].mkv": {"-", "-", "-", "-"},
+	})
+	// Nor is the number with its version a title ("07v2" was one).
+	for _, name := range []string{"[Group] Show - 12 END [1080p].mkv", "Show - 12 Final.mkv", "[Grp] Show - 07v2 [1080p].mkv"} {
+		if got := FileEpisodeTitle(name); got != "" {
+			t.Errorf("%q: title %q, want none", name, got)
+		}
+	}
+}
