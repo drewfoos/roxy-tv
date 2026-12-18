@@ -9,12 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -451,15 +453,85 @@ func takeTurn(ctx context.Context) (release func(), err error) {
 	}
 }
 
-// runAs starts cmd and waits for it; under Background it is put at a low priority first.
+// runAs starts cmd and waits for it; under Background it is put at a low priority first,
+// and stopped when it makes no progress (see QuietLimit).
 func runAs(ctx context.Context, cmd *exec.Cmd) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	if isBackground(ctx) {
-		lowPriority(cmd.Process.Pid)
+	if !isBackground(ctx) {
+		return cmd.Wait()
 	}
-	return cmd.Wait()
+	lowPriority(cmd.Process.Pid)
+	quiet := watchProgress(cmd.Process, QuietLimit)
+	err := cmd.Wait()
+	if quiet() {
+		slog.Warn("ffmpeg: a background run made no progress for "+QuietLimit.String()+" and was stopped", "program", filepath.Base(cmd.Path), "input", inputOf(cmd.Args))
+		return stopped{fmt.Errorf("made no progress for %v and was stopped", QuietLimit)}
+	}
+	return err
+}
+
+// QuietLimit is how long a background run (previews, intro detection, loudness, a
+// refresh's stills) may go without using any processor time. It is always working while
+// it runs (decoding, at a low priority that still gets its share), so a run that uses
+// none is stuck: on a drive that stopped answering, in a GPU's driver. Such a run kept
+// its place among the background runs (and the preview or season it was for) until
+// RunLimit, half an hour; it is now ended, said in the log, and its caller is told it
+// was stopped (ErrStopped: not the file's fault, so it is tried again later). A variable
+// for tests.
+var QuietLimit = 2 * time.Minute
+
+// watchProgress looks at p's processor time every so often until the answer is called,
+// and kills p when it has not moved for limit. The answer says whether it did. Where
+// the system does not say how much processor time a process used, nothing is watched.
+func watchProgress(p *os.Process, limit time.Duration) (stuck func() bool) {
+	if _, ok := cpuTime(p.Pid); !ok || limit <= 0 {
+		return func() bool { return false }
+	}
+	done := make(chan struct{})
+	var killed atomic.Bool
+	go func() {
+		every := max(limit/8, 10*time.Millisecond)
+		t := time.NewTicker(every)
+		defer t.Stop()
+		last, _ := cpuTime(p.Pid)
+		moved := time.Now()
+		for {
+			select {
+			case <-done:
+				return
+			case now := <-t.C:
+				used, ok := cpuTime(p.Pid)
+				if !ok {
+					return // gone
+				}
+				if used != last {
+					last, moved = used, now
+					continue
+				}
+				if now.Sub(moved) >= limit {
+					killed.Store(true)
+					_ = p.Kill()
+					return
+				}
+			}
+		}
+	}()
+	return func() bool {
+		close(done)
+		return killed.Load()
+	}
+}
+
+// inputOf is the file a command reads (what follows its first -i), for the log.
+func inputOf(args []string) string {
+	for i, a := range args {
+		if a == "-i" && i+1 < len(args) {
+			return args[i+1]
+		}
+	}
+	return ""
 }
 
 // ErrStopped: the program did not end by itself. It ran too long and was stopped, was

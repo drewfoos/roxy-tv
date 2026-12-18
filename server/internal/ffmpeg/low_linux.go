@@ -3,7 +3,11 @@
 package ffmpeg
 
 import (
+	"bytes"
+	"os"
 	"os/exec"
+	"strconv"
+	"strings"
 	"syscall"
 )
 
@@ -29,4 +33,32 @@ func endsWithServer(cmd *exec.Cmd) {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
 	cmd.SysProcAttr.Pdeathsig = syscall.SIGKILL
+}
+
+// cpuTime is the processor time the process has used so far, in the kernel's clock ticks
+// (its threads' together), from /proc; false when it cannot be read (the process is gone).
+func cpuTime(pid int) (int64, bool) {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return 0, false
+	}
+	// The name in brackets may hold anything: the fields are counted after its end.
+	i := bytes.LastIndexByte(b, ')')
+	if i < 0 {
+		return 0, false
+	}
+	f := strings.Fields(string(b[i+1:]))
+	// state is the 3rd field of the line; utime and stime the 14th and 15th.
+	if len(f) < 13 {
+		return 0, false
+	}
+	if f[0] == "Z" || f[0] == "X" {
+		return 0, false
+	}
+	utime, err1 := strconv.ParseInt(f[11], 10, 64)
+	stime, err2 := strconv.ParseInt(f[12], 10, 64)
+	if err1 != nil || err2 != nil {
+		return 0, false
+	}
+	return utime + stime, true
 }
