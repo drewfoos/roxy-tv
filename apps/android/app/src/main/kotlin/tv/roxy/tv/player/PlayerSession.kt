@@ -904,14 +904,24 @@ class PlayerSession(
         if (switching) return
         cancelScrub()
         countdownJob?.cancel()
+        val cardWasUp = nextCard != null
         nextCard = null
         nextCardDismissed = false
-        // Moving on counts as finishing this one (Netflix): report the last position and mark it
-        // watched. Not one that never opened (a switch that failed and gave up): skipping past
-        // it marked an unwatched episode watched.
+        // Moving on from the card or the end, or past where it counts as watched anyway,
+        // finishes this one (Netflix): report the last position and mark it watched. Earlier
+        // (a skip), it reports where it was left. Not one that never opened (a switch that
+        // failed and gave up): skipping past it marked an unwatched episode watched.
         if (life.finishedByMovingOn) {
-            if (!endReported) reportProgress("end")
-            itemId?.let { finished -> markWatched(finished) }
+            val pos = runCatching { player.timePosSeconds() }.getOrNull()
+            val outros = segments.filter { it.type == "outro" }.map { it.startSec }
+            if (movingOnFinishes(pos, knownDuration(), outros, cardUp = cardWasUp, atEnd = endReported || atEnd())) {
+                if (!endReported) reportProgress("end")
+                itemId?.let { finished -> markWatched(finished) }
+            } else {
+                reportProgress("skip")
+                // Its launcher row (Watch Next) goes as when it was finished: the next one takes its place.
+                itemId?.let { left -> app.scope.launch { WatchNext.remove(app, left) } }
+            }
         }
         // A wait for the server or a reconnect belongs to the item being left: resumed later
         // it reopened the NEW episode at the old one's position (and saved it there).
