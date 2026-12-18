@@ -27,7 +27,7 @@ func (s *Store) MusicFolders(ctx context.Context) ([]model.MusicFolder, error) {
 		f.CreatedAt = ParseTime(created)
 		out = append(out, f)
 		return nil
-	}, `SELECT id, name, root, created_at FROM music_folders ORDER BY id`); err != nil {
+	}, `SELECT id, name, root, created_at FROM music_folders WHERE removed_at IS NULL ORDER BY id`); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -36,7 +36,7 @@ func (s *Store) MusicFolders(ctx context.Context) ([]model.MusicFolder, error) {
 func (s *Store) GetMusicFolder(ctx context.Context, id int64) (*model.MusicFolder, error) {
 	var f model.MusicFolder
 	var created string
-	err := queryRowSQL(ctx, s.db, `SELECT id, name, root, created_at FROM music_folders WHERE id = ?`, id).Scan(&f.ID, &f.Name, &f.Root, &created)
+	err := queryRowSQL(ctx, s.db, `SELECT id, name, root, created_at FROM music_folders WHERE id = ? AND removed_at IS NULL`, id).Scan(&f.ID, &f.Name, &f.Root, &created)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -47,15 +47,35 @@ func (s *Store) GetMusicFolder(ctx context.Context, id int64) (*model.MusicFolde
 	return &f, nil
 }
 
+// CreateMusicFolder adds a music folder. A folder at that path that was removed and whose
+// songs are still kept (see DeleteMusicFolder) is the one added again: it is in the
+// library once more, its songs come back as the scan finds their files, and its directory
+// is taken as it is now (an admin adding a folder says it is the one).
 func (s *Store) CreateMusicFolder(ctx context.Context, f *model.MusicFolder) error {
 	now := Now()
-	res, err := execSQL(ctx, s.db, `INSERT INTO music_folders (name, root, created_at) VALUES (?, ?, ?)`, f.Name, f.Root, now)
-	if err != nil {
-		return err
-	}
-	f.CreatedAt = ParseTime(now)
-	f.ID, err = res.LastInsertId()
-	return err
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		var id int64
+		err := queryRowSQL(ctx, tx, `SELECT id FROM music_folders WHERE root = ? AND removed_at IS NOT NULL`, f.Root).Scan(&id)
+		switch {
+		case err == nil:
+			if _, err := execSQL(ctx, tx, `UPDATE music_folders SET name = ?, created_at = ?, removed_at = NULL, root_identity = '' WHERE id = ?`, f.Name, now, id); err != nil {
+				return err
+			}
+			f.ID = id
+		case errors.Is(err, sql.ErrNoRows):
+			res, err := execSQL(ctx, tx, `INSERT INTO music_folders (name, root, created_at) VALUES (?, ?, ?)`, f.Name, f.Root, now)
+			if err != nil {
+				return err
+			}
+			if f.ID, err = res.LastInsertId(); err != nil {
+				return err
+			}
+		default:
+			return err
+		}
+		f.CreatedAt = ParseTime(now)
+		return nil
+	})
 }
 
 // MusicFolderRootIdentity is the music folder as a directory, as the last scan that read
@@ -92,25 +112,75 @@ func (s *Store) MusicFolderTrackCounts(ctx context.Context) (map[int64]int, erro
 	return out, nil
 }
 
-// DeleteMusicFolder forgets a folder and the songs read from it (the files stay on disk).
-// Albums and artists nothing names any more go with them.
+// DeleteMusicFolder takes a folder out of the library (the files stay on disk). Its songs
+// are not deleted: they are hidden as songs whose file is gone are, with their listens,
+// favourites and playlist places, and kept as long as such songs are (the scanner's
+// missingKept, PurgeRemovedMusicFolders), so that a folder that brings them back takes
+// them over: the same folder added again, the folder moved to another path, another
+// holding the same files. The folder's row is kept with them. Its songs used to be
+// deleted at once, and with them every listen of theirs (26,140 of them on one server).
 func (s *Store) DeleteMusicFolder(ctx context.Context, id int64) error {
-	ctx, tx, err := s.begin(ctx)
-	if err != nil {
-		return err
+	now := Now()
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if _, err := execSQL(ctx, tx, `UPDATE music_tracks SET missing_since = ? WHERE folder_id = ? AND missing_since IS NULL`, now, id); err != nil {
+			return err
+		}
+		if _, err := execSQL(ctx, tx, `UPDATE music_folders SET removed_at = ?, root_identity = '' WHERE id = ? AND removed_at IS NULL`, now, id); err != nil {
+			return err
+		}
+		// (The folder pictures of what is left are their own folders' and stay as they are.)
+		return refreshMusicCatalog(ctx, tx)
+	})
+}
+
+// RemovedMusicFolderStates lists the songs of the folders taken out of the library (all
+// of them hidden): a file new to a folder may be one of them come back (see
+// DeleteMusicFolder).
+func (s *Store) RemovedMusicFolderStates(ctx context.Context) ([]MusicFileState, error) {
+	var out []MusicFileState
+	if err := each(ctx, s.db, func(rows row) error {
+		var f MusicFileState
+		if err := rows.Scan(&f.ID, &f.Path, &f.Size, &f.Mtime, &f.Identity, &f.DurationMs, &f.Lyrics, &f.HasText, &f.Missing, &f.AlbumID, &f.ArtistID, &f.Art, &f.Artist, &f.Title); err != nil {
+			return err
+		}
+		out = append(out, f)
+		return nil
+	}, `SELECT id, path, size, mtime, identity, duration_ms, lyrics, lyrics_text <> '', missing_since IS NOT NULL,
+		COALESCE(album_id, ''), artist_id, art, artist, title
+		FROM music_tracks WHERE folder_id IN (SELECT id FROM music_folders WHERE removed_at IS NOT NULL)`); err != nil {
+		return nil, err
 	}
-	defer tx.Rollback()
-	if _, err := execSQL(ctx, tx, `DELETE FROM music_user_data WHERE kind = 'track' AND ref_id IN (SELECT id FROM music_tracks WHERE folder_id = ?)`, id); err != nil {
-		return err
-	}
-	if _, err := execSQL(ctx, tx, `DELETE FROM music_folders WHERE id = ?`, id); err != nil {
-		return err
-	}
-	// (The folder pictures of what is left are their own folders' and stay as they are.)
-	if err := refreshMusicCatalog(ctx, tx); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return out, nil
+}
+
+// PurgeRemovedMusicFolders deletes the songs of folders taken out of the library that
+// have been gone since before `before`, with what profiles noted about them, and the
+// folders that have no song left. It returns how many songs went.
+func (s *Store) PurgeRemovedMusicFolders(ctx context.Context, before time.Time) (int, error) {
+	cut := before.UTC().Format(TimeFormat)
+	n := 0
+	err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		const removed = `SELECT id FROM music_folders WHERE removed_at IS NOT NULL`
+		if _, err := execSQL(ctx, tx, `DELETE FROM music_user_data WHERE kind = 'track' AND ref_id IN
+			(SELECT id FROM music_tracks WHERE folder_id IN (`+removed+`) AND missing_since IS NOT NULL AND missing_since < ?)`, cut); err != nil {
+			return err
+		}
+		res, err := execSQL(ctx, tx, `DELETE FROM music_tracks WHERE folder_id IN (`+removed+`) AND missing_since IS NOT NULL AND missing_since < ?`, cut)
+		if err != nil {
+			return err
+		}
+		gone, _ := res.RowsAffected()
+		n = int(gone)
+		if _, err := execSQL(ctx, tx, `DELETE FROM music_folders WHERE removed_at IS NOT NULL
+			AND NOT EXISTS (SELECT 1 FROM music_tracks t WHERE t.folder_id = music_folders.id)`); err != nil {
+			return err
+		}
+		if n == 0 {
+			return nil
+		}
+		return refreshMusicCatalog(ctx, tx)
+	})
+	return n, err
 }
 
 // ---- what a scan reads and writes ----
@@ -680,7 +750,7 @@ func folderArtChanges(ctx context.Context, r runner, folderID int64, albumArt, a
 			}
 			return nil
 		}, `SELECT x.id, x.folder_art,
-			CASE WHEN x.folder_art_from IN (SELECT id FROM music_folders) THEN x.folder_art_from ELSE 0 END,
+			CASE WHEN x.folder_art_from IN (SELECT id FROM music_folders WHERE removed_at IS NULL) THEN x.folder_art_from ELSE 0 END,
 			EXISTS (`+kind.elsewhere+`) FROM `+kind.table+` x WHERE x.id IN (`+kind.own+`)`, folderID); err != nil {
 			return nil, err
 		}
@@ -752,7 +822,8 @@ func refreshMusicCatalog(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-// MusicArtInUse lists the hashes of every picture a track, album or artist shows.
+// MusicArtInUse lists the hashes of every picture a track, album or artist shows. The songs
+// of a folder taken out of the library show none: they are read again if they come back.
 func (s *Store) MusicArtInUse(ctx context.Context) (map[string]bool, error) {
 	out := map[string]bool{}
 	if err := each(ctx, s.db, func(rows row) error {
@@ -762,7 +833,7 @@ func (s *Store) MusicArtInUse(ctx context.Context) (map[string]bool, error) {
 		}
 		out[h] = true
 		return nil
-	}, `SELECT art FROM music_tracks WHERE art <> ''
+	}, `SELECT art FROM music_tracks WHERE art <> '' AND folder_id IN (SELECT id FROM music_folders WHERE removed_at IS NULL)
 		UNION SELECT art FROM music_albums WHERE art <> '' UNION SELECT art FROM music_artists WHERE art <> ''`); err != nil {
 		return nil, err
 	}

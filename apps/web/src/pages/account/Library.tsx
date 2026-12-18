@@ -304,7 +304,7 @@ function MusicFolderEditor({ folder, scan, onDone, run }: { folder: MusicFolder;
         </button>
         <ConfirmButton label="Remove folder" confirm="Tap again to remove" onArmed={() => setConfirm(true)} onConfirm={() => run(() => music.removeFolder(folder.id), onDone)} />
       </div>
-      {confirm && <div className="ffield__hint">Removing forgets its songs, their play counts and liked marks. The files stay where they are.</div>}
+      {confirm && <div className="ffield__hint">Removing hides its songs. Their play counts, liked marks and playlist places are kept for 30 days and come back if this folder, or one holding the same files, is added. The files stay where they are.</div>}
     </div>
   )
 }

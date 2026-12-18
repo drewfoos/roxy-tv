@@ -1518,8 +1518,8 @@ func (s *Server) musicAddFolder(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 201, f)
 }
 
-// DELETE /v1/music/folders/{id} -> 204. Roxy forgets the folder and its songs; the files
-// stay on disk.
+// DELETE /v1/music/folders/{id} -> 204. The folder leaves the library; the files stay on
+// disk, and its songs are kept hidden for a month (store.DeleteMusicFolder).
 func (s *Server) musicRemoveFolder(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAdmin(w, r) {
 		return

@@ -748,27 +748,108 @@ func TestSearchAndOrder(t *testing.T) {
 	}
 }
 
-// Removing a music folder forgets its songs, albums and artists; the files stay.
-func TestRemovingAFolder(t *testing.T) {
+// Removing a music folder hides its songs, albums and artists (the files stay), and keeps
+// them, with their listens, favourites and playlist places, for as long as a song whose
+// file is gone is kept. A folder that brings them back takes them over: here the same
+// files in another folder (the music moved to a new path, and the old folder tidied away).
+// Removing a folder deleted its songs at once, and every listen of theirs went with them.
+func TestRemovingAMusicFolderKeepsItsSongsForAMonth(t *testing.T) {
 	l := newTestLib(t)
-	p := l.put("A/Album/one.mp3", song{tags: tags("title", "One", "artist", "A", "album", "Album"), picture: testPicture(t, 77)})
-	l.put("A/Album/two.mp3", song{tags: tags("title", "Two", "artist", "A", "album", "Album")})
+	p := l.put("A/Album/one.mp3", song{tags: tags("title", "One", "artist", "A", "album", "Album"), picture: testPicture(t, 77), contents: "the bytes of one"})
+	l.put("A/Album/two.mp3", song{tags: tags("title", "Two", "artist", "A", "album", "Album"), contents: "the bytes of two"})
 	l.scan(false)
-	l.markHeard(l.track("One").ID, 1)
+	one := l.track("One")
+	l.markHeard(one.ID, 3)
+	list, err := l.st.CreateMusicPlaylist(l.ctx, l.scope, "Mix", []string{one.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := l.st.DeleteMusicFolder(l.ctx, l.folder.ID); err != nil {
 		t.Fatal(err)
 	}
+	l.svc.FolderRemoved()
 	c, _ := l.st.MusicCounts(l.ctx)
 	if c.Tracks+c.Albums+c.Artists != 0 {
-		t.Errorf("left after removing the folder: %+v", c)
+		t.Errorf("shown after removing the folder: %+v", c)
 	}
-	var n int
-	l.st.DB().QueryRow(`SELECT (SELECT COUNT(*) FROM music_artists) + (SELECT COUNT(*) FROM music_albums) + (SELECT COUNT(*) FROM music_user_data)`).Scan(&n)
-	if n != 0 {
-		t.Errorf("%d rows left behind", n)
+	if folders, _ := l.st.MusicFolders(l.ctx); len(folders) != 0 {
+		t.Errorf("the removed folder is still listed: %+v", folders)
+	}
+	plays := func() (n int) {
+		t.Helper()
+		if err := l.st.DB().QueryRow(`SELECT COUNT(*) FROM music_plays`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := plays(); n != 3 {
+		t.Errorf("%d listens kept, want 3", n)
 	}
 	if _, err := os.Stat(p); err != nil {
 		t.Errorf("the file itself must stay: %v", err)
+	}
+
+	// The same files, in another folder.
+	_, put := l.secondFolder("Moved")
+	put("A/Album/one.mp3", song{tags: tags("title", "One", "artist", "A", "album", "Album"), picture: testPicture(t, 77), contents: "the bytes of one"})
+	put("A/Album/two.mp3", song{tags: tags("title", "Two", "artist", "A", "album", "Album"), contents: "the bytes of two"})
+	l.scanAll()
+	got := l.track("One")
+	if got.ID != one.ID || got.PlayCount != 3 || !got.Favorite {
+		t.Errorf("the song in its new folder: same row %v, plays %d, favourite %v", got.ID == one.ID, got.PlayCount, got.Favorite)
+	}
+	if entries, _ := l.st.MusicPlaylistEntries(l.ctx, l.scope, list.ID); len(entries) != 1 || entries[0].ID != one.ID {
+		t.Errorf("the playlist: %+v", entries)
+	}
+	if n := plays(); n != 3 {
+		t.Errorf("%d listens, want 3", n)
+	}
+	if got.Art == "" || !l.svc.Art().Has(got.Art) {
+		t.Errorf("the song's picture in its new folder: %q", got.Art)
+	}
+}
+
+// The songs of a removed folder nothing brought back go after the month, with the folder.
+// Added again before that, a folder is the one it was: its songs come back as they were.
+func TestARemovedMusicFolderAddedAgainOrForgotten(t *testing.T) {
+	l := newTestLib(t)
+	l.put("A/one.mp3", song{tags: tags("title", "One", "artist", "A")})
+	l.scan(false)
+	one := l.track("One")
+	l.markHeard(one.ID, 2)
+	id := l.folder.ID
+	if err := l.st.DeleteMusicFolder(l.ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	again := model.MusicFolder{Name: "Music", Root: l.root}
+	if err := l.st.CreateMusicFolder(l.ctx, &again); err != nil {
+		t.Fatal(err)
+	}
+	if again.ID != id {
+		t.Errorf("added again as folder %d, was %d", again.ID, id)
+	}
+	l.scanAll()
+	if got := l.track("One"); got.ID != one.ID || got.PlayCount != 2 {
+		t.Errorf("the song of the folder added again: same %v, plays %d", got.ID == one.ID, got.PlayCount)
+	}
+
+	// Removed for good: nothing brings it back, and a month goes by.
+	if err := l.st.DeleteMusicFolder(l.ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	l.svc.FolderRemoved()
+	was := missingKept
+	missingKept = 0
+	t.Cleanup(func() { missingKept = was })
+	time.Sleep(5 * time.Millisecond)
+	if err := l.svc.Scan(l.ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	l.st.DB().QueryRow(`SELECT (SELECT COUNT(*) FROM music_tracks) + (SELECT COUNT(*) FROM music_folders) + (SELECT COUNT(*) FROM music_user_data)
+		+ (SELECT COUNT(*) FROM music_plays) + (SELECT COUNT(*) FROM music_artists) + (SELECT COUNT(*) FROM music_albums)`).Scan(&n)
+	if n != 0 {
+		t.Errorf("%d rows left a month after the folder was removed", n)
 	}
 }
 
@@ -797,5 +878,42 @@ func TestEnsureFolders(t *testing.T) {
 	}
 	if folders, _ = l.st.MusicFolders(l.ctx); len(folders) != 1 {
 		t.Fatalf("a removed folder came back: %+v", folders)
+	}
+}
+
+// A folder added around one that was removed reads the removed folder's files at the very
+// paths its songs had: each file takes back its own row. Taken by size and time alone, two
+// files alike in both could each take the other's row, and the first saved then clashed
+// with the path the other row still held.
+func TestAFolderAroundARemovedOneTakesItsSongsBack(t *testing.T) {
+	l := newTestLib(t)
+	sub, put := l.secondFolder(filepath.Join("Outer", "Sub"))
+	a := put("a.mp3", song{tags: tags("title", "A", "artist", "X & Y"), contents: "contents A"})
+	b := put("b.mp3", song{tags: tags("title", "B", "artist", "Z"), contents: "contents B"})
+	when := time.Now().Add(-time.Hour)
+	for _, p := range []string{a, b} {
+		if err := os.Chtimes(p, when, when); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l.scanAll()
+	ids := map[string]string{}
+	for _, title := range []string{"A", "B"} {
+		tr := l.track(title)
+		ids[title] = tr.ID
+		l.markHeard(tr.ID, 1)
+	}
+	if err := l.st.DeleteMusicFolder(l.ctx, sub.ID); err != nil {
+		t.Fatal(err)
+	}
+	outer := model.MusicFolder{Name: "Outer", Root: filepath.Dir(sub.Root)}
+	if err := l.st.CreateMusicFolder(l.ctx, &outer); err != nil {
+		t.Fatal(err)
+	}
+	l.scanAll()
+	for _, title := range []string{"A", "B"} {
+		if got := l.track(title); got.ID != ids[title] || got.PlayCount != 1 {
+			t.Errorf("%s in the folder around: its own row %v, plays %d", title, got.ID == ids[title], got.PlayCount)
+		}
 	}
 }

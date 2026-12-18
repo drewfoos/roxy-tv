@@ -162,7 +162,7 @@ func TestTheCatalogIsBroughtInLineInShortWrites(t *testing.T) {
 	}
 	var reads int64
 	for _, s := range snap.Stats {
-		if strings.Contains(s.Text, "folder_art_from IN (SELECT id FROM music_folders)") {
+		if strings.Contains(s.Text, "folder_art_from IN (SELECT id FROM music_folders WHERE removed_at IS NULL)") {
 			reads += s.Count
 		}
 	}
