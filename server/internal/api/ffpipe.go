@@ -109,6 +109,9 @@ func (s *Server) pipe(w http.ResponseWriter, r *http.Request, what string, args 
 	})
 	defer quiet.Stop()
 	playerGone := false
+	// The conversion's entry hears when the stream waits for its player: one that waits
+	// long gives way to a new conversion (conversions.giveWay).
+	conv := conversionOf(ctx)
 	for {
 		n, rerr := stdout.Read(buf)
 		quiet.Stop()
@@ -120,7 +123,9 @@ func (s *Server) pipe(w http.ResponseWriter, r *http.Request, what string, args 
 				playerGone = true
 				break
 			}
+			conv.writing(true)
 			if _, werr := w.Write(buf[:n]); werr != nil {
+				conv.writing(false)
 				playerGone = true
 				cancel() // stop ffmpeg now; nothing reads its output any more
 				break
@@ -129,6 +134,7 @@ func (s *Server) pipe(w http.ResponseWriter, r *http.Request, what string, args 
 			if flusher != nil {
 				flusher.Flush()
 			}
+			conv.writing(false)
 		}
 		if rerr != nil {
 			break

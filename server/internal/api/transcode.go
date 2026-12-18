@@ -96,7 +96,7 @@ func (s *Server) transcodeStream(w http.ResponseWriter, r *http.Request) {
 	ctx, superseded, end := s.conv.begin(r.Context(), "transcode", client, clientShare(transcodeSlots))
 	defer end()
 	r = r.WithContext(ctx)
-	if !takeSlot(ctx, transcodeSlots, superseded) {
+	if !takeSlot(ctx, transcodeSlots, superseded, func() bool { return s.conv.giveWay("transcode") }) {
 		writeError(w, 503, "the server is already transcoding as much as it can")
 		return
 	}
