@@ -1069,7 +1069,14 @@ func (s *Service) matchDatedEpisodes(ctx context.Context, series *model.Item, re
 // provider's titles of all of them in order, joined with " / " ("Help Wanted / Reef Blower
 // / Tea at the Treedome"). Taken from the provider season hit came from; hit's own title
 // when that season does not list them all.
+// maxEpisodeSpan is the most episodes one file is taken to hold: a range wider than that
+// (a stored end from before the .nfo's numbers were bounded, or any other) is not walked.
+const maxEpisodeSpan = 100
+
 func joinedTitle(hit *EpisodeResult, span int, byPref []*Result, toProvider func(*Result) (int, int, bool), fetch func(*Result, int) *Season) string {
+	if span < 0 || span > maxEpisodeSpan {
+		return ""
+	}
 	for _, r := range byPref {
 		ps, _, ok := toProvider(r)
 		if !ok {
@@ -1583,7 +1590,7 @@ func (s *Service) createPlaceholders(ctx context.Context, series *model.Item, se
 				switch {
 				case e.IndexAired != nil:
 					existing[*e.IndexAired] = true
-					if !e.IsVirtual && e.IndexAiredEnd != nil {
+					if !e.IsVirtual && e.IndexAiredEnd != nil && *e.IndexAiredEnd-*e.IndexAired <= maxEpisodeSpan {
 						for n := *e.IndexAired + 1; n <= *e.IndexAiredEnd; n++ {
 							existing[n] = true
 						}
