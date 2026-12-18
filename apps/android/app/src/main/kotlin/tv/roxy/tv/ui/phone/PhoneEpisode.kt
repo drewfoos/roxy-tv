@@ -577,11 +577,13 @@ internal fun rememberEpisodeStart(episodeId: String, fromStart: Boolean, startMs
 
 /**
  * The shape (width to height) of the player's box on the portrait episode page: the
- * picture's own, so it fills the box. Kept between 4:3 and 2.39:1: a taller box would push
+ * picture's own as it is shown, so it fills the box. Kept between 4:3 and 2.39:1: a taller box would push
  * the page off the screen, a flatter one leaves no room for the controls (and the system
  * takes no flatter picture-in-picture window). 16:9 when the size is not known.
+ * As shown, not as stored: a DVD's 720x480 is 15:11 or 4:3 on screen, and its box was 3:2.
  */
-internal fun playerBoxShape(video: tv.roxy.tv.api.MediaStream?): Pair<Int, Int> = playerBoxShape(video?.width ?: 0, video?.height ?: 0)
+internal fun playerBoxShape(video: tv.roxy.tv.api.MediaStream?): Pair<Int, Int> =
+    video?.shownSize?.let { (w, h) -> playerBoxShape(w, h) } ?: playerBoxShape(0, 0)
 
 internal fun playerBoxShape(width: Int, height: Int): Pair<Int, Int> {
     if (width <= 0 || height <= 0) return 16 to 9

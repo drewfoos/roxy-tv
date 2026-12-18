@@ -1483,6 +1483,9 @@ data class MediaStream(
     val bitDepth: Int = 0,
     val width: Int = 0,
     val height: Int = 0,
+    /** The picture's size as shown: [width] stretched by the shape of its pixels (a DVD's 720x480 at 10:11 is 655x480) and turned by its rotation; 0 from a server (or a probe) that does not say. */
+    val displayWidth: Int = 0,
+    val displayHeight: Int = 0,
     val rangeType: String? = null,
     /** How the picture is encoded for light, in ffmpeg's words (smpte2084 = HDR10's, arib-std-b67 = HLG's); for Dolby Vision, the picture underneath. */
     val colorTransfer: String? = null,
@@ -1499,7 +1502,11 @@ data class MediaStream(
     val channels: Int = 0,
     /** An audio track's sample rate in Hz; 0 when the server does not say. */
     val sampleRate: Int = 0,
-)
+) {
+    /** The picture's size as shown ([displayWidth] by [displayHeight]); the stored size when the server does not say. */
+    val shownSize: Pair<Int, Int>
+        get() = if (displayWidth > 0 && displayHeight > 0) displayWidth to displayHeight else width to height
+}
 
 @Serializable
 data class Attachment(val index: Int = 0, val filename: String = "", val mime: String? = null)
