@@ -149,7 +149,11 @@ the schema but nothing enforces them yet (section 9).
 Two ways in, both ending in the same per-file ingest:
 
 - **Scanning.** Every library folder on start (`ROXY_SCAN_ON_START`, default on), and on
-  demand from the app (scan, refresh, per-title refresh). File and folder names give the
+  demand from the app (scan, refresh, per-title refresh). With the folder watcher on
+  (`ROXY_WATCH`, default on) a change in a library folder is scanned once the folders go
+  quiet, and a full scan runs by itself when none has for 12 hours, at a low priority:
+  the safety net for what a watcher cannot see (a network share's changes, a folder over
+  the system's limit of watches). File and folder names give the
   title, year, season and episode (`library/naming.go`; anime habits such as `S02E01v2`
   and absolute numbering included).
 - **Arr webhooks** (`POST /v1/webhooks/sonarr|radarr`, API key in `X-Api-Key`; see
