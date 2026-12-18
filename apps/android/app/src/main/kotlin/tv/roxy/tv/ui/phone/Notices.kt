@@ -59,13 +59,7 @@ import tv.roxy.tv.ui.theme.RoxyColors
  */
 
 /** The build an update state is about; null when there is none. */
-internal fun updateOf(state: UpdateState): AppUpdate? = when (state) {
-    is UpdateState.Available -> state.update
-    is UpdateState.Downloading -> state.update
-    is UpdateState.Ready -> state.update
-    is UpdateState.Failed -> state.update
-    UpdateState.None -> null
-}
+internal fun updateOf(state: UpdateState): AppUpdate? = tv.roxy.tv.data.updateOfState(state)
 
 /** The Account tab carries the dot while an update is offered, on its way, ready or failed. */
 internal fun updateWaiting(state: UpdateState): Boolean = state !is UpdateState.None
@@ -152,6 +146,45 @@ fun ShellNotices(toast: ToastHost) {
     }
 }
 
+/** What an update is doing, in a line: "Roxy TV 0.9.0 is available", "Downloading … · 42%". */
+internal fun updateTitle(state: UpdateState): String {
+    val update = updateOf(state) ?: return ""
+    return when (state) {
+        is UpdateState.Downloading -> "Downloading Roxy TV ${update.versionName}  ·  ${(state.fraction * 100).toInt()}%"
+        is UpdateState.Ready -> if (state.installing) "Installing Roxy TV ${update.versionName}…" else "Roxy TV ${update.versionName} is ready to install"
+        is UpdateState.Failed -> "Update failed  ·  ${state.message}"
+        else -> "Roxy TV ${update.versionName} is available"
+    }
+}
+
+/** What pressing the update's button does, as its word (null: nothing to press while it downloads or is handed to Android). */
+internal fun updatePress(state: UpdateState): String? = when {
+    state is UpdateState.Downloading || (state is UpdateState.Ready && state.installing) || state is UpdateState.None -> null
+    state is UpdateState.Ready -> "Install"
+    state is UpdateState.Failed -> "Retry"
+    else -> "Update"
+}
+
+/** The update's button: Update, Install or Retry, in the accent's pill. */
+@Composable
+internal fun UpdatePill(state: UpdateState, onInstall: () -> Unit, tag: String) {
+    val word = updatePress(state) ?: return
+    Text(
+        word, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = OnBrand,
+        modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(RoxyColors.accent).clickable(onClick = onInstall).padding(horizontal = 16.dp, vertical = 8.dp).testTag(tag),
+    )
+}
+
+/**
+ * Whether the Account page shows the update card at its top: while an update waits, when
+ * the page was opened with it waiting ([shown]) or it came while the page was at its top.
+ * One that comes while the page is scrolled down ("Check for updates" at its foot finds
+ * it) is not put in above what is being read: it pushed the page down under the finger and
+ * the row pressed out of sight (Drew 2026-12-17: "the settings page glitches out"). That
+ * row offers it instead, and the card is there the next time the page is opened.
+ */
+internal fun updateCardShown(waiting: Boolean, shown: Boolean, atTop: Boolean): Boolean = waiting && (shown || atTop)
+
 /**
  * An update at the top of the Account page: what it is, its notes and size, and Update
  * (then its progress, then Install once it is down: the installer opens by itself, this is
@@ -165,23 +198,13 @@ fun UpdateCard(state: UpdateState, onInstall: () -> Unit, onDismiss: () -> Unit,
         Row(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Outlined.SystemUpdate, contentDescription = null, tint = RoxyColors.accent, modifier = Modifier.size(24.dp))
             Column(modifier = Modifier.weight(1f).padding(start = 14.dp, end = 12.dp)) {
-                val title = when (state) {
-                    is UpdateState.Downloading -> "Downloading Roxy TV ${update.versionName}  ·  ${(state.fraction * 100).toInt()}%"
-                    is UpdateState.Ready -> if (state.installing) "Installing Roxy TV ${update.versionName}…" else "Roxy TV ${update.versionName} is ready to install"
-                    is UpdateState.Failed -> "Update failed  ·  ${state.message}"
-                    else -> "Roxy TV ${update.versionName} is available"
-                }
-                Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.onBackground, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(updateTitle(state), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.onBackground, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 val sub = listOfNotNull(update.notes.takeIf { it.isNotBlank() }, update.size.takeIf { it > 0 }?.let { formatBytes(it) }).joinToString("  ·  ")
                 if (sub.isNotEmpty() && state !is UpdateState.Downloading) Text(sub, fontSize = 12.sp, color = RoxyColors.muted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
             }
             // Nothing to press while it downloads or is being handed to Android.
-            if (state !is UpdateState.Downloading && !(state is UpdateState.Ready && state.installing)) {
-                Text(
-                    when (state) { is UpdateState.Ready -> "Install"; is UpdateState.Failed -> "Retry"; else -> "Update" },
-                    fontSize = 13.sp, fontWeight = FontWeight.Bold, color = OnBrand,
-                    modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(RoxyColors.accent).clickable(onClick = onInstall).padding(horizontal = 16.dp, vertical = 8.dp).testTag("update-install"),
-                )
+            if (updatePress(state) != null) {
+                UpdatePill(state, onInstall, tag = "update-install")
                 Icon(Icons.Filled.Close, contentDescription = "Not now", tint = RoxyColors.muted, modifier = Modifier.padding(start = 6.dp).size(36.dp).clip(CircleShape).clickable(onClick = onDismiss).padding(8.dp))
             }
         }

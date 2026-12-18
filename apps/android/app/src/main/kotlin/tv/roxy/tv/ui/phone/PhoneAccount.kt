@@ -23,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import tv.roxy.tv.data.UpdateState
 import tv.roxy.tv.data.Languages
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.graphics.SolidColor
@@ -137,12 +138,16 @@ fun PhoneAccount(bottomInset: Dp, onOpenDownloads: () -> Unit = {}, onLinkTv: ()
     var langPick by remember { mutableStateOf<String?>(null) } // "audio" | "sub"
     var confirmLogout by remember { mutableStateOf(false) }
 
-    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().padding(bottom = bottomInset + 24.dp)) {
+    val scroll = rememberScrollState()
+    val update by app.updates.state.collectAsStateWithLifecycle()
+    // The card at the top only where it pushes nothing away (updateCardShown).
+    var cardShown by remember { mutableStateOf(updateWaiting(app.updates.state.value)) }
+    LaunchedEffect(updateWaiting(update)) { cardShown = updateCardShown(updateWaiting(update), cardShown, atTop = scroll.value == 0) }
+    Column(modifier = Modifier.fillMaxSize().verticalScroll(scroll).statusBarsPadding().padding(bottom = bottomInset + 24.dp)) {
         TabHeader("Account", cast = false)
 
         // An update waiting (the Account tab's dot says so): first on the page.
-        val update by app.updates.state.collectAsStateWithLifecycle()
-        UpdateCard(update, onInstall = { app.updates.install() }, onDismiss = { app.updates.dismiss() }, modifier = Modifier.padding(start = PhonePad, end = PhonePad, bottom = 12.dp))
+        UpdateCard(if (cardShown) update else UpdateState.None, onInstall = { app.updates.install() }, onDismiss = { app.updates.dismiss() }, modifier = Modifier.padding(start = PhonePad, end = PhonePad, bottom = 12.dp))
 
         // Profile header card: avatar, profile name, the login and server underneath.
         Row(
@@ -279,7 +284,15 @@ fun PhoneAccount(bottomInset: Dp, onOpenDownloads: () -> Unit = {}, onLinkTv: ()
             SettingRow(Icons.Outlined.Info, "Version", "${BuildConfig.VERSION_NAME}  ·  ${BuildConfig.APPLICATION_ID}", trailing = null) {}
             Divider()
             val checkNote by app.updates.checkNote.collectAsStateWithLifecycle()
-            SettingRow(Icons.Outlined.SystemUpdate, "Check for updates", checkNote ?: "Newer builds published on your server install from here") { app.updates.checkNow() }
+            // An update found here is offered here: its line, and Update beside it. A press
+            // while it downloads or is handed to Android asks nothing (it is on its way).
+            val waiting = updateWaiting(update)
+            SettingRow(
+                Icons.Outlined.SystemUpdate, "Check for updates",
+                if (waiting) updateTitle(update) else checkNote ?: "Newer builds published on your server install from here",
+                trailing = if (waiting) null else Icons.Filled.ChevronRight,
+                action = if (waiting) ({ UpdatePill(update, onInstall = { app.updates.install() }, tag = "update-row-install") }) else null,
+            ) { if (updatePress(update) != null || !waiting) app.updates.checkNow() }
             Divider()
             SettingRow(Icons.Outlined.Description, "Terms of Use", if (session.acceptedTerms.isNotEmpty()) "Accepted  ·  version ${session.acceptedTerms}" else "Read the terms") { onOpenLegal("terms") }
             Divider()
@@ -367,7 +380,7 @@ private fun Divider() {
 }
 
 @Composable
-private fun SettingRow(icon: ImageVector?, label: String, value: String, trailing: ImageVector? = Icons.Filled.ChevronRight, onClick: () -> Unit) {
+private fun SettingRow(icon: ImageVector?, label: String, value: String, trailing: ImageVector? = Icons.Filled.ChevronRight, action: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -380,6 +393,7 @@ private fun SettingRow(icon: ImageVector?, label: String, value: String, trailin
             if (value.isNotEmpty()) Text(value, fontSize = 13.sp, color = RoxyColors.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (trailing != null) Icon(trailing, contentDescription = null, tint = RoxyColors.muted)
+        action?.invoke()
     }
 }
 
