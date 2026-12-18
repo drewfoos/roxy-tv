@@ -177,6 +177,7 @@ func (s *Server) progress(w http.ResponseWriter, r *http.Request) {
 		slog.Info("progress: older than the item's latest activity, ignored", "item", it.Title, "positionMs", body.PositionMs)
 	case played:
 		slog.Info("playback finished", "user", p.User.Name, "item", it.Title, "positionMs", body.PositionMs)
+		s.hub.Nudge(p.UserID, p.ScopeID, p.DeviceID) // the profile's other players read their lists again
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -366,6 +367,7 @@ func (s *Server) removeFromContinue(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, err)
 		return
 	}
+	s.hub.Nudge(p.UserID, p.ScopeID, p.DeviceID)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -394,6 +396,8 @@ func (s *Server) setFlag(w http.ResponseWriter, r *http.Request, set func(ctx co
 		serverError(w, r, err)
 		return
 	}
+	// The profile's other players ("Play on"'s poll) read what they show of it again.
+	s.hub.Nudge(p.UserID, p.ScopeID, p.DeviceID)
 	d, err := s.store.GetUserItemData(r.Context(), p.ScopeID, it.GUID)
 	if err != nil {
 		serverError(w, r, err)

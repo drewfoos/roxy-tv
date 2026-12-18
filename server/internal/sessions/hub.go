@@ -18,7 +18,9 @@ import (
 
 // Command is what a sender asks a player to do.
 type Command struct {
-	Type string `json:"type"` // play | pause | resume | toggle | seek | seekBy | next | stop
+	// play | pause | resume | toggle | seek | seekBy | next | stop, and from the server
+	// itself watchState (see Nudge).
+	Type string `json:"type"`
 	// play: the item; the player resumes from the server's saved position unless
 	// PositionMs is set, which the sender sets when handing over mid-episode.
 	ItemID     string `json:"itemId,omitempty"`
@@ -63,6 +65,8 @@ type Player struct {
 type player struct {
 	Player
 	userID   string
+	scopeID  string        // the profile its poll is for (Nudge)
+	nudge    chan struct{} // a watch state change waiting to be told: one at most
 	cmds     chan queued
 	gone     chan struct{} // closed when the device is signed out (Remove): ends its poll
 	stateSeq int64         // the newest SetNowPlaying sequence number accepted
@@ -95,12 +99,12 @@ func New() *Hub { return &Hub{players: map[string]*player{}} }
 // touch registers or refreshes a player and returns its command queue (read under the
 // lock: a player coming back after going stale gets a new, empty queue, so commands
 // queued while it was away are never run).
-func (h *Hub) touch(deviceID, userID, name, client string, caps []string) (chan queued, chan struct{}) {
+func (h *Hub) touch(deviceID, userID, scopeID, name, client string, caps []string) (chan queued, chan struct{}, chan struct{}) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	p := h.players[deviceID]
 	if p == nil {
-		p = &player{cmds: make(chan queued, 8), gone: make(chan struct{})}
+		p = &player{cmds: make(chan queued, 8), gone: make(chan struct{}), nudge: make(chan struct{}, 1)}
 		p.DeviceID = deviceID
 		h.players[deviceID] = p
 	} else if nowFn().Sub(p.LastSeen) > Stale {
@@ -109,7 +113,7 @@ func (h *Hub) touch(deviceID, userID, name, client string, caps []string) (chan 
 		p.cmds = make(chan queued, 8)
 		p.NowPlaying = nil
 	}
-	p.userID = userID
+	p.userID, p.scopeID = userID, scopeID
 	if name != "" {
 		p.Name = name
 	}
@@ -118,7 +122,7 @@ func (h *Hub) touch(deviceID, userID, name, client string, caps []string) (chan 
 	}
 	p.Caps = caps
 	p.LastSeen = nowFn()
-	return p.cmds, p.gone
+	return p.cmds, p.gone, p.nudge
 }
 
 // Remove forgets a device that was signed out: it is no longer listed, commands to it
@@ -158,12 +162,14 @@ func (h *Hub) removeLocked(deviceID string) {
 // Wait registers the player (or refreshes it) and returns its next command, or false
 // when ctx ends first (the long poll's deadline, or the client going away).
 // Commands older than CommandTTL are dropped, not returned.
-func (h *Hub) Wait(ctx context.Context, deviceID, userID, name, client string, caps []string) (Command, bool) {
-	cmds, gone := h.touch(deviceID, userID, name, client, caps)
+func (h *Hub) Wait(ctx context.Context, deviceID, userID, scopeID, name, client string, caps []string) (Command, bool) {
+	cmds, gone, nudge := h.touch(deviceID, userID, scopeID, name, client, caps)
 	for {
 		select {
 		case <-gone:
 			return Command{}, false // signed out
+		case <-nudge:
+			return Command{Type: WatchState}, true
 		case q := <-cmds:
 			if nowFn().Sub(q.at) > CommandTTL {
 				continue // sent while the player was away
@@ -256,4 +262,32 @@ func (h *Hub) List(userID, exceptDevice string) []Player {
 		return out[i].Name < out[j].Name
 	})
 	return out
+}
+
+// WatchState is the command a player's poll answers when Nudge was called for its
+// profile: something was finished, marked or taken off Continue Watching elsewhere, so
+// what it shows of watch state (Home, Continue Watching, the lists) is to be read again.
+// An app that does not know the word passes it by.
+const WatchState = "watchState"
+
+// Nudge tells the login's players polling for the profile scopeID, except the device that
+// made the change, that its watch state changed (a WatchState answer to their poll). It
+// is sent for finishes and marks, not for every progress report. Nudges do not pile up:
+// one waits at most, apart from the command queue, which they never fill; a nil hub
+// nudges nobody.
+func (h *Hub) Nudge(userID, scopeID, exceptDevice string) {
+	if h == nil || scopeID == "" {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for id, p := range h.players {
+		if id == exceptDevice || p.userID != userID || p.scopeID != scopeID || nowFn().Sub(p.LastSeen) > Stale {
+			continue
+		}
+		select {
+		case p.nudge <- struct{}{}:
+		default: // one is waiting already
+		}
+	}
 }

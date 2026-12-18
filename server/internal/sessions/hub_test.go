@@ -24,7 +24,7 @@ func TestWaitAndSendConcurrently(t *testing.T) {
 				default:
 				}
 				ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
-				h.Wait(ctx, "tv", "u1", "TV", "android", nil)
+				h.Wait(ctx, "tv", "u1", "p1", "TV", "android", nil)
 				cancel()
 			}
 		}()
@@ -53,7 +53,7 @@ func TestSendChecksLoginAndConnection(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	h.Wait(ctx, "tv", "u1", "TV", "android", nil) // registers it, returns at once
+	h.Wait(ctx, "tv", "u1", "p1", "TV", "android", nil) // registers it, returns at once
 	if h.Send("tv", "u2", Command{Type: "play"}) {
 		t.Fatal("sent to another login's player")
 	}
@@ -74,7 +74,7 @@ func TestStaleStatusReportIsIgnored(t *testing.T) {
 	h := New()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	h.Wait(ctx, "tv", "u1", "TV", "android", nil)
+	h.Wait(ctx, "tv", "u1", "p1", "TV", "android", nil)
 	nowPlaying := func() *NowPlaying { return h.Connected("u1")["tv"].NowPlaying }
 
 	if !h.SetNowPlaying("tv", nil, 2) { // stopped, sent second, arrives first
@@ -109,7 +109,7 @@ func TestQueuedCommandsDoNotSurviveAnAbsence(t *testing.T) {
 	poll := func(d time.Duration) (Command, bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), d)
 		defer cancel()
-		return h.Wait(ctx, "tv", "u1", "TV", "android", nil)
+		return h.Wait(ctx, "tv", "u1", "p1", "TV", "android", nil)
 	}
 	poll(0) // the TV connects
 
@@ -148,13 +148,13 @@ func TestHandoffIdRoundTrip(t *testing.T) {
 	h := New()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	h.Wait(ctx, "tv", "u1", "TV", "android", []string{"handoff"})
+	h.Wait(ctx, "tv", "u1", "p1", "TV", "android", []string{"handoff"})
 	if !h.Send("tv", "u1", Command{Type: "play", ItemID: "A", Handoff: "h1"}) {
 		t.Fatal("play not queued")
 	}
 	wctx, wcancel := context.WithTimeout(context.Background(), time.Second)
 	defer wcancel()
-	c, ok := h.Wait(wctx, "tv", "u1", "TV", "android", []string{"handoff"})
+	c, ok := h.Wait(wctx, "tv", "u1", "p1", "TV", "android", []string{"handoff"})
 	if !ok || c.Handoff != "h1" {
 		t.Fatalf("command lost its handoff id: %+v %v", c, ok)
 	}
@@ -176,7 +176,7 @@ func TestRemoveEndsPollAndCommands(t *testing.T) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, ok := h.Wait(ctx, "tv", "u1", "TV", "android", nil)
+		_, ok := h.Wait(ctx, "tv", "u1", "p1", "TV", "android", nil)
 		polled <- ok
 	}()
 	for i := 0; len(h.Connected("u1")) == 0; i++ { // wait until it is registered
@@ -205,9 +205,9 @@ func TestRemoveUserKeepsOneDevice(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	for _, d := range []string{"tv", "phone", "laptop"} {
-		h.Wait(ctx, d, "u1", d, "x", nil)
+		h.Wait(ctx, d, "u1", "p1", d, "x", nil)
 	}
-	h.Wait(ctx, "other", "u2", "other", "x", nil)
+	h.Wait(ctx, "other", "u2", "p1", "other", "x", nil)
 	h.RemoveUser("u1", "phone")
 	if c := h.Connected("u1"); len(c) != 1 || c["phone"].DeviceID != "phone" {
 		t.Fatalf("left connected: %v", c)
@@ -225,11 +225,56 @@ func TestStaleReconnectClearsNowPlaying(t *testing.T) {
 	h := New()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	h.Wait(ctx, "tv", "u1", "TV", "android", nil)
+	h.Wait(ctx, "tv", "u1", "p1", "TV", "android", nil)
 	h.SetNowPlaying("tv", &NowPlaying{ItemID: "A"}, 1)
 	clock = clock.Add(2 * Stale)
-	h.Wait(ctx, "tv", "u1", "TV", "android", nil) // back
+	h.Wait(ctx, "tv", "u1", "p1", "TV", "android", nil) // back
 	if np := h.Connected("u1")["tv"].NowPlaying; np != nil {
 		t.Fatalf("stale state shown after reconnect: %+v", np)
 	}
+}
+
+// A change of watch state (a finish, a mark, a show taken off Continue Watching) nudges the
+// other players polling for the same profile: their poll answers "watchState" and they
+// read their lists again. Nudges do not pile up (one waits at most), never fill the
+// command queue, and do not reach the device that made the change, another profile or
+// another login.
+func TestNudgeReachesTheProfilesOtherPlayers(t *testing.T) {
+	h := New()
+	register := func(device, user, scope string) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		h.Wait(ctx, device, user, scope, device, "x", nil)
+	}
+	register("tv", "u1", "p1")
+	register("phone", "u1", "p1")
+	register("kids", "u1", "p2")
+	register("other", "u2", "p1")
+	for i := 0; i < 20; i++ {
+		h.Nudge("u1", "p1", "phone")
+	}
+	poll := func(device, user, scope string) (Command, bool) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+		defer cancel()
+		return h.Wait(ctx, device, user, scope, device, "x", nil)
+	}
+	if c, ok := poll("tv", "u1", "p1"); !ok || c.Type != "watchState" {
+		t.Fatalf("the TV's poll: %+v %v, want a watchState nudge", c, ok)
+	}
+	if _, ok := poll("tv", "u1", "p1"); ok {
+		t.Fatal("twenty nudges came as more than one")
+	}
+	for _, d := range [][3]string{{"phone", "u1", "p1"}, {"kids", "u1", "p2"}, {"other", "u2", "p1"}} {
+		if c, ok := poll(d[0], d[1], d[2]); ok {
+			t.Fatalf("%s was nudged: %+v", d[0], c)
+		}
+	}
+	// The queue of real commands is untouched.
+	for i := 0; i < 8; i++ {
+		if !h.Send("tv", "u1", Command{Type: "toggle"}) {
+			t.Fatalf("command %d refused after the nudges", i)
+		}
+	}
+	var nilHub *Hub
+	nilHub.Nudge("u1", "p1", "") // a server without the hub (tests) nudges nobody
 }
