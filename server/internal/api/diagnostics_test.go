@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -17,21 +18,25 @@ import (
 // refused as invalid, and sent again at every start, never logged.
 func TestCrashReportOfFullSizeIsAccepted(t *testing.T) {
 	s := &Server{}
-	for _, chars := range []int{8_000, 17_000, 60_000} {
+	// (Each from an address of its own: a device sends a few at most, crashReports.)
+	post := func(body []byte, from int) int {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/v1/diagnostics/crash", strings.NewReader(string(body)))
+		req.RemoteAddr = fmt.Sprintf("192.0.2.%d:1234", from)
+		s.clientCrash(rec, req)
+		return rec.Code
+	}
+	for i, chars := range []int{8_000, 17_000, 60_000} {
 		line := "\tat tv.roxy.tv.ui.Foo.bar(Foo.kt:12)\n"
 		body, _ := json.Marshal(map[string]string{"report": strings.Repeat(line, chars/len(line))})
-		rec := httptest.NewRecorder()
-		s.clientCrash(rec, httptest.NewRequest(http.MethodPost, "/v1/diagnostics/crash", strings.NewReader(string(body))))
-		if rec.Code != http.StatusNoContent {
-			t.Errorf("report of %d characters (%d bytes of JSON): %d %s, want 204", chars, len(body), rec.Code, rec.Body)
+		if code := post(body, 10+i); code != http.StatusNoContent {
+			t.Errorf("report of %d characters (%d bytes of JSON): %d, want 204", chars, len(body), code)
 		}
 	}
 	// Still bounded: a body past the limit is refused, not read whole.
 	huge, _ := json.Marshal(map[string]string{"report": strings.Repeat("x", maxCrashBody+1)})
-	rec := httptest.NewRecorder()
-	s.clientCrash(rec, httptest.NewRequest(http.MethodPost, "/v1/diagnostics/crash", strings.NewReader(string(huge))))
-	if rec.Code != http.StatusBadRequest {
-		t.Errorf("report past the limit: %d, want 400", rec.Code)
+	if code := post(huge, 20); code != http.StatusBadRequest {
+		t.Errorf("report past the limit: %d, want 400", code)
 	}
 }
 
@@ -108,5 +113,40 @@ func TestStartReportsFromOneDeviceAreLimited(t *testing.T) {
 	}
 	if lines := strings.Count(logged.String(), "player start"); ok > 20 || lines > 20 || refused == 0 {
 		t.Errorf("100 reports at once: %d taken (%d lines), %d refused", ok, lines, refused)
+	}
+}
+
+// A device that sends crash reports in a loop (a fault, or on purpose) writes a few to the
+// log, not twenty a second of up to 256 KB each (5 MB a second): an app sends the one
+// report of its last run at a start, and keeps a refused one for the next start.
+func TestCrashReportsFromOneDeviceAreLimited(t *testing.T) {
+	s := &Server{}
+	var logged strings.Builder
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	ok, refused := 0, 0
+	for i := 0; i < 100; i++ {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/v1/diagnostics/crash", strings.NewReader(`{"report":"java.lang.IllegalStateException"}`))
+		req.RemoteAddr = "192.168.1.51:4444"
+		s.clientCrash(rec, req)
+		switch rec.Code {
+		case 204:
+			ok++
+		case 429:
+			refused++
+		}
+	}
+	if lines := strings.Count(logged.String(), "client crash"); ok > 5 || lines > 5 || refused != 100-ok {
+		t.Errorf("100 reports at once: %d taken (%d lines), %d refused", ok, lines, refused)
+	}
+	// Another device is not held back by it.
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/v1/diagnostics/crash", strings.NewReader(`{"report":"another"}`))
+	req.RemoteAddr = "192.168.1.52:4444"
+	s.clientCrash(rec, req)
+	if rec.Code != 204 {
+		t.Errorf("another device's report: %d, want 204", rec.Code)
 	}
 }
