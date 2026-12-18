@@ -75,7 +75,8 @@ services:
       # ROXY_RADARR_URL: "http://radarr:7878"
       # ROXY_RADARR_API_KEY: "${RADARR_API_KEY}"
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8096/healthz"]
+      # --no-proxy: with an http_proxy in the environment the check would ask the proxy.
+      test: ["CMD", "wget", "--no-proxy", "-qO-", "http://127.0.0.1:8096/healthz"]
       interval: 30s
       timeout: 5s
       retries: 3

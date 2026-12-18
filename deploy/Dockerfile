@@ -8,6 +8,12 @@
 
 ARG GO_VERSION=1.27
 ARG JELLYFIN_FFMPEG_VERSION=8.1.3-2
+# The sha256 of that release's .deb for each architecture: the program that reads every
+# media file is not taken on trust from a download (apt checks no signature on a .deb it
+# is handed). Taken from the release's own listing and checked against a download
+# (2026-12-18); a new version needs both anew. CI installs the same file, checked the same.
+ARG JELLYFIN_FFMPEG_SHA256_amd64=75558a2282c6f6f3ce88dd10e87c4b4d3af4736a1a1c812a57c1c57f849b58f6
+ARG JELLYFIN_FFMPEG_SHA256_arm64=de728a7e4cb2a6458b043afbb1c6d59f2df35ab894070c010ba8d51db6349e12
 
 # Roxy Web: the browser app, embedded in the server binary (server/internal/web/dist).
 FROM node:24-bookworm-slim AS web
@@ -28,6 +34,8 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/roxy ./cmd/roxy
 
 FROM debian:bookworm-slim AS runtime
 ARG JELLYFIN_FFMPEG_VERSION
+ARG JELLYFIN_FFMPEG_SHA256_amd64
+ARG JELLYFIN_FFMPEG_SHA256_arm64
 ARG TARGETARCH
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -46,8 +54,14 @@ ARG APT_REFRESH=unset
 RUN echo "system packages as of: ${APT_REFRESH}" \
   && apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
       ca-certificates curl wget gosu tzdata fonts-droid-fallback \
+  && case "${TARGETARCH:-amd64}" in \
+       amd64) sum="${JELLYFIN_FFMPEG_SHA256_amd64}" ;; \
+       arm64) sum="${JELLYFIN_FFMPEG_SHA256_arm64}" ;; \
+       *) echo "no sha256 for jellyfin-ffmpeg on ${TARGETARCH}" >&2; exit 1 ;; \
+     esac \
   && curl -fsSL -o /tmp/jellyfin-ffmpeg.deb \
       "https://github.com/jellyfin/jellyfin-ffmpeg/releases/download/v${JELLYFIN_FFMPEG_VERSION}/jellyfin-ffmpeg8_${JELLYFIN_FFMPEG_VERSION}-bookworm_${TARGETARCH:-amd64}.deb" \
+  && echo "${sum}  /tmp/jellyfin-ffmpeg.deb" | sha256sum -c - \
   && apt-get install -y --no-install-recommends /tmp/jellyfin-ffmpeg.deb \
   && apt-get purge -y curl && apt-get autoremove -y \
   && rm -rf /tmp/*.deb /var/lib/apt/lists/*
@@ -69,8 +83,15 @@ ENV ROXY_DATA_DIR=/config \
 WORKDIR /config
 VOLUME ["/config"]
 EXPOSE 8096 8096/udp
+# --no-proxy: an http_proxy set for the server's own calls out (TMDB, say) must not carry
+# the container's question to itself away to the proxy, which would call it unhealthy.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD wget -qO- http://127.0.0.1:8096/healthz || exit 1
+  CMD wget --no-proxy -qO- http://127.0.0.1:8096/healthz || exit 1
 
 ENTRYPOINT ["/entrypoint.sh"]
 CMD ["roxy", "serve"]
+
+# The commit the image was built from (the deploy script passes it), so an image kept to go
+# back to can be named. Last, where a new value changes no layer above it.
+ARG ROXY_COMMIT=unknown
+LABEL org.opencontainers.image.revision=${ROXY_COMMIT}
