@@ -51,3 +51,26 @@ func TestEpisodeNumbersBesideUnderscores(t *testing.T) {
 		t.Errorf("absolute after SxxExx: %+v", p)
 	}
 }
+
+// SxxExx written with a space, a dot or an x between its parts: "S3 E9" read nothing (or
+// only E09 through the loose "E01" rule, its season left to the folder), "S01x02" and
+// "S01xE02" nothing. Jellyfin reads them all (Kodi's rule and #9341).
+func TestSeasonAndEpisodeApart(t *testing.T) {
+	checkShapes(t, map[string]episodeShape{
+		"The Series S3 E9 - The title.avi": {"3", "9", "-", "-"},
+		"S003 E009.avi":                    {"3", "9", "-", "-"},
+		"Show S03 E09 1080p.mkv":           {"3", "9", "-", "-"},
+		"S01x02 blah.avi":                  {"1", "2", "-", "-"},
+		"S01xE02 blah.avi":                 {"1", "2", "-", "-"},
+		"seriesname S01xE02 blah.avi":      {"1", "2", "-", "-"},
+		"anything_s01.e02.mp4":             {"1", "2", "-", "-"},
+		"Show.S01.E05.1080p.WEB.mkv":       {"1", "5", "-", "-"},
+		"Show - S01 - E05 - Title.mkv":     {"1", "5", "-", "-"},
+		"Show S01 E01-E02.mkv":             {"1", "1", "2", "-"},
+		// Not these: a season before a dash and a bare number, or words after the season.
+		"[SubsPlease] Mob Psycho 100 S2 - 01 (1080p).mkv": {"2", "1", "-", "-"}, // the "S2 - 01" rule, as before
+		"Show S02 Extras.mkv":                             {"-", "-", "-", "-"},
+		"Show S2 Episode 5.mkv":                           {"-", "5", "-", "-"}, // "Episode 5", as before
+		"Show S01 Ep 3 Part.mkv":                          {"-", "-", "-", "-"},
+	})
+}

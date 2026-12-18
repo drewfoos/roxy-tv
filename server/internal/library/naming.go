@@ -19,8 +19,10 @@ var (
 	// digit, an underscore too ("Show_S01E02_720p", "MOONLIGHTING_s01e01-e04"): \b takes
 	// "_" for a letter, so those names had no SxxExx at all (or a loose "-e04" as the
 	// episode). Go's regexp has no look-behind: the guards are matched and the token is
-	// group 1 (see findSxxExx).
-	reSxxExx   = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(S(\d{1,3})E(\d{1,4})((?:-?E\d{1,4}|-\d{1,4})*)(?:v\d)?)(?:$|[^a-z0-9])`)
+	// group 1 (see findSxxExx). The season and the episode may stand apart, "S3 E9",
+	// "S01.E02", "S01 - E02", or be joined by an x, "S01x02", "S01xE02" (Kodi's shapes,
+	// as Jellyfin reads them).
+	reSxxExx   = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(S(\d{1,3})(?:[ ._-]*E|xE?)(\d{1,4})((?:-?E\d{1,4}|-\d{1,4})*)(?:v\d)?)(?:$|[^a-z0-9])`)
 	reChainNum = regexp.MustCompile(`\d{1,4}`)
 	reAbsDash  = regexp.MustCompile(`\s-\s(\d{1,4})(?:v\d)?\s-\s`) // "Title - S01E01 - 001 - Ep"  or "Title - 001 - Ep"
 	// "[Group] Title S2 - 01 (1080p)", "Title 2nd Season - 03", "Title Season 2 - 03": a
