@@ -440,6 +440,11 @@ func (l *Library) scan(ctx context.Context, lib model.Library, force bool) error
 	extrasFailed := 0
 	var extrasErrs []string
 
+	// The folder's identity before the walk, to be compared with the one after it: a drive
+	// that went (or was put back) while the walk ran is not the folder that was listed,
+	// and what the walk did not see in it says nothing about what was removed.
+	before, beforeErr := rootIdentity(lib.Root)
+
 	err = walkDir(lib.Root, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if path == lib.Root {
@@ -475,16 +480,22 @@ func (l *Library) scan(ctx context.Context, lib model.Library, force bool) error
 			return nil
 		}
 		if _, err := safefs.ResolveUnder(path, lib.Root); err != nil {
-			if errors.Is(err, safefs.ErrEscapes) || errors.Is(err, fs.ErrNotExist) {
-				// A symlink out of the library, or one to nothing: never ingested, and
-				// dropped if it was before.
-				slog.Warn("skipping file outside the library", "path", path, "err", err)
+			if d.Type()&fs.ModeSymlink != 0 {
+				// A link out of the library, to nothing, or one that cannot be followed at
+				// all (a loop, a link to itself): never ingested, and dropped if it was
+				// before. Whatever the reason: a loop used to count as a folder that could
+				// not be read, and stopped every removal in the library for as long as it
+				// was there.
+				slog.Warn("skipping a link that does not lead to a file in the library", "path", path, "err", err)
 				return nil
 			}
-			// Could not be checked (a folder that can be listed but not entered, an I/O
-			// error): like a folder the walk could not read. Its record is kept and
-			// nothing is removed this scan; it used to be taken for a symlink out of the
-			// library and its record deleted.
+			// A file, not a link, that could not be checked: a folder that can be listed
+			// but not entered, an I/O error, or a file that is not there a moment after
+			// its folder was listed (the drive went while the walk was in that folder).
+			// Like a folder the walk could not read: its record is kept and nothing is
+			// removed this scan. "Not there" used to be taken for a link to nothing, and
+			// a drive that went during the walk's last folder lost every file in it that
+			// was still to be looked at.
 			slog.Warn("checking a file's location failed", "path", path, "err", err)
 			seen[path] = true
 			if dir := filepath.Dir(path); len(unreadable) == 0 || unreadable[len(unreadable)-1] != dir {
@@ -591,6 +602,13 @@ func (l *Library) scan(ctx context.Context, lib model.Library, force bool) error
 	if idErr != nil {
 		slog.Warn("reading the library folder's identity", "library", lib.Name, "err", idErr)
 		identity = ""
+	}
+	if beforeErr == nil && before != "" && (idErr != nil || identity != before) {
+		// Read again after the walk: the folder is not the directory it was when the walk
+		// began (the drive went, or another took its place). A listing cut short by that
+		// need not have failed, so nothing the walk did not see is taken for removed.
+		slog.Warn("the library folder changed during the scan: nothing was removed", "library", lib.Name, "root", lib.Root, "before", before, "after", identity, "err", idErr)
+		return fmt.Errorf("the library folder %s changed while it was being scanned (is the drive mounted?); nothing was removed", lib.Root)
 	}
 	if len(seen) == 0 && len(known) > 0 {
 		stored, err := l.store.LibraryRootIdentity(ctx, lib.ID)

@@ -264,3 +264,21 @@ func TestDanglingSymlinkDoesNotBlockRemovals(t *testing.T) {
 		t.Fatalf("dangling link: err %v, %d left (want the deleted film removed)", err, recorded())
 	}
 }
+
+// A link that cannot be followed at all (here one to itself: "too many links") is
+// skipped like a link to nothing. It was counted as a folder that could not be read, and
+// no file was removed from the library for as long as it was there.
+func TestSymlinkLoopDoesNotBlockRemovals(t *testing.T) {
+	ctx := context.Background()
+	l, lib, root, recorded, _ := emptyFixture(t)
+	loop := filepath.Join(root, "One (2001)", "Loop (2003).mkv")
+	if err := os.Symlink(loop, loop); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "Two (2002)", "Two (2002).mkv")); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Scan(ctx, lib); err != nil || recorded() != 1 {
+		t.Fatalf("a symlink loop: err %v, %d left (want the deleted film removed)", err, recorded())
+	}
+}
