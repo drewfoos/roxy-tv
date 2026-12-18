@@ -213,6 +213,14 @@ as-is (MP4 `mov_text` becomes SRT), so it plays like direct play at a lower bitr
   `"newer"` when a later build migrated the database (the schema is then not compared).
   It changes nothing, and is only ever run when asked for. One at a time: a second while one runs is
   `409 {"error": "...", "code": "check_running"}`.
+- `GET /v1/system/process` (admin) -> the server process as it is now: `{heapBytes,
+  heldBytes, heapGoalBytes, memoryLimitBytes, rssBytes, goroutines, threads, openFiles,
+  openFilesLimit, gcCycles, gcPauseMs, lastGc, procs, goVersion, startedAt,
+  uptimeSeconds}`. `heldBytes` is all the memory the Go runtime holds and has not given
+  back (what `GOMEMLIMIT` counts); `memoryLimitBytes` is `GOMEMLIMIT`, 0 when none is
+  set; `rssBytes`, `threads` and `openFilesLimit` are 0 where the system does not say.
+  The log says when `heldBytes` passes 80% of `GOMEMLIMIT` (1 GB without one), and when
+  it is back under.
 
 ### Streams for browsers: `container=mp4`
 
