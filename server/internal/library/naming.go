@@ -54,7 +54,10 @@ var (
 	reEpisodeWord = regexp.MustCompile(`(?i)(?:^|[\s._\-\]])episode[\s._]*(\d{1,4})(?:v\d)?(?:$|[\s._\-\[(])`)
 	// Provider ids in a folder or file name: [tmdbid-123], {tvdb-1}, (imdb=tt1), [anilist-5]
 	// (Jellyfin reads the same set, in any of the three brackets, with - or =).
-	reIDTag = regexp.MustCompile(`(?i)[\[{(](tvdbid|tmdbid|imdbid|tvmazeid|anidbid|anilistid|anisearchid|tvdb|tmdb|imdb|tvmaze|anidb|anilist|anisearch)[-=](tt\d+|\d+)[\]})]`)
+	// A bare IMDb id, "tt" and 7 or 8 digits standing alone, as Radarr's {ImdbId} writes it
+	// ("Film (2020) tt1234567"): read when no bracketed one is there, as Jellyfin does.
+	reBareImdb = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(tt\d{7,8})(?:$|[^a-z0-9])`)
+	reIDTag    = regexp.MustCompile(`(?i)[\[{(](tvdbid|tmdbid|imdbid|tvmazeid|anidbid|anilistid|anisearchid|tvdb|tmdb|imdb|tvmaze|anidb|anilist|anisearch)[-=](tt\d+|\d+)[\]})]`)
 	// "1x01", "01x05", with more episodes after it: "-1x02", "x02", " - 1x02", " - x02",
 	// and glued to a dash "-02" or "-E02" (Kodi's chains, as Jellyfin reads them). A spaced
 	// number without its x is a title's ("1x07 - 12 Angry Men"). Two-digit episode at
@@ -85,7 +88,7 @@ var (
 // Handles "Title (2019) [tags]" and scene-style "Title.2019.1080p.x265-GRP".
 func ParseMovieName(name string) (title string, year *int, ids map[string]string) {
 	ids = idTags(name)
-	s := reIDTag.ReplaceAllString(name, "")
+	s := withoutBareImdb(reIDTag.ReplaceAllString(name, ""))
 	// Dotted scene names: the part outside brackets has no spaces and dots as separators.
 	if head := stripBrackets(s); !strings.Contains(head, " ") && strings.Count(head, ".") >= 2 {
 		s = strings.ReplaceAll(s, ".", " ")
@@ -286,7 +289,7 @@ func ParseSeriesDir(name string) (title string, year *int, ids map[string]string
 		y, _ := strconv.Atoi(strings.Trim(m, "()"))
 		year = &y
 	}
-	t := reIDTag.ReplaceAllString(name, "")
+	t := withoutBareImdb(reIDTag.ReplaceAllString(name, ""))
 	t = reYear.ReplaceAllString(t, "")
 	return showName(strings.TrimSpace(t)), year, ids
 }
@@ -517,10 +520,29 @@ func idTags(s string) map[string]string {
 			out[key] = m[2]
 		}
 	}
+	if _, ok := out["imdb"]; !ok {
+		if m := reBareImdb.FindStringSubmatch(s); m != nil {
+			out["imdb"] = strings.ToLower(m[1])
+		}
+	}
 	if len(out) == 0 {
 		return nil
 	}
 	return out
+}
+
+// withoutBareImdb is s without its bare IMDb id and the separators before it ("Superman:
+// Red Son - tt10985510" is "Superman: Red Son").
+func withoutBareImdb(s string) string {
+	m := reBareImdb.FindStringSubmatchIndex(s)
+	if m == nil {
+		return s
+	}
+	before, after := strings.TrimRight(s[:m[2]], " ._-"), s[m[3]:]
+	if before == "" {
+		after = strings.TrimLeft(after, " ._-")
+	}
+	return before + after
 }
 
 var reBrackets = regexp.MustCompile(`\[[^\]]*\]|\([^)]*\)|\{[^}]*\}`)
