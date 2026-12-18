@@ -18,6 +18,22 @@ describe('videoContentType', () => {
     expect(videoContentType({ codec: 'av1', bitDepth: 10 })).toBe('video/mp4; codecs="av01.0.13M.10"')
     expect(videoContentType({ codec: 'vp9' })).toBe('video/mp4; codecs="vp09.00.51.08"')
   })
+  // Chroma that is not 4:2:0 is a profile of its own, which many decoders do not have:
+  // asked about as 4:2:0 the browser said yes and the file failed to play.
+  it('names the profile of 4:2:2 and 4:4:4 pictures', () => {
+    expect(videoContentType({ codec: 'h264', bitDepth: 8, pixFmt: 'yuv422p' })).toBe('video/mp4; codecs="avc1.7A0033"')
+    expect(videoContentType({ codec: 'h264', bitDepth: 10, pixFmt: 'yuv422p10le' })).toBe('video/mp4; codecs="avc1.7A0033"')
+    expect(videoContentType({ codec: 'h264', bitDepth: 8, pixFmt: 'yuv444p' })).toBe('video/mp4; codecs="avc1.F40033"')
+    expect(videoContentType({ codec: 'hevc', bitDepth: 10, pixFmt: 'yuv422p10le' })).toBe('video/mp4; codecs="hvc1.4.10.L153.B0"')
+    expect(videoContentType({ codec: 'vp9', bitDepth: 8, pixFmt: 'yuv444p' })).toBe('video/mp4; codecs="vp09.01.51.08"')
+    expect(videoContentType({ codec: 'vp9', bitDepth: 10, pixFmt: 'yuv422p10le' })).toBe('video/mp4; codecs="vp09.03.51.10"')
+    expect(videoContentType({ codec: 'av1', bitDepth: 8, pixFmt: 'yuv444p' })).toBe('video/mp4; codecs="av01.1.13M.08"')
+    expect(videoContentType({ codec: 'av1', bitDepth: 10, pixFmt: 'yuv422p10le' })).toBe('video/mp4; codecs="av01.2.13M.10"')
+    // 4:2:0, and a picture whose format is not known, as before.
+    expect(videoContentType({ codec: 'h264', bitDepth: 8, pixFmt: 'yuv420p' })).toBe('video/mp4; codecs="avc1.640033"')
+    expect(videoContentType({ codec: 'hevc', bitDepth: 10, pixFmt: 'yuv420p10le' })).toBe('video/mp4; codecs="hvc1.2.4.L153.B0"')
+    expect(videoContentType({ codec: 'h264', pixFmt: 'yuvj420p' })).toBe('video/mp4; codecs="avc1.640033"')
+  })
   it('knows the codecs no browser has', () => {
     for (const codec of ['mpeg2video', 'mpeg4', 'vc1', 'wmv3']) expect(videoContentType({ codec }), codec).toBe(NEVER)
   })

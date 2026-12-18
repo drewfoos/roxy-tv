@@ -7,6 +7,8 @@ export interface VideoFacts {
   codec?: string
   profile?: string
   bitDepth?: number
+  /** ffprobe's pixel format: what the chroma is (yuv420p, yuv422p10le, yuv444p...). */
+  pixFmt?: string
   width?: number
   height?: number
   fps?: number
@@ -36,28 +38,49 @@ export function interlaced(s: VideoFacts): boolean {
 export const NEVER = 'never'
 
 /**
+ * The chroma of a pixel format when it is not 4:2:0: '422' or '444' (planar RGB counts as
+ * 4:4:4); '' for 4:2:0 or a format not known.
+ */
+export function chroma(pixFmt: string | undefined): '' | '422' | '444' {
+  const f = (pixFmt ?? '').toLowerCase()
+  if (/^yuvj?422/.test(f)) return '422'
+  if (/^yuvj?444/.test(f) || /^gbrp/.test(f)) return '444'
+  return ''
+}
+
+/**
  * The type a browser is asked about for a video stream; NEVER for codecs none of them
  * decode; null when the codec is not known (the file is then tried as it is). Levels are
  * the highest that matter here (5.1): a browser that decodes the codec decodes that.
+ * Chroma that is not 4:2:0 is a profile of its own (H.264 High 4:2:2 / 4:4:4, HEVC
+ * range extensions, VP9 profiles 1 and 3, AV1 High and Professional), which many decoders
+ * do not have: asked about as 4:2:0, the browser said yes and the file failed to play.
  */
 export function videoContentType(s: VideoFacts): string | null {
   const codec = (s.codec ?? '').toLowerCase()
   const deep = (s.bitDepth ?? 8) > 8
+  const c = chroma(s.pixFmt)
   const type = (codecs: string) => `video/mp4; codecs="${codecs}"`
   switch (codec) {
     case 'h264':
     case 'avc':
     case 'avc1':
       // High 10 ("Hi10P"): common in older fansubs, decoded by no browser.
+      if (c === '422') return type('avc1.7A0033')
+      if (c === '444') return type('avc1.F40033')
       return type(deep ? 'avc1.6E0033' : 'avc1.640033')
     case 'hevc':
     case 'h265':
     case 'hvc1':
     case 'hev1':
+      if (c) return type('hvc1.4.10.L153.B0')
       return type(deep ? 'hvc1.2.4.L153.B0' : 'hvc1.1.6.L153.B0')
     case 'av1':
+      if (c === '444') return type(deep ? 'av01.1.13M.10' : 'av01.1.13M.08')
+      if (c === '422') return type(deep ? 'av01.2.13M.10' : 'av01.2.13M.08')
       return type(deep ? 'av01.0.13M.10' : 'av01.0.13M.08')
     case 'vp9':
+      if (c) return type(deep ? 'vp09.03.51.10' : 'vp09.01.51.08')
       return type(deep ? 'vp09.02.51.10' : 'vp09.00.51.08')
     case 'vp8':
       return 'video/webm; codecs="vp8"'
