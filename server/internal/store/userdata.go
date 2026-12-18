@@ -28,7 +28,7 @@ func (s *Store) GetUserItemData(ctx context.Context, userID, guid string) (*User
 	var played, fav int
 	var last sql.NullString
 	var audio, sub sql.NullInt64
-	err := queryRowSQL(ctx, s.db, `SELECT scope_id, item_guid, position_ms, play_count, played, is_favorite, last_played_at, audio_stream_index, subtitle_stream_index
+	err := queryRowSQL(ctx, s.db, `SELECT scope_id, item_guid, position_ms, play_count, played, is_favorite, last_played_at, `+savedAudio+`, `+savedSubtitle+`
 		FROM user_item_data WHERE scope_id = ? AND item_guid = ?`, userID, guid).
 		Scan(&d.UserID, &d.ItemGUID, &d.PositionMs, &d.PlayCount, &played, &fav, &last, &audio, &sub)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -54,7 +54,7 @@ const RewatchMinMs = 30_000
 // On a watched item it follows [RewatchMinMs]: a watched item is never also part-way,
 // which used to show "Watched" in the episode list and "Resume" on Home at once.
 func (s *Store) SetProgress(ctx context.Context, userID, guid string, positionMs int64, audio, sub *int) error {
-	_, err := s.setProgress(ctx, userID, guid, positionMs, audio, sub, "", RewatchMinMs, 0)
+	_, err := s.setProgress(ctx, userID, guid, "", positionMs, audio, sub, "", RewatchMinMs, 0)
 	return err
 }
 
@@ -68,7 +68,18 @@ func (s *Store) SetProgressMin(ctx context.Context, userID, guid string, asOf *t
 	if asOf != nil {
 		stamp = asOfStamp(*asOf)
 	}
-	return s.setProgress(ctx, userID, guid, positionMs, audio, sub, stamp, minMs, minMs)
+	return s.setProgress(ctx, userID, guid, "", positionMs, audio, sub, stamp, minMs, minMs)
+}
+
+// SetProgressMinFrom is SetProgressMin for a report that names the version playing
+// ([sourceID]): the tracks chosen are that version's (see chosenAudio). "" is the item's
+// primary version.
+func (s *Store) SetProgressMinFrom(ctx context.Context, userID, guid, sourceID string, asOf *time.Time, positionMs, minMs int64, audio, sub *int) (bool, error) {
+	stamp := ""
+	if asOf != nil {
+		stamp = asOfStamp(*asOf)
+	}
+	return s.setProgress(ctx, userID, guid, sourceID, positionMs, audio, sub, stamp, minMs, minMs)
 }
 
 // MinResumeMs is the minimum resume point for an item [runtimeMs] long (Jellyfin's
@@ -91,7 +102,7 @@ const ShortItemMs = 300_000
 // statement, so a live report from another device cannot land between a separate check
 // and the write and then be wound back. False when it was not applied.
 func (s *Store) SetProgressAsOf(ctx context.Context, userID, guid string, at time.Time, positionMs int64, audio, sub *int) (bool, error) {
-	return s.setProgress(ctx, userID, guid, positionMs, audio, sub, asOfStamp(at), RewatchMinMs, 0)
+	return s.setProgress(ctx, userID, guid, "", positionMs, audio, sub, asOfStamp(at), RewatchMinMs, 0)
 }
 
 // asOfStamp is the stored form of a replayed report's time, which is both what it is
@@ -133,13 +144,15 @@ const unlessNewer = ` WHERE ? = '' OR ((user_item_data.last_played_at IS NULL OR
 // unwatched item keeps any position. The two are separate arguments because the minimum
 // of a short item IS [RewatchMinMs]: telling "no minimum" from the value let a peek at a
 // short episode through to Continue Watching.
-func (s *Store) setProgress(ctx context.Context, userID, guid string, positionMs int64, audio, sub *int, asOf string, minMs, unwatchedMin int64) (bool, error) {
+func (s *Store) setProgress(ctx context.Context, userID, guid, sourceID string, positionMs int64, audio, sub *int, asOf string, minMs, unwatchedMin int64) (bool, error) {
 	newPos, newStamp := positionMs, any(stampOr(asOf))
 	if positionMs < unwatchedMin {
 		newPos, newStamp = 0, nil
 	}
-	res, err := execSQL(ctx, s.db, `INSERT INTO user_item_data (scope_id, item_guid, position_ms, last_played_at, audio_stream_index, subtitle_stream_index)
-		VALUES (?, ?, ?, ?, ?, ?)
+	a, b := intPtrNull(audio), intPtrNull(sub)
+	res, err := execSQL(ctx, s.db, `INSERT INTO user_item_data (scope_id, item_guid, position_ms, last_played_at, audio_stream_index, subtitle_stream_index,
+			audio_stream_key, subtitle_stream_key)
+		VALUES (?, ?, ?, ?, ?, ?, `+chosenAudio+`, `+chosenSubtitle+`)
 		ON CONFLICT(scope_id, item_guid) DO UPDATE SET
 			position_ms = CASE WHEN user_item_data.played = 1 AND excluded.position_ms < ? THEN user_item_data.position_ms
 				WHEN excluded.position_ms < ? THEN 0 ELSE excluded.position_ms END,
@@ -147,10 +160,60 @@ func (s *Store) setProgress(ctx context.Context, userID, guid string, positionMs
 			played = CASE WHEN user_item_data.played = 1 AND excluded.position_ms < ? THEN 1 ELSE 0 END,
 			play_count = CASE WHEN user_item_data.played = 1 AND excluded.position_ms >= ? THEN MAX(user_item_data.play_count, 1) ELSE user_item_data.play_count END,
 			audio_stream_index = COALESCE(excluded.audio_stream_index, user_item_data.audio_stream_index),
-			subtitle_stream_index = COALESCE(excluded.subtitle_stream_index, user_item_data.subtitle_stream_index)`+unlessNewer,
-		userID, guid, newPos, newStamp, intPtrNull(audio), intPtrNull(sub), minMs, unwatchedMin, minMs, minMs, minMs, asOf, asOf, asOf)
+			subtitle_stream_index = COALESCE(excluded.subtitle_stream_index, user_item_data.subtitle_stream_index),
+			audio_stream_key = CASE WHEN excluded.audio_stream_index IS NULL THEN user_item_data.audio_stream_key ELSE excluded.audio_stream_key END,
+			subtitle_stream_key = CASE WHEN excluded.subtitle_stream_index IS NULL THEN user_item_data.subtitle_stream_key ELSE excluded.subtitle_stream_key END`+unlessNewer,
+		userID, guid, newPos, newStamp, a, b, a, a, guid, sourceID, b, b, guid, sourceID,
+		minMs, unwatchedMin, minMs, minMs, minMs, asOf, asOf, asOf)
 	return applied(res, err)
 }
+
+// A saved audio or subtitle choice is kept with the track it was made on: the track's
+// language and title (trackKey, in audio_stream_key / subtitle_stream_key), not its number
+// alone. An upgrade keeps the item (and its watch state) and a move carries it to another
+// file, where the number can be another language: a sub-only release replaced by a
+// dual-audio one put English where Japanese had been. What is read back (savedAudio,
+// savedSubtitle) is the number of that track in the item's primary version now, the same
+// number when it is still that track, and none when the file has no such track: no choice
+// is better than another language. A choice saved with no key (none is made now) is read
+// as it is. Subtitles off (-1) is no track and stays as it is. Jellyfin checks only that a
+// stream of that number exists.
+const trackKey SQL = `COALESCE(st.language, '') || char(31) || COALESCE(st.title, '')`
+
+// chosenIn ends chosenAudio and chosenSubtitle: the stream of that number in the version
+// named (a report's sourceId, when it is one of the item's), else in the primary one.
+// When that version has no stream of the number the key is empty, which no track's is,
+// so nothing is read back for it; an item with no version known keeps no key (read as it
+// is). Takes the index, the item's GUID and the source id.
+const chosenIn = ` AND st.stream_index = ?), '') END
+	FROM (SELECT (SELECT ms.id FROM media_sources ms JOIN items i ON i.id = ms.item_id
+		WHERE i.guid = ? ORDER BY ms.id = ? DESC, ms.is_primary DESC, ms.id LIMIT 1) AS id) src) END`
+
+// chosenAudio and chosenSubtitle are the key of the track a report chose (none for no
+// choice, or subtitles off). Each takes the index twice, then the GUID and the source id.
+const (
+	chosenAudio = `CASE WHEN COALESCE(?, -1) < 0 THEN NULL ELSE (SELECT CASE WHEN src.id IS NULL THEN NULL
+		ELSE COALESCE((SELECT ` + trackKey + ` FROM media_streams st WHERE st.source_id = src.id AND st.type = 'audio'` + chosenIn
+	chosenSubtitle = `CASE WHEN COALESCE(?, -1) < 0 THEN NULL ELSE (SELECT CASE WHEN src.id IS NULL THEN NULL
+		ELSE COALESCE((SELECT ` + trackKey + ` FROM media_streams st WHERE st.source_id = src.id AND st.type = 'subtitle'` + chosenIn
+)
+
+// primaryNow is the item's primary version, inside a read of user_item_data.
+const primaryNow SQL = `(SELECT ms.id FROM media_sources ms JOIN items i ON i.id = ms.item_id
+		WHERE i.guid = user_item_data.item_guid ORDER BY ms.is_primary DESC, ms.id LIMIT 1)`
+
+// savedAudio and savedSubtitle are the saved choices as read back (see trackKey): two
+// columns of a read of user_item_data.
+const (
+	savedAudio = `CASE WHEN audio_stream_index IS NULL OR audio_stream_key IS NULL THEN audio_stream_index
+		ELSE (SELECT st.stream_index FROM media_streams st WHERE st.source_id = ` + primaryNow + ` AND st.type = 'audio'
+			AND ` + trackKey + ` = user_item_data.audio_stream_key
+			ORDER BY st.stream_index = user_item_data.audio_stream_index DESC, st.stream_index LIMIT 1) END`
+	savedSubtitle = `CASE WHEN subtitle_stream_index IS NULL OR subtitle_stream_index < 0 OR subtitle_stream_key IS NULL THEN subtitle_stream_index
+		ELSE (SELECT st.stream_index FROM media_streams st WHERE st.source_id = ` + primaryNow + ` AND st.type = 'subtitle'
+			AND ` + trackKey + ` = user_item_data.subtitle_stream_key
+			ORDER BY st.stream_index = user_item_data.subtitle_stream_index DESC, st.stream_index LIMIT 1) END`
+)
 
 func applied(res sql.Result, err error) (bool, error) {
 	if err != nil {
@@ -392,7 +455,7 @@ func (s *Store) UserDataForItems(ctx context.Context, userID string, guids []str
 			dd := d
 			out[d.ItemGUID] = &dd
 			return nil
-		}, `SELECT scope_id, item_guid, position_ms, play_count, played, is_favorite, last_played_at, audio_stream_index, subtitle_stream_index
+		}, `SELECT scope_id, item_guid, position_ms, play_count, played, is_favorite, last_played_at, `+savedAudio+`, `+savedSubtitle+`
 			FROM user_item_data WHERE scope_id = ? AND item_guid IN (`+ph+`)`, args...); err != nil {
 			return nil, err
 		}

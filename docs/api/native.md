@@ -381,7 +381,11 @@ Every Item in a list, detail, home or resume response for a user token carries
 `userData: {positionMs, played, playCount, isFavorite, lastPlayedAt?, audioIndex?,
 subtitleIndex?}` (one batched query per response). `subtitleIndex: -1` means the viewer
 turned subtitles off: start playback with none, never treat it as a stream index; absent
-means no choice saved. API-key callers get no `userData`,
+means no choice saved. `audioIndex` and a `subtitleIndex` of a track are the chosen track's
+number in the item's primary version as it is now: the server keeps the track's language
+and title with the choice, so after the file is replaced or its tracks move, the same track
+is named by its new number, and the choice is left out when the file has no such track
+(never another language at the old number). API-key callers get no `userData`,
 and the `/v1/me/*` endpoints answer them 401.
 
 ## Profiles

@@ -144,8 +144,9 @@ func (s *Server) progress(w http.ResponseWriter, r *http.Request) {
 		runtime = *it.RuntimeMs
 	}
 	var segs []model.MediaSegment
+	version := body.SourceID // its tracks are the ones chosen (store.SetProgressMinFrom)
 	if v := s.playedVersion(r.Context(), it.ID, body.SourceID, body.DurationMs); v != nil {
-		runtime, segs = v.DurationMs, v.Segments
+		runtime, segs, version = v.DurationMs, v.Segments, v.ID
 	}
 	played, minMs := playStateEnding(body.PositionMs, runtime, endingStart(runtime, segs))
 	// A replayed offline report (At set) from before the item's latest activity (finished
@@ -165,7 +166,7 @@ func (s *Server) progress(w http.ResponseWriter, r *http.Request) {
 		if hasAsOf {
 			at = &asOf
 		}
-		applied, err = s.store.SetProgressMin(r.Context(), p.ScopeID, it.GUID, at, body.PositionMs, minMs, body.AudioIndex, body.SubtitleIndex)
+		applied, err = s.store.SetProgressMinFrom(r.Context(), p.ScopeID, it.GUID, version, at, body.PositionMs, minMs, body.AudioIndex, body.SubtitleIndex)
 	}
 	if err != nil {
 		serverError(w, r, err)
