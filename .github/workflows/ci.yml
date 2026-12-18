@@ -48,6 +48,9 @@ jobs:
       - if: failure()
         run: grep -E -- '--- FAIL|_test\.go:[0-9]+:|DATA RACE|^panic:|^FAIL|running tests:|^[[:space:]]+Test[A-Za-z0-9_/]+ \([0-9]' "$RUNNER_TEMP/test.log" | head -40 | sed 's/^/::error::/'
       - run: CGO_ENABLED=0 go build -trimpath -o /tmp/roxy ./cmd/roxy
+      # The deploy script (refusal while someone watches, the image kept to go back to,
+      # the rehearsed migrations, the health gate and the rollback), against stand-ins.
+      - run: bash ../deploy/pookiebox-deploy-test.sh
 
   integration:
     # The tests the server job skips: they need ffmpeg (real videos are made, probed and

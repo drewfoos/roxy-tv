@@ -62,8 +62,13 @@ NVIDIA needs the nvidia-container-toolkit on the host (`nvidia-ctk runtime confi
 mapping does not pass UDP broadcasts, so on a bridge network the apps find the server by
 their HTTP sweep (or use `network_mode: host`). Tested on WSL2 with NVENC, and in daily
 use on Linux with VAAPI on an AMD RX 550. `deploy/pookiebox-deploy.sh` is the one-step
-deploy for a Linux box that builds from this checkout: web build, `go vet` and tests,
-Compose rebuild, then it waits for `/healthz`.
+deploy for a Linux box that builds from this checkout: it refuses while someone watches or
+listens (`--force` goes on), builds the web, runs `go vet` and the tests (those that need
+ffmpeg in a container, with the new image's own jellyfin-ffmpeg), keeps the running image
+as `roxy-server:previous`, rehearses the migrations on a copy of the live database
+(`roxy migrate`), switches, and waits for `/healthz?deep=1` to answer healthy and stay so;
+if it does not, it puts the previous image back by itself (`--rollback` does that by
+hand). `deploy/pookiebox-deploy-test.sh` tests the script against stand-ins.
 
 ### On Windows (WSL2)
 
