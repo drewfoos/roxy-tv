@@ -59,9 +59,9 @@ func newPipeWorldWith(t *testing.T, encoder, gpu string) *pipeWorld {
 	}
 	pids, args := filepath.Join(base, "pids"), filepath.Join(base, "args")
 	fake := filepath.Join(base, "ffmpeg")
-	// The encoder check ("-filters", read whole) is answered at once; anything else is a
-	// stream: zeros, forever.
-	script := "#!/bin/sh\ncase \"$*\" in *-filters*) exit 0;; esac\n" + strings.ReplaceAll(strings.ReplaceAll(gpu, "BASE", base), "ARGS", args) + "echo \"$*\" >> '" + args + "'\necho $$ >> '" + pids + "'\nexec cat /dev/zero\n"
+	// The encoder check ("-filters", read whole) is answered at once (it has the tone
+	// mapping filter); anything else is a stream: zeros, forever.
+	script := "#!/bin/sh\ncase \"$*\" in *-filters*) echo ' TSC tonemapx          V->V       SIMD optimized HDR to SDR tonemapping'; exit 0;; esac\n" + strings.ReplaceAll(strings.ReplaceAll(gpu, "BASE", base), "ARGS", args) + "echo \"$*\" >> '" + args + "'\necho $$ >> '" + pids + "'\nexec cat /dev/zero\n"
 	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -92,6 +92,19 @@ func newPipeWorldWith(t *testing.T, encoder, gpu string) *pipeWorld {
 	if err := st.ReplaceSource(ctx, &model.MediaSource{ID: "wide", ItemID: "w", Container: "mkv", IsPrimary: true,
 		Parts:   []model.MediaPart{{ID: "pw", SourceID: "wide", Path: wide}},
 		Streams: []model.MediaStream{{SourceID: "wide", Index: 0, Type: model.StreamVideo, Codec: "hevc", Width: 3840, Height: 1604, FPS: 23.976}, {SourceID: "wide", Index: 1, Type: model.StreamAudio, Codec: "aac", Channels: 2}}}, "{}"); err != nil {
+		t.Fatal(err)
+	}
+	// "dv5": Dolby Vision alone (profile 5), whose transfer says nothing of its light.
+	vision := filepath.Join(media, "Vision.mkv")
+	if err := os.WriteFile(vision, []byte("not really a film"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertItem(ctx, &model.Item{ID: "d", GUID: "gd", LibraryID: lib.ID, Type: model.TypeMovie, Title: "Vision"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceSource(ctx, &model.MediaSource{ID: "dv5", ItemID: "d", Container: "mkv", IsPrimary: true,
+		Parts:   []model.MediaPart{{ID: "pd", SourceID: "dv5", Path: vision}},
+		Streams: []model.MediaStream{{SourceID: "dv5", Index: 0, Type: model.StreamVideo, Codec: "hevc", Width: 3840, Height: 2160, RangeType: model.RangeDV, DVProfile: 5, DVOnly: true}}}, "{}"); err != nil {
 		t.Fatal(err)
 	}
 	s := &Server{cfg: &config.Config{DataDir: data}, store: st, ff: &ffmpeg.FFmpeg{FFmpeg: fake},
@@ -203,6 +216,24 @@ func TestTranscodeFitsAWideFilmToItsQualityClass(t *testing.T) {
 		resp.Body.Close()
 		if got := w.lastArgs(t); !strings.Contains(got, want) {
 			t.Errorf("%s: want %q in: %s", path, want, got)
+		}
+		waitUntil(t, "ffmpeg to stop", 5*time.Second, func() bool { return len(w.running()) == 0 })
+	}
+}
+
+// A picture of Dolby Vision alone (profile 5: no HDR10 or SDR picture underneath, and a
+// transfer that says nothing) is tone-mapped like HDR10: converted as it was, it came out
+// green and purple. An SDR file is not.
+func TestDolbyVisionAloneIsToneMappedWhenConverted(t *testing.T) {
+	w := newPipeWorld(t)
+	for path, want := range map[string]bool{
+		"/v1/sources/dv5/transcode?web=1&height=1080&bitrate=8000": true,
+		"/v1/sources/src/transcode?height=120&bitrate=300":         false,
+	} {
+		resp := w.open(t, path)
+		resp.Body.Close()
+		if got := w.lastArgs(t); strings.Contains(got, "tonemapx") != want {
+			t.Errorf("%s: tone-mapped %v, want %v: %s", path, !want, want, got)
 		}
 		waitUntil(t, "ffmpeg to stop", 5*time.Second, func() bool { return len(w.running()) == 0 })
 	}

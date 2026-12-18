@@ -59,8 +59,15 @@ export interface MediaStream {
   pixFmt?: string
   width?: number
   height?: number
+  /** The picture's size as shown (non-square pixels, rotation); absent from an older probe. */
+  displayWidth?: number
+  displayHeight?: number
   fps?: number
   rangeType?: string
+  /** The Dolby Vision profile; absent when the picture is not Dolby Vision. */
+  dvProfile?: number
+  /** Dolby Vision alone, with no picture underneath that a browser shows in the right colours. */
+  dvOnly?: boolean
   channels?: number
   channelLayout?: string
   bitrate?: number
