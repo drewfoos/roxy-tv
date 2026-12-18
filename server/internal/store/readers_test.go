@@ -542,6 +542,32 @@ func TestTheLogIsEmptiedWhenItIsLarge(t *testing.T) {
 	}
 }
 
+// With the one connection (no readers: the default) the log is cut back too when it starts
+// over. Only the readers set journal_size_limit, and without it SQLite never shrinks the
+// log's file while the database is open: a VACUUM or a large first scan left a log the size
+// of the database on the disk until the server stopped.
+func TestTheLogIsCutBackWithoutReaders(t *testing.T) {
+	during(t, &walEmptiedPast, 256<<10)
+	st, ctx := withReaders(t, 0)
+	fillTable(t, st, ctx)
+	// 5 MB in one write: past SQLite's own emptying (1000 pages), done at its commit.
+	if _, err := st.db.ExecContext(ctx, `INSERT INTO fill_t (k, v) VALUES ('large', hex(randomblob(2500000)))`); err != nil {
+		t.Fatal(err)
+	}
+	if size := sizeOfFile(st.path + "-wal"); size < 4<<20 {
+		t.Fatalf("the log is %d bytes after a write of 5 MB: the test wrote too little", size)
+	}
+	// The writes after it begin the log anew.
+	for i := 0; i < 3; i++ {
+		if err := st.SetSetting(ctx, fmt.Sprintf("k%d", i), "small"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if size := sizeOfFile(st.path + "-wal"); size > 1<<20 {
+		t.Fatalf("the log is still %d bytes once it began anew (its limit is %d)", size, walEmptiedPast)
+	}
+}
+
 // When the store closes the log is gone: the read-only side closes first, so the
 // connection that writes is the last and SQLite empties the log with it.
 func TestClosingWithReadersLeavesNoLog(t *testing.T) {

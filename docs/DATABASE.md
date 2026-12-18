@@ -16,7 +16,10 @@ database, cache or monitoring service.
 ## How it works today
 
 - **One connection** for everything (`SetMaxOpenConns(1)`), in WAL mode, foreign keys on,
-  a 5 s busy timeout, `synchronous=NORMAL` (`store.Open`).
+  a 5 s busy timeout, `synchronous=NORMAL`, `journal_size_limit` 32 MB (`store.Open`: the
+  log's file is cut back to that each time the log starts over; without it SQLite never
+  shrinks the file while the database is open, so a VACUUM left a log the size of the
+  database beside it until the server stopped).
 - **With `ROXY_DB_READERS=4` (0, the default: none), four more connections that only
   read** (`store/readers.go`). A statement that asks (a `SELECT`, or a `WITH` in which
   no word that writes stands) run on the store's database goes to one of them; every

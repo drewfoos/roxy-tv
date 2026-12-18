@@ -131,10 +131,8 @@ func (s *Store) openReaders(n int) error {
 	}
 	s.rd = r
 	readersOf.Store(s.db, r)
-	// The log is capped between two emptyings, and looked at now and then.
-	if _, err := execSQL(ctx, s.db, `PRAGMA journal_size_limit = `+sqlInt(walEmptiedPast)); err != nil {
-		slog.Warn("store: the write-ahead log's size could not be capped", "err", err)
-	}
+	// The log is looked at now and then. (Its file is cut back to walEmptiedPast each time
+	// it starts over: journal_size_limit, set on the connection that writes, openUpTo.)
 	r.watcher.Add(1)
 	go func() {
 		defer r.watcher.Done()
