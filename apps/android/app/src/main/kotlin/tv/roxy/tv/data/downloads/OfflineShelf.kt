@@ -38,24 +38,42 @@ internal fun inOrder(entries: List<DownloadEntry>): List<DownloadEntry> =
 
 /**
  * Of one title's downloads, the one to play next, among those finished downloading:
- * the episode stopped part-way (the latest played, when there are several), else the first
- * unwatched one after the last watched, else the first unwatched, else (all watched) the
- * first again. Null when nothing has finished downloading.
+ * an episode stopped part-way that is still where the show stands (see [resumeIn]), else
+ * the first unwatched one after the last watched, else the first unwatched, else (all
+ * watched) the first again. Null when nothing has finished downloading. The server's
+ * nextToPlay and the web's keep the same rule (the same cases in their tests).
  */
 fun upNextOf(entries: List<DownloadEntry>): UpNext? {
     val done = inOrder(entries.filter { it.isDone })
     if (done.isEmpty()) return null
     fun words(verb: String, e: DownloadEntry) = listOf(verb, shortEpisode(e.item)).filter { it.isNotEmpty() }.joinToString(" ")
-    val partWay = done.filter { it.positionMs > 0 }
-    if (partWay.isNotEmpty()) {
-        // maxBy keeps the first of equals, so with no dates the earliest episode wins.
-        val e = partWay.maxBy { playedAtMs(it.item) }
-        return UpNext(e, words("Resume", e))
-    }
     val lastWatched = done.indexOfLast { it.item.isWatched }
+    resumeIn(done, lastWatched)?.let { return UpNext(it, words("Resume", it)) }
     val next = done.drop(lastWatched + 1).firstOrNull { !it.item.isWatched } ?: done.firstOrNull { !it.item.isWatched }
     if (next != null) return UpNext(next, words("Play", next))
     return UpNext(done.first(), "Watch again")
+}
+
+/**
+ * The download stopped part-way that a show's Play resumes, or null: Continue Watching's
+ * rule, so the two name the same episode. One counts only when it was played at or after
+ * the latest finish among [done] or, where either time is unknown, when it comes after the
+ * last watched one in order ([lastWatched], -1 for none). Of those, the one played last;
+ * on equal or unknown times the later in order. It took any episode stopped part-way,
+ * however old: one left months ago made Play say "Resume E2" where the server offered E5.
+ */
+private fun resumeIn(done: List<DownloadEntry>, lastWatched: Int): DownloadEntry? {
+    fun at(e: DownloadEntry): Long? = playedAtMs(e.item).takeIf { it > 0 } // 0: unknown
+    val finished = done.filter { it.item.userData?.played == true }.mapNotNull(::at).maxOrNull()
+    var best: DownloadEntry? = null
+    done.forEachIndexed { i, e ->
+        if (e.positionMs <= 0) return@forEachIndexed
+        val t = at(e)
+        val counts = if (t != null && finished != null) t >= finished else i >= lastWatched
+        // done goes forward: on equal or unknown times the later wins.
+        if (counts && (best == null || (t ?: Long.MIN_VALUE) >= (best?.let(::at) ?: Long.MIN_VALUE))) best = e
+    }
+    return best
 }
 
 /**
