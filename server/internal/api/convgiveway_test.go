@@ -23,7 +23,7 @@ func TestAStalledConversionGivesWayToANewViewer(t *testing.T) {
 	const path = "/v1/sources/src/transcode"
 	for i := 0; i < cap(transcodeSlots); i++ {
 		w.openAs(t, "device"+strconv.Itoa(i), path) // then never read again, connection kept
-		time.Sleep(100 * time.Millisecond)           // device0 stalls first
+		time.Sleep(100 * time.Millisecond)          // device0 stalls first
 	}
 	waitUntil(t, "every place taken", 5*time.Second, func() bool { return len(w.running()) == cap(transcodeSlots) })
 	time.Sleep(500 * time.Millisecond)

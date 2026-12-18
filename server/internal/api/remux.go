@@ -16,11 +16,12 @@ import (
 // remuxSlots caps simultaneous remuxes; each is a copy, so more than transcodes.
 var remuxSlots = make(chan struct{}, 8)
 
-// GET /v1/sources/{id}/remux?audio=<stream index>&start=<seconds>
+// GET /v1/sources/{id}/remux?audio=<stream index>&start=<seconds>[&container=mp4]
 // The file with its video copied and one audio track, as Matroska: for Roxy Web, whose
 // browser decodes the video itself but cannot switch MKV audio tracks or decode AC3,
 // E-AC3, DTS or TrueHD. Timestamps restart at zero at `start`; the player adds the
-// offset back. Auth: Bearer, ?api_key= or a media token (?mt=).
+// offset back. container=mp4 sends fragmented MP4 instead (Firefox waits for the whole
+// of a Matroska stream before it plays). Auth: Bearer, ?api_key= or a media token (?mt=).
 func (s *Server) remuxStream(w http.ResponseWriter, r *http.Request) {
 	src, req, ok := s.remuxRequest(w, r)
 	if !ok {
@@ -88,7 +89,17 @@ func (s *Server) remuxRequest(w http.ResponseWriter, r *http.Request) (*model.Me
 	if !ok {
 		return nil, req, false
 	}
-	req = transcode.RemuxRequest{Path: video, StartSec: start, AudioIndex: -1}
+	mp4, ok := containerAsked(w, q.Get("container"))
+	if !ok {
+		return nil, req, false
+	}
+	req = transcode.RemuxRequest{Path: video, StartSec: start, AudioIndex: -1, MP4: mp4}
+	for _, st := range src.Streams {
+		if st.Type == model.StreamVideo && !st.IsExternal {
+			req.VideoCodec = st.Codec
+			break
+		}
+	}
 	if a := q.Get("audio"); a != "" {
 		idx, err := strconv.Atoi(a)
 		if err != nil {
@@ -116,4 +127,17 @@ func (s *Server) remuxRequest(w http.ResponseWriter, r *http.Request) (*model.Me
 		}
 	}
 	return src, req, true
+}
+
+// containerAsked reads a browser stream's container= (Matroska unless it says mp4),
+// answering 400 itself for anything else.
+func containerAsked(w http.ResponseWriter, v string) (mp4 bool, ok bool) {
+	switch v {
+	case "", "mkv", "matroska":
+		return false, true
+	case "mp4":
+		return true, true
+	}
+	writeError(w, 400, "container must be mkv or mp4")
+	return false, false
 }
