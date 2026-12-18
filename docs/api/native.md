@@ -213,6 +213,19 @@ as-is (MP4 `mov_text` becomes SRT), so it plays like direct play at a lower bitr
   `"newer"` when a later build migrated the database (the schema is then not compared).
   It changes nothing, and is only ever run when asked for. One at a time: a second while one runs is
   `409 {"error": "...", "code": "check_running"}`.
+- `GET /healthz` -> `{status: "ok", uptime}`: the process answers (Docker's health
+  check). Its shape is kept for good. `GET /healthz?deep=1` says whether the server can
+  do its work: `200 {"status": "ok"}`, or `503 {"status": "failing", "problems": [...]}`
+  with a word for each thing wrong, in this order: `database` (it does not take a small
+  write now, or its statements met trouble in the last 5 minutes: pages that do not
+  read, errors from the disk, a database that cannot be written), `disk` (under 1 GB
+  free where the data folder or the cache is, plus room for a copy of the database where
+  the data folder is, or the database's writes fail for a full disk), `library` (a
+  library's or a music folder's folder cannot be read, or the last scan left it alone
+  as empty: an unmounted drive), `migration` (an upgrade of the database was begun and
+  is not done). Never a path or an address. Public and open to any origin like
+  `/healthz`; a few milliseconds; looks at the same moment share one look. For a
+  monitor: keyword `"ok"` on the deep answer.
 - `GET /v1/system/process` (admin) -> the server process as it is now: `{heapBytes,
   heldBytes, heapGoalBytes, memoryLimitBytes, rssBytes, goroutines, threads, openFiles,
   openFilesLimit, gcCycles, gcPauseMs, lastGc, procs, goVersion, startedAt,

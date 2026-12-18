@@ -74,6 +74,7 @@ type Server struct {
 	zips         *zipSlots         // albums and playlists being sent as archives (music_download.go)
 	comments     *commentBoard     // what was read from Trakt, kept for a while (comments.go)
 	commentsOnce sync.Once
+	health       health // the deep health check's look under way and what it last said (health.go)
 	start        time.Time
 }
 
@@ -361,10 +362,6 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 	r.NotFound(web.Handler().ServeHTTP)
 
 	return r
-}
-
-func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "uptime": time.Since(s.start).String()})
 }
 
 func (s *Server) systemInfo(w http.ResponseWriter, r *http.Request) {
