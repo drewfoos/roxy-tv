@@ -47,6 +47,7 @@ type Service struct {
 	again     bool // a scan was asked for while one ran
 	againAll  bool // ... and it was a forced one
 	status    Status
+	resorted  bool // the library's sort names are by sortRule (resortOnce)
 
 	picMu sync.Mutex
 	pics  map[string]picture // folder pictures already read, by path
@@ -425,6 +426,48 @@ func (s *Service) Scan(ctx context.Context, force bool) error {
 	}
 }
 
+// sortRule names the rule sort names are made by (SortName). A library sorted by another
+// has every song's, album's and artist's sort name made anew, once: a file is read again
+// only when it changes, and lists ordered half by the old rule and half by the new would
+// be in no order at all. (1: folded, then the article taken off. 2: SortName now.)
+const sortRule = "2"
+
+// sortRuleSetting is where the rule the library was last sorted by is kept.
+const sortRuleSetting = "music.sort-rule"
+
+// resortOnce brings the library's sort names to sortRule, once a run of the server.
+func (s *Service) resortOnce(ctx context.Context) {
+	s.mu.Lock()
+	done := s.resorted
+	s.mu.Unlock()
+	if done {
+		return
+	}
+	var rule string
+	if _, err := s.store.GetSetting(ctx, sortRuleSetting, &rule); err != nil {
+		slog.Warn("music: the sort rule could not be read", "err", err)
+		return
+	}
+	if rule != sortRule {
+		n, err := s.store.ResortMusic(ctx, SortName)
+		if n > 0 {
+			s.catalogTouched()
+			slog.Info("music: sort names made by the new rule", "changed", n)
+		}
+		if err != nil {
+			slog.Warn("music: sort names not all made by the new rule (the next pass goes on)", "err", err)
+			return
+		}
+		if err := s.store.SetSetting(ctx, sortRuleSetting, sortRule); err != nil {
+			slog.Warn("music: the sort rule could not be kept", "err", err)
+			return
+		}
+	}
+	s.mu.Lock()
+	s.resorted = true
+	s.mu.Unlock()
+}
+
 // scanAll is one pass over every folder; it returns the status to show when no other pass
 // follows it.
 func (s *Service) scanAll(ctx context.Context, force bool) (Status, error) {
@@ -432,6 +475,7 @@ func (s *Service) scanAll(ctx context.Context, force bool) (Status, error) {
 	s.mu.Lock()
 	s.status = Status{Scanning: true, StartedAt: &started}
 	s.mu.Unlock()
+	s.resortOnce(ctx)
 	folders, err := s.store.MusicFolders(ctx)
 	var results []FolderResult
 	if err == nil {

@@ -31,11 +31,26 @@ func TestSortName(t *testing.T) {
 	for in, want := range map[string]string{
 		"The Beatles":         "beatles",
 		"A Perfect Circle":    "perfect circle",
+		"the  national":       "national",
 		"The":                 "the", // nothing left without it
 		"Theory of a Deadman": "theory of a deadman",
+		// An article only before a space as written: "a-ha" is not "ha" under H.
+		"a-ha":        "a ha",
+		"A.R. Rahman": "a r rahman",
+		"A.B.C-Z":     "a b c z",
+		"The-Dream":   "the dream",
+		"Ōkami":       "okami",
+		"Vol. 2":      "vol 0000000002",
+		"The 1975":    "0000001975",
 	} {
 		if got := SortName(in); got != want {
 			t.Errorf("SortName(%q) = %q, want %q", in, got, want)
+		}
+	}
+	// Numbers go by their size, and accented first letters with their letter.
+	for _, pair := range [][2]string{{"Vol. 2", "Vol. 10"}, {"Part 9: X", "Part 10: Y"}, {"Ōkami", "Pokémon"}, {"Ōkami Den", "Zelda"}} {
+		if a, b := SortName(pair[0]), SortName(pair[1]); a >= b {
+			t.Errorf("%q (%q) does not come before %q (%q)", pair[0], a, pair[1], b)
 		}
 	}
 }
