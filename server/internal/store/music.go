@@ -58,6 +58,23 @@ func (s *Store) CreateMusicFolder(ctx context.Context, f *model.MusicFolder) err
 	return err
 }
 
+// MusicFolderRootIdentity is the music folder as a directory, as the last scan that read
+// it recorded it ("" if none has).
+func (s *Store) MusicFolderRootIdentity(ctx context.Context, id int64) (string, error) {
+	var v string
+	err := queryRowSQL(ctx, s.db, `SELECT root_identity FROM music_folders WHERE id = ?`, id).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return v, err
+}
+
+// SetMusicFolderRootIdentity records the music folder's identity as a directory.
+func (s *Store) SetMusicFolderRootIdentity(ctx context.Context, id int64, v string) error {
+	_, err := execSQL(ctx, s.db, `UPDATE music_folders SET root_identity = ? WHERE id = ?`, v, id)
+	return err
+}
+
 // MusicFolderTrackCounts says how many songs (files that are there) each folder holds.
 func (s *Store) MusicFolderTrackCounts(ctx context.Context) (map[int64]int, error) {
 	out := map[int64]int{}

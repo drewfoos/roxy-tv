@@ -1,17 +1,23 @@
-package library
+// Package rootid tells a directory by what it is, not by its path: a library or music
+// folder whose drive is not mounted is another directory at the same path (the empty
+// folder Docker makes for a missing bind mount), and a drive mounted again, or at another
+// path, is the same one.
+package rootid
 
 import (
 	"fmt"
+	"os"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
 
-// dirIdentity names the directory at path, not the path: its device, inode and (where the
+// Of names the directory at path, not the path: its device, inode and (where the
 // filesystem keeps it) creation time. A drive mounted again shows the same directory; a
 // different drive, or the empty folder Docker makes for a missing bind mount, does not,
 // even with the same inode number on a fresh drive (the creation time differs). "" when
 // it cannot be told.
-func dirIdentity(path string) (string, error) {
+func Of(path string) (string, error) {
 	var st unix.Statx_t
 	if err := unix.Statx(unix.AT_FDCWD, path, 0, unix.STATX_INO|unix.STATX_BTIME, &st); err != nil {
 		return "", err
@@ -23,4 +29,17 @@ func dirIdentity(path string) (string, error) {
 		return "", nil
 	}
 	return fmt.Sprintf("%d:%d:%d:%d.%09d", st.Dev_major, st.Dev_minor, st.Ino, st.Btime.Sec, st.Btime.Nsec), nil
+}
+
+// Device is the drive (the device) a folder is on, where the system says.
+func Device(path string) (uint64, bool) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return 0, false
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, false
+	}
+	return uint64(st.Dev), true
 }
