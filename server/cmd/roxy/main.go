@@ -70,7 +70,7 @@ func run(args []string) error {
 	if cfg.Debug {
 		level = slog.LevelDebug
 	}
-	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})))
+	slog.SetDefault(newLogger(level))
 
 	cmd := "serve"
 	if len(args) > 0 {
@@ -384,3 +384,11 @@ const maxHeaderBytes = 64 << 10
 
 // shutdownGrace is how long requests in flight get to finish once the server is told to stop.
 var shutdownGrace = 5 * time.Second
+
+// newLogger writes the server's log to standard output. Docker's journald driver files a
+// container's standard error at priority 3 (err): written there, every line, INFO
+// included, read as an error of the box's (`journalctl -p err`). A line's own level stays
+// in the line ("level=WARN").
+func newLogger(level slog.Level) *slog.Logger {
+	return slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
+}
