@@ -41,7 +41,8 @@ func writeProbe(t *testing.T, path string, streams ...fakeStream) {
 func fakeProbeLib(t *testing.T) (*Library, *store.Store, model.Library, string, *config.Config) {
 	t.Helper()
 	// A fake ffprobe (prints "<input>.json") and ffmpeg (copies "<input>.s<N>" out as
-	// stream N), so the whole ingest runs without real media.
+	// stream N, for each "-map 0:N ... -f <format> <output>" it is given, and notes each
+	// run in "ffmpeg-runs" beside itself), so the whole ingest runs without real media.
 	bin := t.TempDir()
 	for name, script := range map[string]string{
 		"ffprobe": `#!/bin/sh
@@ -51,11 +52,20 @@ cat "$in.json"
 `,
 		"ffmpeg": `#!/bin/sh
 if [ "$1" = "-version" ]; then echo "ffmpeg version fake"; exit 0; fi
-map=""; for a in "$@"; do last="$a"; done
-while [ $# -gt 0 ]; do case "$1" in -i) in="$2";; -map) map="$2";; esac; shift; done
-n=${map#0:}
-[ -f "$in.s$n" ] || { echo "no stream" >&2; exit 1; }
-cp "$in.s$n" "$last"
+echo run >> "$(dirname "$0")/ffmpeg-runs"
+n=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -i) in="$2"; shift;;
+    -map) n="${2#0:}"; shift;;
+    -f) if [ -n "$n" ]; then
+          [ -f "$in.s$n" ] || { echo "no stream" >&2; exit 1; }
+          cp "$in.s$n" "$3"; n=""
+        fi
+        shift;;
+  esac
+  shift
+done
 `,
 	} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {

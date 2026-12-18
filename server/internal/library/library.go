@@ -958,6 +958,9 @@ const maxSniffed = 32
 // detectSubtitleLanguages fills DetectedLanguage for every text subtitle stream by
 // reading its text (sidecar file directly, embedded track via extraction into the
 // subtitle cache). Failures are logged and leave the field empty.
+//
+// The tracks of one file are extracted together, in one read of it (probe.EnsureTextSubtitles):
+// one run a track read a whole episode again for each of its twenty tracks.
 func (l *Library) detectSubtitleLanguages(ctx context.Context, path string, src *model.MediaSource) {
 	// The number of tracks is the file's own word, and each extraction is a read of the
 	// whole file: a file of thousands of tracks was read whole once a track. Past
@@ -969,12 +972,27 @@ func (l *Library) detectSubtitleLanguages(ctx context.Context, path string, src 
 			slog.Info("subtitle languages: more text tracks than are extracted on import", "file", filepath.Base(path), "extracted", extracted, "left", passed)
 		}
 	}()
+	texts := map[int]string{}              // place in src.Streams: the file its text is read from
+	jobs := map[string][]probe.TextTrack{} // input file: its tracks to extract
+	var inputs []string
+	place := map[string]int{} // a track's copy: its place in src.Streams
+	extract := func(input string, t probe.TextTrack, i int) {
+		if extracted >= maxSniffed {
+			passed++
+			return
+		}
+		extracted++
+		if _, ok := jobs[input]; !ok {
+			inputs = append(inputs, input)
+		}
+		jobs[input] = append(jobs[input], t)
+		place[t.Dst] = i
+	}
 	for i := range src.Streams {
 		st := &src.Streams[i]
 		if st.Type != model.StreamSubtitle || !st.IsTextFormat {
 			continue
 		}
-		var textPath string
 		if cache := probe.SidecarCachePath(l.cfg.SubtitlesDir(), src.ID, *st); cache != "" {
 			// A track inside a .mks (or a SAMI file): read from its extracted copy, which
 			// also warms the cache the subtitle endpoint serves from.
@@ -982,35 +1000,32 @@ func (l *Library) detectSubtitleLanguages(ctx context.Context, path string, src 
 			if st.ExternalIndex != nil {
 				index = *st.ExternalIndex
 			}
-			if extracted >= maxSniffed {
-				passed++
-				continue
-			}
-			extracted++
-			if err := probe.EnsureTextSubtitle(ctx, l.ff, input, index, st.Codec, cache); err != nil {
-				slog.Warn("subtitle extraction failed", "file", filepath.Base(input), "stream", index, "err", err)
-				continue
-			}
-			textPath = cache
+			extract(input, probe.TextTrack{Index: index, Codec: st.Codec, Dst: cache}, i)
 		} else if st.IsExternal {
-			textPath = st.ExternalPath
-		} else {
-			ext := map[string]string{"ass": ".ass", "ssa": ".ass", "subrip": ".srt", "srt": ".srt", "webvtt": ".vtt", "vtt": ".vtt"}[st.Codec]
-			if ext == "" {
+			texts[i] = st.ExternalPath
+		} else if textPath := probe.EmbeddedCachePath(l.cfg.SubtitlesDir(), src.ID, *st); textPath != "" && !probe.ConvertedToSRT(st.Codec) {
+			if _, err := os.Stat(textPath); err == nil {
+				texts[i] = textPath
+			} else {
+				extract(path, probe.TextTrack{Index: st.Index, Codec: st.Codec, Dst: textPath}, i)
+			}
+		}
+	}
+	for _, input := range inputs {
+		for k, err := range probe.EnsureTextSubtitles(ctx, l.ff, input, jobs[input]) {
+			t := jobs[input][k]
+			if err != nil {
+				slog.Warn("subtitle extraction failed", "file", filepath.Base(input), "stream", t.Index, "err", err)
 				continue
 			}
-			textPath = filepath.Join(l.cfg.SubtitlesDir(), src.ID, fmt.Sprintf("%d%s", st.Index, ext))
-			if _, err := os.Stat(textPath); err != nil {
-				if extracted >= maxSniffed {
-					passed++
-					continue
-				}
-				extracted++
-				if err := probe.EnsureTextSubtitle(ctx, l.ff, path, st.Index, st.Codec, textPath); err != nil {
-					slog.Warn("subtitle extraction failed", "file", filepath.Base(path), "stream", st.Index, "err", err)
-					continue
-				}
-			}
+			texts[place[t.Dst]] = t.Dst
+		}
+	}
+	for i := range src.Streams {
+		st := &src.Streams[i]
+		textPath, ok := texts[i]
+		if !ok {
+			continue
 		}
 		// A sample is all language detection needs; a sidecar can be any size.
 		b, err := readHead(textPath, 64<<10)
