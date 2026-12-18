@@ -3,8 +3,8 @@ import { EQ_OFF, readEq, type EqSetting } from './eq'
 // How music is played on this browser: remembered here, not on the server (another
 // computer has other speakers and another connection).
 export type Quality = 'original' | 320 | 192 | 128 | 96
-/** 'on' is Normal (-14 LUFS, as it was before Loud came); 'loud' is -11 LUFS (stream.ts). */
-export type Levelling = 'off' | 'on' | 'loud'
+/** 'on' is Normal (-11 LUFS), 'quiet' -14 (stream.ts). A browser's stored 'loud' (a choice for a day) is Normal. */
+export type Levelling = 'off' | 'on' | 'quiet'
 export type VisualizerStyle = 'bars' | 'mirror' | 'wave' | 'ring' | 'milkdrop'
 
 export interface MusicPrefs {
@@ -47,7 +47,7 @@ function read(): MusicPrefs {
     if (!v || typeof v !== 'object') return defaults
     return {
       quality: QUALITIES.some((q) => q.id === v.quality) ? (v.quality as Quality) : defaults.quality,
-      levelling: v.levelling === 'off' || v.levelling === 'loud' ? v.levelling : 'on',
+      levelling: v.levelling === 'off' || v.levelling === 'quiet' ? v.levelling : 'on',
       gapless: v.gapless !== false,
       visualizer: VISUALIZERS.some((x) => x.id === v.visualizer) ? (v.visualizer as VisualizerStyle) : defaults.visualizer,
       eq: readEq(v.eq),

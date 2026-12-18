@@ -712,12 +712,14 @@ describe('how a song is sent and how loud', () => {
     library = [{ ...song('loud'), loudness: -8 }, song('plain')]
     player.playTracks(library, 0, { shuffle: false })
     const el = sounding()!
-    expect(el.volume).toBeCloseTo(Math.pow(10, -6 / 20), 3) // -8 LUFS to -14
+    expect(el.volume).toBeCloseTo(Math.pow(10, -3 / 20), 3) // -8 LUFS to -11
+    musicPrefs.set({ levelling: 'quiet' })
+    expect(el.volume).toBeCloseTo(Math.pow(10, -6 / 20), 3) // to -14
     musicPrefs.set({ levelling: 'off' })
     expect(el.volume).toBe(1)
     musicPrefs.set({ levelling: 'on' })
     player.setVolume(0.5)
-    expect(el.volume).toBeCloseTo(0.5 * Math.pow(10, -6 / 20), 3)
+    expect(el.volume).toBeCloseTo(0.5 * Math.pow(10, -3 / 20), 3)
   })
 })
 

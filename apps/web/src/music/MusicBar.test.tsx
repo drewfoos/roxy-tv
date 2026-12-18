@@ -513,12 +513,12 @@ describe('the player bar', () => {
     await act(async () => musicPrefs.set({ visualizer: 'bars' }))
     expect(facts()['In memory']).toContain('One song, 70 MB')
     held.mockRestore()
-    // Volume levelling: Off, Normal (as it was: 'on') and Loud, the one in use marked.
+    // Volume levelling: Off, Quiet and Normal ('on'), the one in use marked.
     const levelling = $$('[aria-label="Volume levelling"] [role="radio"]') as HTMLButtonElement[]
-    expect(levelling.map((b) => b.querySelector('b')!.textContent)).toEqual(['Off', 'Normal', 'Loud'])
-    expect(levelling.map((b) => b.getAttribute('aria-checked'))).toEqual(['false', 'true', 'false'])
-    await click(levelling[2])
-    expect(musicPrefs.get().levelling).toBe('loud')
+    expect(levelling.map((b) => b.querySelector('b')!.textContent)).toEqual(['Off', 'Quiet', 'Normal'])
+    expect(levelling.map((b) => b.getAttribute('aria-checked'))).toEqual(['false', 'false', 'true'])
+    await click(levelling[1])
+    expect(musicPrefs.get().levelling).toBe('quiet')
     await click(levelling[0])
     expect(musicPrefs.get().levelling).toBe('off')
     expect(facts()['Levelling']).toBe('Off')

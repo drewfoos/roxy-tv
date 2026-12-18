@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { MusicTrack } from '../api/music'
 import { startQueue } from './queue'
-import { chooseStream, inAlbumRun, levelGain, LOUD_LUFS, nativeMime, runsOn, TARGET_LUFS } from './stream'
+import { chooseStream, inAlbumRun, levelGain, nativeMime, QUIET_LUFS, runsOn, TARGET_LUFS } from './stream'
 
 const song = (over: Partial<MusicTrack> = {}): MusicTrack => ({ id: 's', title: 'S', artist: 'A', artistId: 'a', durationMs: 200000, container: 'mp3', codec: 'mp3', bitrate: 320000, lossless: false, size: 1, favorite: false, playCount: 0, addedAt: '', ...over })
 const flac = (over: Partial<MusicTrack> = {}) => song({ container: 'flac', codec: 'flac', lossless: true, bitrate: 2800000, bitDepth: 24, sampleRate: 96000, ...over })
@@ -48,15 +48,16 @@ describe('what is asked of the server', () => {
 
 describe('levelling', () => {
   it('brings a song to the common loudness', () => {
-    expect(levelGain(song({ loudness: -8 }), 'on', false)).toBe(TARGET_LUFS + 8) // a loud master comes down 6 dB
-    expect(levelGain(song({ loudness: -20, peak: -9 }), 'on', false)).toBe(6) // a quiet one goes up
+    expect(levelGain(song({ loudness: -8 }), 'on', false)).toBe(TARGET_LUFS + 8) // a loud master comes down 3 dB
+    expect(levelGain(song({ loudness: -17, peak: -9 }), 'on', false)).toBe(6) // a quiet one goes up
     expect(levelGain(song({ loudness: -8 }), 'off', false)).toBe(0)
     expect(levelGain(song(), 'on', false)).toBe(0) // not measured, not tagged: left alone
-    // Loud (-11 LUFS, Spotify's Loud): a loud master comes down 3 dB, not 6; a quiet one still
-    // never into clipping (Drew 2026-12-17: "a little quiet compared to other apps").
-    expect(levelGain(song({ loudness: -8 }), 'loud', false)).toBe(LOUD_LUFS + 8)
-    expect(levelGain(song({ loudness: -8 }), 'loud', false) - levelGain(song({ loudness: -8 }), 'on', false)).toBe(3)
-    expect(levelGain(song({ loudness: -20, peak: -2 }), 'loud', false)).toBe(2)
+    // Normal is -11 (Drew 2026-12-17: it "sounds more similar to YT Music"); Quiet is -14, 3 dB
+    // below, and a quiet song is never turned up into clipping on either.
+    expect(TARGET_LUFS).toBe(-11)
+    expect(levelGain(song({ loudness: -8 }), 'quiet', false)).toBe(QUIET_LUFS + 8)
+    expect(levelGain(song({ loudness: -8 }), 'on', false) - levelGain(song({ loudness: -8 }), 'quiet', false)).toBe(3)
+    expect(levelGain(song({ loudness: -20, peak: -2 }), 'quiet', false)).toBe(2)
   })
 
   it('never turns a song up into clipping, nor by more than a limit either way', () => {
@@ -68,14 +69,14 @@ describe('levelling', () => {
   })
 
   it("uses the album's loudness among the album's songs", () => {
-    const quiet = song({ loudness: -22, albumLoudness: -10 })
-    expect(levelGain(quiet, 'on', true)).toBe(-4) // as the album: the quiet song stays quiet
+    const quiet = song({ loudness: -19, albumLoudness: -10 })
+    expect(levelGain(quiet, 'on', true)).toBe(-1) // as the album: the quiet song stays quiet
     expect(levelGain(quiet, 'on', false)).toBe(8) // by itself: brought up
-    expect(levelGain(song({ loudness: -9 }), 'on', true)).toBe(-5) // album not measured yet: the song's own
+    expect(levelGain(song({ loudness: -9 }), 'on', true)).toBe(-2) // album not measured yet: the song's own
   })
 
   it("turns every song of an album by the same amount: the room to turn up is the album's, not each song's", () => {
-    // A quiet album (-20 LUFS): 6 dB up would bring it to the common loudness. Its
+    // A quiet album (-20 LUFS): 9 dB up would bring it to the common loudness. Its
     // loudest song peaks at -3 dBTP, so the album can go up 3 dB, all of it.
     const loudSong = song({ loudness: -17, peak: -3, albumLoudness: -20, albumPeak: -3 })
     const softSong = song({ loudness: -27, peak: -14, albumLoudness: -20, albumPeak: -3 })
@@ -85,15 +86,15 @@ describe('levelling', () => {
     expect(levelGain(softSong, 'on', false)).toBe(9)
     expect(levelGain(loudSong, 'on', false)).toBe(3)
     // An album whose peak is not known yet: the song's own is the best there is.
-    expect(levelGain(song({ loudness: -27, peak: -14, albumLoudness: -20 }), 'on', true)).toBe(6)
+    expect(levelGain(song({ loudness: -27, peak: -6, albumLoudness: -20 }), 'on', true)).toBe(6)
     // An album that is to come down is not held by any peak.
-    expect(levelGain(song({ loudness: -6, peak: 0.2, albumLoudness: -8, albumPeak: 0.8 }), 'on', true)).toBe(-6)
+    expect(levelGain(song({ loudness: -6, peak: 0.2, albumLoudness: -8, albumPeak: 0.8 }), 'on', true)).toBe(-3)
   })
 
   it('falls back on the ReplayGain tag', () => {
-    expect(levelGain(song({ gainTrack: -7 }), 'on', false)).toBe(-3) // -18 - (-7) = -11 LUFS
-    expect(levelGain(song({ gainTrack: -7, gainAlbum: -5 }), 'on', true)).toBe(-1)
-    expect(levelGain(song({ gainTrack: -7, loudness: -14 }), 'on', false)).toBe(0) // the measurement wins
+    expect(levelGain(song({ gainTrack: -10 }), 'on', false)).toBe(-3) // -18 - (-10) = -8 LUFS
+    expect(levelGain(song({ gainTrack: -10, gainAlbum: -8 }), 'on', true)).toBe(-1)
+    expect(levelGain(song({ gainTrack: -10, loudness: -11 }), 'on', false)).toBe(0) // the measurement wins
   })
 })
 
