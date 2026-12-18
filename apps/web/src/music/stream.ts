@@ -71,14 +71,15 @@ export function chooseStream(t: MusicTrack, quality: Quality, can: CanPlay = bro
   return { url: music.streamUrl(t.id, { format: codec, bitrate: kbps }), converted: { codec, kbps } }
 }
 
-/** The loudness songs are brought to (LUFS): what the streaming services use. */
-export const TARGET_LUFS = -14
 /**
- * The loudness of "Loud" (LUFS): Spotify's own Loud. Songs are mastered far louder (this
- * library's median was -8.2 LUFS: levelled to -14 nearly every song came down about 6 dB,
- * and Roxy sounded quiet beside a player that does not level). 3 dB louder, still even.
+ * The loudness songs are brought to (LUFS): Normal. Drew 2026-12-17, after trying both:
+ * -11 "sounds more similar to YT Music"; -14 (Spotify's and YouTube's stated figure) was
+ * quiet beside other apps, the library being mastered at a median -8.2 LUFS (nearly every
+ * song came down ~6 dB). -14 is the choice "Quiet".
  */
-export const LOUD_LUFS = -11
+export const TARGET_LUFS = -11
+/** The loudness of "Quiet" (LUFS): what Normal was before, 3 dB below it. */
+export const QUIET_LUFS = -14
 /** The most a quiet song is turned up, and a loud one down (dB). */
 const MAX_BOOST = 9
 const MAX_CUT = -18
@@ -126,7 +127,7 @@ export function levelGain(t: MusicTrack, mode: Levelling, amongItsAlbum: boolean
   else if (amongItsAlbum && t.gainAlbum != null) loudness = -18 - t.gainAlbum
   else if (t.gainTrack != null) loudness = -18 - t.gainTrack
   if (loudness == null || loudness <= -70) return 0
-  let gain = (mode === 'loud' ? LOUD_LUFS : TARGET_LUFS) - loudness
+  let gain = (mode === 'quiet' ? QUIET_LUFS : TARGET_LUFS) - loudness
   if (peak != null && gain > -peak) gain = -peak
   return Math.round(Math.max(MAX_CUT, Math.min(MAX_BOOST, gain)) * 10) / 10
 }
