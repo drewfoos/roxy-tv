@@ -372,6 +372,8 @@ export const api = {
   playState: (itemId: string, state: 'playing' | 'paused' | 'stopped') => request<void>('POST', '/v1/me/playing', { itemId, state }, true, true),
   setPlayed: (itemId: string, on: boolean) => (on ? post<{ userData: UserData }>(`/v1/me/played/${itemId}`) : del<{ userData: UserData }>(`/v1/me/played/${itemId}`)),
   setFavorite: (itemId: string, on: boolean) => (on ? post<{ userData: UserData }>(`/v1/me/favorite/${itemId}`) : del<{ userData: UserData }>(`/v1/me/favorite/${itemId}`)),
+  /** "Remove from Continue Watching": the episode's show (or the film) stays off it until something of it is played again. */
+  removeFromContinue: (itemId: string) => del<void>(`/v1/me/continue/${itemId}`),
 
   // ---- media ----
   mediaToken: (sourceId: string) => get<MediaTokenResponse>(`/v1/sources/${sourceId}/token`),

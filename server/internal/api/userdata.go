@@ -333,6 +333,42 @@ func (s *Server) played(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// DELETE /v1/me/continue/{itemId} -> 204: "Remove from Continue Watching". An episode or a
+// season stands for its show, a show or a film for itself. It stays off the caller's
+// profile's Continue Watching until something of it is played again
+// (store.HideFromContinue). Anything else is refused (400).
+func (s *Server) removeFromContinue(w http.ResponseWriter, r *http.Request) {
+	p := userFrom(w, r)
+	if p == nil {
+		return
+	}
+	ctx := r.Context()
+	it, err := s.store.GetItemOrMoved(ctx, chi.URLParam(r, "itemId"))
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	for it != nil && (it.Type == model.TypeEpisode || it.Type == model.TypeSeason) && it.ParentID != nil {
+		if it, err = s.store.GetItem(ctx, *it.ParentID); err != nil {
+			serverError(w, r, err)
+			return
+		}
+	}
+	if it == nil {
+		writeError(w, 404, "item not found")
+		return
+	}
+	if it.Type != model.TypeSeries && it.Type != model.TypeMovie {
+		writeError(w, 400, "a show, an episode or a film")
+		return
+	}
+	if err := s.store.HideFromContinue(ctx, p.ScopeID, it.GUID); err != nil {
+		serverError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // POST|DELETE /v1/me/favorite/{itemId}
 func (s *Server) favorite(w http.ResponseWriter, r *http.Request) {
 	s.setFlag(w, r, func(ctx context.Context, userID string, it *model.Item, on bool) error {

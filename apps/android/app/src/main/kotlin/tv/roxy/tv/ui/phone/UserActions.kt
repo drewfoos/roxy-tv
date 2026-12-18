@@ -38,6 +38,12 @@ suspend fun RoxyApp.setWatchlist(itemId: String, on: Boolean): Result<Unit> =
         .onSuccess { items.userDataChanged() }
         .onFailure { Timber.w(it, "watchlist failed") }
 
+/** Take a Continue Watching card's show (or film) off it until it is played again, then refresh everywhere. */
+suspend fun RoxyApp.removeFromContinue(itemId: String): Result<Unit> =
+    runCatching { api.removeFromContinue(itemId) }
+        .onSuccess { items.userDataChanged() }
+        .onFailure { Timber.w(it, "remove from Continue Watching failed") }
+
 /** Runs [action] each time watched state or the Watchlist changes after this screen appeared. */
 @Composable
 fun OnUserDataChanged(action: () -> Unit) {

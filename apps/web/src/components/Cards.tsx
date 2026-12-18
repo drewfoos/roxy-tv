@@ -6,7 +6,7 @@ import { tmdbSized, tmdbWidth } from '../api/tmdbSizes'
 import { useDrawnWidth } from '../hooks/useDrawnWidth'
 import { audioBadge, episodeCode, episodeNumber, isEpisode, isMovie, isSeries, minutesLabel, progressFraction, ratingCountLabel, runtimeLabel, starScore, timeLeftLabel, yearOf } from '../api/items'
 import type { Item } from '../api/types'
-import { IconBookmark, IconBookmarkOutline, IconCalendar, IconCheckCircle, IconChevronLeft, IconChevronRight, IconMore, IconPlay, IconReplay, WitchHat } from './Icons'
+import { IconBookmark, IconBookmarkOutline, IconCalendar, IconCheckCircle, IconChevronLeft, IconChevronRight, IconClose, IconMore, IconPlay, IconReplay, WitchHat } from './Icons'
 
 /** Where a card goes: a show to its page, a film to its page, an episode straight to the player. */
 export function itemPath(it: Item): string {
@@ -208,7 +208,7 @@ export function PosterTile({ item, width = 200 }: { item: Item; width?: number }
  * they sit at the still's right, in a list of two, and the mouse lifts the card onto a
  * dark ground with "Continue E2" under the title instead (.ctile in the stylesheet).
  */
-export function ContinueTile({ item, width = 420 }: { item: Item; width?: number }) {
+export function ContinueTile({ item, width = 420, onRemove }: { item: Item; width?: number; onRemove?: () => void }) {
   const movie = isMovie(item)
   const [box, w] = useDrawnWidth<HTMLAnchorElement>(width)
   const url = stillOf(item, w)
@@ -239,9 +239,9 @@ export function ContinueTile({ item, width = 420 }: { item: Item; width?: number
         <IconPlay size={24} /> <span>{playCta(item, shown)}</span>
       </Link>
       <span className="ctile__menu">
-        <CardMenu item={item} played={played} onPlayedChange={setPlayed} onOpenChange={setMenuOpen} />
+        <CardMenu item={item} played={played} onPlayedChange={setPlayed} onOpenChange={setMenuOpen} onRemoveFromContinue={onRemove} />
       </span>
-      {(hover.on || menuOpen) && <EpisodeHover item={item} shown={shown} played={played} onPlayedChange={setPlayed} onMenuOpenChange={setMenuOpen} />}
+      {(hover.on || menuOpen) && <EpisodeHover item={item} shown={shown} played={played} onPlayedChange={setPlayed} onMenuOpenChange={setMenuOpen} onRemoveFromContinue={onRemove} />}
     </div>
   )
 }
@@ -311,7 +311,7 @@ export function playCta(item: Item, shown: Item): string {
  * show, "E2 — Title", the air date, the synopsis, then "Continue E2" and the three-dot
  * menu. `shown` is the item as the card draws it (its own copy of watched).
  */
-function EpisodeHover({ item, shown, played, onPlayedChange, onMenuOpenChange }: { item: Item; shown: Item; played: boolean; onPlayedChange: (v: boolean) => void; onMenuOpenChange: (open: boolean) => void }) {
+function EpisodeHover({ item, shown, played, onPlayedChange, onMenuOpenChange, onRemoveFromContinue }: { item: Item; shown: Item; played: boolean; onPlayedChange: (v: boolean) => void; onMenuOpenChange: (open: boolean) => void; onRemoveFromContinue?: () => void }) {
   const movie = isMovie(item)
   const name = movie ? item.title : (item.seriesTitle ?? item.title)
   const epNo = movie ? null : episodeNumber(item)
@@ -334,7 +334,7 @@ function EpisodeHover({ item, shown, played, onPlayedChange, onMenuOpenChange }:
         <Link to={itemPath(item)} className="card__hover-cta">
           <IconPlay size={22} /> {cta}
         </Link>
-        <CardMenu item={item} played={played} onPlayedChange={onPlayedChange} onOpenChange={onMenuOpenChange} />
+        <CardMenu item={item} played={played} onPlayedChange={onPlayedChange} onOpenChange={onMenuOpenChange} onRemoveFromContinue={onRemoveFromContinue} />
       </div>
     </div>
   )
@@ -400,10 +400,12 @@ export function useWatchedState(item: Item): [boolean, (v: boolean) => void] {
 /**
  * The three-dot menu: Watch now, Watchlist, Mark as watched. A card that draws the
  * watched state passes `played` and `onPlayedChange` so it redraws with the menu.
+ * Continue Watching's cards pass `onRemoveFromContinue`, which adds "Remove from
+ * Continue Watching" (the page takes the card away and tells the server).
  * The menu floats over the page (a portal): inside a row it would be cut off by the
  * row's sideways scroll, and it used to turn the row into a vertical scroller instead.
  */
-export function CardMenu({ item, played, onPlayedChange, onOpenChange }: { item: Item; played?: boolean; onPlayedChange?: (played: boolean) => void; onOpenChange?: (open: boolean) => void }) {
+export function CardMenu({ item, played, onPlayedChange, onOpenChange, onRemoveFromContinue }: { item: Item; played?: boolean; onPlayedChange?: (played: boolean) => void; onOpenChange?: (open: boolean) => void; onRemoveFromContinue?: () => void }) {
   const [open, setOpenState] = useState(false)
   const [pos, setPos] = useState<{ top?: number; bottom?: number; right: number } | null>(null)
   const btn = useRef<HTMLButtonElement>(null)
@@ -496,6 +498,11 @@ export function CardMenu({ item, played, onPlayedChange, onOpenChange }: { item:
           {(isEpisode(item) || isMovie(item)) && (
             <button onClick={toggleWatched}>
               <IconCheckCircle size={20} /> {watched ? 'Mark as unwatched' : 'Mark as watched'}
+            </button>
+          )}
+          {onRemoveFromContinue && (
+            <button onClick={onRemoveFromContinue}>
+              <IconClose size={20} /> Remove from Continue Watching
             </button>
           )}
         </div>,

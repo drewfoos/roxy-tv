@@ -17,6 +17,10 @@ import (
 // taken as not coming and skipped, as before.
 const missingMayStillCome = 14 * 24 * time.Hour
 
+// continueMaxAge is how long a show (or a film left part-way) stays in Continue Watching
+// with nothing played: a year, as Jellyfin's web client keeps Next Up.
+const continueMaxAge = 365 * 24 * time.Hour
+
 // continueChunk is how many shows' "what comes next" is worked out in one go. A variable
 // so that a test can show the answer does not depend on it.
 var continueChunk = 40
@@ -43,6 +47,8 @@ func (s *Store) ContinueItems(ctx context.Context, scopeID string, limit int) ([
 	}
 	var entries []entry
 	seriesAt := map[string]string{} // series id -> latest activity already represented
+	// Nothing played for longer than continueMaxAge is offered (see continueMaxAge).
+	cutoff := time.Now().Add(-continueMaxAge).UTC().Format(TimeFormat)
 
 	// 1. Half-watched items (one episode per series), with when they were played.
 	resume, err := s.ResumeItems(ctx, scopeID, limit)
@@ -74,6 +80,9 @@ func (s *Store) ContinueItems(ctx context.Context, scopeID string, limit int) ([
 
 		for _, it := range resume {
 			p := when[it.ID]
+			if p.at < cutoff {
+				continue // left long ago: a finish since would be newer still, and is kept
+			}
 			entries = append(entries, entry{it, p.at, p.series})
 			if p.series != "" {
 				seriesAt[p.series] = p.at
@@ -84,7 +93,9 @@ func (s *Store) ContinueItems(ctx context.Context, scopeID string, limit int) ([
 	// 2. The latest finished episode of each series, picked per series in the query: a
 	// limit over all finished episodes first let one long show (a 300-episode series
 	// marked watched) fill the window and hide every other show's next episode. Episodes
-	// finished at the same moment (one "mark all") give the last in order.
+	// finished at the same moment (one "mark all") give the last in order. A show whose
+	// latest finish is older than the cutoff, or than the moment the profile took it off
+	// Continue Watching (HideFromContinue), is left out.
 
 	type finished struct {
 		series, item string
@@ -111,7 +122,10 @@ func (s *Store) ContinueItems(ctx context.Context, scopeID string, limit int) ([
 			JOIN items i ON i.guid = u.item_guid AND i.type = 'episode'
 			JOIN items se ON se.id = i.parent_id
 			WHERE u.scope_id = ? AND u.played = 1 AND u.last_played_at IS NOT NULL AND u.last_played_at <> ''
-		) WHERE rn = 1 ORDER BY at DESC LIMIT 300`, scopeID); err != nil {
+		) WHERE rn = 1 AND at >= ?
+		  AND NOT EXISTS (SELECT 1 FROM items sr JOIN user_item_data h ON h.item_guid = sr.guid AND h.scope_id = ?
+			WHERE sr.id = series AND h.continue_hidden_at >= at)
+		ORDER BY at DESC LIMIT 300`, scopeID, cutoff, scopeID); err != nil {
 		return nil, err
 	}
 

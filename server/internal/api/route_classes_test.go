@@ -205,6 +205,7 @@ POST   /v1/link/{code}/approve                 user
 GET    /v1/link/{code}/qr.png                  public
 GET    /v1/link/{code}/wait                    public
 GET    /v1/link/{code}                         user
+DELETE /v1/me/continue/{itemId}                user
 DELETE /v1/me/favorite/{itemId}                user
 POST   /v1/me/favorite/{itemId}                user
 GET    /v1/me/history                          user

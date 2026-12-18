@@ -71,6 +71,23 @@ async function resolveHeroes(rows: HomeRow[]): Promise<HeroPick[]> {
 export function Home() {
   const { data, error, loading, reload } = useAsync('home', () => api.home())
   const [heroes, setHeroes] = useState<HeroPick[]>([])
+  // Cards taken off Continue Watching here: gone at once, until Home has been read again
+  // (or the server refused, and the card comes back).
+  const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set())
+  const removeFromContinue = (it: Item) => {
+    setRemoved((r) => new Set(r).add(it.id))
+    api
+      .removeFromContinue(it.id)
+      .then(() => reload())
+      .catch(() => {})
+      .finally(() =>
+        setRemoved((r) => {
+          const left = new Set(r)
+          left.delete(it.id)
+          return left
+        }),
+      )
+  }
 
   const picksKey = data ? heroPicksKey(data.rows) : null
   const rowsRef = useRef<HomeRow[]>([])
@@ -92,7 +109,9 @@ export function Home() {
   const recent = [...(rows.find((r) => r.key === 'series')?.items ?? []), ...(rows.find((r) => r.key === 'recentMovies')?.items ?? [])]
     .sort((a, b) => (b.dateCreated ?? '').localeCompare(a.dateCreated ?? ''))
     .slice(0, 20)
-  const cont = rows.find((r) => r.key === 'continue')
+  const contRow = rows.find((r) => r.key === 'continue')
+  const contItems = contRow?.items.filter((it) => !removed.has(it.id)) ?? []
+  const cont = contItems.length ? contRow : undefined
   const series = rows.find((r) => r.key === 'series')
   const movies = rows.find((r) => r.key === 'movies')
 
@@ -121,8 +140,8 @@ export function Home() {
           )}
           {cont && (
             <Row title="Continue Watching" thumbs more={<Link className="link" to="/lists?tab=history">View history <IconChevronRight size={20} /></Link>}>
-              {cont.items.map((it) => (
-                <ContinueTile key={it.id} item={it} width={420} />
+              {contItems.map((it) => (
+                <ContinueTile key={it.id} item={it} width={420} onRemove={() => removeFromContinue(it)} />
               ))}
             </Row>
           )}

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.outlined.BookmarkAdd
@@ -39,6 +40,7 @@ import tv.roxy.tv.RoxyApp
 import tv.roxy.tv.api.Item
 import tv.roxy.tv.data.downloads.formatBytes
 import tv.roxy.tv.ui.phone.markWatched
+import tv.roxy.tv.ui.phone.removeFromContinue
 import tv.roxy.tv.ui.phone.setWatchlist
 import tv.roxy.tv.ui.theme.RoxyColors
 import tv.roxy.tv.ui.components.tryFocus
@@ -47,9 +49,10 @@ import tv.roxy.tv.ui.components.retryEachFrame
 /**
  * Hold OK on an episode or film (Home's rows, a title page): Play from start, Go to show /
  * movie ([onGoTo], where the card is not already that page), Mark as watched / unwatched,
- * the whole [season] too on a show's page, and File info (codec, resolution, tracks, size),
- * since episodes come from different releases. Marking goes through markWatched, so the
- * page and every list reload, as on the phone.
+ * the whole [season] too on a show's page, Remove from Continue Watching (a card of that
+ * row: [inContinue]), and File info (codec, resolution, tracks, size), since episodes come
+ * from different releases. Marking goes through markWatched, so the page and every list
+ * reload, as on the phone.
  */
 @Composable
 fun TvItemMenu(
@@ -58,6 +61,7 @@ fun TvItemMenu(
     season: Item? = null,
     onPlayFromStart: (() -> Unit)? = null,
     onGoTo: (() -> Unit)? = null,
+    inContinue: Boolean = false,
 ) {
     val app = RoxyApp.get(LocalContext.current)
     var info by remember { mutableStateOf(false) }
@@ -94,6 +98,10 @@ fun TvItemMenu(
                         TvListRow(label = "Mark $name as watched", icon = Icons.Outlined.Check, selected = true, onClick = { mark(season.id, true) }, modifier = mod())
                         TvListRow(label = "Mark $name as unwatched", icon = Icons.Filled.Replay, selected = true, onClick = { mark(season.id, false) }, modifier = mod())
                     }
+                    if (inContinue) TvListRow(
+                        label = "Remove from Continue Watching", icon = Icons.Filled.Close, selected = true,
+                        onClick = { then { app.scope.launch { app.removeFromContinue(item.id) } } }, modifier = mod(),
+                    )
                     TvListRow(label = "File info", icon = Icons.Outlined.Info, selected = true, onClick = { info = true }, modifier = mod())
                     LaunchedEffect(Unit) { retryEachFrame("item menu: first option") { first.tryFocus() } }
                 }

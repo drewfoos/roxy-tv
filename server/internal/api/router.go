@@ -275,6 +275,7 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 			r.Delete("/me/played/{itemId}", s.played)
 			r.Post("/me/favorite/{itemId}", s.favorite)
 			r.Delete("/me/favorite/{itemId}", s.favorite)
+			r.Delete("/me/continue/{itemId}", s.removeFromContinue)
 			r.Get("/me/profiles", s.listProfiles)
 			r.Post("/me/profiles", s.createProfile)
 			r.Patch("/me/profiles/{id}", s.updateProfile)
