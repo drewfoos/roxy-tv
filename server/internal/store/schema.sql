@@ -645,7 +645,7 @@ CREATE TABLE "user_item_data" (
     is_favorite           INTEGER NOT NULL DEFAULT 0,
     last_played_at        TEXT,
     audio_stream_index    INTEGER,
-    subtitle_stream_index INTEGER, marked_at TEXT,
+    subtitle_stream_index INTEGER, marked_at TEXT, audio_stream_key TEXT, subtitle_stream_key TEXT,
     PRIMARY KEY (scope_id, item_guid)
 );
 CREATE INDEX user_item_data_guid ON user_item_data(item_guid);
