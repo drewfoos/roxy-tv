@@ -513,7 +513,16 @@ func (s *Store) SettleDepartures(ctx context.Context) (int, error) {
 		return 0, err
 	}
 
-	carried := 0
+	// Each departure's match is found first and carried after: a file that is the match of
+	// two that left (several of one size, copies of one file, placeholders) is the match of
+	// neither. Matches were made departure by departure, so every one of them took the same
+	// arrival, and their watch histories were merged into one item (of another show, as it
+	// happened).
+	type wanted struct {
+		d     departure
+		match arrival
+	}
+	var wants []wanted
 	for _, d := range deps {
 		if s.stillLeaving(ctx, d) {
 			continue
@@ -588,15 +597,34 @@ func (s *Store) SettleDepartures(ctx context.Context) (int, error) {
 		if match == nil {
 			continue
 		}
-		ok, err := s.CarryChain(ctx, d.chain, match.itemID)
+		wants = append(wants, wanted{d, *match})
+	}
+	// Who wants each arrival: the items that left (two files of one item, two versions of
+	// a film, are one claim).
+	claims := map[string]map[string]bool{}
+	for _, w := range wants {
+		if claims[w.match.itemID] == nil {
+			claims[w.match.itemID] = map[string]bool{}
+		}
+		claims[w.match.itemID][w.d.chain[0].GUID] = true
+	}
+	carried := 0
+	for _, w := range wants {
+		if n := len(claims[w.match.itemID]); n > 1 {
+			// Left waiting: a later arrival, or the provider's ids (SettleByProvider), may
+			// tell them apart; a departure is kept for 30 days.
+			slog.Info("moved: one file is the match of several that left; nothing carried", "old", w.d.path, "new", w.match.path, "claims", n)
+			continue
+		}
+		ok, err := s.CarryChain(ctx, w.d.chain, w.match.itemID)
 		if err != nil {
 			return carried, err
 		}
 		if ok {
 			carried++
-			slog.Info("moved: file found again", "old", d.path, "new", match.path)
+			slog.Info("moved: file found again", "old", w.d.path, "new", w.match.path)
 		}
-		s.dropDeparture(ctx, d.id)
+		s.dropDeparture(ctx, w.d.id)
 	}
 	return carried, nil
 }
