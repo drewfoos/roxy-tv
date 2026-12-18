@@ -965,7 +965,7 @@ describe('the player bar', () => {
       await act(async () => player.next())
       await settle()
       expect(paths()).toEqual([wavePath(waveBars(null)), wavePath(waveBars(null))])
-      expect(toast.text()).not.toContain('shape')
+      expect(toast.text() ?? '').not.toContain('shape') // none said at all, or nothing about it
     } finally {
       waveLevels = [0, 255, 128, 64]
     }
