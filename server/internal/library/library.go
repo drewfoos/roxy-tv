@@ -192,6 +192,10 @@ func (l *Library) EnsureLibraries(ctx context.Context, roots []string) error {
 	if err != nil {
 		return err
 	}
+	configured := map[string]bool{}
+	for _, root := range roots {
+		configured[root] = true
+	}
 	for _, root := range roots {
 		if removed[root] {
 			continue // the admin removed it in the app; ROXY_MEDIA_ROOTS doesn't bring it back
@@ -201,6 +205,21 @@ func (l *Library) EnsureLibraries(ctx context.Context, roots []string) error {
 			return err
 		}
 		if existing != nil {
+			continue
+		}
+		// The directory a library was scanned at, at another path now (the drive mounted
+		// elsewhere, ROXY_MEDIA_ROOTS changed with it): that library, moved. A library was
+		// made anew for it, every title twice and the new ones without history, until the
+		// old one was removed by hand.
+		moved, err := l.movedHere(ctx, root, configured)
+		if err != nil {
+			return err
+		}
+		if moved != nil {
+			if err := l.store.MoveLibraryRoot(ctx, moved.ID, root); err != nil {
+				return err
+			}
+			slog.Warn("library folder moved: the directory at the new path is the one this library was scanned at; its files' watch history follows them at the next scan", "library", moved.Name, "old", moved.Root, "new", root)
 			continue
 		}
 		name := filepath.Base(root)
@@ -215,6 +234,43 @@ func (l *Library) EnsureLibraries(ctx context.Context, roots []string) error {
 		slog.Info("created library", "name", name, "kind", kind, "root", root)
 	}
 	return nil
+}
+
+// movedHere is the library whose recorded folder is the directory now at root, when that
+// directory is not at the library's own path any more: its folder was moved. Nothing is
+// guessed: the identity must be known (device, inode and creation time), one library
+// only must have it, the old path must no longer lead to it, and must not be configured
+// still (as a library of its own it would be made again).
+func (l *Library) movedHere(ctx context.Context, root string, configured map[string]bool) (*model.Library, error) {
+	id, err := rootIdentity(root)
+	if err != nil || id == "" {
+		return nil, nil
+	}
+	libs, err := l.store.ListLibraries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var match *model.Library
+	for i := range libs {
+		stored, err := l.store.LibraryRootIdentity(ctx, libs[i].ID)
+		if err != nil {
+			return nil, err
+		}
+		if stored != id {
+			continue
+		}
+		if match != nil {
+			return nil, nil // two libraries say it is theirs
+		}
+		match = &libs[i]
+	}
+	if match == nil || configured[match.Root] {
+		return nil, nil
+	}
+	if now, err := rootIdentity(match.Root); err == nil && now == id {
+		return nil, nil // still at its own path as well (one directory mounted twice)
+	}
+	return match, nil
 }
 
 // ScanAll scans every library, one full scan at a time. With force, every file of every

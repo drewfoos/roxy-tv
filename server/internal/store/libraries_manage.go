@@ -80,6 +80,14 @@ func (s *Store) SetLibraryRootIdentity(ctx context.Context, id int64, v string) 
 	return err
 }
 
+// MoveLibraryRoot gives a library another folder: the directory it was scanned at, now at
+// another path (library.EnsureLibraries). Its records keep their paths until its next
+// scan finds the files at the new one, and their watch history follows them there.
+func (s *Store) MoveLibraryRoot(ctx context.Context, id int64, root string) error {
+	_, err := execSQL(ctx, s.db, `UPDATE libraries SET root = ? WHERE id = ?`, root, id)
+	return err
+}
+
 // DeleteLibrary forgets a library and everything Roxy knew about its titles (the rows
 // cascade). Files on disk are not touched; watch state is keyed by GUID and comes back
 // if the folder is added again.
