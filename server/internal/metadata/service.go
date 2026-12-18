@@ -3,6 +3,7 @@ package metadata
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"github.com/roxy-media/roxy/server/internal/safefs"
 	"image"
@@ -16,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -488,7 +490,7 @@ func (s *Service) process(ctx context.Context, j job) error {
 		s.fillFromFanart(ctx, it, merged)
 		for _, typ := range model.ImageTypes {
 			if u := merged.Images[typ]; u != "" {
-				s.fetchImage(ctx, it.ID, typ, u)
+				s.fetchImageFrom(ctx, it.ID, typ, merged.imageChoices(typ))
 			}
 		}
 		slog.Info("metadata: matched", "item", it.Title, "type", it.Type, "provider", primary.Provider, "title", merged.Title, "year", merged.Year, "ids", merged.ProviderIDs)
@@ -653,6 +655,7 @@ func merge(a, b *Result) *Result {
 	out := *a
 	out.ProviderIDs = map[string]string{}
 	out.Images = map[string]string{}
+	out.Fallbacks = nil
 	for k, v := range b.ProviderIDs {
 		out.ProviderIDs[k] = v
 	}
@@ -670,6 +673,21 @@ func merge(a, b *Result) *Result {
 	// came from, and keep the banner only when there is nothing else.
 	if v := tmdbBackdrop(a, b); v != "" {
 		out.Images["backdrop"] = v
+	}
+	// Behind each choice, the rest of its own side's, then the other side's: what is
+	// tried when it is gone, and (a poster) when it is too small (PosterFloor). An
+	// anime's AniList cover, about 460 px wide, has TMDB's posters behind it.
+	for k, chosen := range out.Images {
+		first, second := a, b
+		if a.Images[k] != chosen {
+			first, second = b, a
+		}
+		out.setImage(k, append(append([]string{chosen}, first.imageChoices(k)...), second.imageChoices(k)...)...)
+	}
+	// The banner strip is no stand-in for TMDB's backdrop (and one kept would make
+	// bannerBackdrop look the title up again and again).
+	if fb := out.Fallbacks["backdrop"]; len(fb) > 0 {
+		out.Fallbacks["backdrop"] = slices.DeleteFunc(slices.Clone(fb), func(u string) bool { return strings.Contains(u, anilistBanner) })
 	}
 	if out.Overview == "" {
 		out.Overview = b.Overview
@@ -1726,7 +1744,14 @@ func (s *Service) fillStills(ctx context.Context, it *model.Item) {
 // thumb) as JPEG, logos as PNG so their transparency survives. Already-cached files from
 // the same URL in the same format are kept.
 func (s *Service) fetchImage(ctx context.Context, itemID, typ, srcURL string) {
-	s.fetchImageOpt(ctx, itemID, typ, srcURL, false)
+	s.fetchImages(ctx, itemID, typ, []string{srcURL}, false)
+}
+
+// fetchImageFrom is fetchImage with the pictures to fall back on after the first (a
+// Result's Fallbacks): the next is tried when one is gone from its provider (404, 403,
+// 410), and for a poster narrower than PosterFloor, until one is not.
+func (s *Service) fetchImageFrom(ctx context.Context, itemID, typ string, srcs []string) {
+	s.fetchImages(ctx, itemID, typ, srcs, false)
 }
 
 // SetImage stores art the admin chose (any https URL) and locks it, so refreshes keep it.
@@ -1742,8 +1767,26 @@ func (s *Service) SetImage(ctx context.Context, itemID, typ, srcURL string) erro
 	return nil
 }
 
+// PosterFloor is the narrowest poster a title keeps while its providers have another:
+// the next one is tried, and the widest taken when none reaches it. Measured on this
+// library's titles (2026-12-18): AniList's covers, every anime's poster, were 225 to 460
+// px wide (438 on average, 77 titles, each also known to TMDB); TMDB's posters 1806 on
+// average and up to 2000. A phone shows a poster across its whole screen (1080 to 1440
+// px), where one under about 700 px is stretched to mush (as TMDB's 780 px rendition was
+// before originals were taken).
+const PosterFloor = 700
+
 // maxLocalArt is the most a picture beside the media may hold.
 const maxLocalArt = 20 << 20
+
+// maxRemoteArt is the most a picture from a provider may hold: TMDB's largest originals
+// are a few megabytes. A larger one is refused, not cut at the limit and kept (its header
+// still read as a picture's).
+const maxRemoteArt = 20 << 20
+
+// errImageGone: the provider says the picture is not there (404, 403, 410). Providers do
+// send addresses of pictures they no longer serve; the next one is tried.
+var errImageGone = errors.New("the picture is not there")
 
 // readImageSource fetches an image's bytes: over HTTP, or from disk for "file://<path>"
 // sources (artwork next to the media: poster.jpg, fanart.jpg, episode thumbs). A local
@@ -1778,15 +1821,41 @@ func (s *Service) readImageSource(ctx context.Context, srcURL string) ([]byte, e
 		return nil, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound, http.StatusForbidden, http.StatusGone:
+		return nil, fmt.Errorf("%w (status %d)", errImageGone, resp.StatusCode)
+	default:
 		return nil, fmt.Errorf("status %d", resp.StatusCode)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, 20<<20))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxRemoteArt+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxRemoteArt {
+		return nil, fmt.Errorf("larger than %d MB", maxRemoteArt>>20)
+	}
+	return data, nil
 }
 
 // fetchImageOpt downloads one image into the cache. A locked image (admin's choice) is
 // kept unless force is set, which is how the admin replaces it.
 func (s *Service) fetchImageOpt(ctx context.Context, itemID, typ, srcURL string, force bool) {
+	s.fetchImages(ctx, itemID, typ, []string{srcURL}, force)
+}
+
+// fetchImages downloads the first picture of srcs that can be had (see fetchImageFrom)
+// into the cache. A locked image (admin's choice) is kept unless force is set.
+func (s *Service) fetchImages(ctx context.Context, itemID, typ string, srcs []string, force bool) {
+	var list []string
+	for _, u := range srcs {
+		if u != "" && !slices.Contains(list, u) {
+			list = append(list, u)
+		}
+	}
+	if len(list) == 0 {
+		return
+	}
 	dir := filepath.Join(s.cfg.ImagesDir(), itemID)
 	ext := ".jpg"
 	if typ == "logo" {
@@ -1797,7 +1866,11 @@ func (s *Service) fetchImageOpt(ctx context.Context, itemID, typ, srcURL string,
 		if existing.Locked && !force {
 			return
 		}
-		if existing.SourceURL == srcURL && filepath.Ext(existing.Path) == ext && !s.replaceImages.Load() {
+		at := slices.Index(list, existing.SourceURL)
+		// A poster under the floor with another after it to try is looked at again (one
+		// saved before the floor was: an anime's AniList cover, TMDB's behind it).
+		small := typ == "poster" && existing.Width > 0 && existing.Width < PosterFloor && at >= 0 && at < len(list)-1
+		if at >= 0 && !small && filepath.Ext(existing.Path) == ext && !s.replaceImages.Load() {
 			if _, err := os.Stat(existing.Path); err == nil {
 				// The admin picked the image already in use: nothing to download, but
 				// it is their choice now, so the next refresh must not replace it.
@@ -1811,48 +1884,81 @@ func (s *Service) fetchImageOpt(ctx context.Context, itemID, typ, srcURL string,
 			}
 		}
 	}
-	data, err := s.readImageSource(ctx, srcURL)
-	if err != nil {
-		slog.Warn("metadata: image download failed", "url", srcURL, "err", err)
-		return
-	}
-	cfg, format, err := imaging.CheckConfig(data) // refuses decompression bombs before decoding
-	if err != nil {
-		slog.Warn("metadata: undecodable image", "url", srcURL, "err", err)
-		return
-	}
-	want := "jpeg"
-	if ext == ".png" {
-		want = "png"
-	}
-	if format != want {
-		img, _, err := image.Decode(bytes.NewReader(data))
+	var got *fetchedImage
+	for i, src := range list {
+		f, err := s.downloadImage(ctx, src, ext)
 		if err != nil {
-			slog.Warn("metadata: undecodable image", "url", srcURL, "err", err)
-			return
-		}
-		var buf bytes.Buffer
-		if want == "png" {
-			if err := png.Encode(&buf, img); err != nil {
-				return
+			slog.Warn("metadata: image download failed", "url", src, "err", err)
+			if errors.Is(err, errImageGone) && i < len(list)-1 {
+				continue
 			}
-		} else if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 90}); err != nil {
-			return
+			break
 		}
-		data = buf.Bytes()
+		if got == nil || f.cfg.Width > got.cfg.Width {
+			got = f
+		}
+		if typ != "poster" || got.cfg.Width >= PosterFloor {
+			break
+		}
+	}
+	if got == nil {
+		return
 	}
 	if err := safefs.MkdirAll(dir, 0o755); err != nil {
 		slog.Warn("metadata: image cache dir", "err", err)
 		return
 	}
 	// A unique temp file: two refreshes of the same item can save the same image at once.
-	if err := safefs.WriteFileAtomic(path, data, 0o644); err != nil {
+	if err := safefs.WriteFileAtomic(path, got.data, 0o644); err != nil {
 		return
 	}
 	dropResizedVariants(dir, typ)
-	if err := s.store.SetItemImage(ctx, store.ItemImage{ItemID: itemID, Type: typ, Path: path, Width: cfg.Width, Height: cfg.Height, SourceURL: srcURL, Locked: force}); err != nil {
+	if err := s.store.SetItemImage(ctx, store.ItemImage{ItemID: itemID, Type: typ, Path: path, Width: got.cfg.Width, Height: got.cfg.Height, SourceURL: got.src, Locked: force}); err != nil {
 		slog.Warn("metadata: recording image", "item", itemID, "type", typ, "err", err)
 	}
+}
+
+// fetchedImage is a picture downloaded and made ready to keep.
+type fetchedImage struct {
+	src  string
+	data []byte // as it is kept: JPEG, or PNG for a logo
+	cfg  image.Config
+}
+
+// downloadImage fetches one picture and makes it what is kept for kind ext (".jpg", or
+// ".png" for a logo). It is decoded whole once, here: a header that reads as a picture's
+// says nothing of the rest, and a download cut short or a broken file was kept as it
+// came, then failed at every resize. One costs a decode per download.
+func (s *Service) downloadImage(ctx context.Context, src, ext string) (*fetchedImage, error) {
+	data, err := s.readImageSource(ctx, src)
+	if err != nil {
+		return nil, err
+	}
+	cfg, format, err := imaging.CheckConfig(data) // refuses decompression bombs before decoding
+	if err != nil {
+		return nil, fmt.Errorf("undecodable image: %w", err)
+	}
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("undecodable image: %w", err)
+	}
+	want := "jpeg"
+	if ext == ".png" {
+		want = "png"
+	}
+	if format != want {
+		var buf bytes.Buffer
+		if want == "png" {
+			err = png.Encode(&buf, img)
+		} else {
+			err = jpeg.Encode(&buf, img, &jpeg.Options{Quality: 90})
+		}
+		if err != nil {
+			return nil, err
+		}
+		data = buf.Bytes()
+	}
+	return &fetchedImage{src: src, data: data, cfg: cfg}, nil
 }
 
 // dropResizedVariants removes the resized copies (<type>.w<px>.jpg, or .png for logos,
