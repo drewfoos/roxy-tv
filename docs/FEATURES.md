@@ -37,7 +37,8 @@ The full feature list, server and apps. The short version is in the [README](../
 - Users with device tokens, profiles with AniList character avatars, per-profile watch
   state, favourites, Continue Watching, a Home feed. Device Management lists every device
   signed in with the login (online or not, what it is playing, home network / Tailscale /
-  internet, the address only behind Show) and can sign any of them out.
+  internet, the address only behind Show) and can sign any of them out. A device nobody
+  has used for 180 days is signed out (looked at daily).
 - Discover: trending, seasonal anime, search, filters, title pages with per-season and
   per-episode requests sent to Sonarr and Radarr, with live download status (progress,
   time left, stalled, failed with the reason, nothing found yet) and Search again / Try

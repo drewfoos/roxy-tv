@@ -36,6 +36,8 @@ func (s *Server) sessionCommands(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(wait)*time.Second)
 	defer cancel()
+	// (The hub keeps the name and the client to a length: they are shown to the login's
+	// other devices.)
 	cmd, ok, replaced := s.hub.Wait(ctx, p.DeviceID, p.UserID, p.ScopeID, r.URL.Query().Get("name"), r.URL.Query().Get("client"), pollCaps(r.URL.Query().Get("caps")))
 	if replaced {
 		// A newer poll of this device began (it changed network, or polls twice): that one

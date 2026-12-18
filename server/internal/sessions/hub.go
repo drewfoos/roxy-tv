@@ -14,6 +14,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/roxy-media/roxy/server/internal/safe"
 )
 
 // Command is what a sender asks a player to do.
@@ -153,10 +155,10 @@ func (h *Hub) touch(deviceID, userID, scopeID, name, client string, caps []strin
 		p.cmds, p.nudge, p.poll = cmds, nudge, make(chan struct{})
 	}
 	p.userID, p.scopeID = userID, scopeID
-	if name != "" {
+	if name = Short(name, MaxName); name != "" {
 		p.Name = name
 	}
-	if client != "" {
+	if client = Short(client, MaxClient); client != "" {
 		p.Client = client
 	}
 	p.Caps = caps
@@ -231,6 +233,7 @@ func (h *Hub) Wait(ctx context.Context, deviceID, userID, scopeID, name, client 
 // player fields from the player's own poll. The send never blocks (a full queue returns
 // false), so holding the lock for it is safe.
 func (h *Hub) Send(deviceID, userID string, c Command) bool {
+	c.From = Short(c.From, MaxName) // (shown by the player: "Playing from <phone>")
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	p := h.players[deviceID]
@@ -264,8 +267,40 @@ func (h *Hub) SetNowPlaying(deviceID string, now *NowPlaying, seq int64) bool {
 		}
 		p.stateSeq = seq
 	}
+	if now != nil {
+		kept := *now // (the caller's is not changed)
+		kept.Title = Short(kept.Title, MaxTitle)
+		kept.Handoff = Short(kept.Handoff, MaxHandoff)
+		kept.HandoffError = Short(kept.HandoffError, MaxTitle)
+		now = &kept
+	}
 	p.NowPlaying = now
 	return true
+}
+
+// What a player says of itself is shown to the login's other devices ("Play on", the
+// device list): each is kept to a length (in characters). A poll carried its name of any
+// length: a 120 KB name came back in another device's list.
+const (
+	MaxName    = 128 // a player's name, and a command's sender (Command.From)
+	MaxClient  = 64  // the app it is
+	MaxTitle   = 256 // what it plays, and why a handover failed
+	MaxHandoff = 64  // a handover's id
+)
+
+// Short is s cut to at most max characters (never inside one).
+func Short(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	n := 0
+	for i := range s {
+		if n == max {
+			return s[:i]
+		}
+		n++
+	}
+	return s
 }
 
 // Connected: the login's players polling right now (this one included), by device id.
@@ -279,6 +314,37 @@ func (h *Hub) Connected(userID string) map[string]Player {
 		}
 	}
 	return out
+}
+
+// Prune forgets the players that stopped polling (gone longer than Stale) and says how
+// many. They were forgotten only when somebody opened "Play on" (List) or signed them
+// out: four thousand players that had polled once were still kept, 7.7 MB of a 26 MB
+// heap, with their queues. Tidy runs it.
+func (h *Hub) Prune() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := 0
+	for id, p := range h.players {
+		if nowFn().Sub(p.LastSeen) > Stale {
+			h.removeLocked(id)
+			n++
+		}
+	}
+	return n
+}
+
+// Tidy prunes the hub every so often until ctx ends.
+func (h *Hub) Tidy(ctx context.Context, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			_ = safe.Do("play on: players that stopped polling", nil, func() { h.Prune() })
+		}
+	}
 }
 
 // List is the login's connected players other than the caller's own device, the ones
