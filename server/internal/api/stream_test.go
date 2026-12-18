@@ -120,6 +120,7 @@ func streamFixture(t *testing.T) (*Server, http.Handler, string) {
 	s := &Server{cfg: &config.Config{DataDir: data}, store: st}
 	r := chi.NewRouter()
 	r.Get("/v1/sources/{id}/attachments/{index}", s.getAttachment)
+	r.Get("/v1/sources/{id}/fonts", s.sourceFonts)
 	r.Get("/v1/sources/{id}/subtitles/{index}", s.getSubtitle)
 	r.Get("/v1/stream/{id}", s.stream)
 	return s, r, video

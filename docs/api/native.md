@@ -136,7 +136,8 @@ It is absent for bitmap subtitles and for tracks too short to classify.
 
 | Method | Path | Notes |
 |---|---|---|
-| GET/HEAD | `/v1/stream/{sourceId}` | the file, HTTP ranges honoured (`206`) |
+| GET/HEAD | `/v1/stream/{sourceId}` | the file, HTTP ranges honoured (`206`). `attachments=apart`: a Matroska file with its attachments (the subtitles' fonts, a cover picture) turned into a Void element of the same length, which a player steps over, and its SeekHead entries for them naming nothing; every other byte is the file's, and the ETag ends `-apart`. Any other file is sent as it is. A player given this gets the fonts from `/fonts` below (mpv: as `sub-fonts-dir`). |
+| GET | `/v1/sources/{id}/fonts` | `{"fonts": [{index, filename, size, sha256}]}`: the source's attachments that are fonts, by their content, so a client keeps each font once for every file that carries it. Each is served by the address below. |
 | GET | `/v1/sources/{id}/attachments/{index}` | attachment bytes (fonts), extracted eagerly at scan |
 | GET | `/v1/sources/{id}/subtitles/{index}` | text subtitle track, byte for byte |
 | GET | `/v1/sources/{id}/transcode?height=&bitrate=&start=` | the source re-encoded, as a Matroska stream (see Transcoding). `web=1` (Roxy Web) carries one audio track (`audio=<stream index>`, else the first) in a browser codec, no subtitles, and restarts timestamps at zero at `start`. |

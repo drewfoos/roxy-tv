@@ -284,6 +284,7 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 			r.Get("/sources/{id}", s.getSource)
 			r.Get("/sources/{id}/token", s.mediaToken)
 			r.Get("/sources/{id}/attachments/{index}", s.getAttachment)
+			r.Get("/sources/{id}/fonts", s.sourceFonts)
 			r.Get("/sources/{id}/subtitles/{index}", s.getSubtitle)
 			r.Get("/sources/{id}/trickplay", s.trickplayManifest)
 			r.Get("/sources/{id}/trickplay/{n}", s.trickplaySheet)
