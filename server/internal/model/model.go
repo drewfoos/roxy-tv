@@ -248,6 +248,19 @@ type Attachment struct {
 	ExtractedAt   *time.Time `json:"extractedAt,omitempty"`
 }
 
+// IsDVOnly: the picture is Dolby Vision alone (see DVOnly). Profile 5 never has a picture
+// underneath, which says so of a stream probed before DVOnly was recorded.
+func (s MediaStream) IsDVOnly() bool {
+	return s.DVOnly || (s.RangeType == RangeDV && s.DVProfile == 5)
+}
+
+// NeedsToneMapping reports a video whose picture is made SDR wherever the server makes
+// one of it (a conversion, seek previews, a still): one in HDR10's or HLG's light, or
+// Dolby Vision alone, whose light is its own (the transfer says nothing of it).
+func (s MediaStream) NeedsToneMapping() bool {
+	return s.ColorTransfer == "smpte2084" || s.ColorTransfer == "arib-std-b67" || s.IsDVOnly()
+}
+
 // IsTextSubtitleCodec is the single classifier used everywhere (Jellyfin's IsTextFormat).
 func IsTextSubtitleCodec(codec string) bool {
 	switch codec {

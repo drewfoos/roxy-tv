@@ -71,7 +71,7 @@ func (s *Server) transcodeStream(w http.ResponseWriter, r *http.Request) {
 		case st.Type == model.StreamVideo && !videoSeen:
 			videoSeen = true
 			req.SrcWidth, req.SrcHeight, req.SrcFPS = st.Width, st.Height, st.FPS
-			req.SrcHDR = st.ColorTransfer == "smpte2084" || st.ColorTransfer == "arib-std-b67"
+			req.SrcHDR = st.NeedsToneMapping() // Dolby Vision alone too: green and purple otherwise
 		case st.Type == model.StreamAudio && !st.IsExternal:
 			req.Audio = append(req.Audio, transcode.AudioTrack{Codec: st.Codec, Channels: st.Channels, Bitrate: st.Bitrate})
 		case st.Type == model.StreamSubtitle && !st.IsExternal:

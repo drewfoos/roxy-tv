@@ -11,6 +11,18 @@ export interface VideoFacts {
   height?: number
   fps?: number
   bitrate?: number
+  rangeType?: string
+  dvProfile?: number
+  dvOnly?: boolean
+}
+
+/**
+ * Dolby Vision alone (profile 5, or no compatible picture underneath): no browser draws it
+ * in its colours (a browser with HEVC played it green and purple). The conversion makes it
+ * SDR from its own metadata.
+ */
+export function dolbyVisionOnly(s: VideoFacts): boolean {
+  return s.dvOnly === true || (s.rangeType === 'DV' && s.dvProfile === 5)
 }
 
 /** A codec no browser decodes: no question needs asking. */
@@ -100,6 +112,7 @@ const known = new Map<string, Promise<boolean>>()
  */
 export function canPlayVideo(s: VideoFacts | undefined, probe: Probe = browser): Promise<boolean> {
   if (!s) return Promise.resolve(true)
+  if (dolbyVisionOnly(s)) return Promise.resolve(false)
   const type = videoContentType(s)
   if (type === null) return Promise.resolve(true)
   if (type === NEVER) return Promise.resolve(false)

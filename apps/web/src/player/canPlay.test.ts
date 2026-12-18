@@ -54,6 +54,14 @@ describe('canPlayVideo', () => {
     expect(await canPlayVideo({ codec: 'mpeg2video' }, p)).toBe(false)
     expect(p.asked).toEqual([])
   })
+  it('says no to Dolby Vision alone without asking, whatever the browser decodes', async () => {
+    const p = probe({ supported: true, smooth: true }, 'probably')
+    expect(await canPlayVideo({ ...film, rangeType: 'DV', dvProfile: 5 }, p)).toBe(false)
+    expect(await canPlayVideo({ ...film, rangeType: 'DV', dvProfile: 10, dvOnly: true }, p)).toBe(false)
+    expect(p.asked).toEqual([])
+    // Profile 8 has an HDR10 picture underneath: the browser is asked as for any HEVC.
+    expect(await canPlayVideo({ ...film, rangeType: 'DV', dvProfile: 8 }, p)).toBe(true)
+  })
   it('tries a file it knows nothing about as it is', async () => {
     const p = probe({ supported: false, smooth: false })
     expect(await canPlayVideo({ codec: 'somethingnew' }, p)).toBe(true)
