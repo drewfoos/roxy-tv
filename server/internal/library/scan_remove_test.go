@@ -236,3 +236,62 @@ func TestScanReportsUnreadableFileDetails(t *testing.T) {
 	}
 	wantRecorded(t, st, lib, paths) // its record kept
 }
+
+// The drive goes while the walk is in the LAST folder it lists: every folder was read
+// already, so no read fails, and the files still to be looked at are not there. They were
+// taken for links to nothing and removed.
+func TestDriveGoneDuringTheLastFolderRemovesNothing(t *testing.T) {
+	l, st, lib, paths := recordedLibrary(t) // A/one A/two B/one B/two
+	gone := false
+	walkDir = func(root string, fn fs.WalkDirFunc) error {
+		return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if !gone && path == filepath.Join(lib.Root, "B", "one.mkv") {
+				// Unmounted: the mount point, an empty folder, is what the path leads to now.
+				if err := os.Rename(lib.Root, lib.Root+".away"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(lib.Root, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				gone = true
+			}
+			return fn(path, d, err)
+		})
+	}
+	t.Cleanup(func() { walkDir = filepath.WalkDir })
+	if err := l.Scan(context.Background(), lib); err == nil || !strings.Contains(err.Error(), "nothing was removed") {
+		t.Fatalf("scan error: %v", err)
+	}
+	wantRecorded(t, st, lib, paths)
+}
+
+// The folder is another directory once the walk is over (a drive that went, a stand-in
+// in its place), and the walk's listing came back short without an error: nothing it did
+// not see is removed.
+func TestRootSwappedDuringTheWalkRemovesNothing(t *testing.T) {
+	l, st, lib, paths := recordedLibrary(t)
+	ctx := context.Background()
+	if err := l.Scan(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	walkDir = func(root string, fn fs.WalkDirFunc) error {
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if path == filepath.Join(lib.Root, "B") {
+				return filepath.SkipDir // the listing ended early, saying nothing
+			}
+			return fn(path, d, err)
+		})
+		if err := os.Rename(lib.Root, lib.Root+".away"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(lib.Root, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return err
+	}
+	t.Cleanup(func() { walkDir = filepath.WalkDir })
+	if err := l.Scan(ctx, lib); err == nil || !strings.Contains(err.Error(), "changed while it was being scanned") {
+		t.Fatalf("scan error: %v", err)
+	}
+	wantRecorded(t, st, lib, paths)
+}
