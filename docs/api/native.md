@@ -178,11 +178,21 @@ as-is (MP4 `mov_text` becomes SRT), so it plays like direct play at a lower bitr
   at 160 kb/s). At 480p-class settings (height 480 or less, or under 2.5 Mb/s) every
   track is stereo AAC at 128 kb/s.
 - HDR sources are tone-mapped to SDR (`tonemapx`) when the build has the filter.
-- At most 4 transcodes run at once (8 remuxes); one more gets `503`.
+- At most 4 transcodes run at once (8 remuxes); one more gets `503`, unless one of them
+  has waited 60 s for its player to read (paused with its buffer full, or gone without
+  closing the connection): the one that has waited longest then ends and gives its place
+  to the new one. A player that was only paused asks again when it plays on, as after any
+  dropped connection.
 - One device has at most half of each (2 transcodes, 4 remuxes). One more from the same
   device is not refused: it ends that device's oldest (a seek or a change of quality asks for the next stream before
   the old one has gone), so a player never has to wait for its own leftovers, and no
-  device can take every place.
+  device can take every place. A device's new one also ends at once its own that has
+  waited 30 s for its player (a phone back on another network asks again; its old
+  stream is not coming back).
+- An ffmpeg that sends nothing for 30 s before its first bytes, or 60 s later, is ended
+  and counted as its encoder failing: the encoder is tested again, and when nothing has
+  gone out yet the CPU answers in the same response. A hardware encoder that failed its
+  test (at start, or later) is tried again every 10 minutes while its device is there.
 - Starts are counted per device: 30 at once, then one a second. Past that the answer is
   `429` with `Retry-After`; a player that seeks about stays far under it.
 - The apps offer 4K (40 Mb/s), 1440p (16), 1080p (8), 720p (4) and 480p (1.5), listing
