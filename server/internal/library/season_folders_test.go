@@ -98,3 +98,46 @@ func TestSeasonTwoNamedAfterTheShowIsNotSeasonOne(t *testing.T) {
 		t.Errorf("a season named after the show: index %d, want 0", got)
 	}
 }
+
+// A show's folder named as a release is searched for by the show's name: it went to the
+// metadata search whole ("Bunker.S03.1080p.PULSAR.WEB-DL.DDP5.1.Atmos.H.264-showWEB"),
+// which finds nothing. Jellyfin's cases (SeriesResolverTests, "Improve series name
+// matching") and anime batch folders; a name already plain is left as it is.
+func TestShowFolderNamedAsARelease(t *testing.T) {
+	for in, want := range map[string]string{
+		"The.Show.S01":                    "The Show",
+		"The.Show.S01.COMPLETE":           "The Show",
+		"S.H.O.W.S01":                     "S.H.O.W",
+		"The.Show.P.I.S01":                "The Show P.I",
+		"The_Show_Season_1":               "The Show",
+		"The Show Season 10":              "The Show",
+		"The Show S01E01":                 "The Show",
+		"Marvel's.Agents.of.S.H.I.E.L.D.": "Marvel's Agents of S.H.I.E.L.D.",
+		"The.Show.S.H.O.W":                "The Show S.H.O.W",
+		"Bunker.S03.1080p.PULSAR.WEB-DL.DDP5.1.Atmos.H.264-showWEB":         "Bunker",
+		"Outer.Colony.S01.1080p.NOVA.WEB-DL.DDP5.1.H.264.HUN.ENG-QUASAR":    "Outer Colony",
+		"[Judas] Show Name (Season 1) [1080p][HEVC x265 10bit][Multi-Subs]": "Show Name",
+		"[SubsPlease] Frieren (2023)":                                       "Frieren",
+		"Love.Death.and.Robots.1080p.NF.WEB-DL.DDP5.1.x264-NTG":             "Love Death and Robots",
+		"Show Name 2nd Season [1080p]":                                      "Show Name",
+		// Plain names stay as they are.
+		"1923 (2022)":                                     "1923",
+		"Marvel's Agents of S.H.I.E.L.D. (2013)":          "Marvel's Agents of S.H.I.E.L.D.",
+		"S.W.A.T. (2017)":                                 "S.W.A.T.",
+		"Dawson's Creek":                                  "Dawson's Creek",
+		"The Office (US)":                                 "The Office (US)",
+		"Extended Family (2023)":                          "Extended Family",
+		"Dr. STONE (2019) [tvdbid-353712]":                "Dr. STONE",
+		"Mob Psycho 100":                                  "Mob Psycho 100",
+		"[Oshi no Ko]":                                    "[Oshi no Ko]",
+		"Steins;Gate (2011)":                              "Steins;Gate",
+		"Re:ZERO -Starting Life in Another World- (2016)": "Re:ZERO -Starting Life in Another World-",
+	} {
+		if got, _, _ := ParseSeriesDir(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+	if _, year, ids := ParseSeriesDir("[Grp] Show (2019) [tvdbid-5] (Season 2) [1080p]"); year == nil || *year != 2019 || ids["tvdb"] != "5" {
+		t.Errorf("year %v, ids %v", year, ids)
+	}
+}

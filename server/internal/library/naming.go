@@ -277,7 +277,9 @@ func isYear(s string) bool {
 	return len(s) == 4 && (strings.HasPrefix(s, "19") || strings.HasPrefix(s, "20"))
 }
 
-// ParseSeriesDir extracts title, year and id tags from a series folder name.
+// ParseSeriesDir extracts title, year and id tags from a series folder name. A folder
+// named as a release gives the show's name alone (showName). The title is what the
+// metadata search looks for; the show's identity is its folder, whatever this says.
 func ParseSeriesDir(name string) (title string, year *int, ids map[string]string) {
 	ids = idTags(name)
 	if m := reYear.FindString(name); m != "" {
@@ -286,7 +288,83 @@ func ParseSeriesDir(name string) (title string, year *int, ids map[string]string
 	}
 	t := reIDTag.ReplaceAllString(name, "")
 	t = reYear.ReplaceAllString(t, "")
-	return strings.TrimSpace(t), year, ids
+	return showName(strings.TrimSpace(t)), year, ids
+}
+
+var reSquareTags = regexp.MustCompile(`\[[^\]]*\]`)
+
+// showName is a show folder's name without what a release adds to it, as Jellyfin reads
+// one: group and quality tags in square brackets, and everything from a season or episode
+// token on ("Bunker.S03.1080p.PULSAR.WEB-DL..." is "Bunker", "[Judas] Show (Season 1)
+// [1080p]" is "Show"), or from the first release tag of a name with no spaces; dots and
+// underscores between words become spaces ("Marvel's.Agents.of.S.H.I.E.L.D." keeps its
+// acronym). Such names went to the metadata search whole and matched nothing. A plain
+// name ("The Office (US)", "Extended Family", "[Oshi no Ko]") is left as it is.
+func showName(name string) string {
+	s, release := name, false
+	if bare := strings.Join(strings.Fields(reSquareTags.ReplaceAllString(s, " ")), " "); bare != s && bare != "" {
+		s, release = bare, true
+	}
+	cut := -1
+	if m, ok := findSxxExx(s); ok {
+		cut = m.start
+	}
+	for _, re := range []*regexp.Regexp{reSeasonRelease, reSeasonWordIn, reSeasonOrdinalIn} {
+		if loc := re.FindStringIndex(s); loc != nil && (cut < 0 || loc[0] < cut) {
+			cut = loc[0]
+		}
+	}
+	if cut > 0 { // a name that is only the token ("Season 2") stays
+		s, release = s[:cut], true
+	}
+	dotted := !strings.ContainsAny(s, " ") && strings.ContainsAny(s, "._")
+	if !release && !dotted {
+		return name
+	}
+	if dotted {
+		if loc := reReleaseTag.FindStringIndex(s); loc != nil && loc[0] > 0 {
+			s = s[:loc[0]]
+		}
+		s = wordsApart(s)
+	}
+	if s = strings.TrimSpace(strings.TrimRight(s, " -_")); s == "" {
+		return name
+	}
+	return s
+}
+
+// wordsApart turns the dots and underscores between words into spaces, keeping those of
+// an acronym: a run of them becomes a space when a word beside it has two letters or more
+// ("The.Show.P.I" is "The Show P.I").
+func wordsApart(s string) string {
+	runes := []rune(s)
+	sep := func(r rune) bool { return r == '.' || r == '_' }
+	word := func(i, step int) int {
+		n := 0
+		for ; i >= 0 && i < len(runes) && !sep(runes[i]) && !unicode.IsSpace(runes[i]); i += step {
+			n++
+		}
+		return n
+	}
+	var b strings.Builder
+	for i := 0; i < len(runes); {
+		if !sep(runes[i]) {
+			b.WriteRune(runes[i])
+			i++
+			continue
+		}
+		j := i
+		for j < len(runes) && sep(runes[j]) {
+			j++
+		}
+		if word(i-1, -1) >= 2 || word(j, 1) >= 2 {
+			b.WriteByte(' ')
+		} else {
+			b.WriteString(string(runes[i:j]))
+		}
+		i = j
+	}
+	return strings.TrimSpace(b.String())
 }
 
 var (
