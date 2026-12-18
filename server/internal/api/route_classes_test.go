@@ -291,6 +291,7 @@ GET    /v1/setup                               public
 GET    /v1/showcase/{n}                        public
 GET    /v1/showcase                            public
 GET    /v1/sources/{id}/attachments/{index}    user
+GET    /v1/sources/{id}/fonts                  user
 GET    /v1/sources/{id}/remux/start            user
 GET    /v1/sources/{id}/remux                  user
 GET    /v1/sources/{id}/subtitles/{index}      user

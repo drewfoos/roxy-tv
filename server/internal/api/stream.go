@@ -1,7 +1,6 @@
 package api
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -80,11 +79,14 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		defer s.streaming(r, src, activity.Stream{Method: activity.Direct, AudioIndex: -1})()
 	}
+	// ?attachments=apart: a Matroska file's fonts (and whatever else it attaches) as a Void
+	// a player steps over (fontsapart.go); the app has them from /v1/sources/{id}/fonts.
+	body, etag := apartView(r, src, part.Path, fi, f)
 	w.Header().Set("Content-Type", containerMime(src.Container))
 	w.Header().Set("Accept-Ranges", "bytes")
-	w.Header().Set("ETag", fmt.Sprintf(`"%x-%x"`, fi.ModTime().UnixNano(), fi.Size()))
+	w.Header().Set("ETag", etag)
 	w.Header().Set("Content-Disposition", contentDisposition("inline", filepath.Base(part.Path)))
-	http.ServeContent(w, r, filepath.Base(part.Path), fi.ModTime(), f)
+	http.ServeContent(w, r, filepath.Base(part.Path), fi.ModTime(), body)
 }
 
 // mediaFile resolves a media path (video, sidecar) and refuses one that a symlink leads
@@ -148,35 +150,9 @@ func (s *Server) getAttachment(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if a.ExtractedPath == "" {
-			// Extract lazily as a fallback; ingest should already have done this.
-			if len(src.Parts) == 0 {
-				writeError(w, 404, "source has no file")
-				return
-			}
-			video, ok := mediaFile(w, src.Parts[0].Path)
+			atts, ok := s.extractAttachments(w, r, src)
 			if !ok {
 				return
-			}
-			dir := filepath.Join(s.cfg.AttachmentsDir(), src.ID)
-			atts := src.Attachments
-			known := extractedCount(atts)
-			if err := probe.EnsureAttachments(r.Context(), s.ff, video, dir, atts); err != nil {
-				// Some of the fonts came out and others did not: the ones that did are
-				// recorded and served; only a request for one of the others fails.
-				var missing *probe.MissingAttachments
-				if !errors.As(err, &missing) {
-					serverError(w, r, err)
-					return
-				}
-				slog.Warn("attachments not extracted", "source", src.ID, "err", err)
-			}
-			// Recorded, so the next request finds the fonts without coming through here.
-			// (Nothing new to record when this was one more request for a font that
-			// does not come out of the file.)
-			if extractedCount(atts) != known {
-				if err := s.store.SetAttachmentsExtracted(r.Context(), src.ID, atts); err != nil {
-					slog.Warn("recording extracted attachments", "source", src.ID, "err", err)
-				}
 			}
 			for _, b := range atts {
 				if b.Index == idx {
@@ -189,25 +165,12 @@ func (s *Server) getAttachment(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		// Extracted fonts live in the attachment cache; nothing else is served from here.
-		extracted, err := safefs.ResolveUnder(a.ExtractedPath, s.cfg.AttachmentsDir())
-		if err == nil {
-			err = safefs.Check(a.ExtractedPath)
-		}
-		if err != nil {
-			writeError(w, 404, "attachment missing")
-			return
-		}
-		f, err := os.Open(extracted)
+		f, fi, err := s.openExtracted(a)
 		if err != nil {
 			writeError(w, 404, "attachment missing")
 			return
 		}
 		defer f.Close()
-		fi, err := f.Stat()
-		if err != nil || fi.IsDir() {
-			writeError(w, 404, "attachment missing")
-			return
-		}
 		// Fonts are what attachments are for (the subtitles' typefaces), and nothing asks for
 		// anything else: whatever else a file carries (a program, a page, an archive; the
 		// library has chapter lists and subtitles riding along too) is not handed out from
