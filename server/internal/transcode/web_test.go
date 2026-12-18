@@ -21,8 +21,8 @@ func TestWebArgs(t *testing.T) {
 		}
 	}
 	opus := strings.Join(d.Args(Request{Path: "/m/a.mkv", MaxHeight: 1080, BitrateK: 8000, Web: true, WebAudio: &WebAudioTrack{Index: 1, Codec: "opus", Channels: 2}}), " ")
-	if !strings.Contains(opus, "-c:a copy") {
-		t.Errorf("a browser codec is copied at normal quality: %s", opus)
+	if !strings.Contains(opus, "-c:a copy -copypriorss:a 0") {
+		t.Errorf("a browser codec is copied at normal quality, from the start point on (TestWebConversionStartsAtTheStartPoint): %s", opus)
 	}
 	low := strings.Join(d.Args(Request{Path: "/m/a.mkv", MaxHeight: 480, BitrateK: 1500, Web: true, WebAudio: &WebAudioTrack{Index: 1, Codec: "opus", Channels: 2}}), " ")
 	if !strings.Contains(low, "-c:a aac -ac 2 -b:a 160k") {

@@ -664,7 +664,11 @@ func (d *Detector) ArgsWith(r Request, e Encoder) []string {
 		}
 		switch {
 		case browserAudio[codec] && !r.lowQuality():
-			args = append(args, "-c:a", "copy")
+			// Copied sound is not decoded, so the seek's cut at the start point (which the
+			// converted picture gets) does not reach it: it would begin at the keyframe
+			// the seek landed on, up to a GOP early, and the stream's zero with it, while
+			// the page takes zero for the start point. Packets before it are dropped.
+			args = append(args, "-c:a", "copy", "-copypriorss:a", "0")
 		case channels > 2 && !r.lowQuality():
 			args = append(args, "-c:a", "aac", "-ac", "6", "-b:a", "384k")
 		default:
