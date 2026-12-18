@@ -1,6 +1,8 @@
 package music
 
 import (
+	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -48,8 +50,8 @@ func TestParseProbe(t *testing.T) {
 	if mp3.Codec != "mp3" || mp3.Container != "mp3" || mp3.SampleRate != 48000 || mp3.Channels != 2 || mp3.BitDepth != 0 {
 		t.Errorf("encoding: %+v", mp3)
 	}
-	if mp3.Bitrate != 281457 || mp3.DurationMs != 203064 {
-		t.Errorf("the file's own rate and length are the ones to keep: %d b/s, %d ms", mp3.Bitrate, mp3.DurationMs)
+	if mp3.Bitrate != 281000 || mp3.DurationMs != 203064 {
+		t.Errorf("the audio's own rate and the file's length are the ones to keep: %d b/s, %d ms", mp3.Bitrate, mp3.DurationMs)
 	}
 	if mp3.PictureStream != 1 {
 		t.Errorf("picture stream = %d, want 1", mp3.PictureStream)
@@ -179,5 +181,115 @@ func TestParseProbeClipsLongTags(t *testing.T) {
 	other, err := parseProbe([]byte(`{"format": {"format_name": "mp3", "duration": "10", "tags": {"title": "T", "lyrics-eng": "`+hugeLyrics+`"}}, "streams": [{"index": 0, "codec_name": "mp3", "codec_type": "audio"}]}`), "/m/l.mp3")
 	if err != nil || other.Lyrics != "" {
 		t.Errorf("oversized lyrics-eng kept: %d bytes, err %v", len(other.Lyrics), err)
+	}
+}
+
+// A song's rate is its audio's own: the file's (its size over its length) counts the cover
+// picture it carries as well, and put a 320 kbit/s MP3 at 367. Where the audio says none
+// (FLAC), the file's is all there is.
+func TestASongsRateIsItsAudiosNotItsPictures(t *testing.T) {
+	for _, c := range []struct {
+		name         string
+		stream, file string
+		want         int
+	}{
+		{"an MP3 with a large cover", `"bit_rate": "320000"`, `"bit_rate": "367104"`, 320000},
+		{"a FLAC (no rate of its own)", ``, `"bit_rate": "2794666"`, 2794666},
+		{"a stream that says more than the whole file", `"bit_rate": "320000"`, `"bit_rate": "256000"`, 256000},
+		{"no rate for the file", `"bit_rate": "192000"`, ``, 192000},
+	} {
+		stream := `{"index": 0, "codec_name": "mp3", "codec_type": "audio", "sample_rate": "44100", "channels": 2`
+		if c.stream != "" {
+			stream += ", " + c.stream
+		}
+		format := `"format_name": "mp3", "duration": "200"`
+		if c.file != "" {
+			format += ", " + c.file
+		}
+		info, err := parseProbe([]byte(`{"format": {`+format+`}, "streams": [`+stream+`}, {"index": 1, "codec_name": "mjpeg", "codec_type": "video", "disposition": {"attached_pic": 1}}]}`), "/m/s.mp3")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Bitrate != c.want {
+			t.Errorf("%s: %d b/s, want %d", c.name, info.Bitrate, c.want)
+		}
+	}
+}
+
+// Of the pictures a file carries (a rip's back cover, disc and booklet as well, in any
+// order) the front cover is the song's cover; then any other cover; then the first.
+func TestParseProbeTakesTheFrontCover(t *testing.T) {
+	pic := func(i int, comment string) string {
+		tags := ""
+		if comment != "" {
+			tags = `, "tags": {"comment": "` + comment + `"}`
+		}
+		return fmt.Sprintf(`{"index": %d, "codec_name": "mjpeg", "codec_type": "video", "disposition": {"attached_pic": 1}%s}`, i, tags)
+	}
+	for _, c := range []struct {
+		name string
+		pics []string
+		want int
+	}{
+		{"the front after the back and a disc", []string{pic(1, "Cover (back)"), pic(2, "Media"), pic(3, "Cover (front)")}, 3},
+		{"a cover after a leaflet", []string{pic(1, "Leaflet page"), pic(2, "Cover (back)")}, 2},
+		{"none named", []string{pic(1, ""), pic(2, "")}, 1},
+		{"the front first", []string{pic(1, "Cover (front)"), pic(2, "Cover (back)")}, 1},
+	} {
+		probe := `{"format": {"format_name": "mp3", "duration": "10"}, "streams": [{"index": 0, "codec_name": "mp3", "codec_type": "audio"}, ` + strings.Join(c.pics, ", ") + `]}`
+		info, err := parseProbe([]byte(probe), "/m/s.mp3")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.PictureStream != c.want {
+			t.Errorf("%s: picture stream %d, want %d", c.name, info.PictureStream, c.want)
+		}
+	}
+}
+
+// A gain or peak that is no number ("inf", "nan": ParseFloat takes both) is not kept: an
+// infinite gain was kept as it was and then could not be written as JSON, so every page
+// that listed the song answered with an error.
+func TestAGainThatIsNoNumberIsNotKept(t *testing.T) {
+	for _, c := range []struct{ gain, peak string }{
+		{"inf dB", "nan"}, {"-Inf dB", "inf"}, {"+Infinity", "-1"}, {"NaN dB", "Infinity"}, {"9999 dB", "+inf"},
+	} {
+		probe := `{"format": {"format_name": "flac", "duration": "10", "tags": {"REPLAYGAIN_TRACK_GAIN": "` + c.gain + `", "REPLAYGAIN_TRACK_PEAK": "` + c.peak + `",
+			"REPLAYGAIN_ALBUM_GAIN": "` + c.gain + `", "REPLAYGAIN_ALBUM_PEAK": "` + c.peak + `"}},
+			"streams": [{"index": 0, "codec_name": "flac", "codec_type": "audio"}]}`
+		info, err := parseProbe([]byte(probe), "/m/s.flac")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.GainTrack != nil || info.GainAlbum != nil || info.PeakTrack != nil || info.PeakAlbum != nil {
+			t.Errorf("gain %q, peak %q: kept as %v %v %v %v", c.gain, c.peak, info.GainTrack, info.GainAlbum, info.PeakTrack, info.PeakAlbum)
+		}
+		if _, err := json.Marshal(info); err != nil {
+			t.Errorf("gain %q, peak %q: %v", c.gain, c.peak, err)
+		}
+	}
+	// R128's "inf" too, and an ordinary gain is still kept.
+	info, err := parseProbe([]byte(`{"format": {"format_name": "ogg", "duration": "10"}, "streams": [{"index": 0, "codec_name": "opus", "codec_type": "audio",
+		"tags": {"R128_TRACK_GAIN": "inf", "R128_ALBUM_GAIN": "-1280", "REPLAYGAIN_TRACK_PEAK": "0.5"}}]}`), "/m/s.opus")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.GainTrack != nil || info.GainAlbum == nil || *info.GainAlbum != 0 || info.PeakTrack == nil || *info.PeakTrack != 0.5 {
+		t.Errorf("R128: track %v album %v peak %v; want none, 0 dB and 0.5", info.GainTrack, info.GainAlbum, info.PeakTrack)
+	}
+}
+
+// A song whose tag says its gain is "inf dB" is scanned, listed, and its list can be sent.
+func TestASongWithAnInfiniteGainStillLists(t *testing.T) {
+	l := newTestLib(t)
+	l.put("Artist/Album/01 Song.flac", song{codec: "flac", tags: tags("title", "Song", "artist", "Artist", "album", "Album",
+		"REPLAYGAIN_TRACK_GAIN", "inf dB", "REPLAYGAIN_ALBUM_GAIN", "-inf dB", "REPLAYGAIN_TRACK_PEAK", "nan")})
+	l.scan(false)
+	ts := l.tracks()
+	if len(ts) != 1 {
+		t.Fatalf("%d songs listed, want 1", len(ts))
+	}
+	if _, err := json.Marshal(ts); err != nil {
+		t.Errorf("the list of songs cannot be sent: %v", err)
 	}
 }
