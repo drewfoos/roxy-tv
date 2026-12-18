@@ -114,6 +114,11 @@ func WriteFile(path string, data []byte, perm os.FileMode) error {
 // renames it over path, so a reader never sees a partial file and concurrent writers of
 // the same path each write their own temporary file (a shared "path.tmp" let one writer
 // rename away or truncate another's).
+//
+// The data is on the disk before the rename: a file renamed into place unsynced can be
+// there after a power cut with nothing in it (ext4's delayed allocation; its guard covers
+// only a rename over a file that was there), and caches named by their content (a song's
+// cover) were then kept empty for good.
 func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	if err := Check(path); err != nil {
 		return err
@@ -124,6 +129,9 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	}
 	tmp := f.Name()
 	_, werr := f.Write(data)
+	if werr == nil {
+		werr = syncFile(f)
+	}
 	cerr := f.Close()
 	if werr == nil {
 		werr = cerr
@@ -139,6 +147,9 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	}
 	return werr
 }
+
+// syncFile is (*os.File).Sync; tests replace it to see that it is called, and when.
+var syncFile = (*os.File).Sync
 
 func MkdirAll(path string, perm os.FileMode) error {
 	if err := Check(path); err != nil {
