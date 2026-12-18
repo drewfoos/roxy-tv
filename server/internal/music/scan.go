@@ -153,6 +153,47 @@ func (s *Service) noteUnread(f diskFile, why string, keep time.Duration) {
 	s.unread[f.path] = unreadFile{size: f.size, mtime: f.mtime, why: why, until: s.now().Add(keep)}
 }
 
+// maxMemo is how many entries each of the scan's memos (folder pictures, lyrics files,
+// padded covers) holds: past it the memo starts again empty, and what it forgot is read
+// again once. They lived as long as the server and were only ever added to.
+const maxMemo = 50000
+
+// forgetMemos lets go of what is remembered of folder pictures and lyrics files under
+// root that the walk did not find again (dirNames: the names in each folder it read): a
+// renamed, removed or unreadable one is read again if it comes back.
+func (s *Service) forgetMemos(root string, dirNames map[string][]string) {
+	sets := map[string]map[string]bool{}
+	found := func(p string) bool {
+		dir := filepath.Dir(p)
+		set, ok := sets[dir]
+		if !ok {
+			if names, read := dirNames[dir]; read {
+				set = make(map[string]bool, len(names))
+				for _, n := range names {
+					set[n] = true
+				}
+			}
+			sets[dir] = set
+		}
+		return set[filepath.Base(p)]
+	}
+	under := func(p string) bool { return p == root || strings.HasPrefix(p, root+string(filepath.Separator)) }
+	s.picMu.Lock()
+	for p := range s.pics {
+		if under(p) && !found(p) {
+			delete(s.pics, p)
+		}
+	}
+	s.picMu.Unlock()
+	s.lyrMu.Lock()
+	for p := range s.lyricFiles {
+		if under(p) && !found(p) {
+			delete(s.lyricFiles, p)
+		}
+	}
+	s.lyrMu.Unlock()
+}
+
 // forgetUnread lets go of what is remembered of files under root that are no longer
 // there (or, with onDisk nil, of every file under it).
 func (s *Service) forgetUnread(root string, onDisk map[string]bool) {
@@ -183,7 +224,7 @@ func (s *Service) holdsLyrics(path string, size, mtime int64, kind string) bool 
 	text, ok := ReadLyricsFile(path)
 	seen = lyricsFileSeen{size: size, mtime: mtime, ok: ok && LyricsKind(text, kind) != ""}
 	s.lyrMu.Lock()
-	if s.lyricFiles == nil {
+	if _, had := s.lyricFiles[path]; s.lyricFiles == nil || !had && len(s.lyricFiles) >= maxMemo {
 		s.lyricFiles = map[string]lyricsFileSeen{}
 	}
 	s.lyricFiles[path] = seen
@@ -888,6 +929,7 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 	}
 
 	s.forgetUnread(folder.Root, onDisk)
+	s.forgetMemos(folder.Root, dirNames)
 	s.mu.Lock()
 	s.status.Total += len(toRead)
 	s.mu.Unlock()
@@ -1673,6 +1715,9 @@ func (s *Service) pictureHash(root, path string) string {
 		hash, _ = s.art.Put(data)
 	}
 	s.picMu.Lock()
+	if _, had := s.pics[path]; s.pics == nil || !had && len(s.pics) >= maxMemo {
+		s.pics = map[string]picture{}
+	}
 	s.pics[path] = picture{size: fi.Size(), mtime: fi.ModTime().UnixNano(), hash: hash}
 	s.picMu.Unlock()
 	return hash
