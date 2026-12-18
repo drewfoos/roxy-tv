@@ -70,13 +70,18 @@ func (a *ArtStore) Has(hash string) bool {
 // ErrNotAPicture: the bytes are not an image Roxy can show (or one too large to decode).
 var ErrNotAPicture = errors.New("not a picture")
 
-// Put keeps a picture and returns its hash. Bytes that are not an image are refused.
+// Put keeps a picture and returns its hash. Bytes that are not an image are refused. A
+// square cover padded to a wider picture is kept as the square (padded.go): the hash is
+// the square's.
 func (a *ArtStore) Put(data []byte) (string, error) {
 	if len(data) == 0 || len(data) > maxArtBytes {
 		return "", ErrNotAPicture
 	}
 	if _, _, err := imaging.CheckConfig(data); err != nil {
 		return "", fmt.Errorf("%w: %v", ErrNotAPicture, err)
+	}
+	if square, ok := squareOfPadded(data); ok {
+		data = square
 	}
 	sum := sha256.Sum256(data)
 	hash := hex.EncodeToString(sum[:20])

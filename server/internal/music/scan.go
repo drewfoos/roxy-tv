@@ -50,6 +50,9 @@ type Service struct {
 
 	picMu sync.Mutex
 	pics  map[string]picture // folder pictures already read, by path
+	// Pictures looked at for being square covers padded to a wider picture (coverPadded).
+	paddedMu sync.Mutex
+	padded   map[string]bool
 
 	changed   bool // a scan added, changed, moved or lost a song, and nothing has acted on it yet (takeChanged)
 	sweepSure bool // rows or a folder were removed on purpose: pictures left unused by that may go (art.Sweep)
@@ -712,12 +715,13 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 				continue
 			}
 		}
-		// A file that has not changed is not read again, with two exceptions. Its own
+		// A file that has not changed is not read again, with three exceptions. Its own
 		// picture is gone from the picture store (the store is a cache: it is not in a
 		// backup, and a restored server had every song's cover as a name for a picture
 		// that was nowhere, for good). Or its picture could not be copied out last time
-		// (tried a few times, not for ever).
-		if changed || force || pictureLost(st.Art) || s.pictureOwed(f.path) {
+		// (tried a few times, not for ever). Or its picture is a square cover padded to a
+		// wider one, kept before such a picture was kept as its square: read again, it is.
+		if changed || force || pictureLost(st.Art) || s.pictureOwed(f.path) || s.coverPadded(st.Art) {
 			// A program, a script or an archive given a song's name (a fake share) is no
 			// song: never read as one, and a song's file replaced by one is a song whose
 			// file is gone (hidden, and back with a real file), not a song that plays it.
