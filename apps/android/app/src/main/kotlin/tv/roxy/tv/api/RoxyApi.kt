@@ -255,6 +255,9 @@ class RoxyApi(private val prefs: Prefs) {
         if (on) postNoBody("/v1/me/favorite/$itemId", "") else delete("/v1/me/favorite/$itemId")
     }
 
+    /** "Remove from Continue Watching": the episode's show (or the film) stays off it until something of it is played again. */
+    suspend fun removeFromContinue(itemId: String) = delete("/v1/me/continue/$itemId")
+
     /**
      * [at]: when an offline watched mark was made (Unix ms), so the server can drop it if the item was played since.
      * [profileId]: the profile the mark is for, when not the active one's request (a queued mark).

@@ -224,7 +224,19 @@ fun PhoneHome(
                         item(key = "recent") { PhoneRow("Recently added", recent, app.api, onClick = ::open, modifier = Modifier.padding(top = 22.dp)) }
                     }
                     s.rows.firstOrNull { it.key == "continue" }?.let { row ->
-                        item(key = "continue") { ContinueRow("Continue Watching", row.items, app.api, onClick = ::open, modifier = Modifier.padding(top = 26.dp)) }
+                        item(key = "continue") {
+                            // A card taken off goes at once; Home is read again once the server has it
+                            // (and the card comes back if the server refused).
+                            val removed = remember(row.items) { androidx.compose.runtime.mutableStateListOf<String>() }
+                            val shown = row.items.filter { it.id !in removed }
+                            if (shown.isNotEmpty()) ContinueRow(
+                                "Continue Watching", shown, app.api, onClick = ::open, modifier = Modifier.padding(top = 26.dp),
+                                onRemove = { item ->
+                                    removed += item.id
+                                    scope.launch { app.removeFromContinue(item.id).onFailure { removed -= item.id } }
+                                },
+                            )
+                        }
                     }
                     items(s.rows.filter { it.key in setOf("series", "movies") }, key = { it.key }) { row ->
                         PhoneRow(row.title.ifEmpty { rowTitle(row.key) }, row.items, app.api, onClick = ::open, modifier = Modifier.padding(top = 26.dp))

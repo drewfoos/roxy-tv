@@ -351,6 +351,16 @@ func (s *Store) MarkPlayedUnder(ctx context.Context, userID, itemID string, play
 	return tx.Commit()
 }
 
+// HideFromContinue takes a show ([guid]: its series) or a film off the profile's Continue
+// Watching until it is played again: ContinueItems and ResumeItems leave out what had no
+// activity after this moment. A peek (a report under the minimum resume point) is no
+// activity; a viewing past it, a finish or a watched mark of an unwatched episode are.
+func (s *Store) HideFromContinue(ctx context.Context, scopeID, guid string) error {
+	_, err := execSQL(ctx, s.db, `INSERT INTO user_item_data (scope_id, item_guid, continue_hidden_at) VALUES (?, ?, ?)
+		ON CONFLICT(scope_id, item_guid) DO UPDATE SET continue_hidden_at = excluded.continue_hidden_at`, scopeID, guid, Now())
+	return err
+}
+
 func (s *Store) SetFavorite(ctx context.Context, userID, guid string, fav bool) error {
 	_, err := execSQL(ctx, s.db, `INSERT INTO user_item_data (scope_id, item_guid, is_favorite) VALUES (?, ?, ?)
 		ON CONFLICT(scope_id, item_guid) DO UPDATE SET is_favorite = excluded.is_favorite`, userID, guid, boolInt(fav))
@@ -360,7 +370,9 @@ func (s *Store) SetFavorite(ctx context.Context, userID, guid string, fav bool) 
 // ResumeItems lists in-progress items (position > 0), most recent first. A played item
 // with a position is a rewatch under way (finishing resets the position to 0), so it
 // counts as in progress too. Placeholders (an episode whose file is gone, kept as
-// "missing" under the same GUID) are left out: there is nothing to resume.
+// "missing" under the same GUID) are left out: there is nothing to resume. So is a film,
+// or an episode of a show, taken off Continue Watching and not played since
+// (HideFromContinue).
 func (s *Store) ResumeItems(ctx context.Context, userID string, limit int) ([]model.Item, error) {
 	if limit <= 0 {
 		limit = 20
@@ -379,6 +391,12 @@ func (s *Store) ResumeItems(ctx context.Context, userID string, limit int) ([]mo
 	}, `SELECT `+itemCols+` FROM items i
 		JOIN user_item_data u ON u.item_guid = i.guid AND u.scope_id = ?
 		WHERE u.position_ms > 0 AND i.type IN ('movie', 'episode') AND i.is_virtual = 0
+		  AND (u.continue_hidden_at IS NULL OR u.continue_hidden_at < COALESCE(u.last_played_at, ''))
+		  AND NOT EXISTS (
+		    SELECT 1 FROM items s1 JOIN items sr ON sr.id = s1.parent_id
+		    JOIN user_item_data h ON h.item_guid = sr.guid AND h.scope_id = u.scope_id
+		    WHERE i.type = 'episode' AND s1.id = i.parent_id AND h.continue_hidden_at >= COALESCE(u.last_played_at, '')
+		  )
 		  AND NOT EXISTS (
 		    SELECT 1 FROM items i2
 		    JOIN user_item_data u2 ON u2.item_guid = i2.guid AND u2.scope_id = u.scope_id

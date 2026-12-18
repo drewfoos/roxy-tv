@@ -205,6 +205,8 @@ fun ContinueRow(
     image: ((Item, String, Int) -> String?)? = null,
     /** False while the server is away: everything in the menu needs it. */
     menu: Boolean = true,
+    /** "Remove from Continue Watching" in a card's menu (none: not offered). */
+    onRemove: ((Item) -> Unit)? = null,
 ) {
     val screen = LocalConfiguration.current.screenWidthDp.dp
     val cardWidth = screen - PhonePad - 44.dp
@@ -214,13 +216,15 @@ fun ContinueRow(
         val state = rememberLazyListState()
         KeepsItsStart(state, items.map { it.id })
         LazyRow(state = state, flingBehavior = rememberSnapFlingBehavior(state), contentPadding = PaddingValues(horizontal = PhonePad), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(items, key = { it.id }) { item -> ContinueCard(item, api, width = cardWidth, image = image, menu = menu, onClick = { onClick(item) }) }
+            items(items, key = { it.id }) { item ->
+                ContinueCard(item, api, width = cardWidth, image = image, menu = menu, onClick = { onClick(item) }, onRemove = onRemove?.let { { it(item) } })
+            }
         }
     }
 }
 
 @Composable
-private fun ContinueCard(item: Item, api: RoxyApi, width: Dp, image: ((Item, String, Int) -> String?)?, menu: Boolean, onClick: () -> Unit) {
+private fun ContinueCard(item: Item, api: RoxyApi, width: Dp, image: ((Item, String, Int) -> String?)?, menu: Boolean, onClick: () -> Unit, onRemove: (() -> Unit)? = null) {
     val isMovie = item.isMovie
     // Square corners: the progress bar runs along the bottom edge, and rounded corners
     // clipped its ends.
@@ -237,7 +241,7 @@ private fun ContinueCard(item: Item, api: RoxyApi, width: Dp, image: ((Item, Str
             audioBadge(item)?.let { BadgePill(it) }
             DownloadCorner(item)
         }
-        if (menu) CardMenu(item, api, onPlay = onClick, tint = Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 6.dp))
+        if (menu) CardMenu(item, api, onPlay = onClick, tint = Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 6.dp), onRemoveFromContinue = onRemove)
         Row(modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 12.dp, end = 10.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(modifier = Modifier.size(46.dp).clip(CircleShape).background(Color(0xCC1A1A1A)), contentAlignment = Alignment.Center) {
                 Icon(Icons.Filled.PlayArrow, contentDescription = "Play", tint = Color.White, modifier = Modifier.size(30.dp))
@@ -570,10 +574,11 @@ fun BadgePill(text: String, modifier: Modifier = Modifier) {
 /**
  * The three-dot menu on a card: Watch now, Download (every episode of a show, or the
  * episode / movie itself), Add to Watchlist (the show, for an episode), Mark as watched,
+ * Remove from Continue Watching (Continue Watching's cards: [onRemoveFromContinue]),
  * Share (TMDB / AniList page when known, else the title).
  */
 @Composable
-fun CardMenu(item: Item, api: RoxyApi, onPlay: () -> Unit, modifier: Modifier = Modifier, tint: Color = RoxyColors.muted) {
+fun CardMenu(item: Item, api: RoxyApi, onPlay: () -> Unit, modifier: Modifier = Modifier, tint: Color = RoxyColors.muted, onRemoveFromContinue: (() -> Unit)? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var open by remember { mutableStateOf(false) }
@@ -680,6 +685,13 @@ fun CardMenu(item: Item, api: RoxyApi, onPlay: () -> Unit, modifier: Modifier = 
                     text = { Text("Mark all as unwatched", color = Color.White) },
                     leadingIcon = { Icon(Icons.Outlined.RemoveDone, null, tint = Color.White) },
                     onClick = { open = false; scope.launch { app.markWatched(item.id, false) } },
+                )
+            }
+            if (onRemoveFromContinue != null) {
+                DropdownMenuItem(
+                    text = { Text("Remove from Continue Watching", color = Color.White) },
+                    leadingIcon = { Icon(Icons.Filled.Close, null, tint = Color.White) },
+                    onClick = { open = false; onRemoveFromContinue() },
                 )
             }
             DropdownMenuItem(

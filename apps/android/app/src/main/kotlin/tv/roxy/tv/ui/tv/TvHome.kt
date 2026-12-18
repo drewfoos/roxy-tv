@@ -127,6 +127,7 @@ fun TvHome(onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit, onUnauthor
     // Hold OK on an episode or film in a row: play from the start, go to its show / film,
     // mark it watched, file info.
     var menuFor by remember { mutableStateOf<Item?>(null) }
+    var menuInContinue by remember { mutableStateOf(false) } // held in Continue Watching: it can be taken off
     // Hold OK on a show or film poster (or the banner): its menu (TvTitleMenu).
     var titleMenuFor by remember { mutableStateOf<Item?>(null) }
 
@@ -149,6 +150,7 @@ fun TvHome(onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit, onUnauthor
                 else -> null
             },
             onDismiss = { menuFor = null },
+            inContinue = menuInContinue,
         )
     }
     titleMenuFor?.let { item ->
@@ -213,7 +215,7 @@ fun TvHome(onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit, onUnauthor
                         upKey = { if (i == 0) "hero/play" else lastKey(i - 1) }, downKey = { lastKey(i + 1) },
                         // Hold OK: episodes (and everything in Continue Watching) open the
                         // options menu; a show or film poster goes on or off the Watchlist.
-                        onLongClick = { item -> if (row.key == "continue" || item.isEpisode) menuFor = item else titleMenuFor = item },
+                        onLongClick = { item -> menuInContinue = row.key == "continue"; if (row.key == "continue" || item.isEpisode) menuFor = item else titleMenuFor = item },
                     )
                 }
                 item(key = "footer") {
