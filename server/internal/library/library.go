@@ -1077,21 +1077,36 @@ func (l *Library) parseEpisodePath(ctx context.Context, lib model.Library, path 
 	return parsed, hinted
 }
 
-// seasonNumberFor is the season a file belongs to: its name's, or a season folder's below
-// the series folder (parts[si]).
+// seasonNumberFor is the season a file belongs to: a season folder's below the series
+// folder (parts[si]), else its name's, else 1. A name that says season 0 ("S00E01") is a
+// special even in another season's folder: taken for that season, it had the identity of
+// that season's episode (a "version" of the pilot, in "Season 01").
 func seasonNumberFor(parsed ParsedName, parts []string, si int) int {
 	seasonNum := 1
 	if parsed.Season != nil {
 		seasonNum = *parsed.Season
 	}
+	if n, ok := folderSeason(parts, si); ok {
+		if own := ParseEpisodeFile(parts[len(parts)-1]); n != 0 && own.Season != nil && *own.Season == 0 {
+			return 0
+		}
+		seasonNum = n
+	}
+	return seasonNum
+}
+
+// folderSeason is the season the folders between a show's folder (parts[si]) and a file
+// say, the deepest that says one.
+func folderSeason(parts []string, si int) (int, bool) {
+	season, found := 0, false
 	if len(parts) > si+2 {
 		for _, dir := range parts[si+1 : len(parts)-1] {
 			if n, ok := seasonDirIn(dir, parts[si]); ok {
-				seasonNum = n
+				season, found = n, true
 			}
 		}
 	}
-	return seasonNum
+	return season, found
 }
 
 func (l *Library) resolveParsed(ctx context.Context, lib model.Library, path string, parts []string, fileName string, parsed ParsedName, hinted bool) (*model.Item, error) {
@@ -1153,6 +1168,9 @@ func (l *Library) resolveParsed(ctx context.Context, lib model.Library, path str
 	}
 
 	seasonNum := seasonNumberFor(parsed, parts, si)
+	if n, ok := folderSeason(parts, si); ok && n != seasonNum {
+		slog.Info("a special in a season's folder: its name says season 0", "file", fileName, "folder season", n)
+	}
 	season := &model.Item{
 		ID: uuid.NewString(), GUID: fmt.Sprintf("%s:season:%d", series.GUID, seasonNum), LibraryID: lib.ID, Type: model.TypeSeason,
 		ParentID: &series.ID, Title: seasonTitle(seasonNum), IndexAired: &seasonNum,

@@ -181,3 +181,33 @@ func TestYearNamedShowWithLooseNumbers(t *testing.T) {
 		}
 	}
 }
+
+// A special named so in a season's folder ("Season 01/Show - S00E01 - Special.mkv") was
+// put in that season by its folder, as S01E01: the pilot's identity, so the special became
+// a "version" of the pilot. A name that says season 0 now wins over the folder (Jellyfin
+// takes a file name's season over its folder's); any other season stays the folder's.
+func TestSpecialInASeasonFolder(t *testing.T) {
+	l, _, lib, ctx := testLibrary(t)
+	resolve := func(rel string) *model.Item {
+		t.Helper()
+		it, err := l.resolveItem(ctx, lib, filepath.Join(lib.Root, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return it
+	}
+	pilot := resolve("Show/Season 01/Show - S01E01 - Pilot.mkv")
+	special := resolve("Show/Season 01/Show - S00E01 - Special.mkv")
+	if pilot.GUID == special.GUID {
+		t.Fatalf("the special is the pilot: %s", pilot.GUID)
+	}
+	if special.SeasonAired == nil || *special.SeasonAired != 0 {
+		t.Errorf("special in season %v", deref(special.SeasonAired))
+	}
+	if it := resolve("Show/Season 02/Show - S01E05.mkv"); it.SeasonAired == nil || *it.SeasonAired != 2 {
+		t.Errorf("another season's number in a season's folder: season %v, want the folder's 2", deref(it.SeasonAired))
+	}
+	if it := resolve("Show/Specials/Show - S00E02.mkv"); it.SeasonAired == nil || *it.SeasonAired != 0 {
+		t.Errorf("special in Specials: season %v", deref(it.SeasonAired))
+	}
+}
