@@ -545,12 +545,13 @@ func cleanTitle(stem string) string {
 	return strings.TrimSpace(s)
 }
 
-var reTitleNumber = regexp.MustCompile(`^(.*\S)[ ._]+(\d{1,3})$`)
+var reTitleNumber = regexp.MustCompile(`^(.*\S)[ ._]+(\d{1,4})$`)
 
 // FolderTitleNumber reads "<folder name> <number>" file stems, e.g. "Arlong Park 07" in
-// "[One Pace][69-95] Arlong Park". The name must equal the folder's (bracket tags
-// removed, case and punctuation ignored), so titles that merely end in a number
-// ("Mob Psycho 100", "Blade Runner 2049") are never read as an episode.
+// "[One Pace][69-95] Arlong Park", or "One Piece 1001" in "One Piece (1999)". The name
+// must equal the folder's (bracket tags removed, case and punctuation ignored), so titles
+// that merely end in a number ("Mob Psycho 100", "Blade Runner 2049") are never read as
+// an episode; nor is a year.
 func FolderTitleNumber(stem, dir string) (int, bool) {
 	m := reTitleNumber.FindStringSubmatch(stem)
 	if m == nil {
@@ -570,7 +571,7 @@ func FolderTitleNumber(stem, dir string) (int, bool) {
 		return 0, false
 	}
 	n, err := strconv.Atoi(m[2])
-	if err != nil || n <= 0 {
+	if err != nil || n <= 0 || isYear(m[2]) {
 		return 0, false
 	}
 	return n, true

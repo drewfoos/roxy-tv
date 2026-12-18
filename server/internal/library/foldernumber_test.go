@@ -47,3 +47,28 @@ func TestFolderTitleNumberKeepsArcsApart(t *testing.T) {
 		t.Fatalf("index: %v %v", a.IndexAired, b.IndexAired)
 	}
 }
+
+// "<show> <number>" inside a season folder: the name was compared with its own folder
+// ("Season 21") only, so "One Piece 1001" had no number. It is compared with the show's
+// folder then (Jellyfin pins "Season 21/One Piece 1001"); a title that merely ends in a
+// number, or a year, is still no episode.
+func TestShowNameNumberInASeasonFolder(t *testing.T) {
+	l, _, lib, ctx := testLibrary(t)
+	for rel, want := range map[string]any{
+		"One Piece (1999)/Season 21/One Piece 1001.mkv": 1001,
+		"Show/Season 1/Show 05.mkv":                     5,
+		"Show [tvdbid-5]/Season 02/Show.07.mkv":         7,
+		"Mob Psycho 100/Season 1/Mob Psycho 100.mkv":    "-",
+		"Show/Season 1/Show 2019.mkv":                   "-",
+		"Show/Season 1/Other Show 05.mkv":               "-",
+	} {
+		touch(t, lib.Root, rel) // "Show 2019" is taken for a film, whose folder is listed
+		it, err := l.resolveItem(ctx, lib, filepath.Join(lib.Root, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := deref(it.IndexAired); got != want {
+			t.Errorf("%s: episode %v, want %v", rel, got, want)
+		}
+	}
+}

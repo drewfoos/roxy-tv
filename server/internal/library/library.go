@@ -1063,7 +1063,15 @@ func (l *Library) parseEpisodePath(ctx context.Context, lib model.Library, path 
 		if n, how, ok := weakEpisode(weakStem); ok && (!film || how.beatsYear(reSceneYear.MatchString(weakStem))) {
 			parsed.Episode = &n
 		} else if !film && len(parts) > 2 {
-			if _, isSeason := seasonDirIn(parts[len(parts)-2], parts[SeriesFolderIndex(parts)]); !isSeason {
+			si := SeriesFolderIndex(parts)
+			if _, isSeason := seasonDirIn(parts[len(parts)-2], parts[si]); isSeason {
+				// "One Piece/Season 21/One Piece 1001.mkv": the show's name and a number, in
+				// one of its seasons' folders (FolderTitleNumber compared the name with
+				// "Season 21" only).
+				if n, ok := FolderTitleNumber(weakStem, parts[si]); ok {
+					parsed.Episode = &n
+				}
+			} else {
 				folder := ParseEpisodeFile(parts[len(parts)-2])
 				switch {
 				case folder.Episode != nil:
