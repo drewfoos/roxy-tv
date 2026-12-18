@@ -486,6 +486,8 @@ class MpvPlayer(
     @Volatile private var lastLoadSid: Int? = null
     @Volatile private var lastLoadAid: Int? = null
     private var lastUrl: String? = null
+    /** The address the last file was opened from (where a stream is read; the server's address in it, see AddressFollow). */
+    val openUrl: String? get() = lastUrl
     private var lastTranscoded = false
 
     // Load bookkeeping: each loadfile is followed by START_FILE for it (after the END_FILE
