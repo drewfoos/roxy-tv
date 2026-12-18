@@ -14,7 +14,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
@@ -510,6 +512,9 @@ class PlayerSession(
         showAdvisory(params.itemId)
         app.remote.activePlayer = this
         app.server.playerActive.value = true
+        // The app moved to another of the server's addresses (left the home Wi-Fi, came
+        // home): the stream goes with it at once (see AddressFollow, followAddress).
+        scope.launch { app.prefs.session.map { it.serverUrl }.distinctUntilChanged().drop(1).collect { followAddress() } }
         // A download playing away from the server knows only the downloaded episodes after
         // it: once the server answers again, ask it what really comes next.
         scope.launch {
@@ -1471,6 +1476,33 @@ class PlayerSession(
             val at = positionMs() / 1000.0
             if (life.audioOutputReload()) { Timber.i("sound output changed: reopening at %.1f s", at); reopenSameItem(at) } else soundWatch.changed()
         }
+    }
+
+    /**
+     * The session's address changed under a stream from the server: reopened there now, where
+     * it is, on its tracks and with its fonts folder, paused if it was paused. mpv would go on
+     * reading the old address (and reconnecting to it) until its cache ran dry and the stall
+     * watch gave up on it, 45 s of spinner later.
+     */
+    private fun followAddress() {
+        if (destroyed) return
+        val now = app.api.baseUrl
+        val settled = life.phase == PlaybackLifecycle.Phase.Playing && !switching && !reconnecting && waitingAt == null && reloadTarget == null
+        if (!AddressFollow.reopens(player.openUrl, now, streaming = !fromDisk, settled = settled)) return
+        val at = player.timePosSeconds() ?: return
+        Timber.i("server address changed: the stream reopens there at %.1f s", at)
+        stallTicks = 0
+        val paused = ui.paused // a paused video stays paused
+        if (transcoding) { if (paused) player.startPaused(); restartTranscode(at); return }
+        val sid = sourceId ?: return
+        fun reopenWith(token: String) {
+            if (destroyed || life.phase != PlaybackLifecycle.Phase.Playing) return
+            directUrl = app.api.streamUrl(sid, token)
+            if (paused) player.startPaused()
+            reopenSameItem(at)
+        }
+        app.api.cachedMediaToken(sid)?.let { reopenWith(it); return }
+        scope.launch { runCatching { app.api.mediaToken(sid) }.onSuccess { reopenWith(it) }.onFailure { Timber.w("server address changed: no media token (%s); the stream stays", it.message) } }
     }
 
     /** This item's stream reopened at [at] (a reload: its old stream's end is not the end). */
