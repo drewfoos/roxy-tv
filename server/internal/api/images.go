@@ -61,13 +61,15 @@ func (s *Server) writeImage(w http.ResponseWriter, r *http.Request, img *store.I
 				ext = "png"
 			}
 			variant := filepath.Join(filepath.Dir(img.Path), fmt.Sprintf("%s.w%d.%s", typ, width, ext))
-			if !variantFresh(variant, img.Path) {
-				if err := resizeToFile(img.Path, variant, width); err != nil {
-					serverError(w, r, fmt.Errorf("resizing a picture: %w", err))
-					return
-				}
+			// Made as music covers are (coverResizer): each copy once however many ask
+			// for it, two pictures at a time, and a picture that cannot be made smaller is
+			// sent as it is, and not tried again until it is replaced. Every request that
+			// found no copy decoded TMDB's original (up to 3840 px) for itself, a page of
+			// new titles asks for dozens at once, and one that did not decode answered 500
+			// at every request, for good.
+			if variantFresh(variant, img.Path) || itemPictures.smaller(r.Context(), img.Path, variant, width) {
+				path = variant
 			}
-			path = variant
 		}
 	}
 	f, err := os.Open(path)
@@ -110,6 +112,9 @@ func imageCaching(r *http.Request, img *store.ItemImage) string {
 	}
 	return "private, max-age=86400"
 }
+
+// itemPictures makes the smaller copies of items' pictures (posters, backdrops, logos, stills).
+var itemPictures = newCoverResizer(2)
 
 // variantFresh says whether a resized copy exists and was made from the original as it is
 // now. Whatever replaces an image (a refresh, a hand-picked one, a frame from the file

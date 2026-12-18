@@ -1291,11 +1291,22 @@ type coverResizer struct {
 	slots chan struct{}
 	mu    sync.Mutex
 	doing map[string]chan struct{} // the copies being made now, by their file
-	asIs  map[string]bool          // copies that are not to be made: no smaller than the picture, or it does not decode
+	// asIs: copies that are not to be made (no smaller than the picture, or it does not
+	// decode), each with the time its picture was written then: an item's picture is
+	// replaced in its place by a refresh, and the new one is looked at anew.
+	asIs map[string]time.Time
 }
 
 func newCoverResizer(atOnce int) *coverResizer {
-	return &coverResizer{slots: make(chan struct{}, atOnce), doing: map[string]chan struct{}{}, asIs: map[string]bool{}}
+	return &coverResizer{slots: make(chan struct{}, atOnce), doing: map[string]chan struct{}{}, asIs: map[string]time.Time{}}
+}
+
+// writtenAt is when a file was written (the zero time when it cannot be said).
+func writtenAt(path string) time.Time {
+	if fi, err := os.Stat(path); err == nil {
+		return fi.ModTime()
+	}
+	return time.Time{}
 }
 
 // coverMemory is how many pictures-not-to-be-resized are remembered before the list is begun again.
@@ -1304,9 +1315,10 @@ const coverMemory = 20000
 // smaller reports whether variant, a copy of original no wider than width, is there to be
 // sent (made now if need be). False: send the original.
 func (c *coverResizer) smaller(ctx context.Context, original, variant string, width int) bool {
+	written := writtenAt(original)
 	for {
 		c.mu.Lock()
-		if c.asIs[variant] {
+		if at, ok := c.asIs[variant]; ok && at.Equal(written) {
 			c.mu.Unlock()
 			return false
 		}
@@ -1333,9 +1345,9 @@ func (c *coverResizer) smaller(ctx context.Context, original, variant string, wi
 		c.mu.Lock()
 		if keep {
 			if len(c.asIs) >= coverMemory {
-				c.asIs = map[string]bool{}
+				c.asIs = map[string]time.Time{}
 			}
-			c.asIs[variant] = true
+			c.asIs[variant] = written
 		}
 		close(c.doing[variant])
 		delete(c.doing, variant)
@@ -1381,8 +1393,9 @@ func resizeSmaller(src, dst string, width int) error {
 	if cfg.Width <= width {
 		// No wider than asked: sent as it is, unless it is not a JPEG. Covers are often PNGs
 		// (510 KB at 1280 px, where the same picture as a JPEG is 103 KB): a JPEG copy at its
-		// own size is made when it is the lighter.
-		if bytes.HasPrefix(data, []byte{0xFF, 0xD8, 0xFF}) {
+		// own size is made when it is the lighter. A copy that is to be a PNG (a logo, which
+		// keeps its transparency) is the picture itself.
+		if bytes.HasPrefix(data, []byte{0xFF, 0xD8, 0xFF}) || strings.HasSuffix(dst, ".png") {
 			return errNoSmaller
 		}
 		if coverResizing != nil {
