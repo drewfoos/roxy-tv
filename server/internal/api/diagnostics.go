@@ -19,9 +19,19 @@ import (
 // sent the same one at every start.
 const maxCrashBody = 256 << 10
 
+// crashReports: a few crash reports in a burst, then one a minute, for each device (its
+// sign-in, else its address). An app sends the one report of its last run when it starts
+// and keeps one that was refused for its next start; a report may be 256 KB, so the
+// general limit (20 a second) let a looping device write 5 MB a second to the log.
+var crashReports = sync.OnceValue(func() *rateLimiter { return newRateLimiter(1.0/60, 5) })
+
 // POST /v1/diagnostics/crash {report}: an app's crash from its previous run, logged so
 // it can be read from the server's log (docker logs roxy | grep "client crash").
 func (s *Server) clientCrash(w http.ResponseWriter, r *http.Request) {
+	if !crashReports().allow(reporter(r)) {
+		writeError(w, http.StatusTooManyRequests, "too many crash reports")
+		return
+	}
 	var body struct {
 		Report string `json:"report"`
 	}
@@ -55,11 +65,7 @@ var startReports = sync.OnceValue(func() *rateLimiter { return newRateLimiter(0.
 // out). Logged, so a start can be read from the server's log (docker logs roxy | grep
 // "player start"): the device's own timings, from every play.
 func (s *Server) clientStart(w http.ResponseWriter, r *http.Request) {
-	who := auth.RemoteIP(r)
-	if p := auth.PrincipalFrom(r.Context()); p != nil && p.DeviceID != "" {
-		who = "device:" + p.DeviceID
-	}
-	if !startReports().allow(who) {
+	if !startReports().allow(reporter(r)) {
 		writeError(w, http.StatusTooManyRequests, "too many start reports")
 		return
 	}
@@ -109,6 +115,14 @@ func (s *Server) clientStart(w http.ResponseWriter, r *http.Request) {
 	}
 	slog.Info("player start", append([]any{"user", user, "item", printable(item, 80)}, attrs...)...)
 	w.WriteHeader(204)
+}
+
+// reporter is who a report is counted for: the device signed in, else the address.
+func reporter(r *http.Request) string {
+	if p := auth.PrincipalFrom(r.Context()); p != nil && p.DeviceID != "" {
+		return "device:" + p.DeviceID
+	}
+	return auth.RemoteIP(r)
 }
 
 // oneOf is v when it is one of the words, else "other".
