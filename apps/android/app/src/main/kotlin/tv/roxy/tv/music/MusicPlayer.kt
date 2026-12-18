@@ -273,6 +273,17 @@ class MusicPlayer(
         _now.value = NowPlaying()
     }
 
+    /**
+     * Whether there is a queue [keptItems] would hand out: the one waiting on screen, or the one
+     * kept on disk for the profile in use. Asked by a headset's Play that comes when the player's
+     * session has ended (MusicButtonReceiver), before the player's service is started for it.
+     */
+    fun resumable(): Boolean {
+        if (restoredAt != null && _queue.value.entries.isNotEmpty()) return true
+        val whose = profile()
+        return fromDisk { read(whose) } != null
+    }
+
     /** The kept queue as the player takes it, for a start that does not come from the app's pages (the system's "resume" after a restart, a headset's button). */
     fun keptItems(): Triple<List<MediaItem>, Int, Long>? {
         val waits = restoredAt

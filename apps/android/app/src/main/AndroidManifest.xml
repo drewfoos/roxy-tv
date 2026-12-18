@@ -110,6 +110,17 @@
             </intent-filter>
         </service>
 
+        <!-- A headset's or a keyboard's Play after the music's session has ended (paused and left, the phone
+             restarted): the system hands it here, and it starts the player's service on the kept queue
+             (MusicService.onPlaybackResumption). Exported: it is the system's media service that sends. -->
+        <receiver
+            android:name=".music.MusicButtonReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
+
         <!-- Android Auto lists an app only when it says what it is to a car. -->
         <meta-data
             android:name="com.google.android.gms.car.application"
