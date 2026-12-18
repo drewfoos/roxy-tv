@@ -25,6 +25,12 @@ Ten wrong codes and a new one is made. Once the admin exists the code and its fi
 gone and setup is closed for good. `ROXY_ADMIN_PASSWORD` creates the admin at start
 instead, with no wizard and no code.
 
+A server whose database went missing is not a new server: when the data folder has no
+`roxy.db` but holds a copy the server made of it before an upgrade (`roxy.db.before-*`),
+the start is refused with the copies named, instead of a new, empty database being made
+there with setup open again. Put the database back, or move the copies away to start a
+new server in that folder on purpose.
+
 ## A forgotten password
 
 Nothing over the network resets a password without the old one: an admin can give

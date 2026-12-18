@@ -79,6 +79,13 @@ func run(args []string) error {
 		return resetPassword(cfg.DBPath(), args[1:], os.Stdin, os.Stdout)
 	}
 
+	// A server whose database went missing does not start anew in its place (lostdb.go).
+	if cmd == "serve" || cmd == "scan" {
+		if err := databaseNotLost(cfg.DBPath()); err != nil {
+			return err
+		}
+	}
+
 	ff, err := ffmpeg.New(cfg.FFmpegPath, cfg.FFprobePath)
 	if err != nil {
 		return err
