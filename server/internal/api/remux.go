@@ -83,6 +83,7 @@ func (s *Server) remuxRequest(w http.ResponseWriter, r *http.Request) (*model.Me
 		writeError(w, 400, "bad start")
 		return nil, req, false
 	}
+	start = clampStart(start, src)
 	video, ok := mediaFile(w, src.Parts[0].Path)
 	if !ok {
 		return nil, req, false
