@@ -128,7 +128,7 @@ func (s *Service) coverPadded(hash string) bool {
 		_, padded = squareOfPadded(data)
 	}
 	s.paddedMu.Lock()
-	if s.padded == nil {
+	if s.padded == nil || len(s.padded) >= maxMemo {
 		s.padded = map[string]bool{}
 	}
 	s.padded[hash] = padded
