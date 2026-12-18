@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api/client'
+import { connection } from '../api/connection'
 import { ageLabel, pickSignsSubtitle, pickSubtitle, primarySource } from '../api/items'
 import { lang3, prefs } from '../api/prefs'
 import { pictureShape } from './shape'
@@ -93,20 +94,26 @@ function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
 }
 
+/** What a look at a stream found: it would be served; the server is away; the media token was refused; something else, in words. */
+type StreamLook = { kind: 'ok' } | { kind: 'away' } | { kind: 'expired' } | { kind: 'error'; text: string }
+
+export const TOKEN_EXPIRED = 'The playback link expired. Reload the page to keep watching.'
+/** Said while the player waits for a server that does not answer (as the apps say it). */
+export const WAITING_FOR_SERVER = "Can't reach Roxy. Playback goes on by itself when it's back."
+
 /**
- * Asks the server for a file's stream headers only (HEAD): 'ok' when it would serve it,
- * else what is wrong, in words. Sent without the app's 401 handling on purpose: an
- * expired media token is not a signed-out session.
+ * Asks the server for a file's stream headers only (HEAD). Sent without the app's 401
+ * handling on purpose: an expired media token is not a signed-out session.
  */
-async function probeStream(url: string): Promise<'ok' | string> {
+async function probeStream(url: string): Promise<StreamLook> {
   try {
     const res = await fetch(url, { method: 'HEAD' })
-    if (res.ok) return 'ok'
-    if (res.status === 404) return 'This file is no longer on the server. It may have been deleted or replaced.'
-    if (res.status === 401 || res.status === 403) return 'The playback link expired. Reload the page to keep watching.'
-    return `The server could not stream this file (HTTP ${res.status}).`
+    if (res.ok) return { kind: 'ok' }
+    if (res.status === 404) return { kind: 'error', text: 'This file is no longer on the server. It may have been deleted or replaced.' }
+    if (res.status === 401 || res.status === 403) return { kind: 'expired' }
+    return { kind: 'error', text: `The server could not stream this file (HTTP ${res.status}).` }
   } catch {
-    return "Couldn't reach the server. Check the connection and try again."
+    return { kind: 'away' }
   }
 }
 
@@ -187,6 +194,14 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
   const lastState = useRef('')
 
   const [error, setError] = useState<string | null>(null)
+  // The server does not answer: the player waits for it, and goes on from where the stream
+  // stopped when it does (the apps do the same). It used to give up at once, "Couldn't
+  // reach the server", with nothing to try again by itself.
+  const [away, setAway] = useState(false)
+  const resumeWhenBack = useRef<{ at: number; audio: number | null; play: boolean } | null>(null)
+  // A media token lives a day: a tab left on a film for longer was told to reload the page.
+  // A refused one is renewed once, here; a second refusal in a row is said.
+  const tokenRenewed = useRef(false)
   // The box takes the picture's shape, so no black bands sit above and below it. Known at
   // once from the file's video track; the element corrects it when it knows better (a
   // picture with non-square pixels).
@@ -440,11 +455,44 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     (startSec: number, audio: number | null, resume = false) => {
       const my = loadGen.current + 1 // the number this load takes
       setError(null) // a new try: an earlier failure's message no longer applies
+      const play = resume || meantToPlay.current || (videoRef.current ? !videoRef.current.paused : false)
       load(startSec, audio, resume).catch((e: unknown) => {
-        if (my === loadGen.current) setError(errorText(e))
+        if (my !== loadGen.current) return
+        // The media token could not be had: is the server there at all?
+        void connection.check().then((up) => {
+          if (my !== loadGen.current) return
+          if (up) setError(errorText(e))
+          else waitForServer(startSec, audio, play)
+        })
       })
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [load],
+  )
+
+  /**
+   * The server does not answer: the player waits where the stream stopped ([at], on the
+   * [audio] track) and goes on from there by itself, playing if it was ([play]), once it
+   * answers again (the app's own look at the server: quick at first, then every 15 s).
+   */
+  const waitForServer = (at: number, audio: number | null, play: boolean) => {
+    resumeWhenBack.current = { at, audio, play }
+    lastAbs.current = at
+    setError(null)
+    setAway(true)
+    if (connection.get() === 'ok') connection.failed()
+  }
+  useEffect(
+    () =>
+      connection.onBack(() => {
+        const w = resumeWhenBack.current
+        if (!w) return
+        resumeWhenBack.current = null
+        setAway(false)
+        reopens.current.reset() // the cuts were the server's absence, not the stream's
+        reload(w.at, w.audio, w.play)
+      }),
+    [reload],
   )
 
   const seekTo = useCallback(
@@ -498,6 +546,9 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     if (seekReport.current) window.clearTimeout(seekReport.current) // a seek in the last item is not this one's
     started.current = false
     firstLoad.current = true
+    resumeWhenBack.current = null
+    setAway(false)
+    tokenRenewed.current = false
     lastSent.current = ''
     // The first report waits a full interval after the start, like every later one.
     lastReport.current = Date.now()
@@ -528,7 +579,16 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       if (!live) return
       playableRef.current = ok
       setPlayable(ok)
-      load(start > 5 ? start : 0, tracks.audio).catch((e: unknown) => live && setError(errorText(e)))
+      const at = start > 5 ? start : 0
+      load(at, tracks.audio).catch((e: unknown) => {
+        if (!live) return
+        // Opened while the server was away (its media token could not be had): wait for it.
+        void connection.check().then((up) => {
+          if (!live) return
+          if (up) setError(errorText(e))
+          else waitForServer(at, tracks.audio, true)
+        })
+      })
     })
     api.trickplay(source.id).then((m) => live && setTrick(m)).catch(() => undefined)
     const t = setTimeout(() => live && setAdvisory(false), 7000)
@@ -592,7 +652,10 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       report(true)
     }
     const onWaiting = () => setWaiting(true)
-    const onPlaying = () => setWaiting(false)
+    const onPlaying = () => {
+      setWaiting(false)
+      tokenRenewed.current = false // the token in use works: a later refusal may be renewed again
+    }
     // A server stream (transcode or remux) that ended or dropped well before the end of
     // the file is a lost connection, not the end: the server ends a stream nobody read for
     // a long time (a long pause), and restarts end them too. Reopened where it was, a few
@@ -610,7 +673,13 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       if (e.kind === 'lost') {
         lastAbs.current = e.at
         report(true, e.at)
-        setError('The connection to the server keeps dropping. Try again.')
+        const my = loadGen.current
+        // Cut again and again: by a server that went away (it is waited for), or not.
+        void connection.check().then((up) => {
+          if (my !== loadGen.current) return
+          if (up) setError('The connection to the server keeps dropping. Try again.')
+          else waitForServer(e.at, m.audio, true)
+        })
         return 'lost'
       }
       reopens.current.reopened(e.at)
@@ -627,23 +696,60 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       reload(Math.max(absTime(), askedStart.current), audioIndexRef.current, true)
       return true
     }
+    /**
+     * Something failed under the stream: the server is asked about the same file first. Away,
+     * the player waits for it; the media token refused, a new one is asked for, once; the
+     * file gone or refused, that is said; served, [served] decides (null: go on with that).
+     */
+    const askServer = (served: () => string | null) => {
+      const my = loadGen.current
+      const at = Math.max(absTime(), askedStart.current)
+      const audio = audioIndexRef.current
+      const play = !v.paused || meantToPlay.current
+      probeStream(api.streamUrl(source.id, tokenRef.current)).then((look) => {
+        if (my !== loadGen.current) return // a newer load replaced this stream meanwhile
+        if (look.kind === 'away') {
+          void connection.check().then((up) => {
+            if (my !== loadGen.current) return
+            if (up) setError("Couldn't reach the server. Check the connection and try again.")
+            else waitForServer(at, audio, play)
+          })
+          return
+        }
+        if (look.kind === 'expired') {
+          if (tokenRenewed.current) return setError(TOKEN_EXPIRED)
+          tokenRenewed.current = true
+          tokenRef.current = '' // the load asks for a new one
+          reload(at, audio, play)
+          return
+        }
+        if (look.kind === 'error') return setError(look.text)
+        const text = served()
+        if (text) setError(text)
+      })
+    }
     const onError = () => {
       const code = v.error?.code
       if (code === 2 && reconnect() !== 'end') return
       if (code === 3 && convertInstead()) return
+      if (code === 2 && modeRef.current.kind === 'direct') {
+        // The file itself, cut off (the server went away, or the link's token ran out at a
+        // seek): asked about, before giving up on it.
+        askServer(() => 'The connection to the server dropped while playing. Try again.')
+        return
+      }
       if (code !== 4) {
         setError(code === 2 ? 'The connection to the server dropped while playing. Try again.' : code === 3 ? 'The video could not be decoded.' : `Playback error ${code ?? ''}`.trim())
         return
       }
       // Code 4 ("source not supported") is also what the browser reports when the URL
-      // answers 404 (the file was deleted or replaced) or 401 / 403 (the media token
-      // expired): ask the server about the same file before blaming the codec.
-      const my = loadGen.current
+      // answers 404 (the file was deleted or replaced), 401 / 403 (the media token
+      // expired) or nothing at all (the server is away): ask the server about the same
+      // file before blaming the codec.
       const direct = modeRef.current.kind === 'direct'
-      probeStream(api.streamUrl(source.id, tokenRef.current)).then((status) => {
-        if (my !== loadGen.current) return // a newer load replaced this stream meanwhile
-        if (status === 'ok' && direct && convertInstead()) return
-        setError(status === 'ok' ? (direct ? 'This file cannot be played in this browser (unsupported video or audio codec).' : 'The server could not prepare a stream this browser can play.') : status)
+      askServer(() => {
+        if (direct && convertInstead()) return null
+        return direct ? 'This file cannot be played in this browser (unsupported video or audio codec).' : 'The server could not prepare a stream this browser can play.'
       })
     }
     const onEnd = () => {
@@ -795,6 +901,11 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
         </button>
       )}
       {error && <div className="player__error">{error}</div>}
+      {away && !error && (
+        <div className="player__notice" role="status">
+          {WAITING_FOR_SERVER}
+        </div>
+      )}
       {notice && !error && (
         <div className="player__notice" role="status">
           {notice}

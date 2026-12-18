@@ -33,7 +33,8 @@ vi.mock('./subtitles', () => ({ createSubtitleRenderer: () => subs }))
 const canPlay = vi.hoisted(() => ({ ok: true }))
 vi.mock('./canPlay', () => ({ canPlayVideo: async () => canPlay.ok }))
 
-import { Player, REMUX_ZERO_WAIT_MS } from './Player'
+import { Player, REMUX_ZERO_WAIT_MS, TOKEN_EXPIRED, WAITING_FOR_SERVER } from './Player'
+import { connection } from '../api/connection'
 
 // ---- a <video> the test drives ----
 interface Fake {
@@ -135,6 +136,8 @@ async function mount(first: Item) {
 
 beforeEach(() => {
   localStorage.clear()
+  // The server answers (its health, and a look at a stream): what a failure means is asked of it.
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => (url === '/healthz' ? { ok: true, status: 200, json: async () => ({ status: 'ok' }) } : { ok: true, status: 200 })))
   prefs.set({ subMode: 'full', audioLang: 'jpn', subLang: 'eng', quality: 'original', autoplay: true, autoSkip: false })
   vi.clearAllMocks()
   canPlay.ok = true
@@ -145,6 +148,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   host.remove()
+  vi.unstubAllGlobals()
 })
 
 describe('Player', () => {
@@ -676,6 +680,105 @@ describe('Player', () => {
       await act(async () => setShown(tall('b', 720)))
       await flush()
       expect(video().src).toBe('/v1/sources/src-b/transcode?h=720')
+    })
+  })
+
+  // The server away (restarted, the laptop off the Wi-Fi) or the media token past its day:
+  // the player gave up at once ("Couldn't reach the server", "Reload the page"), with
+  // nothing to try again by itself. The apps wait for the server and renew their token.
+  describe('a server that goes away, and a token that runs out', () => {
+    let up = true
+    let head = 200
+    beforeEach(() => {
+      up = true
+      head = 200
+      connection.reset()
+      vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+        if (!up) throw new TypeError('Failed to fetch')
+        if (url === '/healthz') return { ok: true, status: 200, json: async () => ({ status: 'ok' }) }
+        return { ok: head < 300, status: head }
+      }))
+    })
+    afterEach(() => {
+      vi.unstubAllGlobals()
+      connection.reset()
+    })
+    const failWith = (code: number) => {
+      Object.defineProperty(video(), 'error', { value: { code }, configurable: true })
+      fire('error')
+    }
+    const back = async () => {
+      up = true
+      await act(async () => { await connection.check() })
+      await flush()
+    }
+
+    it('waits for the server where the stream stopped, and goes on there when it answers', async () => {
+      await mount(item('a', 'ac3')) // remuxed
+      playTo(20)
+      up = false
+      runOut()
+      fire('ended') // cut: reopened at once, at 20 s
+      await flush()
+      expect(video().src).toBe('/v1/sources/src-a/remux?start=20&audio=1')
+      st(video()).t = 0 // a new stream: its clock starts again
+      fire('loadstart')
+      failWith(4) // the reopened stream does not open: nobody answers
+      await flush()
+      expect(host.textContent).toContain(WAITING_FOR_SERVER)
+      expect(host.textContent).not.toContain("Couldn't reach")
+      play.mockClear()
+      await back()
+      expect(host.textContent).not.toContain(WAITING_FOR_SERVER)
+      expect(play.mock.calls.map((c) => c[0])).toEqual(['/v1/sources/src-a/remux?start=20&audio=1'])
+      expect(host.querySelector('.player__error')).toBeNull()
+    })
+
+    it('opened while the server is away, starts when it answers', async () => {
+      up = false
+      api.mediaToken.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      await mount(item('a', 'aac'))
+      expect(host.textContent).toContain(WAITING_FOR_SERVER)
+      await back()
+      expect(video().src).toBe('/v1/stream/src-a')
+      expect(host.textContent).not.toContain(WAITING_FOR_SERVER)
+    })
+
+    it('a cut file waits for the server too, and comes back where it was', async () => {
+      await mount(item('a', 'aac')) // the file itself
+      playTo(30)
+      up = false
+      failWith(2)
+      await flush()
+      expect(host.textContent).toContain(WAITING_FOR_SERVER)
+      await back()
+      expect(video().src).toBe('/v1/stream/src-a')
+      expect(video().currentTime).toBe(30)
+    })
+
+    it('a refused token is renewed once, and a second refusal in a row is said', async () => {
+      await mount(item('a', 'aac'))
+      expect(api.mediaToken).toHaveBeenCalledTimes(1)
+      playTo(30)
+      head = 401 // a day later: the token in the link is refused at a seek
+      failWith(2)
+      await flush()
+      expect(api.mediaToken).toHaveBeenCalledTimes(2)
+      expect(video().currentTime).toBe(30)
+      expect(host.textContent).not.toContain(TOKEN_EXPIRED)
+      failWith(4) // the new one refused as well: that is not a token that ran out
+      await flush()
+      expect(host.textContent).toContain(TOKEN_EXPIRED)
+      expect(api.mediaToken).toHaveBeenCalledTimes(2)
+    })
+
+    it('says what it said before when the server answers', async () => {
+      await mount(item('a', 'aac'))
+      head = 404
+      failWith(4)
+      await flush()
+      expect(host.textContent).toContain('no longer on the server')
+      expect(host.textContent).not.toContain(WAITING_FOR_SERVER)
     })
   })
 
