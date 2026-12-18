@@ -760,3 +760,64 @@ func TestAReplacementOfTheSameSizeAndTimeIsStillAnotherFile(t *testing.T) {
 		t.Fatalf("an untouched file's mark changed: %q then %q", a, b)
 	}
 }
+
+// A file that could not be opened (its rights taken away) is not a file that cannot be
+// decoded: nothing is noted against it, and once its rights are put right (which changes
+// neither its size nor its time) its previews are made. Three such failures left it
+// without previews for 30 days. A note made of the file's own failure goes too when its
+// rights change (a chmod changes its change time).
+func TestPreviewsOfAFileThatCouldNotBeOpenedAreTriedAgain(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root opens files regardless of their rights")
+	}
+	cfg, media := setup(t)
+	video := filepath.Join(media, "Film.mkv")
+	if err := os.WriteFile(video, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, id := service(t, cfg, fakeFFmpeg(t, "echo \"$0: Permission denied\" >&2; exit 1"), video, 30_000)
+	ctx := context.Background()
+	restart := func() {
+		s.mu.Lock()
+		s.failed = map[string]time.Time{}
+		s.pending = map[string]bool{}
+		for len(s.queue) > 0 {
+			<-s.queue
+		}
+		s.mu.Unlock()
+	}
+	if err := os.Chmod(video, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(video, 0o644) })
+	for try := 0; try < failureAttempts+1; try++ {
+		s.attempt(ctx, id)
+		restart()
+	}
+	if _, err := os.Stat(s.failurePath(id)); err == nil {
+		t.Fatal("a file that could not be opened was noted as one that cannot be decoded")
+	}
+	if err := os.Chmod(video, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !s.Enqueue(id) {
+		t.Fatal("its rights put right, the file is not tried again")
+	}
+	restart()
+
+	// The file's own failure, noted three times; then its rights change.
+	for try := 0; try < failureAttempts; try++ {
+		s.attempt(ctx, id)
+		restart()
+	}
+	if s.Enqueue(id) {
+		t.Fatal("the file's own failures were not noted")
+	}
+	time.Sleep(10 * time.Millisecond)
+	if err := os.Chmod(video, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if !s.Enqueue(id) {
+		t.Fatal("its rights changed, the old note still stops it")
+	}
+}

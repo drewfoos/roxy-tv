@@ -277,6 +277,10 @@ type failure struct {
 	Attempts int    `json:"attempts"`
 	Reason   string `json:"reason"`
 	At       string `json:"at"` // the last attempt
+	// Serial is the file's device, number and change time (fileSerial), where the system
+	// gives them: rights put right (chmod) change neither the size nor the time, but they
+	// do change this, and the file is tried again.
+	Serial string `json:"serial,omitempty"`
 }
 
 func (s *Service) failurePath(sourceID string) string {
@@ -300,7 +304,8 @@ func (s *Service) readFailure(sourceID string) *failure {
 	var f failure
 	if json.Unmarshal(b, &f) == nil && f.Version == generatorVersion {
 		at, _ := time.Parse(time.RFC3339, f.At)
-		if fi, err := os.Stat(f.Path); err == nil && fi.Size() == f.Size && fi.ModTime().UnixNano() == f.ModTime && time.Since(at) < failureLife {
+		if fi, err := os.Stat(f.Path); err == nil && fi.Size() == f.Size && fi.ModTime().UnixNano() == f.ModTime && time.Since(at) < failureLife &&
+			(f.Serial == "" || f.Serial == fileSerial(fi)) {
 			return &f
 		}
 	}
@@ -309,10 +314,15 @@ func (s *Service) readFailure(sourceID string) *failure {
 }
 
 func (s *Service) noteFailure(sourceID string, e *sourceError) {
-	fi, err := os.Stat(e.path)
+	// The file is not there (an unmounted drive), or cannot be opened (its rights taken
+	// away, an I/O error): nothing was learnt about the file itself. Such a failure was
+	// noted, and three of them left the file without previews for 30 days, also after
+	// its rights were put right, which changes neither its size nor its time.
+	f, fi, err := safefs.OpenRegular(e.path)
 	if err != nil {
-		return // the file is not there (an unmounted drive): nothing was learnt about it
+		return
 	}
+	_ = f.Close()
 	attempts := 1
 	if old := s.readFailure(sourceID); old != nil && old.Path == e.path {
 		attempts = old.Attempts + 1
@@ -322,7 +332,7 @@ func (s *Service) noteFailure(sourceID string, e *sourceError) {
 		reason = reason[:500]
 	}
 	b, _ := json.MarshalIndent(failure{Version: generatorVersion, Path: e.path, Size: fi.Size(), ModTime: fi.ModTime().UnixNano(),
-		Attempts: attempts, Reason: reason, At: time.Now().UTC().Format(time.RFC3339)}, "", "  ")
+		Attempts: attempts, Reason: reason, At: time.Now().UTC().Format(time.RFC3339), Serial: fileSerial(fi)}, "", "  ")
 	if err := safefs.MkdirAll(s.cfg.TrickplayDir(), 0o755); err != nil {
 		return
 	}
