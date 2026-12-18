@@ -182,6 +182,8 @@ class PlayerSession(
         /** Ticks (500 ms) of buffering before the stall is looked into, and before a reachable server gets a fresh stream. */
         private const val STALL_CHECK_TICKS = 16
         private const val STALL_RESTART_TICKS = 90
+        /** After a load or a seek the stream fills up first: what it does then says nothing of the link. */
+        private const val SETTLE_MS = 5_000L
     }
 
     val player: MpvPlayer
@@ -253,6 +255,16 @@ class PlayerSession(
     private var quality: QualityOption = QualityOption.Original
     /** True while [quality] came from the settings: then a file already smaller than it plays as-is. */
     private var qualityFromSettings = true
+    /**
+     * Too slow a link steps the quality down one class (see [watchLink], [SlowLink]), until the
+     * viewer picks a quality in the menu: what they pick is what plays.
+     */
+    private var autoQuality = true
+    private val slowLink = SlowLink()
+    /** Until then (elapsedRealtime) the stream is filling up after a load or a seek (see SETTLE_MS). */
+    private var settlingUntil = 0L
+    /** What the item's file needs of the link, bytes per second (its size over its length); 0 when not known. */
+    private var fileBytesPerSec = 0L
     private var transcoding = false
     /**
      * Playing the downloaded file itself. A download at a lower quality is a server
@@ -425,6 +437,7 @@ class PlayerSession(
                 timeline?.let { it.mark("loaded"); if (timelineProbe == null) timelineProbe = player.timePosSeconds() ?: 0.0 }
                 if (wasReconnecting) flashOsd(null)
                 stallTicks = 0; stallShown = false
+                settlingUntil = SystemClock.elapsedRealtime() + SETTLE_MS
                 applyTrackPicks()
                 addSidecars()
                 // Ask the display for the film's rate (24p on a TV that has it).
@@ -594,6 +607,7 @@ class PlayerSession(
                 tick++
                 refreshUi()
                 watchStall()
+                watchLink()
                 // Real playback (not a reconnect or a switch in progress) far enough past the
                 // last reconnect: the stream recovered.
                 if (!reconnecting && !switching) player.timePosSeconds()?.let { reconnects.progress(it) }
@@ -728,6 +742,8 @@ class PlayerSession(
         sourceDurationSec = null
         reloadTarget = null
         transcoding = false
+        slowLink.reset()
+        fileBytesPerSec = 0
         // The previous file's sniffed languages name its own track ids; when this file's
         // lookup fails they must not relabel its tracks (and steer the language policy).
         itemSubs = emptyList()
@@ -783,6 +799,7 @@ class PlayerSession(
                 segments.forEach { Timber.i("segment %s %.1f-%.1f s (%s)", it.type, it.startSec, it.endSec, it.origin) }
                 sourceHeight = QualityOption.classHeight(src.streams)
                 sourceDurationSec = src.durationMs?.let { it / 1000.0 }
+                fileBytesPerSec = (sourceKbps(src) * 1000 / 8).toLong()
             }
             // Seek-preview thumbnails: ask once now and, if the server is still generating
             // them (202), a few more times while the episode plays.
@@ -1164,6 +1181,34 @@ class PlayerSession(
         }
     }
 
+    /**
+     * A stream from the server that the link cannot keep up with (the second stall within
+     * five minutes, or the link slower than the stream for 20 s: [SlowLink]) steps down one
+     * quality class, never below the lowest, and the player says so. It holds for the rest
+     * of this playback (the link is the same for the next episode); a quality the viewer
+     * picks in the menu is played as picked, and nothing steps down after it.
+     */
+    private fun watchLink() {
+        val now = SystemClock.elapsedRealtime()
+        val looking = autoQuality && !local && sourceId != null && app.prefs.session.value.isLoggedIn && !serverAway &&
+            life.phase == PlaybackLifecycle.Phase.Playing && !switching && !reconnecting && waitingAt == null && reloadTarget == null &&
+            !player.isPaused() && now >= settlingUntil
+        if (!looking) { slowLink.notLooking(); return }
+        // What this stream needs: a conversion's rate as asked (and its sound), the file's own.
+        val need = if (transcoding) (quality.kbps + 256) * 1000L / 8 else fileBytesPerSec
+        if (!slowLink.look(now, player.starved(), player.cacheSpeed(), need, player.readAhead(), player.readerIdle())) return
+        val to = SlowLink.stepDown(if (transcoding) quality else QualityOption.Original, sourceHeight)
+        if (to == null) { autoQuality = false; Timber.i("the link is slow, and there is no lower quality to go to"); return }
+        val at = player.timePosSeconds() ?: return
+        Timber.w("the link is too slow for %s: %s from %.1f s", if (transcoding) quality.key else "the file", to.key, at)
+        quality = to
+        slowLink.reset()
+        stallTicks = 0
+        restartTranscode(at)
+        flashOsd("Slow connection: playing at ${to.label}", 6000)
+        refreshUi()
+    }
+
     // ---- the viewer's track picks, across episodes ----
 
     private fun pickOf(id: Int, type: String): TrackPick? {
@@ -1391,6 +1436,7 @@ class PlayerSession(
 
     /** Every seek goes through here: a transcode restarts when the target is not buffered. */
     private fun seek(target: Double) {
+        settlingUntil = SystemClock.elapsedRealtime() + SETTLE_MS
         var t = target.coerceAtLeast(0.0)
         sourceDurationSec?.let { d -> t = t.coerceAtMost((d - 1.0).coerceAtLeast(0.0)) }
         if (transcoding && !buffered(t)) restartTranscode(t) else player.seekTo(t)
@@ -1398,6 +1444,7 @@ class PlayerSession(
     }
 
     private fun seekRelative(seconds: Int) {
+        settlingUntil = SystemClock.elapsedRealtime() + SETTLE_MS
         if (!transcoding) { player.seekRelative(seconds); reportAfterSeek(); return }
         val from = reloadTarget ?: player.timePosSeconds() ?: return
         seek(from + seconds)
@@ -1544,6 +1591,7 @@ class PlayerSession(
         val pos = reloadTarget ?: player.timePosSeconds() ?: 0.0
         quality = q
         qualityFromSettings = false
+        autoQuality = false // picked by the viewer: no step down from here on
         Timber.i("quality -> %s at %.1f s", q.key, pos)
         if (q.isOriginal) {
             transcoding = false

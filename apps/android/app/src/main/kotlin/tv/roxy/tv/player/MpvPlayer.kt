@@ -890,6 +890,18 @@ class MpvPlayer(
     /** Waiting on the network, a seek or a load (not a pause the viewer asked for). */
     fun isBuffering(): Boolean = lastBuffering
 
+    /** mpv ran out of data while playing and waits for it (paused-for-cache): the stream does not keep up. */
+    fun starved(): Boolean = cacheFlag
+
+    /** What the link brings now, in bytes per second over the last second (cache-speed); null when not known. */
+    fun cacheSpeed(): Long? = int("cache-speed")?.toLong()
+
+    /** Seconds of the stream read ahead of the playhead (demuxer-cache-duration). */
+    fun readAhead(): Double? = dbl("demuxer-cache-duration")
+
+    /** The reader has stopped: the cache is full, or the stream is read to its end (demuxer-cache-idle). */
+    fun readerIdle(): Boolean = bool("demuxer-cache-idle") == true
+
     /** ffmpeg stream index of the selected track of [type] ("audio" | "sub"); matches Roxy's stream `index`. */
     fun currentStreamIndex(type: String): Int? = int("current-tracks/$type/ff-index")
 
