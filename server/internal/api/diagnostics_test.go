@@ -1,11 +1,15 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/roxy-media/roxy/server/internal/model"
 )
 
 // The app sends up to 60 000 characters of crash report and keeps it until the server
@@ -28,5 +32,55 @@ func TestCrashReportOfFullSizeIsAccepted(t *testing.T) {
 	s.clientCrash(rec, httptest.NewRequest(http.MethodPost, "/v1/diagnostics/crash", strings.NewReader(string(huge))))
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("report past the limit: %d, want 400", rec.Code)
+	}
+}
+
+// A video's start as an app timed it: one line in the server's log, with the title, how the
+// file was opened, over which address, and each step's time from the press. What it may
+// not be (another word, a step out of range, a control character) is not written as sent.
+func TestAStartReportIsOneLineInTheLog(t *testing.T) {
+	s, _, _ := streamFixture(t)
+	// An episode of a show, to be named by both.
+	ctx := context.Background()
+	lib, _ := s.store.ListLibraries(ctx)
+	series, season := "series1", "season1"
+	for _, it := range []*model.Item{
+		{ID: "series1", GUID: "gs1", LibraryID: lib[0].ID, Type: model.TypeSeries, Title: "The Quintuplets"},
+		{ID: "season1", GUID: "gn1", LibraryID: lib[0].ID, Type: model.TypeSeason, Title: "Season 1", ParentID: &series},
+		{ID: "ep1", GUID: "ge1", LibraryID: lib[0].ID, Type: model.TypeEpisode, Title: "What's Been Built Up", ParentID: &season},
+	} {
+		if err := s.store.UpsertItem(ctx, it); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var logged strings.Builder
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	post := func(body string) int {
+		rec := httptest.NewRecorder()
+		s.clientStart(rec, httptest.NewRequest(http.MethodPost, "/v1/diagnostics/start", strings.NewReader(body)))
+		return rec.Code
+	}
+	if c := post(`{"itemId":"ep1","way":"apart","via":"home","device":"phone Pixel 7","resumeSec":114,"factsMs":3,"fontsMs":120,"loadMs":125,"loadedMs":840,"playingMs":1290}`); c != 204 {
+		t.Fatalf("a start report: %d", c)
+	}
+	line := logged.String()
+	for _, want := range []string{`msg="player start"`, `item="The Quintuplets / What's Been Built Up"`, `way=apart`, `via=home`, `device="phone Pixel 7"`, `resume=114`, `facts=3`, `fonts=120`, `load=125`, `loaded=840`, `playing=1290`} {
+		if !strings.Contains(line, want) {
+			t.Errorf("the line lacks %s: %s", want, line)
+		}
+	}
+	logged.Reset()
+	post(`{"itemId":"item1","way":"rm -rf","via":"\u001b[31mred","device":"a\u0007b","loadMs":-5,"loadedMs":99999999}`)
+	line = logged.String()
+	if !strings.Contains(line, "way=other") || !strings.Contains(line, "via=other") || !strings.Contains(line, "device=ab") {
+		t.Errorf("words not from the list, or not printable, were written as sent: %s", line)
+	}
+	if strings.Contains(line, "load=") || strings.Contains(line, "loaded=") {
+		t.Errorf("a step out of range was written: %s", line)
+	}
+	if c := post(`{"way":"apart"}`); c != 400 {
+		t.Errorf("no item: %d, want 400", c)
 	}
 }

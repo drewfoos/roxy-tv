@@ -178,6 +178,7 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 			r.Use(s.fromTokenCookie)
 			r.Get("/auth/me", s.me)
 			r.Post("/diagnostics/crash", s.clientCrash)
+			r.Post("/diagnostics/start", s.clientStart)
 			r.Get("/link/{code}", s.linkInfo)
 			r.Post("/link/{code}/approve", s.linkApprove)
 			r.Get("/legal/status", s.legalStatus)
