@@ -189,6 +189,7 @@ func TestLibraryLifecycle(t *testing.T) {
 		video(filepath.Join(showA, fmt.Sprintf("Show A - S01E%02d.mkv", i)))
 	}
 	sub(filepath.Join(showA, "Show A - S01E01.en.srt"), "hello")
+	sub(filepath.Join(showA, "Show A - S01E02.en.srt"), "hello again")
 	bluey := filepath.Join(anime.Root, "Kids", "Bluey", "Season 01", "Bluey - S01E01.mkv")
 	video(bluey)
 	filmOne := filepath.Join(movies.Root, "Collection", "Film One (2001).mkv")
@@ -220,7 +221,9 @@ func TestLibraryLifecycle(t *testing.T) {
 	if x, _ := st.Extras(ctx, f3.ID); len(x) != 1 || x[0].ExtraType != "trailer" {
 		t.Fatalf("Film Three extras: %+v", x)
 	}
-	src, _ := st.SourcesForItem(ctx, item(e1).ID)
+	// E02's own sidecar: a saved choice names a track of the episode's own file (one it
+	// does not have is never read back: store/userdata.go, savedAudio).
+	src, _ := st.SourcesForItem(ctx, item(e2).ID)
 	subIndex := -1
 	for _, s := range src[0].Streams {
 		if s.IsExternal && s.Language == "eng" {
@@ -228,7 +231,7 @@ func TestLibraryLifecycle(t *testing.T) {
 		}
 	}
 	if subIndex < 0 {
-		t.Fatal("E01's sidecar subtitle was not found")
+		t.Fatal("E02's sidecar subtitle was not found")
 	}
 	check("first scan")
 
