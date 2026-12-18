@@ -398,7 +398,11 @@ func extractTextTracks(ctx context.Context, ff *ffmpeg.FFmpeg, path string, trac
 			}
 		}
 	}()
-	args := []string{"-y", "-v", "error", "-i", path}
+	args := []string{"-y", "-v", "error"}
+	if cs := sidecarCharset(path, tracks); cs != "" {
+		args = append(args, "-sub_charenc", cs) // the text's own set (see charset.go)
+	}
+	args = append(args, "-i", path)
 	outputs := 0
 	for i, t := range tracks {
 		format, conv, err := textFormat(t.Codec)

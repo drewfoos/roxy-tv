@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"io"
 	"log/slog"
 	"mime"
@@ -9,11 +10,13 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/roxy-media/roxy/server/internal/activity"
 	"github.com/roxy-media/roxy/server/internal/fakefile"
 	"github.com/roxy-media/roxy/server/internal/model"
+	"github.com/roxy-media/roxy/server/internal/music"
 	"github.com/roxy-media/roxy/server/internal/probe"
 	"github.com/roxy-media/roxy/server/internal/safefs"
 )
@@ -377,7 +380,67 @@ func (s *Server) getSubtitle(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", subtitleMime(mime))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if text, ok := subtitleAsUTF8(f, fi.Size()); ok {
+		http.ServeContent(w, r, "", fi.ModTime(), strings.NewReader(text))
+		return
+	}
 	http.ServeContent(w, r, "", fi.ModTime(), f)
+}
+
+// subtitleAsUTF8 is the text of a subtitle file that is not UTF-8 (UTF-16, Windows-1252),
+// made UTF-8, which is what it is sent as (charset=utf-8). It used to be sent byte for
+// byte: the web reads a track as UTF-8 whatever it is (an accented letter or a curly
+// quote of Windows-1252 came out as U+FFFD, UTF-16 as garbage between NULs), and the
+// app's mpv, built without iconv, knows nothing but UTF-8 either. The reading is the
+// lyrics reader's (music.LyricsText). false: the file is sent as it is (UTF-8 already,
+// not text at all, or past the size an extracted track may have). f is read from its start
+// and left there.
+func subtitleAsUTF8(f *os.File, size int64) (string, bool) {
+	defer func() { _, _ = f.Seek(0, io.SeekStart) }()
+	if size <= 0 || size >= probe.MaxTextSubtitle || isUTF8Text(f) {
+		return "", false
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return "", false
+	}
+	b, err := io.ReadAll(io.LimitReader(f, probe.MaxTextSubtitle))
+	if err != nil {
+		return "", false
+	}
+	return music.LyricsText(b)
+}
+
+// isUTF8Text reads r through: valid UTF-8 with no NUL in it (a NUL is UTF-16 without its
+// mark, or no text). A read that fails says yes: the file is then sent as it is.
+func isUTF8Text(r io.Reader) bool {
+	buf := make([]byte, 64<<10)
+	var carry []byte // the start of a character cut by the end of the last read
+	for {
+		n, err := r.Read(buf)
+		chunk := append(carry, buf[:n]...)
+		carry = nil
+		if bytes.IndexByte(chunk, 0) >= 0 {
+			return false
+		}
+		cut := len(chunk)
+		for back := 1; back <= 3 && back <= len(chunk); back++ {
+			if c := chunk[len(chunk)-back]; c >= 0xC0 { // a character's first byte
+				if !utf8.FullRune(chunk[len(chunk)-back:]) {
+					cut = len(chunk) - back
+				}
+				break
+			} else if c < 0x80 {
+				break
+			}
+		}
+		if err != nil {
+			return err != io.EOF || utf8.Valid(chunk)
+		}
+		if !utf8.Valid(chunk[:cut]) {
+			return false
+		}
+		carry = append([]byte(nil), chunk[cut:]...)
+	}
 }
 
 // subtitlesAlongside is how many of a file's other text tracks are copied out with the one
