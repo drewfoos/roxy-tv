@@ -37,6 +37,10 @@ instead, with no wizard and no code.
   in front and name it in `ROXY_TRUSTED_PROXIES`, or reach the server over a VPN.
   Behind HTTPS the server sends `Strict-Transport-Security`, and the browser's cookie is
   marked `Secure`.
+- Name every proxy a request passes in `ROXY_TRUSTED_PROXIES` (a tunnel's or a CDN's
+  addresses as well as nginx's), and only them: `X-Forwarded-For` is read from its end,
+  past those addresses, and the first one that is not one of them is the client. An entry
+  the server cannot read as an address or a network is named in its log at start.
 - The apps do not send a login by plain HTTP to an address outside the private ranges.
   The web page cannot know as much about its own address, so it warns above the form
   instead, and the server logs a warning each time a password arrives unencrypted from

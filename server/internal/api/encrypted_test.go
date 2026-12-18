@@ -2,9 +2,9 @@ package api
 
 import (
 	"crypto/tls"
-	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"testing"
 )
 
@@ -13,8 +13,7 @@ import (
 // address has to keep working). "Encrypted" is TLS to the server, or the word of a
 // reverse proxy the server was told about: the header alone is anybody's to write.
 func TestHSTSOnlyWhenEncrypted(t *testing.T) {
-	_, proxies, _ := net.ParseCIDR("10.9.0.0/24")
-	h := trustedRealIP([]*net.IPNet{proxies})(securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := trustedRealIP([]netip.Prefix{netip.MustParsePrefix("10.9.0.0/24")})(securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if inClearFromOutside(r) {
 			w.Header().Set("X-Test-Clear-Outside", "1")
 		}
