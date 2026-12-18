@@ -1,5 +1,6 @@
 package tv.roxy.tv.player
 
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -108,5 +109,38 @@ class FontsTest {
         assertEquals("a conversion: as it is", "http://s/t?x=1", apartAddress("http://s/t?x=1", "/f", transcoded = true))
         assertEquals("a file on the device: as it is", "/data/ep.mkv", apartAddress("/data/ep.mkv", "/f", transcoded = false))
         assertEquals("not twice", "http://s/a?attachments=apart", apartAddress("http://s/a?attachments=apart", "/f", transcoded = false))
+    }
+
+    // The next episode's fonts fetched ahead while this one's are fetched to play: a font
+    // both carry was fetched twice at once. One fetch; both have it.
+    @Test fun aFontAskedForTwiceAtOnceIsFetchedOnce() = runBlocking {
+        val s = FontStore(
+            tmp.root,
+            list = { lists.getValue(it) },
+            fetch = { src, i -> synchronized(fetched) { fetched += src to i }; Thread.sleep(150); bytes.getValue(i) },
+        )
+        val a = async(kotlinx.coroutines.Dispatchers.IO) { s.folderFor("ep1") }
+        val b = async(kotlinx.coroutines.Dispatchers.IO) { s.fetchAhead("ep2") }
+        assertNotNull(a.await()); b.await()
+        assertEquals("font 1 is ep1's and ep2's: ${fetched}", 1, fetched.count { it.second == 1 })
+        assertNotNull(s.folderFor("ep2"))
+    }
+
+    // Kept fonts let go while a file plays: its folder still holds them, whole.
+    @Test fun aPlayingFilesFontsOutliveTheirKeptCopies() = runBlocking {
+        val s = store(max = 1)
+        val dir = s.folderFor("ep1")!!
+        s.folderFor("ep2")
+        dir.listFiles()!!.sortedBy { it.name }.zip(listOf(1, 2)).forEach { (f, i) -> assertArrayEquals(bytes.getValue(i), f.readBytes()) }
+    }
+
+    // Every reload of a file opened with its fonts apart opens it the same way: a reconnect,
+    // a reopen (passthrough, the original quality again); a conversion never.
+    @Test fun everyReloadKeepsTheFontsApart() {
+        val src = java.io.File("src/main/kotlin/tv/roxy/tv/player/PlayerSession.kt").readText()
+        val plays = Regex("""player\.play\(([^\n]*)""").findAll(src).map { it.groupValues[1] }.toList()
+        val direct = plays.filter { "transcoded = true" !in it && "transcodeUrl" !in it && "player.play(url, start)" != "player.play(" + it }
+        assertTrue("found the session's loads: $plays", direct.size >= 3)
+        for (p in direct) assertTrue("a load of the file without its fonts: player.play($p", "fontsDir = itemFonts" in p || p.startsWith("url, start, sid = itemPreload.sid") || p == "url, start)")
     }
 }
