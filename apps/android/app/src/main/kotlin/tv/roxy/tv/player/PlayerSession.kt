@@ -71,6 +71,8 @@ class PlayerSession(
         val subtitleIndex: Int? = null,
         /** The item's saved audio stream: the track it starts on. */
         val audioIndex: Int? = null,
+        /** The page was rebuilt with its video paused (Android ended the app meanwhile): it opens paused, where it was. */
+        val startPaused: Boolean = false,
     ) {
         companion object {
             fun from(req: PlayRequest, settings: PlayerSettings) = Params(
@@ -503,6 +505,7 @@ class PlayerSession(
         // (Called once at once with the outputs that are there: nothing has changed then.)
         runCatching { context.getSystemService(android.media.AudioManager::class.java)?.registerAudioDeviceCallback(soundDevices, main) }
         quality = QualityOption.byKey(if (onMeteredNetwork()) settings.qualityMobile else settings.qualityWifi)
+        if (params.startPaused) player.startPaused()
         prepareAndPlay(params.url, params.sourceId, params.local, params.startSeconds, askedAt = params.askedAt)
         showAdvisory(params.itemId)
         app.remote.activePlayer = this

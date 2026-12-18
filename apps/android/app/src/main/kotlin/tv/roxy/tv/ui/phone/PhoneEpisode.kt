@@ -179,6 +179,7 @@ fun PhoneEpisode(
             var bounds: () -> android.graphics.Rect? = { null }
             var cast: () -> Unit = {}
             var small: () -> Boolean = { false }
+            var onPlaying: (Boolean) -> Unit = {}
             override fun back() = back.invoke() // the arrow docks the player; fullscreen ends by the button or by turning the phone
             override fun cast() = cast.invoke()
             override val fullscreen: Boolean get() = isLandscape
@@ -189,12 +190,14 @@ fun PhoneEpisode(
             override val inPip: Boolean get() = mainActivity?.inPip == true || mainActivity?.pipLeaving == true || small()
             override fun leaving() { mainActivity?.pipLeavingNow(this) }
             override fun enterPip() { mainActivity?.enterPip() }
-            override fun playingChanged(playing: Boolean) { mainActivity?.updatePip(this, playing, bounds()) }
+            override fun playingChanged(playing: Boolean) { onPlaying(playing); mainActivity?.updatePip(this, playing, bounds()) }
         }
     }
     host.mainActivity = main
     host.bounds = { pictureBounds.value }
     host.small = { small }
+    // Kept with the page's state: rebuilt after Android ended the app, it comes back paused if it was left paused.
+    host.onPlaying = { start.playing(it) }
     // The PiP settings are this page's from here on (before any effect below sends one), and
     // nobody's once it has gone, so other screens never shrink.
     val sessionNow = androidx.compose.runtime.rememberUpdatedState(session)
@@ -256,7 +259,8 @@ fun PhoneEpisode(
                 error = null
                 episode = req.item
                 // (Its controls are laid out for this page from its first frame: until its own first look, half a second on, they were the TV's.)
-                if (session == null) session = PlayerSession(context, app, PlayerSession.Params.from(req, app.prefs.settings.value), scope, host).also { it.refreshUi() }
+                // A page rebuilt (Android ended the app meanwhile) starts as it was left: paused, if it was.
+                if (session == null) session = PlayerSession(context, app, PlayerSession.Params.from(req, app.prefs.settings.value).copy(startPaused = args.paused), scope, host).also { it.refreshUi() }
             }
             val t = r.exceptionOrNull() ?: break
             Timber.w(t, "episode")
@@ -305,7 +309,8 @@ fun PhoneEpisode(
     }
     // Stopped means off screen: the PiP window was dismissed, or the app was left while
     // paused. Entering PiP never stops the activity, so this always pauses.
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { session?.let { it.reportProgress("stop"); it.player.setPaused(true) } }
+    // The page's saved state (written right after this, before the pause is heard back) says paused.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { session?.let { start.playing(false); it.reportProgress("stop"); it.player.setPaused(true) } }
     // Back after a long time away (see Away): the player closes, docked or open, rather
     // than a video paused since yesterday. The activity's own stops only: the pages of the
     // app in use under a docked player are not time away.
@@ -544,25 +549,34 @@ private fun rememberPhysicalOrientation(): Boolean? {
 /**
  * What the episode page plays when it (re)starts: the route's episode with its start
  * arguments the first time; after that (autoplay moved on, or the page came back from
- * another one) the episode on screen, resumed where the server has it. Saved with the
- * page's state (see [rememberEpisodeStart]).
+ * another one) the episode on screen, resumed where the server has it, and paused if it
+ * was left paused. Saved with the page's state (see [rememberEpisodeStart]).
+ *
+ * Paused: a page left off screen is always paused (the page pauses its player when the app
+ * is stopped), and the app coming back finds it so; rebuilt after Android ended the app
+ * meanwhile, it used to start playing by itself, sound out of nowhere.
  */
 internal class EpisodeStart(
     private val fromStart: Boolean,
     private val startMs: Long?,
     currentId: String,
     startUsed: Boolean = false,
+    paused: Boolean = false,
 ) {
-    data class Args(val id: String, val fromStart: Boolean, val startMs: Long?)
+    data class Args(val id: String, val fromStart: Boolean, val startMs: Long?, val paused: Boolean = false)
 
     var currentId: String = currentId; private set
     var startUsed: Boolean = startUsed; private set
+    /** The player was paused when last heard of (only a start that was used has a player to have paused). */
+    var paused: Boolean = paused; private set
 
-    fun args(): Args = if (startUsed) Args(currentId, fromStart = false, startMs = null) else Args(currentId, fromStart, startMs)
+    fun args(): Args = if (startUsed) Args(currentId, fromStart = false, startMs = null, paused = paused) else Args(currentId, fromStart, startMs)
     /** The page's player is up: the route's start is spent. */
     fun started() { startUsed = true }
     /** Autoplay or Next took the player to [id]. */
     fun moved(id: String) { currentId = id; startUsed = true }
+    /** The player paused or played (the viewer, the app sent away, "Play on"). */
+    fun playing(playing: Boolean) { paused = !playing }
 }
 
 @Composable
@@ -570,8 +584,8 @@ internal fun rememberEpisodeStart(episodeId: String, fromStart: Boolean, startMs
     rememberSaveable(
         episodeId,
         saver = androidx.compose.runtime.saveable.listSaver(
-            save = { listOf(it.currentId, it.startUsed) },
-            restore = { EpisodeStart(fromStart, startMs, currentId = it[0] as String, startUsed = it[1] as Boolean) },
+            save = { listOf(it.currentId, it.startUsed, it.paused) },
+            restore = { EpisodeStart(fromStart, startMs, currentId = it[0] as String, startUsed = it[1] as Boolean, paused = it.getOrNull(2) as? Boolean ?: false) },
         ),
     ) { EpisodeStart(fromStart, startMs, currentId = episodeId) }
 
