@@ -49,7 +49,7 @@ func TestParseRemuxStart(t *testing.T) {
 		}
 	}
 	args := strings.Join(RemuxStartArgs("/m/a.mkv", 605), " ")
-	if !strings.Contains(args, "-ss 605.000 -i /m/a.mkv") || !strings.Contains(args, "-copyts") || !strings.Contains(args, "-f framecrc") {
+	if !strings.Contains(args, "-ss 605.000 -copyts -start_at_zero -i /m/a.mkv") || !strings.Contains(args, "-f framecrc") {
 		t.Errorf("start args: %s", args)
 	}
 }

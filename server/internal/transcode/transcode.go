@@ -7,7 +7,8 @@
 // audio to AAC, while every subtitle track, font attachment and chapter is copied as-is.
 // The player therefore keeps rendering ASS with libass, keeps dub/sub switching and
 // skip markers, exactly as in direct play. Timestamps keep the file's own clock
-// (-copyts), so a stream started mid-file still lines up with subtitles and segments.
+// (-copyts, from zero at the file's start as players show it), so a stream started
+// mid-file still lines up with subtitles and segments.
 // A seek beyond what the player has buffered restarts the stream at the new position.
 // HLS (for browsers and Cast) is a later addition beside this, not a replacement.
 package transcode
@@ -632,7 +633,7 @@ func (d *Detector) ArgsWith(r Request, e Encoder) []string {
 	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin"}
 	args = append(args, hwInit(e, d.device)...)
 	if r.StartSec > 0 {
-		// Input seek (fast, keyframe-accurate) keeping the file's own clock.
+		// Input seek (fast, keyframe-accurate), counted from the file's start.
 		args = append(args, "-ss", strconv.FormatFloat(r.StartSec, 'f', 3, 64))
 	}
 	// The video is 0:V:0, the first video stream that is not a cover picture: the one the
@@ -646,7 +647,10 @@ func (d *Detector) ArgsWith(r Request, e Encoder) []string {
 			args = append(args, "-map", "0:a:0?")
 		}
 	} else {
-		args = append(args, "-copyts", "-i", r.Path)
+		// The file's clock as the players show it: from zero at the file's start (mpv's
+		// rebase-start-time, and what -ss counts from). -copyts alone kept a file's own
+		// start time (seconds in a TS recording) and ran that far ahead of direct play.
+		args = append(args, "-copyts", "-start_at_zero", "-i", r.Path)
 		args = append(args,
 			"-map", "0:V:0", "-map", "0:a?", "-map", "0:s?", "-map", "0:t?",
 			"-map_metadata", "0", "-map_chapters", "0",
