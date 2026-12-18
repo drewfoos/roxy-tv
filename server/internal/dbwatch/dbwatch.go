@@ -69,6 +69,8 @@ type Watch struct {
 	slow     func(text string, took time.Duration, unsaid int)
 	slowSaid map[string]*said
 
+	trouble trouble // the last error that said the database itself is in trouble (trouble.go)
+
 	statements atomic.Int64
 	errs       atomic.Int64
 	txCount    atomic.Int64
@@ -172,6 +174,7 @@ func (w *Watch) note(q string, took time.Duration, err error) {
 		s.Errors++
 	}
 	s.Hist[bucket]++
+	w.seen(key, err)
 	if isSlow {
 		now := w.now()
 		last := w.slowSaid[key]
@@ -223,6 +226,7 @@ func (w *Watch) Reset() {
 	w.stats = map[string]*Stat{}
 	w.slowSaid = map[string]*said{}
 	w.since = w.now()
+	w.trouble = trouble{}
 	w.mu.Unlock()
 	w.statements.Store(0)
 	w.errs.Store(0)
@@ -546,5 +550,13 @@ func (t *tx) end() {
 	}
 }
 
-func (t *tx) Commit() error   { err := t.Tx.Commit(); t.end(); return err }
+func (t *tx) Commit() error {
+	err := t.Tx.Commit()
+	t.end()
+	// A write that fails for a full disk fails at its commit when it is in a transaction.
+	t.w.mu.Lock()
+	t.w.seen("COMMIT", err)
+	t.w.mu.Unlock()
+	return err
+}
 func (t *tx) Rollback() error { err := t.Tx.Rollback(); t.end(); return err }

@@ -293,7 +293,9 @@ picked up.
   `ROXY_TRUSTED_PROXIES`, `ROXY_TMDB_API_KEY`, the Sonarr / Radarr / Prowlarr URLs, keys,
   quality profiles and root folders, `ROXY_ADMIN_USER` / `ROXY_ADMIN_PASSWORD`,
   `ROXY_DEBUG`. Most arr and provider settings can also be set from the app (admin).
-- `GET /healthz` for health checks. Logs are structured (`slog`).
+- `GET /healthz` for health checks (the process answers); `GET /healthz?deep=1` for
+  whether it can work (database, disk, libraries, an unfinished upgrade:
+  docs/api/native.md). Logs are structured (`slog`).
 
 ## 5. Roxy Android app
 
