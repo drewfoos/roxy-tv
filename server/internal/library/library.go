@@ -1062,7 +1062,7 @@ func (l *Library) parseEpisodePath(ctx context.Context, lib model.Library, path 
 		if n, ok := ParseWeakEpisode(weakStem); ok {
 			parsed.Episode = &n
 		} else if len(parts) > 2 {
-			if _, isSeason := ParseSeasonDir(parts[len(parts)-2]); !isSeason {
+			if _, isSeason := seasonDirIn(parts[len(parts)-2], parts[SeriesFolderIndex(parts)]); !isSeason {
 				folder := ParseEpisodeFile(parts[len(parts)-2])
 				switch {
 				case folder.Episode != nil:
@@ -1085,7 +1085,7 @@ func seasonNumberFor(parsed ParsedName, parts []string, si int) int {
 	}
 	if len(parts) > si+2 {
 		for _, dir := range parts[si+1 : len(parts)-1] {
-			if n, ok := ParseSeasonDir(dir); ok {
+			if n, ok := seasonDirIn(dir, parts[si]); ok {
 				seasonNum = n
 			}
 		}
@@ -1160,7 +1160,7 @@ func (l *Library) resolveParsed(ctx context.Context, lib model.Library, path str
 	// separate entries at AniDB / AniList.
 	if len(parts) > 2 {
 		if ids := idTags(parts[len(parts)-2]); len(ids) > 0 {
-			if _, isSeason := ParseSeasonDir(parts[len(parts)-2]); isSeason {
+			if _, isSeason := seasonDirIn(parts[len(parts)-2], parts[si]); isSeason {
 				season.ProviderIDs = ids
 			}
 		}
