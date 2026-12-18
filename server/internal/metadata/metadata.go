@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"html"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -43,6 +44,47 @@ type Result struct {
 	EpisodeCount    int               // series: total known episodes (0 = unknown)
 	Seasons         []SeasonInfo      // series: aired seasons in order (absolute-number mapping)
 	Related         []Relation        // movies / OVAs / side stories linked to this title
+
+	// Fallbacks are, per kind of image, the others to try in turn, best first: when the
+	// one in Images is gone from the provider (404, 403), and for a poster narrower than
+	// PosterFloor. Nil when there are none.
+	Fallbacks map[string][]string
+}
+
+// maxFallbacks is how many other pictures of one kind a result keeps to try.
+const maxFallbacks = 3
+
+// setImage sets one kind of image: the first of urls that is not empty, and the others
+// after it (each once, maxFallbacks at most) as its fallbacks.
+func (r *Result) setImage(kind string, urls ...string) {
+	var list []string
+	for _, u := range urls {
+		if u != "" && !slices.Contains(list, u) {
+			list = append(list, u)
+		}
+	}
+	if len(list) == 0 {
+		return
+	}
+	if r.Images == nil {
+		r.Images = map[string]string{}
+	}
+	r.Images[kind] = list[0]
+	delete(r.Fallbacks, kind)
+	if len(list) > 1 {
+		if r.Fallbacks == nil {
+			r.Fallbacks = map[string][]string{}
+		}
+		r.Fallbacks[kind] = list[1:min(len(list), 1+maxFallbacks)]
+	}
+}
+
+// imageChoices is one kind of image and its fallbacks, best first (nil for none).
+func (r *Result) imageChoices(kind string) []string {
+	if r == nil || r.Images[kind] == "" {
+		return nil
+	}
+	return append([]string{r.Images[kind]}, r.Fallbacks[kind]...)
 }
 
 // SeasonInfo is what a provider knows about a season without fetching its episodes.

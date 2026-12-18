@@ -358,51 +358,62 @@ func (t *TMDB) setImages(r *Result, poster, backdrop string, imgs *tmdbImages) {
 	// wide and shows the poster across the whole screen, so a 1280 px backdrop or a
 	// 780 px poster gets stretched to mush. The server resizes to what each view asks
 	// for and caches the variants, so only the stored file grows.
-	if p := t.image("original", poster); p != "" {
-		r.Images["poster"] = p
-	}
-	if b := t.image("original", backdrop); b != "" {
-		r.Images["backdrop"] = b
-	}
+	//
+	// Each kind is a list, best first: the rest are tried when the first is gone from
+	// TMDB's servers (Result.Fallbacks).
+	posters := []string{poster}
+	var backdrops, heroes, logos []string
 	if imgs != nil {
 		// Textless art where the client draws the logo over the picture: the banner on
 		// title pages and the Home hero. TMDB marks textless renditions with no language
 		// and sorts each list by votes, so the first language-less one is the best.
-		if b := firstTextless(imgs.Backdrops); b != "" {
-			r.Images["backdrop"] = t.image("original", b)
-		}
-		if h := firstTextless(imgs.Posters); h != "" {
-			r.Images["hero"] = t.image("original", h)
+		backdrops = textlessPaths(imgs.Backdrops)
+		heroes = textlessPaths(imgs.Posters)
+		for _, p := range imgs.Posters {
+			if !strings.HasSuffix(strings.ToLower(p.FilePath), ".svg") {
+				posters = append(posters, p.FilePath)
+			}
 		}
 		// Prefer an English (or language-less) logo; TMDB sorts by votes already.
 		for _, pass := range []string{"en", "", "*"} {
 			for _, l := range imgs.Logos {
 				if pass == "*" || l.Lang == pass || (pass == "" && Textless(l.Lang)) {
-					if strings.HasSuffix(strings.ToLower(l.FilePath), ".svg") {
-						continue
+					if !strings.HasSuffix(strings.ToLower(l.FilePath), ".svg") {
+						logos = append(logos, l.FilePath)
 					}
-					r.Images["logo"] = t.image("w500", l.FilePath)
-					return
 				}
 			}
 		}
 	}
+	backdrops = append(backdrops, backdrop)
+	sized := func(size string, paths []string) []string {
+		out := make([]string, 0, len(paths))
+		for _, p := range paths {
+			out = append(out, t.image(size, p))
+		}
+		return out
+	}
+	r.setImage("poster", sized("original", posters)...)
+	r.setImage("backdrop", sized("original", backdrops)...)
+	r.setImage("hero", sized("original", heroes)...)
+	r.setImage("logo", sized("w500", logos)...)
+}
+
+// textlessPaths are the images of a list with no words on them (no language), best first.
+func textlessPaths(list []tmdbImage) []string {
+	var out []string
+	for _, im := range list {
+		if Textless(im.Lang) && !strings.HasSuffix(strings.ToLower(im.FilePath), ".svg") {
+			out = append(out, im.FilePath)
+		}
+	}
+	return out
 }
 
 // Textless reports an image language that is TMDB's mark of a picture with no words on
 // it: none, or "xx" ("No Language"), which TMDB has been sending for some since 2025
 // where it sent none before; such a picture was passed over as one with a title on it.
 func Textless(lang string) bool { return lang == "" || strings.EqualFold(lang, "xx") }
-
-// firstTextless is the best-voted image with no language (TMDB's textless marker), or "".
-func firstTextless(list []tmdbImage) string {
-	for _, im := range list {
-		if Textless(im.Lang) && !strings.HasSuffix(strings.ToLower(im.FilePath), ".svg") {
-			return im.FilePath
-		}
-	}
-	return ""
-}
 
 func tmdbStatus(s string) string {
 	switch s {
