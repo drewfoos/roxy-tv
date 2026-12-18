@@ -3,6 +3,7 @@ package library
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -34,7 +35,19 @@ var skipDirs = map[string]string{
 	"extrafanart": "Artwork folder",
 	"extrathumbs": "Artwork folder",
 	"temprec":     "Recording in progress",
+	// A Blu-ray's or DVD's folders as they are on the disc: every stream in them would be
+	// a title of its own ("00001", "VTS_01_1"), hundreds from one disc. Disc images
+	// (.iso) are not videos to the scanner at all.
+	"bdmv":        discStructure,
+	"video_ts":    discStructure,
+	"audio_ts":    discStructure,
+	"certificate": discStructure,
 }
+
+const discStructure = "Disc structure (not supported)"
+
+// reDiscFile is a DVD's own video file outside its VIDEO_TS folder ("VTS_01_1.VOB").
+var reDiscFile = regexp.MustCompile(`(?i)^(?:vts_\d{2}_\d|video_ts)\.vob$`)
 
 // IgnoreMarkers: a folder holding one of these files is skipped with everything in it
 // (".ignore" is what Jellyfin uses, so existing setups carry over).
@@ -77,6 +90,9 @@ func SkipFileReason(name string) string {
 	stem := strings.ToLower(strings.TrimSuffix(name, filepath.Ext(name)))
 	if strings.HasPrefix(stem, ".") {
 		return "Hidden"
+	}
+	if reDiscFile.MatchString(name) {
+		return discStructure
 	}
 	word := strings.TrimRight(strings.TrimRight(stem, "0123456789"), " ")
 	if word == "sample" || word == "minta" || strings.HasPrefix(stem, "sample.") || strings.HasPrefix(stem, "sample-") {
