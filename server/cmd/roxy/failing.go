@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/roxy-media/roxy/server/internal/config"
+	"github.com/roxy-media/roxy/server/internal/safe"
 	"github.com/roxy-media/roxy/server/internal/store"
 )
 
@@ -63,7 +64,7 @@ func waitFailing(ctx context.Context, ln net.Listener, err error, wait time.Dura
 			}),
 			ReadHeaderTimeout: 5 * time.Second,
 		}
-		go srv.Serve(ln)
+		safe.Go("answering while the start failed", func() { _ = srv.Serve(ln) })
 		defer srv.Close()
 	}
 	select {
