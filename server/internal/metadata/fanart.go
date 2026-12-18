@@ -211,12 +211,17 @@ func (s *Service) SweepArt(ctx context.Context) {
 		slog.Warn("metadata: fanart.tv sweep", "err", err)
 		return
 	}
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			return // not marked: the next start sweeps again
+		}
+		s.enqueueJob(job{itemID: id, art: true})
+	}
+	// Marked once every title is queued, not before: titles the queue dropped (it drops
+	// none now) were never swept again for this key.
 	if err := s.store.SetSetting(ctx, "fanart:swept", mark); err != nil {
 		slog.Warn("metadata: fanart.tv sweep", "err", err)
 		return
-	}
-	for _, id := range ids {
-		s.enqueueJob(job{itemID: id, art: true})
 	}
 	slog.Info("metadata: filling missing art from fanart.tv", "titles", len(ids))
 }
