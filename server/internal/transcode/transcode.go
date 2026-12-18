@@ -782,7 +782,10 @@ func videoCodec(e Encoder, kbps int) []string {
 	case QSV:
 		return append([]string{"-c:v", "h264_qsv", "-preset", "veryfast", "-profile:v", "high"}, rate...)
 	case VAAPI:
-		return append([]string{"-c:v", "h264_vaapi", "-profile:v", "high"}, rate...)
+		// No A/53 captions: ffmpeg's VAAPI encoder writes those the decoder found in the
+		// file as SEI, and a frame with real captions can outgrow the driver's buffer
+		// ("Access unit too large"), which ends the conversion.
+		return append([]string{"-c:v", "h264_vaapi", "-profile:v", "high", "-sei", "-a53_cc"}, rate...)
 	case AMF:
 		return append([]string{"-c:v", "h264_amf", "-quality", "speed", "-rc", "vbr_peak", "-profile:v", "high"}, rate...)
 	}
