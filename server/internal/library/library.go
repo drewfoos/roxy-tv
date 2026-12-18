@@ -88,6 +88,10 @@ type Library struct {
 	// before Watch starts: a watch taken off and put back at once is too brief to be seen
 	// in watchList.
 	watchRemoved func(dir string)
+	// watchAddFails, when set, is asked before each folder is watched: an error refuses the
+	// watch as the system would (tests). unwatched counts the folders refused.
+	watchAddFails func(dir string) error
+	unwatched     atomic.Int64
 
 	// Libraries whose folder had no media files while files were recorded (see scan):
 	// emptyRefused, those the last scan of left alone (id -> files recorded), for the

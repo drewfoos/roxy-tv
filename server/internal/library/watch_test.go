@@ -1,10 +1,16 @@
 package library
 
 import (
+	"bytes"
 	"context"
+	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -167,4 +173,69 @@ func runWatch(t *testing.T, l *Library) {
 		cancel()
 		<-done
 	})
+}
+
+// syncBuffer is a log the test reads while the watcher writes to it.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+// A folder whose watch the system refuses (its limit of watched folders reached, ENOSPC)
+// was dropped without a word: changes in it went unseen until a restart, and nothing said
+// why. The watcher counts such folders, says so once with the first of them and, for that
+// error, the setting to raise; and says so again when they are watched after all.
+func TestWatchSaysWhatItCannotWatch(t *testing.T) {
+	oldR := watchRefresh
+	watchRefresh = 200 * time.Millisecond
+	t.Cleanup(func() { watchRefresh = oldR })
+	var logs syncBuffer
+	oldLog := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(oldLog) })
+	l, _, _, root, _ := moveFixture(t, model.KindMovies)
+	for _, d := range []string{"Blocked", "Also Blocked", "Fine"} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var refuse atomic.Bool
+	refuse.Store(true)
+	l.watchAddFails = func(dir string) error {
+		if refuse.Load() && strings.Contains(filepath.Base(dir), "Blocked") {
+			return fmt.Errorf("inotify_add_watch: %w", syscall.ENOSPC)
+		}
+		return nil
+	}
+	runWatch(t, l)
+	waitUntil := func(what string, cond func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			if cond() {
+				return
+			}
+		}
+		t.Fatalf("timed out waiting for %s; log:\n%s", what, logs.String())
+	}
+	waitUntil("two folders counted as unwatched", func() bool { return l.UnwatchedFolders() == 2 })
+	waitUntil("the warning", func() bool { return strings.Contains(logs.String(), "fs.inotify.max_user_watches") })
+	if n := strings.Count(logs.String(), "cannot be watched"); n != 1 {
+		t.Errorf("said %d times, want once:\n%s", n, logs.String())
+	}
+	// The limit raised: they are tried again at the next refresh of the library list.
+	refuse.Store(false)
+	waitUntil("the folders watched after all", func() bool { return l.UnwatchedFolders() == 0 })
+	waitUntil("the all-clear", func() bool { return strings.Contains(logs.String(), "every library folder is watched") })
 }
