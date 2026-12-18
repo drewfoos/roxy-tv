@@ -5,6 +5,8 @@
 //	                      every file, not only new and changed ones)
 //	roxy probe <file>     print the normalized probe result for one file
 //	roxy doctor [file]    look at a database's health and change nothing (doctor.go)
+//	roxy migrate          apply the migrations to ROXY_DATA_DIR's database and end, 0 or
+//	                      1 with the reason: the deploy's rehearsal on a copy (migrate.go)
 //	roxy reset-password <account> [--stdin]
 //	                      give an account a new password and sign it out of every
 //	                      device, on the server's machine only (resetpassword.go)
@@ -81,15 +83,23 @@ func run(args []string) error {
 
 	// One server to a data folder (store/held.go), and a server whose database went
 	// missing does not start anew in its place (lostdb.go).
+	// A server that cannot start for its database ends slowly (failing.go).
 	if cmd == "serve" || cmd == "scan" {
 		release, err := holdData(cfg, cmd)
 		if err != nil {
-			return err
+			return startFailed(cfg, cmd, err)
 		}
 		defer release()
 		if err := databaseNotLost(cfg.DBPath()); err != nil {
-			return err
+			return startFailed(cfg, cmd, err)
 		}
+	}
+	// The migrations applied and nothing else (migrate.go): the deploy's rehearsal.
+	if cmd == "migrate" {
+		if len(args) > 1 {
+			return errMigrateUsage
+		}
+		return migrate(cfg, os.Stdout)
 	}
 
 	ff, err := ffmpeg.New(cfg.FFmpegPath, cfg.FFprobePath)
@@ -116,7 +126,7 @@ func run(args []string) error {
 	}
 	db, err := store.Open(cfg.DBPath())
 	if err != nil {
-		return err
+		return startFailed(cfg, cmd, err)
 	}
 	defer db.Close()
 
