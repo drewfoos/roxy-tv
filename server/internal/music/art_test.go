@@ -180,3 +180,27 @@ func TestTheSweepHoldsBackForADayNotForGood(t *testing.T) {
 		t.Fatalf("held back anew, it did not start a day of its own: %d, %v (%+v)", n, err, held)
 	}
 }
+
+// A power cut can leave a picture's file empty (written, renamed into place, not yet on
+// the disk). It was "in the store" for good: every song it was the cover of showed none.
+// An empty one is not had, and is written again.
+func TestAnEmptyCoverIsMadeAgain(t *testing.T) {
+	a := newArtStore(t)
+	pic := testPicture(t, 3)
+	h, err := a.Put(pic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(a.Path(h), 0); err != nil {
+		t.Fatal(err)
+	}
+	if a.Has(h) {
+		t.Error("an empty file is taken for the picture")
+	}
+	if again, err := a.Put(pic); err != nil || again != h {
+		t.Fatalf("put again: %q %v", again, err)
+	}
+	if got, _ := os.ReadFile(a.Path(h)); string(got) != string(pic) {
+		t.Errorf("the picture was not written again: %d bytes", len(got))
+	}
+}

@@ -58,13 +58,15 @@ func (a *ArtStore) Path(hash string) string {
 	return filepath.Join(a.dir, hash[:2], hash)
 }
 
-// Has reports whether the picture with this hash is in the store.
+// Has reports whether the picture with this hash is in the store. An empty file is not a
+// picture (a power cut can leave one where a picture was being written): it was "in the
+// store" for good, and the song showed no cover.
 func (a *ArtStore) Has(hash string) bool {
 	if !ValidArtHash(hash) {
 		return false
 	}
-	_, err := os.Stat(a.Path(hash))
-	return err == nil
+	fi, err := os.Stat(a.Path(hash))
+	return err == nil && fi.Size() > 0
 }
 
 // ErrNotAPicture: the bytes are not an image Roxy can show (or one too large to decode).
@@ -86,8 +88,8 @@ func (a *ArtStore) Put(data []byte) (string, error) {
 	sum := sha256.Sum256(data)
 	hash := hex.EncodeToString(sum[:20])
 	path := a.Path(hash)
-	if _, err := os.Stat(path); err == nil {
-		return hash, nil
+	if fi, err := os.Stat(path); err == nil && fi.Size() > 0 {
+		return hash, nil // (an empty one is written again)
 	}
 	if err := safefs.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return "", err
