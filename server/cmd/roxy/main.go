@@ -350,9 +350,10 @@ func serveHTTP(ctx context.Context, ln net.Listener, h http.Handler) error {
 	srv := &http.Server{
 		Handler:           h,
 		ReadHeaderTimeout: 10 * time.Second,
-		// A slow client cannot hold a request open forever (bodies are capped at 32 MB). No
-		// WriteTimeout: streams legitimately run for hours.
-		ReadTimeout: 2 * time.Minute,
+		// A slow client cannot hold a request open forever (bodies are capped at 32 MB; one
+		// that goes on arriving is given more time: api/bodytime.go). No WriteTimeout:
+		// streams legitimately run for hours.
+		ReadTimeout: api.RequestReadTime,
 		IdleTimeout: 2 * time.Minute,
 		// A request's line and headers (Go's own default is 1 MB): every client of Roxy's
 		// sends a few hundred bytes, a browser its cookies for the whole host. A header

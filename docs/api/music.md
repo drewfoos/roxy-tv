@@ -410,7 +410,7 @@ library are kept: a song that a scan brings in later takes its listens then.
 | Method | Path | Result |
 |---|---|---|
 | GET | `/v1/music/import` | `{entries, listens, short, other, missing, misses, video}`: entries kept; of them, listens counted; songs played too briefly, or not known to have played long enough (`short`); songs of the main site not counted (`video` false); entries of the music service that are no song of the library (`missing`), and the 50 such songs played most (`misses`: `[{title, artist, plays}]`). |
-| POST | `/v1/music/import/takeout` | `{entries}`: at most 5000 entries of the file, as the file has them (8 MB at most: of the web page, send 2000) -> `{read, added, skipped}`. `skipped`: advertisements, removed or private videos, other products' entries. `added`: entries not kept before (the same file sent again adds none). A profile keeps at most 500 000 entries (400 `import_full` past that). |
+| POST | `/v1/music/import/takeout` | `{entries}`: at most 5000 entries of the file, as the file has them (8 MB at most: of the web page, send 2000) -> `{read, added, skipped}`. `skipped`: advertisements, removed or private videos, other products' entries. `added`: entries not kept before (the same file sent again adds none). A profile keeps at most 500 000 entries (400 `import_full` past that). A piece on a slow line is taken while it keeps arriving (at least 1 KB a second on average past the first two minutes, no pause of two minutes); one that stops is `408 body_timeout`: send it again. |
 | POST | `/v1/music/import/match` | `{video?}` -> the summary as above, with `added`: the listens that were new. `video` (when sent) says whether songs played on the main site count as well as the music service's, and is kept; turned off, the listens it counted go. |
 | DELETE | `/v1/music/import` | `{listens}`: the import is taken back. The listens it counted go and the songs' counts are lowered by them (a song's last time played is then its newest listen left); the entries go. The players' own listens stay. |
 
@@ -465,6 +465,7 @@ another of the same status; the words are for people and may change, the codes d
 | 400 | `playlists_full` | the profile's playlists would hold more than 100 000 entries together |
 | 400 | `too_many_entries` | more than 5000 entries of an imported history in one request |
 | 400 | `import_full` | the profile keeps 500 000 entries of imported history |
+| 408 | `body_timeout` | a piece of an imported history stopped arriving before its end: the line, not the file; send it again |
 | 404 | `unknown_artist` | the artist a name of the imported history is said to be is not in the library |
 | 400 | `unknown_time_zone` | the time zone a year in music is asked in has no such name |
 | 400 | `too_many_aliases` | the profile has said 1000 names of its imported history are artists |

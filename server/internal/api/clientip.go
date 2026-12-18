@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+	"time"
 )
 
 // Client addresses. A reverse proxy (nginx, Caddy, Traefik) in front of Roxy puts the
@@ -226,7 +227,12 @@ const maxBody = 32 << 20
 func limitBodies(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Body != nil {
-			r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+			body := r.Body
+			if r.ContentLength != 0 && body != http.NoBody {
+				// Given time as it arrives (bodytime.go).
+				body = &bodyArriving{ReadCloser: body, rc: http.NewResponseController(w), start: time.Now()}
+			}
+			r.Body = http.MaxBytesReader(w, body, maxBody)
 		}
 		next.ServeHTTP(w, r)
 	})
