@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Fallback filename parsing for libraries not fed by Sonarr/Radarr webhooks (ADR-0005).
@@ -16,6 +17,10 @@ import (
 // and Sonarr number some variety, talk and wrestling shows: 1900 to 2099 only, so a
 // four-digit number that is a resolution or a code ("S2160E01") is not a season.
 const seasonYear = `(?:19|20)\d{2}`
+
+// seasonWords are the word "season" in the languages Jellyfin knows ("série 2", "3.
+// Staffel", "Sezonul 1"); a lone "s" is only taken at a folder name's start ("S2").
+const seasonWords = `season|seasong|series|staffel|saison|temporada|temporadas|stagione|seizoen|sezon|sezona|sezonul|säsong|sæson|sesong|kausi|évad|evad|sezóna|série|serie|séria|seria|сезон|сезона|σεζόν|mevsim|musim`
 
 // lastEpisodeWord marks a show's last episode after its number: "- 12 END".
 const lastEpisodeWord = `(?i:end|final)`
@@ -64,7 +69,7 @@ var (
 	// Season folders: "Season 2", "S2", "Season 2 - Arc name", "Season 02 (2023)", the word
 	// in other languages ("Staffel 2", "Saison 2", "Temporada 2", ...), "2nd Season",
 	// "第2季", "シーズン2", "시즌 2".
-	reSeasonDir     = regexp.MustCompile(`(?i)^(?:season|series|s|staffel|saison|temporada|temporadas|stagione|seizoen|sezon|sezona|säsong|sæson|sesong|kausi|évad|evad|sezóna|сезон|сезона|σεζόν|mevsim|musim)[\s._-]*(\d{1,3}|` + seasonYear + `)(?:$|[\s._\-(\[])`)
+	reSeasonDir     = regexp.MustCompile(`(?i)^(?:s|` + seasonWords + `)[\s._-]*(\d{1,3}|` + seasonYear + `)(?:$|[\s._\-(\[])`)
 	reSeasonOrdinal = regexp.MustCompile(`(?i)^(\d{1,3})(?:st|nd|rd|th)[\s._-]+season\b`)
 	reSeasonCJK     = regexp.MustCompile(`^(?:第\s*(\d{1,3})\s*季|シーズン\s*(\d{1,3})|시즌\s*(\d{1,3})|(\d{1,3})\s*시즌)`)
 	// A release folder holding a season pack: "Show.S02.1080p.WEB" / "Show S02 [1080p]".
@@ -317,8 +322,8 @@ func parseAirDate(stem string) string {
 func SeriesFolderIndex(parts []string) int {
 	if len(parts) >= 4 {
 		_, s0 := ParseSeasonDir(parts[0])
-		_, s1 := ParseSeasonDir(parts[1])
-		_, s2 := ParseSeasonDir(parts[2])
+		_, s1 := seasonDirIn(parts[1], parts[0])
+		_, s2 := seasonDirIn(parts[2], parts[1])
 		if s2 && !s0 && !s1 {
 			return 1
 		}
@@ -353,6 +358,75 @@ func ParseSeasonDir(name string) (int, bool) {
 		return n, true
 	}
 	return 0, false
+}
+
+var (
+	// "Show Season 2", "[Grp] Show (Season 2) [1080p]", "Show.Season.2.1080p": the word and
+	// its number anywhere in the name, as words of their own.
+	reSeasonWordIn = regexp.MustCompile(`(?i)(?:^|[\s._\-(\[])(?:` + seasonWords + `)[\s._-]*(\d{1,3}|` + seasonYear + `)(?:$|[\s._\-)\]])`)
+	// "Show 2nd Season", "3. Staffel", "3.Staffel": the number before the word, marked as an
+	// ordinal (a bare "Show 2 Season" is not taken).
+	reSeasonOrdinalIn = regexp.MustCompile(`(?i)(?:^|[\s._\-(\[])(\d{1,3})(?:st|nd|rd|th|\.)[\s._-]*(?:` + seasonWords + `)(?:$|[\s._\-)\]])`)
+	reLeadingTags     = regexp.MustCompile(`^(?:\s*\[[^\]]*\])+`)
+)
+
+// seasonDirIn is ParseSeasonDir for a folder inside a show's folder (show, its name), which
+// also reads the shapes only such a folder has: the show's name or a group's tag before
+// the word ("Stargate SG-1 Season 1", "[Judas] Show (Season 2) [1080p]", "Show.Season.2.
+// 1080p.BluRay", "Show 2nd Season", "3. Staffel"). Only "Season 2" at the start was a
+// season, so "Show/Show Season 2/Show - 05.mkv" landed in season 1 as absolute 5, the same
+// item as season 1's episode 5. A folder that is an episode's own ("Episode 1 Season 2",
+// "Show Season 3 - 12") is not a season; nor is one at the library's root (a show, read by
+// ParseSeasonDir alone: "Seinfeld Season 2").
+func seasonDirIn(dir, show string) (int, bool) {
+	if n, ok := ParseSeasonDir(dir); ok {
+		return n, true
+	}
+	if p := ParseEpisodeFile(dir); p.Episode != nil || p.Absolute != nil {
+		return 0, false
+	}
+	rest := reIDTag.ReplaceAllString(dir, "")
+	rest = reLeadingTags.ReplaceAllString(rest, "")
+	// The show's own name first: a number in it ("Stargate SG-1") is not the season's.
+	if title, _, _ := ParseSeriesDir(show); title != "" {
+		if cut := loosePrefixLen(rest, title); cut > 0 {
+			rest = rest[cut:]
+		}
+	}
+	for _, re := range []*regexp.Regexp{reSeasonWordIn, reSeasonOrdinalIn} {
+		if m := re.FindStringSubmatch(rest); m != nil {
+			n, _ := strconv.Atoi(m[1])
+			return n, true
+		}
+	}
+	return 0, false
+}
+
+// loosePrefixLen is how many bytes at the start of s spell title when only letters and
+// digits count, case ignored ("The.Wonder.Years" begins with "The Wonder Years"); -1 when
+// it does not begin so.
+func loosePrefixLen(s, title string) int {
+	i := 0
+	for _, tr := range title {
+		if !unicode.IsLetter(tr) && !unicode.IsDigit(tr) {
+			continue
+		}
+		for {
+			if i >= len(s) {
+				return -1
+			}
+			r, size := utf8.DecodeRuneInString(s[i:])
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				if unicode.ToLower(r) != unicode.ToLower(tr) {
+					return -1
+				}
+				i += size
+				break
+			}
+			i += size
+		}
+	}
+	return i
 }
 
 func idTags(s string) map[string]string {

@@ -1,0 +1,100 @@
+package library
+
+import (
+	"path/filepath"
+	"testing"
+
+	"github.com/roxy-media/roxy/server/internal/model"
+)
+
+// Season folders that carry the show's name, a group or release tags: only names that
+// begin with the keyword were seasons, so "Show Season 2" was none, and its "- 05" landed
+// in season 1 as absolute 5, the same item as season 1's episode 5 (two "versions").
+// Jellyfin's cases (SeasonPathParserTests, #15404 "duplicate entries for newly added
+// seasons") and the batch folder shape of anime groups.
+func TestSeasonFoldersNamedAfterTheShow(t *testing.T) {
+	for _, c := range []struct {
+		dir, show string
+		want      int
+	}{
+		{"Stargate SG-1 Season 1", "Stargate SG-1", 1},
+		{"The Wonder Years Season 01 1080p", "The Wonder Years", 1},
+		{"[The.Wonder.Years.S04.1080p.PDTV.x264-JCH]", "The Wonder Years", 4},
+		{"Show Season 2", "Show", 2},
+		{"Show - Season 2", "Show (2019)", 2},
+		{"[Judas] Show (Season 2) [1080p][HEVC x265 10bit][Multi-Subs]", "Show", 2},
+		{"[Judas] Other Name (Season 3) [1080p]", "Show", 3},
+		{"Show.Season.2.1080p.BluRay.x264-GRP", "Show", 2},
+		{"The_Show_Season_1", "The Show", 1},
+		{"Show 2nd Season", "Show", 2},
+		{"Mob Psycho 100 II (Season 2)", "Mob Psycho 100", 2},
+		{"3. Staffel", "Show", 3},
+		{"3.Staffel", "Show", 3},
+		{"Show Staffel 4 German DL 1080p", "Show", 4},
+		{"Running Man Season 2017", "Running Man", 2017},
+		// The rest of Jellyfin's keywords.
+		{"Seasong 1", "Show", 1}, {"Sezonul 2", "Show", 2}, {"Série 3", "Show", 3}, {"Serie 4", "Show", 4},
+		{"Seria 5", "Show", 5}, {"Séria 6", "Show", 6},
+		// As before.
+		{"Season 02", "Show", 2}, {"S2", "Show", 2}, {"Specials", "Show", 0}, {"2", "Show", 2},
+	} {
+		if n, ok := seasonDirIn(c.dir, c.show); !ok || n != c.want {
+			t.Errorf("%q in %q: %d %v, want %d", c.dir, c.show, n, ok, c.want)
+		}
+	}
+	for _, c := range []struct{ dir, show string }{
+		{"Episode 1 Season 2", "Show"},   // an episode's own folder
+		{"Show Season 3 - 12v2", "Show"}, // so is this ("S3 - 12")
+		{"Season (8)", "Show"},           // Jellyfin's too
+		{"s06e05", "Show"},
+		{"The.Legend.of.Condor.Heroes.2017.V2.web-dl.1080p.h264.aac-hdctv", "The Legend of Condor Heroes"},
+		{"2024-01-24 4070 Ti SUPER in under 7 minutes", "Devyn Johnston"},
+		{"202401244070", "Show"},
+		{"300 (2006)", "300 Collection"},
+		{"300 Disc 1", "300 Collection"},
+		{"28 Years Later 2025", "28 Years Later Collection"},
+		{"[One Pace][442-489] Thriller Bark", "One Pace"},
+		{"Seasoned Veterans 2", "Show"},
+		{"Extras", "Show"},
+	} {
+		if n, ok := seasonDirIn(c.dir, c.show); ok {
+			t.Errorf("%q in %q read as season %d", c.dir, c.show, n)
+		}
+	}
+	// A folder at the library's root is a show, whatever it is called (Jellyfin's
+	// "/Drive/Seinfeld Season 2").
+	if n, ok := ParseSeasonDir("Seinfeld Season 2"); ok {
+		t.Errorf("a show's own folder read as season %d", n)
+	}
+}
+
+// What it was about: season 2 in a folder named after the show stays season 2, apart from
+// season 1, and a show inside a grouping folder is still found below it.
+func TestSeasonTwoNamedAfterTheShowIsNotSeasonOne(t *testing.T) {
+	l, _, lib, ctx := testLibrary(t)
+	resolve := func(rel string) *model.Item {
+		t.Helper()
+		it, err := l.resolveItem(ctx, lib, filepath.Join(lib.Root, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return it
+	}
+	one := resolve("Show/Season 1/[Grp] Show - 05 [1080p].mkv")
+	two := resolve("Show/Show Season 2/[Grp] Show - 05 [1080p].mkv")
+	batch := resolve("Show/[Judas] Show (Season 3) [1080p][HEVC]/[Judas] Show - 05 [1080p].mkv")
+	if one.GUID == two.GUID || two.GUID == batch.GUID {
+		t.Fatalf("seasons merged: %s / %s / %s", one.GUID, two.GUID, batch.GUID)
+	}
+	for it, want := range map[*model.Item]int{one: 1, two: 2, batch: 3} {
+		if it.SeasonAired == nil || *it.SeasonAired != want {
+			t.Errorf("%s: season %v, want %d", it.GUID, deref(it.SeasonAired), want)
+		}
+	}
+	if got := SeriesFolderIndex([]string{"Kids", "Show", "Show Season 2", "x.mkv"}); got != 1 {
+		t.Errorf("show inside a grouping folder: index %d, want 1", got)
+	}
+	if got := SeriesFolderIndex([]string{"Show", "Show Season 2", "Extras", "x.mkv"}); got != 0 {
+		t.Errorf("a season named after the show: index %d, want 0", got)
+	}
+}
