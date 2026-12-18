@@ -34,7 +34,8 @@ func ExtractAttachments(ctx context.Context, ff *ffmpeg.FFmpeg, path, dir string
 		return nil
 	}
 	defer attachmentLocks.lock(dir)()
-	return extractAttachments(ctx, ff, path, dir, atts)
+	// An import's: the server's own work, held to the whole floor.
+	return extractAttachments(room.ByItself(ctx), ff, path, dir, atts)
 }
 
 // EnsureAttachments is ExtractAttachments for a request that found a font not extracted
@@ -180,7 +181,9 @@ const extractTemp = ".extract-"
 // folder in it, "fonts/A.ttf") and still exits 0, a missing tag stops it, and two
 // attachments with one name are written over each other.
 func extractAttachments(ctx context.Context, ff *ffmpeg.FFmpeg, path, dir string, atts []model.Attachment) error {
-	if err := room.Check(dir); err != nil {
+	// A player waiting for the fonts (EnsureAttachments) is held to the small floor, an
+	// import to the whole one (room.For).
+	if err := room.For(ctx, dir); err != nil {
 		return err
 	}
 	if err := safefs.MkdirAll(dir, 0o755); err != nil {
@@ -306,8 +309,11 @@ func EnsureTextSubtitles(ctx context.Context, ff *ffmpeg.FFmpeg, path string, tr
 	if len(todo) == 0 {
 		return sameAs(errs, tracks)
 	}
+	// What a player asked for is made down to the small floor; what an import extracts by
+	// itself (marked room.ByItself) only above the whole one. Both were held to the whole
+	// one: under 5 GB free a player had no subtitles at all.
 	for _, i := range todo {
-		if err := room.Check(filepath.Dir(tracks[i].Dst)); err != nil {
+		if err := room.For(ctx, filepath.Dir(tracks[i].Dst)); err != nil {
 			for _, j := range todo {
 				errs[j] = err
 			}

@@ -34,6 +34,7 @@ import (
 	"github.com/roxy-media/roxy/server/internal/langdetect"
 	"github.com/roxy-media/roxy/server/internal/model"
 	"github.com/roxy-media/roxy/server/internal/probe"
+	"github.com/roxy-media/roxy/server/internal/room"
 	"github.com/roxy-media/roxy/server/internal/rootid"
 	"github.com/roxy-media/roxy/server/internal/store"
 	"github.com/roxy-media/roxy/server/internal/trickplay"
@@ -1127,7 +1128,8 @@ func (l *Library) detectSubtitleLanguages(ctx context.Context, path string, src 
 		}
 	}
 	for _, input := range inputs {
-		for k, err := range probe.EnsureTextSubtitles(ctx, l.ff, input, jobs[input]) {
+		// The server's own work: held to the whole floor of free room (room.ByItself).
+		for k, err := range probe.EnsureTextSubtitles(room.ByItself(ctx), l.ff, input, jobs[input]) {
 			t := jobs[input][k]
 			if err != nil {
 				slog.Warn("subtitle extraction failed", "file", filepath.Base(input), "stream", t.Index, "err", err)
