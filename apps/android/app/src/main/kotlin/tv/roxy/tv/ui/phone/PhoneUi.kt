@@ -40,17 +40,15 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import tv.roxy.tv.RoxyApp
 import tv.roxy.tv.data.downloads.DownloadState
 import androidx.compose.material.icons.outlined.RemoveDone
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material.icons.outlined.ArrowCircleDown
 import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -569,97 +567,42 @@ fun BadgePill(text: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** What a card's menu can do (its entries' actions: [cardMenuAsk]). */
-class CardActions(
-    val watch: () -> Unit,
-    val download: () -> Unit,
-    val deleteDownload: () -> Unit,
-    val retryDownload: () -> Unit,
-    val cancelDownload: () -> Unit,
-    val watchlist: (Boolean) -> Unit,
-    val markWatched: (Boolean) -> Unit,
-    val share: () -> Unit,
-)
-
-/**
- * A card's menu, in the music's style (its sheet, risen from the screen's foot): the title's
- * picture and name at its head (an episode's still and its show, else the poster), then what
- * can be done, each with its picture. [download]: the phone's download of it (null: none);
- * [seriesHas]: for a show, how many of its episodes the phone holds; [saved]: whether it (an
- * episode: its show) is on the Watchlist. Deleting a download is asked once more ([deleteAsk]).
- */
-fun cardMenuAsk(item: Item, image: String?, download: tv.roxy.tv.data.downloads.DownloadEntry?, seriesHas: Int, saved: Boolean, act: CardActions): tv.roxy.tv.ui.phone.music.SheetAsk {
-    val e = ArrayList<tv.roxy.tv.ui.phone.music.SheetEntry>()
-    fun entry(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, detail: String? = null, danger: Boolean = false, onSelect: () -> Unit) =
-        e.add(tv.roxy.tv.ui.phone.music.SheetEntry(label, icon = icon, detail = detail, danger = danger, onSelect = onSelect))
-    if (item.isPlayable || item.isSeries) {
-        entry("Watch now", Icons.Filled.PlayArrow, onSelect = act.watch)
-        val downloadLabel = when {
-            item.isSeries && seriesHas > 0 -> "Download remaining episodes"
-            item.isSeries -> "Download all episodes"
-            item.isEpisode -> "Download episode"
-            else -> "Download"
-        }
-        when (download?.state) {
-            null -> entry(downloadLabel, Icons.Outlined.ArrowCircleDown, onSelect = act.download)
-            DownloadState.Done -> entry("Delete download", Icons.Outlined.Delete, onSelect = act.deleteDownload)
-            DownloadState.Failed -> entry("Retry download", Icons.Filled.Refresh, onSelect = act.retryDownload)
-            else -> entry("Cancel download", Icons.Filled.Close, detail = "${(download.fraction * 100).toInt()}%", onSelect = act.cancelDownload)
-        }
-    }
-    if (saved) entry("Remove from Watchlist", Icons.Filled.Bookmark) { act.watchlist(false) }
-    else entry("Add to Watchlist", Icons.Outlined.BookmarkBorder) { act.watchlist(true) }
-    if (item.isPlayable) {
-        val watched = item.isWatched // a rewatch under way is in progress, not watched
-        if (watched) entry("Mark as unwatched", Icons.Outlined.RemoveDone) { act.markWatched(false) }
-        else entry("Mark as watched", Icons.Outlined.CheckCircle) { act.markWatched(true) }
-    } else if (item.isSeries) {
-        // A show's own flag isn't kept (its progress is its episodes'), so offer both.
-        entry("Mark all as watched", Icons.Outlined.CheckCircle) { act.markWatched(true) }
-        entry("Mark all as unwatched", Icons.Outlined.RemoveDone) { act.markWatched(false) }
-    }
-    entry("Share", Icons.Outlined.Share, onSelect = act.share)
-    val subtitle = when {
-        item.isEpisode -> listOfNotNull(item.episodeCode.takeIf { it.isNotEmpty() }, item.title.takeIf { it.isNotEmpty() }).joinToString("  ·  ")
-        item.isMovie -> listOfNotNull("Movie", item.year?.toString()).joinToString("  ·  ")
-        item.isSeries -> listOfNotNull("Series", item.year?.toString()).joinToString("  ·  ")
-        else -> null
-    }
-    return tv.roxy.tv.ui.phone.music.SheetAsk(
-        title = if (item.isEpisode) item.seriesTitle ?: item.title else item.title,
-        subtitle = subtitle, entries = e, image = image, imageWide = item.isEpisode, atFoot = true,
-    )
-}
-
-/** Deleting a download, asked once more (the music's way: the second press waits a moment). */
-fun deleteAsk(name: String, delete: () -> Unit): tv.roxy.tv.ui.phone.music.SheetAsk = tv.roxy.tv.ui.phone.music.SheetAsk(
-    "Delete download?", "$name will be removed from this phone.", atFoot = true,
-    entries = listOf(
-        tv.roxy.tv.ui.phone.music.SheetEntry("Delete from this phone", icon = Icons.Outlined.Delete, danger = true, second = true, onSelect = delete),
-        tv.roxy.tv.ui.phone.music.SheetEntry("Keep it", icon = Icons.Filled.Check) {},
-    ),
-)
-
 /**
  * The three-dot menu on a card: Watch now, Download (every episode of a show, or the
  * episode / movie itself), Add to Watchlist (the show, for an episode), Mark as watched,
- * Share (TMDB / AniList page when known, else the title). It is the music's sheet
- * ([cardMenuAsk]), risen from the screen's foot.
+ * Share (TMDB / AniList page when known, else the title).
  */
 @Composable
 fun CardMenu(item: Item, api: RoxyApi, onPlay: () -> Unit, modifier: Modifier = Modifier, tint: Color = RoxyColors.muted) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val sheet = tv.roxy.tv.ui.phone.music.LocalSheet.current
+    var open by remember { mutableStateOf(false) }
     val startDownload = rememberDownloadStarter()
+    // What this phone already holds: an episode or movie that is downloaded (or on its way)
+    // offers Delete / Cancel instead of Download; a show with some episodes here offers the rest.
     val app = RoxyApp.get(context)
     val downloads = app.downloads
-    // The Watchlist holds shows and movies: an episode's card saves its show. Whether it is
-    // saved already comes from the card, or (for an episode, whose show can be saved or
-    // removed elsewhere) the show itself, looked up at every open.
-    val target = if (item.isEpisode) item.seriesId ?: item.id else item.id
-    var saved by remember(target, item.userData?.isFavorite) { mutableStateOf(if (item.isEpisode) null else item.userData?.isFavorite == true) }
-    val name = if (item.isEpisode) listOfNotNull(item.seriesTitle, item.episodeCode.takeIf { it.isNotEmpty() }).joinToString(" ") else item.title
+    // Every card has this menu: closed, it follows the index without progress ticks; open,
+    // the live one (Cancel shows the percentage).
+    val index by (if (open) downloads.index else downloads.settled).collectAsStateWithLifecycle()
+    val entry = if (item.isSeries) null else index.entries[item.id]
+    val seriesHas = if (item.isSeries) index.entries.values.count { it.titleId == item.id } else 0
+    var confirmDelete by remember { mutableStateOf(false) }
+    val downloadLabel = when {
+        item.isSeries && seriesHas > 0 -> "Download remaining episodes"
+        item.isSeries -> "Download all episodes"
+        item.isEpisode -> "Download episode"
+        else -> "Download"
+    }
+    if (confirmDelete && entry != null) {
+        ConfirmDialog(
+            title = "Delete download?",
+            text = "${if (item.isEpisode) listOfNotNull(item.seriesTitle, item.episodeCode.takeIf { it.isNotEmpty() }).joinToString(" ") else item.title} will be removed from this phone.",
+            confirm = "Delete",
+            onConfirm = { confirmDelete = false; downloads.delete(item.id) },
+            onDismiss = { confirmDelete = false },
+        )
+    }
     /** Resolve what the card stands for into downloadable items plus the title snapshot, then queue them. */
     fun download() = scope.launch {
         runCatching {
@@ -682,37 +625,75 @@ fun CardMenu(item: Item, api: RoxyApi, onPlay: () -> Unit, modifier: Modifier = 
             }
         }.onFailure { Timber.w(it, "download from card failed") }
     }
-    val act = CardActions(
-        watch = onPlay,
-        download = { download() },
-        deleteDownload = { sheet.show(deleteAsk(name) { downloads.delete(item.id) }) },
-        retryDownload = { downloads.resume(item.id) },
-        cancelDownload = { downloads.delete(item.id) },
-        watchlist = { want -> scope.launch { app.setWatchlist(target, want).onSuccess { saved = want } } },
-        markWatched = { watched -> scope.launch { app.markWatched(item.id, watched) } },
-        share = {
-            val shareName = if (item.isEpisode) listOfNotNull(item.seriesTitle, item.episodeCode.takeIf { it.isNotEmpty() }, item.title).joinToString(" ") else item.title
-            val text = listOfNotNull(shareName, item.shareUrl).joinToString("\n")
-            val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, text) }
-            context.startActivity(Intent.createChooser(send, "Share"))
-        },
-    )
-    val image = if (item.isEpisode) api.imageUrl(item, "thumb", widthPx(107.dp)) ?: api.imageUrl(item, "backdrop", widthPx(107.dp)) else api.imageUrl(item, "poster", widthPx(40.dp))
-    fun open() = scope.launch {
-        // What the phone holds of it, as it stands now (a download's progress included).
-        val index = downloads.index.value
-        val entry = if (item.isSeries) null else index.entries[item.id]
-        val seriesHas = if (item.isSeries) index.entries.values.count { it.titleId == item.id } else 0
-        if (saved == null || item.isEpisode) {
-            runCatching { api.item(target).userData?.isFavorite == true }.getOrNull()?.let { saved = it }
-        }
-        sheet.show(cardMenuAsk(item, image, entry, seriesHas, saved == true, act))
-    }
     Box(modifier = modifier) {
         Icon(
             Icons.Filled.MoreVert, contentDescription = "More", tint = tint,
-            modifier = Modifier.size(22.dp).clickable { open() }.testTag("card-menu"),
+            modifier = Modifier.size(22.dp).clickable { open = true },
         )
+        PageMenu(expanded = open, onDismissRequest = { open = false }) {
+            if (item.isPlayable || item.isSeries) {
+                DropdownMenuItem(text = { Text("Watch now", color = Color.White) }, leadingIcon = { Icon(Icons.Filled.PlayArrow, null, tint = Color.White) }, onClick = { open = false; onPlay() })
+                when (entry?.state) {
+                    null -> DropdownMenuItem(text = { Text(downloadLabel, color = Color.White) }, leadingIcon = { Icon(Icons.Outlined.ArrowCircleDown, null, tint = Color.White) }, onClick = { open = false; download() })
+                    DownloadState.Done -> DropdownMenuItem(text = { Text("Delete download", color = Color.White) }, leadingIcon = { Icon(Icons.Filled.Delete, null, tint = Color.White) }, onClick = { open = false; confirmDelete = true })
+                    DownloadState.Failed -> DropdownMenuItem(text = { Text("Retry download", color = Color.White) }, leadingIcon = { Icon(Icons.Filled.Refresh, null, tint = Color.White) }, onClick = { open = false; downloads.resume(item.id) })
+                    else -> DropdownMenuItem(
+                        text = { Text("Cancel download  ·  ${(entry.fraction * 100).toInt()}%", color = Color.White) },
+                        leadingIcon = { Icon(Icons.Filled.Close, null, tint = Color.White) },
+                        onClick = { open = false; downloads.delete(item.id) },
+                    )
+                }
+            }
+            // The Watchlist holds shows and movies: an episode's card saves its show. Whether
+            // it is saved already comes from the card, or (for an episode) the show itself.
+            val target = if (item.isEpisode) item.seriesId ?: item.id else item.id
+            var saved by remember(target, item.userData?.isFavorite) { mutableStateOf(if (item.isEpisode) null else item.userData?.isFavorite == true) }
+            LaunchedEffect(open, target) {
+                // An episode's show can be saved or removed elsewhere: look it up on every open.
+                if (open && (saved == null || item.isEpisode)) runCatching { api.item(target).userData?.isFavorite == true }.getOrNull()?.let { saved = it }
+            }
+            val isSaved = saved == true
+            DropdownMenuItem(
+                text = { Text(if (isSaved) "Remove from Watchlist" else "Add to Watchlist", color = Color.White) },
+                leadingIcon = { Icon(if (isSaved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder, null, tint = Color.White) },
+                onClick = {
+                    open = false
+                    val want = !isSaved
+                    scope.launch { app.setWatchlist(target, want).onSuccess { saved = want } }
+                },
+            )
+            if (item.isPlayable) {
+                val watched = item.isWatched // a rewatch under way is in progress, not watched
+                DropdownMenuItem(
+                    text = { Text(if (watched) "Mark as unwatched" else "Mark as watched", color = Color.White) },
+                    leadingIcon = { Icon(if (watched) Icons.Outlined.RemoveDone else Icons.Filled.CheckCircle, null, tint = Color.White) },
+                    onClick = { open = false; scope.launch { app.markWatched(item.id, !watched) } },
+                )
+            } else if (item.isSeries) {
+                // A show's own flag isn't kept (its progress is its episodes'), so offer both.
+                DropdownMenuItem(
+                    text = { Text("Mark all as watched", color = Color.White) },
+                    leadingIcon = { Icon(Icons.Filled.CheckCircle, null, tint = Color.White) },
+                    onClick = { open = false; scope.launch { app.markWatched(item.id, true) } },
+                )
+                DropdownMenuItem(
+                    text = { Text("Mark all as unwatched", color = Color.White) },
+                    leadingIcon = { Icon(Icons.Outlined.RemoveDone, null, tint = Color.White) },
+                    onClick = { open = false; scope.launch { app.markWatched(item.id, false) } },
+                )
+            }
+            DropdownMenuItem(
+                text = { Text("Share", color = Color.White) },
+                leadingIcon = { Icon(Icons.Filled.Share, null, tint = Color.White) },
+                onClick = {
+                    open = false
+                    val name = if (item.isEpisode) listOfNotNull(item.seriesTitle, item.episodeCode.takeIf { it.isNotEmpty() }, item.title).joinToString(" ") else item.title
+                    val text = listOfNotNull(name, item.shareUrl).joinToString("\n")
+                    val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, text) }
+                    context.startActivity(Intent.createChooser(send, "Share"))
+                },
+            )
+        }
     }
 }
 

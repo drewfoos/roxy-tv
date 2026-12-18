@@ -69,20 +69,7 @@ import androidx.compose.ui.unit.sp
 class SheetEntry(val label: String, val icon: ImageVector? = null, val danger: Boolean = false, val detail: String? = null, val second: Boolean = false, val onSelect: () -> Unit)
 
 /** What a sheet is asked to show: what it is about, and what can be done with that. */
-class SheetAsk(
-    val title: String, val subtitle: String? = null, val entries: List<SheetEntry>,
-    /** The cover of what the menu is about, for its head (a song's, an album's: its art name). */
-    val art: String? = null,
-    /** Or a show's or film's picture for its head (an address): its poster, or an episode's still ([imageWide]). */
-    val image: String? = null,
-    val imageWide: Boolean = false,
-    /**
-     * Rises from the screen's foot (a card's menu, where the thumb is: YouTube's way) instead
-     * of standing in the middle (the music's menus, the reference's way). Drew 2026-12-17:
-     * "doesn't have to be in the middle every time if it doesn't make sense to be there".
-     */
-    val atFoot: Boolean = false,
-)
+class SheetAsk(val title: String, val subtitle: String? = null, val entries: List<SheetEntry>, /** The cover of what the menu is about, for its head. */ val art: String? = null)
 
 /** The two entries that stand side by side at a menu's foot when it has both, as the reference's menu ends. */
 val SHEET_FOOT = listOf("Play next", "Add to queue")
@@ -172,31 +159,20 @@ fun SheetLayer(host: SheetHost, modifier: Modifier = Modifier, now: () -> Long =
     BackHandler { host.close() }
     val (body, foot) = remember(ask) { sheetParts(ask.entries) }
     val pick = { e: SheetEntry -> if (pressCounts(e.second, now() - shownAt)) { host.close(); e.onSelect() } }
-    Box(modifier = modifier.fillMaxSize().testTag("music-sheet"), contentAlignment = if (ask.atFoot) Alignment.BottomCenter else Alignment.Center) {
+    Box(modifier = modifier.fillMaxSize().testTag("music-sheet"), contentAlignment = Alignment.Center) {
         Box(
             modifier = Modifier.fillMaxSize().background(look.scrim)
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { host.close() }
                 .semantics { contentDescription = "Close the menu" }.testTag("music-sheet-veil"),
         )
         Column(
-            modifier = (
-                if (ask.atFoot) Modifier.widthIn(max = 560.dp).fillMaxWidth().clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)).background(look.sheet).navigationBarsPadding().testTag("sheet-at-foot")
-                else Modifier.padding(horizontal = 34.dp, vertical = 24.dp).widthIn(max = 428.dp).fillMaxWidth().clip(MusicShape.window).background(look.sheet)
-                )
+            modifier = Modifier.padding(horizontal = 34.dp, vertical = 24.dp).widthIn(max = 428.dp).fillMaxWidth().clip(MusicShape.window).background(look.sheet)
                 // A press on the window itself is not a press on the veil behind it.
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
         ) {
-            // Risen from the foot, it has a sheet's handle at its top.
-            if (ask.atFoot) Box(modifier = Modifier.padding(top = 10.dp).align(Alignment.CenterHorizontally).size(width = 36.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(look.text.copy(alpha = 0.25f)))
             // Its head: the cover of what it is about, its name and a line under it.
             Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (ask.art != null) Cover(ask.art, ask.title, 60.dp, shape = MusicShape.smallCover, modifier = Modifier.padding(end = 12.dp))
-                else if (ask.image != null) {
-                    // A poster (2:3) or an episode's still (16:9), as tall as a song's cover is.
-                    Box(modifier = Modifier.padding(end = 12.dp).size(width = if (ask.imageWide) 107.dp else 40.dp, height = 60.dp).clip(MusicShape.smallCover).background(look.cardHigh).testTag("sheet-image")) {
-                        tv.roxy.tv.ui.components.RoxyImage(ask.image, ask.title, modifier = Modifier.fillMaxSize(), placeholderTextSize = 0)
-                    }
-                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(ask.title, fontSize = MusicType.head, lineHeight = 19.sp, fontWeight = FontWeight.Bold, color = look.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (!ask.subtitle.isNullOrEmpty()) Text(ask.subtitle, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))

@@ -116,36 +116,4 @@ class BrowseShots {
         }
         runBlocking { app.prefs.clearSession() }
     }
-
-    /** A card's menu on the shows' side: the music's sheet, risen from the screen's foot over Browse. */
-    @Test fun phoneCardMenu() {
-        runBlocking { app.prefs.saveSession(Session(serverUrl = "http://127.0.0.1:${server.address.port}", token = "t", profileId = "p1")) }
-        val sheet = tv.roxy.tv.ui.phone.music.SheetHost()
-        compose.setContent {
-            RoxyTheme {
-                androidx.compose.runtime.CompositionLocalProvider(tv.roxy.tv.ui.phone.music.LocalSheet provides sheet) {
-                    androidx.compose.foundation.layout.Box {
-                        PhoneBrowse(onOpenSeries = {}, onOpenMovie = {}, onSearch = {}, bottomInset = 0.dp)
-                        tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.SheetLayer(sheet) }
-                    }
-                }
-            }
-        }
-        compose.waitUntil(15_000) { compose.onAllNodesWithText(if (realItems != null) "·" else "Bocchi the Rock!", substring = true).fetchSemanticsNodes().isNotEmpty() }
-        // With real posters, the third title of the set and its own poster; else a stand-in.
-        val pick = posters?.let { org.json.JSONArray(File(it, "items.json").readText()).getJSONObject(2) }
-        val film = tv.roxy.tv.api.Item(
-            id = "i2", type = pick?.getString("type") ?: "movie", title = pick?.getString("title") ?: "Spirited Away",
-            year = pick?.let { if (it.isNull("year")) null else it.getInt("year") } ?: 2001, images = mapOf("poster" to "/img/2.jpg"),
-        )
-        val none = tv.roxy.tv.ui.phone.CardActions({}, {}, {}, {}, {}, {}, {}, {})
-        sheet.show(tv.roxy.tv.ui.phone.cardMenuAsk(film, if (realItems != null) "http://127.0.0.1:${server.address.port}/img/2.jpg" else null, null, 0, false, none))
-        if (realItems != null) repeat(30) { Thread.sleep(100); compose.waitForIdle() }
-        compose.waitForIdle()
-        val dir = File(System.getProperty("user.dir"), "build/shots").apply { mkdirs() }
-        val bmp = compose.onRoot().captureToImage().asAndroidBitmap()
-        File(dir, "phone-card-menu.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        runBlocking { app.prefs.clearSession() }
-    }
-
 }
