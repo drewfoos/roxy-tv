@@ -130,7 +130,7 @@ func Grab(ctx context.Context, ff *ffmpeg.FFmpeg, st *store.Store, cfg *config.C
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if _, err := ff.Run(ctx, dir, "-y", "-v", "error", "-ss", strconv.FormatFloat(at, 'f', 3, 64), "-i", video, "-an", "-sn", "-dn",
-		"-frames:v", "1", "-vf", "scale="+trickplay.ScaleToWidth(640)+",setsar=1", "-q:v", "4", "-f", "image2", tmp); err != nil {
+		"-frames:v", "1", "-vf", trickplay.ToneMapFor(ff, src.Streams)+"scale="+trickplay.ScaleToWidth(640)+",setsar=1", "-q:v", "4", "-f", "image2", tmp); err != nil {
 		safefs.Remove(tmp)
 		if parent.Err() == nil { // the viewer leaving is not the file's fault
 			markFailed(id)
