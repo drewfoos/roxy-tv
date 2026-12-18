@@ -103,6 +103,11 @@ indexAired?, seasonAired?, indexAbsolute?, watchOrder?, runtimeMs?, providerIds?
 dateModified, seriesId? + seriesTitle? (episodes, list views), mediaSources?}` plus the
 metadata, `images` and `userData` fields described below.
 
+In a `/v1/items` list `sortTitle` is the key titles are ordered by: lower case, no accents,
+no leading article ("The", "A", "An" followed by a space), every run of digits ten long
+(an .nfo's sort title, where there is one, in the title's place). Order a list by it as
+text; `sort=title` does, for a list that is read whole.
+
 **The order a series is watched in.** An episode carries `watchOrder` (a number) when it
 is asked for by itself or in a list of one show's episodes (a season's, or the whole
 show's): its place in the order of watching, which is the season list
