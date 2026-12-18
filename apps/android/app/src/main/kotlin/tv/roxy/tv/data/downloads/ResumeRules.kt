@@ -1,5 +1,7 @@
 package tv.roxy.tv.data.downloads
 
+import tv.roxy.tv.api.Item
+
 /**
  * The rules for resuming a download, kept apart from the service so they can be tested on
  * the JVM.
@@ -48,3 +50,12 @@ internal fun partIsWhole(partLength: Long, knownTotal: Long, validator: String?,
     if (named == null && knownTotal <= 0) return false
     return (named == null || named == partLength) && (knownTotal <= 0 || knownTotal == partLength)
 }
+
+/**
+ * The source a download follows when its own answers 404: the item's primary source as the
+ * server has it now ([fresh]), when that is another one (the file was replaced: an upgrade's
+ * new release name is a new source of the same item). Null when the item is not playable,
+ * or still names [queuedSourceId]: that file is gone for good.
+ */
+internal fun replacementSource(queuedSourceId: String, fresh: Item?): Item.Source? =
+    fresh?.takeIf { it.isPlayable }?.primarySource?.takeIf { it.id != queuedSourceId && it.id.isNotEmpty() }
