@@ -52,7 +52,10 @@ jobs:
   integration:
     # The tests the server job skips: they need ffmpeg (real videos are made, probed and
     # extracted) and a non-root user (the runner's), and ROXY_REQUIRE_INTEGRATION makes
-    # them fail instead of skip if either is missing, so a green job means they ran.
+    # them fail instead of skip if either is missing, so a green job means they ran. Every
+    # package with such a test runs WHOLE, as scripts/ffmpeg-test-packages.sh finds them
+    # (by how their tests look for ffmpeg): a new test runs without its name being written
+    # here. internal/packaging's TestEveryRealFFmpegTestRunsInCI keeps this job so.
     name: Server integration (ffmpeg, non-root)
     runs-on: ubuntu-latest
     defaults:
@@ -68,18 +71,47 @@ jobs:
       - run: test "$(id -u)" != 0 && ffprobe -version | head -1
       - run: |
           set -o pipefail
-          go test -race -count=1 -v -run 'TestLibraryLifecycle|TestMKSSidecarTracks|TestLegacyMergedFilmsSplitByScan' ./internal/library 2>&1 | tee "$RUNNER_TEMP/test.log"
-          go test -race -count=1 -v -run 'TestPlaybackOverHTTP' ./internal/api 2>&1 | tee -a "$RUNNER_TEMP/test.log"
-          go test -race -count=1 -v ./internal/trickplay ./internal/stills 2>&1 | tee -a "$RUNNER_TEMP/test.log"
-          go test -race -count=1 -v -run 'TestAttachmentsExtractedByRealFFmpeg|TestLinkedChaptersOfARealFile|TestRealScriptsAreNotFilms|TestRealContainersAreStillRead' ./internal/probe 2>&1 | tee -a "$RUNNER_TEMP/test.log"
-          go test -race -count=1 -v -run 'TestReal' ./internal/music 2>&1 | tee -a "$RUNNER_TEMP/test.log"
-          go test -race -count=1 -v ./internal/ffmpeg ./internal/transcode 2>&1 | tee -a "$RUNNER_TEMP/test.log"
+          scripts/ffmpeg-test-packages.sh
+          go test -race -count=1 $(scripts/ffmpeg-test-packages.sh) 2>&1 | tee "$RUNNER_TEMP/test.log"
         env:
           ROXY_REQUIRE_INTEGRATION: "1"
           # The runner has Landlock: the fence around ffmpeg must go up, not be passed over.
           ROXY_REQUIRE_FENCE: "1"
       - if: failure()
         run: grep -E -- '--- FAIL|_test\.go:[0-9]+:|DATA RACE|^panic:|^FAIL' "$RUNNER_TEMP/test.log" | head -40 | sed 's/^/::error::/'
+
+  integration-shipped:
+    # The same packages once more, with the ffmpeg the image ships: jellyfin-ffmpeg's .deb,
+    # the version and sha256 deploy/Dockerfile pins (read from it), installed in the Debian
+    # the image is built on, whose libraries it was linked against (the runner's Ubuntu
+    # lacks some). As an ordinary user, the fence required, as in the job above.
+    name: Server integration (the image's jellyfin-ffmpeg)
+    runs-on: ubuntu-latest
+    container: golang:1.27-bookworm
+    steps:
+      - uses: actions/checkout@v4
+      - name: jellyfin-ffmpeg, as deploy/Dockerfile pins it
+        run: |
+          v=$(sed -n 's/^ARG JELLYFIN_FFMPEG_VERSION=//p' deploy/Dockerfile)
+          sum=$(sed -n 's/^ARG JELLYFIN_FFMPEG_SHA256_amd64=//p' deploy/Dockerfile)
+          test -n "$v" && test -n "$sum"
+          curl -fsSL -o /tmp/jellyfin-ffmpeg.deb "https://github.com/jellyfin/jellyfin-ffmpeg/releases/download/v${v}/jellyfin-ffmpeg8_${v}-bookworm_amd64.deb"
+          echo "${sum}  /tmp/jellyfin-ffmpeg.deb" | sha256sum -c -
+          apt-get update -qq && apt-get install -y -qq --no-install-recommends /tmp/jellyfin-ffmpeg.deb
+          /usr/lib/jellyfin-ffmpeg/ffmpeg -version | head -1
+      - name: The ffmpeg packages, whole, as an ordinary user
+        shell: bash
+        run: |
+          set -o pipefail
+          useradd -m -s /bin/bash tester
+          chown -R tester: "$GITHUB_WORKSPACE"
+          # GOTOOLCHAIN=auto: the image's Go may be older than go.mod's floor; go fetches that.
+          su tester -c 'cd server && export PATH=/usr/lib/jellyfin-ffmpeg:/usr/local/go/bin:$PATH GOTOOLCHAIN=auto ROXY_REQUIRE_INTEGRATION=1 ROXY_REQUIRE_FENCE=1 &&
+            test "$(command -v ffprobe)" = /usr/lib/jellyfin-ffmpeg/ffprobe &&
+            go test -race -count=1 $(scripts/ffmpeg-test-packages.sh)' 2>&1 | tee /tmp/test.log
+      - if: failure()
+        shell: bash
+        run: grep -E -- '--- FAIL|_test\.go:[0-9]+:|DATA RACE|^panic:|^FAIL' /tmp/test.log | head -40 | sed 's/^/::error::/'
 
   upgrade:
     # An independent check of upgrades: an OLD release's own build scans a library and its
