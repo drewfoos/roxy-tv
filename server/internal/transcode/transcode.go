@@ -41,14 +41,20 @@ const (
 
 // Request is what the player asked for.
 type Request struct {
-	Path        string
-	StartSec    float64
-	MaxHeight   int // 0 = keep; else the quality asked for by its height (720, 1080, 1440...): see OutputSize
-	BitrateK    int // video kbps
-	SrcWidth    int
-	SrcHeight   int
-	SrcFPS      float64 // 0 = not known
-	SrcHDR      bool
+	Path      string
+	StartSec  float64
+	MaxHeight int // 0 = keep; else the quality asked for by its height (720, 1080, 1440...): see OutputSize
+	BitrateK  int // video kbps
+	SrcWidth  int
+	SrcHeight int
+	SrcFPS    float64 // 0 = not known
+	SrcHDR    bool
+	// What the source's video is, for the most a conversion of it is given (videoKbps):
+	// its codec, bit depth and rate in kb/s (the video's own, else the whole file's; 0 =
+	// not known).
+	SrcCodec    string
+	SrcBitDepth int
+	SrcKbps     int
 	Container   string // source container, for the subtitle codec choice
 	VAAPIDevice string
 	// Audio lists the file's embedded audio tracks in order (what `-map 0:a` picks up).
@@ -82,6 +88,66 @@ type AudioTrack struct {
 // lowQuality: the 480p-class presets, meant for slow connections.
 func (r Request) lowQuality() bool {
 	return (r.MaxHeight > 0 && r.MaxHeight <= 480) || (r.BitrateK > 0 && r.BitrateK < 2500)
+}
+
+// videoKbps is the video's bitrate: the one asked for, held under what the source can
+// use. A real-time H.264 encode of an already compressed picture needs more than the
+// source's own rate, so the ceiling gives room on top of it: 2.5 times a source of 2 Mb/s
+// or less and twice one of 3 Mb/s or less; up to half as much again for a source of more
+// than 8 bits (made 8-bit here); then 1/0.6 for HEVC and VP9 and twice for AV1 (more
+// efficient codecs than H.264), at least 4, 3, 2.5 and 2 times at 0.5, 1, 2 and 3 Mb/s,
+// none past 30 Mb/s. (Jellyfin's rule, from its testing; it is generous: a 1.2 Mb/s
+// 10-bit HEVC episode keeps 7.5 Mb/s of 8.) The web asked for a class's whole rate (8000
+// kb/s at 1080p) whatever the file, and VAAPI, whose VBR aims at its target, sent 8 Mb/s
+// of a 2 Mb/s H.264 encode. A source of unknown rate gets the rate asked for.
+func (r Request) videoKbps() int {
+	asked := r.BitrateK
+	if asked <= 0 {
+		asked = 8000
+	}
+	if r.SrcKbps <= 0 {
+		return asked
+	}
+	src := float64(r.SrcKbps)
+	room := src
+	switch {
+	case src <= 2000:
+		room = src * 2.5
+	case src <= 3000:
+		room = src * 2
+	}
+	if r.SrcBitDepth > 8 {
+		switch {
+		case src <= 4000:
+			room *= 1.5
+		case src <= 8000:
+			room *= 1.2
+		case src <= 12000:
+			room *= 1.1
+		default:
+			room *= 1.05
+		}
+	}
+	codec := 1.0
+	switch strings.ToLower(r.SrcCodec) {
+	case "hevc", "h265", "vp9":
+		codec = 1 / 0.6
+	case "av1":
+		codec = 2
+	}
+	switch {
+	case room <= 500:
+		codec = max(codec, 4)
+	case room <= 1000:
+		codec = max(codec, 3)
+	case room <= 2000:
+		codec = max(codec, 2.5)
+	case room <= 3000:
+		codec = max(codec, 2)
+	case room >= 30000:
+		codec = 1
+	}
+	return min(asked, int(room*codec))
 }
 
 // audioArgs decides each audio track on its own; every track stays in the stream so the
@@ -685,11 +751,7 @@ func (d *Detector) ArgsWith(r Request, e Encoder) []string {
 	}
 	_, height := OutputSize(r.SrcWidth, r.SrcHeight, r.MaxHeight)
 	args = append(args, "-vf", videoFilter(e, height, r.SrcHDR, tonemapx))
-	bitrate := r.BitrateK
-	if bitrate <= 0 {
-		bitrate = 8000
-	}
-	args = append(args, d.codec(e, bitrate)...)
+	args = append(args, d.codec(e, r.videoKbps())...)
 	if r.Web {
 		// One track, in a codec the browser decodes; small stereo AAC / Opus is copied.
 		codec, channels := "", 2
