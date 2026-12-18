@@ -49,3 +49,30 @@ func TestSkipDirReason(t *testing.T) {
 		t.Error("a folder with .ignore should be skipped")
 	}
 }
+
+// A Blu-ray or DVD copied as its folders: every stream of it was a title ("00001",
+// "VTS_01_1"), hundreds of junk films from one disc. Playing a disc structure is not
+// supported, so it is left out, and the folder browser says why (Jellyfin reads BDMV and
+// VIDEO_TS folders as one film each).
+func TestDiscStructuresAreSkipped(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"BDMV", "VIDEO_TS", "AUDIO_TS", "CERTIFICATE", "bdmv"} {
+		p := filepath.Join(root, "Film (2020)", name)
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if r := SkipDirReason(p); r != "Disc structure (not supported)" {
+			t.Errorf("%s: %q", name, r)
+		}
+	}
+	for _, name := range []string{"VTS_01_1.VOB", "vts_02_0.vob", "VIDEO_TS.VOB"} {
+		if r := SkipFileReason(name); r != "Disc structure (not supported)" {
+			t.Errorf("%s: %q", name, r)
+		}
+	}
+	for _, name := range []string{"Film (2020).vob", "VTS Story.mkv", "Film (2020) - VTS_01_1.mkv"} {
+		if r := SkipFileReason(name); r != "" {
+			t.Errorf("%s should be scanned, got %q", name, r)
+		}
+	}
+}
