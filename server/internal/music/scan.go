@@ -511,6 +511,19 @@ func (s *Service) scanAll(ctx context.Context, force bool) (Status, error) {
 		}
 	}
 	if err == nil && ctx.Err() == nil {
+		// A song of a folder taken out of the library that another folder has (the music
+		// copied to a new path and scanned there before the old folder was removed): the
+		// copy that stays inherits its listens, favourite and playlist places, as when one
+		// file of a song goes while another stays.
+		if n, ierr := s.removedSongsInherited(ctx); ierr != nil {
+			slog.Warn("music: the songs of removed folders were not matched to the copies that stay", "err", ierr)
+		} else if n > 0 {
+			s.catalogTouched()
+			s.mu.Lock()
+			s.changed = true
+			s.mu.Unlock()
+			slog.Info("music: songs of removed folders handed their history to the copies that stay", "songs", n)
+		}
 		// The songs of folders taken out of the library are kept as long as those of files
 		// that are gone (see store.DeleteMusicFolder); then they go, with the folders.
 		if n, perr := s.store.PurgeRemovedMusicFolders(ctx, time.Now().Add(-missingKept)); perr != nil {
@@ -553,6 +566,45 @@ func (s *Service) scanAll(ctx context.Context, force bool) (Status, error) {
 		done.Error = err.Error()
 	}
 	return done, err
+}
+
+// removedSongsInherited gives each song of a folder taken out of the library that another
+// folder has (a file of the same song that is there) to that copy: its listens, favourite
+// and playlist places go to it, and its row goes. It returns how many went.
+func (s *Service) removedSongsInherited(ctx context.Context) (int, error) {
+	rows, err := s.store.RemovedMusicFolderStates(ctx)
+	if err != nil || len(rows) == 0 {
+		return 0, err
+	}
+	// MusicPresentElsewhere looks outside one folder: the removed folders' songs are all
+	// hidden, so it finds only copies in folders that are in the library.
+	identities := make([]string, 0, len(rows))
+	seen := map[string]bool{}
+	for _, st := range rows {
+		if !seen[st.Identity] {
+			seen[st.Identity] = true
+			identities = append(identities, st.Identity)
+		}
+	}
+	heirs, err := s.store.MusicPresentElsewhere(ctx, 0, identities)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, st := range rows {
+		heir, ok := heirs[st.Identity]
+		if !ok || heir == st.ID {
+			continue
+		}
+		if err := s.store.MoveMusicUserData(ctx, st.ID, heir); err != nil {
+			return n, err
+		}
+		if err := s.store.DeleteMusicTrack(ctx, st.ID); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
 }
 
 // FolderRemoved tells the service that a music folder was taken out of the library: the
