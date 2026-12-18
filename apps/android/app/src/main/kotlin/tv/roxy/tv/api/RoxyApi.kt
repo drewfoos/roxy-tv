@@ -650,6 +650,9 @@ class RoxyApi(private val prefs: Prefs) {
 
     // ---- watch state ----
 
+    /** What this profile is part-way through, one entry per show, most recent first (Continue Watching; the TV's Watch Next row). */
+    suspend fun resume(limit: Int = 20): ItemsResponse = get("/v1/me/resume?limit=$limit")
+
     /** What this profile played, newest first (My Lists > History). */
     suspend fun history(limit: Int = 100): ItemsResponse = get("/v1/me/history?limit=$limit")
 

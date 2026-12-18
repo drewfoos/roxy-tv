@@ -23,8 +23,11 @@ import java.io.File
  * Android TV's "Watch Next" row on the launcher's Home (Netflix, Prime and Jellyfin
  * write there too): one row per title the profile is part-way through. The player
  * publishes when it pauses or stops, with the position and the clock as the sort key,
- * and removes the row when the title finishes. Thumbnails come from [ImageProvider],
- * since the launcher cannot reach the server; the file is written before the row.
+ * and removes the row when the title finishes. The row also follows the server's own
+ * Continue Watching ([sync]): at the app's stop, when the server says watch state changed,
+ * and every hour ([WatchNextJob]), so what was watched on the phone or the web shows here
+ * too. Thumbnails come from [ImageProvider], since the launcher cannot reach the server;
+ * the file is written before the row.
  *
  * Row ids are kept per item in a small preferences file so later reports update the
  * same row instead of adding one. TV only: phones have no launcher row to feed.
@@ -57,10 +60,14 @@ object WatchNext {
     fun itemIdFrom(uri: Uri?): String? =
         uri?.takeIf { it.scheme == SCHEME && it.host == "play" }?.pathSegments?.firstOrNull()?.takeIf { it.isNotBlank() }
 
-    private fun supported(context: Context): Boolean = Build.VERSION.SDK_INT >= 26 && isTelevision(context)
+    fun supported(context: Context): Boolean = Build.VERSION.SDK_INT >= 26 && isTelevision(context)
 
-    /** Insert or update the row for [item] at [positionMs] of [durationMs]. Call off the main thread. */
-    suspend fun publish(app: RoxyApp, item: Item, positionMs: Long, durationMs: Long) {
+    /**
+     * Insert or update the row for [item] at [positionMs] of [durationMs]. Call off the main
+     * thread. [engagedAtMs]: when it was last watched, for the launcher's order (now, unless
+     * the server says when).
+     */
+    suspend fun publish(app: RoxyApp, item: Item, positionMs: Long, durationMs: Long, engagedAtMs: Long? = null) {
         if (!supported(app) || positionMs <= 0) return
         // The server counts 90 % as watched (and resets the position to 0); a row kept past
         // that would offer "Continue" on a finished episode and then start it over.
@@ -76,7 +83,7 @@ object WatchNext {
                         .setTitle(if (series) item.seriesTitle ?: item.title else item.title)
                         .setIntentUri(Uri.parse(Intent(Intent.ACTION_VIEW, resumeUri(item.id)).setPackage(BuildConfig.APPLICATION_ID).toUri(Intent.URI_INTENT_SCHEME)))
                         .setInternalProviderId(item.id)
-                        .setLastEngagementTimeUtcMillis(System.currentTimeMillis())
+                        .setLastEngagementTimeUtcMillis(engagedAtMs ?: System.currentTimeMillis())
                         .setLastPlaybackPositionMillis(positionMs.toInt())
                         .setSearchable(true)
                         .setBrowsable(true)
@@ -141,12 +148,71 @@ object WatchNext {
                     thumbFile(app, itemId).delete()
                 }
                 prefs.edit().clear().putString(OWNER_KEY, profileId).apply()
+                app.getSharedPreferences(DISMISSED, Context.MODE_PRIVATE).edit().clear().apply()
                 Timber.i("watch next: cleared rows of another profile")
             }
         }
     }
 
     private const val OWNER_KEY = "__profile"
+    /** The titles the viewer removed from the row, with the position each stood at then (see [WatchNextSync]). */
+    private const val DISMISSED = "watchnext-dismissed"
+
+    /**
+     * The row brought in line with the server's Continue Watching (the rules are
+     * [WatchNextSync]'s): rows of titles finished or started elsewhere, removed or added.
+     * Call off the main thread. Nothing off a TV, signed out, or with the server away (the
+     * row stays as it is).
+     */
+    suspend fun sync(app: RoxyApp) {
+        if (!supported(app)) return
+        val session = app.prefs.session.value
+        if (!session.isLoggedIn) return
+        keepFor(app, session.profileId)
+        val items = try { app.api.resume(limit = SYNC_LIMIT).items } catch (t: kotlinx.coroutines.CancellationException) { throw t } catch (t: Throwable) {
+            Timber.i("watch next: not synced, the server did not answer (%s)", t.message)
+            return
+        }
+        val byId = items.associateBy { it.id }
+        val wants = items.map { WatchNextSync.Want(it.id, it.userData?.positionMs ?: 0, it.runtimeMs ?: it.primarySource?.durationMs ?: 0, playedAtMs(it.userData?.lastPlayedAt)) }
+        val plan = withContext(Dispatchers.IO) {
+            lock.withLock {
+                val rows = readRows(app) ?: return@withLock null
+                val gone = app.getSharedPreferences(DISMISSED, Context.MODE_PRIVATE)
+                val dismissed = gone.all.mapNotNull { (k, v) -> (v as? Long)?.let { k to it } }.toMap()
+                val p = WatchNextSync.plan(wants, rows, dismissed)
+                val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                for (r in p.delete) {
+                    runCatching { app.contentResolver.delete(TvContractCompat.buildWatchNextProgramUri(r.rowId), null, null) }
+                        .onFailure { Timber.w("watch next delete failed: %s", it.message) }
+                    if (prefs.getLong(r.itemId, -1L) == r.rowId) prefs.edit().remove(r.itemId).apply()
+                    if (r.itemId !in byId) thumbFile(app, r.itemId).delete()
+                }
+                gone.edit().clear().apply { p.dismissed.forEach { (id, at) -> putLong(id, at) } }.apply()
+                p
+            }
+        } ?: return
+        for (w in plan.write) byId[w.itemId]?.let { publish(app, it, w.positionMs, w.durationMs, engagedAtMs = w.playedAtMs.takeIf { at -> at > 0 }) }
+        if (plan.write.isNotEmpty() || plan.delete.isNotEmpty()) Timber.i("watch next: synced with the server (%d written, %d removed)", plan.write.size, plan.delete.size)
+    }
+
+    /** How many titles in progress the row is made from (the launcher shows a handful per app). */
+    private const val SYNC_LIMIT = 20
+
+    private fun playedAtMs(iso: String?): Long = iso?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() } ?: 0L
+
+    /** The app's rows on the launcher (the provider gives an app its own only); null when they cannot be read. */
+    private fun readRows(app: RoxyApp): List<WatchNextSync.Row>? = runCatching {
+        app.contentResolver.query(TvContractCompat.WatchNextPrograms.CONTENT_URI, null, null, null, null)?.use { c ->
+            val out = ArrayList<WatchNextSync.Row>()
+            while (c.moveToNext()) {
+                val p = WatchNextProgram.fromCursor(c)
+                val itemId = p.internalProviderId ?: continue
+                out += WatchNextSync.Row(itemId, p.id, p.isBrowsable, p.lastPlaybackPositionMillis.toLong())
+            }
+            out
+        } ?: emptyList()
+    }.onFailure { Timber.w("watch next: rows not read (%s)", it.message) }.getOrNull()
 
     /** A 480-wide 16:9 JPEG of the item's still (or its backdrop) in the cache; null when the server has none. */
     private fun cacheThumb(app: RoxyApp, item: Item): File? {

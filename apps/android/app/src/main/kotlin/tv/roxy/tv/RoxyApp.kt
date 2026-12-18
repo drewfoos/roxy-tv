@@ -9,7 +9,9 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
@@ -178,8 +180,21 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         // Back after a restart or a Wi-Fi drop: positions saved meanwhile go up, waiting downloads resume.
         server.onBack = { scope.launch { downloads.syncProgress(api); downloads.kick() }; sendListens(); lookAgainAtTheQueue(); settleKeptSongs() }
         sendListens()
+        followTheServerOnTheLauncher()
         if (prefs.session.value.isLoggedIn) tv.roxy.tv.diagnostics.CrashReports.sendPending(this, api, scope)
         Timber.i("Roxy TV started. server=%s user=%s fontsDir=%s", prefs.session.value.serverUrl, prefs.session.value.userName, fontsDir)
+    }
+
+    /**
+     * A TV's launcher row (Watch Next) follows the server's Continue Watching, not only this
+     * TV's player: every hour (WatchNextJob), when the server says watch state changed (a
+     * nudge, a title marked here), and at the app's stop (MainActivity.onStop).
+     */
+    @OptIn(kotlinx.coroutines.FlowPreview::class)
+    private fun followTheServerOnTheLauncher() {
+        if (underUnitTest() || !tv.roxy.tv.tv.WatchNext.supported(this)) return
+        tv.roxy.tv.tv.WatchNextJob.schedule(this)
+        scope.launch { items.changes.drop(1).debounce(3_000).collect { tv.roxy.tv.tv.WatchNext.sync(this@RoxyApp) } }
     }
 
     /** Coil loads images through the API's OkHttp client, so every image request carries the Bearer token. */
