@@ -36,7 +36,15 @@ func (s *Server) sessionCommands(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(wait)*time.Second)
 	defer cancel()
-	cmd, ok := s.hub.Wait(ctx, p.DeviceID, p.UserID, p.ScopeID, r.URL.Query().Get("name"), r.URL.Query().Get("client"), pollCaps(r.URL.Query().Get("caps")))
+	cmd, ok, replaced := s.hub.Wait(ctx, p.DeviceID, p.UserID, p.ScopeID, r.URL.Query().Get("name"), r.URL.Query().Get("client"), pollCaps(r.URL.Query().Get("caps")))
+	if replaced {
+		// A newer poll of this device began (it changed network, or polls twice): that one
+		// gets the commands. Not 204, which a player answers by polling again at once: two
+		// polls of one device would then end each other without a pause. An app takes any
+		// other answer as a failure and waits before it asks again.
+		writeErrorCode(w, http.StatusConflict, "poll_replaced", "a newer poll of this device took its place")
+		return
+	}
 	if !ok {
 		w.WriteHeader(http.StatusNoContent)
 		return

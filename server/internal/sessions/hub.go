@@ -64,12 +64,23 @@ type Player struct {
 
 type player struct {
 	Player
-	userID   string
-	scopeID  string        // the profile its poll is for (Nudge)
+	userID  string
+	scopeID string // the profile its poll is for (Nudge)
+	// The newest poll's: what Send and Nudge give the player go here, and only that poll
+	// reads them (see touch).
 	nudge    chan struct{} // a watch state change waiting to be told: one at most
 	cmds     chan queued
+	poll     chan struct{} // closed when a newer poll of the device begins: ends this one
 	gone     chan struct{} // closed when the device is signed out (Remove): ends its poll
 	stateSeq int64         // the newest SetNowPlaying sequence number accepted
+}
+
+// pollChans are what one poll waits on.
+type pollChans struct {
+	cmds     <-chan queued
+	nudge    <-chan struct{}
+	replaced <-chan struct{}
+	gone     <-chan struct{}
 }
 
 type Hub struct {
@@ -96,22 +107,50 @@ var nowFn = time.Now
 
 func New() *Hub { return &Hub{players: map[string]*player{}} }
 
-// touch registers or refreshes a player and returns its command queue (read under the
-// lock: a player coming back after going stale gets a new, empty queue, so commands
+// touch registers or refreshes a player and returns what its poll waits on (read under
+// the lock: a player coming back after going stale gets a new, empty queue, so commands
 // queued while it was away are never run).
-func (h *Hub) touch(deviceID, userID, scopeID, name, client string, caps []string) (chan queued, chan struct{}, chan struct{}) {
+//
+// Each poll gets channels of its own, and the device's poll before it ends (replaced): a
+// player whose network changed polls again from its new connection while its old poll
+// is still open on the server (the old connection is half-open: the server cannot see
+// it is gone). Both waited on one queue, and Go hands a value to the receiver that has
+// waited longest, so the OLD poll took the command, wrote it into a connection nobody
+// read, and the sender had its 202: a pause, a seek or a stop was never done. Now
+// commands and nudges go to the newest poll only, and what was queued for the old one
+// is moved to it.
+func (h *Hub) touch(deviceID, userID, scopeID, name, client string, caps []string) pollChans {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	p := h.players[deviceID]
 	if p == nil {
-		p = &player{cmds: make(chan queued, 8), gone: make(chan struct{}), nudge: make(chan struct{}, 1)}
+		p = &player{cmds: make(chan queued, 8), gone: make(chan struct{}), nudge: make(chan struct{}, 1), poll: make(chan struct{})}
 		p.DeviceID = deviceID
 		h.players[deviceID] = p
-	} else if nowFn().Sub(p.LastSeen) > Stale {
-		// Back after going stale: a fresh queue (see above), and no "now playing" from
-		// before the absence; the player reports what it is doing now on its own.
-		p.cmds = make(chan queued, 8)
-		p.NowPlaying = nil
+	} else {
+		stale := nowFn().Sub(p.LastSeen) > Stale
+		close(p.poll) // the poll before this one, if it is still open, ends
+		cmds, nudge := make(chan queued, 8), make(chan struct{}, 1)
+		if stale {
+			// Back after going stale: a fresh queue (see above), and no "now playing"
+			// from before the absence; the player reports what it is doing now on its own.
+			p.NowPlaying = nil
+		} else {
+			for moved := false; !moved; {
+				select {
+				case q := <-p.cmds:
+					cmds <- q // (both hold 8: a full queue moves whole)
+				default:
+					moved = true
+				}
+			}
+		}
+		select {
+		case <-p.nudge:
+			nudge <- struct{}{}
+		default:
+		}
+		p.cmds, p.nudge, p.poll = cmds, nudge, make(chan struct{})
 	}
 	p.userID, p.scopeID = userID, scopeID
 	if name != "" {
@@ -122,7 +161,7 @@ func (h *Hub) touch(deviceID, userID, scopeID, name, client string, caps []strin
 	}
 	p.Caps = caps
 	p.LastSeen = nowFn()
-	return p.cmds, p.gone, p.nudge
+	return pollChans{cmds: p.cmds, nudge: p.nudge, replaced: p.poll, gone: p.gone}
 }
 
 // Remove forgets a device that was signed out: it is no longer listed, commands to it
@@ -159,24 +198,28 @@ func (h *Hub) removeLocked(deviceID string) {
 	}
 }
 
-// Wait registers the player (or refreshes it) and returns its next command, or false
-// when ctx ends first (the long poll's deadline, or the client going away).
-// Commands older than CommandTTL are dropped, not returned.
-func (h *Hub) Wait(ctx context.Context, deviceID, userID, scopeID, name, client string, caps []string) (Command, bool) {
-	cmds, gone, nudge := h.touch(deviceID, userID, scopeID, name, client, caps)
+// Wait registers the player (or refreshes it) and returns its next command. ok is false
+// when ctx ends first (the long poll's deadline, or the client going away), when the
+// device is signed out, or when a newer poll of the same device began (replaced: that
+// poll gets the device's commands from then on). Commands older than CommandTTL are
+// dropped, not returned.
+func (h *Hub) Wait(ctx context.Context, deviceID, userID, scopeID, name, client string, caps []string) (cmd Command, ok, replaced bool) {
+	c := h.touch(deviceID, userID, scopeID, name, client, caps)
 	for {
 		select {
-		case <-gone:
-			return Command{}, false // signed out
-		case <-nudge:
-			return Command{Type: WatchState}, true
-		case q := <-cmds:
+		case <-c.gone:
+			return Command{}, false, false // signed out
+		case <-c.replaced:
+			return Command{}, false, true
+		case <-c.nudge:
+			return Command{Type: WatchState}, true, false
+		case q := <-c.cmds:
 			if nowFn().Sub(q.at) > CommandTTL {
 				continue // sent while the player was away
 			}
-			return q.cmd, true
+			return q.cmd, true, false
 		case <-ctx.Done():
-			return Command{}, false
+			return Command{}, false, false
 		}
 	}
 }
