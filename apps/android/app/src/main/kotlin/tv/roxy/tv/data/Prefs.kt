@@ -233,9 +233,9 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
 
     /**
      * How songs are brought to one loudness (music/Levelling.kt): [tv.roxy.tv.music.LEVEL_OFF],
-     * [tv.roxy.tv.music.LEVEL_NORMAL] (until changed) or [tv.roxy.tv.music.LEVEL_LOUD]. The
-     * device's own setting, as on the web, and not a sign-in's. It was On/Off: a phone
-     * that had it Off keeps it off, On is Normal.
+     * [tv.roxy.tv.music.LEVEL_QUIET] or [tv.roxy.tv.music.LEVEL_NORMAL] (until changed). The
+     * device's own setting, as on the web, and not a sign-in's. It was On/Off, then for a day
+     * Off/Normal/Loud: Off stays off, anything else is Normal (tv.roxy.tv.music.levellingMode).
      */
     val musicLevelling: StateFlow<String> get() = _musicLevelling
     private val _musicLevelling: MutableStateFlow<String>
