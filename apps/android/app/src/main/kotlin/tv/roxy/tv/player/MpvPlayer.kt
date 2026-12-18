@@ -587,8 +587,14 @@ class MpvPlayer(
         }
         queuedLoads.incrementAndGet()
         mpv.command(arrayOf("loadfile", loadUrl, "replace"))
-        mpv.setPropertyBoolean("pause", false)
+        // Playing, unless the session asked for its first file to open paused (startPaused).
+        mpv.setPropertyBoolean("pause", holdStart)
+        holdStart = false
     }
+
+    /** The next file loaded opens paused (a page rebuilt with its video paused); every later one plays. */
+    @Volatile private var holdStart = false
+    fun startPaused() { holdStart = true }
 
     fun togglePause() = setPaused(!pausedFlag)
 
