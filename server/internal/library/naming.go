@@ -42,10 +42,14 @@ var (
 	// Provider ids in a folder or file name: [tmdbid-123], {tvdb-1}, (imdb=tt1), [anilist-5]
 	// (Jellyfin reads the same set, in any of the three brackets, with - or =).
 	reIDTag = regexp.MustCompile(`(?i)[\[{(](tvdbid|tmdbid|imdbid|tvmazeid|anidbid|anilistid|anisearchid|tvdb|tmdb|imdb|tvmaze|anidb|anilist|anisearch)[-=](tt\d+|\d+)[\]})]`)
-	// "1x01", "01x05", with "-1x02" / "x02" for more episodes. Two-digit episode at least,
-	// so a resolution such as 1920x1080 (four digits each side) never matches.
-	reNxM     = regexp.MustCompile(`(?i)(?:^|[\s._\-\[(])(\d{1,2})x(\d{2,3})((?:-?(?:\d{1,2})?x\d{2,3})*)(?:$|[\s._\-\])])`)
-	reNxMMore = regexp.MustCompile(`(?i)x(\d{2,3})`)
+	// "1x01", "01x05", with more episodes after it: "-1x02", "x02", " - 1x02", " - x02",
+	// and glued to a dash "-02" or "-E02" (Kodi's chains, as Jellyfin reads them). A spaced
+	// number without its x is a title's ("1x07 - 12 Angry Men"). Two-digit episode at
+	// least, so a resolution such as 1920x1080 (four digits each side) never matches.
+	reNxM = regexp.MustCompile(`(?i)(?:^|[\s._\-\[(])(\d{1,2})x(\d{2,3})((?:\s*-\s*(?:\d{1,2})?x\d{2,3}|-?(?:\d{1,2})?x\d{2,3}|-E?\d{2,3})*)(?:$|[\s._\-\])])`)
+	// Sonarr's "Duplicate" style repeats the whole token for each episode:
+	// "S01E01.S01E02", "S01E01 - S01E02" (read after the first one, see ParseEpisodeFile).
+	reSxxExxAgain = regexp.MustCompile(`(?i)^[ ._-]*S(\d{1,3}|` + seasonYear + `)(?:[ ._-]*E|xE?)(\d{1,4})(?:v\d)?(?:$|[^a-z0-9])`)
 	// "Season 1 Episode 2", "Season 01 - Episode 02".
 	reSeasonEpisodeWords = regexp.MustCompile(`(?i)season[\s._]*(\d{1,3}|` + seasonYear + `)[\s._\-]*episode[\s._]*(\d{1,4})`)
 	reYear               = regexp.MustCompile(`\((19|20)\d{2}\)`)
@@ -160,13 +164,28 @@ func ParseEpisodeFile(name string) ParsedName {
 		e, _ := strconv.Atoi(m.episode)
 		p.Season, p.Episode = &s, &e
 		// The last number of the chain is the last episode the file holds.
+		last := e
 		if nums := reChainNum.FindAllString(m.chain, -1); len(nums) > 0 {
-			if ee, _ := strconv.Atoi(nums[len(nums)-1]); ee > e {
-				p.EpisodeEnd = &ee
+			last, _ = strconv.Atoi(nums[len(nums)-1])
+		}
+		// "S01E01.S01E02": the same season again, each episode with its own token.
+		end := m.end
+		for {
+			a := reSxxExxAgain.FindStringSubmatchIndex(stem[end:])
+			if a == nil {
+				break
 			}
+			if again, _ := strconv.Atoi(stem[end+a[2] : end+a[3]]); again != s {
+				break
+			}
+			last, _ = strconv.Atoi(stem[end+a[4] : end+a[5]])
+			end += a[5]
+		}
+		if last > e {
+			p.EpisodeEnd = &last
 		}
 		// "... - S01E01 - 001 - ..." : the first " - NNN - " after SxxExx is the absolute number
-		if a := reAbsDash.FindStringSubmatch(stem[m.end:]); a != nil {
+		if a := reAbsDash.FindStringSubmatch(stem[end:]); a != nil {
 			n, _ := strconv.Atoi(a[1])
 			p.Absolute = &n
 		}
@@ -178,8 +197,9 @@ func ParseEpisodeFile(name string) ParsedName {
 		s, _ := strconv.Atoi(stem[loc[2]:loc[3]])
 		e, _ := strconv.Atoi(stem[loc[4]:loc[5]])
 		p.Season, p.Episode = &s, &e
-		for _, m := range reNxMMore.FindAllStringSubmatch(stem[loc[6]:loc[7]], -1) {
-			if ee, _ := strconv.Atoi(m[1]); ee > e {
+		// As for SxxExx, the chain's last number is the last episode.
+		if nums := reChainNum.FindAllString(stem[loc[6]:loc[7]], -1); len(nums) > 0 {
+			if ee, _ := strconv.Atoi(nums[len(nums)-1]); ee > e {
 				p.EpisodeEnd = &ee
 			}
 		}

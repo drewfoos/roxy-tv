@@ -109,3 +109,32 @@ func TestSeasonsNumberedByYear(t *testing.T) {
 		}
 	}
 }
+
+// More episodes after an NxM, with spaces or bare numbers ("02x03 - 02x04 - 02x15",
+// "02x03-04-15", "02x03-E15", "02x03 - x04 - x15"), and Sonarr's "Duplicate" style
+// ("S01E01.S01E02"): the file is one item from its first episode to its last. Only
+// "02x03x04x15" and "02x03-02x04" were read. Jellyfin's cases (Emby's tests).
+func TestMoreEpisodesInOneFile(t *testing.T) {
+	checkShapes(t, map[string]episodeShape{
+		"Elementary - 02x03 - 02x04 - 02x15 - Ep Name.mp4":  {"2", "3", "15", "-"},
+		"02x03 - 02x04 - 02x15 - Ep Name.mp4":               {"2", "3", "15", "-"},
+		"02x03-04-15 - Ep Name.mp4":                         {"2", "3", "15", "-"},
+		"Elementary - 02x03-04-15 - Ep Name.mp4":            {"2", "3", "15", "-"},
+		"02x03-E15 - Ep Name.mp4":                           {"2", "3", "15", "-"},
+		"Elementary - 02x03-E15 - Ep Name.mp4":              {"2", "3", "15", "-"},
+		"02x03 - x04 - x15 - Ep Name.mp4":                   {"2", "3", "15", "-"},
+		"Elementary - 02x03 - x04 - x15 - Ep Name.mp4":      {"2", "3", "15", "-"},
+		"Elementary - 02x03x04x15 - Ep Name.mp4":            {"2", "3", "15", "-"}, // as before
+		"Show.S01E01.S01E02.720p.WEB.mkv":                   {"1", "1", "2", "-"},
+		"Show (2020) - S01E01 - S01E02 - Pilot [x].mkv":     {"1", "1", "2", "-"},
+		"Show - S01E01 - S01E02 - S01E03 - 001 - Title.mkv": {"1", "1", "3", "1"},
+		// Not more episodes: a title's number, a resolution, another season, an end before
+		// the start.
+		"Show 1x07 - 12 Angry Men.mkv":   {"1", "7", "-", "-"},
+		"Show 1x01-1080p.mkv":            {"1", "1", "-", "-"},
+		"Show 1x05-720p.mkv":             {"1", "5", "-", "-"},
+		"Show - S01E01 - S02E01 - X.mkv": {"1", "1", "-", "-"},
+		"Show - S01E05 - S01E03 - X.mkv": {"1", "5", "-", "-"},
+		"Show - 2x05 - x03 - Title.mkv":  {"2", "5", "-", "-"},
+	})
+}
