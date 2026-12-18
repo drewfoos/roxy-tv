@@ -65,14 +65,15 @@ func RemuxArgs(r RemuxRequest) []string {
 // RemuxStartArgs asks ffmpeg where a remux of path started at startSec really begins:
 // the same input seek as RemuxArgs (ffmpeg's own, which can land a whole GOP early: at
 // exactly a keyframe's time it backs off a little and takes the one before), one video
-// packet copied with the file's own timestamps, printed by the framecrc muxer.
+// packet copied with the file's own timestamps (from zero at the file's start, as the
+// remux counts them), printed by the framecrc muxer.
 // ParseRemuxStart reads the answer.
 func RemuxStartArgs(path string, startSec float64) []string {
 	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin"}
 	if startSec > 0 {
 		args = append(args, "-ss", strconv.FormatFloat(startSec, 'f', 3, 64))
 	}
-	return append(args, "-i", path, "-map", "0:V:0", "-c", "copy", "-copyts", "-frames:v", "1", "-f", "framecrc", "pipe:1")
+	return append(args, "-copyts", "-start_at_zero", "-i", path, "-map", "0:V:0", "-c", "copy", "-frames:v", "1", "-f", "framecrc", "pipe:1")
 }
 
 // ParseRemuxStart reads RemuxStartArgs' output: the first packet's decode time in seconds
