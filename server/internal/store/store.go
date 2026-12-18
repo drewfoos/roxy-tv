@@ -41,6 +41,8 @@ type Store struct {
 	stmts   *statements   // the statements kept prepared (prepared.go)
 	up      *upgrade      // the upgrade this start made, if it had migrations to apply (premigrate.go)
 
+	migratedNow []string // the migrations applied when it was opened
+
 	onlyRead bool     // opened to be looked at, for reading only (doctor.go: OpenToExamine)
 	rd       *readers // the read-only connections, when ROXY_DB_READERS asked for some (readers.go)
 
@@ -116,6 +118,11 @@ func startAsCopy(path string) {
 // openUpTo is Open applying only the migrations up to and including last ("" for all):
 // tests build a database as an older version of Roxy left it, then upgrade it.
 func openUpTo(path, last string) (*Store, error) {
+	// An upgrade this build was refused on this database before is not tried again
+	// (refused.go): nothing is opened, copied or written.
+	if err := refusedBefore(path, last); err != nil {
+		return nil, err
+	}
 	// _txlock=immediate: a transaction begins as a writing one, so it never has to turn
 	// from reading to writing half-way (tx.go). A read-only one (view) begins plainly.
 	// journal_size_limit: each time the write-ahead log starts over, its file is cut back
@@ -141,8 +148,11 @@ func openUpTo(path, last string) (*Store, error) {
 		applied := s.appliedThisStart()
 		db.Close()
 		// What this start did to the database is undone: the copy it made before its
-		// first migration is put back (premigrate.go). A disk that is full is named.
-		return nil, diskTrouble(path, s.upgradeFailed(err, applied))
+		// first migration is put back (premigrate.go). A disk that is full is named, and
+		// a refusal the same build would meet again is remembered (refused.go).
+		err = diskTrouble(path, s.upgradeFailed(err, applied))
+		s.rememberRefusal(err, last)
+		return nil, err
 	}
 	s.upgradeDone()
 	s.statisticsAtStart(migrated > 0)
@@ -180,6 +190,9 @@ func (s *Store) Close() error {
 }
 
 func (s *Store) DB() *sql.DB { return s.db }
+
+// MigratedAtOpen is the migrations applied to the database when it was opened.
+func (s *Store) MigratedAtOpen() []string { return append([]string(nil), s.migratedNow...) }
 
 // migrate applies the migrations not yet applied.
 func (s *Store) migrate(ctx context.Context, last string) error {
@@ -250,7 +263,7 @@ func (s *Store) migrateCounting(ctx context.Context, last string, ran *int) erro
 		}
 		if _, err := execSQL(ctx, tx, migrationSQL(body)); err != nil {
 			tx.Rollback()
-			return fmt.Errorf("migration %s: %w", name, err)
+			return &migrationError{name, err}
 		}
 		// A migration that edits sqlite_master directly (writable_schema) must bump the
 		// schema cookie, or connections keep using the schema they parsed before it.
@@ -258,11 +271,11 @@ func (s *Store) migrateCounting(ctx context.Context, last string, ran *int) erro
 			var v int
 			if err := queryRowSQL(ctx, tx, `PRAGMA schema_version`).Scan(&v); err != nil {
 				tx.Rollback()
-				return fmt.Errorf("migration %s: %w", name, err)
+				return &migrationError{name, err}
 			}
 			if _, err := execSQL(ctx, tx, `PRAGMA schema_version = `+sqlInt(int64(v+1))); err != nil {
 				tx.Rollback()
-				return fmt.Errorf("migration %s: %w", name, err)
+				return &migrationError{name, err}
 			}
 		}
 		if _, err := execSQL(ctx, tx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, name, Now()); err != nil {
@@ -273,6 +286,7 @@ func (s *Store) migrateCounting(ctx context.Context, last string, ran *int) erro
 			return err
 		}
 		slog.Info("applied migration", "name", name)
+		s.migratedNow = append(s.migratedNow, name)
 		if afterMigration != nil {
 			afterMigration(name)
 		}
