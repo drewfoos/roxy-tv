@@ -1,7 +1,6 @@
 package api
 
 import (
-	"fmt"
 	"io"
 	"log/slog"
 	"mime"
@@ -322,11 +321,7 @@ func (s *Server) getSubtitle(w http.ResponseWriter, r *http.Request) {
 		}
 		defer f.Close()
 	} else {
-		ext := map[string]string{"ass": ".ass", "ssa": ".ass", "subrip": ".srt", "srt": ".srt", "webvtt": ".vtt", "vtt": ".vtt"}[st.Codec]
-		if probe.ConvertedToSRT(st.Codec) {
-			ext = ".srt"
-		}
-		path = filepath.Join(s.cfg.SubtitlesDir(), src.ID, fmt.Sprintf("%d%s", st.Index, ext))
+		path = probe.EmbeddedCachePath(s.cfg.SubtitlesDir(), src.ID, *st)
 		if sidecarCache != "" {
 			// A track inside a .mks, or a SAMI file: extracted or converted into the cache
 			// under the sidecar's time, so a replaced file is never served stale.
@@ -338,6 +333,7 @@ func (s *Server) getSubtitle(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			input, index := "", st.Index
+			var others []probe.TextTrack
 			if st.ExternalPath != "" {
 				p, ok := mediaFile(w, st.ExternalPath)
 				if !ok {
@@ -353,8 +349,13 @@ func (s *Server) getSubtitle(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				input = video
+				others = otherTextTracks(s.cfg.SubtitlesDir(), src, st.Index)
 			}
-			if err := probe.EnsureTextSubtitle(r.Context(), s.ff, input, index, st.Codec, path); err != nil {
+			// The file's other text tracks not copied yet come out of the same read of it:
+			// ffmpeg reads the whole file for any one of them, and a player that changes
+			// track (or the next start that picks another) would have it read again.
+			tracks := append([]probe.TextTrack{{Index: index, Codec: st.Codec, Dst: path}}, others...)
+			if err := probe.EnsureTextSubtitles(r.Context(), s.ff, input, tracks)[0]; err != nil {
 				serverError(w, r, err)
 				return
 			}
@@ -377,6 +378,34 @@ func (s *Server) getSubtitle(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", subtitleMime(mime))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	http.ServeContent(w, r, "", fi.ModTime(), f)
+}
+
+// subtitlesAlongside is how many of a file's other text tracks are copied out with the one
+// a player asked for (each is an output of the same ffmpeg run; real releases carry a few
+// dozen at the most, the number is the file's own word).
+const subtitlesAlongside = 31
+
+// otherTextTracks are the embedded text tracks of src, but the one numbered asked, that
+// have no copy in the cache yet: at most subtitlesAlongside of them.
+func otherTextTracks(subtitlesDir string, src *model.MediaSource, asked int) []probe.TextTrack {
+	var out []probe.TextTrack
+	for _, o := range src.Streams {
+		if len(out) >= subtitlesAlongside {
+			break
+		}
+		if o.Type != model.StreamSubtitle || !o.IsTextFormat || o.IsExternal || o.Index == asked {
+			continue
+		}
+		dst := probe.EmbeddedCachePath(subtitlesDir, src.ID, o)
+		if dst == "" {
+			continue
+		}
+		if _, err := os.Stat(dst); err == nil {
+			continue
+		}
+		out = append(out, probe.TextTrack{Index: o.Index, Codec: o.Codec, Dst: dst})
+	}
+	return out
 }
 
 func containerMime(c string) string {
