@@ -24,6 +24,8 @@ data class PlayRequest(
     val explicitStart: Boolean = false,
     /** `url` is a downloaded file; segments and sniffed subtitle languages come from the download snapshot. */
     val local: Boolean,
+    /** When Play was pressed (elapsedRealtime): the player's start is timed from it (StartTimeline). */
+    val askedAt: Long = android.os.SystemClock.elapsedRealtime(),
 ) {
     val title: String get() = item.title.ifEmpty { item.displayLabel }
     val subtitleLine: String
@@ -46,6 +48,7 @@ data class PlayRequest(
  * away; a position recorded offline and not yet sent is fresher than the server's.
  */
 suspend fun playRequest(context: Context, item: Item, fromStart: Boolean = false, startMs: Long? = null): Result<PlayRequest> {
+    val askedAt = android.os.SystemClock.elapsedRealtime()
     val app = RoxyApp.get(context)
     val local = app.downloads.localFile(item.id)
     val entry = if (local != null) app.downloads.entry(item.id) else null
@@ -103,7 +106,7 @@ suspend fun playRequest(context: Context, item: Item, fromStart: Boolean = false
     val resumeAt = if (!explicit && lengthMs != null && lengthMs > 0 && startAt >= lengthMs - END_STRETCH_MS) 0L else startAt
     val start = if (watched && resumeAt == 0L) 0 else (resumeAt / 1000).toInt()
     val url = local?.path ?: runCatching { app.api.streamUrl(source.id, app.api.mediaToken(source.id)) }.getOrElse { return Result.failure(it) }
-    return Result.success(PlayRequest(item = full, url = url, sourceId = source.id, startSeconds = start, explicitStart = fromStart || startMs != null, local = local != null))
+    return Result.success(PlayRequest(item = full, url = url, sourceId = source.id, startSeconds = start, explicitStart = fromStart || startMs != null, local = local != null, askedAt = askedAt))
 }
 
 /**
