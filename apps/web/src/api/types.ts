@@ -63,6 +63,8 @@ export interface MediaStream {
   displayWidth?: number
   displayHeight?: number
   fps?: number
+  /** ffprobe's: tt, bb, tb, bt (interlaced) or progressive; absent when not known. */
+  fieldOrder?: string
   rangeType?: string
   /** The Dolby Vision profile; absent when the picture is not Dolby Vision. */
   dvProfile?: number

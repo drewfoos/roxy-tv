@@ -14,6 +14,8 @@ export interface VideoFacts {
   rangeType?: string
   dvProfile?: number
   dvOnly?: boolean
+  /** ffprobe's field order: tt, bb, tb, bt for an interlaced video. */
+  fieldOrder?: string
 }
 
 /**
@@ -23,6 +25,11 @@ export interface VideoFacts {
  */
 export function dolbyVisionOnly(s: VideoFacts): boolean {
   return s.dvOnly === true || (s.rangeType === 'DV' && s.dvProfile === 5)
+}
+
+/** An interlaced video, by the only word worth trusting: its field order. */
+export function interlaced(s: VideoFacts): boolean {
+  return ['tt', 'bb', 'tb', 'bt'].includes(s.fieldOrder ?? '')
 }
 
 /** A codec no browser decodes: no question needs asking. */
@@ -107,12 +114,16 @@ const known = new Map<string, Promise<boolean>>()
 
 /**
  * Whether the browser plays this video as it is. "Supported but not smooth" (a picture too
- * large for its decoder) counts as no: the conversion plays without stutter. Unknown
- * codecs count as yes, and are found out the old way (see the player's own fallback).
+ * large for its decoder) counts as no: the conversion plays without stutter, and so does
+ * an interlaced video: the conversion deinterlaces it. Unknown codecs count as yes, and
+ * are found out the old way (see the player's own fallback).
  */
 export function canPlayVideo(s: VideoFacts | undefined, probe: Probe = browser): Promise<boolean> {
   if (!s) return Promise.resolve(true)
   if (dolbyVisionOnly(s)) return Promise.resolve(false)
+  // A browser shows its two fields woven into one picture, every moving edge combed (and
+  // so does a remux, which copies the video): the server's conversion deinterlaces it.
+  if (interlaced(s)) return Promise.resolve(false)
   const type = videoContentType(s)
   if (type === null) return Promise.resolve(true)
   if (type === NEVER) return Promise.resolve(false)
