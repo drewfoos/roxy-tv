@@ -251,11 +251,11 @@ fun NameLayer(host: NameHost, scope: CoroutineScope, modifier: Modifier = Modifi
 /** The player's own entry of its song's menu: volume levelling, with how it stands; a press turns it the other way. */
 fun levellingEntry(mode: String, open: () -> Unit): SheetEntry = SheetEntry("Volume levelling", detail = LEVELLINGS.firstOrNull { it.first == mode }?.second ?: "Normal") { open() }
 
-/** Levelling's choices, in the list's order: the setting, its name, what it does. */
+/** Levelling's choices, in the list's order: the setting, its name, what it does (the web's words; short enough to stand beside the name on a narrow phone: SheetRowTest). */
 val LEVELLINGS = listOf(
-    Triple(tv.roxy.tv.music.LEVEL_OFF, "Off", "Every song as loud as it was made"),
-    Triple(tv.roxy.tv.music.LEVEL_QUIET, "Quiet", "Songs as loud as each other, a little quieter"),
-    Triple(tv.roxy.tv.music.LEVEL_NORMAL, "Normal", "Songs as loud as each other"),
+    Triple(tv.roxy.tv.music.LEVEL_OFF, "Off", "As each song was made"),
+    Triple(tv.roxy.tv.music.LEVEL_QUIET, "Quiet", "Even, a little quieter"),
+    Triple(tv.roxy.tv.music.LEVEL_NORMAL, "Normal", "Even loudness"),
 )
 
 /** The list of levelling's choices, the one in use marked; a press uses it. */

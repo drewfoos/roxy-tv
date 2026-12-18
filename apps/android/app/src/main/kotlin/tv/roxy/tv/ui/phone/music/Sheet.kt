@@ -59,10 +59,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import tv.roxy.tv.ui.components.NameBeside
 
 /**
  * One thing a sheet offers. [danger]: it takes something away (drawn apart from the rest).
- * [detail]: a word beside its name (how many songs a playlist holds). [second]: it is the
+ * [detail]: a word beside its name (how many songs a playlist holds; under it when the two
+ * do not fit: keep it short). [second]: it is the
  * second press of something asked twice ("Delete it for good" after "Delete"), and is not
  * taken in the first moment its sheet is up ([pressCounts]).
  */
@@ -188,8 +190,12 @@ fun SheetLayer(host: SheetHost, modifier: Modifier = Modifier, now: () -> Long =
                         Box(modifier = Modifier.width(40.dp), contentAlignment = Alignment.CenterStart) {
                             Icon(entryIcon(e), contentDescription = null, tint = look.accent.copy(alpha = if (e.danger) 1f else 0.75f), modifier = Modifier.size(23.dp))
                         }
-                        Text(e.label, fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = if (e.danger) look.accent else look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        if (e.detail != null) Text(e.detail, fontSize = MusicType.small, color = look.soft, modifier = Modifier.padding(start = 12.dp))
+                        // Its word beside the name, or under it when the two do not fit (NameBeside): "Quiet" was drawn as "…".
+                        NameBeside(
+                            name = { Text(e.label, fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = if (e.danger) look.accent else look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            word = { if (e.detail != null) Text(e.detail, fontSize = MusicType.small, color = look.soft, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                            modifier = Modifier.weight(1f).padding(vertical = 6.dp),
+                        )
                     }
                 }
             }

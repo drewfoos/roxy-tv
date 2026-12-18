@@ -29,9 +29,9 @@ import '../styles/music.css'
 
 /** Volume levelling's choices (Levelling: prefs.ts; the loudness of each: stream.ts). An album keeps its own balance in each. */
 const LEVELLINGS: { id: Levelling; label: string; hint: string }[] = [
-  { id: 'off', label: 'Off', hint: 'As loud as each song was made' },
+  { id: 'off', label: 'Off', hint: 'As each song was made' },
   { id: 'quiet', label: 'Quiet', hint: 'Even, a little quieter' },
-  { id: 'on', label: 'Normal', hint: 'Songs as loud as each other' },
+  { id: 'on', label: 'Normal', hint: 'Even loudness' },
 ]
 
 type Open = 'none' | 'queue' | 'now'
