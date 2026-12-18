@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { decodeGuard, decodedBytes, Engine, EXACT_MAX_SECONDS, exactBudget, exactSeconds, HANDOVER_SECONDS, Heard, type EngineEvent, type EngineTrack } from './engine'
+import { decodeGuard, decodedBytes, Engine, EXACT_MAX_SECONDS, exactBudget, exactSeconds, HANDOVER_SECONDS, Heard, RESUME_WAIT_MS, type EngineEvent, type EngineTrack } from './engine'
 import { FakeAudio } from './fakeAudio'
 import { biquad, type EqCurve } from './eq'
 
@@ -784,6 +784,68 @@ describe('songs that follow each other', () => {
     c2.state = 'suspended'
     c2.onstatechange!()
     expect(seen).not.toContain('paused')
+  })
+
+  // Safari on an iPhone suspends a page's sound when the screen locks unless the page says
+  // it plays music (navigator.audioSession). Suspended, the output is asked to run again
+  // before anything counts as a pause: taken for one at once, the music stopped at every
+  // screen lock and stayed stopped. A call (interrupted, above) is still a pause.
+  it('asks an iPhone for playback audio before the first sound', () => {
+    vi.stubGlobal('navigator', { ...navigator, audioSession: { type: 'auto' } })
+    const session = (navigator as unknown as { audioSession: { type: string } }).audioSession
+    expect(session.type).toBe('auto')
+    engine.load(track('a'), true)
+    expect(session.type).toBe('playback')
+  })
+
+  it('does not take an output the browser suspended for a pause when it runs again', async () => {
+    engine.load(track('a'), true)
+    engine.setNext(track('b'))
+    await settle()
+    engine.seek(10) // a plays from memory, b is on the clock for its end
+    const ctx = FakeContext.last!
+    const [a, b] = live()
+    ctx.currentTime += 20
+    ctx.state = 'suspended' // the screen locked
+    ctx.onstatechange!()
+    await settle()
+    expect(ctx.resumed).toBeGreaterThan(0)
+    expect(events).not.toContain('paused')
+    expect(a.stopped || b.stopped).toBe(false)
+  })
+
+  it('takes an output that will not run again for a pause', async () => {
+    engine.load(track('a'), true)
+    engine.setNext(track('b'))
+    await settle()
+    engine.seek(10)
+    const ctx = FakeContext.last!
+    const [a, b] = live()
+    ctx.currentTime += 20
+    ctx.resume = () => {
+      ctx.resumed++
+      return Promise.reject(new Error('not now'))
+    }
+    ctx.state = 'suspended'
+    ctx.onstatechange!()
+    await settle()
+    expect(events.at(-1)).toBe('paused')
+    expect(a.stopped && b.stopped).toBe(true)
+    // Nor one that says yes and stays suspended: given RESUME_WAIT_MS, then a pause.
+    vi.useFakeTimers()
+    try {
+      engine.play()
+      events = []
+      ctx.resume = () => new Promise<void>(() => undefined) // never answers
+      ctx.state = 'suspended'
+      ctx.onstatechange!()
+      await vi.advanceTimersByTimeAsync(RESUME_WAIT_MS - 1)
+      expect(events).not.toContain('paused')
+      await vi.advanceTimersByTimeAsync(2)
+      expect(events.at(-1)).toBe('paused')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('plays what follows as soon as it can when it was not ready in time', async () => {

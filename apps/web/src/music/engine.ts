@@ -263,6 +263,27 @@ function contextClass(): AudioContextClass | null {
   return w.AudioContext ?? w.webkitAudioContext ?? null
 }
 
+/**
+ * Tells the browser this page plays music, where it can be told (Safari 16.4 and later:
+ * `navigator.audioSession`). Safari on an iPhone otherwise treats the page's sound as
+ * "ambient": it suspends the audio graph when the screen locks or the page goes to the
+ * background, and the music stops with it. Jellyfin's web player learned the same (2026-07,
+ * "Enable iOS background play when screen is turned off"). Elsewhere there is no such thing
+ * and nothing happens.
+ */
+export function askForPlaybackAudio(): void {
+  const session = (globalThis.navigator as { audioSession?: { type: string } } | undefined)?.audioSession
+  if (!session || session.type === 'playback') return
+  try {
+    session.type = 'playback'
+  } catch {
+    /* a browser that does not take it: the sound is as it was */
+  }
+}
+
+/** How long a suspended output is given to run again when asked, before it counts as taken away. */
+export const RESUME_WAIT_MS = 3000
+
 export class Engine {
   private listeners = new Set<(e: EngineEvent) => void>()
   private ctx: AudioContext | null = null
@@ -318,6 +339,8 @@ export class Engine {
    */
   private graph(): AudioContext | null {
     if (this.ctx || this.noContext) return this.ctx
+    // Before the first sound, as Safari asks: plain elements too, when there is no Web Audio.
+    askForPlaybackAudio()
     const Ctx = contextClass()
     if (!Ctx) {
       this.noContext = true
@@ -344,13 +367,56 @@ export class Engine {
   }
 
   /**
-   * The sound output was taken away under a song that plays (a phone call, the system
-   * suspending it): that is a pause by something else, and is shown as one. Nothing is
-   * left on the clock to start by itself when the output returns.
+   * The sound output stopped running under a song that plays. Interrupted (a phone call,
+   * Siri) it was taken away: that is a pause by something else, and is shown as one.
+   * Suspended, it may only be the browser's doing (Safari suspends a page's sound when the
+   * screen locks or the page goes to the background, where no audio session says
+   * "playback"): it is asked to run again first, and only one that does not, refused or
+   * not within RESUME_WAIT_MS, is a pause. Taken for a pause at once, the music of an
+   * iPhone stopped at every screen lock. Nothing is left on the clock to start by itself
+   * when the output returns after a pause.
    */
   private contextState() {
     const ctx = this.ctx
     if (!ctx || ctx.state === 'running' || ctx.state === 'closed' || !this.wanted || !this.started) return
+    if (ctx.state === 'suspended' && !this.resuming) {
+      this.resuming = true
+      let done = false
+      const settle = () => {
+        if (done) return
+        done = true
+        clearTimeout(limit)
+        this.resuming = false
+        // Still not running: taken away after all.
+        if (ctx.state !== 'running') this.outputTaken()
+      }
+      const limit = setTimeout(settle, RESUME_WAIT_MS)
+      try {
+        void Promise.resolve(ctx.resume()).then(settle, settle)
+      } catch {
+        settle()
+      }
+      return
+    }
+    if (ctx.state === 'suspended') return // asked to run again already: its answer decides
+    this.outputTaken()
+  }
+  /** A suspended output being asked to run again (see contextState). */
+  private resuming = false
+
+  /** Asks the output to run (a press of Play). One that will not is no error of the page's: the sound is as it is. */
+  private wake() {
+    try {
+      Promise.resolve(this.ctx?.resume?.()).catch(() => undefined)
+    } catch {
+      /* no output to wake */
+    }
+  }
+
+  /** The output was taken away under a song that plays: a pause by something else, shown as one. */
+  private outputTaken() {
+    const ctx = this.ctx
+    if (!ctx || ctx.state === 'running' || !this.wanted || !this.started) return
     const v = this.current
     if (!v) return
     this.unjoin()
@@ -861,7 +927,7 @@ export class Engine {
    */
   load(track: EngineTrack, play: boolean, startAt = 0) {
     if (play) this.graph()
-    void this.ctx?.resume?.()
+    this.wake()
     this.unjoin()
     const old = this.current
     if (old) this.heardNow.close(this.positionOf(old))
@@ -1062,7 +1128,7 @@ export class Engine {
     const v = this.current
     if (!v || this.wanted) return
     this.graph()
-    void this.ctx?.resume?.()
+    this.wake()
     this.wanted = true
     // A pause is a break in the sound anyway: a song that was decoded meanwhile is played
     // from memory from here on, so that its end can be joined exactly.
