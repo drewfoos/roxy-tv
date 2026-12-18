@@ -4,10 +4,18 @@ import (
 	"context"
 	"database/sql"
 	"sort"
+	"time"
 
 	"github.com/roxy-media/roxy/server/internal/model"
 	"github.com/roxy-media/roxy/server/internal/seasonlist"
 )
+
+// missingMayStillCome is how long after it aired an episode the library has no file of
+// may still be on its way (a download under way, a request being filled): until then
+// Continue Watching waits for it rather than offering the episode after it. Two weeks: a
+// grab is made within a day or two of an episode airing, so one missing for longer is
+// taken as not coming and skipped, as before.
+const missingMayStillCome = 14 * 24 * time.Hour
 
 // continueChunk is how many shows' "what comes next" is worked out in one go. A variable
 // so that a test can show the answer does not depend on it.
@@ -120,6 +128,7 @@ func (s *Store) ContinueItems(ctx context.Context, scopeID string, limit int) ([
 		}
 		return n >= limit
 	}
+	today := time.Now()
 	chunk := continueChunk
 	if chunk < 1 {
 		chunk = 1
@@ -152,6 +161,8 @@ func (s *Store) ContinueItems(ctx context.Context, scopeID string, limit int) ([
 			// profile had just marked.
 			if id == "" && !f.marked && f.plays >= 2 && regularIn(eps, f.item) && allPlayedIn(eps) {
 				id = nextIn(eps, f.item, false)
+			} else if id != "" && onItsWay(eps, f.item, id, today) {
+				id = "" // the episode before it may still come: wait for it
 			}
 			if id != "" {
 				next[f.series] = id
@@ -324,6 +335,32 @@ func nextIn(eps []watchEpisode, afterID string, unplayedOnly bool) string {
 		}
 	}
 	return best
+}
+
+// onItsWay reports whether, between the episode just finished (afterID) and the one
+// that would come up (nextID) in the order of watching, a regular episode the profile has
+// not watched aired in the last [missingMayStillCome] and has no file: it may still be on
+// its way, and offering nextID would have it watched first. A special is not waited for
+// (the library rarely holds them all), nor one with no date (announced, not aired) or not
+// aired yet. Jellyfin and Roxy both skipped past it.
+func onItsWay(eps []watchEpisode, afterID, nextID string, now time.Time) bool {
+	keys := watchKeys(eps)
+	after := int64(-1)
+	if k, ok := keys[afterID]; ok && !k.Extra {
+		after = k.Order
+	}
+	before := keys[nextID].Order
+	today, since := now.Format("2006-01-02"), now.Add(-missingMayStillCome).Format("2006-01-02")
+	for _, e := range eps {
+		k := keys[e.ID]
+		if !e.Virtual || e.played || k.Extra || e.Season <= 0 || e.Season == seasonlist.Unnumbered || k.Order <= after || k.Order >= before {
+			continue
+		}
+		if len(e.Date) >= 10 && e.Date[:10] < today && e.Date[:10] >= since {
+			return true
+		}
+	}
+	return false
 }
 
 // regularIn reports whether the episode id of a series is a regular one: in a numbered
