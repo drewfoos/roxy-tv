@@ -299,3 +299,39 @@ func TestFranchiseFolderHoldsItsFilms(t *testing.T) {
 		}
 	}
 }
+
+// A film split over files ("cd1"/"cd2", "part1"/"part2", "disc1"/"disc2"): the parts
+// were named after the folder, so they became versions of one film and only one of them
+// could be played. Real stacking (one item playing its parts in turn) is not built: the
+// first part is the film, and every other part an item of its own ("Movie (Part 2)"),
+// with nothing a part 1 does not have beside it.
+func TestFilmPartsAreNotVersions(t *testing.T) {
+	root := t.TempDir()
+	touch(t, root,
+		"Movie (1999)/Movie (1999) CD1.avi", "Movie (1999)/Movie (1999) CD2.avi",
+		"Film/Film part1.mkv", "Film/Film part2.mkv", "Film/Film part3.mkv",
+		"Box/Film A - disc1.avi", "Box/Film A - disc2.avi", "Box/Film B.avi",
+		"Lone (2020)/Lone (2020) - Part 2.mkv", "Lone (2020)/Lone (2020) - 2160p.mkv",
+	)
+	one, two := identity(t, root, "Movie (1999)/Movie (1999) CD1.avi"), identity(t, root, "Movie (1999)/Movie (1999) CD2.avi")
+	if one.guid == two.guid {
+		t.Fatalf("two parts are one item: %s", one.guid)
+	}
+	if one.guid != guidFor(nil, "movie", root, "Movie (1999)") || one.title != "Movie" {
+		t.Errorf("part 1 is not the folder's film: %+v", one)
+	}
+	if two.title != "Movie (Part 2)" || two.year == nil || *two.year != 1999 {
+		t.Errorf("part 2: %+v", two)
+	}
+	guids := map[string]bool{}
+	for _, f := range []string{"Film/Film part1.mkv", "Film/Film part2.mkv", "Film/Film part3.mkv", "Box/Film A - disc1.avi", "Box/Film A - disc2.avi", "Box/Film B.avi"} {
+		guids[identity(t, root, f).guid] = true
+	}
+	if len(guids) != 6 {
+		t.Errorf("six parts and films on %d items", len(guids))
+	}
+	// A "Part 2" with no part 1 beside it is no part: a version as before.
+	if a, b := identity(t, root, "Lone (2020)/Lone (2020) - Part 2.mkv"), identity(t, root, "Lone (2020)/Lone (2020) - 2160p.mkv"); a.guid != b.guid {
+		t.Errorf("a lone part 2 is not a version of its film: %s / %s", a.guid, b.guid)
+	}
+}
