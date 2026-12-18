@@ -66,6 +66,9 @@ fun TvMyLists(onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit) {
     val firstCard = remember { mutableStateOf(arrayOfNulls<String>(2)) }
     fun tabKey(i: Int) = "lists/tab/$i"
     RegisterPageEntry { memory.restore(firstCard.value[tab] ?: tabKey(tab)) }
+    // History is read behind the Watchlist, so the first move of the focus to its tab is at once too.
+    val app = RoxyApp.get(LocalContext.current)
+    LaunchedEffect(Unit) { tv.roxy.tv.ui.MyLists.readAhead(tv.roxy.tv.ui.MyLists.key(app, "history:100")) { app.api.history(100).items } }
     Column(modifier = Modifier.fillMaxSize()) {
         PageTitle("My Lists")
         // Tabs and cards share one column centred under the title, so their left edges line up.
@@ -110,12 +113,14 @@ private fun WatchlistTab(memory: FocusMemory, upKey: String, onFirst: (String?) 
     val holdContext = LocalContext.current
     val app = RoxyApp.get(holdContext)
     val scope = rememberCoroutineScope()
-    var items by remember { mutableStateOf<List<Item>?>(null) }
+    // The list as last read, at once (tv.roxy.tv.ui.MyLists), and read again behind it.
+    val kept = remember { tv.roxy.tv.ui.MyLists.key(app, "watchlist") }
+    var items by remember { mutableStateOf(tv.roxy.tv.ui.MyLists.get(kept)) }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(items) { onFirst(items?.firstOrNull()?.let { "watchlist/${it.id}" }) }
     suspend fun load() {
         runCatching { app.api.favorites().items }
-            .onSuccess { items = it; error = null }
+            .onSuccess { items = it; error = null; tv.roxy.tv.ui.MyLists.put(kept, it) }
             .onFailure { if (items == null) error = tv.roxy.tv.data.friendlyError(it, "the watchlist") }
     }
     tv.roxy.tv.ui.components.OnServerBack { if (items == null) scope.launch { load() } }
@@ -143,12 +148,13 @@ private fun HistoryTab(memory: FocusMemory, upKey: String, onFirst: (String?) ->
     val context = LocalContext.current
     val app = RoxyApp.get(context)
     val scope = rememberCoroutineScope()
-    var items by remember { mutableStateOf<List<Item>?>(null) }
+    val kept = remember { tv.roxy.tv.ui.MyLists.key(app, "history:100") }
+    var items by remember { mutableStateOf(tv.roxy.tv.ui.MyLists.get(kept)) }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(items) { onFirst(items?.firstOrNull()?.let { "history/${it.id}" }) }
     suspend fun load() {
         runCatching { app.api.history(100).items }
-            .onSuccess { items = it; error = null }
+            .onSuccess { items = it; error = null; tv.roxy.tv.ui.MyLists.put(kept, it) }
             .onFailure { if (items == null) error = tv.roxy.tv.data.friendlyError(it, "the history") }
     }
     tv.roxy.tv.ui.components.OnServerBack { if (items == null) scope.launch { load() } }
