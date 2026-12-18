@@ -28,6 +28,7 @@ import (
 
 	"github.com/roxy-media/roxy/server/internal/ffmpeg"
 	"github.com/roxy-media/roxy/server/internal/model"
+	"github.com/roxy-media/roxy/server/internal/safe"
 )
 
 // Encoder is one way to encode H.264.
@@ -454,8 +455,9 @@ func (d *Detector) retryLost() {
 	}
 	d.retrying = true
 	e := d.lost
-	go func() {
-		ok := d.test(e)
+	safe.Go("transcode: encoder retry", func() {
+		ok := false // a test that panics is a test that failed
+		_ = safe.Do("transcode: encoder test", e, func() { ok = d.test(e) })
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		d.retrying = false
@@ -470,7 +472,7 @@ func (d *Detector) retryLost() {
 		slog.Info("transcode: the hardware encoder works again", "encoder", e)
 		d.lost = ""
 		d.decide()
-	}()
+	})
 }
 
 // retryMissing runs with mu held: once lostRetry has passed since the hardware encoders
@@ -486,13 +488,15 @@ func (d *Detector) retryMissing() {
 	}
 	d.retrying = true
 	list, gen := append([]Encoder(nil), d.missing...), d.missingGen
-	go func() {
+	safe.Go("transcode: encoder retry", func() {
 		found := Encoder("")
 		for _, e := range list {
 			if !d.deviceThere(e) || d.fenceBlocked(e) {
 				continue
 			}
-			if d.test(e) {
+			ok := false
+			_ = safe.Do("transcode: encoder test", e, func() { ok = d.test(e) })
+			if ok {
 				found = e
 				break
 			}
@@ -510,7 +514,7 @@ func (d *Detector) retryMissing() {
 		slog.Info("transcode: a hardware encoder that did not work before works now", "encoder", found)
 		d.tested[found] = true // (the others keep their answers: the choice runs no test under the lock)
 		d.decide()
-	}()
+	})
 }
 
 // deviceThere says whether the device a hardware encoder is driven through exists, where
@@ -753,7 +757,8 @@ func (d *Detector) decide() {
 	d.hwRate, d.swRate = 0, 0
 	slog.Info("transcode: encoder", "setting", d.want, "encoder", d.chosen, "tonemapx", d.tonemapx)
 	if d.chosen != Software && d.measures {
-		go d.measure(d.chosen, d.gen)
+		e, gen := d.chosen, d.gen
+		safe.Go("transcode: encoder speed", func() { d.measure(e, gen) })
 	}
 }
 

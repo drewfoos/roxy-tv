@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/roxy-media/roxy/server/internal/safe"
 	"github.com/roxy-media/roxy/server/internal/store"
 )
 
@@ -26,14 +27,15 @@ const (
 )
 
 func (s *Server) startCharacterWorker(ctx context.Context) {
-	go func() {
+	safe.Work("characters", func() {
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(30 * time.Second): // let the server finish starting
 		}
 		for {
-			n := s.fetchCharacterBatch(ctx)
+			n := 0
+			_ = safe.Do("characters: a batch", nil, func() { n = s.fetchCharacterBatch(ctx) })
 			wait := charactersPass
 			if n == 0 {
 				wait = charactersIdle
@@ -44,7 +46,7 @@ func (s *Server) startCharacterWorker(ctx context.Context) {
 			case <-time.After(wait):
 			}
 		}
-	}()
+	})
 }
 
 // fetchCharacterBatch looks up one batch and reports how many series it tried.

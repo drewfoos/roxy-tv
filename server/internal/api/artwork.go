@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -11,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/roxy-media/roxy/server/internal/metadata"
 	"github.com/roxy-media/roxy/server/internal/model"
+	"github.com/roxy-media/roxy/server/internal/safe"
 )
 
 // Artwork picking (admin): every backdrop / poster / logo the providers hold for a
@@ -61,7 +61,7 @@ func (s *Server) fanartSettingsPut(w http.ResponseWriter, r *http.Request) {
 	}
 	// A new key: fill the art the library is missing now, not at each title's next refresh.
 	if s.meta != nil && body.APIKey != "" && body.APIKey != cur.APIKey {
-		go s.meta.SweepArt(context.WithoutCancel(r.Context()))
+		safe.Work("fanart.tv sweep", func() { s.meta.SweepArt(s.life()) })
 	}
 	writeJSON(w, 200, map[string]any{"apiKey": maskIf(body.APIKey), "enabled": body.APIKey != ""})
 }

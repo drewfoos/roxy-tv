@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+
+	"github.com/roxy-media/roxy/server/internal/safe"
 )
 
 // watchQuiet is how long a library must be still after a change before it is rescanned:
@@ -332,7 +334,7 @@ func (l *Library) Watch(ctx context.Context) {
 	sync(true)
 	refresh := time.NewTicker(watchRefresh)
 	defer refresh.Stop()
-	for {
+	for { // safe: events are only noted here; each scan they ask for runs under safe.Work
 		select {
 		case <-ctx.Done():
 			return
@@ -420,12 +422,12 @@ func (l *Library) Watch(ctx context.Context) {
 			// them being read, until the kernel's queue overflowed. Requests made while a
 			// scan runs are queued by ScanAll.
 			scans.Add(1)
-			go func() {
+			safe.Work("library: a scan after folder changes", func() {
 				defer scans.Done()
 				if err := l.ScanAll(ctx, false); err != nil {
 					slog.Warn("scan after folder changes", "err", err)
 				}
-			}()
+			})
 		}
 	}
 }

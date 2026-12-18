@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/roxy-media/roxy/server/internal/arr"
+	"github.com/roxy-media/roxy/server/internal/safe"
 )
 
 // Season packs Sonarr cannot parse (see arr/packs.go). Two moments:
@@ -228,12 +229,12 @@ func (s *Service) startPackSweep(ctx context.Context) {
 	if s.prowlarr == nil {
 		return
 	}
-	go func() {
+	safe.Work("discover: the pack sweep", func() {
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(packSweepFirst):
-			s.packSweep(ctx)
+			_ = safe.Do("discover: the pack sweep", nil, func() { s.packSweep(ctx) })
 		}
 		t := time.NewTicker(packSweepEvery)
 		defer t.Stop()
@@ -242,10 +243,10 @@ func (s *Service) startPackSweep(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				s.packSweep(ctx)
+				_ = safe.Do("discover: the pack sweep", nil, func() { s.packSweep(ctx) })
 			}
 		}
-	}()
+	})
 }
 
 // packLooked is when the sweep last looked at a season (zero: never). Saved as a
@@ -299,7 +300,9 @@ func (s *Service) packSweep(ctx context.Context) {
 			continue
 		}
 		cctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
-		s.sweepRequest(cctx, sonarr, r.ArrID, func(e arr.Episode) bool { return inScope(r, e) }, now)
+		_ = safe.Do("discover: a request's packs", r.Title, func() {
+			s.sweepRequest(cctx, sonarr, r.ArrID, func(e arr.Episode) bool { return inScope(r, e) }, now)
+		})
 		cancel()
 	}
 }

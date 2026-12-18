@@ -21,6 +21,7 @@ import (
 	"github.com/roxy-media/roxy/server/internal/ffmpeg"
 	"github.com/roxy-media/roxy/server/internal/model"
 	"github.com/roxy-media/roxy/server/internal/rootid"
+	"github.com/roxy-media/roxy/server/internal/safe"
 	"github.com/roxy-media/roxy/server/internal/store"
 )
 
@@ -350,10 +351,12 @@ func (s *Service) Status() Status {
 func (s *Service) Run(ctx context.Context, interval time.Duration, now, again bool) {
 	for first := true; ; first = false {
 		if !first || now {
-			if err := s.Scan(ctx, false); err != nil && ctx.Err() == nil {
-				slog.Warn("music: scan failed", "err", err)
-			}
-			s.AfterScan(ctx, again, first)
+			_ = safe.Do("music: a scan", nil, func() {
+				if err := s.Scan(ctx, false); err != nil && ctx.Err() == nil {
+					slog.Warn("music: scan failed", "err", err)
+				}
+				s.AfterScan(ctx, again, first)
+			})
 		}
 		if !again {
 			return
@@ -412,7 +415,7 @@ func (s *Service) AfterScan(ctx context.Context, background, all bool) {
 		}
 	}
 	if background {
-		go work()
+		safe.Work("music: after a scan", work)
 		return
 	}
 	work()
@@ -448,7 +451,8 @@ func (s *Service) Scan(ctx context.Context, force bool) error {
 	s.store.MusicScanning(true)
 	var failed error // of any pass, not only the last
 	for {
-		done, err := s.scanAll(ctx, force)
+		var done Status
+		err := safe.DoErr("music: a scan", nil, func() (err error) { done, err = s.scanAll(ctx, force); return err })
 		failed = errors.Join(failed, err)
 		s.mu.Lock()
 		if s.again && ctx.Err() == nil {
@@ -1355,15 +1359,19 @@ func (s *Service) readFiles(ctx context.Context, files []diskFile) []read {
 	next := make(chan int)
 	for w := 0; w < workers; w++ {
 		wg.Add(1)
-		go func() {
+		safe.Go("music: reading songs", func() {
 			defer wg.Done()
 			for i := range next {
-				out[i] = s.readOne(ctx, files[i])
+				// A file that panics the reader is one that could not be read (noted as such
+				// below, not read again at every pass); the others are read on.
+				if err := safe.Do("music: reading a song", files[i].path, func() { out[i] = s.readOne(ctx, files[i]) }); err != nil {
+					out[i] = read{file: files[i], err: err}
+				}
 				s.mu.Lock()
 				s.status.Done++
 				s.mu.Unlock()
 			}
-		}()
+		})
 	}
 	for i := range files {
 		if ctx.Err() != nil {
@@ -1376,7 +1384,13 @@ func (s *Service) readFiles(ctx context.Context, files []diskFile) []read {
 	return out
 }
 
+// testHookRead, when set (tests), is called as a file is read.
+var testHookRead func(path string)
+
 func (s *Service) readOne(ctx context.Context, f diskFile) read {
+	if testHookRead != nil {
+		testHookRead(f.path)
+	}
 	r := read{file: f}
 	r.info, r.err = ReadFile(ctx, s.ff, f.path)
 	if r.err != nil {

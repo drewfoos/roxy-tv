@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/roxy-media/roxy/server/internal/safe"
 )
 
 // The server's other addresses (its Tailscale one, a domain): the admin's list, kept in
@@ -161,10 +163,10 @@ func (s *Server) checkAddresses(ctx context.Context, list []string) []addressChe
 	var wg sync.WaitGroup
 	for i, a := range list {
 		wg.Add(1)
-		go func() {
+		safe.Go("an address's check", func() {
 			defer wg.Done()
 			out[i] = addressCheck{Address: a, State: probeAddress(ctx, a, id)}
-		}()
+		})
 	}
 	wg.Wait()
 	return out

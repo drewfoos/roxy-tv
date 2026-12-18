@@ -32,6 +32,7 @@ import (
 	"github.com/roxy-media/roxy/server/internal/library"
 	"github.com/roxy-media/roxy/server/internal/model"
 	"github.com/roxy-media/roxy/server/internal/netguard"
+	"github.com/roxy-media/roxy/server/internal/safe"
 	"github.com/roxy-media/roxy/server/internal/stills"
 	"github.com/roxy-media/roxy/server/internal/store"
 )
@@ -274,8 +275,9 @@ func New(st *store.Store, cfg *config.Config) *Service {
 
 // Start launches the worker; it stops when ctx ends.
 func (s *Service) Start(ctx context.Context) {
-	go s.SweepArt(ctx)
-	go func() {
+	safe.Work("fanart.tv sweep", func() { s.SweepArt(ctx) })
+	safe.Work("metadata", func() {
+		// safe: each lookup is made under safe.DoErr (processSafe), and noted when it panics
 		for {
 			j, ok := s.take(ctx)
 			if !ok {
@@ -285,7 +287,7 @@ func (s *Service) Start(ctx context.Context) {
 			s.processSafe(Background(ctx), j)
 			s.working.Store(0)
 		}
-	}()
+	})
 }
 
 // take waits for the next lookup and hands it to the worker (working is 1 from then on);
@@ -357,24 +359,59 @@ func (s *Service) enqueueJob(j job) {
 }
 
 func (s *Service) processSafe(ctx context.Context, j job) {
-	defer func() {
-		if r := recover(); r != nil {
-			slog.Error("metadata: panic processing item", "item", j.itemID, "panic", r)
+	err := safe.DoErr("metadata", j.itemID, func() error {
+		if j.art {
+			s.fillArt(ctx, j.itemID)
+			return nil
 		}
-	}()
-	if j.art {
-		s.fillArt(ctx, j.itemID)
-		return
-	}
-	if err := s.process(ctx, j); err != nil {
+		return s.process(ctx, j)
+	})
+	switch {
+	case errors.Is(err, safe.ErrPanicked):
+		_ = safe.Do("metadata: noting a panic", j.itemID, func() { s.notePanic(ctx, j) })
+	case err != nil:
 		slog.Warn("metadata: lookup failed", "item", j.itemID, "err", err)
 	}
+}
+
+// panickedFor is how long a title whose lookup panicked is left alone by lookups that are
+// not forced (a sweep at every start and after every scan would meet it again).
+const panickedFor = refreshInterval
+
+// notePanic remembers, across restarts, that a title's lookup panicked (a setting of its
+// own); a forced refresh (Library > Refresh) tries it again at once.
+func (s *Service) notePanic(ctx context.Context, j job) {
+	top, err := s.store.TopLevelID(ctx, j.itemID)
+	if err != nil || top == "" {
+		top = j.itemID
+	}
+	s.mu.Lock()
+	s.failed[top] = time.Now()
+	s.mu.Unlock()
+	if err := s.store.SetSetting(ctx, panickedKey(top), time.Now().UTC().Format(time.RFC3339)); err != nil {
+		slog.Warn("metadata: noting a lookup that panicked", "item", top, "err", err)
+	}
+}
+
+func panickedKey(id string) string { return "metadata:panicked:" + id }
+
+// panickedRecently says whether the title's lookup panicked within panickedFor.
+func (s *Service) panickedRecently(ctx context.Context, id string) bool {
+	var at string
+	if ok, err := s.store.GetSetting(ctx, panickedKey(id), &at); err != nil || !ok {
+		return false
+	}
+	t, err := time.Parse(time.RFC3339, at)
+	return err == nil && time.Since(t) < panickedFor
 }
 
 func (s *Service) process(ctx context.Context, j job) error {
 	topID, err := s.store.TopLevelID(ctx, j.itemID)
 	if err != nil {
 		return err
+	}
+	if !j.force && s.panickedRecently(ctx, topID) {
+		return nil // left alone: see notePanic
 	}
 	it, err := s.store.GetItem(ctx, topID)
 	if err != nil || it == nil {

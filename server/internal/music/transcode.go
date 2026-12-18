@@ -17,6 +17,7 @@ import (
 
 	"github.com/roxy-media/roxy/server/internal/ffmpeg"
 	"github.com/roxy-media/roxy/server/internal/room"
+	"github.com/roxy-media/roxy/server/internal/safe"
 	"github.com/roxy-media/roxy/server/internal/safefs"
 )
 
@@ -266,9 +267,9 @@ func (t *Transcoder) File(ctx context.Context, client string, src Source, f Audi
 		}
 		c = &conversion{done: make(chan struct{}), gone: make(chan struct{}), client: client}
 		t.calls[key] = c
-		go func() {
-			c.err = t.convert(c, src, f, path)
-			if errors.Is(c.err, errFFmpegFailed) {
+		safe.Go("music: a conversion", func() {
+			c.err = safe.DoErr("music: a conversion", src.Path, func() error { return t.convert(c, src, f, path) })
+			if errors.Is(c.err, errFFmpegFailed) || errors.Is(c.err, safe.ErrPanicked) {
 				t.failed.add(key)
 			}
 			t.mu.Lock()
@@ -277,7 +278,7 @@ func (t *Transcoder) File(ctx context.Context, client string, src Source, f Audi
 			}
 			t.mu.Unlock()
 			close(c.done)
-		}()
+		})
 	}
 	c.waiters++
 	t.mu.Unlock()

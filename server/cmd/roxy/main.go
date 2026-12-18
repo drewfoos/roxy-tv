@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/roxy-media/roxy/server/internal/safefs"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -41,6 +42,7 @@ import (
 	"github.com/roxy-media/roxy/server/internal/model"
 	"github.com/roxy-media/roxy/server/internal/music"
 	"github.com/roxy-media/roxy/server/internal/probe"
+	"github.com/roxy-media/roxy/server/internal/safe"
 	"github.com/roxy-media/roxy/server/internal/segments"
 	"github.com/roxy-media/roxy/server/internal/store"
 	"github.com/roxy-media/roxy/server/internal/trickplay"
@@ -135,7 +137,7 @@ func run(args []string) error {
 	if err != nil {
 		return startFailed(cfg, cmd, err)
 	}
-	defer db.Close()
+	defer closeDatabase(db, cmd == "serve")
 
 	lib := library.New(db, ff, cfg)
 	if err := lib.EnsureLibraries(context.Background(), cfg.MediaRoots); err != nil {
@@ -217,7 +219,7 @@ func serve(cfg *config.Config, db *store.Store, lib *library.Library, ff *ffmpeg
 	// at start and after every full scan).
 	trick := trickplay.New(db, ff, cfg)
 	trick.Start(ctx)
-	go trick.SweepAfterScans(ctx, lastScanEnded(lib))
+	safe.Work("previews: the sweep after a scan", func() { trick.SweepAfterScans(ctx, lastScanEnded(lib)) })
 	// Intro/outro detection by audio fingerprint for files without chapter markers; runs
 	// per season once its episodes have settled.
 	segs := segments.New(db, ff, cfg)
@@ -227,46 +229,49 @@ func serve(cfg *config.Config, db *store.Store, lib *library.Library, ff *ffmpeg
 	meta.OnSeasonMal = segs.EnqueueSeason
 	meta.Start(ctx)
 
+	// After the first scan (or, with none, at once): each step by itself, so that one
+	// that panics does not take the others with it.
+	afterStart := func() {
+		_ = safe.Do("start: chapter segments", nil, func() { recheckChapterSegments(ctx, lib) })
+		_ = safe.Do("start: missing previews", nil, func() { trick.SweepMissing(ctx) })
+		_ = safe.Do("start: intro detection", nil, func() { segs.SweepAll(ctx) })
+		safe.Work("start: files probed by an older build", func() { reprobeOlder(ctx, db, readAgain(lib)) }) // (reprobe.go)
+		sweepCaches(ctx, lib)
+	}
 	if cfg.ScanOnStart {
-		go func() {
+		safe.Work("the first scan", func() {
 			if err := lib.ScanAll(ctx, false); err != nil {
 				slog.Error("initial scan failed", "err", err)
 			}
-			recheckChapterSegments(ctx, lib)
-			trick.SweepMissing(ctx)
-			segs.SweepAll(ctx)
-			go reprobeOlder(ctx, db, readAgain(lib)) // (reprobe.go)
-			sweepCaches(ctx, lib)
-		}()
+			afterStart()
+		})
 	} else {
 		// No scan: still sweep for missing/stale metadata and thumbnails.
-		go func() {
+		safe.Work("the start's sweeps", func() {
 			if ids, err := db.TopLevelItemIDs(ctx); err == nil {
-				for _, id := range ids {
+				for _, id := range ids { // safe: only queues (each lookup is the worker's)
 					meta.Enqueue(id)
 				}
 			}
-			recheckChapterSegments(ctx, lib)
-			trick.SweepMissing(ctx)
-			segs.SweepAll(ctx)
-			go reprobeOlder(ctx, db, readAgain(lib)) // (reprobe.go)
-			sweepCaches(ctx, lib)
-		}()
+			afterStart()
+		})
 	}
 
 	// Rescan when files change in a library folder (copied in by hand, renamed, removed),
 	// and in full when none has been for 12 hours: what the watcher cannot see.
 	if cfg.Watch {
-		go lib.Watch(ctx)
-		go lib.ScanPeriodically(ctx)
+		safe.Work("library watch", func() { lib.Watch(ctx) })
+		safe.Work("library periodic scan", func() { lib.ScanPeriodically(ctx) })
 	}
 
 	// LAN discovery: answer the clients' "who is roxy?" broadcast with our name and port.
 	if cfg.DiscoveryPort > 0 {
 		httpPort := beacon.HTTPPort(cfg.Listen)
-		go beacon.Run(ctx, cfg.DiscoveryPort, func(ctx context.Context) beacon.Info {
-			id, _ := db.ServerID(ctx)
-			return beacon.Info{ID: id, Name: db.ServerName(ctx), Version: config.Version, Port: httpPort, Address: cfg.AdvertiseURL, Advertised: cfg.AdvertiseURL != ""}
+		safe.Work("discovery beacon", func() {
+			beacon.Run(ctx, cfg.DiscoveryPort, func(ctx context.Context) beacon.Info {
+				id, _ := db.ServerID(ctx)
+				return beacon.Info{ID: id, Name: db.ServerName(ctx), Version: config.Version, Port: httpPort, Address: cfg.AdvertiseURL, Advertised: cfg.AdvertiseURL != ""}
+			})
 		})
 	}
 
@@ -275,7 +280,34 @@ func serve(cfg *config.Config, db *store.Store, lib *library.Library, ff *ffmpeg
 		return err
 	}
 	slog.Info("roxy server listening", "addr", cfg.Listen, "data", cfg.DataDir)
-	return serveHTTP(ctx, ln, api.NewRouterContext(ctx, cfg, db, lib, ff, authSvc, meta, trick, segs))
+	return serveAndEnd(ctx, ln, api.NewRouterContext(ctx, cfg, db, lib, ff, authSvc, meta, trick, segs))
+}
+
+// serveAndEnd answers HTTP until ctx ends, then waits (up to workersGrace) for the
+// background work started under ctx, which was told the server is stopping when ctx
+// ended: the database is closed next. Scans, lookups and sweeps went on writing into a
+// database being closed ("sql: database is closed" at every stop).
+func serveAndEnd(ctx context.Context, ln net.Listener, h http.Handler) error {
+	err := serveHTTP(ctx, ln, h)
+	if !safe.WaitForWork(workersGrace) {
+		slog.Warn("stopping: background work did not end in time; the database is closed under it", "running", safe.Working(), "waited", workersGrace)
+	}
+	return err
+}
+
+// workersGrace is how long background work gets to end once the server stops (each
+// item is a transaction of its own: one cut short is not half written).
+var workersGrace = 3 * time.Second
+
+// closeDatabase closes the database at the end of a command. A server says, then, that
+// it stopped: a clean stop and a crash looked the same in the log.
+func closeDatabase(db io.Closer, server bool) {
+	if err := db.Close(); err != nil {
+		slog.Warn("closing the database", "err", err)
+	}
+	if server {
+		slog.Info("stopped")
+	}
 }
 
 // lastScanEnded says when the library's last full scan ended (zero: none yet).
@@ -299,7 +331,7 @@ func recheckChapterSegments(ctx context.Context, lib *library.Library) {
 // (after the first scan, when the library is known) and then daily.
 func sweepCaches(ctx context.Context, lib *library.Library) {
 	for {
-		if _, err := lib.SweepCaches(ctx); err != nil && ctx.Err() == nil {
+		if err := safe.DoErr("cache sweep", nil, func() error { _, err := lib.SweepCaches(ctx); return err }); err != nil && ctx.Err() == nil {
 			slog.Warn("cache sweep failed", "err", err)
 		}
 		select {
@@ -327,13 +359,14 @@ func serveHTTP(ctx context.Context, ln net.Listener, h http.Handler) error {
 	// Serve returns the moment Shutdown is called, not when it is done: without waiting
 	// here the caller closed the database under requests that were still finishing.
 	stopped := make(chan struct{})
-	go func() {
+	safe.Go("stopping", func() {
 		defer close(stopped)
 		<-ctx.Done()
+		slog.Info("stopping", "why", context.Cause(ctx))
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
 		defer cancel()
 		_ = srv.Shutdown(shutdownCtx)
-	}()
+	})
 	if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 		return err
 	}

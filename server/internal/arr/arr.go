@@ -21,6 +21,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/roxy-media/roxy/server/internal/safe"
 )
 
 // Config is what the admin saves for one arr server.
@@ -374,11 +376,11 @@ func (c *Client) AddSeries(ctx context.Context, tvdbID int, anime bool, seasons 
 			// In the background: the person asking gets an answer now, and the pack finder's
 			// searches can take a minute.
 			if c.cfg.searchOnAdd() && !episodesOnly {
-				go func(id int) {
+				safe.Go("sonarr: season search", func() {
 					sctx, cancel := context.WithTimeout(context.Background(), searchTimeout)
 					defer cancel()
-					c.searchSeasons(sctx, id, want)
-				}(int(id))
+					c.searchSeasons(sctx, int(id), want)
+				})
 			}
 			// Sonarr has the episodes already: monitor (and search) the asked-for ones now.
 			if err := c.MonitorEpisodes(ctx, int(id), episodes, specials); err != nil {
@@ -439,7 +441,7 @@ func (c *Client) AddSeries(ctx context.Context, tvdbID int, anime bool, seasons 
 		return 0, err
 	}
 	if added.ID != 0 && (c.cfg.searchOnAdd() || len(episodes) > 0) {
-		go c.searchWhenReady(added.ID, want, !episodesOnly, episodes, specials)
+		safe.Go("sonarr: search when ready", func() { c.searchWhenReady(added.ID, want, !episodesOnly, episodes, specials) })
 	}
 	return added.ID, nil
 }
@@ -472,7 +474,7 @@ func (c *Client) searchWhenReady(seriesID int, want map[int]bool, seasons bool, 
 	ctx, cancel := context.WithTimeout(context.Background(), readyTimeout.Load())
 	defer cancel()
 wait:
-	for {
+	for { // safe: one series' wait for its episodes; a panic ends this search alone
 		if eps, err := c.Episodes(ctx, seriesID); err == nil && len(eps) > 0 {
 			break
 		}
@@ -536,10 +538,12 @@ func (c *Client) searchSeasons(ctx context.Context, seriesID int, want map[int]b
 	}
 	sort.Ints(seasons)
 	for _, n := range seasons {
-		if c.packFinder != nil && c.packFinder(ctx, seriesID, n) {
-			continue // a season pack is on its way
-		}
-		_ = c.do(ctx, http.MethodPost, "/command", nil, map[string]any{"name": "SeasonSearch", "seriesId": seriesID, "seasonNumber": n}, nil)
+		_ = safe.Do("sonarr: season search", n, func() {
+			if c.packFinder != nil && c.packFinder(ctx, seriesID, n) {
+				return // a season pack is on its way
+			}
+			_ = c.do(ctx, http.MethodPost, "/command", nil, map[string]any{"name": "SeasonSearch", "seriesId": seriesID, "seasonNumber": n}, nil)
+		})
 	}
 }
 

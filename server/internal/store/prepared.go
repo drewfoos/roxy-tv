@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/roxy-media/roxy/server/internal/safe"
 )
 
 // Statements kept prepared (docs/DATABASE.md, stage 5).
@@ -87,7 +89,7 @@ func newStatements(db *sql.DB) *statements {
 	p := &statements{db: db, kept: map[SQL]*keptStatement{}, seen: map[SQL]struct{}{}, waiting: map[SQL]struct{}{}, tried: map[SQL]int{},
 		want: make(chan SQL, statementsWaiting), stop: stop}
 	p.worker.Add(1)
-	go p.prepare(ctx)
+	safe.Go("store: preparing statements", func() { p.prepare(ctx) })
 	return p
 }
 
@@ -156,7 +158,11 @@ func (p *statements) prepare(ctx context.Context) {
 		case q = <-p.want:
 		}
 		one, cancel := context.WithTimeout(ctx, 30*time.Second)
-		stmt, err := p.db.PrepareContext(one, string(q))
+		var stmt *sql.Stmt
+		err := safe.DoErr("store: preparing a statement", nil, func() (err error) {
+			stmt, err = p.db.PrepareContext(one, string(q))
+			return err
+		})
 		cancel()
 		p.mu.Lock()
 		p.inLine--

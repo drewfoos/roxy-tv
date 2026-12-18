@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/roxy-media/roxy/server/internal/ffmpeg"
+	"github.com/roxy-media/roxy/server/internal/safe"
 )
 
 // fullScanEvery is how long the libraries may go without a full scan before one runs by
@@ -60,7 +61,7 @@ func (l *Library) ScanPeriodically(ctx context.Context) {
 		l.scanning = true
 		l.scanMu.Unlock()
 		slog.Info("periodic scan: looking for changes the folder watcher did not report", "last full scan", last.Round(time.Second))
-		if err := l.scanPasses(quietly(ctx), ctx, false); err != nil && ctx.Err() == nil {
+		if err := safe.DoErr("library: the periodic scan", nil, func() error { return l.scanPasses(quietly(ctx), ctx, false) }); err != nil && ctx.Err() == nil {
 			slog.Warn("periodic scan", "err", err)
 		}
 	}

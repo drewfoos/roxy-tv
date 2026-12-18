@@ -36,6 +36,7 @@ import (
 	"github.com/roxy-media/roxy/server/internal/probe"
 	"github.com/roxy-media/roxy/server/internal/room"
 	"github.com/roxy-media/roxy/server/internal/rootid"
+	"github.com/roxy-media/roxy/server/internal/safe"
 	"github.com/roxy-media/roxy/server/internal/store"
 	"github.com/roxy-media/roxy/server/internal/trickplay"
 )
@@ -317,7 +318,9 @@ func (l *Library) ScanAll(ctx context.Context, force bool) error {
 func (l *Library) scanPasses(first, ctx context.Context, force bool) error {
 	pass := first
 	for {
-		err := l.scanAll(pass, force)
+		// A pass that panics ends as a failed one: "scanning" is cleared below either way
+		// (left set, every later scan would have waited behind it for good).
+		err := safe.DoErr("library: a scan", nil, func() error { return l.scanAll(pass, force) })
 		// The queue is checked under the lock that clears `scanning`, so a forced request
 		// cannot arrive between "nothing queued" and "not scanning" and be left waiting.
 		l.scanMu.Lock()

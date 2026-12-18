@@ -14,6 +14,7 @@ import (
 
 	"github.com/roxy-media/roxy/server/internal/metadata"
 	"github.com/roxy-media/roxy/server/internal/model"
+	"github.com/roxy-media/roxy/server/internal/safe"
 	"github.com/roxy-media/roxy/server/internal/store"
 )
 
@@ -280,11 +281,12 @@ func (s *Server) readVoiceCast(ask castAsk) *voiceJob {
 		v.jobs = map[string]*voiceJob{}
 	}
 	v.jobs[key] = job
-	go func() {
+	safe.Go("voice cast", func() {
 		var once sync.Once
 		ready := func() { once.Do(func() { close(job.ready) }) }
 		ctx, cancel := context.WithTimeout(context.Background(), voiceCastLimit)
-		ok := s.fillVoiceCast(ctx, ask, ready)
+		ok := false // a reading that panics is one that failed: the job still ends below
+		_ = safe.Do("voice cast", ask, func() { ok = s.fillVoiceCast(ctx, ask, ready) })
 		cancel()
 		v.mu.Lock()
 		delete(v.jobs, key)
@@ -299,7 +301,7 @@ func (s *Server) readVoiceCast(ask castAsk) *voiceJob {
 		v.mu.Unlock()
 		ready()
 		close(job.done)
-	}()
+	})
 	return job
 }
 
@@ -386,7 +388,7 @@ func (s *Server) linkPeople(ctx context.Context, ask castAsk, saved *savedVoiceC
 	var failed sync.Once
 	for _, m := range todo {
 		wg.Add(1)
-		go func(m metadata.VoiceActor) {
+		safe.Go("voice cast: a person", func() {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
@@ -396,7 +398,7 @@ func (s *Server) linkPeople(ctx context.Context, ask castAsk, saved *savedVoiceC
 				return
 			}
 			results <- found{m.StaffID, id}
-		}(m)
+		})
 	}
 	wg.Wait()
 	close(results)

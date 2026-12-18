@@ -1,8 +1,9 @@
 package api
 
 import (
-	"context"
 	"net/http"
+
+	"github.com/roxy-media/roxy/server/internal/safe"
 )
 
 // POST /v1/segments/detect?season=<id>&dry=1
@@ -23,7 +24,7 @@ func (s *Server) detectSegments(w http.ResponseWriter, r *http.Request) {
 	}
 	season := r.URL.Query().Get("season")
 	if season == "" {
-		go s.segs.SweepAll(context.Background())
+		safe.Work("intro detection sweep", func() { s.segs.SweepAll(s.life()) })
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}

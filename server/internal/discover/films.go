@@ -13,6 +13,7 @@ import (
 
 	"github.com/roxy-media/roxy/server/internal/metadata"
 	"github.com/roxy-media/roxy/server/internal/model"
+	"github.com/roxy-media/roxy/server/internal/safe"
 	"github.com/roxy-media/roxy/server/internal/store"
 )
 
@@ -675,21 +676,23 @@ func (s *Service) AcquireStoryFilms(ctx context.Context) {
 		if r.MediaType != "tv" || r.Status != "sent" || !r.FilmAuto || len(r.FilmSeasons) == 0 {
 			continue
 		}
-		det, err := s.Detail(ctx, "tv", r.TMDBID)
-		if err != nil {
-			continue
-		}
-		sc, err := s.story(ctx, det)
-		if err != nil || sc == nil || sc.Graph == nil {
-			continue
-		}
-		for _, p := range placeFilms(sc.Graph, det.Seasons, det.lastAir) {
-			m := sc.TMDB[p.Film.ID]
-			if !p.Eligible || m.ID == 0 || !coversFilm(r.FilmSeasons, p.Between) {
-				continue
+		_ = safe.Do("discover: a request's films", r.Title, func() {
+			det, err := s.Detail(ctx, "tv", r.TMDBID)
+			if err != nil {
+				return
 			}
-			s.requestFilm(ctx, &r, m.ID, p.Film.ID, nil)
-		}
+			sc, err := s.story(ctx, det)
+			if err != nil || sc == nil || sc.Graph == nil {
+				return
+			}
+			for _, p := range placeFilms(sc.Graph, det.Seasons, det.lastAir) {
+				m := sc.TMDB[p.Film.ID]
+				if !p.Eligible || m.ID == 0 || !coversFilm(r.FilmSeasons, p.Between) {
+					continue
+				}
+				s.requestFilm(ctx, &r, m.ID, p.Film.ID, nil)
+			}
+		})
 	}
 }
 

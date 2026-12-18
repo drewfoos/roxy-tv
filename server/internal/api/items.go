@@ -12,6 +12,7 @@ import (
 	"github.com/roxy-media/roxy/server/internal/auth"
 	"github.com/roxy-media/roxy/server/internal/model"
 	"github.com/roxy-media/roxy/server/internal/music"
+	"github.com/roxy-media/roxy/server/internal/safe"
 	"github.com/roxy-media/roxy/server/internal/store"
 )
 
@@ -34,8 +35,8 @@ func (s *Server) scanAll(w http.ResponseWriter, r *http.Request) {
 	}
 	f := r.URL.Query().Get("force")
 	force := f == "1" || f == "true"
-	// Detached from the request context: the scan must outlive this 202 response.
-	go func() { _ = s.lib.ScanAll(context.Background(), force) }()
+	// Not the request's context: the scan must outlive this 202 response (the server's).
+	safe.Work("library scan", func() { _ = s.lib.ScanAll(s.life(), force) })
 	w.WriteHeader(http.StatusAccepted)
 }
 
