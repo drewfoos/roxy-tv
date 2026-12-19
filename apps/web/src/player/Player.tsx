@@ -706,10 +706,13 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       reload(e.at, m.audio, true)
       return 'reopened'
     }
-    // The file itself failed in the browser (no decoder after all, or one that gave up on
-    // it): once per file, go on as a conversion from where it was.
+    // The file's own picture failed in the browser (no decoder after all, or one that gave
+    // up on it), played as it is or remuxed (its sound rewritten, the picture as it is):
+    // once per file, go on as a conversion from where it was. A remux used to stop with
+    // "The video could not be decoded", where the server's conversion carries on.
+    const ownPicture = () => modeRef.current.kind === 'direct' || playedQuality(qualityRef.current, playableRef.current, srcHeight) === 'original'
     const convertInstead = (): boolean => {
-      if (modeRef.current.kind !== 'direct' || !playableRef.current) return false
+      if (!ownPicture() || !playableRef.current) return false
       playableRef.current = false
       setPlayable(false)
       // From where it was, or, when it never started, from where it was meant to.
@@ -767,8 +770,9 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       // expired) or nothing at all (the server is away): ask the server about the same
       // file before blaming the codec.
       const direct = modeRef.current.kind === 'direct'
+      const own = ownPicture()
       askServer(() => {
-        if (direct && convertInstead()) return null
+        if (own && convertInstead()) return null
         return direct ? 'This file cannot be played in this browser (unsupported video or audio codec).' : 'The server could not prepare a stream this browser can play.'
       })
     }
@@ -799,7 +803,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       v.removeEventListener('error', onError)
       v.removeEventListener('ended', onEnd)
     }
-  }, [source, absTime, report, onEnded, seekTo, reload, duration])
+  }, [source, absTime, report, onEnded, seekTo, reload, duration, srcHeight])
 
   // ---- volume, rate, fullscreen ----
   useEffect(() => {

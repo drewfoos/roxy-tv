@@ -696,6 +696,32 @@ describe('Player', () => {
       expect(video().src).toBe('/v1/sources/src-a/transcode?h=1080')
       expect(host.textContent).toContain('The video could not be decoded.')
     })
+    // A file whose sound is remuxed (AC-3, DTS) and whose picture the browser then gives up
+    // on stopped with "The video could not be decoded": only the file played as it is
+    // went on as a conversion. The server's conversion carries on past what Chrome refuses.
+    it('a remux the browser cannot decode goes on as a conversion from where it was, once', async () => {
+      await mount(item('a', 'ac3'))
+      expect(video().src).toBe('/v1/sources/src-a/remux?start=0&audio=1')
+      playTo(30)
+      Object.defineProperty(video(), 'error', { value: { code: 3 }, configurable: true })
+      fire('error')
+      await flush()
+      expect(video().src).toBe('/v1/sources/src-a/transcode?h=1080')
+      expect(subs.setOffset.mock.calls.at(-1)?.[0]).toBe(30)
+      expect(host.textContent).not.toContain('could not be decoded')
+      fire('error')
+      await flush()
+      expect(video().src).toBe('/v1/sources/src-a/transcode?h=1080')
+      expect(host.textContent).toContain('The video could not be decoded.')
+    })
+    it('a remux the browser says it cannot play (the file is there) goes on as a conversion', async () => {
+      await mount(item('a', 'ac3'))
+      Object.defineProperty(video(), 'error', { value: { code: 4 }, configurable: true })
+      fire('error')
+      await flush()
+      expect(video().src).toBe('/v1/sources/src-a/transcode?h=1080')
+      expect(host.textContent).not.toContain('could not prepare')
+    })
     it('a quality picked in the gear menu is kept as picked', async () => {
       prefs.set({ quality: 1080 })
       await mount(tall('a', 1080))
