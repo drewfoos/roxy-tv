@@ -135,7 +135,7 @@ async function probeStream(url: string): Promise<StreamLook> {
  * with a round thumb and trickplay previews on hover; left: back 10 s, play / pause,
  * forward 10 s, volume, time; right: next episode, subtitles on / off, speed, settings
  * (audio and subtitle tracks), fullscreen. The controls hide while playing until the
- * mouse moves. Keyboard: space, J / L (10 s), arrows, F, M, C, N.
+ * mouse moves. Keyboard: space, J / L (10 s), arrows, F, M, C, Z / X (subtitle timing), N.
  *
  * Playback is the browser's own decoder from /v1/stream when the chosen audio track is
  * one it can decode; otherwise, or when another track is picked, the server remuxes
