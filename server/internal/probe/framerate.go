@@ -136,7 +136,25 @@ func cadenceRate(pts []float64, whole float64) (display float64, variable bool) 
 	if std := snapRate(rate, 0.001); std > 0 {
 		return std, false
 	}
+	// Frames whose times are not even (a re-edit's: One Pace's Whole Cake Island 36
+	// measures 23.90) come at the standard rate nearest within 0.5%: a display set to it
+	// shows them as well as any. (Not first: 24 and 23.976 are 0.1% apart.)
+	if std := nearestRate(rate, 0.005); std > 0 {
+		return std, false
+	}
 	return math.Round(rate*1000) / 1000, false
+}
+
+// nearestRate is the standard rate nearest to rate, when it is within tol (a share of it);
+// 0 for none.
+func nearestRate(rate, tol float64) float64 {
+	best, off := 0.0, math.Inf(1)
+	for _, std := range standardRates {
+		if d := math.Abs(rate-std) / std; d <= tol && d < off {
+			best, off = std, d
+		}
+	}
+	return best
 }
 
 // cadenceSeconds is how much of a video's start is read to measure its frames' spacing.
