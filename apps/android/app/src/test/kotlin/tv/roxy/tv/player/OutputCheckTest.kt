@@ -31,11 +31,22 @@ class OutputCheckTest {
         assertEquals(OutputCheck.Act.Reload, c.look(SoundWay.Core, "floatp"))
     }
 
-    @Test fun decodedSoundAndNothingOpenAreLeftAlone() {
+    @Test fun decodedSoundIsLeftAlone() {
+        assertEquals(OutputCheck.Act.Nothing, OutputCheck().look(SoundWay.Decoded, "floatp"))
+    }
+
+    // Nothing open yet is looked at again, a few times; so is a paused player, which may not
+    // have opened the output for a track chosen while it was paused: a refusal is not judged
+    // then (judged twice, it would decode a file the soundbar takes).
+    @Test fun nothingOpenOrPausedIsLookedAtAgainNotJudged() {
         val c = OutputCheck()
-        assertEquals(OutputCheck.Act.Nothing, c.look(SoundWay.Decoded, "floatp"))
-        assertEquals(OutputCheck.Act.Nothing, c.look(SoundWay.Untouched, ""))
-        assertEquals(OutputCheck.Act.Nothing, c.look(SoundWay.Untouched, null))
+        assertEquals(OutputCheck.Act.Later, c.look(SoundWay.Untouched, ""))
+        assertEquals(OutputCheck.Act.Later, c.look(SoundWay.Untouched, null))
+        assertEquals(OutputCheck.Act.Later, c.look(SoundWay.Untouched, "floatp", paused = true))
+        assertEquals(OutputCheck.Act.Later, c.look(SoundWay.Untouched, "floatp", paused = true))
+        assertEquals("a match while paused is a match", OutputCheck.Act.Nothing, c.look(SoundWay.Untouched, "spdif-ac3", paused = true))
         assertEquals("still its one reload", OutputCheck.Act.Reload, c.look(SoundWay.Untouched, "floatp"))
+        repeat(10) { c.look(SoundWay.Untouched, null) }
+        assertEquals("a few times only", OutputCheck.Act.Nothing, c.look(SoundWay.Untouched, null))
     }
 }

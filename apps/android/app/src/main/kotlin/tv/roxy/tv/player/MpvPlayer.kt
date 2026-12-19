@@ -1405,8 +1405,9 @@ class MpvPlayer(
         if (destroyed || loading) return
         if (seekingFlag || cacheFlag) { scheduleOutputCheck(); return }
         val format = str("audio-out-params/format")
-        when (outputCheck.look(soundWay, format)) {
+        when (outputCheck.look(soundWay, format, paused = pausedFlag)) {
             OutputCheck.Act.Nothing -> {}
+            OutputCheck.Act.Later -> scheduleOutputCheck()
             OutputCheck.Act.Reload -> {
                 Timber.w("sound output has %s open for %s: opening it again", format, Sound.describe(soundTrack, soundWay))
                 soundEvent("the output opened $format, not the stream: opened again")

@@ -15,18 +15,26 @@ package tv.roxy.tv.player
  * Main thread only.
  */
 internal class OutputCheck {
-    enum class Act { Nothing, Reload, Decode }
+    /** [Later]: look again in a while (nothing open yet, or paused: not judged then). */
+    enum class Act { Nothing, Later, Reload, Decode }
 
     private var reloaded = false
     private var done = false
+    private var later = 0
 
     /** Another file is opened: it gets its own reload. */
-    fun newFile() { reloaded = false; done = false }
+    fun newFile() { reloaded = false; done = false; later = 0 }
 
-    /** What to do, the output having [aoFormat] open (mpv's `audio-out-params/format`) for a track going [way]. */
-    fun look(way: SoundWay, aoFormat: String?): Act {
+    /**
+     * What to do, the output having [aoFormat] open (mpv's `audio-out-params/format`) for a
+     * track going [way]. Nothing open yet, or [paused] (a paused player may not have opened
+     * the output for a track chosen meanwhile), is looked at again, [LATER_MAX] times a file.
+     */
+    fun look(way: SoundWay, aoFormat: String?, paused: Boolean = false): Act {
         if (done || way == SoundWay.Decoded) return Act.Nothing
-        if (Sound.outputMatches(way, aoFormat) != false) return Act.Nothing
+        val matches = Sound.outputMatches(way, aoFormat)
+        if (matches == true) return Act.Nothing
+        if (matches == null || paused) return if (later++ < LATER_MAX) Act.Later else Act.Nothing
         if (!reloaded) { reloaded = true; return Act.Reload }
         done = true
         return Act.Decode
@@ -37,5 +45,7 @@ internal class OutputCheck {
         const val SETTLE_MS = 2_500L
         /** What mpv says when it gives up a passthrough format at the output's open: look at once. */
         const val REFUSED_LINE = "Passthrough format unsupported"
+        /** Looks again a file at most, while nothing is open or the player is paused. */
+        const val LATER_MAX = 8
     }
 }
