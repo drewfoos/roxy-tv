@@ -244,3 +244,32 @@ describe('a call whose page is gone', () => {
     expect(connection.get()).toBe('ok')
   })
 })
+
+// The fallback font is asked for by script; Chinese, Japanese and Korean the way it always
+// was (no script named), so the address of that one does not change.
+describe('the subtitle fallback font', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    session.set(S)
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    session.set(null)
+  })
+
+  it('is asked for by the script, with the family the server names', async () => {
+    const urls: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        urls.push(url)
+        return { ok: true, status: 200, headers: new Headers({ 'X-Roxy-Font-Family': 'Noto Sans Arabic' }), arrayBuffer: async () => new Uint8Array([1, 2]).buffer }
+      }),
+    )
+    expect(await api.subtitleFallbackFont('arab')).toEqual({ family: 'Noto Sans Arabic', bytes: new Uint8Array([1, 2]) })
+    await api.subtitleFallbackFont('thai')
+    await api.subtitleFallbackFont('cjk')
+    await api.subtitleFallbackFont()
+    expect(urls).toEqual(['/v1/subtitles/fallback-font?script=arab', '/v1/subtitles/fallback-font?script=thai', '/v1/subtitles/fallback-font', '/v1/subtitles/fallback-font'])
+  })
+})

@@ -14,7 +14,7 @@ const { made, setTracks, calls, held, api } = vi.hoisted(() => ({
     source: vi.fn(),
     subtitleText: vi.fn(),
     attachmentBytes: vi.fn(async (_source: string, _index: number) => new Uint8Array([1, 2, 3])),
-    subtitleFallbackFont: vi.fn(),
+    subtitleFallbackFont: vi.fn(async (_script?: string): Promise<{ family: string; bytes: Uint8Array } | null> => null),
   },
 }))
 vi.mock('jassub', () => ({
@@ -185,6 +185,48 @@ describe('the subtitle renderer', () => {
     await subs.setTrack('src', track(3))
     await vi.waitFor(() => expect(calls).toEqual(['setTrack', 'setDefaultFont:liberation sans', 'setTrack']))
     expect(api.subtitleFallbackFont).toHaveBeenCalledTimes(1)
+    expect(api.subtitleFallbackFont).toHaveBeenCalledWith('cjk')
+  })
+
+  // Arabic and Thai were boxes too: the font the server had for the web was for Chinese,
+  // Japanese and Korean only. It is asked for by the script the track is written in.
+  it('is handed a fallback font for Arabic and Thai, asked for by the script', async () => {
+    const ARABIC_FONT = new Uint8Array([8])
+    const THAI_FONT = new Uint8Array([9])
+    api.subtitleFallbackFont.mockImplementation(async (script?: string) =>
+      script === 'arab' ? { family: 'Noto Sans Arabic', bytes: ARABIC_FONT } : script === 'thai' ? { family: 'Noto Sans Thai', bytes: THAI_FONT } : { family: 'Droid Sans Fallback', bytes: CJK_FONT },
+    )
+    const subs = createSubtitleRenderer(document.createElement('video'))
+    api.subtitleText.mockResolvedValue('1\n00:00:01,000 --> 00:00:02,500\nهل أنت بخير؟ (نعم) OK\n')
+    await subs.setTrack('src', track(3))
+    expect(api.subtitleFallbackFont).toHaveBeenLastCalledWith('arab')
+    expect(made[0].fonts).toEqual([ARABIC_FONT])
+    expect(made[0].defaultFont).toBe('noto sans arabic')
+    api.subtitleText.mockResolvedValue('1\n00:00:01,000 --> 00:00:02,500\nสวัสดีครับ\n')
+    await subs.setTrack('src', track(3))
+    expect(api.subtitleFallbackFont).toHaveBeenLastCalledWith('thai')
+    await vi.waitFor(() => expect(calls).toEqual(['addFonts:1', 'setDefaultFont:noto sans thai', 'setTrack']))
+    api.subtitleText.mockResolvedValue(JAPANESE)
+    await subs.setTrack('src', track(3))
+    expect(api.subtitleFallbackFont).toHaveBeenLastCalledWith('cjk')
+    await vi.waitFor(() => expect(calls.slice(3)).toEqual(['addFonts:1', 'setDefaultFont:droid sans fallback', 'setTrack']))
+    // Back to Arabic: its font is in the renderer already, asked for once.
+    api.subtitleText.mockResolvedValue('1\n00:00:01,000 --> 00:00:02,500\nمرحبا\n')
+    await subs.setTrack('src', track(3))
+    await vi.waitFor(() => expect(calls.slice(6)).toEqual(['setDefaultFont:noto sans arabic', 'setTrack']))
+    expect(api.subtitleFallbackFont).toHaveBeenCalledTimes(3)
+  })
+
+  it('a track mostly in one such script asks for that one; a font that comes back under a family it has is not handed twice', async () => {
+    // A server from before the fonts by script answers every one with its one font.
+    const subs = createSubtitleRenderer(document.createElement('video'))
+    api.subtitleText.mockResolvedValue('1\n00:00:01,000 --> 00:00:02,500\n東京 สวัสดีครับ ขอบคุณมากครับ\n')
+    await subs.setTrack('src', track(3))
+    expect(api.subtitleFallbackFont).toHaveBeenLastCalledWith('thai')
+    expect(made[0].fonts).toEqual([CJK_FONT])
+    api.subtitleText.mockResolvedValue(JAPANESE)
+    await subs.setTrack('src', track(3))
+    await vi.waitFor(() => expect(calls).toEqual(['setTrack']))
   })
 
   it('does not change the default font of a styled track', async () => {
