@@ -150,6 +150,21 @@ type MediaSource struct {
 	Attachments  []Attachment  `json:"attachments,omitempty"`
 	// Segments are skippable ranges (intro, outro, recap, preview) in milliseconds.
 	Segments []MediaSegment `json:"segments,omitempty"`
+	// Incomplete: the file ends before its own header says (a copy cut short, an
+	// unfinished download), and plays to PlayableMs (0 not known); DurationMs stays the
+	// header's. A player takes the end of its bytes for its end, not for a dropped
+	// connection.
+	Incomplete bool  `json:"incomplete,omitempty"`
+	PlayableMs int64 `json:"playableMs,omitempty"`
+}
+
+// PlayableDurationMs is how far the source plays: its length, or for a file cut short
+// how far it plays where that is known.
+func (s MediaSource) PlayableDurationMs() int64 {
+	if s.Incomplete && s.PlayableMs > 0 && (s.DurationMs <= 0 || s.PlayableMs < s.DurationMs) {
+		return s.PlayableMs
+	}
+	return s.DurationMs
 }
 
 type MediaSegment struct {

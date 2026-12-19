@@ -33,6 +33,10 @@ type Result struct {
 	// StreamCount is how many streams ffprobe listed, the ones Roxy leaves out (data
 	// streams, cover art) included: every index below it is the file's own.
 	StreamCount int `json:"-"`
+	// Incomplete: the file ends before its own header says (a copy cut short); it plays
+	// to PlayableMs (0 not known). See cut.go.
+	Incomplete bool  `json:"incomplete,omitempty"`
+	PlayableMs int64 `json:"playableMs,omitempty"`
 }
 
 type Chapter struct {
@@ -125,6 +129,10 @@ func File(ctx context.Context, ff *ffmpeg.FFmpeg, path string) (*Result, error) 
 	addStreams(res, raw.Streams)
 	markHDR10Plus(ctx, ff, path, res)
 	displayRates(ctx, ff, path, res, raw.Streams)
+	if res.Incomplete, res.PlayableMs = cutFile(ctx, ff, path, res.Container, res.DurationMs); res.Incomplete {
+		slog.Warn("probe: the file ends before its own header says (a copy cut short)", "file", filepath.Base(path),
+			"header_ms", res.DurationMs, "plays_ms", res.PlayableMs)
+	}
 	var uids []uint64 // ffprobe's chapter id is the Matroska chapter UID, printed signed
 	for _, c := range raw.Chapters {
 		st, _ := strconv.ParseFloat(c.StartTime, 64)

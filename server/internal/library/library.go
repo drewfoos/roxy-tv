@@ -918,6 +918,8 @@ func (l *Library) AddFileHinted(ctx context.Context, lib model.Library, path str
 		Streams:     res.Streams,
 		Attachments: res.Attachments,
 		Segments:    segmentsFromChapters(res.Chapters, res.DurationMs),
+		Incomplete:  res.Incomplete,
+		PlayableMs:  res.PlayableMs,
 	}
 	for i := range src.Streams {
 		src.Streams[i].SourceID = sourceID
