@@ -1,6 +1,8 @@
 package tv.roxy.tv.player
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -48,5 +50,48 @@ class OutputCheckTest {
         assertEquals("still its one reload", OutputCheck.Act.Reload, c.look(SoundWay.Untouched, "floatp"))
         repeat(10) { c.look(SoundWay.Untouched, null) }
         assertEquals("a few times only", OutputCheck.Act.Nothing, c.look(SoundWay.Untouched, null))
+    }
+
+    // Kodi #31292 (its report's item 4): after a refusal mpv opens no output at all until its
+    // audio chain is made again, so "nothing open" was waited on (Later, 8 times) while a
+    // file held its first picture (6-9 s, until the passthrough watch) or a film ran on in
+    // silence. An ao-reload does nothing then; an exact seek in place opens the decoded output.
+    @Test fun aRefusalWithNothingOpenWhilePlayingIsNotWaitedOn() {
+        val c = OutputCheck()
+        c.refusedSeen()
+        assertEquals("refused, nothing open, playing: opened again by a seek", OutputCheck.Act.Kick, c.look(SoundWay.Untouched, null))
+        assertEquals("the decoded output it opened: the one retry of the stream", OutputCheck.Act.Reload, c.look(SoundWay.Untouched, "floatp"))
+        c.refusedSeen()
+        assertEquals("refused again with nothing open: decoded at once (no second seek)", OutputCheck.Act.Decode, c.look(SoundWay.Untouched, null))
+        assertEquals(OutputCheck.Act.Nothing, c.look(SoundWay.Untouched, null))
+
+        val d = OutputCheck()
+        assertEquals("nothing open and nothing refused: not open yet, as before", OutputCheck.Act.Later, d.look(SoundWay.Untouched, null))
+        d.refusedSeen()
+        assertEquals("refused while paused: not judged", OutputCheck.Act.Later, d.look(SoundWay.Untouched, null, paused = true))
+        assertEquals("and judged once it plays", OutputCheck.Act.Kick, d.look(SoundWay.Untouched, null))
+        assertEquals("the stream taken after all", OutputCheck.Act.Nothing, d.look(SoundWay.Untouched, "spdif-ac3"))
+
+        val e = OutputCheck()
+        e.refusedSeen()
+        assertEquals("a refusal the reload already had: decoded", OutputCheck.Act.Reload, e.look(SoundWay.AsDolbyDigital, "s16"))
+        e.refusedSeen()
+        assertEquals(OutputCheck.Act.Decode, e.look(SoundWay.AsDolbyDigital, ""))
+    }
+
+    // mpv's start waits for that sound for good ("seeking" stays true): that wait is the
+    // refusal's, not one to sit out.
+    @Test fun aStartHeldByARefusalIsKnownForOne() {
+        val c = OutputCheck()
+        assertFalse("nothing refused", c.heldByRefusal(null))
+        c.refusedSeen()
+        assertTrue(c.heldByRefusal(null))
+        assertTrue(c.heldByRefusal(""))
+        assertFalse("an output is open", c.heldByRefusal("floatp"))
+        c.newFile()
+        assertFalse("another file", c.heldByRefusal(null))
+        c.refusedSeen()
+        assertEquals(OutputCheck.Act.Kick, c.look(SoundWay.Core, null))
+        assertFalse("kicked: no longer held by it", c.heldByRefusal(null))
     }
 }
