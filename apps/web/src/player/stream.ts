@@ -225,6 +225,36 @@ export function reopenAt(mode: Mode, playedTo: number, duration: number, reopens
   return e.kind === 'reopen' ? e.at : null
 }
 
+/**
+ * How far from where the last decode error taken for a cut stopped a stream another one
+ * must stop it to be another cut (decodeErrorIsCut): more than what the decoders hold ahead
+ * of the playhead (measured in Chrome: 0.23 s on a picture, 1.28 s on a sound packet at 4x
+ * speed), so a reopened stream failing on the same packet again lands within it.
+ */
+export const CUT_SLACK_SEC = 3
+
+/**
+ * Whether a decode error (MediaError code 3) that stopped a server stream is the stream cut
+ * short rather than the browser failing on what the file holds. A fragmented-MP4 stream
+ * that ends in the middle of a fragment (its ffmpeg ended, the link dropped) is not the end
+ * to the browser: Chrome hands the cut last packet to a decoder, which fails on it with the
+ * playhead just short of the end of what came (8.78 s played and 9.01 s buffered, or 7.68 s
+ * and 8.96 s on a sound packet); Firefox's demuxer says "Sample data byte range beyond end
+ * of resource" as soon as it reaches the cut, however far ahead of the playhead (0.09 s
+ * played, 7.03 s buffered: the cut stream had come at once). Taken for the file's own
+ * fault, a remux went on as a conversion and a conversion stopped with "The video could not
+ * be decoded". Nothing the element says tells the two apart; the file's fault comes back at
+ * the same place when the stream is reopened, a cut does not. So a server stream that had
+ * played ([playedTo] > 0, on its own clock: one that failed before it played anything
+ * failed on the file) and stopped at [place] (absolute seconds) is a cut unless the last
+ * error taken for a cut stopped one within CUT_SLACK_SEC of it ([lastCutAt]). Direct play
+ * reads the file itself: never a cut.
+ */
+export function decodeErrorIsCut(mode: Mode, playedTo: number, place: number, lastCutAt: number | null): boolean {
+  if (mode.kind !== 'server' || !(playedTo > 0)) return false
+  return lastCutAt == null || Math.abs(place - lastCutAt) > CUT_SLACK_SEC
+}
+
 /** A saved position this close to the end starts the file over (the app's END_STRETCH_MS). */
 export const END_STRETCH_SEC = 15
 

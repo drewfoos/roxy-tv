@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chooseStream, classHeight, fallbackStep, isMatroska, MAX_REOPENS, offeredQualities, playedQuality, prefersMp4, QUALITY_KBPS, QUALITY_STEPS, RECOVERED_AFTER_SEC, ReopenBudget, reopenAt, resolutionLabel, resumeFrom, smallerSteps, startQuality, StreamClock, streamEnded, type Mode } from './stream'
+import { chooseStream, classHeight, CUT_SLACK_SEC, decodeErrorIsCut, fallbackStep, isMatroska, MAX_REOPENS, offeredQualities, playedQuality, prefersMp4, QUALITY_KBPS, QUALITY_STEPS, RECOVERED_AFTER_SEC, ReopenBudget, reopenAt, resolutionLabel, resumeFrom, smallerSteps, startQuality, StreamClock, streamEnded, type Mode } from './stream'
 
 const aac = { index: 1, codec: 'aac' }
 const ac3 = { index: 1, codec: 'AC3' }
@@ -269,6 +269,27 @@ describe('streamEnded', () => {
     expect(streamEnded(server, 1312, 1440, 0)).toEqual({ kind: 'end' })
     expect(streamEnded(server, 1312, 1440, MAX_REOPENS)).toEqual({ kind: 'end' })
     expect(streamEnded({ kind: 'direct' }, 30, 1440, 0)).toEqual({ kind: 'end' })
+  })
+})
+
+// A fragmented-MP4 stream cut in the middle of a fragment is a decode error to the browser,
+// not 'ended' (Chrome: at the end of what came; Firefox: as soon as its demuxer reaches the
+// cut). The file's own fault comes back at the same place when reopened; a cut does not.
+describe('decodeErrorIsCut', () => {
+  const server: Mode = { kind: 'server', audio: 1, offset: 78 }
+  it('takes a server stream that played for a cut', () => {
+    expect(decodeErrorIsCut(server, 8.78, 86.78, null)).toBe(true)
+    expect(decodeErrorIsCut(server, 0.09, 78.09, null)).toBe(true) // Firefox: 7 s buffered past it
+  })
+  it('not again where the last one stopped a stream: the same packet failed again', () => {
+    expect(decodeErrorIsCut(server, 8.78, 86.78, 86.78)).toBe(false)
+    expect(decodeErrorIsCut(server, 8.78, 86.78, 86.78 - CUT_SLACK_SEC + 0.1)).toBe(false)
+    expect(decodeErrorIsCut(server, 8.78, 86.78, 86.78 + CUT_SLACK_SEC - 0.1)).toBe(false)
+    expect(decodeErrorIsCut(server, 8.78, 86.78, 76)).toBe(true) // the last cut, further back
+  })
+  it('not for a stream that played nothing, or the file itself', () => {
+    expect(decodeErrorIsCut(server, 0, 78, null)).toBe(false)
+    expect(decodeErrorIsCut({ kind: 'direct' }, 8.78, 8.78, null)).toBe(false)
   })
 })
 

@@ -720,6 +720,9 @@ describe('Player', () => {
     // A file whose sound is remuxed (AC-3, DTS) and whose picture the browser then gives up
     // on stopped with "The video could not be decoded": only the file played as it is
     // went on as a conversion. The server's conversion carries on past what Chrome refuses.
+    // A decode error in a stream the server makes may also be the stream cut (see
+    // decodeErrorIsCut): it is reopened there first, and failing again at the same place,
+    // it is the file's.
     it('a remux the browser cannot decode goes on as a conversion from where it was, once', async () => {
       await mount(item('a', 'ac3'))
       expect(video().src).toBe('/v1/sources/src-a/remux?start=0&audio=1')
@@ -727,9 +730,17 @@ describe('Player', () => {
       Object.defineProperty(video(), 'error', { value: { code: 3 }, configurable: true })
       fire('error')
       await flush()
+      expect(video().src).toBe('/v1/sources/src-a/remux?start=30&audio=1')
+      st(video()).t = 0
+      fire('loadstart')
+      playTo(0.5)
+      fire('error')
+      await flush()
       expect(video().src).toBe('/v1/sources/src-a/transcode?h=1080')
-      expect(subs.setOffset.mock.calls.at(-1)?.[0]).toBe(30)
+      expect(subs.setOffset.mock.calls.at(-1)?.[0]).toBe(30.5)
       expect(host.textContent).not.toContain('could not be decoded')
+      st(video()).t = 0
+      fire('loadstart')
       fire('error')
       await flush()
       expect(video().src).toBe('/v1/sources/src-a/transcode?h=1080')
@@ -779,6 +790,107 @@ describe('Player', () => {
       prefs.set({ quality: 720 })
       await mount(mkv('a', 'aac'))
       expect(video().src).toBe('/v1/sources/src-a/transcode?h=720&container=mp4')
+    })
+    // A fragmented-MP4 stream cut part-way (its ffmpeg killed, the link dropped) ends in the
+    // middle of a fragment, and the browser does not take that for the end: a decode error
+    // (code 3) instead. Chrome hands the cut last packet to a decoder, which fails on it with
+    // the playhead just short of the end of what came; Firefox's demuxer says the sample runs
+    // "beyond end of resource" when it reaches it. It was taken for the browser failing on
+    // the file's picture and went on as a conversion, which the cuts never reached (in CI it
+    // played to the end and the film was marked watched); a conversion cut so stopped with
+    // "The video could not be decoded". Found by CI's Chrome, sent MP4 by mistake.
+    describe('a stream cut in the middle of a fragment', () => {
+      const decodeError = () => {
+        Object.defineProperty(video(), 'error', { value: { code: 3 }, configurable: true })
+        fire('error')
+      }
+      /** The stream plays [secs] more, everything that came, and fails on its cut last picture. */
+      const cutMidFragment = async (secs: number) => {
+        playTo(st(video()).t + secs)
+        bufferedTo = st(video()).t + 0.2
+        decodeError()
+        await flush()
+      }
+      const newStream = () => {
+        st(video()).t = 0
+        bufferedTo = 0
+        fire('loadstart')
+      }
+      it('is reopened where it got to, not converted', async () => {
+        await mount(mkv('a', 'ac3'))
+        expect(video().src).toBe('/v1/sources/src-a/remux?start=0&audio=1&container=mp4')
+        await cutMidFragment(20)
+        expect(video().src).toBe('/v1/sources/src-a/remux?start=20&audio=1&container=mp4')
+        expect(host.textContent).not.toContain('could not be decoded')
+      })
+      it('cut so again and again, says the connection keeps dropping, saved where it got to, never watched', async () => {
+        let ends = 0
+        onEnded = () => ends++
+        await mount(mkv('a', 'ac3'))
+        for (let i = 0; i < 4; i++) {
+          await cutMidFragment(5)
+          if (i === 3) break // the fourth cut in a row: given up, no new stream
+          expect(video().src).toBe(`/v1/sources/src-a/remux?start=${5 * (i + 1)}&audio=1&container=mp4`)
+          newStream()
+        }
+        expect(host.textContent).toContain('keeps dropping')
+        expect(video().src).toContain('/remux?')
+        expect(lastReport()?.ms).toBe(20000)
+        expect(reports().every((r) => r.ms < DURATION * 1000)).toBe(true)
+        expect(ends).toBe(0)
+      })
+      it('a conversion cut so is reopened too, not "could not be decoded"', async () => {
+        prefs.set({ quality: 720 })
+        await mount(mkv('a', 'ac3'))
+        expect(video().src).toBe('/v1/sources/src-a/transcode?h=720&container=mp4')
+        await cutMidFragment(20)
+        expect(play.mock.calls.length).toBe(2) // a new stream, playing
+        expect(host.textContent).not.toContain('could not be decoded')
+      })
+      it('the decoder failing again where it failed is the picture: a conversion from there', async () => {
+        await mount(mkv('a', 'ac3'))
+        await cutMidFragment(30)
+        expect(video().src).toBe('/v1/sources/src-a/remux?start=30&audio=1&container=mp4')
+        newStream()
+        await cutMidFragment(0.25) // the same picture, reached again
+        expect(video().src).toBe('/v1/sources/src-a/transcode?h=1080&container=mp4')
+        expect(subs.setOffset.mock.calls.at(-1)?.[0]).toBeCloseTo(30.25)
+        expect(host.textContent).not.toContain('keeps dropping')
+      })
+      // Firefox's demuxer says so as soon as it reaches the cut, with the rest of what came
+      // still to play (measured: 0.09 s played, 7 s buffered).
+      it('is reopened however far ahead of the playhead the cut came', async () => {
+        await mount(mkv('a', 'ac3'))
+        playTo(10)
+        bufferedTo = 40
+        decodeError()
+        await flush()
+        expect(video().src).toBe('/v1/sources/src-a/remux?start=10&audio=1&container=mp4')
+      })
+      it('one that stopped before it played anything is the picture', async () => {
+        await mount(mkv('a', 'ac3'))
+        bufferedTo = 0.5
+        decodeError()
+        await flush()
+        expect(video().src).toBe('/v1/sources/src-a/transcode?h=1080&container=mp4')
+      })
+      // Cut at the end of a fragment instead, the stream is whole as far as it goes: the
+      // element ends there, with no jump (a fragmented MP4 names no length, so the element's
+      // duration is what came). A cut like the ones Matroska's jump to the header shows.
+      it('one that ends cleanly short of the end (no jump) is reopened, not the end', async () => {
+        let ends = 0
+        onEnded = () => ends++
+        await mount(mkv('a', 'ac3'))
+        playTo(20)
+        st(video()).paused = true
+        fire('pause')
+        st(video()).ended = true
+        fire('ended')
+        await flush()
+        expect(video().src).toBe('/v1/sources/src-a/remux?start=20&audio=1&container=mp4')
+        expect(ends).toBe(0)
+        expect(reports().every((r) => r.ms < DURATION * 1000)).toBe(true)
+      })
     })
     it('in Chromium a Matroska file plays as it is, and remuxes stay Matroska', async () => {
       vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(CHROMIUM)

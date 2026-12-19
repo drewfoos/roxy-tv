@@ -7,7 +7,7 @@ import { pictureShape } from './shape'
 import { SUBTITLES_OFF, type Item, type MediaSegment, type MediaStream, type TrickplayManifest } from '../api/types'
 import { IconFullscreen, IconPause, IconPlay, IconSettings, IconSkipNext, IconSubtitles, IconVolume, IconVolumeOff, IconForward10, IconReplay10 } from '../components/Icons'
 import { fmt } from './format'
-import { chooseStream, classHeight, isMatroska, MOVED_SEC, offeredQualities, playedQuality, prefersMp4, QUALITY_KBPS, ReopenBudget, resumeFrom, startQuality, StreamClock, streamEnded, type Mode } from './stream'
+import { chooseStream, classHeight, decodeErrorIsCut, isMatroska, MOVED_SEC, offeredQualities, playedQuality, prefersMp4, QUALITY_KBPS, ReopenBudget, resumeFrom, startQuality, StreamClock, streamEnded, type Mode } from './stream'
 import { canPlayVideo } from './canPlay'
 import { SettingsPanel, SpeedPanel, TracksPanel, type Quality } from './PlayerPanels'
 import { SeekBar } from './SeekBar'
@@ -156,8 +156,14 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
   const tokenRef = useRef<string>('')
   const modeRef = useRef<Mode>({ kind: 'direct' })
   const reopens = useRef(new ReopenBudget()) // stream reopenings in a row (see ReopenBudget)
+  // Where the last decode error taken for a cut stopped a stream (absolute seconds; see
+  // decodeErrorIsCut): one again at the same place is the file's picture, not a cut.
+  const lastDecodeCut = useRef<number | null>(null)
   // The player stays mounted from one episode to the next: each title starts afresh.
-  useEffect(() => reopens.current.reset(), [source?.id])
+  useEffect(() => {
+    reopens.current.reset()
+    lastDecodeCut.current = null
+  }, [source?.id])
   // How far the element really played (its own clock), and its last reading: a server
   // stream that runs out makes Chrome move the playhead to the header's duration (with
   // buffered stretched to match), so only the readings before that jump say where the
@@ -784,9 +790,22 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
         if (text) setError(text)
       })
     }
+    // A decode error that is a stream cut in the middle of a fragment (decodeErrorIsCut):
+    // reopened where it got to and counted like any other cut. Its place is where the stream
+    // got to, or where it was meant to start when it had not got there yet (a remux starts
+    // at the keyframe before: the same packet failing again is then still the same place).
+    const cutMidFragment = (): boolean => {
+      const m = modeRef.current
+      if (m.kind !== 'server') return false
+      const place = Math.max(m.offset + clock.current.playedTo, askedStart.current)
+      if (!decodeErrorIsCut(m, clock.current.playedTo, place, lastDecodeCut.current)) return false
+      lastDecodeCut.current = place
+      return reconnect() !== 'end'
+    }
     const onError = () => {
       const code = v.error?.code
       if (code === 2 && reconnect() !== 'end') return
+      if (code === 3 && cutMidFragment()) return
       if (code === 3 && convertInstead()) return
       if (code === 2 && modeRef.current.kind === 'direct') {
         // The file itself, cut off (the server went away, or the link's token ran out at a
