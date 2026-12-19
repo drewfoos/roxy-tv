@@ -128,9 +128,23 @@ episode watched.
 
 MediaSource: `{id, itemId, name?, container?, size, durationMs, bitrate?, versionLabel?,
 isPrimary, parts[], streams[], attachments[]}`. Streams carry `type` (`video|audio|subtitle`),
-`codec`, `profile?`, `bitDepth?`, `width?`, `height?`, `fps?`, `rangeType?`
+`codec`, `profile?`, `bitDepth?`, `width?`, `height?`, `fps?`, `displayRate?`, `variableRate?`, `rangeType?`
 (`SDR|HDR10|HDR10+|HLG|DV`), `language?`, `detectedLanguage?`, `title?`, `isDefault`, `isForced`, `isExternal`,
 `isTextFormat`. Attachments carry `index`, `filename`, `mime?`.
+
+**A video's display rate.** `fps` is the rate the file declares (its average): a Matroska
+file whose frame duration was written in whole milliseconds declares 23.81 for 23.976
+(29.97 as 30.303, 59.94 as 58.824). `displayRate` is the rate a display should be set to,
+worked out by the server when it read the file: a standard rate (23.976 =
+24000/1001, 24, 25, 29.97, 30, 47.952, 48, 50, 59.94, 60, 100, 119.88, 120) when the
+file's statistics (Matroska `NUMBER_OF_FRAMES` over `DURATION`), its declared rate or the
+times of its first 20 seconds of frames say so; else the rate its frames come at (a file
+truly 42 ms a frame is 23.81). `variableRate: true` says the frames come at no one rate
+(a file of 23.976 and 29.97 parts cut together, or one whose average over its whole
+length is another rate than its start's): ask for no display mode. Neither is there for a
+file read before the server worked them out (it reads every file again by itself after
+an upgrade, in the background), nor for a stream that declares no rate: a player falls
+back on its own reading then.
 
 `detectedLanguage` (ISO 639-2/B) is sniffed from the text of subtitle tracks at ingest.
 Clients should trust it over `language`: release groups mislabel tracks (two "Dialogue"

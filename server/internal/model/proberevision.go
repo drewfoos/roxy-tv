@@ -9,4 +9,5 @@ package model
 //
 //	1: the picture as it is shown (display_width/height), Dolby Vision with nothing under
 //	   it (dv_only), a video's field order (migrations 0065, 0066).
-const ProbeRevision = 1
+//	2: a video's display rate (display_fps, variable_rate; migration 0071).
+const ProbeRevision = 2
