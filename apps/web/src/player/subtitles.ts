@@ -65,6 +65,8 @@ export interface SubtitleRenderer {
   setTrack(sourceId: string, stream: MediaStream | null): Promise<void>
   /** The stream's clock starts this many seconds into the file (a remux started mid-file). */
   setOffset(seconds: number): void
+  /** The viewer's delay: lines come this many seconds later (earlier when below 0), on any stream. */
+  setDelay(seconds: number): void
   destroy(): void
 }
 
@@ -99,6 +101,10 @@ export function createSubtitleRenderer(video: HTMLVideoElement, onFontsFailed?: 
   const loadedFonts = new Set<string>()
   let gen = 0
   let offset = 0
+  let delay = 0
+  // libass is asked for the line at the stream's time plus where it starts in the file, less
+  // the viewer's delay.
+  const clock = () => offset - delay
   // The server's fonts by script: each asked for once, by the first track that needs it
   // (none: null). handed: the families in the renderer's fonts (a server from before the
   // fonts by script answers each with the same one, handed once).
@@ -146,14 +152,21 @@ export function createSubtitleRenderer(video: HTMLVideoElement, onFontsFailed?: 
       defaultFont: family,
       queryFonts: false,
       prescaleFactor: 1,
-      timeOffset: offset,
+      timeOffset: clock(),
     })
   }
 
   return {
     setOffset(seconds) {
       offset = seconds
-      if (instance) instance.timeOffset = seconds
+      if (instance) instance.timeOffset = clock()
+    },
+    setDelay(seconds) {
+      delay = seconds
+      if (!instance) return
+      instance.timeOffset = clock()
+      // Drawn again at once: while paused no new frame would ask for it.
+      void instance.resize(true).catch(() => undefined)
     },
     async setTrack(sourceId, stream) {
       const my = ++gen

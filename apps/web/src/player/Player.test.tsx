@@ -25,6 +25,7 @@ vi.mock('../api/client', () => ({ api, ApiError: class extends Error {} }))
 const subs = vi.hoisted(() => ({
   setTrack: vi.fn(async (_source: string, _stream: unknown) => undefined),
   setOffset: vi.fn((_s: number) => undefined),
+  setDelay: vi.fn((_s: number) => undefined),
   destroy: vi.fn(),
 }))
 vi.mock('./subtitles', () => ({ createSubtitleRenderer: () => subs }))
@@ -816,6 +817,70 @@ describe('Player', () => {
       await flush()
       expect(host.textContent).toContain('no longer on the server')
       expect(host.textContent).not.toContain(WAITING_FOR_SERVER)
+    })
+  })
+
+  // A sidecar made for another cut runs a constant second or two off, and the player had no
+  // way to move it. The delay is kept in this browser for the title and the track.
+  describe('the subtitles\' timing', () => {
+    const twoTracks = (id: string): Item => {
+      const it = item(id, 'aac')
+      it.mediaSources![0].streams = [
+        { index: 0, type: 'video', codec: 'h264', height: 1080 },
+        { index: 1, type: 'audio', codec: 'aac', language: 'jpn' },
+        { index: 2, type: 'subtitle', codec: 'ass', language: 'eng', isTextFormat: true },
+        { index: 19, type: 'subtitle', codec: 'subrip', language: 'eng', title: 'Sidecar', isExternal: true, isTextFormat: true },
+      ] as MediaStream[]
+      return it
+    }
+    const key = (k: string) => act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })) })
+    const click = (el: Element | null | undefined) => act(() => { (el as HTMLElement).click() })
+    const delay = () => subs.setDelay.mock.calls.at(-1)?.[0]
+    it('moves the renderer\'s clock, is kept for the title, and starts at none on another track', async () => {
+      await mount(twoTracks('a'))
+      expect(delay()).toBe(0)
+      key('x')
+      key('x')
+      key('x')
+      expect(delay()).toBe(0.3)
+      expect(host.textContent).toContain('Subtitle timing +0.3 s')
+      click(host.querySelector('[aria-label="Audio and subtitles"]'))
+      click(host.querySelector('[aria-label="Subtitles earlier"]'))
+      expect(delay()).toBe(0.2)
+      expect(host.querySelector('.panel__delay-value')?.textContent).toBe('+0.2 s')
+      // Opened again: the same delay on the same track.
+      act(() => root.unmount())
+      host.remove()
+      subs.setDelay.mockClear()
+      await mount(twoTracks('a'))
+      expect(delay()).toBe(0.2)
+      // Another title starts at none.
+      await act(async () => setShown(twoTracks('b')))
+      await flush()
+      expect(delay()).toBe(0)
+      await act(async () => setShown(twoTracks('a')))
+      await flush()
+      expect(delay()).toBe(0.2)
+      // Another track: none; the delay belonged to the track it was set on.
+      click(host.querySelector('[aria-label="Audio and subtitles"]'))
+      click([...host.querySelectorAll('.panel__row')].find((b) => b.textContent?.includes('Sidecar')))
+      await flush()
+      expect((subs.setTrack.mock.calls.at(-1)?.[1] as MediaStream).index).toBe(19)
+      expect(delay()).toBe(0)
+      // Back to none by the figure.
+      key('z')
+      expect(delay()).toBe(-0.1)
+      click(host.querySelector('[aria-label="Audio and subtitles"]'))
+      click(host.querySelector('.panel__delay-value'))
+      expect(delay()).toBe(0)
+    })
+    it('does nothing with the subtitles off', async () => {
+      prefs.set({ subMode: 'none' })
+      await mount(twoTracks('a'))
+      subs.setDelay.mockClear()
+      key('x')
+      expect(subs.setDelay).not.toHaveBeenCalled()
+      expect(localStorage.getItem('roxy.subtitleDelays')).toBeNull()
     })
   })
 

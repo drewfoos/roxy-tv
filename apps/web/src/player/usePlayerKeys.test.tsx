@@ -24,7 +24,7 @@ function Harness({ a }: { a: PlayerKeyActions }) {
 }
 
 beforeEach(() => {
-  actions = { togglePlay: vi.fn(), seekBy: vi.fn(), volumeBy: vi.fn(), toggleFullscreen: vi.fn(), toggleMute: vi.fn(), toggleSubs: vi.fn(), next: vi.fn(), closeMenu: vi.fn(), poke: vi.fn() }
+  actions = { togglePlay: vi.fn(), seekBy: vi.fn(), volumeBy: vi.fn(), toggleFullscreen: vi.fn(), toggleMute: vi.fn(), toggleSubs: vi.fn(), subDelayBy: vi.fn(), next: vi.fn(), closeMenu: vi.fn(), poke: vi.fn() }
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
@@ -63,6 +63,14 @@ describe('usePlayerKeys', () => {
     expect(actions.poke).toHaveBeenCalledTimes(11) // every handled key shows the controls
   })
 
+  // mpv's keys for the subtitles' timing.
+  it('moves the subtitles earlier with Z and later with X', () => {
+    press('z')
+    press('x')
+    press('Z')
+    expect(actions.subDelayBy.mock.calls).toEqual([[-0.1], [0.1], [0.1]])
+  })
+
   it('stops the page scrolling for keys it uses', () => {
     expect(press(' ').defaultPrevented).toBe(true)
     expect(press('ArrowDown').defaultPrevented).toBe(true)
@@ -81,8 +89,10 @@ describe('usePlayerKeys', () => {
     const field = host.querySelector('input')!
     press('k', {}, field)
     press(' ', {}, field)
-    press('x')
+    press('x', {}, field)
+    press('q')
     expect(actions.togglePlay).not.toHaveBeenCalled()
+    expect(actions.subDelayBy).not.toHaveBeenCalled()
     expect(actions.poke).not.toHaveBeenCalled()
   })
 

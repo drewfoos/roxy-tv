@@ -7,6 +7,8 @@ export interface PlayerKeyActions {
   toggleFullscreen: () => void
   toggleMute: () => void
   toggleSubs: () => void
+  /** Moves the subtitles' timing by this many seconds (later when above 0). */
+  subDelayBy: (seconds: number) => void
   next: (() => void) | null
   closeMenu: () => void
   /** Any handled key: show the controls again. */
@@ -29,8 +31,8 @@ function typesInto(target: HTMLElement | null): boolean {
 
 /**
  * The player's keyboard: space / K play-pause, ← / J and → / L 10 s, ↑ ↓ volume, F
- * fullscreen, M mute, C subtitles, N next episode, Esc closes a menu. Ignored while typing
- * in a field.
+ * fullscreen, M mute, C subtitles, Z / X subtitles a tenth of a second earlier / later,
+ * N next episode, Esc closes a menu. Ignored while typing in a field.
  */
 export function usePlayerKeys(actions: PlayerKeyActions) {
   // Read through a ref, so the listener is added once and always calls the latest actions.
@@ -75,6 +77,14 @@ export function usePlayerKeys(actions: PlayerKeyActions) {
           break
         case 'c':
           a.toggleSubs()
+          break
+        // mpv's keys: z earlier, x (or Z) later, a tenth of a second a press.
+        case 'z':
+          a.subDelayBy(-0.1)
+          break
+        case 'x':
+        case 'Z':
+          a.subDelayBy(0.1)
           break
         case 'n':
           a.next?.()
