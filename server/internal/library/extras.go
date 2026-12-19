@@ -209,7 +209,11 @@ func versionLabel(path string, streams []model.MediaStream) string {
 	stem := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	folder := filepath.Base(filepath.Dir(path))
 	if len(stem) > len(folder) && strings.EqualFold(stem[:len(folder)], folder) {
-		if l := strings.Trim(stem[len(folder):], " -._[]()"); l != "" {
+		rest := stem[len(folder):]
+		if reEdition.MatchString(rest) {
+			rest = strings.Join(strings.Fields(reEdition.ReplaceAllString(rest, " $1 ")), " ")
+		}
+		if l := strings.Trim(rest, " -._[]()"); l != "" {
 			return l
 		}
 	}
@@ -221,6 +225,11 @@ func versionLabel(path string, streams []model.MediaStream) string {
 	}
 	return resolutionClass(w, h)
 }
+
+// reEdition is the edition a file name gives in Plex's form, "{edition-Director's Cut}"
+// (Kodi 22 reads it as the version's name): its name alone. The label was the braces and
+// all.
+var reEdition = regexp.MustCompile(`(?i)\{edition-([^{}]*)\}`)
 
 // resolutionClass is the usual name of a picture size, from its width so widescreen films
 // (1920x802) still read as "1080p", as Jellyfin labels them; "" when unknown.
