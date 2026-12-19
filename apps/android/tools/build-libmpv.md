@@ -21,6 +21,7 @@ of FFmpeg's options:
 | FreeType   | 2.14.3   | **2.15.0**  | fonts come inside the files (Matroska attachments) and FreeType reads them in the app: 2.14.3 has an out-of-bounds read in variable fonts (CVE-2026-50811), a heap overflow from a crafted colour font (CVE-2026-49919) and a CID loader denial of service fixed in 2.15.0 (CVE-2026-95512) |
 | FFmpeg, option | every muxer off | **`--enable-muxer=spdif`** | mpv wraps AC3 and DTS for a soundbar ("passthrough", `audio-spdif`) with FFmpeg's S/PDIF muxer. Without the muxer mpv's passthrough decoder fails on its first packet and says nothing: no sound output is opened, and the file's start never ends (a spinner for good). So it was in every library up to p4, and in `dev.jdtech.mpv:libmpv:1.0.0` itself. |
 | FFmpeg, option | every encoder off | **`--enable-encoder=ac3`** | For surround in a format a soundbar on HDMI ARC does not take (E-AC3, AAC, Opus, FLAC, TrueHD): decoded, it arrives there as stereo, because ARC carries PCM with two channels. mpv's `lavcac3enc` filter encodes it once to Dolby Digital (640 kbit/s) with this encoder and wraps it as a passthrough stream, which goes out like a track's own AC-3 (mpv/0002). The app puts the filter into the chain only for such a track (`SoundWay`): what the soundbar takes goes untouched, stereo is decoded and never encoded, and an output that takes PCM surround gets the decoded sound. |
+| FFmpeg, option | every filter off | **`--enable-filter=alimiter,aresample`** | A track of more than six channels folded to 5.1 (for the Dolby Digital encoder, or an output that takes six channels unmixed) went over full scale: mpv sums the back and side channels, +3.6 dBFS from a -1 dBFS tone in phase on both, which the encoder and the output clip (Kodi audit, audio 9). The app holds the fold under -1 dBFS with FFmpeg's limiter, the server's downmix numbers (`Sound.foldFilter`: `format=channels=5.1,lavfi=[alimiter=limit=0.891251:level=false:latency=true]`); libavfilter puts its resampler before the limiter by itself (the limiter takes doubles only), and mpv's own buffer source and sink are always built. Without the two filters the chain does not open and the track has no sound, so the app uses it only under `Libmpv.HAS_LIMITER`, which `LibmpvFeaturesTest` holds to what the AAR's `libavfilter.so` has. |
 
 ## Patches
 `tools/libmpv-patches/<dep>/*.patch` are applied to the dependency's sources by the build's own
@@ -122,12 +123,13 @@ git apply <<'PATCH'
  v_mpv=0.41.0
 --- a/buildscripts/scripts/ffmpeg.sh
 +++ b/buildscripts/scripts/ffmpeg.sh
-@@ -31,6 +31,8 @@ cpuflags=
+@@ -31,6 +31,9 @@ cpuflags=
  	--disable-static --enable-shared --enable-{gpl,version3} \
  	--disable-{stripping,doc,programs} \
  	--disable-{muxers,encoders,devices,filters} \
 +	--enable-muxer=spdif \
 +	--enable-encoder=ac3 \
++	--enable-filter=alimiter,aresample \
  	--disable-v4l2-m2m
  
  make -j$cores
