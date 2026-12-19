@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { assText, isAss, parsePlain, plainToAss } from './plainSubs'
+import { assText, isAss, parsePlain, plainToAss, wrapLine } from './plainSubs'
 
 const SRT = `1
 00:26:15,115 --> 00:26:18,243
@@ -131,6 +131,60 @@ kept
 `
     expect(parsePlain(odd).map((c) => c.lines)).toEqual([['kept'], ['<font></font>']])
     expect(events(plainToAss(odd))).toEqual(['Dialogue: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,,kept'])
+  })
+
+  // The browser's libass has no line-breaking library: it breaks a line only at a space,
+  // so a long Chinese, Japanese or Thai line (no spaces between words) ran off both edges
+  // of the picture as one line, where mpv (the app) wraps it. The script carries the breaks.
+  describe('long lines with no spaces between words', () => {
+    const text = (script: string) => events(script).map((l) => l.split(',,0,0,0,,')[1])
+    const ROOM = 1920 - 200 // the script's width less the margins, at 1920 wide
+    const visible = (s: string) => s.replace(/\{\\[^}]*\}/g, '')
+    it('breaks a long Japanese line into balanced lines that fit, and never before a closing mark', () => {
+      const line = '今日はとても良い天気ですね、一緒に公園へ散歩に行きませんか。それとも家で映画を見ますか。'
+      const [got] = text(plainToAss(`1\n00:00:01,000 --> 00:00:04,000\n${line}\n`))
+      const parts = got.split('\\N')
+      expect(parts.length).toBe(2)
+      expect(parts.join('')).toBe(line)
+      for (const p of parts) expect([...p].length * 52 * 0.8).toBeLessThanOrEqual(ROOM)
+      expect(Math.abs([...parts[0]].length - [...parts[1]].length)).toBeLessThanOrEqual(8)
+      for (const p of parts.slice(1)) expect(p).not.toMatch(/^[、。」』）！？]|^\p{Script=Hiragana}/u)
+      // A particle stays with its word: "散歩に", "ですか".
+      expect(wrapLine('「あなたは本当にそれでいいと思っているのですか？私はそうは思いません。絶対に違います」', ROOM, 52).split('\\N').slice(1).every((p) => !/^\p{Script=Hiragana}/u.test(p))).toBe(true)
+    })
+    it('breaks a Thai line only between words', () => {
+      const line = 'ฉันไม่รู้ว่าเขาจะมาหรือไม่แต่ฉันจะรอเขาที่นี่จนกว่าเขาจะมาถึงบ้านหลังนี้ในตอนเย็นของวันพรุ่งนี้แน่นอนที่สุดเลยนะครับ'
+      const parts = wrapLine(line, ROOM, 52).split('\\N')
+      expect(parts.length).toBeGreaterThan(1)
+      expect(parts.join('')).toBe(line)
+      const words = new Set<number>()
+      let at = 0
+      for (const w of new Intl.Segmenter('th', { granularity: 'word' }).segment(line)) words.add((at += w.segment.length))
+      let cut = 0
+      for (const p of parts.slice(0, -1)) expect(words.has((cut += p.length))).toBe(true)
+    })
+    it('leaves a line that fits, and a line with spaces libass can break, as they are', () => {
+      expect(wrapLine('こんにちは、世界', ROOM, 52)).toBe('こんにちは、世界')
+      const english = 'The contract is that once I get my hands on the heart, the devil is mine and I will never let it go again'
+      expect(wrapLine(english, ROOM, 52)).toBe(english)
+      expect(text(plainToAss(`1\n00:00:01,000 --> 00:00:04,000\n${english}\n`))[0]).toBe(english)
+    })
+    it('keeps tags and the cue\'s own lines, and breaks at a space where there is one', () => {
+      const line = '{\\i1}東京タワーへ行こう{\\i0} and then we will see what happens 今日はとても良い天気ですね、一緒に公園へ散歩に行きませんか'
+      const got = wrapLine(line, ROOM, 52)
+      expect(got).toContain('\\N')
+      expect(visible(got).replace(/\\N| /g, '')).toBe(visible(line).replace(/ /g, ''))
+      expect(got).toContain('{\\i1}東京')
+      for (const p of got.split('\\N')) expect(p).not.toMatch(/^ | $/)
+      const two = text(plainToAss(`1\n00:00:01,000 --> 00:00:04,000\n短い行\n今日はとても良い天気ですね、一緒に公園へ散歩に行きませんか。それとも家で映画を見ますか。\n`))[0]
+      expect(two.startsWith('短い行\\N')).toBe(true)
+      expect(two.split('\\N').length).toBe(3)
+    })
+    it('measures the room of a narrower script (a 4:3 picture is 1440 wide)', () => {
+      const line = 'ねえ、今日はとても良い天気ですね、一緒に公園へ散歩に行きませんか'
+      expect(text(plainToAss(`1\n00:00:01,000 --> 00:00:04,000\n${line}\n`))[0]).toBe(line)
+      expect(text(plainToAss(`1\n00:00:01,000 --> 00:00:04,000\n${line}\n`, { width: 1440, height: 1080 }))[0]).toContain('\\N')
+    })
   })
 
   // ffmpeg (the app's reader, and the server's when it converts) reads a seconds field of

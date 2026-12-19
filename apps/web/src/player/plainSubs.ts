@@ -146,6 +146,135 @@ function atTop(settings: string): boolean {
   return line[2] === '%' ? n < 40 : n >= 0 && n < 5
 }
 
+// ---- line breaks where libass in the browser makes none ----
+// jassub's libass is built without a line-breaking library: it breaks a line only at a
+// space. Chinese, Japanese and Thai put none between words, so a long line ran off both
+// edges as one line (mpv, in the app, breaks it by Unicode's rules). The script carries
+// the breaks instead: \N where the line is estimated to run past the room it has.
+
+/** Scripts written without spaces between words. Korean has spaces, which libass breaks at. */
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u
+/** Full-width letters and marks: as wide as the font's em. */
+const FULL_WIDTH = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff01-\uff60\uffe0-\uffe6]/u
+/** Never the first of a line (Japanese and Chinese typesetting: closing marks, small kana, the long vowel). */
+const NO_START = /^[、。，．・：；？！ー」』）］｝〕〉》】〙〗’”…‥々ゝゞヽヾぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶ,.!?:;)\]}%]/u
+/** Never the last of a line: opening marks. */
+const NO_END = /[「『（［｛〔〈《【〘〖‘“(\[{]$/u
+
+/**
+ * How wide a letter is, as a share of the font size: full width 0.8 (the server's
+ * fallback font draws them 0.76 of the size: one em, by libass's sizing), Thai 0.5,
+ * a mark over a letter nothing, other letters 0.55 (Liberation Sans is near 0.45 on
+ * average): a little over, so a line broken here is never broken again by libass.
+ */
+function letterWidth(c: string): number {
+  if (c === ' ') return 0.25
+  if (/\p{M}/u.test(c)) return 0
+  if (FULL_WIDTH.test(c)) return 0.8
+  if (/\p{Script=Thai}/u.test(c)) return 0.5
+  return 0.55
+}
+
+/** The words of a run of text (Unicode's word boundaries, with a dictionary for Thai and Japanese); without Intl.Segmenter, every unspaced letter is one. */
+function wordsOf(run: string): string[] {
+  if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) return [...new Intl.Segmenter(undefined, { granularity: 'word' }).segment(run)].map((x) => x.segment)
+  const out: string[] = []
+  for (const c of run) {
+    if (out.length && (/\p{M}/u.test(c) || (!UNSPACED.test(c) && !UNSPACED.test(out[out.length - 1].slice(-1))))) out[out.length - 1] += c
+    else out.push(c)
+  }
+  return out
+}
+
+const visibleText = (s: string) => s.replace(/\{\\[^}]*\}/g, '')
+
+/**
+ * One line of an event (no \N in it) with \N put in where it would run past [room]
+ * script pixels at font [size]: only a line with Chinese, Japanese or Thai letters (any
+ * other has spaces, which libass breaks at). Lines come out even, broken between words, at
+ * a space where there is one, never before a closing mark, kana alone (a particle) or after
+ * an opening one. Tags ({\i1}) and escapes stay whole.
+ */
+export function wrapLine(line: string, room: number, size: number): string {
+  if (!UNSPACED.test(line)) return line
+  // Pieces that are never split: a tag goes with what follows it.
+  type Piece = { text: string; width: number; space: boolean }
+  const pieces: Piece[] = []
+  let tags = ''
+  const add = (text: string, space = false) => {
+    pieces.push({ text: tags + text, width: [...text].reduce((w, c) => w + letterWidth(c), 0) * size, space })
+    tags = ''
+  }
+  for (let i = 0; i < line.length; ) {
+    if (line[i] === '{') {
+      const end = line.indexOf('}', i)
+      if (end > i) {
+        tags += line.slice(i, end + 1)
+        i = end + 1
+        continue
+      }
+    }
+    if (line[i] === ' ') {
+      add(' ', true)
+      i++
+      continue
+    }
+    // A run up to the next space or tag; an escape (\h, \{) stays inside its word.
+    let j = i
+    while (j < line.length && line[j] !== ' ' && line[j] !== '{') j += line[j] === '\\' ? 2 : 1
+    for (const w of wordsOf(line.slice(i, j))) add(w)
+    i = j
+  }
+  if (tags) {
+    if (pieces.length) pieces[pieces.length - 1].text += tags
+    else return line
+  }
+  // Where a line may end: after a space, or between two words where one side is unspaced.
+  const mayBreakBefore = (k: number): boolean => {
+    const a = pieces[k - 1]
+    const b = pieces[k]
+    if (b.space) return false
+    if (a.space) return true
+    const left = visibleText(a.text)
+    const right = visibleText(b.text)
+    if (!left || !right) return false
+    if (!UNSPACED.test(left.slice(-1)) && !UNSPACED.test(right[0])) return false
+    // Kana alone (a particle, an inflection's ending) stays with the word before it:
+    // "散歩に" and "ですか" are not broken.
+    if (/^\p{Script=Hiragana}+$/u.test(right)) return false
+    return !NO_START.test(right) && !NO_END.test(left)
+  }
+  // Pieces between two places a line may end are one chunk.
+  const chunks: Piece[] = []
+  pieces.forEach((p, k) => {
+    if (k === 0 || mayBreakBefore(k)) chunks.push({ ...p })
+    else {
+      const c = chunks[chunks.length - 1]
+      c.text += p.text
+      c.width += p.width
+    }
+  })
+  const total = chunks.reduce((w, c) => w + c.width, 0)
+  if (total <= room) return line
+  // As many lines as it takes, each as near the same width as the breaks allow.
+  const target = total / Math.ceil(total / room)
+  const lines: string[] = []
+  let cur = ''
+  let width = 0
+  for (const c of chunks) {
+    const after = width + c.width
+    if (cur && (after > room || (after > target && after - target > target - width))) {
+      lines.push(cur)
+      cur = ''
+      width = 0
+    }
+    cur += c.text
+    width += c.width
+  }
+  lines.push(cur)
+  return lines.map((l) => l.replace(/^ +| +$/g, '')).join('\\N')
+}
+
 /**
  * The script is the picture as it lies in a 1920 x 1080 frame (a 16:9 window): a film
  * wider than that is 1920 wide, a narrower picture 1080 high. So a line is the same height
@@ -155,6 +284,9 @@ function atTop(settings: string): boolean {
  */
 const FRAME_WIDTH = 1920
 const FRAME_HEIGHT = 1080
+/** The plain style's font size and side margins, in script pixels. */
+const FONT_SIZE = 52
+const SIDE_MARGIN = 100
 
 /** The script's size for a picture of [shape] (any units): its proportions, inside the frame. */
 export function scriptSize(shape?: { width: number; height: number } | null): { width: number; height: number } {
@@ -176,9 +308,12 @@ export function scriptSize(shape?: { width: number; height: number } | null): { 
 export function plainToAss(text: string, shape?: { width: number; height: number } | null): string {
   const { width: wide, height: tall } = scriptSize(shape)
   const margin = Math.max(30, Math.round(tall * 0.045))
+  // The width a line has: the script's, less the side margins and the outline.
+  const room = wide - 2 * SIDE_MARGIN - 8
   const events = parsePlain(text)
     .map((c) => ({ c, text: assText(c.lines) }))
     .filter((e) => e.text !== '')
+    .map((e) => ({ ...e, text: e.text.split('\\N').map((l) => wrapLine(l, room, FONT_SIZE)).join('\\N') }))
     .map((e) => `Dialogue: 0,${assTime(e.c.startMs)},${assTime(e.c.endMs)},Default,,0,0,0,,${atTop(e.c.settings) && !/\{\\an?\d/.test(e.text) ? '{\\an8}' : ''}${e.text}`)
   return [
     '[Script Info]',
@@ -190,7 +325,7 @@ export function plainToAss(text: string, shape?: { width: number; height: number
     '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    `Style: Default,Liberation Sans,52,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2.6,0.8,2,100,100,${margin},-1`,
+    `Style: Default,Liberation Sans,${FONT_SIZE},&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2.6,0.8,2,${SIDE_MARGIN},${SIDE_MARGIN},${margin},-1`,
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
