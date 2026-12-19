@@ -393,8 +393,11 @@ func TestPlayersThatStoppedPollingAreForgotten(t *testing.T) {
 	mu.Unlock()
 	h.Wait(ctx, "tv", "u1", "p1", "TV", "x", nil) // still polling
 	tidy, stop := context.WithCancel(context.Background())
-	defer stop()
-	go h.Tidy(tidy, 5*time.Millisecond)
+	tidied := make(chan struct{})
+	go func() { h.Tidy(tidy, 5*time.Millisecond); close(tidied) }()
+	// Stopped and waited for before the test ends: the cleanup above puts nowFn back,
+	// and a Prune still running read it at the same moment (a data race CI caught).
+	defer func() { stop(); <-tidied }()
 	for i := 0; ; i++ {
 		h.mu.Lock()
 		n := len(h.players)
