@@ -335,6 +335,12 @@ class PlayerSession(
     private var stallTicks = 0
     private var stallShown = false
 
+    /** The viewer's timing offsets, kept on this device (see [Offsets]). */
+    private val offsets = OffsetStore.of(context)
+    /** The subtitle offset applied: for which title and track ("<item>\u001f<track>"; null: none showing), and how much. */
+    private var subOffsetFor: String? = null
+    private var subOffsetMs = 0
+
     // D-pad scrubbing: Left/Right move a preview position (trickplay), one seek on release.
     private var scrubTarget: Double? = null
     private var scrubJob: Job? = null
@@ -588,6 +594,10 @@ class PlayerSession(
                 app.scope.launch { app.prefs.saveSettings(app.prefs.settings.value.copy(autoplay = autoplay)) }
                 refreshUi()
             }
+            override fun stepAudioDelay(byMs: Int) { player.stepAudioDelay(byMs); refreshUi() }
+            override fun resetAudioDelay() { player.resetAudioDelay(); refreshUi() }
+            override fun stepSubtitleDelay(byMs: Int) { moveSubtitles(byMs); refreshUi() }
+            override fun resetSubtitleDelay() { moveSubtitles(null); refreshUi() }
             override fun toggleFill() { player.setFill(!player.isFill()); refreshUi() }
             override fun enterPip() { host.enterPip() }
             override fun toggleFullscreen() { host.toggleFullscreen() }
@@ -1326,10 +1336,47 @@ class PlayerSession(
 
     fun dismissNextCard() { countdownJob?.cancel(); nextCard = null; nextCardDismissed = true }
 
+    /**
+     * The subtitle track showing, as its offset is kept (see [Offsets.subtitleKey]): a file
+     * beside the video by the server's number, a track of the file by language and title.
+     * Null with none showing.
+     */
+    private fun subtitleOffsetTrack(): String? {
+        val sid = player.currentTrackId("sub").takeIf { it > 0 } ?: return null
+        val t = player.tracksWithOverrides().firstOrNull { it.type == "sub" && it.id == sid } ?: return null
+        return Offsets.subtitleKey(player.sidecarIndex(sid), t.lang, t.title)
+    }
+
+    /**
+     * mpv's `sub-delay` follows the title and the subtitle track showing: the offset kept for
+     * them, 0 for any other (an offset belongs to the subtitle it was set for, and mpv keeps
+     * the value from file to file). Looked at with the controls, twice a second.
+     */
+    private fun followSubtitleOffset() {
+        if (changingItem) return
+        val id = itemId
+        val track = subtitleOffsetTrack()
+        val at = if (id == null || track == null) null else "$id\u001f$track"
+        if (at == subOffsetFor) return
+        subOffsetFor = at
+        val ms = if (id == null || track == null) 0 else offsets.subtitle(id, track)
+        if (ms != subOffsetMs) { subOffsetMs = ms; player.setSubtitleDelay(ms) }
+    }
+
+    /** The subtitles showing [byMs] later (earlier when negative), or back to 0 (null), kept for this title and track. */
+    private fun moveSubtitles(byMs: Int?) {
+        val id = itemId ?: return
+        val track = subtitleOffsetTrack() ?: return
+        offsets.setSubtitle(id, track, if (byMs == null) 0 else Offsets.stepped(offsets.subtitle(id, track), byMs, Offsets.SUB_MAX_MS))
+        subOffsetFor = null
+        followSubtitleOffset()
+    }
+
     /** Pulls position, tracks and state from mpv into the controls' state. */
     fun refreshUi(forceGlue: Boolean = false) {
         // Callbacks posted by mpv (e.g. the pause from onStop) can land after destroy.
         if (player.destroyed || destroyed) return
+        followSubtitleOffset()
         val tracks = runCatching { player.tracks() }.getOrDefault(emptyList())
         val wasPaused = ui.paused
         val timePos = player.timePosSeconds()
@@ -1372,6 +1419,9 @@ class PlayerSession(
             currentAid = player.currentTrackId("audio"),
             quality = runCatching { player.videoSummary() }.getOrDefault(""),
             fullscreen = host.fullscreen,
+            audioDelayMs = player.audioDelayMs(),
+            audioDelayFor = player.audioDelayFor(),
+            subtitleDelayMs = subOffsetMs,
         )
         // The tracks this item's own file plays on, for a reload of it (mpv's current-tracks
         // are gone once a dropped stream has ended, so they are kept from while it played).

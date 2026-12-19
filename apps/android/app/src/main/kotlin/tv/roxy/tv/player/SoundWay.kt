@@ -24,7 +24,10 @@ enum class SoundWay { Untouched, Core, Decoded, AsDolbyDigital }
  * own frames, not as an IEC 61937 stream. [pcmChannels]: the most channels of PCM that
  * reach the output unmixed (0: no more than stereo is known to), in [pcmFloat] or 16-bit,
  * at the sample rates [pcmRates]. [key]: which output this is, for what is remembered of
- * it; [about]: the same for people (the diagnostics panel).
+ * it; [about]: the same for people (the diagnostics panel). [device]: which output sound
+ * goes to, whatever it takes (also a phone's speaker, headphones, Bluetooth; "" where the
+ * device does not tell), for the viewer's sound offset kept for it (see [Offsets]); it
+ * plays no part in how a track is sent.
  */
 data class SoundOutput(
     val passthrough: List<String> = emptyList(),
@@ -34,6 +37,7 @@ data class SoundOutput(
     val pcmRates: Set<Int> = emptySet(),
     val key: String = "",
     val about: String = "",
+    val device: String = "",
 ) {
     /** Surround the output takes neither as it is nor decoded is encoded to Dolby Digital. */
     val encodeSurround: Boolean get() = pcmChannels < 6 && "ac3" in passthrough

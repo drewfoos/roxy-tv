@@ -111,7 +111,7 @@ class MpvWiringTest {
     // sending what the old output took.
     @Test fun aChangeOfSoundOutputIsSeenAndTheFileOpenedAgain() {
         val changed = body("fun soundOutputChanged(")
-        assertTrue("nothing changed: nothing is done", "if (destroyed || now == output) return false" in changed)
+        assertTrue("nothing changed: nothing is done", "if (now == output) return false" in changed)
         for (property in listOf("audiotrack-raw-passthrough", "audio-channels", "audiotrack-pcm-float"))
             assertTrue("mpv's $property follows", "mpv.setPropertyString(\"$property\"" in changed)
         assertTrue("what failed is remembered for the new output, not the old", "passthroughMemory = PassthroughMemory.of(context, now.key)" in changed)

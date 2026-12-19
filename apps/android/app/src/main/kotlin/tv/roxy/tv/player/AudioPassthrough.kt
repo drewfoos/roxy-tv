@@ -37,6 +37,7 @@ object AudioPassthrough {
      * through. [pcmChannels]: the most channels of PCM that reach it unmixed (0: no more
      * than stereo is known to), as [pcmFloat] or 16-bit, at [pcmRates]. [key]: which output
      * it is, for what is remembered of it. [about]: the same for people, in one line.
+     * [device]: where sound goes, whatever it takes (see [SoundOutput.device]).
      */
     data class Found(
         val soundbar: Boolean,
@@ -47,6 +48,7 @@ object AudioPassthrough {
         val pcmRates: Set<Int> = emptySet(),
         val key: String = "",
         val about: String = "",
+        val device: String = "",
     ) {
         /**
          * Surround in a format the soundbar does not take is encoded to Dolby Digital
@@ -71,7 +73,7 @@ object AudioPassthrough {
          */
         fun output(): SoundOutput = SoundOutput(
             passthrough = formats.map { it.mpv }, raw = raw, pcmChannels = pcmChannels, pcmFloat = pcmFloat, pcmRates = pcmRates,
-            key = if (formats.isEmpty()) "" else key + outputKeyEnd(raw), about = about,
+            key = if (formats.isEmpty()) "" else key + outputKeyEnd(raw), about = about, device = device,
         )
     }
 
@@ -185,7 +187,7 @@ object AudioPassthrough {
         val hdmi = all.filter { it.id in ids }
         if (hdmi.isEmpty()) {
             val names = (to ?: all).joinToString(", ") { nameOf(it) }.ifEmpty { "nothing" }
-            return none.copy(about = "sound goes to $names: no soundbar or receiver in use, everything is decoded here")
+            return none.copy(about = "sound goes to $names: no soundbar or receiver in use, everything is decoded here", device = deviceKey(to.orEmpty()))
         }
         // A device's encoding list is what the soundbar's EDID advertises, and when it gives
         // one it is what the soundbar takes. Only an empty list ("not reported") falls back
@@ -223,6 +225,8 @@ object AudioPassthrough {
         val found = Found(
             soundbar = true, carrier = carrier, formats = formats, pcmChannels = pcm, pcmFloat = float, pcmRates = rates,
             key = hdmi.joinToString(";") { d -> "${d.type}:${d.productName}:${d.encodings.sorted().joinToString(",")}" },
+            // Where the route is not told, the HDMI outputs taken stand for it.
+            device = deviceKey(to ?: hdmi),
             about = about(hdmi.joinToString(", ") { nameOf(it) }, to != null, formats, carrier, listed, pcm, rates, eac3),
         )
         Timber.i("audio passthrough: hdmi=%s advertised=%s iec61937=%s raw=%s eac3=%s pcm=%s listed, %d unmixed at %s -> %s%s%s", hdmi.map { it.type }, advertised, carrier,
@@ -278,9 +282,18 @@ object AudioPassthrough {
         plug.getIntExtra(AudioManager.EXTRA_MAX_CHANNEL_COUNT, -1).takeIf { it >= 0 }
     }.getOrNull()
 
+    /**
+     * Where sound goes, as one word to keep the viewer's sound offset under (see
+     * [SoundOutput.device]): the type and name of each output it is routed to (before
+     * Android 13, which does not tell, the HDMI outputs in use; else none: "").
+     */
+    private fun deviceKey(routed: List<AudioDeviceInfo>): String =
+        routed.joinToString(";") { "${it.type}:${it.productName}" }
+
     /** What to pass through, and how, for a [setting] ("auto" | "off"). */
     fun forSetting(context: Context, setting: String): Found =
-        if (setting == "off") Found(soundbar = false, carrier = false, formats = emptyList(), about = "Soundbar Passthrough is off: everything is decoded here")
+        if (setting == "off") Found(soundbar = false, carrier = false, formats = emptyList(), about = "Soundbar Passthrough is off: everything is decoded here",
+            device = context.getSystemService(AudioManager::class.java)?.let { routed(it) }?.let { deviceKey(it) }.orEmpty())
         else look(context)
 
     /**

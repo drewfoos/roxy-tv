@@ -16,6 +16,14 @@ class BackStepTest {
         }
     }
 
+    // The timing lists open from the Audio and Subtitles lists: Back goes up to those.
+    @Test fun aTimingListGoesBackToItsOwnList() {
+        assertEquals(BackStep.SheetUp, backStep(Sheet.AudioSync, controlsVisible = true))
+        assertEquals(Sheet.Audio, sheetAbove(Sheet.AudioSync))
+        assertEquals(Sheet.Subtitles, sheetAbove(Sheet.SubtitleSync))
+        for (s in listOf(Sheet.Subtitles, Sheet.Audio, Sheet.Quality, Sheet.Speed)) assertEquals(Sheet.Settings, sheetAbove(s))
+    }
+
     @Test fun settingsCloses() {
         assertEquals(BackStep.CloseSheet, backStep(Sheet.Settings, controlsVisible = true))
         assertEquals(BackStep.CloseSheet, backStep(Sheet.Settings, controlsVisible = false))
