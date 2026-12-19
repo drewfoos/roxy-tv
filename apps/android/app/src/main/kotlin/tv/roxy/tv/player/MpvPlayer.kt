@@ -198,6 +198,11 @@ class MpvPlayer(
     /** The codecs passthrough failed on, on this sound output. */
     private var passthroughMemory = PassthroughMemory.of(context, output.key)
 
+    /** The viewer's timing offsets, kept on this device (see [Offsets]). */
+    private val offsets = OffsetStore.of(context)
+    /** The sound's offset in force, ms (mpv's `audio-delay`): for this output and the way the track goes there. */
+    private var audioDelaySet = offsets.audio(Offsets.audioKey(output.device, SoundWay.Decoded))
+
     /**
      * The codecs passed through on this output: its list without any that already failed
      * on it (see [watchPassthrough]). A bench list (`debug.roxy.spdif`) is taken as it is.
@@ -276,6 +281,7 @@ class MpvPlayer(
         if (way != soundWay) {
             soundWay = way
             followVideoSync()
+            followAudioDelay()
             if (way != SoundWay.Decoded) scheduleOutputCheck()
         }
         Timber.i("sound: %s (%s)", Sound.describe(track, way), why)
@@ -340,7 +346,11 @@ class MpvPlayer(
      */
     fun soundOutputChanged(out: SoundOutput): Boolean {
         val now = benched(out)
-        if (destroyed || now == output) return false
+        if (destroyed) return false
+        // Another output that takes the same (headphones for the speaker): its own sound
+        // offset, and nothing to open again.
+        if (now.device != output.device) { output = output.copy(device = now.device); followAudioDelay() }
+        if (now == output) return false
         Timber.i("sound output changed: %s -> %s", output, now)
         soundEvent("the sound output changed: ${now.about}")
         output = now
@@ -350,8 +360,43 @@ class MpvPlayer(
         mpv.setPropertyString("audio-channels", Sound.channelsFor(now))
         mpv.setPropertyString("audiotrack-pcm-float", if (now.pcmChannels >= 6 && !now.pcmFloat) "no" else "yes")
         setSound(soundTrack, "the sound output changed")
+        followAudioDelay()
         return true
     }
+
+    /** mpv's `audio-delay` follows the output and the way the track goes there (see [Offsets.audioKey]). */
+    private fun followAudioDelay() {
+        val ms = offsets.audio(audioKey())
+        if (ms == audioDelaySet) return
+        audioDelaySet = ms
+        mpv.setPropertyDouble("audio-delay", ms / 1000.0)
+        soundEvent("sound offset ${Offsets.label(ms)}")
+    }
+
+    private fun audioKey(): String = Offsets.audioKey(output.device, soundWay)
+
+    /** The sound's offset now, ms: positive = the sound later than the picture. */
+    fun audioDelayMs(): Int = audioDelaySet
+
+    /** Moves the sound [byMs] later (earlier when negative), for this output and way, kept on the device. */
+    fun stepAudioDelay(byMs: Int) {
+        if (destroyed) return
+        offsets.setAudio(audioKey(), Offsets.stepped(offsets.audio(audioKey()), byMs, Offsets.AUDIO_MAX_MS))
+        followAudioDelay()
+    }
+
+    fun resetAudioDelay() {
+        if (destroyed) return
+        offsets.setAudio(audioKey(), 0)
+        followAudioDelay()
+    }
+
+    /** What the sound offset is kept for, for the menu's foot. */
+    fun audioDelayFor(): String = "Kept on this device for this sound output, " +
+        if (soundWay == SoundWay.Decoded) "for sound decoded here." else "for sound sent to it as Dolby Digital or DTS."
+
+    /** Moves the subtitles [ms] later (earlier when negative): mpv's `sub-delay`, which lasts from file to file until set again. */
+    fun setSubtitleDelay(ms: Int) { if (!destroyed) mpv.setPropertyDouble("sub-delay", ms / 1000.0) }
 
     private fun sysprop(name: String): String? = runCatching {
         Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, name) as String
@@ -393,6 +438,8 @@ class MpvPlayer(
             if (!output.pcmFloat) opt("audiotrack-pcm-float", "no")
         }
         benchAf?.let { opt("af", it) }
+        // The viewer's sound offset for this output (decoded sound: no track has a way yet).
+        if (audioDelaySet != 0) opt("audio-delay", "%.3f".format(java.util.Locale.ROOT, audioDelaySet / 1000.0))
 
         if (options.smoothMotion) {
             // Blends frames to the display's rate: 24 fps on a 60 Hz panel without 3:2 judder.

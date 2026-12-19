@@ -146,6 +146,11 @@ data class PlayerUiState(
     val fullscreen: Boolean? = null,
     /** The age rating card flashed at the start of a title (null = not showing). */
     val advisory: Advisory? = null,
+    /** The viewer's sound offset for this output, ms (positive: the sound later), and what it is kept for. */
+    val audioDelayMs: Int = 0,
+    val audioDelayFor: String = "",
+    /** The viewer's offset of the subtitles showing, ms (positive: later), kept for the title and track. */
+    val subtitleDelayMs: Int = 0,
 ) {
     /** The skippable segment the playhead is inside, if any. */
     val activeSegment: MediaSegment? get() = segments.firstOrNull { positionSec >= it.startSec && positionSec < it.endSec - 1.0 }
@@ -260,9 +265,51 @@ interface PlayerActions {
     /** The title box's "Go to Details" (TV): the show's (or the film's) page. */
     fun openDetails() {}
     fun toggleAutoplay() {}
+    /** The sound [byMs] later (earlier when negative) than the picture, for this sound output (see Offsets). */
+    fun stepAudioDelay(byMs: Int) {}
+    fun resetAudioDelay() {}
+    /** The subtitles [byMs] later (earlier when negative), for this title and track. */
+    fun stepSubtitleDelay(byMs: Int) {}
+    fun resetSubtitleDelay() {}
 }
 
-enum class Sheet { None, Settings, Subtitles, Audio, Quality, Speed }
+enum class Sheet { None, Settings, Subtitles, Audio, Quality, Speed, AudioSync, SubtitleSync }
+
+/** The list Back goes up to from [sheet]: a timing list to its own list, the others to Settings. */
+internal fun sheetAbove(sheet: Sheet): Sheet = when (sheet) {
+    Sheet.AudioSync -> Sheet.Audio
+    Sheet.SubtitleSync -> Sheet.Subtitles
+    else -> Sheet.Settings
+}
+
+/**
+ * The rows of the sound's timing list: later and earlier by a step (Kodi's 25 ms), and back
+ * to 0, each with what it does. The list keeps its rows and its title while the value
+ * changes, so a remote's focus stays on the row pressed.
+ */
+internal fun audioSyncRows(ms: Int): List<MenuRow> = listOf(
+    MenuRow("later", "Sound later", "+${Offsets.AUDIO_STEP_MS} ms"),
+    MenuRow("earlier", "Sound earlier", "\u2212${Offsets.AUDIO_STEP_MS} ms"),
+    MenuRow("reset", "Back to 0", "now ${Offsets.label(ms)}"),
+)
+
+/** The rows of the subtitles' timing list: a tenth of a second and a whole one each way, and back to 0. */
+internal fun subtitleSyncRows(ms: Int): List<MenuRow> = listOf(
+    MenuRow("later", "Subtitles later", "+0.1 s"),
+    MenuRow("earlier", "Subtitles earlier", "\u22120.1 s"),
+    MenuRow("later1", "Subtitles later", "+1 s"),
+    MenuRow("earlier1", "Subtitles earlier", "\u22121 s"),
+    MenuRow("reset", "Back to 0", "now ${Offsets.label(ms)}"),
+)
+
+/** What a press on a row of [subtitleSyncRows] moves the subtitles by, ms; null for "back to 0". */
+internal fun subtitleStep(key: String): Int? = when (key) {
+    "later" -> Offsets.SUB_STEP_MS
+    "earlier" -> -Offsets.SUB_STEP_MS
+    "later1" -> Offsets.SUB_BIG_STEP_MS
+    "earlier1" -> -Offsets.SUB_BIG_STEP_MS
+    else -> null
+}
 
 private val Panel = Color(0xF21C1C22)
 /** The seek bar, its thumb and the captions underline: Roxy's blue everywhere now. */
@@ -481,13 +528,38 @@ fun PlayerControls(
                     )
                     Sheet.Subtitles -> MenuPopup(
                         title = "Subtitles",
-                        rows = listOf(MenuRow("0", "Off", checked = state.currentSid == 0)) + state.subtitleTracks.map { t -> MenuRow(t.id.toString(), trackLabel(t), checked = t.id == state.currentSid) },
-                        onPick = { actions.selectSubtitle(it.toInt()); onSheet(Sheet.None) }, onBack = { onSheet(Sheet.Settings) }, onInteraction = onInteraction,
+                        // The timing of the subtitles showing, last (only while some show).
+                        rows = listOf(MenuRow("0", "Off", checked = state.currentSid == 0)) + state.subtitleTracks.map { t -> MenuRow(t.id.toString(), trackLabel(t), checked = t.id == state.currentSid) } +
+                            (if (state.currentSid > 0) listOf(MenuRow("sync", "Subtitle timing", Offsets.label(state.subtitleDelayMs), submenu = true)) else emptyList()),
+                        onPick = { if (it == "sync") onSheet(Sheet.SubtitleSync) else { actions.selectSubtitle(it.toInt()); onSheet(Sheet.None) } }, onBack = { onSheet(Sheet.Settings) }, onInteraction = onInteraction,
                     )
                     Sheet.Audio -> MenuPopup(
                         title = "Audio",
-                        rows = state.audioTracks.map { t -> MenuRow(t.id.toString(), trackLabel(t), checked = t.id == state.currentAid) },
-                        onPick = { actions.selectAudio(it.toInt()); onSheet(Sheet.None) }, onBack = { onSheet(Sheet.Settings) }, onInteraction = onInteraction,
+                        rows = state.audioTracks.map { t -> MenuRow(t.id.toString(), trackLabel(t), checked = t.id == state.currentAid) } +
+                            MenuRow("sync", "Audio sync", Offsets.label(state.audioDelayMs), submenu = true),
+                        onPick = { if (it == "sync") onSheet(Sheet.AudioSync) else { actions.selectAudio(it.toInt()); onSheet(Sheet.None) } }, onBack = { onSheet(Sheet.Settings) }, onInteraction = onInteraction,
+                    )
+                    // Each press moves it and the list stays open, its rows where they are.
+                    Sheet.AudioSync -> MenuPopup(
+                        title = "Audio sync",
+                        rows = audioSyncRows(state.audioDelayMs),
+                        footer = "Lips move before the sound is heard: sound earlier. ${state.audioDelayFor}".trim(),
+                        onPick = { key ->
+                            when (key) {
+                                "later" -> actions.stepAudioDelay(Offsets.AUDIO_STEP_MS)
+                                "earlier" -> actions.stepAudioDelay(-Offsets.AUDIO_STEP_MS)
+                                "reset" -> actions.resetAudioDelay()
+                            }
+                            onInteraction()
+                        },
+                        onBack = { onSheet(Sheet.Audio) }, onInteraction = onInteraction,
+                    )
+                    Sheet.SubtitleSync -> MenuPopup(
+                        title = "Subtitle timing",
+                        rows = subtitleSyncRows(state.subtitleDelayMs),
+                        footer = "Kept on this device for this title and this subtitle track.",
+                        onPick = { key -> subtitleStep(key)?.let { actions.stepSubtitleDelay(it) } ?: actions.resetSubtitleDelay(); onInteraction() },
+                        onBack = { onSheet(Sheet.Subtitles) }, onInteraction = onInteraction,
                     )
                     Sheet.Quality -> MenuPopup(
                         title = "Quality",

@@ -361,7 +361,7 @@ class PlayerActivity : ComponentActivity() {
     private fun handleBack(): Boolean {
         if (!::session.isInitialized) return false
         when (backStep(session.sheet, session.controlsVisible)) {
-            BackStep.SheetUp -> session.openSheet(Sheet.Settings)
+            BackStep.SheetUp -> session.openSheet(sheetAbove(session.sheet))
             BackStep.CloseSheet -> session.openSheet(Sheet.None)
             BackStep.HideControls -> session.hideControls()
             BackStep.Leave -> return false
