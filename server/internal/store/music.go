@@ -113,6 +113,12 @@ func (s *Store) MusicFolderTrackCounts(ctx context.Context) (map[int64]int, erro
 	return out, nil
 }
 
+// MusicAnySongs reports whether the library has any song row at all, hidden ones too.
+func (s *Store) MusicAnySongs(ctx context.Context) (bool, error) {
+	n, _, err := one(ctx, s.db, value[int], `SELECT EXISTS (SELECT 1 FROM music_tracks)`)
+	return n == 1, err
+}
+
 // DeleteMusicFolder takes a folder out of the library (the files stay on disk). Its songs
 // are not deleted: they are hidden as songs whose file is gone are, with their listens,
 // favourites and playlist places, and kept as long as such songs are (the scanner's
