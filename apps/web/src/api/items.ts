@@ -121,30 +121,45 @@ export function ageLabel(rating: string): string {
 export const yearOf = (it: Item): number | null => it.year ?? (it.premiered ? Number(it.premiered.slice(0, 4)) || null : null)
 
 /**
- * The subtitle track to render: ASS first, the detected language over the tag, English
- * preferred. Languages are compared as lang3 folds them: a file says "ger", "fre", "dut",
- * "chi" or two letters where the preference says "deu", "fra", "nld", "zho".
+ * The subtitle track shown by itself, or null: one in the viewer's language (the detected
+ * language over the tag), else one of no known language, never one in another language
+ * (Kodi's rule since 2025: a French track turned on over a missing English one is worse
+ * than none; Drew: never French). Among those: dialogue before signs & songs or forced,
+ * then styled (ASS/SSA) before plain, then a track titled as full dialogue, then the
+ * default flag, then the file's order. Language came after styled here, so a French ASS
+ * track beat the viewer's English .srt (Vinland Saga S02E02/E03 opened in French); the
+ * Android app ranks language first too. [anyLanguage]: another language last instead of
+ * never (the track C turns on when the viewer asks for subtitles and none is in their
+ * language). With no language wanted, the language plays no part. Languages are compared
+ * as lang3 folds them: a file says "ger", "fre", "dut", "chi" or two letters where the
+ * preference says "deu", "fra", "nld", "zho".
  */
-export function pickSubtitle(source: MediaSource | undefined, wantLang = 'eng'): MediaStream | null {
-  const subs = (source?.streams ?? []).filter((s) => s.type === 'subtitle' && s.isTextFormat)
-  if (!subs.length) return null
+export function pickSubtitle(source: MediaSource | undefined, wantLang = 'eng', anyLanguage = false): MediaStream | null {
   const want = lang3(wantLang)
   const lang = (s: MediaStream) => lang3(s.detectedLanguage || s.language)
-  const score = (s: MediaStream) => {
-    let n = 0
-    if (s.codec === 'ass' || s.codec === 'ssa') n += 4
-    if (want && lang(s) === want) n += 2
-    if (s.isDefault) n += 1
-    if (s.isForced) n -= 3
-    if (/sign|song/i.test(s.title ?? '')) n -= 2
-    return n
+  const langRank = (s: MediaStream) => (!want ? 0 : lang(s) === want ? 2 : !lang(s) ? 1 : 0)
+  const subs = (source?.streams ?? []).filter((s) => s.type === 'subtitle' && s.isTextFormat && (!want || anyLanguage || langRank(s) > 0))
+  const ranks = (s: MediaStream) => [
+    langRank(s),
+    s.isForced || SIGNS_TITLE.test(s.title ?? '') ? 0 : 1,
+    s.codec === 'ass' || s.codec === 'ssa' ? 1 : 0,
+    FULL_TITLE.test(s.title ?? '') ? 1 : 0,
+    s.isDefault ? 1 : 0,
+  ]
+  const before = (a: MediaStream, b: MediaStream) => {
+    const x = ranks(a)
+    const y = ranks(b)
+    for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return y[i] - x[i]
+    return 0
   }
-  return subs.slice().sort((a, b) => score(b) - score(a))[0] ?? null
+  return subs.slice().sort(before)[0] ?? null
 }
 
 // A signs & songs track goes by many names: "Signs/Songs", "Forced", "[FOR DUB]",
 // "English [ForcedNarrative]", "Dubtitles" (the Android app's list, MpvTracks.signsRegex).
 const SIGNS_TITLE = /\b(signs?|songs?|s&s|forced\w*|for dub|dubtitles?)\b/i
+// A track named as the whole dialogue (MpvTracks.fullRegex in the app).
+const FULL_TITLE = /\b(full|dialog(ue)?|complete)\b/i
 
 /**
  * The signs & songs track for a dub in the viewer's language: flagged forced, or named

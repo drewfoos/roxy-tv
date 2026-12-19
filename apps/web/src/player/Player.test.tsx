@@ -819,6 +819,35 @@ describe('Player', () => {
     })
   })
 
+  // With no track in the viewer's language, the best track there was went on, French
+  // included. Only an untagged one stands in now; another language is the viewer's to ask
+  // for (C, or the menu).
+  describe('subtitles in other languages only', () => {
+    const foreign = (id: string, untagged = false): Item => {
+      const it = item(id, 'aac')
+      it.mediaSources![0].streams = [
+        { index: 0, type: 'video', codec: 'h264', height: 1080 },
+        { index: 1, type: 'audio', codec: 'aac', language: 'jpn' },
+        { index: 3, type: 'subtitle', codec: 'ass', language: 'fre', isDefault: true, isTextFormat: true },
+        { index: 4, type: 'subtitle', codec: 'subrip', language: 'spa', isTextFormat: true },
+        ...(untagged ? [{ index: 5, type: 'subtitle', codec: 'subrip', isTextFormat: true }] : []),
+      ] as MediaStream[]
+      return it
+    }
+    const shown = () => (subs.setTrack.mock.calls.at(-1)?.[1] as MediaStream | null | undefined)?.index ?? null
+    it('opens with them off, and C turns the best of them on', async () => {
+      await mount(foreign('a'))
+      expect(subs.setTrack.mock.calls.filter((c) => c[1] != null)).toHaveLength(0)
+      act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true })) })
+      await flush()
+      expect(shown()).toBe(3)
+    })
+    it('turns an untagged track on', async () => {
+      await mount(foreign('a', true))
+      expect(shown()).toBe(5)
+    })
+  })
+
   // "Signs & songs with a dub" was offered in Preferences and did nothing here: it played
   // like "Always full dialogue", every line of a dub subtitled.
   describe('subtitle mode "signs & songs with a dub"', () => {
