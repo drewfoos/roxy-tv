@@ -2,6 +2,7 @@ package metadata
 
 import (
 	"testing"
+	"time"
 
 	"github.com/roxy-media/roxy/server/internal/model"
 )
@@ -14,13 +15,22 @@ func FuzzDecodeNFO(f *testing.F) {
 	f.Add([]byte(`<movie><title>Film</title><year>2020</year><rating>7.5</rating><airsbefore_season>2</airsbefore_season></movie>`))
 	f.Add([]byte("https://www.themoviedb.org/movie/129-spirited-away\nhttps://www.imdb.com/title/tt0245429/"))
 	f.Add([]byte("\xff\xfe<\x00m\x00o\x00v\x00i\x00e\x00>\x00"))
+	f.Add([]byte(`<tvshow><id>81189</id><episodeguide>{"tvdb": 81189, "tmdb": "1396"}</episodeguide><premiered>12/25/2019</premiered><rating max="5">4</rating></tvshow>`))
+	f.Add([]byte("https://www.themoviedb.org/movie/278\n<b>x</b><movie><episodeguide><url>http://thetvdb.com/api/k/series/81189/all/en.zip</url></episodeguide></movie>"))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		docs, err := decodeNFO(b)
 		if err != nil {
 			return
 		}
 		for _, d := range docs {
-			d.meta()
+			if m := d.meta(); m.Premiered != "" {
+				if _, err := time.Parse("2006-01-02", m.Premiered); err != nil {
+					t.Fatalf("a date %q", m.Premiered)
+				}
+			}
+			if r, ok := d.rating(); ok && (r <= 0 || r > 10) {
+				t.Fatalf("a rating of %v", r)
+			}
 			for _, kind := range []model.ItemType{model.TypeMovie, model.TypeSeries, model.TypeEpisode} {
 				for k, v := range d.ids(kind) {
 					if !model.ProviderIDValid(k, v) {
