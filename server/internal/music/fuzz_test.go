@@ -1,8 +1,10 @@
 package music
 
 import (
+	"bytes"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // What a song's file carries (its tags, its lyrics) and what a listening history brings in
@@ -97,5 +99,27 @@ func FuzzTagHelpers(f *testing.F) {
 		decibels(d, true)
 		decibels(d, false)
 		TitleFromName(path)
+	})
+}
+
+// A song's own tag (ID3v2, APEv2, an MP4's item list) is read whatever the file holds: no
+// panic, and only names and values that are text, within their bounds.
+func FuzzOwnTags(f *testing.F) {
+	f.Add(id3Tag(4, id3Frame(4, "TPE1", id3Text("A", "B")), id3Frame(4, "TXXX", id3UTF16("ARTISTS", "A", "B"))))
+	f.Add(id3Tag(3, id3Frame(3, "TPE1", id3UTF16("A", "B")), id3Frame(3, "UFID", []byte("http://musicbrainz.org\x00x"))))
+	f.Add(append([]byte("audio"), apeTag([2]string{"Artist", "A\x00B"})...))
+	f.Add(append(mp4BoxOf("ftyp", []byte("M4A ")), mp4BoxOf("moov", mp4BoxOf("udta", mp4Meta(mp4Ilst(map[string][]string{"aART": {"A"}}, map[string][]string{"ARTISTS": {"A", "B"}}))))...))
+	f.Fuzz(func(t *testing.T, file []byte) {
+		got := ownTagsOf(bytes.NewReader(file), int64(len(file)))
+		for k, vals := range got.values {
+			if !utf8.ValidString(k) || len(vals) > maxOwnValues {
+				t.Fatalf("name %q with %d values", k, len(vals))
+			}
+			for _, v := range vals {
+				if !utf8.ValidString(v) {
+					t.Fatalf("%s: a value that is no text: %q", k, v)
+				}
+			}
+		}
 	})
 }
