@@ -223,6 +223,9 @@ class PlayerSession(
     private var itemPicture: KnownPicture? = null
     /** The picture is decoded in software (see needsSoftwareDecoding): every load of the file is. */
     private var itemSoftware = false
+    /** The rate the server worked out for the display, and whether the file has no one rate (see frameRateHint). */
+    private var itemDisplayRate: Double? = null
+    private var itemVariableRate = false
     /** The server says the file ends before its header does: where it really ends, in seconds. */
     private var playableSec: Double? = null
     /** Where a file cut short ended (read to its last byte before its header's length): its end from then on. */
@@ -467,8 +470,9 @@ class PlayerSession(
                 settlingUntil = SystemClock.elapsedRealtime() + SETTLE_MS
                 applyTrackPicks()
                 addSidecars()
-                // Ask the display for the film's rate (24p on a TV that has it).
-                player.containerFps()?.let { player.hintFrameRate(it.toFloat()) }
+                // Ask the display for the film's rate (24p on a TV that has it): the server's,
+                // worked out from the whole file, else mpv's (a conversion: mpv's).
+                frameRateHint(if (transcoding) null else itemDisplayRate, itemVariableRate, player.containerFps())?.let { player.hintFrameRate(it) }
                 itemId?.let { app.remote.reportState(it, title, 0, false) } // the remote bar shows it at once
                 refreshUi(forceGlue = true)
             }
@@ -779,6 +783,8 @@ class PlayerSession(
         sourceHeight = 0
         itemPicture = null
         itemSoftware = false
+        itemDisplayRate = null
+        itemVariableRate = false
         playableSec = null
         cutEnd = null
         // An interlaced file's conversion was for it: the next one plays as chosen.
@@ -926,6 +932,8 @@ class PlayerSession(
         val video = src?.streams?.firstOrNull { it.type == "video" }
         itemSoftware = needsSoftwareDecoding(video)
         if (itemSoftware) Timber.i("video %s %s: decoded in software (no hardware decoder can be named for it)", video?.codec, video?.profile)
+        itemDisplayRate = video?.displayRate
+        itemVariableRate = video?.variableRate == true
         playableSec = src?.takeIf { it.incomplete }?.playableMs?.let { it / 1000.0 }
     }
 
