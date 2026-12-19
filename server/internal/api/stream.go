@@ -357,7 +357,7 @@ func (s *Server) getSubtitle(w http.ResponseWriter, r *http.Request) {
 			// The file's other text tracks not copied yet come out of the same read of it:
 			// ffmpeg reads the whole file for any one of them, and a player that changes
 			// track (or the next start that picks another) would have it read again.
-			tracks := append([]probe.TextTrack{{Index: index, Codec: st.Codec, Dst: path}}, others...)
+			tracks := append([]probe.TextTrack{{Index: index, Codec: st.Codec, Dst: path, Language: subtitleLanguage(*st)}}, others...)
 			if err := probe.EnsureTextSubtitles(r.Context(), s.ff, input, tracks)[0]; err != nil {
 				serverError(w, r, err)
 				return
@@ -380,7 +380,7 @@ func (s *Server) getSubtitle(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", subtitleMime(mime))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	if text, ok := subtitleAsUTF8(f, fi.Size()); ok {
+	if text, ok := subtitleAsUTF8(f, fi.Size(), subtitleLanguage(*st)); ok {
 		http.ServeContent(w, r, "", fi.ModTime(), strings.NewReader(text))
 		return
 	}
@@ -391,11 +391,13 @@ func (s *Server) getSubtitle(w http.ResponseWriter, r *http.Request) {
 // made UTF-8, which is what it is sent as (charset=utf-8). It used to be sent byte for
 // byte: the web reads a track as UTF-8 whatever it is (an accented letter or a curly
 // quote of Windows-1252 came out as U+FFFD, UTF-16 as garbage between NULs), and the
-// app's mpv, built without iconv, knows nothing but UTF-8 either. The reading is the
-// lyrics reader's (music.LyricsText). false: the file is sent as it is (UTF-8 already,
-// not text at all, or past the size an extracted track may have). f is read from its start
-// and left there.
-func subtitleAsUTF8(f *os.File, size int64) (string, bool) {
+// app's mpv, built without iconv, knows nothing but UTF-8 either. Text with no mark of
+// UTF-16 is read in the code page of the track's language (lang: a Russian one in
+// Windows-1251, a Korean one in CP949: probe.CodePageOf), else as the lyrics reader reads
+// it (music.LyricsText: UTF-16, or Windows-1252). false: the file is sent as it is (UTF-8
+// already, not text at all, or past the size an extracted track may have). f is read
+// from its start and left there.
+func subtitleAsUTF8(f *os.File, size int64, lang string) (string, bool) {
 	defer func() { _, _ = f.Seek(0, io.SeekStart) }()
 	if size <= 0 || size >= probe.MaxTextSubtitle || isUTF8Text(f) {
 		return "", false
@@ -407,7 +409,21 @@ func subtitleAsUTF8(f *os.File, size int64) (string, bool) {
 	if err != nil {
 		return "", false
 	}
+	if cs := probe.CodePageOf(lang); cs != "" && !bytes.HasPrefix(b, []byte{0xFF, 0xFE}) && !bytes.HasPrefix(b, []byte{0xFE, 0xFF}) {
+		if text, ok := probe.DecodeCodePage(b, cs); ok {
+			return text, true
+		}
+	}
 	return music.LyricsText(b)
+}
+
+// subtitleLanguage is the language a subtitle track's text is read in: its tag (a
+// sidecar's name says it: "Film.ru.srt"), else the one read from its text.
+func subtitleLanguage(st model.MediaStream) string {
+	if l := strings.TrimSpace(st.Language); l != "" && l != "und" {
+		return l
+	}
+	return st.DetectedLanguage
 }
 
 // isUTF8Text reads r through: valid UTF-8 with no NUL in it (a NUL is UTF-16 without its

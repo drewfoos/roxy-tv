@@ -52,17 +52,17 @@ func TestASubtitleAPlayerAsksForIsMadeBelowTheFloor(t *testing.T) {
 	ff := batchFFmpeg(t, runs, "", "")
 	dir := filepath.Join(data, "cache", "subtitles", "src1")
 	ctx := context.Background()
-	if err := EnsureTextSubtitles(room.ByItself(ctx), ff, "/media/x.mkv", []TextTrack{{2, "subrip", filepath.Join(dir, "2.srt")}})[0]; !errors.Is(err, room.ErrFull) {
+	if err := EnsureTextSubtitles(room.ByItself(ctx), ff, "/media/x.mkv", []TextTrack{{Index: 2, Codec: "subrip", Dst: filepath.Join(dir, "2.srt")}})[0]; !errors.Is(err, room.ErrFull) {
 		t.Errorf("an import's extraction below the floor: %v", err)
 	}
-	if err := EnsureTextSubtitles(ctx, ff, "/media/x.mkv", []TextTrack{{2, "subrip", filepath.Join(dir, "2.srt")}})[0]; err != nil {
+	if err := EnsureTextSubtitles(ctx, ff, "/media/x.mkv", []TextTrack{{Index: 2, Codec: "subrip", Dst: filepath.Join(dir, "2.srt")}})[0]; err != nil {
 		t.Errorf("a subtitle a player asked for: %v", err)
 	}
 	if err := EnsureAttachments(ctx, ff, "/media/x.mkv", filepath.Join(data, "cache", "fonts", "src1"), []model.Attachment{{Index: 3, Filename: "a.ttf"}}); errors.Is(err, room.ErrFull) {
 		t.Errorf("fonts a player asked for: %v", err)
 	}
 	room.WaitedFloor = 1 << 62
-	if err := EnsureTextSubtitles(ctx, ff, "/media/x.mkv", []TextTrack{{3, "subrip", filepath.Join(dir, "3.srt")}})[0]; !errors.Is(err, room.ErrFull) {
+	if err := EnsureTextSubtitles(ctx, ff, "/media/x.mkv", []TextTrack{{Index: 3, Codec: "subrip", Dst: filepath.Join(dir, "3.srt")}})[0]; !errors.Is(err, room.ErrFull) {
 		t.Errorf("a subtitle a player asked for on a disk with less than the small floor: %v", err)
 	}
 }
