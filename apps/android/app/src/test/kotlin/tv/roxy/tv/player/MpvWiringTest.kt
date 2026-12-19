@@ -244,7 +244,7 @@ class MpvWiringTest {
     @Test fun aRefusedPassthroughIsSeenAndTriedOnceMore() {
         assertTrue("once open", "if (soundWay != SoundWay.Decoded) scheduleOutputCheck()" in body("private fun onFileLoaded()"))
         assertTrue("a new way that sends a stream", "if (way != SoundWay.Decoded) scheduleOutputCheck()" in body("private fun setSound("))
-        assertTrue("mpv's own line", "if (line.contains(OutputCheck.REFUSED_LINE)) post { scheduleOutputCheck(200) }" in body("override fun logMessage("))
+        assertTrue("mpv's own line", "if (line.contains(OutputCheck.REFUSED_LINE)) post { outputCheck.refusedSeen(); scheduleOutputCheck(200) }" in body("override fun logMessage("))
         val check = body("private fun checkOutput()")
         assertTrue("what the output has open", "val format = str(\"audio-out-params/format\")" in check && "outputCheck.look(soundWay, format, paused = pausedFlag)" in check)
         assertTrue("looked at again later", "OutputCheck.Act.Later -> scheduleOutputCheck()" in check)
@@ -254,6 +254,20 @@ class MpvWiringTest {
         assertTrue("what was refused counts in the way", "output.copy(passthrough = spdif - refusedHere)" in src)
         val load = body("private fun loadPending()")
         assertTrue("a new file starts clean", "if (!same) { refusedHere = emptySet(); outputCheck.newFile() }" in load)
+    }
+
+    // Kodi #31292 (its report's item 4): a refusal can leave no output open, and then an
+    // ao-reload does nothing: an exact seek where it stands opens the decoded output. At a
+    // file's open mpv is "seeking" for good in that state, so the check does not wait it out.
+    @Test fun aRefusalIsKickedByAnExactSeek() {
+        val check = body("private fun checkOutput()")
+        val kick = check.substring(check.indexOf("OutputCheck.Act.Kick ->")).substringBefore("OutputCheck.Act.Reload ->")
+        assertTrue("an exact seek in place", "cmd(\"seek\", \"0\", \"relative+exact\")" in kick)
+        assertTrue("and a look afterwards", "scheduleOutputCheck()" in kick)
+        assertTrue("not ao-reload", "ao-reload" !in kick)
+        assertTrue("a start held by the refusal is not waited out",
+            "if (cacheFlag || (seekingFlag && !outputCheck.heldByRefusal(format))) { scheduleOutputCheck(); return }" in check)
+        assertTrue("the output is read before that", check.indexOf("val format = str(\"audio-out-params/format\")") < check.indexOf("seekingFlag"))
     }
 
     // Kodi audit K5: one stall keeps the codec for the run only (PassthroughMemoryTest), and

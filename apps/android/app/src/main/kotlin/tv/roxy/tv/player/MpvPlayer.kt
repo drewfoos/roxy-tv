@@ -1406,15 +1406,25 @@ class MpvPlayer(
     /**
      * Did the sound output take the stream the track's way sends (see [OutputCheck])? A
      * refusal reloads mpv's sound output once, which tries passthrough again; a second one
-     * decodes the track for this file and says so. Main thread.
+     * decodes the track for this file and says so. A refusal that left no output open is
+     * first opened again by an exact seek to where it stands (an `ao-reload` does nothing
+     * then). Main thread.
      */
     private fun checkOutput() {
         if (destroyed || loading) return
-        if (seekingFlag || cacheFlag) { scheduleOutputCheck(); return }
         val format = str("audio-out-params/format")
+        // A start held by a refusal is "seeking" for good: waited out, it held the picture
+        // 6-9 s until the passthrough watch decoded the codec.
+        if (cacheFlag || (seekingFlag && !outputCheck.heldByRefusal(format))) { scheduleOutputCheck(); return }
         when (outputCheck.look(soundWay, format, paused = pausedFlag)) {
             OutputCheck.Act.Nothing -> {}
             OutputCheck.Act.Later -> scheduleOutputCheck()
+            OutputCheck.Act.Kick -> {
+                Timber.w("sound output refused %s and has nothing open: opened again by a seek in place", Sound.describe(soundTrack, soundWay))
+                soundEvent("the output refused the stream and opened nothing: opened again")
+                cmd("seek", "0", "relative+exact")
+                scheduleOutputCheck()
+            }
             OutputCheck.Act.Reload -> {
                 Timber.w("sound output has %s open for %s: opening it again", format, Sound.describe(soundTrack, soundWay))
                 soundEvent("the output opened $format, not the stream: opened again")
@@ -1508,7 +1518,7 @@ class MpvPlayer(
         // Only while a file is opening: a subtitle file that would not load is not the stream.
         if (loading) httpErrorStatus(line)?.let { lastOpenHttpStatus = it }
         if (subtitleSurfaceRefused(prefix, line)) post { listener?.onSubtitleSurfaceRefused() }
-        if (line.contains(OutputCheck.REFUSED_LINE)) post { scheduleOutputCheck(200) }
+        if (line.contains(OutputCheck.REFUSED_LINE)) post { outputCheck.refusedSeen(); scheduleOutputCheck(200) }
         if (hdrActive && nativeChainFailed(line)) post { nativeOutputFailed() }
         val interesting = prefix.contains("libass") || prefix.contains("sub") ||
             line.contains("fontselect") || line.contains("font provider") ||
