@@ -227,6 +227,8 @@ class PlayerSession(
     private var playableSec: Double? = null
     /** Where a file cut short ended (read to its last byte before its header's length): its end from then on. */
     private var cutEnd: Double? = null
+    /** The quality was put in place for an interlaced file (see interlacedStandIn): the next file starts from Original again. */
+    private var interlacedStandInUsed = false
 
     /** mpv gave that second surface up: the page takes it away (until another file plays). */
     var subtitleSurfaceRefused by mutableStateOf(false); private set
@@ -779,6 +781,8 @@ class PlayerSession(
         itemSoftware = false
         playableSec = null
         cutEnd = null
+        // An interlaced file's conversion was for it: the next one plays as chosen.
+        if (interlacedStandInUsed) { interlacedStandInUsed = false; quality = QualityOption.Original }
         sourceDurationSec = null
         reloadTarget = null
         transcoding = false
@@ -813,6 +817,8 @@ class PlayerSession(
             itemPreload = preloadTracks(src?.streams.orEmpty())
             itemPicture = knownPicture(src?.streams)
             timeline?.mark("facts"); timeline?.mark("load")
+            // An interlaced download plays as it is: the player cannot deinterlace (see interlacedStandIn).
+            if (interlaced(src?.streams?.firstOrNull { it.type == "video" })) Timber.w("interlaced download: played as it is")
             player.play(url, start, sid = itemPreload.sid, aid = itemPreload.aid, picture = itemPicture,
                 audio = Sound.expected(src?.streams.orEmpty(), itemPreload.aid, params.audioLangs),
                 audioTracks = src?.streams?.let { Sound.tracks(it) }, softwareVideo = itemSoftware)
@@ -871,9 +877,19 @@ class PlayerSession(
                     itemContainer = source.await()?.container
                     itemSidecars = streamSidecars(app.api.baseUrl, sourceId, subs)
                 } else Timber.w("could not fetch subtitle languages for %s", sourceId)
+                // An interlaced file opens as a conversion, which deinterlaces it (the player
+                // cannot); played as chosen once the viewer picks a quality.
+                val asItIs = !wantTranscode || (qualityFromSettings && !worthTranscoding(quality, source.await()))
+                val standIn = if (asItIs && !local && sourceId != null && app.prefs.session.value.isLoggedIn && autoQuality)
+                    interlacedStandIn(streams?.firstOrNull { it.type == "video" }, QualityOption.Original, QualityOption.classHeight(streams)) else null
+                if (standIn != null) {
+                    Timber.i("interlaced video: opened as a conversion at %s, which deinterlaces it", standIn.key)
+                    quality = standIn
+                    interlacedStandInUsed = true
+                }
                 // A quality from the settings is for saving data: a file already smaller
                 // than it plays as-is. One picked in the menu is always honoured.
-                val use = wantTranscode && (!qualityFromSettings || worthTranscoding(quality, source.await()))
+                val use = (wantTranscode || standIn != null) && (standIn != null || !qualityFromSettings || worthTranscoding(quality, source.await()))
                 if (wantTranscode && !use) Timber.i("preferred quality %s skipped: the file is already smaller", quality.key)
                 val mt = if (use) runCatching { app.api.mediaToken(sourceId) }.getOrNull() else null
                 // Without a token the file itself plays: it is not a transcode (its track
@@ -1694,6 +1710,7 @@ class PlayerSession(
         quality = q
         qualityFromSettings = false
         autoQuality = false // picked by the viewer: no step down from here on
+        interlacedStandInUsed = false // and the interlaced stand-in is theirs now
         Timber.i("quality -> %s at %.1f s", q.key, pos)
         if (q.isOriginal) {
             transcoding = false

@@ -8,6 +8,27 @@ import tv.roxy.tv.api.MediaStream
  */
 
 /**
+ * The picture is interlaced, by the only word worth trusting: its field order (ffprobe's
+ * tt, bb, tb or bt). The web's rule (canPlay.ts `interlaced`).
+ */
+internal fun interlaced(video: MediaStream?): Boolean = video?.fieldOrder?.lowercase() in setOf("tt", "bb", "tb", "bt")
+
+/**
+ * The conversion an interlaced file opens as when it would be played as it is ([quality]
+ * Original): the server's conversion deinterlaces it, the app cannot (mpv's deinterlacer is
+ * a filter of FFmpeg's that the player's library is built without, and frames decoded into
+ * the screen's surface never pass a filter). The file's own size, 1440p at most, as the
+ * web's stand-in for a file it cannot play ([classHeight]: its class height, 0 unknown =
+ * 1080p). Null: it plays as chosen.
+ */
+internal fun interlacedStandIn(video: MediaStream?, quality: QualityOption, classHeight: Int): QualityOption? {
+    if (!interlaced(video) || !quality.isOriginal) return null
+    val steps = QualityOption.Presets.filter { !it.isOriginal }
+    val step = if (classHeight <= 0) 1080 else steps.firstOrNull { it.height <= 1440 && it.height * 0.94 <= classHeight }?.height ?: 480
+    return QualityOption.Presets.first { it.height == step }
+}
+
+/**
  * The picture is decoded in software, not by the device's video decoder, because the
  * player's library could not say which decoder can: FFmpeg asks Android's decoders for
  * a profile it can name, and for one it cannot name it takes the first decoder of the
