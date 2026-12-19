@@ -517,6 +517,17 @@ func (s *Service) resortOnce(ctx context.Context) {
 	s.mu.Unlock()
 }
 
+// tagRule names how the scan reads a file's tags (ReadFile, buildRow). A library read
+// by another reading is read again whole, once: a file is read again only when it
+// changes, and what a better reading gives would reach only the songs changed since.
+// ("": before it was named. 2: the file's own lists (owntags.go), R128 gains only from
+// Opus, compact dates and ID3's original date, a slash after the album artist, the
+// release group and the change time kept.)
+const tagRule = "2"
+
+// tagRuleSetting is where the reading the library was last read by whole is kept.
+const tagRuleSetting = "music.tag-rule"
+
 // scanAll is one pass over every folder; it returns the status to show when no other pass
 // follows it.
 func (s *Service) scanAll(ctx context.Context, force bool) (Status, error) {
@@ -525,6 +536,22 @@ func (s *Service) scanAll(ctx context.Context, force bool) (Status, error) {
 	s.status = Status{Scanning: true, StartedAt: &started}
 	s.mu.Unlock()
 	s.resortOnce(ctx)
+	var rule string
+	found, ruleErr := s.store.GetSetting(ctx, tagRuleSetting, &rule)
+	newRule := ruleErr == nil && rule != tagRule
+	if newRule && !found {
+		// A library never read has nothing read by an older reading.
+		if some, err := s.store.MusicAnySongs(ctx); err == nil && !some {
+			newRule = false
+			if serr := s.store.SetSetting(ctx, tagRuleSetting, tagRule); serr != nil {
+				slog.Warn("music: the reading of tags the library is read by could not be kept", "err", serr)
+			}
+		}
+	}
+	if newRule && !force {
+		force = true
+		slog.Info("music: every song is read again, once, by a new reading of tags", "was", rule, "now", tagRule)
+	}
 	folders, err := s.store.MusicFolders(ctx)
 	var results []FolderResult
 	if err == nil {
@@ -602,6 +629,19 @@ func (s *Service) scanAll(ctx context.Context, force bool) (Status, error) {
 				if n > 0 {
 					slog.Info("music: removed pictures nothing uses", "files", n)
 				}
+			}
+		}
+	}
+	if newRule && err == nil && ctx.Err() == nil {
+		// Only when every folder was read: one left alone (its drive away) is read by
+		// the new reading when it is back.
+		whole := true
+		for _, r := range results {
+			whole = whole && r.LeftAlone == ""
+		}
+		if whole {
+			if serr := s.store.SetSetting(ctx, tagRuleSetting, tagRule); serr != nil {
+				slog.Warn("music: the reading of tags the library was read by could not be kept (it is read again whole next time)", "err", serr)
 			}
 		}
 	}
