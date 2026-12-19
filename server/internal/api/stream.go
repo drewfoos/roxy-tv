@@ -357,7 +357,7 @@ func (s *Server) getSubtitle(w http.ResponseWriter, r *http.Request) {
 			// The file's other text tracks not copied yet come out of the same read of it:
 			// ffmpeg reads the whole file for any one of them, and a player that changes
 			// track (or the next start that picks another) would have it read again.
-			tracks := append([]probe.TextTrack{{Index: index, Codec: st.Codec, Dst: path, Language: subtitleLanguage(*st)}}, others...)
+			tracks := append([]probe.TextTrack{{Index: index, Codec: st.Codec, Dst: path, Language: subtitleLanguage(*st), FrameRate: videoRate(src)}}, others...)
 			if err := probe.EnsureTextSubtitles(r.Context(), s.ff, input, tracks)[0]; err != nil {
 				serverError(w, r, err)
 				return
@@ -415,6 +415,17 @@ func subtitleAsUTF8(f *os.File, size int64, lang string) (string, bool) {
 		}
 	}
 	return music.LyricsText(b)
+}
+
+// videoRate is the source's video frame rate (0 not known): what a MicroDVD sidecar's
+// frames are counted at.
+func videoRate(src *model.MediaSource) float64 {
+	for _, v := range src.Streams {
+		if v.Type == model.StreamVideo && !v.IsExternal {
+			return v.FPS
+		}
+	}
+	return 0
 }
 
 // subtitleLanguage is the language a subtitle track's text is read in: its tag (a
