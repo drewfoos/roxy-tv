@@ -98,6 +98,20 @@ kept
     expect(events(plainToAss(odd))).toEqual(['Dialogue: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,,kept'])
   })
 
+  // ffmpeg (the app's reader, and the server's when it converts) reads a seconds field of
+  // one digit; the web dropped the cue.
+  it('reads one-digit seconds as ffmpeg does', () => {
+    const loose = `1
+00:00:1,000 --> 00:00:2,500
+One
+
+2
+0:01:05.5 --> 0:01:07,25
+Two
+`
+    expect(events(plainToAss(loose))).toEqual(['Dialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,One', 'Dialogue: 0,0:01:05.50,0:01:07.25,Default,,0,0,0,,Two'])
+  })
+
   it('knows ASS when it sees it', () => {
     expect(isAss('[Script Info]\nTitle: x\n')).toBe(true)
     expect(isAss('﻿[Script Info]\r\n')).toBe(true)

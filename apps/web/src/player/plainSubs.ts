@@ -18,8 +18,9 @@ export interface PlainCue {
   settings: string
 }
 
-// 00:01:02,345 --> 00:01:04,000 (SubRip), 01:02.345 --> 01:04.000 line:10% (WebVTT)
-const TIMES = /^\s*((?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3})\s*-->\s*((?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3})(.*)$/
+// 00:01:02,345 --> 00:01:04,000 (SubRip), 01:02.345 --> 01:04.000 line:10% (WebVTT). The
+// seconds may have one digit, as ffmpeg reads them (00:00:1,000: the app showed the cue).
+const TIMES = /^\s*((?:\d+:)?\d{1,2}:\d{1,2}[.,]\d{1,3})\s*-->\s*((?:\d+:)?\d{1,2}:\d{1,2}[.,]\d{1,3})(.*)$/
 
 function ms(stamp: string): number {
   const [clock, frac = '0'] = stamp.split(/[.,]/)
