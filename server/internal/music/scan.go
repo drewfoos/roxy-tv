@@ -1012,6 +1012,25 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 	}
 	isKnown := func(folded string) bool { return knownNames[folded] }
 
+	// The MusicBrainz release groups of the library's albums, but of the files read again
+	// now (which may say another), and the songs of this pass as they are saved.
+	groups := releaseGroups{}
+	if len(toRead) > 0 {
+		reading := make(map[string]bool, len(toRead))
+		for _, f := range toRead {
+			reading[f.path] = true
+		}
+		songs, err := s.store.MusicReleaseGroupSongs(ctx)
+		if err != nil {
+			return res, err
+		}
+		for _, g := range songs {
+			if !reading[g.Path] {
+				groups.add(plainAlbumKey(g.AlbumKey), g.ReleaseGroup, filepath.Dir(g.Path))
+			}
+		}
+	}
+
 	// Rows whose file is not where it was: a new file of the same song takes one over.
 	var left []store.MusicFileState
 	for _, st := range states {
@@ -1044,6 +1063,13 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 	save := func(r read) error {
 		touch()
 		row := buildRow(folder.ID, r, isKnown)
+		if al := row.Album; al != nil {
+			dir := filepath.Dir(r.file.path)
+			groups.add(al.Key, row.MBReleaseGroup, dir)
+			if key := groups.key(al.Key, row.MBReleaseGroup, dir); key != al.Key {
+				al.Key, al.ID = key, keyID("album", key)
+			}
+		}
 		st, seen := byPath[r.file.path]
 		switch {
 		case seen:
@@ -1155,6 +1181,13 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 		if err := save(r); err != nil {
 			return res, err
 		}
+	}
+	// An album found to hold two release groups in this pass: its songs saved before
+	// that was known (in this pass or before it) are put on their group's album.
+	if moved, err := s.releaseGroupsApart(ctx, groups); err != nil {
+		return res, err
+	} else if moved {
+		touch()
 	}
 
 	// Could anything be read at all? When not one file could and many could not, that is

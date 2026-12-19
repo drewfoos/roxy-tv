@@ -2208,3 +2208,69 @@ func (s *Store) SetMusicAlbumLoudness(ctx context.Context, byAlbum map[string]Mu
 func likeEscape(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }
+
+// MusicReleaseGroupSong is a song tagged with a MusicBrainz release group: the album it is
+// on (its key), the group, and where its file is.
+type MusicReleaseGroupSong struct {
+	AlbumKey     string
+	ReleaseGroup string
+	Path         string
+}
+
+// MusicReleaseGroupSongs lists every song that is there and tagged with a release group.
+func (s *Store) MusicReleaseGroupSongs(ctx context.Context) ([]MusicReleaseGroupSong, error) {
+	return all(ctx, s.db, func(r row) (MusicReleaseGroupSong, error) {
+		var g MusicReleaseGroupSong
+		err := r.Scan(&g.AlbumKey, &g.ReleaseGroup, &g.Path)
+		return g, err
+	}, `SELECT a.album_key, t.mb_release_group, t.path FROM music_tracks t JOIN music_albums a ON a.id = t.album_id
+		WHERE t.mb_release_group <> '' AND t.missing_since IS NULL`)
+}
+
+// MusicAlbumSong is one song of an album, as the album's songs are put on the album
+// their release group makes theirs.
+type MusicAlbumSong struct {
+	ID           string
+	Path         string
+	ReleaseGroup string
+}
+
+// MusicAlbumSongs lists the songs on an album (those that are there).
+func (s *Store) MusicAlbumSongs(ctx context.Context, albumID string) ([]MusicAlbumSong, error) {
+	return all(ctx, s.db, func(r row) (MusicAlbumSong, error) {
+		var m MusicAlbumSong
+		err := r.Scan(&m.ID, &m.Path, &m.ReleaseGroup)
+		return m, err
+	}, `SELECT id, path, mb_release_group FROM music_tracks WHERE album_id = ? AND missing_since IS NULL ORDER BY id`, albumID)
+}
+
+// MoveMusicTracksToAlbum puts songs of the album from on the album with key and id to:
+// one of the same title and artist (made as a copy of from's when there is none yet),
+// kept apart from it by its MusicBrainz release group. Each move is noted as a song's
+// is when it is read as another album's (see CarryPendingMusicMarks). In pieces.
+func (s *Store) MoveMusicTracksToAlbum(ctx context.Context, from, toKey, toID string, trackIDs []string) error {
+	for len(trackIDs) > 0 {
+		n := min(len(trackIDs), musicCatalogAtOnce)
+		ids := trackIDs[:n]
+		trackIDs = trackIDs[n:]
+		err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+			now := Now()
+			if _, err := execSQL(ctx, tx, `INSERT INTO music_albums (id, album_key, title, sort_title, artist_id, artist, added_at, created_at)
+				SELECT ?, ?, title, sort_title, artist_id, artist, added_at, ? FROM music_albums WHERE id = ?
+				ON CONFLICT(id) DO NOTHING`, toID, toKey, now, from); err != nil {
+				return err
+			}
+			if _, err := execSQL(ctx, tx, `INSERT INTO music_pending_moves (kind, from_id, to_id, noted_at) VALUES ('album', ?, ?, ?)
+				ON CONFLICT(kind, from_id, to_id) DO NOTHING`, from, toID, now); err != nil {
+				return err
+			}
+			args := append([]any{toID, now, from}, anys(ids)...)
+			_, err := execSQL(ctx, tx, `UPDATE music_tracks SET album_id = ?, updated_at = ? WHERE album_id = ? AND id IN (`+placeholders(len(ids))+`)`, args...)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
