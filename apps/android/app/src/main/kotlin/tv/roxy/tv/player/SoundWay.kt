@@ -61,8 +61,14 @@ object Sound {
         val noCore: Boolean get() = codec.equals("dts", ignoreCase = true) && profile.orEmpty().contains("Express", ignoreCase = true)
     }
 
-    fun wayFor(track: Track?, out: SoundOutput): SoundWay = when {
+    /**
+     * The way [track] goes out to [out] at playback [speed]. At another speed than its own
+     * (see [normalSpeed]) every track is decoded: a passthrough or encoded stream cannot be
+     * stretched.
+     */
+    fun wayFor(track: Track?, out: SoundOutput, speed: Double = 1.0): SoundWay = when {
         track == null -> SoundWay.Decoded
+        !normalSpeed(speed) -> SoundWay.Decoded
         track.codec.lowercase() in out.passthrough && !track.noCore -> when {
             !track.coreOnly -> SoundWay.Untouched
             // Decoded, all of it arrives: PCM carries two channels anywhere, and more
@@ -73,6 +79,56 @@ object Sound {
         out.encodeSurround && track.channels >= 3 -> SoundWay.AsDolbyDigital
         else -> SoundWay.Decoded
     }
+
+    /**
+     * The speed playback runs at is its own (1): a Dolby Digital or DTS stream cannot be
+     * stretched, so at another speed mpv drops whole frames (1.5x: a third of them) or
+     * repeats them, and the soundbar's sound is chopped. Kodi never passes through at
+     * another speed. A track played faster or slower is decoded, and stretched as decoded
+     * sound is, and goes back to its way at 1.
+     */
+    fun normalSpeed(speed: Double): Boolean = kotlin.math.abs(speed - 1.0) < 1e-6
+
+    /**
+     * mpv's `video-sync` for [way] with Smooth Motion on ([smooth]): frames blended to the
+     * display's rate by resampling the sound, which mpv cannot do to a passthrough stream
+     * (it turns display sync off for one, and the blending with it): for those, frames are
+     * dropped or repeated against the display instead, and the blending stays. Off: the
+     * sound is the clock, as always.
+     */
+    fun videoSyncFor(way: SoundWay, smooth: Boolean): String = when {
+        !smooth -> "audio"
+        way == SoundWay.Decoded -> "display-resample"
+        else -> "display-vdrop"
+    }
+
+    /**
+     * The server's stereo downmix limiter, the same numbers: peaks held at -1 dBFS, the
+     * level otherwise as it was (level=false), its delay taken back (latency=true).
+     */
+    const val LIMITER = "alimiter=limit=0.891251:level=false:latency=true"
+
+    /**
+     * mpv's filters that fold a track of more than six channels to 5.1 under full scale, or
+     * null: mpv folds 7.1 to 5.1 itself for the Dolby Digital encoder (5.1 at most) and for
+     * an output that takes six channels unmixed but not eight, summing the back and side
+     * channels (+3.6 dBFS from a -1 dBFS tone in both), which the encoder and the output
+     * clip. Folded first and then limited, as the server's downmix is. [limiter]: the
+     * player's library has the filters (see [Libmpv.HAS_LIMITER]).
+     */
+    fun foldFilter(track: Track?, way: SoundWay, out: SoundOutput, limiter: Boolean): String? {
+        if (!limiter || track == null || track.channels <= 6) return null
+        val folded = when (way) {
+            SoundWay.AsDolbyDigital -> true
+            SoundWay.Decoded -> out.pcmChannels in 6..7
+            else -> false
+        }
+        return if (folded) "format=channels=5.1,lavfi=[$LIMITER]" else null
+    }
+
+    /** mpv's `af` for [track] going [way]: a bench chain, the fold (see [foldFilter]), the encoder for [SoundWay.AsDolbyDigital]. */
+    fun filtersFor(track: Track?, way: SoundWay, out: SoundOutput, limiter: Boolean, bench: String? = null): String =
+        listOfNotNull(bench, foldFilter(track, way, out, limiter), ENCODE_FILTER.takeIf { way == SoundWay.AsDolbyDigital }).joinToString(",")
 
     /**
      * mpv's `audio-spdif` for a track that goes [way]: the output's codecs, without the

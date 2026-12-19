@@ -68,7 +68,9 @@ class MpvWiringTest {
         assertTrue("a failure chooses the way again, without the codec that failed",
             "setSound(soundTrack, " in body("private fun passthroughFailed("))
         assertTrue("the filter is in mpv's chain for that way only",
-            "Sound.ENCODE_FILTER.takeIf { way == SoundWay.AsDolbyDigital }" in src)
+            "ENCODE_FILTER.takeIf { way == SoundWay.AsDolbyDigital }" in File("src/main/kotlin/tv/roxy/tv/player/SoundWay.kt").readText())
+        assertTrue("mpv's chain is the one Sound.filtersFor gives the track and its way",
+            "val af = Sound.filtersFor(track, way, out, Libmpv.HAS_LIMITER, benchAf)" in body("private fun setSound("))
         val setSound = body("private fun setSound(")
         assertTrue("mpv's passthrough list follows the way (a track decoded although the output takes its codec)",
             "mpv.setPropertyString(\"audio-spdif\", codecs.joinToString(\",\"))" in setSound)
@@ -209,5 +211,29 @@ class MpvWiringTest {
         assertTrue("set at every load, before it", set in 0 until load.indexOf("\"loadfile\""))
         assertTrue("a retry keeps the folder", "pendingFontsDir = lastFontsDir" in src)
         assertTrue("never the bundled fonts' folder at start", "opt(\"sub-fonts-dir\"" !in src)
+    }
+
+    // Kodi audit K3: the speed takes part in the way (see SoundWayTest); a change of speed
+    // across 1 chooses the way again, decoded before the speed-up and passed through again
+    // after the return to 1, and the watch follows the way.
+    @Test fun aChangeOfSpeedChoosesTheWayAgain() {
+        assertTrue("the way is chosen at the speed playing", "Sound.wayFor(track, out, speedNow)" in body("private fun setSound("))
+        val speed = body("fun setSpeed(")
+        val set = "mpv.setPropertyDouble(\"speed\", speed)"
+        val faster = speed.indexOf("refreshSound(\"played at \${speed}x\"")
+        assertTrue("decoded first, then sped up", faster >= 0 && speed.indexOf(set, faster) > faster)
+        val back = speed.indexOf("refreshSound(\"back to its own speed\"")
+        assertTrue("at its own speed before it is passed through again", back > 0 && speed.lastIndexOf(set, back) > speed.indexOf("} else {"))
+        assertTrue("the passthrough watch follows the way", "if (soundWay != SoundWay.Decoded && !loading) watchPassthrough() else stopPassthroughWatch()" in speed)
+    }
+
+    // Kodi audit K12: Smooth Motion's sync follows the way the sound goes; the native HDR
+    // output keeps its own, and leaving it takes the way's again.
+    @Test fun smoothMotionsSyncFollowsTheWay() {
+        assertTrue("a new way sets it", "followVideoSync()" in body("private fun setSound("))
+        val follow = body("private fun followVideoSync()")
+        assertTrue("not over native HDR", "if (!options.smoothMotion || hdrActive) return" in follow)
+        assertTrue("from the rule", "Sound.videoSyncFor(soundWay, smooth = true)" in follow)
+        assertTrue("leaving native HDR", "followVideoSync()" in body("private fun leaveNativeHdr()"))
     }
 }

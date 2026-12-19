@@ -2,8 +2,10 @@ package tv.roxy.tv.player
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import tv.roxy.tv.api.MediaStream
+import java.io.File
 
 /**
  * How a track's sound goes out: as it is where the output takes it, decoded where that
@@ -189,5 +191,53 @@ class SoundWayTest {
         assertEquals(false, Sound.sameFile("http://roxy/v1/stream/b", "http://roxy/v1/stream/a"))
         assertEquals("a transcode of the file is not the file", false, Sound.sameFile("http://roxy/v1/sources/a/transcode?start=0", "http://roxy/v1/stream/a"))
         assertEquals("the first file of a player", false, Sound.sameFile("http://roxy/v1/stream/a", null))
+    }
+
+    // Kodi audit K3: a Dolby Digital or DTS stream cannot be stretched, so at another speed
+    // mpv drops whole frames of it (1.5x: 51 in 3 s, a third) or repeats them (0.75x), and
+    // the soundbar's sound is chopped. Kodi never passes through at another speed. Decoded,
+    // the sound is stretched as any decoded sound is; at 1 it goes back to its way.
+    @Test fun aTrackPlayedFasterOrSlowerIsDecoded() {
+        for (speed in listOf(0.5, 0.75, 1.25, 1.5, 2.0)) {
+            assertEquals("ac3 at $speed", SoundWay.Decoded, Sound.wayFor(Sound.Track("ac3", 6), soundbar, speed))
+            assertEquals("encoded opus 5.1 at $speed", SoundWay.Decoded, Sound.wayFor(Sound.Track("opus", 6), soundbar, speed))
+            assertEquals("a DTS core at $speed", SoundWay.Decoded, Sound.wayFor(Sound.Track("dts", 6, "DTS-HD MA"), soundbar, speed))
+        }
+        assertEquals("at its own speed again", SoundWay.Untouched, Sound.wayFor(Sound.Track("ac3", 6), soundbar, 1.0))
+        assertEquals(SoundWay.AsDolbyDigital, Sound.wayFor(Sound.Track("opus", 6), soundbar, 1.0))
+        // Decoded, mpv is told not to pass its codec through, and nothing is encoded.
+        val ac3 = Sound.Track("ac3", 6)
+        assertEquals(listOf("dts"), Sound.passthroughFor(ac3, Sound.wayFor(ac3, soundbar, 1.5), soundbar))
+        val opus = Sound.Track("opus", 6)
+        assertEquals("", Sound.filtersFor(opus, Sound.wayFor(opus, soundbar, 1.5), soundbar, limiter = false))
+    }
+
+    // Kodi audit K12: Smooth Motion blends frames to the display by resampling the sound,
+    // which mpv cannot do to a passthrough stream: it turned display sync off for one (and
+    // the blending with it), silently, for every track sent to the soundbar. For those the
+    // display keeps the clock by dropping or repeating frames, and the blending stays.
+    @Test fun smoothMotionKeepsItsBlendingWithAPassthroughStream() {
+        assertEquals("display-resample", Sound.videoSyncFor(SoundWay.Decoded, smooth = true))
+        for (way in listOf(SoundWay.Untouched, SoundWay.Core, SoundWay.AsDolbyDigital))
+            assertEquals("$way", "display-vdrop", Sound.videoSyncFor(way, smooth = true))
+        for (way in SoundWay.entries) assertEquals("Smooth Motion off: $way", "audio", Sound.videoSyncFor(way, smooth = false))
+    }
+
+    // Kodi audit K11: mpv folds 7.1 to 5.1 for the Dolby Digital encoder and for an output
+    // that takes 5.1 but not 7.1 unmixed, by summing the back and side channels: +3.6 dBFS
+    // from a -1 dBFS tone in both. Folded first and then held by the server's limiter.
+    @Test fun aFoldOfMoreThanSixChannelsIsHeldUnderFullScale() {
+        val fold = "format=channels=5.1,lavfi=[alimiter=limit=0.891251:level=false:latency=true]"
+        val seven = Sound.Track("eac3", 8)
+        assertEquals("$fold,${Sound.ENCODE_FILTER}", Sound.filtersFor(seven, SoundWay.AsDolbyDigital, soundbar, limiter = true))
+        assertEquals("decoded for an output that takes 5.1 unmixed", fold, Sound.filtersFor(Sound.Track("truehd", 8), SoundWay.Decoded, receiver51, limiter = true))
+        assertEquals("not for one that takes 7.1", "", Sound.filtersFor(Sound.Track("truehd", 8), SoundWay.Decoded, receiver71, limiter = true))
+        assertEquals("nor for one that mixes it itself", "", Sound.filtersFor(Sound.Track("truehd", 8), SoundWay.Decoded, speakers, limiter = true))
+        assertEquals("5.1 is not folded", Sound.ENCODE_FILTER, Sound.filtersFor(Sound.Track("eac3", 6), SoundWay.AsDolbyDigital, soundbar, limiter = true))
+        assertEquals("a bench chain stays first", "x,$fold,${Sound.ENCODE_FILTER}", Sound.filtersFor(seven, SoundWay.AsDolbyDigital, soundbar, limiter = true, bench = "x"))
+        // A library without FFmpeg's limiter could not open that chain: the track would
+        // have no sound. Only the fold mpv makes itself then, as before.
+        assertEquals(Sound.ENCODE_FILTER, Sound.filtersFor(seven, SoundWay.AsDolbyDigital, soundbar, limiter = false))
+        assertTrue("the server's own limiter", Sound.LIMITER in File("../../../server/internal/transcode/transcode.go").readText())
     }
 }

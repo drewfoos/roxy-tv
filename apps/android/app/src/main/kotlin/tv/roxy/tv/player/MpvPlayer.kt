@@ -216,9 +216,14 @@ class MpvPlayer(
     /** How the playing track's sound goes out, and the track it was chosen for (see [setSound]). */
     private var soundWay: SoundWay = SoundWay.Decoded
     private var soundTrack: Sound.Track? = null
-    /** What mpv's `audio-spdif` and `audio-samplerate` hold now. */
+    /** What mpv's `audio-spdif`, `audio-samplerate`, `af` and `video-sync` hold now. */
     private var spdifSet: List<String> = spdif
     private var rateSet: Int = 0
+    private var afSet: String = benchAf.orEmpty()
+    private var syncSet: String = Sound.videoSyncFor(SoundWay.Decoded, options.smoothMotion)
+
+    /** The playback speed (mpv's `speed`, kept from file to file): at another than 1 every track is decoded (see [Sound.wayFor]). */
+    private var speedNow = 1.0
 
     /** The last things that happened to the sound, newest last, for the diagnostics panel. */
     private val soundEvents = ArrayDeque<String>()
@@ -229,10 +234,6 @@ class MpvPlayer(
         while (soundEvents.size > SoundReport.EVENTS) soundEvents.removeFirst()
     }
 
-    /** mpv's `af` for a way: the encoder for surround that is sent as Dolby Digital, and nothing else. */
-    private fun filtersFor(way: SoundWay): String =
-        listOfNotNull(benchAf, Sound.ENCODE_FILTER.takeIf { way == SoundWay.AsDolbyDigital }).joinToString(",")
-
     /**
      * Sets the way [track]'s sound goes out: mpv's passthrough list (a track that is
      * decoded although the output takes its codec is taken off it) and its filter chain
@@ -240,12 +241,15 @@ class MpvPlayer(
      */
     private fun setSound(track: Sound.Track?, why: String) {
         val out = outputNow()
-        val way = Sound.wayFor(track, out)
+        val way = Sound.wayFor(track, out, speedNow)
         val codecs = Sound.passthroughFor(track, way, out)
         val rate = Sound.rateFor(track, way, out)
+        // The encoder for surround sent as Dolby Digital, and a fold of more than six
+        // channels held under full scale where the library can (Sound.filtersFor).
+        val af = Sound.filtersFor(track, way, out, Libmpv.HAS_LIMITER, benchAf)
         val sameTrack = track == soundTrack
         soundTrack = track
-        if (way == soundWay && codecs == spdifSet && rate == rateSet) {
+        if (way == soundWay && codecs == spdifSet && rate == rateSet && af == afSet) {
             // Nothing of mpv's to change; another track going the same way is still news for the panel.
             if (!sameTrack) soundEvent("${Sound.describe(track, way)} ($why)")
             return
@@ -258,12 +262,31 @@ class MpvPlayer(
             rateSet = rate
             mpv.setPropertyString("audio-samplerate", rate.toString())
         }
+        if (af != afSet) {
+            afSet = af
+            mpv.setPropertyString("af", af)
+        }
         if (way != soundWay) {
             soundWay = way
-            mpv.setPropertyString("af", filtersFor(way))
+            followVideoSync()
         }
         Timber.i("sound: %s (%s)", Sound.describe(track, way), why)
         soundEvent("${Sound.describe(track, way)} ($why)")
+    }
+
+    /**
+     * Smooth Motion's sync for the way the sound goes now (see [Sound.videoSyncFor]): a
+     * passthrough stream cannot be resampled to the display, and mpv turned the blending
+     * off with it, silently; frames are dropped or repeated instead. The native HDR output
+     * has a sync of its own (see [enterNativeHdr]).
+     */
+    private fun followVideoSync() {
+        if (!options.smoothMotion || hdrActive) return
+        val sync = Sound.videoSyncFor(soundWay, smooth = true)
+        if (sync == syncSet) return
+        syncSet = sync
+        mpv.setPropertyString("video-sync", sync)
+        soundEvent("Smooth Motion: $sync")
     }
 
     /**
@@ -650,7 +673,26 @@ class MpvPlayer(
         }
     }
 
-    fun setSpeed(speed: Double) { if (!destroyed) mpv.setPropertyDouble("speed", speed) }
+    /**
+     * Plays at [speed]. A track that goes out as a passthrough or encoded stream is decoded
+     * while the speed is not 1 (mpv would drop or repeat whole frames of it: the soundbar's
+     * sound chopped), and goes back to its way at 1: one short reload of the sound each way.
+     */
+    fun setSpeed(speed: Double) {
+        if (destroyed) return
+        val was = speedNow
+        speedNow = speed
+        if (Sound.normalSpeed(was) == Sound.normalSpeed(speed)) { mpv.setPropertyDouble("speed", speed); return }
+        // Decoded before it is sped up; at its own speed again before it is passed through.
+        if (!Sound.normalSpeed(speed)) {
+            refreshSound("played at ${speed}x", known = knownAudio() ?: soundTrack)
+            mpv.setPropertyDouble("speed", speed)
+        } else {
+            mpv.setPropertyDouble("speed", speed)
+            refreshSound("back to its own speed", known = knownAudio() ?: soundTrack)
+        }
+        if (soundWay != SoundWay.Decoded && !loading) watchPassthrough() else stopPassthroughWatch()
+    }
 
     fun isMuted(): Boolean = bool("mute") ?: false
 
@@ -1124,7 +1166,7 @@ class MpvPlayer(
         activeVo = "mediacodec_embed"
         // The decoder shows its frames itself: there is nothing for mpv to blend or to
         // time against the display, and trying made the sound drift from the picture.
-        if (options.smoothMotion) { mpv.setPropertyString("video-sync", "audio"); mpv.setPropertyString("interpolation", "no") }
+        if (options.smoothMotion) { syncSet = "audio"; mpv.setPropertyString("video-sync", "audio"); mpv.setPropertyString("interpolation", "no") }
         mpv.setPropertyString("hwdec", "mediacodec")
         if (surfaceReady) mpv.setPropertyString("vo", activeVo)
         listener?.onHdrNative(true)
@@ -1149,7 +1191,7 @@ class MpvPlayer(
         hdrActive = false
         nativeShape = null
         activeVo = options.vo
-        if (options.smoothMotion) { mpv.setPropertyString("video-sync", "display-resample"); mpv.setPropertyString("interpolation", "yes") }
+        if (options.smoothMotion) { syncSet = ""; followVideoSync(); mpv.setPropertyString("interpolation", "yes") }
         mpv.setPropertyString("hwdec", mpvHwdec(options.hwdec))
         if (surfaceReady) mpv.setPropertyString("vo", activeVo)
         listener?.onHdrNative(false)
