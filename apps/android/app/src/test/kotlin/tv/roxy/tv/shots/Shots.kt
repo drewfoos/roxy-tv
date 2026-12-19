@@ -246,8 +246,8 @@ class Shots {
         override fun back() {}
     }
 
-    private fun tvPlayer(name: String, sheet: Sheet) {
-        val state = PlayerUiState(title = "The End of the World", subtitle = "Sword Art Online  S01E14", positionSec = 1160.0, durationSec = 1421.0, bufferedSec = 1250.0, paused = true, hasNext = true, fullscreen = null)
+    private fun tvPlayer(name: String, sheet: Sheet, with: (PlayerUiState) -> PlayerUiState = { it }) {
+        val state = with(PlayerUiState(title = "The End of the World", subtitle = "Sword Art Online  S01E14", positionSec = 1160.0, durationSec = 1421.0, bufferedSec = 1250.0, paused = true, hasNext = true, fullscreen = null))
         compose.setContent {
             Box(Modifier.fillMaxSize().background(Color(0xFF6A5A4A))) {
                 PlayerControls(state = state, visible = true, sheet = sheet, onSheet = {}, onInteraction = {}, actions = noActions)
@@ -330,6 +330,36 @@ class Shots {
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")
     fun tvPlayerSettings() = tvPlayer("tv-player-settings", Sheet.Settings)
+
+    // The timing of the sound and of the subtitles (Kodi audit K7): reached from the Audio
+    // and Subtitles lists.
+    private val withTracks: (PlayerUiState) -> PlayerUiState = {
+        it.copy(currentSid = 3, currentAid = 1, audioDelayMs = -75, subtitleDelayMs = 1_200,
+            audioDelayFor = "Kept on this device for this sound output, for sound sent to it as Dolby Digital or DTS.",
+            audioTracks = listOf(tv.roxy.tv.player.MpvPlayer.Track(1, "audio", "eng", "English 5.1", "ac3", true, false), tv.roxy.tv.player.MpvPlayer.Track(2, "audio", "jpn", "", "aac", false, false)),
+            subtitleTracks = listOf(tv.roxy.tv.player.MpvPlayer.Track(3, "sub", "eng", "Full Dialogue", "ass", true, false), tv.roxy.tv.player.MpvPlayer.Track(4, "sub", "eng", "Signs & Songs", "ass", false, true)))
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")
+    fun tvPlayerAudio() = tvPlayer("tv-player-audio", Sheet.Audio, withTracks)
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")
+    fun tvPlayerAudioSync() = tvPlayer("tv-player-audio-sync", Sheet.AudioSync, withTracks)
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")
+    fun tvPlayerSubtitleSync() = tvPlayer("tv-player-subtitle-sync", Sheet.SubtitleSync, withTracks)
+
+    @Test @Config(qualifiers = "w915dp-h412dp-land-xxhdpi")
+    fun phonePlayerAudioSync() {
+        val state = withTracks(PlayerUiState(title = "An Explosion for This Chunchunmaru!", subtitle = "KonoSuba  S01E02", positionSec = 300.0, durationSec = 1440.0, paused = true, hasNext = true, fullscreen = true))
+        compose.setContent {
+            Box(Modifier.fillMaxSize().background(Color(0xFF6A5A4A))) {
+                PlayerControls(state = state, visible = true, sheet = Sheet.AudioSync, onSheet = {}, onInteraction = {}, actions = noActions)
+            }
+        }
+        compose.waitForIdle()
+        shot("phone-player-audio-sync")
+    }
 
     // ---- Offline: the server away, with and without a network or downloads. ----
 
