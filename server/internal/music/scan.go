@@ -1498,6 +1498,12 @@ func buildRow(folderID int64, r read, known func(string) bool) *store.MusicTrack
 	var names []string
 	if len(info.Artists) > 1 {
 		names = orderCredits(info.Artists, artistTag, f.top) // the file names each artist itself
+	} else if parts := slashCredits(artistTag, info.AlbumArtist, known); parts != nil {
+		var all []string
+		for _, part := range parts {
+			all = append(all, Credits(part, f.top, known)...)
+		}
+		names = orderCredits(all, artistTag, f.top)
 	} else {
 		names = Credits(artistTag, f.top, known)
 	}
@@ -1547,6 +1553,37 @@ func buildRow(folderID int64, r read, known func(string) bool) *store.MusicTrack
 		row.AlbumArtist = albumArtist
 	}
 	return row
+}
+
+// slashCredits reads an artist tag in which a bare "/" stands between artists ("Joost/
+// bbno$"): only where what comes before the first one is the artist the file's own
+// album-artist tag names. A slash is no separator anywhere else: it is in names ("AC/DC",
+// "HUNTR/X", "K/DA"), and download tools cut folder names at it (AC/DC's folder is "AC"),
+// so a folder never says that one is. What follows is cut at each bare slash too, unless
+// it is a name the library knows ("Joost/AC/DC"). nil: the tag is not such a one.
+func slashCredits(tag, albumArtist string, known func(string) bool) []string {
+	albumArtist = strings.TrimSpace(albumArtist)
+	if albumArtist == "" || Fold(albumArtist) == Fold(VariousArtists) {
+		return nil
+	}
+	i := strings.Index(tag, "/")
+	if i <= 0 || i == len(tag)-1 || tag[i-1] == ' ' || tag[i+1] == ' ' || Fold(tag[:i]) != Fold(albumArtist) {
+		return nil
+	}
+	first, rest := strings.TrimSpace(tag[:i]), strings.TrimSpace(tag[i+1:])
+	if rest == "" {
+		return nil
+	}
+	parts := []string{first}
+	if f := Fold(rest); wholeNames[f] || (known != nil && known(f)) {
+		return append(parts, rest)
+	}
+	for _, p := range strings.Split(rest, "/") {
+		if p = strings.TrimSpace(p); p != "" {
+			parts = append(parts, p)
+		}
+	}
+	return parts
 }
 
 // folderPictures finds the pictures kept in the folders: an album's ("cover.jpg" in a
