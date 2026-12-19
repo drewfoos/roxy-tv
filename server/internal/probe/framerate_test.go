@@ -61,6 +61,10 @@ func TestAStreamWithoutStatisticsIsMeasured(t *testing.T) {
 	gaps := frames(480, ntsc, 0)
 	gaps = append(gaps[:100], gaps[103:]...) // a cut: three frames gone
 	mixed := append(frames(240, ntsc, 0), frames(240, 30000.0/1001, 10.02)...)
+	uneven := make([]float64, 480) // a frame a 41.84 ms, the times at 1 ms
+	for i := range uneven {
+		uneven[i] = math.Round(float64(i)/23.90*1000) / 1000
+	}
 	exact42 := make([]float64, 480)
 	for i := range exact42 {
 		exact42[i] = float64(i) * 0.042
@@ -78,6 +82,8 @@ func TestAStreamWithoutStatisticsIsMeasured(t *testing.T) {
 		{"two spacings", mixed, 0, 0, true},
 		{"23.976 here, 26.12 over the file", frames(480, ntsc, 0), 26.118, 0, true},
 		{"truly 42 ms apart", exact42, 23.8095, 23.81, false},
+		{"uneven times, 23.90", uneven, 23.835, ntsc, false},
+		{"24, not 23.976", frames(480, 24, 0), 0, 24, false},
 		{"too few frames", frames(10, 25, 0), 0, 0, false},
 	} {
 		display, variable := cadenceRate(c.pts, c.whole)
