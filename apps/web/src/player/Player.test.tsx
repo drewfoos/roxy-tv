@@ -305,6 +305,29 @@ describe('Player', () => {
     expect(lastReport()).toMatchObject({ ms: 12000, audio: undefined, sub: undefined })
   })
 
+  // The web resumed any saved position past 5 s: one in the credits (a rewatch left there)
+  // ended the file at once, and one past the end of a replaced, shorter file opened at its
+  // end. The app starts those over (within 15 s of the end, END_STRETCH_MS).
+  it('starts over from a saved position in the last 15 s, or past the file\'s end', async () => {
+    const at = (id: string, sec: number) => item(id, 'aac', { positionMs: sec * 1000, played: false, isFavorite: false })
+    await mount(at('a', DURATION - 10))
+    expect(video().src).toBe('/v1/stream/src-a')
+    expect(video().currentTime).toBe(0)
+    await act(async () => setShown(at('b', DURATION + 300)))
+    await flush()
+    expect(video().src).toBe('/v1/stream/src-b')
+    expect(video().currentTime).toBe(0)
+    // Just before that stretch: resumed.
+    await act(async () => setShown(at('c', DURATION - 16)))
+    await flush()
+    expect(video().currentTime).toBe(DURATION - 16)
+    // A conversion starts at 0 too (not at the end).
+    act(() => root.unmount())
+    host.remove()
+    await mount(item('d', 'ac3', { positionMs: (DURATION - 3) * 1000, played: false, isFavorite: false }))
+    expect(video().src).toBe('/v1/sources/src-d/remux?start=0&audio=1')
+  })
+
   it('a remux clock starts at the keyframe the server reports, not the start point', async () => {
     api.remuxStart.mockImplementation(async () => 600)
     await mount(item('a', 'ac3', { positionMs: 605_000, played: false, isFavorite: false }))

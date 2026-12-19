@@ -218,6 +218,21 @@ export function reopenAt(mode: Mode, playedTo: number, duration: number, reopens
   return e.kind === 'reopen' ? e.at : null
 }
 
+/** A saved position this close to the end starts the file over (the app's END_STRETCH_MS). */
+export const END_STRETCH_SEC = 15
+
+/**
+ * Where a title opens from its saved position (seconds): there, but from the start for one
+ * in the first 5 s, in the last 15 s (the credits: resumed there, the file ended at once)
+ * or past the end ([lengthSec]: a file replaced by a shorter one keeps the old position).
+ * The app's rule (playRequest).
+ */
+export function resumeFrom(savedSec: number, lengthSec: number): number {
+  if (!(savedSec > 5)) return 0
+  if (lengthSec > 0 && savedSec >= lengthSec - END_STRETCH_SEC) return 0
+  return savedSec
+}
+
 /**
  * What a stream that stopped means: the real end (within 10 s of the end, or not a server
  * stream); a lost connection to reopen at `at`; or one lost too often in a row ('lost'),

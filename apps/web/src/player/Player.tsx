@@ -7,7 +7,7 @@ import { pictureShape } from './shape'
 import { SUBTITLES_OFF, type Item, type MediaSegment, type MediaStream, type TrickplayManifest } from '../api/types'
 import { IconFullscreen, IconPause, IconPlay, IconSettings, IconSkipNext, IconSubtitles, IconVolume, IconVolumeOff, IconForward10, IconReplay10 } from '../components/Icons'
 import { fmt } from './format'
-import { chooseStream, classHeight, isMatroska, MOVED_SEC, offeredQualities, playedQuality, prefersMp4, QUALITY_KBPS, ReopenBudget, startQuality, StreamClock, streamEnded, type Mode } from './stream'
+import { chooseStream, classHeight, isMatroska, MOVED_SEC, offeredQualities, playedQuality, prefersMp4, QUALITY_KBPS, ReopenBudget, resumeFrom, startQuality, StreamClock, streamEnded, type Mode } from './stream'
 import { canPlayVideo } from './canPlay'
 import { SettingsPanel, SpeedPanel, TracksPanel, type Quality } from './PlayerPanels'
 import { SeekBar } from './SeekBar'
@@ -591,15 +591,15 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       setQuality(qualityRef.current)
     }
     setSkip(null)
-    // A watched episode with a position is a rewatch under way: resume it, as the apps do.
-    const start = (item.userData?.positionMs ?? 0) / 1000
+    // A watched episode with a position is a rewatch under way: resume it, as the apps do;
+    // from the start when the position is in the last seconds or past this file's end.
+    const at = resumeFrom((item.userData?.positionMs ?? 0) / 1000, duration)
     // Asked first: a file this browser has no decoder for starts as a conversion, not as
     // "This file cannot be played in this browser".
     canPlayVideo(srcVideo).then((ok) => {
       if (!live) return
       playableRef.current = ok
       setPlayable(ok)
-      const at = start > 5 ? start : 0
       load(at, tracks.audio).catch((e: unknown) => {
         if (!live) return
         // Opened while the server was away (its media token could not be had): wait for it.
