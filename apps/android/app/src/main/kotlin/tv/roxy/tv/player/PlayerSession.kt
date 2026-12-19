@@ -395,6 +395,8 @@ class PlayerSession(
     private var timelineLocal = false
     /** The subtitle files beside this item's video: added to every load of it (see [addSidecars]). */
     private var itemSidecars: List<Sidecar> = emptyList()
+    /** The server's copies of an MP4's own text subtitles: added to every load of the file itself (see [streamCopies]). */
+    private var itemCopies: List<Sidecar> = emptyList()
     /** Counts the viewer's own track choices: one made while subtitle files are still being added stands. */
     private var trackChoices = 0
     /** The tracks this item's file was opened on (chosen before the load), for reloads before it played. */
@@ -801,8 +803,10 @@ class PlayerSession(
         itemSubs = emptyList()
         itemContainer = null
         itemSidecars = emptyList()
+        itemCopies = emptyList()
         itemFonts = null
         player.subtitleLanguageOverrides = emptyMap()
+        player.subtitleCopies = emptyMap()
         itemTracks = null
         itemPreload = TrackIds(null, null)
         val wantTranscode = !local && sourceId != null && !quality.isOriginal && app.prefs.session.value.isLoggedIn
@@ -884,6 +888,9 @@ class PlayerSession(
                     itemSubs = subs
                     itemContainer = source.await()?.container
                     itemSidecars = streamSidecars(app.api.baseUrl, sourceId, subs)
+                    // An MP4's own text subtitles from the server's copy (Kodi #31289).
+                    itemCopies = streamCopies(app.api.baseUrl, sourceId, subs, itemContainer)
+                    player.subtitleCopies = SubtitleCopies.of(itemCopies)
                 } else Timber.w("could not fetch subtitle languages for %s", sourceId)
                 // An interlaced file opens as a conversion, which deinterlaces it (the player
                 // cannot); played as chosen once the viewer picks a quality.
@@ -1320,16 +1327,19 @@ class PlayerSession(
      * The subtitle files beside the video are not in the stream: mpv is given them once the
      * file has loaded (on every load: it drops them with the file), off the main thread,
      * and then the one the viewer's pick, the item's saved choice or the policy asks for is shown.
+     * So are the server's copies of an MP4's own text subtitles (see [streamCopies]): the file's
+     * track chosen meanwhile is shown from its copy then (MpvPlayer.copiesAdded).
      */
     private fun addSidecars() {
         val files = itemSidecars
-        if (files.isEmpty()) return
+        if (files.isEmpty() && itemCopies.isEmpty()) return
         val plan = sidecarPlan(itemSubs, files, subPick, savedSubsOff, savedSubIndex)
-        val add = player.sidecarAdder(files)
+        val add = player.sidecarAdder(files + itemCopies)
         val choices = trackChoices
         scope.launch {
             val added = withContext(Dispatchers.IO) { add() }
             if (destroyed || player.destroyed || !added) return@launch
+            player.copiesAdded()
             // A track the viewer chose while they were being added stands.
             if (choices == trackChoices) when (plan) {
                 is SidecarPlan.Select -> {

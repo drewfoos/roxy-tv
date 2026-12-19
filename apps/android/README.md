@@ -173,7 +173,10 @@ Track policy: audio by the Settings language order (`eng` then `jpn` by default)
 subtitles by server-detected language (`detectedLanguage` beats the container tag), then
 title class (full dialogue vs signs/songs per the Settings subtitle mode), then ASS over
 SRT. The file's default flag is only a tie-breaker, because dual-audio releases flag the
-signs track.
+signs track. An MP4 streamed from the server has its own text tracks (mov_text) shown from
+the server's SRT copy of each (`/v1/sources/<id>/subtitles/<n>`), never read from the
+stream, where each line can send mpv back through the file for a new request (Kodi #31289);
+the menu, the choice and what is saved still name the file's track (`SubtitleCopies`).
 
 ## Diagnostics
 

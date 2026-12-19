@@ -8,9 +8,10 @@ import tv.roxy.tv.data.Languages
  * It is not in the stream mpv opens: the player adds it once the file has loaded.
  * [streamIndex] is the server's number for it (what an item's saved subtitle names),
  * [source] where mpv reads it: the server's URL (never with the media token in it, see
- * [sidecarSource]) or, for a download, the file's path.
+ * [sidecarSource]) or, for a download, the file's path. [copyOf]: it is the server's copy of
+ * a track of the file itself, this mpv id of it (see [streamCopies]); null for a file beside it.
  */
-internal data class Sidecar(val streamIndex: Int, val source: String, val title: String, val lang: String, val forced: Boolean)
+internal data class Sidecar(val streamIndex: Int, val source: String, val title: String, val lang: String, val forced: Boolean, val copyOf: Int? = null)
 
 /** mpv names a track it is given no title for after its file ("1000", "eng.1000.srt"). */
 private const val SIDECAR_TITLE = "External"
@@ -25,6 +26,94 @@ private fun sidecarOf(s: SubtitleInfo, source: String) =
 internal fun streamSidecars(baseUrl: String, sourceId: String, subs: List<SubtitleInfo>): List<Sidecar> =
     subs.filter { it.isExternal && it.codec.lowercase() in TEXT_SUBTITLES }
         .map { sidecarOf(it, "$baseUrl/v1/sources/$sourceId/subtitles/${it.index}") }
+
+/** An MP4 (or MOV, M4V) as the server names its container. */
+private fun mp4Family(container: String?): Boolean {
+    val c = container.orEmpty().lowercase()
+    return "mp4" in c || "mov" in c || c == "m4v"
+}
+
+/**
+ * An MP4's own text subtitles, read from the server's copy of each (the same address as a
+ * file beside it: /v1/sources/{id}/subtitles/{n}, served as SRT) and never from the stream
+ * (Kodi #31289). An MP4 may keep its subtitle samples far from the picture they go with
+ * (every Avatar episode: 109-253 MB before it); FFmpeg's MP4 reader then goes back through
+ * the file for every line and forward again, and over HTTP each of those is a new request
+ * of its own: 251 requests and 4.5 times the bytes in two minutes of an episode, against 3
+ * with the subtitles off. The file's track stays what the menu, the language policy, a pick
+ * and a saved choice see ([SubtitleCopies]); only mpv is given the copy. Matroska keeps its
+ * tracks (its styled ASS above all): it is read cluster by cluster, and has no such jumps.
+ */
+internal fun streamCopies(baseUrl: String, sourceId: String, subs: List<SubtitleInfo>, container: String?): List<Sidecar> =
+    if (!mp4Family(container)) emptyList()
+    else subs.filter { !it.isExternal && it.codec.lowercase() in TEXT_SUBTITLES }
+        .map { sidecarOf(it, "$baseUrl/v1/sources/$sourceId/subtitles/${it.index}").copy(copyOf = it.mpvId) }
+
+/**
+ * The file's own subtitle tracks that play from the server's copy, for one load: the mpv id
+ * of the file's track -> the server's number of it, which its copy is added under (see
+ * MpvPlayer.sidecarAdder: added files are mpv id -> server number). What the menu, the
+ * policy, a viewer's pick, a saved choice, an offset and a progress report see is the file's
+ * track, as before; mpv is only ever given its copy, so the file's track is never selected
+ * and so never read from the stream.
+ */
+internal class SubtitleCopies(private val byTrack: Map<Int, Int>) {
+    /** Is [id] a track of the file that plays from its copy. */
+    operator fun contains(id: Int?): Boolean = id != null && id in byTrack
+
+    /** The file's tracks that play from their copy. */
+    val tracks: Set<Int> get() = byTrack.keys
+
+    /** The server's number of the file's track [id], when it plays from its copy. */
+    fun numberOf(id: Int): Int? = byTrack[id]
+
+    /**
+     * mpv's `sid` for the track the app chose ([id]; 0 none): a copied track's copy, or none
+     * while that is not added ([added]: added files, mpv id -> server number); any other as it is.
+     */
+    fun sidFor(id: Int, added: Map<Int, Int>): Int {
+        val n = byTrack[id] ?: return id
+        return added.entries.firstOrNull { it.value == n }?.key ?: 0
+    }
+
+    /** The track the app sees for mpv's [sid]: a copy is its file's track. */
+    fun shown(sid: Int, added: Map<Int, Int>): Int {
+        val n = added[sid] ?: return sid
+        return byTrack.entries.firstOrNull { it.value == n }?.key ?: sid
+    }
+
+    /** [all] as the menu and the policy see them: the copies left out (their file's tracks stand for them). */
+    fun listed(all: List<MpvPlayer.Track>, added: Map<Int, Int>): List<MpvPlayer.Track> {
+        if (byTrack.isEmpty()) return all
+        val numbers = byTrack.values.toSet()
+        return all.filter { it.type != "sub" || added[it.id] !in numbers }
+    }
+
+    /**
+     * The `sid` a load opens on for the app's choice [sid] (null: mpv's own, then the policy
+     * once open). With copies to come it is never a copied track (its copy is not there yet:
+     * none until it is) and never mpv's own choice (that would take one).
+     */
+    fun loadSid(sid: Int?): Int? = if (byTrack.isEmpty() || (sid != null && sid !in byTrack)) sid else 0
+
+    /** Without [ids], whose copy could not be added: read from the file after all. */
+    fun without(ids: Collection<Int>): SubtitleCopies = SubtitleCopies(byTrack - ids.toSet())
+
+    companion object {
+        val NONE = SubtitleCopies(emptyMap())
+
+        /** The copies [copies] stands for, by the mpv id of each file's track -> its server number. */
+        fun of(copies: List<Sidecar>): Map<Int, Int> = copies.mapNotNull { c -> c.copyOf?.let { it to c.streamIndex } }.toMap()
+
+        /**
+         * What a load of [url] reads from copies: only the file itself, streamed from the
+         * server. A conversion carries its subtitles in order (as SRT), a download reads its
+         * own file: both keep their tracks.
+         */
+        fun forLoad(url: String, transcoded: Boolean, copies: Map<Int, Int>): SubtitleCopies =
+            if (transcoded || !url.startsWith("http") || copies.isEmpty()) NONE else SubtitleCopies(copies)
+    }
+}
 
 /**
  * The server's stream number in the name of a subtitle file saved beside a downloaded

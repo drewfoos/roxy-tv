@@ -106,6 +106,14 @@ class MpvPlayer(
     @Volatile
     var subtitleLanguageOverrides: Map<Int, String> = emptyMap()
 
+    /**
+     * The item's own subtitle tracks that play from the server's copy (see [streamCopies]):
+     * mpv id of the file's track -> the server's number of it. Set before the file loads;
+     * each load of the file itself takes them ([copies]), a conversion's or a download's none.
+     */
+    @Volatile
+    var subtitleCopies: Map<Int, Int> = emptyMap()
+
     /** One entry of mpv's track-list. */
     data class Track(val id: Int, val type: String, val lang: String, val title: String, val codec: String, val isDefault: Boolean, val isForced: Boolean, val isHearingImpaired: Boolean = false)
 
@@ -618,6 +626,13 @@ class MpvPlayer(
     /** One `sub-add` at a time, and none while mpv is being destroyed. */
     private val subAddLock = Any()
 
+    /** The loaded file's tracks that play from the server's copy ([subtitleCopies] as its load took them). */
+    @Volatile private var copies = SubtitleCopies.NONE
+    /** Such a track, chosen while its copy is on its way: shown once it is there (see [copiesAdded]). */
+    @Volatile private var wantedCopy: Int? = null
+    /** Such tracks of the loaded file whose copy could not be added (see [sidecarAdder]). */
+    @Volatile private var copiesFailed: MutableSet<Int> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     /**
      * The media token travels as a header (X-Roxy-Media-Token), not in the URL: libmpv's
      * binding writes every URL it opens to the device log. A server from before 2026-10-31
@@ -668,6 +683,11 @@ class MpvPlayer(
         lastOpenHttp4xx = false
         lastOpenHttpStatus = null
         addedSubs = java.util.concurrent.ConcurrentHashMap()
+        // An MP4's own text subtitles from the server's copy: read from the stream, each line
+        // sent mpv back through the file (Kodi #31289). Only the file itself, streamed.
+        copies = SubtitleCopies.forLoad(url, pendingTranscode, subtitleCopies)
+        copiesFailed = java.util.concurrent.ConcurrentHashMap.newKeySet()
+        if (copies.tracks.isNotEmpty()) Timber.i("subtitles %s of this file: from the server's copy", copies.tracks.sorted())
         mpv.setPropertyString("http-header-fields", if (token != null) "X-Roxy-Media-Token: $token" else "")
         // `start` is a file-local option: set it as a property right before the load.
         mpv.setPropertyString("start", if (startSeconds > 0) startSeconds.toString() else "none")
@@ -678,9 +698,11 @@ class MpvPlayer(
         // for the subtitles). A preselected subtitle leaves the policy out for this file.
         // Both are always set, "auto" when not chosen: mpv would otherwise open this file
         // on whatever numbers the last one ended on.
+        // A track that plays from its copy opens on none, and waits for it (see [copiesAdded]).
         preselectedSid = pendingSid
+        wantedCopy = pendingSid?.takeIf { it in copies }
         lastLoadSid = pendingSid; lastLoadAid = pendingAid
-        for ((name, value) in MpvTracks.loadTrackOptions(pendingSid, pendingAid)) mpv.setPropertyString(name, value)
+        for ((name, value) in MpvTracks.loadTrackOptions(copies.loadSid(pendingSid), pendingAid)) mpv.setPropertyString(name, value)
         pendingSid = null; pendingAid = null
         for ((name, value) in loadCacheOptions(loadUrl)) mpv.setPropertyString(name, value)
         // The file's own fonts, when it is opened with them apart: a folder of that file's
@@ -735,9 +757,14 @@ class MpvPlayer(
     /** mpv subtitle id (1-based) or 0 for off. */
     fun setSubtitleTrack(id: Int) {
         if (destroyed) return
+        // A track of the file that plays from the server's copy: mpv is given the copy, or
+        // none while it is on its way (shown when it is there); any other choice ends that wait.
+        val c = copies
+        val sid = c.sidFor(id, addedSubs)
+        wantedCopy = id.takeIf { it in c && sid <= 0 }
         // Already on it: setting it again is not free (mpv re-reads the track's subtitles).
-        if (currentTrackId("sub") == id.coerceAtLeast(0)) return
-        if (id <= 0) mpv.setPropertyString("sid", "no") else mpv.setPropertyInt("sid", id)
+        if ((int("current-tracks/sub/id") ?: 0) == sid.coerceAtLeast(0)) return
+        if (sid <= 0) mpv.setPropertyString("sid", "no") else mpv.setPropertyInt("sid", sid)
     }
 
     /**
@@ -800,7 +827,14 @@ class MpvPlayer(
     fun speed(): Double = dbl("speed") ?: 1.0
 
     /** Current mpv track id for "sub" or "audio" (0 when off / none). */
-    fun currentTrackId(type: String): Int = int("current-tracks/$type/id") ?: 0
+    fun currentTrackId(type: String): Int {
+        val id = int("current-tracks/$type/id") ?: 0
+        if (type != "sub") return id
+        // The copy of a track of the file is that track, to everything but mpv (see
+        // SubtitleCopies); so is the track chosen while its copy is on its way: the menu, a
+        // report and a reload name it, as they named it when it was read from the file.
+        return copies.shown(id, addedSubs).takeIf { it > 0 } ?: wantedCopy ?: 0
+    }
 
     /**
      * How far the stream has been read, and how long it is, in bytes (mpv's `stream-pos`
@@ -848,6 +882,12 @@ class MpvPlayer(
 
     fun tracks(): List<Track> {
         if (destroyed) return emptyList()
+        // The copies of the file's own tracks are not listed: those tracks stand for them.
+        return copies.listed(mpvTracks(), addedSubs)
+    }
+
+    /** mpv's track-list as it is. */
+    private fun mpvTracks(): List<Track> {
         trackCache.get()?.let { return it }
         val gen = trackCache.generation()
         val n = mpv.getPropertyInt("track-list/count") ?: 0
@@ -937,8 +977,12 @@ class MpvPlayer(
         val mine = addedSubs
         val streamUrl = lastUrl
         val inHeader = lastLoadUsedHeader
+        // The copies of the file's own tracks, for a load that reads them from copies only.
+        val copied = copies
+        val failed = copiesFailed
+        val wanted = files.filter { it.copyOf == null || it.copyOf in copied }
         return work@{
-            for (f in files) {
+            for (f in wanted) {
                 synchronized(subAddLock) {
                     if (destroyed || addedSubs !== mine) return@work false
                     if (mine.containsValue(f.streamIndex)) return@synchronized // not twice
@@ -946,6 +990,7 @@ class MpvPlayer(
                     runCatching { mpv.command(arrayOf("sub-add", sidecarSource(f.source, streamUrl, inHeader), sidecarFlags(f.forced), f.title, f.lang)) }
                     val ids = subtitleIds() - before
                     if (addedSubs === mine) for (id in ids) mine[id] = f.streamIndex
+                    if (ids.isEmpty()) f.copyOf?.let { failed += it }
                     trackCache.invalidate()
                     Timber.i("subtitle file %d (%s) -> %s", f.streamIndex, f.lang.ifEmpty { "?" }, if (ids.isEmpty()) "not added" else "sid=" + ids.joinToString())
                 }
@@ -957,6 +1002,22 @@ class MpvPlayer(
     private fun subtitleIds(): Set<Int> {
         val n = int("track-list/count") ?: return emptySet()
         return (0 until n).mapNotNull { i -> if (str("track-list/$i/type") == "sub") int("track-list/$i/id") else null }.toSet()
+    }
+
+    /**
+     * The subtitle files of the load that is open were added (see [sidecarAdder]; main
+     * thread). A track of the file whose copy could not be added is read from the file
+     * after all; one chosen while its copy was on its way is shown now.
+     */
+    fun copiesAdded() {
+        if (destroyed) return
+        val failed = copiesFailed.toList()
+        if (failed.isNotEmpty()) {
+            Timber.w("subtitles %s: the server's copy could not be added; read from the file", failed.sorted())
+            copies = copies.without(failed)
+            copiesFailed.removeAll(failed.toSet())
+        }
+        wantedCopy?.let { setSubtitleTrack(it) }
     }
 
     /** The mpv id of the added subtitle file the server numbers [streamIndex]; null when it is not added (yet, or it could not be read). */
@@ -1014,7 +1075,11 @@ class MpvPlayer(
     fun readerIdle(): Boolean = bool("demuxer-cache-idle") == true
 
     /** ffmpeg stream index of the selected track of [type] ("audio" | "sub"); matches Roxy's stream `index`. */
-    fun currentStreamIndex(type: String): Int? = int("current-tracks/$type/ff-index")
+    fun currentStreamIndex(type: String): Int? {
+        // A track of the file shown from its copy: the track's own number, not the copy's place in its file.
+        if (type == "sub") copies.numberOf(currentTrackId("sub"))?.let { return it }
+        return int("current-tracks/$type/ff-index")
+    }
 
     /**
      * The mpv id of the file's own [type] track at stream [index] (the server's numbering,

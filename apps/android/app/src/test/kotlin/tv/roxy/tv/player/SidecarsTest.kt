@@ -171,6 +171,100 @@ class SidecarsTest {
         assertFalse("no preferred language: nothing to prefer the file for", policyTakesSidecar("spa", ""))
     }
 
+    // ---- an MP4's own text subtitles, from the server's copy (Kodi #31289) ----
+
+    // Avatar: its English mov_text (stream 2, mpv's sub 1) is stored 109-253 MB before the
+    // picture it goes with. Read from the stream, FFmpeg went back through the file for each
+    // line and forward again, each a new request: 251 in two minutes against 3 with it off.
+    private val avatar = listOf(sub(1, 2, "mov_text", "eng", title = "English"))
+    private fun track(id: Int, lang: String, title: String, codec: String, default: Boolean = false) =
+        MpvPlayer.Track(id = id, type = "sub", lang = lang, title = title, codec = codec, isDefault = default, isForced = false)
+    private val stream = "http://box:8097/v1/stream/src1"
+
+    @Test fun anMp4sTextSubtitlesArePlayedFromTheServersCopy() {
+        val copies = streamCopies("http://box:8097", "src1", avatar, "mp4")
+        assertEquals(listOf(Sidecar(2, "http://box:8097/v1/sources/src1/subtitles/2", "English", "eng", false, copyOf = 1)), copies)
+        assertEquals("not a file beside it: nothing for the plan of those", emptyList<Sidecar>(), streamSidecars("http://box:8097", "src1", avatar))
+        val c = SubtitleCopies.forLoad(stream, transcoded = false, SubtitleCopies.of(copies))
+
+        // Whatever is chosen before the load, the file opens on none: the track saved for the
+        // item (preloadSid names it by mpv's id), the viewer's pick, and nothing (mpv's own
+        // choice would take the track: the policy decides once it is open).
+        assertEquals("the saved track", 0, c.loadSid(1))
+        assertEquals("nothing chosen", 0, c.loadSid(null))
+        assertEquals("off", 0, c.loadSid(0))
+
+        // Chosen (by the policy, the menu, a saved choice), mpv is given the copy: none while
+        // it is on its way, the copy once it is added (mpv's track 3).
+        assertEquals(0, c.sidFor(1, emptyMap()))
+        val added = mapOf(3 to 2)
+        assertEquals(3, c.sidFor(1, added))
+        assertEquals("off is off", 0, c.sidFor(0, added))
+
+        // Everything else sees the file's own track, as before: the menu lists it once, the
+        // copy showing is that track, and it is saved under its own number.
+        val tracks = listOf(track(1, "eng", "English", "mov_text", default = true), track(3, "eng", "English", "subrip"))
+        assertEquals(listOf(1), c.listed(tracks, added).map { it.id })
+        assertEquals(1, c.shown(3, added))
+        assertEquals(2, c.numberOf(1))
+        assertEquals("the policy chooses among the file's tracks as before", 1,
+            MpvTracks.chooseSubtitle(c.listed(tracks, added), "full", listOf("eng"), audioLang = "jpn")?.id)
+    }
+
+    @Test fun aSubtitleFileBesideAnMp4IsStillAFileBesideIt() {
+        val both = avatar + sub(2, 1000, "subrip", "eng", title = "SDH", external = true)
+        assertEquals(listOf(1000), streamSidecars("http://box:8097", "src1", both).map { it.streamIndex })
+        assertEquals(listOf(2), streamCopies("http://box:8097", "src1", both, "mp4").map { it.streamIndex })
+        // A saved choice of the file's track stays the file's track (shown from its copy).
+        assertEquals(SidecarPlan.Leave, plan(saved = 2, subs = both))
+        val c = SubtitleCopies.forLoad(stream, false, SubtitleCopies.of(streamCopies("http://box:8097", "src1", both, "mp4")))
+        val added = mapOf(3 to 2, 4 to 1000)
+        assertEquals("the file beside it is listed as it was", 4, c.shown(4, added))
+        assertEquals(4, c.sidFor(4, added))
+        assertEquals(listOf(1, 4), c.listed(listOf(track(1, "eng", "English", "mov_text"), track(3, "eng", "English", "subrip"), track(4, "eng", "SDH", "subrip")), added).map { it.id })
+    }
+
+    @Test fun aMatroskasTracksStayInTheFile() {
+        // Drew's styled ASS tracks above all: Matroska is read cluster by cluster, no jumps.
+        val mkv = listOf(sub(1, 2, "ass", "eng", title = "Dialogue"), sub(2, 3, "subrip", "eng"))
+        assertEquals(emptyList<Sidecar>(), streamCopies("http://box:8097", "src1", mkv, "mkv"))
+        val c = SubtitleCopies.forLoad(stream, false, SubtitleCopies.of(streamCopies("http://box:8097", "src1", mkv, "mkv")))
+        assertNull(c.loadSid(null))
+        assertEquals(1, c.loadSid(1))
+        assertEquals(1, c.sidFor(1, emptyMap()))
+        assertEquals(SidecarPlan.Leave, plan(saved = 2, subs = mkv))
+    }
+
+    @Test fun onlyAnMp4sTextTracksAreCopied() {
+        assertEquals("a picture subtitle is not served as a file", emptyList<Sidecar>(),
+            streamCopies("http://box:8097", "src1", listOf(sub(1, 2, "dvd_subtitle", "eng")), "mp4"))
+        assertEquals(listOf(2), streamCopies("http://box:8097", "src1", avatar, "mov").map { it.streamIndex })
+        assertEquals(listOf(2), streamCopies("http://box:8097", "src1", avatar, "m4v").map { it.streamIndex })
+        assertEquals(emptyList<Sidecar>(), streamCopies("http://box:8097", "src1", avatar, "ts"))
+        assertEquals("the container not known", emptyList<Sidecar>(), streamCopies("http://box:8097", "src1", avatar, null))
+    }
+
+    @Test fun aDownloadOrAConversionReadsItsOwnTracks() {
+        val map = SubtitleCopies.of(streamCopies("http://box:8097", "src1", avatar, "mp4"))
+        // A download plays its own file: no network under it (and it works offline).
+        val local = SubtitleCopies.forLoad("/data/dl/abc/video.mp4", transcoded = false, map)
+        assertFalse(1 in local)
+        assertEquals(1, local.loadSid(1))
+        assertNull(local.loadSid(null))
+        assertEquals(emptyList<Sidecar>(), localSidecars("/data/dl/abc/video.mp4", listOf("video.mp4"), avatar))
+        // A conversion carries its subtitles in order (as SRT): read as they come.
+        val conversion = SubtitleCopies.forLoad("http://box:8097/v1/transcode/src1?h=720", transcoded = true, map)
+        assertFalse(1 in conversion)
+        assertNull(conversion.loadSid(null))
+    }
+
+    @Test fun aTrackWhoseCopyCouldNotBeAddedIsReadFromTheFile() {
+        val c = SubtitleCopies.forLoad(stream, false, SubtitleCopies.of(streamCopies("http://box:8097", "src1", avatar, "mp4"))).without(listOf(1))
+        assertFalse(1 in c)
+        assertEquals(1, c.sidFor(1, emptyMap()))
+        assertEquals(1, c.loadSid(1))
+    }
+
     // ---- what a progress report saves ----
 
     @Test fun aSubtitleFileIsReportedByTheServersNumber() {
