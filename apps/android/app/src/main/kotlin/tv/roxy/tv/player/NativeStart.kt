@@ -39,3 +39,13 @@ internal fun wantsNativeHdr(gamma: String, bench: String?, hdrNative: Boolean, h
     if (bench == "native-all") return true
     return (bench == "native" || (hdrNative && hdrDisplay)) && (gamma == "pq" || gamma == "hlg")
 }
+
+/**
+ * mpv's last word when a picture's chain cannot open: on the native HDR output, a decoder
+ * that did not open there (no hardware decoder for the file, a level it refuses, a second
+ * one it cannot make) leaves mpv with software frames the output cannot show. Seen on the
+ * emulator: "MediaCodec 0x0 failed to start", "Using software decoding", "Cannot convert
+ * decoder/filter output to any format supported by the output", then this line, and the
+ * sound played on over a black picture.
+ */
+internal fun nativeChainFailed(line: String): Boolean = line.contains("Could not initialize video chain")

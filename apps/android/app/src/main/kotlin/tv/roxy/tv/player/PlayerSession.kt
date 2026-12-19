@@ -504,6 +504,14 @@ class PlayerSession(
                 flashOsd("Subtitles cannot be drawn over native HDR on this device. HDR Video: Tone-map shows them.", 7000)
             }
 
+            override fun onNativeHdrFailed(atSec: Double): Boolean {
+                flashOsd("This video could not be shown in HDR on this device: it plays tone-mapped.", 7000)
+                if (!life.audioOutputReload()) return false
+                Timber.i("native HDR output failed: reopening at %.1f s", atSec)
+                reopenSameItem(atSec)
+                return true
+            }
+
             override fun onPassthroughFailed(atSec: Double): Boolean {
                 // Reopened as a reload of this item: done by the player behind the session's
                 // back, the old file's end looked like a dropped stream ("Lost connection",

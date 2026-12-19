@@ -133,6 +133,14 @@ class MpvPlayer(
          * connection or the end of the episode. False: the player reopens it.
          */
         fun onPassthroughFailed(atSec: Double): Boolean = false
+
+        /**
+         * The native HDR output could not show this file's picture (its decoder did not
+         * open there: sound over a black picture). The file is opened on the normal output
+         * from now on; true: the listener reopens it at [atSec] itself, as for a passthrough
+         * failure, and says so.
+         */
+        fun onNativeHdrFailed(atSec: Double): Boolean = false
     }
 
     var listener: Listener? = null
@@ -658,7 +666,9 @@ class MpvPlayer(
         // fonts only (libass loads each, as it did the file's). Otherwise none: the app's
         // bundled fonts stay with fontconfig, opened when a subtitle asks (never this option).
         mpv.setPropertyString("sub-fonts-dir", fontsDir ?: "")
-        nativeFromStart = startNative(pendingPicture)
+        // Native HDR is the device's decoder drawing into the surface: not for a file it
+        // already could not show.
+        nativeFromStart = startNative(pendingPicture, url)
         pendingPicture = null
         // The way this file's sound goes out, before it is loaded: from the track it is
         // expected to open on; for the file that was playing (a reconnect, a reload), as it
@@ -1193,6 +1203,7 @@ class MpvPlayer(
         // files, `native-all` for every file (to try the subtitle layer with a styled
         // track on a device without an HDR file at hand).
         if (!wantsNativeHdr(gamma, sysprop("debug.roxy.hdr"), options.hdrNative, options.hdrDisplay)) return
+        if (lastUrl?.substringBefore('?') in nativeRefused) return
         // Read before the switch: the video chain is rebuilt by it and has no size meanwhile.
         enterNativeHdr(gamma, pictureShape())
     }
@@ -1205,8 +1216,9 @@ class MpvPlayer(
      * open: a file still playing would be rebuilt for the new output first. True: this load
      * plays natively from its first frame.
      */
-    private fun startNative(picture: KnownPicture?): Boolean {
-        if (picture == null || !wantsNativeHdr(picture.gamma, sysprop("debug.roxy.hdr"), options.hdrNative, options.hdrDisplay)) return false
+    private fun startNative(picture: KnownPicture?, url: String): Boolean {
+        if (picture == null || url.substringBefore('?') in nativeRefused) return false
+        if (!wantsNativeHdr(picture.gamma, sysprop("debug.roxy.hdr"), options.hdrNative, options.hdrDisplay)) return false
         val shape = picture.width to picture.height
         if (hdrActive) { // the file before it was native too: nothing to switch
             if (nativeShape != shape) { nativeShape = shape; listener?.onHdrNative(true) }
@@ -1241,6 +1253,26 @@ class MpvPlayer(
         val w = int("video-params/dw") ?: return null
         val h = int("video-params/dh") ?: return null
         return if (w > 0 && h > 0) w to h else null
+    }
+
+    /** Files the native HDR output could not show (their address without its query): opened on the normal output. */
+    private val nativeRefused: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
+
+    /**
+     * The picture's chain did not open on the native HDR output (see [nativeChainFailed]):
+     * mpv gave the video track up, and the file played its sound over a black picture with
+     * nothing said. It is opened again where it is, on the normal output (tone-mapped, as
+     * every SDR display shows HDR), and is not tried natively again while this player lives.
+     */
+    private fun nativeOutputFailed() {
+        if (destroyed || !hdrActive) return
+        val url = lastUrl ?: return
+        if (!nativeRefused.add(url.substringBefore('?'))) return
+        val at = dbl("time-pos") ?: startSeconds.toDouble()
+        Timber.w("native HDR output: the video chain did not open; the file plays on the normal output from %.1f s", at)
+        leaveNativeHdr()
+        if (listener?.onNativeHdrFailed(at) == true) return
+        play(url, at.toInt(), lastTranscoded, sid = currentTrackId("sub"), aid = currentTrackId("audio").takeIf { it > 0 }, fontsDir = lastFontsDir)
     }
 
     /** A new file starts from the normal (tone-mapped, subtitled) output, unless it began on the native one. */
@@ -1443,6 +1475,7 @@ class MpvPlayer(
         if (loading) httpErrorStatus(line)?.let { lastOpenHttpStatus = it }
         if (subtitleSurfaceRefused(prefix, line)) post { listener?.onSubtitleSurfaceRefused() }
         if (line.contains(OutputCheck.REFUSED_LINE)) post { scheduleOutputCheck(200) }
+        if (hdrActive && nativeChainFailed(line)) post { nativeOutputFailed() }
         val interesting = prefix.contains("libass") || prefix.contains("sub") ||
             line.contains("fontselect") || line.contains("font provider") ||
             line.contains("Glyph") || line.contains("attachment", ignoreCase = true) ||
