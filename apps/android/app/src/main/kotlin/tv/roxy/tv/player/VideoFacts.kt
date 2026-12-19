@@ -1,0 +1,30 @@
+package tv.roxy.tv.player
+
+import tv.roxy.tv.api.MediaStream
+
+/**
+ * What the server's facts about a file's picture decide before it is opened: how it is
+ * decoded here, and whether it is opened at all as it is.
+ */
+
+/**
+ * The picture is decoded in software, not by the device's video decoder, because the
+ * player's library could not say which decoder can: FFmpeg asks Android's decoders for
+ * a profile it can name, and for one it cannot name it takes the first decoder of the
+ * format, which then shows garbage or fails (Kodi sends these to software: HEVC
+ * "there is no known hardware decoder for 12bit h265", 2020; H.264 4:4:4 and 4:2:2).
+ * HEVC other than Main, Main 10 and Main Still Picture (Rext: 4:2:2, 4:4:4, 12-bit; SCC),
+ * H.264's 4:2:2 and 4:4:4 profiles, and anything of more than 10 bits. Nothing is known of
+ * a profile the server did not name: the decoder is asked as before.
+ */
+internal fun needsSoftwareDecoding(video: MediaStream?): Boolean {
+    val v = video ?: return false
+    val codec = v.codec.lowercase()
+    val profile = v.profile.orEmpty().trim().lowercase()
+    if ((codec == "hevc" || codec == "h264") && v.bitDepth > 10) return true
+    return when (codec) {
+        "hevc" -> profile.isNotEmpty() && profile !in setOf("main", "main 10", "main10", "main still picture")
+        "h264" -> "4:4:4" in profile || "4:2:2" in profile
+        else -> false
+    }
+}

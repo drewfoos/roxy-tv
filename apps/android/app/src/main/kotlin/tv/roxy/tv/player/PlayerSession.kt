@@ -208,6 +208,8 @@ class PlayerSession(
 
     /** The file's picture as the server describes it, when it is HDR: it then starts on the native output. */
     private var itemPicture: KnownPicture? = null
+    /** The picture is decoded in software (see needsSoftwareDecoding): every load of the file is. */
+    private var itemSoftware = false
 
     /** mpv gave that second surface up: the page takes it away (until another file plays). */
     var subtitleSurfaceRefused by mutableStateOf(false); private set
@@ -757,6 +759,7 @@ class PlayerSession(
         pendingStart = start.toDouble()
         sourceHeight = 0
         itemPicture = null
+        itemSoftware = false
         sourceDurationSec = null
         reloadTarget = null
         transcoding = false
@@ -779,6 +782,7 @@ class PlayerSession(
             // The Quality menu names the file by its resolution ("1080p", "4K") offline too.
             sourceHeight = QualityOption.classHeight(src?.streams)
             sourceDurationSec = src?.durationMs?.let { it / 1000.0 }
+            noteVideoFacts(src?.asMediaSource())
             itemSubs = subtitleInfos(src?.streams.orEmpty())
             itemContainer = src?.container
             // The subtitle files saved with the download: mpv does not find them by their names.
@@ -792,7 +796,7 @@ class PlayerSession(
             timeline?.mark("facts"); timeline?.mark("load")
             player.play(url, start, sid = itemPreload.sid, aid = itemPreload.aid, picture = itemPicture,
                 audio = Sound.expected(src?.streams.orEmpty(), itemPreload.aid, params.audioLangs),
-                audioTracks = src?.streams?.let { Sound.tracks(it) })
+                audioTracks = src?.streams?.let { Sound.tracks(it) }, softwareVideo = itemSoftware)
             // Is the server there? The Quality menu and "Play on" depend on the answer, and
             // nothing else may ask for a while (reports rest a minute when it is away).
             app.server.checkSoon()
@@ -817,6 +821,7 @@ class PlayerSession(
                 segments.forEach { Timber.i("segment %s %.1f-%.1f s (%s)", it.type, it.startSec, it.endSec, it.origin) }
                 sourceHeight = QualityOption.classHeight(src.streams)
                 sourceDurationSec = src.durationMs?.let { it / 1000.0 }
+                noteVideoFacts(src)
                 fileBytesPerSec = (sourceKbps(src) * 1000 / 8).toLong()
             }
             // Seek-preview thumbnails: ask once now and, if the server is still generating
@@ -868,7 +873,7 @@ class PlayerSession(
                     sid = itemPreload.sid, aid = itemPreload.aid, picture = itemPicture,
                     // A transcode's sound is what the server made of it: looked at once it is open.
                     audio = if (use && mt != null) null else Sound.expected(streams.orEmpty(), itemPreload.aid, params.audioLangs),
-                    audioTracks = if (use && mt != null) null else streams?.let { Sound.tracks(it) }, fontsDir = itemFonts)
+                    audioTracks = if (use && mt != null) null else streams?.let { Sound.tracks(it) }, fontsDir = itemFonts, softwareVideo = itemSoftware)
             }
         } else {
             life.fileRequested()
@@ -879,6 +884,13 @@ class PlayerSession(
         endWaitJob?.cancel()
         val id = itemId ?: run { life.noLookup(); return }
         lookUpNext(id)
+    }
+
+    /** What the server says of the file's picture and length that the player goes by (see the fields they set). */
+    private fun noteVideoFacts(src: tv.roxy.tv.api.MediaSource?) {
+        val video = src?.streams?.firstOrNull { it.type == "video" }
+        itemSoftware = needsSoftwareDecoding(video)
+        if (itemSoftware) Timber.i("video %s %s: decoded in software (no hardware decoder can be named for it)", video?.codec, video?.profile)
     }
 
     /**
@@ -1111,7 +1123,7 @@ class PlayerSession(
             // On the tracks it played on: opened on mpv's choice, the session's picks then
             // switched after the load, and each switch is one of mpv's refresh seeks.
             val tracks = reloadTracks()
-            player.play(url, at.toInt(), sid = tracks.sid, aid = tracks.aid, picture = itemPicture, fontsDir = itemFonts)
+            player.play(url, at.toInt(), sid = tracks.sid, aid = tracks.aid, picture = itemPicture, fontsDir = itemFonts, softwareVideo = itemSoftware)
         }
     }
 
@@ -1616,7 +1628,7 @@ class PlayerSession(
         reloadTarget = at
         life.reloadStarted()
         val tracks = reloadTracks()
-        player.play(directUrl, at.toInt(), transcoded = false, sid = tracks.sid, aid = tracks.aid, picture = itemPicture, fontsDir = itemFonts)
+        player.play(directUrl, at.toInt(), transcoded = false, sid = tracks.sid, aid = tracks.aid, picture = itemPicture, fontsDir = itemFonts, softwareVideo = itemSoftware)
         watchReload(at)
     }
 
