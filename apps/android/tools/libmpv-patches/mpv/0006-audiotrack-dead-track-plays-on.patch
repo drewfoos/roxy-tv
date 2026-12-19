@@ -1,0 +1,86 @@
+diff --git a/audio/out/ao_audiotrack.c b/audio/out/ao_audiotrack.c
+index f3ffb7f..bf94222 100644
+--- a/audio/out/ao_audiotrack.c
++++ b/audio/out/ao_audiotrack.c
+@@ -434,15 +434,54 @@ static int AudioTrack_New(struct ao *ao)
+     return 0;
+ }
+ 
++// A track that died (a write answered ERROR_DEAD_OBJECT: the audio server restarted, or the
++// output it was on went away, as when a soundbar is switched off and on) is made again, and
++// started when the old one was playing: a new track does not play until play() is called,
++// the core believes the output plays on (it calls start() only after a reset), and the
++// thread writes only to a track that plays, so the sound stayed off until a pause or a
++// seek. What the old track held goes with it: the counts begin again, as the new track's
++// playback head does (the written count carried on, and the delay was then the old
++// track's). Nothing of the write that found it dead was taken (AudioTrack.write), so what
++// it held is written to the new track by the caller.
+ static int AudioTrack_Recreate(struct ao *ao)
+ {
+     struct priv *p = ao->priv;
+     JNIEnv *env = MP_JNI_GET_ENV(ao);
+ 
++    // The player's state as the old track has it (also when a pause came under the write).
++    bool playing = MP_JNI_CALL_INT(p->audiotrack, AudioTrack.getPlayState) == AudioTrack.PLAYSTATE_PLAYING;
++    MP_JNI_EXCEPTION_LOG(ao);
+     MP_JNI_CALL_VOID(p->audiotrack, AudioTrack.release);
+     MP_JNI_EXCEPTION_LOG(ao);
+     MP_JNI_GLOBAL_FREEP(&p->audiotrack);
+-    return AudioTrack_New(ao);
++    if (AudioTrack_New(ao) < 0)
++        return -1;
++
++    p->written_frames = 0;
++    p->playhead_pos = 0;
++    p->playhead_offset = 0;
++    p->reset_pending = false;
++    p->timestamp_fetched = 0;
++    p->timestamp_set = false;
++    p->timestamp_stable = 0;
++    p->resumed_at = 0;
++    p->raw_part = 0; // the rest of a frame whose start went to the old track
++    p->raw_started = false;
++    p->raw_first_write = 0;
++    p->pt_since = 0;
++    p->pt_latency_at = 0;
++    p->pt_stamp_at = 0;
++    p->pt_stamp_ok = false;
++    if (!playing) {
++        MP_WARN(ao, "The AudioTrack was made again; it plays when the player does.\n");
++        return 0;
++    }
++    p->pt_since = mp_raw_time_ns();
++    MP_JNI_CALL_VOID(p->audiotrack, AudioTrack.play);
++    if (MP_JNI_EXCEPTION_LOG(ao) < 0)
++        return -1;
++    MP_WARN(ao, "The AudioTrack was made again and plays on.\n");
++    return 0;
+ }
+ 
+ static uint32_t AudioTrack_getPlaybackHeadPosition(struct ao *ao)
+@@ -871,10 +910,11 @@ static MP_THREAD_VOID ao_thread(void *arg)
+                 p->raw_first_write = mp_time_ns();
+             if (ret == AudioManager.ERROR_DEAD_OBJECT) {
+                 MP_WARN(ao, "AudioTrack.write failed with ERROR_DEAD_OBJECT. Recreating AudioTrack...\n");
+-                p->raw_in_len = 0;
+-                p->raw_part = 0;
++                // The frames read and not written go to the new track (raw_in_len kept).
+                 if (AudioTrack_Recreate(ao) < 0) {
+                     MP_ERR(ao, "AudioTrack_Recreate failed\n");
++                    p->raw_in_len = 0;
++                    p->raw_part = 0;
+                 }
+             } else if (ret < 0) {
+                 MP_ERR(ao, "AudioTrack.write failed with %d\n", ret);
+@@ -911,8 +951,11 @@ static MP_THREAD_VOID ao_thread(void *arg)
+                 }
+             } else if (ret == AudioManager.ERROR_DEAD_OBJECT) {
+                 MP_WARN(ao, "AudioTrack.write failed with ERROR_DEAD_OBJECT. Recreating AudioTrack...\n");
++                // What was read and not taken goes to the new track first.
+                 if (AudioTrack_Recreate(ao) < 0) {
+                     MP_ERR(ao, "AudioTrack_Recreate failed\n");
++                } else {
++                    p->held_len = len;
+                 }
+             } else {
+                 MP_ERR(ao, "AudioTrack.write failed with %d\n", ret);
