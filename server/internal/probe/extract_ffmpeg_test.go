@@ -43,7 +43,7 @@ func TestTextTracksCopiedTogetherByRealFFmpeg(t *testing.T) {
 	}
 	safefs.Init(filepath.Join(dir, "config"))
 	cache := filepath.Join(dir, "config", "cache", "subtitles", "src")
-	tracks := []TextTrack{{1, "ass", filepath.Join(cache, "1.ass")}, {2, "subrip", filepath.Join(cache, "2.srt")}, {3, "subrip", filepath.Join(cache, "3.srt")}}
+	tracks := []TextTrack{{Index: 1, Codec: "ass", Dst: filepath.Join(cache, "1.ass")}, {Index: 2, Codec: "subrip", Dst: filepath.Join(cache, "2.srt")}, {Index: 3, Codec: "subrip", Dst: filepath.Join(cache, "3.srt")}}
 	for i, err := range EnsureTextSubtitles(ctx, ff, film, tracks) {
 		if err != nil {
 			t.Fatalf("track %d: %v", tracks[i].Index, err)

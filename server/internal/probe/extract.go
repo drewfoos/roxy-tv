@@ -262,6 +262,9 @@ type TextTrack struct {
 	Index int
 	Codec string
 	Dst   string
+	// Language is the track's (its sidecar's tag, or the language read from its text):
+	// a converted sidecar that is not UTF-8 is read in its code page (see charset.go).
+	Language string
 }
 
 // EnsureTextSubtitle extracts the track to dst unless a copy is already there. A copy at

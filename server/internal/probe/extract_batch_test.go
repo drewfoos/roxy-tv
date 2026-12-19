@@ -61,7 +61,7 @@ func TestTextTracksOfAFileInOneRun(t *testing.T) {
 	safefs.Init(data)
 	runs := filepath.Join(t.TempDir(), "runs")
 	dir := filepath.Join(data, "cache", "subtitles", "src1")
-	tracks := []TextTrack{{2, "ass", filepath.Join(dir, "2.ass")}, {3, "subrip", filepath.Join(dir, "3.srt")}, {5, "mov_text", filepath.Join(dir, "5.srt")}}
+	tracks := []TextTrack{{Index: 2, Codec: "ass", Dst: filepath.Join(dir, "2.ass")}, {Index: 3, Codec: "subrip", Dst: filepath.Join(dir, "3.srt")}, {Index: 5, Codec: "mov_text", Dst: filepath.Join(dir, "5.srt")}}
 	errs := EnsureTextSubtitles(context.Background(), batchFFmpeg(t, runs, "", ""), "/media/x.mkv", tracks)
 	for i, err := range errs {
 		if err != nil {
@@ -93,7 +93,7 @@ func TestATrackThatCannotBeWrittenCostsOnlyItself(t *testing.T) {
 	safefs.Init(data)
 	runs := filepath.Join(t.TempDir(), "runs")
 	dir := filepath.Join(data, "cache", "subtitles", "src1")
-	tracks := []TextTrack{{2, "ass", filepath.Join(dir, "2.ass")}, {5, "ass", filepath.Join(dir, "5.ass")}, {7, "subrip", filepath.Join(dir, "7.srt")}}
+	tracks := []TextTrack{{Index: 2, Codec: "ass", Dst: filepath.Join(dir, "2.ass")}, {Index: 5, Codec: "ass", Dst: filepath.Join(dir, "5.ass")}, {Index: 7, Codec: "subrip", Dst: filepath.Join(dir, "7.srt")}}
 	errs := EnsureTextSubtitles(context.Background(), batchFFmpeg(t, runs, "5", ""), "/media/x.mkv", tracks)
 	if errs[0] != nil || errs[1] == nil || errs[2] != nil {
 		t.Fatalf("answers %v, want only track 5 failed", errs)
@@ -121,7 +121,7 @@ func TestATrackAtTheCapIsNotKeptButTheOthersAre(t *testing.T) {
 	safefs.Init(data)
 	runs := filepath.Join(t.TempDir(), "runs")
 	dir := filepath.Join(data, "cache", "subtitles", "src1")
-	tracks := []TextTrack{{2, "ass", filepath.Join(dir, "2.ass")}, {3, "ass", filepath.Join(dir, "3.ass")}}
+	tracks := []TextTrack{{Index: 2, Codec: "ass", Dst: filepath.Join(dir, "2.ass")}, {Index: 3, Codec: "ass", Dst: filepath.Join(dir, "3.ass")}}
 	errs := EnsureTextSubtitles(context.Background(), batchFFmpeg(t, runs, "", "3"), "/media/x.mkv", tracks)
 	if errs[0] != nil || errs[1] == nil {
 		t.Fatalf("answers %v, want track 3 refused", errs)
@@ -141,7 +141,7 @@ func TestOverlappingAskingsRunOnce(t *testing.T) {
 	safefs.Init(data)
 	runs := filepath.Join(t.TempDir(), "runs")
 	dir := filepath.Join(data, "cache", "subtitles", "src1")
-	a, b := TextTrack{2, "ass", filepath.Join(dir, "2.ass")}, TextTrack{3, "subrip", filepath.Join(dir, "3.srt")}
+	a, b := TextTrack{Index: 2, Codec: "ass", Dst: filepath.Join(dir, "2.ass")}, TextTrack{Index: 3, Codec: "subrip", Dst: filepath.Join(dir, "3.srt")}
 	ff := batchFFmpeg(t, runs, "", "")
 	var wg sync.WaitGroup
 	errs := make([][]error, 8)
@@ -181,7 +181,7 @@ func TestABatchKeepsTheGuards(t *testing.T) {
 	safefs.Init(data)
 	runs := filepath.Join(t.TempDir(), "runs")
 	dir := filepath.Join(data, "cache", "subtitles", "src1")
-	tracks := []TextTrack{{2, "ass", filepath.Join(dir, "2.ass")}, {3, "ass", filepath.Join(dir, "3.ass")}}
+	tracks := []TextTrack{{Index: 2, Codec: "ass", Dst: filepath.Join(dir, "2.ass")}, {Index: 3, Codec: "ass", Dst: filepath.Join(dir, "3.ass")}}
 	ff := batchFFmpeg(t, runs, "", "")
 
 	old, oldWaited := room.Floor, room.WaitedFloor

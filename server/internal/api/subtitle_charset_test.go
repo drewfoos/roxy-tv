@@ -157,3 +157,68 @@ func TestUTF8IsToldAcrossReads(t *testing.T) {
 		}
 	}
 }
+
+// A sidecar that is not UTF-8 is read in the code page of its language before
+// Windows-1252: a Russian SubRip of Windows-1251 came out as "Ïðèâåò", a Korean one
+// of CP949 as "¾È³çÇÏ¼¼¿ä".
+func TestASidecarIsReadInItsLanguagesCodePage(t *testing.T) {
+	base := t.TempDir()
+	data := filepath.Join(base, "config")
+	media := filepath.Join(base, "media")
+	for _, d := range []string{data, media} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srt := func(text string) string { return "1\n00:00:01,000 --> 00:00:02,000\n" + text + "\n" }
+	video := filepath.Join(media, "Film.mkv")
+	if err := os.WriteFile(video, []byte("not really a video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var streams []model.MediaStream
+	for i, c := range []struct{ name, lang, detected, body string }{
+		{"Film.ru.srt", "rus", "", srt("\xcf\xf0\xe8\xe2\xe5\xf2, \xea\xe0\xea \xe4\xe5\xeb\xe0?")},
+		{"Film.ko.srt", "kor", "", srt("\xbe\xc8\xb3\xe7\xc7\xcf\xbc\xbc\xbf\xe4")},
+		{"Film.srt", "", "", srt("Caf\xe9 \x93quoted\x94")},
+		{"Film.x.srt", "", "rus", srt("\xcf\xf0\xe8\xe2\xe5\xf2")},
+	} {
+		p := filepath.Join(media, c.name)
+		if err := os.WriteFile(p, []byte(c.body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		streams = append(streams, model.MediaStream{SourceID: "src1", Index: 10 + i, Type: model.StreamSubtitle, Codec: "subrip", IsTextFormat: true,
+			IsExternal: true, ExternalPath: p, Language: c.lang, DetectedLanguage: c.detected})
+	}
+	safefs.Init(data)
+	safefs.SetMediaRoots([]string{media})
+	t.Cleanup(func() { safefs.SetMediaRoots(nil) })
+	st, err := store.Open(filepath.Join(data, "roxy.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	ctx := context.Background()
+	lib := &model.Library{Name: "Films", Kind: model.KindMovies, Root: media}
+	if err := st.CreateLibrary(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	item := &model.Item{ID: "item1", GUID: "g1", LibraryID: lib.ID, Type: model.TypeMovie, Title: "Film"}
+	if err := st.UpsertItem(ctx, item); err != nil {
+		t.Fatal(err)
+	}
+	src := &model.MediaSource{ID: "src1", ItemID: item.ID, Name: "Film.mkv", Container: "mkv", IsPrimary: true,
+		Parts: []model.MediaPart{{ID: "part1", SourceID: "src1", Path: video}}, Streams: streams}
+	if err := st.ReplaceSource(ctx, src, "{}"); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{cfg: &config.Config{DataDir: data}, store: st}
+	r := chi.NewRouter()
+	r.Get("/v1/sources/{id}/subtitles/{index}", s.getSubtitle)
+	for i, want := range []string{"Привет, как дела?", "안녕하세요", "Café “quoted”", "Привет"} {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/sources/src1/subtitles/"+strconv.Itoa(10+i), nil))
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("track %d: %d %q, want %q", 10+i, rec.Code, rec.Body.String(), want)
+		}
+	}
+}

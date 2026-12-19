@@ -82,3 +82,43 @@ func TestConvertedSidecarsNameTheirCharacterSet(t *testing.T) {
 		}
 	}
 }
+
+// A sidecar that is not UTF-8 and names no language of its own is read in the code page
+// of the language its track is (its name's tag, "Film.ru.sub"), before Windows-1252:
+// what Kodi does by its subtitle character set, which follows the language.
+func TestLegacyCharsetFollowsTheTracksLanguage(t *testing.T) {
+	for _, c := range []struct {
+		name, text, lang, want string
+	}{
+		{"Russian", "{25}{50}\xcf\xf0\xe8\xe2\xe5\xf2", "rus", "CP1251"},
+		{"Korean", "{25}{50}\xbe\xc8\xb3\xe7", "ko", "CP949"},
+		{"French", "{25}{50}Caf\xe9", "fre", "CP1252"},
+		{"no language", "{25}{50}Caf\xe9", "", "CP1252"},
+		{"UTF-8 whatever the language", "{25}{50}Привет", "rus", ""},
+		{"a SAMI's own word first", "<STYLE>.KRCC { lang: ko-KR; }</STYLE>\xbe\xc8", "rus", "CP949"},
+	} {
+		if got := legacyCharsetIn([]byte(c.text), false, c.lang); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// Text in a language's code page read as UTF-8.
+func TestDecodeCodePage(t *testing.T) {
+	for _, c := range []struct{ cs, in, want string }{
+		{"CP1251", "\xcf\xf0\xe8\xe2\xe5\xf2, \xea\xe0\xea \xe4\xe5\xeb\xe0?", "Привет, как дела?"},
+		{"CP949", "\xbe\xc8\xb3\xe7\xc7\xcf\xbc\xbc\xbf\xe4", "안녕하세요"},
+		{"CP932", "\x82\xb1\x82\xf1\x82\xc9\x82\xbf\x82\xcd", "こんにちは"},
+		{"GBK", "\xc4\xe3\xba\xc3", "你好"},
+		{"BIG5", "\xa7\x41\xa6\x6e", "你好"},
+		{"CP1256", "\xe3\xd1\xcd\xc8\xc7", "مرحبا"},
+		{"CP874", "\xca\xc7\xd1\xca\xb4\xd5", "สวัสดี"},
+	} {
+		if got, ok := DecodeCodePage([]byte(c.in), c.cs); !ok || got != c.want {
+			t.Errorf("%s: %q %v, want %q", c.cs, got, ok, c.want)
+		}
+	}
+	if _, ok := DecodeCodePage([]byte("x"), "CP1252"); ok {
+		t.Error("Windows-1252 is the lyrics reader's, not a code page read here")
+	}
+}
