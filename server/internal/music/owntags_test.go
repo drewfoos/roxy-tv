@@ -1,0 +1,253 @@
+package music
+
+import (
+	"bytes"
+	"encoding/binary"
+	"reflect"
+	"strings"
+	"testing"
+	"unicode/utf16"
+)
+
+// ---- tags made byte by byte, as the writers write them ----
+
+func syncsafeBytes(n int) []byte {
+	return []byte{byte(n >> 21 & 0x7F), byte(n >> 14 & 0x7F), byte(n >> 7 & 0x7F), byte(n & 0x7F)}
+}
+
+// id3Frame is one frame of an ID3v2 tag of version ver (3 or 4).
+func id3Frame(ver int, id string, body []byte) []byte {
+	size := make([]byte, 4)
+	if ver == 4 {
+		size = syncsafeBytes(len(body))
+	} else {
+		binary.BigEndian.PutUint32(size, uint32(len(body)))
+	}
+	return append(append(append([]byte(id), size...), 0, 0), body...)
+}
+
+// id3Text is a text frame's body in UTF-8 (encoding 3), its values apart by NULs.
+func id3Text(vals ...string) []byte { return append([]byte{3}, []byte(strings.Join(vals, "\x00"))...) }
+
+// id3UTF16 is a text frame's body in UTF-16 with a byte order mark (encoding 1), little-endian.
+func id3UTF16(vals ...string) []byte {
+	b := []byte{1}
+	for i, v := range vals {
+		if i > 0 {
+			b = append(b, 0, 0)
+		}
+		b = append(b, 0xFF, 0xFE)
+		for _, u := range utf16.Encode([]rune(v)) {
+			b = binary.LittleEndian.AppendUint16(b, u)
+		}
+	}
+	return b
+}
+
+// id3Tag is a whole ID3v2 tag with padding after its frames.
+func id3Tag(ver int, frames ...[]byte) []byte {
+	body := bytes.Join(frames, nil)
+	body = append(body, make([]byte, 64)...) // padding
+	return append(append([]byte{'I', 'D', '3', byte(ver), 0, 0}, syncsafeBytes(len(body))...), body...)
+}
+
+// apeTag is an APEv2 tag (items and footer) of text items: a value of several is
+// written with NULs between.
+func apeTag(items ...[2]string) []byte {
+	var b []byte
+	for _, it := range items {
+		b = binary.LittleEndian.AppendUint32(b, uint32(len(it[1])))
+		b = binary.LittleEndian.AppendUint32(b, 0)
+		b = append(append(b, it[0]...), 0)
+		b = append(b, it[1]...)
+	}
+	foot := []byte("APETAGEX")
+	foot = binary.LittleEndian.AppendUint32(foot, 2000)
+	foot = binary.LittleEndian.AppendUint32(foot, uint32(len(b)+32))
+	foot = binary.LittleEndian.AppendUint32(foot, uint32(len(items)))
+	foot = binary.LittleEndian.AppendUint32(foot, 0)
+	foot = append(foot, make([]byte, 8)...)
+	return append(b, foot...)
+}
+
+func mp4BoxOf(name string, children ...[]byte) []byte {
+	body := bytes.Join(children, nil)
+	b := binary.BigEndian.AppendUint32(nil, uint32(8+len(body)))
+	return append(append(b, name...), body...)
+}
+
+// mp4Data is an item's value: type 1 (UTF-8), no locale.
+func mp4Data(v string) []byte { return mp4BoxOf("data", append([]byte{0, 0, 0, 1, 0, 0, 0, 0}, v...)) }
+
+// mp4Ilst is an item list with the iTunes items it is given (name: values) and freeform
+// ones (----).
+func mp4Ilst(items map[string][]string, freeform map[string][]string) []byte {
+	var kids [][]byte
+	for name, vals := range items {
+		var data [][]byte
+		for _, v := range vals {
+			data = append(data, mp4Data(v))
+		}
+		kids = append(kids, mp4BoxOf(name, data...))
+	}
+	for name, vals := range freeform {
+		parts := [][]byte{mp4BoxOf("mean", append(make([]byte, 4), "com.apple.iTunes"...)), mp4BoxOf("name", append(make([]byte, 4), name...))}
+		for _, v := range vals {
+			parts = append(parts, mp4Data(v))
+		}
+		kids = append(kids, mp4BoxOf("----", parts...))
+	}
+	return mp4BoxOf("ilst", kids...)
+}
+
+// mp4Meta is an ISO meta box (a full box: four bytes of version and flags) holding ilst.
+func mp4Meta(ilst []byte) []byte {
+	hdlr := mp4BoxOf("hdlr", append(make([]byte, 8), []byte("mdirappl\x00\x00\x00\x00\x00\x00\x00\x00\x00")...))
+	return mp4BoxOf("meta", append(make([]byte, 4), append(hdlr, ilst...)...))
+}
+
+// ---- the tests ----
+
+// An ID3v2.4 tag's lists are read value by value, in UTF-8 and UTF-16 alike; a picture
+// frame is stepped over; MusicBrainz's ids come from TXXX and UFID.
+func TestOwnTagsReadID3v24Lists(t *testing.T) {
+	tag := id3Tag(4,
+		id3Frame(4, "TIT2", id3UTF16("Song One")),
+		id3Frame(4, "TPE1", id3Text("Artist A", "Artist B")),
+		id3Frame(4, "APIC", append([]byte{0, 'i', 'm', 'a', 'g', 'e', '/', 'p', 'n', 'g', 0, 3, 0}, bytes.Repeat([]byte{0xFF}, 5000)...)),
+		id3Frame(4, "TXXX", id3Text("ARTISTS", "Artist A", "Artist B")),
+		id3Frame(4, "TXXX", id3UTF16("MusicBrainz Release Group Id", "rg-1")),
+		id3Frame(4, "UFID", append([]byte("http://musicbrainz.org\x00"), "rec-1"...)),
+		id3Frame(4, "TDOR", id3Text("1969-09-26")),
+		id3Frame(4, "TCON", id3Text("(17)", "Pop")),
+	)
+	file := append(tag, bytes.Repeat([]byte{0xFF, 0xFB, 0x90, 0x00}, 100)...)
+	got := ownTagsOf(bytes.NewReader(file), int64(len(file)))
+	want := map[string][]string{
+		"title": {"Song One"}, "artist": {"Artist A", "Artist B"}, "artists": {"Artist A", "Artist B"},
+		"musicbrainz release group id": {"rg-1"}, "musicbrainz_trackid": {"rec-1"}, "tdor": {"1969-09-26"}, "genre": {"Pop"},
+	}
+	if got.kind != "id3" || !reflect.DeepEqual(got.values, want) {
+		t.Errorf("read %q %q\nwant %q", got.kind, got.values, want)
+	}
+}
+
+// ID3v2.3: plain frame sizes, UTF-16 lists, an unsynchronised tag.
+func TestOwnTagsReadID3v23(t *testing.T) {
+	tag := id3Tag(3,
+		id3Frame(3, "TPE1", id3UTF16("Artist A", "Artist B")),
+		id3Frame(3, "TPE2", id3Text("Ålbum Artist")),
+		id3Frame(3, "TORY", []byte("\x001969")), // Latin-1
+	)
+	got := ownTagsOf(bytes.NewReader(tag), int64(len(tag)))
+	want := map[string][]string{"artist": {"Artist A", "Artist B"}, "album_artist": {"Ålbum Artist"}, "tory": {"1969"}}
+	if !reflect.DeepEqual(got.values, want) {
+		t.Errorf("read %q, want %q", got.values, want)
+	}
+	// Unsynchronised: every 0xFF is followed by a 0x00 put in, the tag's flag says so.
+	frames := id3Frame(3, "TPE1", append([]byte{0}, "Caf\xe9 \xff"...))
+	var unsync []byte
+	for _, c := range frames {
+		unsync = append(unsync, c)
+		if c == 0xFF {
+			unsync = append(unsync, 0)
+		}
+	}
+	body := append(unsync, make([]byte, 16)...)
+	tag = append(append([]byte{'I', 'D', '3', 3, 0, 0x80}, syncsafeBytes(len(body))...), body...)
+	got = ownTagsOf(bytes.NewReader(tag), int64(len(tag)))
+	if v := got.values["artist"]; len(v) != 1 || v[0] != "Café ÿ" {
+		t.Errorf("an unsynchronised tag: %q, want Café ÿ", v)
+	}
+}
+
+// An APEv2 tag at the end of the file, before an ID3v1 tag: a list's every value.
+func TestOwnTagsReadAPEv2Lists(t *testing.T) {
+	file := append([]byte("wvpk and some audio"), apeTag([2]string{"Artist", "Artist A\x00Artist B"}, [2]string{"Artists", "Artist A\x00Artist B"},
+		[2]string{"Album Artist", "Someone"}, [2]string{"MUSICBRAINZ_RELEASEGROUPID", "rg-2"})...)
+	v1 := append([]byte("TAG"), make([]byte, 125)...)
+	for _, f := range [][]byte{file, append(append([]byte{}, file...), v1...)} {
+		got := ownTagsOf(bytes.NewReader(f), int64(len(f)))
+		want := map[string][]string{"artist": {"Artist A", "Artist B"}, "artists": {"Artist A", "Artist B"},
+			"album artist": {"Someone"}, "musicbrainz_releasegroupid": {"rg-2"}}
+		if got.kind != "ape" || !reflect.DeepEqual(got.values, want) {
+			t.Errorf("read %q %q, want %q", got.kind, got.values, want)
+		}
+	}
+}
+
+// An MP4's item list: an item of two values, and a freeform (----) list.
+func TestOwnTagsReadMP4Lists(t *testing.T) {
+	ilst := mp4Ilst(map[string][]string{"\xa9ART": {"Artist A", "Artist B"}, "aART": {"Artist A"}},
+		map[string][]string{"ARTISTS": {"Artist A", "Artist B"}, "MusicBrainz Release Group Id": {"rg-3"}})
+	file := bytes.Join([][]byte{
+		mp4BoxOf("ftyp", []byte("M4A \x00\x00\x00\x00M4A mp42isom")),
+		mp4BoxOf("mdat", bytes.Repeat([]byte{1}, 300)),
+		mp4BoxOf("moov", mp4BoxOf("mvhd", make([]byte, 100)), mp4BoxOf("udta", mp4Meta(ilst))),
+	}, nil)
+	got := ownTagsOf(bytes.NewReader(file), int64(len(file)))
+	want := map[string][]string{"artist": {"Artist A", "Artist B"}, "album_artist": {"Artist A"},
+		"artists": {"Artist A", "Artist B"}, "musicbrainz release group id": {"rg-3"}}
+	if got.kind != "mp4" || !reflect.DeepEqual(got.values, want) {
+		t.Errorf("read %q %q, want %q", got.kind, got.values, want)
+	}
+}
+
+// What the image's ffprobe makes of an ID3v2.4 tag with TXXX:ARTISTS of two names (its
+// first with a ";" after it, the second under a key of memory's bytes), read with the
+// file's own tag: every artist is credited, and no key of junk is kept.
+func TestTheFilesOwnListsWinOverFFprobes(t *testing.T) {
+	probe := `{"format": {"format_name": "mp3", "duration": "10", "tags": {"title": "Song", "artist": "Artist A & Artist B",
+		"ARTISTS": "Artist A;", "\u0016^\u000c\u0001": "Artist B", "date": "2011"}},
+		"streams": [{"index": 0, "codec_name": "mp3", "codec_type": "audio"}]}`
+	tag := id3Tag(4, id3Frame(4, "TPE1", id3Text("Artist A & Artist B")), id3Frame(4, "TXXX", id3Text("ARTISTS", "Artist A", "Artist B")))
+	info, err := parseProbeOwn([]byte(probe), "/m/s.mp3", ownTagsOf(bytes.NewReader(tag), int64(len(tag))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(info.Artists, []string{"Artist A", "Artist B"}) {
+		t.Errorf("artists %q, want both", info.Artists)
+	}
+	// Without the file's own: ffprobe's junk key holds no artist, and ARTISTS its first.
+	info, _ = parseProbe([]byte(probe), "/m/s.mp3")
+	if !reflect.DeepEqual(info.Artists, []string{"Artist A"}) {
+		t.Errorf("ffprobe's alone: %q", info.Artists)
+	}
+}
+
+// A FLAC tagged in ID3v2 whose Vorbis comment holds only ENCODER (ffmpeg's own FLAC
+// muxer writes it): the ID3 tag fills what the comment leaves out, the comment wins
+// where both say something.
+func TestAFLACsID3TagFillsWhatItsCommentLeavesOut(t *testing.T) {
+	probe := `{"format": {"format_name": "flac", "duration": "10", "tags": {"ENCODER": "Lavf62", "DATE": "2020"}},
+		"streams": [{"index": 0, "codec_name": "flac", "codec_type": "audio"}]}`
+	tag := id3Tag(4, id3Frame(4, "TIT2", id3Text("Title")), id3Frame(4, "TPE1", id3Text("Artist")), id3Frame(4, "TALB", id3Text("Album")),
+		id3Frame(4, "TDRC", id3Text("1999")), id3Frame(4, "TRCK", id3Text("4/9")))
+	info, err := parseProbeOwn([]byte(probe), "/m/s.flac", ownTagsOf(bytes.NewReader(tag), int64(len(tag))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Title != "Title" || info.Artist != "Artist" || info.Album != "Album" || info.Track != 4 {
+		t.Errorf("the ID3 tag's fields were not taken: %+v", info)
+	}
+	if info.Year != 2020 {
+		t.Errorf("year %d: the Vorbis comment's 2020 wins over the ID3 tag's 1999", info.Year)
+	}
+}
+
+// Tags that are not what they say are no tags, and nothing is read past a bound.
+func TestOwnTagsRefuseWhatDoesNotFit(t *testing.T) {
+	for name, file := range map[string][]byte{
+		"an ID3 size past the file":    append([]byte{'I', 'D', '3', 4, 0, 0}, syncsafeBytes(1<<27)...),
+		"a frame past its tag":         id3Tag(4, append([]byte("TPE1"), 0x7F, 0x7F, 0x7F, 0x7F, 0, 0, 3, 'x')),
+		"ID3v2.2":                      append([]byte{'I', 'D', '3', 2, 0, 0, 0, 0, 0, 10}, make([]byte, 10)...),
+		"an APE size past the file":    append([]byte("APETAGEX\xd0\x07\x00\x00\xff\xff\xff\x00\x01\x00\x00\x00"), make([]byte, 16)...),
+		"an MP4 box larger than it is": append(mp4BoxOf("ftyp", []byte("M4A ")), 0x7F, 0xFF, 0xFF, 0xFF, 'm', 'o', 'o', 'v'),
+		"nothing":                      {},
+	} {
+		got := ownTagsOf(bytes.NewReader(file), int64(len(file)))
+		if len(got.values) != 0 {
+			t.Errorf("%s: read %q", name, got.values)
+		}
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/roxy-media/roxy/server/internal/ffmpeg"
@@ -37,10 +38,13 @@ type FileInfo struct {
 	Lyrics      string
 	MBRecording string
 	MBAlbum     string
-	GainTrack   *float64
-	PeakTrack   *float64
-	GainAlbum   *float64
-	PeakAlbum   *float64
+	// MBReleaseGroup is the MusicBrainz release group: one album however many releases
+	// (a standard and a deluxe edition) it has.
+	MBReleaseGroup string
+	GainTrack      *float64
+	PeakTrack      *float64
+	GainAlbum      *float64
+	PeakAlbum      *float64
 
 	DurationMs int64
 	Container  string
@@ -53,13 +57,14 @@ type FileInfo struct {
 	PictureStream int
 }
 
-// ReadFile asks ffprobe about one audio file.
+// ReadFile asks ffprobe about one audio file, and reads the tags where several values
+// live itself (see owntags.go).
 func ReadFile(ctx context.Context, ff *ffmpeg.FFmpeg, path string) (*FileInfo, error) {
 	out, err := ff.Probe(ctx, append([]string{"-v", "error", "-print_format", "json", "-show_format", "-show_streams"}, songInput(path)...)...)
 	if err != nil {
 		return nil, fmt.Errorf("ffprobe %s: %w", filepath.Base(path), err)
 	}
-	return parseProbe(out, path)
+	return parseProbeOwn(out, path, readOwnTags(path))
 }
 
 type probeOut struct {
@@ -87,6 +92,11 @@ type probeOut struct {
 // parseProbe reads ffprobe's JSON for an audio file. A file with no audio stream is an
 // error: it is not a song, whatever it is called.
 func parseProbe(out []byte, path string) (*FileInfo, error) {
+	return parseProbeOwn(out, path, ownTags{})
+}
+
+// parseProbeOwn is parseProbe with the tags read from the file itself beside ffprobe's.
+func parseProbeOwn(out []byte, path string, own ownTags) (*FileInfo, error) {
 	var raw probeOut
 	if err := json.Unmarshal(out, &raw); err != nil {
 		return nil, fmt.Errorf("parsing ffprobe output for %s: %w", filepath.Base(path), err)
@@ -102,6 +112,11 @@ func parseProbe(out []byte, path string) (*FileInfo, error) {
 	put := func(m map[string]string) {
 		for k, v := range m {
 			k = strings.ToLower(strings.TrimSpace(k))
+			// A name that is no name: the image's ffprobe gave the second value of an
+			// ID3v2.4 TXXX list under a key of whatever bytes were in memory.
+			if !utf8.ValidString(k) || strings.IndexFunc(k, unicode.IsControl) >= 0 {
+				continue
+			}
 			if _, dup := tags[k]; !dup && strings.TrimSpace(v) != "" {
 				tags[k] = clipTag(k, strings.TrimSpace(v))
 			}
@@ -147,6 +162,9 @@ func parseProbe(out []byte, path string) (*FileInfo, error) {
 	if !audio {
 		return nil, fmt.Errorf("%s has no audio", filepath.Base(path))
 	}
+	// A FLAC's ID3v2 tag fills only what its own Vorbis comment leaves out (ffmpeg drops
+	// it whole once the comment holds a field); the tag a file is read by gives its lists.
+	lists := own.mergeInto(tags, strings.Contains(raw.Format.FormatName, "flac"))
 	if d, err := strconv.ParseFloat(raw.Format.Duration, 64); err == nil && d > 0 {
 		info.DurationMs = int64(d * 1000)
 	}
@@ -164,12 +182,17 @@ func parseProbe(out []byte, path string) (*FileInfo, error) {
 	info.Artist = tag("artist")
 	info.AlbumArtist = tag("album_artist", "albumartist", "album artist")
 	info.Album = tag("album")
-	if v := tag("artists"); v != "" {
+	if l := lists["artists"]; len(l) > 0 {
+		info.Artists = l // read value by value: a name may hold a ";"
+	} else if v := tag("artists"); v != "" {
 		for _, name := range strings.Split(v, ";") {
 			if name = strings.TrimSpace(name); name != "" {
 				info.Artists = append(info.Artists, name)
 			}
 		}
+	}
+	if l := lists["artist"]; len(info.Artists) <= 1 && len(l) > 1 {
+		info.Artists = l // an artist tag of several values names each artist by itself
 	}
 	// A compilation flag is "1" (iTunes, Picard); release tools also put their own name
 	// in every field they do not use, so anything else is not a yes.
@@ -187,6 +210,7 @@ func parseProbe(out []byte, path string) (*FileInfo, error) {
 	info.Genres = genresOf(tag("genre"))
 	info.MBRecording = tag("musicbrainz_trackid", "musicbrainz track id", "musicbrainz_recordingid")
 	info.MBAlbum = tag("musicbrainz_albumid", "musicbrainz album id")
+	info.MBReleaseGroup = tag("musicbrainz_releasegroupid", "musicbrainz release group id")
 	// An R128 gain is Ogg Opus's alone (RFC 7845); anywhere else it is no gain. Beets
 	// writes R128_TRACK_GAIN=0 into MP3s as a placeholder, which was read as +5 dB.
 	var r128Track, r128Album string
