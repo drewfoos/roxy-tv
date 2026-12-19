@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/roxy-media/roxy/server/internal/room"
 	"github.com/roxy-media/roxy/server/internal/safefs"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -265,6 +266,10 @@ type TextTrack struct {
 	// Language is the track's (its sidecar's tag, or the language read from its text):
 	// a converted sidecar that is not UTF-8 is read in its code page (see charset.go).
 	Language string
+	// FrameRate is the video's frame rate (frames a second; 0 not known): a MicroDVD
+	// sidecar counts frames, and one that does not say its rate ({1}{1}25) is counted at
+	// the video's. ffmpeg took 23.976 for it.
+	FrameRate float64
 }
 
 // EnsureTextSubtitle extracts the track to dst unless a copy is already there. A copy at
@@ -396,6 +401,26 @@ func textFormat(codec string) (format, conv string, err error) {
 	return format, conv, nil
 }
 
+// microDVDRate is the frame rate a MicroDVD file is read at when it does not name its
+// own, as ffmpeg's -subfps takes it; "" for a file that is not MicroDVD (the option is the
+// MicroDVD demuxer's: any other refuses it) or a rate not known.
+func microDVDRate(tracks []TextTrack) string {
+	for _, t := range tracks {
+		if t.Codec != "microdvd" || t.FrameRate <= 0 || t.FrameRate > 1000 {
+			continue
+		}
+		// A standard rate as the fraction it is (23.976 is 24000/1001).
+		for _, std := range []float64{24, 30, 48, 60, 120} {
+			ntsc := std * 1000 / 1001
+			if math.Abs(t.FrameRate-ntsc) < ntsc*0.0005 {
+				return strconv.Itoa(int(std*1000)) + "/1001"
+			}
+		}
+		return strconv.FormatFloat(t.FrameRate, 'f', -1, 64)
+	}
+	return ""
+}
+
 // extractTextTracks copies the tracks out of the file in one ffmpeg run, an output each.
 // Nothing of a failed run is kept: an output may have been cut short.
 func extractTextTracks(ctx context.Context, ff *ffmpeg.FFmpeg, path string, tracks []TextTrack) []error {
@@ -411,6 +436,9 @@ func extractTextTracks(ctx context.Context, ff *ffmpeg.FFmpeg, path string, trac
 	args := []string{"-y", "-v", "error"}
 	if cs := sidecarCharset(path, tracks); cs != "" {
 		args = append(args, "-sub_charenc", cs) // the text's own set (see charset.go)
+	}
+	if rate := microDVDRate(tracks); rate != "" {
+		args = append(args, "-subfps", rate) // the demuxer's, for a file that names none
 	}
 	args = append(args, "-i", path)
 	outputs := 0
