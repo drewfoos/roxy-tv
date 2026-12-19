@@ -264,6 +264,8 @@ class PlayerSession(
     /** Segments auto-skipped this playback, by type and start (an episode can have two of a type). */
     private val skipped = HashSet<String>()
     private fun segKey(s: MediaSegment) = "${s.type}@${s.startSec}"
+    /** The controls looked at again at a segment's start (see AutoSkip): the skip is made there. */
+    private val skipAtStart = Runnable { if (!destroyed) refreshUi() }
     var title = params.title; private set
     var subtitleLine = params.subtitleLine; private set
     val hwdec = params.hwdec
@@ -1512,14 +1514,20 @@ class PlayerSession(
             lastGlueUpdate = now
             glue.update(title, subtitleLine, ui.durationSec, ui.positionSec, !ui.paused, ui.buffering, ui.speed, ui.hasNext)
         }
-        // Auto-skip: jump to the end of a segment the first time the playhead enters it.
+        // Auto-skip: jump to the end of a segment the first time the playhead reaches it, a
+        // picture's time before its start; a start sooner than the next look (twice a second)
+        // gets a timer of its own, set again at every look (a seek, a pause, another speed).
+        main.removeCallbacks(skipAtStart)
         if (autoSkip && !ui.paused) {
-            ui.activeSegment?.let { seg ->
-                if (skipped.add(segKey(seg))) {
-                    Timber.i("auto-skip %s -> %.1f s", seg.type, seg.endSec)
-                    seek(seg.endSec)
-                    flashOsd("Skipped ${seg.type}")
-                }
+            val done = { seg: MediaSegment -> segKey(seg) in skipped }
+            val seg = AutoSkip.due(ui.positionSec, ui.segments, done)
+            if (seg != null) {
+                skipped.add(segKey(seg))
+                Timber.i("auto-skip %s -> %.1f s", seg.type, seg.endSec)
+                seek(seg.endSec)
+                flashOsd("Skipped ${seg.type}")
+            } else {
+                AutoSkip.msUntilNext(ui.positionSec, ui.speed, ui.paused, ui.segments, done)?.let { main.postDelayed(skipAtStart, it) }
             }
         }
         // Next-episode card. Where it appears depends on what follows the credits:
@@ -1884,6 +1892,7 @@ class PlayerSession(
             app.server.playerActive.value = false
         }
         countdownJob?.cancel(); hideJob?.cancel(); osdJob?.cancel(); flashJob?.cancel(); scrubJob?.cancel(); reconnectJob?.cancel(); waitJob?.cancel(); endWaitJob?.cancel(); seekReportJob?.cancel()
+        main.removeCallbacks(skipAtStart)
         runCatching { displayManager?.unregisterDisplayListener(displayListener) }
         runCatching { context.getSystemService(android.media.AudioManager::class.java)?.unregisterAudioDeviceCallback(soundDevices) }
         glue.release()
