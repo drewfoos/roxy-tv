@@ -58,6 +58,11 @@ type Request struct {
 	SrcCodec    string
 	SrcBitDepth int
 	SrcKbps     int
+	// SrcProfile and SrcPixFmt are the video's profile and pixel format as ffprobe names
+	// them: a picture of a profile no hardware decoder is made for is decoded on the CPU
+	// (see gpuDecodes).
+	SrcProfile  string
+	SrcPixFmt   string
 	Container   string // source container, for the subtitle codec choice
 	VAAPIDevice string
 	// SrcInterlaced: the source's field order says it is interlaced (deinterlaced first).
@@ -897,7 +902,11 @@ func (d *Detector) ArgsWith(r Request, e Encoder) []string {
 	tonemapx := d.tonemapx
 	d.mu.Unlock()
 	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin"}
-	args = append(args, hwInit(e, d.device)...)
+	setup := hwInit(e, d.device)
+	if e == NVENC && !gpuDecodes(r.SrcCodec, r.SrcProfile, r.SrcPixFmt) {
+		setup = nil // decoded on the CPU; the encoder takes its frames as they are
+	}
+	args = append(args, setup...)
 	if r.StartSec > 0 {
 		// Input seek (fast, keyframe-accurate), counted from the file's start.
 		args = append(args, "-ss", strconv.FormatFloat(r.StartSec, 'f', 3, 64))
@@ -1003,6 +1012,34 @@ func subtitleArgs(r Request) []string {
 		out++
 	}
 	return append(drop, codecs...)
+}
+
+// gpuDecodes reports whether a hardware decoder is made for the picture: H.264 up to its
+// High profile and HEVC's Main, Main 10 and Main Still Picture, in 4:2:0 at 8 or 10 bits.
+// Anything else (HEVC's range extensions: 4:2:2, 4:4:4, 12-bit; H.264 High 10, 4:2:2 and
+// 4:4:4) is decoded on the CPU: a decoder handed a profile it does not name decodes it
+// wrong or not at all, and Kodi sends such pictures to software (HEVC RExt since #18926,
+// "there is no known hardware decoder for 12bit h265"). A picture whose profile and
+// pixel format are not known, and any other codec, are left as they were.
+func gpuDecodes(codec, profile, pixFmt string) bool {
+	if pixFmt != "" && pixFmt != "yuv420p" && pixFmt != "yuvj420p" && pixFmt != "yuv420p10le" && pixFmt != "nv12" && pixFmt != "p010le" {
+		return false
+	}
+	switch strings.ToLower(codec) {
+	case "h264", "avc":
+		switch strings.ToLower(profile) {
+		case "", "baseline", "constrained baseline", "main", "extended", "high", "constrained high", "progressive high":
+			return pixFmt != "yuv420p10le" && pixFmt != "p010le"
+		}
+		return false
+	case "hevc", "h265":
+		switch strings.ToLower(profile) {
+		case "", "main", "main 10", "main still picture":
+			return true
+		}
+		return false
+	}
+	return true
 }
 
 // hwInit is the device setup before the input. Decoding stays on the CPU except for

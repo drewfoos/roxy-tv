@@ -205,6 +205,10 @@ as-is (MP4 `mov_text` becomes SRT), so it plays like direct play at a lower bitr
   stereo, 7.1 made 5.1) ends in a limiter at -1 dBFS: the fold sums channels, and its
   peaks went past full scale.
 - HDR sources are tone-mapped to SDR (`tonemapx`) when the build has the filter.
+- The picture is decoded on the CPU (the encoder may still be the GPU's) unless the GPU's
+  decoder is used and is made for it: H.264 up to High and HEVC Main / Main 10 in 4:2:0.
+  HEVC's range extensions (4:2:2, 4:4:4, 12-bit) and H.264 High 10 / 4:2:2 / 4:4:4 are
+  never handed to a hardware decoder.
 - At most 4 transcodes run at once (8 remuxes); one more gets `503`, unless one of them
   has waited 60 s for its player to read (paused with its buffer full, or gone without
   closing the connection): the one that has waited longest then ends and gives its place
