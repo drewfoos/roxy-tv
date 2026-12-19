@@ -42,6 +42,25 @@ Everything else stays at the 1.0.0 pins: mpv 0.41.0, FFmpeg 8.1, dav1d 1.5.3, fo
 freetype 2.14.3, fribidi 1.0.16, libxml2 2.15.2, mbedtls 3.6.6, lua 5.2.4, libunibreak 6.1, NDK 29.0.14206865.
 ABIs: arm64-v8a and armeabi-v7a only, matching the app's abiFilters.
 
+## Checks without a device
+`tools/libmpv-check/run.sh [encoder|audiotrack]` checks what the mpv patches do, in a container,
+from the sources the build fetched (nothing installed, nothing left behind; about two minutes):
+- `encoder`: a desktop build of the same mpv 0.42 with the patches (and libplacebo 7.387 from the
+  build's sources; Debian's FFmpeg) plays a 5.1 file through the app's own `lavcac3enc` filter to
+  `ao=pcm` across a seek from a tone to silence, and a new decoder reads the first frame after it.
+- `audiotrack`: `audiotrack-check.c` compiles `ao_audiotrack.c` against a stand-in for
+  `android.media.AudioTrack` that keeps the documented contract (a blocking write returns short when
+  the track is paused or stopped under it; `pause()` keeps, `flush()` throws away and puts the head
+  at 0; `getLatency()` is the output's latency plus the track's buffer term) and plays in real time,
+  with mpv's `buffer.c` acted by a few lines (when it calls start, reset and set_pause). It checks
+  that five pauses lose nothing and cut no frame (PCM and raw AC-3), that two seeks begin each place
+  at its start with nothing of the last and the queue counted right, that a timestamp from before a
+  pause is not used, and what `--audiotrack-passthrough-delay` counts each way.
+`UPTO=2 tools/libmpv-check/run.sh` applies only the patches up to 0002: the checks of 0003-0005
+then fail (each was seen failing so, and against single guards taken out). What only the TV can
+say (the soundbar's lock after a pause, the HAL's own latency and timestamps) stays to be tried
+there.
+
 ## Environment
 In a container (how the home server builds it since 2026-11-23; it needs only docker and git):
 `tools/libmpv-build/build.sh` builds the image (`Dockerfile` beside it: Ubuntu 24.04 with the
