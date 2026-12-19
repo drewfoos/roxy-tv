@@ -21,7 +21,8 @@ import (
 
 // ExtractAttachments dumps every attachment stream of the file into dir and fills in
 // ExtractedPath/ExtractedAt on the given attachments. This runs eagerly at ingest
-// (ADR: eager extraction) so burn-in and clients always find the fonts.
+// (ADR: eager extraction) so clients always find the fonts (the server never burns
+// subtitles in).
 //
 // Each attachment is asked for by its stream number and written under a name chosen here
 // (see extractAttachments). When some of them could not be produced the ones that were
