@@ -137,6 +137,25 @@ describe('pickSubtitle', () => {
     // No language on the track and none wanted is not a match.
     expect(pickSubtitle(src([sub({ index: 1, language: 'und' }), sub({ index: 2, language: 'eng', isDefault: true })]), '')?.index).toBe(2)
   })
+  // Vinland Saga S02E02 (a MULTi release): a French styled track, flagged default, a French
+  // forced one, and Bazarr's English sidecar. Styled counted for more than the language,
+  // and the episode opened with French subtitles.
+  it('a track in the viewer\'s language beats a styled track in another', () => {
+    const vinland = src([sub({ index: 3, language: 'fra', codec: 'ass', isDefault: true }), sub({ index: 4, language: 'fre', codec: 'ass', isForced: true }), sub({ index: 19, language: 'eng', isExternal: true })])
+    expect(pickSubtitle(vinland, 'eng')?.index).toBe(19)
+    // Among the viewer's language, styled still comes first.
+    expect(pickSubtitle(src([sub({ index: 1, language: 'eng' }), sub({ index: 2, language: 'eng', codec: 'ass' }), sub({ index: 3, language: 'jpn', codec: 'ass', isDefault: true })]), 'eng')?.index).toBe(2)
+  })
+  // Kodi turns on, after the viewer's language, only a track of no known language: another
+  // language is never put on screen by itself (NEVER French).
+  it('turns on no other language: only an untagged track stands in', () => {
+    expect(pickSubtitle(src([sub({ index: 1, language: 'fre' }), sub({ index: 2, language: 'spa', codec: 'ass', isDefault: true })]), 'eng')).toBeNull()
+    expect(pickSubtitle(src([sub({ index: 1, language: 'fre', codec: 'ass' }), sub({ index: 2, language: 'und' }), sub({ index: 3 })]), 'eng')?.index).toBe(2)
+    // A track tagged one way and found to be another counts as what it was found to be.
+    expect(pickSubtitle(src([sub({ index: 1, language: 'und', detectedLanguage: 'fra' }), sub({ index: 2, language: 'und' })]), 'eng')?.index).toBe(2)
+    // The viewer's language, untagged or not, is still worth more than an untagged track.
+    expect(pickSubtitle(src([sub({ index: 1, codec: 'ass' }), sub({ index: 2, language: 'eng' })]), 'eng')?.index).toBe(2)
+  })
 })
 
 describe('pickSignsSubtitle', () => {

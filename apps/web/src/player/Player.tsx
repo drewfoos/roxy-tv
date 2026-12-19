@@ -49,9 +49,13 @@ function initialTracks(item: Item, source: ReturnType<typeof primarySource>, aud
   const audio = savedAudio ?? audioTracks.find((t) => lang3(t.language) === p.audioLang)?.index ?? audioTracks[0]?.index ?? null
   const rawSub = item.userData?.subtitleIndex
   const savedSub = rawSub === SUBTITLES_OFF || (rawSub != null && subTracks.some((t) => t.index === rawSub)) ? rawSub : null
-  let sub = savedSub != null && savedSub !== SUBTITLES_OFF ? savedSub : (pickSubtitle(source, p.subLang)?.index ?? null)
+  // Nothing in the viewer's language (nor untagged): subtitles start off, and C turns on
+  // the best there is in another language, asked for.
+  const auto = pickSubtitle(source, p.subLang)
+  let sub = savedSub != null && savedSub !== SUBTITLES_OFF ? savedSub : ((auto ?? pickSubtitle(source, p.subLang, true))?.index ?? null)
   let subsOn = true
   if (savedSub === SUBTITLES_OFF) subsOn = false
+  else if (savedSub == null && !auto) subsOn = false
   else if (savedSub == null) {
     const a = audioTracks.find((t) => t.index === audio)
     const heard = lang3(a?.language)
