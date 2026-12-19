@@ -41,7 +41,9 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 # fonts-droid-fallback (Apache 2.0) draws Chinese, Japanese and Korean: the server hands
 # its 3.4 MB DroidSansFallback.ttf to the web's subtitle renderer for plain subtitles in
-# those scripts (GET /v1/subtitles/fallback-font). No font is kept in the repository.
+# those scripts (GET /v1/subtitles/fallback-font). fonts-noto-ui-core (OFL 1.1, 5 MB)
+# does the same for Arabic and Thai (Noto Sans Arabic UI, Noto Sans Thai UI: ?script=arab,
+# ?script=thai). No font is kept in the repository.
 #
 # Debian's security fixes come out between two builds of the base image, so the packages
 # are brought up to date here (upgrade): the weekly scan found six fixed holes (PAM, zlib,
@@ -53,7 +55,7 @@ ARG APT_REFRESH=unset
 # Asset naming verified against the v8.1.3-2 release: jellyfin-ffmpeg8_8.1.3-2-bookworm_{amd64,arm64}.deb
 RUN echo "system packages as of: ${APT_REFRESH}" \
   && apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
-      ca-certificates curl wget gosu tzdata fonts-droid-fallback \
+      ca-certificates curl wget gosu tzdata fonts-droid-fallback fonts-noto-ui-core \
   && case "${TARGETARCH:-amd64}" in \
        amd64) sum="${JELLYFIN_FFMPEG_SHA256_amd64}" ;; \
        arm64) sum="${JELLYFIN_FFMPEG_SHA256_arm64}" ;; \
