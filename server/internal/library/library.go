@@ -532,7 +532,7 @@ func (l *Library) scan(ctx context.Context, lib model.Library, force bool) error
 		if d.IsDir() {
 			// Download folders, recycle bins, .ignore'd folders: see skip.go; and what an
 			// .ignore's patterns name, in any folder down from the root (ignore.go).
-			if path != lib.Root && SkipDirReason(path) != "" {
+			if path != lib.Root && SkipDirReasonUnder(lib.Root, path) != "" {
 				return filepath.SkipDir
 			}
 			if path != lib.Root && ignores.ignored(lib.Root, path, true) {
@@ -1567,6 +1567,34 @@ func movieIdentity(root, path, cleanTitle, existing string) (movieID, error) {
 	}
 	folder.guid = guidFor(folder.ids, "movie", root, relDir)
 
+	// A part of the film in a folder of its own inside the film's folder ("Avatar (2009)/
+	// CD1/Avatar.avi", "Disc 2/"): the first part is the film of the folder above, a later
+	// one an item of its own, as for a part named in its file (laterPart). Each was a film
+	// called "CD1", "Disc 2". A file already in the library keeps its item (and its watch
+	// history), now with the film's name.
+	if filmDir, n, ok := partFolder(relDir); ok {
+		t, y, i := ParseMovieName(filepath.Base(filmDir))
+		if t == "" {
+			t, y = title, year
+		}
+		for k, v := range ids {
+			if i == nil {
+				i = map[string]string{}
+			}
+			if _, ok := i[k]; !ok {
+				i[k] = v
+			}
+		}
+		m := movieID{guid: guidFor(i, "movie", root, filmDir), title: t, year: y, ids: i}
+		if n > 1 {
+			m = movieID{guid: guidFor(nil, "movie", root, relDir+"/"+strings.ToLower(stem)), title: fmt.Sprintf("%s (Part %d)", t, n), year: y}
+		}
+		if existing != "" && (existing == own.guid || existing == folder.guid) {
+			m.guid = existing
+		}
+		return m, nil
+	}
+
 	// The second part of a film or a later one, beside its first: an item of its own.
 	if base, n, err := laterPart(filepath.Dir(path), stem); err != nil {
 		return movieID{}, err
@@ -1594,6 +1622,38 @@ func movieIdentity(root, path, cleanTitle, existing string) (movieID, error) {
 		m.guid = existing
 	}
 	return m, nil
+}
+
+// rePartFolder is a folder holding one part of a film: "CD1", "Disc 2", "DVD_1", "Part 2"
+// (Kodi's folder stacking names).
+var rePartFolder = regexp.MustCompile(`(?i)^(?:cd|dvd|part|pt|disc|disk)[\s._-]?(\d{1,2})$`)
+
+// partFolder says whether relDir (a folder's path below the library's, slash separated)
+// is a part's folder inside a film's: the film's folder and the part's number.
+func partFolder(relDir string) (filmDir string, n int, ok bool) {
+	i := strings.LastIndex(relDir, "/")
+	if i <= 0 {
+		return "", 0, false // at the library's root a folder so named is a film's own
+	}
+	m := rePartFolder.FindStringSubmatch(relDir[i+1:])
+	if m == nil {
+		return "", 0, false
+	}
+	n, _ = strconv.Atoi(m[1])
+	return relDir[:i], n, true
+}
+
+// FilmFolderOf is the folder of the film a movie file (path, in the library whose folder
+// is root) belongs to: the folder it is in, or the one above when that is a part's folder
+// ("Film (2009)/CD1/film.avi"): where the film's .nfo and pictures are.
+func FilmFolderOf(root, path string) string {
+	dir := filepath.Dir(path)
+	if rel, err := filepath.Rel(root, dir); err == nil && isUnder(root, dir) {
+		if filmDir, _, ok := partFolder(filepath.ToSlash(rel)); ok {
+			return filepath.Join(root, filepath.FromSlash(filmDir))
+		}
+	}
+	return dir
 }
 
 // rePart is a film's part at the end of a file's name: "cd2", "Part 2", "disc2", "pt.2".

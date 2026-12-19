@@ -172,7 +172,7 @@ func (l *Library) Watch(ctx context.Context) {
 			if err != nil || !d.IsDir() {
 				return nil
 			}
-			if p != dir && SkipDirReason(p) != "" {
+			if p != dir && SkipDirReasonUnder(root, p) != "" {
 				return filepath.SkipDir
 			}
 			if root != "" && p != root && ignores.ignored(root, p, true) {
@@ -379,7 +379,7 @@ func (l *Library) Watch(ctx context.Context) {
 					isDir = true // gone again, or unreadable: a scan will tell
 				case fi.IsDir():
 					isDir = true
-					if SkipDirReason(ev.Name) == "" {
+					if SkipDirReasonUnder(libRootOf(ev.Name), ev.Name) == "" {
 						add(ev.Name, libRootOf(ev.Name)) // a new folder (and anything already in it)
 						report()
 					}
