@@ -1,0 +1,182 @@
+diff --git a/audio/out/ao_audiotrack.c b/audio/out/ao_audiotrack.c
+index 18fef82..f3ffb7f 100644
+--- a/audio/out/ao_audiotrack.c
++++ b/audio/out/ao_audiotrack.c
+@@ -21,6 +21,8 @@
+  * License along with mpv.  If not, see <http://www.gnu.org/licenses/>.
+  */
+ 
++#include <math.h>
++
+ #include "ao.h"
+ #include "internal.h"
+ #include "common/msg.h"
+@@ -70,6 +72,19 @@ struct priv {
+     int raw_part;           // raw: bytes at the start of raw_frame, the rest of a frame
+     int64_t resumed_at;     // when play() followed a pause: a timestamp older is stale
+ 
++    // Passthrough: what lies below the track (cfg_passthrough_delay).
++    int cfg_passthrough_delay;
++    int64_t pt_since;       // the track's last start (play() after a flush or a pause)
++    int64_t pt_latency_at;  // when getLatency() was last asked
++    double pt_latency;      // getLatency() without the track's own buffer, or 0
++    double pt_latency_said; // the last one logged
++    bool pt_latency_warned;
++    int64_t pt_stamp_at;    // when getTimestamp() was last asked
++    bool pt_stamp_ok;
++    uint32_t pt_stamp_pos;
++    int64_t pt_stamp_time;
++    bool pt_stamp_said;
++
+     // Raw passthrough: each frame is written as it is in the file, taken out of the
+     // IEC 61937 burst mpv's spdif "decoder" put it in.
+     bool raw;
+@@ -304,6 +319,7 @@ static const struct {
+ #undef ENTRY
+ 
+ enum { PAUSE_KEEP, PAUSE_FLUSH };
++enum { PT_DELAY_HEAD, PT_DELAY_LATENCY, PT_DELAY_TIMESTAMP };
+ 
+ #define RAW_QUEUE_SEC 0.4      // sound written ahead of the playback head at most
+ #define RAW_BURST_MAX 8192     // the longest burst: DTS with 2048 samples to a frame
+@@ -523,6 +539,91 @@ static uint32_t AudioTrack_getPlaybackHeadPosition(struct ao *ao)
+     return p->playhead_pos - p->playhead_offset;
+ }
+ 
++// The frame heard now by getTimestamp(), against the playback head: what lies between
++// is below the track. Only from a timestamp made since the track last started (one from
++// before a flush or a pause is of another stretch of sound), not more than 2 s from now
++// (Kodi's rules), and only when it comes to 0..1 s. Asked every 100 ms until one is good,
++// then every second.
++static bool passthrough_stamp(struct ao *ao, int64_t now, double *below)
++{
++    struct priv *p = ao->priv;
++    JNIEnv *env = MP_JNI_GET_ENV(ao);
++    if (MP_JNI_CALL_INT(p->audiotrack, AudioTrack.getPlayState) != AudioTrack.PLAYSTATE_PLAYING)
++        return false;
++    if (!p->pt_stamp_at || now - p->pt_stamp_at >= MP_TIME_MS_TO_NS(p->pt_stamp_ok ? 1000 : 100)) {
++        p->pt_stamp_at = now;
++        p->pt_stamp_ok = false;
++        bool got = MP_JNI_CALL_BOOL(p->audiotrack, AudioTrack.getTimestamp, p->timestamp);
++        if (MP_JNI_EXCEPTION_LOG(ao) == 0 && got) {
++            p->pt_stamp_pos = 0xFFFFFFFFL & MP_JNI_GET_LONG(p->timestamp, AudioTimestamp.framePosition);
++            p->pt_stamp_time = MP_JNI_GET_LONG(p->timestamp, AudioTimestamp.nanoTime);
++            p->pt_stamp_ok = p->pt_stamp_pos != 0 && p->pt_since && p->pt_stamp_time >= p->pt_since;
++        }
++    }
++    if (!p->pt_stamp_ok)
++        return false;
++    int64_t age = now - p->pt_stamp_time; // < 0 for a frame to be heard a moment from now
++    if (age < -MP_TIME_S_TO_NS(2) || age > MP_TIME_S_TO_NS(2))
++        return false;
++    int64_t moved = age / 1e9 * p->samplerate;
++    uint32_t heard = p->pt_stamp_pos + (uint32_t)moved;
++    double b = (int32_t)(p->playhead_pos - heard) / (double)p->samplerate;
++    if (b < 0 || b >= 1.0)
++        return false;
++    if (!p->pt_stamp_said) {
++        MP_VERBOSE(ao, "Passthrough: %.1f ms below the track by its timestamps\n", b * 1000);
++        p->pt_stamp_said = true;
++    }
++    *below = b;
++    return true;
++}
++
++// What lies below a passthrough track: the output's own latency (the audio HAL, HDMI or
++// ARC). The playback head moves when the audio system takes a frame, not when it is
++// heard, so a passed through stream came late by that much (PCM counts it from
++// getTimestamp() or getLatency()). getLatency() is mAfLatency + 1000 * frameCount /
++// sampleRate (AudioTrack::updateLatency_l), frameCount in the unit getBufferSizeInFrames()
++// answers in (bytes for a raw track): taking that term off leaves the output's latency,
++// with no bytes turned into time (Kodi 9d16291f15). Held to 0..1 s.
++static double passthrough_below(struct ao *ao)
++{
++    struct priv *p = ao->priv;
++    if (p->cfg_passthrough_delay == PT_DELAY_HEAD)
++        return 0;
++    JNIEnv *env = MP_JNI_GET_ENV(ao);
++    int64_t now = mp_raw_time_ns();
++
++    double stamped;
++    if (p->cfg_passthrough_delay == PT_DELAY_TIMESTAMP && passthrough_stamp(ao, now, &stamped))
++        return stamped;
++
++    if (!p->pt_latency_at || now - p->pt_latency_at >= MP_TIME_MS_TO_NS(500)) {
++        p->pt_latency_at = now;
++        int latency = MP_JNI_CALL_INT(p->audiotrack, AudioTrack.getLatency);
++        if (MP_JNI_EXCEPTION_LOG(ao) < 0)
++            latency = -1;
++        int frames = -1;
++        if (AudioTrack.getBufferSizeInFramesV23) {
++            frames = MP_JNI_CALL_INT(p->audiotrack, AudioTrack.getBufferSizeInFramesV23);
++            if (MP_JNI_EXCEPTION_LOG(ao) < 0)
++                frames = -1;
++        }
++        double below = latency / 1000.0 - frames / (double)p->samplerate;
++        bool plausible = latency > 0 && frames > 0 && below > 0 && below < 1.0;
++        if (plausible && fabs(below - p->pt_latency_said) >= 0.005) {
++            MP_VERBOSE(ao, "Passthrough: %.1f ms below the track (getLatency %d ms, buffer %d)\n",
++                       below * 1000, latency, frames);
++            p->pt_latency_said = below;
++        } else if (!plausible && !p->pt_latency_warned) {
++            MP_WARN(ao, "Passthrough: the latency below the track is out of range, not counted: "
++                    "%.1f ms (getLatency %d ms, buffer %d)\n", below * 1000, latency, frames);
++            p->pt_latency_warned = true;
++        }
++        p->pt_latency = plausible ? below : 0;
++    }
++    return p->pt_latency;
++}
++
+ static double AudioTrack_getLatency(struct ao *ao)
+ {
+     JNIEnv *env = MP_JNI_GET_ENV(ao);
+@@ -537,6 +638,8 @@ static double AudioTrack_getLatency(struct ao *ao)
+     double delay = diff / (double)(ao->samplerate);
+     if (!p->timestamp_set && !is_passthrough(p))
+         delay += (double)MP_JNI_CALL_INT(p->audiotrack, AudioTrack.getLatency)/1000.0;
++    if (is_passthrough(p))
++        delay += passthrough_below(ao);
+     if (delay > 2.0) {
+         //MP_WARN(ao, "getLatency: written=%u playhead=%u diff=%u delay=%f\n", p->written_frames, playhead, diff, delay);
+         p->timestamp_fetched = 0;
+@@ -1076,6 +1179,10 @@ static void stop(struct ao *ao)
+     p->resumed_at = 0;
+     p->raw_flush = true;
+     p->held_flush = true;
++    p->pt_since = 0;
++    p->pt_latency_at = 0;
++    p->pt_stamp_at = 0;
++    p->pt_stamp_ok = false;
+ }
+ 
+ static void start(struct ao *ao)
+@@ -1087,6 +1194,9 @@ static void start(struct ao *ao)
+     }
+ 
+     JNIEnv *env = MP_JNI_GET_ENV(ao);
++    p->pt_since = mp_raw_time_ns();
++    p->pt_stamp_at = 0;
++    p->pt_stamp_ok = false;
+     MP_JNI_CALL_VOID(p->audiotrack, AudioTrack.play);
+     MP_JNI_EXCEPTION_LOG(ao);
+ 
+@@ -1125,6 +1235,9 @@ static bool set_pause(struct ao *ao, bool paused)
+     p->timestamp_set = false;
+     p->timestamp_stable = 0;
+     p->resumed_at = mp_raw_time_ns();
++    p->pt_since = p->resumed_at;
++    p->pt_stamp_at = 0;
++    p->pt_stamp_ok = false;
+     MP_JNI_CALL_VOID(p->audiotrack, AudioTrack.play);
+     MP_JNI_EXCEPTION_LOG(ao);
+ 
+@@ -1151,6 +1264,8 @@ const struct ao_driver audio_out_audiotrack = {
+         {"session-id", OPT_INT(cfg_session_id)},
+         {"raw-passthrough", OPT_BOOL(cfg_raw_passthrough)},
+         {"pause", OPT_CHOICE(cfg_pause, {"keep", PAUSE_KEEP}, {"flush", PAUSE_FLUSH})},
++        {"passthrough-delay", OPT_CHOICE(cfg_passthrough_delay,
++            {"head", PT_DELAY_HEAD}, {"latency", PT_DELAY_LATENCY}, {"timestamp", PT_DELAY_TIMESTAMP})},
+         {0}
+     },
+     .options_prefix = "audiotrack",
