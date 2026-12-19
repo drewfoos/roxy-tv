@@ -22,6 +22,10 @@ import tv.roxy.tv.player.PlayerActivity
  * on the server. The app has no night resources and reads none of these itself, so nothing
  * needed the rebuild. The device check: the same switch under a video leaves no
  * "mpv destroyed" in the log.
+ *
+ * Also the colour mode (Kodi #15889, #24710: a display, or a television behind an AV
+ * receiver, that changes the HDR or wide-gamut capability it reports closed Kodi's player
+ * activity), and a touchscreen coming or going.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -38,6 +42,8 @@ class ConfigChangesTest {
         "screenSize" to ActivityInfo.CONFIG_SCREEN_SIZE,
         "smallestScreenSize" to ActivityInfo.CONFIG_SMALLEST_SCREEN_SIZE,
         "screenLayout" to ActivityInfo.CONFIG_SCREEN_LAYOUT,
+        "colorMode" to ActivityInfo.CONFIG_COLOR_MODE,
+        "touchscreen" to ActivityInfo.CONFIG_TOUCHSCREEN,
     )
 
     private fun missing(activity: Class<*>): List<String> {
