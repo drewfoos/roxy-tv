@@ -158,4 +158,17 @@ class AudioPassthroughTest {
         assertEquals("Auto (Dolby Digital, DTS decoded here: they did not play)", AudioPassthrough.autoLabel(bar, setOf("ac3", "dts")))
         assertEquals("nothing failed", "Auto (Dolby Digital, DTS; other surround as Dolby Digital)", AudioPassthrough.autoLabel(bar, emptySet()))
     }
+
+    // Kodi audit L7 (audio 11): whether the soundbar takes Dolby Digital Plus was never
+    // asked, so 162 E-AC-3 surround tracks are re-encoded on the TV's CPU without anyone
+    // knowing whether that is needed. Asked now and said (it is still sent as Dolby Digital:
+    // the player's library sends no E-AC-3 stream).
+    @Test fun theOutputLineSaysWhetherDolbyDigitalPlusIsListed() {
+        val both = AudioPassthrough.candidates
+        assertEquals("HDMI ARC \"Bar\": takes Dolby Digital, DTS as raw frames; PCM surround: no (it lists no PCM channels); " +
+            "it lists Dolby Digital Plus too (sent as Dolby Digital: the player sends no Dolby Digital Plus stream)",
+            AudioPassthrough.about("HDMI ARC \"Bar\"", true, both, carrier = false, listed = emptySet(), pcm = 0, rates = emptySet(), eac3 = true))
+        assertEquals("not listed: not said", false,
+            AudioPassthrough.about("HDMI ARC \"Bar\"", true, both, carrier = false, listed = emptySet(), pcm = 0, rates = emptySet(), eac3 = false).contains("Plus"))
+    }
 }
