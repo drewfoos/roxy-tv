@@ -630,6 +630,43 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
   useEffect(() => {
     const v = videoRef.current
     if (!v || !source) return
+    // Auto-skip: the jump over an intro or outro the playhead is in (once per segment: where
+    // the jump lands can still be inside it, see skipped). [earlyMs]: how far before a
+    // segment counts as in it (the timer below fires a few ms either side of its start).
+    const autoSkipped = (t: number, earlyMs = 0): boolean => {
+      if (!prefs.get().autoSkip || v.paused || v.seeking) return false
+      const ms = t * 1000
+      const seg = (source.segments ?? []).find((s) => (s.type === 'intro' || s.type === 'outro') && ms >= s.startMs - earlyMs && ms < s.endMs - 1000)
+      if (!seg || skipped.current.has(segKey(seg))) return false
+      skipped.current.add(segKey(seg))
+      setSkip(null)
+      seekTo(seg.endMs / 1000, true)
+      return true
+    }
+    // Checked at each time update only, up to a quarter of a second of an opening showed
+    // before the jump (Chrome's updates are that far apart): a segment that starts within
+    // the next second gets a timer, from where the playhead is and how fast it goes, set
+    // again at each update and dropped on a pause, a seek or a change of speed.
+    let skipTimer: number | null = null
+    const dropSkipTimer = () => {
+      if (skipTimer != null) window.clearTimeout(skipTimer)
+      skipTimer = null
+    }
+    const armSkipTimer = (t: number) => {
+      dropSkipTimer()
+      if (!prefs.get().autoSkip || v.paused || v.seeking) return
+      const ms = t * 1000
+      const next = (source.segments ?? [])
+        .filter((s) => (s.type === 'intro' || s.type === 'outro') && s.startMs > ms && !skipped.current.has(segKey(s)))
+        .sort((a, b) => a.startMs - b.startMs)[0]
+      if (!next) return
+      const wait = (next.startMs - ms) / (v.playbackRate || 1)
+      if (wait > 1000) return
+      skipTimer = window.setTimeout(() => {
+        skipTimer = null
+        autoSkipped(absTime(), 50)
+      }, wait)
+    }
     const onTime = () => {
       const m = modeRef.current
       // A jump nobody asked for (no seek): a server stream that ran out. Neither shown nor
@@ -641,18 +678,13 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       const off = m.kind === 'server' ? m.offset : 0
       if (v.buffered.length) setBuffered(off + v.buffered.end(v.buffered.length - 1))
       if (!v.paused) report()
+      if (autoSkipped(t)) return
       const ms = t * 1000
       const seg = (source.segments ?? []).find((s) => (s.type === 'intro' || s.type === 'outro') && ms >= s.startMs && ms < s.endMs - 1000) ?? null
       const p = prefs.get()
-      if (seg && p.autoSkip && !v.paused && !v.seeking && !skipped.current.has(segKey(seg))) {
-        // Jump once per segment: where the jump lands can still be inside it (see skipped).
-        skipped.current.add(segKey(seg))
-        setSkip(null)
-        seekTo(seg.endMs / 1000, true)
-        return
-      }
       // The button stays for the window, or the whole segment when the window is 0.
       setSkip(seg && (p.skipWindowSec === 0 || ms < seg.startMs + p.skipWindowSec * 1000) ? seg : null)
+      armSkipTimer(t)
     }
     const onPlay = () => {
       setPlaying(true)
@@ -666,6 +698,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     }
     const onPause = () => {
       setPlaying(false)
+      dropSkipTimer()
       // A server stream that ran out pauses at the header's duration before 'ended': not
       // where the viewer is (reported, it marked the episode watched).
       if (!clock.current.pauseIsReal(v, modeRef.current.kind === 'server')) return
@@ -785,6 +818,8 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     const onSeeked = () => clock.current.reset(v)
     v.addEventListener('seeked', onSeeked)
     v.addEventListener('loadstart', onSeeked)
+    v.addEventListener('seeking', dropSkipTimer)
+    v.addEventListener('ratechange', dropSkipTimer)
     v.addEventListener('timeupdate', onTime)
     v.addEventListener('play', onPlay)
     v.addEventListener('pause', onPause)
@@ -793,8 +828,11 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     v.addEventListener('error', onError)
     v.addEventListener('ended', onEnd)
     return () => {
+      dropSkipTimer()
       v.removeEventListener('seeked', onSeeked)
       v.removeEventListener('loadstart', onSeeked)
+      v.removeEventListener('seeking', dropSkipTimer)
+      v.removeEventListener('ratechange', dropSkipTimer)
       v.removeEventListener('timeupdate', onTime)
       v.removeEventListener('play', onPlay)
       v.removeEventListener('pause', onPause)
