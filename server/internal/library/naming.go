@@ -34,10 +34,16 @@ var (
 	// episode). Go's regexp has no look-behind: the guards are matched and the token is
 	// group 1 (see findSxxExx). The season and the episode may stand apart, "S3 E9",
 	// "S01.E02", "S01 - E02", or be joined by an x, "S01x02", "S01xE02" (Kodi's shapes,
-	// as Jellyfin reads them). A season of four digits is a year (seasonYear).
-	reSxxExx   = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(S(\d{1,3}|` + seasonYear + `)(?:[ ._-]*E|xE?)(\d{1,4})((?:-?E\d{1,4}|-\d{1,4})*)(?:v\d)?)(?:$|[^a-z0-9])`)
+	// as Jellyfin reads them). A season of four digits is a year (seasonYear). A letter
+	// a to i right after the episode's number is a part of that episode ("S01E01a",
+	// "S01E01b": the kiddie shows' two stories an episode, as Kodi reads them): group 4.
+	reSxxExx   = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(S(\d{1,3}|` + seasonYear + `)(?:[ ._-]*E|xE?)(\d{1,4})([a-i])?((?:-?E\d{1,4}|-\d{1,4})*)(?:v\d)?)(?:$|[^a-z0-9])`)
 	reChainNum = regexp.MustCompile(`\d{1,4}`)
-	reAbsDash  = regexp.MustCompile(`\s-\s(\d{1,4})(?:v\d)?\s-\s`) // "Title - S01E01 - 001 - Ep"  or "Title - 001 - Ep"
+	// "S02E01S02E03": the tokens of a multi-episode file glued together, with nothing
+	// between them (Kodi's shape). A separator is put between them before the name is read;
+	// glued, neither token stood as a word of its own and the file had no number at all.
+	reGluedSxxExx = regexp.MustCompile(`(?i)(E\d{1,4})(S\d{1,3}E\d)`)
+	reAbsDash     = regexp.MustCompile(`\s-\s(\d{1,4})(?:v\d)?\s-\s`) // "Title - S01E01 - 001 - Ep"  or "Title - 001 - Ep"
 	// "[Group] Title S2 - 01 (1080p)", "Title 2nd Season - 03", "Title Season 2 - 03": a
 	// season token before the dash makes the number an episode of that season, not an
 	// absolute number.
@@ -62,7 +68,8 @@ var (
 	// and glued to a dash "-02" or "-E02" (Kodi's chains, as Jellyfin reads them). A spaced
 	// number without its x is a title's ("1x07 - 12 Angry Men"). Two-digit episode at
 	// least, so a resolution such as 1920x1080 (four digits each side) never matches.
-	reNxM = regexp.MustCompile(`(?i)(?:^|[\s._\-\[(])(\d{1,2})x(\d{2,3})((?:\s*-\s*(?:\d{1,2})?x\d{2,3}|-?(?:\d{1,2})?x\d{2,3}|-E?\d{2,3})*)(?:$|[\s._\-\])])`)
+	// A part letter after the episode ("1x03b") as for SxxExx: group 3, the chain group 4.
+	reNxM = regexp.MustCompile(`(?i)(?:^|[\s._\-\[(])(\d{1,2})x(\d{2,3})([a-i])?((?:\s*-\s*(?:\d{1,2})?x\d{2,3}|-?(?:\d{1,2})?x\d{2,3}|-E?\d{2,3})*)(?:$|[\s._\-\])])`)
 	// Sonarr's "Duplicate" style repeats the whole token for each episode:
 	// "S01E01.S01E02", "S01E01 - S01E02" (read after the first one, see ParseEpisodeFile).
 	reSxxExxAgain = regexp.MustCompile(`(?i)^[ ._-]*S(\d{1,3}|` + seasonYear + `)(?:[ ._-]*E|xE?)(\d{1,4})(?:v\d)?(?:$|[^a-z0-9])`)
@@ -142,18 +149,31 @@ func ParseMovieName(name string) (title string, year *int, ids map[string]string
 // CleanStrings list), separated by spaces, dots, dashes or underscores.
 var reReleaseTag = regexp.MustCompile(`(?i)(?:^|[ _.,\-])(?:3d|hsbs|htab|fsbs|ftab|sbs|mvc|hdr|hdr10|dv|uhd|ultrahd|4k|2160p|1080p|1080i|720p|720i|576p|576i|480p|480i|ac3|dts|aac|truehd|atmos|ddp5\.1|dd5\.1|dc|divx|divx5|dsr|dsrip|dvd|dvdrip|dvdscr|dvdscreener|screener|cam|hdtv|hdrip|hdtvrip|internal|limited|multi|ntsc|pal|pdtv|proper|repack|rerip|retail|cd[1-9]|r5|bd5|bd|svcd|unrated|ws|telesync|telecine|brrip|bdrip|bluray|blu-ray|remux|web-?dl|web-?rip|webrip|x264|x265|h\.?264|h\.?265|hevc|avc|xvid|10bit|8bit|extended|remastered|imax)(?:[ _.,\-]|$)`)
 
-// LooksLikeMovie reports whether a file in a series library is better treated as a
-// movie: no season/episode/absolute numbering, and a year in the file name, or in the
-// folder name when the file sits directly in that folder (depth 2 = <dir>/<file>).
-// Files deeper than that are inside a season folder and stay episodes.
-func LooksLikeMovie(p ParsedName, fileStem, dir string, depth int) bool {
+// LooksLikeMovie reports whether a file in a series library (parts: its path below the
+// library's folder, split on "/") is better treated as a movie: no season/episode/absolute
+// numbering, and a year in the file name, or in the folder name when the file sits
+// directly in that folder (<dir>/<file>). A file inside one of its show's season folders
+// (or Specials) is the show's, whatever year its name holds: "Doctor Who (2005)/Specials/
+// Doctor Who - The Christmas Invasion (2005).mkv" was a film called "Specials", and the
+// special was missing from its show.
+func LooksLikeMovie(p ParsedName, parts []string) bool {
 	if p.Season != nil || p.Episode != nil || p.Absolute != nil || p.AirDate != "" {
 		return false // numbered, or named by a full date (a daily show's episode)
 	}
-	if reSceneYear.MatchString(fileStem) {
+	if len(parts) == 0 {
+		return false
+	}
+	file := parts[len(parts)-1]
+	stem := strings.TrimSuffix(file, filepath.Ext(file))
+	if len(parts) > 2 {
+		if _, inSeason := folderSeason(parts, SeriesFolderIndex(parts)); inSeason {
+			return false
+		}
+	}
+	if reSceneYear.MatchString(stem) {
 		return true
 	}
-	return depth == 2 && reSceneYear.MatchString(dir)
+	return len(parts) == 2 && reSceneYear.MatchString(parts[0])
 }
 
 type ParsedName struct {
@@ -170,20 +190,47 @@ type ParsedName struct {
 	// AirDate (YYYY-MM-DD) of a file named by its date ("Show 2024.03.15"), read only when
 	// the name carries no episode number: daily shows. The metadata pass finds its episode.
 	AirDate string
+	// SubEpisode is the part letter of an episode told in parts ("S01E01a", "1x03b"):
+	// "a" to "i", or "". The file is that episode, an item of its own beside its other
+	// parts (they were no episode at all, each a bare file name).
+	SubEpisode string
+}
+
+// MaxEpisodeRange is the most episodes past its first that one file is taken to hold
+// (Kodi's bound, for the same reason): a chain that runs further is a name's other
+// number ("S01E05-2019", "S01E01-E1080"), and the file is its first episode alone. Read
+// as a range, such a name covered episodes 5 to 2019: every placeholder in that span was
+// deleted, and the season was counted as holding 2019 episodes.
+const MaxEpisodeRange = 50
+
+// chainEnd is the last episode a multi-episode chain names after first (nums: its
+// numbers as written): its last number, read up to a year ("S01E01-03-2019" ends at 3);
+// first when the chain is empty, goes backwards, or runs past MaxEpisodeRange.
+func chainEnd(first int, nums []string) int {
+	last := first
+	for _, n := range nums {
+		if isYear(n) {
+			break
+		}
+		last, _ = strconv.Atoi(n)
+	}
+	if last <= first || last-first > MaxEpisodeRange {
+		return first
+	}
+	return last
 }
 
 func ParseEpisodeFile(name string) ParsedName {
 	stem := strings.TrimSuffix(name, filepath.Ext(name))
 	p := ParsedName{ProviderIDs: idTags(stem)}
+	stem = reGluedSxxExx.ReplaceAllString(stem, "$1.$2")
 	if m, ok := findSxxExx(stem); ok {
 		s, _ := strconv.Atoi(m.season)
 		e, _ := strconv.Atoi(m.episode)
 		p.Season, p.Episode = &s, &e
+		p.SubEpisode = strings.ToLower(m.sub)
 		// The last number of the chain is the last episode the file holds.
-		last := e
-		if nums := reChainNum.FindAllString(m.chain, -1); len(nums) > 0 {
-			last, _ = strconv.Atoi(nums[len(nums)-1])
-		}
+		nums := reChainNum.FindAllString(m.chain, -1)
 		// "S01E01.S01E02": the same season again, each episode with its own token.
 		end := m.end
 		for {
@@ -194,10 +241,10 @@ func ParseEpisodeFile(name string) ParsedName {
 			if again, _ := strconv.Atoi(stem[end+a[2] : end+a[3]]); again != s {
 				break
 			}
-			last, _ = strconv.Atoi(stem[end+a[4] : end+a[5]])
+			nums = append(nums, stem[end+a[4]:end+a[5]])
 			end += a[5]
 		}
-		if last > e {
+		if last := chainEnd(e, nums); last > e {
 			p.EpisodeEnd = &last
 		}
 		// "... - S01E01 - 001 - ..." : the first " - NNN - " after SxxExx is the absolute number
@@ -213,11 +260,12 @@ func ParseEpisodeFile(name string) ParsedName {
 		s, _ := strconv.Atoi(stem[loc[2]:loc[3]])
 		e, _ := strconv.Atoi(stem[loc[4]:loc[5]])
 		p.Season, p.Episode = &s, &e
+		if loc[6] >= 0 {
+			p.SubEpisode = strings.ToLower(stem[loc[6]:loc[7]])
+		}
 		// As for SxxExx, the chain's last number is the last episode.
-		if nums := reChainNum.FindAllString(stem[loc[6]:loc[7]], -1); len(nums) > 0 {
-			if ee, _ := strconv.Atoi(nums[len(nums)-1]); ee > e {
-				p.EpisodeEnd = &ee
-			}
+		if ee := chainEnd(e, reChainNum.FindAllString(stem[loc[8]:loc[9]], -1)); ee > e {
+			p.EpisodeEnd = &ee
 		}
 	} else if a := reSeasonDash.FindStringSubmatch(stem); a != nil {
 		s, _ := strconv.Atoi(firstNonEmpty(a[1], a[2], a[3]))
@@ -251,10 +299,10 @@ func ParseEpisodeFile(name string) ParsedName {
 }
 
 // sxxexx is an SxxExx token found in a name: where it starts and ends (its guards left
-// out), and its season, first episode and chain of more episodes as written.
+// out), and its season, first episode, part letter and chain of more episodes as written.
 type sxxexx struct {
-	start, end             int
-	season, episode, chain string
+	start, end                  int
+	season, episode, sub, chain string
 }
 
 // findSxxExx finds the first SxxExx token in s.
@@ -263,7 +311,11 @@ func findSxxExx(s string) (sxxexx, bool) {
 	if m == nil {
 		return sxxexx{}, false
 	}
-	return sxxexx{start: m[2], end: m[3], season: s[m[4]:m[5]], episode: s[m[6]:m[7]], chain: s[m[8]:m[9]]}, true
+	t := sxxexx{start: m[2], end: m[3], season: s[m[4]:m[5]], episode: s[m[6]:m[7]], chain: s[m[10]:m[11]]}
+	if m[8] >= 0 {
+		t.sub = s[m[8]:m[9]]
+	}
+	return t, true
 }
 
 func firstNonEmpty(vals ...string) string {
@@ -375,25 +427,49 @@ var (
 	reDateDMY = regexp.MustCompile(`(?:^|[\s._\-\[(])(\d{1,2})[.\-_ ](\d{1,2})[.\-_ ]((?:19|20)\d{2})(?:$|[\s._\-\])])`)
 )
 
-// parseAirDate reads a date in a file name, "2024.03.15" / "2024-03-15" or "15.03.2024",
-// as YYYY-MM-DD; "" when there is none (or it is not a real date).
+// parseAirDate reads a date in a file name as YYYY-MM-DD: its first reading by
+// AirDateReadings, "" when there is none.
 func parseAirDate(stem string) string {
-	var y, m, d string
+	if r := AirDateReadings(stem); len(r) > 0 {
+		return r[0]
+	}
+	return ""
+}
+
+// AirDateReadings are the days a date in a file name can be, as YYYY-MM-DD: "2024.03.15"
+// / "2024-03-15" year first; "15.03.2024" day first, and "03.15.2024" month first (the US
+// order, Kodi's mm.dd.yyyy). A date that reads both ways ("04.05.2024") gives both, the
+// day-first one first (it is the file's identity, as before); the guide's day picks
+// between them (the metadata pass). None when the name holds no real date. Month first
+// used to be no date at all: "Show.03.15.2024.Guest" was a film called "Show 03 15".
+func AirDateReadings(stem string) []string {
+	day := func(y, m, d string) string {
+		yi, _ := strconv.Atoi(y)
+		mi, _ := strconv.Atoi(m)
+		di, _ := strconv.Atoi(d)
+		t := time.Date(yi, time.Month(mi), di, 0, 0, 0, 0, time.UTC)
+		if mi < 1 || mi > 12 || di < 1 || t.Day() != di {
+			return ""
+		}
+		return t.Format("2006-01-02")
+	}
 	if a := reDateYMD.FindStringSubmatch(stem); a != nil {
-		y, m, d = a[1], a[2], a[3]
-	} else if a := reDateDMY.FindStringSubmatch(stem); a != nil {
-		y, m, d = a[3], a[2], a[1]
-	} else {
-		return ""
+		if d := day(a[1], a[2], a[3]); d != "" {
+			return []string{d}
+		}
+		return nil
 	}
-	yi, _ := strconv.Atoi(y)
-	mi, _ := strconv.Atoi(m)
-	di, _ := strconv.Atoi(d)
-	t := time.Date(yi, time.Month(mi), di, 0, 0, 0, 0, time.UTC)
-	if mi < 1 || mi > 12 || di < 1 || t.Day() != di {
-		return ""
+	a := reDateDMY.FindStringSubmatch(stem)
+	if a == nil {
+		return nil
 	}
-	return t.Format("2006-01-02")
+	var out []string
+	for _, d := range []string{day(a[3], a[2], a[1]), day(a[3], a[1], a[2])} {
+		if d != "" && (len(out) == 0 || out[0] != d) {
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 // SeriesFolderIndex is which folder of a file's path (relative to the library root, split
@@ -565,6 +641,56 @@ func cleanTitle(stem string) string {
 	}
 	s = strings.TrimRight(s, " -._")
 	return strings.TrimSpace(s)
+}
+
+// rePartWord is a part's number in a name: "Part 3", "Part.III", "pt_IV", "Pt.2".
+var rePartWord = regexp.MustCompile(`(?i)(?:^|[\s._\-\]])(?:part|pt)[\s._\-]*(\d{1,2}|[ivx]{1,6})(?:$|[\s._\-\[(])`)
+
+// partNumber reads the number of a part named so ("Part III" is 3), in digits or in roman
+// numerals up to 39; false when the name has none.
+func partNumber(stem string) (int, bool) {
+	m := rePartWord.FindStringSubmatch(stem)
+	if m == nil {
+		return 0, false
+	}
+	if n, err := strconv.Atoi(m[1]); err == nil {
+		return n, n > 0
+	}
+	n := romanNumber(strings.ToLower(m[1]))
+	return n, n > 0
+}
+
+// romanNumber is a roman numeral of i, v and x as a number, 0 when it is not written as
+// one ("iiii", "vx").
+func romanNumber(s string) int {
+	value := map[byte]int{'i': 1, 'v': 5, 'x': 10}
+	n := 0
+	for i := 0; i < len(s); i++ {
+		v := value[s[i]]
+		if i+1 < len(s) && value[s[i+1]] > v {
+			n -= v
+		} else {
+			n += v
+		}
+	}
+	if n <= 0 || n > 39 || roman(n) != s {
+		return 0 // written otherwise than the one way it is written: no numeral
+	}
+	return n
+}
+
+// roman writes a number from 1 to 39 in roman numerals (lower case).
+func roman(n int) string {
+	var b strings.Builder
+	for _, d := range []struct {
+		v int
+		s string
+	}{{10, "x"}, {9, "ix"}, {5, "v"}, {4, "iv"}, {1, "i"}} {
+		for ; n >= d.v; n -= d.v {
+			b.WriteString(d.s)
+		}
+	}
+	return b.String()
 }
 
 var reTitleNumber = regexp.MustCompile(`^(.*\S)[ ._]+(\d{1,4})$`)
