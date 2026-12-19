@@ -219,6 +219,7 @@ func TestDatedEpisodeMatchedByAirDate(t *testing.T) {
 	if err := f.st.SetAirDateIfUnset(f.ctx, "d", "2024-03-15"); err != nil {
 		t.Fatal(err)
 	}
+	writeFile(t, filepath.Join(f.lib.Root, "Show", "d.mkv"), "x")
 	if err := f.st.ReplaceSource(f.ctx, &model.MediaSource{ID: "srcd", ItemID: "d", IsPrimary: true, Parts: []model.MediaPart{{ID: "pd", Path: filepath.Join(f.lib.Root, "Show", "d.mkv")}}}, ""); err != nil {
 		t.Fatal(err)
 	}

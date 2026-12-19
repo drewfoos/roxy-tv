@@ -22,6 +22,7 @@ func TestSpecialStillBeingIngestedWaitsForItsFile(t *testing.T) {
 		f.upsert(&model.Item{ID: id, GUID: f.series.GUID + ":sp:" + id, LibraryID: f.lib.ID, Type: model.TypeEpisode, ParentID: &sp, Title: "x", IndexAired: &n, SeasonAired: &s0})
 	}
 	file := func(id, name string) {
+		writeFile(t, f.lib.Root+"/Show/Specials/"+name, "x")
 		if err := f.st.ReplaceSource(f.ctx, &model.MediaSource{ID: "src-" + id, ItemID: id, Parts: []model.MediaPart{{ID: "p-" + id, Path: f.lib.Root + "/Show/Specials/" + name}}}, "{}"); err != nil {
 			t.Fatal(err)
 		}

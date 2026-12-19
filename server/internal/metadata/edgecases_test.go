@@ -20,6 +20,7 @@ func (f *svcFixture) fileEpisode(season, ep int, name string, abs *int) *model.I
 	it := &model.Item{ID: fmt.Sprintf("s%de%d", season, ep), GUID: fmt.Sprintf("%s:s%02de%04d", f.series.GUID, season, ep), LibraryID: f.lib.ID, Type: model.TypeEpisode, ParentID: &seasonID, Title: name, IndexAired: &e, SeasonAired: &sn, IndexAbsolute: abs}
 	f.upsert(it)
 	p := filepath.Join(f.lib.Root, "Show", fmt.Sprintf("Season %02d", season), name)
+	writeFile(f.t, p, "x") // on the disk: a title none of whose files are there waits
 	src := &model.MediaSource{ID: "src" + it.ID, ItemID: it.ID, IsPrimary: true, Parts: []model.MediaPart{{ID: "part" + it.ID, Index: 0, Path: p, ModTime: time.Now()}}}
 	if err := f.st.ReplaceSource(f.ctx, src, ""); err != nil {
 		f.t.Fatal(err)
