@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ageLabel, audioBadge, episodeCode, languageName, minutesLabel, nextToPlay, pickSignsSubtitle, pickSubtitle, playLabel, progressFraction, ratingCountLabel, runtimeLabel, seriesPlayLabel, sortEpisodes, starScore, timeLeftLabel } from './items'
+import { ageLabel, audioBadge, episodeCode, languageName, minutesLabel, nextToPlay, pickForcedSubtitle, pickSignsSubtitle, pickSubtitle, playLabel, progressFraction, ratingCountLabel, runtimeLabel, seriesPlayLabel, sortEpisodes, starScore, timeLeftLabel } from './items'
 import type { Item, MediaSource, MediaStream } from './types'
 
 const item = (p: Partial<Item>) => ({ id: 'x', type: 'episode', title: 'T', ...p }) as Item
@@ -192,6 +192,21 @@ describe('pickSignsSubtitle', () => {
     expect(pickSignsSubtitle(src([sub({ index: 1, title: 'Signs' }), sub({ index: 2, language: 'eng', title: 'Dialogue' })]), 'eng')).toBeNull()
     expect(pickSignsSubtitle(src([sub({ index: 1, title: 'Signs' }), sub({ index: 2, language: 'jpn' })]), 'eng')?.index).toBe(1)
     expect(pickSignsSubtitle(src([sub({ index: 1, language: 'eng', title: 'Signs' }), sub({ index: 2, language: 'eng', title: 'Signs', codec: 'ass' })]), 'eng')?.index).toBe(2)
+  })
+})
+
+describe('pickForcedSubtitle', () => {
+  const sub = (p: Partial<MediaStream>) => ({ index: 1, type: 'subtitle', codec: 'subrip', isTextFormat: true, ...p }) as MediaStream
+  const src = (streams: MediaStream[]) => ({ id: 's', streams }) as MediaSource
+  it('is a forced track in the wanted language, styled first; another language\'s never', () => {
+    expect(pickForcedSubtitle(src([sub({ index: 1, language: 'eng' }), sub({ index: 2, language: 'eng', isForced: true }), sub({ index: 3, language: 'eng', isForced: true, codec: 'ass' })]), 'eng')?.index).toBe(3)
+    expect(pickForcedSubtitle(src([sub({ index: 1, language: 'fre', isForced: true }), sub({ index: 2, language: 'eng' })]), 'eng')).toBeNull()
+    // Named like signs but not flagged: the app's rule goes by the flag.
+    expect(pickForcedSubtitle(src([sub({ index: 1, language: 'eng', title: 'Signs' })]), 'eng')).toBeNull()
+  })
+  it('takes an untagged forced track only when no track has the language', () => {
+    expect(pickForcedSubtitle(src([sub({ index: 1, isForced: true }), sub({ index: 2, language: 'jpn' })]), 'eng')?.index).toBe(1)
+    expect(pickForcedSubtitle(src([sub({ index: 1, isForced: true }), sub({ index: 2, language: 'eng' })]), 'eng')).toBeNull()
   })
 })
 

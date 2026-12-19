@@ -907,4 +907,50 @@ describe('Player', () => {
       expect(shown()).toBe(3)
     })
   })
+
+  // "Only with foreign audio" turned subtitles off whenever the audio was the viewer's
+  // language, forced track or not (the Android app shows it): 135 sources have English
+  // audio and a forced English track (an alien language's lines, a dub's signs).
+  describe('subtitle mode "only with foreign audio"', () => {
+    const film = (id: string, forced = true): Item => {
+      const it = item(id, 'aac')
+      it.mediaSources![0].streams = [
+        { index: 0, type: 'video', codec: 'h264', height: 1080 },
+        { index: 1, type: 'audio', codec: 'aac', language: 'eng' },
+        { index: 2, type: 'audio', codec: 'aac', language: 'jpn' },
+        ...(forced ? [{ index: 3, type: 'subtitle', codec: 'subrip', language: 'eng', isForced: true, isTextFormat: true }] : []),
+        { index: 4, type: 'subtitle', codec: 'ass', language: 'eng', isTextFormat: true },
+        { index: 5, type: 'subtitle', codec: 'subrip', language: 'fre', isForced: true, isTextFormat: true },
+      ] as MediaStream[]
+      return it
+    }
+    const shown = () => (subs.setTrack.mock.calls.at(-1)?.[1] as MediaStream | null | undefined)?.index ?? null
+    const turnedOn = () => subs.setTrack.mock.calls.filter((c) => c[1] != null)
+    it('shows a forced track over audio in the viewer\'s language', async () => {
+      prefs.set({ subMode: 'foreign', audioLang: 'eng', subLang: 'eng' })
+      await mount(film('a'))
+      expect(shown()).toBe(3)
+    })
+    it('shows nothing there when there is no forced track in that language, and C turns the dialogue on', async () => {
+      prefs.set({ subMode: 'foreign', audioLang: 'eng', subLang: 'eng' })
+      await mount(film('a', false))
+      expect(turnedOn()).toHaveLength(0)
+      act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true })) })
+      await flush()
+      expect(shown()).toBe(4)
+    })
+    it('shows the dialogue over audio in another language than the one the viewer reads', async () => {
+      prefs.set({ subMode: 'foreign', audioLang: 'eng', subLang: 'eng' })
+      await mount({ ...film('a'), userData: { positionMs: 0, played: false, isFavorite: false, audioIndex: 2 } } as Item)
+      expect(shown()).toBe(4)
+      // "Your language" is the one read, as in the app and the signs mode: Japanese audio
+      // preferred by an English reader is foreign audio, and gets subtitles.
+      act(() => root.unmount())
+      host.remove()
+      vi.clearAllMocks()
+      prefs.set({ subMode: 'foreign', audioLang: 'jpn', subLang: 'eng' })
+      await mount(film('b'))
+      expect(shown()).toBe(4)
+    })
+  })
 })
