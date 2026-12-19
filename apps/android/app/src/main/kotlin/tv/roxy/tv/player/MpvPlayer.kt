@@ -395,6 +395,10 @@ class MpvPlayer(
         opt("slang", options.subLangs.joinToString(","))
         opt("alang", options.audioLangs.joinToString(","))
         if (options.startSeconds > 0) opt("start", options.startSeconds.toString())
+        // A track in the viewer's language or none: mpv's own choice at the open otherwise
+        // falls back to any track flagged default, in any language (a French one, then
+        // replaced by the policy once open or once the English file beside it is added).
+        opt("subs-fallback", "no")
         opt("sub-scale-with-window", "yes")
         opt("sub-use-margins", "no")
         opt("embeddedfonts", "yes")
@@ -729,50 +733,9 @@ class MpvPlayer(
     /** "signs" / "full" / "" from a subtitle track's title: carries a viewer's pick to the next episode. */
     fun subtitleClass(t: Track): String = MpvTracks.subtitleKind(t.title, t.isForced)
 
-    private fun sameLang(a: String, b: String): Boolean = a.isNotEmpty() && b.isNotEmpty() && Languages.canonical(a) == Languages.canonical(b)
-
-    /**
-     * Picks the subtitle track from the language, the title, and (smart mode) what the
-     * audio is. Release groups do not flag "full dialogue" vs "signs & songs" in any
-     * machine-readable way, so the title is the signal; the file's default flag usually
-     * points at the signs track for dub viewers.
-     *
-     * Smart mode: audio already in your language → anime gets the signs & songs track in
-     * that language if there is one, anything else gets a forced track if there is one,
-     * else no subtitles. Audio in another language → the dialogue track in your language.
-     */
-    fun chooseSubtitle(all: List<Track>, mode: String, langs: List<String>, audioLang: String = "", anime: Boolean = false): Track? {
-        if (mode == "none") return null
-        val subs = all.filter { it.type == "sub" }
-        if (subs.isEmpty()) return null
-        val subLang = langs.firstOrNull().orEmpty()
-        val mine = subs.filter { sameLang(it.lang, subLang) }
-        fun signs(t: Track) = MpvTracks.signsRegex.containsMatchIn(t.title) || t.isForced
-        fun full(t: Track) = MpvTracks.fullRegex.containsMatchIn(t.title)
-        fun styled(t: Track) = if (t.codec == "ass" || t.codec == "ssa") 5 else 0
-
-        val dubbed = audioLang.isNotEmpty() && sameLang(audioLang, subLang)
-        if (dubbed && mode != "full") {
-            // Audio already in the viewer's language. "signs" pairs an anime dub with its
-            // signs & songs track; both "signs" and "foreign" otherwise show at most a
-            // forced track. Only "full" carries on to the dialogue track below.
-            val pool = mine.ifEmpty { subs.filter { it.lang.isEmpty() } }
-            if (anime && (mode == "signs" || mode == "smart")) {
-                pool.filter { signs(it) }.maxByOrNull { styled(it) + (if (it.isDefault) 1 else 0) }?.let { return it }
-            }
-            return pool.firstOrNull { it.isForced }
-        }
-        // Dialogue in the preferred language (or the best guess when no track is tagged).
-        fun score(t: Track): Int {
-            var sc = 0
-            sc += when { sameLang(t.lang, subLang) -> 100; t.lang.isEmpty() -> 20; else -> 0 }
-            sc += when { signs(t) -> -60; full(t) -> 30; else -> 0 }
-            sc += styled(t)
-            if (t.isDefault) sc += 1
-            return sc
-        }
-        return subs.maxByOrNull { score(it) }
-    }
+    /** The policy's subtitle track: see [MpvTracks.chooseSubtitle]. */
+    fun chooseSubtitle(all: List<Track>, mode: String, langs: List<String>, audioLang: String = "", anime: Boolean = false): Track? =
+        MpvTracks.chooseSubtitle(all, mode, langs, audioLang, anime)
 
     /** The language mpv ended up playing, from the current audio track. */
     private fun currentAudioLang(): String {
