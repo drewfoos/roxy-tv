@@ -3,6 +3,7 @@ package metadata
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -82,6 +83,11 @@ type nfoDoc struct {
 	IMDBID    string `xml:"imdbid"`
 	AniListID string `xml:"anilistid"`
 	ID        string `xml:"id"`
+	// <episodeguide>: where a show's episodes are listed, naming the show. Kodi up to 16
+	// (and Jellyfin's writer to this day) give the address of TVDB's or TMDB's list,
+	// <url cache="81189-en.xml">http://thetvdb.com/api/.../series/81189/all/en.zip</url>;
+	// Kodi 20 a JSON object of the ids, {"tvdb": "81189", "tmdb": "1396"}.
+	EpisodeGuide episodeGuide `xml:"episodeguide"`
 	// Kodi 17's ratings: <ratings><rating name="imdb" max="10" default="true"><value>.
 	Ratings []struct {
 		Default string `xml:"default,attr"`
@@ -178,10 +184,17 @@ func readNFOAll(path string) ([]*nfoDoc, error) {
 	return docs, nil
 }
 
-// decodeNFO reads the root elements of an .nfo in order; anything that is not XML after
-// them (Kodi's trailing URL line) ends the list, and the ids its addresses name are kept
-// (links). A file that is only an address (Kodi's other form) is one with only those.
-// At least one, or an error.
+// nfoRoots are the root elements an .nfo of a video is written in (Kodi's and Jellyfin's
+// writers). Another element is no document: a release's .nfo is text, in which a stray
+// "<b>Notes</b>" decoded as a document with nothing in it, and an .nfo made of nothing was
+// "the metadata" of its film (its address's id lost).
+var nfoRoots = map[string]bool{"movie": true, "tvshow": true, "episodedetails": true, "season": true, "musicvideo": true}
+
+// decodeNFO reads the documents of an .nfo (its nfoRoots elements) in order. The ids its
+// providers' addresses name outside them are kept (links): Kodi's URL line after the XML,
+// or one before it (it was lost there), and a file that is only an address (Kodi's other
+// form) is one document with only those. What follows anything that is not XML after
+// them ends the reading. At least one, or an error.
 func decodeNFO(b []byte) ([]*nfoDoc, error) {
 	text := nfoText(b)
 	dec := xml.NewDecoder(strings.NewReader(text))
@@ -193,30 +206,50 @@ func decodeNFO(b []byte) ([]*nfoDoc, error) {
 	// Decoder.CharsetReader is nil"), as was one in UTF-16 ("invalid UTF-8").
 	dec.CharsetReader = func(_ string, r io.Reader) (io.Reader, error) { return r, nil }
 	var docs []*nfoDoc
-	var end int64
-	for {
-		var doc nfoDoc
-		err := dec.Decode(&doc)
-		if err == nil {
-			docs = append(docs, &doc)
-			end = dec.InputOffset()
-			continue
+	var outside strings.Builder // the text around the documents
+	var end int64               // where the last element read ended
+	var err error
+	for err == nil {
+		var tok xml.Token
+		if tok, err = dec.Token(); err != nil {
+			break
 		}
-		if end > int64(len(text)) {
-			end = int64(len(text))
-		}
-		links := providerLinks(text[end:])
-		if len(docs) == 0 {
-			if len(links) == 0 {
-				return nil, err
+		switch t := tok.(type) {
+		case xml.CharData:
+			outside.Write(t)
+			outside.WriteByte('\n')
+		case xml.StartElement:
+			var doc nfoDoc
+			if err = dec.DecodeElement(&doc, &t); err != nil {
+				break
 			}
-			return []*nfoDoc{{links: links}}, nil
+			end = dec.InputOffset()
+			if nfoRoots[strings.ToLower(doc.XMLName.Local)] {
+				docs = append(docs, &doc)
+			}
 		}
-		for _, d := range docs {
-			d.links = links
-		}
-		return docs, nil
 	}
+	if end > int64(len(text)) {
+		end = int64(len(text))
+	}
+	// What could not be read as XML: the text from the end of the last element.
+	if !errors.Is(err, io.EOF) {
+		outside.WriteString(text[end:])
+	}
+	links := providerLinks(outside.String())
+	if len(docs) == 0 {
+		if len(links) == 0 {
+			if err == nil || errors.Is(err, io.EOF) {
+				err = errors.New("no .nfo document in it")
+			}
+			return nil, err
+		}
+		return []*nfoDoc{{links: links}}, nil
+	}
+	for _, d := range docs {
+		d.links = links
+	}
+	return docs, nil
 }
 
 // nfoText is an .nfo's bytes as UTF-8 text: read as a lyrics file is (music.LyricsText:
@@ -231,7 +264,7 @@ func nfoText(b []byte) string {
 
 var (
 	reIMDbLink   = regexp.MustCompile(`\btt\d{7,12}\b`)
-	reTMDBLink   = regexp.MustCompile(`(?i)themoviedb\.org/(movie|tv)/(\d+)`)
+	reTMDBLink   = regexp.MustCompile(`(?i)themoviedb\.org/(?:3/)?(movie|tv)/(\d+)`)
 	reTVDBLink   = regexp.MustCompile(`(?i)thetvdb\.com/\S*?(?:[?&;]id=|/series/)(\d+)\b`)
 	tmdbLinkKind = map[string]string{"movie": "tmdb:movie", "tv": "tmdb:tv"}
 )
@@ -312,6 +345,15 @@ func (d *nfoDoc) ids(t model.ItemType) map[string]string {
 		put(k, v)
 	}
 	put("imdb", d.ID)
+	if t == model.TypeSeries {
+		// A show's episode guide names it as surely as its ids do: an .nfo that named
+		// the show only so (Kodi's older and newer forms, Jellyfin's own) had no ids, and
+		// was taken for the whole of its metadata, with no lookup ever.
+		// (A numeric <id> beside it is the same show's id at the guide's provider.)
+		for k, v := range d.EpisodeGuide.ids() {
+			put(k, v)
+		}
+	}
 	put("imdb", d.links["imdb"])
 	switch t {
 	case model.TypeMovie:
@@ -319,6 +361,45 @@ func (d *nfoDoc) ids(t model.ItemType) map[string]string {
 	case model.TypeSeries:
 		put("tmdb", d.links["tmdb:tv"])
 		put("tvdb", d.links["tvdb"])
+	}
+	return out
+}
+
+// episodeGuide is an .nfo's <episodeguide>: its text, and the addresses of its <url>s.
+type episodeGuide struct {
+	Text string   `xml:",chardata"`
+	URLs []string `xml:"url"`
+}
+
+// ids are the provider ids an episode guide names: the keys of Kodi 20's JSON object
+// ({"tvdb": "81189", "tmdb": 1396, "imdb": "tt0903747"}), else the show its addresses are
+// of (TVDB's series list, TMDB's series).
+func (g episodeGuide) ids() map[string]string {
+	out := map[string]string{}
+	if text := strings.TrimSpace(g.Text); strings.HasPrefix(text, "{") {
+		var obj map[string]any
+		if json.Unmarshal([]byte(text), &obj) == nil {
+			for k, v := range obj {
+				k = strings.ToLower(strings.TrimSpace(k))
+				if k != "tvdb" && k != "tmdb" && k != "imdb" {
+					continue
+				}
+				switch v := v.(type) {
+				case string:
+					out[k] = strings.TrimSpace(v)
+				case float64:
+					if v > 0 && v == math.Trunc(v) && v < 1e15 {
+						out[k] = strconv.FormatInt(int64(v), 10)
+					}
+				}
+			}
+		}
+	}
+	links := providerLinks(strings.Join(append(g.URLs, g.Text), "\n"))
+	for k, v := range map[string]string{"tvdb": links["tvdb"], "tmdb": links["tmdb:tv"]} {
+		if out[k] == "" && v != "" {
+			out[k] = v
+		}
 	}
 	return out
 }
