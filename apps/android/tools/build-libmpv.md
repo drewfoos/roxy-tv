@@ -1,7 +1,7 @@
 # Building libmpv-roxy (custom libmpv-android AAR)
 
-Output: `app/libs/libmpv-roxy-1.0.0-pl7.387-p11.aar` (23,325,834 bytes,
-sha256 `A9B4C2560A053E96F89E26472275024A838D6A6129AA6FC0C94ADEE4EDC67499`, built 2026-12-18 in the
+Output: `app/libs/libmpv-roxy-1.0.0-pl7.387-p12.aar` (23,327,006 bytes,
+sha256 `E549785B0EAA547DE4B74CE2D6D39236B5956846CA87A6A48AA634BD699C31A8`, built 2026-12-19 in the
 container, see "Environment"), with Roxy's patches (see "Patches"). Earlier ones are listed under
 "History" at the end.
 
@@ -175,7 +175,7 @@ plus ~5 min of downloads.
 ## Copy to the app and verify
 ```powershell
 Copy-Item \wsl.localhost\<distro>\home\<you>\build\libmpv-android\libmpv\build\outputs\aar\libmpv-release.aar `
-  <repo>\apps\android\app\libs\libmpv-roxy-1.0.0-pl7.387-p11.aar
+  <repo>\apps\android\app\libs\libmpv-roxy-1.0.0-pl7.387-p12.aar
 ```
 ```sh
 unzip -q libmpv-release.aar -d x
@@ -258,3 +258,10 @@ more.
   two): a 7.1 tone at -1 dBFS in phase on the back and side channels comes out at -1.00 dBFS folded to
   5.1, and -0.94 dBFS through the Dolby Digital encoder after it (without the limiter: at full
   scale). `tools/libmpv-check/run.sh`: all passed. Not yet played on the TV or the phone.
+- 2026-12-19, `...-p12.aar` (23,327,006 bytes, sha256
+  `E549785B0EAA547DE4B74CE2D6D39236B5956846CA87A6A48AA634BD699C31A8`): mpv/0006 (a track that died
+  plays on: Kodi #31292) and mpv/0007 (subtitles too large for the GPU: Kodi #31201). Built from the
+  p11 tree: `./patch.sh`, then `./build.sh --clean --arch <abi> -n mpv` for both, then `./build.sh -n`.
+  Against p11 only `libmpv.so` changed, in both ABIs; its exported and imported symbols and needed
+  libraries are p11's, and the other 21 files are p11's byte for byte. `tools/libmpv-check/run.sh`:
+  all passed. Not yet played on the TV or the phone.
