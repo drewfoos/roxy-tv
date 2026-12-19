@@ -183,6 +183,22 @@ export function pickSignsSubtitle(source: MediaSource | undefined, wantLang = 'e
 }
 
 /**
+ * The forced track for audio already in the viewer's language ("only with foreign audio"):
+ * flagged forced, in the wanted language (an untagged one only when no track has the
+ * language), styled first. Null when there is none: the caller turns subtitles off. The
+ * Android app's rule (chooseSubtitle with a dub, in "foreign" mode).
+ */
+export function pickForcedSubtitle(source: MediaSource | undefined, wantLang = 'eng'): MediaStream | null {
+  const subs = (source?.streams ?? []).filter((s) => s.type === 'subtitle' && s.isTextFormat)
+  const want = lang3(wantLang)
+  const lang = (s: MediaStream) => lang3(s.detectedLanguage || s.language)
+  const mine = subs.filter((s) => want && lang(s) === want)
+  const pool = (mine.length ? mine : subs.filter((s) => !lang(s))).filter((s) => s.isForced)
+  const score = (s: MediaStream) => (s.codec === 'ass' || s.codec === 'ssa' ? 5 : 0) + (s.isDefault ? 1 : 0)
+  return pool.slice().sort((a, b) => score(b) - score(a))[0] ?? null
+}
+
+/**
  * A show's episodes in the order they are watched: the server's (each episode's
  * watchOrder: the season list read from the top, so after a season's last episode come
  * the OVAs that came out before the next season, not that season's first). Where an

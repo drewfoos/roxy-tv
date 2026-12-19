@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api/client'
 import { connection } from '../api/connection'
-import { ageLabel, pickSignsSubtitle, pickSubtitle, primarySource } from '../api/items'
+import { ageLabel, pickForcedSubtitle, pickSignsSubtitle, pickSubtitle, primarySource } from '../api/items'
 import { lang3, prefs } from '../api/prefs'
 import { pictureShape } from './shape'
 import { SUBTITLES_OFF, type Item, type MediaSegment, type MediaStream, type TrickplayManifest } from '../api/types'
@@ -60,8 +60,15 @@ function initialTracks(item: Item, source: ReturnType<typeof primarySource>, aud
     const a = audioTracks.find((t) => t.index === audio)
     const heard = lang3(a?.language)
     if (p.subMode === 'none') subsOn = false
-    else if (p.subMode === 'foreign') subsOn = !!a && heard !== p.audioLang
-    else if (p.subMode === 'signs' && heard && heard === lang3(p.subLang)) {
+    else if (p.subMode === 'foreign' && (!a || heard === lang3(p.subLang))) {
+      // Audio in the language the viewer reads (the app's and the signs mode's "your
+      // language"; this compared with the audio preference, so Japanese audio preferred by
+      // an English reader went unsubtitled): its forced track, or nothing. It was nothing
+      // always, so a film's lines in an alien language went untranslated.
+      const forced = a ? pickForcedSubtitle(source, p.subLang) : null
+      if (forced) sub = forced.index
+      else subsOn = false
+    } else if (p.subMode === 'signs' && heard && heard === lang3(p.subLang)) {
       // A dub: the audio is in the language the viewer reads (as the Android app tells
       // one). Its signs & songs track, or nothing; the dialogue track stays the one C
       // turns on. This mode used to play like 'full'.
