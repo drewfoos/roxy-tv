@@ -18,7 +18,7 @@ func TestMusicVersionKnowsEveryColumn(t *testing.T) {
 	// when lyrics were last asked for. (loudness_mtime is: a list says measuredMs only
 	// while the measurement belongs to the file as it is, so 0057 counts it.)
 	notCounted := map[string][]string{
-		"music_tracks": {"updated_at", "loudness_tries", "lyrics_online_at"},
+		"music_tracks": {"updated_at", "loudness_tries", "lyrics_online_at", "ctime", "mb_release_group"},
 		// Where a picture comes from; what is shown (art) is counted.
 		"music_albums":  {"folder_art", "folder_art_from"},
 		"music_artists": {"folder_art", "folder_art_from"},
@@ -28,7 +28,7 @@ func TestMusicVersionKnowsEveryColumn(t *testing.T) {
 	// The second counter (which rows a list has, and their order) leaves out, besides the
 	// above, what is filled in about a row later.
 	notShape := map[string][]string{
-		"music_tracks":  {"updated_at", "loudness_tries", "lyrics_online_at", "art", "loudness", "true_peak", "loudness_blocks", "loudness_mtime", "lyrics_online", "measured_ms"},
+		"music_tracks":  {"updated_at", "loudness_tries", "lyrics_online_at", "ctime", "mb_release_group", "art", "loudness", "true_peak", "loudness_blocks", "loudness_mtime", "lyrics_online", "measured_ms"},
 		"music_albums":  {"folder_art", "folder_art_from", "art", "loudness", "true_peak"},
 		"music_artists": {"folder_art", "folder_art_from", "art"},
 	}

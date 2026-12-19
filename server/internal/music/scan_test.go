@@ -959,3 +959,31 @@ func TestAMusicFolderMovedThenTheOldOneRemoved(t *testing.T) {
 		t.Errorf("%d song rows, want the two that stay", rows)
 	}
 }
+
+// A tag edited in place by a tool that keeps the file's modification time, into the
+// tag's padding (the size stays the same): the file's change time moved, and the next
+// pass reads the new tag.
+func TestATagEditThatKeepsSizeAndTimeIsRead(t *testing.T) {
+	l := newTestLib(t)
+	path := l.put("A/B/01 Song.mp3", song{tags: tags("title", "Old Title", "artist", "A", "album", "B"), contents: "the same length"})
+	l.scan(false)
+	if ts := l.tracks(); len(ts) != 1 || ts[0].Title != "Old Title" {
+		t.Fatalf("first pass: %+v", ts)
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(10 * time.Millisecond) // a change time of its own, on a disk that keeps them to the millisecond
+	l.put("A/B/01 Song.mp3", song{tags: tags("title", "New Title", "artist", "A", "album", "B"), contents: "the same length"})
+	if err := os.Chtimes(path, fi.ModTime(), fi.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := os.Stat(path); after.Size() != fi.Size() || !after.ModTime().Equal(fi.ModTime()) {
+		t.Fatal("the file's size and time were not kept")
+	}
+	l.scan(false)
+	if ts := l.tracks(); len(ts) != 1 || ts[0].Title != "New Title" {
+		t.Errorf("after an edit that kept the size and time: %q, want the new title", ts[0].Title)
+	}
+}

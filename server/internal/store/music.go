@@ -192,6 +192,7 @@ type MusicFileState struct {
 	Path       string
 	Size       int64
 	Mtime      int64
+	Ctime      int64 // 0: not known (a row saved before it was kept)
 	Identity   string
 	DurationMs int64
 	Lyrics     string // 'lrc' | 'txt' | 'embedded' | ''
@@ -209,12 +210,12 @@ func (s *Store) MusicFileStates(ctx context.Context, folderID int64) ([]MusicFil
 	var out []MusicFileState
 	if err := each(ctx, s.db, func(rows row) error {
 		var f MusicFileState
-		if err := rows.Scan(&f.ID, &f.Path, &f.Size, &f.Mtime, &f.Identity, &f.DurationMs, &f.Lyrics, &f.HasText, &f.Missing, &f.AlbumID, &f.ArtistID, &f.Art, &f.Artist, &f.Title); err != nil {
+		if err := rows.Scan(&f.ID, &f.Path, &f.Size, &f.Mtime, &f.Ctime, &f.Identity, &f.DurationMs, &f.Lyrics, &f.HasText, &f.Missing, &f.AlbumID, &f.ArtistID, &f.Art, &f.Artist, &f.Title); err != nil {
 			return err
 		}
 		out = append(out, f)
 		return nil
-	}, `SELECT id, path, size, mtime, identity, duration_ms, lyrics, lyrics_text <> '', missing_since IS NOT NULL,
+	}, `SELECT id, path, size, mtime, ctime, identity, duration_ms, lyrics, lyrics_text <> '', missing_since IS NOT NULL,
 		COALESCE(album_id, ''), artist_id, art, artist, title
 		FROM music_tracks WHERE folder_id = ?`, folderID); err != nil {
 		return nil, err
@@ -276,11 +277,14 @@ type MusicAlbumRow struct {
 
 // MusicTrackRow is everything a scan writes about one file.
 type MusicTrackRow struct {
-	ID          string
-	FolderID    int64
-	Path        string
-	Size        int64
-	Mtime       int64
+	ID       string
+	FolderID int64
+	Path     string
+	Size     int64
+	Mtime    int64
+	// Ctime is the file's change time (ns; 0 when the system does not say): it moves at
+	// any write, whatever a tool does with the modification time.
+	Ctime       int64
 	Identity    string
 	Title       string
 	SortTitle   string
@@ -303,12 +307,14 @@ type MusicTrackRow struct {
 	LyricsText  string
 	MBRecording string
 	MBAlbum     string
-	GainTrack   *float64
-	PeakTrack   *float64
-	GainAlbum   *float64
-	PeakAlbum   *float64
-	Search      string
-	AddedAt     time.Time // used for a new row only: a row that exists keeps its own
+	// MBReleaseGroup: the MusicBrainz release group the file is tagged with ("" none).
+	MBReleaseGroup string
+	GainTrack      *float64
+	PeakTrack      *float64
+	GainAlbum      *float64
+	PeakAlbum      *float64
+	Search         string
+	AddedAt        time.Time // used for a new row only: a row that exists keeps its own
 }
 
 // SaveMusicTrack writes one file's row (new, or the row with this id), with the artists
@@ -375,8 +381,8 @@ func saveMusicTrack(ctx context.Context, tx *sql.Tx, t *MusicTrackRow) error {
 			id, folder_id, path, size, mtime, identity, title, sort_title, artist, artist_id, album_id, album, album_artist,
 			disc, track, year, genres, duration_ms, container, codec, bitrate, sample_rate, bit_depth, channels,
 			art, lyrics, lyrics_text, mb_recording, mb_album, gain_track, peak_track, gain_album, peak_album, search,
-			missing_since, added_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+			missing_since, added_at, updated_at, ctime, mb_release_group)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			folder_id = excluded.folder_id, path = excluded.path, size = excluded.size, mtime = excluded.mtime,
 			identity = excluded.identity, title = excluded.title, sort_title = excluded.sort_title,
@@ -388,6 +394,7 @@ func saveMusicTrack(ctx context.Context, tx *sql.Tx, t *MusicTrackRow) error {
 			lyrics_text = excluded.lyrics_text, mb_recording = excluded.mb_recording, mb_album = excluded.mb_album,
 			gain_track = excluded.gain_track, peak_track = excluded.peak_track, gain_album = excluded.gain_album,
 			peak_album = excluded.peak_album, search = excluded.search, missing_since = NULL, updated_at = excluded.updated_at,
+			ctime = excluded.ctime, mb_release_group = excluded.mb_release_group,
 			-- Lyrics found online were found for the song the row was then (its artist and
 			-- title). A file put right as another song is asked about afresh: it kept the
 			-- other song's words for good, or was not asked about for a month.
@@ -402,7 +409,7 @@ func saveMusicTrack(ctx context.Context, tx *sql.Tx, t *MusicTrackRow) error {
 		t.ID, t.FolderID, t.Path, t.Size, t.Mtime, t.Identity, t.Title, t.SortTitle, t.Artist, t.Credits[0].ID, albumID, t.Album.title(), t.AlbumArtist,
 		t.Disc, t.Track, t.Year, genres, t.DurationMs, t.Container, t.Codec, t.Bitrate, t.SampleRate, t.BitDepth, t.Channels,
 		t.Art, t.Lyrics, t.LyricsText, t.MBRecording, t.MBAlbum, nullF(t.GainTrack), nullF(t.PeakTrack), nullF(t.GainAlbum), nullF(t.PeakAlbum), t.Search,
-		added, now); err != nil {
+		added, now, t.Ctime, t.MBReleaseGroup); err != nil {
 		return err
 	}
 	if _, err := execSQL(ctx, tx, `DELETE FROM music_track_artists WHERE track_id = ?`, t.ID); err != nil {

@@ -666,6 +666,7 @@ type diskFile struct {
 	path   string
 	size   int64
 	mtime  int64
+	ctime  int64  // the change time (0: not known): see store.MusicTrackRow.Ctime
 	top    string // the folder directly under the music folder it is in ("" for a file at the top)
 	lyrics string // lyrics file beside it that holds lyrics: "lrc", "txt" or ""
 }
@@ -760,7 +761,7 @@ func walkMusic(ctx context.Context, root string, holdsLyrics func(path string, s
 				unread = append(unread, full)
 				continue
 			}
-			files = append(files, diskFile{path: full, size: info.Size(), mtime: info.ModTime().UnixNano(), top: top, lyrics: lyricsOf(name)})
+			files = append(files, diskFile{path: full, size: info.Size(), mtime: info.ModTime().UnixNano(), ctime: changeTime(info), top: top, lyrics: lyricsOf(name)})
 		}
 		return nil
 	}
@@ -885,7 +886,10 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 	for _, f := range files {
 		onDisk[f.path] = true
 		st, seen := byPath[f.path]
-		changed := !seen || st.Missing || st.Size != f.size || st.Mtime != f.mtime
+		// Its change time too: a tag edited in place by a tool that keeps the file's time,
+		// into the tag's padding (the size stays), changes nothing else. (Not for moving a
+		// song: a file moved keeps its size and time, and is read again once for it.)
+		changed := !seen || st.Missing || st.Size != f.size || st.Mtime != f.mtime || (st.Ctime != 0 && f.ctime != 0 && st.Ctime != f.ctime)
 		if changed && !force {
 			// (Also a file the library knows, that was changed into something that
 			// cannot be read: it was read again, and failed again, at every pass.)
@@ -1516,7 +1520,7 @@ func buildRow(folderID int64, r read, known func(string) bool) *store.MusicTrack
 	}
 
 	row := &store.MusicTrackRow{
-		FolderID: folderID, Path: f.path, Size: f.size, Mtime: f.mtime,
+		FolderID: folderID, Path: f.path, Size: f.size, Mtime: f.mtime, Ctime: f.ctime, MBReleaseGroup: info.MBReleaseGroup,
 		Identity: Identity(names[0], title), Title: title, SortTitle: SortName(title),
 		Artist: artistTag, Credits: credits,
 		Disc: info.Disc, Track: info.Track, Year: info.Year, Genres: info.Genres,
