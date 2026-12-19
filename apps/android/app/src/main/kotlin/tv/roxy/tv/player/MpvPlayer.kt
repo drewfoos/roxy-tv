@@ -539,7 +539,7 @@ class MpvPlayer(
      * [startNative]); a transcode is ordinary video whatever its source was.
      */
     internal fun play(url: String, start: Int = options.startSeconds, transcoded: Boolean = false, sid: Int? = null, aid: Int? = null, picture: KnownPicture? = null,
-                      audio: Sound.Track? = null, audioTracks: List<Sound.Track>? = null, fontsDir: String? = null) {
+                      audio: Sound.Track? = null, audioTracks: List<Sound.Track>? = null, fontsDir: String? = null, softwareVideo: Boolean = false) {
         if (destroyed) return
         // [audio]: the track the file is expected to open on, so its sound goes out the right
         // way from the first frame (null: not known, looked at once it is open).
@@ -555,9 +555,20 @@ class MpvPlayer(
         // [fontsDir]: the file's own fonts in a folder (Fonts.kt): it is opened with them
         // apart (attachments=apart), and mpv is given them from there.
         pendingFontsDir = if (transcoded) null else fontsDir
+        // [softwareVideo]: a picture no hardware decoder can be named for (see
+        // needsSoftwareDecoding): decoded in software, for this file only. A conversion is
+        // the server's H.264.
+        pendingSoftware = softwareVideo && !transcoded
         pendingUrl = url
         if (surfaceReady) loadPending()
     }
+
+    @Volatile private var pendingSoftware = false
+    /** The last load was decoded in software by its own option: a retry of that load is too. */
+    @Volatile private var lastSoftware = false
+
+    /** The options that hold for the one file a loadfile opens (mpv puts its own back after it). */
+    private fun perFileOptions(software: Boolean): String? = if (software) "hwdec=no" else null
 
     @Volatile private var pendingFontsDir: String? = null
     /** The fonts folder the last loadfile was given: a retry of that load opens with it too. */
@@ -629,6 +640,9 @@ class MpvPlayer(
         pendingUrl = null
         pendingFontsDir = null
         lastFontsDir = fontsDir
+        val software = pendingSoftware
+        pendingSoftware = false
+        lastSoftware = software
         frameRateGate.loadRequested()
         // The passthrough watch belongs to the file it was armed for: left running, it
         // reopened THIS file at the old one's position.
@@ -666,9 +680,9 @@ class MpvPlayer(
         // fonts only (libass loads each, as it did the file's). Otherwise none: the app's
         // bundled fonts stay with fontconfig, opened when a subtitle asks (never this option).
         mpv.setPropertyString("sub-fonts-dir", fontsDir ?: "")
-        // Native HDR is the device's decoder drawing into the surface: not for a file it
-        // already could not show.
-        nativeFromStart = startNative(pendingPicture, url)
+        // Native HDR is the device's decoder drawing into the surface: not for a picture
+        // decoded in software, nor for a file it already could not show.
+        nativeFromStart = !software && startNative(pendingPicture, url)
         pendingPicture = null
         // The way this file's sound goes out, before it is loaded: from the track it is
         // expected to open on; for the file that was playing (a reconnect, a reload), as it
@@ -688,7 +702,9 @@ class MpvPlayer(
             else -> setSound(null, "before the load: its track is not known yet")
         }
         queuedLoads.incrementAndGet()
-        mpv.command(arrayOf("loadfile", loadUrl, "replace"))
+        val perFile = perFileOptions(software)
+        if (perFile != null) Timber.i("this file: %s", perFile)
+        mpv.command(if (perFile == null) arrayOf("loadfile", loadUrl, "replace") else arrayOf("loadfile", loadUrl, "replace", "-1", perFile))
         // Playing, unless the session asked for its first file to open paused (startPaused).
         mpv.setPropertyBoolean("pause", holdStart)
         holdStart = false
@@ -1203,7 +1219,7 @@ class MpvPlayer(
         // files, `native-all` for every file (to try the subtitle layer with a styled
         // track on a device without an HDR file at hand).
         if (!wantsNativeHdr(gamma, sysprop("debug.roxy.hdr"), options.hdrNative, options.hdrDisplay)) return
-        if (lastUrl?.substringBefore('?') in nativeRefused) return
+        if (lastUrl?.substringBefore('?') in nativeRefused || lastSoftware) return
         // Read before the switch: the video chain is rebuilt by it and has no size meanwhile.
         enterNativeHdr(gamma, pictureShape())
     }
@@ -1272,7 +1288,7 @@ class MpvPlayer(
         Timber.w("native HDR output: the video chain did not open; the file plays on the normal output from %.1f s", at)
         leaveNativeHdr()
         if (listener?.onNativeHdrFailed(at) == true) return
-        play(url, at.toInt(), lastTranscoded, sid = currentTrackId("sub"), aid = currentTrackId("audio").takeIf { it > 0 }, fontsDir = lastFontsDir)
+        play(url, at.toInt(), lastTranscoded, sid = currentTrackId("sub"), aid = currentTrackId("audio").takeIf { it > 0 }, fontsDir = lastFontsDir, softwareVideo = lastSoftware)
     }
 
     /** A new file starts from the normal (tone-mapped, subtitled) output, unless it began on the native one. */
@@ -1336,7 +1352,7 @@ class MpvPlayer(
                     // An older server: it only takes the token in the URL.
                     Timber.w("open with the token header failed; retrying with it in the URL")
                     tokenInHeader = false
-                    post { if (pendingUrl == null) { pendingUrl = lastUrl; pendingSid = lastLoadSid; pendingAid = lastLoadAid; pendingFontsDir = lastFontsDir; if (surfaceReady) loadPending() } }
+                    post { if (pendingUrl == null) { pendingUrl = lastUrl; pendingSid = lastLoadSid; pendingAid = lastLoadAid; pendingFontsDir = lastFontsDir; pendingSoftware = lastSoftware; if (surfaceReady) loadPending() } }
                 } else if (failed) {
                     Timber.w("the file failed to open: %s", lastUrl?.substringBefore("?"))
                     post { listener?.onLoadFailed() }
