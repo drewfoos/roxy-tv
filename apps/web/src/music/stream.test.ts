@@ -96,6 +96,19 @@ describe('levelling', () => {
     expect(levelGain(song({ gainTrack: -10, gainAlbum: -8 }), 'on', true)).toBe(-1)
     expect(levelGain(song({ gainTrack: -10, loudness: -11 }), 'on', false)).toBe(0) // the measurement wins
   })
+
+  it("is not turned up past its tag's peak when levelled from its tag alone", () => {
+    // +5 dB of tag gain is 12 dB up to Normal: a loud master turned up 9 dB, clipping.
+    expect(levelGain(song({ gainTrack: 5 }), 'on', false)).toBe(0) // no peak tagged: not turned up at all
+    expect(levelGain(song({ gainTrack: 5 }), 'quiet', false)).toBe(0)
+    expect(levelGain(song({ gainTrack: 5, gainTrackPeak: -4 }), 'on', false)).toBe(4) // its tag's peak leaves 4 dB
+    expect(levelGain(song({ gainTrack: -12, gainTrackPeak: -4 }), 'on', false)).toBe(-5) // a cut is no matter of peaks
+    // Among its album, by the album's tag and the album's tagged peak.
+    expect(levelGain(song({ gainTrack: 5, gainTrackPeak: -6, gainAlbum: 3, gainAlbumPeak: -2 }), 'on', true)).toBe(2)
+    expect(levelGain(song({ gainTrack: 5, gainTrackPeak: -6, gainAlbum: 3 }), 'on', true)).toBe(0)
+    // Measured, the measurement and its own peak decide.
+    expect(levelGain(song({ gainTrack: 5, loudness: -20, peak: -2 }), 'on', false)).toBe(2)
+  })
 })
 
 describe('songs that run into each other', () => {

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -959,7 +960,7 @@ var musicTrackOrders = map[string]musicOrder{
 const musicTrackCols = `t.id, t.title, t.artist, t.artist_id, COALESCE(t.album_id, ''), t.album, t.album_artist, t.disc, t.track, t.year,
 	t.duration_ms, t.container, t.codec, t.bitrate, t.sample_rate, t.bit_depth, t.channels, t.size,
 	CASE WHEN t.art <> '' THEN t.art ELSE COALESCE(al.art, '') END,
-	CASE WHEN t.lyrics <> '' THEN t.lyrics WHEN t.lyrics_online <> '' THEN 'online' ELSE '' END, t.gain_track, t.gain_album, t.added_at, t.path, t.mtime, t.genres,
+	CASE WHEN t.lyrics <> '' THEN t.lyrics WHEN t.lyrics_online <> '' THEN 'online' ELSE '' END, t.gain_track, t.gain_album, t.peak_track, t.peak_album, t.added_at, t.path, t.mtime, t.genres,
 	-- A file replaced since it was measured keeps its loudness until it is measured again
 	-- (the same song from another file: the old figure is a far better guess than none).
 	-- Its length it does not keep: a length is taken on trust for what is loaded into
@@ -986,14 +987,14 @@ func musicTrackCountFrom(marks bool) SQL {
 
 func scanMusicTrack(rows interface{ Scan(...any) error }) (model.MusicTrack, error) {
 	var t model.MusicTrack
-	var gt, ga, loud, peak, albumLoud, albumPeak sql.NullFloat64
+	var gt, ga, gtPeak, gaPeak, loud, peak, albumLoud, albumPeak sql.NullFloat64
 	var measured sql.NullInt64
 	var added, genres string
 	var last sql.NullString
 	var fav int
 	if err := rows.Scan(&t.ID, &t.Title, &t.Artist, &t.ArtistID, &t.AlbumID, &t.Album, &t.AlbumArtist, &t.Disc, &t.Track, &t.Year,
 		&t.DurationMs, &t.Container, &t.Codec, &t.Bitrate, &t.SampleRate, &t.BitDepth, &t.Channels, &t.Size,
-		&t.Art, &t.Lyrics, &gt, &ga, &added, &t.Path, &t.Mtime, &genres, &loud, &peak, &albumLoud, &albumPeak, &measured, &fav, &t.PlayCount, &last); err != nil {
+		&t.Art, &t.Lyrics, &gt, &ga, &gtPeak, &gaPeak, &added, &t.Path, &t.Mtime, &genres, &loud, &peak, &albumLoud, &albumPeak, &measured, &fav, &t.PlayCount, &last); err != nil {
 		return t, err
 	}
 	t.Rev = model.FileRev(t.Size, t.Mtime)
@@ -1021,6 +1022,7 @@ func scanMusicTrack(rows interface{ Scan(...any) error }) (model.MusicTrack, err
 	if ga.Valid {
 		t.GainAlbum = &ga.Float64
 	}
+	t.GainTrackPeak, t.GainAlbumPeak = peakDBFS(gtPeak), peakDBFS(gaPeak)
 	t.AddedAt = ParseTime(added)
 	if last.Valid && last.String != "" {
 		lt := ParseTime(last.String)
@@ -1029,6 +1031,16 @@ func scanMusicTrack(rows interface{ Scan(...any) error }) (model.MusicTrack, err
 	t.Favorite = fav == 1
 	t.Lossless = model.LosslessCodec(t.Codec)
 	return t, nil
+}
+
+// peakDBFS is a ReplayGain peak (linear, 1 = full scale) in dBFS; nil for none, and for a
+// peak of silence (no level to hold a gain under).
+func peakDBFS(p sql.NullFloat64) *float64 {
+	if !p.Valid || p.Float64 <= 0 || math.IsInf(p.Float64, 0) || math.IsNaN(p.Float64) {
+		return nil
+	}
+	db := math.Round(20*math.Log10(p.Float64)*100) / 100
+	return &db
 }
 
 // musicTrackList is the two questions a list of songs asks: how many songs the query

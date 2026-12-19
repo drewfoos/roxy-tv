@@ -78,8 +78,16 @@ fun levelGain(t: MusicTrack, amongItsAlbum: Boolean, target: Double = TARGET_LUF
             t.albumLoudness
         }
         t.loudness != null -> t.loudness
-        amongItsAlbum && t.gainAlbum != null -> -18 - t.gainAlbum
-        t.gainTrack != null -> -18 - t.gainTrack
+        // Held by the peak tagged with the gain, and never turned up without one (0 dBFS):
+        // a tag gain alone turned loud masters up 9 dB, clipping.
+        amongItsAlbum && t.gainAlbum != null -> {
+            peak = t.gainAlbumPeak ?: 0.0
+            -18 - t.gainAlbum
+        }
+        t.gainTrack != null -> {
+            peak = t.gainTrackPeak ?: 0.0
+            -18 - t.gainTrack
+        }
         else -> null
     }
     if (loudness == null || loudness <= -70) return 0.0

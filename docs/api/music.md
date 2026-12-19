@@ -97,7 +97,8 @@ signed-in user; plays, favourites and playlists belong to the profile named by
 | `container`, `codec`, `bitrate` (bits/s), `sampleRate`, `bitDepth`, `channels`, `lossless` | how the file is encoded |
 | `art` | hash of the picture to show (the file's own, else its album's); absent for none |
 | `lyrics` | `"lrc"`, `"txt"`, `"embedded"` or `"online"` (found online, the song having none of its own); absent when there are none |
-| `gainTrack`, `gainAlbum` | ReplayGain in dB, as tagged; absent when not tagged |
+| `gainTrack`, `gainAlbum` | ReplayGain in dB, as tagged; absent when not tagged. An R128 gain tag is read only from an Opus file (RFC 7845); in any other file it is no gain |
+| `gainTrackPeak`, `gainAlbumPeak` | the peak the file is tagged with beside each gain, in dBFS (20 log10 of ReplayGain's REPLAYGAIN_*_PEAK); absent when the file tags none |
 | `loudness`, `peak` | measured by the server: integrated loudness in LUFS and true peak in dBTP (see "Loudness" for what is left out of the peak); absent until measured |
 | `albumLoudness`, `albumPeak` | the loudness (LUFS) and true peak (dBTP) of the song's album measured as one; absent until every song of it is measured |
 | `measuredMs` | how long the song really is, in ms: the sound the server got out of the file when it measured it. `durationMs` is what the file states of itself, and a file can state anything. Absent until the file as it is now has been measured. **A player that decodes a whole song into memory goes by this length, and decodes none without it.** |
@@ -322,7 +323,10 @@ is taken as it comes.
 and `albumPeak` instead: every song of the album is then turned by the same amount, so
 the album keeps its own balance (held by each song's own peak, the loud songs would be
 turned up less than the quiet ones). Without a measurement, `gainTrack` / `gainAlbum`
-say how far the song is from -18 LUFS (ReplayGain).
+say how far the song is from -18 LUFS (ReplayGain); a song levelled by such a tag alone
+is turned up no further than `-gainTrackPeak` / `-gainAlbumPeak` dB, and not at all when
+the file tags no peak (the tag gain of a loud master, with nothing to hold it, turned it
+up 9 dB into clipping).
 
 **Covers and streams are not counted** against the limit on API calls: a page of tiles
 asks for a hundred covers at once, and a song is read in ranges.

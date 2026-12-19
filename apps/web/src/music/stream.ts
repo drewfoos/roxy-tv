@@ -123,11 +123,17 @@ export function levelGain(t: MusicTrack, mode: Levelling, amongItsAlbum: boolean
     loudness = t.albumLoudness
     peak = t.albumPeak ?? t.peak
   } else if (t.loudness != null) loudness = t.loudness
-  // ReplayGain says how far a song is from -18 LUFS.
-  else if (amongItsAlbum && t.gainAlbum != null) loudness = -18 - t.gainAlbum
-  else if (t.gainTrack != null) loudness = -18 - t.gainTrack
+  // ReplayGain says how far a song is from -18 LUFS. Held by the peak tagged with it, and
+  // never turned up without one (0 dBFS): a tag gain alone turned loud masters up 9 dB.
+  else if (amongItsAlbum && t.gainAlbum != null) {
+    loudness = -18 - t.gainAlbum
+    peak = t.gainAlbumPeak ?? 0
+  } else if (t.gainTrack != null) {
+    loudness = -18 - t.gainTrack
+    peak = t.gainTrackPeak ?? 0
+  }
   if (loudness == null || loudness <= -70) return 0
   let gain = (mode === 'quiet' ? QUIET_LUFS : TARGET_LUFS) - loudness
   if (peak != null && gain > -peak) gain = -peak
-  return Math.round(Math.max(MAX_CUT, Math.min(MAX_BOOST, gain)) * 10) / 10
+  return Math.round(Math.max(MAX_CUT, Math.min(MAX_BOOST, gain)) * 10) / 10 || 0 // (never -0)
 }

@@ -94,6 +94,9 @@ export interface MusicTrack {
   lyrics?: string
   gainTrack?: number
   gainAlbum?: number
+  /** The peak (dBFS) the file is tagged with beside each gain; absent when it tags none. */
+  gainTrackPeak?: number
+  gainAlbumPeak?: number
   /** Measured by the server: the song's loudness (LUFS) and true peak (dBTP), and those of its album measured as one. */
   loudness?: number
   peak?: number

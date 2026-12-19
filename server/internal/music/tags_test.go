@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/roxy-media/roxy/server/internal/model"
 )
 
 // An MP3 as a ripping tool leaves it: lower-case ID3 names, a cover picture as a second
@@ -291,5 +293,93 @@ func TestASongWithAnInfiniteGainStillLists(t *testing.T) {
 	}
 	if _, err := json.Marshal(ts); err != nil {
 		t.Errorf("the list of songs cannot be sent: %v", err)
+	}
+}
+
+// An R128 gain tag is Ogg Opus's alone (RFC 7845: Q7.8 dB against the Opus header's
+// output gain). Beets writes R128_TRACK_GAIN=0 into MP3s as a placeholder: read as a gain
+// it was +5 dB, and a song not yet measured was turned up by it, clipping.
+func TestAnR128TagOutsideOpusIsNoGain(t *testing.T) {
+	mp3, err := parseProbe([]byte(`{"format": {"format_name": "mp3", "duration": "10",
+		"tags": {"R128_TRACK_GAIN": "0", "R128_ALBUM_GAIN": "0"}},
+		"streams": [{"index": 0, "codec_name": "mp3", "codec_type": "audio"}]}`), "/m/s.mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mp3.GainTrack != nil || mp3.GainAlbum != nil {
+		t.Errorf("an MP3's R128 tags were read as gains: track %v album %v", mp3.GainTrack, mp3.GainAlbum)
+	}
+	opus, err := parseProbe([]byte(`{"format": {"format_name": "ogg", "duration": "10"},
+		"streams": [{"index": 0, "codec_name": "opus", "codec_type": "audio", "tags": {"R128_TRACK_GAIN": "-2560"}}]}`), "/m/s.opus")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opus.GainTrack == nil || *opus.GainTrack != -5 {
+		t.Errorf("an Opus R128 gain of -2560 is -5 dB on the ReplayGain scale, got %v", opus.GainTrack)
+	}
+	// A ReplayGain tag in an MP3 is still read.
+	rg, err := parseProbe([]byte(`{"format": {"format_name": "mp3", "duration": "10",
+		"tags": {"REPLAYGAIN_TRACK_GAIN": "-3.1 dB", "R128_TRACK_GAIN": "0"}},
+		"streams": [{"index": 0, "codec_name": "mp3", "codec_type": "audio"}]}`), "/m/s.mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rg.GainTrack == nil || *rg.GainTrack != -3.1 {
+		t.Errorf("an MP3's ReplayGain: %v, want -3.1", rg.GainTrack)
+	}
+}
+
+// A date is read for its year however it is written: yt-dlp writes YYYYMMDD.
+func TestYearOf(t *testing.T) {
+	for in, want := range map[string]int{
+		"20190503": 2019, "2019-05-03": 2019, "1969": 1969, "2019-05-03T10:00:00Z": 2019, "201905": 2019,
+		"20190503T101500": 2019, "12345678": 0, "20191503": 0, "": 0, "May 3, 2019": 2019, "0000": 0,
+	} {
+		if got := yearOf(in); got != want {
+			t.Errorf("yearOf(%q) = %d, want %d", in, got, want)
+		}
+	}
+}
+
+// ID3's original release date (TDOR in v2.4, TORY in v2.3) is the year, as Vorbis's
+// ORIGINALDATE is: the same tags gave a reissue's year in an MP3 and the original's in a
+// FLAC.
+func TestTheOriginalDateIsTheYearInID3(t *testing.T) {
+	for name, tagsJSON := range map[string]string{
+		"v2.4": `{"date": "2011-05-02", "TDOR": "1969-09-26"}`,
+		"v2.3": `{"date": "2011", "TORY": "1969"}`,
+	} {
+		info, err := parseProbe([]byte(`{"format": {"format_name": "mp3", "duration": "10", "tags": `+tagsJSON+`},
+			"streams": [{"index": 0, "codec_name": "mp3", "codec_type": "audio"}]}`), "/m/s.mp3")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Year != 1969 {
+			t.Errorf("%s: year %d, want the original's 1969", name, info.Year)
+		}
+	}
+}
+
+// The peak a file is tagged with goes out beside its tag gain, in dBFS: a player that
+// levels a song not yet measured by its tag alone holds it under full scale by it.
+func TestATagsPeakIsSentWithItsGain(t *testing.T) {
+	l := newTestLib(t)
+	l.put("A/B/01 Peaked.flac", song{codec: "flac", tags: tags("title", "Peaked", "artist", "A", "album", "B",
+		"REPLAYGAIN_TRACK_GAIN", "+6 dB", "REPLAYGAIN_TRACK_PEAK", "0.5", "REPLAYGAIN_ALBUM_GAIN", "+4 dB", "REPLAYGAIN_ALBUM_PEAK", "1.0")})
+	l.put("A/B/02 Bare.flac", song{codec: "flac", tags: tags("title", "Bare", "artist", "A", "album", "B", "REPLAYGAIN_TRACK_GAIN", "+6 dB")})
+	l.scan(false)
+	by := map[string]model.MusicTrack{}
+	for _, tr := range l.tracks() {
+		by[tr.Title] = tr
+	}
+	p := by["Peaked"]
+	if p.GainTrackPeak == nil || fmt.Sprintf("%.2f", *p.GainTrackPeak) != "-6.02" {
+		t.Errorf("the track peak 0.5 goes out as -6.02 dBFS, got %v", p.GainTrackPeak)
+	}
+	if p.GainAlbumPeak == nil || *p.GainAlbumPeak != 0 {
+		t.Errorf("the album peak 1.0 goes out as 0 dBFS, got %v", p.GainAlbumPeak)
+	}
+	if b := by["Bare"]; b.GainTrackPeak != nil || b.GainAlbumPeak != nil {
+		t.Errorf("a file that tags no peak sends none: %v %v", b.GainTrackPeak, b.GainAlbumPeak)
 	}
 }

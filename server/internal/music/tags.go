@@ -179,12 +179,22 @@ func parseProbe(out []byte, path string) (*FileInfo, error) {
 	}
 	info.Track = leadingNumber(tag("track", "tracknumber"))
 	info.Disc = leadingNumber(tag("disc", "discnumber"))
-	info.Year = yearOf(tag("originaldate", "originalyear", "date", "year", "tdor", "tyer"))
+	// The original release's date before this release's, in every format: ffprobe leaves
+	// ID3's TDOR (v2.4) and TORY (v2.3) under their own names, and they came after "date",
+	// so an MP3 of a reissue showed the reissue's year where a FLAC with the same tags
+	// showed the original's.
+	info.Year = yearOf(tag("originaldate", "originalyear", "tdor", "tory", "date", "year", "tyer"))
 	info.Genres = genresOf(tag("genre"))
 	info.MBRecording = tag("musicbrainz_trackid", "musicbrainz track id", "musicbrainz_recordingid")
 	info.MBAlbum = tag("musicbrainz_albumid", "musicbrainz album id")
-	info.GainTrack = decibels(tag("replaygain_track_gain", "r128_track_gain"), strings.HasPrefix(firstKey(tags, "replaygain_track_gain", "r128_track_gain"), "r128"))
-	info.GainAlbum = decibels(tag("replaygain_album_gain", "r128_album_gain"), strings.HasPrefix(firstKey(tags, "replaygain_album_gain", "r128_album_gain"), "r128"))
+	// An R128 gain is Ogg Opus's alone (RFC 7845); anywhere else it is no gain. Beets
+	// writes R128_TRACK_GAIN=0 into MP3s as a placeholder, which was read as +5 dB.
+	var r128Track, r128Album string
+	if info.Codec == "opus" {
+		r128Track, r128Album = "r128_track_gain", "r128_album_gain"
+	}
+	info.GainTrack = gainTag(tags, "replaygain_track_gain", r128Track)
+	info.GainAlbum = gainTag(tags, "replaygain_album_gain", r128Album)
 	info.PeakTrack = number(tag("replaygain_track_peak"))
 	info.PeakAlbum = number(tag("replaygain_album_peak"))
 	// Lyrics: "lyrics" (Vorbis, MP4), "unsyncedlyrics", and ID3's "lyrics-<language>".
@@ -224,13 +234,16 @@ func clipTag(key, v string) string {
 	return strings.TrimSpace(v[:cut])
 }
 
-func firstKey(tags map[string]string, names ...string) string {
-	for _, n := range names {
-		if tags[n] != "" {
-			return n
-		}
+// gainTag reads a ReplayGain tag (name), or else the R128 tag r128 ("" where the file
+// may carry none: see decibels).
+func gainTag(tags map[string]string, name, r128 string) *float64 {
+	if v := tags[name]; v != "" {
+		return decibels(v, false)
 	}
-	return ""
+	if r128 != "" && tags[r128] != "" {
+		return decibels(tags[r128], true)
+	}
+	return nil
 }
 
 // leadingNumber reads "3", "03" and "3/12" as 3. A number no album has (a download tool
@@ -248,7 +261,17 @@ func leadingNumber(s string) int {
 
 var reYear = regexp.MustCompile(`\b(1[5-9]\d\d|20\d\d)\b`)
 
+// reCompactDate is a date written without separators: YYYYMM, YYYYMMDD (yt-dlp's), and
+// those followed by a time (YYYYMMDDThhmmss).
+var reCompactDate = regexp.MustCompile(`^(1[5-9]\d\d|20\d\d)(0[1-9]|1[0-2])(?:(0[1-9]|[12]\d|3[01])(?:T?\d{4,6})?)?$`)
+
+// yearOf is the year a date tag gives: "2019", "2019-05-03", "May 3, 2019", "20190503".
 func yearOf(s string) int {
+	s = strings.TrimSpace(s)
+	if m := reCompactDate.FindStringSubmatch(s); m != nil {
+		n, _ := strconv.Atoi(m[1])
+		return n
+	}
 	n, _ := strconv.Atoi(reYear.FindString(s))
 	return n
 }
