@@ -1215,7 +1215,7 @@ func (l *Library) parseEpisodePath(ctx context.Context, lib model.Library, path 
 	// that year: "Show (2017)/Show ep07.mkv" in a series library was a film.
 	weakStem := strings.TrimSuffix(fileName, filepath.Ext(fileName))
 	if lib.Kind != model.KindMovies && parsed.Episode == nil && parsed.Absolute == nil && len(parts) > 1 {
-		film := LooksLikeMovie(parsed, weakStem, parts[0], len(parts))
+		film := LooksLikeMovie(parsed, parts)
 		if n, how, ok := weakEpisode(weakStem); ok && (!film || how.beatsYear(reSceneYear.MatchString(weakStem))) {
 			parsed.Episode = &n
 		} else if !film && len(parts) > 2 {
@@ -1225,6 +1225,11 @@ func (l *Library) parseEpisodePath(ctx context.Context, lib model.Library, path 
 				// one of its seasons' folders (FolderTitleNumber compared the name with
 				// "Season 21" only).
 				if n, ok := FolderTitleNumber(weakStem, parts[si]); ok {
+					parsed.Episode = &n
+				} else if n, ok := partNumber(weakStem); ok {
+					// "Planet Earth/Season 1/Planet.Earth.Part.III.mkv": a mini-series'
+					// parts, numbered as Kodi reads them (only in a season's folder: a
+					// film's "Part 2" elsewhere stays the film's).
 					parsed.Episode = &n
 				}
 			} else {
@@ -1275,13 +1280,9 @@ func folderSeason(parts []string, si int) (int, bool) {
 
 func (l *Library) resolveParsed(ctx context.Context, lib model.Library, path string, parts []string, fileName string, parsed ParsedName, hinted bool) (*model.Item, error) {
 	stem := strings.TrimSuffix(fileName, filepath.Ext(fileName))
-	dir := ""
-	if len(parts) > 1 {
-		dir = parts[0]
-	}
 	// Movies: either a movies library, or a file in a mixed/series library that carries a
 	// year and no episode numbering (anime libraries often keep films next to series).
-	if lib.Kind == model.KindMovies || LooksLikeMovie(parsed, stem, dir, len(parts)) {
+	if lib.Kind == model.KindMovies || LooksLikeMovie(parsed, parts) {
 		existing, err := l.store.ItemGUIDForPath(ctx, path)
 		if err != nil {
 			return nil, err
@@ -1398,8 +1399,10 @@ func (l *Library) resolveParsed(ctx context.Context, lib model.Library, path str
 			}
 		}
 	}
+	// The last episode the file holds, as far as one file can (MaxEpisodeRange: an arr
+	// app's numbers, or an item's kept from before the names' ranges were bounded).
 	var epEnd *int
-	if parsed.Episode != nil && parsed.EpisodeEnd != nil && *parsed.EpisodeEnd > *parsed.Episode {
+	if parsed.Episode != nil && parsed.EpisodeEnd != nil && *parsed.EpisodeEnd > *parsed.Episode && *parsed.EpisodeEnd-*parsed.Episode <= MaxEpisodeRange {
 		epEnd = parsed.EpisodeEnd
 	}
 	ep := &model.Item{
@@ -1431,7 +1434,9 @@ func (l *Library) episodeGUID(ctx context.Context, seriesGUID, seasonID string, 
 	var guid string
 	switch {
 	case parsed.Episode != nil:
-		guid = fmt.Sprintf("%s:s%02de%04d", seriesGUID, seasonNum, *parsed.Episode)
+		// A part of an episode ("S01E01a") is an item of its own: with the episode's
+		// identity, each part would be a version of one item and only one of them played.
+		guid = fmt.Sprintf("%s:s%02de%04d%s", seriesGUID, seasonNum, *parsed.Episode, parsed.SubEpisode)
 	case parsed.Absolute != nil && seasonNum > 1:
 		guid = fmt.Sprintf("%s:s%02dabs%04d", seriesGUID, seasonNum, *parsed.Absolute)
 	case parsed.Absolute != nil:

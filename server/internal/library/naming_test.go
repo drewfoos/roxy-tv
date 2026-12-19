@@ -1,6 +1,9 @@
 package library
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestParseMovieName(t *testing.T) {
 	cases := []struct {
@@ -31,23 +34,22 @@ func TestParseMovieName(t *testing.T) {
 
 func TestLooksLikeMovie(t *testing.T) {
 	cases := []struct {
-		file, dir string
-		depth     int
-		want      bool
+		rel  string
+		want bool
 	}{
-		{"Toy Story 5 (2026) (1080p) [WeSLeY].mkv", "Toy Story 5 (2026)", 2, true},
-		{"Kono.Subarashii.Sekai.2019.1080p.x265-EMBER.mkv", "", 1, true},
-		{"Kono.Subarashii.Sekai.2019.1080p.x265-EMBER.mkv", "Kono Subarashii Sekai ni Shukufuku o! Kurenai Densetsu 2019 1080p", 2, true},
-		{"Roxy Test Show (2024) - S01E01 - 001 - Pilot Episode [HDTV-1080p][x265]-RoxyGrp.mkv", "Roxy Test Show (2024) [tvdbid-424242]", 3, false},
-		{"[SubsPlease] Frieren - 05 (1080p) [ABCD1234].mkv", "Frieren (2023)", 2, false},
-		{"test-hi10p-ass.mkv", "", 1, false},
-		{"Movie Night.mkv", "Roxy Test Show (2024)", 3, false}, // inside a season folder: stays an episode
+		{"Toy Story 5 (2026)/Toy Story 5 (2026) (1080p) [WeSLeY].mkv", true},
+		{"Kono.Subarashii.Sekai.2019.1080p.x265-EMBER.mkv", true},
+		{"Kono Subarashii Sekai ni Shukufuku o! Kurenai Densetsu 2019 1080p/Kono.Subarashii.Sekai.2019.1080p.x265-EMBER.mkv", true},
+		{"Roxy Test Show (2024) [tvdbid-424242]/Season 01/Roxy Test Show (2024) - S01E01 - 001 - Pilot Episode [HDTV-1080p][x265]-RoxyGrp.mkv", false},
+		{"Frieren (2023)/[SubsPlease] Frieren - 05 (1080p) [ABCD1234].mkv", false},
+		{"test-hi10p-ass.mkv", false},
+		{"Roxy Test Show (2024)/Season 01/Movie Night.mkv", false}, // inside a season folder: stays an episode
 	}
 	for _, c := range cases {
-		p := ParseEpisodeFile(c.file)
-		stem := c.file[:len(c.file)-4]
-		if got := LooksLikeMovie(p, stem, c.dir, c.depth); got != c.want {
-			t.Errorf("%q in %q: LooksLikeMovie = %v, want %v (parsed %+v)", c.file, c.dir, got, c.want, p)
+		parts := strings.Split(c.rel, "/")
+		p := ParseEpisodeFile(parts[len(parts)-1])
+		if got := LooksLikeMovie(p, parts); got != c.want {
+			t.Errorf("%q: LooksLikeMovie = %v, want %v (parsed %+v)", c.rel, got, c.want, p)
 		}
 	}
 }

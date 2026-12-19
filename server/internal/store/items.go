@@ -270,16 +270,18 @@ func (s *Store) ListItems(ctx context.Context, q ItemQuery) ([]model.Item, int, 
 	if err := queryRowSQL(ctx, s.db, `SELECT COUNT(*) FROM `+from+sqlWhere, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
+	dir := SQL(" ASC")
+	if q.Desc {
+		dir = " DESC"
+	}
 	order := SQL("date_created")
 	switch q.SortBy {
 	case "title":
 		order = "COALESCE(sort_title, title) COLLATE NOCASE"
 	case "index":
-		order = "season_aired, index_aired, index_absolute"
-	}
-	dir := SQL(" ASC")
-	if q.Desc {
-		dir = " DESC"
+		// guid after the numbers: the parts of one episode ("S01E01a", "S01E01b": one
+		// number, identities ending in their letter) come in their letters' order.
+		order = "season_aired, index_aired, index_absolute" + dir + ", guid"
 	}
 	// Bounded so one request can't make the server load and send the whole database; up to
 	// MaxItems a list is read whole in one query (one consistent view: pages could skip an
