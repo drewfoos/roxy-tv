@@ -146,16 +146,35 @@ function atTop(settings: string): boolean {
   return line[2] === '%' ? n < 40 : n >= 0 && n < 5
 }
 
-/** The script is this wide whatever the picture's shape, so text is the same share of the picture's width on every file. */
-const SCRIPT_WIDTH = 1920
+/**
+ * The script is the picture as it lies in a 1920 x 1080 frame (a 16:9 window): a film
+ * wider than that is 1920 wide, a narrower picture 1080 high. So a line is the same height
+ * on a 16:9 screen whatever the picture's shape, as mpv draws plain subtitles in the app
+ * (sized by the window, not the picture). The script was 1920 wide on every file, and a
+ * 4:3 picture's text, a share of its width, came out 25% smaller.
+ */
+const FRAME_WIDTH = 1920
+const FRAME_HEIGHT = 1080
+
+/** The script's size for a picture of [shape] (any units): its proportions, inside the frame. */
+export function scriptSize(shape?: { width: number; height: number } | null): { width: number; height: number } {
+  if (!shape || !(shape.width > 0) || !(shape.height > 0)) return { width: FRAME_WIDTH, height: FRAME_HEIGHT }
+  const aspect = shape.width / shape.height
+  return aspect >= FRAME_WIDTH / FRAME_HEIGHT
+    ? { width: FRAME_WIDTH, height: Math.round(FRAME_WIDTH / aspect) }
+    : { width: Math.round(FRAME_HEIGHT * aspect), height: FRAME_HEIGHT }
+}
 
 /**
  * A SubRip or WebVTT file as an ASS script, in one plain style: white, a thin dark edge,
  * bottom centre, in the renderer's own font. [shape] is the picture's size (any units):
- * the script takes its proportions, so the text is not stretched over a wide film.
+ * the script takes its proportions, so the text is not stretched over a wide film (see
+ * scriptSize). The style's encoding is -1, so libass finds each line's direction (mpv
+ * does the same for every converted track): at 1 it laid Arabic and Hebrew out left to
+ * right, their brackets misplaced.
  */
 export function plainToAss(text: string, shape?: { width: number; height: number } | null): string {
-  const tall = shape && shape.width > 0 && shape.height > 0 ? Math.round((SCRIPT_WIDTH * shape.height) / shape.width) : 1080
+  const { width: wide, height: tall } = scriptSize(shape)
   const margin = Math.max(30, Math.round(tall * 0.045))
   const events = parsePlain(text)
     .map((c) => ({ c, text: assText(c.lines) }))
@@ -164,14 +183,14 @@ export function plainToAss(text: string, shape?: { width: number; height: number
   return [
     '[Script Info]',
     'ScriptType: v4.00+',
-    `PlayResX: ${SCRIPT_WIDTH}`,
+    `PlayResX: ${wide}`,
     `PlayResY: ${tall}`,
     'WrapStyle: 0',
     'ScaledBorderAndShadow: yes',
     '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    `Style: Default,Liberation Sans,52,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2.6,0.8,2,100,100,${margin},1`,
+    `Style: Default,Liberation Sans,52,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2.6,0.8,2,100,100,${margin},-1`,
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
