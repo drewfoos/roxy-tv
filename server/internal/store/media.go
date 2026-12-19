@@ -81,12 +81,12 @@ func (s *Store) ReplaceSource(ctx context.Context, src *model.MediaSource, _ str
 		if _, err := execSQL(ctx, tx, `INSERT INTO media_streams (source_id, stream_index, type, codec, profile, level, bit_depth, pix_fmt, width, height, fps,
 			color_primaries, color_transfer, color_space, range_type, dv_profile, channels, channel_layout, sample_rate, bitrate, language, title,
 			is_default, is_forced, is_hearing_impaired, is_external, external_path, is_text_format, detected_language, external_size, external_mtime, external_index,
-			display_width, display_height, dv_only, field_order)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			display_width, display_height, dv_only, field_order, display_fps, variable_rate)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			src.ID, st.Index, st.Type, st.Codec, nullStr(st.Profile), nullInt(st.Level), nullInt(st.BitDepth), nullStr(st.PixFmt), nullInt(st.Width), nullInt(st.Height), nullFloat(st.FPS),
 			nullStr(st.ColorPrimaries), nullStr(st.ColorTransfer), nullStr(st.ColorSpace), nullStr(string(st.RangeType)), nullInt(st.DVProfile), nullInt(st.Channels), nullStr(st.ChannelLayout), nullInt(st.SampleRate), nullInt64(st.Bitrate), nullStr(st.Language), nullStr(st.Title),
 			boolInt(st.IsDefault), boolInt(st.IsForced), boolInt(st.IsHearingImpaired), boolInt(st.IsExternal), nullStr(st.ExternalPath), boolInt(st.IsTextFormat), nullStr(st.DetectedLanguage), extSize, extMtime, intPtrNull(st.ExternalIndex),
-			nullInt(st.DisplayWidth), nullInt(st.DisplayHeight), boolInt(st.DVOnly), nullStr(st.FieldOrder)); err != nil {
+			nullInt(st.DisplayWidth), nullInt(st.DisplayHeight), boolInt(st.DVOnly), nullStr(st.FieldOrder), nullFloat(st.DisplayFPS), boolInt(st.VariableRate)); err != nil {
 			return err
 		}
 	}
@@ -493,17 +493,17 @@ func (s *Store) loadSourcesChildren(ctx context.Context, srcs []*model.MediaSour
 		if err := s.eachRow(ctx, `SELECT source_id, stream_index, type, codec, profile, level, bit_depth, pix_fmt, width, height, fps,
 		color_primaries, color_transfer, color_space, range_type, dv_profile, channels, channel_layout, sample_rate, bitrate, language, title,
 		is_default, is_forced, is_hearing_impaired, is_external, external_path, is_text_format, detected_language, external_size, external_mtime, external_index,
-		display_width, display_height, dv_only, field_order FROM media_streams WHERE source_id IN (`+in+`) ORDER BY source_id, stream_index`, args, func(rows row) error {
+		display_width, display_height, dv_only, field_order, display_fps, variable_rate FROM media_streams WHERE source_id IN (`+in+`) ORDER BY source_id, stream_index`, args, func(rows row) error {
 			var st model.MediaStream
 			var profile, pixFmt, prim, trc, space, rng, layout, lang, title, extPath, detected, extMtime, fieldOrder sql.NullString
 			var extSize, extIndex sql.NullInt64
 			var level, depth, w, h, dv, ch, sr, dw, dh sql.NullInt64
-			var fps sql.NullFloat64
+			var fps, displayFPS sql.NullFloat64
 			var br sql.NullInt64
-			var def, forced, hi, ext, text, dvOnly int
+			var def, forced, hi, ext, text, dvOnly, variable int
 			if err := rows.Scan(&st.SourceID, &st.Index, &st.Type, &st.Codec, &profile, &level, &depth, &pixFmt, &w, &h, &fps,
 				&prim, &trc, &space, &rng, &dv, &ch, &layout, &sr, &br, &lang, &title, &def, &forced, &hi, &ext, &extPath, &text, &detected, &extSize, &extMtime, &extIndex,
-				&dw, &dh, &dvOnly, &fieldOrder); err != nil {
+				&dw, &dh, &dvOnly, &fieldOrder, &displayFPS, &variable); err != nil {
 				return err
 			}
 			st.DisplayWidth, st.DisplayHeight, st.DVOnly = int(dw.Int64), int(dh.Int64), dvOnly == 1
@@ -518,7 +518,7 @@ func (s *Store) loadSourcesChildren(ctx context.Context, srcs []*model.MediaSour
 				}
 			}
 			st.Level, st.BitDepth, st.Width, st.Height, st.DVProfile, st.Channels, st.SampleRate = int(level.Int64), int(depth.Int64), int(w.Int64), int(h.Int64), int(dv.Int64), int(ch.Int64), int(sr.Int64)
-			st.FPS, st.Bitrate = fps.Float64, br.Int64
+			st.FPS, st.Bitrate, st.DisplayFPS, st.VariableRate = fps.Float64, br.Int64, displayFPS.Float64, variable == 1
 			st.IsDefault, st.IsForced, st.IsHearingImpaired, st.IsExternal, st.IsTextFormat = def == 1, forced == 1, hi == 1, ext == 1, text == 1
 			src := byID[st.SourceID]
 			src.Streams = append(src.Streams, st)

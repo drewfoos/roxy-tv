@@ -124,6 +124,7 @@ func File(ctx context.Context, ff *ffmpeg.FFmpeg, path string) (*Result, error) 
 	}
 	addStreams(res, raw.Streams)
 	markHDR10Plus(ctx, ff, path, res)
+	displayRates(ctx, ff, path, res, raw.Streams)
 	var uids []uint64 // ffprobe's chapter id is the Matroska chapter UID, printed signed
 	for _, c := range raw.Chapters {
 		st, _ := strconv.ParseFloat(c.StartTime, 64)

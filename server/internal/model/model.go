@@ -238,6 +238,15 @@ type MediaStream struct {
 	// names no compatible base layer). Played as it is by such a player, it is green and
 	// purple.
 	DVOnly bool `json:"dvOnly,omitempty"`
+	// DisplayFPS is the rate a display is set to for the video (frames a second): a
+	// standard rate (23.976 is 24000/1001) when the file's statistics, its declared rate or
+	// its first frames' times say so, else the rate its frames come at. 0 when not known
+	// (probed before it was worked out) or when VariableRate. FPS stays the file's
+	// declared average (a whole-millisecond Matroska says 23.81 for 23.976).
+	DisplayFPS float64 `json:"displayRate,omitempty"`
+	// VariableRate: the frames come at no one rate (a file of 23.976 and 29.97 parts cut
+	// together): no display mode fits it, and none is asked for.
+	VariableRate bool `json:"variableRate,omitempty"`
 }
 
 type Attachment struct {

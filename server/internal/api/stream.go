@@ -418,10 +418,14 @@ func subtitleAsUTF8(f *os.File, size int64, lang string) (string, bool) {
 }
 
 // videoRate is the source's video frame rate (0 not known): what a MicroDVD sidecar's
-// frames are counted at.
+// frames are counted at. Its display rate where it is known (a whole-millisecond
+// Matroska declares 23.81 for 23.976: 0.7% off is ten seconds over an episode).
 func videoRate(src *model.MediaSource) float64 {
 	for _, v := range src.Streams {
 		if v.Type == model.StreamVideo && !v.IsExternal {
+			if v.DisplayFPS > 0 {
+				return v.DisplayFPS
+			}
 			return v.FPS
 		}
 	}
