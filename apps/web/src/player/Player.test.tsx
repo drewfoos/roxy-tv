@@ -445,6 +445,27 @@ describe('Player', () => {
       expect(lastReport()?.ms).toBe(151_000)
     })
 
+    // It was checked at each time update (every quarter second or so in Chrome): up to that
+    // much of the opening showed before the jump. A timer set from where the playhead is and
+    // how fast it goes jumps at the segment's start.
+    it('jumps at the segment\'s start, not at the next time update', async () => {
+      prefs.set({ autoSkip: true })
+      await mount(withIntro('a', 'aac'))
+      playTo(59.75)
+      st(video()).t = 60.01 // the clock moves on; the next time update is a quarter second away
+      await act(async () => { await new Promise((r) => setTimeout(r, 300)) })
+      expect(st(video()).t).toBe(150)
+    })
+    it('sets no such timer while paused, and none for a segment already skipped', async () => {
+      prefs.set({ autoSkip: true })
+      await mount(withIntro('a', 'aac'))
+      playTo(59.75)
+      st(video()).paused = true
+      fire('pause')
+      st(video()).t = 60.01
+      await act(async () => { await new Promise((r) => setTimeout(r, 300)) })
+      expect(st(video()).t).toBe(60.01)
+    })
     it('lets the viewer watch a skipped segment they seek back into, with the Skip button', async () => {
       prefs.set({ autoSkip: true, skipWindowSec: 0 })
       await mount(withIntro('a', 'aac')) // direct play
