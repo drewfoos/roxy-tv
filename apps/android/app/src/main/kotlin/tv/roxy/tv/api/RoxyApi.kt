@@ -1514,6 +1514,10 @@ data class MediaStream(
     val sampleRate: Int = 0,
     /** A video's field order, ffprobe's: tt, bb, tb, bt for an interlaced picture, progressive; null when not known. */
     val fieldOrder: String? = null,
+    /** The rate a display should be set to for this video, worked out by the server (23.976 for a file whose header says 23.81); null when not known. */
+    val displayRate: Double? = null,
+    /** The frames come at no one standard rate (a mixed-rate file): no display rate should be asked for. */
+    val variableRate: Boolean = false,
 ) {
     /** The picture's size as shown ([displayWidth] by [displayHeight]); the stored size when the server does not say. */
     val shownSize: Pair<Int, Int>

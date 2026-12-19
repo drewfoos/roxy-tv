@@ -35,3 +35,33 @@ internal class FrameRateGate {
         return fps.takeIf { it != 0f }
     }
 }
+
+/**
+ * The rate to ask the display for: the server's, worked out from the whole file (its own
+ * statistics, its packet times), else mpv's container rate with a whole-millisecond frame
+ * snapped to the standard rate it stands for; none for a file of no one rate.
+ *
+ * mkvmerge writes a frame's length in whole milliseconds when the source gave no exact
+ * rate, and 23.976 becomes 42 ms, which mpv reads as 23.81 (15 files here, 11 of them
+ * Gachiakuta; 29.97 becomes 33 ms = 30.30, 59.94 17 ms = 58.82). Asked for 23.81, a
+ * display that switches picks a mode for that, and mpv measures the real rate only seconds
+ * after the hint has gone (Kodi: "Snap ms-quantised Matroska frame rates", 2026).
+ */
+internal fun frameRateHint(serverRate: Double?, variableRate: Boolean, mpvRate: Double?): Float? = when {
+    variableRate -> null
+    serverRate != null && serverRate > 1.0 -> serverRate.toFloat()
+    mpvRate != null && mpvRate > 1.0 -> snapWholeMilliseconds(mpvRate).toFloat()
+    else -> null
+}
+
+/** The standard rates, the NTSC ones first: a whole millisecond stands for those (23.976 was cut to 42 ms far more often than 24 was). */
+private val STANDARD_RATES = listOf(24000.0 / 1001, 30000.0 / 1001, 60000.0 / 1001, 48000.0 / 1001, 25.0, 50.0, 24.0, 30.0, 60.0, 48.0)
+
+/** [rate] when it is a standard rate or not a whole millisecond a frame; else the standard rate whose frame rounds to that millisecond. */
+internal fun snapWholeMilliseconds(rate: Double): Double {
+    if (STANDARD_RATES.any { kotlin.math.abs(it - rate) < 1e-3 }) return rate
+    val ms = 1000.0 / rate
+    val whole = kotlin.math.round(ms)
+    if (kotlin.math.abs(ms - whole) > 1e-3) return rate
+    return STANDARD_RATES.firstOrNull { kotlin.math.round(1000.0 / it) == whole } ?: rate
+}
