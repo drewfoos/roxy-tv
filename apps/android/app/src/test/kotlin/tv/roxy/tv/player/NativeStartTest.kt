@@ -72,11 +72,11 @@ class NativeStartTest {
     @Test fun aLoadBegunNativeIsNotPutBackOnTheNormalOutput() {
         val mpv = File("src/main/kotlin/tv/roxy/tv/player/MpvPlayer.kt").readText()
         val load = mpv.substring(mpv.indexOf("    private fun loadPending() {")).substringBefore("\n    }")
-        val decided = load.indexOf("nativeFromStart = startNative(pendingPicture)")
-        assertTrue("decided before the file is asked for", decided in 0 until load.indexOf("""mpv.command(arrayOf("loadfile""""))
+        val decided = load.indexOf("nativeFromStart = startNative(pendingPicture, url)")
+        assertTrue("decided before the file is asked for", decided in 0 until load.indexOf("""arrayOf("loadfile""""))
         assertTrue("the new file's start leaves the native output only when the load did not begin on it",
             mpv.contains("post { frameRateGate.fileStarted(); if (!nativeFromStart) leaveNativeHdr() }"))
-        val start = mpv.substring(mpv.indexOf("    private fun startNative(picture: KnownPicture?): Boolean {")).substringBefore("\n    }")
+        val start = mpv.substring(mpv.indexOf("    private fun startNative(picture: KnownPicture?, url: String): Boolean {")).substringBefore("\n    }")
         assertTrue("only with nothing open", start.contains("""if (bool("idle-active") != true) return false"""))
         assertTrue("a transcode is ordinary video", mpv.contains("pendingPicture = if (transcoded) null else picture"))
     }
