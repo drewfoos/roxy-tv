@@ -29,7 +29,7 @@ func TestRemuxArgs(t *testing.T) {
 	}
 
 	def := strings.Join(RemuxArgs(RemuxRequest{Path: "/m/a.mkv", AudioIndex: -1, Codec: "truehd", Channels: 8}), " ")
-	if !strings.Contains(def, "-map 0:a:0?") || !strings.Contains(def, "-c:a aac -ac 6") {
+	if !strings.Contains(def, "-map 0:a:0?") || !strings.Contains(def, "-c:a aac -filter:a "+surroundFold+" -ac 6") {
 		t.Errorf("default track, TrueHD to AAC 5.1: %s", def)
 	}
 }

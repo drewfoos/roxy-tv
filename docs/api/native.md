@@ -176,7 +176,9 @@ as-is (MP4 `mov_text` becomes SRT), so it plays like direct play at a lower bitr
   tracks (AAC, AC3, E-AC3, Opus, MP3 up to 640 kb/s) are copied, so 5.1 and soundbar
   passthrough survive; FLAC, TrueHD, DTS and PCM become AAC (5.1 at 384 kb/s, or stereo
   at 160 kb/s). At 480p-class settings (height 480 or less, or under 2.5 Mb/s) every
-  track is stereo AAC at 128 kb/s.
+  track is stereo AAC at 128 kb/s. A track folded to fewer channels (5.1 or more made
+  stereo, 7.1 made 5.1) ends in a limiter at -1 dBFS: the fold sums channels, and its
+  peaks went past full scale.
 - HDR sources are tone-mapped to SDR (`tonemapx`) when the build has the filter.
 - At most 4 transcodes run at once (8 remuxes); one more gets `503`, unless one of them
   has waited 60 s for its player to read (paused with its buffer full, or gone without
