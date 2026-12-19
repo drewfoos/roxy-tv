@@ -134,10 +134,11 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     // libmpv: our build of libmpv-android v1.0.0 with libplacebo 7.387.0 (GL sync leak and AV1
-    // film-grain fixes) and libass 0.17.5; mpv 0.41.0. With Roxy's patches (tools/libmpv-patches):
-    // FFmpeg's MediaCodec decoder ends its stream (p1), and mpv draws its subtitles on a second
-    // surface over a native-HDR picture, MPVLib.attachOsdSurface (p2 to p4). Recipe: tools/build-libmpv.md.
-    implementation(files("libs/libmpv-roxy-1.0.0-pl7.387-p11.aar"))
+    // film-grain fixes) and libass 0.17.5; mpv 0.42.0. With Roxy's patches (tools/libmpv-patches,
+    // each checked in the AAR by LibmpvPatchTest): FFmpeg's MediaCodec decoder ends its stream, mpv
+    // draws its subtitles on a second surface over a native-HDR picture (MPVLib.attachOsdSurface),
+    // and its sound output's and subtitles' fixes (mpv/0002-0007, p12). Recipe: tools/build-libmpv.md.
+    implementation(files("libs/libmpv-roxy-1.0.0-pl7.387-p12.aar"))
     implementation(libs.timber)
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.session)

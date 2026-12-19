@@ -130,6 +130,34 @@ class LibmpvPatchTest {
         assertTrue("the bench switch", mpv.contains("sysprop(\"debug.roxy.ptdelay\")?.let { opt(\"audiotrack-passthrough-delay\", it) }"))
     }
 
+    // mpv/0006: a sound track that died (ERROR_DEAD_OBJECT: the soundbar switched off and
+    // on under a film, or the audio server restarted) was made again but never started, so
+    // the sound stayed off until a pause or a seek (Kodi #31292, also in mpv upstream). It
+    // plays on by itself when the player was playing. What it does is checked against a
+    // stand-in AudioTrack by tools/libmpv-check/run.sh audiotrack dead.
+    @Test fun aSoundTrackThatDiedPlaysOnByItself() {
+        assertEquals("libmpv.so starts the track it made again", abis,
+            abis.filter { bytes("jni/$it/libmpv.so").has("The AudioTrack was made again and plays on.") })
+        val patch = File("../tools/libmpv-patches/mpv/0006-audiotrack-dead-track-plays-on.patch").readText()
+        assertTrue("only when the old one was playing",
+            patch.contains("+    bool playing = MP_JNI_CALL_INT(p->audiotrack, AudioTrack.getPlayState) == AudioTrack.PLAYSTATE_PLAYING;"))
+    }
+
+    // mpv/0007: a frame whose subtitles need a texture over the GPU's limit shows none of
+    // them (Kodi #31201). After one, mpv laid every later frame out as wide and drew none of
+    // those either; a frame over what an image may be went with no word, also on the
+    // native-HDR subtitle surface. Each frame is laid out from its own size, and a frame not
+    // drawn is said, with the size and the limit; the GL limit is logged at verbose level
+    // (the stats overlay), so the TV's can be read. Checked by run.sh subtitles.
+    @Test fun subtitlesTooLargeForTheGpuAreSaidAndTakeNoLaterOnesWithThem() {
+        for (words in listOf("Subtitles of a frame not drawn: they need a", "Subtitles of a frame not drawn: their images need a",
+            "Subtitles of a frame not drawn on the subtitle surface", "(GL_MAX_TEXTURE_SIZE)")) {
+            assertEquals("libmpv.so says \"$words\"", abis, abis.filter { bytes("jni/$it/libmpv.so").has(words) })
+        }
+        val patch = File("../tools/libmpv-patches/mpv/0007-sub-atlas-shrinks-and-says-what-it-drops.patch").readText()
+        assertTrue("each frame is laid out from its own size", patch.contains("+    p->packer->w = p->packer->h = 0;"))
+    }
+
     // The surface is the page's: mpv must have let go of it before it is destroyed, also
     // when the player goes first (its teardown runs on another thread).
     @Test fun theSubtitleSurfaceIsLetGoBeforeItIsDestroyed() {
@@ -155,6 +183,7 @@ class LibmpvPatchTest {
         // A new patch gets a check of its own above, then its name here.
         assertEquals(setOf("recipe.patch", "wrapper.patch", "0001-mediacodec-end-of-stream.patch", "0001-mediacodec-embed-subtitle-surface.patch",
             "0002-audiotrack-raw-passthrough.patch", "0003-lavcac3enc-fresh-encoder.patch", "0004-audiotrack-pause-keeps-the-queue.patch",
-            "0005-audiotrack-passthrough-delay.patch"), patches)
+            "0005-audiotrack-passthrough-delay.patch", "0006-audiotrack-dead-track-plays-on.patch",
+            "0007-sub-atlas-shrinks-and-says-what-it-drops.patch"), patches)
     }
 }
