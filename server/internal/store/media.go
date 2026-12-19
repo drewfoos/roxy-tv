@@ -28,13 +28,14 @@ func (s *Store) ReplaceSource(ctx context.Context, src *model.MediaSource, _ str
 	// Which prober read it, and at which write (probe_version_at = probed_at): an older
 	// build reading the file again sets probed_at and leaves these (SourcesToProbeAgain).
 	if _, err := execSQL(ctx, tx, `INSERT INTO media_sources (id, item_id, name, container, size, duration_ms, bitrate, version_label, is_primary, probed_at,
-			probe_version, probe_version_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+			probe_version, probe_version_at, incomplete, playable_ms)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET item_id=excluded.item_id, name=excluded.name, container=excluded.container, size=excluded.size,
 		duration_ms=excluded.duration_ms, bitrate=excluded.bitrate, version_label=excluded.version_label, is_primary=excluded.is_primary,
-		probed_at=excluded.probed_at, probe_version=excluded.probe_version, probe_version_at=excluded.probe_version_at`,
+		probed_at=excluded.probed_at, probe_version=excluded.probe_version, probe_version_at=excluded.probe_version_at,
+		incomplete=excluded.incomplete, playable_ms=excluded.playable_ms`,
 		src.ID, src.ItemID, nullStr(src.Name), nullStr(src.Container), src.Size, src.DurationMs, nullInt64(src.Bitrate), nullStr(src.VersionLabel), boolInt(src.IsPrimary), now,
-		model.ProbeRevision, now); err != nil {
+		model.ProbeRevision, now, boolInt(src.Incomplete), nullInt64(src.PlayableMs)); err != nil {
 		return err
 	}
 	// Raise the sidecar high-water mark past every sidecar number this ingest gives out
@@ -141,7 +142,7 @@ func (s *Store) SourcesForItems(ctx context.Context, itemIDs []string) (map[stri
 	return out, nil
 }
 
-const sourceCols = `id, item_id, name, container, size, duration_ms, bitrate, version_label, is_primary`
+const sourceCols = `id, item_id, name, container, size, duration_ms, bitrate, version_label, is_primary, incomplete, playable_ms`
 
 // querySources reads media_sources rows (sourceCols, in order) and loads their children.
 func (s *Store) querySources(ctx context.Context, query SQL, args ...any) ([]model.MediaSource, error) {
@@ -149,12 +150,13 @@ func (s *Store) querySources(ctx context.Context, query SQL, args ...any) ([]mod
 	if err := each(ctx, s.db, func(rows row) error {
 		var src model.MediaSource
 		var name, container, label sql.NullString
-		var bitrate sql.NullInt64
-		var primary int
-		if err := rows.Scan(&src.ID, &src.ItemID, &name, &container, &src.Size, &src.DurationMs, &bitrate, &label, &primary); err != nil {
+		var bitrate, playable sql.NullInt64
+		var primary, incomplete int
+		if err := rows.Scan(&src.ID, &src.ItemID, &name, &container, &src.Size, &src.DurationMs, &bitrate, &label, &primary, &incomplete, &playable); err != nil {
 			return err
 		}
 		src.Name, src.Container, src.VersionLabel, src.Bitrate, src.IsPrimary = name.String, container.String, label.String, bitrate.Int64, primary == 1
+		src.Incomplete, src.PlayableMs = incomplete == 1, playable.Int64
 		srcs = append(srcs, src)
 		return nil
 	}, query, args...); err != nil {

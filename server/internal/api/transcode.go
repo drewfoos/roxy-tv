@@ -150,7 +150,7 @@ const lastStart = 5.0
 // a browser's conversion counts from the start it asked for, which is off only inside
 // the last seconds, where the page takes a stream that ends for the end of the file.
 func clampStart(start float64, src *model.MediaSource) float64 {
-	ms := src.DurationMs
+	ms := src.PlayableDurationMs() // a file cut short ends where its bytes do
 	if ms <= 0 && len(src.Parts) > 0 {
 		ms = src.Parts[0].DurationMs
 	}

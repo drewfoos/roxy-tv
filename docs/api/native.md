@@ -127,10 +127,20 @@ finished episode, the next one in it (never one of the specials at the foot), an
 episode watched.
 
 MediaSource: `{id, itemId, name?, container?, size, durationMs, bitrate?, versionLabel?,
-isPrimary, parts[], streams[], attachments[]}`. Streams carry `type` (`video|audio|subtitle`),
+isPrimary, parts[], streams[], attachments[], incomplete?, playableMs?}`. Streams carry `type` (`video|audio|subtitle`),
 `codec`, `profile?`, `bitDepth?`, `width?`, `height?`, `fps?`, `displayRate?`, `variableRate?`, `rangeType?`
 (`SDR|HDR10|HDR10+|HLG|DV`), `language?`, `detectedLanguage?`, `title?`, `isDefault`, `isForced`, `isExternal`,
 `isTextFormat`. Attachments carry `index`, `filename`, `mime?`.
+
+**A file cut short.** `incomplete: true` says the file ends before its own header says
+(an interrupted copy, a download kept before it finished): a Matroska whose Segment runs
+past the end of the file, an MP4 whose media box does. `playableMs` is then how far it
+plays (the last cluster's last block, the last whole video sample), absent when that
+could not be told; `durationMs` stays what the header says. A player that reaches the end
+of such a file's bytes has reached its end: not a dropped connection to retry. The
+server's own conversions and seek previews go no further than `playableMs`. Neither
+field is there for a whole file, nor for one read before the server looked (it reads
+every file again by itself after an upgrade, in the background).
 
 **A video's display rate.** `fps` is the rate the file declares (its average): a Matroska
 file whose frame duration was written in whole milliseconds declares 23.81 for 23.976

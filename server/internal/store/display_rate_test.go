@@ -44,3 +44,38 @@ func TestAVideosDisplayRateIsKept(t *testing.T) {
 		t.Errorf("sent as %s", b)
 	}
 }
+
+// A file cut short is kept as such, with how far it plays, and sent so (incomplete,
+// playableMs); its playable length is what a conversion's start is held to.
+func TestACutFilesFactsAreKept(t *testing.T) {
+	s, lib, ctx := openTest(t)
+	item := &model.Item{ID: "i", GUID: "g:i", LibraryID: lib.ID, Type: model.TypeMovie, Title: "Film"}
+	if err := s.UpsertItem(ctx, item); err != nil {
+		t.Fatal(err)
+	}
+	for _, src := range []*model.MediaSource{
+		{ID: "cut", ItemID: "i", Name: "Cut.mkv", DurationMs: 600_039, Incomplete: true, PlayableMs: 329_686,
+			Parts: []model.MediaPart{{ID: "p1", SourceID: "cut", Path: "/media/Cut.mkv"}}},
+		{ID: "whole", ItemID: "i", Name: "Whole.mkv", DurationMs: 600_039,
+			Parts: []model.MediaPart{{ID: "p2", SourceID: "whole", Path: "/media/Whole.mkv"}}},
+	} {
+		if err := s.ReplaceSource(ctx, src, "{}"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cut, err := s.GetSource(ctx, "cut")
+	if err != nil || cut == nil || !cut.Incomplete || cut.PlayableMs != 329_686 || cut.PlayableDurationMs() != 329_686 {
+		t.Fatalf("%v %+v", err, cut)
+	}
+	whole, err := s.GetSource(ctx, "whole")
+	if err != nil || whole == nil || whole.Incomplete || whole.PlayableMs != 0 || whole.PlayableDurationMs() != 600_039 {
+		t.Fatalf("%v %+v", err, whole)
+	}
+	b, _ := json.Marshal(cut)
+	if !strings.Contains(string(b), `"incomplete":true,"playableMs":329686`) {
+		t.Errorf("sent as %s", b)
+	}
+	if b, _ := json.Marshal(whole); strings.Contains(string(b), "incomplete") || strings.Contains(string(b), "playableMs") {
+		t.Errorf("a whole file sent as %s", b)
+	}
+}

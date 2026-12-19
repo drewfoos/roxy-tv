@@ -611,7 +611,7 @@ func (s *Service) generate(ctx context.Context, sourceID string) (err error) {
 		return &sourceError{path: path, err: errors.New("ffmpeg produced no frames")}
 	}
 	interval := float64(IntervalMs) / 1000
-	count := tileCount(src.DurationMs, frames)
+	count := tileCount(src.PlayableDurationMs(), frames)
 	picks := pickTiles(frames, count, interval)
 	frames, picks = s.fillGaps(ctx, tmp, path, pre, frames, picks, interval)
 	if err := ctx.Err(); err != nil {
