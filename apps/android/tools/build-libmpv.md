@@ -1,7 +1,7 @@
 # Building libmpv-roxy (custom libmpv-android AAR)
 
-Output: `app/libs/libmpv-roxy-1.0.0-pl7.387-p10.aar` (23,312,198 bytes,
-sha256 `81437AC8DF7FC1A43766C2BD0CE96D5F4E198B6BABC580CF589665A942E2D0BF`, built 2026-12-17 in the
+Output: `app/libs/libmpv-roxy-1.0.0-pl7.387-p11.aar` (23,325,834 bytes,
+sha256 `A9B4C2560A053E96F89E26472275024A838D6A6129AA6FC0C94ADEE4EDC67499`, built 2026-12-18 in the
 container, see "Environment"), with Roxy's patches (see "Patches"). Earlier ones are listed under
 "History" at the end.
 
@@ -164,7 +164,7 @@ plus ~5 min of downloads.
 ## Copy to the app and verify
 ```powershell
 Copy-Item \wsl.localhost\<distro>\home\<you>\build\libmpv-android\libmpv\build\outputs\aar\libmpv-release.aar `
-  <repo>\apps\android\app\libs\libmpv-roxy-1.0.0-pl7.387-p10.aar
+  <repo>\apps\android\app\libs\libmpv-roxy-1.0.0-pl7.387-p11.aar
 ```
 ```sh
 unzip -q libmpv-release.aar -d x
@@ -235,3 +235,15 @@ more.
   blank line after `v_mpv` as trailing context: with its last line a change, git applies a hunk only at
   a file's end. Our mpv patches applied unchanged. Against p9 `libmpv.so`, `libplayer.so` (rebuilt
   against 0.42) and `libavcodec.so` changed; `classes.jar` is p9's byte for byte.
+- 2026-12-18, `...-p11.aar` (23,325,834 bytes, sha256
+  `A9B4C2560A053E96F89E26472275024A838D6A6129AA6FC0C94ADEE4EDC67499`): mpv/0003, 0004 and 0005 (the Kodi
+  audit's findings audio 2, 3 and 4) and FFmpeg's `alimiter` and `aresample` filters (audio 9). Built from
+  the p10 tree: `./patch.sh`, then `./build.sh --clean --arch <abi> -n ffmpeg` and `-n mpv` for both, then
+  `./build.sh -n`. Against p10 the FFmpeg libraries (their configuration changed) and `libmpv.so`
+  changed; `libplayer.so` and `classes.jar` are p10's byte for byte. Exported symbols and needed
+  libraries are p10's in every library; `libavfilter.so` imports the two filters' functions of
+  `libavutil` and `libswresample` (it needed both libraries already). The fold chain the app uses was
+  run on a desktop mpv linked to FFmpeg 8.1.4 configured as the recipe has it (no filter but these
+  two): a 7.1 tone at -1 dBFS in phase on the back and side channels comes out at -1.00 dBFS folded to
+  5.1, and -0.94 dBFS through the Dolby Digital encoder after it (without the limiter: at full
+  scale). `tools/libmpv-check/run.sh`: all passed. Not yet played on the TV or the phone.

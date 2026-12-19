@@ -66,6 +66,18 @@ class LibmpvPatchTest {
         assertTrue("the app's filter names it", File(player, "SoundWay.kt").readText().contains("\"lavcac3enc=tospdif=yes:bitrate=640:minch=3\""))
     }
 
+    // recipe.patch, FFmpeg's options: a 7.1 track folded to 5.1 (for the Dolby Digital
+    // encoder, or an output that takes six channels) went over full scale (+3.6 dBFS from a
+    // -1 dBFS tone in phase on the back and side channels); the app holds the fold under
+    // -1 dBFS with FFmpeg's limiter (Sound.foldFilter), which libavfilter feeds through its
+    // resampler (the limiter takes doubles only). Whether the app uses them is
+    // Libmpv.HAS_LIMITER, held to the AAR by LibmpvFeaturesTest.
+    @Test fun ffmpegCanHoldAFoldUnderFullScale() {
+        assertEquals("libavfilter.so with the limiter", abis, abis.filter { bytes("jni/$it/libavfilter.so").has("Audio lookahead limiter.") })
+        assertEquals("libavfilter.so with the resampler", abis, abis.filter { bytes("jni/$it/libavfilter.so").has("Resample audio data.") })
+        assertTrue("the recipe asks for them", File("../tools/libmpv-patches/recipe.patch").readText().contains("+\t--enable-filter=alimiter,aresample"))
+    }
+
     // mpv/0002: a television whose audio system has no output for IEC 61937 (the only form
     // mpv's Android sound output knew) but has them for Dolby Digital and DTS frames as they
     // are. The output takes the frames out of their bursts again and writes them to a track
@@ -75,6 +87,47 @@ class LibmpvPatchTest {
         assertEquals("libmpv.so with the option", abis, abis.filter { bytes("jni/$it/libmpv.so").has("raw-passthrough") })
         val mpv = File(player, "MpvPlayer.kt").readText()
         assertTrue("the player asks for it by the option's name", mpv.contains("opt(\"audiotrack-raw-passthrough\", \"yes\")"))
+    }
+
+    // mpv/0003: after a seek, an intro skip or a chapter jump, surround encoded to Dolby
+    // Digital began with 5.3 ms of the old place at full level, a pop on the soundbar (the
+    // encoder kept the end of the last frame for the overlap of its next transform; Kodi
+    // 33e6815920 opens a new one at every flush for the same pop). The filter's reset now
+    // makes the next frame open a new encoder. What the sound is after a seek is checked
+    // by tools/libmpv-check/run.sh encoder (a desktop mpv with the patches).
+    @Test fun theDolbyDigitalEncoderStartsAfreshAfterASeek() {
+        assertEquals("libmpv.so with the reset", abis, abis.filter { bytes("jni/$it/libmpv.so").has("the next frame opens a new encoder") })
+        val patch = File("../tools/libmpv-patches/mpv/0003-lavcac3enc-fresh-encoder.patch").readText()
+        assertTrue("the reset forgets the format the encoder was opened for", patch.contains("+    mp_aframe_reset(s->cur_format);"))
+    }
+
+    // mpv/0004: the Android sound output could not pause, so mpv paused it by a reset:
+    // pause() then flush() threw away what was queued (up to 0.4 s of Dolby or DTS) and the
+    // soundbar lost the stream at every pause. AudioTrack.pause() keeps it and play() goes
+    // on with it (its documented contract; mpv's AAudio output and Kodi pause so). What it
+    // keeps across a pause, and what a seek still throws away, is checked by
+    // tools/libmpv-check/run.sh audiotrack against a stand-in AudioTrack.
+    @Test fun aPauseKeepsTheSoundThatWasQueued() {
+        assertEquals("libmpv.so pauses its AudioTrack", abis, abis.filter { bytes("jni/$it/libmpv.so").has("AudioTrack does not exist to pause!") })
+        val patch = File("../tools/libmpv-patches/mpv/0004-audiotrack-pause-keeps-the-queue.patch").readText()
+        assertTrue("the output has set_pause", patch.contains("+    .set_pause = set_pause,"))
+        assertTrue("a pause keeps by default", patch.contains("+enum { PAUSE_KEEP, PAUSE_FLUSH };"))
+        val mpv = File(player, "MpvPlayer.kt").readText()
+        assertTrue("the bench switch back to a flush", mpv.contains("sysprop(\"debug.roxy.aopause\")?.let { opt(\"audiotrack-pause\", it) }"))
+    }
+
+    // mpv/0005: a passed through stream's delay was what was written ahead of the playback
+    // head, which moves when the audio system takes a frame, not when it is heard: the
+    // latency below the track (HAL, HDMI, ARC) was never counted and the sound came late by
+    // it. Counted by getLatency() less the track's own buffer (Kodi 9d16291f15) or by
+    // getTimestamp(), behind a bench switch (debug.roxy.ptdelay) until it is measured on the
+    // TV; today's way stays the default.
+    @Test fun theLatencyBelowAPassthroughTrackCanBeCounted() {
+        assertEquals("libmpv.so with the option", abis, abis.filter { bytes("jni/$it/libmpv.so").has("passthrough-delay") })
+        val patch = File("../tools/libmpv-patches/mpv/0005-audiotrack-passthrough-delay.patch").readText()
+        assertTrue("today's way is the default", patch.contains("+enum { PT_DELAY_HEAD, PT_DELAY_LATENCY, PT_DELAY_TIMESTAMP };"))
+        val mpv = File(player, "MpvPlayer.kt").readText()
+        assertTrue("the bench switch", mpv.contains("sysprop(\"debug.roxy.ptdelay\")?.let { opt(\"audiotrack-passthrough-delay\", it) }"))
     }
 
     // The surface is the page's: mpv must have let go of it before it is destroyed, also
@@ -101,6 +154,7 @@ class LibmpvPatchTest {
         val patches = File("../tools/libmpv-patches").walkTopDown().filter { it.extension == "patch" }.map { it.name }.toSet()
         // A new patch gets a check of its own above, then its name here.
         assertEquals(setOf("recipe.patch", "wrapper.patch", "0001-mediacodec-end-of-stream.patch", "0001-mediacodec-embed-subtitle-surface.patch",
-            "0002-audiotrack-raw-passthrough.patch", "0003-lavcac3enc-fresh-encoder.patch", "0004-audiotrack-pause-keeps-the-queue.patch", "0005-audiotrack-passthrough-delay.patch"), patches)
+            "0002-audiotrack-raw-passthrough.patch", "0003-lavcac3enc-fresh-encoder.patch", "0004-audiotrack-pause-keeps-the-queue.patch",
+            "0005-audiotrack-passthrough-delay.patch"), patches)
     }
 }
