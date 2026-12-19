@@ -176,8 +176,10 @@ function letterWidth(c: string): number {
 }
 
 /** The words of a run of text (Unicode's word boundaries, with a dictionary for Thai and Japanese); without Intl.Segmenter, every unspaced letter is one. */
+let segmenter: Intl.Segmenter | null | undefined
 function wordsOf(run: string): string[] {
-  if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) return [...new Intl.Segmenter(undefined, { granularity: 'word' }).segment(run)].map((x) => x.segment)
+  if (segmenter === undefined) segmenter = typeof Intl !== 'undefined' && 'Segmenter' in Intl ? new Intl.Segmenter(undefined, { granularity: 'word' }) : null
+  if (segmenter) return [...segmenter.segment(run)].map((x) => x.segment)
   const out: string[] = []
   for (const c of run) {
     if (out.length && (/\p{M}/u.test(c) || (!UNSPACED.test(c) && !UNSPACED.test(out[out.length - 1].slice(-1))))) out[out.length - 1] += c
