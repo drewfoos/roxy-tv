@@ -36,7 +36,7 @@ android {
         applicationId = "tv.roxy.tv"
         minSdk = 28
         targetSdk = 36
-        versionCode = 257
+        versionCode = 259
         versionName = "0.8.17"
 
         buildConfigField("String", "DEFAULT_SERVER_URL", "\"\"")
