@@ -560,7 +560,11 @@ class MusicPlayer(
         controller?.let { handOver(it); return run(it) }
         waiting += run
         if (connecting != null) return
-        val future = MediaController.Builder(context, session()).buildAsync()
+        val future = MediaController.Builder(context, session())
+            .setListener(object : MediaController.Listener {
+                override fun onDisconnected(controller: MediaController) = sessionEnded(controller)
+            })
+            .buildAsync()
         connecting = future
         future.addListener({
             connecting = null
@@ -578,6 +582,25 @@ class MusicPlayer(
             waiting.toList().also { waiting.clear() }.forEach { it(c) }
             tell(c)
         }, ContextCompat.getMainExecutor(context))
+    }
+
+    /**
+     * The player's session ended (MusicService.onDestroy released it): the handle on it is
+     * dropped, so the next press starts the service again, and the queue is the queue kept
+     * on disk, paused where it stood, handed to the next session as after a restart.
+     */
+    private fun sessionEnded(c: MediaController) {
+        if (controller !== c) return
+        controller = null
+        main.removeCallbacks(mendLater)
+        main.removeCallbacks(autoplayAgain)
+        val whose = owner
+        val saved = fromDisk { read(whose) }
+        if (saved != null) show(saved) else {
+            restoredAt = null
+            _queue.value = PlayQueue(lastKey = _queue.value.lastKey)
+            _now.value = NowPlaying()
+        }
     }
 
     /** The last entry songs were asked for after (autoplay asks once for each). */
