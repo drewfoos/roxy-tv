@@ -1,0 +1,210 @@
+diff --git a/sub/osd_libass.c b/sub/osd_libass.c
+index 7b08509..b8ec601 100644
+--- a/sub/osd_libass.c
++++ b/sub/osd_libass.c
+@@ -697,7 +697,7 @@ struct sub_bitmaps *osd_object_get_bitmaps(struct osd_state *osd,
+     }
+ 
+     if (!obj->sub_packer)
+-        obj->sub_packer = mp_sub_packer_alloc(obj);
++        obj->sub_packer = mp_sub_packer_alloc(obj, osd->log);
+ 
+     MP_TARRAY_GROW(obj, obj->ass_imgs, obj->num_externals + 1);
+ 
+diff --git a/sub/packer.c b/sub/packer.c
+index bebb456..060c522 100644
+--- a/sub/packer.c
++++ b/sub/packer.c
+@@ -31,6 +31,7 @@
+ #endif
+ 
+ #include "common/common.h"
++#include "common/msg.h"
+ #include "packer.h"
+ #include "img_convert.h"
+ #include "osd.h"
+@@ -45,12 +46,15 @@ struct mp_sub_packer {
+     bool cached_subs_valid;
+     struct sub_bitmap rgba_imgs[MP_SUB_BB_LIST_MAX];
+     struct bitmap_packer *packer;
++    struct mp_log *log;
++    bool dropping;          // a frame was not drawn since the last that was (said once)
+ };
+ 
+ // Free with talloc_free().
+-struct mp_sub_packer *mp_sub_packer_alloc(void *ta_parent)
++struct mp_sub_packer *mp_sub_packer_alloc(void *ta_parent, struct mp_log *log)
+ {
+     struct mp_sub_packer *p = talloc_zero(ta_parent, struct mp_sub_packer);
++    p->log = log;
+     p->packer = talloc_zero(p, struct bitmap_packer);
+     p->packer->padding = 1; // assume bilinear sampling
+     return p;
+@@ -63,6 +67,12 @@ static bool pack(struct mp_sub_packer *p, struct sub_bitmaps *res, int imgfmt)
+     for (int n = 0; n < res->num_parts; n++)
+         p->packer->in[n] = (struct pos){res->parts[n].w, res->parts[n].h};
+ 
++    // Each frame is laid out from the smallest size that holds its largest image. The
++    // packer only grows: after a heavy frame every later one was laid out in rows as wide
++    // as that frame's atlas (a 16384-wide row for a few lines of dialogue), and where that
++    // width passed the GPU's texture limit no later frame was drawn, for the rest of the
++    // track. (The cached image below is still reused while it is large enough.)
++    p->packer->w = p->packer->h = 0;
+     if (p->packer->count == 0 || packer_pack(p->packer) < 0)
+         return false;
+ 
+@@ -79,6 +89,12 @@ static bool pack(struct mp_sub_packer *p, struct sub_bitmaps *res, int imgfmt)
+         talloc_free(p->cached_img);
+         p->cached_img = mp_image_alloc(imgfmt, p->packer->w, p->packer->h);
+         if (!p->cached_img) {
++            // Over what an image may be (16384x16384, or no memory): nothing of this
++            // frame is drawn. Said once until a frame is drawn again.
++            mp_msg(p->log, p->dropping ? MSGL_DEBUG : MSGL_WARN,
++                   "Subtitles of a frame not drawn: their images need a %dx%d atlas, "
++                   "more than an image may be.\n", p->packer->w, p->packer->h);
++            p->dropping = true;
+             packer_reset(p->packer);
+             return false;
+         }
+@@ -91,6 +107,7 @@ static bool pack(struct mp_sub_packer *p, struct sub_bitmaps *res, int imgfmt)
+     }
+ 
+     res->packed = p->cached_img;
++    p->dropping = false;
+ 
+     for (int n = 0; n < res->num_parts; n++) {
+         struct sub_bitmap *b = &res->parts[n];
+diff --git a/sub/packer.h b/sub/packer.h
+index b5ef41d..7adccc8 100644
+--- a/sub/packer.h
++++ b/sub/packer.h
+@@ -27,9 +27,10 @@
+ #include <ass/ass.h>
+ #include <ass/ass_types.h>
+ 
++struct mp_log;
+ struct sub_bitmaps;
+ struct mp_sub_packer;
+-struct mp_sub_packer *mp_sub_packer_alloc(void *ta_parent);
++struct mp_sub_packer *mp_sub_packer_alloc(void *ta_parent, struct mp_log *log);
+ void mp_sub_packer_pack_ass(struct mp_sub_packer *p, ASS_Image **image_lists,
+                             int num_image_lists, bool changed, bool video_color_space,
+                             int preferred_osd_format, struct sub_bitmaps *out);
+diff --git a/sub/sd_ass.c b/sub/sd_ass.c
+index c329b61..6d38495 100644
+--- a/sub/sd_ass.c
++++ b/sub/sd_ass.c
+@@ -319,7 +319,7 @@ static int init(struct sd *sd)
+     assobjects_init(sd);
+     filters_init(sd);
+ 
+-    ctx->packer = mp_sub_packer_alloc(ctx);
++    ctx->packer = mp_sub_packer_alloc(ctx, sd->log);
+ 
+     // Subtitles does not have any profile value, so put the converted type as a profile.
+     const char *_Atomic *desc = ctx->converter ? &sd->codec->codec_profile : &sd->codec->codec_desc;
+diff --git a/sub/sd_sbr.c b/sub/sd_sbr.c
+index ba6a904..fa9f857 100644
+--- a/sub/sd_sbr.c
++++ b/sub/sd_sbr.c
+@@ -128,7 +128,7 @@ static int init(struct sd *sd)
+     ctx->sbr_library = library;
+     sbr_library_set_log_callback(ctx->sbr_library, mp_msg_sbr_log_callback, sd);
+ 
+-    ctx->packer = mp_sub_packer_alloc(ctx);
++    ctx->packer = mp_sub_packer_alloc(ctx, sd->log);
+ 
+     enable_output(sd, true);
+ 
+diff --git a/video/out/gpu/osd.c b/video/out/gpu/osd.c
+index 883dccd..eba99ac 100644
+--- a/video/out/gpu/osd.c
++++ b/video/out/gpu/osd.c
+@@ -56,6 +56,7 @@ struct mpgl_osd_part {
+     struct sub_bitmap *subparts;
+     int num_vertices;
+     struct vertex *vertices;
++    bool too_big;           // the last upload did not fit (said once until one does)
+ };
+ 
+ struct mpgl_osd {
+@@ -141,9 +142,15 @@ static bool upload_osd(struct mpgl_osd *ctx, struct mpgl_osd_part *osd,
+         MP_VERBOSE(ctx, "Reallocating OSD texture to %dx%d.\n", osd->w, osd->h);
+ 
+         if (osd->w > ra->max_texture_wh || osd->h > ra->max_texture_wh) {
+-            MP_ERR(ctx, "OSD bitmaps do not fit on a surface with the maximum "
+-                   "supported size %dx%d.\n", ra->max_texture_wh,
++            // Nothing of this frame is drawn, dialogue included. Said once for frames
++            // in a row that do not fit (a sign that moves is a new frame each time),
++            // and again after one that did.
++            mp_msg(ctx->log, osd->too_big ? MSGL_DEBUG : MSGL_WARN,
++                   "Subtitles of a frame not drawn: they need a %dx%d texture (%dx%d "
++                   "of images), the GPU allows %dx%d.\n", osd->w, osd->h,
++                   imgs->packed_w, imgs->packed_h, ra->max_texture_wh,
+                    ra->max_texture_wh);
++            osd->too_big = true;
+             goto done;
+         }
+ 
+@@ -171,6 +178,8 @@ static bool upload_osd(struct mpgl_osd *ctx, struct mpgl_osd_part *osd,
+     };
+ 
+     ok = ra->fns->tex_upload(ra, &params);
++    if (ok)
++        osd->too_big = false;
+ 
+ done:
+     return ok;
+diff --git a/video/out/opengl/ra_gl.c b/video/out/opengl/ra_gl.c
+index abeff23..d6d8cb0 100644
+--- a/video/out/opengl/ra_gl.c
++++ b/video/out/opengl/ra_gl.c
+@@ -221,6 +221,9 @@ static int ra_init_gl(struct ra *ra, GL *gl)
+     GLint ival;
+     gl->GetIntegerv(GL_MAX_TEXTURE_SIZE, &ival);
+     ra->max_texture_wh = ival;
++    // What a frame's subtitles may take at most (their atlas is one texture).
++    MP_VERBOSE(ra, "Textures may be up to %dx%d (GL_MAX_TEXTURE_SIZE).\n",
++               ra->max_texture_wh, ra->max_texture_wh);
+ 
+     if (ra->caps & RA_CAP_COMPUTE) {
+         gl->GetIntegerv(GL_MAX_COMPUTE_SHARED_MEMORY_SIZE, &ival);
+diff --git a/video/out/vo_mediacodec_embed.c b/video/out/vo_mediacodec_embed.c
+index 1404aa7..bb2cb3c 100644
+--- a/video/out/vo_mediacodec_embed.c
++++ b/video/out/vo_mediacodec_embed.c
+@@ -46,6 +46,7 @@ struct priv {
+     bool osd_all;               // draw, though the subtitles have not changed
+     bool osd_locked;            // drawn; flip_page() shows it with the frame
+     bool osd_failed;            // the surface refused a drawing (said once)
++    bool osd_dropped;           // a frame's subtitles could not be put together (said once)
+ };
+ 
+ // Shows what layer_draw() drew.
+@@ -202,10 +203,24 @@ static void layer_draw(struct vo *vo)
+     struct mp_image *osd = mp_draw_sub_overlay(p->osd_cache, sbs,
+                                                act, MP_ARRAY_SIZE(act), &num_act,
+                                                mod, MP_ARRAY_SIZE(mod), &num_mod);
+-    if (!osd || (!num_mod && !p->osd_all))
++    ANativeWindow_Buffer buf;
++    if (!osd) {
++        // Nothing of this frame can be drawn. Said once until a frame is drawn again,
++        // and the surface is emptied then: the lines on show would stay there.
++        if (!p->osd_dropped) {
++            MP_WARN(vo, "Subtitles of a frame not drawn on the subtitle surface (%dx%d): "
++                    "the overlay could not be made.\n", p->osd_w, p->osd_h);
++            if (layer_lock(vo, &buf))
++                p->osd_locked = true;
++            p->osd_all = true;
++        }
++        p->osd_dropped = true;
++        goto done;
++    }
++    p->osd_dropped = false;
++    if (!num_mod && !p->osd_all)
+         goto done; // the buffer on show is the overlay as it is
+ 
+-    ANativeWindow_Buffer buf;
+     if (!layer_lock(vo, &buf))
+         goto done;
+     int w = MPMIN(buf.width, osd->w), h = MPMIN(buf.height, osd->h);
