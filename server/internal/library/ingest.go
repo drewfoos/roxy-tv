@@ -71,7 +71,7 @@ func (l *Library) IngestPathHinted(ctx context.Context, path string, hint *Episo
 				return err
 			}
 			if d.IsDir() {
-				if p != path && (SkipDirReason(p) != "" || ignores.ignored(lib.Root, p, true)) {
+				if p != path && (SkipDirReasonUnder(lib.Root, p) != "" || ignores.ignored(lib.Root, p, true)) {
 					return filepath.SkipDir
 				}
 				return nil
@@ -102,7 +102,7 @@ func (l *Library) IngestPathHinted(ctx context.Context, path string, hint *Episo
 // insideSkipped: path is, or sits in, a folder below root that a scan skips.
 func insideSkipped(root, path string) bool {
 	for p := path; isUnder(root, p) && p != root; p = filepath.Dir(p) {
-		if st, err := os.Stat(p); err == nil && st.IsDir() && SkipDirReason(p) != "" {
+		if st, err := os.Stat(p); err == nil && st.IsDir() && SkipDirReasonUnder(root, p) != "" {
 			return true
 		}
 	}

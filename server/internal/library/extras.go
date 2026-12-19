@@ -36,6 +36,11 @@ var extraFolders = map[string]string{
 	"theme-videos":      "theme",
 }
 
+// reBonusFolder is a folder of a disc's bonus material as rips name it ("Bonus Features",
+// "Bonus Disc", "Bonus_Content"; Kodi's extras folders): its videos are extras. Such a
+// folder inside a film's folder was a film of its own, looked up as "Bonus Features".
+var reBonusFolder = regexp.MustCompile(`(?i)^bonus[ ._-]*(?:dis[ck]|content|feature)s?$`)
+
 // "Film (2020)-trailer", "Film (2020)-featurette2", "Show - S01E01-deleted": a suffix after
 // a dash, with an optional number; a trailer also after a dot or underscore ("Film.trailer"),
 // as Jellyfin reads them. Other kinds after a dot or underscore are not extras: they are
@@ -93,6 +98,9 @@ func ExtraOf(rel string) (kind, ownerDir, base string, ok bool) {
 	for i := len(parts) - 2; i >= 1; i-- { // a folder at the root is a title, not extras
 		if k, isExtra := extraFolders[strings.ToLower(parts[i])]; isExtra {
 			return k, strings.Join(parts[:i], "/"), "", true
+		}
+		if reBonusFolder.MatchString(parts[i]) {
+			return "extra", strings.Join(parts[:i], "/"), "", true
 		}
 	}
 	name := parts[len(parts)-1]

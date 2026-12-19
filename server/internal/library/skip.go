@@ -53,6 +53,20 @@ var reDiscFile = regexp.MustCompile(`(?i)^(?:vts_\d{2}_\d|video_ts)\.vob$`)
 // (".ignore" is what Jellyfin uses, so existing setups carry over).
 var IgnoreMarkers = []string{".ignore", ".roxyignore"}
 
+// noMediaMarker: a folder holding it is skipped with everything in it, whatever it holds
+// (Android's mark for "no media here", which Kodi honours in video folders and the music
+// scan here already did).
+const noMediaMarker = ".nomedia"
+
+// insideTitleDirs: folders a release keeps inside a film's (or show's) folder, never media
+// of their own (Kodi leaves them out of a scan): the release's proof pictures and its
+// subtitles. Only inside a title's folder: at a library's root a folder so named is a
+// title ("Proof", a series).
+var insideTitleDirs = map[string]string{
+	"proof": "Release proof",
+	"subs":  "Subtitles folder",
+}
+
 // SkipDirReason says why the folder at path is skipped, or "" to scan it.
 func SkipDirReason(path string) string {
 	name := filepath.Base(path)
@@ -70,6 +84,9 @@ func SkipDirReason(path string) string {
 	if strings.HasSuffix(lower, ".trickplay") {
 		return "Seek preview folder"
 	}
+	if _, err := os.Lstat(filepath.Join(path, noMediaMarker)); err == nil {
+		return "Ignored (" + noMediaMarker + " file)"
+	}
 	// An .ignore with nothing in it skips its folder; one with patterns skips only what
 	// they name (ignore.go), so the folder itself is scanned.
 	if r := readIgnore(path); r != nil && r.all {
@@ -78,6 +95,19 @@ func SkipDirReason(path string) string {
 				return "Ignored (" + m + " file)"
 			}
 		}
+	}
+	return ""
+}
+
+// SkipDirReasonUnder is SkipDirReason for a folder of the library whose folder is root,
+// which also skips the folders a release keeps inside a title's folder (insideTitleDirs):
+// "Film (2010)/Proof/prf-proof.mkv" was a film called "Proof".
+func SkipDirReasonUnder(root, path string) string {
+	if r := SkipDirReason(path); r != "" {
+		return r
+	}
+	if root != "" && filepath.Clean(path) != filepath.Clean(root) && filepath.Clean(filepath.Dir(path)) != filepath.Clean(root) && isUnder(root, path) {
+		return insideTitleDirs[strings.ToLower(filepath.Base(path))]
 	}
 	return ""
 }
