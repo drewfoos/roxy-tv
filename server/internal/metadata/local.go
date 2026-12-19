@@ -7,6 +7,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -53,11 +54,15 @@ type nfoDoc struct {
 	Genres        []string `xml:"genre"`
 	Studios       []string `xml:"studio"`
 	MPAA          string   `xml:"mpaa"`
-	Rating        string   `xml:"rating"`
-	Season        string   `xml:"season"`
-	SeasonNumber  string   `xml:"seasonnumber"` // season.nfo
-	Episode       string   `xml:"episode"`
-	Status        string   `xml:"status"`
+	// <rating max="100">85</rating>: out of max (10 when it names none).
+	Rating struct {
+		Value string `xml:",chardata"`
+		Max   string `xml:"max,attr"`
+	} `xml:"rating"`
+	Season       string `xml:"season"`
+	SeasonNumber string `xml:"seasonnumber"` // season.nfo
+	Episode      string `xml:"episode"`
+	Status       string `xml:"status"`
 	// <episodenumberend>: the last episode a multi-episode file holds (Jellyfin's tag).
 	EpisodeNumberEnd string `xml:"episodenumberend"`
 	// <namedseason number="1">Arc name</namedseason> in tvshow.nfo: season titles.
@@ -168,6 +173,13 @@ func readNFOAll(path string) ([]*nfoDoc, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", filepath.Base(path), err)
 	}
+	sortByEpisode(docs)
+	return docs, nil
+}
+
+// sortByEpisode puts an .nfo's documents in their episode numbers' order, one with no
+// number after the numbered ones.
+func sortByEpisode(docs []*nfoDoc) {
 	slices.SortStableFunc(docs, func(a, b *nfoDoc) int {
 		x, xok := nfoNumber(a.Episode, nfoMaxEpisode)
 		y, yok := nfoNumber(b.Episode, nfoMaxEpisode)
@@ -181,6 +193,73 @@ func readNFOAll(path string) ([]*nfoDoc, error) {
 		}
 		return 0
 	})
+}
+
+// nfoNames finds an .nfo under its name in any case ("Show.NFO", "TVSHOW.NFO", "Movie.Nfo",
+// as artwork already was): each folder is listed once. Only the exact names were read.
+type nfoNames map[string]map[string]string // folder -> lower-case name -> the name
+
+// find is the path of the .nfo named as path names it, in any case: path itself when no
+// such file is there (or the folder cannot be listed, which reading it will say).
+func (n nfoNames) find(path string) string {
+	dir, base := filepath.Dir(path), filepath.Base(path)
+	names := n.of(dir)
+	if real, ok := names[strings.ToLower(base)]; ok && real != base {
+		if _, exact := names["\x00"+base]; !exact {
+			return filepath.Join(dir, real)
+		}
+	}
+	return path
+}
+
+// of lists dir's .nfo files once: lower-case name -> name, and every exact name under
+// "\x00" + name (a name that is there as written wins over another case of it).
+func (n nfoNames) of(dir string) map[string]string {
+	names, ok := n[dir]
+	if !ok {
+		names = map[string]string{}
+		if entries, err := os.ReadDir(dir); err == nil {
+			for _, e := range entries {
+				if name := e.Name(); !e.IsDir() && strings.EqualFold(filepath.Ext(name), ".nfo") {
+					if _, taken := names[strings.ToLower(name)]; !taken {
+						names[strings.ToLower(name)] = name
+					}
+					names["\x00"+name] = name
+				}
+			}
+		}
+		n[dir] = names
+	}
+	return names
+}
+
+// reEpisodeNFO is Kodi 22's .nfo of one episode of a multi-episode file,
+// "<file>-S01E02.nfo": the part after the file's name.
+var reEpisodeNFO = regexp.MustCompile(`(?i)^-S(\d{1,3})E(\d{1,4})\.nfo$`)
+
+// readEpisodeNFOs reads Kodi 22's .nfo files of a multi-episode file (stem: its path
+// without extension), one an episode, "<file>-S01E01.nfo", "<file>-S01E02.nfo" (Kodi
+// writes them so since 2025, and its own .nfo no more): their documents, in the episodes'
+// order, as readNFOAll gives a file's blocks. None when there are fewer than two.
+func readEpisodeNFOs(names nfoNames, stem string) ([]*nfoDoc, error) {
+	dir, base := filepath.Dir(stem), filepath.Base(stem)
+	var docs []*nfoDoc
+	for lower, name := range names.of(dir) {
+		if strings.HasPrefix(lower, "\x00") || len(name) <= len(base) || !strings.EqualFold(name[:len(base)], base) || !reEpisodeNFO.MatchString(name[len(base):]) {
+			continue
+		}
+		d, err := readNFOAll(filepath.Join(dir, name))
+		if err != nil {
+			return nil, err
+		}
+		if len(d) > 0 {
+			docs = append(docs, d[0])
+		}
+	}
+	if len(docs) < 2 {
+		return nil, nil // one alone is no multi-episode file's (another file's name, longer)
+	}
+	sortByEpisode(docs)
 	return docs, nil
 }
 
@@ -412,7 +491,7 @@ func (d *nfoDoc) meta() store.ItemMetadata {
 		Overview:       strings.TrimSpace(firstNonEmpty(d.Plot, d.Outline)),
 		Tagline:        strings.TrimSpace(d.Tagline),
 		OfficialRating: strings.TrimSpace(d.MPAA),
-		Premiered:      dateOnly(firstNonEmpty(d.Premiered, d.Aired)),
+		Premiered:      nfoDate(firstNonEmpty(d.Premiered, d.Aired)),
 		Status:         strings.TrimSpace(d.Status),
 	}
 	// "Action / Comedy" in one <genre> is two genres (tools that write one tag).
@@ -435,6 +514,12 @@ func (d *nfoDoc) meta() store.ItemMetadata {
 	if y == 0 {
 		y = dateYear(m.Premiered)
 	}
+	if raw := strings.TrimSpace(firstNonEmpty(d.Premiered, d.Aired)); y == 0 && len(raw) == 4 {
+		y, _ = nfoNumber(raw, 9999) // a year alone where the date goes
+		if y < 1000 {
+			y = 0
+		}
+	}
 	if y > 0 {
 		m.Year = &y
 	}
@@ -448,8 +533,13 @@ func (d *nfoDoc) rating() (float64, bool) {
 		r, err := strconv.ParseFloat(strings.Replace(strings.TrimSpace(v), ",", ".", 1), 64)
 		return r, err == nil && r > 0 && !math.IsInf(r, 0)
 	}
-	if r, ok := read(d.Rating); ok && r <= 10 {
-		return r, true
+	if r, ok := read(d.Rating.Value); ok {
+		if most, ok := read(d.Rating.Max); ok && most != 10 {
+			r = r * 10 / most // it was taken out of ten (an 85 of 100 was no rating)
+		}
+		if r <= 10 {
+			return r, true
+		}
 	}
 	for _, def := range []bool{true, false} {
 		for _, rt := range d.Ratings {
@@ -471,13 +561,41 @@ func (d *nfoDoc) rating() (float64, bool) {
 	return 0, false
 }
 
-func dateOnly(s string) string {
+// nfoDate is an .nfo's date as YYYY-MM-DD: as tools write it, "2019-03-01" (with a time
+// after it, or unpadded "2019-3-1"), "2019/03/01", the day first "01-03-2019" / "01.03.2019"
+// (Kodi's other form), or the month first with slashes, "12/25/2019" (the US order, the day
+// first when that is no date). "" for anything else: "12/25/2019" was kept as it was, and
+// its year read as 12 was laid over the provider's.
+func nfoDate(s string) string {
 	s = strings.TrimSpace(s)
-	if len(s) >= 10 {
-		return s[:10]
+	day := func(y, m, d string) string {
+		yi, _ := strconv.Atoi(y)
+		mi, _ := strconv.Atoi(m)
+		di, _ := strconv.Atoi(d)
+		t := time.Date(yi, time.Month(mi), di, 0, 0, 0, 0, time.UTC)
+		if yi < 1000 || mi < 1 || mi > 12 || di < 1 || t.Day() != di {
+			return ""
+		}
+		return t.Format("2006-01-02")
 	}
-	return s
+	if m := reNFODateYMD.FindStringSubmatch(s); m != nil {
+		return day(m[1], m[2], m[3])
+	}
+	if m := reNFODateDMY.FindStringSubmatch(s); m != nil {
+		if m[2] == "/" {
+			if d := day(m[4], m[1], m[3]); d != "" {
+				return d
+			}
+		}
+		return day(m[4], m[3], m[1])
+	}
+	return ""
 }
+
+var (
+	reNFODateYMD = regexp.MustCompile(`^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:$|[ T])`)
+	reNFODateDMY = regexp.MustCompile(`^(\d{1,2})([-/.])(\d{1,2})[-/.](\d{4})(?:$|[ T])`)
+)
 
 // imageExts are the picture files local artwork may be (Kodi and Jellyfin names).
 var imageExts = []string{".jpg", ".jpeg", ".png", ".webp", ".tbn"}
@@ -612,6 +730,7 @@ type local struct {
 	dir, stem string
 	paths     []store.ItemPath
 	nfo       *nfoDoc
+	names     nfoNames // the .nfo files of the folders looked into
 	// shared: a movie in a folder of several films (a collection). The folder's own files
 	// (movie.nfo, poster.jpg, fanart.jpg) are then not this film's: only its <file>.nfo
 	// and <file>-poster are. They used to be read for every film in the folder, giving
@@ -624,21 +743,26 @@ func (s *Service) localFor(ctx context.Context, it *model.Item) (*local, error) 
 	if err != nil || len(paths) == 0 {
 		return nil, err
 	}
-	loc := &local{paths: paths}
+	loc := &local{paths: paths, names: nfoNames{}}
 	if it.Type == model.TypeMovie {
-		loc.dir = filepath.Dir(paths[0].Path)
+		// The film's folder: the file's, or the one above a part's folder ("CD1").
+		fileDir := filepath.Dir(paths[0].Path)
+		loc.dir = fileDir
+		if root := s.libraryRoot(ctx, it.LibraryID); root != "" {
+			loc.dir = library.FilmFolderOf(root, paths[0].Path)
+		}
 		loc.stem = strings.TrimSuffix(filepath.Base(paths[0].Path), filepath.Ext(paths[0].Path))
 		one, ferr := library.FolderHoldsOneFilm(loc.dir)
 		loc.shared = ferr != nil || !one
-		if loc.nfo, err = readNFO(filepath.Join(loc.dir, loc.stem+".nfo")); err == nil && loc.nfo == nil && !loc.shared {
-			loc.nfo, err = readNFO(filepath.Join(loc.dir, "movie.nfo"))
+		if loc.nfo, err = readNFO(loc.names.find(filepath.Join(fileDir, loc.stem+".nfo"))); err == nil && loc.nfo == nil && !loc.shared {
+			loc.nfo, err = readNFO(loc.names.find(filepath.Join(loc.dir, "movie.nfo")))
 		}
 	} else {
 		loc.dir = s.showDir(ctx, it, paths[0].Path)
 		if loc.dir == "" {
 			return nil, nil
 		}
-		loc.nfo, err = readNFO(filepath.Join(loc.dir, "tvshow.nfo"))
+		loc.nfo, err = readNFO(loc.names.find(filepath.Join(loc.dir, "tvshow.nfo")))
 	}
 	if errors.Is(err, errNFOUnreadable) {
 		return nil, err // the title waits until it can be read (process)
@@ -696,7 +820,10 @@ func (s *Service) localRest(ctx context.Context, it *model.Item, loc *local) (in
 	moved := false
 	for _, p := range loc.paths {
 		stem := strings.TrimSuffix(p.Path, filepath.Ext(p.Path))
-		docs, err := readNFOAll(stem + ".nfo")
+		docs, err := readNFOAll(loc.names.find(stem + ".nfo"))
+		if err == nil && len(docs) == 0 {
+			docs, err = readEpisodeNFOs(loc.names, stem)
+		}
 		if err != nil {
 			slog.Warn("metadata: unreadable episode .nfo", "path", p.Path, "err", err)
 			continue
@@ -715,7 +842,9 @@ func (s *Service) localRest(ctx context.Context, it *model.Item, loc *local) (in
 			if len(docs) > 1 {
 				last = strings.TrimSpace(docs[len(docs)-1].Episode)
 			}
-			if v, ok := nfoNumber(last, nfoMaxEpisode); ok && index != nil && v > *index {
+			// As far as one file can hold (library.MaxEpisodeRange: an .nfo that said an
+			// episode ran to episode 2019 hid every placeholder between).
+			if v, ok := nfoNumber(last, nfoMaxEpisode); ok && index != nil && v > *index && v-*index <= library.MaxEpisodeRange {
 				end = &v
 			}
 			em := ep.meta()
@@ -758,7 +887,7 @@ func (s *Service) localRest(ctx context.Context, it *model.Item, loc *local) (in
 		epDir := filepath.Dir(p.Path)
 		season, seen := seasons[epDir]
 		if !seen {
-			season = s.localSeason(ctx, it, epDir)
+			season = s.localSeason(ctx, it, epDir, loc.names)
 			seasons[epDir] = season
 			if season != nil {
 				moved = true
@@ -804,10 +933,49 @@ func (s *Service) localArtwork(ctx context.Context, it *model.Item, loc *local) 
 		logo = append([]string{loc.stem + "-clearlogo", loc.stem + "-logo"}, logo...)
 	}
 	for typ, bases := range map[string][]string{"poster": poster, "backdrop": backdrop, "logo": logo} {
-		if src := firstFile(loc.dir, withExts(bases...)...); src != "" {
+		src := firstFile(loc.dir, withExts(bases...)...)
+		if typ == "poster" {
+			src = posterOf(loc.dir, bases...)
+		}
+		if src != "" {
 			s.fetchImage(ctx, it.ID, typ, src)
 		}
 	}
+}
+
+// posterOf is the first of bases' pictures in dir that is a poster (firstFile): a
+// folder.jpg is one only when it is shaped as one, narrower than 4:5 (Kodi's rule); a wide
+// one (a banner, a still from the film) is passed over for the next name, and with none
+// the provider's poster stays. It was taken as the poster whatever its shape.
+func posterOf(dir string, bases ...string) string {
+	for _, b := range bases {
+		src := firstFile(dir, withExts(b)...)
+		if src == "" || strings.EqualFold(b, "folder") && !posterShaped(src) {
+			continue
+		}
+		return src
+	}
+	return ""
+}
+
+// posterShaped reports whether the picture at src (firstFile's "file://<path>#<time>") is
+// narrower than 4:5, from its header alone; true when it cannot be told (reading it whole
+// later will say what it is).
+func posterShaped(src string) bool {
+	path := strings.TrimPrefix(src, "file://")
+	if i := strings.LastIndex(path, "#"); i > 0 {
+		path = path[:i]
+	}
+	f, _, err := safefs.OpenRegular(path)
+	if err != nil {
+		return true
+	}
+	defer f.Close()
+	cfg, _, err := image.DecodeConfig(io.LimitReader(f, maxLocalArt))
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+		return true
+	}
+	return cfg.Width*5 < cfg.Height*4
 }
 
 // localFileExt are the sidecar files that feed local metadata.
@@ -846,6 +1014,20 @@ func (s *Service) localChangedSince(ctx context.Context, it *model.Item, t time.
 	return false
 }
 
+// libraryRoot is the folder of the library id ("" when there is none).
+func (s *Service) libraryRoot(ctx context.Context, id int64) string {
+	libs, err := s.store.ListLibraries(ctx)
+	if err != nil {
+		return ""
+	}
+	for _, l := range libs {
+		if l.ID == id {
+			return l.Root
+		}
+	}
+	return ""
+}
+
 // showDir is the series folder: the first path component under the library root.
 func (s *Service) showDir(ctx context.Context, it *model.Item, file string) string {
 	libs, err := s.store.ListLibraries(ctx)
@@ -872,8 +1054,8 @@ func (s *Service) showDir(ctx context.Context, it *model.Item, file string) stri
 // localSeason reads <dir>/season.nfo and returns the series' season item for its
 // <seasonnumber>, created (titled from the .nfo, "Romance Dawn") or retitled as needed,
 // with the folder's poster. Nil when the folder has no usable season.nfo.
-func (s *Service) localSeason(ctx context.Context, series *model.Item, dir string) *model.Item {
-	doc, err := readNFO(filepath.Join(dir, "season.nfo"))
+func (s *Service) localSeason(ctx context.Context, series *model.Item, dir string, names nfoNames) *model.Item {
+	doc, err := readNFO(names.find(filepath.Join(dir, "season.nfo")))
 	if err != nil || doc == nil {
 		return nil
 	}
@@ -894,7 +1076,7 @@ func (s *Service) localSeason(ctx context.Context, series *model.Item, dir strin
 			season.Title = title
 		}
 	}
-	if src := firstFile(dir, withExts("poster", "folder")...); src != "" {
+	if src := posterOf(dir, "poster", "folder"); src != "" {
 		s.fetchImage(ctx, season.ID, "poster", src)
 	}
 	return season
@@ -976,7 +1158,7 @@ func (s *Service) localSeasonPosters(ctx context.Context, series *model.Item, di
 		src := firstFile(dir, withExts(names...)...)
 		for _, f := range folders {
 			if src == "" {
-				src = firstFile(filepath.Join(dir, f), withExts("poster", "folder", "cover")...)
+				src = posterOf(filepath.Join(dir, f), "poster", "folder", "cover")
 			}
 		}
 		if src == "" {
