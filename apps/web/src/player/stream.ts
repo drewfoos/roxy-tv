@@ -37,10 +37,17 @@ export function chooseStream(quality: 'original' | number, tracks: AudioTrack[],
  * Matroska at all; Safari plays none, and on an iPhone or an iPad every browser is Safari's
  * engine. The same streams as fragmented MP4 start as they come. Chromium plays both as they
  * come and keeps Matroska. (Jellyfin's web turns Firefox's Matroska off for the same reason.)
+ * Told in this order: an iPhone or an iPad (its Chrome says CriOS, its Firefox FxiOS, its
+ * Edge EdgiOS: all of them WebKit), Firefox, then Chromium by its own word, "Chrome/" or
+ * "Chromium/" anywhere (Chrome without a window says "HeadlessChrome/"; Edge, Opera,
+ * Samsung Internet and Android's WebView say "Chrome/" too), and only then Safari, any
+ * other WebKit.
  */
 export function prefersMp4(userAgent: string): boolean {
+  if (/\b(iPhone|iPad|iPod)\b/.test(userAgent)) return true
   if (/\bFirefox\//.test(userAgent)) return true
-  return /AppleWebKit\//.test(userAgent) && !/\b(Chrome|Chromium|Edg|OPR|SamsungBrowser)\//.test(userAgent)
+  if (/Chrom(e|ium)\//.test(userAgent)) return false
+  return /AppleWebKit\//.test(userAgent)
 }
 
 /** A file in Matroska (as the server names its container): what prefersMp4 browsers do not play as it comes. */
