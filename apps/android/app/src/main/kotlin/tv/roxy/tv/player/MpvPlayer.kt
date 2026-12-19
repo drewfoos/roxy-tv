@@ -440,6 +440,10 @@ class MpvPlayer(
         opt("audio-set-media-role", "yes")
         if (spdif.isNotEmpty()) opt("audio-spdif", spdif.joinToString(","))
         if (spdif.isNotEmpty() && output.raw) opt("audiotrack-raw-passthrough", "yes")
+        // Bench switch for the sound output's own side (tools/libmpv-patches/mpv/0004):
+        // `adb shell setprop debug.roxy.aopause flush` pauses as libmpv p10 did (a pause threw
+        // away the sound queued and the soundbar lost the stream; `keep` is the default).
+        sysprop("debug.roxy.aopause")?.let { opt("audiotrack-pause", it) }
         // Decoded surround to an output that takes it unmixed: in its layouts and its format.
         if (output.pcmChannels >= 6) {
             opt("audio-channels", Sound.channelsFor(output))
