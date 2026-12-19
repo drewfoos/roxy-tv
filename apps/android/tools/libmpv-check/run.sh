@@ -4,7 +4,7 @@
 # ($LIBMPV_WORK, default ~/build/libmpv: ../libmpv-build/build.sh has run once). Nothing is
 # installed on the machine itself, and nothing is left behind.
 #
-#   tools/libmpv-check/run.sh              both checks
+#   tools/libmpv-check/run.sh              every check
 #   tools/libmpv-check/run.sh encoder      mpv/0003: a desktop build of the AAR's mpv encodes
 #                                          surround to Dolby Digital across a seek, as the
 #                                          TV does; the first frame after the seek must hold
@@ -14,11 +14,15 @@
 #                                          stand-in AudioTrack (audiotrack-check.c): pauses,
 #                                          seeks, timestamps, the latency below the track, a
 #                                          track that died (... audiotrack dead: that group only)
+#   tools/libmpv-check/run.sh subtitles    mpv/0007: subtitles too large for the GPU, drawn
+#                                          with vo=gpu (GLES, Mesa's software GL in a virtual
+#                                          X server, its texture limit held to 4096 by a
+#                                          check-only line) and vo=image (subs-check.py)
 #   UPTO=2 tools/libmpv-check/run.sh ...   with the mpv patches up to 0002 only: the checks of
 #                                          a later patch then fail (see a check fail without
 #                                          its fix)
 #
-# Exit status 0 = everything passed. About two minutes, most of it the desktop build.
+# Exit status 0 = everything passed. About three minutes, most of it the desktop build.
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 PATCHES=$HERE/../libmpv-patches/mpv
@@ -45,16 +49,22 @@ for p in "$PATCHES"/*.patch; do
   (cd "$W/mpv" && git apply "$p")
   echo "with mpv/$(basename "$p")"
 done
+# A check-only line, never in the AAR: the GPU's texture limit held to ROXY_CHECK_MAX_TEXTURE
+# (when set), as a GPU with a smaller one has it.
+sed -i -e '1i #include <stdlib.h>' -e 's|^    ra->max_texture_wh = ival;$|&\n    if (getenv("ROXY_CHECK_MAX_TEXTURE")) ra->max_texture_wh = MPMIN(ra->max_texture_wh, atoi(getenv("ROXY_CHECK_MAX_TEXTURE")));|' \
+  "$W/mpv/video/out/opengl/ra_gl.c"
+grep -q ROXY_CHECK_MAX_TEXTURE "$W/mpv/video/out/opengl/ra_gl.c" || { echo "the texture limit line did not apply" >&2; exit 2; }
 # The libplacebo the AAR's mpv needs (7.387; Debian has an older one), built with it.
 (cd "$B/deps/libplacebo" && tar -c --exclude=./.git --exclude='./_build*' .) | tar -x -C "$W/mpv/subprojects/libplacebo"
 
 docker build -q -t roxy-libmpv-check "$HERE" >/dev/null
-RUN=(docker run --rm --network none --cpus 4 --memory 4g -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$W:/w" -v "$HERE:/h:ro" roxy-libmpv-check)
+RUN=(docker run --rm --init --network none --cpus 4 --memory 4g -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$W:/w" -v "$HERE:/h:ro" roxy-libmpv-check)
 
 echo "== a desktop mpv from those sources"
 if ! "${RUN[@]}" sh -c 'cd /w/mpv && meson setup build --buildtype=release -Dauto_features=disabled -Dlua=disabled \
-      -Dlibmpv=false -Dcplayer=true -Dgpl=true -Dgl=disabled -Dvulkan=disabled \
-      --force-fallback-for=libplacebo -Dlibplacebo:demos=false >/w/meson.log 2>&1 && ninja -C build >/w/ninja.log 2>&1'; then
+      -Dlibmpv=false -Dcplayer=true -Dgpl=true -Dgl=enabled -Degl=enabled -Dx11=enabled -Degl-x11=enabled -Dvulkan=disabled \
+      --force-fallback-for=libplacebo -Dlibplacebo:demos=false -Dlibplacebo:vulkan=disabled -Dlibplacebo:opengl=enabled \
+      >/w/meson.log 2>&1 && ninja -C build >/w/ninja.log 2>&1'; then
   tail -n 30 "$W/meson.log" "$W/ninja.log" 2>/dev/null
   exit 2
 fi
@@ -88,6 +98,12 @@ if [ "$WHAT" = all ] || [ "$WHAT" = audiotrack ]; then
   else
     failed=1
   fi
+fi
+
+if [ "$WHAT" = all ] || [ "$WHAT" = subtitles ]; then
+  echo "== mpv/0007: subtitles too large for the GPU"
+  "${RUN[@]}" env ROXY_CHECK_MAX_TEXTURE=4096 xvfb-run -a -s "-screen 0 1920x1080x24" \
+    python3 -I /h/subs-check.py /w/mpv/build/mpv /w || failed=1
 fi
 
 exit $failed
