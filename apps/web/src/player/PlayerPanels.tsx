@@ -1,13 +1,18 @@
 import type { MediaStream } from '../api/types'
 import { IconCheckCircle } from '../components/Icons'
 import { trackLabel } from './format'
+import { delayLabel } from './subOffset'
 import { resolutionLabel, type QualityStep } from './stream'
 
 /** Quality choices (Crunchyroll's gear): the file itself, or a server H.264 encode at a height. */
 export type Quality = 'original' | QualityStep
 
-/** Audio and Subtitles/CC side by side; "None" turns subtitles off. */
-export function TracksPanel({ audioTracks, audioIndex, onAudio, subTracks, subIndex, subsOn, onSub }: {
+/**
+ * Audio and Subtitles/CC side by side; "None" turns subtitles off. Under the subtitles,
+ * while one is shown, its timing: a tenth of a second earlier or later a press
+ * ([onSubDelay] with -1 or 1), back to none by the figure (null).
+ */
+export function TracksPanel({ audioTracks, audioIndex, onAudio, subTracks, subIndex, subsOn, onSub, subDelay = 0, onSubDelay }: {
   audioTracks: MediaStream[]
   audioIndex: number | null
   onAudio: (index: number) => void
@@ -15,6 +20,8 @@ export function TracksPanel({ audioTracks, audioIndex, onAudio, subTracks, subIn
   subIndex: number | null
   subsOn: boolean
   onSub: (index: number | null) => void
+  subDelay?: number
+  onSubDelay?: (steps: -1 | 1 | null) => void
 }) {
   return (
     <div className="panel panel--tracks">
@@ -43,6 +50,20 @@ export function TracksPanel({ audioTracks, audioIndex, onAudio, subTracks, subIn
             {!subsOn && <IconCheckCircle size={22} />}
           </button>
         </div>
+        {subsOn && subIndex != null && onSubDelay && (
+          <div className="panel__delay">
+            <span className="panel__delay-name">Timing</span>
+            <button onClick={() => onSubDelay(-1)} aria-label="Subtitles earlier" title="Earlier (Z)">
+              −
+            </button>
+            <button className="panel__delay-value" onClick={() => onSubDelay(null)} disabled={subDelay === 0} aria-label={`Subtitle timing ${delayLabel(subDelay)}: back to none`} title="Back to none">
+              {delayLabel(subDelay)}
+            </button>
+            <button onClick={() => onSubDelay(1)} aria-label="Subtitles later" title="Later (X)">
+              +
+            </button>
+          </div>
+        )}
       </div>
     </div>
   )

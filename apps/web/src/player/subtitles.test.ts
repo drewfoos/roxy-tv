@@ -5,8 +5,9 @@ import type { MediaStream } from '../api/types'
 // What the renderer (libass) was handed: it reads ASS only, and says nothing when it is
 // given something else. A SubRip track went to it as it was and drew nothing.
 // jassub 2: the renderer is in the worker, and its calls are messages answered later.
-const { made, setTracks, calls, held, api } = vi.hoisted(() => ({
+const { made, live, setTracks, calls, held, api } = vi.hoisted(() => ({
   made: [] as { subContent: string; fonts: Uint8Array[]; timeOffset?: number; defaultFont?: string }[],
+  live: [] as { timeOffset: number }[], // the renderers made, as they are now
   held: { fonts: null as Promise<void> | null }, // fonts still on their way to the worker
   setTracks: [] as string[],
   calls: [] as string[],
@@ -23,6 +24,7 @@ vi.mock('jassub', () => ({
     constructor(o: { subContent: string; fonts: Uint8Array[]; timeOffset?: number; defaultFont?: string }) {
       made.push({ subContent: o.subContent, fonts: o.fonts, timeOffset: o.timeOffset, defaultFont: o.defaultFont })
       this.timeOffset = o.timeOffset ?? 0
+      live.push(this)
     }
     renderer = {
       setTrack: async (text: string) => {
@@ -41,6 +43,7 @@ vi.mock('jassub', () => ({
         calls.push('freeTrack')
       },
     }
+    async resize() {}
     async destroy() {}
   },
 }))
@@ -68,6 +71,7 @@ describe('the subtitle renderer', () => {
   beforeEach(() => {
     vi.spyOn(console, 'warn').mockImplementation(() => {}) // a font that fails is logged
     made.length = 0
+    live.length = 0
     setTracks.length = 0
     calls.length = 0
     held.fonts = null
@@ -254,5 +258,19 @@ describe('the subtitle renderer', () => {
     api.subtitleText.mockResolvedValue(ASS)
     await subs.setTrack('src', track(4))
     expect(made[0].timeOffset).toBe(312.5)
+  })
+
+  // A delay the viewer sets (a sidecar made for another cut): the lines come that much
+  // later (or earlier), on whatever stream plays. libass is asked for the time less it.
+  it('moves its clock by the viewer\'s delay, on top of where the stream starts', async () => {
+    const subs = createSubtitleRenderer(document.createElement('video'))
+    subs.setDelay(1.5)
+    subs.setOffset(312.5)
+    api.subtitleText.mockResolvedValue(ASS)
+    await subs.setTrack('src', track(4))
+    expect(made[0].timeOffset).toBe(311)
+    subs.setDelay(-2)
+    subs.setOffset(0)
+    expect(live[0].timeOffset).toBe(2)
   })
 })

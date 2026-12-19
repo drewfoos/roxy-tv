@@ -12,6 +12,7 @@ import { canPlayVideo } from './canPlay'
 import { SettingsPanel, SpeedPanel, TracksPanel, type Quality } from './PlayerPanels'
 import { SeekBar } from './SeekBar'
 import { createSubtitleRenderer, type SubtitleRenderer } from './subtitles'
+import { clampDelay, delayLabel, savedSubDelay, saveSubDelay, SUB_DELAY_STEP } from './subOffset'
 import { usePlayerKeys } from './usePlayerKeys'
 
 /** How long a remux load waits for the stream's zero (see load) before playing without it. */
@@ -277,6 +278,11 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
   audioIndexRef.current = audioIndex
   const [subIndex, setSubIndex] = useState<number | null>(() => initialTracks(item, source, audioTracks, subTracks).sub)
   const [subsOn, setSubsOn] = useState(() => initialTracks(item, source, audioTracks, subTracks).subsOn)
+  // The viewer's subtitle delay on this title's shown track (see subOffset): kept in this
+  // browser, read again when the track or the title changes. Read through the ref by keys
+  // pressed faster than a render.
+  const [subDelay, setSubDelay] = useState(0)
+  const subDelayRef = useRef(0)
   // The item whose tracks the audio / subtitle state holds. The Player is reused: in the
   // commit that switches item the state is still the last item's, and the subtitle effect
   // waits for this item's. It is the only place subtitles are fetched: the start effect
@@ -816,10 +822,25 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     const subs = subsRef.current
     if (!subs || !source || tracksOf !== item.id) return
     const track = subsOn ? (subTracks.find((s) => s.index === subIndex) ?? null) : null
+    // The delay set on this track of this title, or none (another track starts at none).
+    const delay = savedSubDelay(item.id, subIndex)
+    subDelayRef.current = delay
+    setSubDelay(delay)
+    subs.setDelay(delay)
     subs.setTrack(source.id, track).catch(() => {
       if (subsRef.current === subs) showNotice(SUBS_FAILED)
     })
   }, [subIndex, subsOn, source, subTracks, showNotice, tracksOf, item.id])
+  /** The viewer moves the shown subtitles by [by] seconds (later when above 0), or back to none (null). */
+  const moveSubDelay = (by: number | null, say = false) => {
+    if (!subsOn || subIndex == null) return
+    const d = by == null ? 0 : clampDelay(subDelayRef.current + by)
+    subDelayRef.current = d
+    setSubDelay(d)
+    subsRef.current?.setDelay(d)
+    saveSubDelay(item.id, subIndex, d)
+    if (say) showNotice(`Subtitle timing ${delayLabel(d)}`)
+  }
 
   // ---- controls visibility ----
   const poke = useCallback(() => {
@@ -858,6 +879,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       ownTracks.current.sub = true
       setSubsOn((x) => !x)
     },
+    subDelayBy: (sec) => moveSubDelay(sec, true),
     next: next && onNext ? onNext : null,
     closeMenu: () => setMenu('none'),
     poke,
@@ -959,7 +981,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
                 <IconSubtitles size={26} />
               </button>
               {menu === 'tracks' && (
-                <TracksPanel audioTracks={audioTracks} audioIndex={audioIndex} onAudio={changeAudio} subTracks={subTracks} subIndex={subIndex} subsOn={subsOn} onSub={changeSub} />
+                <TracksPanel audioTracks={audioTracks} audioIndex={audioIndex} onAudio={changeAudio} subTracks={subTracks} subIndex={subIndex} subsOn={subsOn} onSub={changeSub} subDelay={subDelay} onSubDelay={(by) => moveSubDelay(by == null ? null : by * SUB_DELAY_STEP)} />
               )}
             </div>
           )}
