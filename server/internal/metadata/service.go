@@ -696,6 +696,42 @@ func mustAnswer(p Provider, it *model.Item, hints Hints) bool {
 // (errProviderDown) when that provider is responsible for the item (mustAnswer);
 // otherwise the provider is skipped and named in failed.
 func (s *Service) match(ctx context.Context, it *model.Item, hints Hints) (primary, secondary *Result, failed map[string]bool, err error) {
+	primary, secondary, failed, err = s.matchAs(ctx, it, hints)
+	if err != nil || primary != nil || len(failed) > 0 {
+		return primary, secondary, failed, err
+	}
+	// "Bronenosets Potyomkin AKA Battleship Potemkin (1925)": a title named both ways that
+	// matched nothing whole is looked up by each of its names. It was looked up whole only.
+	for _, name := range akaNames(it.Title) {
+		alt := *it
+		alt.Title = name
+		if p, sec, f, err := s.matchAs(ctx, &alt, hints); err != nil || p != nil || len(f) > 0 {
+			return p, sec, f, err
+		}
+	}
+	return primary, secondary, failed, nil
+}
+
+// reAKA is the word between two names of one title, "AKA" or "a.k.a.".
+var reAKA = regexp.MustCompile(`(?i)\s+a\.?k\.?a\.?\s+`)
+
+// akaNames are the names a title "X AKA Y" gives, in their order; none for a title with
+// one name.
+func akaNames(title string) []string {
+	var out []string
+	for _, n := range reAKA.Split(title, -1) {
+		if n = strings.TrimSpace(n); n != "" {
+			out = append(out, n)
+		}
+	}
+	if len(out) < 2 {
+		return nil
+	}
+	return out
+}
+
+// matchAs is match for the title as it is called.
+func (s *Service) matchAs(ctx context.Context, it *model.Item, hints Hints) (primary, secondary *Result, failed map[string]bool, err error) {
 	order := make([]Provider, 0, len(s.providers))
 	if hints.Anime {
 		order = append(order, s.anilist)
@@ -1177,6 +1213,15 @@ func (s *Service) matchDatedEpisodes(ctx context.Context, series *model.Item, re
 	for _, e := range dated {
 		hit, ok := byDate[e.Premiered[:10]]
 		if !ok {
+			// A date its file's name gives two ways ("04.05.2024": 4 May, or April 5 as
+			// the US writes it) is the day the guide has (library.AirDateReadings).
+			for _, day := range s.airDateReadings(ctx, e) {
+				if hit, ok = byDate[day]; ok {
+					break
+				}
+			}
+		}
+		if !ok {
 			continue
 		}
 		season := s.seasonByNumber(ctx, series, hit.Season, "")
@@ -1188,6 +1233,21 @@ func (s *Service) matchDatedEpisodes(ctx context.Context, series *model.Item, re
 		placed++
 	}
 	return placed
+}
+
+// airDateReadings are the days the name of a dated episode's file can say, when the one
+// it was given is among them; none otherwise.
+func (s *Service) airDateReadings(ctx context.Context, e model.Item) []string {
+	paths, err := s.store.PathsUnder(ctx, e.ID)
+	if err != nil || len(paths) == 0 {
+		return nil
+	}
+	name := filepath.Base(paths[0].Path)
+	days := library.AirDateReadings(strings.TrimSuffix(name, filepath.Ext(name)))
+	if !slices.Contains(days, e.Premiered[:10]) {
+		return nil
+	}
+	return days
 }
 
 // joinedTitle is the title of a file that holds span+1 episodes starting at hit: the
