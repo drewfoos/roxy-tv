@@ -10,9 +10,10 @@
 #                                          TV does; the first frame after the seek must hold
 #                                          nothing of the old place (heard by a new decoder,
 #                                          as a soundbar that starts afresh at the break)
-#   tools/libmpv-check/run.sh audiotrack   mpv/0004, 0005: the Android sound output against a
+#   tools/libmpv-check/run.sh audiotrack   mpv/0004-0006: the Android sound output against a
 #                                          stand-in AudioTrack (audiotrack-check.c): pauses,
-#                                          seeks, timestamps, the latency below the track
+#                                          seeks, timestamps, the latency below the track, a
+#                                          track that died (... audiotrack dead: that group only)
 #   UPTO=2 tools/libmpv-check/run.sh ...   with the mpv patches up to 0002 only: the checks of
 #                                          a later patch then fail (see a check fail without
 #                                          its fix)
@@ -23,6 +24,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 PATCHES=$HERE/../libmpv-patches/mpv
 B=${LIBMPV_WORK:-$HOME/build/libmpv}/libmpv-android/buildscripts
 WHAT=${1:-all}
+GROUP=${2:-}
 UPTO=${UPTO:-9999}
 if [ ! -d "$B/deps/mpv/.git" ] || [ ! -d "$B/deps/libplacebo/src" ]; then
   echo "no mpv sources in $B/deps: run ../libmpv-build/build.sh once" >&2
@@ -78,11 +80,11 @@ if [ "$WHAT" = all ] || [ "$WHAT" = encoder ]; then
 fi
 
 if [ "$WHAT" = all ] || [ "$WHAT" = audiotrack ]; then
-  echo "== mpv/0004, 0005: ao_audiotrack against a stand-in AudioTrack"
+  echo "== mpv/0004-0006: ao_audiotrack against a stand-in AudioTrack"
   if "${RUN[@]}" gcc -D_GNU_SOURCE -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
       -Wall -Wno-unused-function -Wno-unused-variable -I/w/jni -I/w/mpv/build -I/w/mpv \
       -o /w/audiotrack-check /h/audiotrack-check.c /w/mpv/ta/ta.c /w/mpv/ta/ta_talloc.c /w/mpv/ta/ta_utils.c -lpthread -lm; then
-    "${RUN[@]}" env ASAN_OPTIONS=detect_leaks=0 /w/audiotrack-check || failed=1
+    "${RUN[@]}" env ASAN_OPTIONS=detect_leaks=0 /w/audiotrack-check $GROUP || failed=1
   else
     failed=1
   fi

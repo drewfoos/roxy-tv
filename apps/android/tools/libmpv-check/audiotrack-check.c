@@ -20,7 +20,7 @@
  *
  * Built and run by run.sh beside it, against an mpv source tree with the patches applied.
  * Each check prints PASS or FAIL with what it saw; exit status 0 = all passed. One group:
- * an argument (pause, seek, stamp, below); the output's own messages: CHECK_VERBOSE=1.
+ * an argument (pause, seek, stamp, below, dead); the output's own messages: CHECK_VERBOSE=1.
  */
 
 #include <jni.h>
@@ -118,7 +118,19 @@ static struct track {
     bool was_paused;
     int64_t old_stamp_pos, old_stamp_time;
     int stamps_given;
+    // A dead track: so many writes are answered ERROR_DEAD_OBJECT (and, with pause_on_dead,
+    // the track is paused as the write is answered, as by a pause() that came under it).
+    int dead_writes;
+    bool pause_on_dead;
+    int plays;          // play() called on this track
+    long first_played;  // played[] up to here was heard from the tracks before this one
+    int first_read;     // the output's reads up to here were made for the tracks before
 } T;
+
+// Tracks made and released since the output was opened; what the last released one held
+// (frames written to it and never played: they go with it).
+static int tracks_made, tracks_released;
+static long released_holding;
 
 // ---------------------------------------------------------------------------------------
 // The sound mpv hands the output (buffer.c's part).
@@ -401,9 +413,29 @@ static int track_write(const uint8_t *src, long len)
     return done;
 }
 
+static void track_end(void);
+
 static void track_make(struct fobj *fmt, long size)
 {
+    // Made while another is open: the output makes its track again (a dead one). The old
+    // track's own thread ends, and what was heard is kept: a check hears both tracks' sound.
+    uint32_t *played = NULL;
+    long played_len = 0, played_cap = 0;
+    if (T.made) {
+        played = T.played;
+        played_len = T.played_len;
+        played_cap = T.played_cap;
+        T.played = NULL;
+        track_end();
+    }
     memset(&T, 0, sizeof(T));
+    T.played = played;
+    T.played_len = T.first_played = played_len;
+    T.played_cap = played_cap;
+    pthread_mutex_lock(&model_lock);
+    T.first_read = model.seen;
+    pthread_mutex_unlock(&model_lock);
+    tracks_made++;
     pthread_mutex_init(&T.lock, NULL);
     pthread_cond_init(&T.cond, NULL);
     T.made = true;
@@ -510,6 +542,17 @@ static jint f_CallIntMethod(JNIEnv *env, jobject o, jmethodID m, ...)
         r = T.af_latency_ms + (int)(1000LL * T.cap / T.frame_size / T.rate);
     } else if (!strcmp(f->name, "getBufferSizeInFrames")) {
         r = T.cap / T.frame_size;
+    } else if (!strcmp(f->name, "write") && T.dead_writes > 0) {
+        // The track is not valid any more: nothing of this write is taken (AudioTrack's
+        // documentation: the error is not returned when some data was transferred).
+        pthread_mutex_lock(&T.lock);
+        T.dead_writes--;
+        if (T.pause_on_dead && T.state == PLAY_PLAYING) {
+            T.state = PLAY_PAUSED;
+            T.was_paused = true;
+        }
+        pthread_mutex_unlock(&T.lock);
+        r = -6; // AudioManager.ERROR_DEAD_OBJECT
     } else if (!strcmp(f->name, "write")) {
         struct fobj *buf = va_arg(va, jobject);
         if (!strcmp(f->sig, "(Ljava/nio/ByteBuffer;II)I")) {
@@ -537,6 +580,13 @@ static void f_CallVoidMethod(JNIEnv *env, jobject o, jmethodID m, ...)
             T.stamps_given = 0;
         T.state = PLAY_PLAYING;
         T.last_tick = clock_ns();
+        T.plays++;
+    } else if (!strcmp(f->name, "release")) {
+        // Nothing more of it is played; what it held goes with it.
+        T.state = PLAY_STOPPED;
+        T.interrupt = true;
+        released_holding = T.encoding == 5 ? T.fifo_len / FRAME_BYTES : T.fifo_len / T.frame_size;
+        tracks_released++;
     } else if (!strcmp(f->name, "pause")) {
         if (T.state == PLAY_PLAYING) {
             T.state = PLAY_PAUSED;
@@ -773,6 +823,8 @@ static struct ao *open_ao(bool raw, const char *pause, const char *delay)
 {
     memset(&model, 0, sizeof(model));
     model.raw = raw;
+    tracks_made = tracks_released = 0;
+    released_holding = 0;
     struct ao *ao = talloc_zero(NULL, struct ao);
     ao->driver = &audio_out_audiotrack;
     ao->log = NULL;
@@ -1034,6 +1086,127 @@ static void check_below(const char *way, int af_latency_ms, int stamp_ms, double
            "counted below the track %.1f ms (%.1f to %.1f over %d reads), want %.0f", mean, lo, hi, n, want_ms);
 }
 
+// What was heard across a track made again: in order from the stretch's first frame, and
+// where the new track began, a jump forward of what the old track held when it was
+// released (*lost frames; that goes with it, and nothing else may: what the output had read
+// and not written belongs to the new track).
+static bool heard_across_a_recreate(char *say, size_t say_len, long *lost)
+{
+    long jumps = 0, again = 0, back = 0;
+    *lost = -1;
+    if (T.first_played > 0 && T.first_played < T.played_len)
+        *lost = (long)T.played[T.first_played] - (long)T.played[T.first_played - 1] - 1;
+    for (long i = 1; i < T.played_len; i++) {
+        uint32_t prev = T.played[i - 1], n = T.played[i];
+        if (n == prev) {
+            again++;
+        } else if (n < prev) {
+            back++;
+        } else if (n != prev + 1 && i != T.first_played) {
+            jumps++;
+            if (jumps <= 3)
+                printf("    jumped from %u to %u\n", prev, n);
+        }
+    }
+    bool from_start = T.played_len > 0 && T.played[0] == 0;
+    snprintf(say, say_len, "%ld played (%ld by the new track); %ld frames lost where it began, %ld other jumps, "
+             "%ld twice, %ld backwards, %d bytes not where a frame begins%s",
+             T.played_len, T.played_len - T.first_played, *lost, jumps, again, back, T.misframed,
+             from_start ? "" : ", not from the start");
+    return from_start && !jumps && !again && !back && !T.misframed;
+}
+
+// A dead track (write() answers ERROR_DEAD_OBJECT: the audio server restarted, or the
+// output the track was on went away, as when the soundbar is switched off and on while a
+// film plays). The output makes the track again; a new track does not play until play()
+// is called, and nothing else calls it (the core believes the output plays on, and the
+// output's thread writes only to a track that plays), so the sound stayed off until a
+// pause or a seek. It must go on by itself, from where the old track left off, and what
+// the output counts as queued must be what the new track holds (the old one's count
+// carried on: the picture was timed by sound that was gone).
+static void check_dead(bool raw)
+{
+    char name[200];
+    snprintf(name, sizeof(name), "a dead track, %s: made again and started, the sound goes on with no pause "
+             "and no seek, counted right", raw ? "AC-3 frames" : "PCM");
+    struct ao *ao = open_ao(raw, "keep", NULL);
+    if (!ao) {
+        result(name, false, "no such output");
+        return;
+    }
+    wait_ms(400);
+    pthread_mutex_lock(&T.lock);
+    T.dead_writes = 1;
+    pthread_mutex_unlock(&T.lock);
+    wait_ms(700);
+    pthread_mutex_lock(&T.lock);
+    long heard_new = T.played_len - T.first_played;
+    int plays = T.plays, state = T.state, first_read = T.first_read;
+    pthread_mutex_unlock(&T.lock);
+    char say[300];
+    long lost;
+    bool in_order = heard_across_a_recreate(say, sizeof(say), &lost);
+    double off = 0;
+    int reads = 0;
+    pthread_mutex_lock(&model_lock);
+    for (int i = first_read; !raw && i < model.seen; i++, reads++)
+        off = MPMAX(off, fabs(model.base_seen[i] - model.queued_seen[i]));
+    pthread_mutex_unlock(&model_lock);
+    int made = tracks_made, released = tracks_released;
+    long holding = released_holding;
+    close_ao(ao);
+    // In the 700 ms after it died: 0.3 s of PCM, or ten AC-3 frames (320 ms).
+    long want = raw ? 10 : 48000 * 3 / 10;
+    result(name, made == 2 && released == 1 && plays >= 1 && state == PLAY_PLAYING && heard_new >= want &&
+                 in_order && lost == holding && off < 0.005,
+           "tracks made %d, released %d; the new one: play() %d times, state %d (3 = playing); %s; "
+           "the old one held %ld when released; queue miscounted by %.1f ms at most over %d reads",
+           made, released, plays, state, say, holding, off * 1000, reads);
+}
+
+// A track that dies as the player pauses (the pause() came under the write that found it
+// dead) is made again and not started: the player is paused. It plays at the resume.
+static void check_dead_paused(bool raw)
+{
+    char name[200];
+    snprintf(name, sizeof(name), "a dead track, %s, found as the player pauses: made again, silent while "
+             "paused, plays at the resume", raw ? "AC-3 frames" : "PCM");
+    struct ao *ao = open_ao(raw, "keep", NULL);
+    if (!ao) {
+        result(name, false, "no such output");
+        return;
+    }
+    wait_ms(400);
+    pthread_mutex_lock(&T.lock);
+    T.dead_writes = 1;
+    T.pause_on_dead = true;
+    pthread_mutex_unlock(&T.lock);
+    for (int i = 0; i < 200 && tracks_made < 2; i++)
+        wait_ms(5);
+    // buffer.c's side of that pause (it paused the output with set_pause).
+    pthread_mutex_lock(&model_lock);
+    model.paused = true;
+    bc_streaming = false;
+    bc_hw_paused = true;
+    pthread_mutex_unlock(&model_lock);
+    wait_ms(300);
+    pthread_mutex_lock(&T.lock);
+    long heard_paused = T.played_len - T.first_played;
+    int plays_paused = T.plays;
+    pthread_mutex_unlock(&T.lock);
+    bc_pause(ao, false);
+    wait_ms(600);
+    pthread_mutex_lock(&T.lock);
+    long heard_resumed = T.played_len - T.first_played;
+    pthread_mutex_unlock(&T.lock);
+    int made = tracks_made;
+    close_ao(ao);
+    long want = raw ? 10 : 48000 * 3 / 10;
+    result(name, made == 2 && plays_paused == 0 && heard_paused == 0 && heard_resumed >= want,
+           "tracks made %d; while paused: play() %d times, %ld frames heard; after the resume %ld heard",
+           made, plays_paused, heard_paused, heard_resumed);
+}
+
 int main(int argc, char **argv)
 {
     verbose = getenv("CHECK_VERBOSE") != NULL;
@@ -1058,6 +1231,12 @@ int main(int argc, char **argv)
         check_below("latency", 1500, 0, 0);     // out of range: not counted
         check_below("timestamp", 80, 120, 120);  // timestamps say more than getLatency
         check_below("timestamp", 80, 0, 80);     // no timestamps: getLatency's
+    }
+    if (!*only || !strcmp(only, "dead")) {
+        check_dead(false);
+        check_dead(true);
+        check_dead_paused(false);
+        check_dead_paused(true);
     }
     printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;
