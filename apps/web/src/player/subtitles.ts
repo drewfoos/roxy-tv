@@ -157,8 +157,10 @@ export function createSubtitleRenderer(video: HTMLVideoElement, onFontsFailed?: 
       }
       if (my !== gen) return
       // libass reads ASS only: SubRip and WebVTT are written as ASS first (see plainSubs).
+      // The picture as shown (a DVD's 720 x 480 is 4:3), which is the renderer's canvas.
       const video = (source.streams ?? []).find((s) => s.type === 'video')
-      const script = styled ? text : plainToAss(text, video ? { width: video.width ?? 0, height: video.height ?? 0 } : null)
+      const shown = video ? { width: video.displayWidth ?? video.width ?? 0, height: video.displayHeight ?? video.height ?? 0 } : null
+      const script = styled ? text : plainToAss(text, shown)
       const extra = !styled && wantsFallbackFont(script) ? await fallbackFont() : null
       if (my !== gen) return
       const handing = extra && !fallbackHanded ? [extra.bytes] : []

@@ -89,6 +89,15 @@ describe('the subtitle renderer', () => {
     expect(made[0].fonts).toEqual([])
   })
 
+  // A DVD's 720 x 480 is shown 4:3 (pixels not square: 31 files): the script took the
+  // stored shape, and the text came out a stretched eighth wider than it is tall.
+  it('takes the picture as it is shown, not as it is stored', async () => {
+    api.source.mockResolvedValue({ ...film, streams: [{ index: 0, type: 'video', codec: 'mpeg2video', width: 720, height: 480, displayWidth: 640, displayHeight: 480 }, ...film.streams.slice(1)] })
+    api.subtitleText.mockResolvedValue(SRT)
+    await createSubtitleRenderer(document.createElement('video')).setTrack('src', track(3))
+    expect(made[0].subContent).toContain('PlayResX: 1440\nPlayResY: 1080\n')
+  })
+
   it('is handed an ASS track as it is, with the file fonts', async () => {
     api.subtitleText.mockResolvedValue(ASS)
     const failed = vi.fn()
