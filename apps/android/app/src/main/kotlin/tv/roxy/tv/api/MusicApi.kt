@@ -430,6 +430,9 @@ data class MusicTrack(
     val lyrics: String? = null,
     val gainTrack: Double? = null,
     val gainAlbum: Double? = null,
+    /** The peak (dBFS) the file is tagged with beside each gain; null when it tags none. */
+    val gainTrackPeak: Double? = null,
+    val gainAlbumPeak: Double? = null,
     /** Measured by the server: loudness in LUFS and true peak in dBTP, of the song and of its album measured as one. */
     val loudness: Double? = null,
     val peak: Double? = null,

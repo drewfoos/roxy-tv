@@ -28,7 +28,11 @@ class LevellingTest {
     private fun song(
         id: String = "t", loudness: Double? = null, peak: Double? = null, albumLoudness: Double? = null, albumPeak: Double? = null,
         gainTrack: Double? = null, gainAlbum: Double? = null, albumId: String? = null,
-    ) = MusicTrack(id = id, loudness = loudness, peak = peak, albumLoudness = albumLoudness, albumPeak = albumPeak, gainTrack = gainTrack, gainAlbum = gainAlbum, albumId = albumId)
+        gainTrackPeak: Double? = null, gainAlbumPeak: Double? = null,
+    ) = MusicTrack(
+        id = id, loudness = loudness, peak = peak, albumLoudness = albumLoudness, albumPeak = albumPeak, gainTrack = gainTrack, gainAlbum = gainAlbum, albumId = albumId,
+        gainTrackPeak = gainTrackPeak, gainAlbumPeak = gainAlbumPeak,
+    )
 
     @Test fun bringsASongToTheCommonLoudness() {
         assertEquals("a loud master comes down 3 dB", TARGET_LUFS + 8, levelGain(song(loudness = -8.0), false), 0.0)
@@ -69,6 +73,18 @@ class LevellingTest {
         assertEquals("-18 - (-10) = -8 LUFS", -3.0, levelGain(song(gainTrack = -10.0), false), 0.0)
         assertEquals(-1.0, levelGain(song(gainTrack = -10.0, gainAlbum = -8.0), true), 0.0)
         assertEquals("the measurement wins", 0.0, levelGain(song(gainTrack = -10.0, loudness = -11.0), false), 0.0)
+    }
+
+    @Test fun isNotTurnedUpPastItsTagsPeakWhenLevelledFromItsTagAlone() {
+        // +5 dB of tag gain is 12 dB up to Normal: a loud master turned up 9 dB, clipping.
+        assertEquals("no peak tagged: not turned up at all", 0.0, levelGain(song(gainTrack = 5.0), false), 0.0)
+        assertEquals(0.0, levelGain(song(gainTrack = 5.0), false, QUIET_LUFS), 0.0)
+        assertEquals("its tag's peak leaves 4 dB", 4.0, levelGain(song(gainTrack = 5.0, gainTrackPeak = -4.0), false), 0.0)
+        assertEquals("a cut is no matter of peaks", -5.0, levelGain(song(gainTrack = -12.0, gainTrackPeak = -4.0), false), 0.0)
+        assertEquals("among its album: the album's tag and peak", 2.0,
+            levelGain(song(gainTrack = 5.0, gainTrackPeak = -6.0, gainAlbum = 3.0, gainAlbumPeak = -2.0), true), 0.0)
+        assertEquals(0.0, levelGain(song(gainTrack = 5.0, gainTrackPeak = -6.0, gainAlbum = 3.0), true), 0.0)
+        assertEquals("measured, the measurement decides", 2.0, levelGain(song(gainTrack = 5.0, loudness = -20.0, peak = -2.0), false), 0.0)
     }
 
     @Test fun aSongIsAmongItsAlbumWhenAnotherSongOfThatAlbumIsBesideItInTheQueue() {

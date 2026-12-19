@@ -100,6 +100,12 @@ type MusicTrack struct {
 	// ReplayGain as the file is tagged, in dB (nil when it has none).
 	GainTrack *float64 `json:"gainTrack,omitempty"`
 	GainAlbum *float64 `json:"gainAlbum,omitempty"`
+	// The peak the file is tagged with beside each gain, in dBFS (20 log10 of ReplayGain's
+	// linear peak; nil when it tags none). A song levelled by its tag gain alone (not yet
+	// measured) is turned up no further than its peak allows, and not at all without one:
+	// a tag gain with nothing to hold it turned loud masters up 9 dB, clipping.
+	GainTrackPeak *float64 `json:"gainTrackPeak,omitempty"`
+	GainAlbumPeak *float64 `json:"gainAlbumPeak,omitempty"`
 	// Loudness measured by the server: the song's integrated loudness (LUFS) and true
 	// peak (dBTP), and its album's, measured over all the album's songs as one. Nil until
 	// measured (an album's: until every song of it is).
