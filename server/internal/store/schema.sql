@@ -210,7 +210,7 @@ CREATE TABLE media_sources (
     is_primary    INTEGER NOT NULL DEFAULT 1,
     probed_at     TEXT,
     probe_json    TEXT
-, sidecar_next_index INTEGER NOT NULL DEFAULT 0, probe_version INTEGER NOT NULL DEFAULT 0, probe_version_at TEXT);
+, sidecar_next_index INTEGER NOT NULL DEFAULT 0, probe_version INTEGER NOT NULL DEFAULT 0, probe_version_at TEXT, incomplete INTEGER NOT NULL DEFAULT 0, playable_ms INTEGER);
 CREATE INDEX media_sources_item ON media_sources(item_id);
 
 -- media_streams
@@ -242,7 +242,7 @@ CREATE TABLE media_streams (
     is_hearing_impaired INTEGER NOT NULL DEFAULT 0,
     is_external         INTEGER NOT NULL DEFAULT 0,
     external_path       TEXT,
-    is_text_format      INTEGER NOT NULL DEFAULT 0, detected_language TEXT, external_size INTEGER, external_mtime TEXT, external_index INTEGER, display_width INTEGER, display_height INTEGER, dv_only INTEGER NOT NULL DEFAULT 0, field_order TEXT,
+    is_text_format      INTEGER NOT NULL DEFAULT 0, detected_language TEXT, external_size INTEGER, external_mtime TEXT, external_index INTEGER, display_width INTEGER, display_height INTEGER, dv_only INTEGER NOT NULL DEFAULT 0, field_order TEXT, display_fps REAL, variable_rate INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (source_id, stream_index)
 );
 
@@ -481,7 +481,7 @@ CREATE TABLE music_tracks (
     missing_since TEXT,
     added_at      TEXT NOT NULL,
     updated_at    TEXT NOT NULL
-, loudness REAL, true_peak REAL, loudness_mtime INTEGER NOT NULL DEFAULT 0, loudness_tries INTEGER NOT NULL DEFAULT 0, loudness_blocks BLOB, lyrics_online TEXT NOT NULL DEFAULT '', lyrics_online_at INTEGER NOT NULL DEFAULT 0, measured_ms INTEGER);
+, loudness REAL, true_peak REAL, loudness_mtime INTEGER NOT NULL DEFAULT 0, loudness_tries INTEGER NOT NULL DEFAULT 0, loudness_blocks BLOB, lyrics_online TEXT NOT NULL DEFAULT '', lyrics_online_at INTEGER NOT NULL DEFAULT 0, measured_ms INTEGER, ctime INTEGER NOT NULL DEFAULT 0, mb_release_group TEXT NOT NULL DEFAULT '');
 CREATE INDEX music_tracks_added    ON music_tracks(added_at DESC);
 CREATE INDEX music_tracks_album    ON music_tracks(album_id);
 CREATE INDEX music_tracks_artist   ON music_tracks(artist_id);
