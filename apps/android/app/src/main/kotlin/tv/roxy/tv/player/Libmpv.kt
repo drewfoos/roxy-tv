@@ -11,8 +11,8 @@ internal object Libmpv {
     /**
      * FFmpeg's `alimiter` filter, with `aresample` to give it the samples it takes, is in
      * the library: mpv's `lavfi=[alimiter=...]` can be used (see [Sound.foldFilter]). The
-     * library is built with FFmpeg's filters turned off; without them that chain would not
-     * open and the track would have no sound.
+     * library is built with FFmpeg's filters turned off but these two (recipe.patch, since
+     * p11); without them that chain would not open and the track would have no sound.
      */
-    const val HAS_LIMITER = false
+    const val HAS_LIMITER = true
 }
