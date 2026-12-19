@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chooseStream, classHeight, fallbackStep, isMatroska, MAX_REOPENS, offeredQualities, playedQuality, prefersMp4, QUALITY_KBPS, QUALITY_STEPS, RECOVERED_AFTER_SEC, ReopenBudget, reopenAt, resolutionLabel, smallerSteps, startQuality, StreamClock, streamEnded, type Mode } from './stream'
+import { chooseStream, classHeight, fallbackStep, isMatroska, MAX_REOPENS, offeredQualities, playedQuality, prefersMp4, QUALITY_KBPS, QUALITY_STEPS, RECOVERED_AFTER_SEC, ReopenBudget, reopenAt, resolutionLabel, resumeFrom, smallerSteps, startQuality, StreamClock, streamEnded, type Mode } from './stream'
 
 const aac = { index: 1, codec: 'aac' }
 const ac3 = { index: 1, codec: 'AC3' }
@@ -325,5 +325,17 @@ describe('a file this browser cannot play', () => {
     expect(offeredQualities(false, 480)).toEqual([480])
     expect(offeredQualities(true, 2160)).toEqual(['original', 1440, 1080, 720, 480])
     expect(offeredQualities(true, 1080)).toEqual(['original', 720, 480])
+  })
+})
+
+describe('resumeFrom', () => {
+  it('resumes a saved position, but from the start in the first 5 s, the last 15 s or past the end', () => {
+    expect(resumeFrom(600, 1400)).toBe(600)
+    expect(resumeFrom(5, 1400)).toBe(0)
+    expect(resumeFrom(1385, 1400)).toBe(0)
+    expect(resumeFrom(1384.9, 1400)).toBe(1384.9)
+    expect(resumeFrom(2000, 1400)).toBe(0) // a file replaced by a shorter one
+    expect(resumeFrom(600, 0)).toBe(600) // no length known: as saved
+    expect(resumeFrom(Number.NaN, 1400)).toBe(0)
   })
 })
