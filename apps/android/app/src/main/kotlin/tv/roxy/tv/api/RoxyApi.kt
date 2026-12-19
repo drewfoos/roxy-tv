@@ -1398,9 +1398,12 @@ data class Item(
         val streams: List<MediaStream> = emptyList(),
         val attachments: List<Attachment> = emptyList(),
         val segments: List<MediaSegment> = emptyList(),
+        /** See [MediaSource.incomplete], [MediaSource.playableMs]. */
+        val incomplete: Boolean = false,
+        val playableMs: Long? = null,
     ) {
         /** The same file as `/v1/sources/{id}` answers it: the server fills both from one read. */
-        fun asMediaSource() = MediaSource(id, container, size, durationMs, streams, attachments, segments)
+        fun asMediaSource() = MediaSource(id, container, size, durationMs, streams, attachments, segments, incomplete, playableMs)
     }
 
     val isPlayable: Boolean get() = hasMedia && availability != "missing" && availability != "unaired"
@@ -1467,6 +1470,10 @@ data class MediaSource(
     val streams: List<MediaStream> = emptyList(),
     val attachments: List<Attachment> = emptyList(),
     val segments: List<MediaSegment> = emptyList(),
+    /** The file ends before its own header says (a cut or unfinished copy): it plays [playableMs], not [durationMs]. */
+    val incomplete: Boolean = false,
+    /** With [incomplete]: how far the file plays. */
+    val playableMs: Long? = null,
 )
 
 /** A skippable range: intro | outro | recap | preview. */

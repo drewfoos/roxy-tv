@@ -157,8 +157,21 @@ class PlayerSession(
         /**
          * Running out of stream at [pos] is a dropped connection, not the end: a stream (not
          * a file on disk) well before the end. With no length known it counts as the end.
+         * [bytes]: how far the stream was read and its length (mpv's `stream-pos`, `stream-end`;
+         * null when not known): a stream read to its last bytes has ended, wherever its clock
+         * stands. A file cut short (an interrupted copy, a release cut, a drive error) ends
+         * before the length its header says; taken for a dropped connection, it was reopened
+         * twelve times over two minutes, each open ending at once at the same byte, then said
+         * "keeps failing", and never counted as watched. Kodi decides the end by bytes too.
          */
-        fun droppedStream(pos: Double, dur: Double?, fromDisk: Boolean): Boolean = !fromDisk && dur != null && pos < dur - END_MARGIN_S
+        fun droppedStream(pos: Double, dur: Double?, fromDisk: Boolean, bytes: Pair<Long, Long>? = null): Boolean =
+            !fromDisk && dur != null && pos < dur - END_MARGIN_S && !readToTheEnd(bytes)
+
+        /** Bytes short of a stream's length within which it is read to its end (a demuxer stops a few kilobytes short of a cut file's last byte). */
+        const val END_BYTES = 64 * 1024L
+
+        /** The stream was read to its last bytes (see [droppedStream]). */
+        fun readToTheEnd(bytes: Pair<Long, Long>?): Boolean = bytes != null && bytes.second > 0 && bytes.first >= bytes.second - END_BYTES
 
         /**
          * Still where the file ended (nothing seeked back since): the same margin the end was
@@ -210,6 +223,10 @@ class PlayerSession(
     private var itemPicture: KnownPicture? = null
     /** The picture is decoded in software (see needsSoftwareDecoding): every load of the file is. */
     private var itemSoftware = false
+    /** The server says the file ends before its header does: where it really ends, in seconds. */
+    private var playableSec: Double? = null
+    /** Where a file cut short ended (read to its last byte before its header's length): its end from then on. */
+    private var cutEnd: Double? = null
 
     /** mpv gave that second surface up: the page takes it away (until another file plays). */
     var subtitleSurfaceRefused by mutableStateOf(false); private set
@@ -760,6 +777,8 @@ class PlayerSession(
         sourceHeight = 0
         itemPicture = null
         itemSoftware = false
+        playableSec = null
+        cutEnd = null
         sourceDurationSec = null
         reloadTarget = null
         transcoding = false
@@ -891,6 +910,7 @@ class PlayerSession(
         val video = src?.streams?.firstOrNull { it.type == "video" }
         itemSoftware = needsSoftwareDecoding(video)
         if (itemSoftware) Timber.i("video %s %s: decoded in software (no hardware decoder can be named for it)", video?.codec, video?.profile)
+        playableSec = src?.takeIf { it.incomplete }?.playableMs?.let { it / 1000.0 }
     }
 
     /**
@@ -1021,10 +1041,13 @@ class PlayerSession(
     /** The item's own length, when the source lookup failed and the stream gives none (a transcode). */
     private fun itemDurationSec(): Double? = itemId?.let { app.items[it] }?.let { it.primarySource?.durationMs ?: it.runtimeMs }?.let { it / 1000.0 }
 
-    private fun stillAtEnd(): Boolean = stillAtEnd(player.timePosSeconds(), knownDuration())
+    /** Where the file ends: where a cut file was read to its end, else where the server says it plays to, else its length. */
+    private fun endOfFile(): Double? = cutEnd ?: playableSec ?: knownDuration()
+
+    private fun stillAtEnd(): Boolean = stillAtEnd(player.timePosSeconds(), endOfFile())
 
     private fun atEnd(): Boolean {
-        val d = knownDuration() ?: return false
+        val d = endOfFile() ?: return false
         val p = player.timePosSeconds() ?: return false
         return p >= d - 2.0
     }
@@ -1037,13 +1060,22 @@ class PlayerSession(
     private fun handleEof() {
         val pos = player.timePosSeconds() ?: ui.positionSec
         val dur = knownDuration()
-        if (droppedStream(pos, dur, fromDisk)) {
-            Timber.w("stream ended at %.1f of %.1f s: reconnecting", pos, dur)
+        val bytes = player.streamBytes()
+        if (droppedStream(pos, playableSec ?: dur, fromDisk, bytes)) {
+            Timber.w("stream ended at %.1f of %.1f s (bytes %s): reconnecting", pos, dur, bytes)
             reconnect(pos)
             return
         }
+        // Ended well before the length its header says, read to its last byte: a file cut
+        // short. That is its end (and the end the next-episode wait looks for), and it counts
+        // as watched: there is no more of it to watch.
+        val cut = dur != null && pos < dur - END_MARGIN_S
+        if (cut) { cutEnd = pos; Timber.w("the file ends at %.1f s, before the %.1f s its header says (bytes %s): taken as its end", pos, dur, bytes) }
         Timber.i("reached the end")
-        if (life.fileEnded()) reportProgress("end")
+        if (life.fileEnded()) {
+            reportProgress("end")
+            if (cut) itemId?.let { markWatched(it) }
+        }
         atFileEnd()
     }
 
