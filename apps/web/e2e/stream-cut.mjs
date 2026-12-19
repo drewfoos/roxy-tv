@@ -4,10 +4,13 @@
 // it watched and stopped). Playwright's own Chromium has no H.264/AAC: Chrome is needed.
 //
 // Env: BASE (the server), ROXY_USER / ROXY_PASS (an admin), CUT_CMD (a shell command that
-// kills the running remux's ffmpeg), CHROME (optional: Chrome's path). The server must
-// serve one film with audio the browser cannot play (AC3). Chrome's own network
-// emulation slows the page to a home network's pace (8 Mbit/s): over loopback a remux
-// arrives whole in seconds, and cutting it then would prove nothing.
+// kills the running remux's ffmpeg), CHROME (optional: Chrome's path), MP4 (optional: 1 =
+// the page is told it runs in Firefox, so the player asks for fragmented MP4, Firefox's
+// and Safari's way, where Chrome itself is sent Matroska). The server must serve one film,
+// Matroska with audio the browser cannot play (AC3). Chrome's own network emulation slows
+// the page to a home network's pace (8 Mbit/s): over loopback a remux arrives whole in
+// seconds, and cutting it then would prove nothing. Each run starts the film unwatched
+// from its start, so the two ways can run one after the other against one server.
 import { execSync } from 'node:child_process'
 import { chromium } from 'playwright-core'
 
@@ -37,18 +40,27 @@ for (let i = 0; i < 120 && !item; i++) {
   if (!item) await new Promise((r) => setTimeout(r, 1000))
 }
 if (!item) fail('no film in the library')
+// From the start, unwatched (a run before this one left a position, or marked it watched).
+await api('/v1/me/played/' + item.id, { method: 'DELETE' }, tok)
+const mp4 = process.env.MP4 === '1'
+// Firefox as Playwright's sends it: the player asks for MP4 (prefersMp4).
+const FIREFOX = 'Mozilla/5.0 (X11; Linux x86_64; rv:157.0) Gecko/20100101 Firefox/157.0'
+console.log(`streams asked for as ${mp4 ? 'fragmented MP4 (the page is told it is Firefox)' : 'Matroska (Chrome as it is)'}`)
 
 const browser = await chromium.launch({ channel: process.env.CHROME ? undefined : 'chrome', executablePath: process.env.CHROME, args: ['--autoplay-policy=no-user-gesture-required'] })
 try {
-  const page = await browser.newPage()
+  const page = await (await browser.newContext(mp4 ? { userAgent: FIREFOX } : {})).newPage()
   const cdp = await page.context().newCDPSession(page)
   await cdp.send('Network.enable')
   await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 10, downloadThroughput: 1_000_000, uploadThroughput: 1_000_000 })
   const remux = []
+  // Every stream the player asked for (remuxes and conversions), as path + query.
+  const streams = []
   // The page's warnings and errors, printed when a check fails (CI cannot be watched).
   const pageLog = []
   page.on('console', (m) => { if (m.type() === 'warning' || m.type() === 'error') pageLog.push(`${m.type()}: ${m.text().slice(0, 200)}`) })
   page.on('request', (r) => {
+    if (/\/(remux|transcode)\?/.test(r.url())) streams.push(r.url().replace(base, '').replace(/[?&]mt=[^&]*/, ''))
     // One entry per stream: Chrome sometimes asks for the same stream twice, which counted
     // as a reopening, and the next cut found no new stream running.
     if (!r.url().includes('/remux') || r.url().includes('/remux/start')) return // the keyframe question is not a stream
@@ -66,6 +78,9 @@ try {
   })
   for (let i = 0; i < 120 && !remux.length; i++) await page.waitForTimeout(250)
   if (!remux.length) fail('the player never asked for a remux (is the film\'s audio AC3?)')
+  // The way asked for: Chrome is sent Matroska (it once took "HeadlessChrome" for Safari
+  // and was sent MP4), Firefox fragmented MP4.
+  if (streams.some((u) => u.includes('container=mp4') !== mp4)) fail(`streams asked for in the wrong container: ${streams.join(' ')}`)
   await page.waitForTimeout(3000)
   execSync(process.env.CUT_CMD ?? fail('CUT_CMD is not set'), { stdio: 'inherit' })
   const cut = await state()
@@ -113,6 +128,7 @@ try {
   })
   // A seek past what is buffered opens a new stream (cut, like all from now on).
   const streamsBefore = remux.length
+  const askedBefore = streams.length
   for (let i = 0; i < 6; i++) {
     await page.keyboard.press('ArrowRight')
     await page.waitForTimeout(100)
@@ -128,6 +144,11 @@ try {
   }
   const watched = (await api('/v1/items/' + item.id, {}, tok)).userData
   const cutStreams = remux.length - streamsBefore
+  // A cut stream taken for the browser failing on the picture goes on as a conversion,
+  // which this test does not cut: it plays to the end and the film is marked watched.
+  // (Fragmented MP4 cut in the middle of a fragment fails as a decode error in Chrome.)
+  const converted = streams.slice(askedBefore).filter((u) => u.includes('/transcode'))
+  if (converted.length) fail(`a cut stream was taken for the picture failing: the player went on as a conversion (${converted[0]}); error shown=${shown > 0}, marked watched=${watched?.played}`)
   console.log(`cut streams: ${cutStreams}, error shown=${shown > 0}, marked watched=${watched?.played}, position ${watched?.positionMs} ms`)
   if (!shown) {
     const v = await page.evaluate(() => { const e = document.querySelector('video'); return e && { t: e.currentTime, paused: e.paused, ended: e.ended, readyState: e.readyState, networkState: e.networkState, error: e.error?.code ?? null, src: e.currentSrc.replace(/[?&]mt=[^&]*/, '') } })

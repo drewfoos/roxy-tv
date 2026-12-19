@@ -236,6 +236,19 @@ jobs:
           ROXY_USER: roxy
           ROXY_PASS: e2e-password-123
           CUT_CMD: pkill -x ffmpeg
+      # The same cuts on the way Firefox and Safari are sent streams (fragmented MP4): the
+      # page is told it is Firefox. A stream cut in the middle of a fragment fails there as a
+      # decode error, which was once taken for the browser failing on the picture.
+      - run: |
+          set -o pipefail
+          npm run e2e 2>&1 | tee "$RUNNER_TEMP/e2e-mp4.log"
+        working-directory: apps/web
+        env:
+          BASE: http://127.0.0.1:18097
+          ROXY_USER: roxy
+          ROXY_PASS: e2e-password-123
+          CUT_CMD: pkill -x ffmpeg
+          MP4: '1'
       # Horizontal card rows in the same Chrome: arrows page by whole cards, mouse drag
       # edge cases, keyboard focus, resize (apps/web/e2e/rows.mjs; Discover's rows are
       # served by the test, so no TMDB key is needed).
@@ -250,6 +263,7 @@ jobs:
       - if: failure()
         run: |
           grep -vE "^\s+at " "$RUNNER_TEMP/e2e.log" | tail -15 | sed 's/^/::error::/'
+          grep -vE "^\s+at " "$RUNNER_TEMP/e2e-mp4.log" 2>/dev/null | tail -15 | sed 's/^/::error::mp4: /'
           grep -E "^FAIL|Error" "$RUNNER_TEMP/rows.log" 2>/dev/null | head -20 | sed 's/^/::error::rows: /'
           grep -E "remux|level=ERROR" "$RUNNER_TEMP/server.log" | tail -10 | sed 's/^/::error::server: /'
 
