@@ -276,11 +276,22 @@ object AudioPassthrough {
         if (setting == "off") Found(soundbar = false, carrier = false, formats = emptyList(), about = "Soundbar Passthrough is off: everything is decoded here")
         else look(context)
 
-    /** The setting's "Auto" choice, with what it comes to on this device. */
-    fun autoLabel(found: Found): String = when {
+    /**
+     * The setting's "Auto" choice, with what it comes to on this device. [failed]: the
+     * codecs (mpv's names) whose passthrough failed on this output and are decoded instead
+     * (PassthroughMemory): named as such, so the setting does not say "Dolby Digital" for a
+     * soundbar that gets it as stereo.
+     */
+    fun autoLabel(found: Found, failed: Set<String> = emptySet()): String = when {
         !found.soundbar -> "Auto (no soundbar found)"
         found.formats.isEmpty() && !found.carrier -> "Auto (not possible on this device)"
         found.formats.isEmpty() -> "Auto (nothing the soundbar takes)"
-        else -> "Auto (" + found.formats.joinToString(", ") { it.label } + (if (found.encodeSurround) "; other surround as Dolby Digital" else "") + ")"
+        else -> {
+            val works = found.formats.filter { it.mpv !in failed }
+            val not = found.formats.filter { it.mpv in failed }
+            val sent = works.joinToString(", ") { it.label } + (if (found.copy(formats = works).encodeSurround) "; other surround as Dolby Digital" else "")
+            val decoded = if (not.isEmpty()) "" else not.joinToString(", ") { it.label } + " decoded here: " + (if (not.size == 1) "it" else "they") + " did not play"
+            "Auto (" + listOf(sent, decoded).filter { it.isNotEmpty() }.joinToString("; ") + ")"
+        }
     }
 }

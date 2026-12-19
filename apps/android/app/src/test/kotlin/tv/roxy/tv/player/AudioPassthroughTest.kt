@@ -146,4 +146,16 @@ class AudioPassthroughTest {
         assertEquals("Auto (Dolby Digital, DTS; other surround as Dolby Digital)", AudioPassthrough.autoLabel(Found(soundbar = true, carrier = true, formats = both)))
         assertEquals("Auto (Dolby Digital, DTS)", AudioPassthrough.autoLabel(Found(soundbar = true, carrier = true, formats = both, pcmChannels = 6)))
     }
+
+    // Kodi audit K5: a codec whose passthrough failed is decoded, and the setting still said
+    // "Auto (Dolby Digital, DTS)" (only the stats overlay told). It names it now, and the
+    // encoding to Dolby Digital goes with a failed Dolby Digital.
+    @Test fun theSettingSaysWhatIsDecodedAfterAFailure() {
+        val both = AudioPassthrough.candidates
+        val bar = Found(soundbar = true, carrier = false, formats = both)
+        assertEquals("Auto (DTS; Dolby Digital decoded here: it did not play)", AudioPassthrough.autoLabel(bar, setOf("ac3")))
+        assertEquals("Auto (Dolby Digital; other surround as Dolby Digital; DTS decoded here: it did not play)", AudioPassthrough.autoLabel(bar, setOf("dts")))
+        assertEquals("Auto (Dolby Digital, DTS decoded here: they did not play)", AudioPassthrough.autoLabel(bar, setOf("ac3", "dts")))
+        assertEquals("nothing failed", "Auto (Dolby Digital, DTS; other surround as Dolby Digital)", AudioPassthrough.autoLabel(bar, emptySet()))
+    }
 }

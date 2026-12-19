@@ -236,4 +236,30 @@ class MpvWiringTest {
         assertTrue("from the rule", "Sound.videoSyncFor(soundWay, smooth = true)" in follow)
         assertTrue("leaving native HDR", "followVideoSync()" in body("private fun leaveNativeHdr()"))
     }
+
+    // Kodi audit K5: what the sound output has open is looked at once a file is open, when
+    // the way changes to a stream, and at once when mpv says it gave the format up; one
+    // reload of the output, then the file is decoded (and only this file: nothing is
+    // remembered), and a new file starts its own count.
+    @Test fun aRefusedPassthroughIsSeenAndTriedOnceMore() {
+        assertTrue("once open", "if (soundWay != SoundWay.Decoded) scheduleOutputCheck()" in body("private fun onFileLoaded()"))
+        assertTrue("a new way that sends a stream", "if (way != SoundWay.Decoded) scheduleOutputCheck()" in body("private fun setSound("))
+        assertTrue("mpv's own line", "if (line.contains(OutputCheck.REFUSED_LINE)) post { scheduleOutputCheck(200) }" in body("override fun logMessage("))
+        val check = body("private fun checkOutput()")
+        assertTrue("what the output has open", "val format = str(\"audio-out-params/format\")" in check && "outputCheck.look(soundWay, format)" in check)
+        assertTrue("one reload", "cmd(\"ao-reload\")" in check)
+        assertTrue("then decoded for this file", "refusedHere = refusedHere + codec" in check && "setSound(soundTrack, " in check)
+        assertTrue("nothing remembered", "passthroughMemory" !in check)
+        assertTrue("what was refused counts in the way", "output.copy(passthrough = spdif - refusedHere)" in src)
+        val load = body("private fun loadPending()")
+        assertTrue("a new file starts clean", "if (!same) { refusedHere = emptySet(); outputCheck.newFile() }" in load)
+    }
+
+    // Kodi audit K5: one stall keeps the codec for the run only (PassthroughMemoryTest), and
+    // the panel says which.
+    @Test fun aStallSaysHowLongItIsDecoded() {
+        val failed = body("private fun passthroughFailed(")
+        assertTrue("val kept = passthroughMemory.remember(codec)" in failed)
+        assertTrue("until the app is started again" in failed)
+    }
 }

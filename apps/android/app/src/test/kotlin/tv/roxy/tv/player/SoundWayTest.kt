@@ -240,4 +240,17 @@ class SoundWayTest {
         assertEquals(Sound.ENCODE_FILTER, Sound.filtersFor(seven, SoundWay.AsDolbyDigital, soundbar, limiter = false))
         assertTrue("the server's own limiter", Sound.LIMITER in File("../../../server/internal/transcode/transcode.go").readText())
     }
+
+    // Kodi audit K5: a passthrough the output refused is decoded by mpv for the rest of the
+    // file while the way still says untouched; what the output has open tells.
+    @Test fun whatTheOutputHasOpenIsComparedWithTheWay() {
+        assertEquals(true, Sound.outputMatches(SoundWay.Untouched, "spdif-ac3"))
+        assertEquals(true, Sound.outputMatches(SoundWay.AsDolbyDigital, "spdif-ac3"))
+        assertEquals(true, Sound.outputMatches(SoundWay.Core, "spdif-dts"))
+        assertEquals("refused: decoded", false, Sound.outputMatches(SoundWay.Untouched, "floatp"))
+        assertEquals(false, Sound.outputMatches(SoundWay.AsDolbyDigital, "s16"))
+        assertEquals(true, Sound.outputMatches(SoundWay.Decoded, "floatp"))
+        assertNull("nothing open yet", Sound.outputMatches(SoundWay.Untouched, ""))
+        assertNull(Sound.outputMatches(SoundWay.Untouched, null))
+    }
 }

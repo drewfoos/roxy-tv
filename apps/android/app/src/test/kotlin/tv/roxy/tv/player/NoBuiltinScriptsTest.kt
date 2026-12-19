@@ -35,6 +35,6 @@ class NoBuiltinScriptsTest {
     @Test fun theAppSendsOnlyMpvsOwnCommands() {
         val sent = Regex("(?:command\\(arrayOf|cmd)\\(\"([a-z-]+)\"").findAll(player).map { it.groupValues[1] }.toSet()
         assertTrue("found the commands", sent.isNotEmpty())
-        assertEquals(emptySet<String>(), sent - setOf("loadfile", "seek", "sub-add", "stop", "sub-remove", "set"))
+        assertEquals(emptySet<String>(), sent - setOf("loadfile", "seek", "sub-add", "stop", "sub-remove", "set", "ao-reload"))
     }
 }
