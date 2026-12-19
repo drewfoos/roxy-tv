@@ -124,15 +124,17 @@ export const yearOf = (it: Item): number | null => it.year ?? (it.premiered ? Nu
  * The subtitle track shown by itself, or null: one in the viewer's language (the detected
  * language over the tag), else one of no known language, never one in another language
  * (Kodi's rule since 2025: a French track turned on over a missing English one is worse
- * than none; Drew: never French). Among those: dialogue before signs & songs or forced,
- * then styled (ASS/SSA) before plain, then a track titled as full dialogue, then the
- * default flag, then the file's order. Language came after styled here, so a French ASS
- * track beat the viewer's English .srt (Vinland Saga S02E02/E03 opened in French); the
- * Android app ranks language first too. [anyLanguage]: another language last instead of
- * never (the track C turns on when the viewer asks for subtitles and none is in their
- * language). With no language wanted, the language plays no part. Languages are compared
- * as lang3 folds them: a file says "ger", "fre", "dut", "chi" or two letters where the
- * preference says "deu", "fra", "nld", "zho".
+ * than none; Drew: never French). Among those: dialogue, then dialogue for the hard of
+ * hearing (flagged, or SDH / CC / HI in its title: it was left to the order, and the first
+ * of the two won), then signs & songs or forced; then styled (ASS/SSA) before plain, then
+ * a track titled as full dialogue, then the default flag, then the file's order. An SDH
+ * track that is the only one in the language is still shown. Language came after styled
+ * here, so a French ASS track beat the viewer's English .srt (Vinland Saga S02E02/E03
+ * opened in French); the Android app ranks language first too. [anyLanguage]: another
+ * language last instead of never (the track C turns on when the viewer asks for subtitles
+ * and none is in their language). With no language wanted, the language plays no part.
+ * Languages are compared as lang3 folds them: a file says "ger", "fre", "dut", "chi" or
+ * two letters where the preference says "deu", "fra", "nld", "zho".
  */
 export function pickSubtitle(source: MediaSource | undefined, wantLang = 'eng', anyLanguage = false): MediaStream | null {
   const want = lang3(wantLang)
@@ -141,7 +143,7 @@ export function pickSubtitle(source: MediaSource | undefined, wantLang = 'eng', 
   const subs = (source?.streams ?? []).filter((s) => s.type === 'subtitle' && s.isTextFormat && (!want || anyLanguage || langRank(s) > 0))
   const ranks = (s: MediaStream) => [
     langRank(s),
-    s.isForced || SIGNS_TITLE.test(s.title ?? '') ? 0 : 1,
+    s.isForced || SIGNS_TITLE.test(s.title ?? '') ? 0 : forHearing(s) ? 1 : 2,
     s.codec === 'ass' || s.codec === 'ssa' ? 1 : 0,
     FULL_TITLE.test(s.title ?? '') ? 1 : 0,
     s.isDefault ? 1 : 0,
@@ -158,6 +160,9 @@ export function pickSubtitle(source: MediaSource | undefined, wantLang = 'eng', 
 // A signs & songs track goes by many names: "Signs/Songs", "Forced", "[FOR DUB]",
 // "English [ForcedNarrative]", "Dubtitles" (the Android app's list, MpvTracks.signsRegex).
 const SIGNS_TITLE = /\b(signs?|songs?|s&s|forced\w*|for dub|dubtitles?)\b/i
+// A track for the deaf and hard of hearing, by its title (MpvTracks.hearingRegex in the app).
+const HEARING_TITLE = /\b(sdh|cc|hi|hearing[ -]?impaired|closed captions?)\b/i
+const forHearing = (s: MediaStream) => !!s.isHearingImpaired || HEARING_TITLE.test(s.title ?? '')
 // A track named as the whole dialogue (MpvTracks.fullRegex in the app).
 const FULL_TITLE = /\b(full|dialog(ue)?|complete)\b/i
 

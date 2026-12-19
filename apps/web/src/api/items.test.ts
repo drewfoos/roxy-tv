@@ -156,6 +156,20 @@ describe('pickSubtitle', () => {
     // The viewer's language, untagged or not, is still worth more than an untagged track.
     expect(pickSubtitle(src([sub({ index: 1, codec: 'ass' }), sub({ index: 2, language: 'eng' })]), 'eng')?.index).toBe(2)
   })
+  // 226 sources carry an English SDH track and a plain English one; the first listed won.
+  it('plain dialogue beats the same language for the hard of hearing, in either order; SDH alone is still chosen', () => {
+    const plain = sub({ index: 1, language: 'eng' })
+    for (const sdh of [sub({ index: 2, language: 'eng', isHearingImpaired: true }), sub({ index: 2, language: 'eng', title: 'English (SDH)' }), sub({ index: 2, language: 'eng', title: 'English [CC]' })]) {
+      expect(pickSubtitle(src([sdh, plain]), 'eng')?.index).toBe(1)
+      expect(pickSubtitle(src([plain, sdh]), 'eng')?.index).toBe(1)
+      expect(pickSubtitle(src([sdh]), 'eng')?.index).toBe(2)
+      // Still dialogue: before a signs track, and a styled SDH track before nothing but its plain twin.
+      expect(pickSubtitle(src([sub({ index: 3, language: 'eng', isForced: true }), sdh]), 'eng')?.index).toBe(2)
+      expect(pickSubtitle(src([{ ...sdh, codec: 'ass' }, plain]), 'eng')?.index).toBe(1)
+    }
+    // "Hindi" in a title is not "hi".
+    expect(pickSubtitle(src([sub({ index: 2, language: 'eng', title: 'Hindi subs, in English' }), sub({ index: 1, language: 'eng' })]), 'eng')?.index).toBe(2)
+  })
 })
 
 describe('pickSignsSubtitle', () => {
