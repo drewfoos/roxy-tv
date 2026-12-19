@@ -158,6 +158,9 @@ function q(params: Record<string, string | number | boolean | undefined>): strin
 /** The request helpers, for the API's other sections (music.ts) that live in files of their own. */
 export const call = { get, post, postLast, del, put, patch, q }
 
+/** The scripts the server has a subtitle fallback font for (GET /v1/subtitles/fallback-font?script=). */
+export type FallbackScript = 'cjk' | 'arab' | 'thai'
+
 export interface ItemsQuery {
   type: string
   parent?: string
@@ -413,9 +416,14 @@ export const api = {
     if (!res.ok) throw new ApiError(res.status, `attachment ${index}: ${res.status}`)
     return new Uint8Array(await res.arrayBuffer())
   },
-  /** The server's font for Chinese, Japanese and Korean, with its family name; null when it has none. */
-  async subtitleFallbackFont(): Promise<{ family: string; bytes: Uint8Array } | null> {
-    const res = await signedFetch('/v1/subtitles/fallback-font')
+  /**
+   * The server's font for letters the renderer's own font lacks, by script (Chinese,
+   * Japanese and Korean; Arabic; Thai), with its family name; null when it has none. The
+   * first is asked for as it always was, with no script named. A server that knows only
+   * that one answers every script with it.
+   */
+  async subtitleFallbackFont(script: FallbackScript = 'cjk'): Promise<{ family: string; bytes: Uint8Array } | null> {
+    const res = await signedFetch(`/v1/subtitles/fallback-font${script === 'cjk' ? '' : `?script=${script}`}`)
     if (res.status === 404) return null
     if (!res.ok) throw new ApiError(res.status, `fallback font: ${res.status}`)
     const family = res.headers.get('X-Roxy-Font-Family') ?? ''
