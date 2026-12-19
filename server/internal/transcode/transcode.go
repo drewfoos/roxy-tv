@@ -225,6 +225,8 @@ func audioArgs(r Request) []string {
 		switch {
 		case r.copiesAudio(a):
 			args = append(args, "-c:a:"+n, "copy")
+		case a.Channels > 6:
+			args = append(args, "-c:a:"+n, "aac", "-filter:a:"+n, surroundFold, "-ac:a:"+n, "6", "-b:a:"+n, "384k")
 		case a.Channels > 2:
 			args = append(args, "-c:a:"+n, "aac", "-ac:a:"+n, "6", "-b:a:"+n, "384k")
 		default:
@@ -242,6 +244,13 @@ func audioArgs(r Request) []string {
 // +4.5 dBFS true peak, which the player's output clips; the limiter held them at -0.8
 // with the loudness unchanged. (The limiter's delay is taken back: latency.)
 const stereoDownmix = "aformat=channel_layouts=stereo,alimiter=limit=0.891251:level=false:latency=true"
+
+// surroundFold is what a track of more than six channels (7.1) made 5.1 goes through: the
+// fold, which sums each back channel into its side, then the same limiter. A 7.1 tone at
+// -1 dBFS in the back and side channels came out of the fold at +4.1 dBFS (ffmpeg 5.1;
+// +3.6 in the image's), which an integer output and the AC-3 encoder clip; with the
+// limiter, -0.3 after the AAC encoder.
+const surroundFold = "aformat=channel_layouts=5.1,alimiter=limit=0.891251:level=false:latency=true"
 
 // copiesAudio: whether a track of the file goes out untouched (the rules above).
 func (r Request) copiesAudio(a AudioTrack) bool {
@@ -929,6 +938,8 @@ func (d *Detector) ArgsWith(r Request, e Encoder) []string {
 			// the seek landed on, up to a GOP early, and the stream's zero with it, while
 			// the page takes zero for the start point. Packets before it are dropped.
 			args = append(args, "-c:a", "copy", "-copypriorss:a", "0")
+		case channels > 6 && !r.lowQuality():
+			args = append(args, "-c:a", "aac", "-filter:a", surroundFold, "-ac", "6", "-b:a", "384k")
 		case channels > 2 && !r.lowQuality():
 			args = append(args, "-c:a", "aac", "-ac", "6", "-b:a", "384k")
 		case channels > 2:

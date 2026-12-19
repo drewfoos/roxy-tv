@@ -89,6 +89,8 @@ func RemuxArgs(r RemuxRequest) []string {
 	switch {
 	case copiesInto(r.Codec, r.MP4):
 		args = append(args, "-c:a", "copy")
+	case r.Channels > 6:
+		args = append(args, "-c:a", "aac", "-filter:a", surroundFold, "-ac", "6", "-b:a", "384k")
 	case r.Channels > 2:
 		args = append(args, "-c:a", "aac", "-ac", "6", "-b:a", "384k")
 	default:
