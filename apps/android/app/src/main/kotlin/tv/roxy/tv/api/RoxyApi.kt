@@ -1512,6 +1512,8 @@ data class MediaStream(
     val channels: Int = 0,
     /** An audio track's sample rate in Hz; 0 when the server does not say. */
     val sampleRate: Int = 0,
+    /** A video's field order, ffprobe's: tt, bb, tb, bt for an interlaced picture, progressive; null when not known. */
+    val fieldOrder: String? = null,
 ) {
     /** The picture's size as shown ([displayWidth] by [displayHeight]); the stored size when the server does not say. */
     val shownSize: Pair<Int, Int>

@@ -10,8 +10,29 @@ import java.io.File
 
 /** What the server's facts about a file's picture decide before it opens (VideoFacts.kt). */
 class VideoFactsTest {
-    private fun video(codec: String = "h264", profile: String? = null, bitDepth: Int = 8) =
-        MediaStream(type = "video", codec = codec, profile = profile, bitDepth = bitDepth)
+    private fun video(codec: String = "h264", profile: String? = null, bitDepth: Int = 8, fieldOrder: String? = null) =
+        MediaStream(type = "video", codec = codec, profile = profile, bitDepth = bitDepth, fieldOrder = fieldOrder)
+
+    // Kodi audit L5 (player 3, android 10): mpv's deinterlacer is off, it cannot filter
+    // frames decoded into the surface, and the player's library has no FFmpeg deinterlacer:
+    // an interlaced file played combed (24 of 24 frames). The web and the server have sent
+    // one to a conversion since this morning; the app now does too.
+    @Test fun anInterlacedFileOpensAsAConversion() {
+        for (f in listOf("tt", "bb", "tb", "bt", "TT")) {
+            assertTrue(f, interlaced(video(fieldOrder = f)))
+            assertEquals(f, "1080", interlacedStandIn(video(fieldOrder = f), QualityOption.Original, 1080)?.key)
+        }
+        assertEquals("a DVD's 480i", "480", interlacedStandIn(video(fieldOrder = "tt"), QualityOption.Original, 480)?.key)
+        assertEquals("576i too", "480", interlacedStandIn(video(fieldOrder = "bb"), QualityOption.Original, 576)?.key)
+        assertEquals("4K at most 1440p", "1440", interlacedStandIn(video(fieldOrder = "tt"), QualityOption.Original, 2160)?.key)
+        assertEquals("size not known", "1080", interlacedStandIn(video(fieldOrder = "tt"), QualityOption.Original, 0)?.key)
+        for (f in listOf("progressive", "", null)) assertNull("$f", interlacedStandIn(video(fieldOrder = f), QualityOption.Original, 1080))
+        assertNull("a conversion asked for already", interlacedStandIn(video(fieldOrder = "tt"), QualityOption.byKey("720"), 1080))
+        val session = File("src/main/kotlin/tv/roxy/tv/player/PlayerSession.kt").readText()
+        assertTrue("the session asks", "interlacedStandIn(streams?.firstOrNull { it.type == \"video\" }, QualityOption.Original, QualityOption.classHeight(streams))" in session)
+        assertTrue("and converts", "val use = (wantTranscode || standIn != null) && (standIn != null ||" in session)
+        assertTrue("the next file plays as chosen", "if (interlacedStandInUsed) { interlacedStandInUsed = false; quality = QualityOption.Original }" in session)
+    }
 
     // Kodi audit L7 (android 8): FFmpeg names Android's decoders only HEVC Main, Main Still
     // and Main 10, and H.264 up to High 10; for any other profile it takes the first hardware
