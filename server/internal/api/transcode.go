@@ -88,6 +88,7 @@ func (s *Server) transcodeStream(w http.ResponseWriter, r *http.Request) {
 			// video's): what the conversion's rate is held under (transcode.Request).
 			req.SrcInterlaced = st.Interlaced()
 			req.SrcCodec, req.SrcBitDepth, req.SrcKbps = st.Codec, st.BitDepth, int(st.Bitrate/1000)
+			req.SrcProfile, req.SrcPixFmt = st.Profile, st.PixFmt
 			if req.SrcKbps <= 0 {
 				req.SrcKbps = int(src.Bitrate / 1000)
 			}
