@@ -402,6 +402,11 @@ class MpvPlayer(
         opt("sub-scale-with-window", "yes")
         opt("sub-use-margins", "no")
         opt("embeddedfonts", "yes")
+        // The file's own clock, as the server, the web and every conversion count it: the
+        // linked opening and ending files of an ordered-chapter release are never served, and
+        // looking for them opened the stream a second time (about 100 ms more a start on a
+        // slow link, for 503 files here) to build a timeline of the file's own parts.
+        opt("ordered-chapters", "no")
 
         opt("force-window", "no")
         opt("idle", "yes")
