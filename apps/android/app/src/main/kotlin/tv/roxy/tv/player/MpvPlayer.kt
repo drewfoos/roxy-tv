@@ -795,6 +795,16 @@ class MpvPlayer(
     /** Current mpv track id for "sub" or "audio" (0 when off / none). */
     fun currentTrackId(type: String): Int = int("current-tracks/$type/id") ?: 0
 
+    /**
+     * How far the stream has been read, and how long it is, in bytes (mpv's `stream-pos`
+     * and `stream-end`); null when either is not known (a conversion has no length).
+     */
+    fun streamBytes(): Pair<Long, Long>? {
+        val pos = dbl("stream-pos")?.toLong() ?: return null
+        val end = dbl("stream-end")?.toLong()?.takeIf { it > 0 } ?: return null
+        return pos to end
+    }
+
     /** Demuxer cache end in seconds (how far ahead playback can go without buffering). */
     fun cacheEndSeconds(): Double? = dbl("demuxer-cache-time")
 
