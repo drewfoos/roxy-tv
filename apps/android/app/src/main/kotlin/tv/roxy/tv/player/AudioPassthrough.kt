@@ -214,25 +214,32 @@ object AudioPassthrough {
         val rates = if (pcm == 0) emptySet() else
             pcmRates { direct(if (float) AudioFormat.ENCODING_PCM_FLOAT else AudioFormat.ENCODING_PCM_16BIT, maskOf(pcm), it) }
         val formats = passable(advertised, carrier) { it in raw }
+        // Dolby Digital Plus: asked and said, not used. mpv's stream to the soundbar carries
+        // it at the output's own rate, which it needs four times of, and the raw frames of
+        // Roxy's patch are Dolby Digital's and DTS's: E-AC-3 surround is decoded and encoded
+        // to Dolby Digital. Whether the soundbar would take it as it is was never known.
+        val eac3 = AudioFormat.ENCODING_E_AC3 in advertised ||
+            direct(AudioFormat.ENCODING_E_AC3, AudioFormat.CHANNEL_OUT_5POINT1) || direct(AudioFormat.ENCODING_E_AC3, AudioFormat.CHANNEL_OUT_STEREO)
         val found = Found(
             soundbar = true, carrier = carrier, formats = formats, pcmChannels = pcm, pcmFloat = float, pcmRates = rates,
             key = hdmi.joinToString(";") { d -> "${d.type}:${d.productName}:${d.encodings.sorted().joinToString(",")}" },
-            about = about(hdmi.joinToString(", ") { nameOf(it) }, to != null, formats, carrier, listed, pcm, rates),
+            about = about(hdmi.joinToString(", ") { nameOf(it) }, to != null, formats, carrier, listed, pcm, rates, eac3),
         )
-        Timber.i("audio passthrough: hdmi=%s advertised=%s iec61937=%s raw=%s pcm=%s listed, %d unmixed at %s -> %s%s%s", hdmi.map { it.type }, advertised, carrier,
-            raw.map { it.mpv }, listed.sorted(), found.pcmChannels, rates.sorted(), found.formats.map { it.mpv }, if (found.raw) " as raw frames" else "",
+        Timber.i("audio passthrough: hdmi=%s advertised=%s iec61937=%s raw=%s eac3=%s pcm=%s listed, %d unmixed at %s -> %s%s%s", hdmi.map { it.type }, advertised, carrier,
+            raw.map { it.mpv }, eac3, listed.sorted(), found.pcmChannels, rates.sorted(), found.formats.map { it.mpv }, if (found.raw) " as raw frames" else "",
             if (found.encodeSurround) ", other surround as Dolby Digital" else "")
         return found
     }
 
     /** One line for people: which output, what it lists, and what that comes to. */
-    internal fun about(name: String, routeKnown: Boolean, formats: List<Format>, carrier: Boolean, listed: Set<Int>, pcm: Int, rates: Set<Int>): String {
+    internal fun about(name: String, routeKnown: Boolean, formats: List<Format>, carrier: Boolean, listed: Set<Int>, pcm: Int, rates: Set<Int>, eac3: Boolean = false): String {
         val takes = if (formats.isEmpty()) "takes neither Dolby Digital nor DTS from the player"
             else "takes " + formats.joinToString(", ") { it.label } + (if (carrier) " as an IEC 61937 stream" else " as raw frames")
         val surround = if (pcm >= 6) "PCM surround: $pcm channels unmixed at ${rates.sorted().joinToString("/") { "${it / 1000.0} kHz".replace(".0 kHz", " kHz") }}"
             else "PCM surround: no (it lists " + (if (listed.isEmpty()) "no PCM channels" else "PCM with ${listed.sorted().joinToString("/")} channels") +
                 (if (listed.any { it >= 6 }) ", but the device has no unmixed way there)" else ")")
-        return "$name" + (if (routeKnown) "" else " (where sound goes is not told by this Android: every HDMI output is taken)") + ": $takes; $surround"
+        val plus = if (eac3) "; it lists Dolby Digital Plus too (sent as Dolby Digital: the player sends no Dolby Digital Plus stream)" else ""
+        return "$name" + (if (routeKnown) "" else " (where sound goes is not told by this Android: every HDMI output is taken)") + ": $takes; $surround$plus"
     }
 
     private fun nameOf(d: AudioDeviceInfo): String {
