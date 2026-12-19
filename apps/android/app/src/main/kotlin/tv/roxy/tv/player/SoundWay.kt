@@ -131,6 +131,17 @@ object Sound {
         listOfNotNull(bench, foldFilter(track, way, out, limiter), ENCODE_FILTER.takeIf { way == SoundWay.AsDolbyDigital }).joinToString(",")
 
     /**
+     * Whether what mpv's sound output has open ([aoFormat]: `audio-out-params/format`) is
+     * what [way] sends: a passthrough stream (mpv's spdif-* formats, the raw frames of
+     * Roxy's patch too) for the ways that send one, anything else for decoded sound. Null
+     * while nothing is open.
+     */
+    fun outputMatches(way: SoundWay, aoFormat: String?): Boolean? {
+        if (aoFormat.isNullOrEmpty()) return null
+        return aoFormat.startsWith("spdif") == (way != SoundWay.Decoded)
+    }
+
+    /**
      * mpv's `audio-spdif` for a track that goes [way]: the output's codecs, without the
      * track's own when it is decoded although the output takes its codec (mpv would pass
      * it through otherwise).

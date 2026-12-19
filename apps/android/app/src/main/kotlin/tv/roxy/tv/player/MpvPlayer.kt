@@ -207,8 +207,15 @@ class MpvPlayer(
     private fun passable(out: SoundOutput): List<String> =
         if (sysprop("debug.roxy.spdif") != null) out.passthrough else out.passthrough.filter { !passthroughMemory.failed(it) }
 
+    /**
+     * The codecs the sound output refused for the file that plays (see [checkOutput]):
+     * decoded for this file only, nothing remembered.
+     */
+    private var refusedHere: Set<String> = emptySet()
+    private val outputCheck = OutputCheck()
+
     /** The output with what failed on it taken out: what a track's way is chosen from. */
-    private fun outputNow(): SoundOutput = output.copy(passthrough = spdif)
+    private fun outputNow(): SoundOutput = output.copy(passthrough = spdif - refusedHere)
 
     /** Bench switch for audio work on a device: `adb shell setprop debug.roxy.af <filters>`. */
     private val benchAf: String? = sysprop("debug.roxy.af")
@@ -269,6 +276,7 @@ class MpvPlayer(
         if (way != soundWay) {
             soundWay = way
             followVideoSync()
+            if (way != SoundWay.Decoded) scheduleOutputCheck()
         }
         Timber.i("sound: %s (%s)", Sound.describe(track, way), why)
         soundEvent("${Sound.describe(track, way)} ($why)")
@@ -612,6 +620,9 @@ class MpvPlayer(
         val expected = pendingAudio
         val same = Sound.sameFile(url, previousUrl)
         pendingAudioTracks?.let { fileAudioTracks = it } ?: run { if (!same) fileAudioTracks = emptyList() }
+        // What the output refused belongs to the file it refused it for.
+        if (!same) { refusedHere = emptySet(); outputCheck.newFile() }
+        main.removeCallbacks(checkOutputSoon)
         pendingAudio = null
         pendingAudioTracks = null
         when {
@@ -1270,6 +1281,41 @@ class MpvPlayer(
         refreshSound("once open", known = knownAudio() ?: soundTrack)
         listener?.onFileLoaded()
         if (spdif.isNotEmpty()) watchPassthrough()
+        if (soundWay != SoundWay.Decoded) scheduleOutputCheck()
+    }
+
+    private val checkOutputSoon = Runnable { checkOutput() }
+
+    private fun scheduleOutputCheck(ms: Long = OutputCheck.SETTLE_MS) {
+        main.removeCallbacks(checkOutputSoon)
+        main.postDelayed(checkOutputSoon, ms)
+    }
+
+    /**
+     * Did the sound output take the stream the track's way sends (see [OutputCheck])? A
+     * refusal reloads mpv's sound output once, which tries passthrough again; a second one
+     * decodes the track for this file and says so. Main thread.
+     */
+    private fun checkOutput() {
+        if (destroyed || loading) return
+        if (seekingFlag || cacheFlag) { scheduleOutputCheck(); return }
+        val format = str("audio-out-params/format")
+        when (outputCheck.look(soundWay, format)) {
+            OutputCheck.Act.Nothing -> {}
+            OutputCheck.Act.Reload -> {
+                Timber.w("sound output has %s open for %s: opening it again", format, Sound.describe(soundTrack, soundWay))
+                soundEvent("the output opened $format, not the stream: opened again")
+                cmd("ao-reload")
+                scheduleOutputCheck()
+            }
+            OutputCheck.Act.Decode -> {
+                val codec = if (soundWay == SoundWay.AsDolbyDigital) "ac3" else soundTrack?.codec?.lowercase()
+                Timber.w("sound output refused %s again: decoded for this file", codec)
+                soundEvent("the output refused ${codec ?: "the stream"} again: decoded for this file")
+                if (codec != null) refusedHere = refusedHere + codec
+                setSound(soundTrack, "the output refused it")
+            }
+        }
     }
 
     private var watchdog: Runnable? = null
@@ -1325,10 +1371,11 @@ class MpvPlayer(
 
     private fun passthroughFailed(w: PassthroughWatch, codec: String, at: Double) {
         Timber.w("passthrough of %s did not start (pos %.1f); decoding it on the TV instead", codec, at)
-        soundEvent("passthrough of $codec did not start: decoded here from now on, for this output")
         passthroughWatch = null; watchdog = null
-        // Remembered for this sound output, so later plays decode it at once.
-        passthroughMemory.remember(codec)
+        // Decoded on this sound output for the rest of this run; for good when it failed on an
+        // earlier run too (see PassthroughMemory).
+        val kept = passthroughMemory.remember(codec)
+        soundEvent("passthrough of $codec did not start: decoded here " + if (kept) "from now on, for this output (the second time)" else "until the app is started again")
         spdif = spdif - codec
         // The way is chosen again without it: the track is decoded, and an encoder that
         // was sending Dolby Digital goes with it.
@@ -1348,6 +1395,7 @@ class MpvPlayer(
         // Only while a file is opening: a subtitle file that would not load is not the stream.
         if (loading) httpErrorStatus(line)?.let { lastOpenHttpStatus = it }
         if (subtitleSurfaceRefused(prefix, line)) post { listener?.onSubtitleSurfaceRefused() }
+        if (line.contains(OutputCheck.REFUSED_LINE)) post { scheduleOutputCheck(200) }
         val interesting = prefix.contains("libass") || prefix.contains("sub") ||
             line.contains("fontselect") || line.contains("font provider") ||
             line.contains("Glyph") || line.contains("attachment", ignoreCase = true) ||
@@ -1377,6 +1425,7 @@ class MpvPlayer(
     fun destroy() {
         if (destroyed) return
         stopPassthroughWatch()
+        main.removeCallbacks(checkOutputSoon)
         if (surfaceReady) runCatching {
             if (frameRate != 0f) { frameRate = 0f; applyFrameRate() }
             releaseSurface()
