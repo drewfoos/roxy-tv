@@ -101,6 +101,6 @@ class LibmpvPatchTest {
         val patches = File("../tools/libmpv-patches").walkTopDown().filter { it.extension == "patch" }.map { it.name }.toSet()
         // A new patch gets a check of its own above, then its name here.
         assertEquals(setOf("recipe.patch", "wrapper.patch", "0001-mediacodec-end-of-stream.patch", "0001-mediacodec-embed-subtitle-surface.patch",
-            "0002-audiotrack-raw-passthrough.patch"), patches)
+            "0002-audiotrack-raw-passthrough.patch", "0003-lavcac3enc-fresh-encoder.patch"), patches)
     }
 }

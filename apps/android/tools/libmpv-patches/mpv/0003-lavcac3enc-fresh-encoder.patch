@@ -1,0 +1,17 @@
+diff --git a/audio/filter/af_lavcac3enc.c b/audio/filter/af_lavcac3enc.c
+index 1897218..2e2eb19 100644
+--- a/audio/filter/af_lavcac3enc.c
++++ b/audio/filter/af_lavcac3enc.c
+@@ -140,6 +140,12 @@ static void af_lavcac3enc_reset(struct mp_filter *f)
+     struct priv *s = f->priv;
+ 
+     TA_FREEP(&s->in_frame);
++    // The encoder keeps the end of the last frame it was given (each channel's last
++    // 256 samples, the overlap of its next transform). After a seek the first frame
++    // would then begin with sound from the old place. Forgetting the format makes the
++    // next frame open a new encoder with the same settings (reinit()).
++    mp_aframe_reset(s->cur_format);
++    MP_DBG(f, "Reset: the next frame opens a new encoder.\n");
+ }
+ 
+ static void af_lavcac3enc_destroy(struct mp_filter *f)
