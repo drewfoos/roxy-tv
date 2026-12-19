@@ -1,0 +1,260 @@
+diff --git a/audio/out/ao_audiotrack.c b/audio/out/ao_audiotrack.c
+index 70af0b0..18fef82 100644
+--- a/audio/out/ao_audiotrack.c
++++ b/audio/out/ao_audiotrack.c
+@@ -60,6 +60,15 @@ struct priv {
+     bool cfg_pcm_float;
+     int cfg_session_id;
+     bool cfg_raw_passthrough;
++    int cfg_pause;
++
++    // A pause keeps what the track holds (cfg_pause keep): AudioTrack.pause() leaves it
++    // there and play() goes on with it. A pause under a blocking write ends the write
++    // short, so what it did not take is held and written first when the track plays.
++    int held_len;           // PCM and IEC 61937: bytes at the start of chunk, not written yet
++    bool held_flush;        // set by stop(): what is held goes with the flush
++    int raw_part;           // raw: bytes at the start of raw_frame, the rest of a frame
++    int64_t resumed_at;     // when play() followed a pause: a timestamp older is stale
+ 
+     // Raw passthrough: each frame is written as it is in the file, taken out of the
+     // IEC 61937 burst mpv's spdif "decoder" put it in.
+@@ -294,6 +303,8 @@ static const struct {
+ };
+ #undef ENTRY
+ 
++enum { PAUSE_KEEP, PAUSE_FLUSH };
++
+ #define RAW_QUEUE_SEC 0.4      // sound written ahead of the playback head at most
+ #define RAW_BURST_MAX 8192     // the longest burst: DTS with 2048 samples to a frame
+ #define RAW_CHUNK_BYTES 24576  // whole bursts of every kind: 4 of AC-3, 12, 6 or 3 of DTS
+@@ -437,7 +448,15 @@ static uint32_t AudioTrack_getPlaybackHeadPosition(struct ao *ao)
+             p->timestamp_stable = 0;
+ 
+         int64_t time1 = MP_JNI_GET_LONG(p->timestamp, AudioTimestamp.nanoTime);
+-        if (MP_JNI_CALL_BOOL(p->audiotrack, AudioTrack.getTimestamp, p->timestamp)) {
++        bool got = MP_JNI_CALL_BOOL(p->audiotrack, AudioTrack.getTimestamp, p->timestamp);
++        if (got && p->resumed_at &&
++            MP_JNI_GET_LONG(p->timestamp, AudioTimestamp.nanoTime) < p->resumed_at) {
++            // Taken before the pause: it would carry the head on by the time the sound
++            // stood still. The head's own position stands in until a new one comes.
++            got = false;
++            p->timestamp_fetched = now;
++        }
++        if (got) {
+             p->timestamp_set = true;
+             p->timestamp_fetched = now;
+             if (p->timestamp_stable < stable_count) {
+@@ -567,6 +586,21 @@ static int AudioTrack_write(struct ao *ao, int len)
+     return ret;
+ }
+ 
++// Writes the first len bytes of p->raw_frame. Returns what the track took, < 0 for an error.
++static int raw_write(struct ao *ao, int len)
++{
++    struct priv *p = ao->priv;
++    JNIEnv *env = MP_JNI_GET_ENV(ao);
++    jobject bbuf = MP_JNI_CALL_OBJECT(p->bbuf, ByteBuffer.clear);
++    if (MP_JNI_EXCEPTION_LOG(ao) < 0)
++        return -1;
++    MP_JNI_LOCAL_FREEP(&bbuf);
++    jint ret = MP_JNI_CALL_INT(p->audiotrack, AudioTrack.writeBufferV21, p->bbuf, len, AudioTrack.WRITE_BLOCKING);
++    if (MP_JNI_EXCEPTION_LOG(ao) < 0)
++        return -1;
++    return ret;
++}
++
+ // Writes the frames of the bursts held in p->chunk, each as it was before it was wrapped:
+ // its length is in the burst's header (Pd, in bits), and the muxer swapped each pair of
+ // its bytes. A burst that is not all there yet is kept for the next read. Returns < 0 for
+@@ -574,11 +608,24 @@ static int AudioTrack_write(struct ao *ao, int len)
+ static int raw_write_bursts(struct ao *ao)
+ {
+     struct priv *p = ao->priv;
+-    JNIEnv *env = MP_JNI_GET_ENV(ao);
+     uint8_t *in = p->chunk;
+     int pos = 0;
+     int err = 0;
+ 
++    if (p->raw_part) {
++        // The rest of a frame a pause cut short goes first: the track reads frames
++        // one after another, and the next would be taken for the end of this one.
++        int ret = raw_write(ao, p->raw_part);
++        if (ret < 0) {
++            p->raw_part = 0;
++            return ret;
++        }
++        memmove(p->raw_frame, p->raw_frame + ret, p->raw_part - ret);
++        p->raw_part -= ret;
++        if (p->raw_part)
++            return 0; // paused again
++    }
++
+     while (p->raw_in_len - pos >= 8) {
+         uint8_t *b = in + pos;
+         int burst = 0, len = 0;
+@@ -599,21 +646,20 @@ static int raw_write_bursts(struct ao *ao)
+             p->raw_frame[i] = b[8 + i + 1];
+             p->raw_frame[i + 1] = b[8 + i];
+         }
+-        jobject bbuf = MP_JNI_CALL_OBJECT(p->bbuf, ByteBuffer.clear);
+-        if (MP_JNI_EXCEPTION_LOG(ao) < 0) {
+-            err = -1;
+-            break;
+-        }
+-        MP_JNI_LOCAL_FREEP(&bbuf);
+-        jint ret = MP_JNI_CALL_INT(p->audiotrack, AudioTrack.writeBufferV21, p->bbuf, len, AudioTrack.WRITE_BLOCKING);
+-        if (MP_JNI_EXCEPTION_LOG(ao) < 0) {
+-            err = -1;
+-            break;
+-        }
++        int ret = raw_write(ao, len);
+         if (ret < 0) {
+             err = ret;
+             break;
+         }
++        if (ret < len && p->cfg_pause == PAUSE_KEEP) {
++            // The track was paused under the write, and keeps what it took: the rest
++            // of the frame is written first when it plays (or goes with a flush).
++            memmove(p->raw_frame, p->raw_frame + ret, len - ret);
++            p->raw_part = len - ret;
++            pos += burst;
++            p->written_frames += burst / ao->sstride;
++            break;
++        }
+         if (ret < len) {
+             // The track was paused or stopped under the write. A flush follows, and
+             // what is held here goes with it: a frame is whole or it is nothing.
+@@ -683,8 +729,11 @@ static MP_THREAD_VOID ao_thread(void *arg)
+         }
+         if (state == AudioTrack.PLAYSTATE_PLAYING && p->raw) {
+             if (p->raw_flush) {
++                // Also what a write cut short by the flush counted after stop() set it to 0.
+                 p->raw_flush = false;
++                p->written_frames = 0;
+                 p->raw_in_len = 0;
++                p->raw_part = 0;
+                 p->raw_started = false;
+                 p->raw_first_write = 0;
+             }
+@@ -720,24 +769,43 @@ static MP_THREAD_VOID ao_thread(void *arg)
+             if (ret == AudioManager.ERROR_DEAD_OBJECT) {
+                 MP_WARN(ao, "AudioTrack.write failed with ERROR_DEAD_OBJECT. Recreating AudioTrack...\n");
+                 p->raw_in_len = 0;
++                p->raw_part = 0;
+                 if (AudioTrack_Recreate(ao) < 0) {
+                     MP_ERR(ao, "AudioTrack_Recreate failed\n");
+                 }
+             } else if (ret < 0) {
+                 MP_ERR(ao, "AudioTrack.write failed with %d\n", ret);
+                 p->raw_in_len = 0;
++                p->raw_part = 0;
+             }
+             if (!samples)
+                 mp_cond_timedwait(&p->wakeup, &p->lock, MP_TIME_MS_TO_NS(5));
+         } else if (state == AudioTrack.PLAYSTATE_PLAYING) {
+-            int read_samples = p->chunksize / ao->sstride;
+-            int64_t ts = mp_time_ns();
+-            ts += MP_TIME_S_TO_NS(read_samples / (double)(ao->samplerate));
+-            ts += MP_TIME_S_TO_NS(AudioTrack_getLatency(ao));
+-            int samples = ao_read_data(ao, &p->chunk, read_samples, ts, NULL, false, false);
+-            int ret = AudioTrack_write(ao, samples * ao->sstride);
++            if (p->held_flush) {
++                // Also what a write cut short by the flush counted after stop() set it to 0.
++                p->held_flush = false;
++                p->written_frames = 0;
++                p->held_len = 0;
++            }
++            int len = p->held_len;
++            if (!len) {
++                int read_samples = p->chunksize / ao->sstride;
++                int64_t ts = mp_time_ns();
++                ts += MP_TIME_S_TO_NS(read_samples / (double)(ao->samplerate));
++                ts += MP_TIME_S_TO_NS(AudioTrack_getLatency(ao));
++                int samples = ao_read_data(ao, &p->chunk, read_samples, ts, NULL, false, false);
++                len = samples * ao->sstride;
++            }
++            p->held_len = 0;
++            int ret = AudioTrack_write(ao, len);
+             if (ret >= 0) {
+                 p->written_frames += ret / ao->sstride;
++                if (ret < len && p->cfg_pause == PAUSE_KEEP) {
++                    // The track was paused under the write, and keeps what it took:
++                    // the rest goes first when it plays (or with a flush).
++                    memmove(p->chunk, (char *)p->chunk + ret, len - ret);
++                    p->held_len = len - ret;
++                }
+             } else if (ret == AudioManager.ERROR_DEAD_OBJECT) {
+                 MP_WARN(ao, "AudioTrack.write failed with ERROR_DEAD_OBJECT. Recreating AudioTrack...\n");
+                 if (AudioTrack_Recreate(ao) < 0) {
+@@ -1005,7 +1073,9 @@ static void stop(struct ao *ao)
+     p->written_frames = 0;
+     p->timestamp_fetched = 0;
+     p->timestamp_set = false;
++    p->resumed_at = 0;
+     p->raw_flush = true;
++    p->held_flush = true;
+ }
+ 
+ static void start(struct ao *ao)
+@@ -1023,6 +1093,45 @@ static void start(struct ao *ao)
+     mp_cond_signal(&p->wakeup);
+ }
+ 
++// A pause that keeps what was written: AudioTrack.pause() leaves the sound that has not
++// been played in the track, and play() goes on with it. Without this mpv paused this
++// output by resetting it, and pause() then flush() threw away what was queued (a passed
++// through stream stopped, and the sound after it was skipped). A seek still flushes
++// (stop()). With --audiotrack-pause=flush a pause is a reset as before.
++static bool set_pause(struct ao *ao, bool paused)
++{
++    struct priv *p = ao->priv;
++    if (p->cfg_pause == PAUSE_FLUSH) {
++        if (paused)
++            stop(ao);
++        else
++            start(ao);
++        return true;
++    }
++    if (!p->audiotrack) {
++        MP_ERR(ao, "AudioTrack does not exist to pause!\n");
++        return false;
++    }
++
++    JNIEnv *env = MP_JNI_GET_ENV(ao);
++    if (paused) {
++        MP_JNI_CALL_VOID(p->audiotrack, AudioTrack.pause);
++        MP_JNI_EXCEPTION_LOG(ao);
++        return true;
++    }
++
++    // A timestamp from before the pause names a time the sound has stood still since.
++    p->timestamp_fetched = 0;
++    p->timestamp_set = false;
++    p->timestamp_stable = 0;
++    p->resumed_at = mp_raw_time_ns();
++    MP_JNI_CALL_VOID(p->audiotrack, AudioTrack.play);
++    MP_JNI_EXCEPTION_LOG(ao);
++
++    mp_cond_signal(&p->wakeup);
++    return true;
++}
++
+ #define OPT_BASE_STRUCT struct priv
+ 
+ const struct ao_driver audio_out_audiotrack = {
+@@ -1032,6 +1141,7 @@ const struct ao_driver audio_out_audiotrack = {
+     .uninit    = uninit,
+     .reset     = stop,
+     .start     = start,
++    .set_pause = set_pause,
+     .priv_size = sizeof(struct priv),
+     .priv_defaults = &(const OPT_BASE_STRUCT) {
+         .cfg_pcm_float = 1,
+@@ -1040,6 +1150,7 @@ const struct ao_driver audio_out_audiotrack = {
+         {"pcm-float", OPT_BOOL(cfg_pcm_float)},
+         {"session-id", OPT_INT(cfg_session_id)},
+         {"raw-passthrough", OPT_BOOL(cfg_raw_passthrough)},
++        {"pause", OPT_CHOICE(cfg_pause, {"keep", PAUSE_KEEP}, {"flush", PAUSE_FLUSH})},
+         {0}
+     },
+     .options_prefix = "audiotrack",
