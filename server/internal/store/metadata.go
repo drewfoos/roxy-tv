@@ -310,6 +310,23 @@ func (s *Store) SetMetadataAttempted(ctx context.Context, id string, t time.Time
 	return err
 }
 
+// TopLevelItemIDsIn lists the series and movie ids of one library, newest first (for the
+// metadata sweep after a scan of that library went on).
+func (s *Store) TopLevelItemIDsIn(ctx context.Context, libraryID int64) ([]string, error) {
+	var out []string
+	if err := each(ctx, s.db, func(rows row) error {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		out = append(out, id)
+		return nil
+	}, `SELECT id FROM items WHERE type IN ('series', 'movie') AND library_id = ? ORDER BY date_created DESC`, libraryID); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // TopLevelItemIDs lists every series and movie id (for the post-scan metadata sweep).
 func (s *Store) TopLevelItemIDs(ctx context.Context) ([]string, error) {
 	var out []string

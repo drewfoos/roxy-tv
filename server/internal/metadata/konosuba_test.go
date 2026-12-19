@@ -23,6 +23,7 @@ func TestSpecialTitlesMatchAcrossPluralAndApostrophe(t *testing.T) {
 	}{{"e3", "KonoSuba - S00E03 - Gods Blessings On This Wonderful Choker!.mkv", 3}, {"e4", "KonoSuba - S00E04 - Gods Blessings on These Wonderful Works of Art!.mkv", 4}} {
 		n := x.n
 		f.upsert(&model.Item{ID: x.id, GUID: f.series.GUID + ":s00e000" + x.id[1:], LibraryID: f.lib.ID, Type: model.TypeEpisode, ParentID: &sp, Title: "x", IndexAired: &n, SeasonAired: &s0})
+		writeFile(t, f.lib.Root+"/K/Specials/"+x.name, "x")
 		if err := f.st.ReplaceSource(f.ctx, &model.MediaSource{ID: "src-" + x.id, ItemID: x.id, Parts: []model.MediaPart{{ID: "p-" + x.id, Path: f.lib.Root + "/K/Specials/" + x.name}}}, "{}"); err != nil {
 			t.Fatal(err)
 		}

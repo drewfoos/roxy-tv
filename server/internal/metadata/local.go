@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/roxy-media/roxy/server/internal/library"
@@ -115,12 +116,22 @@ func nfoNumber(v string, most int) (int, bool) {
 	return n, err == nil && n >= 0 && n <= most
 }
 
+// errNFOUnreadable: an .nfo is there but could not be read (its permissions, the disk). It
+// is not "no .nfo": read so, a title described by its .nfo was looked up online as if it
+// had none, renamed, and given another show's id and episodes for good.
+var errNFOUnreadable = errors.New("an .nfo that cannot be read")
+
 func readNFOFile(path string) ([]byte, error) {
 	b, err := safefs.ReadBeside(path, maxNFO)
-	if errors.Is(err, fs.ErrNotExist) {
+	switch {
+	case err == nil:
+		return b, nil
+	case errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR):
 		return nil, nil
+	case errors.Is(err, safefs.ErrEscapes) || errors.Is(err, safefs.ErrNotAFile) || errors.Is(err, safefs.ErrTooLarge):
+		return nil, err // refused for what it is, now and later: no .nfo to read
 	}
-	return b, err
+	return nil, fmt.Errorf("%w: %s: %v", errNFOUnreadable, filepath.Base(path), err)
 }
 
 // readNFO parses an .nfo file. Kodi allows a URL line after the XML; anything after the
@@ -548,11 +559,33 @@ func (s *Service) localFor(ctx context.Context, it *model.Item) (*local, error) 
 		}
 		loc.nfo, err = readNFO(filepath.Join(loc.dir, "tvshow.nfo"))
 	}
+	if errors.Is(err, errNFOUnreadable) {
+		return nil, err // the title waits until it can be read (process)
+	}
 	if err != nil {
 		slog.Warn("metadata: unreadable .nfo", "item", it.Title, "err", err)
 		loc.nfo = nil
 	}
 	return loc, nil
+}
+
+// filesAway reports whether none of a title's recorded files can be seen: its drive is not
+// there (an empty stand-in in its place, a drive mounted inside the library and away), or
+// they cannot be looked at. Nothing next to them can be read then, and "no .nfo" would be
+// a guess: a title described by its .nfo was looked up online by its name, renamed, and
+// kept another show's id and episodes after the drive was back. A title with no files
+// recorded is not away.
+func (s *Service) filesAway(ctx context.Context, it *model.Item) (bool, error) {
+	paths, err := s.store.PathsUnder(ctx, it.ID)
+	if err != nil || len(paths) == 0 {
+		return false, err
+	}
+	for _, p := range paths {
+		if _, err := os.Stat(p.Path); err == nil {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // localRest applies everything local but the top .nfo's fields: artwork, and for a

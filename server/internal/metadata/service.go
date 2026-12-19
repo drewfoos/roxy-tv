@@ -417,6 +417,15 @@ func (s *Service) process(ctx context.Context, j job) error {
 	if err != nil || it == nil {
 		return err
 	}
+	// Nothing is looked up, read or made for a title none of whose files can be seen (its
+	// drive away): it waits until they are back (filesAway).
+	if away, err := s.filesAway(ctx, it); err != nil {
+		return err
+	} else if away {
+		slog.Info("metadata: the title's files cannot be seen (is the drive mounted?): its lookup waits", "item", it.Title)
+		s.retryLater(j)
+		return nil
+	}
 	// Whatever the lookup finds, every episode (and a film nobody has art for) ends up
 	// with a picture: a frame of its own file where no still came from a provider or
 	// from a file next to the media.
@@ -447,7 +456,13 @@ func (s *Service) process(ctx context.Context, j job) error {
 	}
 	// Kodi .nfo files and artwork next to the media (One Pace ships them) come first:
 	// an .nfo with provider ids steers the lookup below; one without ids is the metadata.
-	if handled, err := s.applyLocal(ctx, it); handled || err != nil {
+	if handled, err := s.applyLocal(ctx, it); errors.Is(err, errNFOUnreadable) {
+		// An .nfo that is there and cannot be read now: nothing is written, and the
+		// title is looked at again later (never as one with no .nfo).
+		slog.Warn("metadata: an .nfo cannot be read: the title's lookup waits", "item", it.Title, "err", err)
+		s.retryLater(j)
+		return nil
+	} else if handled || err != nil {
 		return err
 	}
 	// After the lookup below, however it ends: what the .nfo sets, episode .nfo files and

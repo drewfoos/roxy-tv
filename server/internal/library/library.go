@@ -368,25 +368,42 @@ func (l *Library) scanAll(ctx context.Context, force bool) error {
 	// returned (all of them, by library): it used to be logged only, so ScanAll reported
 	// success, `roxy scan` exited 0 and the admin page showed a fresh scan time.
 	var failed []error
+	var wentOn []int64 // the libraries whose scan went on to its end
 	for _, lib := range libs {
-		if err := one(ctx, lib, force); err != nil {
+		err := one(ctx, lib, force)
+		if err != nil {
 			slog.Error("scan failed", "library", lib.Name, "err", err)
 			failed = append(failed, fmt.Errorf("library %q: %w", lib.Name, err))
 		}
+		if p := (partialScan{}); err == nil || errors.As(err, &p) {
+			wentOn = append(wentOn, lib.ID)
+		}
 	}
 	// Sweep every series/movie so metadata that is missing or stale gets looked up;
-	// the service skips anything refreshed recently, so this is cheap.
+	// the service skips anything refreshed recently, so this is cheap. Only in the
+	// libraries whose scan went on: one refused (its drive away, an empty stand-in in its
+	// place) says nothing of its titles, and their lookups would read "no .nfo" in a
+	// folder that is not there.
 	if l.OnItemIngested != nil {
-		ids, err := l.store.TopLevelItemIDs(ctx)
-		if err != nil {
-			return err
-		}
-		for _, id := range ids {
-			l.OnItemIngested(id)
+		for _, lib := range wentOn {
+			ids, err := l.store.TopLevelItemIDsIn(ctx, lib)
+			if err != nil {
+				return err
+			}
+			for _, id := range ids {
+				l.OnItemIngested(id)
+			}
 		}
 	}
 	return errors.Join(failed...)
 }
+
+// partialScan is the error of a scan that went on to its end (what it found is in, and
+// what was gone removed, as far as it could tell) but met folders or files it could not
+// read or add. Any other error of a scan stopped it before then.
+type partialScan struct{ error }
+
+func (e partialScan) Unwrap() error { return e.error }
 
 // Scan walks a library root, adds new/changed files and removes vanished ones. Files
 // whose size and mtime are unchanged are skipped (ScanAll with force re-probes them).
@@ -802,7 +819,7 @@ func (l *Library) scan(ctx context.Context, lib model.Library, force bool) error
 		problems = append(problems, fmt.Sprintf("%d extra(s) could not be added: %s%s", extrasFailed, strings.Join(extrasErrs, "; "), more))
 	}
 	if len(problems) > 0 {
-		return errors.New(strings.Join(problems, ". "))
+		return partialScan{errors.New(strings.Join(problems, ". "))}
 	}
 	return nil
 }
