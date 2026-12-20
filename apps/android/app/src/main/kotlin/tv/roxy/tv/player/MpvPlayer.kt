@@ -517,6 +517,13 @@ class MpvPlayer(
         opt("icc-cache-dir", cacheDir.path)
 
         opt("profile", "fast")
+        // The fast profile turns dither off: mpv renders in floats and writes the picture
+        // into an 8-bit surface, so each pixel was rounded and a 10-bit gradient (68% of the
+        // library is 10-bit: anime encoded so to keep dark fades smooth) became 8-bit bands.
+        // Ordered dither keeps all 79 of 80 10-bit steps of a ramp told apart where rounding
+        // kept 23, for one texture read a pixel in the last pass (decoding audit H3, 2026-12-20).
+        // `adb shell setprop debug.roxy.dither no|ordered|fruit` for the A/B (clear with '""').
+        opt("dither", sysprop("debug.roxy.dither") ?: "ordered")
         opt("vo", options.vo)
         opt("gpu-context", "android")
         opt("opengl-es", "yes")

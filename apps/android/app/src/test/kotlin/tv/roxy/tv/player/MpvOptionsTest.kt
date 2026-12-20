@@ -47,6 +47,24 @@ class MpvOptionsTest {
         assertEquals("filter_size=64,cutoff=0.985", MpvPlayer.RESAMPLER)
     }
 
+    // Decoding audit H3 (2026-12-20): the fast profile sets dither=no, and a 10-bit picture
+    // written into the 8-bit surface was rounded into bands (23 of 79 steps of a ramp kept).
+    @Test fun tenBitPicturesAreDithered() {
+        setBeforeInit("opt(\"dither\", sysprop(\"debug.roxy.dither\") ?: \"ordered\")")
+        assertTrue("after the profile, which would turn it off again", src.indexOf("opt(\"dither\"") > src.indexOf("opt(\"profile\", \"fast\")"))
+    }
+
+    // Measured on the TV (2026-12-20, My Dress-Up Darling S01E02): with Smooth Motion the
+    // video got a new picture at 48 of 60 refreshes with nothing else on screen and 32 of 60
+    // under a heavy sign, and each of the app's own frames waited ~20 ms for the graphics
+    // chip; without it the film's 2/3 cadence was clean. Off unless the viewer turns it on
+    // (Drew: "turn it off by default"), on the TV and the phone alike.
+    @Test fun smoothMotionIsOffUnlessChosen() {
+        assertEquals(false, tv.roxy.tv.data.PlayerSettings().smoothMotion)
+        val prefs = File("src/main/kotlin/tv/roxy/tv/data/Prefs.kt").readText()
+        assertTrue("a device where it was never chosen reads the default", "smoothMotion = this[KEY_SMOOTH] ?: d.smoothMotion," in prefs)
+    }
+
     // The same audit (clocks 6): with Smooth Motion the sound starts about a frame off the
     // picture after every seek or stall, and mpv's default brings it back by an eighth of a
     // percent of speed at most: 13-18 s each time.
