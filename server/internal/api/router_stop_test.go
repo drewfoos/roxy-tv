@@ -53,7 +53,13 @@ func TestBackgroundWorkStopsWithTheServer(t *testing.T) {
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	NewRouterContext(ctx, cfg, st, library.New(st, nil, cfg), &ffmpeg.FFmpeg{}, auth.New(st), metadata.New(st, cfg), trickplay.New(st, &ffmpeg.FFmpeg{}, cfg), nil)
+	// The work is started on goroutines of its own (through internal/safe): until each
+	// runs, its stack names only the starter, so a slow machine counted none (CI,
+	// 2026-12-20). Wait for it to show, as the end below is waited for.
 	running := backgroundWork()
+	for began := time.Now(); running <= before && time.Since(began) < 5*time.Second; running = backgroundWork() {
+		time.Sleep(20 * time.Millisecond)
+	}
 	if running <= before {
 		t.Fatalf("the router started no background work (%d before, %d after): this test watches nothing", before, running)
 	}
