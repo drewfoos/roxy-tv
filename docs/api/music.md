@@ -251,6 +251,7 @@ that do not are gone.
 |---|---|---|
 | GET, HEAD | `/v1/music/tracks/{id}/stream` | the audio file as it is, with HTTP ranges: a FLAC is sent as the FLAC it is. Roxy Web's `<audio>` asks with the media cookie. `Cache-Control: private, no-cache` with an `ETag`: the address names the song, whose file can be replaced, so a kept copy is asked about before it is used. `format=original` (or `format=` with nothing) is the file as it is too. |
 | GET, HEAD | `/v1/music/tracks/{id}/stream?format=&bitrate=` | the song converted, with HTTP ranges like a file. `format`: `opus` (Ogg, default 128), `mp3` (192), `aac` (MP4, 192) or `flac` (16 bits, 48 kHz at most: for a lossless file the player has no decoder for). `bitrate` in kbit/s is taken to the nearest of 64, 96, 128, 160, 192, 256, 320 (Opus stops at 256). More than two channels become stereo. Any other `format` is 400. |
+| GET, HEAD | `/v1/music/tracks/{id}/stream?seek=frames` | an MP3 as a player that finds places in it by its seek data should read it: the file's own bytes after an ID3v2.4 tag of the server's whose one frame, `MLLT`, holds a reference at every frame of sound (its place and its time, to the millisecond) and one where the last ends. Such a player reads the first ID3 tag of a file and steps over the next (the file's own), and prefers an `MLLT` frame to the Xing table, which puts a seek up to two seconds from where the player then says it is in a file of varying bitrate. Ranges as for a file; an `ETag` of its own (the file's, with `-frames1`). Anything that is not an MP3, an MP3 no table can be made for, a conversion and a download are what they would be without it. The Android app asks every MP3 so, and keeps an MP3 on the phone so. |
 | GET, HEAD | `/v1/music/tracks/{id}/download` | the same bytes as the stream (`format` and `bitrate` as there), sent to be kept: `Content-Disposition: attachment` with a name made from the song (`Artist - Title.flac`), not from the file it is on the server. |
 | GET | `/v1/music/albums/{id}/download` | the album as one ZIP archive: its songs as they are on the server, in a folder named for the album (`Artist - Album (2019)/03 - Title.flac`; `2-03 - ` on an album of several discs). |
 | GET | `/v1/music/playlists/{id}/download` | the playlist as one ZIP: its songs in its order, each with its place (`Name/001 - Artist - Title.mp3`). Found among the profiles of whoever asks, whichever profile the request names. |
@@ -305,7 +306,8 @@ report without `at` is always a listen of its own.
 as who is watching (`GET /v1/sessions/active`, `kind: "music"`). The server knows how a
 song is sent from the stream requests; who plays what, and whether it plays or is paused,
 only the player can say. A player sends `/v1/music/playing` when a song starts, when it
-is paused and when it goes on, and again every 15 seconds while it plays; `stopped` when
+is paused and when it goes on, and again every 15 seconds while it plays (the Android
+app every 30 with the phone's screen off); `stopped` when
 its queue is emptied or its page or app closes. A player that falls silent is shown
 paused after 35 seconds and dropped after 3 minutes; one that said it paused stays for 30
 minutes. A queue that was only put back when the app opened, and not played since, is

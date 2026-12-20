@@ -554,10 +554,12 @@ func (s *Server) musicLyrics(w http.ResponseWriter, r *http.Request) {
 	writeError(w, 404, "this song has no lyrics")
 }
 
-// GET|HEAD /v1/music/tracks/{id}/stream[?format=opus|mp3|aac|flac&bitrate=<kbit/s>]: the
-// audio file as it is, or (with format) converted, both with HTTP ranges. A converted
+// GET|HEAD /v1/music/tracks/{id}/stream[?format=opus|mp3|aac|flac&bitrate=<kbit/s>][?seek=frames]:
+// the audio file as it is, or (with format) converted, both with HTTP ranges. A converted
 // song is made whole before the first byte is sent and kept, so it can be sought in like
 // any file; the first request for it waits for the conversion (a second or two a song).
+// seek=frames: an MP3 is sent with an ID3 tag of a seek table in front (the file as it is
+// for anything else, and for an MP3 no table can be made for).
 func (s *Server) musicStream(w http.ResponseWriter, r *http.Request) { s.sendSong(w, r, false) }
 
 // GET|HEAD /v1/music/tracks/{id}/download[?format=&bitrate=]: the same bytes as the
@@ -662,8 +664,20 @@ func (s *Server) sendSong(w http.ResponseWriter, r *http.Request, download bool)
 	}
 	w.Header().Set("Content-Type", ctype)
 	w.Header().Set("Accept-Ranges", "bytes")
+	var body io.ReadSeeker = f
 	if validator == "" {
 		validator, changed = fmt.Sprintf("%x-%x", fi.ModTime().UnixNano(), fi.Size()), fi.ModTime()
+		// ?seek=frames: an MP3 with a seek table at every frame in front of it, for a player
+		// that finds places in an MP3 by its Xing table, which in a file of varying bitrate
+		// puts a seek up to two seconds from where the player says it is (music/mp3seek.go).
+		// Other bytes than the file's: known by a validator of their own.
+		if !download && r.URL.Query().Get("seek") == "frames" && t.Container == "mp3" {
+			key := fmt.Sprintf("%s|%s", t.Path, validator)
+			if head := mp3SeekHeads.Of(key, func() ([]byte, error) { return music.MP3SeekHead(f, fi.Size()) }); head != nil {
+				body = music.NewPrefixed(head, f, fi.Size())
+				validator += "-frames1"
+			}
+		}
 	}
 	w.Header().Set("ETag", `"`+validator+`"`)
 	// Asked again each time, and answered "the same" from the validator: the address
@@ -681,8 +695,12 @@ func (s *Server) sendSong(w http.ResponseWriter, r *http.Request, download bool)
 			defer s.board.Opened(playDevice(auth.PrincipalFrom(r.Context())), sent)()
 		}
 	}
-	http.ServeContent(w, r, name, changed, f)
+	http.ServeContent(w, r, name, changed, body)
 }
+
+// mp3SeekHeads keeps the seek tables made lately (see ?seek=frames above): a player asks
+// for a song in several requests, and each would else walk the whole file again.
+var mp3SeekHeads = music.NewSeekHeads(64)
 
 // songClient names who a song's conversion is for: the person. A video's conversion is
 // counted by device, which is right for one playing at a time; here a person's share of
