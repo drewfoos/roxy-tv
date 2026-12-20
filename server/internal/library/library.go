@@ -1618,7 +1618,19 @@ func movieIdentity(root, path, cleanTitle, existing string) (movieID, error) {
 	}
 	relDir := filepath.ToSlash(filepath.Dir(rel))
 	if relDir == "." {
-		return movieID{guidFor(ids, "movie", root, rel), title, year, ids}, nil
+		m := movieID{guidFor(ids, "movie", root, rel), title, year, ids}
+		// An edition flat beside its film (Plex: "Blade Runner (1982) {edition-Final
+		// Cut}.mkv" beside "Blade Runner (1982).mp4") is a version of it; editions with no
+		// film beside them, of one another. Each was a film of its own of the same name.
+		// One already in the library as a film of its own stays so.
+		if plain, ok := withoutEdition(stem); ok && (existing == "" || existing != m.guid) {
+			key, err := editionsFilm(root, plain)
+			if err != nil {
+				return movieID{}, err
+			}
+			m.guid = guidFor(ids, "movie", root, key)
+		}
+		return m, nil
 	}
 	// The two readings of a file in a folder: its own film in a collection, or the
 	// folder's one film.
@@ -1647,6 +1659,14 @@ func movieIdentity(root, path, cleanTitle, existing string) (movieID, error) {
 		folder.ids = i
 	}
 	folder.guid = guidFor(folder.ids, "movie", root, relDir)
+	// A folder an edition ("Alien (1979) {edition-Director's Cut}/…", as Plex recommends)
+	// is its film's folder: the same film as the folder named without the edition beside
+	// it, or as one to come. One already in the library under its own folder stays so.
+	editionFolder := ""
+	if plain, ok := withoutEdition(filepath.Base(relDir)); ok {
+		editionFolder = folder.guid
+		folder.guid = guidFor(folder.ids, "movie", root, filepath.ToSlash(filepath.Join(filepath.Dir(relDir), plain)))
+	}
 
 	// A part of the film in a folder of its own inside the film's folder ("Avatar (2009)/
 	// CD1/Avatar.avi", "Disc 2/"): the first part is the film of the folder above, a later
@@ -1699,10 +1719,38 @@ func movieIdentity(root, path, cleanTitle, existing string) (movieID, error) {
 	// readings: which reading fits depends on what else is in the folder, and a film that
 	// was alone there and is now joined by another (or the reverse) must not move to a
 	// new item and leave its watch history behind. Its names follow the folder as it is.
-	if existing != "" && (existing == own.guid || existing == folder.guid) {
+	if existing != "" && (existing == own.guid || existing == folder.guid || existing == editionFolder) {
 		m.guid = existing
 	}
 	return m, nil
+}
+
+// withoutEdition is a film's name (a file's without its extension, or a folder's) without
+// the edition it names in Plex's form ("Blade Runner (1982) {edition-Final Cut}" is "Blade
+// Runner (1982)"); false when it names none.
+func withoutEdition(name string) (string, bool) {
+	if !reEdition.MatchString(name) {
+		return "", false
+	}
+	plain := strings.Join(strings.Fields(reEdition.ReplaceAllString(name, " ")), " ")
+	return plain, plain != ""
+}
+
+// editionsFilm is what editions flat in a library's folder (root) are versions of: the
+// film named plain beside them (its file's name, which is that film's identity), else
+// the name itself (lower case), which they share.
+func editionsFilm(root, plain string) (string, error) {
+	entries, err := readDir(root)
+	if err != nil {
+		return "", fmt.Errorf("listing %s: %w", root, err)
+	}
+	for _, e := range entries {
+		n := e.Name()
+		if !e.IsDir() && videoExts[strings.ToLower(filepath.Ext(n))] && strings.EqualFold(strings.TrimSuffix(n, filepath.Ext(n)), plain) {
+			return n, nil
+		}
+	}
+	return strings.ToLower(plain), nil
 }
 
 // rePartFolder is a folder holding one part of a film: "CD1", "Disc 2", "DVD_1", "Part 2"

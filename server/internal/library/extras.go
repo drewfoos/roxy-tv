@@ -244,7 +244,10 @@ func (l *Library) extraUpToDate(ctx context.Context, path string) bool {
 
 // versionLabel names a version of a film for a picker, as Jellyfin does: what its file
 // name adds after the folder's name ("Film (2020) - 2160p" in "Film (2020)" is "2160p"),
-// else its video height ("1080p"), else "".
+// else the edition its name or its folder's names in Plex's form ("Blade Runner (1982)
+// {edition-Final Cut}.mkv" flat in the library, a folder "Alien (1979) {edition-Director's
+// Cut}": Plex's two layouts, labelled by their height), else its video height ("1080p"),
+// else "".
 func versionLabel(path string, streams []model.MediaStream) string {
 	stem := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	folder := filepath.Base(filepath.Dir(path))
@@ -255,6 +258,13 @@ func versionLabel(path string, streams []model.MediaStream) string {
 		}
 		if l := strings.Trim(rest, " -._[]()"); l != "" {
 			return l
+		}
+	}
+	for _, name := range []string{stem, folder} {
+		if m := reEdition.FindStringSubmatch(name); m != nil {
+			if l := strings.TrimSpace(m[1]); l != "" {
+				return l
+			}
 		}
 	}
 	w, h := 0, 0
