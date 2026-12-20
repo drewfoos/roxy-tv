@@ -129,8 +129,10 @@ func setup(t *testing.T) (*config.Config, string) {
 	return &config.Config{DataDir: data}, media
 }
 
-// Sheets are full size with the unused tiles black, a second sheet starts after
-// Columns x Rows tiles, and a frame that cannot be read leaves its tile black.
+// A sheet is Columns x Rows tiles, a second sheet starts after them, the last sheet ends
+// with what it uses (a player decodes a sheet whole: a 2-minute episode's one sheet of 12
+// tiles was 3200x1800, 23 MB decoded), and a frame that cannot be read leaves its tile
+// black.
 func TestWriteSheets(t *testing.T) {
 	cfg, _ := setup(t)
 	dir := filepath.Join(cfg.TrickplayDir(), "work")
@@ -154,27 +156,50 @@ func TestWriteSheets(t *testing.T) {
 	if w != 32 || h != 18 || sheets != 2 {
 		t.Fatalf("tile %dx%d on %d sheets, want 32x18 on 2", w, h, sheets)
 	}
-	for _, name := range []string{"sheet_001.jpg", "sheet_002.jpg"} {
-		f, err := os.Open(filepath.Join(dir, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		c, err := jpeg.DecodeConfig(f)
-		f.Close()
-		if err != nil || c.Width != 32*Columns || c.Height != 18*Rows {
-			t.Fatalf("%s: %dx%d %v, want a full sheet", name, c.Width, c.Height, err)
-		}
-	}
+	// The first sheet whole, the second (2 tiles) one row of two.
+	sheetSize(t, filepath.Join(dir, "sheet_001.jpg"), 32*Columns, 18*Rows)
+	sheetSize(t, filepath.Join(dir, "sheet_002.jpg"), 32*2, 18)
 	first, second := filepath.Join(dir, "sheet_001.jpg"), filepath.Join(dir, "sheet_002.jpg")
 	for n, want := range map[int]string{0: "red", 1: "green", 2: "black", 3: "red", Columns*Rows - 1: "red"} {
 		if got := tileColour(t, first, n, 32, 18); got != want {
 			t.Errorf("sheet 1 tile %d is %s, want %s", n, got, want)
 		}
 	}
-	for n, want := range map[int]string{0: "red", 1: "green", 2: "black", Columns*Rows - 1: "black"} {
+	for n, want := range map[int]string{0: "red", 1: "green"} {
 		if got := tileColour(t, second, n, 32, 18); got != want {
 			t.Errorf("sheet 2 tile %d is %s, want %s", n, got, want)
 		}
+	}
+
+	// A sheet of more than a row ends with its last row, whole: 12 tiles are two rows.
+	again := filepath.Join(dir, "again")
+	if err := os.MkdirAll(again, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	picks = make([]int, Columns+2)
+	picks[Columns+1] = 1 // the last tile green, on the second row
+	if _, _, sheets, err := writeSheets(again, frames, picks); err != nil || sheets != 1 {
+		t.Fatalf("%d sheets, %v", sheets, err)
+	}
+	sheetSize(t, filepath.Join(again, "sheet_001.jpg"), 32*Columns, 18*2)
+	for n, want := range map[int]string{0: "red", Columns - 1: "red", Columns: "red", Columns + 1: "green"} {
+		if got := tileColour(t, filepath.Join(again, "sheet_001.jpg"), n, 32, 18); got != want {
+			t.Errorf("12 tiles: tile %d is %s, want %s", n, got, want)
+		}
+	}
+}
+
+// sheetSize fails the test unless the sheet is w x h pixels.
+func sheetSize(t *testing.T, sheet string, w, h int) {
+	t.Helper()
+	f, err := os.Open(sheet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := jpeg.DecodeConfig(f)
+	f.Close()
+	if err != nil || c.Width != w || c.Height != h {
+		t.Fatalf("%s: %dx%d %v, want %dx%d", filepath.Base(sheet), c.Width, c.Height, err, w, h)
 	}
 }
 
@@ -442,11 +467,12 @@ func TestPreviewsOfHEVCFollowTheVideosTime(t *testing.T) {
 	if m == nil || m.Count != 3 || m.Sheets != 1 || m.Width != 320 || m.Height != 240 || m.IntervalMs != IntervalMs {
 		t.Fatalf("manifest: %+v", m)
 	}
-	for n, want := range []string{"red", "green", "blue", "black"} {
+	for n, want := range []string{"red", "green", "blue"} {
 		if got := tileColour(t, s.SheetPath(id, 0), n, m.Width, m.Height); got != want {
 			t.Errorf("tile %d (%d s on) is %s, want %s", n, n*10, got, want)
 		}
 	}
+	sheetSize(t, s.SheetPath(id, 0), 3*m.Width, m.Height) // the three tiles, and nothing after them
 	if left := entries(t, cfg.TrickplayDir()); !reflect.DeepEqual(left, []string{id}) {
 		t.Errorf("the trickplay folder holds %v, want only the source's folder", left)
 	}

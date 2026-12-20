@@ -923,17 +923,31 @@ const maxTileSide = 2 * TileWidth
 var errTileTooLarge = errors.New("the video's pictures are larger than a tile may be")
 
 // writeSheets puts the picked frames together, Columns x Rows tiles to a sheet, as
-// sheet_001.jpg... in dir. Every sheet is full size (unused tiles black), as the tile
-// filter made them. It returns the size of a tile and how many sheets it wrote; a frame
-// that cannot be read leaves its tile black.
+// sheet_001.jpg... in dir. A sheet is Columns x Rows tiles but the last, which ends with
+// the last row it uses (and, when that is its first, the last tile): a player decodes a
+// sheet whole, as wide and as tall as it is, and a 2-minute episode's one sheet of 12
+// tiles was 3200x1800 pixels, 23 MB once decoded, for 2 of its 10 rows (2026-12-20 audit,
+// L3). A tile is where it would be on a whole sheet, so the clients' arithmetic is the
+// same. It returns the size of a tile and how many sheets it wrote; a frame that cannot be
+// read leaves its tile black.
 func writeSheets(dir string, frames []frame, picks []int) (width, height, sheets int, err error) {
 	var canvas *image.RGBA
-	flush := func() error {
+	perSheet := Columns * Rows
+	flush := func(tiles int) error {
 		if canvas == nil {
 			return nil
 		}
+		used := image.Image(canvas)
+		if tiles < perSheet {
+			rows := (tiles + Columns - 1) / Columns
+			cols := Columns
+			if rows == 1 {
+				cols = tiles
+			}
+			used = canvas.SubImage(image.Rect(0, 0, cols*width, rows*height))
+		}
 		var buf bytes.Buffer
-		if err := jpeg.Encode(&buf, canvas, &jpeg.Options{Quality: 72}); err != nil {
+		if err := jpeg.Encode(&buf, used, &jpeg.Options{Quality: 72}); err != nil {
 			return err
 		}
 		if err := safefs.WriteFile(filepath.Join(dir, fmt.Sprintf("sheet_%03d.jpg", sheets+1)), buf.Bytes(), 0o644); err != nil {
@@ -943,7 +957,6 @@ func writeSheets(dir string, frames []frame, picks []int) (width, height, sheets
 		canvas = nil
 		return nil
 	}
-	perSheet := Columns * Rows
 	var last image.Image
 	lastPick := -1
 	for n, pick := range picks {
@@ -975,12 +988,12 @@ func writeSheets(dir string, frames []frame, picks []int) (width, height, sheets
 			draw.Draw(canvas, image.Rectangle{Min: at, Max: at.Add(image.Pt(width, height))}, last, last.Bounds().Min, draw.Src)
 		}
 		if n%perSheet == perSheet-1 {
-			if err := flush(); err != nil {
+			if err := flush(perSheet); err != nil {
 				return 0, 0, 0, err
 			}
 		}
 	}
-	if err := flush(); err != nil {
+	if err := flush(len(picks) - sheets*perSheet); err != nil {
 		return 0, 0, 0, err
 	}
 	return width, height, sheets, nil

@@ -507,8 +507,12 @@ season for files without chapters) and `manual`.
 
 Generated server-side after ingest (one keyframe every 10 s, 320 px wide, 10×10 tiles
 per sheet, `data/cache/trickplay/<source>/`) and swept for missing sources at startup.
-Tile for time `t`: index `floor(t / intervalMs)`, sheet `index / (columns*rows)`, column
-`(index % per_sheet) % columns`, row `(index % per_sheet) / columns`.
+Tile for time `t`: index `floor(t / intervalMs)` (at most `count - 1`), sheet
+`index / (columns*rows)`, column `(index % per_sheet) % columns`, row
+`(index % per_sheet) / columns`. The last sheet ends with the last row it uses (and a
+sheet of one row with its last tile): a tile is where it would be on a whole sheet, so
+take its place from the manifest, never from the picture's size. Sheets made before
+2026-12-20 are whole, the unused tiles black.
 
 ## Related titles (franchise view)
 
