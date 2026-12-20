@@ -186,7 +186,11 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         server.onBack = { scope.launch { downloads.syncProgress(api); downloads.kick() }; sendListens(); lookAgainAtTheQueue(); settleKeptSongs() }
         sendListens()
         followTheServerOnTheLauncher()
-        if (prefs.session.value.isLoggedIn) tv.roxy.tv.diagnostics.CrashReports.sendPending(this, api, scope)
+        if (prefs.session.value.isLoggedIn) {
+            tv.roxy.tv.diagnostics.CrashReports.sendPending(this, api, scope)
+            // How earlier runs ended when that left no crash file: an ANR, a native crash, a kill for memory.
+            scope.launch(Dispatchers.IO) { tv.roxy.tv.diagnostics.ExitReports.sendNew(this@RoxyApp) { api.reportCrash(it) } }
+        }
         Timber.i("Roxy TV started. server=%s user=%s fontsDir=%s", prefs.session.value.serverUrl, prefs.session.value.userName, fontsDir)
     }
 
