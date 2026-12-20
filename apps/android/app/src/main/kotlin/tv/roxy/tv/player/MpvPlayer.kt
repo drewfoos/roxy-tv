@@ -20,8 +20,11 @@ import java.util.ArrayDeque
  *  - options are set before init(); the surface is attached in surfaceCreated and the vo is
  *    (re)enabled there; surfaceDestroyed sets vo=null and detaches.
  *  - the file is loaded only once a surface exists.
- *  - libmpv calls back on its own event thread while holding a lock: nothing here blocks
- *    in a callback, and every [Listener] call is posted to the main thread.
+ *  - libmpv calls back on its own event thread: what it reports is kept there ([MpvMirror]),
+ *    and every [Listener] call is posted to the main thread.
+ *  - the main thread never asks mpv anything and never waits for it: what mpv is, is read
+ *    from what it last reported; what it is told goes through [MpvCalls], a thread of the
+ *    player's own. (The one wait left is for mpv to let go of a surface, and it has an end.)
  *
  * Font setup (fonts.conf + FONTCONFIG_FILE, aliases, colour-emoji rejection) and the
  * track policy were validated on real hardware; change them only with the test matrix.
@@ -31,7 +34,7 @@ class MpvPlayer(
     private val context: Context,
     private val options: Options,
     private val fontsDir: File,
-    displayRefreshRate: Float,
+    private val displayRefreshRate: Float,
 ) : SurfaceHolder.Callback, MPVLib.EventObserver, MPVLib.LogObserver {
 
     companion object {
@@ -50,6 +53,34 @@ class MpvPlayer(
         private val SECRET_HEADER = Regex("""(?i)((?:X-Roxy-Media-Token|X-Api-Key|Authorization|X-Emby-Token)\s*:\s*)[^\s,"']+""")
         /** ffmpeg / mpv saying the server refused the open with 400/401/403 (e.g. "HTTP error 401 Unauthorized"); not 404. */
         private val HTTP_4XX = Regex("""(?i)(HTTP error 40[013]\b|Server returned 40[013]\b|\b40[013] (?:Unauthorized|Forbidden|Bad Request))""")
+
+        private const val FLAG = MPVLib.MpvFormat.MPV_FORMAT_FLAG
+        private const val WHOLE = MPVLib.MpvFormat.MPV_FORMAT_INT64
+        private const val NUMBER = MPVLib.MpvFormat.MPV_FORMAT_DOUBLE
+        private const val TEXT = MPVLib.MpvFormat.MPV_FORMAT_STRING
+
+        /**
+         * What mpv is asked to report, and in which form: libmpv sends each once when it is
+         * asked and then at every change (compared in that form), so the player's state is
+         * known without one read of mpv (see [MpvMirror]). Everything the controls show and
+         * the session watches is here; what is not (the stats overlay's figures) is read
+         * off the main thread ([readStats]).
+         */
+        internal val OBSERVED: List<Pair<String, Int>> = listOf(
+            "pause" to FLAG, "paused-for-cache" to FLAG, "seeking" to FLAG, "core-idle" to FLAG, "eof-reached" to FLAG, "idle-active" to FLAG,
+            // The picture's time: an event a frame, which is nothing beside a read that waits.
+            "time-pos" to NUMBER, "duration" to NUMBER,
+            "speed" to NUMBER, "panscan" to NUMBER, "mute" to FLAG,
+            "demuxer-cache-time" to NUMBER, "demuxer-cache-duration" to NUMBER, "demuxer-cache-idle" to FLAG, "cache-speed" to WHOLE,
+            // As text mpv gives the whole list at once (JSON): MpvMirror reads its parts.
+            MpvMirror.TRACKS to TEXT,
+            "video-params/gamma" to TEXT, "video-params/w" to WHOLE, "video-params/h" to WHOLE, "video-params/dw" to WHOLE, "video-params/dh" to WHOLE,
+            "video-format" to TEXT, "hwdec-current" to TEXT, "container-fps" to NUMBER,
+            "audio-out-params/format" to TEXT,
+        )
+
+        /** What is asked of mpv once more when a file has loaded (see [readLoaded]). */
+        private val AT_LOAD = listOf(MpvMirror.TRACKS, "time-pos", "duration", "container-fps")
 
         /** [line] with token values replaced by "***", for logcat, Timber and the subtitle/font diagnostics. */
         fun redactSecrets(line: String): String =
@@ -165,11 +196,15 @@ class MpvPlayer(
     // /etc/fonts on Android), so write ours and export the variable before libmpv loads.
     // Without it libass logs "No usable fontconfig configuration file found" and the
     // aliases below are silently ignored.
-    private val mpv: MPVLib = run {
+    /** What mpv last said of itself (see [MpvMirror]): what every getter here reads. mpv starts with no file. */
+    private val said = MpvMirror(OBSERVED.toMap()).apply { said("idle-active", true) }
+
+    /** The way into mpv (see [MpvCalls]): what it is told is told on a thread of its own, in order, and nobody waits. */
+    private val mpv: MpvCalls = run {
         val conf = writeFontsConf(configDir, cacheDir)
         android.system.Os.setenv("FONTCONFIG_FILE", conf.path, true)
         android.system.Os.setenv("FONTCONFIG_PATH", conf.parent, true)
-        MPVLib.create(context.applicationContext) ?: error("MPVLib.create returned null")
+        MpvCalls(MPVLib.create(context.applicationContext) ?: error("MPVLib.create returned null"), said)
     }
     private var surfaceReady = false
     private var surface: Surface? = null
@@ -179,23 +214,12 @@ class MpvPlayer(
     private val fontLog = ArrayDeque<String>()
     private val fontLogMax = 40
 
-    // Observed state. libmpv sends each property once at observe time and then on change
-    // (compared in the requested format), so these mirror mpv without a JNI read.
+    // The flags the callbacks themselves go by (the rest of what mpv reports is in [said]).
     @Volatile private var pausedFlag = false
     @Volatile private var cacheFlag = false
     @Volatile private var seekingFlag = false
     @Volatile private var idleFlag = true
     @Volatile private var lastBuffering = false
-
-    private val observed = listOf(
-        "pause" to MPVLib.MpvFormat.MPV_FORMAT_FLAG,
-        "paused-for-cache" to MPVLib.MpvFormat.MPV_FORMAT_FLAG,
-        "seeking" to MPVLib.MpvFormat.MPV_FORMAT_FLAG,
-        "core-idle" to MPVLib.MpvFormat.MPV_FORMAT_FLAG,
-        "eof-reached" to MPVLib.MpvFormat.MPV_FORMAT_FLAG,
-        "track-list" to MPVLib.MpvFormat.MPV_FORMAT_NONE,
-        "video-params/gamma" to MPVLib.MpvFormat.MPV_FORMAT_STRING,
-    )
 
     /**
      * The sound output as the bench switches make it: `adb shell setprop debug.roxy.spdif
@@ -321,21 +345,46 @@ class MpvPlayer(
 
     /**
      * The sound as it is now, for the diagnostics panel (the stats overlay): the way the
-     * playing track goes out, what the output takes, what mpv has open, and the last
-     * things that happened. Main thread.
+     * playing track goes out, what the output takes, what mpv has open ([read]: asked of
+     * mpv off the main thread, see [readStats]), and the last things that happened. Main thread.
      */
-    fun soundReport(): List<String> = SoundReport.lines(
+    fun soundReport(read: SoundRead): List<String> = SoundReport.lines(
         way = Sound.describe(soundTrack, soundWay),
         output = output.about,
         failed = output.passthrough - spdif.toSet(),
-        ao = str("current-ao"),
-        format = str("audio-out-params/format"),
-        rate = dbl("audio-out-params/samplerate")?.toInt(),
-        channels = str("audio-out-params/hr-channels"),
-        filters = str("af").orEmpty(),
-        sync = dbl("avsync"),
+        ao = read.ao,
+        format = read.format,
+        rate = read.rate,
+        channels = read.channels,
+        filters = read.filters,
+        sync = read.sync,
         events = soundEvents.toList(),
     )
+
+    /** What mpv has open for the sound, as [readStats] read it. */
+    class SoundRead(val ao: String?, val format: String?, val rate: Int?, val channels: String?, val filters: String, val sync: Double?)
+
+    /** The stats overlay's figures as mpv gave them: the picture's and the sound's. */
+    class StatsRead(val picture: MpvStats, val sound: SoundRead)
+
+    /**
+     * What the stats overlay shows: asked of mpv itself, some forty reads that each wait for
+     * mpv's core, so by a thread that may wait, never the main one (which is told so in the
+     * log). Null once the player is gone. mpv is not destroyed under it (the lock is the
+     * one [destroy] takes).
+     */
+    fun readStats(): StatsRead? = synchronized(subAddLock) {
+        if (destroyed) return null
+        val now = mpv.now
+        StatsRead(snapshot(), SoundRead(
+            ao = now.string("current-ao"),
+            format = now.string("audio-out-params/format"),
+            rate = now.double("audio-out-params/samplerate")?.toInt(),
+            channels = now.string("audio-out-params/hr-channels"),
+            filters = now.string("af").orEmpty(),
+            sync = now.double("avsync"),
+        ))
+    }
 
     /**
      * The audio track mpv plays now, in its own words; null without one. mpv learns a
@@ -422,7 +471,10 @@ class MpvPlayer(
     @Volatile private var activeVo: String = options.vo
     @Volatile private var hdrActive = false
 
-    init {
+    init { mpv.post { start() } }
+
+    /** mpv's options and its start: the first thing asked of it, made like every other call on the calls' thread. */
+    private fun start() {
         fun opt(name: String, value: String) {
             val rc = mpv.setOptionString(name, value)
             if (rc < 0) Timber.w("mpv option %s=%s rejected (%d)", name, value, rc)
@@ -731,6 +783,8 @@ class MpvPlayer(
             else -> setSound(null, "before the load: its track is not known yet")
         }
         queuedLoads.incrementAndGet()
+        // A file is on its way: mpv is no longer idle (it says so itself when the load begins).
+        said.said("idle-active", false)
         val perFile = perFileOptions(software)
         if (perFile != null) Timber.i("this file: %s", perFile)
         mpv.command(if (perFile == null) arrayOf("loadfile", loadUrl, "replace") else arrayOf("loadfile", loadUrl, "replace", "-1", perFile))
@@ -743,7 +797,8 @@ class MpvPlayer(
     @Volatile private var holdStart = false
     fun startPaused() { holdStart = true }
 
-    fun togglePause() = setPaused(!pausedFlag)
+    /** From what was last asked for, not only what mpv has reported: two quick presses are a pause and a play, however busy mpv is. */
+    fun togglePause() = setPaused(!(bool("pause") ?: pausedFlag))
 
     /** Exact relative seek (the default for relative seeks lands on a keyframe, 7 or 13 s for a "10"). */
     fun seekRelative(seconds: Int) = cmd("seek", seconds.toString(), "relative+exact")
@@ -764,7 +819,19 @@ class MpvPlayer(
         wantedCopy = id.takeIf { it in c && sid <= 0 }
         // Already on it: setting it again is not free (mpv re-reads the track's subtitles).
         if ((int("current-tracks/sub/id") ?: 0) == sid.coerceAtLeast(0)) return
+        val asking = said.askedTrack("sub", sid)
         if (sid <= 0) mpv.setPropertyString("sid", "no") else mpv.setPropertyInt("sid", sid)
+        trackAsked("sub", asking)
+    }
+
+    /**
+     * A track was asked of mpv ([asking], see [MpvMirror.askedTrack]): it is the track that
+     * plays, to everything here, from the asking on; once mpv has been told, its own list
+     * says what plays (read on the calls' thread, right after the set).
+     */
+    private fun trackAsked(type: String, asking: Long) = mpv.post {
+        said.trackAnswered(type, asking, mpv.now.string(MpvMirror.TRACKS))
+        trackCache.invalidate()
     }
 
     /**
@@ -775,7 +842,9 @@ class MpvPlayer(
      */
     fun setAudioTrack(id: Int, followSubtitles: Boolean = true) {
         if (destroyed) return
+        val asking = said.askedTrack("audio", id)
         if (id <= 0) mpv.setPropertyString("aid", "no") else mpv.setPropertyInt("aid", id)
+        trackAsked("audio", asking)
         // Another track: its own way out (nothing known of it beforehand), and a watch of
         // its own, since a passthrough that begins here can fail to start like any other.
         refreshSound("audio track changed", known = knownAudio())
@@ -837,13 +906,20 @@ class MpvPlayer(
     }
 
     /**
-     * How far the stream has been read, and how long it is, in bytes (mpv's `stream-pos`
-     * and `stream-end`); null when either is not known (a conversion has no length).
+     * How far the stream had been read when it ran out, and how long it is, in bytes (mpv's
+     * `stream-pos` and `stream-end`); null when either is not known (a conversion has no length).
      */
-    fun streamBytes(): Pair<Long, Long>? {
-        val pos = dbl("stream-pos")?.toLong() ?: return null
-        val end = dbl("stream-end")?.toLong()?.takeIf { it > 0 } ?: return null
-        return pos to end
+    fun streamBytes(): Pair<Long, Long>? = if (destroyed) null else endBytes
+
+    /** [streamBytes] as mpv gave them when the file last ran out (asked then, on mpv's event thread: see [eventProperty]). */
+    @Volatile private var endBytes: Pair<Long, Long>? = null
+
+    private fun readEndBytes() {
+        endBytes = runCatching {
+            val pos = mpv.now.double("stream-pos")?.toLong()
+            val end = mpv.now.double("stream-end")?.toLong()?.takeIf { it > 0 }
+            if (pos == null || end == null) null else pos to end
+        }.getOrNull()
     }
 
     /** Demuxer cache end in seconds (how far ahead playback can go without buffering). */
@@ -855,27 +931,20 @@ class MpvPlayer(
     /** Tell mpv the display's refresh rate (it cannot read it on Android). */
     fun setDisplayFps(fps: Float) = setStr("display-fps-override", "%.3f".format(java.util.Locale.ROOT, fps))
 
-    private var summaryCache: Pair<Long, String>? = null
-
-    /** "1080p H264 · hardware"; re-read at most every 3 s (four JNI reads). */
+    /** "1080p H264 · hardware", as mpv reports the picture and its decoder now. */
     fun videoSummary(): String {
-        val now = android.os.SystemClock.elapsedRealtime()
-        summaryCache?.let { (at, s) -> if (now - at < 3000 && s.isNotEmpty()) return s }
         val w = int("video-params/w")
         val h = int("video-params/h")
-        val s = if (w == null || h == null) "" else {
-            val codec = str("video-format") ?: ""
-            val hw = str("hwdec-current")?.takeIf { it != "no" && it.isNotEmpty() }
-            "${h}p ${codec.uppercase()}" + (if (hw != null) " · hardware" else " · software")
-        }
-        summaryCache = now to s
-        return s
+        if (w == null || h == null) return ""
+        val codec = str("video-format") ?: ""
+        val hw = str("hwdec-current")?.takeIf { it != "no" && it.isNotEmpty() }
+        return "${h}p ${codec.uppercase()}" + (if (hw != null) " · hardware" else " · software")
     }
 
     // ---- track selection ----
 
-    // track-list is observed with no value: a change only drops the cache, and the next
-    // read builds it again (about seven JNI reads per track, so not twice a second).
+    // mpv reports its track list as it changes (see [MpvMirror]): a change drops this cache,
+    // and the next read builds the list again from what was reported.
     // The list is kept with the generation it was read at (see GenerationCache): checking the
     // counter and then writing the cache let a change land in between and stay unseen.
     private val trackCache = GenerationCache<List<Track>>()
@@ -890,7 +959,7 @@ class MpvPlayer(
     private fun mpvTracks(): List<Track> {
         trackCache.get()?.let { return it }
         val gen = trackCache.generation()
-        val n = mpv.getPropertyInt("track-list/count") ?: 0
+        val n = int("track-list/count") ?: 0
         val list = (0 until n).mapNotNull { i ->
             val p = "track-list/$i"
             val type = str("$p/type") ?: return@mapNotNull null
@@ -986,9 +1055,9 @@ class MpvPlayer(
                 synchronized(subAddLock) {
                     if (destroyed || addedSubs !== mine) return@work false
                     if (mine.containsValue(f.streamIndex)) return@synchronized // not twice
-                    val before = subtitleIds()
-                    runCatching { mpv.command(arrayOf("sub-add", sidecarSource(f.source, streamUrl, inHeader), sidecarFlags(f.forced), f.title, f.lang)) }
-                    val ids = subtitleIds() - before
+                    val before = subtitleIdsNow()
+                    runCatching { mpv.commandNow(arrayOf("sub-add", sidecarSource(f.source, streamUrl, inHeader), sidecarFlags(f.forced), f.title, f.lang)) }
+                    val ids = subtitleIdsNow() - before
                     if (addedSubs === mine) for (id in ids) mine[id] = f.streamIndex
                     if (ids.isEmpty()) f.copyOf?.let { failed += it }
                     trackCache.invalidate()
@@ -999,7 +1068,13 @@ class MpvPlayer(
         }
     }
 
-    private fun subtitleIds(): Set<Int> {
+    /**
+     * The subtitle tracks mpv has at this moment: its list asked of mpv itself, by the thread
+     * that adds the files (it waits for mpv anyway), and kept as what mpv last said.
+     */
+    private fun subtitleIdsNow(): Set<Int> {
+        said.said(MpvMirror.TRACKS, mpv.now.string(MpvMirror.TRACKS))
+        trackCache.invalidate()
         val n = int("track-list/count") ?: return emptySet()
         return (0 until n).mapNotNull { i -> if (str("track-list/$i/type") == "sub") int("track-list/$i/id") else null }.toSet()
     }
@@ -1096,47 +1171,53 @@ class MpvPlayer(
 
     // ---- stats ----
 
-    fun snapshot(): MpvStats = MpvStats(
-        hwdecCurrent = str("hwdec-current"),
-        videoCodec = str("video-codec"),
-        videoFormat = str("video-format"),
-        pixelFormat = str("video-params/pixelformat"),
-        width = int("video-params/w"),
-        height = int("video-params/h"),
-        containerFps = dbl("container-fps"),
-        estimatedVfFps = dbl("estimated-vf-fps"),
-        displayFps = dbl("display-fps"),
-        frameDropCount = int("frame-drop-count"),
-        decoderFrameDropCount = int("decoder-frame-drop-count"),
-        voDelayedFrameCount = int("vo-delayed-frame-count"),
-        mistimedFrameCount = int("mistimed-frame-count"),
-        avSync = dbl("avsync"),
-        timePos = dbl("time-pos"),
-        duration = dbl("duration"),
-        paused = bool("pause"),
-        pausedForCache = bool("paused-for-cache"),
-        cacheDuration = dbl("demuxer-cache-duration"),
-        cacheSpeedBytes = int("cache-speed"),
-        subCodec = str("current-tracks/sub/codec"),
-        subTitle = str("current-tracks/sub/title"),
-        subLang = str("current-tracks/sub/lang"),
-        audioCodec = str("audio-codec-name"),
-        audioParams = str("audio-params/format"),
-        audioChannels = str("audio-params/channel-count"),
-        vo = str("current-vo"),
-        ao = str("current-ao"),
-        videoOutParams = str("video-out-params/colormatrix"),
-        gamma = str("video-out-params/gamma"),
-        primaries = str("video-out-params/primaries"),
+    /** The picture's figures for the stats overlay, asked of mpv itself: only from [readStats]. */
+    private fun snapshot(): MpvStats = MpvStats(
+        hwdecCurrent = mpv.now.string("hwdec-current"),
+        videoCodec = mpv.now.string("video-codec"),
+        videoFormat = mpv.now.string("video-format"),
+        pixelFormat = mpv.now.string("video-params/pixelformat"),
+        width = mpv.now.int("video-params/w"),
+        height = mpv.now.int("video-params/h"),
+        containerFps = mpv.now.double("container-fps"),
+        estimatedVfFps = mpv.now.double("estimated-vf-fps"),
+        displayFps = mpv.now.double("display-fps"),
+        frameDropCount = mpv.now.int("frame-drop-count"),
+        decoderFrameDropCount = mpv.now.int("decoder-frame-drop-count"),
+        voDelayedFrameCount = mpv.now.int("vo-delayed-frame-count"),
+        mistimedFrameCount = mpv.now.int("mistimed-frame-count"),
+        avSync = mpv.now.double("avsync"),
+        timePos = mpv.now.double("time-pos"),
+        duration = mpv.now.double("duration"),
+        paused = mpv.now.bool("pause"),
+        pausedForCache = mpv.now.bool("paused-for-cache"),
+        cacheDuration = mpv.now.double("demuxer-cache-duration"),
+        cacheSpeedBytes = mpv.now.int("cache-speed"),
+        subCodec = mpv.now.string("current-tracks/sub/codec"),
+        subTitle = mpv.now.string("current-tracks/sub/title"),
+        subLang = mpv.now.string("current-tracks/sub/lang"),
+        audioCodec = mpv.now.string("audio-codec-name"),
+        audioParams = mpv.now.string("audio-params/format"),
+        audioChannels = mpv.now.string("audio-params/channel-count"),
+        vo = mpv.now.string("current-vo"),
+        ao = mpv.now.string("current-ao"),
+        videoOutParams = mpv.now.string("video-out-params/colormatrix"),
+        gamma = mpv.now.string("video-out-params/gamma"),
+        primaries = mpv.now.string("video-out-params/primaries"),
         fontLog = synchronized(fontLog) { fontLog.toList() },
     )
 
+    // What mpv is, read from what it last reported ([said]): none of these asks mpv, so none
+    // waits for it. Only what is observed ([OBSERVED]) and the tracks can be read this way.
     // Every read and command checks [destroyed] first: after destroy() the native handle is gone.
-    private fun str(p: String) = if (destroyed) null else mpv.getPropertyString(p)
-    private fun int(p: String) = if (destroyed) null else mpv.getPropertyInt(p)
-    private fun dbl(p: String) = if (destroyed) null else mpv.getPropertyDouble(p)
-    private fun bool(p: String) = if (destroyed) null else mpv.getPropertyBoolean(p)
+    private fun str(p: String) = if (destroyed) null else said.string(p)
+    private fun int(p: String) = if (destroyed) null else said.long(p)?.toInt()
+    private fun dbl(p: String) = if (destroyed) null else said.double(p)
+    private fun bool(p: String) = if (destroyed) null else said.bool(p)
     private fun setStr(p: String, v: String) { if (!destroyed) mpv.setPropertyString(p, v) }
+
+    /** Waits until mpv has been told everything asked of it so far (see [MpvCalls.drained]): for tests. */
+    internal fun settled(ms: Long = 10_000): Boolean = mpv.drained(ms)
     private fun cmd(vararg args: String) { if (!destroyed) mpv.command(arrayOf(*args)) }
 
     // ---- surface ----
@@ -1415,21 +1496,42 @@ class MpvPlayer(
 
     // ---- events (libmpv's event thread: record, then post) ----
 
-    override fun eventProperty(property: String) {
-        if (property == "track-list") trackCache.invalidate()
-    }
-    override fun eventProperty(property: String, value: Long) {}
-    override fun eventProperty(property: String, value: Double) {}
+    // mpv reports a property: kept as what it last said (null: it has none now). Nothing
+    // here may throw: the library's event thread does not expect it.
+    override fun eventProperty(property: String) = heard(property, null)
+    override fun eventProperty(property: String, value: Long) = heard(property, value)
+    override fun eventProperty(property: String, value: Double) = heard(property, value)
     override fun eventProperty(property: String, value: String) {
-        if (property == "video-params/gamma") post { maybeNativeHdr(value) }
+        heard(property, value)
+        if (property == "video-params/gamma") { readShape(); post { maybeNativeHdr(value) } }
     }
+
+    /**
+     * The picture's shape, asked of mpv when it reports the picture's light curve (here, on
+     * mpv's event thread): the main thread is told of the curve and reads the shape with it
+     * ([maybeNativeHdr]), and mpv's own report of the shape may come after the curve's.
+     */
+    private fun readShape() {
+        for (name in listOf("video-params/dw", "video-params/dh")) runCatching { said.said(name, mpv.now.int(name)?.toLong()) }
+    }
+
+    private fun heard(property: String, value: Any?) {
+        runCatching {
+            said.said(property, value)
+            if (property == MpvMirror.TRACKS) trackCache.invalidate()
+        }.onFailure { Timber.e(it, "mpv's %s could not be kept", property) }
+    }
+
     override fun eventProperty(property: String, value: Boolean) {
+        heard(property, value)
         when (property) {
             "pause" -> { pausedFlag = value; post { listener?.onPauseChanged(value) } }
             "paused-for-cache" -> cacheFlag = value
             "seeking" -> seekingFlag = value
             "core-idle" -> idleFlag = value
-            "eof-reached" -> { ended = value; if (value) post { listener?.onEofReached() } }
+            // How far the stream was read is asked now, while it stands there, and here: the
+            // main thread, which decides what the end means, must not ask (see [streamBytes]).
+            "eof-reached" -> { ended = value; if (value) { readEndBytes(); post { listener?.onEofReached() } } }
         }
         // core-idle is also true at the end of a file (keep-open holds it): not buffering.
         val buffering = cacheFlag || seekingFlag || (idleFlag && !pausedFlag && !ended)
@@ -1453,6 +1555,7 @@ class MpvPlayer(
             MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> post { frameRateGate.firstFrame()?.let { frameRate = it; applyFrameRate() } }
             MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> {
                 loading = false
+                readLoaded()
                 post { onFileLoaded() }
             }
             MPVLib.MpvEvent.MPV_EVENT_END_FILE -> {
@@ -1473,10 +1576,28 @@ class MpvPlayer(
         }
     }
 
+    /**
+     * A file has loaded: what the player goes by from here (its tracks, where it stands, its
+     * length) is asked of mpv once, on mpv's event thread, before the main thread hears of
+     * the file. mpv reports all of it by itself too, but a report of a change comes after
+     * the event that announces the file, and the main thread must not ask.
+     */
+    private fun readLoaded() {
+        val formats = OBSERVED.toMap()
+        for (name in AT_LOAD) runCatching {
+            said.said(name, when (formats[name]) {
+                TEXT -> mpv.now.string(name)
+                NUMBER -> mpv.now.double(name)
+                FLAG -> mpv.now.bool(name)
+                else -> mpv.now.int(name)?.toLong()
+            })
+        }.onFailure { Timber.w(it, "mpv's %s at the load", name) }
+        trackCache.invalidate()
+    }
+
     /** Main thread. */
     private fun onFileLoaded() {
-        Timber.i("file loaded: codec=%s hwdec=%s start-opt=%s time-pos=%s", str("video-codec"), str("hwdec-current"), str("start"), str("time-pos"))
-        summaryCache = null
+        Timber.i("file loaded: video=%s hwdec=%s start=%ds time-pos=%s", str("video-format"), str("hwdec-current"), startSeconds, dbl("time-pos"))
         // Belt and braces: the `start` property is set before the load, but seek anyway if
         // the file came up at 0 (seen on the refactored player; cheap to be sure).
         if (startSeconds > 0 && (dbl("time-pos") ?: 0.0) < startSeconds - 2.0) {
@@ -1636,7 +1757,7 @@ class MpvPlayer(
 
     /**
      * Tear down. The surface is let go here on the main thread (while the window still has
-     * it); mpv itself is destroyed on a background thread, because mpv_terminate_destroy
+     * it); mpv itself is destroyed on the calls' thread, because mpv_terminate_destroy
      * waits for its demuxer and a read stuck on a dead server would freeze the UI (ANR).
      */
     fun destroy() {
@@ -1657,15 +1778,17 @@ class MpvPlayer(
         main.removeCallbacksAndMessages(null)
         val m = mpv
         val self = this
-        Thread({
+        // The last thing asked of mpv, after everything asked before it, on the calls' thread.
+        m.end {
             runCatching { m.removeLogObserver(self) }
             runCatching { m.removeObserver(self) }
-            runCatching { m.command(arrayOf("stop")) }
+            runCatching { m.commandNow(arrayOf("stop")) }
             // The stop cuts short a subtitle file that is still being added (see
-            // sidecarAdder); mpv is not destroyed under that command.
+            // sidecarAdder); mpv is not destroyed under that command, nor under a read
+            // of the stats overlay's.
             synchronized(subAddLock) { runCatching { m.destroy() }.onFailure { Timber.w(it, "mpv destroy") } }
             Timber.i("mpv destroyed")
-        }, "mpv-destroy").start()
+        }
     }
 
     /** How libass finds the bundled fonts and the system's: through fontconfig, by name, on demand. */
@@ -1741,10 +1864,13 @@ class MpvPlayer(
     // still saw trackGen as null 20 minutes in, at the first track-list change of a teardown
     // ("Go to Details"), and the NullPointerException aborted the app (it came back at Home).
     // Kotlin runs initialisers in order: here, every field is set. Keep no field below.
+    // (On the calls' thread, after mpv's start: what is posted there sees every field too.)
     init {
-        mpv.addObserver(this)
-        mpv.addLogObserver(this)
-        for ((name, fmt) in observed) mpv.observeProperty(name, fmt)
+        mpv.post {
+            mpv.addObserver(this)
+            mpv.addLogObserver(this)
+            for ((name, fmt) in OBSERVED) mpv.observeProperty(name, fmt)
+        }
     }
 }
 

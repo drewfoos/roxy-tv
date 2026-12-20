@@ -152,16 +152,23 @@ class MpvWiringTest {
         assertTrue("mpv.setPropertyString(\"audio-samplerate\", rate.toString())" in setSound)
     }
 
-    // The sound's lines in the stats overlay: what was read with adb before.
+    // The sound's lines in the stats overlay: what was read with adb before. What mpv has open
+    // is asked of mpv itself (it is not among what mpv reports), by a thread that may wait
+    // for it, never the main one; the lines are put together on the main thread from that.
     @Test fun theStatsOverlayShowsTheSound() {
         val session = File("src/main/kotlin/tv/roxy/tv/player/PlayerSession.kt").readText()
-        assertTrue("snap.lines(cpu.sample(), cores) + runCatching { player.soundReport() }.getOrDefault(emptyList())" in session)
-        val report = body("fun soundReport(): List<String>".let { "fun soundReport()" })
-        assertTrue(report.isNotEmpty())
-        val all = src.substring(src.indexOf("fun soundReport(): List<String> = SoundReport.lines(")).substringBefore("\n    )\n")
+        val stats = session.substring(session.indexOf("private fun readStats() {")).substringBefore("\n    }\n")
+        assertTrue("asked off the main thread", "withContext(Dispatchers.IO) { runCatching { player.readStats() }.getOrNull() }" in stats)
+        assertTrue("read.picture.lines(cpu.sample(), cores) + runCatching { player.soundReport(read.sound) }.getOrDefault(emptyList())" in stats)
+        assertTrue("one asking at a time", "if (statsJob?.isActive == true) return" in stats)
+        val all = src.substring(src.indexOf("fun soundReport(read: SoundRead): List<String> = SoundReport.lines(")).substringBefore("\n    )\n")
         for (said in listOf("way = Sound.describe(soundTrack, soundWay)", "output = output.about", "failed = output.passthrough - spdif.toSet()",
-            "ao = str(\"current-ao\")", "format = str(\"audio-out-params/format\")", "filters = str(\"af\").orEmpty()", "events = soundEvents.toList()"))
+            "ao = read.ao", "format = read.format", "filters = read.filters", "events = soundEvents.toList()"))
             assertTrue(said, said in all)
+        val read = body("fun readStats(): StatsRead?")
+        for (asked in listOf("ao = now.string(\"current-ao\")", "format = now.string(\"audio-out-params/format\")", "filters = now.string(\"af\").orEmpty()"))
+            assertTrue(asked, asked in read)
+        assertTrue("mpv is not destroyed under it", read.contains("if (destroyed) return null") && "synchronized(subAddLock)" in src.substring(src.indexOf("fun readStats(): StatsRead?")).substringBefore("{\n"))
         assertTrue("what the output is found to be is also in the setting's hint",
             "Now: \${passthroughFound.about}." in File("src/main/kotlin/tv/roxy/tv/ui/tv/TvSettings.kt").readText())
     }

@@ -676,17 +676,30 @@ class PlayerSession(
                 }
                 runCatching { followSoundOutput(tick.toLong()) }
                 if (tick % 2 != 0) continue
-                if (showStats) {
-                    val cores = Runtime.getRuntime().availableProcessors()
-                    runCatching { player.snapshot() }.getOrNull()?.let { snap ->
-                        // The picture's numbers, then the sound's (what adb was needed for).
-                        statsLines = snap.lines(cpu.sample(), cores) + runCatching { player.soundReport() }.getOrDefault(emptyList()) +
-                            (if (soundWatch.waiting) listOf("  the sound output changed: the file is opened again when it plays") else emptyList())
-                        fontLog = snap.fontLog
-                    }
-                }
+                if (showStats) readStats()
                 if ((tick / 2) % (PROGRESS_INTERVAL_MS / 1000).toInt() == 0 && !player.isPaused()) reportProgress("tick")
             }
+        }
+    }
+
+    private var statsJob: Job? = null
+
+    /**
+     * The stats overlay's figures: asked of mpv by a thread that may wait for it (they are
+     * not among what mpv reports by itself, and each read waits for mpv's core: read on the
+     * main thread, the overlay made every press wait with them), and shown when they are in.
+     * One asking at a time: a slow mpv is not asked again before it has answered.
+     */
+    private fun readStats() {
+        if (statsJob?.isActive == true) return
+        val cores = Runtime.getRuntime().availableProcessors()
+        statsJob = scope.launch {
+            val read = withContext(Dispatchers.IO) { runCatching { player.readStats() }.getOrNull() } ?: return@launch
+            if (destroyed) return@launch
+            // The picture's numbers, then the sound's (what adb was needed for).
+            statsLines = read.picture.lines(cpu.sample(), cores) + runCatching { player.soundReport(read.sound) }.getOrDefault(emptyList()) +
+                (if (soundWatch.waiting) listOf("  the sound output changed: the file is opened again when it plays") else emptyList())
+            fontLog = read.picture.fontLog
         }
     }
 
@@ -1901,7 +1914,7 @@ class PlayerSession(
             app.remote.reportState(null, "", 0, false)
             app.server.playerActive.value = false
         }
-        countdownJob?.cancel(); hideJob?.cancel(); osdJob?.cancel(); flashJob?.cancel(); scrubJob?.cancel(); reconnectJob?.cancel(); waitJob?.cancel(); endWaitJob?.cancel(); seekReportJob?.cancel()
+        countdownJob?.cancel(); hideJob?.cancel(); osdJob?.cancel(); flashJob?.cancel(); scrubJob?.cancel(); reconnectJob?.cancel(); waitJob?.cancel(); endWaitJob?.cancel(); seekReportJob?.cancel(); statsJob?.cancel()
         main.removeCallbacks(skipAtStart)
         runCatching { displayManager?.unregisterDisplayListener(displayListener) }
         runCatching { context.getSystemService(android.media.AudioManager::class.java)?.unregisterAudioDeviceCallback(soundDevices) }
