@@ -362,8 +362,9 @@ func TestPicardsID3v23ListsSplitByKnownNames(t *testing.T) {
 		tag := id3Tag(3, id3Frame(3, "TIT2", id3UTF16(title)), id3Frame(3, "TPE1", id3UTF16(tpe1)), id3Frame(3, "TXXX", id3UTF16("ARTISTS", artists)))
 		l.put(rel, song{tags: tags("title", title, "artist", tpe1), contents: string(tag) + rel})
 	}
-	l.put("Kestrel/Solo/01.mp3", song{tags: tags("title", "Solo", "artist", "Kestrel")})
-	l.put("Marlowe/Solo/01.mp3", song{tags: tags("title", "Alone", "artist", "Marlowe")})
+	// Known as artists of their own: Kestrel and Marlowe from another file's list, read
+	// in the same pass (the audit's library: no file is tagged with either alone).
+	l.put("Kestrel & Marlowe/Version Four/01 Four.mp3", song{tags: tags("title", "Four", "artist", "Kestrel & Marlowe", "artists", "Kestrel;Marlowe")})
 	v23("Kestrel & Marlowe/Version Three/01 Three.mp3", "Three", "Kestrel & Marlowe", "Kestrel/Marlowe")
 	v23("AC/Back In Black/01.mp3", "Hells Bells", "AC/DC", "AC/DC")
 	v23("DC/Something/01.mp3", "Something", "DC", "DC") // "DC" known too: AC/DC is still one

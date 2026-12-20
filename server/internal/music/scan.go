@@ -1238,6 +1238,14 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 					knownNames[slashKey(r.info.Artist)] = true
 				}
 			}
+			// A file that names each artist by itself (a list) says each is one name.
+			if len(r.info.Artists) > 1 {
+				for _, name := range r.info.Artists {
+					if plainName(name) && !strings.Contains(name, "/") {
+						knownNames[Fold(name)] = true
+					}
+				}
+			}
 			if !namesSettled(r) {
 				waiting = append(waiting, r)
 				continue
