@@ -44,13 +44,15 @@ export const CALL_LIMIT_MS = 30_000
 /**
  * The same for calls that are slow by their nature: every change (the server may be
  * waiting on Sonarr or Radarr, and giving up here would not undo it), Discover (it asks
- * TMDB and AniList: a first look for a series' films takes ten seconds and more) and the
+ * TMDB and AniList: a first look for a series' films takes ten seconds and more), the
+ * pages of music Discover (a search, an artist, an album: the server asks the music
+ * source, which may take fifteen seconds; the rows themselves never wait for it) and the
  * sign-in code's wait (held open by the server for 25 s on purpose).
  */
 export const SLOW_CALL_LIMIT_MS = 120_000
 
 export function callLimitMs(method: string, path: string): number {
-  if (method !== 'GET' || path.startsWith('/v1/discover/') || path.startsWith('/v1/link/')) return SLOW_CALL_LIMIT_MS
+  if (method !== 'GET' || path.startsWith('/v1/discover/') || path.startsWith('/v1/link/') || path.startsWith('/v1/music/discover/')) return SLOW_CALL_LIMIT_MS
   return CALL_LIMIT_MS
 }
 

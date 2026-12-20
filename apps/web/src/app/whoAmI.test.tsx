@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const api = vi.hoisted(() => ({ me: vi.fn(async (): Promise<{ id: string; name: string; isAdmin?: boolean; comments?: boolean }> => ({ id: 'u', name: 'coffee', isAdmin: false })) }))
+const api = vi.hoisted(() => ({ me: vi.fn(async (): Promise<{ id: string; name: string; isAdmin?: boolean; comments?: boolean; musicDiscover?: boolean }> => ({ id: 'u', name: 'coffee', isAdmin: false })) }))
 vi.mock('../api/client', () => ({ api, ApiError: class extends Error {} }))
 
 import { session, type Session } from '../api/session'
@@ -52,6 +52,16 @@ describe('the login as the server has it now', () => {
     api.me.mockResolvedValueOnce({ id: 'u', name: 'coffee' }) // an older server, or the key is gone
     await refreshLogin()
     expect(session.get()?.comments).toBe(false)
+  })
+
+  // Whether the server has a music source that answers (its owner set one up, or took it away).
+  it('follows whether the server shows music Discover', async () => {
+    api.me.mockResolvedValueOnce({ id: 'u', name: 'coffee', musicDiscover: true })
+    await refreshLogin()
+    expect(session.get()?.musicDiscover).toBe(true)
+    api.me.mockResolvedValueOnce({ id: 'u', name: 'coffee' }) // an older server, or the source is gone
+    await refreshLogin()
+    expect(session.get()?.musicDiscover).toBe(false)
   })
 
   it('writes nothing when nothing changed', async () => {

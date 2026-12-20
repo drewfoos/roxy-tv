@@ -11,6 +11,8 @@ export interface User {
 export interface Me extends User {
   /** The server shows episode comments (it has a Trakt key). */
   comments?: boolean
+  /** A music source is set up and has answered: music Discover is there. */
+  musicDiscover?: boolean
 }
 
 export interface LoginResponse {

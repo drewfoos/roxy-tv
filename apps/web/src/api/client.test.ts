@@ -221,6 +221,11 @@ describe('a call that gets no answer', () => {
     expect(callLimitMs('GET', '/v1/home')).toBe(CALL_LIMIT_MS)
     expect(callLimitMs('GET', '/v1/discover/tv/1/films')).toBe(SLOW_CALL_LIMIT_MS)
     expect(callLimitMs('GET', '/v1/link/ABCD/wait?secret=s')).toBe(SLOW_CALL_LIMIT_MS)
+    // Music Discover's pages wait for the music source; its rows never do.
+    expect(callLimitMs('GET', '/v1/music/discover/search?q=x')).toBe(SLOW_CALL_LIMIT_MS)
+    expect(callLimitMs('GET', '/v1/music/discover/artists/a-1')).toBe(SLOW_CALL_LIMIT_MS)
+    expect(callLimitMs('GET', '/v1/music/discover')).toBe(CALL_LIMIT_MS)
+    expect(callLimitMs('GET', '/v1/music/tracks')).toBe(CALL_LIMIT_MS)
     expect(callLimitMs('POST', '/v1/discover/requests')).toBe(SLOW_CALL_LIMIT_MS)
     expect(callLimitMs('PUT', '/v1/settings/arr')).toBe(SLOW_CALL_LIMIT_MS)
     expect(CALL_LIMIT_MS).toBeLessThan(SLOW_CALL_LIMIT_MS)
