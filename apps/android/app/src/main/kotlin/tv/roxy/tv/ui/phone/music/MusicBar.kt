@@ -110,7 +110,7 @@ fun played(positionMs: Long, durationMs: Long): Float = if (durationMs <= 0) 0f 
 @Composable
 private fun rememberPosition(hands: PlayerHands, song: String?, everyMs: Long): MutableLongState {
     val position = remember(song) { mutableLongStateOf(hands.position()) }
-    LaunchedEffect(song) {
+    LaunchedWhileStarted(song) {
         while (true) {
             position.longValue = hands.position()
             delay(everyMs)

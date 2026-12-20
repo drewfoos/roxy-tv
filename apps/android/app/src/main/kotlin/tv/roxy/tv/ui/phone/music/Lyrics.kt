@@ -139,7 +139,7 @@ internal object WordsRead {
 @Composable
 private fun placeOf(track: MusicTrack, hands: PlayerHands): Long {
     var position by remember(track.id) { mutableLongStateOf(hands.position()) }
-    LaunchedEffect(track.id) {
+    LaunchedWhileStarted(track.id) {
         while (true) {
             position = hands.position()
             kotlinx.coroutines.delay(250)

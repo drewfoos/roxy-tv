@@ -823,7 +823,8 @@ fun TvNowPlaying(now: NowPlaying, queue: PlayQueue, note: String?, hands: TvMusi
     // twice a second composed this whole page again, 146 scopes a look with its queue (MusicTickTest).
     val position = remember(track.id) { mutableLongStateOf(hands.player.position()) }
     var duration by remember(track.id) { mutableLongStateOf(track.measuredMs ?: track.durationMs) }
-    LaunchedEffect(track.id) {
+    // Looked at while the page is on screen (a delay goes on with the app in the background; six-area audit L8).
+    tv.roxy.tv.ui.phone.music.LaunchedWhileStarted(track.id) {
         while (true) {
             position.longValue = hands.player.position()
             hands.player.duration().takeIf { it > 0 }?.let { duration = it }

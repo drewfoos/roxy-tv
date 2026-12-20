@@ -1,7 +1,6 @@
 package tv.roxy.tv.ui.phone.music
 
 import android.os.Build
-import android.provider.Settings
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -334,13 +333,6 @@ fun rememberOwnPicture(): OwnPicture? {
     }.value
 }
 
-/** Whether the phone's animations are off (Settings → Accessibility → Remove animations). */
-@Composable
-internal fun rememberAnimationsOff(): Boolean {
-    val context = LocalContext.current
-    return remember { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
-}
-
 /** The music's level as the picture shows it: followed frame by frame while [on], 0 otherwise. */
 @Composable
 private fun rememberLevel(on: Boolean): () -> Float {
@@ -350,7 +342,7 @@ private fun rememberLevel(on: Boolean): () -> Float {
             val stop = SoundLevel.watch()
             onDispose { stop(); shown = 0f }
         }
-        LaunchedEffect(Unit) {
+        LaunchedWhileStarted {
             var last = 0L
             while (true) {
                 // Silence shown and silence heard (paused, between songs): look again in a tenth of a second, asking for no frame meanwhile.
@@ -405,15 +397,20 @@ private fun rememberSeconds(still: Boolean): () -> Float {
     if (!still) {
         LaunchedEffect(Unit) {
             var start = 0L
-            var drawn = 0L
+            var last = 0L
             while (true) {
+                var moved = false
                 withFrameNanos { now ->
                     if (start == 0L) start = now
-                    if (now - drawn >= 33_000_000L) {
-                        drawn = now
+                    if (frameDue(last, now)) {
                         seconds = (now - start) / 1_000_000_000f
+                        last = now
+                        moved = true
                     }
                 }
+                // Until the next frame is nearly due, no frame is asked for (asked at every one of the screen's, the
+                // main thread woke 60 to 120 times a second for 30 that moved).
+                if (moved) delay(THEME_FRAME_MS - 8)
             }
         }
     }
@@ -486,8 +483,11 @@ private fun AmbientBackdrop(kind: String, palette: IntArray, level: () -> Float,
     // What lies behind the words, said ten times a second (worked out on the screen's shape in dp: the scene is the same at any scale).
     val shape = LocalConfiguration.current.let { it.screenWidthDp.toFloat() to it.screenHeightDp.toFloat() }
     if (scene != null) {
-        LaunchedEffect(kind, shape) {
-            while (true) {
+        // A scene that does not move (animations off, Battery Saver) is said until a new song's colours have come
+        // (1.2 s), and then not again until the next song's: not ten times a second for a picture that stands still.
+        LaunchedWhileStarted(kind, shape, still, if (still) palette.toList() else null) {
+            var said = 0
+            while (!still || said++ < STILL_SAYS) {
                 val s = seconds()
                 val pal = colours()
                 val now = withContext(Dispatchers.Default) { sceneLight(kind, pal, shape.first, shape.second, s, age = if (still) Ambient.SWING_SECONDS else s) }
@@ -509,4 +509,7 @@ internal const val LIGHTS_COLUMNS = 16
 
 /** How often a moving scene says what lies behind the words (it moves slowly; the music is counted at its loudest). */
 internal const val SAY_EVERY_MS = 100L
+
+/** How many times a scene that does not move is said: until its colours have come over (1.2 s). */
+private const val STILL_SAYS = 15
 internal const val BOKEH_COLUMNS = 28

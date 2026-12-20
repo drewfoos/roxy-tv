@@ -143,7 +143,7 @@ fun rememberVisualiser(choice: VisualiserChoice, playing: Boolean): VisualiserSt
     }
     val playingNow by rememberUpdatedState(playing)
     val motes by rememberUpdatedState(choice.has("particles"))
-    LaunchedEffect(state) {
+    LaunchedWhileStarted(state) {
         val heard = FloatArray(SoundBands.COUNT)
         var last = 0L
         while (true) {

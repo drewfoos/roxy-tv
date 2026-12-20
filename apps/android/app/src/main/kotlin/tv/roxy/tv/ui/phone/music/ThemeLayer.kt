@@ -41,8 +41,12 @@ import java.time.Duration
 import java.time.LocalDateTime
 import kotlin.math.sin
 
-/** The themes chosen (Prefs: behind the music's pages, and over the whole app), and the moment the calendar is read for. */
-class ThemeChoice(val behind: String = Themes.NONE, val over: String = Themes.NONE, val now: LocalDateTime = LocalDateTime.now()) {
+/**
+ * The themes chosen (Prefs: behind the music's pages, and over the whole app), and the
+ * moment the calendar is read for. [covered]: the pages are under something that hides
+ * them (the open player, a video): the theme behind them is not drawn there.
+ */
+class ThemeChoice(val behind: String = Themes.NONE, val over: String = Themes.NONE, val now: LocalDateTime = LocalDateTime.now(), val covered: Boolean = false) {
     val behindShown: String get() = Themes.shown(behind, now)
     val overShown: String get() = Themes.shown(over, now)
 }
@@ -77,7 +81,12 @@ class ThemeFields {
         if (last == nanos) return
         val dt = if (last == null) 0.016f else (nanos - last) / 1_000_000_000f
         field.step(dt, w, h, pulse.level, pulse.beat)
+        steps++
     }
+
+    /** How many times a field was stepped (what a test counts). */
+    internal var steps = 0
+        private set
 }
 
 val LocalThemeFields = staticCompositionLocalOf { ThemeFields() }
@@ -87,7 +96,9 @@ val LocalMusicPlaying = compositionLocalOf { false }
 
 /**
  * A theme's field drawn: behind a music page ([over] false, half strong) or over the whole
- * app (a third). Nothing moves with the phone's animations off (the field stands still).
+ * app (a third). Stepped and drawn at most [THEME_FRAME_MS] apart (30 times a second; it was
+ * every frame of the screen's, 52 a second here, whether anything played or not). Nothing
+ * moves with the phone's animations off or Battery Saver on (the field stands still).
  */
 @Composable
 fun ThemeLayer(theme: String, over: Boolean, modifier: Modifier = Modifier) {
@@ -111,12 +122,21 @@ fun ThemeLayer(theme: String, over: Boolean, modifier: Modifier = Modifier) {
     var box by remember { mutableStateOf(0f to 0f) }
     if (!still) {
         LaunchedEffect(field) {
+            var last = 0L
             while (true) {
+                var stepped = false
                 withFrameNanos { now ->
-                    val (w, h) = box
-                    fields.step(field, now, w, h, playing)
-                    frame = now
+                    if (frameDue(last, now)) {
+                        val (w, h) = box
+                        fields.step(field, now, w, h, playing)
+                        frame = now
+                        last = now
+                        stepped = true
+                    }
                 }
+                // No frame is asked for until the next is nearly due: the field moves at 0.4 of real time, and 30 steps
+                // a second are smooth. (On a faster screen the frame that comes a little early is passed over.)
+                if (stepped) delay(THEME_FRAME_MS - 8)
             }
         }
     }

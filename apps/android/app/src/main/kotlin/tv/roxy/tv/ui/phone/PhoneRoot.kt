@@ -346,7 +346,8 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     val themeBehind by app.prefs.musicThemeBehind.collectAsStateWithLifecycle()
     val themeOver by app.prefs.musicThemeOver.collectAsStateWithLifecycle()
     val calendarNow = tv.roxy.tv.ui.phone.music.rememberCalendarNow()
-    val themes = tv.roxy.tv.ui.phone.music.ThemeChoice(themeBehind, themeOver, calendarNow)
+    // The theme behind the pages is not drawn while the open player or a video lies over them (six-area audit L1).
+    val themes = tv.roxy.tv.ui.phone.music.ThemeChoice(themeBehind, themeOver, calendarNow, covered = (playerOpen && musicBar) || dock.isOpen)
     val themeFields = remember { tv.roxy.tv.ui.phone.music.ThemeFields() }
     // A season the calendar brings is said once, a little after the app opens, with a way to turn it off.
     LaunchedEffect(themeBehind, themeOver, calendarNow) {

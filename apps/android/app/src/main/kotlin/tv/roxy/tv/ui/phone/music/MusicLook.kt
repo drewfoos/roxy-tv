@@ -202,9 +202,11 @@ fun MusicColors(seed: Color = LocalMusicSeed.current, content: @Composable () ->
 fun MusicPage(seed: Color = LocalMusicSeed.current, content: @Composable () -> Unit) {
     MusicColors(seed) {
         Box(modifier = Modifier.fillMaxSize().background(LocalMusicLook.current.page)) {
-            // The theme behind the page's own (ThemeLayer.kt), when one is on.
-            val theme = LocalTheme.current.behindShown
-            if (theme != tv.roxy.tv.music.Themes.NONE) ThemeLayer(theme, over = false)
+            // The theme behind the page's own (ThemeLayer.kt), when one is on, and not while something hides the page
+            // (the open player, a video: it went on drawing under them, six-area audit L1).
+            val themes = LocalTheme.current
+            val theme = themes.behindShown
+            if (theme != tv.roxy.tv.music.Themes.NONE && !themes.covered) ThemeLayer(theme, over = false)
             content()
         }
     }
