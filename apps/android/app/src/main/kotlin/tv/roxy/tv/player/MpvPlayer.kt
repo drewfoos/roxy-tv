@@ -1162,6 +1162,10 @@ class MpvPlayer(
         // Always bring the vo back: surfaceDestroyed set it to null, and a file loaded while
         // the surface was away (a reload, the next episode) would otherwise play with no picture.
         mpv.setPropertyString("vo", activeVo)
+        // And the picture, given up when the last surface went (see givePictureUp): only now
+        // that there is an output for it, so its decoder is opened once, for this surface.
+        // "auto", not the track's number: the option holds for the files after this one.
+        if (pictureAway && !closed) { pictureAway = false; mpv.setPropertyString("vid", "auto") }
         applyFrameRate()
         loadPending()
     }
@@ -1198,8 +1202,32 @@ class MpvPlayer(
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         if (destroyed || !surfaceReady) return
         Timber.d("surfaceDestroyed")
+        givePictureUp()
         releaseSurface()
     }
+
+    /**
+     * The picture is given up before its surface goes, whatever takes the surface away (Home,
+     * the screen off, a closed floating window, another episode, the player's end). mpv
+     * rebuilds its video chain at every change of `vo` and of the window while a video track
+     * is selected: a new decoder and an exact seek each time, twice in [releaseSurface] and
+     * twice more when a surface comes back, all inside calls the main thread waits for. With
+     * no surface the decoder it opens is a copy-mode one (or software), kept while the app is
+     * away. On the emulator's hardware decoder that rebuilt decoder never gave a frame and
+     * the app froze for good (7 of 7 times pause and Home, 2 of 3 changes of episode; Kodi
+     * audit, 2026-12-19); a TV opened a copy-mode decoder twice in the second before its
+     * player closed. With no track selected mpv has nothing to rebuild: the decoder is closed
+     * once, here, and opened once when a surface is back ([surfaceCreated]). Kodi stops its
+     * codec when the surface is lost and gives it the new one.
+     */
+    private fun givePictureUp() {
+        if (closed || pictureAway) return
+        pictureAway = true
+        mpv.setPropertyString("vid", "no")
+    }
+
+    /** The picture was given up for a surface that went ([givePictureUp]); a surface that comes brings it back. */
+    private var pictureAway = false
 
     /**
      * The player is about to close for good: the picture is given up now, while its surface
@@ -1617,6 +1645,9 @@ class MpvPlayer(
         main.removeCallbacks(checkOutputSoon)
         if (surfaceReady) runCatching {
             if (frameRate != 0f) { frameRate = 0f; applyFrameRate() }
+            // Every end of the player, not only the one the activity announces (closing):
+            // "Play on" into an open player, another episode, the docked player's X.
+            if (!closed) { closed = true; mpv.setPropertyString("vid", "no") }
             releaseSurface()
         }
         // Before the flag: its surface may be destroyed after this, and then says nothing.
