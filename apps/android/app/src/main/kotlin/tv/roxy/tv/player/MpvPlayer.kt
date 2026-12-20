@@ -243,8 +243,20 @@ class MpvPlayer(
 
     /** The viewer's timing offsets, kept on this device (see [Offsets]). */
     private val offsets = OffsetStore.of(context)
-    /** The sound's offset in force, ms (mpv's `audio-delay`): for this output and the way the track goes there. */
+    /** The viewer's sound offset in force, ms: for this output and the way the track goes there. */
     private var audioDelaySet = offsets.audio(Offsets.audioKey(output.device, SoundWay.Decoded))
+
+    /** The display's rate as the player was last told it (see [setDisplayFps]). */
+    @Volatile private var displayFpsNow: Double = displayRefreshRate.toDouble()
+    /** The film's own rate as the session asked the display for it (see [hintFrameRate]); 0 while not known. */
+    @Volatile private var filmFps = 0f
+    /**
+     * What the sound is held back for the display's queue while a display sync is in force, ms
+     * (see [displaySyncDelayMs]): mpv's `audio-delay` is this and the viewer's own offset.
+     */
+    @Volatile private var syncDelayMs = 0
+    /** When the display's rate last changed (elapsedRealtime): the overlay's measured rate is a mix of both for a while. */
+    @Volatile private var displayChangedAt = 0L
 
     /**
      * The codecs passed through on this output: its list without any that already failed
@@ -362,13 +374,31 @@ class MpvPlayer(
      * has a sync of its own (see [enterNativeHdr]).
      */
     private fun followVideoSync() {
-        if (!options.smoothMotion || hdrActive) return
-        val sync = Sound.videoSyncFor(soundWay, smooth = true)
-        if (sync == syncSet) return
-        syncSet = sync
-        mpv.setPropertyString("video-sync", sync)
-        soundEvent("Smooth Motion: $sync")
+        if (!options.smoothMotion || hdrActive) { followSyncDelay(); return }
+        // On a phone the vote for the film's rate (hintFrameRate) puts the panel at a whole
+        // multiple of it (24 or 120 for 23.976): nothing to blend, and the sound's clock gives
+        // every frame its refreshes (see Sound.videoSyncFor).
+        val sync = Sound.videoSyncFor(soundWay, smooth = true, wholeMultiple = !options.tv && wholeMultiple(displayFpsNow, filmFps * speedNow))
+        if (sync != syncSet) {
+            syncSet = sync
+            mpv.setPropertyString("video-sync", sync)
+            soundEvent("Smooth Motion: $sync")
+        }
+        followSyncDelay()
     }
+
+    /** The sound held back for the display's queue while a display sync is in force (see [displaySyncDelayMs]). */
+    private fun followSyncDelay() {
+        val ms = displaySyncDelayMs(syncSet, displayFpsNow)
+        if (ms == syncDelayMs) return
+        syncDelayMs = ms
+        applyAudioDelay()
+        Timber.i("video sync %s at %.3f Hz: the sound held back %d ms for the display's queue", syncSet, displayFpsNow, ms)
+        soundEvent(if (ms == 0) "sound no longer held back for the display" else "sound held back $ms ms for the display's queue")
+    }
+
+    /** mpv's `audio-delay`: the viewer's offset and the display's queue. */
+    private fun applyAudioDelay() = mpv.setPropertyDouble("audio-delay", (audioDelaySet + syncDelayMs) / 1000.0)
 
     /**
      * The sound as it is now, for the diagnostics panel (the stats overlay): the way the
@@ -462,7 +492,7 @@ class MpvPlayer(
         val ms = offsets.audio(audioKey())
         if (ms == audioDelaySet) return
         audioDelaySet = ms
-        mpv.setPropertyDouble("audio-delay", ms / 1000.0)
+        applyAudioDelay()
         soundEvent("sound offset ${Offsets.label(ms)}")
     }
 
@@ -569,8 +599,10 @@ class MpvPlayer(
         // default, flat within 0.4 dB to 22 kHz.
         opt("audio-swresample-o", RESAMPLER)
         benchAf?.let { opt("af", it) }
-        // The viewer's sound offset for this output (decoded sound: no track has a way yet).
-        if (audioDelaySet != 0) opt("audio-delay", "%.3f".format(java.util.Locale.ROOT, audioDelaySet / 1000.0))
+        // The viewer's sound offset for this output (decoded sound: no track has a way yet),
+        // and with Smooth Motion the display's queue (see displaySyncDelayMs).
+        syncDelayMs = displaySyncDelayMs(syncSet, displayFpsNow)
+        if (audioDelaySet + syncDelayMs != 0) opt("audio-delay", "%.3f".format(java.util.Locale.ROOT, (audioDelaySet + syncDelayMs) / 1000.0))
 
         if (options.smoothMotion) {
             // Blends frames to the display's rate: 24 fps on a 60 Hz panel without 3:2 judder.
@@ -830,6 +862,7 @@ class MpvPlayer(
         pendingSoftware = false
         lastSoftware = software
         frameRateGate.loadRequested()
+        filmFps = 0f // the new file's rate is asked for once it is open (hintFrameRate)
         // The passthrough watch belongs to the file it was armed for: left running, it
         // reopened THIS file at the old one's position.
         stopPassthroughWatch()
@@ -982,6 +1015,10 @@ class MpvPlayer(
         if (destroyed) return
         val was = speedNow
         speedNow = speed
+        // The display is asked for the rate the frames now come at (the film's times the speed),
+        // and Smooth Motion's way follows it.
+        if (filmFps > 0f) frameRateGate.hint(surfaceFrameRate(filmFps, speed, options.tv))?.let { frameRate = it; applyFrameRate() }
+        followVideoSync()
         if (Sound.normalSpeed(was) == Sound.normalSpeed(speed)) { mpv.setPropertyDouble("speed", speed); return }
         // Decoded before it is sped up; at its own speed again before it is passed through.
         if (!Sound.normalSpeed(speed)) {
@@ -1041,8 +1078,18 @@ class MpvPlayer(
     /** The file's frame rate (container), for the display's frame-rate hint. */
     fun containerFps(): Double? = dbl("container-fps")?.takeIf { it > 1.0 }
 
-    /** Tell mpv the display's refresh rate (it cannot read it on Android). */
-    fun setDisplayFps(fps: Float) = setStr("display-fps-override", "%.3f".format(java.util.Locale.ROOT, fps))
+    /**
+     * Tell mpv the display's refresh rate (it cannot read it on Android). A phone's panel
+     * changes its rate under the video (120 on a touch, 24 for the film's vote, 60 in the
+     * floating window): Smooth Motion's way and the sound's hold for the display follow it.
+     */
+    fun setDisplayFps(fps: Float) {
+        if (destroyed) return
+        if (fps.toDouble() != displayFpsNow) displayChangedAt = android.os.SystemClock.elapsedRealtime()
+        displayFpsNow = fps.toDouble()
+        setStr("display-fps-override", "%.3f".format(java.util.Locale.ROOT, fps))
+        followVideoSync()
+    }
 
     /** "1080p H264 · hardware", as mpv reports the picture and its decoder now. */
     fun videoSummary(): String {
@@ -1329,6 +1376,9 @@ class MpvPlayer(
         primaries = mpv.now.string("video-out-params/primaries"),
         fontLog = synchronized(fontLog) { fontLog.toList() },
         decoderNote = decoder.note,
+        videoSync = mpv.now.string("video-sync"),
+        syncDelayMs = syncDelayMs,
+        displayJustChanged = android.os.SystemClock.elapsedRealtime() - displayChangedAt < DISPLAY_SETTLE_MS,
     )
 
     // What mpv is, read from what it last reported ([said]): none of these asks mpv, so none
@@ -1471,6 +1521,8 @@ class MpvPlayer(
 
     private var frameRate = 0f
     private val frameRateGate = FrameRateGate()
+    /** The rate the surface was last asked for (for tests). */
+    internal val surfaceRate: Float get() = frameRate
 
     /**
      * Ask the display for a mode that fits [fps] (24p on a TV that has it, a 120 Hz phone
@@ -1478,7 +1530,9 @@ class MpvPlayer(
      * black, as every TV app does); phones only switch when it is seamless.
      */
     fun hintFrameRate(fps: Float) {
-        frameRateGate.hint(fps)?.let { frameRate = it; applyFrameRate() }
+        filmFps = fps
+        frameRateGate.hint(surfaceFrameRate(fps, speedNow, options.tv))?.let { frameRate = it; applyFrameRate() }
+        followVideoSync()
     }
 
     private fun applyFrameRate() {
@@ -1567,7 +1621,7 @@ class MpvPlayer(
         activeVo = "mediacodec_embed"
         // The decoder shows its frames itself: there is nothing for mpv to blend or to
         // time against the display, and trying made the sound drift from the picture.
-        if (options.smoothMotion) { syncSet = "audio"; mpv.setPropertyString("video-sync", "audio"); mpv.setPropertyString("interpolation", "no") }
+        if (options.smoothMotion) { syncSet = "audio"; mpv.setPropertyString("video-sync", "audio"); mpv.setPropertyString("interpolation", "no"); followSyncDelay() }
         mpv.setPropertyString("hwdec", "mediacodec")
         if (surfaceReady) mpv.setPropertyString("vo", activeVo)
         listener?.onHdrNative(true)

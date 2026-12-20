@@ -472,7 +472,9 @@ class PlayerSession(
                 hwdec = params.hwdec, vo = params.vo, startSeconds = params.startSeconds, subMode = params.subMode, forceSid = params.forceSid,
                 audioLangs = params.audioLangs, subLangs = params.subLangs, anime = params.anime,
                 sound = passthrough.output(),
-                smoothMotion = settings.smoothMotion,
+                // Bench switch for measuring the display's queue on a device (six-area audit T6):
+                // `adb shell setprop debug.roxy.smooth yes|no` (clear with '""').
+                smoothMotion = benchSwitch("debug.roxy.smooth")?.let { it == "yes" } ?: settings.smoothMotion,
                 hdrNative = settings.hdrNative,
                 hdrDisplay = DeviceReport.hdrDisplay(context),
                 tv = isTv,

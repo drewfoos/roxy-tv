@@ -46,11 +46,32 @@ data class MpvStats(
      * every few seconds: the two side by side show it.
      */
     val estimatedDisplayFps: Double? = null,
+    /** mpv's `video-sync` as the player set it (null: not known). */
+    val videoSync: String? = null,
+    /** What the sound is held back for the display's queue, ms (see displaySyncDelayMs). */
+    val syncDelayMs: Int = 0,
+    /** The display's rate changed in the last few seconds: mpv's measured rate is still a mix of both. */
+    val displayJustChanged: Boolean = false,
 ) {
+    /**
+     * mpv's measured display rate, when it means something: only with a display sync (with
+     * the sound as the clock mpv measures nothing worth showing), and not in the seconds after
+     * the display changed its rate (it keeps its old samples: 38.5 Hz was shown on a phone
+     * panel at 24/120; six-area audit T9).
+     */
+    private val measured: Double? get() = estimatedDisplayFps.takeIf { videoSync?.startsWith("display") == true && !displayJustChanged }
+
     fun lines(cpuPercent: Double, cores: Int): List<String> = listOfNotNull(
         "video: ${videoCodec ?: "-"} ${width ?: 0}x${height ?: 0} ${pixelFormat ?: ""}  hwdec=${hwdecCurrent ?: "none (software)"}",
         decoderNote?.let { "  $it" },
-        "fps: container=${fmt(containerFps)} output=${fmt(estimatedVfFps)} display=${fmt(displayFps)}${estimatedDisplayFps?.let { " (measured ${fmt(it, 3)})" } ?: ""}  avsync=${fmt(avSync, 3)}",
+        "fps: container=${fmt(containerFps)} output=${fmt(estimatedVfFps)} display=${fmt(displayFps)}${measured?.let { " (measured ${fmt(it, 3)})" } ?: ""}  avsync=${fmt(avSync, 3)}",
+        // What avsync cannot see (T9): with a display sync the picture waits in the display's
+        // queue, and the sound is held back for it; with the sound as the clock, the cadence.
+        videoSync?.let { v -> "sync: $v" + when {
+            syncDelayMs > 0 -> "  sound held $syncDelayMs ms for the display's queue (avsync does not see it)"
+            v == "audio" -> "  frames timed by the sound (a 3:2 cadence is not measured here)"
+            else -> ""
+        } },
         "drops: vo=${frameDropCount ?: 0} decoder=${decoderFrameDropCount ?: 0} delayed=${voDelayedFrameCount ?: 0} mistimed=${mistimedFrameCount ?: 0}",
         "pos: ${fmtTime(timePos)} / ${fmtTime(duration)}  ${if (paused == true) "PAUSED" else ""}${if (pausedForCache == true) " BUFFERING" else ""}  cache=${fmt(cacheDuration)}s @${(cacheSpeedBytes ?: 0) / 1024} KiB/s",
         "sub: ${subCodec ?: "-"} ${subTitle ?: ""} ${subLang ?: ""}   audio: ${audioCodec ?: "-"} ${audioParams ?: ""} ch=${audioChannels ?: "-"}",

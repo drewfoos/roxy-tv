@@ -116,9 +116,25 @@ class MpvOptionsTest {
     // little off it the cadence breaks every few seconds, and nothing showed the two rates.
     @Test fun theStatsOverlayShowsTheDisplaysRateAsMeasured() {
         assertTrue("estimatedDisplayFps = mpv.now.double(\"estimated-display-fps\")," in src)
-        fun stats(measured: Double?) = MpvStats(null, null, null, null, null, null, 23.976, 23.976, 60.0, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
-            fontLog = emptyList(), estimatedDisplayFps = measured).lines(0.0, 4).first { it.startsWith("fps:") }
+        fun stats(measured: Double?, sync: String? = "display-resample", justChanged: Boolean = false) = MpvStats(null, null, null, null, null, null, 23.976, 23.976, 60.0, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+            fontLog = emptyList(), estimatedDisplayFps = measured, videoSync = sync, displayJustChanged = justChanged).lines(0.0, 4).first { it.startsWith("fps:") }
         assertTrue(stats(59.94), "display=60.00 (measured 59.940)" in stats(59.94))
         assertTrue("nothing where mpv cannot tell", "display=60.00  avsync" in stats(null))
+        // Six-area audit T9: with the sound as the clock mpv's "measured" means nothing, and
+        // after the display changed its rate it is a mix of both (38.5 Hz on a 24/120 panel).
+        assertTrue("display=60.00  avsync" in stats(59.94, sync = "audio"))
+        assertTrue("display=60.00  avsync" in stats(38.5, justChanged = true))
+    }
+
+    // Six-area audit T9: what avsync cannot show is said beside it: the sound held back for the
+    // display's queue in a display sync, and that the cadence is not measured with the sound
+    // as the clock.
+    @Test fun theStatsOverlaySaysWhatAvsyncCannotSee() {
+        fun sync(v: String?, ms: Int) = MpvStats(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+            fontLog = emptyList(), videoSync = v, syncDelayMs = ms).lines(0.0, 4).firstOrNull { it.startsWith("sync:") }
+        assertEquals("sync: display-resample  sound held 33 ms for the display's queue (avsync does not see it)", sync("display-resample", 33))
+        assertEquals("sync: audio  frames timed by the sound (a 3:2 cadence is not measured here)", sync("audio", 0))
+        assertEquals(null, sync(null, 0))
+        assertTrue("videoSync = mpv.now.string(\"video-sync\")," in src)
     }
 }

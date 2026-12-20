@@ -240,8 +240,8 @@ class MpvWiringTest {
     @Test fun smoothMotionsSyncFollowsTheWay() {
         assertTrue("a new way sets it", "followVideoSync()" in body("private fun setSound("))
         val follow = body("private fun followVideoSync()")
-        assertTrue("not over native HDR", "if (!options.smoothMotion || hdrActive) return" in follow)
-        assertTrue("from the rule", "Sound.videoSyncFor(soundWay, smooth = true)" in follow)
+        assertTrue("not over native HDR", "if (!options.smoothMotion || hdrActive) { followSyncDelay(); return }" in follow)
+        assertTrue("from the rule", "Sound.videoSyncFor(soundWay, smooth = true, wholeMultiple = !options.tv && wholeMultiple(displayFpsNow, filmFps * speedNow))" in follow)
         assertTrue("leaving native HDR", "followVideoSync()" in body("private fun leaveNativeHdr()"))
     }
 

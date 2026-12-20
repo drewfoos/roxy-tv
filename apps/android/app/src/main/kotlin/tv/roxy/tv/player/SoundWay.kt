@@ -99,9 +99,16 @@ object Sound {
      * (it turns display sync off for one, and the blending with it): for those, frames are
      * dropped or repeated against the display instead, and the blending stays. Off: the
      * sound is the clock, as always.
+     *
+     * [wholeMultiple]: a phone's panel runs at a whole multiple of the frames' rate (the
+     * film's vote made it 24 or 120 for 23.976): there is nothing to blend, every frame gets
+     * the same number of refreshes, and the sound stays the clock. With display-resample the
+     * phone's render rate, changing under the video (120 on a touch, 24 when left, 60 in the
+     * floating window), lost 1-4 frames and put the picture up to 330 ms behind at each change
+     * to 24, and held a frame 8-9 refreshes at each change back (six-area audit T8).
      */
-    fun videoSyncFor(way: SoundWay, smooth: Boolean): String = when {
-        !smooth -> "audio"
+    fun videoSyncFor(way: SoundWay, smooth: Boolean, wholeMultiple: Boolean = false): String = when {
+        !smooth || wholeMultiple -> "audio"
         way == SoundWay.Decoded -> "display-resample"
         else -> "display-vdrop"
     }

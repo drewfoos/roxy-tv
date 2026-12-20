@@ -47,6 +47,9 @@ internal fun readAheadOptions(lowRam: Boolean, benchBytes: String?, benchSecs: S
     "cache-secs" to (benchSecs ?: "60"),
 )
 
+/** How long after a change of the display's rate mpv's measured rate is a mix of the old and the new (see MpvStats). */
+internal const val DISPLAY_SETTLE_MS = 5_000L
+
 /** Seconds a read of a file streamed as it is waits with no byte before it is given up (see [loadfileOptions]). */
 internal const val DIRECT_READ_TIMEOUT_S = 10
 
@@ -64,6 +67,43 @@ internal const val CONVERSION_AHEAD_S = 60
  */
 internal fun tokenGoesIntoTheUrl(refused4xx: Boolean, headerWorked: Boolean, serverApiLevel: Int?): Boolean =
     refused4xx && !headerWorked && (serverApiLevel ?: 0) < 1
+
+/**
+ * The rate the display is asked for: the film's times the playback speed, as the frames come
+ * (Media3 does the same). At 1.5x a 23.976 film is 36 frames a second, and a phone whose
+ * panel had gone to 24 Hz for it could show no more than 24: a third of them were never seen
+ * (six-area audit T7). Not on a TV: a vote there may switch the display's mode, a moment of
+ * black at every change of speed; it keeps the film's rate.
+ */
+internal fun surfaceFrameRate(film: Float, speed: Double, tv: Boolean): Float =
+    if (tv || film <= 0f) film else (film * speed).toFloat()
+
+/** The display shows [display] refreshes a second, a whole number of them for each of [frames] frames a second. */
+internal fun wholeMultiple(display: Double, frames: Double): Boolean {
+    if (display <= 0.0 || frames <= 1.0) return false
+    val ratio = display / frames
+    val n = kotlin.math.round(ratio)
+    return n >= 1 && kotlin.math.abs(ratio - n) / ratio < 0.003
+}
+
+/**
+ * How many of the display's refreshes a frame waits in Android's buffer queue with a display
+ * sync beyond what it waits with the sound as the clock, measured on the TV (six-area audit
+ * T6): with Smooth Motion mpv hands over a frame every refresh and the swap returns while the
+ * queue has room, so each frame reaches the screen later than mpv believes, and mpv, with no
+ * word from the display on Android, cannot see it (its avsync reads 0).
+ */
+internal const val DISPLAY_QUEUE_REFRESHES = 2.0
+
+/**
+ * The sound held back for the display's queue while [videoSync] is a display sync, ms: the
+ * picture is [DISPLAY_QUEUE_REFRESHES] refreshes later than mpv believes, and the sound is
+ * told to wait as long (mpv's display sync takes the delay without a fight: the audit's model
+ * put Smooth Motion at 60 Hz from 42 ms behind the sound to 7). Changes with the display's
+ * rate, which a viewer's own offset cannot follow; with the sound as the clock, nothing.
+ */
+internal fun displaySyncDelayMs(videoSync: String, displayFps: Double, queueRefreshes: Double = DISPLAY_QUEUE_REFRESHES): Int =
+    if (!videoSync.startsWith("display") || displayFps <= 1.0) 0 else kotlin.math.round(queueRefreshes * 1000.0 / displayFps).toInt()
 
 /**
  * The fontconfig file libass reads ([fontsDir]: the bundled fonts; [cacheDir]: fontconfig's
@@ -112,3 +152,8 @@ internal fun fontsConf(fontsDir: String, cacheDir: String): String {
         appendLine("</fontconfig>")
     }
 }
+
+/** An Android system property (`adb shell setprop debug.roxy.<name> <value>`), the app's bench switches; null when not set. */
+internal fun benchSwitch(name: String): String? = runCatching {
+    Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, name) as String
+}.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }

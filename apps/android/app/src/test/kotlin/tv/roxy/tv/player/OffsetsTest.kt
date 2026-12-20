@@ -93,7 +93,8 @@ class OffsetsTest {
         val changed = mpv.substring(mpv.indexOf("fun soundOutputChanged(")).substringBefore("\n    }\n")
         assertTrue("another output of the same kind: its offset, no reopen",
             changed.indexOf("if (now.device != output.device) { output = output.copy(device = now.device); followAudioDelay() }") in 0 until changed.indexOf("if (now == output) return false"))
-        assertTrue("mpv's own property", "mpv.setPropertyDouble(\"audio-delay\", ms / 1000.0)" in mpv)
+        assertTrue("mpv's own property: the viewer's offset with what the display's queue holds the sound back", "mpv.setPropertyDouble(\"audio-delay\", (audioDelaySet + syncDelayMs) / 1000.0)" in mpv)
+        assertTrue("applyAudioDelay()" in mpv.substring(mpv.indexOf("private fun followAudioDelay()")).substringBefore("\n    }\n"))
         assertTrue("mpv.setPropertyDouble(\"sub-delay\", ms / 1000.0)" in mpv)
         val session = File("src/main/kotlin/tv/roxy/tv/player/PlayerSession.kt").readText()
         val refresh = session.substring(session.indexOf("fun refreshUi(")).substringBefore("\n    }\n")
