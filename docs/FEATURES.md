@@ -18,6 +18,17 @@ The full feature list, server and apps. The short version is in the [README](../
   trailers and samples named in the common ways are extras; "Bonus Features", "Disc 1",
   "CD1" and "Proof" folders inside a film's folder are not films; BDMV and VIDEO_TS
   folders are skipped; `.nomedia` is honoured.
+- Libraries named the Plex and Jellyfin way: a title named with the same id in two
+  libraries (a "4K" library beside the usual one) is a title in each, and a scan of one
+  never touches the other's files; editions (`{edition-...}`), flat or in folders of their
+  own, are versions of one film labelled by their names; split episodes (`pt1`/`pt2`,
+  `Part 1`/`Part 2`) and films parted by letter are items of their own; an episode's
+  versions (`S01E01 - 720p`, `- Extended`) keep their labels; a 3D or trailer-named version
+  never plays by default; extras in a season's folder are the season's; `.plexignore` is
+  honoured. Anime batches: OVA, SP and x.5 files and Specials, OVA and SPs folders are
+  specials, NC and Menus folders and creditless openings are extras, release tags in round
+  brackets leave the show's name, absolute ranges (`- 01-02`) are read, and so are the
+  Japanese and Chinese season and episode words with full-width numbers.
 - Kodi's .nfo files: read in UTF-8, UTF-16 and the Windows code pages, with ids from
   `<uniqueid>`, a URL, an episode guide (Kodi 16 and earlier, and Kodi 20's JSON), and
   Kodi 22's per-episode files for a multi-episode file; a release's stray .nfo is not the
