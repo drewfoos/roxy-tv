@@ -818,7 +818,9 @@ dropped, new file ingested), `Rename` (old source dropped, new path ingested),
 `EpisodeFileDelete` / `MovieFileDelete`, `SeriesDelete` / `MovieDelete` (with
 `deletedFiles: true`, each file under the folder once it is gone from the disk: the arr
 sends the notice before it deletes, and a file it failed to delete stays; with `false`,
-nothing), `Test`; the rest are logged. Paths are the arr app's own: an explicit
+nothing), `Test`; the rest are logged. A notice is read up to 16 MB (a rename of some
+15,000 files); one over 1 MB is handled one at a time, and seen through when the arr
+stops waiting for the answer. Paths are the arr app's own: an explicit
 `pathMappings: [{from, to}]` on the arr settings document is applied first (only the
 one with the longest `from` that is the path or a folder above it, whatever the list
 order), else the longest tail of the path that exists under a library root (or, for

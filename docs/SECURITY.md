@@ -375,6 +375,12 @@ limits that keep one file or one caller from taking the server down:
 - a profile has at most 500 playlists of at most 10,000 songs each and of 100,000
   songs together (the list of a profile's playlists looks at every entry of them),
   and the log of listens keeps a profile's newest 100,000;
+- a notice from Sonarr or Radarr (`/v1/webhooks/*`, an integration key's or an admin's)
+  is read up to 16 MB: a rename of a long-running show carries about a kilobyte for each
+  file, and 1 MB refused one of about 970 files. A notice over 1 MB is read and handled
+  one at a time, so however many come at once, one such body is held; and it is seen
+  through when the sender stops waiting (it is minutes of work), ending only with the
+  server;
 - a history brought in from elsewhere is sent at most 5000 entries a request (8 MB),
   a title kept up to 300 bytes and an artist up to 200, and a profile keeps at most
   500,000 entries of it;

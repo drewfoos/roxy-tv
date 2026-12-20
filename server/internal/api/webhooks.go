@@ -1,6 +1,8 @@
 package api
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -45,21 +47,73 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "unknown source")
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	body, big, err := readWebhookBody(w, r)
 	if err != nil {
 		writeError(w, 400, "body too large")
 		return
+	}
+	ctx := r.Context()
+	if big {
+		defer func() { <-bigWebhooks }()
+		// A notice this long is a rename of a long show: one ffprobe per file, minutes of
+		// work, past what the arr waits for its answer. It is seen through even when the
+		// arr has stopped waiting (cut off, half the show kept its old paths until a
+		// scan), and ends only with the server.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(context.WithoutCancel(ctx))
+		defer cancel()
+		defer context.AfterFunc(s.base, cancel)()
 	}
 	// Grab, Download, ManualInteractionRequired...: request download status changes now.
 	if s.discover != nil {
 		s.discover.KickDownloads()
 	}
-	ev, err := s.hooks.Handle(r.Context(), source, body)
+	ev, err := s.hooks.Handle(ctx, source, body)
 	if err != nil {
 		refuse(w, r, 400, err)
 		return
 	}
 	writeJSON(w, 200, ev)
+}
+
+// A notice is read up to webhookBodyMax. Sonarr's and Radarr's Rename carries every file
+// renamed, with its media facts: about 1.1 kB a file (measured), so the 1 MiB this was
+// refused a rename of about 970 files (a long-running show renamed in one go: a naming
+// scheme changed on the day of a move), whose paths then stayed stale until a scan.
+// 16 MiB is some 15,000 files. A notice under webhookBodySmall is read and handled as it
+// always was. The larger cap is safe because: only an integration key
+// or an admin reaches this route, under the rate limit; it is half the 32 MB every body
+// is held to; a body past webhookBodySmall is read and handled one at a time
+// (bigWebhooks), so at most one such body (and the double of it a growing read can hold
+// for a moment) is in memory, whoever sends how many; and what is kept of it after the
+// decoding is a few paths a file.
+const (
+	webhookBodySmall = 1 << 20
+	webhookBodyMax   = 16 << 20
+)
+
+// bigWebhooks is the one place for a notice over webhookBodySmall.
+var bigWebhooks = make(chan struct{}, 1)
+
+// readWebhookBody reads a notice's body. big: it was over webhookBodySmall, and holds the
+// place in bigWebhooks, which the caller gives back when it is done with the body.
+func readWebhookBody(w http.ResponseWriter, r *http.Request) (body []byte, big bool, err error) {
+	in := http.MaxBytesReader(w, r.Body, webhookBodyMax)
+	head, err := io.ReadAll(io.LimitReader(in, webhookBodySmall+1))
+	if err != nil || len(head) <= webhookBodySmall {
+		return head, false, err
+	}
+	select {
+	case bigWebhooks <- struct{}{}:
+	case <-r.Context().Done():
+		return nil, false, r.Context().Err()
+	}
+	buf := bytes.NewBuffer(head)
+	if _, err := buf.ReadFrom(in); err != nil {
+		<-bigWebhooks
+		return nil, false, err
+	}
+	return buf.Bytes(), true, nil
 }
 
 // GET /v1/webhooks/events?limit= (admin) -> {events}
