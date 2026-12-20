@@ -224,6 +224,15 @@ as-is (MP4 `mov_text` becomes SRT), so it plays like direct play at a lower bitr
   is carried, as before (apps that do not ask keep working); a server from before the
   query ignores it and sends them (the fonts are then had twice, which does no harm). A
   web stream (`web=1`) carries none either way.
+- A quiet subtitle track holds nothing back: the stream's muxer writes what it has once it
+  holds a second of the film (`-max_interleave_delta 1000000`; ffmpeg's own 10 s held the
+  first picture of every start and far seek until ten seconds were encoded behind a track
+  that had nothing to say there). The picture's packets may come up to about two seconds
+  after the sound's of the same time (the encoder's look-ahead); a player queues each
+  track on its own.
+- Every picture keeps the time it has in the file (the encoder counts in 1/90000 s, as a
+  browser's conversion does), so the picture, the sound and the subtitles stay together:
+  counted in whole frames from zero, a picture off that grid was moved up to half a frame.
 - `height` names a quality the usual way (480, 720, 1080, 1440, 2160): the picture is
   fitted inside that height **and** the width a 16:9 picture of that height has, and is
   never made larger than the file. A film wider than 16:9 therefore gets fewer lines than

@@ -74,7 +74,8 @@ The full feature list, server and apps. The short version is in the [README](../
   subtitle track, font and chapter kept and audio chosen per track (5.1 kept where it can
   be), as Matroska or, for Firefox and Safari, fragmented MP4; the fonts apart for a player
   that has them already (`?attachments=apart`, so a restart at a far seek does not send
-  them again); on NVIDIA NVENC, Intel
+  them again), a quiet subtitle track never holding the first picture back, and every
+  picture at its own time; on NVIDIA NVENC, Intel
   Quick Sync, VAAPI, AMD AMF or the CPU (CRF under the quality's rate as a ceiling; never
   more than the source can use). HDR is tone-mapped, interlaced video deinterlaced,
   surround made stereo or 7.1 made 5.1 held under full scale. A hardware encoder that stops

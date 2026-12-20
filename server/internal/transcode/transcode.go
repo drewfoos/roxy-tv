@@ -975,11 +975,11 @@ func (d *Detector) ArgsWith(r Request, e Encoder) []string {
 		// counted time in whole frames from the start point, so a picture that lies a part
 		// of a frame after it was put on the frame before or after (the picture up to half
 		// a frame off the sound and the clock). Nothing is shifted now, and the encoder
-		// counts in webTimeBase, every picture at its own time (-fps_mode vfr: ffmpeg's
+		// counts in pictureTimeBase, every picture at its own time (-fps_mode vfr: ffmpeg's
 		// choice for Matroska anyway, and for MP4 since ffmpeg 6; before that it filled an
 		// MP4's every unit of time with a picture).
 		args = append(args, "-sn", "-dn", "-map_chapters", "-1",
-			"-fps_mode", "vfr", "-enc_time_base:v", webTimeBase, "-avoid_negative_ts", "disabled", "-max_muxing_queue_size", "4096")
+			"-fps_mode", "vfr", "-enc_time_base:v", pictureTimeBase, "-avoid_negative_ts", "disabled", "-max_muxing_queue_size", "4096")
 		return append(args, muxing(r.MP4, mp4Timed)...)
 	}
 	// Audio: every track (dub and sub stay switchable), each copied or converted on its own.
@@ -988,16 +988,39 @@ func (d *Detector) ArgsWith(r Request, e Encoder) []string {
 	if !r.FontsApart {
 		args = append(args, "-c:t", "copy")
 	}
-	args = append(args, "-avoid_negative_ts", "disabled", "-max_muxing_queue_size", "4096",
+	// Every picture at its own time on the file's clock, as in a browser's stream (see
+	// pictureTimeBase): counted in whole frames from zero, a picture that lies a part of a
+	// frame off that grid was put on the frame before or after it, up to half a frame off
+	// its sound and its subtitles (21 ms of a film at 24 pictures a second whose pictures
+	// begin 21 ms after its start).
+	args = append(args, "-fps_mode", "vfr", "-enc_time_base:v", pictureTimeBase,
+		"-max_interleave_delta", maxInterleaveDelta,
+		"-avoid_negative_ts", "disabled", "-max_muxing_queue_size", "4096",
 		"-f", "matroska", "pipe:1")
 	return args
 }
 
-// webTimeBase is the unit a browser conversion's encoder counts time in: fine enough for a
-// picture to keep the time it has in the file (a millisecond is 90 of them). ffmpeg's own
-// choice is one frame, which put every picture on a whole frame from the start point.
+// maxInterleaveDelta is how much of the stream's time (in microseconds) the muxer may hold
+// back waiting for a packet of every track before it writes what it has. A muxer writes a
+// packet only when every track has one queued, or when what is queued spans more than
+// this; ffmpeg's own limit is 10 s. Subtitle tracks are sparse (a signs track is quiet for
+// minutes, a dialogue track until its first line), so the stream sent nothing until ten
+// seconds of picture and sound were encoded behind a quiet track, at every start and every
+// far seek: the first picture of a 1080p HEVC episode's 1080p conversion from 19:45 came
+// 5.3 s after ffmpeg was started on two cores, 2.3 s with 1 s; at 480p 3.5-3.7 s, 1.7-1.8 s
+// (the image's ffmpeg, its 44 MB of fonts in the stream both times; 2026-12-20 audit,
+// N2). Every subtitle packet is still written (the subtitles are copied, so they are never
+// behind the encoder); the picture's packets come up to about two seconds after the
+// sound's of the same time (x264's lookahead holds them), which the player's demuxer
+// queues per track. The web's streams carry no subtitles and keep ffmpeg's limit.
+const maxInterleaveDelta = "1000000"
+
+// pictureTimeBase is the unit a conversion's encoder counts time in (a browser's and the
+// app's): fine enough for a picture to keep the time it has in the file (a millisecond is
+// 90 of them). ffmpeg's own choice is one frame, which put every picture on a whole frame
+// from the start point (a browser's) or from the file's start (the app's).
 // Written as a number: ffmpeg before 6.1 does not know the words "filter" and "demux".
-const webTimeBase = "1:90000"
+const pictureTimeBase = "1:90000"
 
 // matroskaSubtitles are the subtitle codecs a Matroska stream carries as they are.
 var matroskaSubtitles = map[string]bool{

@@ -32,7 +32,7 @@ func TestWebArgs(t *testing.T) {
 		t.Errorf("480p-class streams get stereo AAC: %s", low)
 	}
 	normal := strings.Join(d.Args(Request{Path: "/m/a.mkv", MaxHeight: 720, BitrateK: 4000}), " ")
-	if !strings.Contains(normal, "-copyts") || !strings.Contains(normal, "-map 0:s?") || strings.Contains(normal, "-enc_time_base") || strings.Contains(normal, "-fps_mode") {
-		t.Errorf("the mpv path is unchanged: %s", normal)
+	if !strings.Contains(normal, "-copyts") || !strings.Contains(normal, "-map 0:s?") || strings.Contains(normal, "-sn") {
+		t.Errorf("the mpv path keeps the file's clock and its subtitles: %s", normal)
 	}
 }
