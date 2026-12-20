@@ -35,6 +35,9 @@ const (
 	picturesKept = 60 * 24 * time.Hour
 	// handOverFor: how long a get waits for a source that does not answer before it fails.
 	handOverFor = 30 * time.Minute
+	// silentFor: how long a get the source took may go without the source saying how it
+	// stands (it does not answer at all) before it fails.
+	silentFor = 6 * time.Hour
 	// unseenTries: how often a song the source says arrived is looked for in the library
 	// (a scan each time) before the get fails as "unseen".
 	unseenTries = 3
@@ -341,7 +344,16 @@ func (s *Service) TrackOnce(ctx context.Context) time.Duration {
 			if ctx.Err() == nil {
 				slog.Warn("music discover: the source did not say how its fetches stand", "err", err)
 			}
-			sooner(AwayEvery)
+			// Asked again shortly; but a get the source has said nothing of for a long
+			// while fails, or a source that never comes back would be asked for ever
+			// and its gets would hold their places for good.
+			for _, g := range asked {
+				if now.Sub(g.UpdatedAt) > silentFor {
+					fail(g, "source_away", "")
+				} else {
+					sooner(AwayEvery)
+				}
+			}
 			asked = nil
 		}
 		by := map[string]musicsource.Fetch{}

@@ -341,6 +341,38 @@ func TestAGetWaitsForASourceThatIsAway(t *testing.T) {
 	if st := w.state(g2.ID); st.State != "failed" || st.Reason != "source_away" {
 		t.Fatalf("after half an hour without the source: %+v", st)
 	}
+
+	// A get the source took, and then the source is gone for good: it waits for hours
+	// (a source being updated comes back), then fails, and nothing more is asked.
+	w.src.Lock()
+	delete(w.src.Status, "/v1/fetches")
+	w.src.Unlock()
+	g3, _, err := w.d.Get(w.ctx, w.scope, "s-third", &musicdiscover.Said{Title: "Third", Artists: []string{"Someone"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.d.TrackOnce(w.ctx)
+	if w.src.FetchOf("s-third") == "" {
+		t.Fatal("the third get was not handed over")
+	}
+	w.src.Lock()
+	w.src.Status["/v1/fetches"], w.src.Refusal = 500, `{}`
+	w.src.Unlock()
+	w.later(5 * time.Hour)
+	if wait := w.d.TrackOnce(w.ctx); wait != musicdiscover.AwayEvery || w.state(g3.ID).State != "queued" {
+		t.Fatalf("five hours without a word of a fetch: wait %s, state %q", wait, w.state(g3.ID).State)
+	}
+	w.later(2 * time.Hour)
+	if wait := w.d.TrackOnce(w.ctx); wait != 0 {
+		t.Errorf("after the get failed the tracker waits %s, want 0 (nothing under way)", wait)
+	}
+	if st := w.state(g3.ID); st.State != "failed" || st.Reason != "source_away" {
+		t.Fatalf("seven hours without a word of a fetch: %+v", st)
+	}
+	w.src.Forget()
+	if wait := w.d.TrackOnce(w.ctx); wait != 0 || len(w.src.Calls("")) != 0 {
+		t.Errorf("with every get ended: wait %s, %d calls to the source", wait, len(w.src.Calls("")))
+	}
 }
 
 // Giving a get up: the source is told while it is under way, unless another profile waits
