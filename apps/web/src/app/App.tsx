@@ -33,6 +33,9 @@ const MusicArtist = lazyPage(() => import("../pages/Music"), (m) => m.MusicArtis
 const MusicAlbum = lazyPage(() => import("../pages/Music"), (m) => m.MusicAlbumPage);
 const MusicPlaylist = lazyPage(() => import("../pages/Music"), (m) => m.MusicPlaylistPage);
 const MusicSong = lazyPage(() => import("../pages/Music"), (m) => m.MusicSongPage);
+const MusicDiscoverArtist = lazyPage(() => import("../pages/MusicDiscover"), (m) => m.MusicDiscoverArtistPage);
+const MusicDiscoverAlbum = lazyPage(() => import("../pages/MusicDiscover"), (m) => m.MusicDiscoverAlbumPage);
+const MusicDiscoverLike = lazyPage(() => import("../pages/MusicDiscover"), (m) => m.MusicDiscoverLikePage);
 
 /** Signed out -> login; signed in without a profile -> "Who's watching?"; else the app. */
 export default function App() {
@@ -127,6 +130,10 @@ export default function App() {
         <Route path="/music/playlist/:id" element={<MusicPlaylist />} />
         <Route path="/music/song/:id" element={<MusicSong />} />
         <Route path="/music/wrapped" element={<MusicWrapped />} />
+        {/* A page at the music source: its ref is a question, never a part of the path (a ref may hold a dot). */}
+        <Route path="/music/discover/artist" element={<MusicDiscoverArtist />} />
+        <Route path="/music/discover/album" element={<MusicDiscoverAlbum />} />
+        <Route path="/music/discover/like" element={<MusicDiscoverLike />} />
         <Route path="/legal/:doc" element={<Legal />} />
         <Route path="/link" element={<LinkEnter />} />
         <Route path="/link/:code" element={<LinkTv />} />

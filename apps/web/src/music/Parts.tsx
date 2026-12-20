@@ -117,10 +117,25 @@ export function HeartButton({ kind, id, loaded, size = 20, className = '' }: { k
  * wider than it is tall). Without a picture, or while it loads, a note (or a person, a
  * disc) on the placeholder colour.
  */
-export function Cover({ art, size, round = false, kind = 'track', className = '' }: { art?: string; size: number; round?: boolean; kind?: 'track' | 'album' | 'artist' | 'playlist'; className?: string }) {
+export function Cover({
+  art,
+  size,
+  round = false,
+  kind = 'track',
+  className = '',
+  address = music.artUrl,
+}: {
+  art?: string
+  size: number
+  round?: boolean
+  kind?: 'track' | 'album' | 'artist' | 'playlist'
+  className?: string
+  /** Where a picture of that name is, at a width: the library's covers, unless it is another kind of picture (a suggestion's). */
+  address?: (art: string | undefined, widthPx?: number) => string | null
+}) {
   // At the width the cover is drawn (a tile's grows with its column; `size` stands in where nothing is laid out).
   const [box, w] = useDrawnWidth<HTMLSpanElement>(size)
-  const url = w == null ? null : music.artUrl(art, w)
+  const url = w == null ? null : address(art, w)
   const [broken, setBroken] = useState(false)
   useEffect(() => setBroken(false), [url])
   const Icon = kind === 'artist' ? IconPerson : kind === 'album' ? IconAlbum : kind === 'playlist' ? IconPlaylist : IconMusicNote
@@ -347,8 +362,8 @@ export function TrackList({ tracks, numbers = 'index', hideAlbum = false, hideCo
 
 // ---- tiles ----
 
-/** A song as a square tile: a press plays `list` from it. */
-export function TrackTile({ track, list, index }: { track: MusicTrack; list: MusicTrack[]; index: number }) {
+/** A song as a square tile: a press plays `list` from it. `badge`: a mark over its picture's corner. */
+export function TrackTile({ track, list, index, badge }: { track: MusicTrack; list: MusicTrack[]; index: number; badge?: ReactNode }) {
   const currentId = useCurrentTrackId()
   const playing = usePlaying()
   const current = currentId === track.id
@@ -363,6 +378,7 @@ export function TrackTile({ track, list, index }: { track: MusicTrack; list: Mus
           {current && playing ? <IconPause size={26} /> : <IconPlay size={26} />}
         </span>
         <MoreButton label={'More for ' + track.title} open={!!menu.at} onClick={menu.toggle} className="mtile__more" />
+        {badge}
       </div>
       <div className="mtile__name" title={track.title}>
         {track.title}

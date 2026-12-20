@@ -1,13 +1,14 @@
 // The Music pages: the library (home, songs, artists, albums, playlists, liked), an
 // artist, an album, a playlist. Songs come first: most libraries are single songs, so a
 // song is listed by itself and an album appears once two of its songs are there.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Suspense, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import { Link, Navigate, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router'
 import { clock, longDuration, music, type AlbumSort, type ArtistSort, type MusicAlbum, type MusicHome, type MusicTrack, type PlaylistEntry, type SortDir, type TrackSort, type TracksQuery } from '../api/music'
 import { ApiError } from '../api/client'
 import { ConfirmButton } from '../components/Form'
 import { useAsync, usePoll, type AsyncState } from '../hooks/useAsync'
 import { useSession } from '../app/useSession'
+import { lazyPage } from '../app/lazyPage'
 import { TopBar } from '../components/TopBar'
 import { Footer } from '../components/Footer'
 import { Row } from '../components/Cards'
@@ -24,7 +25,14 @@ import { tabStripKeys } from '../music/tabs'
 import '../styles/music.css'
 import { wrappedYearOf } from '../music/wrapped'
 
-type Tab = 'home' | 'songs' | 'artists' | 'albums' | 'genres' | 'playlists' | 'liked'
+// Music Discover (songs the library does not have, from the music source the owner set
+// up) is loaded when its tab is first opened, or a search is made: most visits need neither.
+const DiscoverTab = lazyPage(() => import('./MusicDiscover'), (m) => m.DiscoverTab)
+const NotInLibrary = lazyPage(() => import('./MusicDiscover'), (m) => m.NotInLibrary as ComponentType<object>) as ComponentType<{ query: string }>
+
+type Tab = 'home' | 'discover' | 'songs' | 'artists' | 'albums' | 'genres' | 'playlists' | 'liked'
+/** The Discover tab, there only when the server says a music source is set up and answers. */
+const DISCOVER_TAB: { id: Tab; label: string } = { id: 'discover', label: 'Discover' }
 const TABS: { id: Tab; label: string }[] = [
   { id: 'home', label: 'Home' },
   { id: 'songs', label: 'Songs' },
@@ -85,7 +93,9 @@ function Page({ children }: { children: ReactNode }) {
 /** /music: the library, by tab; a search across all of it replaces the tabs while there is one. */
 export function Music() {
   const [params, setParams] = useSearchParams()
-  const tab = (TABS.find((t) => t.id === params.get('tab'))?.id ?? 'home') as Tab
+  const discover = !!useSession()?.musicDiscover
+  const tabs = useMemo(() => (discover ? [TABS[0], DISCOVER_TAB, ...TABS.slice(1)] : TABS), [discover])
+  const tab = (tabs.find((t) => t.id === params.get('tab'))?.id ?? 'home') as Tab
   const query = params.get('q') ?? ''
   const [typed, setTyped] = useState(query)
   // The box takes the address's search when the address changed by other means (Back, a
@@ -187,8 +197,8 @@ export function Music() {
         </>
       ) : (
         <>
-          <div className="mtabs music__pad" role="tablist" aria-label="The library" ref={strip} onKeyDown={(e) => tabStripKeys(e, (i) => openTab(TABS[i].id))}>
-            {TABS.map((t) => (
+          <div className="mtabs music__pad" role="tablist" aria-label="The library" ref={strip} onKeyDown={(e) => tabStripKeys(e, (i) => openTab(tabs[i].id))}>
+            {tabs.map((t) => (
               <button
                 key={t.id}
                 role="tab"
@@ -205,6 +215,17 @@ export function Music() {
           </div>
           <div className="music__tab" key={tab} role="tabpanel" id="music-tabpanel" aria-labelledby={'music-tab-' + tab}>
             {tab === 'home' && <HomeTab home={home} />}
+            {tab === 'discover' && (
+              <Suspense
+                fallback={
+                  <div className="music__pad">
+                    <TileSkeleton count={12} />
+                  </div>
+                }
+              >
+                <DiscoverTab />
+              </Suspense>
+            )}
             {tab === 'songs' && <SongsTab />}
             {tab === 'artists' && <ArtistsTab />}
             {tab === 'albums' && <AlbumsTab />}
@@ -794,7 +815,22 @@ function LikedTab() {
   )
 }
 
+/** What a search finds: in the library, and under it (where a music source is set up) what the library lacks. */
 function SearchResults({ query }: { query: string }) {
+  const discover = !!useSession()?.musicDiscover
+  return (
+    <>
+      <LibraryResults query={query} discover={discover} />
+      {discover && (
+        <Suspense fallback={null}>
+          <NotInLibrary query={query} />
+        </Suspense>
+      )}
+    </>
+  )
+}
+
+function LibraryResults({ query, discover }: { query: string; discover: boolean }) {
   const found = useAsync('music-search:' + query, () => music.search(query), [query])
   if (found.loading && !found.data)
     return (
@@ -806,7 +842,7 @@ function SearchResults({ query }: { query: string }) {
   const d = found.data
   if (!d || d.tracks.length + d.albums.length + d.artists.length === 0)
     return (
-      <Empty icon={<IconSearch size={44} />} title={`Nothing found for “${query}”`}>
+      <Empty icon={<IconSearch size={44} />} title={discover ? `Nothing in your library for “${query}”` : `Nothing found for “${query}”`} small={discover}>
         Every word must be part of a title, an artist or an album. Case and accents do not matter.
       </Empty>
     )

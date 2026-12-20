@@ -197,7 +197,8 @@ export function useKeyboardInside(box: { current: HTMLElement | null }, { open =
   }, [open, hold]) // eslint-disable-line react-hooks/exhaustive-deps
 }
 
-function Items({ items, onClose }: { items: MenuItem[]; onClose: () => void }) {
+/** A menu's entries, each closing the menu as it is chosen. */
+export function MenuItems({ items, onClose }: { items: MenuItem[]; onClose: () => void }) {
   return (
     <>
       {items.map((it, i) =>
@@ -375,11 +376,11 @@ export function SongsMenu({
         <PlaylistPicker tracks={tracks} onBack={() => setPicking(false)} onNew={() => setNaming(true)} onClose={onClose} />
       ) : (
         <>
-          <Items items={items.slice(0, play ? 4 : 2)} onClose={onClose} />
+          <MenuItems items={items.slice(0, play ? 4 : 2)} onClose={onClose} />
           <button role="menuitem" onClick={() => setPicking(true)}>
             Add to playlist…
           </button>
-          <Items items={items.slice(play ? 4 : 2)} onClose={onClose} />
+          <MenuItems items={items.slice(play ? 4 : 2)} onClose={onClose} />
         </>
       )}
     </FloatingMenu>
