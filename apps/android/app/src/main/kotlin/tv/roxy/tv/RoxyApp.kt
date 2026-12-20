@@ -9,6 +9,7 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -183,8 +184,9 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         scope.launch { prefs.session.map { it.profileId }.distinctUntilChanged().collect { id -> musicPlayer.profileIs(id); hearts.forget(); discover.forget(); lookAgainAtTheQueue() } }
         // Signed out: what was kept here was that sign-in's (its profiles' queues, the listens not yet sent).
         scope.launch { prefs.session.map { it.isLoggedIn }.distinctUntilChanged().collect { if (!it) { musicPlayer.signedOut(); listens.clear(); keptSongs.clear() } } }
-        // Where the player stands is written down every few seconds while a song plays.
-        scope.launch { while (true) { kotlinx.coroutines.delay(10_000); if (musicPlayer.now.value.playing) musicPlayer.keepPlace() } }
+        // Where the player stands is written down every few seconds while a song plays, and
+        // nothing runs while none does (six-area audit L8: a loop that woke every 10 s for good).
+        scope.launch { keepPlaceWhilePlaying(musicPlayer.now.map { it.playing }) { musicPlayer.keepPlace() } }
         server = tv.roxy.tv.data.ServerStatus(this, api, prefs, scope)
         // Back after a restart or a Wi-Fi drop: positions saved meanwhile go up, waiting downloads resume.
         server.onBack = { scope.launch { downloads.syncProgress(api); downloads.kick() }; sendListens(); lookAgainAtTheQueue(); settleKeptSongs() }
@@ -234,6 +236,14 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         /** Run by Robolectric on a computer, not on a device (it names itself in the build's fingerprint). */
         fun underUnitTest(): Boolean = android.os.Build.FINGERPRINT == "robolectric"
     }
+}
+
+/** Runs [keep] every [everyMs] while [playing] says so; nothing wakes while it does not ([sleep]: tests count the waits). */
+internal suspend fun keepPlaceWhilePlaying(
+    playing: kotlinx.coroutines.flow.Flow<Boolean>, everyMs: Long = 10_000,
+    sleep: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) }, keep: () -> Unit,
+) {
+    playing.distinctUntilChanged().collectLatest { on -> while (on) { sleep(everyMs); keep() } }
 }
 
 /**
