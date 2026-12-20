@@ -1130,6 +1130,41 @@ describe('Player', () => {
     })
   })
 
+  // The audio a title starts on with nothing chosen is the app's (mpv's): the viewer's
+  // language, then the file's default track, then its order. An audio description listed
+  // first (not the default) played, and with nothing in the viewer's language the first
+  // track played rather than the default.
+  describe('the audio a title starts on', () => {
+    const withAudio = (id: string, audio: Partial<MediaStream>[]): Item => {
+      const it = item(id, 'aac')
+      it.mediaSources![0].streams = [
+        { index: 0, type: 'video', codec: 'h264', height: 1080 },
+        ...audio.map((a, i) => ({ index: i + 1, type: 'audio', codec: 'aac', ...a })),
+      ] as MediaStream[]
+      return it
+    }
+    it('starts on the main mix, not the audio description listed first', async () => {
+      prefs.set({ audioLang: 'eng' })
+      await mount(withAudio('a', [
+        { language: 'eng', title: 'Audio Description' },
+        { language: 'eng', isDefault: true },
+        { language: 'eng', title: 'Commentary' },
+        { language: 'jpn' },
+      ]))
+      expect(video().src).toBe('/v1/sources/src-a/remux?start=0&audio=2')
+    })
+    it('with no track in the viewer\'s language, the default one', async () => {
+      prefs.set({ audioLang: 'eng' })
+      await mount(withAudio('a', [{ language: 'ger' }, { language: 'fre', isDefault: true }]))
+      expect(video().src).toBe('/v1/sources/src-a/remux?start=0&audio=2')
+    })
+    it('the viewer\'s language before the default, and the first of it when none is the default', async () => {
+      prefs.set({ audioLang: 'jpn' })
+      await mount(withAudio('a', [{ language: 'eng', isDefault: true }, { language: 'jpn' }, { language: 'jpn' }]))
+      expect(video().src).toBe('/v1/sources/src-a/remux?start=0&audio=2')
+    })
+  })
+
   // With no track in the viewer's language, the best track there was went on, French
   // included. Only an untagged one stands in now; another language is the viewer's to ask
   // for (C, or the menu).

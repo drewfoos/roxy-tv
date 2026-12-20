@@ -160,6 +160,28 @@ export function pickSubtitle(source: MediaSource | undefined, wantLang = 'eng', 
   return subs.slice().sort(before)[0] ?? null
 }
 
+/**
+ * The audio track a title starts on when none was chosen: mpv's own choice, which is the
+ * Android app's (MpvTracks.audioMpvOpens): one in the viewer's language, then the one the
+ * file flags as default, then the file's order. The first track in the language used to
+ * win, else the file's first, so an audio description listed before the main mix (it is
+ * not the default) started, and with nothing in the viewer's language the first track
+ * played, not the file's default. A track with no language is never "in" one.
+ */
+export function pickAudio(tracks: MediaStream[], wantLang = 'eng'): MediaStream | null {
+  const want = lang3(wantLang)
+  const rank = (t: MediaStream) => [want && lang3(t.language) === want ? 0 : 1, t.isDefault ? 0 : 1]
+  let best: MediaStream | null = null
+  for (const t of tracks) {
+    if (!best) best = t
+    else {
+      const [a, b] = [rank(t), rank(best)]
+      if (a[0] < b[0] || (a[0] === b[0] && a[1] < b[1])) best = t
+    }
+  }
+  return best
+}
+
 // A signs & songs track goes by many names: "Signs/Songs", "Forced", "[FOR DUB]",
 // "English [ForcedNarrative]", "Dubtitles" (the Android app's list, MpvTracks.signsRegex).
 const SIGNS_TITLE = /\b(signs?|songs?|s&s|forced\w*|for dub|dubtitles?)\b/i

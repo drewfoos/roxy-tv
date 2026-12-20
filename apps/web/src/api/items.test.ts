@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ageLabel, audioBadge, episodeCode, languageName, minutesLabel, nextToPlay, pickForcedSubtitle, pickSignsSubtitle, pickSubtitle, playLabel, progressFraction, ratingCountLabel, runtimeLabel, seriesPlayLabel, sortEpisodes, starScore, timeLeftLabel } from './items'
+import { ageLabel, audioBadge, episodeCode, languageName, minutesLabel, nextToPlay, pickAudio, pickForcedSubtitle, pickSignsSubtitle, pickSubtitle, playLabel, progressFraction, ratingCountLabel, runtimeLabel, seriesPlayLabel, sortEpisodes, starScore, timeLeftLabel } from './items'
 import type { Item, MediaSource, MediaStream } from './types'
 
 const item = (p: Partial<Item>) => ({ id: 'x', type: 'episode', title: 'T', ...p }) as Item
@@ -244,5 +244,28 @@ describe('minutesLabel', () => {
     expect(starScore(0)).toBe('0.0')
     expect(starScore(null)).toBeNull()
     expect(starScore(undefined)).toBeNull()
+  })
+})
+
+// The audio a title starts on with nothing chosen: mpv's choice, which the Android app makes
+// (MpvTracks.audioMpvOpens): the viewer's language, then the default flag, then the order.
+describe('pickAudio', () => {
+  const a = (index: number, p: Partial<MediaStream> = {}) => ({ index, type: 'audio', codec: 'aac', ...p }) as MediaStream
+  it('takes the default track among the viewer\'s language: an audio description listed first is not the main mix', () => {
+    const film = [a(1, { language: 'eng', title: 'Audio Description' }), a(2, { language: 'eng', isDefault: true }), a(3, { language: 'eng', title: 'Commentary' }), a(4, { language: 'jpn' })]
+    expect(pickAudio(film, 'eng')?.index).toBe(2)
+    expect(pickAudio(film, 'jpn')?.index).toBe(4)
+  })
+  it('with nothing in the viewer\'s language, the file\'s default track, else its first', () => {
+    expect(pickAudio([a(1, { language: 'ger' }), a(2, { language: 'fre', isDefault: true })], 'eng')?.index).toBe(2)
+    expect(pickAudio([a(1, { language: 'ger' }), a(2, { language: 'fre' })], 'eng')?.index).toBe(1)
+    expect(pickAudio([], 'eng')).toBeNull()
+  })
+  it('the viewer\'s language before the default; the first of it when none is the default; codes folded', () => {
+    expect(pickAudio([a(1, { language: 'eng', isDefault: true }), a(2, { language: 'jpn' }), a(3, { language: 'jpn' })], 'jpn')?.index).toBe(2)
+    expect(pickAudio([a(1, { language: 'jpn', isDefault: true }), a(2, { language: 'ger' })], 'deu')?.index).toBe(2)
+    // A track of no language is in none: with none wanted, the default, then the first.
+    expect(pickAudio([a(1), a(2, { language: 'eng', isDefault: true })], '')?.index).toBe(2)
+    expect(pickAudio([a(1, { language: 'und' }), a(2, { language: 'jpn' })], 'eng')?.index).toBe(1)
   })
 })

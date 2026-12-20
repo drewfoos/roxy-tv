@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api/client'
 import { connection } from '../api/connection'
-import { ageLabel, pickForcedSubtitle, pickSignsSubtitle, pickSubtitle, primarySource } from '../api/items'
+import { ageLabel, pickAudio, pickForcedSubtitle, pickSignsSubtitle, pickSubtitle, primarySource } from '../api/items'
 import { lang3, prefs } from '../api/prefs'
 import { pictureShape } from './shape'
 import { SUBTITLES_OFF, type Item, type MediaSegment, type MediaStream, type TrickplayManifest } from '../api/types'
@@ -47,7 +47,7 @@ function initialTracks(item: Item, source: ReturnType<typeof primarySource>, aud
   // are listed here) counts as no choice: the profile decides, and nothing is saved back
   // (see ownTracks), so the other device keeps it.
   const savedAudio = saved != null && audioTracks.some((t) => t.index === saved) ? saved : null
-  const audio = savedAudio ?? audioTracks.find((t) => lang3(t.language) === p.audioLang)?.index ?? audioTracks[0]?.index ?? null
+  const audio = savedAudio ?? pickAudio(audioTracks, p.audioLang)?.index ?? null
   const rawSub = item.userData?.subtitleIndex
   const savedSub = rawSub === SUBTITLES_OFF || (rawSub != null && subTracks.some((t) => t.index === rawSub)) ? rawSub : null
   // Nothing in the viewer's language (nor untagged): subtitles start off, and C turns on
