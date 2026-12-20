@@ -112,6 +112,35 @@ export const MUTED_KEY = 'roxy.wrapped.muted'
  * 15; the server chooses the same year when none is asked for, and the phone's card says
  * the same.
  */
+/**
+ * Wrapped's season: December, and January to the 15th (the phone's WrappedSeason). The way
+ * to it on Music's Home is there only then; the page itself is always there.
+ */
+export function wrappedInSeason(day: Date): boolean {
+  return day.getMonth() === 11 || (day.getMonth() === 0 && day.getDate() <= 15)
+}
+
+/** Where the card's X is remembered: per profile, the year it put away (the phone's wrappedClosedKey). */
+export const wrappedClosedKey = (profileId: string | null | undefined) => 'roxy.wrappedClosed.' + (profileId ?? 'none')
+
+/** The card was put away for [year] on this profile. */
+export function wrappedClosed(profileId: string | null | undefined, year: number): boolean {
+  try {
+    return localStorage.getItem(wrappedClosedKey(profileId)) === String(year)
+  } catch {
+    return false
+  }
+}
+
+/** Puts the card away for [year] on this profile; next season's comes back. */
+export function closeWrapped(profileId: string | null | undefined, year: number): void {
+  try {
+    localStorage.setItem(wrappedClosedKey(profileId), String(year))
+  } catch {
+    // (private browsing: it is put away for this visit only)
+  }
+}
+
 export function wrappedYearOf(day: Date): number {
   return day.getMonth() === 0 && day.getDate() <= 15 ? day.getFullYear() - 1 : day.getFullYear()
 }

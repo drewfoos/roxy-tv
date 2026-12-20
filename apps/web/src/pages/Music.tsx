@@ -23,7 +23,7 @@ import { usePlayingFrom } from '../music/usePlayer'
 import { toast } from '../music/toast'
 import { tabStripKeys } from '../music/tabs'
 import '../styles/music.css'
-import { wrappedYearOf } from '../music/wrapped'
+import { closeWrapped, wrappedClosed, wrappedInSeason, wrappedYearOf } from '../music/wrapped'
 
 // Music Discover (songs the library does not have, from the music source the owner set
 // up) is loaded when its tab is first opened, or a search is made: most visits need neither.
@@ -372,6 +372,12 @@ function ShuffleAll({ label = 'Shuffle all' }: { label?: string }) {
 
 function HomeTab({ home }: { home: AsyncState<MusicHome> }) {
   const [, setParams] = useSearchParams()
+  // Roxy Wrapped's card: in its season only, and put away for the year by its X (per profile).
+  const profileId = useSession()?.profileId
+  const today = new Date()
+  const wrapYear = wrappedYearOf(today)
+  const [wrapClosedFor, setWrapClosedFor] = useState<string | null>(null)
+  const wrapShown = wrappedInSeason(today) && wrapClosedFor !== `${profileId}:${wrapYear}` && !wrappedClosed(profileId, wrapYear)
   const changes = usePlaylistsVersion()
   const lists = useAsync('music-playlists', () => music.playlists(), [changes])
   // Asked of the server as what the rows show, not picked here out of every album and
@@ -403,15 +409,30 @@ function HomeTab({ home }: { home: AsyncState<MusicHome> }) {
   )
   return (
     <>
-      <div className="music__pad">
-        <Link to="/music/wrapped" className="wr-card" data-testid="wrapped-card">
-          <span>
-            <small>ROXY WRAPPED</small>
-            <b>Your {wrappedYearOf(new Date())} in music</b>
-          </span>
-          <span aria-hidden="true">✦</span>
-        </Link>
-      </div>
+      {wrapShown && (
+        <div className="music__pad wr-wrap">
+          <Link to="/music/wrapped" className="wr-card" data-testid="wrapped-card">
+            <span>
+              <small>ROXY WRAPPED</small>
+              <b>Your {wrapYear} in music</b>
+            </span>
+            <span aria-hidden="true">✦</span>
+          </Link>
+          <button
+            type="button"
+            className="wr-close"
+            data-testid="wrapped-close"
+            aria-label={`Hide Roxy Wrapped for ${wrapYear}`}
+            title="Hide until next year"
+            onClick={() => {
+              closeWrapped(profileId, wrapYear)
+              setWrapClosedFor(`${profileId}:${wrapYear}`)
+            }}
+          >
+            <IconClose />
+          </button>
+        </div>
+      )}
       <div className="music__actions music__pad">
         <ShuffleAll />
         <button className="btn btn--grey" onClick={() => setParams({ tab: 'liked' }, { replace: true })}>

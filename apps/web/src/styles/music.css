@@ -798,3 +798,9 @@ html.music-now body { padding-right: var(--music-sbw, 0px); }
 .wr-card small { display: block; font-size: 12px; font-weight: 700; letter-spacing: 1.5px; color: rgba(255, 255, 255, 0.8); }
 .wr-card b { font-size: 22px; font-weight: 900; }
 .wr-card span:last-child { font-size: 28px; }
+/* The card stands apart from the buttons under it, and carries an X that puts it away for the year. */
+.wr-wrap { position: relative; margin-bottom: 24px; }
+.wr-wrap .wr-card { padding-right: 64px; }
+.wr-close { position: absolute; top: 50%; right: calc(var(--gutter) + 12px); transform: translateY(-50%); display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: rgba(0, 0, 0, 0.22); color: #fff; cursor: pointer; }
+.wr-close:hover, .wr-close:focus-visible { background: rgba(0, 0, 0, 0.4); }
+.wr-close svg { width: 18px; height: 18px; }

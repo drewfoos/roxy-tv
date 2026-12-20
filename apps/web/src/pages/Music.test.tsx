@@ -814,3 +814,51 @@ describe('the search box', () => {
     expect(($('.music__search input') as HTMLInputElement).value).toBe('second')
   })
 })
+
+describe('the way to Roxy Wrapped', () => {
+  // As on the phone (WrappedSeason, wrappedClosedKey): in its season only, December to
+  // January 15, and an X puts it away for that year and that profile (Drew 2026-12-20:
+  // "there's no option to x out of it").
+  const at = async (when: string) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.setSystemTime(new Date(when))
+    await open('/music')
+  }
+  const card = () => document.querySelector('[data-testid="wrapped-card"]')
+  afterEach(() => { vi.useRealTimers(); localStorage.clear() })
+
+  it('is there in its season, and its X puts it away for the year and the profile', async () => {
+    await at('2026-12-20T12:00:00')
+    expect(card()).not.toBeNull()
+    await click(button('Hide Roxy Wrapped for 2026'))
+    expect(card()).toBeNull()
+    await act(async () => root.render(<></>))
+    await open('/music')
+    expect(card()).toBeNull()
+    // Another profile has its own card.
+    session.set({ ...S, profileId: 'q', profileName: 'Coffee' })
+    await act(async () => root.render(<></>))
+    await open('/music')
+    expect(card()).not.toBeNull()
+    session.set(S)
+  })
+
+  it('is not there out of season, and comes back the next season', async () => {
+    await at('2026-06-10T12:00:00')
+    expect(card()).toBeNull()
+    localStorage.setItem('roxy.wrappedClosed.p', '2025')
+    await act(async () => root.render(<></>))
+    vi.setSystemTime(new Date('2026-12-02T12:00:00'))
+    await open('/music')
+    expect(card()).not.toBeNull()
+    // January 15 is the last day of the season, and it is about the year that ended.
+    await act(async () => root.render(<></>))
+    vi.setSystemTime(new Date('2027-01-15T12:00:00'))
+    await open('/music')
+    expect(card()?.textContent).toContain('Your 2026 in music')
+    await act(async () => root.render(<></>))
+    vi.setSystemTime(new Date('2027-01-16T12:00:00'))
+    await open('/music')
+    expect(card()).toBeNull()
+  })
+})
