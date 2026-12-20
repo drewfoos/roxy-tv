@@ -63,6 +63,12 @@ func handlerFor(sub fs.FS) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", CSP)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		p := path.Clean("/" + r.URL.Path)
+		// A client of another server (its token headers say so): Roxy is not that server.
+		if foreignClient(r) {
+			notRoxy(w)
+			return
+		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
@@ -72,7 +78,6 @@ func handlerFor(sub fs.FS) http.Handler {
 			http.Error(w, "Roxy Server is running. Roxy Web is not built into this binary: run `npm run build` in apps/web, then rebuild the server.", http.StatusNotFound)
 			return
 		}
-		p := path.Clean("/" + r.URL.Path)
 		if p != "/" {
 			if f, err := sub.Open(strings.TrimPrefix(p, "/")); err == nil {
 				if st, err := f.Stat(); err == nil && !st.IsDir() {
@@ -109,11 +114,87 @@ func handlerFor(sub fs.FS) http.Handler {
 			http.Error(w, "not found", http.StatusNotFound)
 			return
 		}
-		// A route of the app (/series/abc, /watch/xyz): the shell, never cached.
+		// Not a page load: a browser asks for every page it opens with text/html in Accept
+		// (a link followed, an address typed, a reload, a deep link from the TV's QR code).
+		// What else asks for a path that is neither a file of the build nor an API route is
+		// a program that takes Roxy for another server: Sonarr's or Radarr's "Emby /
+		// Jellyfin" connection (GET /System/Configuration is its whole Test), a Jellyfin
+		// app (/System/Info/Public), Lidarr's or a Subsonic app's /rest/ping, a Plex or Kodi
+		// tool. The page with 200 told each of them it had found its server: the arr's
+		// Test passed, and every import after it failed where only the arr's log said so.
+		// "/" itself stays the page for anyone: it is no other server's API, and a monitor
+		// pointed at a server's front door reads it.
+		if p != "/" && !asksForPage(r.Header.Get("Accept")) {
+			notRoxy(w)
+			return
+		}
+		// A route of the app (/series/abc, /watch/xyz): the shell, never cached. What the
+		// same address answers depends on Accept, which a cache must know.
 		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Add("Vary", "Accept")
 		r.URL.Path = "/"
 		fileServer.ServeHTTP(w, r)
 	})
+}
+
+// foreignClient: the request carries another media server's credential, which no
+// browser and no Roxy client sends to a page: Jellyfin's and Emby's token headers (the
+// arr apps' "Emby / Jellyfin" connection sends X-MediaBrowser-Token), their
+// "MediaBrowser" / "Emby" Authorization scheme, or Plex's token.
+func foreignClient(r *http.Request) bool {
+	for _, h := range []string{"X-Emby-Token", "X-MediaBrowser-Token", "X-Emby-Authorization", "X-Plex-Token"} {
+		if r.Header.Get(h) != "" {
+			return true
+		}
+	}
+	if r.URL.Query().Get("X-Plex-Token") != "" {
+		return true
+	}
+	scheme, _, _ := strings.Cut(strings.TrimSpace(r.Header.Get("Authorization")), " ")
+	return strings.EqualFold(scheme, "MediaBrowser") || strings.EqualFold(scheme, "Emby")
+}
+
+// asksForPage: the Accept header names an HTML page (text/html or XHTML) and does not
+// refuse it (q=0). "*/*" alone is not a page: it is what programs send.
+func asksForPage(accept string) bool {
+	for _, part := range strings.Split(accept, ",") {
+		name, params, _ := strings.Cut(strings.TrimSpace(part), ";")
+		name = strings.TrimSpace(name)
+		if strings.EqualFold(name, "text/html") || strings.EqualFold(name, "application/xhtml+xml") {
+			if !refused(params) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// refused: a media range's parameters give it q=0.
+func refused(params string) bool {
+	for _, p := range strings.Split(params, ";") {
+		k, v, _ := strings.Cut(strings.TrimSpace(p), "=")
+		if strings.EqualFold(strings.TrimSpace(k), "q") {
+			q, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+			return err == nil && q <= 0
+		}
+	}
+	return false
+}
+
+// notRoxyAnswer is what a program that took Roxy for another server is told, as JSON
+// like the API's own refusals: what Roxy is not, and where Sonarr and Radarr go instead.
+var notRoxyAnswer = []byte(`{"error":"No such address. Roxy is not a Jellyfin, Emby, Plex, Kodi or Subsonic server: its API is under /v1. Sonarr and Radarr tell Roxy about imports through a Webhook connection to /v1/webhooks/sonarr or /v1/webhooks/radarr (docs/api/arr-webhooks.md).","code":"not_found"}` + "\n")
+
+// notRoxy answers 404 with notRoxyAnswer, kept by no cache (the same address is a page
+// for a browser).
+func notRoxy(w http.ResponseWriter) {
+	h := w.Header()
+	h.Set("Content-Type", "application/json; charset=utf-8")
+	h.Set("Cache-Control", "no-store")
+	h.Add("Vary", "Accept")
+	h.Set("Content-Length", strconv.Itoa(len(notRoxyAnswer)))
+	w.WriteHeader(http.StatusNotFound)
+	_, _ = w.Write(notRoxyAnswer)
 }
 
 // gzipTypes are the built files worth compressing, with the type each is sent as. The
