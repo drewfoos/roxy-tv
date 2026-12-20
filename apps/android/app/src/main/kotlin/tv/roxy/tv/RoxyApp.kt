@@ -173,10 +173,13 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         hearts = tv.roxy.tv.music.Hearts(scope) { kind, id, on -> api.music.favorite(kind, id, on) }
         keptSongs = tv.roxy.tv.music.KeptSongs(
             File(filesDir, "music-kept"), scope,
-            fetch = { track, to, progress -> tv.roxy.tv.music.fetchSong(api.http, tv.roxy.tv.music.streamUrl(api.baseUrl, track.id), to, progress) },
+            fetch = { track, to, progress -> tv.roxy.tv.music.fetchSong(api.http, tv.roxy.tv.music.keptUrl(api.baseUrl, track), to, progress) },
             // The same word as for shows: on Wi-Fi only, unless that was turned off.
             mayFetch = { !prefs.downloadsWifiOnly.value || downloads.isUnmetered() },
+            // What waited when the app last went goes on now, and the process is kept up while songs are fetched.
+            startNow = prefs.session.value.isLoggedIn, onWork = { tv.roxy.tv.music.KeptService.start(this) },
         )
+        if (!underUnitTest()) tv.roxy.tv.music.KeptService.followNetworks(this, keptSongs)
         api.music.tick = hearts::tick
         api.music.rowsSeen = hearts::seen
         discover = tv.roxy.tv.music.Discover(scope, api.music, hearts::tick)

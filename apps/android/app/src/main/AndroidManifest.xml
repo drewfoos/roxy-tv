@@ -97,6 +97,12 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- Keeps the app up while songs are fetched to be kept on the phone (music/KeptService.kt). -->
+        <service
+            android:name=".music.KeptService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <!-- The music's player. Exported so the system's controls (the notification, the lock
              screen, a headset, a car) can find it; who may control it is decided in the
              service itself (MusicService.mayControl). -->

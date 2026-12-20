@@ -89,25 +89,54 @@ fun staleCopy(kept: KeptSong, now: MusicTrack): Boolean = kept.of?.let { !it.sam
 /** A fetch was stopped because fetching is not allowed just now (Wi-Fi only, and the Wi-Fi went): the song waits; it has not failed. */
 class NotNow : java.io.IOException("not on this connection")
 
+/** The server would not send the song (its answer, [code]): what was fetched of it is of no use. */
+class Refused(val code: Int) : java.io.IOException("HTTP $code")
+
+/** The bytes fetched are not the song's whole copy (cut short, or another file's): they are of no use. */
+class NotACopy(message: String) : java.io.IOException(message)
+
+/**
+ * Where a song kept on the phone is fetched from: its stream, an MP3 with its seek table in
+ * front (as the player is sent it: SongStreams), so a seek in the copy is as exact as one
+ * in the stream.
+ */
+fun keptUrl(baseUrl: String, t: MusicTrack): String = if (isMp3(t)) "${streamUrl(baseUrl, t.id)}?seek=frames" else streamUrl(baseUrl, t.id)
+
 /**
  * Brings the song at [url] into the file [to] with the app's own HTTP client (the sign-in
  * goes with it), saying how many bytes are there so far. A copy shorter than the server
  * said it would send is no copy.
+ *
+ * What [to] holds already (a fetch cut off by the network, the phone, the app's end) is
+ * gone on from: the rest is asked for from where it stops, of the same bytes (the
+ * server's validator for them, kept beside the file, must still be theirs); another
+ * answer starts the file over. A 24-bit song is 70 MB: dropped at 60, it began again from
+ * nothing (six-area audit M3).
  */
 suspend fun fetchSong(http: okhttp3.OkHttpClient, url: String, to: File, progress: (Long) -> Unit) = coroutineScope {
-    val call = http.newCall(okhttp3.Request.Builder().url(url).build())
+    val validator = File(to.path + ".etag")
+    val had = to.length().takeIf { to.isFile && it > 0 } ?: 0L
+    val tag = validator.takeIf { had > 0 && it.isFile }?.readText()?.trim()?.takeIf { it.isNotEmpty() }
+    val ask = okhttp3.Request.Builder().url(url)
+    if (tag != null) ask.header("Range", "bytes=$had-").header("If-Range", tag)
+    val call = http.newCall(ask.build())
     // Given up (the song was dropped, the app signed out): the call is ended at once. A read
     // that waits on a server that has gone quiet does not look up to see that nobody wants it.
     val watch = launch { try { awaitCancellation() } finally { call.cancel() } }
     try {
         withContext(Dispatchers.IO) {
             call.execute().use { resp ->
-                if (!resp.isSuccessful) throw java.io.IOException("HTTP " + resp.code)
-                val said = resp.body.contentLength()
-                var got = 0L
-                to.outputStream().use { out ->
+                if (!resp.isSuccessful) throw Refused(resp.code)
+                // The rest of what was begun, or (another file, a validator that no longer holds) the whole from its start.
+                val goesOn = resp.code == 206 && tag != null && resp.header("Content-Range")?.startsWith("bytes $had-") == true
+                val from0 = if (goesOn) had else 0L
+                val said = resp.body.contentLength().let { if (it >= 0) from0 + it else -1L }
+                resp.header("ETag")?.let { runCatching { validator.writeText(it) } } ?: validator.delete()
+                var got = from0
+                java.io.FileOutputStream(to, goesOn).use { out ->
                     val from = resp.body.byteStream()
                     val part = ByteArray(64 * 1024)
+                    if (got > 0) progress(got)
                     while (true) {
                         ensureActive()
                         val n = from.read(part)
@@ -118,6 +147,7 @@ suspend fun fetchSong(http: okhttp3.OkHttpClient, url: String, to: File, progres
                     }
                 }
                 if (said >= 0 && got != said) throw java.io.IOException("the song came short: $got of $said bytes")
+                validator.delete()
             }
         }
     } catch (e: java.io.IOException) {
@@ -191,6 +221,10 @@ class KeptSongs(
     private val fetch: suspend (track: MusicTrack, to: File, progress: (Long) -> Unit) -> Unit,
     private val mayFetch: () -> Boolean = { true }, private val now: () -> Long = System::currentTimeMillis,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    /** Songs that wait are fetched from the start: the app made with somebody signed in (what waited when it last went). */
+    startNow: Boolean = false,
+    /** Told when fetching begins (the app keeps its process up for it: KeptService). */
+    private val onWork: () -> Unit = {},
 ) {
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
     private val indexFile = File(dir, "index.json")
@@ -200,6 +234,10 @@ class KeptSongs(
     private val _index = MutableStateFlow(read())
     val index: StateFlow<KeptIndex> = _index
     private var worker: Job? = null
+
+    /** Whether songs are being fetched now. */
+    private val _working = MutableStateFlow(false)
+    val working: StateFlow<Boolean> = _working
 
     /** Workers that were told to stop (signed out) and may still be putting away what they were fetching. The next one starts when they are done. */
     private var ending: List<Job> = emptyList()
@@ -228,6 +266,9 @@ class KeptSongs(
         }
         // What the list held is in the index now (read did it again): written down whole, so the list can begin anew.
         if (listed > 0) toWrite.trySend(_index.value)
+        // What was waiting when the app last went (a long album kept, then the app closed or ended by the phone) goes on
+        // now: it waited before for the next song kept or the server to come back (six-area audit M3).
+        if (startNow) work()
     }
 
     private fun read(): KeptIndex {
@@ -246,9 +287,10 @@ class KeptSongs(
             when {
                 // A whole copy whose last word was not written down before the app went (the index is written behind
                 // the fetching): the file under a song's final name is there only when it was whole and of the song's size.
-                s.state != KeptState.Kept && s.track.size > 0 && fileOf(id).isFile && fileOf(id).length() == s.track.size ->
-                    s.copy(state = KeptState.Kept, size = s.track.size, of = copyOf(s.track), bytes = s.track.size, error = null)
-                s.state == KeptState.Fetching -> s.copy(state = KeptState.Waiting, bytes = 0)
+                s.state != KeptState.Kept && s.track.size > 0 && fileOf(id).isFile && fileOf(id).length() >= s.track.size ->
+                    s.copy(state = KeptState.Kept, size = s.track.size, of = copyOf(s.track), bytes = fileOf(id).length(), error = null)
+                // (What it had fetched is gone on from: KeptSongs.work.)
+                s.state == KeptState.Fetching -> s.copy(state = KeptState.Waiting, bytes = partOf(id).length())
                 // Gone, or no longer as long as the copy that was made (cut short by something outside the app): not a copy.
                 s.state == KeptState.Kept && !wholeOnDisk(id, s) -> { fileOf(id).delete(); s.copy(state = KeptState.Waiting, bytes = 0) }
                 else -> s
@@ -262,6 +304,13 @@ class KeptSongs(
     /** A song's id as a file's name: letters and digits only, whatever the id is made of. */
     private fun name(id: String) = id.toByteArray().joinToString("") { "%02x".format(it) }
     private fun fileOf(id: String) = File(dir, name(id) + ".song")
+
+    /** What has been fetched of the song [id] so far; and the server's validator for those bytes beside it (fetchSong). */
+    private fun partOf(id: String) = File(fileOf(id).path + ".part")
+    private fun dropPart(id: String) {
+        partOf(id).delete()
+        File(partOf(id).path + ".etag").delete()
+    }
 
     /** The kept copy of the song [id], when it is whole and on the phone. */
     fun file(id: String): File? = if (_index.value.isKept(id)) fileOf(id).takeIf { it.isFile } else null
@@ -395,16 +444,17 @@ class KeptSongs(
         // Being fetched just now: the fetching stops here, so nothing of it can land on a song of the same id kept again a moment later.
         stopFetching(id)
         fileOf(id).delete()
-        File(fileOf(id).path + ".part").delete()
+        dropPart(id)
     }
 
-    /** Fetches what waits, if it may. Called when something was asked for, and when the network or the server is back. */
+    /** Fetches what waits, if it may. Called at the app's start, when something was asked for, and when the network or the server is back. */
     fun work() {
         if (worker?.isActive == true) return
+        if (_index.value.songs.values.none { it.state == KeptState.Waiting }) return
         // (Not "is active": a job that was told to stop is not active any more, and is not done either.)
         val before = ending.filter { !it.isCompleted }
         ending = before
-        worker = scope.launch {
+        val job = scope.launch {
             // A worker told to stop (signed out, and signed in again at once) may not be done putting away what it
             // was fetching, and it puts away a file of the very name this one would write: this one begins when it is done.
             before.joinAll()
@@ -413,8 +463,8 @@ class KeptSongs(
                 val next = _index.value.songs.values.firstOrNull { it.state == KeptState.Waiting } ?: break
                 if (!mayFetch()) break
                 val id = next.track.id
-                update(id) { it.copy(state = KeptState.Fetching, bytes = 0, error = null) }
-                val part = File(fileOf(id).path + ".part")
+                val part = partOf(id)
+                update(id) { it.copy(state = KeptState.Fetching, bytes = part.length(), error = null) }
                 try {
                     dir.mkdirs()
                     var said = 0L
@@ -436,29 +486,40 @@ class KeptSongs(
                     }
                     // Dropped while it was fetched: its copy is not wanted.
                     val wanted = _index.value.songs[id]
-                    if (wanted == null) { part.delete(); continue }
+                    if (wanted == null) { dropPart(id); continue }
                     // The library's word came while the copy was made, and it has another file for the song than the one
                     // that was asked for: this is no copy of the song as it is. From its start, as the file that is.
-                    if (!copyOf(wanted.track).same(copyOf(next.track))) { part.delete(); update(id) { it.copy(state = KeptState.Waiting, bytes = 0) }; continue }
-                    // As big as the library says the song is, or it is no copy of it (a stream that ended early with no length said looks whole otherwise).
-                    if (next.track.size > 0 && part.length() != next.track.size) throw java.io.IOException("the copy is " + part.length() + " bytes and the song is " + next.track.size)
-                    if (!part.renameTo(fileOf(id))) throw java.io.IOException("the copy could not be put in place")
+                    if (!copyOf(wanted.track).same(copyOf(next.track))) { dropPart(id); update(id) { it.copy(state = KeptState.Waiting, bytes = 0) }; continue }
+                    // At least as big as the library says the song is, or it is no copy of it (a stream that ended early with no
+                    // length said looks whole otherwise). (Larger: an MP3 comes with its seek table in front, keptUrl.)
+                    if (next.track.size > 0 && part.length() < next.track.size) throw NotACopy("the copy is " + part.length() + " bytes and the song is " + next.track.size)
+                    if (!part.renameTo(fileOf(id))) throw NotACopy("the copy could not be put in place")
+                    dropPart(id)
                     update(id) { it.copy(state = KeptState.Kept, size = next.track.size, of = copyOf(next.track), bytes = fileOf(id).length()) }
                 } catch (e: CancellationException) {
-                    part.delete()
+                    // Given up for the song (dropped, or its file replaced in the library): what was fetched of it is nobody's.
+                    val wanted = _index.value.songs[id]
+                    if (wanted == null || !copyOf(wanted.track).same(copyOf(next.track))) dropPart(id)
                     // The whole of the fetching was given up (signed out): it ends. Only this song's was (it was dropped): on to the next.
                     if (!isActive) throw e
                 } catch (e: NotNow) {
-                    part.delete()
-                    update(id) { it.copy(state = KeptState.Waiting, bytes = 0) }
+                    // Gone on from where it stopped, when it may be fetched again.
+                    update(id) { it.copy(state = KeptState.Waiting, bytes = part.length()) }
                     break
                 } catch (e: Exception) {
-                    part.delete()
                     Timber.i("music: a song could not be kept (%s)", e.message)
-                    update(id) { it.copy(state = KeptState.Failed, bytes = 0, error = e.message) }
+                    // Cut off on its way (the network, the server gone quiet): kept, to be gone on from at the next try.
+                    // Refused, or no copy of the song: of no use.
+                    val cutOff = e is java.io.IOException && e !is Refused && e !is NotACopy
+                    if (!cutOff) dropPart(id)
+                    update(id) { it.copy(state = KeptState.Failed, bytes = if (cutOff) part.length() else 0, error = e.message) }
                 }
             }
         }
+        worker = job
+        _working.value = true
+        onWork()
+        job.invokeOnCompletion { if (worker === job || worker?.isActive != true) _working.value = false }
     }
 
     /** Songs whose fetching failed are tried again (asked for when the server is back). */

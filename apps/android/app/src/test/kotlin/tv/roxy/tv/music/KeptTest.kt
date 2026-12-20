@@ -92,7 +92,8 @@ class KeptTest {
         kept.keep(listOf(a, b))
         assertEquals("the one behind it is still fetched", mapOf("a" to KeptState.Failed, "b" to KeptState.Kept), states())
         assertNull("half a song is no song", kept.file("a"))
-        assertEquals("and no half of a file is left lying", 1, files().size)
+        // What was fetched of it before the server went is kept beside it, to be gone on from, and never played.
+        assertEquals(listOf("61.song.part", "62.song"), files())
         fails = emptySet()
         kept.retry()
         assertEquals(KeptState.Kept, states()["a"])
@@ -251,7 +252,8 @@ class KeptTest {
         store.keep(listOf(a, b))
         assertEquals("it waits; it has not failed, and b was not begun on the other connection", mapOf("a" to KeptState.Waiting, "b" to KeptState.Waiting), store.index.value.songs.mapValues { it.value.state })
         assertEquals(listOf("a"), fetched)
-        assertEquals(emptyList<String>(), files())
+        assertEquals("what it had is kept, to be gone on from", listOf("61.song.part"), files())
+        assertNull(store.file("a"))
         wifi = true
         store.work()
         assertEquals(listOf("a", "a", "b"), fetched)
@@ -551,5 +553,111 @@ class KeptTest {
         val second = """{"seq":2,"what":"keep","group":"song","tracks":[{"id":"b","title":"Song b","size":14}]}"""
         File(folder.root, "index.asked").writeText(second + "\n" + first + "\n")
         assertEquals("both are done, the one asked first first (gone through as written, the first would be taken for done already)", listOf("a", "b"), store().index.value.songs.keys.toList())
+    }
+
+    // ---- six-area audit M3: fetching goes on at the next start, under a service of its own, from where it stopped
+
+    @Test fun whatWasWaitingWhenTheAppWentIsFetchedAtTheNextStartByItself() {
+        hold = CompletableDeferred()
+        kept.keep(listOf(a, b))
+        // The app goes here, in the middle of the first copy. At its next start with somebody signed in:
+        hold = null
+        val next = KeptSongs(folder.root, scope, fetch = { track, to, _ -> fetched += track.id; to.writeText("the whole of " + track.id) }, io = Dispatchers.Unconfined, startNow = true)
+        assertEquals("both are fetched with nothing more asked", "the whole of a", next.file("a")?.readText())
+        assertEquals("the whole of b", next.file("b")?.readText())
+        // And with nobody signed in, nothing is.
+        val quiet = KeptSongs(folder.newFolder("other"), scope, fetch = { _, _, _ -> error("not asked") }, io = Dispatchers.Unconfined)
+        assertTrue(quiet.index.value.songs.isEmpty())
+    }
+
+    @Test fun theAppIsToldWhenFetchingBeginsAndSeesWhenItEnds() {
+        var told = 0
+        hold = CompletableDeferred()
+        val songs = KeptSongs(folder.root, scope, fetch = { _, to, _ -> hold?.await(); to.writeText("the whole of a") }, io = Dispatchers.Unconfined, onWork = { told++ })
+        assertFalse(songs.working.value)
+        songs.keep(listOf(a))
+        assertEquals("told once, as the fetching began", 1, told)
+        assertTrue(songs.working.value)
+        hold!!.complete(Unit)
+        assertFalse("and it is over", songs.working.value)
+        songs.work()
+        assertEquals("nothing waits: nothing begins, nobody is told", 1, told)
+    }
+
+    @Test fun aSongTheServerWillNotSendLeavesNothingOfItBehind() {
+        val songs = KeptSongs(folder.root, scope, fetch = { _, to, _ -> to.writeText("an error page"); throw Refused(404) }, io = Dispatchers.Unconfined)
+        songs.keep(listOf(a))
+        assertEquals(KeptState.Failed, songs.index.value.songs["a"]!!.state)
+        assertEquals(emptyList<String>(), files())
+    }
+
+    /** A server that sends [body] with ranges and an ETag of [tag], and drops the first answer after [cut] bytes (0: never). */
+    private class SongServer(var body: ByteArray, var tag: String, var cut: Int) : AutoCloseable {
+        val asked = java.util.Collections.synchronizedList(ArrayList<String>())
+        var sent = 0L
+        private val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/song") { ex ->
+                val range = ex.requestHeaders.getFirst("Range")
+                val ifRange = ex.requestHeaders.getFirst("If-Range")
+                asked += "${range ?: "-"} ${ifRange ?: "-"}"
+                ex.responseHeaders.add("ETag", tag)
+                ex.responseHeaders.add("Accept-Ranges", "bytes")
+                val from = if (range != null && (ifRange == null || ifRange == tag)) range.removePrefix("bytes=").substringBefore('-').toInt() else 0
+                if (from > 0) ex.responseHeaders.add("Content-Range", "bytes $from-${body.size - 1}/${body.size}")
+                ex.sendResponseHeaders(if (from > 0) 206 else 200, (body.size - from).toLong())
+                val out = ex.responseBody
+                val rest = body.copyOfRange(from, body.size)
+                if (cut > 0) {
+                    out.write(rest, 0, cut); out.flush(); sent += cut; cut = 0
+                    ex.close() // the connection drops in the middle
+                    return@createContext
+                }
+                out.write(rest); sent += rest.size
+                ex.close()
+            }
+            start()
+        }
+        val url get() = "http://127.0.0.1:" + server.address.port + "/song"
+        override fun close() = server.stop(0)
+    }
+
+    @Test fun aFetchCutOffGoesOnFromWhereItStopped() {
+        val song = ByteArray(3_000_000) { (it % 251).toByte() }
+        SongServer(song, "\"v1\"", cut = 1_200_000).use { server ->
+            val http = okhttp3.OkHttpClient()
+            val to = File(folder.root, "x.song.part")
+            val first = runCatching { kotlinx.coroutines.runBlocking { fetchSong(http, server.url, to) {} } }
+            assertTrue("the first answer was cut off", first.isFailure)
+            assertTrue("what came is kept (${to.length()} bytes)", to.length() in 1..1_200_000)
+            val had = to.length()
+            kotlinx.coroutines.runBlocking { fetchSong(http, server.url, to) {} }
+            assertTrue("the whole song", song.contentEquals(to.readBytes()))
+            assertEquals("the rest was asked for, of the same bytes", "bytes=$had- \"v1\"", server.asked.last())
+            assertEquals("and only the rest was sent again", song.size.toLong() + (1_200_000 - had), server.sent)
+            assertFalse("the validator beside it is gone with the fetch", File(to.path + ".etag").exists())
+        }
+    }
+
+    @Test fun aFetchCutOffWhoseFileChangedMeanwhileStartsOver() {
+        val old = ByteArray(2_000_000) { 1 }
+        val now = ByteArray(2_500_000) { 2 }
+        SongServer(old, "\"v1\"", cut = 700_000).use { server ->
+            val http = okhttp3.OkHttpClient()
+            val to = File(folder.root, "y.song.part")
+            runCatching { kotlinx.coroutines.runBlocking { fetchSong(http, server.url, to) {} } }
+            server.body = now
+            server.tag = "\"v2\""
+            kotlinx.coroutines.runBlocking { fetchSong(http, server.url, to) {} }
+            assertTrue("the new file whole, nothing of the old in it", now.contentEquals(to.readBytes()))
+        }
+    }
+
+    @Test fun anMp3IsKeptWithItsSeekTableAndACopyLargerThanTheFileIsWhole() {
+        // (Where it is fetched from: SongStreamsTest.)
+        val songs = KeptSongs(folder.root, scope, fetch = { track, to, _ -> to.writeText("TABLE" + "the whole of " + track.id) }, io = Dispatchers.Unconfined)
+        songs.keep(listOf(a))
+        assertEquals(KeptState.Kept, songs.index.value.songs["a"]!!.state)
+        assertEquals("TABLEthe whole of a", songs.file("a")!!.readText())
+        assertEquals("the next start finds it whole", KeptState.Kept, KeptSongs(folder.root, scope, fetch = { _, _, _ -> error("not asked") }, io = Dispatchers.Unconfined).index.value.songs["a"]!!.state)
     }
 }
