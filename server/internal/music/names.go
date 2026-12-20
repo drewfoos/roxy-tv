@@ -289,6 +289,9 @@ func shownArtist(tag string, isWhole func(string) bool) string {
 	return joinNames(names)
 }
 
+// wellKnown reports a name of the well-known ones kept whole (wholeNames).
+func wellKnown(name string) bool { return wholeNames[Fold(name)] }
+
 // joinNames is how a list of names is shown: "A & B", "A, B & C", and "A; B; C" when a
 // name holds an ampersand or a comma itself.
 func joinNames(names []string) string {

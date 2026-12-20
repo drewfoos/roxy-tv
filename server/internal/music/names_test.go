@@ -183,4 +183,15 @@ func TestASeveralValuedArtistTagIsShownJoined(t *testing.T) {
 	if tr := l.track("Again"); tr.Artist != "Kestrel & Marlowe" || len(tr.Artists) != 2 {
 		t.Errorf("a list of two values: shown as %q, credits %+v", tr.Artist, tr.Artists)
 	}
+	// Joined by ffprobe (a FLAC's two ARTIST and two ALBUMARTIST fields), in the duo's
+	// folder: kept as one name, as the folder says, and shown as the two.
+	l.put("Kestrel & Marlowe/Together/01 Together.flac", song{codec: "flac", tags: tags("title", "Together", "artist", "Kestrel;Marlowe", "album_artist", "Kestrel;Marlowe", "album", "Together")})
+	l.put("Kestrel & Marlowe/Together/02 Apart.flac", song{codec: "flac", tags: tags("title", "Apart", "artist", "Kestrel;Marlowe", "album_artist", "Kestrel;Marlowe", "album", "Together")})
+	l.scan(false)
+	if tr := l.track("Together"); tr.Artist != "Kestrel & Marlowe" {
+		t.Errorf("a joined list in the duo's folder: shown as %q", tr.Artist)
+	}
+	if a := l.album("Together"); a.Artist != "Kestrel & Marlowe" || a.ArtistID != ArtistID("Kestrel & Marlowe") {
+		t.Errorf("the album's artist: %q (%s)", a.Artist, a.ArtistID)
+	}
 }

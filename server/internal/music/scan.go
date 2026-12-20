@@ -1630,13 +1630,13 @@ func buildRow(folderID int64, r read, known func(string) bool) *store.MusicTrack
 	}
 	// The tag as it is shown: a list of names joined by ";" (ffprobe joins a field the
 	// file has several of so, and so does the file's own tag's list) as names.
+	// (Only the well-known names that hold a ";" are kept whole here: folded, a list
+	// joined by ";" is the name of the folder the duo's songs are in, "Kestrel & Marlowe",
+	// and was shown "Kestrel;Marlowe".)
 	if len(info.ArtistValues) > 1 && artistTag == info.Artist {
 		artistTag = joinNames(info.ArtistValues)
 	} else {
-		artistTag = shownArtist(artistTag, func(name string) bool {
-			k := Fold(name)
-			return k != "" && (wholeNames[k] || (f.top != "" && k == Fold(f.top)) || (known != nil && known(k)))
-		})
+		artistTag = shownArtist(artistTag, wellKnown)
 	}
 	credits := make([]store.MusicArtistRow, 0, len(names))
 	for _, n := range names {
@@ -1686,7 +1686,9 @@ func buildRow(folderID int64, r read, known func(string) bool) *store.MusicTrack
 		// Various Artists and gone from its artist's albums.
 		switch {
 		case info.AlbumArtist != "":
-			albumArtist = Credits(info.AlbumArtist, f.top, known)[0]
+			// Shown as names where it is a list kept whole (its folder's name, folded):
+			// its id and the album's key go by the name folded, which this does not move.
+			albumArtist = shownArtist(Credits(info.AlbumArtist, f.top, known)[0], wellKnown)
 			if va := Fold(albumArtist); va == "various artists" || va == "various" || va == "va" {
 				albumArtist = VariousArtists
 			}
