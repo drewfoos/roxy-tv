@@ -725,8 +725,11 @@ class MpvPlayer(
      */
     internal fun play(url: String, start: Int = options.startSeconds, transcoded: Boolean = false, sid: Int? = null, aid: Int? = null, sidByPolicy: Boolean = false, picture: KnownPicture? = null,
                       audio: Sound.Track? = null, audioTracks: List<Sound.Track>? = null, fontsDir: String? = null, softwareVideo: Boolean = false,
-                      apart: Boolean = fontsDir != null, bytesPerSec: Long = 0) {
+                      apart: Boolean = fontsDir != null, bytesPerSec: Long = 0, resume: Boolean = false) {
         if (destroyed) return
+        // [resume]: the item's own first open at its saved place (not a reload, a reconnect or a
+        // seek's restart, which go on where the picture is): see resumeAtKeyframe.
+        pendingResume = resume
         // [audio]: the track the file is expected to open on, so its sound goes out the right
         // way from the first frame (null: not known, looked at once it is open).
         // [audioTracks]: all of the file's, as mpv numbers them (null: not known), for what
@@ -889,10 +892,11 @@ class MpvPlayer(
         mpv.setPropertyString("http-header-fields", if (token != null) "X-Roxy-Media-Token: $token" else "")
         // `start` is a file-local option: set it as a property right before the load.
         mpv.setPropertyString("start", if (startSeconds > 0) startSeconds.toString() else "none")
-        // Bench switch for the start of a resumed file (six-area audit N6): `adb shell setprop
-        // debug.roxy.resumeseek keyframe` starts it at the keyframe at or before its place, not
-        // exactly there (the decoder then has no run-up of up to a GOP to decode and drop).
-        keyframeStart = startSeconds > 0 && !pendingTranscode && sysprop("debug.roxy.resumeseek") == "keyframe"
+        // A resumed file starts at the keyframe at or before its place where that is the rule
+        // (resumeAtKeyframe: the TV), not exactly there; every seek after it is exact.
+        keyframeStart = pendingResume && startSeconds > 0 && !pendingTranscode && resumeAtKeyframe(options.tv, sysprop("debug.roxy.resumeseek"))
+        startedAtKeyframe = keyframeStart
+        pendingResume = false
         keyframeLoaded = false
         mpv.setPropertyString("hr-seek", if (keyframeStart) "no" else "default")
         // A transcode started mid-file has its first frame at e.g. 300 s; keep that clock so
@@ -946,8 +950,13 @@ class MpvPlayer(
         holdStart = false
     }
 
-    /** The file being opened starts at the keyframe before its place (the bench switch debug.roxy.resumeseek). */
+    /** The next load is the item's own first open at its saved place (see [play]). */
+    @Volatile private var pendingResume = false
+    /** The file being opened starts at the keyframe before its place (see [resumeAtKeyframe]), until it has. */
     @Volatile private var keyframeStart = false
+    /** The file that plays was started at the keyframe before its place: until the picture gets there it stands before it. */
+    @Volatile var startedAtKeyframe = false
+        private set
     /** That file has loaded: its playback-restart is its own, not the last file's. */
     @Volatile private var keyframeLoaded = false
 

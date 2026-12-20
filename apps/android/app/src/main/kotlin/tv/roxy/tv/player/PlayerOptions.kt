@@ -159,3 +159,32 @@ internal fun fontsConf(fontsDir: String, cacheDir: String): String {
 internal fun benchSwitch(name: String): String? = runCatching {
     Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, name) as String
 }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+
+/**
+ * Whether a resumed file starts at the keyframe at or before its saved place rather than
+ * exactly there. Exactly, the decoder first decodes and drops every frame from that keyframe
+ * to the place: on the TV (MediaTek, about 157 frames a second of 1080p HEVC Main 10) that was
+ * the start's largest part, 1.37-1.51 s from the file's opening to its picture for You and I
+ * Are Polar Opposites S01E02 at 1:00 (its keyframe 7 s before) against 0.33-0.42 s at the
+ * keyframe; 0.45-0.52 against 0.37-0.39 s for My Dress-Up Darling S01E02 at 5:22 (3 s before)
+ * (six-area audit N6, measured 2026-12-20). The picture then starts up to a GOP earlier (most
+ * players resume a little before the place). On the TV; a phone decodes faster, and is left
+ * exact until measured. [bench]: `debug.roxy.resumeseek keyframe|exact`.
+ */
+internal fun resumeAtKeyframe(tv: Boolean, bench: String?): Boolean = when (bench) {
+    "keyframe" -> true
+    "exact" -> false
+    else -> tv
+}
+
+/** The furthest before its place a start at the keyframe may stand (a GOP; the library's longest are about 10 s). */
+internal const val KEYFRAME_BACK_S = 20.0
+
+/**
+ * The file has reached where it was asked to start ([want]), so the place it shows is its
+ * own: within 3 s of it, or, started at the keyframe before it ([atKeyframe]), anywhere from
+ * a GOP before it on (it was shown as the saved place until the picture got there, the bar
+ * standing still for seconds while it played).
+ */
+internal fun startReached(want: Double, at: Double, atKeyframe: Boolean): Boolean =
+    at >= want - 3.0 || (atKeyframe && at >= want - KEYFRAME_BACK_S && at <= want + 1.0)

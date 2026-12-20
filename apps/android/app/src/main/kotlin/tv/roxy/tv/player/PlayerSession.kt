@@ -911,7 +911,7 @@ class PlayerSession(
             if (interlaced(src?.streams?.firstOrNull { it.type == "video" })) Timber.w("interlaced download: played as it is")
             player.play(url, start, sid = itemPreload.sid, aid = itemPreload.aid, sidByPolicy = itemPreload.byPolicy, picture = itemPicture,
                 audio = Sound.expected(src?.streams.orEmpty(), itemPreload.aid, params.audioLangs),
-                audioTracks = src?.streams?.let { Sound.tracks(it) }, softwareVideo = itemSoftware)
+                audioTracks = src?.streams?.let { Sound.tracks(it) }, softwareVideo = itemSoftware, resume = true)
             // Is the server there? The Quality menu and "Play on" depend on the answer, and
             // nothing else may ask for a while (reports rest a minute when it is away).
             app.server.checkSoon()
@@ -1004,7 +1004,7 @@ class PlayerSession(
                 itemPreload = preloadTracks(streams.orEmpty())
                 itemPicture = knownPicture(streams)
                 player.play(if (use && mt != null) app.api.transcodeUrl(sourceId, quality.height, quality.kbps, start.toDouble(), mt, fontsApart = itemFonts != null) else url, start, transcoded = use && mt != null,
-                    sid = itemPreload.sid, aid = itemPreload.aid, sidByPolicy = itemPreload.byPolicy, picture = itemPicture,
+                    sid = itemPreload.sid, aid = itemPreload.aid, sidByPolicy = itemPreload.byPolicy, picture = itemPicture, resume = true,
                     // A transcode's sound is what the server made of it: looked at once it is open.
                     audio = if (use && mt != null) null else Sound.expected(streams.orEmpty(), itemPreload.aid, params.audioLangs),
                     audioTracks = if (use && mt != null) null else streams?.let { Sound.tracks(it) }, fontsDir = itemFonts, softwareVideo = itemSoftware,
@@ -1565,7 +1565,7 @@ class PlayerSession(
         val timePos = player.timePosSeconds()
         if (!changingItem) (reloadTarget ?: pendingStart ?: timePos)?.let { notePosition(it) }
         if (timePos != null && !switching) reloadTarget = null
-        pendingStart?.let { want -> if (timePos != null && !switching && timePos >= want - 3.0) pendingStart = null }
+        pendingStart?.let { want -> if (timePos != null && !switching && startReached(want, timePos, player.startedAtKeyframe)) pendingStart = null }
         val settling = pendingStart != null
         // A download plays from the phone; while the server is reachable the lower qualities
         // stream a transcode from it, and the top entry goes back to the file here.
