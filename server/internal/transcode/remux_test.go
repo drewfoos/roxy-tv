@@ -27,6 +27,17 @@ func TestRemuxArgs(t *testing.T) {
 	if !strings.Contains(copyArgs, "-c:a copy") || strings.Contains(copyArgs, "-ss") {
 		t.Errorf("AAC should be copied with no seek: %s", copyArgs)
 	}
+	// AAC from MPEG-TS is ADTS, which no header written first can describe: converted, in
+	// either container; the rest of a recording's sound as from anywhere else.
+	for _, mp4 := range []bool{false, true} {
+		rec := strings.Join(RemuxArgs(RemuxRequest{Path: "/m/a.ts", AudioIndex: 1, Codec: "aac", Channels: 2, Container: "ts", MP4: mp4}), " ")
+		if !strings.Contains(rec, "-c:a aac -ac 2 -b:a 160k") || strings.Contains(rec, "-c:a copy") {
+			t.Errorf("AAC from MPEG-TS (MP4 %v) should be converted: %s", mp4, rec)
+		}
+	}
+	if mp3 := strings.Join(RemuxArgs(RemuxRequest{Path: "/m/a.ts", AudioIndex: 1, Codec: "mp3", Channels: 2, Container: "ts"}), " "); !strings.Contains(mp3, "-c:a copy") {
+		t.Errorf("MP3 from MPEG-TS is copied: %s", mp3)
+	}
 
 	def := strings.Join(RemuxArgs(RemuxRequest{Path: "/m/a.mkv", AudioIndex: -1, Codec: "truehd", Channels: 8}), " ")
 	if !strings.Contains(def, "-map 0:a:0?") || !strings.Contains(def, "-c:a aac -filter:a "+surroundFold+" -ac 6") {
@@ -103,6 +114,50 @@ func TestRemuxStartsAtTheKeyframe(t *testing.T) {
 		first := firstPacket(t, ff, remux, "a:0")
 		if want := c.start - k; math.Abs(first-want) > 0.1 {
 			t.Errorf("start %v: the remux's audio begins at %.3f, want %.3f (start - keyframe %.3f)", c.start, first, want, k)
+		}
+	}
+}
+
+// H.264 and AAC in MPEG-TS (a DVR's recording) remuxed for a browser: the AAC comes as ADTS
+// frames with no description of itself, and Matroska's header could not be written ("Error
+// parsing AAC extradata"; MP4 refused the frames): the stream ended at once and the player
+// went on to a full conversion. Through the pipe, as the server sends it, both containers a
+// remux writes must carry the sound (a recording's converted, Matroska's AAC copied).
+func TestRemuxOfARecordingCarriesItsAAC(t *testing.T) {
+	ff, err := ffmpeg.New("", "")
+	if err == nil {
+		_, err = exec.LookPath(ff.FFprobe)
+	}
+	if err != nil {
+		if os.Getenv("ROXY_REQUIRE_INTEGRATION") != "" {
+			t.Fatalf("ROXY_REQUIRE_INTEGRATION is set but ffmpeg is not usable: %v", err)
+		}
+		t.Skip("needs ffmpeg and ffprobe")
+	}
+	ctx := context.Background()
+	dir := t.TempDir()
+	for _, in := range []struct{ name, format, container string }{{"rec.ts", "mpegts", "ts"}, {"film.mkv", "matroska", "mkv"}} {
+		src := filepath.Join(dir, in.name)
+		if out, err := exec.Command(ff.FFmpeg, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=160x120:rate=24",
+			"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "3",
+			"-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac", "-f", in.format, src).CombinedOutput(); err != nil {
+			t.Fatalf("making %s: %v %s", in.name, err, out)
+		}
+		for _, mp4 := range []bool{false, true} {
+			// Through a pipe, as the server sends it: Matroska's header is written before any
+			// packet then (to a file, it is written later, from the packets).
+			out := filepath.Join(dir, "remux-"+in.name+map[bool]string{false: ".mkv", true: ".mp4"}[mp4])
+			b, err := ff.Run(ctx, "", RemuxArgs(RemuxRequest{Path: src, AudioIndex: 1, Codec: "aac", Channels: 1, VideoCodec: "h264", MP4: mp4, Container: in.container})...)
+			if err != nil {
+				t.Errorf("%s as %s: %v", in.name, map[bool]string{false: "Matroska", true: "MP4"}[mp4], err)
+				continue
+			}
+			if err := os.WriteFile(out, b, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if first := firstPacket(t, ff, out, "a:0"); math.Abs(first) > 0.1 { // AAC's priming may sit just before zero
+				t.Errorf("%s as MP4=%v: the sound begins at %.3f", in.name, mp4, first)
+			}
 		}
 	}
 }

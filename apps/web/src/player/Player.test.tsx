@@ -1130,6 +1130,40 @@ describe('Player', () => {
     })
   })
 
+  // H.264 and AAC in a recording's container no browser opens (MPEG-TS, FLV) failed as the
+  // file and went on as a full conversion; the picture needs no re-encoding, only a remux.
+  describe('a container browsers do not open', () => {
+    const inside = (id: string, container: string): Item => {
+      const it = item(id, 'aac')
+      it.mediaSources![0].container = container
+      return it
+    }
+    it('is remuxed, not played as the file or converted', async () => {
+      for (const container of ['ts', 'flv']) {
+        await mount(inside('a', container))
+        expect(video().src, container).toBe('/v1/sources/src-a/remux?start=0&audio=1')
+        act(() => root.unmount())
+        host.remove()
+      }
+      // AVI (no presentation times, which a remux cannot copy) is tried as it is, as MP4 is.
+      for (const container of ['avi', 'mp4']) {
+        await mount(inside('a', container))
+        expect(video().src, container).toBe('/v1/stream/src-a')
+        act(() => root.unmount())
+        host.remove()
+      }
+      await mount(inside('a', 'mp4'))
+    })
+    it('a remux of one the browser still cannot play goes on as a conversion', async () => {
+      await mount(inside('a', 'ts'))
+      Object.defineProperty(video(), 'error', { value: { code: 4 }, configurable: true })
+      fire('error')
+      await flush()
+      expect(video().src).toBe('/v1/sources/src-a/transcode?h=1080')
+      expect(host.textContent).not.toContain('could not prepare')
+    })
+  })
+
   // The audio a title starts on with nothing chosen is the app's (mpv's): the viewer's
   // language, then the file's default track, then its order. An audio description listed
   // first (not the default) played, and with nothing in the viewer's language the first

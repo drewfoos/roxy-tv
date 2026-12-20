@@ -951,7 +951,7 @@ func (d *Detector) ArgsWith(r Request, e Encoder) []string {
 			codec, channels = strings.ToLower(r.WebAudio.Codec), r.WebAudio.Channels
 		}
 		switch {
-		case copiesInto(codec, r.MP4) && !r.lowQuality():
+		case copiesFrom(codec, r.Container, r.MP4) && !r.lowQuality():
 			// Copied sound is not decoded, so the seek's cut at the start point (which the
 			// converted picture gets) does not reach it: it would begin at the keyframe
 			// the seek landed on, up to a GOP early, and the stream's zero with it, while

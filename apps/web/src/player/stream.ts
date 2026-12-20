@@ -56,6 +56,29 @@ export function isMatroska(container: string | undefined | null): boolean {
 }
 
 /**
+ * The containers (as the server names them) no browser opens but whose picture a remux
+ * copies cleanly: MPEG-TS (the server's "ts" for .ts, .m2ts, .mts and a DVR's .tp, .trp,
+ * .rec) and FLV. AVI is not among them: it carries no presentation times, and Matroska
+ * refuses packets without them ("Can't write packet with unknown timestamp"); a file in it,
+ * or in any other container, is tried as it is and converted when that fails, as before.
+ */
+const REMUXED = new Set(['ts', 'flv'])
+
+/**
+ * Whether this browser opens the file's container as it comes ([mp4]: it prefers fragmented
+ * MP4, see prefersMp4): not Matroska where MP4 is preferred, and not a recording in MPEG-TS
+ * or FLV (REMUXED), which is remuxed for every browser: its picture and sound copied into a
+ * container the browser opens, as Jellyfin's and Plex's "direct stream" do. Played as it
+ * is, such a file failed at once and went on as a full conversion (re-encoded, a conversion
+ * place taken) where the picture needed none. A file whose video the browser cannot decode
+ * is converted anyway (canPlayVideo), and a remux that still fails goes on as a conversion.
+ */
+export function opensAsIs(container: string | undefined | null, mp4: boolean): boolean {
+  const c = (container ?? '').toLowerCase()
+  return !REMUXED.has(c) && !(c === 'mkv' && mp4)
+}
+
+/**
  * The quality an episode starts at, from the one saved in Preferences. That one is for
  * saving data, so a file already that small plays as it is: re-encoding it saves nothing
  * (the server never makes the picture taller than the file's). "A few lines taller"

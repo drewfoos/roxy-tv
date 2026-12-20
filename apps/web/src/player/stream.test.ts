@@ -1,9 +1,32 @@
 import { describe, expect, it } from 'vitest'
-import { chooseStream, classHeight, CUT_SLACK_SEC, decodeErrorIsCut, fallbackStep, isMatroska, MAX_REOPENS, offeredQualities, playedQuality, prefersMp4, QUALITY_KBPS, QUALITY_STEPS, RECOVERED_AFTER_SEC, ReopenBudget, reopenAt, resolutionLabel, resumeFrom, smallerSteps, startQuality, StreamClock, streamEnded, type Mode } from './stream'
+import { chooseStream, classHeight, CUT_SLACK_SEC, decodeErrorIsCut, fallbackStep, isMatroska, MAX_REOPENS, offeredQualities, opensAsIs, playedQuality, prefersMp4, QUALITY_KBPS, QUALITY_STEPS, RECOVERED_AFTER_SEC, ReopenBudget, reopenAt, resolutionLabel, resumeFrom, smallerSteps, startQuality, StreamClock, streamEnded, type Mode } from './stream'
 
 const aac = { index: 1, codec: 'aac' }
 const ac3 = { index: 1, codec: 'AC3' }
 const opus2 = { index: 2, codec: 'opus' }
+
+// A recording in MPEG-TS (the server's "ts": .ts, .m2ts, a DVR's .tp) or FLV is remuxed:
+// tried as the file, it failed and went on as a full conversion. MP4, MOV and WebM open
+// everywhere, Matroska where MP4 is not preferred; AVI (no presentation times: a remux
+// cannot copy it) and the rest are tried as they are, as before.
+describe('opensAsIs', () => {
+  it('remuxes a recording in MPEG-TS or FLV, for every browser', () => {
+    for (const c of ['ts', 'TS', 'flv']) {
+      expect(opensAsIs(c, false), c).toBe(false)
+      expect(opensAsIs(c, true), c).toBe(false)
+      expect(chooseStream('original', [aac], null, opensAsIs(c, false)), c).toBe('remux')
+    }
+  })
+  it('plays the rest as they are, Matroska only where MP4 is not preferred', () => {
+    for (const c of ['mp4', 'm4v', 'mov', 'webm', 'avi', 'wmv', 'mpg', 'mxf', '', undefined]) {
+      expect(opensAsIs(c, false), String(c)).toBe(true)
+      expect(opensAsIs(c, true), String(c)).toBe(true)
+    }
+    expect(opensAsIs('mkv', false)).toBe(true)
+    expect(opensAsIs('mkv', true)).toBe(false)
+    expect(chooseStream('original', [aac], null, opensAsIs('mkv', false))).toBe('direct')
+  })
+})
 
 describe('chooseStream', () => {
   it('plays the file itself when the browser decodes its first audio track', () => {

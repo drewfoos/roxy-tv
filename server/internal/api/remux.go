@@ -93,7 +93,7 @@ func (s *Server) remuxRequest(w http.ResponseWriter, r *http.Request) (*model.Me
 	if !ok {
 		return nil, req, false
 	}
-	req = transcode.RemuxRequest{Path: video, StartSec: start, AudioIndex: -1, MP4: mp4}
+	req = transcode.RemuxRequest{Path: video, StartSec: start, AudioIndex: -1, MP4: mp4, Container: src.Container}
 	for _, st := range src.Streams {
 		if st.Type == model.StreamVideo && !st.IsExternal {
 			req.VideoCodec = st.Codec

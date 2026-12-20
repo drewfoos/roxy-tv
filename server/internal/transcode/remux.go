@@ -26,6 +26,8 @@ type RemuxRequest struct {
 	// MP4: fragmented MP4 instead of Matroska (see mp4Muxing): for Firefox, which waits
 	// for the whole of a Matroska stream before it plays, and Safari.
 	MP4 bool
+	// Container is the source's, as the probe names it ("ts" for MPEG-TS): see copiesFrom.
+	Container string
 }
 
 // mp4Muxing is how a stream is written as MP4 through a pipe: fragmented (nothing seeks
@@ -70,6 +72,18 @@ func copiesInto(codec string, mp4 bool) bool {
 	return browserAudio[codec]
 }
 
+// copiesFrom is copiesInto for a track of a source in container (as the probe names it).
+// AAC in MPEG-TS (a DVR's or a satellite box's recording, an M2TS) is ADTS frames with no
+// description of itself, which a stream's header written before any packet must carry:
+// Matroska's could not be written through the pipe ("Error parsing AAC extradata") and
+// MP4's refused the frames, so the stream ended at once. Such AAC is converted (to AAC).
+func copiesFrom(codec, container string, mp4 bool) bool {
+	if strings.EqualFold(codec, "aac") && strings.EqualFold(container, "ts") {
+		return false
+	}
+	return copiesInto(codec, mp4)
+}
+
 // muxing is the end of a browser stream's command line: its container (an MP4's header as
 // mp4Muxing names it), on stdout.
 func muxing(mp4 bool, header string) []string {
@@ -110,7 +124,7 @@ func RemuxArgs(r RemuxRequest) []string {
 		args = append(args, "-tag:v", "hvc1") // Safari plays HEVC in MP4 only under this name
 	}
 	switch {
-	case copiesInto(r.Codec, r.MP4):
+	case copiesFrom(r.Codec, r.Container, r.MP4):
 		args = append(args, "-c:a", "copy")
 	case r.Channels > 6:
 		args = append(args, "-c:a", "aac", "-filter:a", surroundFold, "-ac", "6", "-b:a", "384k")

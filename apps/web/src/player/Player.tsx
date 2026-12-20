@@ -7,7 +7,7 @@ import { pictureShape } from './shape'
 import { SUBTITLES_OFF, type Item, type MediaSegment, type MediaStream, type TrickplayManifest } from '../api/types'
 import { IconFullscreen, IconPause, IconPlay, IconSettings, IconSkipNext, IconSubtitles, IconVolume, IconVolumeOff, IconForward10, IconReplay10 } from '../components/Icons'
 import { fmt } from './format'
-import { chooseStream, classHeight, decodeErrorIsCut, isMatroska, MOVED_SEC, offeredQualities, playedQuality, prefersMp4, QUALITY_KBPS, ReopenBudget, resumeFrom, startQuality, StreamClock, streamEnded, type Mode } from './stream'
+import { chooseStream, classHeight, decodeErrorIsCut, isMatroska, MOVED_SEC, offeredQualities, opensAsIs, playedQuality, prefersMp4, QUALITY_KBPS, ReopenBudget, resumeFrom, startQuality, StreamClock, streamEnded, type Mode } from './stream'
 import { canPlayVideo } from './canPlay'
 import { SettingsPanel, SpeedPanel, TracksPanel, type Quality } from './PlayerPanels'
 import { SeekBar } from './SeekBar'
@@ -388,9 +388,10 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       askedStart.current = startSec
       const q = playedQuality(qualityRef.current, playableRef.current, srcHeight)
       // Firefox and Safari: what the server makes comes as fragmented MP4, and a Matroska
-      // file is remuxed for them rather than played as it is (see prefersMp4).
+      // file is remuxed for them rather than played as it is (see prefersMp4); a container
+      // no browser opens (a TS recording, AVI, FLV) is remuxed for every one (opensAsIs).
       const mp4 = prefersMp4(navigator.userAgent)
-      const kind = chooseStream(q, audioTracks, audio, !(mp4 && isMatroska(source.container)))
+      const kind = chooseStream(q, audioTracks, audio, opensAsIs(source.container, mp4))
       const direct = kind === 'direct'
       // Playing, or meant to by a load this one replaces: a new src pauses the element, so
       // a seek made while the last one still waits (for its media token, its metadata or

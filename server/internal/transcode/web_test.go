@@ -27,6 +27,14 @@ func TestWebArgs(t *testing.T) {
 	if !strings.Contains(opus, "-c:a copy -copypriorss:a 0") {
 		t.Errorf("a browser codec is copied at normal quality, from the start point on (TestWebConversionStartsAtTheStartPoint): %s", opus)
 	}
+	// AAC from MPEG-TS (a recording) is ADTS, which neither stream's header can describe
+	// before its first packet: converted, at any quality (see copiesFrom).
+	for _, mp4 := range []bool{false, true} {
+		rec := strings.Join(d.Args(Request{Path: "/m/a.ts", MaxHeight: 1080, BitrateK: 8000, Container: "ts", MP4: mp4, Web: true, WebAudio: &WebAudioTrack{Index: 1, Codec: "aac", Channels: 2}}), " ")
+		if !strings.Contains(rec, "-c:a aac -ac 2 -b:a 160k") || strings.Contains(rec, "-c:a copy") {
+			t.Errorf("AAC from MPEG-TS (MP4 %v) is converted: %s", mp4, rec)
+		}
+	}
 	low := strings.Join(d.Args(Request{Path: "/m/a.mkv", MaxHeight: 480, BitrateK: 1500, Web: true, WebAudio: &WebAudioTrack{Index: 1, Codec: "opus", Channels: 2}}), " ")
 	if !strings.Contains(low, "-c:a aac -ac 2 -b:a 160k") {
 		t.Errorf("480p-class streams get stereo AAC: %s", low)
