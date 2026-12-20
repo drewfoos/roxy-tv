@@ -41,6 +41,19 @@ describe('plain-text subtitles as ASS', () => {
     expect(plainToAss(SRT, { width: 0, height: 0 })).toContain('PlayResY: 1080\n')
   })
 
+  // libass takes a picture's pixel shape from the size the frame is STORED at (which the
+  // renderer hands it from the video: 720 x 480 for a DVD shown as 640 x 480) unless the
+  // script names its layout size. Without it, text on such a picture was drawn with the
+  // pixels' shape: 11.5% too narrow on a DVD with 8:9 pixels (three Yu-Gi-Oh! sources),
+  // whatever the script's own size said. mpv gives a converted track no storage size either.
+  it('names its layout as the picture shown, so the stored pixels\' shape does not squeeze the text', () => {
+    const dvd = plainToAss(SRT, { width: 640, height: 480 })
+    expect(dvd).toContain('PlayResX: 1440\nPlayResY: 1080\nLayoutResX: 1440\nLayoutResY: 1080\n')
+    const wide = plainToAss(SRT, { width: 3840, height: 1604 })
+    expect(wide).toContain('PlayResX: 1920\nPlayResY: 802\nLayoutResX: 1920\nLayoutResY: 802\n')
+    expect(plainToAss(SRT)).toContain('LayoutResX: 1920\nLayoutResY: 1080\n')
+  })
+
   // The script was 1920 wide whatever the picture, so text was a share of the picture's
   // WIDTH: a 4:3 picture (309 sources: Pokémon, Avatar, Digimon...) pillarboxed in a 16:9
   // box drew it 25% smaller than a 16:9 one in the same box. Sized as the app's mpv sizes

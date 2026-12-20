@@ -322,6 +322,13 @@ export function plainToAss(text: string, shape?: { width: number; height: number
     'ScriptType: v4.00+',
     `PlayResX: ${wide}`,
     `PlayResY: ${tall}`,
+    // The layout size, named: libass then lays the text out in the script's own shape.
+    // Left out, it takes the pixels' shape from the size the frame is stored at, which the
+    // renderer hands it from the video (720 x 480 for a DVD shown as 640 x 480), and drew
+    // the text 11.5% too narrow there whatever the script's size (mpv gives a converted
+    // track no storage size for the same reason).
+    `LayoutResX: ${wide}`,
+    `LayoutResY: ${tall}`,
     'WrapStyle: 0',
     'ScaledBorderAndShadow: yes',
     '',
