@@ -346,7 +346,12 @@ func ParseSeriesDir(name string) (title string, year *int, ids map[string]string
 	return showName(strings.TrimSpace(t)), year, ids
 }
 
-var reSquareTags = regexp.MustCompile(`\[[^\]]*\]`)
+var (
+	reSquareTags = regexp.MustCompile(`\[[^\]]*\]`)
+	reRoundGroup = regexp.MustCompile(`\(([^()]*)\)`)
+	// reAudioTag is a release's audio or subtitles tag: "Dual Audio", "Multi-Subs".
+	reAudioTag = regexp.MustCompile(`(?i)^(?:dual|multi)[ ._-]?(?:audio|subs?)(?:[ ._-]|$)`)
+)
 
 // showName is a show folder's name without what a release adds to it, as Jellyfin reads
 // one: group and quality tags in square brackets, and everything from a season or episode
@@ -359,6 +364,16 @@ func showName(name string) string {
 	s, release := name, false
 	if bare := strings.Join(strings.Fields(reSquareTags.ReplaceAllString(s, " ")), " "); bare != s && bare != "" {
 		s, release = bare, true
+	}
+	// A BD batch's tags in round brackets ("[Grp] Show (BD 1080p)", "Show (Dual Audio)"):
+	// the name ends where the first group that begins with a release tag does. Round
+	// brackets that say something else stay ("The Office (US)", "Show (Code White)").
+	for _, m := range reRoundGroup.FindAllStringSubmatchIndex(s, -1) {
+		inner := s[m[2]:m[3]]
+		if loc := reReleaseTag.FindStringIndex(inner); m[0] > 0 && (loc != nil && loc[0] == 0 || reAudioTag.MatchString(inner)) {
+			s, release = s[:m[0]], true
+			break
+		}
 	}
 	cut := -1
 	if m, ok := findSxxExx(s); ok {

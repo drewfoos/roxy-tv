@@ -10,7 +10,8 @@ import (
 // digits or a year, an episode of four, a range that ends after it begins).
 func FuzzParseNames(f *testing.F) {
 	for _, s := range []string{"Show - S01E01-E03 - Title [Group].mkv", "Show 2x05x06.mkv", "[Group] Show - 012 [1080p].mkv", "Show (2019)", "Season 02", "Film (2020) {tmdb-123}.mkv",
-		"Show - S01E01a - Help Wanted.mkv", "Show.1x03b.mkv", "foo.S02E01S02E03.mkv", "Show.S01E05-2019.mkv", "The.Daily.Show.04.05.2024.Guest.mkv", "foo.Part.XIV.mkv"} {
+		"Show - S01E01a - Help Wanted.mkv", "Show.1x03b.mkv", "foo.S02E01S02E03.mkv", "Show.S01E05-2019.mkv", "The.Daily.Show.04.05.2024.Guest.mkv", "foo.Part.XIV.mkv",
+		"[Grp] Show B (BD 1080p)", "Show (US) (Dual-Audio) (BD Remux)"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, name string) {
