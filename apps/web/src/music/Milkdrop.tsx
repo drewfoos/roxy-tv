@@ -87,24 +87,62 @@ export function Milkdrop({ onName }: { onName?: (name: string) => void }) {
         loaded.current = { viz, node }
         let order = presetOrder(names)
         let at = 0
+        // A preset's sums, compiled to WebAssembly, can trap while it draws (a number no
+        // integer holds: seen once in 168 songs). Thrown out of the frame it was an error
+        // nobody caught, at every frame until the preset's turn was over. One throw may be
+        // the moment's; at the second the preset is left out for as long as this view
+        // lives, and the next one comes at once.
+        const left = new Set<string>()
+        let threw = 0 // by the preset on show
+        let moving = false // the next preset is on its way in a throwing one's place
         const show = async (blend: number) => {
           const name = order[at]
           await viz.loadPreset(presets[name], blend)
+          threw = 0
           if (!gone) onName?.(presetLabel(name))
+        }
+        /** Steps to the next preset that has not been left out (a new round after the last); false when there is none. */
+        const step = () => {
+          const kept = names.filter((n) => !left.has(n))
+          if (!kept.length) return false
+          do {
+            if (++at >= order.length) {
+              order = presetOrder(kept)
+              at = 0
+            }
+          } while (left.has(order[at]))
+          return true
         }
         await show(0)
         if (gone) return
         timer = setInterval(() => {
-          if (!draw.current) return // paused: the picture waits where it is
-          if (++at >= order.length) {
-            order = presetOrder(names)
-            at = 0
-          }
-          void show(BLEND_SECONDS).catch(() => undefined)
+          if (!draw.current || moving) return // paused: the picture waits where it is
+          if (step()) void show(BLEND_SECONDS).catch(() => undefined)
         }, PRESET_SECONDS * 1000)
         const frame = () => {
           raf = requestAnimationFrame(frame)
-          if (draw.current) viz.render()
+          if (!draw.current || moving) return
+          try {
+            viz.render()
+          } catch (e) {
+            if (++threw < 2) return
+            console.warn(`Milkdrop: "${presetLabel(order[at])}" threw while drawing and is left out:`, e)
+            left.add(order[at])
+            if (!step()) {
+              // Every preset threw: nothing to draw with.
+              cancelAnimationFrame(raf)
+              clearInterval(timer)
+              if (!gone) setFailed(true)
+              return
+            }
+            // With no blend: a blend goes on drawing the old preset beside the new one.
+            moving = true
+            void show(0)
+              .catch(() => undefined)
+              .finally(() => {
+                moving = false
+              })
+          }
         }
         raf = requestAnimationFrame(frame)
       } catch {

@@ -13,6 +13,9 @@ const lib = {
   renders: 0,
   sizes: [] as [number, number][],
   fail: false,
+  /** The presets (by their n) whose drawing throws, as a preset's sums trap in WebAssembly. */
+  traps: new Set<number>(),
+  shown: null as { n: number } | null,
 }
 vi.mock('butterchurn', () => ({
   default: {
@@ -22,9 +25,15 @@ vi.mock('butterchurn', () => ({
       return {
         connectAudio: (n: unknown) => lib.connected.push(n),
         disconnectAudio: (n: unknown) => lib.disconnected.push(n),
-        loadPreset: async (preset: unknown, blend?: number) => void lib.loaded.push({ preset, blend }),
+        loadPreset: async (preset: unknown, blend?: number) => {
+          lib.loaded.push({ preset, blend })
+          lib.shown = preset as { n: number }
+        },
         setRendererSize: (w: number, h: number) => void lib.sizes.push([w, h]),
-        render: () => void lib.renders++,
+        render: () => {
+          if (lib.shown && lib.traps.has(lib.shown.n)) throw new WebAssembly.RuntimeError('float unrepresentable in integer range')
+          lib.renders++
+        },
       }
     },
   },
@@ -50,7 +59,7 @@ const show = async () => {
 
 beforeEach(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-  Object.assign(lib, { made: [], connected: [], disconnected: [], loaded: [], renders: 0, sizes: [], fail: false })
+  Object.assign(lib, { made: [], connected: [], disconnected: [], loaded: [], renders: 0, sizes: [], fail: false, traps: new Set<number>(), shown: null })
   Object.assign(sound, { node: { context: { sampleRate: 48000 } }, playing: true })
   names.length = 0
   frames = []
@@ -114,6 +123,53 @@ describe('the Milkdrop visualizer', () => {
     expect(lib.loaded.slice(1).every((l) => l.blend === BLEND_SECONDS)).toBe(true)
     expect(new Set(lib.loaded.map((l) => (l.preset as { n: number }).n)).size).toBe(3)
     expect(new Set(names).size).toBe(3)
+  })
+
+  // A preset's sums are compiled to WebAssembly, and one can trap while it draws (seen once
+  // in 168 songs: "RuntimeError: float unrepresentable in integer range"). Thrown out of
+  // the frame, it was an uncaught error at every frame until the preset's turn was over.
+  it('moves on from a preset that throws while it draws, and does not show it again', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] }) // not the frames: the test hands those out
+    await show()
+    await frame(2)
+    expect(lib.renders).toBe(2)
+    const bad = (lib.loaded[0].preset as { n: number }).n
+    lib.traps.add(bad)
+    // Nothing is thrown out of a frame. One throw may be the moment's; the second is the preset's.
+    await frame(1)
+    expect(lib.loaded.length).toBe(1)
+    await frame(1)
+    await settle()
+    expect(lib.loaded.length).toBe(2)
+    expect((lib.loaded[1].preset as { n: number }).n).not.toBe(bad)
+    // At once, with no blend: a blend would go on drawing the one that throws.
+    expect(lib.loaded[1].blend).toBe(0)
+    expect(names.length).toBe(2)
+    await frame(3)
+    expect(lib.renders).toBe(5)
+    // Round after round, the one that threw is not shown again.
+    for (let i = 0; i < 7; i++) {
+      await act(async () => { vi.advanceTimersByTime(PRESET_SECONDS * 1000) })
+      await settle()
+    }
+    expect(lib.loaded.length).toBe(9)
+    expect(lib.loaded.slice(1).some((l) => (l.preset as { n: number }).n === bad)).toBe(false)
+    expect(host.querySelector('.mviz__note')).toBeNull()
+  })
+
+  it('says so when every preset throws, and stops asking for frames', async () => {
+    await show()
+    lib.traps = new Set([1, 2, 3])
+    for (let i = 0; i < 12; i++) {
+      await frame(1)
+      await settle()
+    }
+    expect(host.querySelector('.mviz__note')!.textContent).toContain('cannot draw')
+    expect(lib.loaded.length).toBe(3) // each tried once
+    const before = frames.length
+    await frame(3)
+    expect(frames.length).toBeLessThanOrEqual(before)
+    expect(frames.length).toBe(0)
   })
 
   it('lets go of the sound and stops when it is taken away', async () => {
