@@ -486,6 +486,7 @@ private fun AppRoot(tv: Boolean) {
                     Timber.i("session ok: %s @ %s", it.name ?: "api-key", session.serverUrl)
                     app.prefs.setAdmin(it.isAdmin)
                     app.prefs.setComments(it.comments)
+                    app.prefs.setMusicDiscover(it.musicDiscover)
                     // Where else the server answers (home address, Tailscale): the app moves between them.
                     if (app.prefs.setAddresses(it.addresses, it.serverId)) app.server.checkSoon()
                     // Terms are agreed by the checkbox on the sign-in screen; record that with the
@@ -522,7 +523,7 @@ private fun AppRoot(tv: Boolean) {
     val loginLooks = remember { Paced(LOGIN_LOOK_GAP_MS, android.os.SystemClock.elapsedRealtime()) }
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_START) {
         if (session.token != null && app.server.online.value && loginLooks.due(android.os.SystemClock.elapsedRealtime())) looks.launch {
-            runCatching { app.api.me() }.onSuccess { app.prefs.setAdmin(it.isAdmin); app.prefs.setComments(it.comments) }
+            runCatching { app.api.me() }.onSuccess { app.prefs.setAdmin(it.isAdmin); app.prefs.setComments(it.comments); app.prefs.setMusicDiscover(it.musicDiscover) }
         }
     }
 

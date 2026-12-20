@@ -29,6 +29,8 @@ data class Session(
     val isAdmin: Boolean = false,
     /** The server shows episode comments (auth/me): an episode's page has the section only then. */
     val comments: Boolean = false,
+    /** The server has a music source that answers (auth/me): the music's pages show Discover only then. */
+    val musicDiscover: Boolean = false,
     /** The chosen profile (null = show the picker). Sent as X-Roxy-Profile on every request. */
     val profileId: String? = null,
     val profileName: String = "",
@@ -489,6 +491,12 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         if (cur.comments != on) saveSession(cur.copy(comments = on))
     }
 
+    /** Whether the server has music Discover, as it last said (auth/me). */
+    suspend fun setMusicDiscover(on: Boolean) {
+        val cur = _session.value
+        if (cur.musicDiscover != on) saveSession(cur.copy(musicDiscover = on))
+    }
+
     suspend fun setDownloadsWifiOnly(on: Boolean) {
         _downloadsWifiOnly.value = on
         write { it[KEY_DL_WIFI] = on }
@@ -507,6 +515,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
             it[KEY_USER] = s.userName
             it[KEY_ADMIN] = s.isAdmin
             it[KEY_COMMENTS] = s.comments
+            it[KEY_MUSIC_DISCOVER] = s.musicDiscover
             if (s.profileId == null) it.remove(KEY_PROFILE_ID) else it[KEY_PROFILE_ID] = s.profileId
             it[KEY_PROFILE_NAME] = s.profileName
             it[KEY_PROFILE_AVATAR] = s.profileHasAvatar
@@ -568,6 +577,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
             it.remove(KEY_USER)
             it.remove(KEY_ADMIN)
             it.remove(KEY_COMMENTS)
+            it.remove(KEY_MUSIC_DISCOVER)
             it.remove(KEY_PROFILE_ID)
             it.remove(KEY_PROFILE_NAME)
             it.remove(KEY_PROFILE_AVATAR)
@@ -611,6 +621,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         userName = this[KEY_USER].orEmpty(),
         isAdmin = this[KEY_ADMIN] ?: false,
         comments = this[KEY_COMMENTS] ?: false,
+        musicDiscover = this[KEY_MUSIC_DISCOVER] ?: false,
         profileId = this[KEY_PROFILE_ID]?.takeIf { it.isNotEmpty() },
         profileName = this[KEY_PROFILE_NAME].orEmpty(),
         profileHasAvatar = this[KEY_PROFILE_AVATAR] ?: false,
@@ -660,6 +671,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         val KEY_USER = stringPreferencesKey("user_name")
         val KEY_ADMIN = booleanPreferencesKey("is_admin")
         val KEY_COMMENTS = booleanPreferencesKey("server_comments")
+        val KEY_MUSIC_DISCOVER = booleanPreferencesKey("server_music_discover")
         val KEY_PROFILE_ID = stringPreferencesKey("profile_id")
         val KEY_PROFILE_NAME = stringPreferencesKey("profile_name")
         val KEY_PROFILE_AVATAR = booleanPreferencesKey("profile_has_avatar")

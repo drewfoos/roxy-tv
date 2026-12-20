@@ -81,6 +81,10 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
     lateinit var hearts: tv.roxy.tv.music.Hearts
         private set
 
+    /** Music Discover: the profile's gets, what it hid and its rows (music/Discover.kt). */
+    lateinit var discover: tv.roxy.tv.music.Discover
+        private set
+
     /** The listens the player counted that have not reached the server yet (music/Reports.kt). */
     lateinit var listens: tv.roxy.tv.music.ListenLog
         private set
@@ -170,8 +174,9 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         )
         api.music.tick = hearts::tick
         api.music.rowsSeen = hearts::seen
+        discover = tv.roxy.tv.music.Discover(scope, api.music, hearts::tick)
         // The queue is a profile's: put back for the one in use, and gone from the bar when another takes over.
-        scope.launch { prefs.session.map { it.profileId }.distinctUntilChanged().collect { id -> musicPlayer.profileIs(id); hearts.forget(); lookAgainAtTheQueue() } }
+        scope.launch { prefs.session.map { it.profileId }.distinctUntilChanged().collect { id -> musicPlayer.profileIs(id); hearts.forget(); discover.forget(); lookAgainAtTheQueue() } }
         // Signed out: what was kept here was that sign-in's (its profiles' queues, the listens not yet sent).
         scope.launch { prefs.session.map { it.isLoggedIn }.distinctUntilChanged().collect { if (!it) { musicPlayer.signedOut(); listens.clear(); keptSongs.clear() } } }
         // Where the player stands is written down every few seconds while a song plays.

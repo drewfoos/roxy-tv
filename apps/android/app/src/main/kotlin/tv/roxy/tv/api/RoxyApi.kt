@@ -1072,6 +1072,8 @@ data class MeResponse(
     val addresses: List<String> = emptyList(), val serverId: String = "",
     /** The server shows episode comments (its owner gave it a Trakt key): the pages have the section only then. */
     val comments: Boolean = false,
+    /** A music source is set up on the server and has answered (docs/api/music-discover.md): the app shows music Discover only then. */
+    val musicDiscover: Boolean = false,
 )
 
 /** A stretch of a comment's text; [spoiler]: it stays covered until the reader uncovers it. */

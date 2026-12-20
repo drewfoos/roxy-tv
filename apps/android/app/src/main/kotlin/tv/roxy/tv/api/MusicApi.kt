@@ -11,7 +11,7 @@ import kotlinx.serialization.Serializable
  * Fields the server leaves out are null or empty here: a song with no album has no
  * `albumId`, one not measured yet has no `loudness`.
  */
-class MusicApi(private val api: RoxyApi) : MusicActions, MusicBrowse {
+class MusicApi(private val api: RoxyApi) : MusicActions, MusicBrowse, DiscoverCalls {
 
     /**
      * Told of the songs, albums and artists in every answer read from the server (each as
@@ -218,6 +218,73 @@ class MusicApi(private val api: RoxyApi) : MusicActions, MusicBrowse {
         // otherwise go into an address as it is.
         if (hash == null || !ART_NAME.matches(hash)) return null
         return api.baseUrl + "/v1/music/art/" + hash + (if (widthPx != null && widthPx > 0) "?w=${serverWidth(widthPx)}" else "")
+    }
+
+    // ---- music Discover (docs/api/music-discover.md; the answers are in MusicDiscover.kt) ----
+    //
+    // A suggestion is no row of the library, but a song that arrived, or that the library has
+    // after all, comes as the library's own song inside its card or its get: every read here
+    // goes through [told] with those songs, as every read that returns songs must.
+
+    private fun songsOf(cards: List<DiscoverCard>): List<MusicTrack> = cards.mapNotNull { it.track } + cards.mapNotNull { it.get?.track }
+    private fun arrived(gets: List<DiscoverGet>): List<MusicTrack> = gets.mapNotNull { it.track }
+
+    override suspend fun discover(): DiscoverPage =
+        told({ api.read("/v1/music/discover", DiscoverPage.serializer()) }, tracks = { p -> songsOf(p.rows.flatMap { it.items }) + arrived(p.gets) })
+
+    override suspend fun discoverSearch(words: String): DiscoverFound =
+        told({ api.read("/v1/music/discover/search" + query("q" to words), DiscoverFound.serializer()) }, tracks = { songsOf(it.songs) })
+
+    override suspend fun discoverArtist(ref: String): DiscoverArtistPage =
+        told({ api.read("/v1/music/discover/artists/" + ref.inPath(), DiscoverArtistPage.serializer()) }, tracks = { songsOf(it.songs) })
+
+    override suspend fun discoverAlbum(ref: String): DiscoverAlbumPage =
+        told({ api.read("/v1/music/discover/albums/" + ref.inPath(), DiscoverAlbumPage.serializer()) }, tracks = { songsOf(it.songs) })
+
+    override suspend fun discoverSimilar(ref: String): DiscoverSimilar =
+        told({ api.read("/v1/music/discover/songs/" + ref.inPath() + "/similar", DiscoverSimilar.serializer()) }, tracks = { songsOf(it.items + it.song) })
+
+    override suspend fun discoverGets(): DiscoverGets =
+        told({ api.read("/v1/music/discover/gets", DiscoverGets.serializer()) }, tracks = { arrived(it.gets) })
+
+    /**
+     * Asks for a card's song. What the card shows goes with its ref: the server uses it only
+     * when it no longer remembers the card (it was started since the card was read).
+     */
+    override suspend fun discoverGet(card: DiscoverCard): DiscoverGet {
+        val body = kotlinx.serialization.json.buildJsonObject {
+            put("ref", kotlinx.serialization.json.JsonPrimitive(card.ref))
+            put("title", kotlinx.serialization.json.JsonPrimitive(card.title))
+            put("artists", kotlinx.serialization.json.JsonArray(card.artists.map { kotlinx.serialization.json.JsonPrimitive(it.name) }))
+            card.album?.title?.takeIf { it.isNotEmpty() }?.let { put("album", kotlinx.serialization.json.JsonPrimitive(it)) }
+            card.seconds?.let { put("seconds", kotlinx.serialization.json.JsonPrimitive(it)) }
+            card.art?.let { put("art", kotlinx.serialization.json.JsonPrimitive(it)) }
+        }
+        return told({ api.send("POST", "/v1/music/discover/gets", body.toString(), DiscoverGet.serializer())!! }, tracks = { listOfNotNull(it.track) })
+    }
+
+    override suspend fun discoverGiveUp(id: String) {
+        api.send<Unit>("DELETE", "/v1/music/discover/gets/" + id.inPath(), null, null)
+    }
+
+    override suspend fun discoverHide(card: DiscoverCard, undo: Boolean) {
+        val body = kotlinx.serialization.json.buildJsonObject {
+            put("kind", kotlinx.serialization.json.JsonPrimitive(card.kind))
+            put("title", kotlinx.serialization.json.JsonPrimitive(card.title))
+            put("artists", kotlinx.serialization.json.JsonArray(card.artists.map { kotlinx.serialization.json.JsonPrimitive(it.name) }))
+            if (undo) put("undo", kotlinx.serialization.json.JsonPrimitive(true))
+        }
+        api.send<Unit>("POST", "/v1/music/discover/hide", body.toString(), null)
+    }
+
+    /**
+     * The address of a suggestion's picture: the server's own copy of what the source named,
+     * never the source's address. Null when there is no picture, or its key is not a key.
+     * [widthPx] is taken to the next of the server's few fixed widths, as every picture's is.
+     */
+    fun discoverArtUrl(key: String?, widthPx: Int? = null): String? {
+        if (key == null || !SOURCE_NAME.matches(key)) return null
+        return api.baseUrl + "/v1/music/discover/art/" + key.inPath() + (if (widthPx != null && widthPx > 0) "?w=${serverWidth(widthPx)}" else "")
     }
 
     companion object {
