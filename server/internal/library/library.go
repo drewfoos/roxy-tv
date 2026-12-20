@@ -1419,6 +1419,20 @@ func (l *Library) resolveParsed(ctx context.Context, lib model.Library, path str
 		}
 	}
 	epTitle := episodeTitle(fileName, parsed)
+	// One part of an episode split over files ("- pt2", " Part 2", "-part-2"): an item of
+	// its own after part 1, which keeps the episode's identity.
+	if parsed.Episode != nil && parsed.SubEpisode == "" {
+		n, base, err := splitEpisodePart(path, stem, parsed)
+		if err != nil {
+			return nil, err
+		}
+		if n > 0 {
+			epTitle = fmt.Sprintf("%s (Part %d)", episodeTitle(base+filepath.Ext(fileName), parsed), n)
+			if n > 1 {
+				parsed.SubEpisode = fmt.Sprintf("p%d", n)
+			}
+		}
+	}
 	var seasonOf func(string) (int, bool)
 	if len(parts) > 1 {
 		seasonOf = seasonOfFileIn(filepath.Join(lib.Root, filepath.Join(parts[:si+1]...)))
@@ -1785,8 +1799,71 @@ func FilmFolderOf(root, path string) string {
 	return dir
 }
 
-// rePart is a film's part at the end of a file's name: "cd2", "Part 2", "disc2", "pt.2".
-var rePart = regexp.MustCompile(`(?i)[\s._-]+(cd|dvd|part|pt|disc|disk)[\s._-]?(\d{1,2})$`)
+// rePart is a film's part at the end of a file's name: "cd2", "Part 2", "disc2", "pt.2",
+// "part b" (Jellyfin's letters a to d).
+var rePart = regexp.MustCompile(`(?i)[\s._-]+(cd|dvd|part|pt|disc|disk)[\s._-]?(\d{1,2}|[a-d])$`)
+
+// partIndex is a part's number as written: digits, or a letter a to d (a is 1); 0 when it
+// is neither.
+func partIndex(s string) int {
+	if n, err := strconv.Atoi(s); err == nil {
+		return n
+	}
+	if len(s) == 1 {
+		if c := s[0] | 0x20; c >= 'a' && c <= 'd' {
+			return int(c-'a') + 1
+		}
+	}
+	return 0
+}
+
+// reEpisodePart is a part of an episode's file at the end of its name, after its number:
+// "s01e01 - pt2" (Plex), "S02E03 Part 2", "S02E04-part-2" (Jellyfin), "- cd2", "Part B".
+var reEpisodePart = regexp.MustCompile(`(?i)[ _.-]+(?:cd|dvd|part|pt|dis[ck])[ _.-]*(\d{1,2}|[a-d])$`)
+
+// splitEpisodePart says which part of an episode split over files a file is (path, its
+// name without extension stem, parsed its numbers): its name ends in a part after its
+// number, and another video in its folder is the same episode. Its part number, and its
+// name without the part (for its title); 0 when it is no such part. Titles that say "Part
+// 2" under their own number ("S01E08 - Avatar Roku, Part 2") are no parts: no other file
+// beside them has their number. A folder that cannot be listed is an error, not a guess
+// (a guess could change the file's identity from one scan to the next).
+func splitEpisodePart(path, stem string, parsed ParsedName) (n int, base string, err error) {
+	s := strings.TrimSpace(stripBrackets(stem))
+	m := reEpisodePart.FindStringSubmatchIndex(s)
+	if m == nil {
+		return 0, "", nil
+	}
+	if t, ok := findSxxExx(s); ok && t.end > m[0] {
+		return 0, "", nil
+	}
+	if n = partIndex(s[m[2]:m[3]]); n == 0 {
+		return 0, "", nil
+	}
+	entries, err := readDir(filepath.Dir(path))
+	if err != nil {
+		return 0, "", fmt.Errorf("listing %s: %w", filepath.Dir(path), err)
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || name == filepath.Base(path) || !videoExts[strings.ToLower(filepath.Ext(name))] || SkipFileReason(name) != "" {
+			continue
+		}
+		o := ParseEpisodeFile(name)
+		if o.Episode != nil && *o.Episode == *parsed.Episode && o.SubEpisode == "" && num0(o.Season) == num0(parsed.Season) {
+			return n, strings.TrimSpace(s[:m[0]]), nil
+		}
+	}
+	return 0, "", nil
+}
+
+// num0 is a number that may be missing, -1 for none.
+func num0(p *int) int {
+	if p == nil {
+		return -1
+	}
+	return *p
+}
 
 // laterPart says which part of a film a file is (stem, its name without extension, in
 // dir) when it is part 2 or later and part 1 lies beside it under the same name ("Movie
@@ -1799,8 +1876,7 @@ func laterPart(dir, stem string) (base string, n int, err error) {
 	if m == nil {
 		return "", 0, nil
 	}
-	n, _ = strconv.Atoi(stem[m[4]:m[5]])
-	if n < 2 {
+	if n = partIndex(stem[m[4]:m[5]]); n < 2 {
 		return "", 0, nil
 	}
 	base, word := stem[:m[0]], stem[m[2]:m[3]]
@@ -1815,7 +1891,7 @@ func laterPart(dir, stem string) (base string, n int, err error) {
 		}
 		other := strings.TrimSuffix(name, filepath.Ext(name))
 		if o := rePart.FindStringSubmatchIndex(other); o != nil && strings.EqualFold(other[:o[0]], base) &&
-			strings.EqualFold(other[o[2]:o[3]], word) && strings.TrimLeft(other[o[4]:o[5]], "0") == "1" {
+			strings.EqualFold(other[o[2]:o[3]], word) && partIndex(other[o[4]:o[5]]) == 1 {
 			return base, n, nil
 		}
 	}
