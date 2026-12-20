@@ -119,11 +119,9 @@ fun PhoneLibrarySettings(onBack: () -> Unit, onIdentify: (LibraryTitle) -> Unit,
             .onFailure { t -> Timber.w(t, "library manage"); error = t.message }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { scope.launch { reload() } }
-    // While something runs, follow it.
+    // While something runs, follow it (on screen: the page left in the background asks nothing).
     val busy = state?.let { it.scanning || it.queue > 0 } == true
-    LaunchedEffect(busy) {
-        while (busy) { delay(3_000); reload() }
-    }
+    tv.roxy.tv.ui.PollWhileOnScreen(busy, everyMs = 3_000) { reload() }
     fun refresh(ids: List<String>, all: Boolean, p: RefreshParts, label: String) = scope.launch {
         runCatching { app.api.libraryRefresh(ids, all, p) }
             .onSuccess { notice = "Refreshing $label: ${p.describe()}…"; delay(1500); reload(); app.items.userDataChanged() }
