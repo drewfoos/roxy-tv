@@ -44,7 +44,7 @@ func TestEveryRouteAnswersAsItsClass(t *testing.T) {
 	}
 	sort.Slice(routes, func(i, j int) bool { return routes[i].path+routes[i].method < routes[j].path+routes[j].method })
 	fill := strings.NewReplacer("{id}", "zz", "{type}", "poster", "{n}", "0", "{index}", "0", "{hash}", "0123456789abcdef0123456789abcdef01234567",
-		"{code}", "ABCDEF", "{app}", "tv", "{source}", "sonarr", "{tmdbId}", "1", "{itemId}", "item1", "{device}", "zz", "{kind}", "track")
+		"{code}", "ABCDEF", "{app}", "tv", "{source}", "sonarr", "{tmdbId}", "1", "{itemId}", "item1", "{device}", "zz", "{kind}", "track", "{ref}", "zz", "{key}", "zz")
 	n := 0
 	ask := func(method, path, who string) int {
 		n++
@@ -226,6 +226,16 @@ GET    /v1/music/albums                        user
 GET    /v1/music/art/{hash}                    user
 GET    /v1/music/artists/{id}                  user
 GET    /v1/music/artists                       user
+GET    /v1/music/discover/albums/{ref}         user
+GET    /v1/music/discover/art/{key}            user
+GET    /v1/music/discover/artists/{ref}        user
+DELETE /v1/music/discover/gets/{id}            user
+GET    /v1/music/discover/gets                 user
+POST   /v1/music/discover/gets                 user
+POST   /v1/music/discover/hide                 user
+GET    /v1/music/discover/search               user
+GET    /v1/music/discover/songs/{ref}/similar  user
+GET    /v1/music/discover                      user
 DELETE /v1/music/favorites/{kind}/{id}         user
 POST   /v1/music/favorites/{kind}/{id}         user
 DELETE /v1/music/folders/{id}                  admin
@@ -282,6 +292,9 @@ GET    /v1/settings/arr                        admin
 PUT    /v1/settings/arr                        admin
 GET    /v1/settings/fanart                     admin
 PUT    /v1/settings/fanart                     admin
+POST   /v1/settings/music-source/test          admin
+GET    /v1/settings/music-source               admin
+PUT    /v1/settings/music-source               admin
 GET    /v1/settings/tmdb                       admin
 PUT    /v1/settings/tmdb                       admin
 GET    /v1/settings/trakt                      admin

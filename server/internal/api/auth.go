@@ -85,6 +85,9 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	out["profileId"] = p.ScopeID // the profile this request's watch state is keyed by
 	// Episode comments are on (the server has a Trakt key): the apps show the section only then.
 	out["comments"] = s.commentsOn(r.Context())
+	// Music Discover is on (a music source is set and has answered): the apps show it
+	// only then. Read from memory: this route is asked at every start of an app.
+	out["musicDiscover"] = s.musicDiscover.On()
 	// Where else this server answers (its Tailscale address, say), and its id so the app
 	// can tell it is this server answering there before it sends its token.
 	if addrs := s.addresses(r.Context()); len(addrs) > 0 {

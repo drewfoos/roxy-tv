@@ -31,6 +31,7 @@ import (
 	"github.com/roxy-media/roxy/server/internal/library"
 	"github.com/roxy-media/roxy/server/internal/metadata"
 	"github.com/roxy-media/roxy/server/internal/music"
+	"github.com/roxy-media/roxy/server/internal/musicdiscover"
 	"github.com/roxy-media/roxy/server/internal/safe"
 	"github.com/roxy-media/roxy/server/internal/segments"
 	"github.com/roxy-media/roxy/server/internal/sessions"
@@ -76,6 +77,10 @@ type Server struct {
 	commentsOnce sync.Once
 	health       health // the deep health check's look under way and what it last said (health.go)
 	start        time.Time
+
+	// musicDiscover: songs the library lacks, from a music source the owner set up, and
+	// the getting of one (music_discover.go). Always there; off until a source is set.
+	musicDiscover *musicdiscover.Service
 }
 
 // NewRouter is NewRouterContext whose background work runs for the life of the process.
@@ -128,6 +133,7 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 	if cfg.ScanOnStart || cfg.Watch {
 		safe.Work("music scan", func() { s.music.Run(ctx, musicScanEvery, cfg.ScanOnStart, cfg.Watch) })
 	}
+	s.startMusicDiscover(ctx)
 	s.loadSavedTMDBKey(context.Background())
 	// Discover is set up even before a TMDB key exists; it switches on when one is entered.
 	if meta != nil {
@@ -353,6 +359,20 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 			r.Post("/music/playlists/{id}/tracks", s.sayMarks(s.musicPlaylistAdd))
 			r.Post("/music/playlists/{id}/remove", s.sayMarks(s.musicPlaylistRemove))
 			r.Put("/music/playlists/{id}/order", s.sayMarks(s.musicPlaylistOrder))
+			// Music Discover (music_discover.go, docs/api/music-discover.md).
+			r.Get("/music/discover", s.musicDiscoverRows)
+			r.Get("/music/discover/search", s.musicDiscoverSearch)
+			r.Get("/music/discover/artists/{ref}", s.musicDiscoverArtist)
+			r.Get("/music/discover/albums/{ref}", s.musicDiscoverAlbum)
+			r.Get("/music/discover/songs/{ref}/similar", s.musicDiscoverSimilar)
+			r.Get("/music/discover/gets", s.musicDiscoverGets)
+			r.Post("/music/discover/gets", s.musicDiscoverGet)
+			r.Delete("/music/discover/gets/{id}", s.musicDiscoverGiveUp)
+			r.Post("/music/discover/hide", s.musicDiscoverHide)
+			r.Get("/music/discover/art/{key}", s.musicDiscoverArt)
+			r.Get("/settings/music-source", s.musicSourceGet)
+			r.Put("/settings/music-source", s.musicSourcePut)
+			r.Post("/settings/music-source/test", s.musicSourceTest)
 			r.Get("/music/folders", s.musicFolders)
 			r.Post("/music/folders", s.musicAddFolder)
 			r.Delete("/music/folders/{id}", s.musicRemoveFolder)

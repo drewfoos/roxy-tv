@@ -24,6 +24,7 @@ var cookieRoutes = map[string]bool{
 	"GET /v1/me/profiles/{id}/avatar":       true,
 	"GET /v1/sources/{id}/trickplay/{n}":    true, // seek-preview sheets (a CSS background)
 	"GET /v1/music/art/{hash}":              true,
+	"GET /v1/music/discover/art/{key}":      true, // the picture of a suggestion (the server's own copy)
 	"GET /v1/music/tracks/{id}/stream":      true, // <audio>, and the player's own read of a song
 	"HEAD /v1/music/tracks/{id}/stream":     true,
 	"GET /v1/music/tracks/{id}/download":    true, // "Download" in a song's menu
@@ -45,6 +46,7 @@ var unmeteredRoutes = map[string]bool{
 	"GET /v1/sources/{id}/attachments/{index}": true,
 	"GET /v1/sources/{id}/subtitles/{index}":   true,
 	"GET /v1/music/art/{hash}":                 true,
+	"GET /v1/music/discover/art/{key}":         true, // a page of suggestions asks for all its pictures at once
 	"GET /v1/music/tracks/{id}/stream":         true,
 	"HEAD /v1/music/tracks/{id}/stream":        true,
 	// A song saved as a file is the stream's bytes, read in ranges by whatever saves it.
