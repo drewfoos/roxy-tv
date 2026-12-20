@@ -313,6 +313,17 @@ WHEN (OLD.id, OLD.name_key, OLD.name, OLD.sort_name, OLD.art, OLD.created_at)
      (NEW.id, NEW.name_key, NEW.name, NEW.sort_name, NEW.art, NEW.created_at)
 BEGIN UPDATE music_version SET n = n + 1 WHERE id = 1; END;
 
+-- music_discover_hidden
+CREATE TABLE music_discover_hidden (
+    scope_id  TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    kind      TEXT NOT NULL,
+    key       TEXT NOT NULL,
+    title     TEXT NOT NULL DEFAULT '',
+    artist    TEXT NOT NULL DEFAULT '',
+    hidden_at TEXT NOT NULL,
+    PRIMARY KEY (scope_id, kind, key)
+);
+
 -- music_folders
 CREATE TABLE music_folders (
     id         INTEGER PRIMARY KEY,
@@ -320,6 +331,29 @@ CREATE TABLE music_folders (
     root       TEXT NOT NULL UNIQUE,
     created_at TEXT NOT NULL
 , root_identity TEXT NOT NULL DEFAULT '', removed_at TEXT);
+
+-- music_gets
+CREATE TABLE music_gets (
+    id         TEXT PRIMARY KEY,
+    scope_id   TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    ref        TEXT NOT NULL,
+    song_key   TEXT NOT NULL,
+    title      TEXT NOT NULL,
+    artist     TEXT NOT NULL DEFAULT '',
+    album      TEXT NOT NULL DEFAULT '',
+    seconds    INTEGER NOT NULL DEFAULT 0,
+    art        TEXT NOT NULL DEFAULT '',
+    state      TEXT NOT NULL,
+    fetch_id   TEXT NOT NULL DEFAULT '',
+    reason     TEXT NOT NULL DEFAULT '',
+    message    TEXT NOT NULL DEFAULT '',
+    retry_at   TEXT,
+    track_id   TEXT REFERENCES music_tracks(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX music_gets_scope ON music_gets(scope_id, created_at);
+CREATE INDEX music_gets_state ON music_gets(state);
 
 -- music_imported
 CREATE TABLE music_imported (
@@ -422,6 +456,22 @@ CREATE TABLE music_plays (
 );
 CREATE INDEX music_plays_recent ON music_plays(scope_id, played_at DESC);
 CREATE INDEX music_plays_track ON music_plays(track_id);
+
+-- music_source_songs
+CREATE TABLE music_source_songs (
+    service     TEXT NOT NULL,
+    video       TEXT NOT NULL,
+    ref         TEXT NOT NULL DEFAULT '',
+    title       TEXT NOT NULL DEFAULT '',
+    artists     TEXT NOT NULL DEFAULT '[]',
+    album       TEXT NOT NULL DEFAULT '',
+    album_ref   TEXT NOT NULL DEFAULT '',
+    seconds     INTEGER NOT NULL DEFAULT 0,
+    year        INTEGER NOT NULL DEFAULT 0,
+    art         TEXT NOT NULL DEFAULT '',
+    resolved_at TEXT NOT NULL,
+    PRIMARY KEY (service, video)
+);
 
 -- music_track_artists
 CREATE TABLE music_track_artists (
