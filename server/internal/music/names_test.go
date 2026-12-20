@@ -136,3 +136,43 @@ func TestCreditsWithNoLibrary(t *testing.T) {
 		t.Errorf("a comma list was not read: %q", got)
 	}
 }
+
+// A tag that is a list joined by ";" is shown as names (interop audit MUS-11): ffprobe
+// joins a field a file has several of with it ("The Beatles;Billy Preston", a FLAC's two
+// ARTIST fields), and so does the file's own tag's list.
+func TestASeveralValuedArtistTagIsShownJoined(t *testing.T) {
+	known := func(name string) bool { return wholeNames[Fold(name)] }
+	for tag, want := range map[string]string{
+		"The Beatles;Billy Preston": "The Beatles & Billy Preston",
+		"A;B;C":                     "A, B & C",
+		"A ; B":                     "A & B",
+		"Simon & Garfunkel;Paul":    "Simon & Garfunkel; Paul",
+		"We;Na":                     "We;Na", // a name that holds one
+		"Kairon; IRSE!":             "Kairon; IRSE!",
+		"We;Na;Guest":               "We;Na & Guest",
+		"A feat. B":                 "A feat. B",
+		"Solo;":                     "Solo;",
+	} {
+		if got := shownArtist(tag, known); got != want {
+			t.Errorf("%q shown as %q, want %q", tag, got, want)
+		}
+		if Fold(shownArtist(tag, known)) != Fold(tag) {
+			t.Errorf("%q: what it is matched by moved", tag)
+		}
+	}
+	// Through the scan: the song is shown so, and is the same song with the same credits.
+	l := newTestLib(t)
+	l.put("The Beatles/1967-1970/Get Back.flac", song{codec: "flac", tags: tags("title", "Get Back", "artist", "The Beatles;Billy Preston", "album_artist", "The Beatles", "album", "1967-1970")})
+	l.scan(false)
+	tr := l.track("Get Back")
+	if tr.Artist != "The Beatles & Billy Preston" {
+		t.Errorf("shown as %q", tr.Artist)
+	}
+	var identity string
+	if err := l.st.DB().QueryRowContext(l.ctx, `SELECT identity FROM music_tracks WHERE id = ?`, tr.ID).Scan(&identity); err != nil {
+		t.Fatal(err)
+	}
+	if identity != Identity("The Beatles", "Get Back") || len(tr.Artists) != 2 || tr.Artists[0].Name != "The Beatles" || tr.Artists[1].Name != "Billy Preston" {
+		t.Errorf("identity %q, credits %+v", identity, tr.Artists)
+	}
+}

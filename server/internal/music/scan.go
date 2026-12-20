@@ -530,7 +530,7 @@ func (s *Service) resortOnce(ctx context.Context) {
 // Opus, compact dates and ID3's original date, a slash after the album artist, the
 // release group and the change time kept. 3: what other servers' libraries hold: ID3
 // synchronised lyrics (SYLT), an MP3's ReplayGain in APEv2 and in RVA2, Picard's
-// ID3v2.3 ARTISTS lists.)
+// ID3v2.3 ARTISTS lists; an artist tag joined by ";" shown as names.)
 const tagRule = "3"
 
 // tagRuleSetting is where the reading the library was last read by whole is kept.
@@ -1595,6 +1595,12 @@ func buildRow(folderID int64, r read, known func(string) bool) *store.MusicTrack
 	if artistTag == "" {
 		artistTag = names[0]
 	}
+	// The tag as it is shown: a list of names joined by ";" (ffprobe joins a field the
+	// file has several of so, and so does the file's own tag's list) as names.
+	artistTag = shownArtist(artistTag, func(name string) bool {
+		k := Fold(name)
+		return k != "" && (wholeNames[k] || (f.top != "" && k == Fold(f.top)) || (known != nil && known(k)))
+	})
 	credits := make([]store.MusicArtistRow, 0, len(names))
 	for _, n := range names {
 		credits = append(credits, artistRow(n))

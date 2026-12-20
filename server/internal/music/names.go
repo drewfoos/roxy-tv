@@ -259,6 +259,41 @@ func orderCredits(names []string, tag, hint string) []string {
 	return credits
 }
 
+// shownArtist is how an artist tag that is a list joined by ";" is shown: "A & B", "A,
+// B & C" ("A; B; C" when a name holds an ampersand or a comma itself), where it showed
+// "A;B". Names kept whole that hold a ";" ("We;Na": isWhole) stay as they are, and a tag
+// that is one name is returned as it is. Folded, the shown text is the tag (Fold drops
+// what stands between names), so what is matched by it does not move.
+func shownArtist(tag string, isWhole func(string) bool) string {
+	if !strings.Contains(tag, ";") {
+		return tag
+	}
+	parts, _ := cutAll(tag, []string{";"})
+	var names []string
+	for i := 0; i < len(parts); {
+		j := i + 1
+		for k := min(len(parts), i+4); k > i+1; k-- {
+			if isWhole(strings.Join(parts[i:k], ";")) {
+				j = k
+				break
+			}
+		}
+		if name := strings.TrimSpace(strings.Join(parts[i:j], ";")); name != "" {
+			names = append(names, name)
+		}
+		i = j
+	}
+	if len(names) < 2 {
+		return tag
+	}
+	for _, n := range names {
+		if strings.Contains(n, "&") || strings.Contains(n, ",") {
+			return strings.Join(names, "; ")
+		}
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " & " + names[len(names)-1]
+}
+
 // unwrap takes a name out of the brackets around the whole of it ("(Guest)"); brackets
 // inside a name are part of it ("Nodoka Toyohama (CV: Maaya Uchida)").
 func unwrap(name string) string {
