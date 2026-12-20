@@ -596,7 +596,14 @@ private fun TvRoot(onUnauthorized: () -> Unit) {
     val musicSheet = remember { tv.roxy.tv.ui.phone.music.SheetHost() }
     val musicToast = remember { tv.roxy.tv.ui.phone.music.ToastHost() }
     val musicNames = remember { tv.roxy.tv.ui.phone.music.NameHost() }
-    val musicHands = remember(music, nav) {
+    // Music Discover's stores are the app's (music/Discover.kt): what they say (a song arrived, a refusal) is said in the music's passing words.
+    androidx.compose.runtime.DisposableEffect(app.discover, musicToast) {
+        app.discover.says { said -> musicToast.show(said.text) }
+        onDispose { app.discover.says(null) }
+    }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_START) { app.discover.gets.looking(true) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { app.discover.gets.looking(false) }
+    val musicHands = remember(music, nav, session.musicDiscover) {
         // Something chosen to play is shown playing: its page opens over the one it was chosen on, and Back returns there.
         val openPlaying = { nav.navigate(Route.MusicPlaying) { launchSingleTop = true } }
         val player = tv.roxy.tv.ui.phone.music.PlayerHands(
@@ -606,7 +613,11 @@ private fun TvRoot(onUnauthorized: () -> Unit) {
             jump = music::jump, move = music::move, remove = music::removeAt, clear = music::stop, setShuffle = music::shuffle, cycleRepeat = music::cycleRepeat,
         )
         val go = tv.roxy.tv.ui.phone.music.MusicGo(album = { nav.navigate(Route.MusicAlbum(it)) }, artist = { nav.navigate(Route.MusicArtist(it)) })
-        tv.roxy.tv.ui.tv.TvMusicHands(player, tv.roxy.tv.ui.phone.music.MusicMenus(player, musicSheet, musicNames, musicToast, go, app.api.music, scope), musicSheet, app.hearts, open = { nav.navigate(it) { launchSingleTop = true } })
+        tv.roxy.tv.ui.tv.TvMusicHands(
+            player, tv.roxy.tv.ui.phone.music.MusicMenus(player, musicSheet, musicNames, musicToast, go, app.api.music, scope), musicSheet, app.hearts, open = { nav.navigate(it) { launchSingleTop = true } },
+            // Discover, on a server that has a music source: one more way of looking at the music.
+            discover = if (session.musicDiscover) tv.roxy.tv.ui.tv.TvDiscover(app.discover, musicSheet, scope) else null,
+        )
     }
     fun go(p: RailPage) {
         // Read the page at call time: the rail's click handlers can outlive a composition.

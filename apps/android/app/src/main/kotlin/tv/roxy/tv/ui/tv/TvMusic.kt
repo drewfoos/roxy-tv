@@ -87,6 +87,18 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import tv.roxy.tv.RoxyApp
 import tv.roxy.tv.api.AlbumsQuery
+import tv.roxy.tv.api.DiscoverCard
+import tv.roxy.tv.api.DiscoverGet
+import tv.roxy.tv.api.DiscoverPage
+import tv.roxy.tv.api.GetState
+import tv.roxy.tv.music.Discover
+import tv.roxy.tv.music.DiscoverRows
+import tv.roxy.tv.music.Gets
+import tv.roxy.tv.ui.phone.music.DiscoverActs
+import tv.roxy.tv.ui.phone.music.discoverSongMenu
+import tv.roxy.tv.ui.phone.music.getShort
+import tv.roxy.tv.ui.phone.music.songOf
+import androidx.compose.material.icons.filled.Explore
 import tv.roxy.tv.api.ArtistsQuery
 import tv.roxy.tv.api.Lyrics
 import tv.roxy.tv.api.MusicAlbum
@@ -144,7 +156,36 @@ class TvMusicHands(
     val sheet: SheetHost,
     val hearts: Hearts?,
     val open: (Route) -> Unit = {},
+    /** Music Discover, on a server that has a music source (null: it has none, and the page shows nothing of it). */
+    val discover: TvDiscover? = null,
 )
+
+/**
+ * Music Discover as the TV's music page has it (docs/api/music-discover.md): one more way
+ * of looking, whose tiles are songs the library does not have. The gets, what was hidden
+ * and the rows are the phone's own stores (music/Discover.kt) and the menu's entries the
+ * phone's; the TV has no pages of its own for an artist or an album at the source.
+ */
+class TvDiscover(val store: Discover, private val sheet: SheetHost, private val scope: CoroutineScope) {
+    private val acts = DiscoverActs(
+        get = { card -> scope.launch { store.gets.ask(card) } }, giveUp = { get -> scope.launch { store.gets.giveUp(get) } }, hide = { card -> store.hidden.hide(card) },
+    )
+
+    /** Whether the source fetches, as the rows last said of it. */
+    val canGet: Boolean get() = store.rows.state.value.page?.source?.canGet ?: true
+
+    /**
+     * OK on a suggestion: its song is asked for (again, where it failed). One that is being
+     * got has nothing to ask for: OK brings its menu, where it can be stopped.
+     */
+    fun press(card: DiscoverCard) {
+        val get = store.gets.now.value.of(card)
+        if (canGet && (get == null || get.failed)) acts.get(card) else hold(card)
+    }
+
+    /** Hold OK on a suggestion: its menu. */
+    fun hold(card: DiscoverCard) = sheet.show(discoverSongMenu(card, store.gets.now.value.of(card), canGet, acts, pages = false))
+}
 
 /**
  * Does this server have music? What it said last time holds until it answers (Prefs.hasMusic),
@@ -167,7 +208,42 @@ data class MusicTile(
     val key: String, val title: String, val line: String,
     val art: String? = null, val arts: List<String> = emptyList(), val round: Boolean = false,
     val track: MusicTrack? = null, val open: Route? = null,
+    /** A suggestion of music Discover: a song the library does not have (OK gets it), until it arrived and [track] is the library's own song. */
+    val card: DiscoverCard? = null,
+    /** A word under a suggestion's tile: why it is suggested, how its get stands. */
+    val note: String? = null,
+    /** [note] says something is happening or was done (drawn in the accent), not why the song is suggested. */
+    val noted: Boolean = false,
 )
+
+/** A suggested song as a tile. Its key is its song's, so it is the same tile when the song arrives and the focus stays on it. */
+fun suggestionTile(c: DiscoverCard) = MusicTile("discover:" + c.key, c.title, c.credit, c.art, card = c, note = c.why.orEmpty())
+
+/** How a get stands, in the word or two a tile has room for under its artist. */
+fun tileNote(get: DiscoverGet, nowMs: Long = System.currentTimeMillis()): String = when (get.state) {
+    GetState.QUEUED -> "Getting\u2026"
+    GetState.FETCHING -> get.progress?.takeIf { it > 0 }?.let { "Getting\u2026 " + Math.round(it * 100).toInt().coerceIn(1, 100) + "%" } ?: "Getting\u2026"
+    else -> getShort(get, nowMs)
+}
+
+/**
+ * A suggestion's tile as it stands now: the library's own song once its get arrived (or
+ * the library has it after all), else itself with a note of how its get stands. Any other
+ * tile is as it is.
+ */
+fun tileNow(tile: MusicTile, gets: Gets.Now, nowMs: Long = System.currentTimeMillis()): MusicTile {
+    val card = tile.card ?: return tile
+    val get = gets.of(card)
+    val track = songOf(card, get)
+    return when {
+        track != null -> tile.copy(track = track, note = "In your library", noted = true)
+        get != null -> tile.copy(note = tileNote(get, nowMs), noted = true)
+        else -> tile
+    }
+}
+
+/** The songs Discover suggests, as tiles: every row's songs in the rows' order, each song once. (Albums and artists have no page on the TV.) */
+fun discoverTiles(page: DiscoverPage): List<MusicTile> = page.rows.flatMap { it.items }.filter { it.kind == "song" }.distinctBy { it.key }.map(::suggestionTile)
 
 fun songTile(t: MusicTrack) = MusicTile("song:" + t.id, t.title, t.artist, t.art, track = t)
 fun albumTile(a: MusicAlbum) = MusicTile("album:" + a.id, a.title, a.artist, a.art, open = Route.MusicAlbum(a.id))
@@ -181,6 +257,10 @@ class Shelf(val key: String, val label: String, val icon: ImageVector? = null)
 /** The shelf that is no list of its own: a field, and what was found. */
 const val SEARCH_SHELF = "search"
 
+/** The shelf of songs the library does not have (music Discover): there on a server with a music source. */
+const val DISCOVER_SHELF = "discover"
+private val DiscoverShelf = Shelf(DISCOVER_SHELF, "Discover", Icons.Filled.Explore)
+
 private val SHELVES = listOf(
     Shelf(SEARCH_SHELF, "Search", Icons.Filled.Search),
     Shelf("played", "Recently Played", Icons.Filled.History),
@@ -192,9 +272,14 @@ private val SHELVES = listOf(
     Shelf("playlists", "Playlists", Icons.AutoMirrored.Filled.QueueMusic),
 )
 
-/** The page's list: the fixed ways first, then every genre the library has, the fullest first. */
-fun shelves(genres: List<MusicGenre>): List<Shelf> =
-    SHELVES + genres.sortedWith(compareByDescending<MusicGenre> { it.trackCount }.thenBy { it.name }).map { Shelf("genre:" + it.name, it.name) }
+/**
+ * The page's list: the fixed ways first, then every genre the library has, the fullest
+ * first. [discover]: the server has a music source, and Discover stands after what was
+ * played, before the library's own lists.
+ */
+fun shelves(genres: List<MusicGenre>, discover: Boolean = false): List<Shelf> =
+    SHELVES.flatMap { if (it.key == "most" && discover) listOf(it, DiscoverShelf) else listOf(it) } +
+        genres.sortedWith(compareByDescending<MusicGenre> { it.trackCount }.thenBy { it.name }).map { Shelf("genre:" + it.name, it.name) }
 
 /**
  * What a shelf holds. Songs come first in this library (most of its albums hold one song),
@@ -223,6 +308,8 @@ fun foundTiles(found: tv.roxy.tv.api.MusicSearch): List<MusicTile> =
  */
 fun pressTile(tiles: List<MusicTile>, tile: MusicTile, now: NowPlaying, hands: TvMusicHands) {
     val track = tile.track
+    // A suggestion that has not arrived: OK gets it.
+    if (track == null && tile.card != null) { hands.discover?.press(tile.card); return }
     if (track == null) { tile.open?.let(hands.open); return }
     val songs = tiles.mapNotNull { it.track }
     val i = songs.indexOfFirst { it.id == track.id }
@@ -231,6 +318,8 @@ fun pressTile(tiles: List<MusicTile>, tile: MusicTile, now: NowPlaying, hands: T
 
 /** Hold OK on a tile: a song's menu. (A tile that opens a page has its menu on that page.) */
 fun holdTile(tile: MusicTile, hands: TvMusicHands) {
+    // A suggestion that has not arrived has a menu of its own (get it, stop getting it, not interested).
+    if (tile.track == null && tile.card != null) { hands.discover?.hold(tile.card); return }
     val track = tile.track ?: return
     hands.menus?.let { hands.sheet.show(it.song(track)) }
 }
@@ -285,7 +374,8 @@ fun TvMusicTile(tile: MusicTile, playing: Boolean, onClick: () -> Unit, modifier
                     tile.key == LikedTile.key -> Box(modifier = Modifier.size(size).clip(shape).background(RoxyColors.surfaceHigh), contentAlignment = Alignment.Center) {
                         Icon(Icons.Filled.Favorite, contentDescription = null, tint = RoxyColors.accent, modifier = Modifier.size(size * 0.4f))
                     }
-                    else -> Cover(tile.art, tile.title, size, shape = shape)
+                    // (A suggestion keeps its own picture when its song arrives: the tile does not blink as it becomes the library's.)
+                    else -> Cover(tile.art, tile.title, size, shape = shape, suggested = tile.card != null)
                 }
                 // The song that plays: said on its cover, where the eye already is.
                 if (playing) Box(modifier = Modifier.size(44.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)).testTag("tile-plays"), contentAlignment = Alignment.Center) {
@@ -293,7 +383,9 @@ fun TvMusicTile(tile: MusicTile, playing: Boolean, onClick: () -> Unit, modifier
                 }
             }
             Text(tile.title, color = if (playing) RoxyColors.accent else RoxyColors.onBackground, fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
-            Text(tile.line, color = RoxyColors.muted, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 6.dp))
+            Text(tile.line, color = RoxyColors.muted, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = if (tile.note == null) 6.dp else 0.dp))
+            // A suggestion's note, as the shows' Discover has one under a card: why it is suggested, or how its get stands.
+            if (tile.note != null) Text(tile.note, color = if (tile.noted) RoxyColors.accent else RoxyColors.muted, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 6.dp).testTag("tile-note"))
         }
     }
 }
@@ -374,11 +466,27 @@ fun TvMusicLibrary(now: NowPlaying, hands: TvMusicHands) {
     }
     // The list is walked with the remote: a shelf only passed over on the way is not read.
     LaunchedEffect(selected, owner) {
-        if (selected == SEARCH_SHELF) return@LaunchedEffect
+        if (selected == SEARCH_SHELF || selected == DISCOVER_SHELF) return@LaunchedEffect
         if (shelfReadWaits(ShelfCache.fresh(selected, System.currentTimeMillis()) != null)) delay(SHELF_READ_AFTER_MS)
         read(selected)
     }
-    tv.roxy.tv.ui.components.OnServerBack { if (selected != SEARCH_SHELF) read(selected, again = true) }
+    tv.roxy.tv.ui.components.OnServerBack { if (selected == DISCOVER_SHELF) hands.discover?.store?.rows?.read() else if (selected != SEARCH_SHELF) read(selected, again = true) }
+    // Discover: its rows are the app's own store's (read while the shelf is the one shown, and again every little while as long as
+    // the server is still making them); the tiles go by the one store of gets, and by what was hidden here.
+    val discover = hands.discover
+    val suggested: Shown<List<MusicTile>>? = if (selected == DISCOVER_SHELF && discover != null) {
+        val rows by discover.store.rows.state.collectAsStateWithLifecycle()
+        val gets by discover.store.gets.now.collectAsStateWithLifecycle()
+        val gone by discover.store.hidden.version.collectAsStateWithLifecycle()
+        // (As any shelf: one only passed over on the way down the list is not read.)
+        LaunchedEffect(discover) {
+            if (shelfReadWaits(kept = rows.page != null)) delay(SHELF_READ_AFTER_MS)
+            discover.store.rows.want()
+        }
+        remember(rows, gets, gone) { discoverShelf(rows, gets, discover.store.hidden::has) }
+    } else null
+    // The server has no music source any more: its shelf is gone from the list, and the page is not left on it.
+    LaunchedEffect(discover == null) { selected = shelfShown(selected, discover != null) }
     // The search: asked a moment after the typing stops, and an answer to older words never replaces a newer one's.
     var words by rememberSaveable { mutableStateOf("") }
     var found by remember { mutableStateOf<Shown<List<MusicTile>>?>(null) }
@@ -395,7 +503,24 @@ fun TvMusicLibrary(now: NowPlaying, hands: TvMusicHands) {
             Shown.Failed(tv.roxy.tv.data.friendlyError(e, "the music"))
         }
     }
-    TvMusicLibraryBody(shelves(genres), selected, shown[selected] ?: Shown.Reading, now, hands, onShelf = { selected = it }, onRetry = { read(selected, again = true) }, words = words, onWords = { words = it }, found = found)
+    TvMusicLibraryBody(
+        shelves(genres, discover != null), selected, suggested ?: shown[selected] ?: Shown.Reading, now, hands, onShelf = { selected = it },
+        onRetry = { if (selected == DISCOVER_SHELF) discover?.store?.rows?.read() else read(selected, again = true) }, words = words, onWords = { words = it }, found = found,
+    )
+}
+
+/** The shelf the page is on: the chosen one, but not Discover's on a server that has no music source (any more): then the first of the library's. */
+fun shelfShown(selected: String, discover: Boolean): String = if (selected == DISCOVER_SHELF && !discover) "played" else selected
+
+/**
+ * What the Discover shelf shows: the rows' songs as tiles, each as its get stands now, what
+ * was hidden here left out. While the server is still making the rows and has none yet,
+ * the shelf is being read; a failure only while there is nothing to show.
+ */
+internal fun discoverShelf(rows: DiscoverRows.State, gets: Gets.Now, hidden: (DiscoverCard) -> Boolean, nowMs: Long = System.currentTimeMillis()): Shown<List<MusicTile>> {
+    val page = rows.page ?: return if (rows.failed != null) Shown.Failed(rows.failed) else Shown.Reading
+    val tiles = discoverTiles(page).filter { t -> t.card == null || !hidden(t.card) }.map { tileNow(it, gets, nowMs) }
+    return if (tiles.isEmpty() && page.making) Shown.Reading else Shown.Ready(tiles)
 }
 
 /**
@@ -459,11 +584,11 @@ internal fun TvMusicLibraryBody(
                         else TvTileGrid(found.data, now, hands, memory, key = "found", columns = TILE_COLUMNS, state = foundGrid, lastTile = lastFound, leftTarget = toShelf, upTarget = { memory.requester("found/field") })
                 }
             } else when (state) {
-                Shown.Reading -> PageMessage("Reading\u2026", modifier = Modifier.testTag("music-reading"))
+                // (Discover, still being made by the server, says what it is doing.)
+                Shown.Reading -> PageMessage(if (selected == DISCOVER_SHELF) "Looking for songs you do not have yet\u2026" else "Reading\u2026", modifier = Modifier.testTag("music-reading"))
                 is Shown.Failed -> tv.roxy.tv.ui.components.TvPageError(state.message, onRetry = onRetry)
-                is Shown.Ready ->
-                    if (state.data.isEmpty()) PageMessage(emptyShelfSays(selected))
-                    else TvTileGrid(state.data, now, hands, memory, key = "tiles", columns = TILE_COLUMNS, state = grid, lastTile = lastTile, shows = gridShows, showing = selected, leftTarget = toShelf)
+                // (With no tiles the grid says so itself: the last tile may go with the focus on it, which it hands on first.)
+                is Shown.Ready -> TvTileGrid(state.data, now, hands, memory, key = "tiles", columns = TILE_COLUMNS, state = grid, lastTile = lastTile, shows = gridShows, showing = selected, leftTarget = toShelf, empty = emptyShelfSays(selected))
             }
         }
     }
@@ -471,6 +596,7 @@ internal fun TvMusicLibraryBody(
 
 /** What an empty shelf says. */
 fun emptyShelfSays(key: String): String = when {
+    key == DISCOVER_SHELF -> "Nothing to suggest yet. Suggestions are made from what you listen to."
     key == "played" -> "Nothing was played yet."
     key == "most" -> "Nothing was played yet."
     key == "playlists" -> "No playlists yet."
@@ -483,12 +609,27 @@ private fun gridTarget(grid: LazyGridState, last: String?, memory: FocusMemory, 
     return memory.requester(last?.takeIf { it in onScreen } ?: onScreen.firstOrNull() ?: "$key/first")
 }
 
+/**
+ * The tile the focus goes to when the tile it is on ([focused], a tile's key) goes from a
+ * grid that shows [was] and is about to show [now]: the one that takes its place, or the
+ * last one when it was the last. Null when the focused tile stays, or no tile is left.
+ */
+internal fun tileAfter(was: List<MusicTile>, now: List<MusicTile>, focused: String?): MusicTile? {
+    val at = was.indexOfFirst { it.key == focused }
+    if (at < 0 || now.any { it.key == focused }) return null
+    // (Its place among the tiles that stay: the ones before it are still before it.)
+    val place = was.take(at).count { t -> now.any { it.key == t.key } }
+    return now.getOrNull(place.coerceAtMost(now.lastIndex))
+}
+
 /** [shows] and [showing]: what the grid showed last and what it shows now, for a grid that shows one of several things (the shelves). */
 @Composable
 private fun TvTileGrid(
     tiles: List<MusicTile>, now: NowPlaying, hands: TvMusicHands, memory: FocusMemory, key: String, columns: Int,
     state: LazyGridState, lastTile: Array<String?>, shows: MutableState<String?>? = null, showing: String? = null, start: Dp = 20.dp,
     leftTarget: (() -> FocusRequester)? = null, upTarget: (() -> FocusRequester)? = null,
+    /** What stands in the tiles' place when there are none (null: the grid is not drawn with none). */
+    empty: String? = null,
 ) {
     // Another shelf starts at its top (a lazy grid would keep its place in the list); the
     // same shelf, come back to from a page it led to, is where it was left.
@@ -497,18 +638,38 @@ private fun TvTileGrid(
         if (startsAtTop(shows.value, showing)) state.scrollToItem(0)
         shows.value = showing
     }
+    // What is drawn follows what there is to draw one frame behind, so that a tile that goes while the remote's focus is on
+    // it (a suggestion the listener is not interested in; one the server no longer suggests) hands the focus to the tile in
+    // its place FIRST. A focused tile that simply went left the focus to the system, which put it on the page's first row,
+    // the Search: the page then showed the search in the shelf's place.
+    var shown by remember { mutableStateOf(tiles) }
+    val focused = remember { arrayOfNulls<String>(1) }
+    LaunchedEffect(tiles) {
+        if (shown === tiles) return@LaunchedEffect
+        val going = focused[0]
+        if (going != null && tiles.none { it.key == going }) {
+            val next = tileAfter(shown, tiles, going)
+            // The tile in its place; with none left (or that one not on screen), the list the grid was entered from.
+            if (next == null || !memory.tryFocus("$key/${next.key}")) runCatching { leftTarget?.invoke()?.requestFocus() }
+        }
+        shown = tiles
+    }
+    if (shown.isEmpty() && empty != null) {
+        PageMessage(empty)
+        return
+    }
     val plays = now.track?.id
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns), state = state,
         contentPadding = PaddingValues(start = start, end = 40.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier.fillMaxSize().testTag("music-tiles"),
     ) {
-        itemsIndexed(tiles, key = { _, t -> t.key }) { i, tile ->
+        itemsIndexed(shown, key = { _, t -> t.key }) { i, tile ->
             TvMusicTile(
                 tile, playing = tile.track != null && tile.track.id == plays,
-                onClick = { pressTile(tiles, tile, now, hands) }, onLongClick = if (tile.track != null) ({ holdTile(tile, hands) }) else null,
+                onClick = { pressTile(shown, tile, now, hands) }, onLongClick = if (tile.track != null || tile.card != null) ({ holdTile(tile, hands) }) else null,
                 modifier = Modifier.focusKey(memory, "$key/${tile.key}")
-                    .onFocusChanged { if (it.isFocused) lastTile[0] = "$key/${tile.key}" }
+                    .onFocusChanged { if (it.isFocused) { lastTile[0] = "$key/${tile.key}"; focused[0] = tile.key } else if (focused[0] == tile.key) focused[0] = null }
                     .then(if (leftTarget != null && i % columns == 0) Modifier.focusProperties { left = leftTarget() } else Modifier)
                     .then(if (upTarget != null && i < columns) Modifier.focusProperties { up = upTarget() } else Modifier),
             )
