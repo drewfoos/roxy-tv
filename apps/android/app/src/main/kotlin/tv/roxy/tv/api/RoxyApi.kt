@@ -1,6 +1,8 @@
 package tv.roxy.tv.api
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -388,6 +390,39 @@ class RoxyApi(private val prefs: Prefs) {
     /** One of a file's attachments (a font): /v1/sources/{id}/attachments/{index}. */
     fun attachmentUrl(sourceId: String, index: Int): String = "$baseUrl/v1/sources/$sourceId/attachments/$index"
 
+    /**
+     * An authenticated URL's body handed to [into] as it comes (a chunk and its length), for a
+     * file not to be held whole in memory (a font). Cancelling the caller stops the download at
+     * once: a blocking read went on to its end after the player had given up waiting for it, and
+     * four such fonts ran on beside the stream they were meant to spare (six-area audit N4).
+     */
+    suspend fun download(url: String, into: (ByteArray, Int) -> Unit) = withContext(Dispatchers.IO) {
+        val call = http.newCall(okhttp3.Request.Builder().url(url).get().build())
+        val done = java.util.concurrent.atomic.AtomicBoolean(false)
+        val watcher = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            try { kotlinx.coroutines.awaitCancellation() } finally { if (!done.get()) call.cancel() }
+        }
+        try {
+            call.execute().use { resp ->
+                if (!resp.isSuccessful) throw IOException("HTTP ${resp.code} GET $url")
+                val input = resp.body.byteStream()
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    ensureActive()
+                    if (n > 0) into(buf, n)
+                }
+            }
+        } catch (e: IOException) {
+            ensureActive() // stopped because the caller gave up: that is its cancellation
+            throw e
+        } finally {
+            done.set(true)
+            watcher.cancel()
+        }
+    }
+
     /** Raw bytes of an authenticated URL (sheets, attachments). */
     suspend fun bytes(url: String): ByteArray = withContext(Dispatchers.IO) {
         http.newCall(okhttp3.Request.Builder().url(url).get().build()).execute().use { resp ->
@@ -729,9 +764,14 @@ class RoxyApi(private val prefs: Prefs) {
      * The source re-encoded by the server (H.264 at [height]p, [kbps] video, AAC audio;
      * subtitles, fonts and chapters copied) as a Matroska stream starting at [startSec].
      * Timestamps keep the file's clock, so the stream's first frame is at [startSec].
+     * [fontsApart]: the player has the file's fonts apart (player/Fonts.kt), and the
+     * conversion carries none (`attachments=apart`): with them it began with every font of
+     * the file, 44 MB before the first picture of an anime episode, again at every restart
+     * (six-area audit N1). A server from before that ignores it and sends them as ever.
      */
-    fun transcodeUrl(sourceId: String, height: Int, kbps: Int, startSec: Double, mediaToken: String): String =
-        "$baseUrl/v1/sources/$sourceId/transcode?height=$height&bitrate=$kbps&start=${"%.3f".format(java.util.Locale.ROOT, startSec)}&mt=$mediaToken"
+    fun transcodeUrl(sourceId: String, height: Int, kbps: Int, startSec: Double, mediaToken: String, fontsApart: Boolean = false): String =
+        "$baseUrl/v1/sources/$sourceId/transcode?height=$height&bitrate=$kbps&start=${"%.3f".format(java.util.Locale.ROOT, startSec)}" +
+            (if (fontsApart) "&attachments=apart" else "") + "&mt=$mediaToken"
 
     /** Absolute image URL for an item's image, or null when the server has none (no 404 spam). */
     fun imageUrl(item: Item, type: String, widthPx: Int? = null): String? {

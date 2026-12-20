@@ -710,8 +710,10 @@ class MpvPlayer(
         pendingAid = if (transcoded) null else aid
         pendingPicture = if (transcoded) null else picture
         // [fontsDir]: the file's own fonts in a folder (Fonts.kt): it is opened with them
-        // apart (attachments=apart), and mpv is given them from there.
-        pendingFontsDir = if (transcoded) null else fontsDir
+        // apart (attachments=apart), and mpv is given them from there. A conversion too: one
+        // asked for with them apart carries none (RoxyApi.transcodeUrl), and mpv reads them
+        // from the folder at every restart (a far seek, a step down, a reconnect).
+        pendingFontsDir = fontsDir
         // [apart]: a Matroska file on the server is asked for as the server's view of it for
         // players (attachments=apart): its fonts stepped over, when it has any and they are
         // in [fontsDir], and the tags at its end no longer sent for at every open (Fonts.kt).

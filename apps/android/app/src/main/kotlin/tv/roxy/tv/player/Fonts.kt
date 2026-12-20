@@ -1,12 +1,15 @@
 package tv.roxy.tv.player
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -28,14 +31,25 @@ import java.security.MessageDigest
  * subtitles are drawn the same (checked pixel for pixel on 2026-12-17). A font is fetched
  * once and kept by its content: the episodes of a season share theirs.
  *
- * [list] names a file's fonts, [fetch] one of them (by the file and the font's index).
- * Anything that goes wrong is null from [folderFor]: the file then opens as it always did.
+ * [list] names a file's fonts, [fetch] one of them (by the file and the font's index),
+ * handing its bytes to `into` as they arrive. Anything that goes wrong is null from
+ * [folderFor]: the file then opens as it always did.
+ *
+ * The wait for them goes by the bytes, not by a clock ([stallMs]): it was a flat 20 s, and a
+ * file of 44 MB of fonts on a 15 Mbit/s link took 25 s to fetch, so the player gave up, opened
+ * the file with its fonts inside and read every font a second time in the stream (about 45 s
+ * to the picture where 26 would do; six-area audit N4). A fetch that moves is waited for: the
+ * fonts inside the stream would cost the same bytes before the first picture. Only when no
+ * byte has come for [stallMs] (a server that is stuck) does the wait end, and the fetches
+ * under way end with it (a cancelled call stops its download); a font that came whole is kept.
  */
 class FontStore(
     private val root: File,
     private val list: suspend (sourceId: String) -> List<FontFile>,
-    private val fetch: suspend (sourceId: String, index: Int) -> ByteArray,
+    private val fetch: suspend (sourceId: String, index: Int, into: (ByteArray, Int) -> Unit) -> Unit,
     private val maxBytes: Long = MAX_BYTES,
+    private val stallMs: Long = STALL_MS,
+    private val now: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     private val kept = File(root, "kept")
     private val folders = File(root, "now")
@@ -45,11 +59,18 @@ class FontStore(
     private val lists = object : LinkedHashMap<String, List<FontFile>>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<FontFile>>?) = size > 64
     }
+    /** When a byte of any font (or a list) last came: what a wait for the fonts goes by. */
+    @Volatile private var movedAt = 0L
 
-    /** The fonts of this file in a folder of their own, for its load; null: not to be had. */
+    private fun moved() { movedAt = now() }
+
+    /**
+     * The fonts of this file in a folder of their own, for its load; null: not to be had
+     * (or nothing came for [stallMs]: the fetches under way are stopped).
+     */
     suspend fun folderFor(sourceId: String): File? = withContext(Dispatchers.IO) {
+        val fonts = whileMoving { keep(sourceId) } ?: return@withContext null
         runCatching {
-            val fonts = keep(sourceId)
             lock.withLock {
                 val dir = File(folders, folderName(sourceId))
                 dir.deleteRecursively()
@@ -60,19 +81,39 @@ class FontStore(
                 trim()
                 dir
             }
-        }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; Timber.w(it, "fonts of %s: the file opens with them", sourceId) }.getOrNull()
+        }.onFailure { if (it is CancellationException) throw it; Timber.w(it, "fonts of %s: the file opens with them", sourceId) }.getOrNull()
     }
 
     /** The fonts of a file that may play next, fetched now and kept (nothing else is made). */
     suspend fun fetchAhead(sourceId: String) {
-        withContext(Dispatchers.IO) {
-            runCatching { keep(sourceId) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; Timber.i("fonts of %s not fetched ahead: %s", sourceId, it.message) }
+        withContext(Dispatchers.IO) { whileMoving { keep(sourceId) } }
+    }
+
+    /**
+     * [work] while it moves: stopped (null) when nothing has come for [stallMs]. Anything
+     * else that goes wrong is null too, said in the log; the caller's own end is its own.
+     */
+    private suspend fun <T> whileMoving(work: suspend () -> T): T? = coroutineScope {
+        moved()
+        val job = async { runCatching { work() } }
+        val watch = launch {
+            while (true) {
+                delay(minOf(stallMs, WATCH_MS))
+                if (now() - movedAt >= stallMs) {
+                    Timber.w("fonts: nothing came for %d ms: the fetches stop", stallMs)
+                    job.cancel()
+                    return@launch
+                }
+            }
         }
+        val r = try { job.await() } catch (e: CancellationException) { currentCoroutineContext().ensureActive(); null } finally { watch.cancel() }
+        r?.onFailure { if (it is CancellationException) currentCoroutineContext().ensureActive(); Timber.w(it, "fonts not had apart") }?.getOrNull()
     }
 
     /** Every font of the file in the store (fetched where it is not), checked against its content. */
     private suspend fun keep(sourceId: String): List<FontFile> {
         val fonts = synchronized(lists) { lists[sourceId] } ?: list(sourceId).also { l -> synchronized(lists) { lists[sourceId] = l } }
+        moved()
         for (f in fonts) require(f.sha256.matches(HASH)) { "a font named by something else than its content" }
         val missing = fonts.distinctBy { it.sha256 }.filter { !fileOf(it).isFile }
         if (missing.isNotEmpty()) {
@@ -80,15 +121,17 @@ class FontStore(
             val gate = Semaphore(AT_ONCE)
             coroutineScope { missing.map { f -> async { fetchOnce(sourceId, f, gate) } }.awaitAll() }
         }
-        val now = System.currentTimeMillis()
-        fonts.forEach { fileOf(it).setLastModified(now) }
+        val t = System.currentTimeMillis()
+        fonts.forEach { fileOf(it).setLastModified(t) }
         return fonts
     }
 
     /**
      * One font fetched and kept, once however many ask for it at the same moment (the next
      * episode's fonts fetched ahead while this one's are fetched to play: a font both carry
-     * was fetched twice). One that waited for a fetch that failed fetches it itself.
+     * was fetched twice). One that waited for a fetch that failed fetches it itself. Its bytes
+     * go to a file as they come, checked against its name as they pass: a font is never held
+     * whole in memory (four CJK fonts of 10-20 MB at once were 80 MB of the TV's Java heap).
      */
     private suspend fun fetchOnce(sourceId: String, f: FontFile, gate: Semaphore) {
         val (mine, done) = synchronized(fetching) {
@@ -105,11 +148,22 @@ class FontStore(
         }
         try {
             gate.withPermit {
-                val bytes = fetch(sourceId, f.index)
-                check(bytes.size.toLong() == f.size && sha256(bytes) == f.sha256) { "font ${f.index} is not what its name says" }
                 val part = File(kept, ".${f.sha256}.${java.util.UUID.randomUUID()}.part")
-                part.writeBytes(bytes)
-                check(part.renameTo(fileOf(f))) { "font ${f.index} not kept" }
+                try {
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    var size = 0L
+                    part.outputStream().buffered().use { out ->
+                        fetch(sourceId, f.index) { b, n ->
+                            out.write(b, 0, n); digest.update(b, 0, n); size += n
+                            moved()
+                        }
+                    }
+                    val hash = digest.digest().joinToString("") { "%02x".format(it) }
+                    check(size == f.size && hash == f.sha256) { "font ${f.index} is not what its name says" }
+                    check(part.renameTo(fileOf(f))) { "font ${f.index} not kept" }
+                } finally {
+                    part.delete()
+                }
             }
             done.complete(Unit)
         } catch (t: Throwable) {
@@ -122,11 +176,18 @@ class FontStore(
 
     private fun fileOf(f: FontFile) = File(kept, f.sha256)
 
-    /** A font in a file's folder: a second name of the kept one (a copy where that cannot be). */
+    /**
+     * A font in a file's folder: a symbolic link to the kept one (a copy where that cannot be
+     * made). It was a hard link, which Android refuses every app (its SELinux policy forbids
+     * an app's `link` on files), so every start copied every font, silently: 294-616 ms on the
+     * TV for 44 MB of fonts, a step of the start that grew with the fonts' size (six-area audit
+     * N5). libass opens each font by its path, and follows the link.
+     */
     private fun link(from: File, to: File) {
         try {
-            java.nio.file.Files.createLink(to.toPath(), from.toPath())
+            java.nio.file.Files.createSymbolicLink(to.toPath(), from.toPath())
         } catch (e: Exception) {
+            Timber.w("fonts: no link for %s (%s): copied", to.name, e.javaClass.simpleName)
             from.copyTo(to, overwrite = true)
         }
     }
@@ -137,22 +198,40 @@ class FontStore(
         all.drop(FOLDERS_KEPT - 1).forEach { it.deleteRecursively() }
     }
 
-    /** The kept fonts beyond [maxBytes] go, those used longest ago first. */
+    /**
+     * The kept fonts beyond [maxBytes] go, those used longest ago first; never one a folder
+     * kept still points at (a file playing reads its fonts from there again at a subtitle
+     * change). Under the limit nothing is read but their sizes.
+     */
     private fun trim() {
         val all = kept.listFiles()?.filter { it.isFile && !it.name.startsWith(".") } ?: return
-        var total = all.sumOf { it.length() }
-        for (f in all.sortedBy { it.lastModified() }) {
+        val sizes = all.map { it.length() }
+        var total = sizes.sum()
+        if (total <= maxBytes) return
+        val inUse = folders.listFiles().orEmpty().flatMap { d -> d.listFiles().orEmpty().mapNotNull { linkTarget(it) } }.toSet()
+        val oldestFirst = all.indices.map { Triple(all[it].lastModified(), sizes[it], all[it]) }.sortedBy { it.first }
+        for ((_, size, f) in oldestFirst) {
             if (total <= maxBytes) break
-            total -= f.length()
+            if (f.name in inUse) continue
+            total -= size
             f.delete()
         }
     }
+
+    /** The kept font a folder's entry is a link to (its name), or null. */
+    private fun linkTarget(entry: File): String? = runCatching {
+        val p = entry.toPath()
+        if (java.nio.file.Files.isSymbolicLink(p)) java.nio.file.Files.readSymbolicLink(p).fileName.toString() else null
+    }.getOrNull()
 
     companion object {
         /** About a hundred files' worth of fonts (most hold a megabyte or two). */
         const val MAX_BYTES = 256L * 1024 * 1024
         const val AT_ONCE = 4
         const val FOLDERS_KEPT = 6
+        /** How long the fonts may bring nothing before the wait for them ends (see the class). */
+        const val STALL_MS = 10_000L
+        private const val WATCH_MS = 500L
         private val HASH = Regex("[0-9a-f]{64}")
 
         fun sha256(b: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
@@ -169,11 +248,13 @@ class FontStore(
 }
 
 /**
- * Whether a file opens with its fonts apart: a file on the server (not a download, not a
- * conversion), that is Matroska and carries attachments.
+ * Whether a file opens with its fonts apart: a file on the server (not a download), that is
+ * Matroska and carries attachments; streamed as it is or converted. A conversion asked for
+ * with the fonts apart carries none of them (RoxyApi.transcodeUrl), and every restart of it
+ * (a far seek, a step down, a reconnect) reads them from the folder, not again from the link.
  */
-internal fun fontsApartWanted(container: String?, attachments: Int, local: Boolean, transcoded: Boolean): Boolean {
-    if (local || transcoded || attachments == 0) return false
+internal fun fontsApartWanted(container: String?, attachments: Int, local: Boolean): Boolean {
+    if (local || attachments == 0) return false
     val c = container?.lowercase().orEmpty()
     return "matroska" in c || "webm" in c || c == "mkv"
 }

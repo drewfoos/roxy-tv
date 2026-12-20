@@ -32,7 +32,7 @@ class FontsTest {
     private fun store(max: Long = FontStore.MAX_BYTES) = FontStore(
         tmp.root,
         list = { lists[it] ?: throw IOException("HTTP 404") },
-        fetch = { s, i -> synchronized(fetched) { fetched += s to i }; bytes.getValue(i) },
+        fetch = { s, i, into -> synchronized(fetched) { fetched += s to i }; val b = bytes.getValue(i); into(b, b.size) },
         maxBytes = max,
     )
 
@@ -73,14 +73,16 @@ class FontsTest {
     }
 
     @Test fun keptFontsBeyondTheirRoomGoTheOldestFirst() = runBlocking {
-        val s = store(max = 10)
-        val one = s.folderFor("ep1")!!
-        Thread.sleep(20)
-        s.folderFor("ep2")
-        val kept = tmp.root.resolve("kept").listFiles()!!.filter { !it.name.startsWith(".") }
-        assertTrue("within the room: ${kept.map { it.length() }}", kept.sumOf { it.length() } <= 10 || kept.size == 1)
-        // The folder a file was given keeps its fonts whatever is let go.
-        assertEquals(2, one.listFiles()!!.size)
+        // Ten files of one font each (of their own); room for about three fonts. The fonts of
+        // files whose folders were forgotten go, the oldest first; those of the folders kept
+        // (a file playing reads its own again) stay, whatever the room.
+        val many = (1..10).associate { n -> "f$n" to listOf(FontFile(n, "F$n.ttf", 8, FontStore.sha256("OTTO %03d".format(n).toByteArray()))) }
+        lists = many
+        val s = FontStore(tmp.root, list = { lists.getValue(it) }, fetch = { _, i, into -> val b = "OTTO %03d".format(i).toByteArray(); into(b, b.size) }, maxBytes = 24)
+        for (k in many.keys) { s.folderFor(k); Thread.sleep(15) }
+        val kept = tmp.root.resolve("kept").listFiles()!!.filter { !it.name.startsWith(".") }.map { it.name }.toSet()
+        val newest = (10 - FontStore.FOLDERS_KEPT + 1..10).map { many.getValue("f$it").single().sha256 }.toSet()
+        assertEquals("the fonts of the folders kept, and none older", newest, kept)
     }
 
     @Test fun onlyTheLastFewFoldersAreKept() = runBlocking {
@@ -94,12 +96,11 @@ class FontsTest {
     }
 
     @Test fun whichFilesOpenWithTheirFontsApart() {
-        assertTrue(fontsApartWanted("matroska,webm", 3, local = false, transcoded = false))
-        assertTrue(fontsApartWanted("mkv", 1, local = false, transcoded = false))
-        assertFalse("no attachments", fontsApartWanted("matroska,webm", 0, local = false, transcoded = false))
-        assertFalse("a download", fontsApartWanted("matroska,webm", 3, local = true, transcoded = false))
-        assertFalse("a conversion", fontsApartWanted("matroska,webm", 3, local = false, transcoded = true))
-        assertFalse("an MP4", fontsApartWanted("mov,mp4,m4a,3gp,3g2,mj2", 3, local = false, transcoded = false))
+        assertTrue(fontsApartWanted("matroska,webm", 3, local = false))
+        assertTrue(fontsApartWanted("mkv", 1, local = false))
+        assertFalse("no attachments", fontsApartWanted("matroska,webm", 0, local = false))
+        assertFalse("a download", fontsApartWanted("matroska,webm", 3, local = true))
+        assertFalse("an MP4", fontsApartWanted("mov,mp4,m4a,3gp,3g2,mj2", 3, local = false))
     }
 
     // Kodi audit 2026-12-19 (demux 1): 1,975 of the library's 2,392 Matroska files carry
@@ -129,7 +130,7 @@ class FontsTest {
         assertEquals("the first open, a reconnect and a reload of the item", 3, Regex("""fontsDir = itemFonts, softwareVideo = itemSoftware,\s+apart = itemApart, bytesPerSec = fileBytesPerSec\)""").findAll(session).count())
         assertEquals("every play of the item's own file passes its fonts with the view", Regex("""fontsDir = itemFonts""").findAll(session).count(), Regex("""apart = itemApart""").findAll(session).count())
         assertTrue("a new item starts without it", "        itemApart = false\n" in session.substring(session.indexOf("private fun prepareAndPlay(")).substringBefore("val wantTranscode ="))
-        assertTrue("its fonts are still fetched only when it has any", "fontsApartWanted(src.container, src.attachments.size, local = false, transcoded = false)" in session)
+        assertTrue("its fonts are still fetched only when it has any", "fontsApartWanted(src.container, src.attachments.size, local = false)" in session)
         val mpv = java.io.File("src/main/kotlin/tv/roxy/tv/player/MpvPlayer.kt").readText()
         assertTrue("never for a conversion", "pendingApart = apart && !transcoded" in mpv)
     }
@@ -150,7 +151,7 @@ class FontsTest {
         val s = FontStore(
             tmp.root,
             list = { lists.getValue(it) },
-            fetch = { src, i -> synchronized(fetched) { fetched += src to i }; Thread.sleep(150); bytes.getValue(i) },
+            fetch = { src, i, into -> synchronized(fetched) { fetched += src to i }; Thread.sleep(150); val b = bytes.getValue(i); into(b, b.size) },
         )
         val a = async(kotlinx.coroutines.Dispatchers.IO) { s.folderFor("ep1") }
         val b = async(kotlinx.coroutines.Dispatchers.IO) { s.fetchAhead("ep2") }
@@ -175,5 +176,60 @@ class FontsTest {
         val direct = plays.filter { "transcoded = true" !in it && "transcodeUrl" !in it && "player.play(url, start)" != "player.play(" + it }
         assertTrue("found the session's loads: $plays", direct.size >= 3)
         for (p in direct) assertTrue("a load of the file without its fonts: player.play($p", "fontsDir = itemFonts" in p || p.startsWith("url, start, sid = itemPreload.sid") || p == "url, start)")
+    }
+    // Six-area audit N5: Android forbids apps hard links, so every start copied every font of
+    // the file into its folder (294-616 ms on the TV for 44 MB). The folder holds links.
+    @Test fun aFilesFolderHoldsLinksNotCopies() = runBlocking {
+        val dir = store().folderFor("ep1")!!
+        val kept = tmp.root.resolve("kept")
+        for (f in dir.listFiles()!!) {
+            assertTrue("${f.name} is a link", java.nio.file.Files.isSymbolicLink(f.toPath()))
+            assertEquals(kept.canonicalFile, f.canonicalFile.parentFile)
+        }
+        // libass opens a font by its path: through the link, the font itself.
+        assertArrayEquals(bytes.getValue(1), dir.resolve("000.ttf").readBytes())
+    }
+
+    // Six-area audit N4: the wait for the fonts was a flat 20 s, and 44 MB of fonts on a
+    // 15 Mbit/s link took 25 s: the player gave up and read them all again inside the stream.
+    // A fetch that keeps bringing bytes is waited for, however long it takes in all.
+    @Test(timeout = 20_000) fun aSlowButMovingFetchIsWaitedFor() = runBlocking {
+        val body = ByteArray(40) { 'x'.code.toByte() }
+        lists = mapOf("slow" to listOf(FontFile(1, "Big.ttf", body.size.toLong(), FontStore.sha256(body))))
+        val s = FontStore(tmp.root, list = { lists.getValue(it) }, stallMs = 300, fetch = { _, _, into ->
+            // 40 bytes, one every 50 ms: 2 s in all, more than six times the stall limit.
+            for (k in body.indices) { kotlinx.coroutines.delay(50); into(body, 1) }
+        })
+        val began = System.nanoTime()
+        val dir = s.folderFor("slow")
+        assertNotNull("waited for while it moved", dir)
+        assertTrue("it took its time: ${(System.nanoTime() - began) / 1_000_000} ms", System.nanoTime() - began > 1_500_000_000L)
+    }
+
+    // ...and a fetch that brings nothing for the limit is stopped, not left running beside the
+    // stream: the wait ends (the file then opens with its fonts inside it) and the fetch with it.
+    @Test(timeout = 20_000) fun aFetchThatBringsNothingIsStoppedWithTheWait() = runBlocking {
+        val stopped = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val body = "OTTO one".toByteArray()
+        lists = mapOf("stuck" to listOf(FontFile(1, "One.ttf", body.size.toLong(), FontStore.sha256(body)), font(2)))
+        val s = FontStore(tmp.root, list = { lists.getValue(it) }, stallMs = 300, fetch = { _, i, into ->
+            if (i == 2) { val b = bytes.getValue(2); into(b, b.size) }
+            else try { kotlinx.coroutines.awaitCancellation() } finally { stopped.complete(Unit) }
+        })
+        val began = System.nanoTime()
+        assertNull("given up", s.folderFor("stuck"))
+        assertTrue("within about the limit: ${(System.nanoTime() - began) / 1_000_000} ms", System.nanoTime() - began < 3_000_000_000L)
+        assertTrue("the stuck fetch was stopped", kotlinx.coroutines.withTimeoutOrNull(2_000) { stopped.await() } != null)
+        // A font that came whole is kept: the next start has it.
+        assertTrue(tmp.root.resolve("kept/${font(2).sha256}").isFile)
+    }
+
+    // A font is written to its file as it comes, checked as it passes, never held whole: one
+    // that is not what its name says is not kept, and leaves nothing behind.
+    @Test fun aFontIsCheckedAsItComesAndNothingIsLeftOfABadOne() = runBlocking {
+        lists = mapOf("bad" to listOf(FontFile(1, "One.ttf", 8, FontStore.sha256("OTTO one".toByteArray()))))
+        val s = FontStore(tmp.root, list = { lists.getValue(it) }, fetch = { _, _, into -> val b = "OTTO 0ne".toByteArray(); into(b, 4); into(b.copyOfRange(4, 8), 4) })
+        assertNull(s.folderFor("bad"))
+        assertEquals("no part file left", emptyList<String>(), tmp.root.resolve("kept").listFiles().orEmpty().map { it.name })
     }
 }

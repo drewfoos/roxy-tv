@@ -13,7 +13,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -924,9 +923,10 @@ class PlayerSession(
                 val streams = src?.streams
                 // The file's fonts apart (Fonts.kt): fetched (once, by their content) while the
                 // rest is worked out, and handed to the player as a folder; the file then skips
-                // them. Anything that goes wrong opens it as before, its fonts inside it.
-                val fonts = if (src != null && fontsApartWanted(src.container, src.attachments.size, local = false, transcoded = false))
-                    async { withTimeoutOrNull(FONTS_WAIT_MS) { app.fonts.folderFor(sourceId)?.path } } else null
+                // them. Waited for while they come (FontStore.STALL_MS: not a flat time);
+                // anything that goes wrong opens it as before, its fonts inside it.
+                val fonts = if (src != null && fontsApartWanted(src.container, src.attachments.size, local = false))
+                    async { app.fonts.folderFor(sourceId)?.path } else null
                 if (streams != null) {
                     val subs = subtitleInfos(streams)
                     subs.forEach { Timber.i("server sub mpvId=%d idx=%d tag=%s detected=%s title=%s", it.mpvId, it.index, it.language, it.detectedLanguage, it.title) }
@@ -955,7 +955,8 @@ class PlayerSession(
                 // Without a token the file itself plays: it is not a transcode (its track
                 // numbers are the file's own, see savedAudioStart / subtitleStart).
                 transcoding = use && mt != null
-                itemFonts = if (transcoding) { fonts?.cancel(); null } else fonts?.await()
+                // A conversion too: asked for with them apart, it carries none (N1).
+                itemFonts = fonts?.await()
                 if (itemFonts != null) timeline?.mark("fonts")
                 // The server's view of a Matroska file for players, with or without fonts in it (see playerViewWanted).
                 itemApart = src != null && playerViewWanted(src.container, src.attachments.size, fontsHad = itemFonts != null, local = false, transcoded = transcoding)
@@ -968,7 +969,7 @@ class PlayerSession(
                 // The original file's numbering; a transcode is opened on mpv's own choice.
                 itemPreload = preloadTracks(streams.orEmpty())
                 itemPicture = knownPicture(streams)
-                player.play(if (use && mt != null) app.api.transcodeUrl(sourceId, quality.height, quality.kbps, start.toDouble(), mt) else url, start, transcoded = use && mt != null,
+                player.play(if (use && mt != null) app.api.transcodeUrl(sourceId, quality.height, quality.kbps, start.toDouble(), mt, fontsApart = itemFonts != null) else url, start, transcoded = use && mt != null,
                     sid = itemPreload.sid, aid = itemPreload.aid, sidByPolicy = itemPreload.byPolicy, picture = itemPicture,
                     // A transcode's sound is what the server made of it: looked at once it is open.
                     audio = if (use && mt != null) null else Sound.expected(streams.orEmpty(), itemPreload.aid, params.audioLangs),
@@ -1043,7 +1044,7 @@ class PlayerSession(
                 // Its fonts fetched while this one plays: it then opens at once (Fonts.kt).
                 n?.takeIf { !it.local }?.let { req ->
                     val s = req.item.mediaSources.firstOrNull { it.id == req.sourceId }
-                    if (s != null && fontsApartWanted(s.container, s.attachments.size, local = false, transcoded = false)) app.scope.launch { app.fonts.fetchAhead(req.sourceId) }
+                    if (s != null && fontsApartWanted(s.container, s.attachments.size, local = false)) app.scope.launch { app.fonts.fetchAhead(req.sourceId) }
                 }
                 Timber.i("next episode: %s", n?.item?.displayLabel ?: "none"); refreshUi()
             }.onFailure {
@@ -1665,13 +1666,16 @@ class PlayerSession(
         reloadTarget = at
         life.reloadStarted() // the replaced stream's end is not the end of the episode
         val cached = app.api.cachedMediaToken(sid)
+        // The item's fonts, when it was opened with them apart: the conversion carries none and
+        // mpv reads them from their folder (N1), at this restart as at the first open.
+        val fonts = itemFonts
         if (cached != null) {
-            player.play(app.api.transcodeUrl(sid, quality.height, quality.kbps, at, cached), 0, transcoded = true)
+            player.play(app.api.transcodeUrl(sid, quality.height, quality.kbps, at, cached, fontsApart = fonts != null), 0, transcoded = true, fontsDir = fonts)
         } else {
             // A download playing offline-first has no media token yet: fetch one, then switch.
             scope.launch {
                 runCatching { app.api.mediaToken(sid) }
-                    .onSuccess { player.play(app.api.transcodeUrl(sid, quality.height, quality.kbps, at, it), 0, transcoded = true) }
+                    .onSuccess { player.play(app.api.transcodeUrl(sid, quality.height, quality.kbps, at, it, fontsApart = fonts != null), 0, transcoded = true, fontsDir = fonts) }
                     .onFailure {
                         Timber.w(it, "media token")
                         if (destroyed) return@onFailure
@@ -2123,5 +2127,3 @@ internal fun preloadAid(savedIndex: Int?, pick: TrackPick?, streams: List<tv.rox
  */
 internal fun controlsAtStart(fullscreen: Boolean?): Boolean = fullscreen == null
 
-/** How long a file waits for its fonts apart before it opens with them inside it, as before. */
-internal const val FONTS_WAIT_MS = 20_000L

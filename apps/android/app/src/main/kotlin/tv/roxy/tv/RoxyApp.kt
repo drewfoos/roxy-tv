@@ -63,7 +63,7 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
 
     /** Fonts of the files the player opens with their fonts apart, kept by their content (player/Fonts.kt). */
     val fonts by lazy {
-        tv.roxy.tv.player.FontStore(java.io.File(cacheDir, "fonts"), list = { api.fonts(it) }, fetch = { s, i -> api.bytes(api.attachmentUrl(s, i)) })
+        tv.roxy.tv.player.FontStore(java.io.File(cacheDir, "fonts"), list = { api.fonts(it) }, fetch = { s, i, into -> api.download(api.attachmentUrl(s, i), into) })
     }
 
     /** "Play on": this device as a player others drive, and as a remote for them. */
