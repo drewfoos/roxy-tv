@@ -74,6 +74,13 @@ func handlerFor(sub fs.FS) http.Handler {
 			return
 		}
 		if !haveIndex {
+			// A server built without the web answers another server's client as one with it
+			// does (below): a program asking a path that is not "/" is not a page load. (CI's
+			// Go jobs build without the web; the rule held only where the web was built.)
+			if p != "/" && !asksForPage(r.Header.Get("Accept")) {
+				notRoxy(w)
+				return
+			}
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			http.Error(w, "Roxy Server is running. Roxy Web is not built into this binary: run `npm run build` in apps/web, then rebuild the server.", http.StatusNotFound)
 			return

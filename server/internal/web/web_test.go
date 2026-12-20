@@ -222,7 +222,25 @@ func pageLoad(p string) *http.Request {
 // which only the arr's log said; a Jellyfin app, Lidarr's or a Subsonic app's /rest/ping
 // and Plex tools were told the same. Now: 404, as JSON, saying what Roxy is not.
 func TestAnotherServersAPIIsNotFound(t *testing.T) {
-	h := handlerFor(testBuild())
+	// With the web built in, and without it (CI's Go jobs build no web: the rule held only
+	// where it was built, and a server without it answered these with its plain-text note).
+	for _, build := range []struct {
+		name string
+		fs   fs.FS
+	}{{"with the web", testBuild()}, {"without the web", fstest.MapFS{}}} {
+		t.Run(build.name, func(t *testing.T) { anotherServersAPIIsNotFound(t, handlerFor(build.fs)) })
+	}
+	// A browser's page load on a server without the web still reads the note.
+	r := httptest.NewRequest("GET", "/series/abc", nil)
+	r.Header.Set("Accept", "text/html,application/xhtml+xml")
+	rec := httptest.NewRecorder()
+	handlerFor(fstest.MapFS{}).ServeHTTP(rec, r)
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "Roxy Web is not built") {
+		t.Errorf("a page load without the web: %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+func anotherServersAPIIsNotFound(t *testing.T, h http.Handler) {
 	cases := []struct {
 		name, method, path string
 		hdr                map[string]string
