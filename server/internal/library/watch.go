@@ -32,12 +32,18 @@ var watchMaxDelay = 5 * time.Minute
 // and mounted again, a folder deleted and made again) is watched afresh.
 var watchRefresh = time.Minute
 
-// watchRelevant are the files whose arrival, change or removal a scan cares about.
+// watchRelevant are the files whose arrival, change or removal a scan cares about: the
+// media, its subtitles, the .nfo files and pictures beside it (read by the metadata pass of
+// the scan's sweep: a poster replaced beside the media waited for the 12-hourly scan, as
+// .nfo files did before they were here), and the ignore rules.
 func watchRelevant(name string) bool {
 	ext := strings.ToLower(filepath.Ext(name))
-	return videoExts[ext] || subtitleExts[ext] || ext == ".nfo" || ext == ".ignore" || ext == ".roxyignore" ||
+	return videoExts[ext] || subtitleExts[ext] || ext == ".nfo" || artExts[ext] || ext == ".ignore" || ext == ".roxyignore" ||
 		strings.EqualFold(filepath.Base(name), ".ignore") || strings.EqualFold(filepath.Base(name), ".roxyignore")
 }
+
+// artExts are the pictures read beside the media (metadata's local artwork).
+var artExts = map[string]bool{".jpg": true, ".jpeg": true, ".png": true, ".webp": true, ".tbn": true}
 
 // isIgnoreFile reports whether name is an .ignore or .roxyignore file.
 func isIgnoreFile(name string) bool {

@@ -239,3 +239,38 @@ func TestWatchSaysWhatItCannotWatch(t *testing.T) {
 	waitUntil("the folders watched after all", func() bool { return l.UnwatchedFolders() == 0 })
 	waitUntil("the all-clear", func() bool { return strings.Contains(logs.String(), "every library folder is watched") })
 }
+
+// A picture written beside the media (a poster chosen in another server that saves artwork
+// into the media folders, one dropped in by a tool) wakes the watcher as an .nfo does, so
+// the scan's sweep shows it soon (interop audit 2026-12-20, META-8). Only the 12-hourly scan
+// saw it. A file of no kind the scan reads still wakes nothing.
+func TestWatchWakesForPicturesBesideTheMedia(t *testing.T) {
+	oldQ, oldR := watchQuiet, watchRefresh
+	watchQuiet, watchRefresh = 100*time.Millisecond, time.Hour
+	t.Cleanup(func() { watchQuiet, watchRefresh = oldQ, oldR })
+	l, _, _, root, _ := moveFixture(t, model.KindMovies)
+	film := filepath.Join(root, "Old (2000)")
+	writeSized(t, filepath.Join(film, "Old (2000).mkv"), 50)
+	var scans atomic.Int32
+	l.scanOne = func(context.Context, model.Library, bool) error { scans.Add(1); return nil }
+	runWatch(t, l)
+	time.Sleep(300 * time.Millisecond) // watches in place
+
+	writeSized(t, filepath.Join(film, "notes.txt"), 10)
+	time.Sleep(600 * time.Millisecond)
+	if n := scans.Load(); n != 0 {
+		t.Fatalf("a text file asked for %d scans", n)
+	}
+	for _, name := range []string{"poster.jpg", "Old (2000)-fanart.PNG", "clearlogo.webp", "Old (2000).tbn"} {
+		before := scans.Load()
+		writeSized(t, filepath.Join(film, name), 10)
+		deadline := time.Now().Add(5 * time.Second)
+		for scans.Load() == before && time.Now().Before(deadline) {
+			time.Sleep(20 * time.Millisecond)
+		}
+		if scans.Load() == before {
+			t.Fatalf("%s written beside the film asked for no scan", name)
+		}
+		time.Sleep(200 * time.Millisecond) // that scan's changes settled
+	}
+}
