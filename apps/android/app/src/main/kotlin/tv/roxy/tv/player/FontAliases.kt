@@ -20,6 +20,12 @@ package tv.roxy.tv.player
  * A face named with its family ("Arial Bold", which Windows finds by its full name) is
  * pointed at that face of the stand-in, by its full name.
  *
+ * The families the app has fonts of its own for are in the table as themselves (Roboto, the
+ * device's, with its Thin, Light, Medium and Black each a family as Android finds them by full
+ * name; the bundled Lato, Cabin, Open Sans and Open Sans SemiBold): they make no alias, the app
+ * finds them by their own names, and the server gives the web the same fonts (Debian's Roboto,
+ * whose widths are Android's within 0.1% per cell; the app's own files of the others).
+ *
  * Then look-alikes for families no font has the widths of: the app's own (the web, with
  * only the server's fonts, draws these in Liberation Sans).
  */
@@ -44,6 +50,16 @@ internal object FontAliases {
         ),
         // Wine's Tahoma (bundled: tahoma.ttf, tahomabd.ttf) is called Tahoma itself: found by its name.
         StandIn("Tahoma", listOf("Tahoma"), mapOf("Bold" to "Tahoma Bold")),
+        // The app's own, found by their own names (the device's Roboto; the bundled others).
+        StandIn("Roboto", listOf("Roboto"), emptyMap()),
+        StandIn("Roboto Thin", listOf("Roboto Thin"), emptyMap()),
+        StandIn("Roboto Light", listOf("Roboto Light"), emptyMap()),
+        StandIn("Roboto Medium", listOf("Roboto Medium"), emptyMap()),
+        StandIn("Roboto Black", listOf("Roboto Black"), emptyMap()),
+        StandIn("Lato", listOf("Lato"), emptyMap()),
+        StandIn("Cabin", listOf("Cabin"), emptyMap()),
+        StandIn("Open Sans", listOf("Open Sans"), emptyMap()),
+        StandIn("Open Sans SemiBold", listOf("Open Sans SemiBold"), emptyMap()),
     )
 
     /** Look-alikes, for families no font has the widths of. */

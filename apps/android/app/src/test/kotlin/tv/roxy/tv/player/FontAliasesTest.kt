@@ -44,6 +44,15 @@ class FontAliasesTest {
         assertEquals(null, aliases["Tahoma Bold"]) // Wine's bold face has that full name itself
     }
 
+    // Roboto, Lato, Cabin and Open Sans are drawn in the app's own fonts (Roboto the device's),
+    // and the web is given the same: no alias may send them elsewhere here.
+    @Test fun theFamiliesTheAppHasAreFoundByTheirOwnNames() {
+        for (family in listOf("Lato", "Cabin", "Open Sans", "Open Sans SemiBold", "Roboto Thin", "Roboto Light", "Roboto Medium", "Roboto Black")) {
+            assertEquals(family, null, aliases[family])
+        }
+        assertEquals("Roboto", aliases["Roboto"]?.first())
+    }
+
     @Test fun everyOtherFamilyFallsToTheGenericStandInFirst() {
         assertEquals(FontAliases.GENERIC, aliases["sans-serif"]?.first())
         assertTrue(aliases["sans-serif"]!!.containsAll(listOf("Open Sans", "Noto Sans CJK JP", "Symbola")))
