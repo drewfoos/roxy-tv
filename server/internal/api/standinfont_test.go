@@ -95,21 +95,28 @@ func TestSubtitleStandIns(t *testing.T) {
 	}
 }
 
-// Every face of the table is where the image puts it: a package it installs, or a file it
-// fetches itself. A stand-in the image lacks is left out of the list, and the web draws in
-// its one font again, without a word.
-func TestTheImageInstallsTheStandIns(t *testing.T) {
-	dockerfile, err := os.ReadFile("../../../deploy/Dockerfile")
+// repoFile reads a file of the repository outside server/. Where only the server's folder
+// is here (the ffmpeg tests' container mounts no more) the test is skipped: the whole
+// checkout, CI's and the deploy's own go test, reads the file.
+func repoFile(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", "..", filepath.FromSlash(name)))
 	if os.IsNotExist(err) {
-		// Only the server's folder is here (the ffmpeg tests' container mounts no more):
-		// the whole checkout, CI's and the deploy's own go test, reads the file.
 		if _, serr := os.Stat("../../../apps"); os.IsNotExist(serr) {
-			t.Skip("the repository's deploy/ is not here, only server/")
+			t.Skip("the repository's " + name + " is not here, only server/")
 		}
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
+	return b
+}
+
+// Every face of the table is where the image puts it: a package it installs, or a file it
+// fetches itself. A stand-in the image lacks is left out of the list, and the web draws in
+// its one font again, without a word.
+func TestTheImageInstallsTheStandIns(t *testing.T) {
+	dockerfile := repoFile(t, "deploy/Dockerfile")
 	owner := map[string]string{
 		"/usr/share/fonts/truetype/liberation2/":     "fonts-liberation2",
 		"/usr/share/fonts/truetype/crosextra/":       "fonts-crosextra-carlito",
@@ -237,14 +244,8 @@ func fetchedFonts(t *testing.T, dockerfile string) map[string][2]string {
 // begins (apps/android/FONTS.md). Debian's Lato, Cabin and Open Sans are other versions,
 // drawn 6-21% wider: a line would not be the width it is in the app.
 func TestTheImageFetchesTheAppsOwnFonts(t *testing.T) {
-	dockerfile, err := os.ReadFile("../../../deploy/Dockerfile")
-	if err != nil {
-		t.Fatal(err)
-	}
-	list, err := os.ReadFile("../../../apps/android/FONTS.md")
-	if err != nil {
-		t.Fatal(err)
-	}
+	dockerfile := repoFile(t, "deploy/Dockerfile")
+	list := repoFile(t, "apps/android/FONTS.md")
 	fetched := fetchedFonts(t, string(dockerfile))
 	commit := regexp.MustCompile(`^https://raw\.githubusercontent\.com/[^/]+/[^/]+/[0-9a-f]{40}/`)
 	fonts := 0
