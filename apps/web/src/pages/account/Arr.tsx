@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
-import type { ArrConfig, ArrSettings, ArrTest } from '../../api/admin'
+import { SAVED_KEY, type ArrConfig, type ArrSettings, type ArrTest } from '../../api/admin'
 import { useAsync } from '../../hooks/useAsync'
 import { ActionButton, Field, Notice, PanelHead, SecretInput, Select, TextInput, ToggleRow, errorText, formatBytes } from '../../components/Form'
 import { Spinner } from '../../components/Skeleton'
 
 type Kind = 'sonarr' | 'radarr'
 /** What the server sends in place of a saved API key, and takes back as "keep the saved one". */
-export const SAVED_KEY = '••••••••'
+export { SAVED_KEY }
 const EMPTY: ArrConfig = { url: '', apiKey: '', rootFolder: '', qualityProfileId: null, animeRootFolder: '', animeQualityProfileId: null, tags: [], animeTags: [], seasonFolders: true, minimumAvailability: 'released', searchOnAdd: true, externalUrl: '' }
 
 const AVAILABILITY = [

@@ -3,6 +3,9 @@ import type { Item } from './types'
 
 // Types for the account and server-settings pages (what the phone's settings screens read).
 
+/** What the server sends in place of a saved API key, and takes back as "keep the saved one" (its `maskedKey`). */
+export const SAVED_KEY = '••••••••'
+
 export interface AccountUser {
   id: string
   name: string

@@ -66,6 +66,7 @@ export function PhoneAccountIndex() {
           <Row to="/account/users" icon={<IconPerson size={22} />} label="Users" value="Accounts for other people: admin, requester or basic" />
           <Row to="/account/library" icon={<IconSettings size={22} />} label="Library" value="Scan, refresh metadata, fix matches and custom shows" />
           <Row to="/account/arr" icon={<IconSettings size={22} />} label="Sonarr & Radarr" value="Where Discover requests go" />
+          <Row to="/account/music-source" icon={<IconSettings size={22} />} label="Music source" value="Where music Discover gets its suggestions and songs" />
           <Row to="/account/transcoding" icon={<IconSettings size={22} />} label="Transcoding" value="Which GPU converts video for lower qualities" />
           <Row to="/account/database" icon={<IconSettings size={22} />} label="Database" value="Its size, the waits for it and what costs the most" />
           <Row to="/account/keys" icon={<IconSettings size={22} />} label="TMDB, fanart.tv & Trakt" value="Titles, posters, logos and backgrounds" />

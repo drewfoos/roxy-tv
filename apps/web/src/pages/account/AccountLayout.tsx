@@ -22,6 +22,7 @@ import { NowPlayingPage } from './NowPlaying'
 import { KeysPage } from './Keys'
 import { WebhooksPage } from './Webhooks'
 import { ImportHistoryPage } from './ImportHistory'
+import { MusicSourcePage } from './MusicSource'
 
 interface NavItem {
   to: string
@@ -45,6 +46,7 @@ const SERVER: NavItem[] = [
   { to: 'users', label: 'Users' },
   { to: 'library', label: 'Library' },
   { to: 'arr', label: 'Sonarr & Radarr' },
+  { to: 'music-source', label: 'Music source' },
   { to: 'transcoding', label: 'Transcoding' },
   { to: 'database', label: 'Database' },
   { to: 'keys', label: 'TMDB, fanart.tv & Trakt' },
@@ -125,6 +127,7 @@ export function AccountSection() {
                   <Route path="users" element={<UsersPage />} />
                   <Route path="library" element={<LibraryPage />} />
                   <Route path="arr" element={<ArrPage />} />
+                  <Route path="music-source" element={<MusicSourcePage />} />
                   <Route path="transcoding" element={<TranscodingPage />} />
                   <Route path="database" element={<DatabasePage />} />
                   <Route path="keys" element={<KeysPage />} />
