@@ -225,19 +225,20 @@ func TestTheMusicSourceIsSetByTheAdmin(t *testing.T) {
 		}
 	}
 
-	// Saved: the key is masked from then on, and the apps hear of Discover once the
-	// source has answered.
+	// Saved: the key is masked from then on. The source is asked what it is before the
+	// save is answered, so the answer says that it does, and the apps hear of Discover
+	// from that moment (the page that saved it asks who it is right after).
 	rec = w.do("PUT", "/v1/settings/music-source", w.adminTok, map[string]string{"url": src.URL + "/", "apiKey": src.Key})
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); rec.Code != 200 || err != nil || got.URL != src.URL || got.APIKey != maskedKey || !got.Configured {
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); rec.Code != 200 || err != nil || got.URL != src.URL || got.APIKey != maskedKey || !got.Configured || !got.On {
 		t.Fatalf("saved: %d %s", rec.Code, rec.Body.String())
 	}
 	if strings.Contains(rec.Body.String(), src.Key) {
 		t.Fatal("the key is said back")
 	}
-	w.eventually("the apps are told Discover is on", func() bool {
-		w.get("/v1/auth/me", w.aliceTok, 200, &who)
-		return who.MusicDiscover
-	})
+	w.get("/v1/auth/me", w.aliceTok, 200, &who)
+	if !who.MusicDiscover {
+		t.Fatal("the apps are not told Discover is on right after the save that the source answered")
+	}
 	w.get("/v1/settings/music-source", w.adminTok, 200, &got)
 	if !got.On || got.APIKey != maskedKey {
 		t.Fatalf("once it answered: %+v", got)
@@ -281,6 +282,17 @@ func TestTheMusicSourceIsSetByTheAdmin(t *testing.T) {
 		if rec := w.do("PUT", "/v1/settings/music-source", w.adminTok, body); rec.Code != 400 {
 			t.Errorf("a save with %s = %d, want 400", name, rec.Code)
 		}
+	}
+
+	// An address nothing answers at is saved all the same (the source may be down for a
+	// moment), says so, and shows nothing of Discover until it answers.
+	rec = w.do("PUT", "/v1/settings/music-source", w.adminTok, map[string]string{"url": "http://127.0.0.1:1", "apiKey": "k"})
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); rec.Code != 200 || err != nil || !got.Configured || got.On {
+		t.Fatalf("saved with nothing answering: %d %s", rec.Code, rec.Body.String())
+	}
+	w.get("/v1/auth/me", w.aliceTok, 200, &who)
+	if who.MusicDiscover {
+		t.Fatal("the apps are told of Discover with a source that never answered")
 	}
 
 	// An empty address takes the source away: nothing of Discover is shown any more.

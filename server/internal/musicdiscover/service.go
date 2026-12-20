@@ -38,6 +38,9 @@ const (
 	searchLife = 10 * time.Minute
 	// probeEvery: how often a source that has not answered yet is asked what it is.
 	probeEvery = time.Minute
+	// saveWait: how long a save of the source's settings waits for the source to say
+	// what it is, so that the answer to the save can say whether it does.
+	saveWait = 4 * time.Second
 )
 
 // Service is music Discover for one server.
@@ -131,6 +134,9 @@ func (s *Service) Settings() musicsource.Config {
 // Save keeps the source's address and key and begins with it: what the source before it
 // said is forgotten, and when the address is another, so is what it said of the
 // history's songs, and what it was fetching ends (a ref and a fetch are one source's).
+// The new source is asked what it is at once, for a few seconds at most: whoever saved
+// it is told whether it answers (On), and the apps show Discover from then. One that
+// does not answer in that time is asked again behind, every minute.
 func (s *Service) Save(ctx context.Context, cfg musicsource.Config) error {
 	cfg.URL = strings.TrimRight(strings.TrimSpace(cfg.URL), "/")
 	cfg.APIKey = strings.TrimSpace(cfg.APIKey)
@@ -146,7 +152,16 @@ func (s *Service) Save(ctx context.Context, cfg musicsource.Config) error {
 	s.mu.Lock()
 	s.saved, s.client = cfg, musicsource.New(cfg)
 	s.forgetLocked()
+	c, gen := s.client, s.gen
 	s.mu.Unlock()
+	if c != nil {
+		first, cancel := context.WithTimeout(ctx, saveWait)
+		answered := s.probe(first, c, gen)
+		cancel()
+		if answered {
+			return nil
+		}
+	}
 	s.probeSoon()
 	return nil
 }

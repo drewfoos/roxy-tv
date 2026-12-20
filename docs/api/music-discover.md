@@ -180,6 +180,10 @@ answer.
 - A failed test is `502` with `source_key` (it answers, and refuses the key),
   `source_later`, `not_a_source` (something answers, but not as a source does) or
   `source_away` (nothing answers).
+- A save asks the new source what it is before it answers (four seconds at most): `on`
+  in the answer says whether it does, and `/v1/auth/me` says `musicDiscover` from that
+  moment. A source that did not answer is saved all the same, and asked again every
+  minute.
 - Saving another address forgets what the old source said, and ends the gets that were
   under way as `failed` / `source_changed`: a ref and a fetch are one source's.
 - `ROXY_MUSIC_SOURCE_URL` and `ROXY_MUSIC_SOURCE_KEY` in the environment are used while
