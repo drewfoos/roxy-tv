@@ -449,7 +449,10 @@ export function CardMenu({ item, played, onPlayedChange, onOpenChange, onRemoveF
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
-  const target = isEpisode(item) ? (item.seriesId ?? item.id) : item.id
+  // The Watchlist holds shows and films, and the server takes nothing else on it: an
+  // episode's entry saves its show, and a card that has no title to save (an episode
+  // without its show, anything else) does not offer it.
+  const target = isEpisode(item) ? (item.seriesId ?? null) : isSeries(item) || isMovie(item) ? item.id : null
   // A title's own Watchlist flag follows fresh data. An episode's menu saves its show,
   // whose flag the card doesn't carry: look it up each time the menu opens (it used to
   // stay unknown, so the menu always said "Add" and could never remove the show).
@@ -457,12 +460,13 @@ export function CardMenu({ item, played, onPlayedChange, onOpenChange, onRemoveF
     if (!isEpisode(item)) setSaved(item.userData?.isFavorite ?? false)
   }, [item.id, item.userData?.isFavorite]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!open || !isEpisode(item)) return
+    if (!open || !isEpisode(item) || !target) return
     let live = true
     api.item(target).then((s) => { if (live) setSaved(s.userData?.isFavorite ?? false) }).catch(() => {})
     return () => { live = false }
   }, [open, target]) // eslint-disable-line react-hooks/exhaustive-deps
   const toggleSave = async () => {
+    if (!target) return
     const want = !(saved ?? false)
     setSaved(want)
     try {
@@ -492,9 +496,11 @@ export function CardMenu({ item, played, onPlayedChange, onOpenChange, onRemoveF
           <Link to={itemPath(item)} className="menu__item">
             <IconPlay size={20} /> Watch now
           </Link>
-          <button onClick={toggleSave}>
-            {saved ? <IconBookmark size={20} /> : <IconBookmarkOutline size={20} />} {saved ? 'Remove from Watchlist' : 'Add to Watchlist'}
-          </button>
+          {target && (
+            <button onClick={toggleSave}>
+              {saved ? <IconBookmark size={20} /> : <IconBookmarkOutline size={20} />} {saved ? 'Remove from Watchlist' : 'Add to Watchlist'}
+            </button>
+          )}
           {(isEpisode(item) || isMovie(item)) && (
             <button onClick={toggleWatched}>
               <IconCheckCircle size={20} /> {watched ? 'Mark as unwatched' : 'Mark as watched'}

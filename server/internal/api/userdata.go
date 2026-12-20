@@ -372,13 +372,34 @@ func (s *Server) removeFromContinue(w http.ResponseWriter, r *http.Request) {
 }
 
 // POST|DELETE /v1/me/favorite/{itemId}
+// favorite puts a show or a film on the profile's Watchlist (POST) or takes it off
+// (DELETE). The Watchlist is titles: every client lists `type=series,movie&favorites=1`,
+// and an episode's menu saves its show. A favourite set on an episode, a season or an
+// extra (another server's history brought in, a script) was taken and kept where no
+// client shows it or can clear it; such a POST is refused now (400 not_a_title). A DELETE
+// is taken for any item, so one set before can be cleared.
 func (s *Server) favorite(w http.ResponseWriter, r *http.Request) {
-	s.setFlag(w, r, func(ctx context.Context, userID string, it *model.Item, on bool) error {
+	s.setFlagOf(w, r, onTheWatchlist, func(ctx context.Context, userID string, it *model.Item, on bool) error {
 		return s.store.SetFavorite(ctx, userID, it.GUID, on)
 	})
 }
 
+// onTheWatchlist: a POST of a favourite is for a show or a film (a DELETE for anything).
+func onTheWatchlist(w http.ResponseWriter, r *http.Request, it *model.Item) bool {
+	if r.Method != http.MethodPost || it.Type == model.TypeSeries || it.Type == model.TypeMovie {
+		return true
+	}
+	writeErrorCode(w, 400, "not_a_title", "Only a show or a film can be on the Watchlist.")
+	return false
+}
+
 func (s *Server) setFlag(w http.ResponseWriter, r *http.Request, set func(ctx context.Context, userID string, it *model.Item, on bool) error) {
+	s.setFlagOf(w, r, nil, set)
+}
+
+// setFlagOf is setFlag with may, which looks at the item first and answers the refusal
+// itself (false) when the flag is not for that item.
+func (s *Server) setFlagOf(w http.ResponseWriter, r *http.Request, may func(http.ResponseWriter, *http.Request, *model.Item) bool, set func(ctx context.Context, userID string, it *model.Item, on bool) error) {
 	p := userFrom(w, r)
 	if p == nil {
 		return
@@ -390,6 +411,9 @@ func (s *Server) setFlag(w http.ResponseWriter, r *http.Request, set func(ctx co
 	}
 	if it == nil {
 		writeError(w, 404, "item not found")
+		return
+	}
+	if may != nil && !may(w, r, it) {
 		return
 	}
 	if err := set(r.Context(), p.ScopeID, it, r.Method == http.MethodPost); err != nil {
