@@ -95,6 +95,16 @@ CREATE TABLE "item_images" (
     PRIMARY KEY (item_id, type)
 );
 
+-- item_people
+CREATE TABLE item_people (
+    item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    kind    TEXT NOT NULL CHECK (kind IN ('actor', 'director', 'writer')),
+    sort    INTEGER NOT NULL,
+    name    TEXT NOT NULL,
+    role    TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (item_id, kind, sort)
+);
+
 -- item_provider_ids
 CREATE TABLE item_provider_ids (
     item_id  TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,

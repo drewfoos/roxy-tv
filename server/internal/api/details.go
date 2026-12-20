@@ -45,6 +45,9 @@ type tmdbExtras struct {
 	Homepage      string       `json:"homepage,omitempty"`
 	Tagline       string       `json:"tagline,omitempty"`
 
+	// A film's directors and writers (TMDB's crew). Sent as the answer's own (crewOf).
+	directors, writers []string
+
 	// The whole credits list by folded actor name and by folded character name, for
 	// matching another site's cast to TMDB people (voicecast.go). Not sent.
 	byName, byRole map[string]int
@@ -61,6 +64,47 @@ type detailsResponse struct {
 	// (voicecast.go). CastLanguage is the one to show first.
 	Casts        []castGroup `json:"casts,omitempty"`
 	CastLanguage string      `json:"castLanguage,omitempty"`
+	// Cast: the people the title's .nfo names, when TMDB gives it no cast (a title no
+	// provider knows: a home video, a fan edit). A client shows tmdb.cast, else this: one
+	// cast either way.
+	Cast []castMember `json:"cast,omitempty"`
+	// Directors and Writers: the ones the title's .nfo names, else TMDB's (a film's).
+	Directors []string `json:"directors,omitempty"`
+	Writers   []string `json:"writers,omitempty"`
+}
+
+// localPeople lays the people a title's .nfo names over resp: its actors as the cast
+// where TMDB gives none, its directors and writers over TMDB's (the .nfo wins, as its
+// other fields do).
+func localPeople(resp *detailsResponse, people []store.ItemPerson) {
+	var cast []castMember
+	var directors, writers []string
+	for _, p := range people {
+		switch p.Kind {
+		case "actor":
+			cast = append(cast, castMember{Name: p.Name, Character: p.Role})
+		case "director":
+			directors = append(directors, p.Name)
+		case "writer":
+			writers = append(writers, p.Name)
+		}
+	}
+	if resp.TMDB == nil || len(resp.TMDB.Cast) == 0 {
+		resp.Cast = cast
+	}
+	if len(directors) > 0 {
+		resp.Directors = directors
+	}
+	if len(writers) > 0 {
+		resp.Writers = writers
+	}
+}
+
+// crewOf is TMDB's crew of a title, as the answer's own.
+func crewOf(resp *detailsResponse) {
+	if resp.TMDB != nil {
+		resp.Directors, resp.Writers = resp.TMDB.directors, resp.TMDB.writers
+	}
 }
 
 var (
@@ -115,6 +159,12 @@ func (s *Server) itemDetails(w http.ResponseWriter, r *http.Request) {
 		if ask, ok := itemCastAsk(it, tmdbID, resp.Facts, resp.TMDB, r.URL.Query().Get("audio")); ok {
 			resp.Casts, resp.CastLanguage = s.casts(ctx, ask)
 		}
+	}
+	crewOf(&resp)
+	if people, err := s.store.ItemPeople(ctx, it.ID); err != nil {
+		slog.Warn("details: the .nfo's people", "item", it.ID, "err", err)
+	} else {
+		localPeople(&resp, people)
 	}
 	writeJSON(w, 200, resp)
 }
@@ -187,6 +237,11 @@ func readTMDBExtras(ctx context.Context, t *metadata.TMDB, movie bool, tmdbID in
 		} `json:"spoken_languages"`
 		Credits struct {
 			Cast []tmdbPerson `json:"cast"`
+			Crew []struct {
+				Name       string `json:"name"`
+				Job        string `json:"job"`
+				Department string `json:"department"`
+			} `json:"crew"`
 		} `json:"credits"`
 		AggregateCredits tmdbAggregate `json:"aggregate_credits"`
 		Keywords         struct {
@@ -253,6 +308,32 @@ func readTMDBExtras(ctx context.Context, t *metadata.TMDB, movie bool, tmdbID in
 	}
 	if len(x.Keywords) > 20 {
 		x.Keywords = x.Keywords[:20]
+	}
+	if movie {
+		// A film's directors and its writing credits (screenplay, story, the novel), each
+		// once, the first few, in TMDB's order. A series' crew is by episode: none.
+		seen := map[string]bool{}
+		for _, c := range d.Credits.Crew {
+			var list *[]string
+			most := 0
+			switch {
+			case c.Job == "Director":
+				list, most = &x.directors, 4
+			case c.Department == "Writing":
+				list, most = &x.writers, 6
+			default:
+				continue
+			}
+			k := c.Job + "\x00" + c.Name
+			if c.Department == "Writing" {
+				k = "writing\x00" + c.Name
+			}
+			if c.Name == "" || seen[k] || len(*list) >= most {
+				continue
+			}
+			seen[k] = true
+			*list = append(*list, c.Name)
+		}
 	}
 	cast := d.Credits.Cast
 	if !movie {

@@ -97,6 +97,16 @@ type nfoDoc struct {
 	// <url cache="81189-en.xml">http://thetvdb.com/api/.../series/81189/all/en.zip</url>;
 	// Kodi 20 a JSON object of the ids, {"tvdb": "81189", "tmdb": "1396"}.
 	EpisodeGuide episodeGuide `xml:"episodeguide"`
+	// The people: <actor> (with <name>, <role>, <order>), <director>, and the writers as
+	// Kodi writes them (<credits>) and as Jellyfin also reads them (<writer>).
+	Actors []struct {
+		Name  string `xml:"name"`
+		Role  string `xml:"role"`
+		Order string `xml:"order"`
+	} `xml:"actor"`
+	Directors []string `xml:"director"`
+	Credits   []string `xml:"credits"`
+	Writers   []string `xml:"writer"`
 	// Kodi 17's ratings: <ratings><rating name="imdb" max="10" default="true"><value>.
 	Ratings []struct {
 		Default string `xml:"default,attr"`
@@ -576,6 +586,83 @@ var (
 	reCountryDash = regexp.MustCompile(`^[A-Za-z]{2}-([A-Za-z]{2,}[- ]?\d.*)$`)
 )
 
+// The most people an .nfo names that are kept, and the longest name or part: an .nfo
+// comes with whatever a download carries (Kodi's export of a long-running show lists a
+// few hundred actors at most).
+const (
+	nfoMaxActors     = 200
+	nfoMaxCrew       = 50 // directors, and writers
+	nfoMaxPersonText = 256
+)
+
+// people are the cast and crew the .nfo names: its actors in their <order> (as written
+// where it gives none), its directors, and its writers (<credits>, then <writer>), each
+// once, within the bounds above. A name written "A / B" in one tag is two people, as tools
+// that write one tag for all of them do.
+func (d *nfoDoc) people() []store.ItemPerson {
+	clip := func(v string) string {
+		v = strings.Join(strings.Fields(v), " ") // no line breaks or runs of spaces
+		if r := []rune(v); len(r) > nfoMaxPersonText {
+			v = strings.TrimSpace(string(r[:nfoMaxPersonText]))
+		}
+		return v
+	}
+	type actor struct {
+		name, role string
+		order      int
+		ordered    bool
+	}
+	var actors []actor
+	seen := map[string]bool{}
+	for _, a := range d.Actors {
+		name, role := clip(a.Name), clip(a.Role)
+		key := strings.ToLower(name) + "\x00" + strings.ToLower(role)
+		if name == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		o, ok := nfoNumber(a.Order, math.MaxInt32)
+		actors = append(actors, actor{name, role, o, ok})
+		if len(actors) == nfoMaxActors {
+			break
+		}
+	}
+	slices.SortStableFunc(actors, func(a, b actor) int {
+		switch {
+		case a.ordered && b.ordered:
+			return cmp.Compare(a.order, b.order)
+		case a.ordered:
+			return -1
+		case b.ordered:
+			return 1
+		}
+		return 0
+	})
+	var out []store.ItemPerson
+	for _, a := range actors {
+		out = append(out, store.ItemPerson{Kind: "actor", Name: a.name, Role: a.role})
+	}
+	crew := func(kind string, lists ...[]string) {
+		seen := map[string]bool{}
+		n := 0
+		for _, list := range lists {
+			for _, v := range list {
+				for _, name := range strings.Split(v, "/") {
+					if name = clip(name); name == "" || seen[strings.ToLower(name)] || n == nfoMaxCrew {
+						continue
+					}
+					seen[strings.ToLower(name)] = true
+					out = append(out, store.ItemPerson{Kind: kind, Name: name})
+					n++
+				}
+			}
+		}
+	}
+	crew("director", d.Directors)
+	crew("writer", d.Credits, d.Writers)
+	return out
+}
+
 // rating is the .nfo's rating out of ten and how many votes it comes from (0: not said):
 // Kodi 17's <ratings>, the one marked default first, as Kodi reads them, and only without
 // one of those the single <rating> (with a decimal comma too, "7,5"), each brought to ten
@@ -760,6 +847,9 @@ func (s *Service) applyLocalAt(ctx context.Context, it *model.Item) (handled boo
 	if err := s.store.UpdateItemMetadata(ctx, it.ID, m); err != nil {
 		return true, loc, err
 	}
+	if err := s.store.ReplaceItemPeople(ctx, it.ID, nfo.people()); err != nil {
+		return true, loc, err
+	}
 	n, err := s.localRest(ctx, it, loc)
 	if err != nil {
 		return true, loc, err
@@ -787,6 +877,14 @@ func (s *Service) overlayLocal(ctx context.Context, it *model.Item) {
 		if err := s.store.UpdateItemMetadata(ctx, it.ID, m); err != nil {
 			slog.Warn("metadata: .nfo fields", "item", it.Title, "err", err)
 		}
+	}
+	// The people the .nfo names (none without one: an .nfo taken away takes them along).
+	var people []store.ItemPerson
+	if loc.nfo != nil {
+		people = loc.nfo.people()
+	}
+	if err := s.store.ReplaceItemPeople(ctx, it.ID, people); err != nil {
+		slog.Warn("metadata: .nfo people", "item", it.Title, "err", err)
 	}
 	if n, err := s.localRest(ctx, it, loc); err != nil {
 		slog.Warn("metadata: local files", "item", it.Title, "err", err)

@@ -462,6 +462,16 @@ photo}], homepage, tagline}, links: {tmdb, imdb, anilist, mal, tvdb}}`. The TMDB
 cached 10 minutes. Profiles carry `avatarKey` (a hash of the picture's source); clients
 put it on the avatar URL so a changed picture is never served from an image cache.
 
+**People from the title's .nfo, and the crew.** The answer may also carry `cast: [{name,
+character}]`: the actors the title's `.nfo` names (Kodi's `<actor>`), sent only when
+`tmdb.cast` is empty (a title no provider knows: a home video, a fan edit; or a server with
+no TMDB key). A client shows `tmdb.cast`, else `cast`, in its one cast section; these
+members have no `tmdbId` and no `photo`. `directors[]` and `writers[]` are the ones the
+`.nfo` names (`<director>`; `<credits>` and `<writer>`), else a film's from TMDB (its
+director, its writing credits; a series has none from TMDB). The Discover details
+(`/v1/discover/{type}/{tmdbId}/details`) carry TMDB's `directors[]` and `writers[]` the
+same way.
+
 **Voice casts (anime).** TMDB's cast of an anime is the Japanese one, which says nothing
 to someone who watches the dub. For an anime series or film the answer may also carry
 `casts: [{language, name, original, members: [{name, character, photo, tmdbId}]}]`

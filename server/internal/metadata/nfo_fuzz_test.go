@@ -21,6 +21,7 @@ func FuzzDecodeNFO(f *testing.F) {
 	f.Add([]byte(`<tvshow><imdb_id>tt0444444</imdb_id><tmdbid>4444</tmdbid></tvshow>`))
 	f.Add([]byte(`<movie><mpaa>Rated PG-13</mpaa></movie><movie><mpaa>US:PG-13 / GB:12A</mpaa></movie><movie><mpaa>DE-FSK-18</mpaa></movie>`))
 	f.Add([]byte(`<movie><rating>6.5</rating><votes>1,234</votes><ratings><rating name="imdb" max="10" default="true"><value>8.1</value><votes>12345</votes></rating></ratings></movie>`))
+	f.Add([]byte(`<movie><director>Uncle Bob / Aunt Sue</director><credits>Writer One</credits><writer>W</writer><actor><name>Bride Person</name><role>Bride</role><order>0</order></actor><actor><name>Groom</name><order>-1</order></actor></movie>`))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		docs, err := decodeNFO(b)
 		if err != nil {
@@ -45,6 +46,16 @@ func FuzzDecodeNFO(f *testing.F) {
 						t.Fatalf("an id not of its provider's shape: %s=%q", k, v)
 					}
 				}
+			}
+			kinds := map[string]int{}
+			for _, p := range d.people() {
+				kinds[p.Kind]++
+				if strings.TrimSpace(p.Name) == "" || len([]rune(p.Name)) > nfoMaxPersonText || len([]rune(p.Role)) > nfoMaxPersonText {
+					t.Fatalf("a person %q as %q", p.Name, p.Role)
+				}
+			}
+			if kinds["actor"] > nfoMaxActors || kinds["director"] > nfoMaxCrew || kinds["writer"] > nfoMaxCrew || len(kinds) > 3 {
+				t.Fatalf("people %v", kinds)
 			}
 			d.locked()
 			bs, be, as := d.placement()

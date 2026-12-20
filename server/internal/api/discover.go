@@ -241,6 +241,7 @@ func (s *Server) discoverMoreDetails(w http.ResponseWriter, r *http.Request) {
 			resp.Casts, resp.CastLanguage = s.casts(r.Context(), ask)
 		}
 	}
+	crewOf(&resp)
 	writeJSON(w, 200, resp)
 }
 
