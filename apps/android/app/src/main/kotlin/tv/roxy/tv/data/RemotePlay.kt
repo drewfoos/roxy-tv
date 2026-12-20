@@ -38,6 +38,9 @@ private const val SEEK_TOLERANCE_AFTER_MS = 30_000L
 /** How long a "play" command waits for the new player to come up before the next command. */
 private const val PLAYER_START_TIMEOUT_MS = 15_000L
 
+/** How often the picked device's "now playing" is read again while the app is on screen. */
+internal const val WATCH_EVERY_MS = 3_000L
+
 /** A failed "Play on" status report is sent again after this long, doubling up to the max. */
 private const val STATE_RETRY_MIN_MS = 5_000L
 private const val STATE_RETRY_MAX_MS = 60_000L
@@ -51,7 +54,11 @@ private const val STATE_RETRY_MAX_MS = 60_000L
  * players; every play then goes there instead of starting locally, and a bar above the
  * navigation drives it. Both sides are the same class because both apps are one APK.
  */
-class RemotePlay(private val app: RoxyApp, private val api: RoxyApi, private val prefs: Prefs, private val scope: CoroutineScope) {
+class RemotePlay(
+    private val app: RoxyApp, private val api: RoxyApi, private val prefs: Prefs, private val scope: CoroutineScope,
+    /** The login's connected players, as the server lists them (tests: a stand-in that counts). */
+    private val listPlayers: suspend () -> List<RemotePlayer> = { api.sessionPlayers() },
+) {
 
     /** The player other devices see this one as. */
     val deviceName: String = run {
@@ -75,11 +82,15 @@ class RemotePlay(private val app: RoxyApp, private val api: RoxyApi, private val
 
     // ---- as a player ----
 
-    /** Activities call this from onStart/onStop; the poll runs while any is on screen. */
+    /**
+     * Activities call this from onStart/onStop; the poll runs while any is on screen, and so
+     * does the watch of a picked device's "now playing" ([followTarget]).
+     */
     fun setForeground(on: Boolean) {
         foreground = (foreground + if (on) 1 else -1).coerceAtLeast(0)
         if (foreground > 0 && pollJob?.isActive != true) pollJob = scope.launch { poll() }
         if (foreground == 0) { pollJob?.cancel(); pollJob = null }
+        followTarget()
     }
 
     private suspend fun poll() {
@@ -239,7 +250,7 @@ class RemotePlay(private val app: RoxyApp, private val api: RoxyApi, private val
     // ---- as a remote ----
 
     suspend fun refreshPlayers(): List<RemotePlayer> {
-        val list = runCatching { api.sessionPlayers() }.getOrElse { Timber.w(it, "players"); emptyList() }
+        val list = runCatching { listPlayers() }.getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it; Timber.w(it, "players"); emptyList() }
         players.value = list
         target.value?.let { t -> target.value = list.firstOrNull { it.deviceId == t.deviceId } ?: t }
         return list
@@ -248,11 +259,25 @@ class RemotePlay(private val app: RoxyApp, private val api: RoxyApi, private val
     /** Pick a device to play on (null = this one). A local playback in progress is handed over. */
     fun select(player: RemotePlayer?) {
         target.value = player
-        watchJob?.cancel()
+        watchJob?.cancel(); watchJob = null
         if (player == null) return
         activePlayer?.let { local -> local.itemId?.let { id -> scope.launch { handOver(player, local, id) } } }
-        // Keep the bar's "now playing" fresh while a target is set.
-        watchJob = scope.launch { while (isActive && target.value != null) { refreshPlayers(); delay(3_000) } }
+        followTarget()
+    }
+
+    /**
+     * Keeps the bar's "now playing" fresh while a device is picked, every [WATCH_EVERY_MS],
+     * and only while the app is on screen: the bar is not seen otherwise. It used to go on in
+     * the background for as long as the process ran, 20 requests a minute all through a
+     * music session (the music's service keeps the process awake), and with them the phone's
+     * radio out of its low-power state. Back on screen, it looks again at once.
+     */
+    private fun followTarget() {
+        val wanted = foreground > 0 && target.value != null
+        if (wanted && watchJob?.isActive != true) {
+            watchJob = scope.launch { while (isActive && target.value != null) { refreshPlayers(); delay(WATCH_EVERY_MS) } }
+        }
+        if (!wanted) { watchJob?.cancel(); watchJob = null }
     }
 
     /**
