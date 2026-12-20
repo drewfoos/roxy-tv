@@ -21,8 +21,12 @@ func TestHandlerWithoutBuild(t *testing.T) {
 	if _, err := fs.Stat(sub, "index.html"); err == nil {
 		t.Skip("a web build is present; the no-build message is not testable here")
 	}
+	// A browser opening a page (it says text/html): a program asking the same address is
+	// taken for another server's client and answered with 404 JSON (TestAnotherServersAPIIsNotFound).
 	rec := httptest.NewRecorder()
-	Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/series/abc", nil))
+	r := httptest.NewRequest(http.MethodGet, "/series/abc", nil)
+	r.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+	Handler().ServeHTTP(rec, r)
 	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "npm run build") {
 		t.Fatalf("want a 404 that explains the missing build, got %d %q", rec.Code, rec.Body.String())
 	}
