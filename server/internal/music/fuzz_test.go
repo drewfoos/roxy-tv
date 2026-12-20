@@ -2,6 +2,7 @@ package music
 
 import (
 	"bytes"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -92,6 +93,7 @@ func FuzzSquareOfPadded(f *testing.F) {
 
 func FuzzTagHelpers(f *testing.F) {
 	f.Add("3/12", "2020-05-01", "Rock; Pop", "-6.5 dB", "/music/A/01 - Song.flac")
+	f.Add("1", "1999", "Pop", "0", "Artist/Album (1999)/CD2/07. Song.mp3")
 	f.Fuzz(func(t *testing.T, a, b, c, d, path string) {
 		leadingNumber(a)
 		yearOf(b)
@@ -99,6 +101,16 @@ func FuzzTagHelpers(f *testing.F) {
 		decibels(d, true)
 		decibels(d, false)
 		TitleFromName(path)
+		if n := numberOfName(path); n < 0 || n > 200 {
+			t.Fatalf("%q: track %d", path, n)
+		}
+		// An untagged file's album, from the folders it is in.
+		dirs := strings.Split(filepath.Dir(path), "/")
+		if album, year, disc, ok := albumOfFolder(diskFile{path: path, nested: dirs, songsBeside: 2}); ok {
+			if album == "" || strings.TrimSpace(album) != album || year < 0 || disc < 0 || disc > 99 {
+				t.Fatalf("%q: album %q, year %d, disc %d", path, album, year, disc)
+			}
+		}
 	})
 }
 

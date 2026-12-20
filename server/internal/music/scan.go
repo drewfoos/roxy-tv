@@ -10,7 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -531,7 +533,7 @@ func (s *Service) resortOnce(ctx context.Context) {
 // release group and the change time kept. 3: what other servers' libraries hold: ID3
 // synchronised lyrics (SYLT), an MP3's ReplayGain in APEv2 and in RVA2, Picard's
 // ID3v2.3 ARTISTS lists; an artist tag joined by ";" shown as names; a nested artist
-// folder's name kept whole.)
+// folder's name kept whole; an untagged file's album and number from its folder and name.)
 const tagRule = "3"
 
 // tagRuleSetting is where the reading the library was last read by whole is kept.
@@ -721,6 +723,8 @@ type diskFile struct {
 	// nested are the folders it is in below top, the outermost first (Genres/Pop/Artist/
 	// Album/song.mp3: Pop, Artist, Album).
 	nested []string
+	// songsBeside is how many audio files are in its folder, itself among them.
+	songsBeside int
 }
 
 // walkMusic lists the audio files under root, and for every folder the names in it
@@ -780,6 +784,12 @@ func walkMusic(ctx context.Context, root string, holdsLyrics func(path string, s
 			return nil
 		}
 		dirNames[dir] = names
+		songs := 0
+		for _, e := range entries {
+			if n := e.Name(); e.Type().IsRegular() && IsAudioFile(n) && !strings.HasPrefix(n, ".") && strings.IndexFunc(n, unicode.IsControl) < 0 {
+				songs++
+			}
+		}
 		for _, e := range entries {
 			name := e.Name()
 			if strings.HasPrefix(name, ".") || skippedDirs[strings.ToLower(name)] {
@@ -815,7 +825,7 @@ func walkMusic(ctx context.Context, root string, holdsLyrics func(path string, s
 				unread = append(unread, full)
 				continue
 			}
-			files = append(files, diskFile{path: full, size: info.Size(), mtime: info.ModTime().UnixNano(), ctime: changeTime(info), top: top, lyrics: lyricsOf(name), nested: nested})
+			files = append(files, diskFile{path: full, size: info.Size(), mtime: info.ModTime().UnixNano(), ctime: changeTime(info), top: top, lyrics: lyricsOf(name), nested: nested, songsBeside: songs})
 		}
 		return nil
 	}
@@ -1627,11 +1637,28 @@ func buildRow(folderID int64, r read, known func(string) bool) *store.MusicTrack
 	if row.Lyrics == "" && row.LyricsText != "" {
 		row.Lyrics = "embedded"
 	}
-	search := []string{title, artistTag, info.Album}
+	album := info.Album
+	if album == "" && info.Title == "" {
+		// A file with no tags at all, in Artist/Album/NN - Title (the layout Jellyfin
+		// documents): its album is its folder, its number the one its name begins with.
+		if folder, year, disc, ok := albumOfFolder(f); ok {
+			album = folder
+			if row.Year == 0 {
+				row.Year = year
+			}
+			if row.Disc == 0 {
+				row.Disc = disc
+			}
+			if row.Track == 0 {
+				row.Track = numberOfName(f.path)
+			}
+		}
+	}
+	search := []string{title, artistTag, album}
 	search = append(search, names...)
 	row.Search = Fold(strings.Join(search, " "))
 
-	if info.Album != "" {
+	if album != "" {
 		albumArtist := names[0]
 		// The album artist the file names, else "Various Artists" for a compilation that
 		// names none. The flag came first: a soundtrack tagged with its artist AND as a
@@ -1646,11 +1673,58 @@ func buildRow(folderID int64, r read, known func(string) bool) *store.MusicTrack
 		case info.Compilation:
 			albumArtist = VariousArtists
 		}
-		key := AlbumKey(albumArtist, info.Album)
-		row.Album = &store.MusicAlbumRow{ID: keyID("album", key), Key: key, Title: info.Album, SortTitle: SortName(info.Album), Artist: artistRow(albumArtist)}
+		key := AlbumKey(albumArtist, album)
+		row.Album = &store.MusicAlbumRow{ID: keyID("album", key), Key: key, Title: album, SortTitle: SortName(album), Artist: artistRow(albumArtist)}
 		row.AlbumArtist = albumArtist
 	}
 	return row
+}
+
+// placeholderAlbums are folder names that say a song's album is not known, as download
+// tools and players name the folder they put such a song in (folded).
+var placeholderAlbums = map[string]bool{
+	"unknown album": true, "unknown": true, "untitled": true, "untitled album": true, "no album": true,
+	"singles": true, "misc": true, "miscellaneous": true, "various": true, "various artists": true,
+}
+
+var (
+	reFolderYear = regexp.MustCompile(`^(.*\S)\s*[(\[]((?:1[5-9]|20)\d\d)[)\]]$`)
+	reDiscFolder = regexp.MustCompile(`(?i)^(?:cd|disc|disk)\s*0*([1-9]\d?)$`)
+)
+
+// albumOfFolder is the album an untagged file's folder names: the folder below its artist
+// folder that holds it and at least one other song ("Artist/Album/", the album's year
+// after it: "Album (1999)"), or above its disc folder ("Album/CD2": disc 2). ok is false
+// for a file in its artist's own folder, alone in its folder, or in a folder named as
+// one whose songs have no album ("Unknown Album").
+func albumOfFolder(f diskFile) (album string, year, disc int, ok bool) {
+	if len(f.nested) == 0 || f.songsBeside < 2 {
+		return "", 0, 0, false
+	}
+	album = f.nested[len(f.nested)-1]
+	if m := reDiscFolder.FindStringSubmatch(album); m != nil {
+		if len(f.nested) < 2 {
+			return "", 0, 0, false
+		}
+		disc, _ = strconv.Atoi(m[1])
+		album = f.nested[len(f.nested)-2]
+	}
+	if m := reFolderYear.FindStringSubmatch(album); m != nil {
+		album = m[1]
+		year, _ = strconv.Atoi(m[2])
+	}
+	album = strings.TrimSpace(album)
+	if album == "" || placeholderAlbums[Fold(album)] || reDiscFolder.MatchString(album) {
+		return "", 0, 0, false
+	}
+	return album, year, disc, true
+}
+
+// numberOfName is the place an untagged file's name gives it: "07 - Song" is track 7,
+// the number TitleFromName takes off its title (0 for none).
+func numberOfName(path string) int {
+	stem := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	return leadingNumber(strings.TrimRight(strings.TrimSpace(reTrackPrefix.FindString(stem)), "-._)"))
 }
 
 // folderNamed adds to the names known as one artist (known) the name of a folder the file

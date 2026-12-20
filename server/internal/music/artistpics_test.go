@@ -5,6 +5,8 @@ import (
 	"errors"
 	"slices"
 	"testing"
+
+	"github.com/roxy-media/roxy/server/internal/store"
 )
 
 // folderArt is the picture an artist was given from the folders ("" for none).
@@ -133,5 +135,76 @@ func TestTheArtistFolderIsTheHintAtAnyDepth(t *testing.T) {
 	}
 	if got := credits(l, "Guest Song"); !slices.Equal(got, []string{"Guest", "Creepy Nuts"}) {
 		t.Errorf("a nested folder led the credits: %q", got)
+	}
+}
+
+// Files with no tags at all in the layout Jellyfin documents, Artist/Album/NN - Title:
+// the folder is their album (its year after it is the album's year), the number their
+// name begins with their place, a disc folder below the album its disc. Where nothing
+// says the folder is an album (a song alone in it, a folder named as one for songs of no
+// album such as "Unknown Album", the artist's own folder) the song stays on no album, and
+// a file that has tags keeps what they say (interop audit MUS-6).
+func TestAnUntaggedAlbumFolderIsItsAlbum(t *testing.T) {
+	l := newTestLib(t)
+	for _, name := range []string{"01 - First Song.mp3", "02 - Second Song.mp3", "10 - Tenth Song.mp3"} {
+		l.put("Cobalt Street/Untagged Album (1999)/"+name, song{})
+	}
+	l.put("Cobalt Street/Two Discs/CD2/03 Third.mp3", song{})
+	l.put("Cobalt Street/Two Discs/CD2/04 Fourth.mp3", song{})
+	// One file of the album untagged: it joins its tagged fellows.
+	l.put("Cobalt Street/Its Own/05 - Tagged.mp3", song{tags: tags("title", "Tagged", "artist", "Cobalt Street", "album", "Its Own", "track", "5")})
+	l.put("Cobalt Street/Its Own/06 - Loose.mp3", song{})
+	// Drew's: a download tool's "Unknown Album" with a tagged song in it, alone.
+	l.put("Macon/Unknown Album/hanging tree.mp3", song{tags: tags("title", "hanging tree", "artist", "Macon", "track", "147")})
+	l.put("Somebody/Unknown Album/01 - One.mp3", song{})
+	l.put("Somebody/Unknown Album/02 - Two.mp3", song{})
+	l.put("Somebody/Alone/01 - Single.mp3", song{})
+	l.put("Somebody/03 - Loose Three.mp3", song{})
+	l.put("Somebody/04 - Loose Too.mp3", song{})
+	l.scan(false)
+
+	type place struct {
+		album       string
+		disc, track int
+		year        int
+	}
+	want := map[string]place{
+		"First Song":   {"Untagged Album", 0, 1, 1999},
+		"Second Song":  {"Untagged Album", 0, 2, 1999},
+		"Tenth Song":   {"Untagged Album", 0, 10, 1999},
+		"Third":        {"Two Discs", 2, 3, 0},
+		"Fourth":       {"Two Discs", 2, 4, 0},
+		"Tagged":       {"Its Own", 0, 5, 0},
+		"Loose":        {"Its Own", 0, 6, 0},
+		"hanging tree": {"", 0, 147, 0},
+		"One":          {"", 0, 0, 0},
+		"Two":          {"", 0, 0, 0},
+		"Single":       {"", 0, 0, 0},
+		"Loose Too":    {"", 0, 0, 0},
+		"Loose Three":  {"", 0, 0, 0},
+	}
+	for title, w := range want {
+		tr := l.track(title)
+		got := place{tr.Album, tr.Disc, tr.Track, tr.Year}
+		if got != w {
+			t.Errorf("%s: %+v, want %+v", title, got, w)
+		}
+	}
+	if a := l.album("Untagged Album"); a.TrackCount != 3 || a.Artist != "Cobalt Street" {
+		t.Errorf("the album: %+v", a)
+	}
+	if a := l.album("Its Own"); a.TrackCount != 2 {
+		t.Errorf("the untagged file did not join its album: %+v", a)
+	}
+	var order []string
+	tracks, _, err := l.st.ListMusicTracks(l.ctx, l.scope, store.MusicTrackQuery{AlbumID: l.album("Untagged Album").ID, Sort: "album"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tr := range tracks {
+		order = append(order, tr.Title)
+	}
+	if !slices.Equal(order, []string{"First Song", "Second Song", "Tenth Song"}) {
+		t.Errorf("in the album's order: %q", order)
 	}
 }
