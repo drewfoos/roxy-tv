@@ -91,9 +91,93 @@ func (s *Store) MoveLibraryRoot(ctx context.Context, id int64, root string) erro
 // DeleteLibrary forgets a library and everything Roxy knew about its titles (the rows
 // cascade). Files on disk are not touched; watch state is keyed by GUID and comes back
 // if the folder is added again.
+//
+// A title of it that also holds a file in another library's folder (an older release
+// made one item of the same id tag in two libraries) goes to that library with that
+// file, and only this library's files leave it: the cascade took the other library's
+// file and extras with it, missing there until that library's next scan.
 func (s *Store) DeleteLibrary(ctx context.Context, id int64) error {
-	_, err := execSQL(ctx, s.db, `DELETE FROM libraries WHERE id = ?`, id)
-	return err
+	defer s.mediaChanged()
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		roots, err := libraryRoots(ctx, tx)
+		if err != nil {
+			return err
+		}
+		type kept struct {
+			item  string
+			owner int64
+		}
+		var keep []kept
+		if err := each(ctx, tx, func(rows row) error {
+			var p, item string
+			if err := rows.Scan(&p, &item); err != nil {
+				return err
+			}
+			if owner := ownerOf(p, roots); owner != 0 && owner != id {
+				keep = append(keep, kept{item, owner})
+			}
+			return nil
+		}, `SELECT mp.path, ms.item_id FROM media_parts mp JOIN media_sources ms ON ms.id = mp.source_id
+			JOIN items i ON i.id = ms.item_id WHERE i.library_id = ?`, id); err != nil {
+			return err
+		}
+		for _, k := range keep {
+			top := k.item // the title the file is under: its item's topmost parent
+			for hops := 0; hops < 8; hops++ {
+				var parent sql.NullString
+				if err := queryRowSQL(ctx, tx, `SELECT parent_id FROM items WHERE id = ?`, top).Scan(&parent); err != nil {
+					return err
+				}
+				if !parent.Valid {
+					break
+				}
+				top = parent.String
+			}
+			if _, err := execSQL(ctx, tx, `UPDATE items SET library_id = ? WHERE library_id = ?
+				AND (id = ? OR parent_id = ? OR parent_id IN (SELECT id FROM items WHERE parent_id = ?))`, k.owner, id, top, top, top); err != nil {
+				return err
+			}
+		}
+		if len(keep) > 0 {
+			// This library's own files leave the titles that stay.
+			var drop []string
+			if err := each(ctx, tx, func(rows row) error {
+				var p, source string
+				if err := rows.Scan(&p, &source); err != nil {
+					return err
+				}
+				if ownerOf(p, roots) == id {
+					drop = append(drop, source)
+				}
+				return nil
+			}, `SELECT mp.path, ms.id FROM media_parts mp JOIN media_sources ms ON ms.id = mp.source_id
+				JOIN items i ON i.id = ms.item_id WHERE i.library_id <> ?`, id); err != nil {
+				return err
+			}
+			for _, source := range drop {
+				if _, err := execSQL(ctx, tx, `DELETE FROM media_sources WHERE id = ?`, source); err != nil {
+					return err
+				}
+			}
+		}
+		if _, err := execSQL(ctx, tx, `DELETE FROM libraries WHERE id = ?`, id); err != nil {
+			return err
+		}
+		if len(keep) == 0 {
+			return nil
+		}
+		// What of the titles that stay held only this library's files (as PruneOrphans).
+		for _, q := range []SQL{
+			`DELETE FROM items WHERE type IN ('episode','movie','extra') AND is_virtual = 0 AND NOT EXISTS (SELECT 1 FROM media_sources ms WHERE ms.item_id = items.id)`,
+			`DELETE FROM items WHERE type = 'season' AND NOT EXISTS (SELECT 1 FROM items c WHERE c.parent_id = items.id)`,
+			`DELETE FROM items WHERE type = 'series' AND NOT EXISTS (SELECT 1 FROM items c WHERE c.parent_id = items.id)`,
+		} {
+			if _, err := execSQL(ctx, tx, q); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // RemovedRoots are folders the admin removed in the app; ROXY_MEDIA_ROOTS does not bring

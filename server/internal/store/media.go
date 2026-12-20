@@ -260,20 +260,117 @@ func (s *Store) GetPartByPath(ctx context.Context, path string) (*model.MediaPar
 	return &p, nil
 }
 
+// ListPartPaths is the files a library's scan answers for (path -> source id): those in
+// its folder, and those of its titles in no library's folder (a library whose folder
+// moved keeps its old paths until its scan finds them gone). A file in another library's
+// folder is that library's, whatever title it is recorded under: they were listed by the
+// title's library, so a title an older release had made one item across two libraries
+// (the same id tag in both) listed the other library's file too, and a scan of this one
+// alone took it for removed and deleted its record.
 func (s *Store) ListPartPaths(ctx context.Context, libraryID int64) (map[string]string, error) {
-	out := map[string]string{}
+	parts, err := s.libraryParts(ctx, libraryID)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(parts))
+	for p, lp := range parts {
+		out[p] = lp.source
+	}
+	return out, nil
+}
+
+// ListPartsFiledElsewhere is the files of a library (as ListPartPaths lists them) recorded
+// under a title of another library: an older release's one item for the same id tag in
+// two libraries. Its scan ingests them again, so each is filed under a title of its own
+// library; left as they were, unchanged files are never looked at again and the title
+// stayed missing from this library for good.
+func (s *Store) ListPartsFiledElsewhere(ctx context.Context, libraryID int64) (map[string]bool, error) {
+	parts, err := s.libraryParts(ctx, libraryID)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for p, lp := range parts {
+		if lp.itemLibrary != libraryID {
+			out[p] = true
+		}
+	}
+	return out, nil
+}
+
+// libraryPart is a file a library answers for: its source, and the library of the title
+// it is recorded under.
+type libraryPart struct {
+	source      string
+	itemLibrary int64
+}
+
+// libraryParts is the files a library answers for (see ListPartPaths).
+func (s *Store) libraryParts(ctx context.Context, libraryID int64) (map[string]libraryPart, error) {
+	roots, err := libraryRoots(ctx, s.db)
+	if err != nil {
+		return nil, err
+	}
+	root, ok := roots[libraryID]
+	if !ok {
+		return map[string]libraryPart{}, nil
+	}
+	out := map[string]libraryPart{}
 	if err := each(ctx, s.db, func(rows row) error {
-		var p, id string
-		if err := rows.Scan(&p, &id); err != nil {
+		var p string
+		var lp libraryPart
+		if err := rows.Scan(&p, &lp.source, &lp.itemLibrary); err != nil {
 			return err
 		}
-		out[p] = id
+		if owner := ownerOf(p, roots); owner == libraryID || owner == 0 && lp.itemLibrary == libraryID {
+			out[p] = lp
+		}
 		return nil
-	}, `SELECT mp.path, mp.source_id FROM media_parts mp
-		JOIN media_sources ms ON ms.id = mp.source_id JOIN items i ON i.id = ms.item_id WHERE i.library_id = ?`, libraryID); err != nil {
+	}, `SELECT mp.path, mp.source_id, i.library_id FROM media_parts mp
+		JOIN media_sources ms ON ms.id = mp.source_id JOIN items i ON i.id = ms.item_id
+		WHERE i.library_id = ? OR `+underDirOf("mp.path"), append([]any{libraryID}, underDirArgs(root)...)...); err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+// libraryRoot is a library's folder; false when there is no such library.
+func (s *Store) libraryRoot(ctx context.Context, libraryID int64) (string, bool, error) {
+	roots, err := libraryRoots(ctx, s.db)
+	if err != nil {
+		return "", false, err
+	}
+	root, ok := roots[libraryID]
+	return root, ok, nil
+}
+
+// libraryRoots is every library's folder (id -> root).
+func libraryRoots(ctx context.Context, r runner) (map[int64]string, error) {
+	roots := map[int64]string{}
+	err := each(ctx, r, func(rows row) error {
+		var id int64
+		var root string
+		if err := rows.Scan(&id, &root); err != nil {
+			return err
+		}
+		roots[id] = root
+		return nil
+	}, `SELECT id, root FROM libraries`)
+	return roots, err
+}
+
+// ownerOf is the library whose folder holds path: the deepest such folder (a library in
+// another's folder holds its own files), 0 for none.
+func ownerOf(path string, roots map[int64]string) int64 {
+	var owner int64
+	longest := -1
+	for id, root := range roots {
+		r := strings.TrimRight(root, `\/`)
+		if (path == r || strings.HasPrefix(path, r+"/") || strings.HasPrefix(path, r+`\`)) && len(r) > longest {
+			owner, longest = id, len(r)
+		}
+	}
+	return owner
 }
 
 // SidecarStat is a sidecar subtitle file as recorded at ingest: its size and modification
@@ -285,8 +382,14 @@ type SidecarStat struct {
 
 // ListSidecarStats maps each source of a library to its recorded sidecar subtitle files,
 // so a scan can tell when sidecars were added, removed, renamed or replaced beside a
-// video that did not change itself.
+// video that did not change itself. A library's sources are those of its titles and
+// those of the files in its folder (ListPartPaths: a file of its folder recorded under
+// another library's title is looked at by its scan).
 func (s *Store) ListSidecarStats(ctx context.Context, libraryID int64) (map[string]map[string]SidecarStat, error) {
+	root, ok, err := s.libraryRoot(ctx, libraryID)
+	if err != nil || !ok {
+		return map[string]map[string]SidecarStat{}, err
+	}
 	out := map[string]map[string]SidecarStat{}
 	if err := each(ctx, s.db, func(rows row) error {
 		var id, p string
@@ -301,15 +404,20 @@ func (s *Store) ListSidecarStats(ctx context.Context, libraryID int64) (map[stri
 		return nil
 	}, `SELECT st.source_id, st.external_path, COALESCE(st.external_size, 0), COALESCE(st.external_mtime, '') FROM media_streams st
 		JOIN media_sources ms ON ms.id = st.source_id JOIN items i ON i.id = ms.item_id
-		WHERE i.library_id = ? AND st.is_external = 1 AND st.external_path IS NOT NULL AND st.external_path <> ''`, libraryID); err != nil {
+		WHERE (i.library_id = ? OR ms.id IN (SELECT mp.source_id FROM media_parts mp WHERE `+underDirOf("mp.path")+`))
+		AND st.is_external = 1 AND st.external_path IS NOT NULL AND st.external_path <> ''`, append([]any{libraryID}, underDirArgs(root)...)...); err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-// SourceProbedAt is when each of a library's sources was last ingested (source id ->
-// time).
+// SourceProbedAt is when each of a library's sources (as ListSidecarStats reads them) was
+// last ingested (source id -> time).
 func (s *Store) SourceProbedAt(ctx context.Context, libraryID int64) (map[string]time.Time, error) {
+	root, ok, err := s.libraryRoot(ctx, libraryID)
+	if err != nil || !ok {
+		return map[string]time.Time{}, err
+	}
 	out := map[string]time.Time{}
 	if err := each(ctx, s.db, func(rows row) error {
 		var id, at string
@@ -319,7 +427,7 @@ func (s *Store) SourceProbedAt(ctx context.Context, libraryID int64) (map[string
 		out[id] = ParseTime(at)
 		return nil
 	}, `SELECT ms.id, COALESCE(ms.probed_at, '') FROM media_sources ms JOIN items i ON i.id = ms.item_id
-		WHERE i.library_id = ?`, libraryID); err != nil {
+		WHERE i.library_id = ? OR ms.id IN (SELECT mp.source_id FROM media_parts mp WHERE `+underDirOf("mp.path")+`)`, append([]any{libraryID}, underDirArgs(root)...)...); err != nil {
 		return nil, err
 	}
 	return out, nil

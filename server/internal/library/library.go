@@ -425,6 +425,13 @@ func (l *Library) scan(ctx context.Context, lib model.Library, force bool) error
 	if err != nil {
 		return err
 	}
+	// Files of this library recorded under another library's title (an older release made
+	// one item of the same id tag in two libraries): ingested again, unchanged or not, so
+	// each is filed under a title of this library.
+	elsewhere, err := l.store.ListPartsFiledElsewhere(ctx, lib.ID)
+	if err != nil {
+		return err
+	}
 	// The sidecar subtitles recorded per source, and each folder's listing read once per
 	// scan: a video that did not change is still re-ingested when its sidecars did.
 	storedSidecars, err := l.store.ListSidecarStats(ctx, lib.ID)
@@ -613,7 +620,7 @@ func (l *Library) scan(ctx context.Context, lib model.Library, force bool) error
 		}
 		if _, ok := known[path]; ok {
 			part, err := l.store.GetPartByPath(ctx, path)
-			if !force && err == nil && part != nil && part.Size == info.Size() && part.ModTime.Equal(info.ModTime().UTC().Truncate(time.Millisecond)) {
+			if !force && !elsewhere[path] && err == nil && part != nil && part.Size == info.Size() && part.ModTime.Equal(info.ModTime().UTC().Truncate(time.Millisecond)) {
 				// The video is unchanged, but sidecar subtitles beside it are only read when
 				// it is ingested: one added, removed or renamed since would otherwise never
 				// show up (or never go away) until a forced scan.
@@ -660,7 +667,7 @@ func (l *Library) scan(ctx context.Context, lib model.Library, force bool) error
 		if ingest == nil {
 			ingest = l.addFileSafe
 		}
-		if l.extraUpToDate(ctx, path) {
+		if !elsewhere[path] && l.extraUpToDate(ctx, path) {
 			skipped++
 			continue
 		}
@@ -1329,6 +1336,9 @@ func (l *Library) resolveParsed(ctx context.Context, lib model.Library, path str
 		if err != nil {
 			return nil, err
 		}
+		if m.guid, err = l.libraryGUID(ctx, lib, m.guid); err != nil {
+			return nil, err
+		}
 		it := &model.Item{ID: uuid.NewString(), GUID: m.guid, LibraryID: lib.ID, Type: model.TypeMovie, Title: m.title, Year: m.year, ProviderIDs: m.ids, DateCreated: arrived(path)}
 		if err := l.store.UpsertItem(ctx, it); err != nil {
 			return nil, err
@@ -1349,7 +1359,11 @@ func (l *Library) resolveParsed(ctx context.Context, lib model.Library, path str
 	// A title made now is as new as the file that brings it (when it came to the disk),
 	// not as new as the scan that found it.
 	added := arrived(path)
-	series := &model.Item{ID: uuid.NewString(), GUID: guidFor(ids, "series", lib.Root, filepath.Join(parts[:si+1]...)), LibraryID: lib.ID, Type: model.TypeSeries, Title: title, Year: year, ProviderIDs: ids, DateCreated: added}
+	seriesGUID, err := l.libraryGUID(ctx, lib, guidFor(ids, "series", lib.Root, filepath.Join(parts[:si+1]...)))
+	if err != nil {
+		return nil, err
+	}
+	series := &model.Item{ID: uuid.NewString(), GUID: seriesGUID, LibraryID: lib.ID, Type: model.TypeSeries, Title: title, Year: year, ProviderIDs: ids, DateCreated: added}
 	if err := l.store.UpsertItem(ctx, series); err != nil {
 		return nil, err
 	}
@@ -1782,6 +1796,33 @@ func guidFor(ids map[string]string, kind, root, dir string) string {
 		}
 	}
 	return "path:" + kind + ":" + hashHex(filepath.Join(root, dir))
+}
+
+// libraryGUID is the identity a title of lib takes from guid (guidFor): a title is its
+// library's own, as Plex and Jellyfin keep them. One named by a provider's id
+// ("tmdb:movie:19995") has that identity, as it always had, unless a title of another
+// library has it already (the same film in a "4K" library beside the usual one, a show's
+// seasons kept on two drives): then the id with lib's mark ("tmdb:movie:19995@<mark>"),
+// and that one again once lib has it. One identity for both made ONE item that moved to
+// whichever library saved it last: the other library's listing lost the title, a scan of
+// one library took the other's file for removed, and every full scan ingested both files
+// again. An identity from a path holds lib's folder already.
+func (l *Library) libraryGUID(ctx context.Context, lib model.Library, guid string) (string, error) {
+	if strings.HasPrefix(guid, "path:") {
+		return guid, nil
+	}
+	marked := guid + "@" + hashHex(lib.Root)
+	if it, err := l.store.GetItemByGUID(ctx, marked); err != nil || it != nil {
+		return marked, err
+	}
+	it, err := l.store.GetItemByGUID(ctx, guid)
+	if err != nil {
+		return "", err
+	}
+	if it != nil && it.LibraryID != lib.ID {
+		return marked, nil
+	}
+	return guid, nil
 }
 
 func seasonTitle(n int) string {
