@@ -5,7 +5,7 @@ import type { CommentSort, CommentsPage } from './comments'
 import { session, deviceName } from './session'
 import { connection, connectionWords } from './connection'
 import type { AccountUser, ActiveSessions, AddressSettings, ApiKeyRow, ArrSettings, ArrTest, AvatarCharacter, BrowseResponse, DatabaseExamination, DatabaseInfo, IdentifyCandidate, LibraryFolder, ManageStatus, MediaRequest, SignedInDevice, TranscodingSettings, WebhookEvent } from './admin'
-import type { DiscoverDetail, DiscoverEpisode, DiscoverFilms, DiscoverItem, DiscoverResponse, ItemDetails, HomeResponse, Item, ItemsResponse, LegalDoc, RequestRow, LoginResponse, MediaSource, MediaTokenResponse, Profile, ProfilesResponse, RelatedResponse, Section, SetupStatus, SourceFont, SystemInfo, TrickplayManifest, UserData, Me } from './types'
+import type { DiscoverDetail, DiscoverEpisode, DiscoverFilms, DiscoverItem, DiscoverResponse, ItemDetails, HomeResponse, Item, ItemsResponse, LegalDoc, RequestRow, LoginResponse, MediaSource, MediaTokenResponse, Profile, ProfilesResponse, RelatedResponse, Section, SetupStatus, SourceFont, StandInFace, StandInTable, SystemInfo, TrickplayManifest, UserData, Me } from './types'
 import { serverWidth } from './imageWidths'
 import { tmdbSized } from './tmdbSizes'
 
@@ -444,6 +444,18 @@ export const api = {
     const family = res.headers.get('X-Roxy-Font-Family') ?? ''
     if (!family) return null
     return { family, bytes: new Uint8Array(await res.arrayBuffer()) }
+  },
+  /**
+   * The fonts the server stands in for families a styled subtitle names and its file does
+   * not carry (Times New Roman: Liberation Serif), each with the families it is for and
+   * the faces it has; generic: the one for any other family.
+   */
+  subtitleStandIns: () => get<StandInTable>('/v1/subtitles/stand-ins'),
+  /** One face of a stand-in font. */
+  async subtitleStandInFont(family: string, face: StandInFace): Promise<Uint8Array> {
+    const res = await signedFetch(`/v1/subtitles/stand-in-font?family=${encodeURIComponent(family)}&face=${face}`)
+    if (!res.ok) throw new ApiError(res.status, `stand-in font ${family} ${face}: ${res.status}`)
+    return new Uint8Array(await res.arrayBuffer())
   },
 
   // ---- legal ----

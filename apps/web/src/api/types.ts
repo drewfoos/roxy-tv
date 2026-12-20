@@ -91,6 +91,16 @@ export interface Attachment {
   mime?: string
 }
 
+/** A face of a stand-in font (GET /v1/subtitles/stand-in-font?face=). */
+export type StandInFace = 'regular' | 'bold' | 'italic' | 'boldItalic'
+
+/** GET /v1/subtitles/stand-ins: the fonts the server stands in for families a styled subtitle names and its file does not carry. */
+export interface StandInTable {
+  /** The one for every family the table does not name (none when the server lacks it). */
+  generic?: string
+  standIns: { family: string; for: string[]; faces: StandInFace[] }[]
+}
+
 /** A font of a file as /v1/sources/{id}/fonts names it: by its content. */
 export interface SourceFont {
   index: number

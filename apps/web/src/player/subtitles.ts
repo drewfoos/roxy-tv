@@ -14,8 +14,10 @@ import modernWasmUrl from 'jassub/dist/wasm/jassub-worker-modern.wasm?url'
 import modernWasmWorkerUrl from 'jassub/dist/wasm/jassub-worker-modern.js?url'
 import defaultFontUrl from 'jassub/dist/default.woff2?url'
 import { api, ApiError, type FallbackScript } from '../api/client'
-import type { Attachment, MediaStream } from '../api/types'
+import type { Attachment, MediaStream, StandInFace, StandInTable } from '../api/types'
+import { fontFaces, fontNames, withFamily } from './fontNames'
 import { isAss, plainToAss } from './plainSubs'
+import { facesFor, namedFonts, renameFonts, standInFor } from './standIns'
 
 const abs = (u: string) => new URL(u, window.location.href).href
 
@@ -30,9 +32,15 @@ const NO_LINES = '[Script Info]\nScriptType: v4.00+\n\n[Events]\nFormat: Layer, 
 // Liberation Sans, see plainSubs) with such letters gets the server's font for its script
 // (GET /v1/subtitles/fallback-font, ?script=arab|thai; Chinese, Japanese and Korean with
 // none) as its default. One default at a time: a track with letters of two such scripts
-// gets the font of the one it has most of. Not a styled track: one of its styles may name
-// a font that is not there (Arial), whose lines then fall to the default family whole,
-// and those fonts have no Latin letters. Such a track keeps its own fonts as before.
+// gets the font of the one it has most of.
+//
+// A styled track keeps Liberation Sans as its default: a style that names a font that is
+// not there falls to the default family whole, and those fonts have no Latin letters (nor,
+// most of them, the symbols). Its letters of those scripts are drawn all the same (175
+// tracks lost them): each script's font is handed as one more face of Liberation Sans (its
+// name table given that family: withFamily), after Liberation Sans itself, so libass,
+// looking in the default family for a letter a font lacks, takes Liberation Sans's where
+// it has it and the script's font for the rest, every script the track has.
 const DEFAULT_FONT = 'liberation sans'
 const SCRIPTS: [FallbackScript, RegExp][] = [
   ['cjk', /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu],
@@ -40,18 +48,17 @@ const SCRIPTS: [FallbackScript, RegExp][] = [
   ['thai', /\p{Script=Thai}/gu],
 ]
 
-/** The script whose fallback font a subtitle script needs (the one with most such letters), or null when its letters are all in the renderer's own font. */
+/** The scripts whose fallback fonts a subtitle script needs, the one with most such letters first; none when its letters are all in the renderer's own font. */
+export function fallbackScripts(script: string): FallbackScript[] {
+  return SCRIPTS.map(([name, letters]) => [name, script.match(letters)?.length ?? 0] as const)
+    .filter(([, n]) => n > 0)
+    .sort((a, b) => b[1] - a[1])
+    .map(([name]) => name)
+}
+
+/** The script whose fallback font a plain subtitle needs (the one with most such letters), or null when its letters are all in the renderer's own font. */
 export function fallbackScript(script: string): FallbackScript | null {
-  let best: FallbackScript | null = null
-  let most = 0
-  for (const [name, letters] of SCRIPTS) {
-    const n = script.match(letters)?.length ?? 0
-    if (n > most) {
-      best = name
-      most = n
-    }
-  }
-  return best
+  return fallbackScripts(script)[0] ?? null
 }
 
 const FONT_MIME = /font|ttf|otf|truetype|opentype|woff/i
@@ -180,6 +187,103 @@ function fetchFont(sourceId: string, font: FileFont): Promise<Uint8Array | null>
   return coming
 }
 
+/** The names libass finds each font by, by what the font is known by (null: they cannot be read). */
+const namesOf = new Map<string, string[] | null>()
+function namesOfFont(key: string, bytes: Uint8Array): string[] | null {
+  if (!namesOf.has(key)) namesOf.set(key, fontNames(bytes))
+  return namesOf.get(key)!
+}
+
+/** The server's stand-in fonts, asked for once a page (again after a failure); null when it has none to give. */
+let standInTable: Promise<StandInTable | null> | null = null
+function standIns(): Promise<StandInTable | null> {
+  standInTable ??= api.subtitleStandIns().catch((e: unknown) => {
+    console.warn('subtitles: the stand-in fonts were not listed:', e)
+    standInTable = null
+    return null
+  })
+  return standInTable
+}
+
+/** For tests: forget the fonts' names read and the stand-ins listed, as a new page would. */
+export function forgetFontNames(): void {
+  namesOf.clear()
+  joined.clear()
+  standInTable = null
+}
+
+/** One face of a stand-in, from the shelf when the page holds it; null when it did not come. */
+function fetchStandIn(family: string, face: StandInFace): Promise<Uint8Array | null> {
+  const key = `stand-in:${family}:${face}`
+  const held = fontShelf.get(key)
+  if (held) return Promise.resolve(held)
+  let coming = fetching.get(key)
+  if (coming) return coming
+  coming = api
+    .subtitleStandInFont(family, face)
+    .then((bytes) => {
+      fontShelf.put(key, bytes)
+      return bytes
+    })
+    .catch((e: unknown) => {
+      console.warn(`subtitles: the stand-in ${family} ${face} did not load:`, e)
+      return null
+    })
+    .finally(() => fetching.delete(key))
+  fetching.set(key, coming)
+  return coming
+}
+
+/** The server's fonts by script, each made a face of Liberation Sans too (null: it cannot be), by the font's family. */
+const joined = new Map<string, Uint8Array | null>()
+function joinedFont(family: string, bytes: Uint8Array): Uint8Array | null {
+  if (!joined.has(family)) joined.set(family, withFamily(bytes, 'Liberation Sans'))
+  return joined.get(family)!
+}
+
+/** The stand-ins a styled script needs for the names no font of the renderer has. */
+interface StandIns {
+  /** The script with those names changed to the stand-ins'. */
+  script: string
+  /** The faces to hand the renderer, by what each is known by. */
+  fonts: { key: string; bytes: Uint8Array }[]
+}
+
+/**
+ * For a styled script: each font it names that no font of the renderer has ([known]: the
+ * names of those it has) is stood in for by the server's font of the same widths (or the
+ * generic one), and the script is written with the stand-ins' names. A face named with
+ * its family ("Arial Bold", as Windows finds it) is asked for by the face's own full name.
+ */
+async function standInsFor(script: string, known: Set<string>): Promise<StandIns> {
+  const named = namedFonts(script)
+  if (named.untold) return { script, fonts: [] }
+  const missing = [...named.names].filter((n) => !known.has(n))
+  if (!missing.length) return { script, fonts: [] }
+  const table = await standIns()
+  if (!table) return { script, fonts: [] }
+  const plans = missing.map((name) => {
+    const st = name ? standInFor(name, table) : table.generic ? { family: table.generic, face: null } : null
+    const has = (st && table.standIns.find((t) => t.family === st.family)?.faces) ?? []
+    return { name, st, faces: st ? facesFor(st, named, has) : [] }
+  })
+  const wanted = new Map<string, { family: string; face: StandInFace }>()
+  for (const p of plans) for (const face of p.faces) wanted.set(`stand-in:${p.st!.family}:${face}`, { family: p.st!.family, face })
+  const got = new Map<string, Uint8Array | null>()
+  await Promise.all([...wanted].map(async ([key, w]) => got.set(key, await fetchStandIn(w.family, w.face))))
+  const to = new Map<string, string>()
+  for (const p of plans) {
+    const st = p.st
+    // A family stands in once its regular face came; a face named by itself, once that face came.
+    const face = st?.face ?? 'regular'
+    const bytes = st && got.get(`stand-in:${st.family}:${face}`)
+    const asked = st?.face && bytes ? fontFaces(bytes)?.[0]?.fullName : st?.family
+    if (st && bytes && asked) to.set(p.name, asked)
+  }
+  const fonts = [...got].filter((e): e is [string, Uint8Array] => !!e[1]).map(([key, bytes]) => ({ key, bytes }))
+  return { script: renameFonts(script, to), fonts }
+}
+
 /**
  * One renderer per video element; tracks and fonts are swapped without rebuilding it.
  * [onFontsFailed] hears the names of fonts that could not be loaded: libass then draws
@@ -191,6 +295,10 @@ export function createSubtitleRenderer(video: HTMLVideoElement, onFontsFailed?: 
   // fonts that loaded are recorded, so a failed one is tried again with the next track (it
   // used to be skipped for good).
   const loadedFonts = new Set<string>()
+  // The names libass finds the fonts handed to it by; untold: one of them could not be read,
+  // so which names it has is not known.
+  const known = new Set<string>()
+  let untold = false
   let gen = 0
   let offset = 0
   let delay = 0
@@ -214,6 +322,30 @@ export function createSubtitleRenderer(video: HTMLVideoElement, onFontsFailed?: 
       fallback.set(script, font)
     }
     return font
+  }
+
+  // For a styled script with letters of those scripts: Liberation Sans's regular face (the
+  // server's stand-in, unless the renderer or [standing] has it), then each script's font as
+  // a face of Liberation Sans. Nothing when the server has no Liberation Sans to give: its
+  // fonts would then come first for letters both have.
+  const scriptFaces = async (script: string, standing: { key: string }[]) => {
+    const scripts = fallbackScripts(script)
+    if (!scripts.length) return []
+    const table = await standIns()
+    const generic = table?.generic
+    if (!generic || generic.trim().toLowerCase() !== DEFAULT_FONT || !table.standIns.some((t) => t.family === generic && t.faces.includes('regular'))) return []
+    const key = `stand-in:${generic}:regular`
+    const out: { key: string; bytes: Uint8Array }[] = []
+    if (!loadedFonts.has(key) && !standing.some((f) => f.key === key)) {
+      const bytes = await fetchStandIn(generic, 'regular')
+      if (!bytes) return []
+      out.push({ key, bytes })
+    }
+    for (const font of await Promise.all(scripts.map(fallbackFont))) {
+      const bytes = font && joinedFont(font.family, font.bytes)
+      if (font && bytes) out.push({ key: `joined:${font.family}`, bytes })
+    }
+    return out
   }
 
   const ensure = (subContent: string, fonts: Uint8Array[], my: number, family: string) => {
@@ -286,16 +418,42 @@ export function createSubtitleRenderer(video: HTMLVideoElement, onFontsFailed?: 
       // The picture as shown (a DVD's 720 x 480 is 4:3), which is the renderer's canvas.
       const video = (source.streams ?? []).find((s) => s.type === 'video')
       const shown = video ? { width: video.displayWidth ?? video.width ?? 0, height: video.displayHeight ?? video.height ?? 0 } : null
-      const script = styled ? text : plainToAss(text, shown)
+      // A styled track: the names its fonts are found by, those it has had and this file's.
+      let fileUntold = untold
+      const names = new Set(known)
+      wanted.forEach((f, i) => {
+        const bytes = fonts[i]
+        if (!bytes) return
+        const n = namesOfFont(f.key, bytes)
+        if (n) n.forEach((x) => names.add(x))
+        else fileUntold = true
+      })
+      const stood = styled && !fileUntold ? await standInsFor(text, names) : null
+      if (my !== gen) return
+      const script = stood ? stood.script : styled ? text : plainToAss(text, shown)
       const needs = styled ? null : fallbackScript(script)
       const extra = needs ? await fallbackFont(needs) : null
+      // A styled track's letters its fonts may lack: the scripts' fonts, as faces of Liberation Sans.
+      const joining = styled ? await scriptFaces(script, stood?.fonts ?? []) : []
       if (my !== gen) return
       const family = extra ? extra.family.trim().toLowerCase() : DEFAULT_FONT
       const handing = extra && !handed.has(family) ? [extra.bytes] : []
-      ensure(script, [...fonts.filter((f): f is Uint8Array => !!f), ...handing], my, family)
+      const standing = [...(stood?.fonts ?? []), ...joining].filter((f, i, all) => !loadedFonts.has(f.key) && all.findIndex((g) => g.key === f.key) === i)
+      ensure(script, [...fonts.filter((f): f is Uint8Array => !!f), ...standing.map((f) => f.bytes), ...handing], my, family)
       if (extra) handed.add(family)
+      for (const f of standing) {
+        loadedFonts.add(f.key)
+        namesOfFont(f.key, f.bytes)?.forEach((x) => known.add(x))
+      }
       const failed: string[] = []
-      wanted.forEach((f, i) => (fonts[i] ? loadedFonts.add(f.key) : failed.push(f.name || `font ${f.index}`)))
+      wanted.forEach((f, i) => {
+        const bytes = fonts[i]
+        if (!bytes) return void failed.push(f.name || `font ${f.index}`)
+        loadedFonts.add(f.key)
+        const n = namesOfFont(f.key, bytes)
+        if (n) n.forEach((x) => known.add(x))
+        else untold = true
+      })
       if (failed.length) onFontsFailed?.(failed)
     },
     destroy() {

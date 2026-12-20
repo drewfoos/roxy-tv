@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { MediaStream } from '../api/types'
+import type { MediaStream, StandInTable } from '../api/types'
+import { fontNames } from './fontNames'
+import { namedFont } from './fontTesting'
 
 // What the renderer (libass) was handed: it reads ASS only, and says nothing when it is
 // given something else. A SubRip track went to it as it was and drew nothing.
@@ -17,6 +19,8 @@ const { made, live, setTracks, calls, held, api } = vi.hoisted(() => ({
     attachmentBytes: vi.fn(async (_source: string, _index: number) => new Uint8Array([1, 2, 3])),
     sourceFonts: vi.fn(async (_source: string): Promise<{ index: number; filename: string; size: number; sha256: string }[]> => []),
     subtitleFallbackFont: vi.fn(async (_script?: string): Promise<{ family: string; bytes: Uint8Array } | null> => null),
+    subtitleStandIns: vi.fn(async (): Promise<StandInTable> => ({ standIns: [] })),
+    subtitleStandInFont: vi.fn(async (_family: string, _face: string): Promise<Uint8Array> => new Uint8Array()),
   },
 }))
 vi.mock('jassub', () => ({
@@ -51,7 +55,7 @@ vi.mock('jassub', () => ({
 
 vi.mock('../api/client', () => ({ api, ApiError: class extends Error {} }))
 
-import { createSubtitleRenderer, FontShelf, fontShelf, shelfBudget } from './subtitles'
+import { createSubtitleRenderer, FontShelf, fontShelf, forgetFontNames, shelfBudget } from './subtitles'
 
 const SRT = '1\n00:00:01,000 --> 00:00:02,500\nHello there\n'
 const ASS = '[Script Info]\nScriptType: v4.00+\n\n[Events]\nDialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,Hello there\n'
@@ -66,6 +70,29 @@ const film = {
 }
 const track = (index: number) => film.streams.find((s) => s.index === index) as MediaStream
 const CJK_FONT = new Uint8Array([7, 7, 7])
+
+// The server's stand-ins, as the image has them, and their faces made up with the names they have.
+const STAND_INS: StandInTable = {
+  generic: 'Liberation Sans',
+  standIns: [
+    { family: 'Liberation Sans', for: ['arial', 'helvetica', 'sans-serif', 'trebuchet ms'], faces: ['regular', 'bold', 'italic', 'boldItalic'] },
+    { family: 'Liberation Serif', for: ['times new roman', 'georgia', 'cambria'], faces: ['regular', 'bold', 'italic', 'boldItalic'] },
+    { family: 'Tahoma', for: ['tahoma'], faces: ['regular', 'bold'] },
+  ],
+}
+const FACE_NAMES: Record<string, string> = { regular: '', bold: ' Bold', italic: ' Italic', boldItalic: ' Bold Italic' }
+const standInFont = (family: string, face: string) => namedFont(family, family + FACE_NAMES[face])
+// A styled script, its styles in the fonts named, its lines as given.
+const styled = (fonts: [string, string, number?][], ...lines: [string, string][]) =>
+  '[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n' +
+  fonts.map(([name, font, bold]) => `Style: ${name},${font},48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,${bold ?? 0},0,0,0,100,100,0,0,1,2,0,2,10,10,10,1\n`).join('') +
+  '\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n' +
+  lines.map(([style, text]) => `Dialogue: 0,0:00:01.00,0:00:02.00,${style},,0,0,0,,${text}\n`).join('')
+// The file carries one font, this one.
+const carries = (font: Uint8Array<ArrayBuffer>) => {
+  api.sourceFonts.mockResolvedValue([{ index: 9, filename: 'Carried.ttf', size: font.length, sha256: 'carried-' + font.length }])
+  api.attachmentBytes.mockResolvedValue(font)
+}
 const JAPANESE = '1\n00:00:01,000 --> 00:00:02,500\nこんにちは、世界\n'
 
 describe('the subtitle renderer', () => {
@@ -82,7 +109,10 @@ describe('the subtitle renderer', () => {
     // The file's one font, named by its content (a hash of its own per file, unless a test says otherwise).
     api.sourceFonts.mockReset().mockImplementation(async (source: string) => [{ index: 9, filename: 'Sign.ttf', size: 3, sha256: 'sha-of-' + source }])
     api.subtitleFallbackFont.mockReset().mockResolvedValue({ family: 'Droid Sans Fallback', bytes: CJK_FONT })
+    api.subtitleStandIns.mockReset().mockResolvedValue(STAND_INS)
+    api.subtitleStandInFont.mockReset().mockImplementation(async (family: string, face: string) => standInFont(family, face))
     fontShelf.clear()
+    forgetFontNames()
   })
 
   it('is handed a SubRip track as ASS, in the proportions of the picture', async () => {
@@ -314,23 +344,107 @@ describe('the subtitle renderer', () => {
     await vi.waitFor(() => expect(calls).toEqual(['setTrack']))
   })
 
-  it('does not change the default font of a styled track', async () => {
+  // A styled track keeps Liberation Sans as its default: a style naming a font that is not
+  // there falls to the default family whole, and the script fonts have no Latin letters.
+  it('keeps Liberation Sans as the default of a styled track', async () => {
     api.subtitleText.mockResolvedValue(ASS.replace('Hello there', '東京へようこそ'))
     await createSubtitleRenderer(document.createElement('video')).setTrack('src', track(4))
-    expect(api.subtitleFallbackFont).not.toHaveBeenCalled()
+    expect(made[0].defaultFont).toBe('liberation sans')
+    expect(made[0].subContent).toBe(ASS.replace('Hello there', '東京へようこそ'))
+  })
+
+  // S4 (2026-12-20): a font the file does not carry fell to Liberation Sans whole: Times New
+  // Roman a sans 9% wider, Tahoma 8% wider, a bold face a synthetic bold. It is stood in for
+  // by the server's font of the same widths, as the app does, its name changed in the script.
+  it('stands in the server\'s font of the same widths for one the file does not carry', async () => {
+    carries(namedFont('Carried Sign'))
+    const script = styled([['Default', 'Times New Roman'], ['Sign', 'Carried Sign'], ['Russian', 'Tahoma', -1]], ['Default', 'Hello'], ['Sign', 'x'], ['Russian', 'Привет'])
+    api.subtitleText.mockResolvedValue(script)
+    await createSubtitleRenderer(document.createElement('video')).setTrack('src', track(4))
+    expect(made[0].subContent).toBe(script.replace('Default,Times New Roman,', 'Default,Liberation Serif,'))
+    // The faces its lines may use (a style is bold: the bold ones too), the file's own font kept.
+    expect(api.subtitleStandInFont.mock.calls.sort()).toEqual([['Liberation Serif', 'bold'], ['Liberation Serif', 'regular'], ['Tahoma', 'bold'], ['Tahoma', 'regular']])
+    expect(made[0].fonts).toHaveLength(5)
     expect(made[0].defaultFont).toBe('liberation sans')
   })
 
-  it('does not ask for that font for a script without such letters, nor use it when there is none', async () => {
-    api.subtitleText.mockResolvedValue(SRT)
-    await createSubtitleRenderer(document.createElement('video')).setTrack('src', track(3))
-    expect(api.subtitleFallbackFont).not.toHaveBeenCalled()
+  it('stands in a face named with its family ("Arial Bold") by that face, and the generic font for a family it does not know', async () => {
+    carries(namedFont('Carried Sign'))
+    const script = styled([['Default', 'Arial Bold'], ['Sign', 'FOT-Rodin Pro B']], ['Default', '{\\fnArial Bold Italic}Hello'], ['Sign', 'x'])
+    api.subtitleText.mockResolvedValue(script)
+    await createSubtitleRenderer(document.createElement('video')).setTrack('src', track(4))
+    expect(made[0].subContent).toContain('Style: Default,Liberation Sans Bold,')
+    expect(made[0].subContent).toContain('Style: Sign,Liberation Sans,')
+    expect(made[0].subContent).toContain('{\\fnLiberation Sans Bold Italic}Hello')
+    expect(api.subtitleStandInFont.mock.calls.sort()).toEqual([['Liberation Sans', 'bold'], ['Liberation Sans', 'boldItalic'], ['Liberation Sans', 'regular']])
+  })
+
+  it('hands a renderer each stand-in once, and does not stand in for a font a file it had carried', async () => {
+    const subs = createSubtitleRenderer(document.createElement('video'))
+    carries(namedFont('Arial'))
+    api.subtitleText.mockResolvedValue(styled([['Default', 'Arial'], ['Sign', 'Georgia']], ['Default', 'x']))
+    await subs.setTrack('src', track(4))
+    expect(made[0].subContent).toContain('Style: Default,Arial,') // the file's own Arial
+    expect(made[0].subContent).toContain('Style: Sign,Liberation Serif,')
+    // The next file carries no font: its Arial is the one the renderer has (libass has it still), Georgia's stand-in is handed already.
+    api.sourceFonts.mockResolvedValue([])
+    api.subtitleText.mockResolvedValue(styled([['Default', 'Arial'], ['Sign', 'Georgia']], ['Default', 'y']))
+    await subs.setTrack('ep2', track(4))
+    await vi.waitFor(() => expect(setTracks).toHaveLength(1))
+    expect(setTracks[0]).toContain('Style: Default,Arial,')
+    expect(setTracks[0]).toContain('Style: Sign,Liberation Serif,')
+    expect(calls).toEqual(['setTrack'])
+    expect(api.subtitleStandInFont).toHaveBeenCalledTimes(1)
+  })
+
+  // S5 (2026-12-20): the web lost the letters a styled track's fonts lack (Thai, Arabic,
+  // Chinese: 175 tracks, Crunchyroll's in Trebuchet MS). The server's font for each script
+  // the track has is handed as one more face of Liberation Sans, after Liberation Sans
+  // itself: libass, looking in the default family for a letter, takes Liberation Sans's
+  // where it has it (Latin, symbols) and the script's font for the rest.
+  it('hands a styled track the server\'s font for each script it has, as a face of Liberation Sans after Liberation Sans', async () => {
+    const THAI = namedFont('Noto Sans Thai UI')
+    const ARABIC = namedFont('Noto Sans Arabic UI')
+    api.subtitleFallbackFont.mockImplementation(async (script?: string) =>
+      script === 'thai' ? { family: 'Noto Sans Thai UI', bytes: THAI } : script === 'arab' ? { family: 'Noto Sans Arabic UI', bytes: ARABIC } : null,
+    )
+    carries(namedFont('Carried Sign'))
+    const subs = createSubtitleRenderer(document.createElement('video'))
+    api.subtitleText.mockResolvedValue(styled([['Default', 'Carried Sign']], ['Default', 'สวัสดีครับ ครับ'], ['Default', 'مرحبا']))
+    await subs.setTrack('src', track(4))
     expect(made[0].defaultFont).toBe('liberation sans')
-    api.subtitleFallbackFont.mockResolvedValue(null) // a server without one
-    api.subtitleText.mockResolvedValue(JAPANESE)
-    await createSubtitleRenderer(document.createElement('video')).setTrack('src', track(3))
-    expect(made[1].fonts).toEqual([])
+    const names = made[0].fonts.map((f) => fontNames(f))
+    // The file's font, Liberation Sans (no style asked for it: fetched for this), then the scripts' fonts, most letters first.
+    expect(names).toEqual([['carried sign'], ['liberation sans'], ['noto sans thai ui', 'liberation sans'], ['noto sans arabic ui', 'liberation sans']])
+    expect(api.subtitleStandInFont.mock.calls).toEqual([['Liberation Sans', 'regular']])
+    // The next track of the renderer: all of them are in it already.
+    api.subtitleText.mockResolvedValue(styled([['Default', 'Trebuchet MS']], ['Default', 'ขอบคุณ']))
+    await subs.setTrack('src', track(4))
+    await vi.waitFor(() => expect(setTracks).toHaveLength(1))
+    expect(calls).toEqual(['setTrack'])
+    expect(setTracks[0]).toContain('Style: Default,Liberation Sans,')
+  })
+
+  it('hands them also when the track\'s fonts cannot all be told, but not without Liberation Sans to put first', async () => {
+    const THAI = namedFont('Noto Sans Thai UI')
+    api.subtitleFallbackFont.mockResolvedValue({ family: 'Noto Sans Thai UI', bytes: THAI })
+    api.subtitleText.mockResolvedValue(ASS.replace('Hello there', 'สวัสดีครับ')) // its file's font cannot be read
+    await createSubtitleRenderer(document.createElement('video')).setTrack('src', track(4))
+    expect(made[0].fonts.map((f) => fontNames(f))).toEqual([null, ['liberation sans'], ['noto sans thai ui', 'liberation sans']])
+    expect(made[0].subContent).toBe(ASS.replace('Hello there', 'สวัสดีครับ'))
+    // A server with no stand-ins (or none listed): the script's font would come before any
+    // Liberation Sans for the letters both have, so it is not handed.
+    api.subtitleStandIns.mockResolvedValue({ standIns: [] })
+    forgetFontNames()
+    await createSubtitleRenderer(document.createElement('video')).setTrack('src', track(4))
+    expect(made[1].fonts).toHaveLength(1)
     expect(made[1].defaultFont).toBe('liberation sans')
+    // A script's font that cannot be made a face of Liberation Sans is not handed either.
+    api.subtitleStandIns.mockResolvedValue(STAND_INS)
+    api.subtitleFallbackFont.mockResolvedValue({ family: 'Unreadable', bytes: new Uint8Array([9]) })
+    forgetFontNames()
+    await createSubtitleRenderer(document.createElement('video')).setTrack('src', track(4))
+    expect(made[2].fonts.map((f) => fontNames(f))).toEqual([null, ['liberation sans']])
   })
 
   it('starts its clock where the stream starts in the file', async () => {

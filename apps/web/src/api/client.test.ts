@@ -299,4 +299,21 @@ describe('the subtitle fallback font', () => {
     await api.subtitleFallbackFont()
     expect(urls).toEqual(['/v1/subtitles/fallback-font?script=arab', '/v1/subtitles/fallback-font?script=thai', '/v1/subtitles/fallback-font', '/v1/subtitles/fallback-font'])
   })
+
+  it('asks for a stand-in face by its family and face, signed in, and says when it did not come', async () => {
+    const asked: [string, string | undefined][] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        asked.push([url, (init?.headers as Record<string, string> | undefined)?.Authorization])
+        return url.includes('Mono') ? { ok: false, status: 404 } : { ok: true, status: 200, arrayBuffer: async () => new Uint8Array([4, 2]).buffer }
+      }),
+    )
+    expect(await api.subtitleStandInFont('Liberation Serif', 'boldItalic')).toEqual(new Uint8Array([4, 2]))
+    await expect(api.subtitleStandInFont('Liberation Mono', 'regular')).rejects.toMatchObject({ status: 404 })
+    expect(asked).toEqual([
+      ['/v1/subtitles/stand-in-font?family=Liberation%20Serif&face=boldItalic', 'Bearer ' + S.token],
+      ['/v1/subtitles/stand-in-font?family=Liberation%20Mono&face=regular', 'Bearer ' + S.token],
+    ])
+  })
 })
