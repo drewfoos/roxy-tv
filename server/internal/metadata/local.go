@@ -985,11 +985,13 @@ func (s *Service) localRest(ctx context.Context, it *model.Item, loc *local) (in
 
 // localArtwork picks up artwork next to the media under the names Kodi and Jellyfin
 // use, in any case and as .jpg, .jpeg, .png, .webp or .tbn. It wins over fetched art;
-// art picked by hand (locked) stays.
+// art picked by hand (locked) stays. A film's poster may be named as its file, "Film
+// (2010).jpg" (Plex's first form, and the only one a film loose among others has; Jellyfin's
+// Primary; Kodi's "Film (2010).tbn"): it was not read, and such a film had no poster.
 func (s *Service) localArtwork(ctx context.Context, it *model.Item, loc *local) {
 	poster := []string{"poster", "folder", "cover", "default"}
 	if it.Type == model.TypeMovie {
-		poster = append([]string{loc.stem + "-poster"}, append(poster, "movie")...)
+		poster = append([]string{loc.stem + "-poster", loc.stem}, append(poster, "movie")...)
 	} else {
 		poster = append(poster, "show")
 	}
@@ -997,7 +999,7 @@ func (s *Service) localArtwork(ctx context.Context, it *model.Item, loc *local) 
 	logo := []string{"clearlogo", "logo"}
 	if it.Type == model.TypeMovie && loc.shared {
 		// A film in a collection folder: only the artwork named after its own file.
-		poster, backdrop, logo = []string{loc.stem + "-poster"}, nil, nil
+		poster, backdrop, logo = []string{loc.stem + "-poster", loc.stem}, nil, nil
 	}
 	if it.Type == model.TypeMovie {
 		backdrop = append([]string{loc.stem + "-fanart", loc.stem + "-backdrop"}, backdrop...)
