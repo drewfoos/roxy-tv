@@ -88,18 +88,20 @@ internal fun wholeMultiple(display: Double, frames: Double): Boolean {
 
 /**
  * How many of the display's refreshes a frame waits in Android's buffer queue with a display
- * sync beyond what it waits with the sound as the clock, measured on the TV (six-area audit
- * T6): with Smooth Motion mpv hands over a frame every refresh and the swap returns while the
- * queue has room, so each frame reaches the screen later than mpv believes, and mpv, with no
- * word from the display on Android, cannot see it (its avsync reads 0).
+ * sync beyond what it waits with the sound as the clock (six-area audit T6): with Smooth Motion
+ * mpv hands over a frame every refresh and the swap returns while the queue has room, so each
+ * frame reaches the screen later than mpv believes, and mpv, with no word from the display on
+ * Android, cannot see it (its avsync reads 0). Measured on the TV (2026-12-20, My Dress-Up
+ * Darling S01E02, SurfaceFlinger's record of the video layer, 20 s each): queued to on screen,
+ * median 3.26 refreshes with Smooth Motion and 1.47 without (54.4 and 24.5 ms at 60 Hz).
  */
-internal const val DISPLAY_QUEUE_REFRESHES = 2.0
+internal const val DISPLAY_QUEUE_REFRESHES = 1.8
 
 /**
  * The sound held back for the display's queue while [videoSync] is a display sync, ms: the
  * picture is [DISPLAY_QUEUE_REFRESHES] refreshes later than mpv believes, and the sound is
  * told to wait as long (mpv's display sync takes the delay without a fight: the audit's model
- * put Smooth Motion at 60 Hz from 42 ms behind the sound to 7). Changes with the display's
+ * put Smooth Motion at 60 Hz from 42 ms behind the sound to 7). 30 ms at 60 Hz, 75 at 24. Changes with the display's
  * rate, which a viewer's own offset cannot follow; with the sound as the clock, nothing.
  */
 internal fun displaySyncDelayMs(videoSync: String, displayFps: Double, queueRefreshes: Double = DISPLAY_QUEUE_REFRESHES): Int =

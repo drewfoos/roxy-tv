@@ -43,12 +43,12 @@ class DisplaySyncTest {
     @Test fun smoothMotionHoldsTheSoundBackForTheDisplaysQueue() {
         val r = Rig(smooth = true, tv = true, display = 60f).playing()
         assertEquals("display-resample", r.option("video-sync"))
-        assertEquals("two refreshes at 60 Hz, from the start", "0.033", r.option("audio-delay"))
+        assertEquals("1.8 refreshes at 60 Hz (measured on the TV), from the start", "0.030", r.option("audio-delay"))
         // A display that changes its rate: the hold follows it (a viewer's own offset cannot).
         r.player.setDisplayFps(24f); r.settle()
-        assertEquals(2.0 / 24, r.lastSet("audio-delay") as Double, 0.0005)
+        assertEquals(1.8 / 24, r.lastSet("audio-delay") as Double, 0.0005)
         r.player.setDisplayFps(60f); r.settle()
-        assertEquals(0.033, r.lastSet("audio-delay") as Double, 0.0005)
+        assertEquals(0.030, r.lastSet("audio-delay") as Double, 0.0005)
         r.close()
     }
 
@@ -90,7 +90,7 @@ class DisplaySyncTest {
         assertEquals("audio", r.lastSet("video-sync"))
         r.player.setDisplayFps(60f); r.settle()
         assertEquals("60 is no multiple of 24: blended", "display-resample", r.lastSet("video-sync"))
-        assertEquals(0.033, r.lastSet("audio-delay") as Double, 0.0005)
+        assertEquals(0.030, r.lastSet("audio-delay") as Double, 0.0005)
         r.player.setSpeed(1.25); r.settle()
         assertEquals("the frames now come at 29.97: 60 = 2 x 30", "audio", r.lastSet("video-sync"))
         r.player.setDisplayFps(120f); r.settle()
@@ -113,9 +113,9 @@ class DisplaySyncTest {
         assertFalse(wholeMultiple(60.0, 23.976))
         assertFalse(wholeMultiple(120.0, 25.0))
         assertFalse("not known", wholeMultiple(120.0, 0.0))
-        assertEquals(33, displaySyncDelayMs("display-resample", 60.0))
-        assertEquals(33, displaySyncDelayMs("display-vdrop", 60.0))
-        assertEquals(83, displaySyncDelayMs("display-resample", 24.0))
+        assertEquals(30, displaySyncDelayMs("display-resample", 60.0))
+        assertEquals(30, displaySyncDelayMs("display-vdrop", 60.0))
+        assertEquals(75, displaySyncDelayMs("display-resample", 24.0))
         assertEquals(0, displaySyncDelayMs("audio", 60.0))
         assertEquals(35.964f, surfaceFrameRate(23.976f, 1.5, tv = false), 0.001f)
         assertEquals(23.976f, surfaceFrameRate(23.976f, 1.5, tv = true), 0.001f)
