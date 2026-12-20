@@ -103,10 +103,26 @@ data class Listen(val trackId: String, val at: Long, val profileId: String? = nu
  * server takes it for the listen it was by its time. A profile keeps its newest
  * [LISTENS_A_PROFILE], and none longer than [LISTEN_KEPT_MS]: a phone that never sees its
  * server again does not keep a list for ever.
+ *
+ * The list is held here and written behind the caller, on [disk] (one writing after
+ * another, in the order asked): the callers are the player's listener and the sending of
+ * listens, both on the main thread, and every writing waits for the storage (it is synced:
+ * WholeFile.kt). A pass that sent the two hundred listens a flight left was two hundred
+ * of those waits on the main thread (six-area audit M8). Only the newest list matters, so
+ * a writing that has not begun gives way to the next: such a pass writes once or twice.
  */
-class ListenLog(private val file: File, private val now: () -> Long = System::currentTimeMillis) {
+class ListenLog(
+    private val file: File,
+    private val disk: java.util.concurrent.Executor = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "music-listens-disk").apply { isDaemon = true } },
+    private val now: () -> Long = System::currentTimeMillis,
+) {
     private val json = Json { ignoreUnknownKeys = true }
     private var kept: MutableList<Listen>? = null
+
+    /** The list to write next (null: none waits), or that the file goes ([cleared]); and whether a writing is asked for already. */
+    private var toWrite: List<Listen>? = null
+    private var cleared = false
+    private var asked = false
 
     @Synchronized fun all(): List<Listen> {
         val oldest = now() - LISTEN_KEPT_MS
@@ -140,10 +156,12 @@ class ListenLog(private val file: File, private val now: () -> Long = System::cu
         write(list)
     }
 
-    /** Nobody is signed in any more: what waited was theirs, and goes with them. */
+    /** Nobody is signed in any more: what waited was theirs, and goes with them (a writing not done yet included). */
     @Synchronized fun clear() {
         kept = mutableListOf()
-        file.delete()
+        toWrite = null
+        cleared = true
+        ask()
     }
 
     private fun held(): MutableList<Listen> = kept ?: run {
@@ -152,10 +170,28 @@ class ListenLog(private val file: File, private val now: () -> Long = System::cu
     }.also { kept = it }
 
     private fun write(list: List<Listen>) {
+        toWrite = list.toList()
+        cleared = false
+        ask()
+    }
+
+    private fun ask() {
+        if (asked) return
+        asked = true
+        disk.execute(::writeNow)
+    }
+
+    /** On [disk]: the newest list asked for, written down (or the file gone). */
+    private fun writeNow() {
+        val (list, gone) = synchronized(this) {
+            asked = false
+            (toWrite to cleared).also { toWrite = null; cleared = false }
+        }
+        if (gone) file.delete()
         // Whole or not at all, and on the disk before it counts (WholeFile.kt): a listen is
         // written a few times an hour and is somebody's history. Not written, they are
         // still held here for as long as the app runs.
-        writeWhole(file, json.encodeToString(ListSerializer(Listen.serializer()), list))
+        else if (list != null) writeWhole(file, json.encodeToString(ListSerializer(Listen.serializer()), list))
     }
 }
 

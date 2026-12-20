@@ -84,7 +84,7 @@ class ReportsTest {
     private var flushes = 0
     private var clock = 1_000_000L
     private var profile: String? = "p-1"
-    private val log by lazy { ListenLog(file()) { clock } }
+    private val log by lazy { ListenLog(file(), atOnce) { clock } }
     private val reports by lazy {
         PlayReports(scope, log, profile = { profile }, sendListens = { flushes++ }, sendPlaying = { id, state, at, name, seq -> said += "$seq $state ${id ?: "-"} $at $name" }, now = { clock }, name = "phone-test")
     }
@@ -323,51 +323,88 @@ class ReportsTest {
     // ---- the listens that wait
 
     @Test fun listensWaitInAFileAcrossAStartOfTheApp() {
-        ListenLog(file()).apply { add(Listen("t1", clock, "p")); add(Listen("t2", clock + 1, null)) }
-        assertEquals(listOf(Listen("t1", clock, "p"), Listen("t2", clock + 1, null)), ListenLog(file()) { clock }.all())
-        ListenLog(file()).remove(Listen("t1", clock, "p"))
-        assertEquals(listOf(Listen("t2", clock + 1, null)), ListenLog(file()) { clock }.all())
+        ListenLog(file(), atOnce).apply { add(Listen("t1", clock, "p")); add(Listen("t2", clock + 1, null)) }
+        assertEquals(listOf(Listen("t1", clock, "p"), Listen("t2", clock + 1, null)), ListenLog(file(), atOnce) { clock }.all())
+        ListenLog(file(), atOnce).remove(Listen("t1", clock, "p"))
+        assertEquals(listOf(Listen("t2", clock + 1, null)), ListenLog(file(), atOnce) { clock }.all())
+    }
+
+    /** Writes the list at once, on the caller's thread (the app's own log writes on a thread of its own). */
+    private val atOnce = java.util.concurrent.Executor { it.run() }
+
+    // Six-area audit M8: every listen counted, sent or let go was written down and synced on the main thread (the player's
+    // listener and the sending both run there): a pass that sent a flight's two hundred listens was two hundred syncs.
+    @Test fun theListensAreWrittenOffTheCallersThreadAndAPassOfSendingIsNotAWritingAListen() {
+        val threads = java.util.Collections.synchronizedList(ArrayList<String>())
+        val disk = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "test-disk") }
+        val gate = java.util.concurrent.CountDownLatch(1)
+        // The disk is held up while the pass runs, as the storage is under a burst of writing (a song being kept):
+        // what waits meanwhile is the newest list only.
+        disk.execute { gate.await() }
+        val waiting = ListenLog(file(), java.util.concurrent.Executor { r -> disk.execute { threads += Thread.currentThread().name; r.run() } }) { clock }
+        (1..LISTENS_A_PROFILE).forEach { waiting.add(Listen("t$it", clock + it, "p-1")) }
+        val (sent, _) = send(log = waiting)
+        assertEquals(LISTENS_A_PROFILE, sent)
+        gate.countDown()
+        disk.shutdown()
+        assertTrue(disk.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS))
+        assertTrue("written, and never on the caller's thread", threads.isNotEmpty() && threads.all { it == "test-disk" })
+        assertTrue("a writing for the whole pass, not one for each listen (${threads.size})", threads.size <= 2)
+        assertEquals("what is on disk is the list as it stands after the pass", emptyList<Listen>(), ListenLog(file(), atOnce) { clock }.all())
+    }
+
+    @Test fun signedOutWhileAWritingWaitsTheListensDoNotComeBack() {
+        val disk = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val gate = java.util.concurrent.CountDownLatch(1)
+        disk.execute { gate.await() }
+        val waiting = ListenLog(file(), disk) { clock }
+        waiting.add(Listen("t1", clock, "p-1"))
+        waiting.clear()
+        gate.countDown()
+        disk.shutdown()
+        assertTrue(disk.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS))
+        assertEquals(emptyList<Listen>(), ListenLog(file(), atOnce) { clock }.all())
     }
 
     @Test fun aFileThatCannotBeReadIsNoListens() {
         file().writeText("""[{"trackId":"t1","at":""")
-        assertEquals(emptyList<Listen>(), ListenLog(file()).all())
+        assertEquals(emptyList<Listen>(), ListenLog(file(), atOnce).all())
     }
 
     @Test fun aProfileKeepsItsNewestListensAndAnotherProfilesAreNotLetGoForThem() {
-        val waiting = ListenLog(file()) { clock }
+        val waiting = ListenLog(file(), atOnce) { clock }
         waiting.add(Listen("theirs", clock, "p-2"))
         (1..LISTENS_A_PROFILE + 5).forEach { waiting.add(Listen("t$it", clock + it, "p-1")) }
-        val kept = ListenLog(file()) { clock }.all()
+        val kept = ListenLog(file(), atOnce) { clock }.all()
         assertEquals(LISTENS_A_PROFILE + 1, kept.size)
         assertEquals("the oldest of the profile that has too many went", "t6", kept.first { it.profileId == "p-1" }.trackId)
         assertTrue("the other profile's one listen is still there", kept.any { it.trackId == "theirs" })
     }
 
     @Test fun aListenOlderThanThirtyDaysIsNotSentAnyMore() {
-        ListenLog(file()).apply { add(Listen("old", clock - LISTEN_KEPT_MS - 1)); add(Listen("new", clock - LISTEN_KEPT_MS)) }
-        assertEquals(listOf("new"), ListenLog(file()) { clock }.all().map { it.trackId })
+        ListenLog(file(), atOnce).apply { add(Listen("old", clock - LISTEN_KEPT_MS - 1)); add(Listen("new", clock - LISTEN_KEPT_MS)) }
+        assertEquals(listOf("new"), ListenLog(file(), atOnce) { clock }.all().map { it.trackId })
     }
 
     @Test fun whenNobodyIsSignedInAnyMoreNothingWaits() {
-        val waiting = ListenLog(file()) { clock }
+        val waiting = ListenLog(file(), atOnce) { clock }
         waiting.add(Listen("t1", clock, "p-1"))
         waiting.clear()
         assertEquals(emptyList<Listen>(), waiting.all())
-        assertEquals("nor after the next start", emptyList<Listen>(), ListenLog(file()) { clock }.all())
+        assertEquals("nor after the next start", emptyList<Listen>(), ListenLog(file(), atOnce) { clock }.all())
     }
 
-    private fun waiting(vararg ids: String) = ListenLog(file()) { clock }.apply { ids.forEachIndexed { i, id -> add(Listen(id, clock + i)) } }
+    private fun waiting(vararg ids: String) = ListenLog(file(), atOnce) { clock }.apply { ids.forEachIndexed { i, id -> add(Listen(id, clock + i)) } }
 
     /** One sending of what waits (in [log], or in the file as another start of the app finds it); the server answers as [answers] say, and takes every other listen. */
-    private fun send(vararg answers: Pair<String, Throwable?>, log: ListenLog = ListenLog(file()) { clock }): Pair<Int, List<String>> {
+    private fun send(vararg answers: Pair<String, Throwable?>, log: ListenLog = ListenLog(file(), atOnce) { clock }): Pair<Int, List<String>> {
         val plan = answers.toMap()
         val asked = ArrayList<String>()
         val sent = runBlocking { sendListens(log) { asked += it.trackId; plan[it.trackId]?.let { e -> throw e } } }
         return sent to asked
     }
 
-    private fun kept() = ListenLog(file()) { clock }.all().map { it.trackId }
+    private fun kept() = ListenLog(file(), atOnce) { clock }.all().map { it.trackId }
 
     @Test fun theWaitingListensGoOutOldestFirstAndThoseTheServerTookAreForgotten() {
         waiting("t1", "t2", "t3")
