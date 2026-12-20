@@ -94,7 +94,7 @@ func NewRouter(cfg *config.Config, st *store.Store, lib *library.Library, ff *ff
 // Sonarr or writing to the database while that is being closed.
 func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, lib *library.Library, ff *ffmpeg.FFmpeg, authSvc *auth.Service, meta *metadata.Service, trick *trickplay.Service, segs *segments.Service) http.Handler {
 	s := &Server{cfg: cfg, store: st, lib: lib, ff: ff, authSvc: authSvc, meta: meta, trick: trick, segs: segs, start: time.Now(), base: ctx}
-	s.hooks = arrhook.New(st, lib)
+	s.hooks = arrhook.New(st, lib).Under(ctx)
 	s.hub = sessions.New()
 	// Players that stopped polling go, and devices nobody uses (tidy.go).
 	safe.Go("play on: players that stopped polling", func() { s.hub.Tidy(ctx, sessions.Stale) })

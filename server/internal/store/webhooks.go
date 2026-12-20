@@ -66,6 +66,16 @@ func (s *Store) DeleteSourcesUnder(ctx context.Context, dir string) (int, error)
 	return len(ids), nil
 }
 
+// PartPathsUnder lists the files the library has at or below dir (a series or movie
+// folder an arr app says it is deleting), in path order.
+func (s *Store) PartPathsUnder(ctx context.Context, dir string) ([]string, error) {
+	dir = strings.TrimRight(dir, `\/`)
+	if dir == "" {
+		return nil, errors.New("refusing to list everything under the filesystem root")
+	}
+	return all(ctx, s.db, value[string], `SELECT path FROM media_parts WHERE `+underDir+` ORDER BY path`, underDirArgs(dir)...)
+}
+
 // CountSourcesUnder says whether any media part lives under dir (for resolving the
 // arr apps' folder paths against what the library knows, since a deleted folder is
 // gone from disk by the time the notification arrives).

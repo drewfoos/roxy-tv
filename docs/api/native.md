@@ -815,8 +815,10 @@ See [music-discover.md](music-discover.md), "The source's settings".
 apps' Webhook connection payloads (`docs/api/arr-webhooks.md`). Auth: an API key as
 `X-Api-Key` or `?api_key=`, or an admin token. Handled: `Download` (deleted files
 dropped, new file ingested), `Rename` (old source dropped, new path ingested),
-`EpisodeFileDelete` / `MovieFileDelete`, `SeriesDelete` / `MovieDelete` (everything
-under the folder), `Test`; the rest are logged. Paths are the arr app's own: an explicit
+`EpisodeFileDelete` / `MovieFileDelete`, `SeriesDelete` / `MovieDelete` (with
+`deletedFiles: true`, each file under the folder once it is gone from the disk: the arr
+sends the notice before it deletes, and a file it failed to delete stays; with `false`,
+nothing), `Test`; the rest are logged. Paths are the arr app's own: an explicit
 `pathMappings: [{from, to}]` on the arr settings document is applied first (only the
 one with the longest `from` that is the path or a folder above it, whatever the list
 order), else the longest tail of the path that exists under a library root (or, for

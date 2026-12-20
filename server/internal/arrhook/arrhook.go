@@ -13,14 +13,20 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/roxy-media/roxy/server/internal/library"
+	"github.com/roxy-media/roxy/server/internal/rootid"
+	"github.com/roxy-media/roxy/server/internal/safe"
 	"github.com/roxy-media/roxy/server/internal/store"
 )
 
@@ -38,9 +44,22 @@ type settings struct {
 type Service struct {
 	store *store.Store
 	lib   *library.Library
+	// base is what the service's background work runs under (a deleted title's files
+	// looked at again): the server's context, which ends when it stops.
+	base context.Context
+	// looking: the folders of deleted titles whose files are being looked at again.
+	looking sync.Map
 }
 
-func New(st *store.Store, lib *library.Library) *Service { return &Service{store: st, lib: lib} }
+func New(st *store.Store, lib *library.Library) *Service {
+	return &Service{store: st, lib: lib, base: context.Background()}
+}
+
+// Under has the service's background work run under ctx (the server's).
+func (s *Service) Under(ctx context.Context) *Service {
+	s.base = ctx
+	return s
+}
 
 // ---- payloads (Go's decoder matches field names case-insensitively) ----
 
@@ -264,18 +283,23 @@ func (s *Service) Handle(ctx context.Context, source string, body []byte) (store
 			ev.Result = "kept: the files were not deleted"
 			break
 		}
-		// Noted first: the same show or film added again elsewhere gets its history back.
-		if err := s.store.RecordDeparturesUnder(ctx, local); err != nil {
-			slog.Warn("webhook: noting removed files", "folder", local, "err", err)
-		}
-		n, err := s.store.DeleteSourcesUnder(ctx, local)
+		// "Deleted with its files" is said before anything is deleted: Sonarr and Radarr
+		// send the notice first, delete the folder after, and say nothing more when that
+		// fails (no permission, a read-only or flaky share, a file held open). Every file
+		// under the folder was dropped at the notice, so a file the arr then failed to
+		// delete was out of the library, still on the disk, until the next full scan (up
+		// to 12 hours: nothing changed for the watcher to see). Now what is gone from the
+		// disk goes, and what is still there goes once it is gone (lookAgain).
+		gone, left, err := s.dropGone(ctx, local)
 		if err != nil {
 			ev.Result = "error: " + err.Error()
 			break
 		}
-		s.lib.SettleDepartures(ctx)
-		s.prune(ctx)
-		ev.Result = fmt.Sprintf("removed %d file(s)", n)
+		ev.Result = fmt.Sprintf("removed %d file(s)", gone)
+		if left > 0 {
+			ev.Result += fmt.Sprintf("; %d still on disk, each removed once it is gone", left)
+			s.lookAgain(local)
+		}
 	case "Test":
 		ev.Result = "ok"
 	case "Grab", "SeriesAdd", "MovieAdded", "Health", "HealthRestored", "ApplicationUpdate", "ManualInteractionRequired":
@@ -288,6 +312,112 @@ func (s *Service) Handle(ctx context.Context, source string, body []byte) (store
 	}
 	slog.Info("webhook", "source", source, "event", p.EventType, "title", ev.Title, "result", ev.Result)
 	return ev, nil
+}
+
+// titleDeleteLooks are when, after the notice of a title deleted with its files, the
+// files still on disk are looked at again. The arr deletes the folder right after its
+// notice; the later looks are for a slow share. A file still there after the last is one
+// the arr did not delete: it stays (a full scan would find it again anyway).
+var titleDeleteLooks = []time.Duration{5 * time.Second, 30 * time.Second, 2 * time.Minute, 10 * time.Minute, 30 * time.Minute}
+
+// lookAgain drops the files under a deleted title's folder as they go from the disk, at
+// titleDeleteLooks after now, until none is left. One at a time per folder.
+func (s *Service) lookAgain(folder string) {
+	if _, busy := s.looking.LoadOrStore(folder, true); busy {
+		return
+	}
+	safe.Work("webhook: a deleted title's files", func() {
+		defer s.looking.Delete(folder)
+		start := time.Now()
+		left := 0
+		for _, at := range titleDeleteLooks {
+			t := time.NewTimer(at - time.Since(start))
+			select {
+			case <-s.base.Done():
+				t.Stop()
+				return
+			case <-t.C:
+			}
+			err := safe.DoErr("webhook: a deleted title's files", folder, func() error {
+				gone, still, err := s.dropGone(s.base, folder)
+				if gone > 0 {
+					slog.Info("webhook: files of a deleted title went from the disk and from the library", "folder", folder, "removed", gone, "left", still)
+				}
+				left = still
+				return err
+			})
+			if err != nil {
+				slog.Warn("webhook: looking at a deleted title's files", "folder", folder, "err", err)
+			} else if left == 0 {
+				return
+			}
+		}
+		slog.Warn("webhook: a title was deleted with its files, but some are still on disk: they stay in the library", "folder", folder, "files", left)
+	})
+}
+
+// dropGone removes from the library each file at or below folder that is gone from the
+// disk (its departure noted first, so its history can follow it), and says how many went
+// and how many are still there. While the library folder holding it is away, or is not
+// the directory the scans found files in (a drive not mounted, Docker's empty folder in
+// its place), nothing is gone: every file counts as still there.
+func (s *Service) dropGone(ctx context.Context, folder string) (gone, left int, err error) {
+	paths, err := s.store.PartPathsUnder(ctx, folder)
+	if err != nil {
+		return 0, 0, err
+	}
+	if len(paths) == 0 {
+		return 0, 0, nil
+	}
+	if !s.rootIsItself(ctx, folder) {
+		return 0, len(paths), nil
+	}
+	for _, p := range paths {
+		if _, err := os.Lstat(p); !errors.Is(err, fs.ErrNotExist) {
+			left++
+			continue
+		}
+		if s.removePath(ctx, p) {
+			gone++
+		}
+	}
+	if gone > 0 {
+		s.lib.SettleDepartures(ctx)
+		s.prune(ctx)
+	}
+	return gone, left, nil
+}
+
+// rootIdentity is rootid.Of; tests replace it.
+var rootIdentity = rootid.Of
+
+// rootIsItself: the library folder that holds p is there, and is the directory the
+// scans found files in when one has recorded which (the same rule the scan keeps).
+func (s *Service) rootIsItself(ctx context.Context, p string) bool {
+	libs, err := s.store.ListLibraries(ctx)
+	if err != nil {
+		return false
+	}
+	clean := filepath.Clean(p)
+	for _, l := range libs {
+		root := filepath.Clean(l.Root)
+		if clean != root && !strings.HasPrefix(clean, root+string(filepath.Separator)) {
+			continue
+		}
+		if st, err := os.Stat(root); err != nil || !st.IsDir() {
+			return false
+		}
+		stored, err := s.store.LibraryRootIdentity(ctx, l.ID)
+		if err != nil {
+			return false
+		}
+		if stored == "" {
+			return true
+		}
+		now, err := rootIdentity(root)
+		return err == nil && (now == "" || now == stored)
+	}
+	return false
 }
 
 func (s *Service) remove(ctx context.Context, p payload, f file) {

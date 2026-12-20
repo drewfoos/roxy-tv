@@ -95,7 +95,7 @@ Notes:
 | `Download` | upsert series/movie by IDs; remove `deletedFiles[]` sources; add new source; probe; extract; metadata refresh; publish `LibraryChanged`; make visible in `/Items/Latest` |
 | `Rename` | update `media_parts.path` from previous->new; no probe |
 | `EpisodeFileDelete` / `MovieFileDelete` | remove source; keep item if other sources remain, else mark missing (keep user data by GUID) |
-| `SeriesDelete` / `MovieDelete` | `deletedFiles: true`: remove the files that are gone from disk (user data retained by GUID). `deletedFiles: false`: nothing removed, the title stays |
+| `SeriesDelete` / `MovieDelete` | `deletedFiles: true`: each file under the folder is removed once it is gone from the disk, looked at again 5 s, 30 s, 2, 10 and 30 minutes after the notice (the arr sends the notice before it deletes the folder, and says nothing more if that fails); a file still there stays playable. Nothing is removed while the library folder is away. History follows a removed file if it comes back. `deletedFiles: false`: nothing removed, the title stays |
 | `SeriesAdd` / `MovieAdded` | create item shell with IDs and pre-fetch metadata (shows as "requested/missing") |
 | `Health*`, `ApplicationUpdate`, `ManualInteractionRequired` | 200, log |
 
