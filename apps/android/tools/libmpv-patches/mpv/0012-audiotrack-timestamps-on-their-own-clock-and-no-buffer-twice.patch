@@ -1,0 +1,157 @@
+diff --git a/audio/out/ao_audiotrack.c b/audio/out/ao_audiotrack.c
+index bf94222..ec82f8c 100644
+--- a/audio/out/ao_audiotrack.c
++++ b/audio/out/ao_audiotrack.c
+@@ -22,6 +22,7 @@
+  */
+ 
+ #include <math.h>
++#include <time.h>
+ 
+ #include "ao.h"
+ #include "internal.h"
+@@ -71,6 +72,7 @@ struct priv {
+     bool held_flush;        // set by stop(): what is held goes with the flush
+     int raw_part;           // raw: bytes at the start of raw_frame, the rest of a frame
+     int64_t resumed_at;     // when play() followed a pause: a timestamp older is stale
++    bool clock_gap_said;
+ 
+     // Passthrough: what lies below the track (cfg_passthrough_delay).
+     int cfg_passthrough_delay;
+@@ -434,6 +436,22 @@ static int AudioTrack_New(struct ao *ao)
+     return 0;
+ }
+ 
++// AudioTimestamp.nanoTime is in the clock of System.nanoTime(): CLOCK_MONOTONIC. mpv's own
++// clock here is CLOCK_MONOTONIC_RAW where the kernel has it (osdep/timer-linux.c), which
++// the kernel does not steer: the two run apart, by whatever that has come to since the
++// device started (and by seconds on a machine whose clock is slewed). Compared with a
++// timestamp, mpv's clock put that gap straight into the sound's delay, and so into where
++// the picture is shown against the sound; a gap of two seconds made the output say no
++// delay at all. Everything that is compared with a timestamp, or kept to be compared with
++// one, is read from the timestamps' clock (Kodi f80823afe1, 741d91cf9c).
++static int64_t stamp_now_ns(void)
++{
++    struct timespec ts;
++    if (clock_gettime(CLOCK_MONOTONIC, &ts))
++        return mp_raw_time_ns();
++    return MP_TIME_S_TO_NS(ts.tv_sec) + ts.tv_nsec;
++}
++
+ // A track that died (a write answered ERROR_DEAD_OBJECT: the audio server restarted, or the
+ // output it was on went away, as when a soundbar is switched off and on) is made again, and
+ // started when the old one was playing: a new track does not play until play() is called,
+@@ -476,7 +494,7 @@ static int AudioTrack_Recreate(struct ao *ao)
+         MP_WARN(ao, "The AudioTrack was made again; it plays when the player does.\n");
+         return 0;
+     }
+-    p->pt_since = mp_raw_time_ns();
++    p->pt_since = stamp_now_ns();
+     MP_JNI_CALL_VOID(p->audiotrack, AudioTrack.play);
+     if (MP_JNI_EXCEPTION_LOG(ao) < 0)
+         return -1;
+@@ -491,7 +509,7 @@ static uint32_t AudioTrack_getPlaybackHeadPosition(struct ao *ao)
+         return 0;
+     JNIEnv *env = MP_JNI_GET_ENV(ao);
+     uint32_t pos = 0;
+-    int64_t now = mp_raw_time_ns();
++    int64_t now = stamp_now_ns();
+     int state = MP_JNI_CALL_INT(p->audiotrack, AudioTrack.getPlayState);
+ 
+     int stable_count = 20;
+@@ -512,6 +530,11 @@ static uint32_t AudioTrack_getPlaybackHeadPosition(struct ao *ao)
+             p->timestamp_fetched = now;
+         }
+         if (got) {
++            if (!p->clock_gap_said) {
++                p->clock_gap_said = true;
++                MP_VERBOSE(ao, "Timestamps: their clock is %.1f ms from mpv's (not counted)\n",
++                           ((int64_t)mp_raw_time_ns() - now) / 1e6);
++            }
+             p->timestamp_set = true;
+             p->timestamp_fetched = now;
+             if (p->timestamp_stable < stable_count) {
+@@ -630,7 +653,7 @@ static double passthrough_below(struct ao *ao)
+     if (p->cfg_passthrough_delay == PT_DELAY_HEAD)
+         return 0;
+     JNIEnv *env = MP_JNI_GET_ENV(ao);
+-    int64_t now = mp_raw_time_ns();
++    int64_t now = stamp_now_ns();
+ 
+     double stamped;
+     if (p->cfg_passthrough_delay == PT_DELAY_TIMESTAMP && passthrough_stamp(ao, now, &stamped))
+@@ -663,6 +686,47 @@ static double passthrough_below(struct ao *ao)
+     return p->pt_latency;
+ }
+ 
++// What lies below the playback head of a PCM track while it has given no timestamp yet
++// (after every play(): an open, a seek, a resume): the output's own latency. getLatency()
++// is that plus the track's whole buffer (AudioTrack::updateLatency_l: mAfLatency + 1000 *
++// frameCount / sampleRate), and the head already counts what the buffer holds: added as
++// it is, the buffer was counted twice (75 to 150 ms too much) until the first timestamp,
++// the picture held for that long and then skipped ahead. The buffer is taken off, as for
++// a passed through track (passthrough_below) and as Kodi (38ec6de34b) and Media3
++// (AudioTrackPositionTracker) do. Held to 0..1 s; asked again every 500 ms.
++static double pcm_below(struct ao *ao)
++{
++    struct priv *p = ao->priv;
++    JNIEnv *env = MP_JNI_GET_ENV(ao);
++    int64_t now = stamp_now_ns();
++    if (!p->pt_latency_at || now - p->pt_latency_at >= MP_TIME_MS_TO_NS(500)) {
++        p->pt_latency_at = now;
++        int latency = MP_JNI_CALL_INT(p->audiotrack, AudioTrack.getLatency);
++        if (MP_JNI_EXCEPTION_LOG(ao) < 0)
++            latency = -1;
++        int frames = -1;
++        if (AudioTrack.getBufferSizeInFramesV23) {
++            frames = MP_JNI_CALL_INT(p->audiotrack, AudioTrack.getBufferSizeInFramesV23);
++            if (MP_JNI_EXCEPTION_LOG(ao) < 0)
++                frames = -1;
++        }
++        if (frames <= 0)
++            frames = p->size / ao->sstride; // what was asked for
++        double below = latency / 1000.0 - frames / (double)p->samplerate;
++        if (latency <= 0 || below < 0)
++            below = 0;
++        if (below > 1.0)
++            below = 1.0;
++        if (fabs(below - p->pt_latency_said) >= 0.005) {
++            MP_VERBOSE(ao, "Until a timestamp: %.1f ms below the track (getLatency %d ms, buffer %d)\n",
++                       below * 1000, latency, frames);
++            p->pt_latency_said = below;
++        }
++        p->pt_latency = below;
++    }
++    return p->pt_latency;
++}
++
+ static double AudioTrack_getLatency(struct ao *ao)
+ {
+     JNIEnv *env = MP_JNI_GET_ENV(ao);
+@@ -676,7 +740,7 @@ static double AudioTrack_getLatency(struct ao *ao)
+         diff += p->raw_in_len / ao->sstride; // read from mpv, not written yet
+     double delay = diff / (double)(ao->samplerate);
+     if (!p->timestamp_set && !is_passthrough(p))
+-        delay += (double)MP_JNI_CALL_INT(p->audiotrack, AudioTrack.getLatency)/1000.0;
++        delay += pcm_below(ao);
+     if (is_passthrough(p))
+         delay += passthrough_below(ao);
+     if (delay > 2.0) {
+@@ -1237,7 +1301,7 @@ static void start(struct ao *ao)
+     }
+ 
+     JNIEnv *env = MP_JNI_GET_ENV(ao);
+-    p->pt_since = mp_raw_time_ns();
++    p->pt_since = stamp_now_ns();
+     p->pt_stamp_at = 0;
+     p->pt_stamp_ok = false;
+     MP_JNI_CALL_VOID(p->audiotrack, AudioTrack.play);
+@@ -1277,7 +1341,7 @@ static bool set_pause(struct ao *ao, bool paused)
+     p->timestamp_fetched = 0;
+     p->timestamp_set = false;
+     p->timestamp_stable = 0;
+-    p->resumed_at = mp_raw_time_ns();
++    p->resumed_at = stamp_now_ns();
+     p->pt_since = p->resumed_at;
+     p->pt_stamp_at = 0;
+     p->pt_stamp_ok = false;

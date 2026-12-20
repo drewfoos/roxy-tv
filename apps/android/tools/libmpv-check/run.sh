@@ -10,10 +10,12 @@
 #                                          TV does; the first frame after the seek must hold
 #                                          nothing of the old place (heard by a new decoder,
 #                                          as a soundbar that starts afresh at the break)
-#   tools/libmpv-check/run.sh audiotrack   mpv/0004-0006: the Android sound output against a
+#   tools/libmpv-check/run.sh audiotrack   mpv/0004-0006, 0012: the Android sound output against a
 #                                          stand-in AudioTrack (audiotrack-check.c): pauses,
 #                                          seeks, timestamps, the latency below the track, a
-#                                          track that died (... audiotrack dead: that group only)
+#                                          track that died, the timestamps on their own clock,
+#                                          the delay until a track gives one (... audiotrack
+#                                          dead: that group only)
 #   tools/libmpv-check/run.sh subtitles    mpv/0007: subtitles too large for the GPU, drawn
 #                                          with vo=gpu (GLES, Mesa's software GL in a virtual
 #                                          X server, its texture limit held to 4096 by a
@@ -149,7 +151,7 @@ if [ "$WHAT" = all ] || [ "$WHAT" = encoder ]; then
 fi
 
 if [ "$WHAT" = all ] || [ "$WHAT" = audiotrack ]; then
-  echo "== mpv/0004-0006: ao_audiotrack against a stand-in AudioTrack"
+  echo "== mpv/0004-0006, 0012: ao_audiotrack against a stand-in AudioTrack"
   if "${RUN[@]}" gcc -D_GNU_SOURCE -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
       -Wall -Wno-unused-function -Wno-unused-variable -I/w/jni -I/w/mpv/build -I/w/mpv \
       -o /w/audiotrack-check /h/audiotrack-check.c /w/mpv/ta/ta.c /w/mpv/ta/ta_talloc.c /w/mpv/ta/ta_utils.c -lpthread -lm; then

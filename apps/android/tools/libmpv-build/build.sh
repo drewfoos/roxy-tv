@@ -23,5 +23,6 @@ git apply "$PATCHES/recipe.patch" "$PATCHES/wrapper.patch"
 rm -rf buildscripts/patches && mkdir -p buildscripts/patches
 for d in "$PATCHES"/*/; do cp -r "$d" buildscripts/patches/; done
 docker build -q -t roxy-libmpv-build "$HERE" >/dev/null
-exec docker run --rm -u "$(id -u):$(id -g)" -e HOME=/work/home -e IN_CI=1 -v "$W":/work -w /work/libmpv-android/buildscripts roxy-libmpv-build \
+# Bounded, as every container on a shared machine is (LIBMPV_MEMORY, default 8g).
+exec docker run --rm --memory "${LIBMPV_MEMORY:-8g}" -u "$(id -u):$(id -g)" -e HOME=/work/home -e IN_CI=1 -v "$W":/work -w /work/libmpv-android/buildscripts roxy-libmpv-build \
   bash -ec "${*:-./download.sh && ./patch.sh && ./build.sh --clean --arch arm64 mpv && ./build.sh --clean --arch armv7l mpv && ./build.sh -n}"

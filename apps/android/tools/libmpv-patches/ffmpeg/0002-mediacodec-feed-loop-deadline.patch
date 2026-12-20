@@ -1,0 +1,95 @@
+diff --git a/libavcodec/mediacodecdec.c b/libavcodec/mediacodecdec.c
+index 24529d9..0826537 100644
+--- a/libavcodec/mediacodecdec.c
++++ b/libavcodec/mediacodecdec.c
+@@ -61,6 +61,10 @@ typedef struct MediaCodecH264DecContext {
+     int use_ndk_codec;
+     // Ref. MediaFormat KEY_OPERATING_RATE
+     int operating_rate;
++
++    // The codec took no input and gave no output for STALL_GIVE_UP_US: every
++    // call is an error from then on, until a flush.
++    int stalled;
+ } MediaCodecH264DecContext;
+ 
+ static av_cold int mediacodec_decode_close(AVCodecContext *avctx)
+@@ -492,11 +496,32 @@ done:
+ /* How long the codec may take to end its stream after the last packet. */
+ #define DRAIN_GIVE_UP_US 5000000
+ 
++/* How long the codec may take no input and give no output before it is taken
++ * for stuck. Both of its ports saying "try again later" is its ordinary state
++ * for a few milliseconds at a time (its input is full and the next frame is
++ * not out yet); the loop below went round on that for as long as it lasted,
++ * which for a codec that never answers again is for ever, in the caller's
++ * thread. */
++#define STALL_GIVE_UP_US 5000000
++
++/* Until its first frame is out the codec is asked for output without waiting,
++ * so that input reaches it as fast as it takes it. With its input full there
++ * is nothing to hand it: the wait is then made on the input side, this long
++ * at a time, instead of asking both ports again at once (two calls into the
++ * codec for every turn, on a processor core of its own, from every start and
++ * every seek until the first frame). */
++#define INPUT_ROOM_WAIT_US 2000
++
+ static int mediacodec_receive_frame(AVCodecContext *avctx, AVFrame *frame)
+ {
+     MediaCodecH264DecContext *s = avctx->priv_data;
+     int ret;
+     ssize_t index;
++    int64_t stalled_since = 0;
++    int64_t input_wait = 0;
++
++    if (s->stalled)
++        return AVERROR_EXTERNAL;
+ 
+     /* In delay_flush mode, wait until the user has released or rendered
+        all retained frames. */
+@@ -515,7 +540,7 @@ static int mediacodec_receive_frame(AVCodecContext *avctx, AVFrame *frame)
+     while (1) {
+         if (s->ctx->current_input_buffer < 0 && !s->ctx->draining) {
+             /* poll for input space */
+-            index = ff_AMediaCodec_dequeueInputBuffer(s->ctx->codec, 0);
++            index = ff_AMediaCodec_dequeueInputBuffer(s->ctx->codec, input_wait);
+             if (index < 0) {
+                 /* no space, block for an output frame to appear */
+                 ret = ff_mediacodec_dec_receive(avctx, s->ctx, frame, true);
+@@ -525,10 +550,28 @@ static int mediacodec_receive_frame(AVCodecContext *avctx, AVFrame *frame)
+                  * return EAGAIN, which violate the design.
+                  */
+                 if (ff_AMediaCodec_infoTryAgainLater(s->ctx->codec, index) &&
+-                    ret == AVERROR(EAGAIN))
++                    ret == AVERROR(EAGAIN)) {
++                    int64_t now = av_gettime_relative();
++
++                    if (!stalled_since) {
++                        stalled_since = now;
++                    } else if (now - stalled_since >= STALL_GIVE_UP_US) {
++                        av_log(avctx, AV_LOG_ERROR,
++                               "The codec took no input and gave no output for "
++                               "%d s: given up on\n",
++                               (int)(STALL_GIVE_UP_US / 1000000));
++                        s->stalled = 1;
++                        return AVERROR_EXTERNAL;
++                    }
++                    /* Once frames come, the wait is the one for the next of
++                     * them (ff_mediacodec_dec_receive() above). */
++                    input_wait = s->ctx->output_buffer_count ? 0 : INPUT_ROOM_WAIT_US;
+                     continue;
++                }
+                 return ret;
+             }
++            stalled_since = 0;
++            input_wait = 0;
+             s->ctx->current_input_buffer = index;
+         }
+ 
+@@ -606,6 +649,7 @@ static void mediacodec_decode_flush(AVCodecContext *avctx)
+ 
+     av_packet_unref(&s->buffered_pkt);
+ 
++    s->stalled = 0;
+     ff_mediacodec_dec_flush(avctx, s->ctx);
+ }
+ 

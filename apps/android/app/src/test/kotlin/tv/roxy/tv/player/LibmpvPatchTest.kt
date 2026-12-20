@@ -34,6 +34,33 @@ class LibmpvPatchTest {
         assertEquals("libavcodec.so with the end-of-stream patch", abis, patched)
     }
 
+    // ffmpeg/0002 (decoding audit H1, H2, 2026-12-20): a codec that took no input and gave no
+    // output kept mpv's core in FFmpeg's feed loop for good (the call never came back, the
+    // player was never destroyed); it is given up after 5 s, so mpv's next way of decoding
+    // takes over. And before a codec's first frame the loop waits for input room instead of
+    // asking both ports again at once (a core pinned from every start and seek).
+    @Test fun aCodecThatStopsIsGivenUpOn() {
+        val patched = abis.filter { bytes("jni/$it/libavcodec.so").has("The codec took no input and gave no output for") }
+        assertEquals("libavcodec.so with the feed loop's deadline", abis, patched)
+        val patch = File("../tools/libmpv-patches/ffmpeg/0002-mediacodec-feed-loop-deadline.patch").readText()
+        assertTrue("5 s", patch.contains("+#define STALL_GIVE_UP_US 5000000"))
+        assertTrue("until a flush", patch.contains("+    s->stalled = 0;\n     ff_mediacodec_dec_flush(avctx, s->ctx);"))
+        assertTrue("the wait for input room before the first frame", patch.contains("+                    input_wait = s->ctx->output_buffer_count ? 0 : INPUT_ROOM_WAIT_US;"))
+    }
+
+    // mpv/0012 (timing audit T1, T3, 2026-12-20): an AudioTrack's timestamps are compared on
+    // their own clock (CLOCK_MONOTONIC; mpv's is MONOTONIC_RAW), and until a PCM track gives
+    // one, its buffer is counted once. Measured on the TV before it: after every seek the
+    // first picture came 140-155 ms late and a frame was held 6 refreshes 0.4 s on.
+    @Test fun theSoundsDelayIsCountedOnTheTimestampsClockAndTheBufferOnce() {
+        assertEquals("libmpv.so with the fallback", abis, abis.filter { bytes("jni/$it/libmpv.so").has("Until a timestamp:") })
+        assertEquals("libmpv.so with the clocks apart", abis, abis.filter { bytes("jni/$it/libmpv.so").has("Timestamps: their clock is") })
+        val patch = File("../tools/libmpv-patches/mpv/0012-audiotrack-timestamps-on-their-own-clock-and-no-buffer-twice.patch").readText()
+        assertTrue("the buffer taken off getLatency()", patch.contains("+        double below = latency / 1000.0 - frames / (double)p->samplerate;"))
+        assertTrue("and used until a timestamp", patch.contains("+        delay += pcm_below(ao);"))
+        assertTrue("the head read on the timestamps' clock", patch.contains("+    int64_t now = stamp_now_ns();"))
+    }
+
     // mpv/0001 and wrapper.patch: mpv draws its own subtitles on a second surface while the
     // decoder fills the video's (native HDR). Without them a native-HDR picture has none.
     @Test fun mpvDrawsItsSubtitlesOnASecondSurface() {
@@ -296,6 +323,7 @@ class LibmpvPatchTest {
             "0007-sub-atlas-shrinks-and-says-what-it-drops.patch", "0001-frame-static-range.patch",
             "0008-sub-ass-frames-that-stand-are-not-rendered-again.patch",
             "0009-sub-frames-rendered-apart-from-the-picture.patch", "0002-no-64-bit-division-for-every-event.patch",
-            "0010-sub-ass-large-frames-drawn-into-one-picture.patch", "0011-osd-texture-freed-at-a-reset.patch"), patches)
+            "0010-sub-ass-large-frames-drawn-into-one-picture.patch", "0011-osd-texture-freed-at-a-reset.patch",
+            "0002-mediacodec-feed-loop-deadline.patch", "0012-audiotrack-timestamps-on-their-own-clock-and-no-buffer-twice.patch"), patches)
     }
 }

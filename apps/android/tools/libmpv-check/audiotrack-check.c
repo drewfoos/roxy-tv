@@ -20,7 +20,8 @@
  *
  * Built and run by run.sh beside it, against an mpv source tree with the patches applied.
  * Each check prints PASS or FAIL with what it saw; exit status 0 = all passed. One group:
- * an argument (pause, seek, stamp, below, dead); the output's own messages: CHECK_VERBOSE=1.
+ * an argument (pause, seek, stamp, below, dead, clock, fallback); the output's own messages:
+ * CHECK_VERBOSE=1.
  */
 
 #include <jni.h>
@@ -49,7 +50,11 @@ static int64_t clock_ns(void)
     return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
 }
 int64_t mp_time_ns(void) { return clock_ns(); }
-uint64_t mp_raw_time_ns(void) { return clock_ns(); }
+// mpv's raw clock is CLOCK_MONOTONIC_RAW where the kernel has it (osdep/timer-linux.c), and
+// AudioTimestamp.nanoTime is CLOCK_MONOTONIC: the two run apart by what the kernel has
+// steered the second since the device started. The `clock` group sets the gap.
+static int64_t raw_gap_ns;
+uint64_t mp_raw_time_ns(void) { return clock_ns() - raw_gap_ns; }
 
 static int verbose;
 void mp_msg(struct mp_log *log, int lev, const char *format, ...)
@@ -115,6 +120,8 @@ static struct track {
     int af_latency_ms;
     int stamp_latency_ms;   // the frame presented now is this far behind the head (0 = none)
     int stale_stamps;       // after play() following a pause: give the old stamp so many times
+    int stamp_after_ms;     // no timestamp at all for so long after every play() (a device slow to give one)
+    int64_t last_play_ns;
     bool was_paused;
     int64_t old_stamp_pos, old_stamp_time;
     int stamps_given;
@@ -580,6 +587,7 @@ static void f_CallVoidMethod(JNIEnv *env, jobject o, jmethodID m, ...)
             T.stamps_given = 0;
         T.state = PLAY_PLAYING;
         T.last_tick = clock_ns();
+        T.last_play_ns = T.last_tick;
         T.plays++;
     } else if (!strcmp(f->name, "release")) {
         // Nothing more of it is played; what it held goes with it.
@@ -617,7 +625,8 @@ static jboolean f_CallBooleanMethod(JNIEnv *env, jobject o, jmethodID m, ...)
     if (!strcmp(f->name, "getTimestamp")) {
         struct fobj *ts = va_arg(va, jobject);
         pthread_mutex_lock(&T.lock);
-        if (T.stamp_latency_ms && T.state == PLAY_PLAYING) {
+        if (T.stamp_latency_ms && T.state == PLAY_PLAYING &&
+            !(T.stamp_after_ms && clock_ns() - T.last_play_ns < (int64_t)T.stamp_after_ms * 1000000)) {
             if (T.was_paused && T.stale_stamps && T.stamps_given < T.stale_stamps) {
                 ts->stamp_pos = T.old_stamp_pos;
                 ts->stamp_time = T.old_stamp_time;
@@ -1207,6 +1216,113 @@ static void check_dead_paused(bool raw)
            made, plays_paused, heard_paused, heard_resumed);
 }
 
+// What the output says lies ahead of what it reads, against what does: the track's queue
+// and the frames below it (the timestamps' latency, which the stand-in makes the same as
+// getLatency's own term). The largest difference over reads [from, to), in ms.
+static double said_off(int from, int to, double below_ms, double *mean)
+{
+    double worst = 0, sum = 0;
+    pthread_mutex_lock(&model_lock);
+    for (int i = from; i < to; i++) {
+        double e = (model.delay_seen[i] - model.queued_seen[i]) * 1000 - below_ms;
+        sum += e;
+        if (fabs(e) > fabs(worst))
+            worst = e;
+    }
+    pthread_mutex_unlock(&model_lock);
+    if (mean)
+        *mean = to > from ? sum / (to - from) : 0;
+    return worst;
+}
+
+static int reads_now(void)
+{
+    pthread_mutex_lock(&model_lock);
+    int n = model.seen;
+    pthread_mutex_unlock(&model_lock);
+    return n;
+}
+
+// T1 (mpv/0012): the timestamps are compared on their own clock. With mpv's raw clock
+// [gap_ms] apart from CLOCK_MONOTONIC the delay was off by the gap (and by everything, the
+// output saying no delay at all, once the gap passed 2 s).
+static void check_clock(int gap_ms)
+{
+    raw_gap_ns = (int64_t)gap_ms * 1000000;
+    struct ao *ao = open_ao(false, "keep", NULL);
+    char name[120];
+    snprintf(name, sizeof(name), "PCM with timestamps, mpv's raw clock %d ms from theirs: the delay as it is", gap_ms);
+    if (!ao) {
+        raw_gap_ns = 0;
+        result(name, false, "no such output");
+        return;
+    }
+    pthread_mutex_lock(&T.lock);
+    T.stamp_latency_ms = T.af_latency_ms;
+    T.stale_stamps = 0;
+    T.stamp_after_ms = 0;
+    pthread_mutex_unlock(&T.lock);
+    wait_ms(1000);
+    int s0 = reads_now();
+    wait_ms(1000);
+    int s1 = reads_now();
+    bc_pause(ao, true);
+    wait_ms(300);
+    int r0 = reads_now();
+    bc_pause(ao, false);
+    wait_ms(600);
+    int r1 = reads_now();
+    double mean_steady, mean_resume;
+    double steady = said_off(s0, s1, T.af_latency_ms, &mean_steady);
+    double resumed = said_off(r0, r1, T.af_latency_ms, &mean_resume);
+    close_ao(ao);
+    raw_gap_ns = 0;
+    result(name, s1 > s0 && r1 > r0 && fabs(steady) <= 2 && fabs(resumed) <= 2,
+           "said - true: steady %.1f ms at most (mean %.1f), after a resume %.1f (mean %.1f)",
+           steady, mean_steady, resumed, mean_resume);
+}
+
+// T3 (mpv/0012): until a PCM track gives a timestamp (after an open, a resume, a seek), what
+// lies below its head is the output's own latency: getLatency() less the track's buffer,
+// which the head already counts. Added whole, the buffer was counted twice (+75 ms here).
+static void check_fallback(void)
+{
+    struct ao *ao = open_ao(false, "keep", NULL);
+    const char *name = "PCM, no timestamp for 300 ms after every play(): the delay until one comes";
+    if (!ao) {
+        result(name, false, "no such output");
+        return;
+    }
+    pthread_mutex_lock(&T.lock);
+    T.stamp_latency_ms = T.af_latency_ms;
+    T.stale_stamps = 0;
+    T.stamp_after_ms = 300;
+    pthread_mutex_unlock(&T.lock);
+    int o0 = reads_now();
+    wait_ms(280);
+    int o1 = reads_now();
+    wait_ms(1200);
+    bc_pause(ao, true);
+    wait_ms(300);
+    int r0 = reads_now();
+    bc_pause(ao, false);
+    wait_ms(280);
+    int r1 = reads_now();
+    wait_ms(1200);
+    int k0 = reads_now();
+    bc_seek(ao);
+    wait_ms(280);
+    int k1 = reads_now();
+    double opened = said_off(o0, o1, T.af_latency_ms, NULL);
+    double resumed = said_off(r0, r1, T.af_latency_ms, NULL);
+    double sought = said_off(k0, k1, T.af_latency_ms, NULL);
+    T.stamp_after_ms = 0;
+    close_ao(ao);
+    result(name, o1 > o0 && r1 > r0 && k1 > k0 && fabs(opened) <= 5 && fabs(resumed) <= 5 && fabs(sought) <= 5,
+           "said - true at most: after the open %.1f ms, after a resume %.1f, after a seek %.1f",
+           opened, resumed, sought);
+}
+
 int main(int argc, char **argv)
 {
     verbose = getenv("CHECK_VERBOSE") != NULL;
@@ -1238,6 +1354,12 @@ int main(int argc, char **argv)
         check_dead_paused(false);
         check_dead_paused(true);
     }
+    if (!*only || !strcmp(only, "clock")) {
+        check_clock(40);
+        check_clock(10000);
+    }
+    if (!*only || !strcmp(only, "fallback"))
+        check_fallback();
     printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;
 }

@@ -143,7 +143,7 @@ dependencies {
     // drawn into one picture before the GPU gets it, the GPU's texture for them is let go at a
     // new file, and libass makes no 64-bit division for every event, which 32-bit ARM has to call
     // for (mpv/0010, 0011, libass/0002; p14). Recipe: tools/build-libmpv.md.
-    implementation(files("libs/libmpv-roxy-1.0.0-pl7.387-p14.aar"))
+    implementation(files("libs/libmpv-roxy-1.0.0-pl7.387-p15.aar"))
     implementation(libs.timber)
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.session)
