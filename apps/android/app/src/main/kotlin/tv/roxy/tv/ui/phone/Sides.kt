@@ -43,7 +43,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
+import androidx.navigation.NavDestination
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import tv.roxy.tv.ui.theme.RoxyColors
@@ -118,10 +121,36 @@ internal fun SidePages(side: Side, navs: Map<Side, NavHostController>, modifier:
  * The tab the bottom bar marks, or null for no bar. On a tab it is that tab ([onTab]). A
  * page pushed over the tabs has no bar, but for the pages behind the music side's tiles
  * ([keepsBar]): they keep the music's bar, with the tab they were opened from
- * ([tabUnder], a [Tab] name) still marked.
+ * ([tabUnder]) still marked.
  */
-internal fun barTab(onTab: Tab?, keepsBar: Boolean, side: Side, tabUnder: String): Tab? =
-    onTab ?: if (keepsBar && side == Side.Music) side.tabs.firstOrNull { it.name == tabUnder } ?: side.home else null
+internal fun barTab(onTab: Tab?, keepsBar: Boolean, side: Side, tabUnder: Tab): Tab? =
+    onTab ?: if (keepsBar && side == Side.Music) tabUnder.takeIf { it in side.tabs } ?: side.home else null
+
+/** The tab a page is, or null: a page pushed over the tabs. */
+internal fun tabOf(page: NavDestination): Tab? = Tab.entries.firstOrNull { page.hasRoute(it.route::class) }
+
+/**
+ * The tab the page in front was opened from: the nearest of [side]'s tabs under it in the
+ * side's pages ([stack]: what [tabOf] says of each, the foot first), else the side's Home.
+ *
+ * Read from the pages themselves, never remembered as the last tab that was in front: a
+ * tab comes back as it was left ([openTab] restores its pages whole), with what was opened
+ * on it in front and its own page never in front on the way, so the tab left before it
+ * stayed marked (Drew 2026-12-20: an artist opened from Search, then Home, then Search,
+ * and Home stayed marked).
+ */
+internal fun tabUnder(stack: List<Tab?>, side: Side): Tab = stack.lastOrNull { it != null && it in side.tabs } ?: side.home
+
+/**
+ * The tab the bottom bar marks for the page in front of [nav] (see [barTab]): [onTab] the
+ * tab that page is, if it is one; [keepsBar] it is one of the music's own pages.
+ */
+@Composable
+internal fun rememberBarTab(nav: NavHostController, side: Side, onTab: Tab?, keepsBar: Boolean): Tab? {
+    // A state of its own for each side's controller: one carried over from the side left would be its pages for a frame.
+    val stack by key(nav) { nav.currentBackStack.collectAsStateWithLifecycle() }
+    return barTab(onTab, keepsBar, side, tabUnder(stack.map { tabOf(it.destination) }, side))
+}
 
 /** What the hat needs: the side the app is on, the sides it can go to, and the going. */
 internal class SideSwitch(val current: Side, val offered: List<Side>, val pick: (Side) -> Unit)

@@ -57,13 +57,27 @@ class SidesTest {
 
     // The pages behind the music's tiles keep the music's bar; no other pushed page has one.
     @Test fun theBarStaysOnTheMusicsOwnPagesWithTheTabTheyCameFromMarked() {
-        assertEquals("on a tab, that tab", Tab.Browse, barTab(Tab.Browse, keepsBar = false, side = Side.Video, tabUnder = "Home"))
-        assertEquals("an album opened from the Library", Tab.MusicLibrary, barTab(null, keepsBar = true, side = Side.Music, tabUnder = "MusicLibrary"))
-        assertEquals("one opened from Home", Tab.MusicHome, barTab(null, keepsBar = true, side = Side.Music, tabUnder = "MusicHome"))
-        assertNull("a show's page has no bar, on either side", barTab(null, keepsBar = false, side = Side.Music, tabUnder = "MusicHome"))
-        assertNull(barTab(null, keepsBar = false, side = Side.Video, tabUnder = "Browse"))
-        assertNull("nor a music page that was somehow opened on the shows' side: that bar has no tab for it", barTab(null, keepsBar = true, side = Side.Video, tabUnder = "Browse"))
-        assertEquals("a tab that is not the music's (kept from another build): its Home", Tab.MusicHome, barTab(null, keepsBar = true, side = Side.Music, tabUnder = "Browse"))
+        assertEquals("on a tab, that tab", Tab.Browse, barTab(Tab.Browse, keepsBar = false, side = Side.Video, tabUnder = Tab.Home))
+        assertEquals("an album opened from the Library", Tab.MusicLibrary, barTab(null, keepsBar = true, side = Side.Music, tabUnder = Tab.MusicLibrary))
+        assertEquals("one opened from Home", Tab.MusicHome, barTab(null, keepsBar = true, side = Side.Music, tabUnder = Tab.MusicHome))
+        assertNull("a show's page has no bar, on either side", barTab(null, keepsBar = false, side = Side.Music, tabUnder = Tab.MusicHome))
+        assertNull(barTab(null, keepsBar = false, side = Side.Video, tabUnder = Tab.Browse))
+        assertNull("nor a music page that was somehow opened on the shows' side: that bar has no tab for it", barTab(null, keepsBar = true, side = Side.Video, tabUnder = Tab.Browse))
+        assertEquals("a tab that is not the music's: its Home", Tab.MusicHome, barTab(null, keepsBar = true, side = Side.Music, tabUnder = Tab.Browse))
+    }
+
+    // The tab a page was opened from is read from the side's pages (TabMarkTest presses it through the real bar).
+    @Test fun theTabUnderAPageIsTheNearestTabUnderItInTheSidesPages() {
+        val artist: Tab? = null // a page pushed over the tabs
+        assertEquals("an artist opened from Search, Search come back to as it was left", Tab.MusicSearch, tabUnder(listOf(Tab.MusicHome, Tab.MusicSearch, artist), Side.Music))
+        assertEquals("pages opened from pages", Tab.MusicLibrary, tabUnder(listOf(Tab.MusicHome, Tab.MusicLibrary, artist, artist, artist), Side.Music))
+        assertEquals("one opened from Home", Tab.MusicHome, tabUnder(listOf(Tab.MusicHome, artist), Side.Music))
+        assertEquals("the navigation graph's own entry is no tab", Tab.MusicHome, tabUnder(listOf(null, Tab.MusicHome, artist), Side.Music))
+        assertEquals("Account is on both sides", Tab.Account, tabUnder(listOf(Tab.MusicHome, Tab.Account, artist), Side.Music))
+        assertEquals("no tab of the side's under it: its Home", Tab.MusicHome, tabUnder(listOf(artist), Side.Music))
+        assertEquals(Tab.MusicHome, tabUnder(emptyList(), Side.Music))
+        assertEquals("the shows' side the same", Tab.Browse, tabUnder(listOf(Tab.Home, Tab.Browse, artist), Side.Video))
+        assertEquals("a tab of the other side's is not this side's", Tab.Home, tabUnder(listOf(Tab.Home, Tab.MusicSearch, artist), Side.Video))
     }
 
     // ---- the hat

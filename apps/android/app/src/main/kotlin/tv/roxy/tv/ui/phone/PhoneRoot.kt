@@ -193,9 +193,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     val musicPage = dest != null && (dest.hasRoute<Route.MusicAlbum>() || dest.hasRoute<Route.MusicArtist>() || dest.hasRoute<Route.MusicGenre>() || dest.hasRoute<Route.MusicPlaylist>() || dest.hasRoute<Route.MusicLiked>() || dest.hasRoute<Route.MusicKept>() ||
         dest.hasRoute<Route.MusicStats>() || dest.hasRoute<Route.MusicHistory>() || dest.hasRoute<Route.MusicSongs>() ||
         dest.hasRoute<Route.MusicDiscover>() || dest.hasRoute<Route.MusicDiscoverArtist>() || dest.hasRoute<Route.MusicDiscoverAlbum>() || dest.hasRoute<Route.MusicDiscoverLike>())
-    var tabUnderName by androidx.compose.runtime.saveable.rememberSaveable(side.key) { mutableStateOf(side.home.name) }
-    LaunchedEffect(currentTab) { if (currentTab != null) tabUnderName = currentTab.name }
-    val barTab = barTab(currentTab, keepsBar = musicPage, side = side, tabUnder = tabUnderName)
+    val barTab = rememberBarTab(nav, side, onTab = currentTab, keepsBar = musicPage)
     val online by app.server.online.collectAsStateWithLifecycle()
     // The music. Its bar shows over the bottom bar on every side while a song is in the
     // player, and only one playback bar is ever on screen: a video's player (open or docked)
