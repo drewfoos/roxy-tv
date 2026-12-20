@@ -28,6 +28,21 @@ import (
 // The server's image installs them (fonts-liberation2, fonts-crosextra-carlito,
 // fonts-dejavu-core, fonts-wine; no font is kept in the repository). Paths of other
 // systems follow Debian's, for a server run outside the image.
+//
+// Then the families the app has fonts of its own for, given to the web as themselves, so a
+// line is the same font on both (2026-12-20: 13 tracks were drawn in Roboto, Lato, Cabin or
+// Open Sans in the app and in Liberation Sans on the web):
+//   - Roboto, the phone's and the TV's own (Android finds it by family and by each weight's
+//     full name: "Roboto Medium"): Debian's fonts-roboto-unhinted (2.138) has the widths of
+//     Android's (3.005, the variable one of Android 12 on) on every face it has, within 0.1%
+//     per cell. Its other weights are families of their own in Debian's files ("Roboto
+//     Medium"), with the upright face only: Android finds "Roboto Medium" by its full name,
+//     one face, and slants it for an italic line, as libass does here with one face;
+//   - Lato, Cabin and Open Sans, the files the app bundles (apps/android/FONTS.md), fetched
+//     by the image by commit and checked against the app's sha256: Debian's are other
+//     versions that libass draws 18% (Lato: another cell), 21% (Cabin 1.005) and 6% (Open
+//     Sans 1.10) wider. Only the faces the app has (no Cabin italic: both sides slant the
+//     regular).
 type standInFamily struct {
 	family string              // the family name inside its files
 	stands []string            // the families it stands in for, in lower case
@@ -80,7 +95,45 @@ var standIns = []standInFamily{
 		"regular": {"/usr/share/wine/fonts/tahoma.ttf", "/usr/share/fonts/wine-tahoma-fonts/tahoma.ttf"},
 		"bold":    {"/usr/share/wine/fonts/tahomabd.ttf", "/usr/share/fonts/wine-tahoma-fonts/tahomabd.ttf"},
 	}},
+	{"Roboto", []string{"roboto"}, map[string][]string{
+		"regular":    {roboto + "Roboto-Regular.ttf"},
+		"bold":       {roboto + "Roboto-Bold.ttf"},
+		"italic":     {roboto + "Roboto-Italic.ttf"},
+		"boldItalic": {roboto + "Roboto-BoldItalic.ttf"},
+	}},
+	{"Roboto Thin", []string{"roboto thin"}, map[string][]string{"regular": {roboto + "Roboto-Thin.ttf"}}},
+	{"Roboto Light", []string{"roboto light"}, map[string][]string{"regular": {roboto + "Roboto-Light.ttf"}}},
+	{"Roboto Medium", []string{"roboto medium"}, map[string][]string{"regular": {roboto + "Roboto-Medium.ttf"}}},
+	{"Roboto Black", []string{"roboto black"}, map[string][]string{"regular": {roboto + "Roboto-Black.ttf"}}},
+	{"Lato", []string{"lato"}, map[string][]string{
+		"regular":    {appFonts + "lato/Lato-Regular.ttf"},
+		"bold":       {appFonts + "lato/Lato-Bold.ttf"},
+		"italic":     {appFonts + "lato/Lato-Italic.ttf"},
+		"boldItalic": {appFonts + "lato/Lato-BoldItalic.ttf"},
+	}},
+	{"Cabin", []string{"cabin"}, map[string][]string{
+		"regular": {appFonts + "cabin/Cabin-Regular.ttf"},
+		"bold":    {appFonts + "cabin/Cabin-Bold.ttf"},
+	}},
+	{"Open Sans", []string{"open sans"}, map[string][]string{
+		"regular":    {appFonts + "open-sans/OpenSans-Regular.ttf"},
+		"bold":       {appFonts + "open-sans/OpenSans-Bold.ttf"},
+		"italic":     {appFonts + "open-sans/OpenSans-Italic.ttf"},
+		"boldItalic": {appFonts + "open-sans/OpenSans-BoldItalic.ttf"},
+	}},
+	{"Open Sans SemiBold", []string{"open sans semibold"}, map[string][]string{
+		"regular": {appFonts + "open-sans/OpenSans-SemiBold.ttf"},
+		"italic":  {appFonts + "open-sans/OpenSans-SemiBoldItalic.ttf"},
+	}},
 }
+
+// Where Debian's fonts-roboto-unhinted keeps Roboto, and where the image puts the fonts it
+// fetches as the app bundles them (deploy/Dockerfile, the fonts stage). No other system's
+// copies are named: other versions of these families have other widths.
+const (
+	roboto   = "/usr/share/fonts/truetype/roboto/unhinted/RobotoTTF/"
+	appFonts = "/usr/share/fonts/truetype/roxy/"
+)
 
 // openFont opens the first of paths that is a regular file of a font's size that begins as
 // a font, checked of the file that was opened. nil when none is.

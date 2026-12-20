@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -93,9 +95,9 @@ func TestSubtitleStandIns(t *testing.T) {
 	}
 }
 
-// Every family's regular face is where the image's packages put it, and the image installs
-// them: a stand-in the image lacks is left out of the list, and the web draws in its one
-// font again, without a word.
+// Every face of the table is where the image puts it: a package it installs, or a file it
+// fetches itself. A stand-in the image lacks is left out of the list, and the web draws in
+// its one font again, without a word.
 func TestTheImageInstallsTheStandIns(t *testing.T) {
 	dockerfile, err := os.ReadFile("../../../deploy/Dockerfile")
 	if os.IsNotExist(err) {
@@ -109,10 +111,11 @@ func TestTheImageInstallsTheStandIns(t *testing.T) {
 		t.Fatal(err)
 	}
 	owner := map[string]string{
-		"/usr/share/fonts/truetype/liberation2/": "fonts-liberation2",
-		"/usr/share/fonts/truetype/crosextra/":   "fonts-crosextra-carlito",
-		"/usr/share/fonts/truetype/dejavu/":      "fonts-dejavu-core",
-		"/usr/share/wine/fonts/":                 "fonts-wine",
+		"/usr/share/fonts/truetype/liberation2/":     "fonts-liberation2",
+		"/usr/share/fonts/truetype/crosextra/":       "fonts-crosextra-carlito",
+		"/usr/share/fonts/truetype/dejavu/":          "fonts-dejavu-core",
+		"/usr/share/wine/fonts/":                     "fonts-wine",
+		"/usr/share/fonts/truetype/roboto/unhinted/": "fonts-roboto-unhinted",
 	}
 	// The packages the image installs: the words of its lines that are not comments.
 	installs := map[string]bool{}
@@ -123,11 +126,22 @@ func TestTheImageInstallsTheStandIns(t *testing.T) {
 			}
 		}
 	}
+	fetched := fetchedFonts(t, string(dockerfile))
 	generic := false
 	for _, st := range standIns {
 		generic = generic || st.family == standInGeneric
-		for _, face := range []string{"regular", "bold"} {
-			first := st.faces[face][0]
+		if len(st.faces["regular"]) == 0 {
+			t.Errorf("%s has no regular face: the list would leave it out", st.family)
+		}
+		for _, face := range standInFaces {
+			paths, ok := st.faces[face]
+			if !ok {
+				continue
+			}
+			first := paths[0]
+			if _, ok := fetched[first]; ok {
+				continue
+			}
 			pkg := ""
 			for prefix, p := range owner {
 				if strings.HasPrefix(first, prefix) {
@@ -135,7 +149,7 @@ func TestTheImageInstallsTheStandIns(t *testing.T) {
 				}
 			}
 			if pkg == "" {
-				t.Errorf("%s %s: %s is no package's the image installs", st.family, face, first)
+				t.Errorf("%s %s: %s is no package's the image installs, nor a file it fetches", st.family, face, first)
 			} else if !installs[pkg] {
 				t.Errorf("%s %s: the image does not install %s", st.family, face, pkg)
 			}
@@ -143,5 +157,127 @@ func TestTheImageInstallsTheStandIns(t *testing.T) {
 	}
 	if !generic {
 		t.Errorf("the table has no %s, the stand-in for every family it does not name", standInGeneric)
+	}
+}
+
+// fetchedFonts: the files the Dockerfile's fonts stage fetches (ADD --checksum=sha256:<sum>
+// <address> <folder>/), by where they are in the image (the stage's folder is copied into
+// it: COPY --from=fonts <folder>/ <where>/), each with its sha256 and address.
+func fetchedFonts(t *testing.T, dockerfile string) map[string][2]string {
+	t.Helper()
+	inStage := map[string][2]string{}
+	made := map[string]bool{} // the folders WORKDIR made in the stage
+	stage, from, to := "", "", ""
+	text := strings.ReplaceAll(dockerfile, "\\\n", " ")
+	for _, line := range strings.Split(text, "\n") {
+		f := strings.Fields(line)
+		if len(f) == 0 || strings.HasPrefix(f[0], "#") {
+			continue
+		}
+		switch strings.ToUpper(f[0]) {
+		case "FROM":
+			stage = ""
+			if len(f) == 4 && strings.EqualFold(f[2], "AS") {
+				stage = f[3]
+			}
+		case "WORKDIR":
+			if stage == "fonts" && len(f) == 2 {
+				for d := path.Clean(f[1]); d != "/"; d = path.Dir(d) {
+					made[d+"/"] = true
+				}
+			}
+		case "ADD":
+			if stage != "fonts" {
+				continue
+			}
+			sum, args := "", []string{}
+			for _, a := range f[1:] {
+				if v, ok := strings.CutPrefix(a, "--checksum=sha256:"); ok {
+					sum = v
+				} else if !strings.HasPrefix(a, "--") {
+					args = append(args, a)
+				}
+			}
+			if len(args) != 2 || !strings.HasSuffix(args[1], "/") {
+				t.Errorf("Dockerfile: %q: the fonts stage fetches one address into a folder", line)
+				continue
+			}
+			if sum == "" {
+				t.Errorf("Dockerfile: %q: fetched without its sha256", line)
+			}
+			// ADD gives a folder it makes the files' mode: 644, a folder the server's user
+			// cannot open (the first build of this stage had /usr itself at 644).
+			if !made[args[1]] {
+				t.Errorf("Dockerfile: %q: %s is not made by a WORKDIR first, so ADD would make it with the files' mode", line, args[1])
+			}
+			inStage[args[1]+path.Base(args[0])] = [2]string{sum, args[0]}
+		case "COPY":
+			if len(f) == 4 && f[1] == "--from=fonts" {
+				from, to = f[2], f[3]
+			}
+		}
+	}
+	if len(inStage) > 0 && (from == "" || !strings.HasSuffix(from, "/") || !strings.HasPrefix(to, "/usr/share/fonts/")) {
+		t.Errorf("Dockerfile: the fonts stage is not copied into the image's fonts as one folder (COPY --from=fonts <folder>/ /usr/share/fonts/…/): %q %q", from, to)
+		return nil
+	}
+	out := map[string][2]string{}
+	for p, v := range inStage {
+		if rest, ok := strings.CutPrefix(p, from); ok {
+			out[to+rest] = v
+		} else {
+			t.Errorf("Dockerfile: %s is fetched outside the folder the image copies (%s)", p, from)
+		}
+	}
+	return out
+}
+
+// The fonts the image fetches are the app's own, byte for byte: the same file at an address
+// that cannot change (a commit), checked against the sha256 the app's list of bundled fonts
+// begins (apps/android/FONTS.md). Debian's Lato, Cabin and Open Sans are other versions,
+// drawn 6-21% wider: a line would not be the width it is in the app.
+func TestTheImageFetchesTheAppsOwnFonts(t *testing.T) {
+	dockerfile, err := os.ReadFile("../../../deploy/Dockerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := os.ReadFile("../../../apps/android/FONTS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fetched := fetchedFonts(t, string(dockerfile))
+	commit := regexp.MustCompile(`^https://raw\.githubusercontent\.com/[^/]+/[^/]+/[0-9a-f]{40}/`)
+	fonts := 0
+	for where, got := range fetched {
+		sum, address := got[0], got[1]
+		if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(sum) {
+			t.Errorf("%s: %q is not a sha256", where, sum)
+		}
+		if !commit.MatchString(address) {
+			t.Errorf("%s: %s is not an address of one commit", where, address)
+		}
+		if !strings.HasSuffix(where, ".ttf") {
+			continue // a licence
+		}
+		fonts++
+		row := regexp.MustCompile("(?m)^\\| [^|]+ \\| " + regexp.QuoteMeta(path.Base(where)) + " \\| [0-9]+ \\| `([0-9a-f]{16})").FindStringSubmatch(string(list))
+		if row == nil {
+			t.Errorf("%s: the app does not bundle %s (apps/android/FONTS.md)", where, path.Base(where))
+		} else if !strings.HasPrefix(sum, row[1]) {
+			t.Errorf("%s: sha256 %s is not the app's %s…", where, sum, row[1])
+		}
+	}
+	// Every face of the table that the image fetches is fetched.
+	for _, st := range standIns {
+		for face, paths := range st.faces {
+			if strings.HasPrefix(paths[0], appFonts) {
+				if _, ok := fetched[paths[0]]; !ok {
+					t.Errorf("%s %s: the image does not fetch %s", st.family, face, paths[0])
+				}
+			}
+		}
+	}
+	if fonts == 0 {
+		t.Error("the Dockerfile fetches no font this test can see: the rule went blind")
 	}
 }
