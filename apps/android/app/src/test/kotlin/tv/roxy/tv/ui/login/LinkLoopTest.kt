@@ -32,8 +32,8 @@ class LinkLoopTest {
 
     private val loop = LinkLoop(
         start = { codes++; LinkStart(code = "ABC$codes", secret = "s", url = "u", expiresIn = 600) },
-        // A server that does not hold the wait: "pending" at once.
-        wait = { waits++; if (scope.currentTime >= approveAt) LinkResult("done", token = "t", user = User("u1", "drew")) else LinkResult("pending") },
+        // A server that does not hold the wait: "pending" after a moment (a request's own time).
+        wait = { waits++; kotlinx.coroutines.delay(5); if (scope.currentTime >= approveAt) LinkResult("done", token = "t", user = User("u1", "drew")) else LinkResult("pending") },
         onScreen = onScreen,
         now = { scope.currentTime },
         shown = { shown += it },
