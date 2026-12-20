@@ -432,6 +432,247 @@ class MusicShots {
         shot("music-genre")
     }
 
+    // ---- music Discover (ui/phone/music/Discover.kt, DiscoverPages.kt; the TV's shelf in ui/tv/TvMusic.kt)
+    //
+    // Its marks lie on covers, so these are drawn over pictures: a stand-in server answers every cover asked for with a
+    // painted one (each key its own colours, light ones and dark ones among them).
+
+    private fun painted(key: String): ByteArray {
+        val bmp = Bitmap.createBitmap(320, 320, Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(bmp)
+        val hue = ((key.hashCode() and 0x7fffffff) % 360).toFloat()
+        // Some covers are nearly white and some nearly black: a mark must read on both.
+        val (top, low) = when ((key.hashCode() and 0x7fffffff) % 5) {
+            0 -> android.graphics.Color.HSVToColor(floatArrayOf(hue, 0.08f, 0.98f)) to android.graphics.Color.HSVToColor(floatArrayOf(hue, 0.18f, 0.90f))
+            1 -> android.graphics.Color.HSVToColor(floatArrayOf(hue, 0.6f, 0.16f)) to android.graphics.Color.HSVToColor(floatArrayOf(hue, 0.5f, 0.05f))
+            else -> android.graphics.Color.HSVToColor(floatArrayOf(hue, 0.55f, 0.85f)) to android.graphics.Color.HSVToColor(floatArrayOf((hue + 40) % 360, 0.7f, 0.35f))
+        }
+        val paint = android.graphics.Paint().apply { shader = android.graphics.LinearGradient(0f, 0f, 320f, 320f, top, low, android.graphics.Shader.TileMode.CLAMP) }
+        c.drawRect(0f, 0f, 320f, 320f, paint)
+        c.drawCircle(210f, 120f, 56f, android.graphics.Paint().apply { color = android.graphics.Color.HSVToColor(floatArrayOf((hue + 180) % 360, 0.35f, 0.95f)); isAntiAlias = true })
+        return java.io.ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+    }
+
+    /**
+     * Draws with a server behind the app that has a picture for every cover; [settle] gives the pictures time to arrive.
+     * (On a computer the pictures are read by Android's older reader: the one the app's loader picks is a device's own.)
+     */
+    @OptIn(coil3.annotation.DelicateCoilApi::class)
+    private fun withCovers(draw: (settle: () -> Unit) -> Unit) {
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                val path = ex.requestURI.path
+                val (type, body) = if (path.startsWith("/v1/music/")) "image/jpeg" to painted(path.substringAfterLast('/')) else "application/json" to """{"product":"roxy","id":"srv-1"}""".toByteArray()
+                ex.responseHeaders.add("Content-Type", type)
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            start()
+        }
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<tv.roxy.tv.RoxyApp>()
+        kotlinx.coroutines.runBlocking { app.prefs.saveSession(tv.roxy.tv.data.Session(serverUrl = "http://127.0.0.1:${server.address.port}", token = "t", profileId = "p1")) }
+        coil3.SingletonImageLoader.setUnsafe(coil3.ImageLoader.Builder(app).components { add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = { app.api.http })); add(coil3.decode.BitmapFactoryDecoder.Factory()) }.build())
+        try {
+            // (Pictures are fetched and decoded on threads of their own; the page's clock is held, for the ring that turns.)
+            draw { repeat(25) { Thread.sleep(80); compose.mainClock.advanceTimeBy(50); compose.waitForIdle() } }
+        } finally {
+            coil3.SingletonImageLoader.reset()
+            kotlinx.coroutines.runBlocking { app.prefs.clearSession() }
+            server.stop(0)
+        }
+    }
+
+    private fun named(name: String, ref: String? = "a-" + name.lowercase().replace(' ', '-')) = tv.roxy.tv.api.DiscoverNamed(name, ref)
+    private fun suggestion(n: Int, title: String, artist: String, why: String? = null, album: String? = null) = tv.roxy.tv.api.DiscoverCard(
+        kind = "song", ref = "s-$n", key = "k-$n", title = title, artists = listOf(named(artist)), album = album?.let { tv.roxy.tv.api.DiscoverAlbumOf(it, "b-$n") }, seconds = 170 + n * 9, art = "cover$n", why = why,
+    )
+    private fun getOf(c: tv.roxy.tv.api.DiscoverCard, state: String, progress: Double? = null, reason: String? = null, message: String? = null, track: MusicTrack? = null, retryAt: String? = null) =
+        tv.roxy.tv.api.DiscoverGet(id = "g-" + c.key, ref = c.ref, key = c.key, title = c.title, artist = c.credit, art = c.art, state = state, progress = progress, reason = reason, message = message, track = track, trackId = track?.id, retryAt = retryAt)
+
+    private val fromHistory = listOf(
+        suggestion(1, "Heavy Is the Crown", "Linkin Park", "played 19 times", "From Zero"), suggestion(2, "Bling-Bang-Bang-Born", "Creepy Nuts", "played 14 times"), suggestion(3, "Everybody (Backstreet's Back)", "Backstreet Boys", "played 11 times"),
+        suggestion(4, "A Song With A Title That Runs Long", "An Artist With A Long Name", "played 9 times"), suggestion(5, "Luna", "Joost", "played 7 times"), suggestion(6, "Northern Line", "Mara Voss", "played 5 times"),
+    )
+    private val becauseOf = listOf(suggestion(11, "Gabberland", "Joost", "like Europapa"), suggestion(12, "Friesenjung", "Ski Aggu", "like Europapa"), suggestion(13, "Doe Maar Lekker Gek", "Kris Kross Amsterdam", "like Europapa"), suggestion(14, "Wachtmuziek", "Joost", "like Europapa"))
+    private val newAlbums = listOf(
+        tv.roxy.tv.api.DiscoverCard(kind = "album", ref = "b-1", key = "ka-1", title = "Unity", artists = listOf(named("Joost")), year = 2026, release = "album", songs = 12, art = "album1", why = "new from Joost"),
+        tv.roxy.tv.api.DiscoverCard(kind = "album", ref = "b-2", key = "ka-2", title = "Up From the Bottom", artists = listOf(named("Linkin Park")), year = 2026, release = "single", songs = 1, art = "album2", why = "new from Linkin Park"),
+        tv.roxy.tv.api.DiscoverCard(kind = "album", ref = "b-3", key = "ka-3", title = "Legacy", artists = listOf(named("Creepy Nuts")), year = 2025, release = "ep", songs = 5, art = "album3"),
+    )
+    private val likeArtists = listOf("Ski Aggu", "Käärijä", "Flemming", "Bizzey", "Tommy Cash").mapIndexed { i, n -> tv.roxy.tv.api.DiscoverCard(kind = "artist", ref = "a-$i", key = "kr-$i", title = n, art = "artist$i", inLibrary = i == 3) }
+    private val discoverRows = listOf(
+        tv.roxy.tv.api.MusicDiscoverRow("history", "From your history", fromHistory), tv.roxy.tv.api.MusicDiscoverRow("because:t1", "Because you listened to Europapa", becauseOf),
+        tv.roxy.tv.api.MusicDiscoverRow("more", "More from artists you play", newAlbums), tv.roxy.tv.api.MusicDiscoverRow("like:ar1", "Artists like Joost", likeArtists),
+    )
+    private val arrivedSong = track(71, "Everybody (Backstreet's Back)", "Backstreet Boys").copy(art = "cover3")
+
+    /** How the profile's gets stand in these drawings: one waiting, one being fetched, one arrived, one failed, one held back. */
+    private val getsNow = tv.roxy.tv.music.Gets.Now(
+        listOf(
+            getOf(fromHistory[1], tv.roxy.tv.api.GetState.FETCHING, progress = 0.4), getOf(fromHistory[2], tv.roxy.tv.api.GetState.DONE, track = arrivedSong), getOf(fromHistory[3], tv.roxy.tv.api.GetState.FAILED, reason = "not_found", message = "The source could not find this song."),
+            getOf(fromHistory[4], tv.roxy.tv.api.GetState.QUEUED), getOf(becauseOf[1], tv.roxy.tv.api.GetState.LATER, reason = "refused", retryAt = "2026-12-19T22:30:00Z"),
+        ),
+        tv.roxy.tv.api.DiscoverLimits(atOnce = 3, perDay = 50, underWay = 3, today = 7), read = true,
+    )
+    private val shotNow = java.time.Instant.parse("2026-12-19T18:00:00Z").toEpochMilli()
+
+    /** Discover's hands for a drawing: the Get is there to be seen, and nothing answers a press. */
+    private fun discoverHands(host: tv.roxy.tv.ui.phone.music.SheetHost = tv.roxy.tv.ui.phone.music.SheetHost()): tv.roxy.tv.ui.phone.music.DiscoverHands {
+        val scope = kotlinx.coroutines.MainScope()
+        val nobody = object : tv.roxy.tv.api.DiscoverCalls {
+            override suspend fun discover() = tv.roxy.tv.api.DiscoverPage()
+            override suspend fun discoverSearch(words: String) = tv.roxy.tv.api.DiscoverFound()
+            override suspend fun discoverArtist(ref: String) = tv.roxy.tv.api.DiscoverArtistPage()
+            override suspend fun discoverAlbum(ref: String) = tv.roxy.tv.api.DiscoverAlbumPage()
+            override suspend fun discoverSimilar(ref: String) = tv.roxy.tv.api.DiscoverSimilar()
+            override suspend fun discoverGets() = tv.roxy.tv.api.DiscoverGets()
+            override suspend fun discoverGet(card: tv.roxy.tv.api.DiscoverCard) = getOf(card, tv.roxy.tv.api.GetState.QUEUED)
+            override suspend fun discoverGiveUp(id: String) = Unit
+            override suspend fun discoverHide(card: tv.roxy.tv.api.DiscoverCard, undo: Boolean) = Unit
+        }
+        return tv.roxy.tv.ui.phone.music.DiscoverHands(tv.roxy.tv.music.Discover(scope, nobody) { 0 }, host, scope)
+    }
+
+    private fun discoverShot(name: String, tab: Tab = Tab.MusicHome, seed: Color? = null, host: tv.roxy.tv.ui.phone.music.SheetHost? = null, page: @androidx.compose.runtime.Composable () -> Unit) = withCovers { settle ->
+        compose.mainClock.autoAdvance = false // the ring of a song being fetched turns for ever
+        val hands = discoverHands(host ?: tv.roxy.tv.ui.phone.music.SheetHost())
+        phone(Side.Music, tab) {
+            CompositionLocalProvider(tv.roxy.tv.ui.phone.music.LocalDiscover provides hands, tv.roxy.tv.ui.phone.music.LocalMusicSeed provides (seed ?: tv.roxy.tv.ui.theme.RoxyColors.accent), tv.roxy.tv.ui.phone.music.LocalMusicGoTo provides {}) {
+                page()
+                if (host != null) MusicColors { tv.roxy.tv.ui.phone.music.SheetLayer(host) }
+            }
+        }
+        compose.mainClock.advanceTimeBy(400)
+        settle()
+        shot(name)
+    }
+
+    /** Home with Discover's rows under what the library took in: a card in each state of its get. */
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun discoverOnHome() = discoverShot("music-discover-home") {
+        MusicHomeBody(MusicHomeState.Ready(data), bottomInset = 0.dp, hidden = setOf("mixes", "quick", "most", "wrapped", "added", "explore", "artists", "playlists"), discover = tv.roxy.tv.ui.phone.music.DiscoverHome(discoverRows, getsNow, canGet = true))
+    }
+
+    /** The same under a cover's colour (a song plays): the marks' discs and the Get take the song's colour. */
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun discoverOnHomeWhileASongPlays() = discoverShot("music-discover-home-warm", seed = warm) {
+        MusicHomeBody(MusicHomeState.Ready(data), bottomInset = 0.dp, hidden = setOf("mixes", "quick", "most", "wrapped", "added", "explore", "artists", "playlists"), discover = tv.roxy.tv.ui.phone.music.DiscoverHome(discoverRows, getsNow, canGet = true))
+    }
+
+    /** The whole of Home on a server with a music source: where Discover's rows stand among the library's. */
+    @Test @Config(qualifiers = "w412dp-h2300dp-xxhdpi")
+    fun discoverOnHomeWhole() = discoverShot("music-discover-home-whole") {
+        MusicHomeBody(MusicHomeState.Ready(data), bottomInset = 0.dp, discover = tv.roxy.tv.ui.phone.music.DiscoverHome(discoverRows, getsNow, canGet = true))
+    }
+
+    private fun discoverPageOf(rows: List<tv.roxy.tv.api.MusicDiscoverRow> = discoverRows, making: Boolean = false, problem: String? = null) =
+        tv.roxy.tv.ui.phone.music.Read.Ready(tv.roxy.tv.api.DiscoverPage(source = tv.roxy.tv.api.DiscoverSource(name = "Stand-in", problem = problem, canGet = true, canSearch = true), making = making, rows = rows))
+
+    /** The Discover page: the songs being fetched, the chips, then every row whole. */
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun discoverPage() = discoverShot("music-discover-page") { tv.roxy.tv.ui.phone.music.MusicDiscoverBody(discoverPageOf(), getsNow, bottomInset = 0.dp, nowMs = shotNow) }
+
+    @Test @Config(qualifiers = "w412dp-h2600dp-xxhdpi")
+    fun discoverPageWhole() = discoverShot("music-discover-page-whole") { tv.roxy.tv.ui.phone.music.MusicDiscoverBody(discoverPageOf(problem = "away"), getsNow, bottomInset = 0.dp, nowMs = shotNow) }
+
+    /** Opened from a row's arrow on Home: that row alone, the others a chip away. */
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun discoverPageOnARow() = discoverShot("music-discover-page-row") { tv.roxy.tv.ui.phone.music.MusicDiscoverBody(discoverPageOf(), tv.roxy.tv.music.Gets.Now(read = true), bottomInset = 0.dp, row = "because:t1", nowMs = shotNow) }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun discoverPageBeingMade() = discoverShot("music-discover-page-making") { tv.roxy.tv.ui.phone.music.MusicDiscoverBody(discoverPageOf(emptyList(), making = true), tv.roxy.tv.music.Gets.Now(read = true), bottomInset = 0.dp) }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun discoverPageWithNothing() = discoverShot("music-discover-page-none") { tv.roxy.tv.ui.phone.music.MusicDiscoverBody(discoverPageOf(emptyList()), tv.roxy.tv.music.Gets.Now(read = true), bottomInset = 0.dp) }
+
+    /** A suggested song's menu, over Home: every entry with its picture, the suggestion's own cover in its head. */
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun discoverSongMenu() {
+        val host = tv.roxy.tv.ui.phone.music.SheetHost()
+        host.show(tv.roxy.tv.ui.phone.music.discoverSongMenu(fromHistory[0], null, canGet = true, acts = tv.roxy.tv.ui.phone.music.DiscoverActs(), nowMs = shotNow))
+        discoverShot("music-discover-menu", host = host) {
+            MusicHomeBody(MusicHomeState.Ready(data), bottomInset = 0.dp, hidden = setOf("mixes", "quick", "most", "wrapped", "added"), discover = tv.roxy.tv.ui.phone.music.DiscoverHome(discoverRows, getsNow, canGet = true))
+        }
+    }
+
+    /** The menu of one that failed: why, in whole words, and what can be done about it. */
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun discoverFailedMenu() {
+        val host = tv.roxy.tv.ui.phone.music.SheetHost()
+        host.show(tv.roxy.tv.ui.phone.music.discoverSongMenu(fromHistory[3], getsNow.of(fromHistory[3]), canGet = true, acts = tv.roxy.tv.ui.phone.music.DiscoverActs(), nowMs = shotNow))
+        discoverShot("music-discover-menu-failed", host = host) {
+            MusicHomeBody(MusicHomeState.Ready(data), bottomInset = 0.dp, hidden = setOf("mixes", "quick", "most", "wrapped", "added"), discover = tv.roxy.tv.ui.phone.music.DiscoverHome(discoverRows, getsNow, canGet = true))
+        }
+    }
+
+    @Test @Config(qualifiers = "w412dp-h1500dp-xxhdpi")
+    fun discoverArtist() = discoverShot("music-discover-artist") {
+        tv.roxy.tv.ui.phone.music.MusicDiscoverArtistBody(
+            tv.roxy.tv.ui.phone.music.Read.Ready(tv.roxy.tv.api.DiscoverArtistPage(
+                artist = tv.roxy.tv.api.DiscoverCard(kind = "artist", ref = "a-joost", key = "kr-j", title = "Joost", art = "artistj", inLibrary = true),
+                songs = listOf(becauseOf[0], suggestion(21, "Europapa", "Joost").copy(track = track(72, "Europapa", "Joost").copy(art = "cover21", album = "Unity", year = 2026)), becauseOf[3], fromHistory[4]),
+                singles = newAlbums.drop(1), albums = newAlbums.take(1), similar = likeArtists,
+            )),
+            getsNow, bottomInset = 0.dp,
+        )
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun discoverAlbum() = discoverShot("music-discover-album") {
+        tv.roxy.tv.ui.phone.music.MusicDiscoverAlbumBody(
+            tv.roxy.tv.ui.phone.music.Read.Ready(tv.roxy.tv.api.DiscoverAlbumPage(album = newAlbums[0], songs = listOf(becauseOf[0], suggestion(21, "Europapa", "Joost").copy(track = track(72, "Europapa", "Joost").copy(art = "cover21", album = "Unity", year = 2026)), becauseOf[3], fromHistory[4], suggestion(22, "Why Not???", "Joost")))),
+            getsNow, bottomInset = 0.dp,
+        )
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun discoverMoreLikeASong() = discoverShot("music-discover-like") {
+        tv.roxy.tv.ui.phone.music.MusicDiscoverLikeBody(tv.roxy.tv.ui.phone.music.Read.Ready(tv.roxy.tv.api.DiscoverSimilar(song = fromHistory[0], items = becauseOf + fromHistory.drop(4))), getsNow, bottomInset = 0.dp)
+    }
+
+    /** A search: the library's own results, and under them what the music source has that the library lacks. */
+    @Test @Config(qualifiers = "w412dp-h1300dp-xxhdpi")
+    fun discoverInASearch() = discoverShot("music-discover-search", tab = Tab.MusicSearch) {
+        tv.roxy.tv.ui.phone.music.MusicSearchBody(
+            "joost", tv.roxy.tv.ui.phone.music.Found.Results("joost", tv.roxy.tv.api.MusicSearch(artists = listOf(artist(1, "Joost")), tracks = listOf(track(72, "Europapa", "Joost"), track(73, "Luna", "Joost")))), bottomInset = 0.dp,
+            beyond = tv.roxy.tv.ui.phone.music.Beyond.Results("joost", tv.roxy.tv.api.DiscoverFound(songs = listOf(becauseOf[0], becauseOf[3]), albums = newAlbums.take(2), artists = likeArtists.take(3))), gets = getsNow,
+        )
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun discoverInASearchWhileTheSourceIsAsked() = discoverShot("music-discover-search-asking", tab = Tab.MusicSearch) {
+        tv.roxy.tv.ui.phone.music.MusicSearchBody("gabberland", tv.roxy.tv.ui.phone.music.Found.Results("gabberland", tv.roxy.tv.api.MusicSearch()), bottomInset = 0.dp, beyond = tv.roxy.tv.ui.phone.music.Beyond.Asking("gabberland"))
+    }
+
+    /** The TV's music page on its Discover shelf: a tile in each state, the note under each. */
+    @Test @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")
+    fun tvDiscoverShelf() = withCovers { settle ->
+        val tiles = (tv.roxy.tv.ui.tv.discoverShelf(tv.roxy.tv.music.DiscoverRows.State(tv.roxy.tv.api.DiscoverPage(rows = discoverRows)), getsNow, { false }, shotNow) as tv.roxy.tv.ui.tv.Shown.Ready).data
+        compose.setContent {
+            Box(Modifier.fillMaxSize().background(tv.roxy.tv.ui.theme.RoxyColors.background)) {
+                tv.roxy.tv.ui.tv.TvMusicLibraryBody(
+                    tv.roxy.tv.ui.tv.shelves(listOf(tv.roxy.tv.api.MusicGenre("Pop", 120), tv.roxy.tv.api.MusicGenre("Rock", 80)), discover = true), tv.roxy.tv.ui.tv.DISCOVER_SHELF,
+                    tv.roxy.tv.ui.tv.Shown.Ready(tiles), tv.roxy.tv.music.NowPlaying(), tv.roxy.tv.ui.tv.TvMusicHands(tv.roxy.tv.ui.phone.music.PlayerHands(), null, tv.roxy.tv.ui.phone.music.SheetHost(), null), onShelf = {}, onRetry = {},
+                )
+            }
+        }
+        compose.mainClock.autoAdvance = false
+        compose.mainClock.advanceTimeBy(300)
+        settle()
+        shot("tv-music-discover")
+    }
+
+    /** A suggestion's menu on the TV: no pages to go to there. */
+    @Test @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")
+    fun tvDiscoverMenu() {
+        compose.setContent {
+            Box(Modifier.fillMaxSize().background(tv.roxy.tv.ui.theme.RoxyColors.background), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                tv.roxy.tv.ui.tv.TvMusicMenuBody(tv.roxy.tv.ui.phone.music.discoverSongMenu(fromHistory[1], getsNow.of(fromHistory[1]), canGet = true, acts = tv.roxy.tv.ui.phone.music.DiscoverActs(), pages = false, nowMs = shotNow), onPick = {})
+            }
+        }
+        shot("tv-music-discover-menu")
+    }
+
     // The hat leads a tab's name on the shows' side too, where there is music to go to.
     @Test @Config(qualifiers = "w412dp-h200dp-xxhdpi")
     fun theHatOnATabsHeader() {
