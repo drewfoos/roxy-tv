@@ -153,6 +153,7 @@ internal fun DetailsSections(d: ItemDetails, onOpenPerson: (CastMember) -> Unit 
         DetailSection("Details")
         DetailRow("Original title", x?.originalTitle)
         DetailRow("Type", when { item.isMovie -> "Movie"; item.isAnime -> "Anime series"; else -> "Series" })
+        tv.roxy.tv.ui.crewLines(d).forEach { (label, names) -> DetailRow(label, names) }
         DetailRow("Status", (x?.status ?: item.status)?.takeIf { it.isNotBlank() }?.let { statusLabel(it) })
         DetailRow(if (item.isMovie) "Released" else "First aired", x?.firstAired?.takeIf { it.isNotBlank() } ?: item.premiered)
         DetailRow("Last aired", x?.lastAired?.takeIf { it.isNotBlank() && !item.isMovie })

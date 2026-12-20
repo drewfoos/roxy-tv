@@ -1215,11 +1215,15 @@ data class TmdbExtras(
 @Serializable
 data class CastGroup(val language: String = "", val name: String = "", val original: Boolean = false, val members: List<CastMember> = emptyList())
 
-/** [casts] and [castLanguage] (the one to show first) are there for anime with more than one voice cast; without them the cast is [TmdbExtras.cast]. */
+/**
+ * [casts] and [castLanguage] (the one to show first) are there for anime with more than one voice cast; without them the cast is [TmdbExtras.cast],
+ * and without that [cast], the actors the title's .nfo names (a title no provider knows). [directors] and [writers]: the .nfo's, else a film's from TMDB.
+ */
 @Serializable
 data class ItemDetails(
     val item: Item, val facts: MediaFacts? = null, val tmdb: TmdbExtras? = null, val links: Map<String, String> = emptyMap(), val backdrop: String? = null,
     val casts: List<CastGroup> = emptyList(), val castLanguage: String = "",
+    val cast: List<CastMember> = emptyList(), val directors: List<String> = emptyList(), val writers: List<String> = emptyList(),
 )
 
 @Serializable

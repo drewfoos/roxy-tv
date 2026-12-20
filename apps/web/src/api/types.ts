@@ -449,6 +449,11 @@ export interface ItemDetails {
   /** Sent when the title has more than one cast worth showing; `castLanguage` is the one to show first. */
   casts?: CastGroup[]
   castLanguage?: string
+  /** The actors the title's .nfo names, sent when `tmdb.cast` is empty: shown in its place. */
+  cast?: CastMember[]
+  /** The .nfo's directors and writers, else a film's from TMDB. */
+  directors?: string[]
+  writers?: string[]
 }
 
 export interface DiscoverRow {

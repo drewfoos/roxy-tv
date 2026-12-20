@@ -614,6 +614,8 @@ function MovieDetails({ details }: { details: ItemDetails | null }) {
   const facts: [string, string][] = []
   if (t?.originalTitle && t.originalTitle !== details.item.title) facts.push(['Original title', t.originalTitle])
   if (t?.firstAired) facts.push(['Released', t.firstAired])
+  if (details.directors?.length) facts.push([details.directors.length > 1 ? 'Directors' : 'Director', details.directors.join(', ')])
+  if (details.writers?.length) facts.push([details.writers.length > 1 ? 'Writers' : 'Writer', details.writers.join(', ')])
   if (t?.companies?.length) facts.push(['Studio', t.companies.slice(0, 3).join(', ')])
   if (t?.countries?.length) facts.push(['Country', t.countries.join(', ')])
   if (t?.languages?.length) facts.push(['Language', t.languages.join(', ')])

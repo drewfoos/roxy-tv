@@ -38,6 +38,9 @@ class CastApiTest {
                   {"language":"eng","name":"English","members":[{"name":"Stephen Fu","character":"Sakuta"}]}],
                 "castLanguage":"eng"}"""
             "/v1/items/plain/details" -> 200 to """{"item":{"id":"plain","type":"movie","title":"Film"},"tmdb":{"cast":[{"name":"From TMDB","character":"Lead"}]}}"""
+            "/v1/items/home/details" -> 200 to """{"item":{"id":"home","type":"movie","title":"Our Wedding"},
+                "cast":[{"name":"Bride Person","character":"Bride"},{"name":"Groom Person","character":"Groom"}],
+                "directors":["Uncle Bob"],"writers":["Aunt Sue","Cousin Al"]}"""
             else -> 404 to """{"error":"not found"}"""
         }
     }
@@ -65,6 +68,16 @@ class CastApiTest {
         val d = runBlocking { api.itemDetails("plain") }
         assertTrue(d.casts.isEmpty())
         assertEquals("From TMDB", shownCast(d).members.single().name)
+    }
+
+    // A title its .nfo describes (no provider knows it): the .nfo's cast is its one cast,
+    // and its crew is listed (interop audit 2026-12-20, META-2).
+    @Test fun aTitleItsNfoDescribesHasTheNfosCastAndCrew() {
+        val d = runBlocking { api.itemDetails("home") }
+        assertEquals(listOf("Bride Person", "Groom Person"), shownCast(d).members.map { it.name })
+        assertEquals("Bride", shownCast(d).members.first().character)
+        assertEquals(listOf("Director" to "Uncle Bob", "Writers" to "Aunt Sue, Cousin Al"), tv.roxy.tv.ui.crewLines(d))
+        assertTrue(tv.roxy.tv.ui.crewLines(runBlocking { api.itemDetails("plain") }).isEmpty())
     }
 
     @Test fun theViewersLanguageGoesWithBothCalls() {

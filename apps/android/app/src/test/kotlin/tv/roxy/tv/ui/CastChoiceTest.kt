@@ -49,6 +49,24 @@ class CastChoiceTest {
         assertTrue(shownCast(null).members.isEmpty())
     }
 
+    // The cast a title's .nfo names stands in where TMDB has none, and only there: one cast
+    // section either way (interop audit 2026-12-20, META-2).
+    @Test fun theNfosCastStandsInWhereTmdbHasNone() {
+        val nfo = listOf(CastMember("Bride Person", "Bride"), CastMember("Groom Person", "Groom"))
+        assertEquals(nfo, shownCast(ItemDetails(item, cast = nfo)).members)
+        assertEquals(nfo, shownCast(ItemDetails(item, tmdb = TmdbExtras(), cast = nfo)).members)
+        assertEquals(tmdb.cast, shownCast(ItemDetails(item, tmdb = tmdb, cast = nfo)).members)
+        assertEquals("Voice 1", shownCast(ItemDetails(item, tmdb = tmdb, casts = listOf(jpn, eng), castLanguage = "eng", cast = nfo)).members.first().name)
+        assertEquals("Cast" to "Bride Person, Groom Person", castLine(ItemDetails(item, cast = nfo)))
+    }
+
+    @Test fun theCrewIsListedAsItIs() {
+        assertEquals(listOf("Directors" to "A, B", "Writer" to "C"), crewLines(ItemDetails(item, directors = listOf("A", "B"), writers = listOf("C"))))
+        assertEquals(listOf("Writers" to "C, D"), crewLines(ItemDetails(item, writers = listOf("C", "D"))))
+        assertTrue(crewLines(ItemDetails(item)).isEmpty())
+        assertTrue(crewLines(null).isEmpty())
+    }
+
     @Test fun theTvLineNamesTheLanguageItShows() {
         val line = castLine(ItemDetails(item, tmdb = tmdb, casts = listOf(jpn, eng), castLanguage = "eng"))
         assertEquals("English cast", line?.first)

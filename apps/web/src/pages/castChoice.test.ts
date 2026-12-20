@@ -28,4 +28,11 @@ describe('shownCast', () => {
     }
     expect(shownCast(null).members).toEqual([])
   })
+  it("shows the .nfo's cast where TMDB has none, and only there", () => {
+    const cast = [{ name: 'Bride Person', character: 'Bride' }]
+    expect(shownCast({ cast }).members.map((m) => m.name)).toEqual(['Bride Person'])
+    expect(shownCast({ tmdb: { cast: [] }, cast }).members.map((m) => m.name)).toEqual(['Bride Person'])
+    expect(shownCast({ tmdb, cast }).members.map((m) => m.name)).toEqual(['TMDB person'])
+    expect(shownCast({ tmdb, casts, castLanguage: 'eng', cast }).members.map((m) => m.name)).toEqual(['Erica Mendez'])
+  })
 })

@@ -568,6 +568,7 @@ private fun DetailsTab(item: Item, api: RoxyApi, first: FocusRequester, loadDeta
         item.seasonCount?.takeIf { it > 0 }?.let { add("Seasons" to it.toString()) }
         item.runtimeMinutes?.let { add("Runtime" to "$it min") }
         tv.roxy.tv.ui.castLine(details)?.let { add(it) }
+        addAll(tv.roxy.tv.ui.crewLines(details))
     }
     TvFocusable(onClick = {}, modifier = Modifier.fillMaxSize().focusRequester(first)) { _ ->
         Row(modifier = Modifier.fillMaxSize().padding(start = PageStart, top = 27.dp, end = PageStart)) {
