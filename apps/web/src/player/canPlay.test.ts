@@ -37,9 +37,15 @@ describe('videoContentType', () => {
   it('knows the codecs no browser has', () => {
     for (const codec of ['mpeg2video', 'mpeg4', 'vc1', 'wmv3']) expect(videoContentType({ codec }), codec).toBe(NEVER)
   })
-  it('has nothing to ask about a codec it does not know', () => {
-    expect(videoContentType({ codec: 'somethingnew' })).toBeNull()
+  // Anything but the five codecs browsers decode is converted: tried as it is, a camcorder's
+  // DV or a phone's H.263 played its sound over a black picture with nothing said.
+  it('converts an unknown or legacy video codec', () => {
+    for (const codec of ['dvvideo', 'mjpeg', 'prores', 'h263', 'theora', 'wmv1', 'wmv2', 'msmpeg4v2', 'cinepak', 'somethingnew']) {
+      expect(videoContentType({ codec }), codec).toBe(NEVER)
+    }
+    // A file that names no codec at all is tried as it is.
     expect(videoContentType({})).toBeNull()
+    expect(videoContentType({ codec: '' })).toBeNull()
   })
 })
 
@@ -89,8 +95,13 @@ describe('canPlayVideo', () => {
   })
   it('tries a file it knows nothing about as it is', async () => {
     const p = probe({ supported: false, smooth: false })
-    expect(await canPlayVideo({ codec: 'somethingnew' }, p)).toBe(true)
+    expect(await canPlayVideo({}, p)).toBe(true)
     expect(await canPlayVideo(undefined, p)).toBe(true)
+    expect(p.asked).toEqual([])
+  })
+  it('converts a codec it does not ask about, without asking', async () => {
+    const p = probe({ supported: true, smooth: true }, 'probably')
+    for (const codec of ['dvvideo', 'theora', 'somethingnew']) expect(await canPlayVideo({ codec }, p), codec).toBe(false)
     expect(p.asked).toEqual([])
   })
 })

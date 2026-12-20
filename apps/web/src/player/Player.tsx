@@ -759,6 +759,21 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       reload(Math.max(absTime(), askedStart.current), audioIndexRef.current, true)
       return true
     }
+    // A picture that never comes: a browser with no decoder for a file's video but one for
+    // its sound raises no error, it plays the sound over a black picture (a codec canPlay
+    // did not know, or one the browser says it has and then drops). Once the stream has
+    // data, a file with a video track whose element has no picture goes on as a conversion,
+    // as a decode error does (once per file; a conversion is never second-guessed).
+    const hasPicture = (source.streams ?? []).some((s) => s.type === 'video')
+    let pictureLooked = false
+    const lookForPicture = () => {
+      if (pictureLooked || v.readyState < 2) return
+      pictureLooked = true
+      if (hasPicture && v.videoWidth === 0) convertInstead()
+    }
+    const newStream = () => {
+      pictureLooked = false
+    }
     /**
      * Something failed under the stream: the server is asked about the same file first. Away,
      * the player waits for it; the media token refused, a new one is asked for, once; the
@@ -838,6 +853,9 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     const onSeeked = () => clock.current.reset(v)
     v.addEventListener('seeked', onSeeked)
     v.addEventListener('loadstart', onSeeked)
+    v.addEventListener('loadstart', newStream)
+    v.addEventListener('loadeddata', lookForPicture)
+    v.addEventListener('timeupdate', lookForPicture)
     v.addEventListener('seeking', dropSkipTimer)
     v.addEventListener('ratechange', dropSkipTimer)
     v.addEventListener('timeupdate', onTime)
@@ -851,6 +869,9 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       dropSkipTimer()
       v.removeEventListener('seeked', onSeeked)
       v.removeEventListener('loadstart', onSeeked)
+      v.removeEventListener('loadstart', newStream)
+      v.removeEventListener('loadeddata', lookForPicture)
+      v.removeEventListener('timeupdate', lookForPicture)
       v.removeEventListener('seeking', dropSkipTimer)
       v.removeEventListener('ratechange', dropSkipTimer)
       v.removeEventListener('timeupdate', onTime)

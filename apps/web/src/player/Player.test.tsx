@@ -44,6 +44,8 @@ interface Fake {
   ended: boolean
   seeking: boolean
   src: string
+  /** The picture's width the element says: a picture unless a test says none (0). */
+  w?: number
 }
 const fake = new WeakMap<HTMLMediaElement, Fake>()
 const st = (v: HTMLMediaElement): Fake => {
@@ -65,6 +67,8 @@ Object.defineProperties(proto, {
   // As in a browser, a new src stops what was playing.
   src: { configurable: true, get() { return st(this).src }, set(x: string) { const f = st(this); f.src = x; f.paused = true } },
 })
+// The picture's width (jsdom's own is always 0, and lives on the video element's prototype).
+Object.defineProperty(HTMLVideoElement.prototype, 'videoWidth', { configurable: true, get() { return st(this).w ?? 1920 } })
 /** How long play()'s promise takes to settle (a slow link: playback starts later). */
 let playSettlesMs = 0
 proto.play = function (this: HTMLMediaElement) {
@@ -1087,6 +1091,42 @@ describe('Player', () => {
       key('x')
       expect(subs.setDelay).not.toHaveBeenCalled()
       expect(localStorage.getItem('roxy.subtitleDelays')).toBeNull()
+    })
+  })
+
+  // A browser with no decoder for a file's video but one for its sound raises no error: it
+  // played the sound over a black picture (a camcorder's DV, MJPEG, ProRes, a phone's
+  // H.263). A stream that has data and no picture goes on as a conversion, once.
+  describe('a picture that never comes', () => {
+    it('goes on as a conversion from where it was', async () => {
+      await mount(item('a', 'aac'))
+      expect(video().src).toBe('/v1/stream/src-a')
+      st(video()).w = 0
+      fire('loadeddata')
+      await flush()
+      expect(video().src).toBe('/v1/sources/src-a/transcode?h=1080')
+      expect(host.textContent).not.toContain('cannot be played')
+      // The conversion is not second-guessed: still no picture said, it stays as it is.
+      fire('loadstart')
+      fire('loadeddata')
+      playTo(2)
+      await flush()
+      expect(video().src).toBe('/v1/sources/src-a/transcode?h=1080')
+    })
+    it('a remux with no picture too, found at the first time update when no data event came', async () => {
+      await mount(item('a', 'ac3'))
+      expect(video().src).toBe('/v1/sources/src-a/remux?start=0&audio=1')
+      st(video()).w = 0
+      playTo(1)
+      await flush()
+      expect(video().src).toBe('/v1/sources/src-a/transcode?h=1080')
+    })
+    it('a file with its picture plays on as it is', async () => {
+      await mount(item('a', 'aac'))
+      fire('loadeddata')
+      playTo(3)
+      await flush()
+      expect(video().src).toBe('/v1/stream/src-a')
     })
   })
 

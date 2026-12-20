@@ -49,8 +49,12 @@ export function chroma(pixFmt: string | undefined): '' | '422' | '444' {
 }
 
 /**
- * The type a browser is asked about for a video stream; NEVER for codecs none of them
- * decode; null when the codec is not known (the file is then tried as it is). Levels are
+ * The type a browser is asked about for a video stream; NEVER for every codec but the five
+ * browsers decode (H.264, HEVC, AV1, VP9, VP8); null when the file names no codec (it is
+ * then tried as it is). Only those five are asked about: a codec not on a list of the ones
+ * no browser has (DV from a camcorder, MJPEG from a camera, ProRes, H.263 from a phone,
+ * Theora, WMV1/2) used to be tried as it is, and a browser that cannot decode the picture
+ * but can the sound raises no error: it played the sound over a black picture. Levels are
  * the highest that matter here (5.1): a browser that decodes the codec decodes that.
  * Chroma that is not 4:2:0 is a profile of its own (H.264 High 4:2:2 / 4:4:4, HEVC
  * range extensions, VP9 profiles 1 and 3, AV1 High and Professional), which many decoders
@@ -84,19 +88,12 @@ export function videoContentType(s: VideoFacts): string | null {
       return type(deep ? 'vp09.02.51.10' : 'vp09.00.51.08')
     case 'vp8':
       return 'video/webm; codecs="vp8"'
-    case 'mpeg2video':
-    case 'mpeg1video':
-    case 'mpeg4':
-    case 'msmpeg4v3':
-    case 'vc1':
-    case 'wmv3':
-    case 'rv40':
-    case 'vvc':
-      return NEVER
     case '':
       return null
     default:
-      return null
+      // MPEG-1/2, MPEG-4 Part 2, VC-1, WMV, RealVideo, VVC, DV, MJPEG, ProRes, H.263,
+      // Theora and anything newer: converted.
+      return NEVER
   }
 }
 
@@ -138,8 +135,8 @@ const known = new Map<string, Promise<boolean>>()
 /**
  * Whether the browser plays this video as it is. "Supported but not smooth" (a picture too
  * large for its decoder) counts as no: the conversion plays without stutter, and so does
- * an interlaced video: the conversion deinterlaces it. Unknown codecs count as yes, and
- * are found out the old way (see the player's own fallback).
+ * an interlaced video: the conversion deinterlaces it. A file that names no codec counts
+ * as yes, and is found out the old way (see the player's own fallbacks).
  */
 export function canPlayVideo(s: VideoFacts | undefined, probe: Probe = browser): Promise<boolean> {
   if (!s) return Promise.resolve(true)
