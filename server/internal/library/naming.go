@@ -84,8 +84,10 @@ var (
 	reSeasonCJK     = regexp.MustCompile(`^(?:第\s*(\d{1,3})\s*季|シーズン\s*(\d{1,3})|시즌\s*(\d{1,3})|(\d{1,3})\s*시즌)`)
 	// A release folder holding a season pack: "Show.S02.1080p.WEB" / "Show S02 [1080p]".
 	reSeasonRelease = regexp.MustCompile(`(?i)[\s._\-\[]S(\d{1,2})(?:[\s._\-\]]|$)`)
-	reSpecials      = regexp.MustCompile(`(?i)^specials?$`)
-	reRlsGroup      = regexp.MustCompile(`-([A-Za-z0-9]+)$`)
+	// A show's specials: "Specials", and a BD batch's or a fansub folder's "OVA", "OVAs",
+	// "OAD", "SP", "SPs" (Plex and Jellyfin keep them as season 0).
+	reSpecials = regexp.MustCompile(`(?i)^(?:specials?|ovas?|oads?|sps?)$`)
+	reRlsGroup = regexp.MustCompile(`-([A-Za-z0-9]+)$`)
 	// Scene-style "Title.Of.Film.2019.1080p.BluRay.x265-GRP": the first bare year token
 	// separated by dots/underscores/spaces ends the title.
 	reSceneYear = regexp.MustCompile(`(?:^|[. _(\[])((?:19|20)\d{2})(?:[. _)\]]|$)`)
@@ -503,7 +505,8 @@ func SeriesFolderIndex(parts []string) int {
 	return 0
 }
 
-// ParseSeasonDir returns the season number for "Season 01", "S2", "Specials" (0).
+// ParseSeasonDir returns the season number for "Season 01", "S2", "Specials" (0), "OVA"
+// (0).
 func ParseSeasonDir(name string) (int, bool) {
 	if reSpecials.MatchString(strings.TrimSpace(name)) {
 		return 0, true

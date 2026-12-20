@@ -1403,7 +1403,11 @@ func (l *Library) resolveParsed(ctx context.Context, lib model.Library, path str
 		}
 	}
 	epTitle := episodeTitle(fileName, parsed)
-	epGUID, err := l.episodeGUID(ctx, series.GUID, season.ID, seasonNum, parsed, path)
+	var seasonOf func(string) (int, bool)
+	if len(parts) > 1 {
+		seasonOf = seasonOfFileIn(filepath.Join(lib.Root, filepath.Join(parts[:si+1]...)))
+	}
+	epGUID, err := l.episodeGUID(ctx, series.GUID, season.ID, seasonNum, parsed, path, seasonOf)
 	if err != nil {
 		return nil, err
 	}
@@ -1426,7 +1430,7 @@ func (l *Library) resolveParsed(ctx context.Context, lib model.Library, path str
 	// merge the file with no other.
 	if hinted {
 		pathParsed, _ := l.parseEpisodePath(ctx, lib, path, parts, false, nil)
-		if pg, err := l.episodeGUID(ctx, series.GUID, "", seasonNumberFor(pathParsed, parts, si), pathParsed, path); err == nil && pg != epGUID {
+		if pg, err := l.episodeGUID(ctx, series.GUID, "", seasonNumberFor(pathParsed, parts, si), pathParsed, path, nil); err == nil && pg != epGUID {
 			if cur, err := l.store.ItemGUIDForPath(ctx, path); err == nil && cur == pg {
 				epGUID = pg
 			}
@@ -1457,20 +1461,24 @@ func (l *Library) resolveParsed(ctx context.Context, lib model.Library, path str
 // episodeGUID is an episode file's stable GUID: s<season>e<episode> for season-numbered
 // files, abs<number> for absolute-numbered ones, else the path's hash.
 //
-// An absolute-numbered file in a Season N folder (N > 1) gets s<N>abs<number>, so a
-// show whose season folders each restart at "- 01" does not collapse every season's
-// episode 1 into one item. Season 1 keeps the plain abs<number> it always had, and an
-// item already stored under the old GUID in the same season keeps it (also when a
-// "S2 - 01" name, once read as absolute 1, is now read as S2E1), so a rescan never
-// duplicates an item or loses its watch state.
-func (l *Library) episodeGUID(ctx context.Context, seriesGUID, seasonID string, seasonNum int, parsed ParsedName, path string) (string, error) {
+// An absolute-numbered file in a Season N folder (N other than 1) gets s<N>abs<number>,
+// so a show whose season folders each restart at "- 01" does not collapse every season's
+// episode 1 into one item; nor does a special numbered from 01 in its own folder
+// ("Specials/[Grp] Show - 01": s00abs0001). Season 1 keeps the plain abs<number> it
+// always had, and an item already stored under the old GUID in the same season keeps it
+// (also when a "S2 - 01" name, once read as absolute 1, is now read as S2E1), so a rescan
+// never duplicates an item or loses its watch state; unless that item also holds a file
+// of another season (seasonOf says a file's season; nil: not looked at): an older
+// release's one item for a special and the episode of its number, whose season followed
+// whichever of them was saved last.
+func (l *Library) episodeGUID(ctx context.Context, seriesGUID, seasonID string, seasonNum int, parsed ParsedName, path string, seasonOf func(string) (int, bool)) (string, error) {
 	var guid string
 	switch {
 	case parsed.Episode != nil:
 		// A part of an episode ("S01E01a") is an item of its own: with the episode's
 		// identity, each part would be a version of one item and only one of them played.
 		guid = fmt.Sprintf("%s:s%02de%04d%s", seriesGUID, seasonNum, *parsed.Episode, parsed.SubEpisode)
-	case parsed.Absolute != nil && seasonNum > 1:
+	case parsed.Absolute != nil && seasonNum != 1:
 		guid = fmt.Sprintf("%s:s%02dabs%04d", seriesGUID, seasonNum, *parsed.Absolute)
 	case parsed.Absolute != nil:
 		return fmt.Sprintf("%s:abs%04d", seriesGUID, *parsed.Absolute), nil
@@ -1498,9 +1506,33 @@ func (l *Library) episodeGUID(ctx context.Context, seriesGUID, seasonID string, 
 		return "", err
 	}
 	if old != nil && !old.IsVirtual && old.ParentID != nil && *old.ParentID == seasonID {
+		if seasonOf != nil {
+			mates, err := l.store.PathsForGUID(ctx, legacy)
+			if err != nil {
+				return "", err
+			}
+			for _, m := range mates {
+				if n, ok := seasonOf(m); m != path && ok && n != seasonNum {
+					return guid, nil
+				}
+			}
+		}
 		return legacy, nil
 	}
 	return guid, nil
+}
+
+// seasonOfFileIn says which season a file below a show's folder (seriesDir) is in, as
+// seasonNumberFor reads it; false for a file outside it.
+func seasonOfFileIn(seriesDir string) func(string) (int, bool) {
+	return func(path string) (int, bool) {
+		rel, err := filepath.Rel(seriesDir, path)
+		if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+			return 0, false
+		}
+		parts := append([]string{filepath.Base(seriesDir)}, strings.Split(filepath.ToSlash(rel), "/")...)
+		return seasonNumberFor(ParseEpisodeFile(parts[len(parts)-1]), parts, 0), true
+	}
 }
 
 // legacyKeeper is which of the files an older release merged into one item keeps it (and
