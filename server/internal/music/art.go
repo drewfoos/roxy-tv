@@ -211,8 +211,10 @@ func EmbeddedPicture(ctx context.Context, ff *ffmpeg.FFmpeg, path string, stream
 }
 
 // folderArtNames are the pictures a folder may hold of the album in it, best first
-// ("jacket" is what Japanese CD rips call it, "albumart" what Windows wrote).
-var folderArtNames = []string{"cover", "folder", "front", "album", "jacket", "albumart"}
+// ("jacket" is what Japanese CD rips call it, "albumart" what Windows wrote). The last
+// three are what other servers write and read: "poster" and "default" Jellyfin (and Plex
+// takes both), "thumb" Kodi; an album kept so had no cover here.
+var folderArtNames = []string{"cover", "folder", "front", "album", "jacket", "albumart", "poster", "default", "thumb"}
 
 var artExts = map[string]bool{".jpg": true, ".jpeg": true, ".png": true, ".webp": true}
 

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -119,6 +120,25 @@ func TestPickFolderArt(t *testing.T) {
 	}
 	if got := pickFolderArt([]string{"jacket.jpg", "cover.jpg"}); got != "cover.jpg" {
 		t.Errorf("cover.jpg did not come before jacket.jpg: %q", got)
+	}
+}
+
+// The names other servers keep an album's picture under: "poster" and "default"
+// (Jellyfin; Plex took both), "thumb" (Kodi). Each alone is the cover; each comes after
+// the names read before, in that order.
+func TestAlbumPicturesByOtherServersNames(t *testing.T) {
+	for _, n := range []string{"poster.jpg", "Default.PNG", "thumb.jpg"} {
+		if got := pickFolderArt([]string{"01 - Song.mp3", "back.jpg", n}); got != n {
+			t.Errorf("a folder with %s alone: %q", n, got)
+		}
+	}
+	order := []string{"cover.jpg", "folder.jpg", "front.jpg", "album.jpg", "jacket.jpg", "albumart.jpg", "poster.jpg", "default.jpg", "thumb.jpg"}
+	for i := range order {
+		names := append([]string{}, order[i:]...)
+		slices.Reverse(names)
+		if got := pickFolderArt(names); got != order[i] {
+			t.Errorf("among %v: %q, want %q", names, got, order[i])
+		}
 	}
 }
 
