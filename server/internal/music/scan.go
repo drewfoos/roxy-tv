@@ -528,8 +528,9 @@ func (s *Service) resortOnce(ctx context.Context) {
 // changes, and what a better reading gives would reach only the songs changed since.
 // ("": before it was named. 2: the file's own lists (owntags.go), R128 gains only from
 // Opus, compact dates and ID3's original date, a slash after the album artist, the
-// release group and the change time kept.)
-const tagRule = "2"
+// release group and the change time kept. 3: what other servers' libraries hold: ID3
+// synchronised lyrics (SYLT).)
+const tagRule = "3"
 
 // tagRuleSetting is where the reading the library was last read by whole is kept.
 const tagRuleSetting = "music.tag-rule"
@@ -748,14 +749,13 @@ func walkMusic(ctx context.Context, root string, holdsLyrics func(path string, s
 			}
 		}
 		// The lyrics file beside a song, of the kinds there are, in the order they are
-		// preferred: the first that holds lyrics.
+		// preferred (lyricsSidecars): the first that holds lyrics.
 		lyricsOf := func(audio string) string {
 			if holdsLyrics == nil {
 				return SidecarKind(audio, present)
 			}
-			stem := strings.ToLower(strings.TrimSuffix(audio, filepath.Ext(audio)))
-			for _, ext := range lyricsExts {
-				e, ok := byName[stem+ext]
+			for _, name := range lyricsSidecars(audio, names) {
+				e, ok := byName[strings.ToLower(name)]
 				if !ok || !e.Type().IsRegular() {
 					continue
 				}
@@ -763,8 +763,9 @@ func walkMusic(ctx context.Context, root string, holdsLyrics func(path string, s
 				if err != nil {
 					continue
 				}
-				if holdsLyrics(filepath.Join(dir, e.Name()), info.Size(), info.ModTime().UnixNano(), ext[1:]) {
-					return ext[1:]
+				kind := lyricsKind(filepath.Ext(name))
+				if holdsLyrics(filepath.Join(dir, e.Name()), info.Size(), info.ModTime().UnixNano(), kind) {
+					return kind
 				}
 			}
 			return ""

@@ -3,6 +3,7 @@ package music
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"strings"
 	"unicode"
@@ -33,6 +34,8 @@ import (
 type ownTags struct {
 	kind   string // "id3", "ape" or "mp4"; "" when the file has none of them
 	values map[string][]string
+	// synced is an ID3 tag's synchronised lyrics (SYLT), which ffprobe does not read.
+	synced *syncedLyrics
 }
 
 const (
@@ -193,7 +196,7 @@ func readID3v2(r io.ReaderAt, size int64) ownTags {
 			break
 		}
 		off = data + n
-		want := id == "TXXX" || id == "UFID" || id3Names[id] != ""
+		want := id == "TXXX" || id == "UFID" || id3Names[id] != "" || (id == "SYLT" && t.synced == nil)
 		if !want || n == 0 || n > maxOwnFrame {
 			continue
 		}
@@ -218,6 +221,8 @@ func readID3v2(r io.ReaderAt, size int64) ownTags {
 			if owner, id, found := bytes.Cut(b, []byte{0}); found && string(owner) == "http://musicbrainz.org" && utf8.Valid(id) {
 				t.add("musicbrainz_trackid", string(id))
 			}
+		case "SYLT":
+			t.synced = readSYLT(b)
 		default:
 			vals := id3Strings(b[0], b[1:])
 			if id == "TCON" {
@@ -345,6 +350,159 @@ func id3Strings(enc byte, b []byte) []string {
 		out = out[:len(out)-1]
 	}
 	return out
+}
+
+// syncedLyrics is a SYLT frame's lines, each at its time: in milliseconds, or in MPEG
+// frames from the start of the song (frames).
+type syncedLyrics struct {
+	frames bool
+	at     []int64
+	text   []string
+}
+
+// readSYLT reads an ID3 SYLT frame of lyrics (content type 1) or of a transcription (2):
+// its encoding, language, time format (1: MPEG frames, 2: milliseconds), content type
+// and description, then text and a four-byte time, again and again. Each piece of text
+// is a line, unless a piece begins with a line break: then the writer marked where its
+// lines begin and the pieces between are syllables of one line. nil for anything else,
+// or no line with words; at most maxLyricLines lines and maxLyricsText bytes of words.
+func readSYLT(b []byte) *syncedLyrics {
+	if len(b) < 6 {
+		return nil
+	}
+	enc, format, kind := b[0], b[4], b[5]
+	if (format != 1 && format != 2) || (kind != 1 && kind != 2) || enc > 3 {
+		return nil
+	}
+	rest := b[6:]
+	// The terminator of a string in this encoding: one NUL, or two on an even place.
+	cut := func(p []byte) (text, after []byte, ok bool) {
+		if enc == 0 || enc == 3 {
+			i := bytes.IndexByte(p, 0)
+			if i < 0 {
+				return nil, nil, false
+			}
+			return p[:i], p[i+1:], true
+		}
+		for i := 0; i+1 < len(p); i += 2 {
+			if p[i] == 0 && p[i+1] == 0 {
+				return p[:i], p[i+2:], true
+			}
+		}
+		return nil, nil, false
+	}
+	str := func(p []byte) string {
+		vals := id3Strings(enc, p)
+		if len(vals) == 0 {
+			return ""
+		}
+		return vals[0]
+	}
+	if _, after, ok := cut(rest); ok { // the description
+		rest = after
+	} else {
+		return nil
+	}
+	type piece struct {
+		at   int64
+		text string
+	}
+	var pieces []piece
+	breaks := false
+	for len(rest) > 0 && len(pieces) < maxLyricLines*maxLineMarks {
+		text, after, ok := cut(rest)
+		if !ok || len(after) < 4 {
+			break
+		}
+		p := piece{at: int64(binary.BigEndian.Uint32(after[:4])), text: str(text)}
+		rest = after[4:]
+		if strings.HasPrefix(p.text, "\n") || strings.HasPrefix(p.text, "\r") {
+			breaks = true
+		}
+		pieces = append(pieces, p)
+	}
+	out := &syncedLyrics{frames: format == 1}
+	words := 0
+	add := func(at int64, text string) bool {
+		text = strings.Join(strings.Fields(text), " ")
+		if len(out.at) >= maxLyricLines || words+len(text) > maxLyricsText {
+			return false
+		}
+		words += len(text)
+		out.at, out.text = append(out.at, at), append(out.text, text)
+		return true
+	}
+	if !breaks {
+		for _, p := range pieces {
+			if !add(p.at, p.text) {
+				break
+			}
+		}
+	} else {
+		var line strings.Builder
+		at, open := int64(0), false
+		for _, p := range pieces {
+			if t := strings.TrimLeft(p.text, "\r\n"); len(t) != len(p.text) || !open {
+				if open && !add(at, line.String()) {
+					open = false
+					break
+				}
+				line.Reset()
+				at, open, p.text = p.at, true, t
+			}
+			if line.Len() < maxLyricsText {
+				line.WriteString(p.text)
+			}
+		}
+		if open {
+			add(at, line.String())
+		}
+	}
+	if !hasWords(linesOf(out.text)) {
+		return nil
+	}
+	return out
+}
+
+func linesOf(texts []string) []LyricLine {
+	out := make([]LyricLine, len(texts))
+	for i, t := range texts {
+		out[i] = LyricLine{Text: t}
+	}
+	return out
+}
+
+// lrc writes the lines as LRC text ("[mm:ss.mmm]words"), times in MPEG frames made
+// milliseconds by the song's sample rate (an MP3's frame is 1152 samples, 576 below 32
+// kHz). "" when the times cannot be told (frames of a song that is not an MP3, or of no
+// known rate), and a line past a day is left out.
+func (l *syncedLyrics) lrc(codec string, sampleRate int) string {
+	if l == nil {
+		return ""
+	}
+	perFrame := 0.0
+	if l.frames {
+		if codec != "mp3" || sampleRate <= 0 {
+			return ""
+		}
+		samples := 1152.0
+		if sampleRate < 32000 {
+			samples = 576
+		}
+		perFrame = samples * 1000 / float64(sampleRate)
+	}
+	var b strings.Builder
+	for i, at := range l.at {
+		ms := at
+		if l.frames {
+			ms = int64(float64(at) * perFrame)
+		}
+		if ms < 0 || ms >= 24*3600*1000 {
+			continue
+		}
+		fmt.Fprintf(&b, "[%d:%02d:%02d.%03d]%s\n", ms/3600000, ms/60000%60, ms/1000%60, ms%1000, l.text[i])
+	}
+	return b.String()
 }
 
 func latin1(b []byte) string {

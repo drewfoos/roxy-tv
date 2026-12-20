@@ -1,11 +1,14 @@
 package music
 
 import (
+	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -148,5 +151,110 @@ func TestParseLyricsIsBounded(t *testing.T) {
 	song.WriteString("[00:30.00][01:30.00][02:30.00]the chorus\n")
 	if got := ParseLyrics(song.String(), "lrc"); len(got.Lines) != 83 {
 		t.Errorf("an ordinary song: %d lines, want 83", len(got.Lines))
+	}
+}
+
+// The lyrics files other servers read beside a song: Jellyfin's ".elrc", and a language
+// before the extension ("Song.en.lrc", read by Jellyfin and Plex). The song's own name
+// comes first, the synced kinds before the plain, a name with a language after the one
+// without; a part that is no language, or a name that is another song's, is not the
+// song's (interop audit MUS-5).
+func TestLyricsSidecarsOfOtherServers(t *testing.T) {
+	for _, c := range []struct {
+		audio string
+		names []string
+		want  []string
+	}{
+		{"01 Elrc.flac", []string{"01 Elrc.flac", "01 Elrc.elrc"}, []string{"01 Elrc.elrc"}},
+		{"02 LangLrc.mp3", []string{"02 LangLrc.mp3", "02 LangLrc.en.lrc"}, []string{"02 LangLrc.en.lrc"}},
+		{"Song.mp3", []string{"Song.en.txt", "song.ja.lrc", "Song.txt", "Song.en.lrc", "Song.elrc", "SONG.LRC", "Song.mp3"},
+			[]string{"SONG.LRC", "Song.elrc", "Song.en.lrc", "song.ja.lrc", "Song.txt", "Song.en.txt"}},
+		{"Song.mp3", []string{"Song.eng.lrc", "Song.pt-BR.lrc", "Song.zh_Hans.lrc"}, []string{"Song.eng.lrc", "Song.pt-BR.lrc", "Song.zh_Hans.lrc"}},
+		// Not languages: a word, a three-letter code ISO 639 has no two-letter one for
+		// ("mix"), two parts.
+		{"Song.mp3", []string{"Song.Live.lrc", "Song.mix.lrc", "Song.Remix.en.lrc", "Song.xx.lrc"}, nil},
+		// Another song's lyrics: "Song.en.mp3" is a song of its own.
+		{"Song.mp3", []string{"Song.mp3", "Song.en.mp3", "Song.en.lrc"}, nil},
+		{"Song.en.mp3", []string{"Song.mp3", "Song.en.mp3", "Song.en.lrc"}, []string{"Song.en.lrc"}},
+		{"Other.mp3", []string{"Song.lrc", "Other song.lrc", "Others.lrc"}, nil},
+	} {
+		if got := lyricsSidecars(c.audio, c.names); !slices.Equal(got, c.want) {
+			t.Errorf("%s among %q: %q, want %q", c.audio, c.names, got, c.want)
+		}
+	}
+	present := map[string]bool{"song.elrc": true, "other.de.txt": true}
+	if k := SidecarKind("Song.mp3", present); k != "lrc" {
+		t.Errorf("an .elrc is LRC: %q", k)
+	}
+	if k := SidecarKind("Other.mp3", present); k != "txt" {
+		t.Errorf("a .de.txt is plain text: %q", k)
+	}
+}
+
+// An ID3 SYLT frame (Jellyfin reads it; ffprobe does not) gives synced lyrics: each piece
+// at its time, in milliseconds or in MPEG frames, and a writer's line breaks joining the
+// syllables between them.
+func TestOwnTagsReadSYLT(t *testing.T) {
+	sylt := func(enc, format byte, pieces ...any) []byte {
+		b := []byte{enc, 'e', 'n', 'g', format, 1}
+		term := []byte{0}
+		text := func(s string) []byte { return []byte(s) }
+		if enc == 1 {
+			term = []byte{0, 0}
+			text = func(s string) []byte { return id3UTF16(s)[1:] }
+		}
+		b = append(append(b, text("desc")...), term...)
+		for i := 0; i+1 < len(pieces); i += 2 {
+			b = append(append(b, text(pieces[i].(string))...), term...)
+			b = binary.BigEndian.AppendUint32(b, uint32(pieces[i+1].(int)))
+		}
+		return b
+	}
+	read := func(frame []byte, codec string, rate int) Lyrics {
+		t.Helper()
+		tag := id3Tag(4, id3Frame(4, "TIT2", id3Text("Sylt")), id3Frame(4, "SYLT", frame))
+		probe := fmt.Sprintf(`{"format": {"format_name": %q, "duration": "4"}, "streams": [{"index": 0, "codec_name": %q, "codec_type": "audio", "sample_rate": "%d"}]}`, codec, codec, rate)
+		info, err := parseProbeOwn([]byte(probe), "/m/s."+codec, ownTagsOf(bytes.NewReader(tag), int64(len(tag))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ParseLyrics(info.Lyrics, "embedded")
+	}
+	want := []LyricLine{{500, "First line"}, {1500, "Second line"}, {2500, "Third line"}}
+	if got := read(sylt(3, 2, "First line", 500, "Second line", 1500, "Third line", 2500), "mp3", 44100); !got.Synced || !slices.Equal(got.Lines, want) {
+		t.Errorf("milliseconds, UTF-8: %+v", got)
+	}
+	if got := read(sylt(1, 2, "First line", 500, "Second line", 1500, "Third line", 2500), "mp3", 44100); !got.Synced || !slices.Equal(got.Lines, want) {
+		t.Errorf("milliseconds, UTF-16: %+v", got)
+	}
+	// MPEG frames: 1152 samples at 48 kHz are 24 ms a frame.
+	if got := read(sylt(3, 1, "One", 125, "Two", 250), "mp3", 48000); !slices.Equal(got.Lines, []LyricLine{{3000, "One"}, {6000, "Two"}}) {
+		t.Errorf("frames: %+v", got)
+	}
+	// Syllables, with the writer's breaks where lines begin.
+	if got := read(sylt(3, 2, "Hel", 100, "lo ", 300, "world", 400, "\nSec", 2000, "ond", 2200), "mp3", 44100); !slices.Equal(got.Lines, []LyricLine{{100, "Hello world"}, {2000, "Second"}}) {
+		t.Errorf("syllables: %+v", got)
+	}
+	// Frames in a file that is no MP3 cannot be timed; an event list (type 5) is no lyrics.
+	if got := read(sylt(3, 1, "One", 125), "flac", 48000); len(got.Lines) != 0 {
+		t.Errorf("frames of a FLAC: %+v", got)
+	}
+	events := sylt(3, 2, "One", 125)
+	events[5] = 5
+	if got := read(events, "mp3", 44100); len(got.Lines) != 0 {
+		t.Errorf("events: %+v", got)
+	}
+	// Synced words in the file's own lyrics tag stay before the frame's.
+	tag := id3Tag(4, id3Frame(4, "SYLT", sylt(3, 2, "From SYLT", 500)))
+	probe := `{"format": {"format_name": "mp3", "duration": "4", "tags": {"lyrics-eng": "[00:01.00]From USLT"}}, "streams": [{"index": 0, "codec_name": "mp3", "codec_type": "audio", "sample_rate": "44100"}]}`
+	info, _ := parseProbeOwn([]byte(probe), "/m/s.mp3", ownTagsOf(bytes.NewReader(tag), int64(len(tag))))
+	if got := ParseLyrics(info.Lyrics, "embedded"); len(got.Lines) != 1 || got.Lines[0].Text != "From USLT" {
+		t.Errorf("synced USLT and a SYLT: %+v", got)
+	}
+	// Unsynced words give way to the frame's.
+	probe = strings.Replace(probe, "[00:01.00]From USLT", "From USLT", 1)
+	info, _ = parseProbeOwn([]byte(probe), "/m/s.mp3", ownTagsOf(bytes.NewReader(tag), int64(len(tag))))
+	if got := ParseLyrics(info.Lyrics, "embedded"); !got.Synced || got.Lines[0].Text != "From SYLT" {
+		t.Errorf("plain USLT and a SYLT: %+v", got)
 	}
 }

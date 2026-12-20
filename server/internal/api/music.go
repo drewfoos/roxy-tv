@@ -515,28 +515,24 @@ func (s *Server) musicWaveform(w http.ResponseWriter, r *http.Request) {
 }
 
 // GET /v1/music/tracks/{id}/lyrics -> {source, synced, lines: [{ms, text}]}; 404 when the
-// song has none. A lyrics file beside the song ("Song.lrc", then "Song.txt") comes before
-// the words the audio file carries.
+// song has none. A lyrics file beside the song ("Song.lrc", "Song.elrc", "Song.en.lrc",
+// then "Song.txt": music.LyricsFiles) comes before the words the audio file carries.
 func (s *Server) musicLyrics(w http.ResponseWriter, r *http.Request) {
 	t, _ := s.musicTrackFromURL(w, r)
 	if t == nil {
 		return
 	}
-	for _, kind := range []string{"lrc", "txt"} {
-		path, ok := music.SidecarPath(t.Path, kind)
-		if !ok {
-			continue
-		}
+	for _, f := range music.LyricsFiles(t.Path) {
 		// Read as what it is, not as what its name says: a link out of the media folders,
 		// a pipe or a device with a lyrics file's name is passed over (the song may have
 		// other lyrics), and the file read is the one that was checked.
-		b, err := safefs.ReadMedia(path, music.MaxLyricsFile)
+		b, err := safefs.ReadMedia(f.Path, music.MaxLyricsFile)
 		if err != nil {
-			slog.Debug("music: lyrics file passed over", "track", t.ID, "kind", kind, "err", err)
+			slog.Debug("music: lyrics file passed over", "track", t.ID, "kind", f.Kind, "err", err)
 			continue
 		}
 		if text, ok := music.LyricsText(b); ok {
-			if l := music.ParseLyrics(text, kind); len(l.Lines) > 0 {
+			if l := music.ParseLyrics(text, f.Kind); len(l.Lines) > 0 {
 				writeTagged(w, r, l)
 				return
 			}

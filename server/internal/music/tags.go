@@ -230,6 +230,11 @@ func parseProbeOwn(out []byte, path string, own ownTags) (*FileInfo, error) {
 			}
 		}
 	}
+	// An ID3 tag's synchronised lyrics (SYLT: Jellyfin reads them, ffprobe does not), as
+	// LRC, before words that carry no times.
+	if synced := own.synced.lrc(info.Codec, info.SampleRate); synced != "" && !ParseLyrics(info.Lyrics, "embedded").Synced {
+		info.Lyrics = synced
+	}
 	return info, nil
 }
 

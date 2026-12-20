@@ -109,6 +109,8 @@ func FuzzOwnTags(f *testing.F) {
 	f.Add(id3Tag(3, id3Frame(3, "TPE1", id3UTF16("A", "B")), id3Frame(3, "UFID", []byte("http://musicbrainz.org\x00x"))))
 	f.Add(append([]byte("audio"), apeTag([2]string{"Artist", "A\x00B"})...))
 	f.Add(append(mp4BoxOf("ftyp", []byte("M4A ")), mp4BoxOf("moov", mp4BoxOf("udta", mp4Meta(mp4Ilst(map[string][]string{"aART": {"A"}}, map[string][]string{"ARTISTS": {"A", "B"}}))))...))
+	f.Add(id3Tag(4, id3Frame(4, "SYLT", []byte("\x03eng\x02\x01\x00First line\x00\x00\x00\x01\xf4\nSec\x00\x00\x00\x05\xdcond\x00\x00\x00\x09\xc4"))))
+	f.Add(id3Tag(3, id3Frame(3, "SYLT", append([]byte{1, 'e', 'n', 'g', 1, 1, 0, 0}, append(id3UTF16("One")[1:], 0, 0, 0, 0, 0, 125)...))))
 	f.Fuzz(func(t *testing.T, file []byte) {
 		got := ownTagsOf(bytes.NewReader(file), int64(len(file)))
 		for k, vals := range got.values {
@@ -120,6 +122,44 @@ func FuzzOwnTags(f *testing.F) {
 					t.Fatalf("%s: a value that is no text: %q", k, v)
 				}
 			}
+		}
+		if l := got.synced; l != nil {
+			words := 0
+			for _, text := range l.text {
+				words += len(text)
+				if !utf8.ValidString(text) || strings.ContainsAny(text, "\r\n") {
+					t.Fatalf("a synced line that is not one line of text: %q", text)
+				}
+			}
+			if len(l.at) != len(l.text) || len(l.text) > maxLyricLines || words > maxLyricsText {
+				t.Fatalf("%d times, %d lines, %d bytes of words", len(l.at), len(l.text), words)
+			}
+			for _, rate := range []int{0, 22050, 48000} {
+				if lrc := l.lrc("mp3", rate); len(lrc) > maxLyricsFile {
+					t.Fatalf("%d bytes of LRC", len(lrc))
+				}
+			}
+		}
+	})
+}
+
+// The lyrics files beside a song are found among any names: no panic, and only names
+// that are there, each once.
+func FuzzLyricsSidecars(f *testing.F) {
+	f.Add("Song.mp3", "Song.lrc\x00Song.en.lrc\x00Song.elrc\x00song.TXT\x00Song.en.mp3\x00Song.pt-BR.lrc")
+	f.Add("01. Billie Jean.flac", "01. Billie Jean.lrc\x0001. Billie Jean.zh_Hans.txt")
+	f.Fuzz(func(t *testing.T, audio, joined string) {
+		names := strings.Split(joined, "\x00")
+		got := lyricsSidecars(audio, names)
+		seen := map[string]int{}
+		for _, n := range names {
+			seen[n]++
+		}
+		for _, n := range got {
+			if seen[n] == 0 {
+				t.Fatalf("%q is not among the names", n)
+			}
+			seen[n]--
 		}
 	})
 }

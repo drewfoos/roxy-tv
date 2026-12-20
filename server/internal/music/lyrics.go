@@ -4,12 +4,15 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"golang.org/x/text/language"
 
 	"github.com/roxy-media/roxy/server/internal/safefs"
 )
@@ -39,33 +42,158 @@ const (
 )
 
 // lyricsExts are the files read as a song's lyrics when they sit beside it under its
-// name ("Song.mp3" + "Song.lrc"), in the order they are preferred.
-var lyricsExts = []string{".lrc", ".txt"}
+// name ("Song.mp3" + "Song.lrc"), in the order they are preferred: ".elrc" is Jellyfin's
+// name for an LRC file whose lines carry each word's time as well ("enhanced" LRC).
+var lyricsExts = []string{".lrc", ".elrc", ".txt"}
 
-// SidecarKind says which lyrics file a song has beside it ("lrc", "txt" or ""), given the
-// names in its folder (lower case, as present[name] = true).
-func SidecarKind(audioName string, present map[string]bool) string {
-	stem := strings.ToLower(strings.TrimSuffix(audioName, filepath.Ext(audioName)))
-	for _, ext := range lyricsExts {
-		if present[stem+ext] {
-			return ext[1:]
-		}
+// lyricsKind is the kind of lyrics a lyrics file's extension says ("lrc" for both kinds
+// of LRC: the words' times are read past, as in any LRC), "" for no lyrics file.
+func lyricsKind(ext string) string {
+	switch strings.ToLower(ext) {
+	case ".lrc", ".elrc":
+		return "lrc"
+	case ".txt":
+		return "txt"
 	}
 	return ""
 }
 
-// SidecarPath finds the lyrics file of kind ("lrc" / "txt") beside an audio file,
-// whatever the case of its name ("Song.LRC").
-func SidecarPath(audioPath, kind string) (string, bool) {
+// lyricsSidecars lists the lyrics files beside a song, among the names in its folder (in
+// any case), in the order they are preferred: its own name with each of lyricsExts
+// ("Song.lrc", "Song.elrc"), then its name with a language before the extension
+// ("Song.en.lrc", "Song.ja.lrc": Jellyfin and Plex read those; by name), the synced
+// kinds before the plain ("Song.txt", "Song.en.txt"). A language is one ISO 639 knows by
+// two letters, written so or by three ("eng", "jpn"), with a region or script after it
+// ("pt-BR", "zh_Hans"); a name that is another song's ("Song.en.mp3" beside "Song.mp3")
+// is that song's.
+func lyricsSidecars(audioName string, names []string) []string {
+	stem := strings.ToLower(strings.TrimSuffix(audioName, filepath.Ext(audioName)))
+	type found struct {
+		name       string
+		synced     bool
+		lang       bool
+		ext, lower string
+	}
+	var all []found
+	var audioStems map[string]bool // asked for only when a name has a language
+	for _, n := range names {
+		lower := strings.ToLower(n)
+		ext := filepath.Ext(lower)
+		kind := lyricsKind(ext)
+		if kind == "" || !strings.HasPrefix(lower, stem+".") {
+			continue
+		}
+		rest := strings.TrimSuffix(lower[len(stem)+1:], ext)
+		f := found{name: n, synced: kind == "lrc", ext: ext, lower: lower}
+		switch {
+		case lower == stem+ext:
+		case lyricsLanguage(rest):
+			if audioStems == nil {
+				audioStems = map[string]bool{}
+				for _, other := range names {
+					if IsAudioFile(other) {
+						audioStems[strings.ToLower(strings.TrimSuffix(other, filepath.Ext(other)))] = true
+					}
+				}
+			}
+			if audioStems[stem+"."+rest] {
+				continue // another song's
+			}
+			f.lang = true
+		default:
+			continue
+		}
+		all = append(all, f)
+	}
+	rank := func(f found) int {
+		r := 0
+		if !f.synced {
+			r += 2
+		}
+		if f.lang {
+			r++
+		}
+		return r
+	}
+	extRank := func(ext string) int { return slices.Index(lyricsExts, ext) }
+	sort.SliceStable(all, func(i, j int) bool {
+		a, b := all[i], all[j]
+		if ra, rb := rank(a), rank(b); ra != rb {
+			return ra < rb
+		}
+		if !a.lang && extRank(a.ext) != extRank(b.ext) {
+			return extRank(a.ext) < extRank(b.ext)
+		}
+		return a.lower < b.lower
+	})
+	out := make([]string, len(all))
+	for i, f := range all {
+		out[i] = f.name
+	}
+	return out
+}
+
+// lyricsLanguage reports whether the part of a lyrics file's name between the song's
+// name and the extension names a language (see lyricsSidecars).
+func lyricsLanguage(part string) bool {
+	if len(part) < 2 || len(part) > 16 || strings.ContainsAny(part, ". ") {
+		return false
+	}
+	tag, err := language.Parse(strings.ReplaceAll(part, "_", "-"))
+	if err != nil {
+		return false
+	}
+	base, _ := tag.Base()
+	b := base.String()
+	return len(b) == 2 && b != "und"
+}
+
+// SidecarKind says which lyrics file a song has beside it ("lrc", "txt" or ""), given the
+// names in its folder (lower case, as present[name] = true).
+func SidecarKind(audioName string, present map[string]bool) string {
+	names := make([]string, 0, len(present))
+	for n := range present {
+		names = append(names, n)
+	}
+	if found := lyricsSidecars(audioName, names); len(found) > 0 {
+		return lyricsKind(filepath.Ext(found[0]))
+	}
+	return ""
+}
+
+// LyricsFile is a lyrics file beside a song: where it is and what kind of lyrics it holds
+// ("lrc" / "txt").
+type LyricsFile struct {
+	Path, Kind string
+}
+
+// LyricsFiles lists the lyrics files beside an audio file in the order they are
+// preferred (see lyricsSidecars), whatever the case of their names ("Song.LRC").
+func LyricsFiles(audioPath string) []LyricsFile {
 	dir := filepath.Dir(audioPath)
-	want := strings.ToLower(strings.TrimSuffix(filepath.Base(audioPath), filepath.Ext(audioPath))) + "." + kind
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return "", false
+		return nil
 	}
+	names := make([]string, 0, len(entries))
 	for _, e := range entries {
-		if !e.IsDir() && strings.ToLower(e.Name()) == want {
-			return filepath.Join(dir, e.Name()), true
+		if !e.IsDir() {
+			names = append(names, e.Name())
+		}
+	}
+	var out []LyricsFile
+	for _, n := range lyricsSidecars(filepath.Base(audioPath), names) {
+		out = append(out, LyricsFile{Path: filepath.Join(dir, n), Kind: lyricsKind(filepath.Ext(n))})
+	}
+	return out
+}
+
+// SidecarPath finds the lyrics file of kind ("lrc" / "txt") beside an audio file,
+// whatever the case of its name ("Song.LRC"): the first of LyricsFiles of that kind.
+func SidecarPath(audioPath, kind string) (string, bool) {
+	for _, f := range LyricsFiles(audioPath) {
+		if f.Kind == kind {
+			return f.Path, true
 		}
 	}
 	return "", false

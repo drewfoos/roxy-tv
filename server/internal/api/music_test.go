@@ -1313,3 +1313,52 @@ func TestMusicWaveform(t *testing.T) {
 		t.Fatalf("not signed in: %d", rec.Code)
 	}
 }
+
+// The lyrics files other servers read are served: Jellyfin's ".elrc" (each word's time
+// read past) and "Song.en.lrc" (Jellyfin and Plex); the song's own "Song.lrc" comes
+// before a language's (interop audit MUS-5).
+func TestMusicLyricsFilesOfOtherServers(t *testing.T) {
+	w := newMusicWorld(t)
+	lyricsFile := func(song, ext, text string) {
+		if err := os.WriteFile(strings.TrimSuffix(song, ".mp3")+ext, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	elrc := w.song("A/01 Elrc.mp3", nil, "title", "Elrc", "artist", "A")
+	lyricsFile(elrc, ".elrc", "[00:00.50]<00:00.50>First <00:01.00>line\n[00:01.50]Second line\n")
+	lang := w.song("A/02 LangLrc.mp3", nil, "title", "LangLrc", "artist", "A")
+	lyricsFile(lang, ".en.lrc", "[00:00.50]In English\n")
+	both := w.song("A/03 Both.mp3", nil, "title", "Both", "artist", "A")
+	lyricsFile(both, ".ja.lrc", "[00:00.50]In Japanese\n")
+	lyricsFile(both, ".lrc", "[00:00.50]Its own\n")
+	if rec := w.do("POST", "/v1/music/folders", w.adminTok, map[string]string{"path": w.root}); rec.Code != 201 {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+	w.scanned()
+	var list struct {
+		Tracks []struct {
+			ID     string `json:"id"`
+			Title  string `json:"title"`
+			Lyrics string `json:"lyrics"`
+		} `json:"tracks"`
+	}
+	w.get("/v1/music/tracks", w.aliceTok, 200, &list)
+	want := map[string]string{"Elrc": "First line", "LangLrc": "In English", "Both": "Its own"}
+	for _, tr := range list.Tracks {
+		var lyr struct {
+			Source string `json:"source"`
+			Synced bool   `json:"synced"`
+			Lines  []struct {
+				Ms   int64  `json:"ms"`
+				Text string `json:"text"`
+			} `json:"lines"`
+		}
+		w.get("/v1/music/tracks/"+tr.ID+"/lyrics", w.aliceTok, 200, &lyr)
+		if tr.Lyrics != "lrc" || lyr.Source != "lrc" || !lyr.Synced || len(lyr.Lines) == 0 || lyr.Lines[0].Ms != 500 || lyr.Lines[0].Text != want[tr.Title] {
+			t.Errorf("%s: listed as %q, lyrics %+v", tr.Title, tr.Lyrics, lyr)
+		}
+	}
+	if len(list.Tracks) != 3 {
+		t.Errorf("%d songs", len(list.Tracks))
+	}
+}
