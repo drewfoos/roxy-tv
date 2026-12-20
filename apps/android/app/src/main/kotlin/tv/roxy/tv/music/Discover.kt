@@ -326,6 +326,20 @@ class Hidden(private val scope: CoroutineScope, private val server: DiscoverCall
 }
 
 /**
+ * The rows to show for an answer of the server's: its own; but while it says it is still
+ * making them, a row of before that it has not made yet stays where it stood. A server
+ * that was started again makes every row anew and answers with none meanwhile: the rows
+ * went from the page and came back seconds later, and the page under them moved. Once the
+ * server is done making, the rows are exactly its own.
+ */
+fun keptWhileMaking(before: DiscoverPage?, now: DiscoverPage): DiscoverPage {
+    if (!now.making || before == null) return now
+    val made = now.rows.associateBy { it.key }
+    val stood = before.rows.map { it.key }.toSet()
+    return now.copy(rows = before.rows.map { made[it.key] ?: it } + now.rows.filter { it.key !in stood })
+}
+
+/**
  * The profile's rows. Read when a page that shows them comes to the front ([want]) and
  * kept while the app runs, so Home and the Discover page draw them at once and read them
  * again behind that. The server never keeps the request waiting for the source: while it
@@ -386,7 +400,7 @@ class DiscoverRows(
             reading = null
             // The profile's gets came with the rows: every card reads them from the one store.
             gets.seen(page.gets, page.limits, asked)
-            _state.value = State(page)
+            _state.value = State(keptWhileMaking(_state.value.page, page))
             if (older) { older = false; read() } else if (page.making) again()
         }
         reading = job

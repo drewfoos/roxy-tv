@@ -486,6 +486,39 @@ class DiscoverTest {
         assertEquals(2_000L, ROWS_POLL_MS)
     }
 
+    // Found on the emulator: the throwaway server was started again, answered with no rows while it made them anew, and
+    // Home's rows of Discover went and came back two seconds later (the page under them had moved meanwhile).
+    @Test fun whileTheServerMakesTheRowsAgainTheRowsOfBeforeStayWhereTheyStood() = runTest {
+        val rows = DiscoverRows(backgroundScope, server, gets(), tick) { true }
+        server.page = DiscoverPage(rows = listOf(row("history", card("a")), row("because:x", card("b")), row("more", card("c", kind = "album"))))
+        rows.read()
+        runCurrent()
+        // Made anew, none of them ready yet.
+        server.page = DiscoverPage(making = true)
+        rows.read()
+        runCurrent()
+        assertEquals("the rows of before stay while they are made again", listOf("history", "because:x", "more"), rows.state.value.page?.rows?.map { it.key })
+        assertTrue(rows.state.value.page!!.making)
+        // The first one is ready: it is the new one, in its old place; the others are still the ones of before.
+        server.page = DiscoverPage(making = true, rows = listOf(row("history", card("a2")), row("like:z", card("d", kind = "artist"))))
+        pass(ROWS_POLL_MS)
+        assertEquals(listOf("history" to "Song a2", "because:x" to "Song b", "more" to "Song c", "like:z" to "Song d"), rows.state.value.page?.rows?.map { it.key to it.items.single().title })
+        // Done making: the rows are exactly the server's (a row it no longer has is gone).
+        server.page = DiscoverPage(rows = listOf(row("history", card("a2")), row("because:y", card("e"))))
+        pass(ROWS_POLL_MS)
+        assertEquals(listOf("history", "because:y"), rows.state.value.page?.rows?.map { it.key })
+        // With no rows of before there is nothing to keep, and an answer that is not being made is taken as it is.
+        val making = DiscoverPage(making = true, rows = listOf(row("history", card("a"))))
+        assertEquals(making, keptWhileMaking(null, making))
+        assertEquals(DiscoverPage(), keptWhileMaking(making, DiscoverPage()))
+        // Another profile starts with none of the first one's rows, being made or not.
+        rows.forget()
+        server.page = DiscoverPage(making = true)
+        rows.read()
+        runCurrent()
+        assertEquals(emptyList<String>(), rows.state.value.page?.rows?.map { it.key })
+    }
+
     @Test fun rowsThatCouldNotBeReadSayWhyOnlyWhileThereAreNoneToShow() = runTest {
         val rows = DiscoverRows(backgroundScope, server, gets(), tick) { true }
         server.fails = mapOf("rows" to IOException("failed to connect"))
