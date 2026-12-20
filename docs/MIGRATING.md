@@ -107,12 +107,14 @@ Roxy is told about imports by a **Webhook** connection, not by the arr's "Emby /
 | Release tags in round or square brackets on a show folder (`[Group] Show (BD 1080p)`) | yes: not part of the name |
 | Unicode names, decomposed (macOS) names, Latin-1 names, upper-case extensions | yes |
 | `.ignore` (Jellyfin), `.nomedia` (Kodi), `.roxyignore` | yes |
-| Plex editions `{edition-Director's Cut}` | partly: named for a file inside the film's own folder (`Film (1982)/Film (1982) {edition-…}.mkv`); flat in the library folder, or a folder per edition, the name is lost |
-| Episode versions (`S01E01 - 1080p.mkv`, `S01E01 - Extended.mkv`) | partly: grouped, the label is not kept |
-| Season extras (in a season folder) | partly: shown on the show |
-| Loose `OVA`, `SP01`, `12.5`, `NCOP` files in a show folder | partly: they may become films or season 1 episodes |
-| Stacked parts (`cd1`/`cd2`, `pt1`/`pt2`, split episodes) | partly: the first part is the film, later parts separate or versions |
-| `.plexignore`, `.plexmatch` | no |
+| Plex editions `{edition-Director's Cut}`, in the film's own folder, flat in the library folder or a folder per edition | yes: versions of one film, named by their edition |
+| Episode versions (`S01E01 - 1080p.mkv`, `S01E01 - Extended.mkv`) | yes, with their labels |
+| Season extras (in a season folder) | yes: kept with the season, listed on the show's page |
+| Loose `OVA`, `SP01`, `12.5`, `01-02`, `NCOP` files in a show folder, and a release's `SPs`, `NC`, `Menus` folders | yes: they stay with their show |
+| Stacked parts (`cd1`/`cd2`, `pt1`/`pt2`, `part a`/`part b`, split episodes) | partly: every part can be played, as an entry of its own; they are not played as one item yet |
+| `.plexignore` | yes |
+| `.plexmatch` | no |
+| Season and episode words in Japanese, Chinese and Korean (`第2季`, `第2期`, `シーズン2`, `시즌 2`, `第02話`, full-width digits) | yes |
 | Disc folders (`VIDEO_TS`, `BDMV`) and `.iso` | no: skipped, shown as not supported |
 
 ### `.nfo` files and pictures
@@ -125,7 +127,8 @@ Roxy is told about imports by a **Webhook** connection, not by the arr's "Emby /
 | Age rating `<mpaa>` | yes, without what tools write around it (`Rated PG-13`, `US:PG-13`) |
 | Ratings `<ratings>` (the default one, with its votes), else `<rating>` | yes |
 | An `.nfo` without ids, or with `<lockdata>` | yes: it is the metadata, nothing is looked up |
-| Cast and crew (`<actor>`, `<director>`, `<credits>`), `<tag>`, `<set>`, all `<studio>`s | no: cast comes from TMDB, one studio is kept |
+| Cast and crew (`<actor>`, `<director>`, `<credits>`) | partly: the `.nfo`'s cast is shown where TMDB has none, with its directors and writers; no actor photos from `.actors/` |
+| `<tag>`, `<set>`, all `<studio>`s | no: one studio is kept |
 | Film posters: `poster`, `folder`, `cover`, `default`, `movie`, `<file>-poster`, and the film's own name (`Film (2010).jpg`, `.tbn`) | yes |
 | Backdrops `fanart`, `backdrop`, `background`, `art`, `<file>-fanart`; logos `clearlogo`, `logo` | yes |
 | Show posters `poster`, `show`; season posters `seasonNN-poster`, `season-specials-poster`, `season-all-poster`, and a poster inside the season's own folder | yes |
@@ -140,10 +143,13 @@ Roxy is told about imports by a **Webhook** connection, not by the arr's "Emby /
 |---|---|
 | Sidecars named as Jellyfin and Plex document them: `Film.en.srt`, `Film.en.forced.srt`, `Film.en.sdh.srt`, `.cc`, `.hi`, `.default`, `.foreign` | yes |
 | SRT, ASS/SSA, WebVTT, PGS (`.sup`), VobSub (`.idx`/`.sub`), MKS, SAMI | yes |
-| Languages as two- or three-letter codes, names and regions (`pt-BR`, `zh-Hant`, `es-419`, `sr-Latn`) | yes |
+| Languages as two- or three-letter codes, names and regions (`pt-BR`, `zh-Hant`, `es-419`, `sr-Latn`), Bazarr's `pb`, `zt`, `ea` and names like `Portuguese (Brazil)` | yes; a word Roxy cannot read as a language is never turned on by itself |
 | Subtitles and audio inside the file, with their forced, default and hearing-impaired flags | yes |
-| Kodi's `Film-fr.srt`, `Film fr.srt`, `Film_fr.srt`, `.impaired`; subtitles in a `.zip` | no |
-| `Subs/` or `Subtitles/` folders | no |
+| Kodi's `Film-fr.srt`, `Film fr.srt`, `Film_fr.srt`, `.impaired` | yes |
+| Subtitles in a `.zip` | no |
+| `Subs/` or `Subtitles/` folders beside the video | yes |
+| Recordings and camera files (`.ts`, `.m2ts`, `.tp`, `.trp`, `.rec`, `.nuv`, `.evo`, `.mxf`) | yes; in a browser a recording is repackaged, not converted, where it can be |
+| HDR10 and HLG said only inside the video stream | yes |
 | Audio in separate files (`Film.en.ac3`) | no |
 | Chapters | no: not offered in the players |
 
@@ -157,7 +163,7 @@ Roxy is told about imports by a **Webhook** connection, not by the arr's "Emby /
 | Lyrics in the file, `<song>.lrc`, `<song>.txt`, `<song>.elrc`, `<song>.<language>.lrc`, ID3 SYLT | yes |
 | Album pictures `cover`, `folder`, `front`, `album`, `jacket`, `albumart`, `poster`, `default`, `thumb`, or embedded | yes |
 | Artist pictures by Jellyfin's and Kodi's names in the artist's folder, at any depth (`Genre/Artist/Album`) | yes |
-| Untagged files in `Artist/Album/NN - Title` | partly: the artist from the folder, not the album or track |
+| Untagged files in `Artist/Album/NN - Title` | yes: artist, album and number from the folders and the name |
 | Disc folders with no disc tags | partly: the discs' tracks interleave |
 | CUE sheets, `.m3u`/`.m3u8`/`.pls` playlists, `artist.nfo`/`album.nfo`, composers | no |
 | `.m4b`, `.tta`, `.mpc`, `.tak`, `.dff` | no |
