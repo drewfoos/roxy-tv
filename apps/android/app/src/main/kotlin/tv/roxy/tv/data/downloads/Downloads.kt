@@ -357,7 +357,7 @@ class Downloads(
             }
             idx.copy(entries = entries, titles = idx.titles + (title.id to TitleSnapshot(title, idx.titles[title.id]?.images.orEmpty())))
         } }
-        kick()
+        kick(queueChanged = true)
     }
 
     /** The file extension a download of [src] is saved under ("mkv"). */
@@ -414,7 +414,7 @@ class Downloads(
 
     fun resume(itemId: String) {
         update(itemId) { if (it.state == DownloadState.Paused || it.state == DownloadState.Failed) it.copy(state = DownloadState.Queued, error = null) else it }
-        kick()
+        kick(queueChanged = true)
     }
 
     fun pauseAll(itemIds: Collection<String>) = itemIds.forEach { pause(it) }
@@ -482,12 +482,26 @@ class Downloads(
         }
     }
 
-    /** Ask the service to work through the queue (it exits on its own when nothing is left). */
-    fun kick() {
+    /**
+     * Ask the service to work through the queue (it exits on its own when nothing is left).
+     * [queueChanged]: something was queued or resumed, so a run that is ending runs again;
+     * any other kick (the app opened, the server back, a network came) wakes a run that
+     * waits for the server and starts one that is not running, but does not make a run that
+     * gave up on the server start over (see DownloadService.finishRun).
+     */
+    fun kick(queueChanged: Boolean = false) {
         if (_index.value.entries.values.none { it.state == DownloadState.Queued || it.state == DownloadState.WaitingForWifi }) return
-        runCatching { ContextCompat.startForegroundService(context, DownloadService.startIntent(context)) }
+        runCatching { ContextCompat.startForegroundService(context, DownloadService.startIntent(context, queueChanged)) }
             .onFailure { Timber.w(it, "could not start the download service") }
     }
+
+    /** A kick reached a running service: a wait for the server looks again now ([awaitNudge]). */
+    private val nudges = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+
+    internal fun nudge() { nudges.trySend(Unit) }
+
+    /** Waits [ms], or less when a kick comes meanwhile. True when it was a kick. */
+    internal suspend fun awaitNudge(ms: Long): Boolean = kotlinx.coroutines.withTimeoutOrNull(ms) { nudges.receive() } != null
 
     // ---- offline watch state ----
 
@@ -784,19 +798,48 @@ class Downloads(
             .onFailure { Timber.w(it, "could not save the downloads index") }
     }
 
-    /** Resume waiting downloads when a usable network appears (Wi-Fi after cellular, or any network after none). */
+    /**
+     * Resume waiting downloads when a usable network appears (Wi-Fi after cellular, or any
+     * network after none): on those changes only ([NetworkTurns]). Every capabilities change
+     * of an unmetered network used to kick, and a network that comes brings several (it is
+     * validated, its signal moves): two Wi-Fi off/on cycles started the service 9 times over
+     * (six-area audit L7).
+     */
     private fun watchNetwork() {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val req = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
+        val turns = NetworkTurns<Network>()
         runCatching {
             cm.registerNetworkCallback(req, object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) { kick() }
+                // Each network's capabilities follow its onAvailable at once (API 26+): it is counted there.
                 override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                    if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) kick()
+                    if (turns.seen(network, unmetered = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))) kick()
                 }
+                override fun onLost(network: Network) { turns.lost(network) }
             })
         }.onFailure { Timber.w(it, "network callback") }
     }
+}
+
+/**
+ * Which changes of the device's networks are worth waking the downloads for: a network
+ * after none, and a network that is not metered after only metered ones (for "Wi-Fi only").
+ * Anything else (a second network, a network's signal or validation changing, one of two
+ * going) changes nothing the queue waits for. Callbacks come one at a time on the system's
+ * thread; [N] names a network (tests use strings).
+ */
+internal class NetworkTurns<N : Any> {
+    private val networks = HashMap<N, Boolean>() // network -> not metered
+
+    /** [network] is up, metered or not. True when this is a turn for the better. */
+    @Synchronized fun seen(network: N, unmetered: Boolean): Boolean {
+        val anyBefore = networks.isNotEmpty()
+        val freeBefore = networks.values.any { it }
+        networks[network] = unmetered
+        return !anyBefore || (unmetered && !freeBefore)
+    }
+
+    @Synchronized fun lost(network: N) { networks.remove(network) }
 }
 
 /** "1.2 GB", "340 MB", "12 KB". */

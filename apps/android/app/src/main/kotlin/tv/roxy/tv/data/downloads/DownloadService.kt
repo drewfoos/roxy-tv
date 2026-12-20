@@ -52,13 +52,26 @@ class DownloadService : Service() {
         /** Shown on an entry that is queued because the server is away. */
         const val WAITING_FOR_SERVER = "Waiting for Roxy"
 
-        fun startIntent(context: Context): Intent = Intent(context, DownloadService::class.java).setAction(ACTION_START)
+        /** Set on a start asked for because something was queued or resumed (see [Downloads.kick]). */
+        private const val EXTRA_QUEUE_CHANGED = "tv.roxy.tv.downloads.QUEUE_CHANGED"
+
+        /** How long the wake lock is taken for at a time while a video's bytes come in; taken again on the way. */
+        private const val WAKE_LOCK_MS = 10 * 60_000L
+
+        fun startIntent(context: Context, queueChanged: Boolean = false): Intent =
+            Intent(context, DownloadService::class.java).setAction(ACTION_START).putExtra(EXTRA_QUEUE_CHANGED, queueChanged)
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, t -> Timber.e(t, "download service") })
     private var worker: Job? = null
-    /** A start request came in while the worker was already running (main thread only). */
+    /** Something was queued or resumed while the worker was already running (main thread only). */
     private var kickedWhileRunning = false
+    /** Any other start request came in while the worker was running (main thread only). */
+    private var nudgedWhileRunning = false
+    /** The worker's run ended because the server stayed away ([MAX_SERVER_WAIT_MS]). */
+    @Volatile private var gaveUpOnServer = false
+    /** What the notification says now: a start while a worker runs says it again, unchanged. */
+    @Volatile private var shown: Notification? = null
     /** Set once the service is told to stop (timeout, destroy); no worker is relaunched after it. */
     private var stopping = false
     private var destroyed = false
@@ -76,20 +89,30 @@ class DownloadService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!startInForeground(notification("Preparing downloads", null, 0f, indeterminate = true))) {
+        val running = worker?.isActive == true
+        // Every start is answered in the foreground (the system asks it of each one). While
+        // a worker runs that is the notification as it stands: "Preparing downloads" used to
+        // be put over its progress, or over "Waiting for Roxy", at every kick.
+        val showing = shown.takeIf { running } ?: notification("Preparing downloads", null, 0f, indeterminate = true).also { shown = it }
+        if (!startInForeground(showing)) {
             // Not allowed to run in the foreground right now (started from the background on
             // Android 12+, or the Android 15 data-sync time is used up). The queue stays as it
             // is; the next kick (app opened, network change) tries again.
-            if (worker?.isActive != true) { stopping = true; stopSelf() }
+            if (!running) { stopping = true; stopSelf() }
             return START_NOT_STICKY
         }
-        if (worker?.isActive == true) kickedWhileRunning = true
-        else launchWorker()
+        if (running) {
+            if (intent?.getBooleanExtra(EXTRA_QUEUE_CHANGED, false) == true) kickedWhileRunning = true else nudgedWhileRunning = true
+            // A wait for the server looks again now: this kick may be the network it waited for.
+            downloads.nudge()
+        } else launchWorker()
         return START_NOT_STICKY
     }
 
     private fun launchWorker() {
         kickedWhileRunning = false
+        nudgedWhileRunning = false
+        gaveUpOnServer = false
         val job = scope.launch { runQueue() }
         worker = job
         // Decide on the main thread, where onStartCommand runs, so a kick that lands as the
@@ -100,7 +123,7 @@ class DownloadService : Service() {
     /** The worker [job] ended: run the queue again if work was asked for meanwhile, else stop. */
     private fun finishRun(job: Job) {
         if (destroyed || worker !== job) return // gone, or a newer worker already took over
-        if (!stopping && kickedWhileRunning) { launchWorker(); return }
+        if (!stopping && runAgain(kickedWhileRunning, nudgedWhileRunning, gaveUpOnServer)) { launchWorker(); return }
         stopping = true
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -156,30 +179,36 @@ class DownloadService : Service() {
                 continue
             }
             // The server went away (restart, Wi-Fi drop): keep the bytes and wait for it.
-            if (!waitForServer(next)) break
+            when (waitForServer(next)) {
+                ServerWait.Back -> {}
+                ServerWait.NothingQueued -> break
+                ServerWait.GaveUp -> { gaveUpOnServer = true; break }
+            }
         }
     }
 
+    private enum class ServerWait { Back, NothingQueued, GaveUp }
+
     /**
-     * Wait for the server to answer again, checking every 5 s growing to a minute, with a
-     * "waiting" notification; true when it is back. After [MAX_SERVER_WAIT_MS] it stops and
-     * the queue waits for the next kick (network change, the server seen again, app start).
+     * Wait for the server to answer again, checking every 5 s growing to a minute (and at
+     * once when a kick comes: a network may have come back), with a "waiting" notification.
+     * After [MAX_SERVER_WAIT_MS] it stops and the queue waits for the next kick (network
+     * change, the server seen again, app start).
      */
-    private suspend fun waitForServer(e: DownloadEntry): Boolean {
+    private suspend fun waitForServer(e: DownloadEntry): ServerWait {
         Timber.w("download %s waiting for the server", e.itemId)
         downloads.update(e.itemId) { if (it.state == DownloadState.Queued) it.copy(error = WAITING_FOR_SERVER) else it }
         notifyText("Waiting for Roxy", "Downloads continue when the server is back")
         val started = System.currentTimeMillis()
         var wait = 5_000L
         while (System.currentTimeMillis() - started < MAX_SERVER_WAIT_MS) {
-            delay(wait)
-            wait = (wait * 2).coerceAtMost(60_000L)
+            if (!downloads.awaitNudge(wait)) wait = (wait * 2).coerceAtMost(60_000L)
             // Paused or deleted meanwhile: nothing to wait for unless something else is queued.
-            if (downloads.index.value.entries.values.none { it.state == DownloadState.Queued || it.state == DownloadState.WaitingForWifi }) return false
-            if (app.api.reachable()) { Timber.i("server back; downloads resume"); return true }
+            if (downloads.index.value.entries.values.none { it.state == DownloadState.Queued || it.state == DownloadState.WaitingForWifi }) return ServerWait.NothingQueued
+            if (app.api.reachable()) { Timber.i("server back; downloads resume"); return ServerWait.Back }
         }
         Timber.w("server still away after %d min; downloads stay queued", MAX_SERVER_WAIT_MS / 60_000)
-        return false
+        return ServerWait.GaveUp
     }
 
     /** False when the system refuses the foreground start (ForegroundServiceStartNotAllowedException and kin). */
@@ -232,7 +261,12 @@ class DownloadService : Service() {
                 if (validator != null) header("If-Range", validator)
             }
         }.build()
+        // The CPU stays up while the bytes come in (the screen may be off: a phone left to
+        // download a season in a pocket), as Android's own download manager keeps it.
+        // Released between files and while the server is waited for.
+        val awake = wakeLock()
         try {
+            awake?.acquire(WAKE_LOCK_MS)
             app.api.http.newCall(req).execute().use { resp ->
                 if (resp.code == 416) {
                     // Nothing after our offset. A part that is the whole file (every byte came,
@@ -279,6 +313,7 @@ class DownloadService : Service() {
                     var done = offset
                     var lastProgress = 0L
                     var lastNotify = 0L
+                    var lastWake = System.currentTimeMillis()
                     resp.body.byteStream().use { input ->
                         while (true) {
                             val n = input.read(buf)
@@ -287,6 +322,8 @@ class DownloadService : Service() {
                             done += n
                             val now = System.currentTimeMillis()
                             if (now - lastProgress >= PROGRESS_INTERVAL_MS) {
+                                // Taken again well before it runs out (a film can take longer than one take).
+                                if (now - lastWake >= WAKE_LOCK_MS / 2) { lastWake = now; awake?.acquire(WAKE_LOCK_MS) }
                                 lastProgress = now
                                 val cur = live(itemId)
                                 if (cur == null) { Timber.i("download %s deleted while running", itemId); return Outcome.Stopped }
@@ -324,8 +361,19 @@ class DownloadService : Service() {
             Timber.w("download %s interrupted at %s: %s", label, formatBytes(part.length()), t.message)
             downloads.update(itemId) { it.copy(state = DownloadState.Queued, bytesDone = part.length(), error = t.message ?: t::class.simpleName) }
             return Outcome.Retry
+        } finally {
+            if (awake?.isHeld == true) awake.release()
         }
     }
+
+    /** The service's partial wake lock (one, not counted: taking it again only moves its end). */
+    private var wake: android.os.PowerManager.WakeLock? = null
+
+    private fun wakeLock(): android.os.PowerManager.WakeLock? = wake ?: runCatching {
+        (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
+            .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "Roxy:download")
+            .apply { setReferenceCounted(false) }
+    }.onFailure { Timber.w(it, "no wake lock for downloads") }.getOrNull()?.also { wake = it }
 
     /** A failure that retrying will not fix (not found, no space). */
     private open class PermanentFailure(message: String) : IOException(message)
@@ -386,12 +434,16 @@ class DownloadService : Service() {
             append("${(fraction * 100).toInt()}%")
             if (queued > 0) append("  ·  $queued more queued")
         }
-        runCatching { nm.notify(NOTIFICATION_ID, notification(label, sub, fraction, indeterminate = false)) }
+        val n = notification(label, sub, fraction, indeterminate = false)
+        shown = n
+        runCatching { nm.notify(NOTIFICATION_ID, n) }
     }
 
     private fun notifyText(title: String, text: String) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        runCatching { nm.notify(NOTIFICATION_ID, notification(title, text, 0f, indeterminate = true)) }
+        val n = notification(title, text, 0f, indeterminate = true)
+        shown = n
+        runCatching { nm.notify(NOTIFICATION_ID, n) }
     }
 
     private fun notification(title: String, text: String?, fraction: Float, indeterminate: Boolean): Notification {
@@ -408,3 +460,14 @@ class DownloadService : Service() {
             .build()
     }
 }
+
+/**
+ * Whether the download service runs its queue once more when a run ends. Always when
+ * something was queued or resumed meanwhile ([queueChanged]): a kick that lands as the queue
+ * runs dry is never lost. After any other kick ([nudged]: the app opened, the server seen,
+ * a network came) only when the run did not give up waiting for the server: every such kick
+ * during the 30-minute wait used to make another 30 minutes when it ran out, without end
+ * (six-area audit L7). The next kick after the stop starts a run as before.
+ */
+internal fun runAgain(queueChanged: Boolean, nudged: Boolean, gaveUpOnServer: Boolean): Boolean =
+    queueChanged || (nudged && !gaveUpOnServer)
