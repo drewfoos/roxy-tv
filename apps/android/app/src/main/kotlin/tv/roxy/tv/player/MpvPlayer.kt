@@ -319,6 +319,21 @@ class MpvPlayer(
             if (!sameTrack) soundEvent("$said ($why)")
             return
         }
+        // What is in mpv's chain for decoded sound only (the fold, its layout) is taken out
+        // before a stream is let through, and put in once the track is decoded: a stream
+        // that met the fold made mpv give the filter up for good ("Disabling filter").
+        fun layout() {
+            if (channels != channelsSet) {
+                channelsSet = channels
+                mpv.setPropertyString("audio-channels", channels)
+            }
+            if (af != afSet) {
+                afSet = af
+                mpv.setPropertyString("af", af)
+            }
+        }
+        val asAStream = way == SoundWay.Untouched || way == SoundWay.Core
+        if (asAStream) layout()
         // Before the passthrough list: a change of that opens the decoder again, with these.
         if (decoder != decoderSet) {
             decoderSet = decoder
@@ -332,14 +347,7 @@ class MpvPlayer(
             rateSet = rate
             mpv.setPropertyString("audio-samplerate", rate.toString())
         }
-        if (channels != channelsSet) {
-            channelsSet = channels
-            mpv.setPropertyString("audio-channels", channels)
-        }
-        if (af != afSet) {
-            afSet = af
-            mpv.setPropertyString("af", af)
-        }
+        if (!asAStream) layout()
         if (way != soundWay) {
             soundWay = way
             followVideoSync()
