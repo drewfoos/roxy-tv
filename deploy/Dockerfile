@@ -16,7 +16,7 @@ ARG JELLYFIN_FFMPEG_SHA256_amd64=75558a2282c6f6f3ce88dd10e87c4b4d3af4736a1a1c812
 ARG JELLYFIN_FFMPEG_SHA256_arm64=de728a7e4cb2a6458b043afbb1c6d59f2df35ab894070c010ba8d51db6349e12
 
 # Roxy Web: the browser app, embedded in the server binary (server/internal/web/dist).
-FROM node:24-bookworm-slim AS web
+FROM node:25-bookworm-slim AS web
 WORKDIR /src/apps/web
 COPY apps/web/package.json apps/web/package-lock.json ./
 RUN npm ci
