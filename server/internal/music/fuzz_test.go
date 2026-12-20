@@ -45,10 +45,25 @@ func FuzzFold(f *testing.F) {
 func FuzzCredits(f *testing.F) {
 	f.Add("A feat. B & C", "A")
 	f.Add("Simon & Garfunkel", "")
+	f.Add("The Beatles;Billy Preston", "We;Na")
 	f.Fuzz(func(t *testing.T, tag, hint string) {
 		for _, n := range Credits(tag, hint, func(string) bool { return false }) {
 			if strings.TrimSpace(n) == "" {
 				t.Fatalf("an empty name credited from %q", tag)
+			}
+		}
+		// How a tag is shown: never empty where the tag was not, never a longer list of
+		// what it was not (each name between the ";" at most once more than it was).
+		if shown := shownArtist(tag, wellKnown); strings.TrimSpace(tag) != "" && strings.TrimSpace(shown) == "" {
+			t.Fatalf("%q shown as nothing", tag)
+		} else if len(shown) > 3*len(tag)+8 {
+			t.Fatalf("%q shown as %q", tag, shown)
+		}
+		if parts := slashedArtists(tag, func(k string) bool { return k == Fold(hint) || len(k)%2 == 0 }); parts != nil {
+			for _, p := range parts {
+				if p == "" || strings.Contains(p, "/") {
+					t.Fatalf("%q split into %q", tag, parts)
+				}
 			}
 		}
 	})
