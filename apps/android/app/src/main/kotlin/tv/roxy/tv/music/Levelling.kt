@@ -142,6 +142,12 @@ fun gainFor(own: Level, before: Level?, after: Level?, mode: String): Double {
     return if (beside(before) || beside(after)) (if (quiet) own.amongAlbumQuiet else own.amongAlbum) else (if (quiet) own.aloneQuiet else own.alone)
 }
 
+/**
+ * The place in the queue of the song that follows the one at [at] by itself: that song again
+ * while one song is repeated, else the player's next ([next]; null at the queue's end).
+ */
+fun followingIndex(at: Int, next: Int?, repeatOne: Boolean): Int? = if (repeatOne) at else next
+
 /** A gain in dB as what a sample is multiplied by. */
 fun gainFactor(db: Double): Float = 10.0.pow(db / 20.0).toFloat()
 
@@ -159,13 +165,77 @@ fun scaled(sample: Short, factor: Float): Short = (sample * factor).roundToInt()
  * Ultra, 2026-12-15: the song reached the mixer as float, and a processor was never
  * given it).
  *
- * The factor is set when a song starts (MusicService), not at the very sample where one
- * song runs into the next: songs of one album played in a row are turned by the same
- * amount, so where a join has to be exact there is no step to hear.
+ * The service says the gain of the song that plays and of the one that follows it by itself
+ * ([level]). Where one song runs into the next, the next one's gain is taken at its very
+ * first sample ([handleDiscontinuity]: the player's renderer says there that a new stream
+ * begins). It used to be set when the player said the next song had begun, which is when
+ * that song is HEARD: by then half a second of it had been handed on (the player keeps
+ * that much ahead), turned by the last song's gain, and the gain jumped half a second into
+ * the song: by a median 1.8 dB on shuffle, by 3 dB or more at one change in four (Kodi
+ * audit, 2026-12-19). Kodi and the web player give each song its gain from its first sample.
  */
 @OptIn(UnstableApi::class)
 class LevelSink(sink: AudioSink) : ForwardingAudioSink(sink) {
+    /** What the samples handed on now are turned by. */
     @Volatile var factor: Float = 1f
+
+    private val lock = Any()
+    /** The gain of the song that follows by itself; null: nothing follows, or it has been taken. */
+    private var following: Float? = null
+    /** [following] was taken at a change of stream, and the service has not yet heard that the song began: what it was, and the gain before it. */
+    private var taken: Float? = null
+    private var before = 1f
+    /** Nothing was handed on since the way out was last emptied (or ever): the stream that starts now is the one the service set [factor] for. */
+    @Volatile private var fresh = true
+
+    /**
+     * The gain of the song that plays ([now]) and of the one that follows it by itself
+     * ([next]; null: none does). From the service, when a song begins, when the queue around
+     * it changes and when the setting does. While the sound handed on is already the next
+     * song's (the player says a song has begun when it is heard, half a second after its
+     * first samples went out), [next] is what is being handed on, and stays.
+     */
+    fun level(now: Float, next: Float?) = synchronized(lock) {
+        if (taken != null) {
+            before = now
+            if (next != null) { taken = next; factor = next }
+        } else {
+            factor = now
+            following = next
+        }
+    }
+
+    /** The player said another song has begun (it is heard now): what was taken ahead for it is simply its gain from here on. */
+    fun arrived() = synchronized(lock) { taken = null }
+
+    /**
+     * A new stream begins with the next buffer. After the last song's samples, it is the song
+     * that follows by itself: its gain from its first sample. Right after the way out was
+     * emptied (a song pressed, a seek, the first song) it is the stream the service has
+     * already set the gain for, and nothing is taken.
+     */
+    override fun handleDiscontinuity() {
+        synchronized(lock) {
+            val next = following
+            if (!fresh && next != null) {
+                before = factor
+                taken = next
+                following = null
+                factor = next
+            }
+        }
+        super.handleDiscontinuity()
+    }
+
+    /**
+     * The way out was emptied (a seek, another song chosen). A gain taken ahead for a song
+     * that was not heard yet is given back: what plays on from here is the song the player
+     * was still on, unless the service says otherwise ([level], [arrived]).
+     */
+    private fun emptied() = synchronized(lock) {
+        taken?.let { following = it; factor = before; taken = null }
+        fresh = true
+    }
 
     /** How the samples come: C.ENCODING_PCM_16BIT, C.ENCODING_PCM_FLOAT, or nothing this step turns. */
     private var encoding = Format.NO_VALUE
@@ -200,6 +270,7 @@ class LevelSink(sink: AudioSink) : ForwardingAudioSink(sink) {
     private val bandsNow = FloatArray(SoundBands.COUNT)
 
     override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
+        if (fresh) fresh = false
         val by = factor
         if (of !== buffer) {
             // A new buffer: turned into a copy, unless there is nothing to turn.
@@ -248,6 +319,7 @@ class LevelSink(sink: AudioSink) : ForwardingAudioSink(sink) {
     }
 
     override fun flush() {
+        emptied()
         turned = null
         of = null
         heard.clear()
@@ -257,6 +329,7 @@ class LevelSink(sink: AudioSink) : ForwardingAudioSink(sink) {
     }
 
     override fun reset() {
+        emptied()
         turned = null
         of = null
         room = null

@@ -210,6 +210,125 @@ class LevellingTest {
         assertEquals("not the turning from before the seek", listOf<Short>(750), shorts(handed.last()))
     }
 
+    // ---- where one song runs into the next (Kodi audit 2026-12-19, audio 1): the gain was set
+    // when the player said the next song had begun, which is when it is HEARD: half a second of
+    // it had gone out by then at the last song's gain. On shuffle a median 1.8 dB off for that
+    // half second, 3 dB or more at one change in four.
+
+    private fun one(step: LevelSink, sample: Int): Short {
+        handed.clear()
+        assertTrue(step.handleBuffer(buffer { it.putShort(sample.toShort()) }, 0, 1))
+        return shorts(handed.single()).single()
+    }
+
+    @Test fun theNextSongsGainStartsAtItsFirstSample() {
+        val step = sink(C.ENCODING_PCM_16BIT)
+        step.level(now = 0.5f, next = 2f)
+        step.handleDiscontinuity() // the first song begins
+        assertEquals("the first song is not taken for the one after it", 500.toShort(), one(step, 1000))
+        assertEquals(500.toShort(), one(step, 1000))
+        step.handleDiscontinuity() // its last sample is handed on: the next song's stream begins
+        assertEquals("the next song from its first sample", 2000.toShort(), one(step, 1000))
+        // Half a second later the player says the song has begun, and the service says the songs' gains again.
+        step.arrived()
+        step.level(now = 2f, next = 0.25f)
+        assertEquals(2000.toShort(), one(step, 1000))
+        step.handleDiscontinuity()
+        assertEquals("and so on down the queue", 250.toShort(), one(step, 1000))
+    }
+
+    @Test fun floatsToo() {
+        val step = sink(C.ENCODING_PCM_FLOAT)
+        step.level(now = 0.5f, next = 2f)
+        assertTrue(step.handleBuffer(buffer { it.putFloat(0.25f) }, 0, 1))
+        assertEquals(0.125f, floats(handed.last()).single(), 0f)
+        step.handleDiscontinuity()
+        assertTrue(step.handleBuffer(buffer { it.putFloat(0.25f) }, 0, 1))
+        assertEquals(0.5f, floats(handed.last()).single(), 0f)
+    }
+
+    @Test fun aSongPressedIsNotGivenTheGainOfTheOneAfterIt() {
+        // The service says the pressed song's gain; the player empties its way out and starts the song's stream.
+        val step = sink(C.ENCODING_PCM_16BIT)
+        step.level(now = 1f, next = 4f)
+        one(step, 100)
+        step.level(now = 0.5f, next = 2f) // pressed: its gain, and its follower's
+        step.flush()
+        step.handleDiscontinuity()
+        assertEquals(500.toShort(), one(step, 1000))
+        // The same when the player was quicker than the service's word.
+        step.flush()
+        step.level(now = 0.25f, next = 2f)
+        step.handleDiscontinuity()
+        assertEquals(250.toShort(), one(step, 1000))
+        step.handleDiscontinuity()
+        assertEquals("the one after it, when its turn comes", 2000.toShort(), one(step, 1000))
+    }
+
+    @Test fun aSeekThatDoesNotChangeTheSongDoesNotHoldBackTheNextOnesGain() {
+        val step = sink(C.ENCODING_PCM_16BIT)
+        step.level(now = 0.5f, next = 2f)
+        one(step, 1000)
+        step.flush() // a seek inside the song: no new stream begins
+        assertEquals(500.toShort(), one(step, 1000))
+        step.handleDiscontinuity()
+        assertEquals(2000.toShort(), one(step, 1000))
+    }
+
+    @Test fun aSeekBackBeforeTheNextSongWasHeardPlaysOnAtTheOldSongsGain() {
+        // The next song's first samples had gone out; the listener seeks back in the song still heard.
+        val step = sink(C.ENCODING_PCM_16BIT)
+        step.level(now = 0.5f, next = 2f)
+        one(step, 1000)
+        step.handleDiscontinuity()
+        assertEquals(2000.toShort(), one(step, 1000))
+        step.flush()
+        assertEquals("the song the player is still on", 500.toShort(), one(step, 1000))
+        step.handleDiscontinuity()
+        assertEquals("and its follower again when it comes", 2000.toShort(), one(step, 1000))
+    }
+
+    @Test fun theQueueChangingInThatHalfSecondKeepsTheNextSongsGain() {
+        val step = sink(C.ENCODING_PCM_16BIT)
+        step.level(now = 0.5f, next = 2f)
+        one(step, 1000)
+        step.handleDiscontinuity()
+        // The service looks again (a song added at the end): the player still names the old song as the one playing.
+        step.level(now = 0.5f, next = 2f)
+        assertEquals("what is handed on is the next song", 2000.toShort(), one(step, 1000))
+        step.level(now = 0.5f, next = 4f) // the levelling setting changed meanwhile
+        assertEquals(4000.toShort(), one(step, 1000))
+    }
+
+    @Test fun withNothingAfterItASongKeepsItsGain() {
+        val step = sink(C.ENCODING_PCM_16BIT)
+        step.level(now = 0.5f, next = null)
+        one(step, 1000)
+        step.handleDiscontinuity()
+        assertEquals(500.toShort(), one(step, 1000))
+    }
+
+    @Test fun theSongThatFollowsByItself() {
+        assertEquals(4, followingIndex(at = 3, next = 4, repeatOne = false))
+        assertEquals("at the queue's end with all repeated: the first again (the player's word)", 0, followingIndex(at = 9, next = 0, repeatOne = false))
+        assertEquals("nothing at the queue's end", null, followingIndex(at = 9, next = null, repeatOne = false))
+        assertEquals("the same song while one is repeated (the player names the one after it)", 3, followingIndex(at = 3, next = 4, repeatOne = true))
+    }
+
+    @Test fun theServiceGivesTheNextSongsGainAhead() {
+        val service = java.io.File("src/main/kotlin/tv/roxy/tv/music/MusicService.kt").readText()
+        val level = service.substring(service.indexOf("        fun level() {")).substringBefore("\n        }\n")
+        assertTrue("the song after this one, as the player will go to it",
+            "val after = followingIndex(at, player.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET }, player.repeatMode == Player.REPEAT_MODE_ONE)" in level)
+        assertTrue("both gains to the step", "gain?.level(factorAt(at), after?.takeIf { it in 0 until player.mediaItemCount }?.let(::factorAt))" in level)
+        assertTrue("each by its own neighbours in the queue (an album's songs by the album's figure)",
+            "fun factorAt(i: Int) = gainFactor(gainFor(levelOf(player.getMediaItemAt(i)), around(i - 1), around(i + 1), mode = app.prefs.musicLevelling.value))" in level)
+        assertTrue("a song that began is said to the step, then the gains", "override fun onMediaItemTransition(item: MediaItem?, reason: Int) { gain?.arrived(); level() }" in service)
+        assertTrue("override fun onTimelineChanged(timeline: Timeline, reason: Int) = level()" in service)
+        assertTrue("repeat-one changes which song follows", "override fun onRepeatModeChanged(repeatMode: Int) = level()" in service)
+        assertFalse("the gain is no longer set only when a song is heard", "gain?.factor = " in service)
+    }
+
     // ---- the setting and its switch
 
     @Test fun levellingIsNormalUntilChangedAndItsListSaysHowItStands() {

@@ -244,15 +244,20 @@ class MusicService : MediaLibraryService() {
 
         // The song that plays is turned by its own figure, or by its album's beside another song of that
         // album: looked at when a song starts, when the queue around it changes, and when the setting does.
+        // The song that follows it by itself is given its figure ahead: the step takes it at that song's
+        // first sample (LevelSink), half a second before the player says the song has begun.
         fun level() {
             val at = player.currentMediaItemIndex
             if (at !in 0 until player.mediaItemCount) return
             fun around(i: Int) = if (i in 0 until player.mediaItemCount) levelOf(player.getMediaItemAt(i)) else null
-            gain?.factor = gainFactor(gainFor(levelOf(player.getMediaItemAt(at)), around(at - 1), around(at + 1), mode = app.prefs.musicLevelling.value))
+            fun factorAt(i: Int) = gainFactor(gainFor(levelOf(player.getMediaItemAt(i)), around(i - 1), around(i + 1), mode = app.prefs.musicLevelling.value))
+            val after = followingIndex(at, player.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET }, player.repeatMode == Player.REPEAT_MODE_ONE)
+            gain?.level(factorAt(at), after?.takeIf { it in 0 until player.mediaItemCount }?.let(::factorAt))
         }
         player.addListener(object : Player.Listener {
-            override fun onMediaItemTransition(item: MediaItem?, reason: Int) = level()
+            override fun onMediaItemTransition(item: MediaItem?, reason: Int) { gain?.arrived(); level() }
             override fun onTimelineChanged(timeline: Timeline, reason: Int) = level()
+            override fun onRepeatModeChanged(repeatMode: Int) = level()
         })
         levelling = app.scope.launch { app.prefs.musicLevelling.collect { level() } }
         // Beside the controls, one on each side so Play stands in the middle (as the owner asked, after YouTube Music's):
