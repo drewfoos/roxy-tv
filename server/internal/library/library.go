@@ -1817,6 +1817,9 @@ func partIndex(s string) int {
 	return 0
 }
 
+// rePartOnly is a name's part that is only a part's word and number ("pt2", "Part 2").
+var rePartOnly = regexp.MustCompile(`(?i)^(?:cd|dvd|part|pt|dis[ck])[ _.-]*(?:\d{1,2}|[a-d])$`)
+
 // reEpisodePart is a part of an episode's file at the end of its name, after its number:
 // "s01e01 - pt2" (Plex), "S02E03 Part 2", "S02E04-part-2" (Jellyfin), "- cd2", "Part B".
 var reEpisodePart = regexp.MustCompile(`(?i)[ _.-]+(?:cd|dvd|part|pt|dis[ck])[ _.-]*(\d{1,2}|[a-d])$`)
@@ -2014,7 +2017,9 @@ func episodeTitle(fileName string, p ParsedName) string {
 			last = strings.TrimSpace(last[:i])
 		}
 		absRange := p.Episode == nil && p.EpisodeEnd != nil && reRangeOnly.MatchString(last) // "Show - 01-02"
-		if last != "" && !reSxxExx.MatchString(last) && !reNumberOnly.MatchString(last) && !absRange {
+		// A version's word ("S01E01 - Extended", "- 720p") or a part ("- pt2") is no title.
+		version := p.Episode != nil && (reVersionWord.MatchString(last) || rePartOnly.MatchString(last))
+		if last != "" && !reSxxExx.MatchString(last) && !reNumberOnly.MatchString(last) && !absRange && !version {
 			return last
 		}
 	}

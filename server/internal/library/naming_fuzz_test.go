@@ -13,7 +13,7 @@ func FuzzParseNames(f *testing.F) {
 		"Show - S01E01a - Help Wanted.mkv", "Show.1x03b.mkv", "foo.S02E01S02E03.mkv", "Show.S01E05-2019.mkv", "The.Daily.Show.04.05.2024.Guest.mkv", "foo.Part.XIV.mkv",
 		"[Grp] Show B (BD 1080p)", "Show (US) (Dual-Audio) (BD Remux)", "[Grp] Show - 01-02 [1080p].mkv", "[Grp] Show - 01 - 02 (BD).mkv",
 		"[Grp] Show - OVA2 [1080p].mkv", "[Grp] Show - 12.5 [1080p].mkv", "[Grp] Show - NCED 2 [1080p].mkv", "Blade Runner (1982) {edition-Final Cut}.mkv",
-		"Grey's Anatomy (2005) - s01e01 - pt2.avi", "Letters Film (2011) - part b.mkv"} {
+		"Grey's Anatomy (2005) - s01e01 - pt2.avi", "Letters Film (2011) - part b.mkv", "Series Name S01E01 - Extended.mkv"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, name string) {
@@ -51,6 +51,7 @@ func FuzzParseNames(f *testing.F) {
 		looseSpecial(name)
 		looseExtra(name)
 		withoutEdition(name)
+		episodeVersion(name)
 		if partIndex(name) < 0 {
 			t.Fatalf("%q: a part below 0", name)
 		}

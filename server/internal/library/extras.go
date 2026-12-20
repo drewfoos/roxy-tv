@@ -250,6 +250,11 @@ func (l *Library) extraUpToDate(ctx context.Context, path string) bool {
 // else "".
 func versionLabel(path string, streams []model.MediaStream) string {
 	stem := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	// A version of an episode as Jellyfin names them, "S01E01 - 720p", "- Extended": its
+	// folder is a season's, so its label was its height ("1080p" for the Extended one too).
+	if v, ok := episodeVersion(stem); ok {
+		return v
+	}
 	folder := filepath.Base(filepath.Dir(path))
 	if len(stem) > len(folder) && strings.EqualFold(stem[:len(folder)], folder) {
 		rest := stem[len(folder):]
@@ -274,6 +279,29 @@ func versionLabel(path string, streams []model.MediaStream) string {
 		}
 	}
 	return resolutionClass(w, h)
+}
+
+// reVersionWord is what names a version after an episode's number rather than a title: a
+// picture size, an edition, a cut.
+var reVersionWord = regexp.MustCompile(`(?i)^(?:\d{3,4}[pi]|[248]k|uhd|hdr(?:10)?|extended(?:[ ._-](?:cut|edition|version))?|uncut|unrated|uncensored|director'?s[ ._-]cut|theatrical(?:[ ._-](?:cut|version))?|remastered|special[ ._-]edition|final[ ._-]cut|3d)$`)
+
+// episodeVersion is the version an episode file's name (stem) gives after its number,
+// "Series Name S01E01 - Extended": ok false when what follows is no version's word (a
+// title) or nothing.
+func episodeVersion(stem string) (string, bool) {
+	s := strings.TrimSpace(stripBrackets(stem))
+	t, ok := findSxxExx(s)
+	if !ok {
+		return "", false
+	}
+	rest := strings.TrimSpace(s[t.end:])
+	if !strings.HasPrefix(rest, "- ") {
+		return "", false
+	}
+	if v := strings.TrimSpace(rest[2:]); reVersionWord.MatchString(v) {
+		return v, true
+	}
+	return "", false
 }
 
 // reEdition is the edition a file name gives in Plex's form, "{edition-Director's Cut}"
