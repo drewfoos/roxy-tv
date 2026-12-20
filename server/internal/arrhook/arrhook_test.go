@@ -202,21 +202,31 @@ func TestTitleDeleteNotice(t *testing.T) {
 	}
 }
 
-// Sonarr and Radarr send "deleted with its files" before they delete anything, and say
-// nothing more when the delete then fails (the audit's rig: the folders made read-only,
-// Sonarr logged "Access to the path ... is denied" and the episode stayed on disk). Every
-// file under the folder was dropped at the notice: a file still on the disk was out of the
-// library until the next full scan, up to 12 hours. Now each goes once it is gone; a file
-// the arr did not delete stays; and nothing goes while the library folder is not itself.
-func TestTitleDeleteWhoseFilesStayed(t *testing.T) {
+// deleteWorld is a show of two episodes on the disk and in the library, a service whose
+// looks after a delete notice come at looks, and what the rule reads of the library
+// folder (drive) as a stand-in.
+type deleteWorld struct {
+	s        *Service
+	st       *store.Store
+	lib      *model.Library
+	folder   string
+	drive    *atomic.Value
+	ep       func(n int) string
+	recorded func() []string
+	notice   func() string
+	waitFor  func(what string, ok func() bool)
+}
+
+func newDeleteWorld(t *testing.T, looks ...time.Duration) *deleteWorld {
+	t.Helper()
 	ctx, stop := context.WithCancel(context.Background())
-	looks, identity := titleDeleteLooks, rootIdentity
-	titleDeleteLooks = []time.Duration{20 * time.Millisecond, 60 * time.Millisecond, 150 * time.Millisecond}
+	was, identity := titleDeleteLooks, rootIdentity
+	titleDeleteLooks = looks
 	// What the library folder is, as the stand-in says (read by the looks while they run).
-	var drive atomic.Value
+	drive := &atomic.Value{}
 	drive.Store("the drive")
 	rootIdentity = func(string) (string, error) { return drive.Load().(string), nil }
-	t.Cleanup(func() { stop(); safe.WaitForWork(5 * time.Second); titleDeleteLooks, rootIdentity = looks, identity })
+	t.Cleanup(func() { stop(); safe.WaitForWork(5 * time.Second); titleDeleteLooks, rootIdentity = was, identity })
 
 	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
@@ -232,7 +242,8 @@ func TestTitleDeleteWhoseFilesStayed(t *testing.T) {
 	if err := os.MkdirAll(season, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	ep := func(n int) string { return filepath.Join(season, fmt.Sprintf("Show - S01E%02d.mkv", n)) }
+	w := &deleteWorld{st: st, lib: lib, folder: folder, drive: drive}
+	w.ep = func(n int) string { return filepath.Join(season, fmt.Sprintf("Show - S01E%02d.mkv", n)) }
 	sid := "series"
 	for i, it := range []*model.Item{
 		{ID: sid, GUID: "g-series", LibraryID: lib.ID, Type: model.TypeSeries, Title: "Show"},
@@ -245,73 +256,104 @@ func TestTitleDeleteWhoseFilesStayed(t *testing.T) {
 		if i == 0 {
 			continue
 		}
-		if err := os.WriteFile(ep(i), []byte("video"), 0o644); err != nil {
+		if err := os.WriteFile(w.ep(i), []byte("video"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		id := fmt.Sprint(i)
 		if err := st.ReplaceSource(ctx, &model.MediaSource{ID: "src" + id, ItemID: it.ID, IsPrimary: true,
-			Parts: []model.MediaPart{{ID: "part" + id, Path: ep(i)}}}, "{}"); err != nil {
+			Parts: []model.MediaPart{{ID: "part" + id, Path: w.ep(i)}}}, "{}"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	s := New(st, library.New(st, nil, nil)).Under(ctx)
-	recorded := func() []string {
-		paths, err := st.PartPathsUnder(ctx, folder)
+	w.s = New(st, library.New(st, nil, nil)).Under(ctx)
+	w.recorded = func() []string {
+		paths, err := st.PartPathsUnder(context.Background(), folder)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return paths
 	}
-	notice := func() string {
+	w.notice = func() string {
 		body := fmt.Sprintf(`{"eventType":"SeriesDelete","series":{"title":"Show","path":%q},"deletedFiles":true}`, folder)
-		ev, err := s.Handle(ctx, "sonarr", []byte(body))
+		ev, err := w.s.Handle(context.Background(), "sonarr", []byte(body))
 		if err != nil {
 			t.Fatal(err)
 		}
 		return ev.Result
 	}
-	waitFor := func(what string, ok func() bool) {
+	w.waitFor = func(what string, ok func() bool) {
 		t.Helper()
 		for end := time.Now().Add(3 * time.Second); !ok(); time.Sleep(5 * time.Millisecond) {
 			if time.Now().After(end) {
-				t.Fatalf("%s: never (recorded %v)", what, recorded())
+				t.Fatalf("%s: never (recorded %v)", what, w.recorded())
 			}
 		}
 	}
+	return w
+}
+
+// Sonarr and Radarr send "deleted with its files" before they delete anything, and say
+// nothing more when the delete then fails (the audit's rig: the folders made read-only,
+// Sonarr logged "Access to the path ... is denied" and the episode stayed on disk). Every
+// file under the folder was dropped at the notice: a file still on the disk was out of the
+// library until the next full scan, up to 12 hours. Now each goes once it is gone; a file
+// the arr did not delete stays; and nothing goes while the library folder is not itself.
+func TestTitleDeleteWhoseFilesStayed(t *testing.T) {
+	ctx := context.Background()
+	w := newDeleteWorld(t, 20*time.Millisecond, 60*time.Millisecond, 150*time.Millisecond)
 
 	// The notice comes while both files are on the disk: nothing goes yet.
-	if got := notice(); got != "removed 0 file(s); 2 still on disk, each removed once it is gone" || len(recorded()) != 2 {
-		t.Fatalf("notice before the delete: %q, recorded %v; want both kept until they are gone", got, recorded())
+	if got := w.notice(); got != "removed 0 file(s); 2 still on disk, each removed once it is gone" || len(w.recorded()) != 2 {
+		t.Fatalf("notice before the delete: %q, recorded %v; want both kept until they are gone", got, w.recorded())
 	}
 	// The arr deletes one; the other it cannot.
-	if err := os.Remove(ep(1)); err != nil {
+	if err := os.Remove(w.ep(1)); err != nil {
 		t.Fatal(err)
 	}
-	waitFor("the deleted file dropped", func() bool { return len(recorded()) == 1 })
-	waitFor("the looks over", func() bool { _, busy := s.looking.Load(folder); return !busy })
-	if got := recorded(); len(got) != 1 || got[0] != ep(2) {
+	w.waitFor("the deleted file dropped", func() bool { return len(w.recorded()) == 1 })
+	w.waitFor("the looks over", func() bool { _, busy := w.s.looking.Load(w.folder); return !busy })
+	if got := w.recorded(); len(got) != 1 || got[0] != w.ep(2) {
 		t.Fatalf("after the looks: %v, want the file still on disk kept", got)
 	}
-	if it, err := st.GetItem(ctx, "e2"); err != nil || it == nil {
+	if it, err := w.st.GetItem(ctx, "e2"); err != nil || it == nil {
 		t.Fatalf("the episode still on disk lost its item: %v %v", it, err)
 	}
 
 	// The library folder is another directory than the one scanned (the drive away,
 	// Docker's stand-in in its place): a file not found there is not gone.
-	if err := st.SetLibraryRootIdentity(ctx, lib.ID, "the drive"); err != nil {
+	if err := w.st.SetLibraryRootIdentity(ctx, w.lib.ID, "the drive"); err != nil {
 		t.Fatal(err)
 	}
-	drive.Store("a stand-in")
-	if err := os.Remove(ep(2)); err != nil {
+	w.drive.Store("a stand-in")
+	if err := os.Remove(w.ep(2)); err != nil {
 		t.Fatal(err)
 	}
-	if got := notice(); got != "removed 0 file(s); 1 still on disk, each removed once it is gone" || len(recorded()) != 1 {
-		t.Fatalf("library folder not itself: %q, recorded %v; want nothing removed", got, recorded())
+	if got := w.notice(); got != "removed 0 file(s); 1 still on disk, each removed once it is gone" || len(w.recorded()) != 1 {
+		t.Fatalf("library folder not itself: %q, recorded %v; want nothing removed", got, w.recorded())
 	}
 	// The drive back: the file really is gone, and goes.
-	drive.Store("the drive")
-	waitFor("the gone file dropped once the drive is back", func() bool { return len(recorded()) == 0 })
-	if got := notice(); got != "ignored: unknown folder" {
+	w.drive.Store("the drive")
+	w.waitFor("the gone file dropped once the drive is back", func() bool { return len(w.recorded()) == 0 })
+	if got := w.notice(); got != "ignored: unknown folder" {
 		t.Fatalf("a notice for a folder with nothing recorded: %q", got)
 	}
+}
+
+// A second notice for a folder whose looks are under way (the title added and deleted
+// again) starts them over: their next look may be half an hour off.
+func TestASecondDeleteNoticeLooksAgainSoon(t *testing.T) {
+	w := newDeleteWorld(t, 20*time.Millisecond, time.Hour)
+	if got := w.notice(); !strings.Contains(got, "2 still on disk") {
+		t.Fatalf("first notice: %q", got)
+	}
+	time.Sleep(100 * time.Millisecond) // the first look is over; the next is an hour off
+	if got := w.notice(); !strings.Contains(got, "2 still on disk") {
+		t.Fatalf("second notice: %q", got)
+	}
+	for _, n := range []int{1, 2} {
+		if err := os.Remove(w.ep(n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.waitFor("the files dropped by the looks begun again", func() bool { return len(w.recorded()) == 0 })
 }

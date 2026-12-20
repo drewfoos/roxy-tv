@@ -321,21 +321,39 @@ func (s *Service) Handle(ctx context.Context, source string, body []byte) (store
 var titleDeleteLooks = []time.Duration{5 * time.Second, 30 * time.Second, 2 * time.Minute, 10 * time.Minute, 30 * time.Minute}
 
 // lookAgain drops the files under a deleted title's folder as they go from the disk, at
-// titleDeleteLooks after now, until none is left. One at a time per folder.
+// titleDeleteLooks after now, until none is left. One at a time per folder: a notice for
+// a folder already looked at starts its looks over (its next look may be half an hour off).
 func (s *Service) lookAgain(folder string) {
-	if _, busy := s.looking.LoadOrStore(folder, true); busy {
+	again := make(chan struct{}, 1)
+	if was, busy := s.looking.LoadOrStore(folder, again); busy {
+		select {
+		case was.(chan struct{}) <- struct{}{}:
+		default: // told already
+		}
 		return
 	}
+	looks := titleDeleteLooks
 	safe.Work("webhook: a deleted title's files", func() {
-		defer s.looking.Delete(folder)
+		defer func() {
+			s.looking.CompareAndDelete(folder, again)
+			select {
+			case <-again: // a notice came as these looks ended: they begin again
+				s.lookAgain(folder)
+			default:
+			}
+		}()
 		start := time.Now()
 		left := 0
-		for _, at := range titleDeleteLooks {
-			t := time.NewTimer(at - time.Since(start))
+		for i := 0; i < len(looks); i++ {
+			t := time.NewTimer(looks[i] - time.Since(start))
 			select {
 			case <-s.base.Done():
 				t.Stop()
 				return
+			case <-again:
+				t.Stop()
+				start, i = time.Now(), -1
+				continue
 			case <-t.C:
 			}
 			err := safe.DoErr("webhook: a deleted title's files", folder, func() error {
