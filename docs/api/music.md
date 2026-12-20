@@ -5,6 +5,9 @@ JSON, camelCase, ISO-8601 times, milliseconds for durations). Every route here n
 signed-in user; plays, favourites and playlists belong to the profile named by
 `X-Roxy-Profile`.
 
+Songs the library does **not** have (suggestions from a music source the owner set up,
+and the getting of one) are [music-discover.md](music-discover.md).
+
 ## How music is read
 
 - **Folders.** An admin adds music folders (Library settings, or `ROXY_MUSIC_ROOTS`,

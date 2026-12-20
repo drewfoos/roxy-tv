@@ -12,7 +12,7 @@ the Sonarr / Radarr webhooks all use this API.
 | Method | Path | Body / result |
 |---|---|---|
 | POST | `/v1/auth/login` | `{username, password, client, device, deviceId, version}` -> `{token, user: {id, name, isAdmin}, deviceId}` |
-| GET | `/v1/auth/me` | `{id, name, isAdmin}` or `{apiKey: true, isAdmin: true}`. When the server knows more than one address of its own (`ROXY_ADVERTISE_URL`, plus `ROXY_OTHER_URLS` or the list saved under *Server addresses* below), also `addresses` (every URL this server answers at) and `serverId`: the app uses whichever address answers with that id. `comments: true` when the server shows episode comments ([comments.md](comments.md)): clients have the section only then |
+| GET | `/v1/auth/me` | `{id, name, isAdmin}` or `{apiKey: true, isAdmin: true}`. When the server knows more than one address of its own (`ROXY_ADVERTISE_URL`, plus `ROXY_OTHER_URLS` or the list saved under *Server addresses* below), also `addresses` (every URL this server answers at) and `serverId`: the app uses whichever address answers with that id. `comments: true` when the server shows episode comments ([comments.md](comments.md)): clients have the section only then. `musicDiscover: true` when a music source is set up and has answered ([music-discover.md](music-discover.md)): clients show music Discover only then |
 | POST | `/v1/auth/logout` | revokes the calling device token, clears the media cookie, 204 |
 | POST | `/v1/auth/cookie` | sets the media cookie `roxy_media` (HttpOnly, SameSite=Strict, Path=/v1, a year), 204; for Roxy Web, whose `<img>` and `<audio>` cannot send a header. Needs a device token: an API key, a media token or the cookie itself gets 403 / 401 |
 
@@ -775,6 +775,14 @@ The arr connection settings, saved on the server (settings key `arr`, migration 
 - `POST /v1/settings/arr/test` `{kind, url, apiKey}` → `{version, appName, rootFolders,
   qualityProfiles, tags}` so the app can offer dropdowns.
 - `DELETE /v1/discover/requests/{id}` → 204; the requester or an admin only.
+
+### Music source settings (admin)
+
+`GET` / `PUT /v1/settings/music-source` and `POST /v1/settings/music-source/test`: the
+address and key of the music source behind music Discover (settings key `music-source`;
+`ROXY_MUSIC_SOURCE_URL` / `ROXY_MUSIC_SOURCE_KEY` are used while nothing is saved). The
+key is masked, and the masked key stands for the saved one for the saved address only.
+See [music-discover.md](music-discover.md), "The source's settings".
 
 ## Webhooks (Sonarr / Radarr → Roxy)
 

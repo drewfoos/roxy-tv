@@ -305,6 +305,36 @@ descriptions), and, when `ROXY_LYRICS_ONLINE` is turned on, lrclib.net for lyric
 song's name, artist, album and length, for songs that have no lyrics of their own). The
 lyrics look-up is off unless it is turned on.
 
+**A music source** (music Discover, `docs/api/music-source.md`) is a service the owner
+sets up themselves, on their own network, and nothing is asked of one until an address
+and a key are entered. It is told the songs it is asked about: the title, artists, album
+and length of songs the profiles play (to suggest songs like them), the songs of an
+imported listening history that the library lacks, what is searched for on the Discover
+pages, and the name of the profile that asks for a song. Where the source itself gets
+its answers from is the source's own business, and the owner's: Roxy talks to that one
+address and nowhere else for it. The apps never load anything from a source or from
+wherever a source has its pictures: every picture is fetched by the server, decoded,
+and served as the server's own copy.
+
+What holds a source to its place:
+
+- the key goes out in a header to the saved address only, never in an address, an error
+  or a log line; no redirect is followed (the key would follow it); the saved key is
+  used again only for the address it was saved for, in a save and in a test alike;
+- every answer is read to a size (2 MB; a picture 8 MB), its lists to 200 items, its
+  strings to 300 bytes without control characters; the names a source gives its things
+  (refs, picture keys, fetch ids) are a few plain characters or the item is dropped, so
+  nothing a source says is ever a path, an address or a piece of a page;
+- a picture is asked for only when the source itself named its key on a card the server
+  sent, once; its header is read before anything is decoded (4096 pixels a side at
+  most), and what is kept is a JPEG encoded here, not the bytes that came; nothing is
+  kept with under 5 GB free;
+- a song a source fetched is found by the server's own scan of its music folders, by the
+  song's tags: no path a source names is opened, and the file passes the same checks as
+  any other (a file that begins as a program is never added);
+- nothing ever asks a source to delete a song that arrived;
+- what a source said when it failed goes to the server's log, not into an answer.
+
 ## Conversions
 
 A conversion (a transcode, a remux, a song converted for a phone) is an ffmpeg run, the
@@ -347,7 +377,12 @@ limits that keep one file or one caller from taking the server down:
   and the log of listens keeps a profile's newest 100,000;
 - a history brought in from elsewhere is sent at most 5000 entries a request (8 MB),
   a title kept up to 300 bytes and an artist up to 200, and a profile keeps at most
-  500,000 entries of it.
+  500,000 entries of it;
+- music Discover: a profile has at most 3 songs being fetched at once and may ask for 50
+  within a day (one taken off its list still counts: asking and taking back is no way
+  round it); the same song asked for twice is one fetch; a profile hides at most 5000
+  suggestions; the source is asked how its fetches stand only while one is under way,
+  and a fetch the source says nothing of for six hours fails.
 
 - a file that could not be read as a song, converted, or drawn as a waveform is not
   tried again at every pass and every request (each try is an ffmpeg run): it is left

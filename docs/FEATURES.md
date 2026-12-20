@@ -103,6 +103,14 @@ The full feature list, server and apps. The short version is in the [README](../
 - A listening history brought in from a Google Takeout of YouTube Music (matched by title
   and a credited artist, never by title alone; taken back whole on request), and a yearly
   Wrapped (`GET /v1/music/wrapped`).
+- Music Discover (`docs/api/music-discover.md`), when the owner sets up a music source
+  (`docs/api/music-source.md`: an address and a key, as for the arr apps; Roxy itself
+  knows no catalogue and fetches nothing): rows of songs the library lacks, per profile
+  (from an imported history, like the songs it plays, new from its artists, artists like
+  them), a search, an artist's and an album's page, "not interested", and the getting of
+  one song at a time, which lands in a music folder and becomes the library's own song.
+  Everything shown is checked against the library first; pictures are the server's own
+  copies.
 
 ### Requests (Discover)
 
