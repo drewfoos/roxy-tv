@@ -100,7 +100,7 @@ func discoverWorld(t *testing.T) (*musicWorld, *sourcetest.Source) {
 	id := w.songIDs()
 	for i := 0; i < 3; i++ {
 		at := time.Now().Add(-time.Duration(i+1) * time.Hour)
-		if rec := w.do("POST", "/v1/music/tracks/"+id["Apple"]+"/played", w.aliceTok, map[string]any{"at": at.Unix()}); rec.Code >= 300 {
+		if rec := w.do("POST", "/v1/music/tracks/"+id["Apple"]+"/played", w.aliceTok, map[string]any{"at": at.UnixMilli()}); rec.Code >= 300 {
 			t.Fatalf("a play: %d %s", rec.Code, rec.Body.String())
 		}
 	}

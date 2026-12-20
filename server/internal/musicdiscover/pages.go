@@ -73,8 +73,10 @@ func (s *Service) Search(ctx context.Context, scope, query string) (*FoundPage, 
 		artists = append(artists, artistCard(x))
 	}
 	out := &FoundPage{Songs: []Card{}, Albums: []Card{}, Artists: []Card{}, CanGet: s.canGet()}
+	// (A song the library has is left out also when the profile got it: it is among the
+	// library's own results. A page that was open while it arrived has its get's word.)
 	for _, c := range v.onPage(songs) {
-		if !c.InLibrary || c.Get != nil {
+		if !c.InLibrary {
 			out.Songs = append(out.Songs, c)
 		}
 	}

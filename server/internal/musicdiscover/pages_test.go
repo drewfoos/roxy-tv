@@ -155,6 +155,14 @@ func TestSearchAtTheSource(t *testing.T) {
 	if found, _ := w.d.Search(w.ctx, w.scope, "joost"); len(found.Songs) != 1 || found.Songs[0].Get == nil || found.Songs[0].Get.State != "queued" {
 		t.Errorf("found, once asked for: %+v", found.Songs)
 	}
+	// Once it arrived it is the library's, and no longer among what the library lacks.
+	w.d.TrackOnce(w.ctx)
+	w.arriving("Friesenjung", "Joost")
+	w.src.Set(w.src.FetchOf("s-friesenjung"), func(f *musicsource.Fetch) { f.State = musicsource.FetchDone })
+	w.d.TrackOnce(w.ctx)
+	if found, _ := w.d.Search(w.ctx, w.scope, "joost"); len(found.Songs) != 0 {
+		t.Errorf("found, once it arrived: %+v", found.Songs)
+	}
 	if empty, err := w.d.Search(w.ctx, w.scope, " \n "); err != nil || len(empty.Songs)+len(empty.Albums)+len(empty.Artists) != 0 || len(w.src.Calls("/v1/search")) != 1 {
 		t.Errorf("a search for nothing: %+v, %v", empty, err)
 	}
