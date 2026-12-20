@@ -158,6 +158,115 @@ class LibmpvPatchTest {
         assertTrue("each frame is laid out from its own size", patch.contains("+    p->packer->w = p->packer->h = 0;"))
     }
 
+    // libass/0001 and mpv/0008: libass lays every event of a frame out again each time it is
+    // asked, also when nothing of it can have changed, and mpv asked it for every picture,
+    // on the thread that shows the picture (with frames blended to the display's rate: at
+    // every refresh). A sign of 5,234 still pieces took the TV's processor 125 ms a frame:
+    // 46 holds of 7 or 8 refreshes in 40 s of My Dress-Up Darling S01E02, none with the
+    // patches. libass now says for which times the frame it rendered holds (every event's
+    // start and end, and every value it read off the time, narrows them), and mpv hands that
+    // frame out again inside them. Checked by tools/libmpv-check/run.sh subtime; the range
+    // itself against every frame of ten of the library's heaviest tracks (270,000 frames,
+    // none differed).
+    @Test fun aFrameOfSubtitlesThatStandsIsRenderedOnce() {
+        assertEquals("libmpv.so's libass says how long a frame holds", abis,
+            abis.filter { bytes("jni/$it/libmpv.so").has("ass_frame_static_range") })
+        assertEquals("libmpv.so keeps a frame that stands", abis,
+            abis.filter { bytes("jni/$it/libmpv.so").has("the others stood as the one before them") })
+        assertEquals("libmpv.so with the switch", abis, abis.filter { bytes("jni/$it/libmpv.so").has("sub-ass-hold-frames") })
+        val libass = File("../tools/libmpv-patches/libass/0001-frame-static-range.patch").readText()
+        // Every place libass reads the frame's time: a new one would have to narrow the range too.
+        for (site in listOf("ass_frame_ramp(render_priv, state->event, t,\n+                               (long long) t1 + 1, t2);",
+            "ass_frame_ramp(render_priv, state->event, t, t1, t2);", "ass_frame_ramp(state->renderer, state->event, tm_current,",
+            "// (the frame's static range) as interpolate_alpha() goes")) {
+            assertTrue("libass narrows the range at: $site", libass.contains(site))
+        }
+        assertTrue("a banner moves with the time",
+            libass.contains("+        ass_frame_moves(render_priv);\n         state->evt_type |= EVENT_HSCROLL;"))
+        assertTrue("so does a scroll up or down", libass.contains("+        ass_frame_moves(render_priv);\n         if (v[0] < v[1]) {"))
+        val mpv = File(player, "MpvPlayer.kt").readText()
+        assertTrue("the bench switch back to a render for every frame",
+            mpv.contains("sysprop(\"debug.roxy.subhold\")?.let { opt(\"sub-ass-hold-frames\", it) }"))
+    }
+
+    // mpv/0009: a frame of styled subtitles can take longer than a picture is on show (the
+    // TV: half a second for the first frame of that sign and for each frame it moved in,
+    // more for karaoke), and it was rendered by the thread that shows the picture, under a
+    // lock the player's core takes for every picture: the picture stood and the sound ran
+    // dry. A thread of the decoder's own now renders the frames, ahead where it can (the
+    // next picture's, and the next change of the lines up to five seconds before it is
+    // due); a picture that is playing waits 6 ms for a frame that is not ready and then
+    // shows the newest one from before its time while none of its lines has ended, or none;
+    // a picture that stands (paused, a screenshot) waits as before. Checked by
+    // tools/libmpv-check/run.sh subtime, where every picture also has to be the same as
+    // the old way.
+    @Test fun thePictureDoesNotWaitForItsSubtitles() {
+        assertEquals("libmpv.so renders subtitle frames apart", abis,
+            abis.filter { bytes("jni/$it/libmpv.so").has("Subtitle frames are rendered apart from the picture.") })
+        assertEquals("libmpv.so with the switch", abis, abis.filter { bytes("jni/$it/libmpv.so").has("sub-render-ahead") })
+        val patch = File("../tools/libmpv-patches/mpv/0009-sub-frames-rendered-apart-from-the-picture.patch").readText()
+        assertTrue("only a picture that is playing does not wait", patch.contains("+        if (!frame->still)\n+            osd_flags |= OSD_DRAW_SUB_LATE;"))
+        assertTrue("how long it waits", patch.contains("+#define LATE_WAIT_NS MP_TIME_MS_TO_NS(6)"))
+        assertTrue("late subtitles never show a line that is over", patch.contains("+                o->time <= time && time < o->range.first_end &&"))
+        assertTrue("the core reads its packets when the lock is free", patch.contains("+        if (mp_mutex_trylock(&sub->lock)) {"))
+        val mpv = File(player, "MpvPlayer.kt").readText()
+        assertTrue("the bench switch back to the picture's thread",
+            mpv.contains("sysprop(\"debug.roxy.subahead\")?.let { opt(\"sub-render-ahead\", it) }"))
+    }
+
+    // mpv/0010: a VO draws libass's images one by one at every refresh. A sign traced as
+    // 1,515 drawings (You and I Are Polar Opposites S01E02, 9:47) was 40 million pixels of
+    // them, in an 8192 x 8192 atlas uploaded and blended by the thread that shows the
+    // picture: the TV drew ten pictures a second while it was up, and the app grew by 130 MB.
+    // A frame whose images are together more than 2.5 times the picture's size (ten times
+    // for one that moves) is drawn into one picture by the subtitles' own thread, summed
+    // with 16 bits a channel so that faint layers are kept as the GPU keeps them, and the VO
+    // draws that. Checked by tools/libmpv-check/run.sh subflat (also that it looks the same).
+    @Test fun aFrameOfSubtitlesManyTimesThePicturesSizeIsDrawnIntoOnePicture() {
+        assertEquals("libmpv.so draws such frames into one picture", abis,
+            abis.filter { bytes("jni/$it/libmpv.so").has("such frames are drawn into one picture") })
+        assertEquals("libmpv.so with the switch", abis, abis.filter { bytes("jni/$it/libmpv.so").has("sub-ass-flatten") })
+        val patch = File("../tools/libmpv-patches/mpv/0010-sub-ass-large-frames-drawn-into-one-picture.patch").readText()
+        assertTrue("from 2.5 times the picture's size", patch.contains("+        .sub_ass_flatten = 2.5,"))
+        assertTrue("a frame that moves from four times that", patch.contains("+#define FLATTEN_MOVING 4"))
+        assertTrue("summed with 16 bits a channel", patch.contains("+        dst[3] = div65535(65535u * aa + dst[3] * rest + 32767);"))
+        assertTrue("the colours go by the video's matrix as the images' own do",
+            patch.contains("+    if (priv->recolor)\n+        mangle_colors(sd, parts);"))
+        val mpv = File(player, "MpvPlayer.kt").readText()
+        assertTrue("the bench switch back to the images one by one",
+            mpv.contains("sysprop(\"debug.roxy.subflat\")?.let { opt(\"sub-ass-flatten\", it) }"))
+    }
+
+    // mpv/0011: the GPU's texture for subtitles only grew, so after one large frame it stayed
+    // that large for as long as the player lived: 64 MB through every later episode of a
+    // sitting (Kodi audit 2026-12-19, stability 3). One over 1 MiB is let go at a seek and
+    // at a new file. Checked by tools/libmpv-check/run.sh subflat.
+    @Test fun theGpusSubtitleTextureIsLetGoAtANewFile() {
+        assertEquals("libmpv.so frees it", abis, abis.filter { bytes("jni/$it/libmpv.so").has("freed at a reset.") })
+        val patch = File("../tools/libmpv-patches/mpv/0011-osd-texture-freed-at-a-reset.patch").readText()
+        assertTrue("at the VO's reset", patch.contains("+    if (p->osd)\n+        mpgl_osd_reset(p->osd);"))
+        assertTrue("only a large one", patch.contains("+        if (bytes <= (1 << 20))\n+            continue;"))
+    }
+
+    // libass/0002: on a 32-bit processor (the TV's) a 64-bit division is a call into the
+    // compiler's library. libass made one for every lookup in its caches (the bucket: the
+    // remainder of a 64-bit hash) and the C library's strtoll() several for every number of
+    // a tag: a fifth of the time a frame of a sign of 5,000 pieces took there. The bucket
+    // is now worked out from the hash's four 16-bit digits (the same bucket for every hash:
+    // the count of buckets is 2^16 - 1) and tags' numbers are read by a reader of libass's
+    // own. Nothing of it can be looked for in the library: what it does is checked by
+    // tools/libmpv-check/run.sh subhash (32-bit ARM code that asks for no such division, a
+    // cache that behaves the same entry for entry, numbers read as before), and the lines
+    // are held here.
+    @Test fun libassMakesNo64BitDivisionForEveryEvent() {
+        val patch = File("../tools/libmpv-patches/libass/0002-no-64-bit-division-for-every-event.patch").readText()
+        assertTrue("the bucket from the hash's 16-bit digits", patch.contains("+    return digits % CACHE_BUCKETS;"))
+        assertTrue("which holds only for 2^16 - 1 buckets", patch.contains("+#if CACHE_BUCKETS != 0xFFFF\n+#error"))
+        assertTrue("every lookup uses it", patch.contains("+    unsigned bucket = bucket_of(desc->hash_func(key, ASS_HASH_INIT));"))
+        assertTrue("numbers are read without strtoll()", patch.contains("-    long long temp_res = strtoll(*p, p, base);"))
+        assertTrue("and stay inside 32 bits", patch.contains("+        *res = value > INT32_MAX ? INT32_MAX : (int32_t) value;"))
+    }
+
     // The surface is the page's: mpv must have let go of it before it is destroyed, also
     // when the player goes first (its teardown runs on another thread).
     @Test fun theSubtitleSurfaceIsLetGoBeforeItIsDestroyed() {
@@ -184,6 +293,9 @@ class LibmpvPatchTest {
         assertEquals(setOf("recipe.patch", "wrapper.patch", "0001-mediacodec-end-of-stream.patch", "0001-mediacodec-embed-subtitle-surface.patch",
             "0002-audiotrack-raw-passthrough.patch", "0003-lavcac3enc-fresh-encoder.patch", "0004-audiotrack-pause-keeps-the-queue.patch",
             "0005-audiotrack-passthrough-delay.patch", "0006-audiotrack-dead-track-plays-on.patch",
-            "0007-sub-atlas-shrinks-and-says-what-it-drops.patch"), patches)
+            "0007-sub-atlas-shrinks-and-says-what-it-drops.patch", "0001-frame-static-range.patch",
+            "0008-sub-ass-frames-that-stand-are-not-rendered-again.patch",
+            "0009-sub-frames-rendered-apart-from-the-picture.patch", "0002-no-64-bit-division-for-every-event.patch",
+            "0010-sub-ass-large-frames-drawn-into-one-picture.patch", "0011-osd-texture-freed-at-a-reset.patch"), patches)
     }
 }

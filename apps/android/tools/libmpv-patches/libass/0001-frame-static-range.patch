@@ -1,0 +1,249 @@
+diff --git a/libass/ass.h b/libass/ass.h
+index 851ca7c..3d55cb4 100644
+--- a/libass/ass.h
++++ b/libass/ass.h
+@@ -617,6 +617,35 @@ void ass_set_cache_limits(ASS_Renderer *priv, int glyph_max,
+ ASS_Image *ass_render_frame(ASS_Renderer *priv, ASS_Track *track,
+                             long long now, int *detect_change);
+ 
++/**
++ * \brief Tell for which times the frame rendered last comes out as it did.
++ * For every time t with *from <= t < *until, ass_render_frame() of the same
++ * track returns the images it returned last (detect_change 0), as long as
++ * neither the renderer's settings nor the track were changed since. Every event
++ * of the track was looked at, and every value that goes by the time (\move,
++ * \fad and \fade, \t, karaoke, the Banner and Scroll effects) narrowed the
++ * range to the stretch in which it stands still; while one of them moves the
++ * range is that single time. A caller that adds events itself has to end the
++ * range at the first of them that begins inside it.
++ * \param priv renderer handle
++ * \param from the first such time (milliseconds), LLONG_MIN for "ever since"
++ * \param until the first time after them, LLONG_MAX for "for good"
++ */
++#define LIBASS_HAS_FRAME_STATIC_RANGE 1
++void ass_frame_static_range(ASS_Renderer *priv, long long *from,
++                            long long *until);
++
++/**
++ * \brief Tell when the events of the frame rendered last change.
++ * \param priv renderer handle
++ * \param next_change the first time after the frame's at which an event of the
++ * track begins or one of the frame's own ends (LLONG_MAX: never)
++ * \param first_end the first time at which one of the frame's own events ends
++ * (LLONG_MAX: the frame has none)
++ */
++void ass_frame_event_times(ASS_Renderer *priv, long long *next_change,
++                           long long *first_end);
++
+ 
+ /*
+  * The following functions operate on track objects and do not need
+diff --git a/libass/ass_parse.c b/libass/ass_parse.c
+index 28d49e7..15e4d34 100644
+--- a/libass/ass_parse.c
++++ b/libass/ass_parse.c
+@@ -514,6 +514,11 @@ char *ass_parse_tags(RenderContext *state, char *p, char *end, double pwr,
+             }
+             delta_t = (uint32_t) t2 - t1;
+             t = render_priv->time - state->event->Start;
++            if (t != render_priv->time - state->event->Start)
++                ass_frame_moves(render_priv);
++            else
++                ass_frame_ramp(render_priv, state->event, t,
++                               (long long) t1 + 1, t2);
+             if (t <= t1)
+                 k = 0.;
+             else if (t >= t2)
+@@ -648,6 +653,20 @@ char *ass_parse_tags(RenderContext *state, char *p, char *end, double pwr,
+                 t3 = (uint32_t) t4 - t3;
+             }
+             if ((state->parsed_tags & PARSED_FADE) == 0) {
++                // (the frame's static range) as interpolate_alpha() goes
++                long long now = render_priv->time - state->event->Start;
++                long long begin = state->event->Start;
++                if (now < t1)
++                    ass_frame_holds(render_priv, LLONG_MIN, begin + t1);
++                else if (now < t2 || (now >= t3 && now < t4))
++                    ass_frame_moves(render_priv);
++                else if (now < t3)
++                    ass_frame_holds(render_priv, begin + FFMAX(t1, t2),
++                                    begin + t3);
++                else
++                    ass_frame_holds(render_priv,
++                                    begin + FFMAX(FFMAX(t1, t2), FFMAX(t3, t4)),
++                                    LLONG_MAX);
+                 state->fade =
+                     interpolate_alpha(render_priv->time -
+                             state->event->Start, t1, t2,
+@@ -696,6 +715,10 @@ char *ass_parse_tags(RenderContext *state, char *p, char *end, double pwr,
+                 t2 = state->event->Duration;
+             delta_t = (uint32_t) t2 - t1;
+             t = render_priv->time - state->event->Start;        // FIXME: move to render_context
++            if (t != render_priv->time - state->event->Start)
++                ass_frame_moves(render_priv);
++            else
++                ass_frame_ramp(render_priv, state->event, t, t1, t2);
+             if (t < t1)
+                 k = 0.;
+             else if (t >= t2)
+@@ -966,6 +989,7 @@ void ass_apply_transition_effects(RenderContext *state)
+         delay = ((int) FFMAX(delay / scale_x, 1)) * scale_x;
+         state->scroll_shift =
+             (render_priv->time - event->Start) / delay;
++        ass_frame_moves(render_priv);
+         state->evt_type |= EVENT_HSCROLL;
+         state->detect_collisions = 0;
+         state->wrap_style = 2;
+@@ -996,6 +1020,7 @@ void ass_apply_transition_effects(RenderContext *state)
+         delay = ((int) FFMAX(delay / scale_y, 1)) * scale_y;
+         state->scroll_shift =
+             (render_priv->time - event->Start) / delay;
++        ass_frame_moves(render_priv);
+         if (v[0] < v[1]) {
+             y0 = v[0];
+             y1 = v[1];
+@@ -1071,6 +1096,9 @@ void ass_process_karaoke_effects(RenderContext *state)
+         if (effect_type != EF_KARAOKE_KF)
+             tm_end = tm_start;
+ 
++        ass_frame_ramp(state->renderer, state->event, tm_current,
++                       tm_start, tm_end);
++
+         int x;
+         if (tm_current < tm_start)
+             x = -100000000;
+diff --git a/libass/ass_render.c b/libass/ass_render.c
+index 18f856a..0bf224d 100644
+--- a/libass/ass_render.c
++++ b/libass/ass_render.c
+@@ -3370,6 +3370,12 @@ static ASS_Image *ass_free_image(ASS_Image *img) {
+ ASS_Image *ass_render_frame(ASS_Renderer *priv, ASS_Track *track,
+                             long long now, int *detect_change)
+ {
++    // Nothing to draw stays so until the caller changes something.
++    priv->static_from = LLONG_MIN;
++    priv->static_until = LLONG_MAX;
++    priv->next_change = LLONG_MAX;
++    priv->first_end = LLONG_MAX;
++
+     // init frame
+     if (!ass_start_frame(priv, track, now)) {
+         if (detect_change)
+@@ -3381,6 +3387,18 @@ ASS_Image *ass_render_frame(ASS_Renderer *priv, ASS_Track *track,
+     int cnt = 0;
+     for (int i = 0; i < track->n_events; i++) {
+         ASS_Event *event = track->events + i;
++        // The frame holds until the next event begins or one of its own ends.
++        long long end = event->Start + event->Duration;
++        if (now < event->Start) {
++            ass_frame_holds(priv, LLONG_MIN, event->Start);
++            priv->next_change = FFMIN(priv->next_change, event->Start);
++        } else if (now < end) {
++            ass_frame_holds(priv, event->Start, end);
++            priv->next_change = FFMIN(priv->next_change, end);
++            priv->first_end = FFMIN(priv->first_end, end);
++        } else {
++            ass_frame_holds(priv, end, LLONG_MAX);
++        }
+         if ((event->Start <= now)
+             && (now < (event->Start + event->Duration))) {
+             if (cnt >= priv->eimg_size) {
+@@ -3442,6 +3460,20 @@ ASS_Image *ass_render_frame(ASS_Renderer *priv, ASS_Track *track,
+     return priv->images_root;
+ }
+ 
++void ass_frame_static_range(ASS_Renderer *priv, long long *from,
++                            long long *until)
++{
++    *from = priv->static_from;
++    *until = priv->static_until;
++}
++
++void ass_frame_event_times(ASS_Renderer *priv, long long *next_change,
++                           long long *first_end)
++{
++    *next_change = priv->next_change;
++    *first_end = priv->first_end;
++}
++
+ /**
+  * \brief Add reference to a frame image list.
+  * \param image_list image list returned by ass_render_frame()
+diff --git a/libass/ass_render.h b/libass/ass_render.h
+index e1eb7d2..e9f297f 100644
+--- a/libass/ass_render.h
++++ b/libass/ass_render.h
+@@ -21,6 +21,7 @@
+ #define LIBASS_RENDER_H
+ 
+ #include <inttypes.h>
++#include <limits.h>
+ #include <stdbool.h>
+ #include <fribidi.h>
+ #include <ft2build.h>
+@@ -330,6 +331,13 @@ struct ass_renderer {
+     double fit_width;           // content frame width without zoom & pan (fit to screen & letterboxed)
+     ASS_Track *track;
+     long long time;             // frame's timestamp, ms
++    // The frame comes out the same for static_from <= time < static_until
++    // (ass_frame_static_range): narrowed by every event's start and end and by
++    // every value read off the time while the frame is rendered.
++    long long static_from, static_until;
++    // When the events on show change next, and when the first of them ends
++    // (ass_frame_event_times).
++    long long next_change, first_end;
+     double par_scale_x;        // x scale applied to all glyphs to preserve text aspect ratio
+ 
+     RenderContext state;
+@@ -353,6 +361,38 @@ typedef struct {
+ } Rect;
+ 
+ void ass_reset_render_context(RenderContext *state, ASS_Style *style);
++
++// Something of the frame being rendered holds for from <= time < until only.
++static inline void ass_frame_holds(ASS_Renderer *render_priv,
++                                   long long from, long long until)
++{
++    if (from > render_priv->static_from)
++        render_priv->static_from = from;
++    if (until < render_priv->static_until)
++        render_priv->static_until = until;
++}
++
++// Something of the frame being rendered moves with the time.
++static inline void ass_frame_moves(ASS_Renderer *render_priv)
++{
++    long long now = render_priv->time;
++    ass_frame_holds(render_priv, now, now == LLONG_MAX ? now : now + 1);
++}
++
++// A value of an event that is one thing up to (not including) the time
++// `start` after the event's beginning, moves until `end`, and is another
++// thing from `end` on: the frame was rendered `t` after the beginning.
++static inline void ass_frame_ramp(ASS_Renderer *render_priv, ASS_Event *event,
++                                  long long t, long long start, long long end)
++{
++    if (t < start)
++        ass_frame_holds(render_priv, LLONG_MIN, event->Start + start);
++    else if (t >= end)
++        ass_frame_holds(render_priv, event->Start + (end > start ? end : start),
++                        LLONG_MAX);
++    else
++        ass_frame_moves(render_priv);
++}
+ void ass_frame_ref(ASS_Image *img);
+ void ass_frame_unref(ASS_Image *img);
+ ASS_Vector ass_layout_res(ASS_Renderer *render_priv);
+diff --git a/libass/libass.sym b/libass/libass.sym
+index 4cc6215..760ea75 100644
+--- a/libass/libass.sym
++++ b/libass/libass.sym
+@@ -17,6 +17,8 @@ ass_set_line_spacing
+ ass_get_available_font_providers
+ ass_set_fonts
+ ass_render_frame
++ass_frame_static_range
++ass_frame_event_times
+ ass_new_track
+ ass_free_track
+ ass_alloc_style

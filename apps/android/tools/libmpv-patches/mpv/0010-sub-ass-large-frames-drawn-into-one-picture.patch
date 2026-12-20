@@ -1,0 +1,370 @@
+diff --git a/options/options.c b/options/options.c
+index cccde5f..5c951bd 100644
+--- a/options/options.c
++++ b/options/options.c
+@@ -357,6 +357,7 @@ const struct m_sub_options mp_subtitle_sub_opts = {
+         {"sub-bitmap-max-size", OPT_INT(sub_bitmap_max_size)},
+         {"sub-ass-hold-frames", OPT_BOOL(sub_ass_hold_frames)},
+         {"sub-render-ahead", OPT_BOOL(sub_render_ahead)},
++        {"sub-ass-flatten", OPT_FLOAT(sub_ass_flatten), M_RANGE(0, 1000)},
+         {0}
+     },
+     .size = sizeof(OPT_BASE_STRUCT),
+@@ -376,6 +377,7 @@ const struct m_sub_options mp_subtitle_sub_opts = {
+         .sub_shaper = 1,
+         .sub_ass_hold_frames = true,
+         .sub_render_ahead = true,
++        .sub_ass_flatten = 2.5,
+         .use_embedded_fonts = true,
+     },
+     .change_flags = UPDATE_OSD,
+diff --git a/options/options.h b/options/options.h
+index 8f99fcb..de013fe 100644
+--- a/options/options.h
++++ b/options/options.h
+@@ -137,6 +137,7 @@ struct mp_subtitle_opts {
+     char **sub_avopts;
+     bool sub_ass_hold_frames;
+     bool sub_render_ahead;
++    float sub_ass_flatten;
+ };
+ 
+ // Options for both primary and secondary subs.
+diff --git a/sub/packer.c b/sub/packer.c
+index 0f07bbb..216d29e 100644
+--- a/sub/packer.c
++++ b/sub/packer.c
+@@ -49,8 +49,20 @@ struct mp_sub_packer {
+     struct bitmap_packer *packer;
+     struct mp_log *log;
+     bool dropping;          // a frame was not drawn since the last that was (said once)
++    void (*recolor)(void *ctx, struct sub_bitmaps *parts);
++    void *recolor_ctx;
++    uint16_t *wide;         // WIDE_ROWS rows of a picture being drawn, 16 bits a channel
++    int *inside;            // which images lie in the picture being drawn
+ };
+ 
++void mp_sub_packer_set_recolor(struct mp_sub_packer *p,
++                               void (*recolor)(void *ctx, struct sub_bitmaps *parts),
++                               void *ctx)
++{
++    p->recolor = recolor;
++    p->recolor_ctx = ctx;
++}
++
+ // Free with talloc_free().
+ struct mp_sub_packer *mp_sub_packer_alloc(void *ta_parent, struct mp_log *log)
+ {
+@@ -175,35 +187,102 @@ static void fill_padding_4(uint8_t *base, int w, int h, int stride, int padding)
+         memcpy(base + (h + i) * stride - padding * 4, last_row, row_bytes);
+ }
+ 
+-static void draw_ass_rgba(unsigned char *src, int src_w, int src_h,
+-                          int src_stride, unsigned char *dst, size_t dst_stride,
+-                          int dst_x, int dst_y, uint32_t color)
++// libass's images drawn over each other into one picture are summed with 16
++// bits a channel, and only the finished sum is brought to 8: summed in 8 bits
++// (as this was, rounding down at every image) a sign built of many faint
++// layers loses them, each being less than one step of 255: where a GPU that
++// blends the images itself dims the video under twelve such layers by a
++// twentieth, the picture dimmed it by a 255th. A picture is drawn WIDE_ROWS
++// rows at a time, so the wide rows stay small (and in the processor's cache).
++#define WIDE_ROWS 32
++
++// x / 65535 for x up to 65535 * 65535 + 32767, without a division.
++static inline uint32_t div65535(uint32_t x)
+ {
+-    const unsigned int r = (color >> 24) & 0xff;
+-    const unsigned int g = (color >> 16) & 0xff;
+-    const unsigned int b = (color >>  8) & 0xff;
+-    const unsigned int a = 0xff - (color & 0xff);
+-
+-    dst += dst_y * dst_stride + dst_x * 4;
+-
+-    for (int y = 0; y < src_h; y++, dst += dst_stride, src += src_stride) {
+-        uint32_t *dstrow = (uint32_t *) dst;
+-        for (int x = 0; x < src_w; x++) {
+-            const unsigned int v = src[x];
+-            int rr = (r * a * v);
+-            int gg = (g * a * v);
+-            int bb = (b * a * v);
+-            int aa =      a * v;
+-            uint32_t dstpix = dstrow[x];
+-            unsigned int dstb =  dstpix        & 0xFF;
+-            unsigned int dstg = (dstpix >>  8) & 0xFF;
+-            unsigned int dstr = (dstpix >> 16) & 0xFF;
+-            unsigned int dsta = (dstpix >> 24) & 0xFF;
+-            dstb = (bb       + dstb * (255 * 255 - aa)) / (255 * 255);
+-            dstg = (gg       + dstg * (255 * 255 - aa)) / (255 * 255);
+-            dstr = (rr       + dstr * (255 * 255 - aa)) / (255 * 255);
+-            dsta = (aa * 255 + dsta * (255 * 255 - aa)) / (255 * 255);
+-            dstrow[x] = dstb | (dstg << 8) | (dstr << 16) | (dsta << 24);
++    return (x + 1 + (x >> 16)) >> 16;
++}
++
++// One row of a libass image over a row of the wide picture (premultiplied
++// BGRA). cover[v] is what a coverage of v and the image's own alpha come to
++// together, of 65535.
++static void draw_ass_wide(uint16_t *dst, const unsigned char *src, int w,
++                          const uint16_t *cover, uint32_t color)
++{
++    const uint32_t r = ((color >> 24) & 0xff) * 257;
++    const uint32_t g = ((color >> 16) & 0xff) * 257;
++    const uint32_t b = ((color >>  8) & 0xff) * 257;
++
++    for (int x = 0; x < w; x++, dst += 4) {
++        const uint32_t aa = cover[src[x]];
++        // Most of an image is clear or solid: clear leaves the picture as it
++        // is, solid sets it to the colour (what the sums below come to).
++        if (!aa)
++            continue;
++        if (aa == 65535) {
++            dst[0] = b;
++            dst[1] = g;
++            dst[2] = r;
++            dst[3] = 65535;
++            continue;
++        }
++        const uint32_t rest = 65535 - aa;
++        dst[0] = div65535(b * aa + dst[0] * rest + 32767);
++        dst[1] = div65535(g * aa + dst[1] * rest + 32767);
++        dst[2] = div65535(r * aa + dst[2] * rest + 32767);
++        dst[3] = div65535(65535u * aa + dst[3] * rest + 32767);
++    }
++}
++
++// The libass images of parts[] that lie in the box b, drawn in their order
++// into b's bitmap (BGRA, premultiplied).
++static void draw_ass_box(struct mp_sub_packer *p, struct sub_bitmap *b,
++                         struct sub_bitmaps *parts)
++{
++    MP_TARRAY_GROW(p, p->inside, parts->num_parts);
++    int num_inside = 0;
++    for (int i = 0; i < parts->num_parts; i++) {
++        struct sub_bitmap *s = &parts->parts[i];
++        // Assume mp_get_sub_bb_list() never splits sub bitmaps
++        // So we don't clip/adjust the size of the sub bitmap
++        if (s->x >= b->x + b->w || s->x + s->w <= b->x ||
++            s->y >= b->y + b->h || s->y + s->h <= b->y)
++            continue;
++        p->inside[num_inside++] = i;
++    }
++
++    MP_TARRAY_GROW(p, p->wide, (size_t)b->w * WIDE_ROWS * 4);
++    uint16_t cover[256];
++    int cover_alpha = -1;
++
++    for (int y0 = 0; y0 < b->h; y0 += WIDE_ROWS) {
++        int rows = MPMIN(WIDE_ROWS, b->h - y0);
++        memset(p->wide, 0, (size_t)b->w * rows * 4 * sizeof(p->wide[0]));
++
++        for (int n = 0; n < num_inside; n++) {
++            struct sub_bitmap *s = &parts->parts[p->inside[n]];
++            int top = MPMAX(s->y - b->y, y0);
++            int bottom = MPMIN(s->y - b->y + s->h, y0 + rows);
++            int alpha = 0xff - (s->libass.color & 0xff);
++            if (top >= bottom || !alpha)
++                continue;
++            if (alpha != cover_alpha) {
++                // alpha * v / (255 * 255) of 65535, rounded: 65535 is 255 * 257.
++                for (int v = 0; v < 256; v++)
++                    cover[v] = (alpha * v * 257 + 127) / 255;
++                cover_alpha = alpha;
++            }
++            for (int y = top; y < bottom; y++) {
++                draw_ass_wide(p->wide + ((size_t)(y - y0) * b->w + (s->x - b->x)) * 4,
++                              (unsigned char *)s->bitmap + (size_t)(y - (s->y - b->y)) * s->stride,
++                              s->w, cover, s->libass.color);
++            }
++        }
++
++        for (int y = 0; y < rows; y++) {
++            const uint16_t *src = p->wide + (size_t)y * b->w * 4;
++            uint8_t *dst = (uint8_t *)b->bitmap + (size_t)(y0 + y) * b->stride;
++            for (int x = 0; x < b->w * 4; x++)
++                dst[x] = (src[x] + 128u) / 257;
+         }
+     }
+ }
+@@ -232,6 +311,9 @@ static bool pack_libass(struct mp_sub_packer *p, struct sub_bitmaps *res)
+ 
+ static bool pack_rgba(struct mp_sub_packer *p, struct sub_bitmaps *res)
+ {
++    if (p->recolor)
++        p->recolor(p->recolor_ctx, res);
++
+     struct mp_rect bb_list[MP_SUB_BB_LIST_MAX];
+     int num_bb = mp_get_sub_bb_list(res, bb_list, MP_SUB_BB_LIST_MAX);
+ 
+@@ -265,22 +347,7 @@ static bool pack_rgba(struct mp_sub_packer *p, struct sub_bitmaps *res)
+         b->h = b->dh = mp_rect_h(bb);
+         b->stride = stride;
+         b->bitmap = base + b->stride * b->src_y + b->src_x * 4;
+-        memset_pic(b->bitmap, 0, b->w * 4, b->h, b->stride);
+-
+-        for (int i = 0; i < res->num_parts; i++) {
+-            struct sub_bitmap *s = &res->parts[i];
+-
+-            // Assume mp_get_sub_bb_list() never splits sub bitmaps
+-            // So we don't clip/adjust the size of the sub bitmap
+-            if (s->x >= b->x + b->w || s->x + s->w <= b->x ||
+-                s->y >= b->y + b->h || s->y + s->h <= b->y)
+-                continue;
+-
+-            draw_ass_rgba(s->bitmap, s->w, s->h, s->stride,
+-                          b->bitmap, b->stride,
+-                          s->x - b->x, s->y - b->y,
+-                          s->libass.color);
+-        }
++        draw_ass_box(p, b, res);
+         fill_padding_4(b->bitmap, b->w, b->h, b->stride, padding);
+     }
+ 
+diff --git a/sub/packer.h b/sub/packer.h
+index 7adccc8..6523495 100644
+--- a/sub/packer.h
++++ b/sub/packer.h
+@@ -34,6 +34,12 @@ struct mp_sub_packer *mp_sub_packer_alloc(void *ta_parent, struct mp_log *log);
+ void mp_sub_packer_pack_ass(struct mp_sub_packer *p, ASS_Image **image_lists,
+                             int num_image_lists, bool changed, bool video_color_space,
+                             int preferred_osd_format, struct sub_bitmaps *out);
++// For SUBBITMAP_BGRA, where libass's images are drawn over each other with
++// their own colours: recolor is called with the images (as SUBBITMAP_LIBASS
++// parts) before they are drawn, to change those colours. NULL: as they are.
++void mp_sub_packer_set_recolor(struct mp_sub_packer *p,
++                               void (*recolor)(void *ctx, struct sub_bitmaps *parts),
++                               void *ctx);
+ 
+ #if HAVE_SUBRANDR
+ struct sbr_instanced_raster_pass;
+diff --git a/sub/sd_ass.c b/sub/sd_ass.c
+index bab20ba..628dd12 100644
+--- a/sub/sd_ass.c
++++ b/sub/sd_ass.c
+@@ -68,6 +68,9 @@ struct sd_ass_priv {
+     long long held_next_change, held_first_end;
+     struct ass_track *held_track;
+     int held_format;
++    int pack_format;        // what the frame rendered last was packed as
++    bool recolor;           // whether its colours go by the video's matrix
++    bool repack;            // the picture it was drawn into has colours of before
+     double held_scale;
+     int held_storage_w, held_storage_h;
+     int64_t frames_asked, frames_rendered;
+@@ -108,6 +111,7 @@ const struct m_sub_options mp_sub_filter_opts = {
+ };
+ 
+ static void mangle_colors(struct sd *sd, struct sub_bitmaps *parts);
++static void recolor_parts(void *ctx, struct sub_bitmaps *parts);
+ static void fill_plaintext(struct sd *sd, double pts);
+ 
+ static const struct sd_filter_functions *const filters[] = {
+@@ -331,6 +335,7 @@ static int init(struct sd *sd)
+     filters_init(sd);
+ 
+     ctx->packer = mp_sub_packer_alloc(ctx, sd->log);
++    mp_sub_packer_set_recolor(ctx->packer, recolor_parts, sd);
+ 
+     // Subtitles does not have any profile value, so put the converted type as a profile.
+     const char *_Atomic *desc = ctx->converter ? &sd->codec->codec_profile : &sd->codec->codec_desc;
+@@ -795,6 +800,54 @@ static void hold_frame(struct sd *sd, ASS_Track *track, long long ts, int format
+ #endif
+ }
+ 
++// A VO draws libass's images one by one, each blended over what is there, at
++// every refresh. Where the images of a frame are together many times the size
++// of the frame (a sign traced as 1,515 drawings: 40 million pixels at 1080p),
++// that is more than a television's GPU blends in a refresh: it drew ten
++// pictures a second while the sign was up, and the atlas the images are packed
++// into (8192 x 8192) was 64 MB here and 64 MB on the GPU. Such a frame is drawn
++// here into one picture (per stretch of the frame it covers), once, by the
++// sums the GPU makes (the packer's, 16 bits a channel), and the VO draws
++// that. --sub-ass-flatten says how many times the frame's size the images of
++// a frame that stands may be together before that (0: never). A frame that
++// moves is drawn anew for every picture, which costs here what it saves the
++// GPU: for those it is FLATTEN_MOVING times as much.
++#define FLATTEN_MOVING 4
++
++static int pack_format(struct sd *sd, ASS_Image *imgs, struct mp_osd_res dim,
++                       int format)
++{
++    double times = sd->opts->sub_ass_flatten;
++    if (format != SUBBITMAP_LIBASS || times <= 0)
++        return format;
++    struct sd_ass_priv *ctx = sd->priv;
++    if (!ctx->held || ctx->held_until - ctx->held_from <= 1)
++        times *= FLATTEN_MOVING;
++    int64_t limit = times * dim.w * dim.h, sum = 0;
++    int count = 0;
++    for (ASS_Image *img = imgs; img; img = img->next) {
++        sum += (int64_t)img->w * img->h;
++        count++;
++    }
++    bool flat = sum > limit;
++    // Said where it begins, not for every frame of a sign that moves.
++    if (flat && ctx->pack_format != SUBBITMAP_BGRA) {
++        MP_VERBOSE(sd, "The %d subtitle images of a frame are %.1f times the frame's "
++                   "size together: such frames are drawn into one picture.\n",
++                   count, sum / (double)MPMAX(1, dim.w * dim.h));
++    }
++    return flat ? SUBBITMAP_BGRA : format;
++}
++
++// The colours of the images that are drawn into one picture (the packer asks).
++static void recolor_parts(void *ctx, struct sub_bitmaps *parts)
++{
++    struct sd *sd = ctx;
++    struct sd_ass_priv *priv = sd->priv;
++    if (priv->recolor)
++        mangle_colors(sd, parts);
++}
++
+ static struct sub_bitmaps *get_bitmaps(struct sd *sd, struct mp_osd_res dim,
+                                        int format, double pts)
+ {
+@@ -863,14 +916,23 @@ static struct sub_bitmaps *get_bitmaps(struct sd *sd, struct mp_osd_res dim,
+         imgs = ass_render_frame(renderer, track, ts, &changed);
+         ctx->frames_rendered++;
+         hold_frame(sd, track, ts, format, scale, storage_w, storage_h);
++        ctx->pack_format = pack_format(sd, imgs, dim, format);
++        // The colours of images drawn into one picture are in that picture:
++        // after the video's parameters or an option changed, it is drawn anew.
++        if (ctx->repack && !changed)
++            changed = 1;
++        ctx->repack = false;
+     }
+-    mp_sub_packer_pack_ass(ctx->packer, &imgs, 1, changed, !converted, format, res);
++    ctx->recolor = !converted;
++    mp_sub_packer_pack_ass(ctx->packer, &imgs, 1, changed, !converted,
++                           ctx->pack_format, res);
+ 
+ done:
+     // mangle_colors() modifies the color field, so copy the thing _before_.
+     res = sub_bitmaps_copy(&ctx->copy_cache, res);
+ 
+-    if (!converted && res)
++    // (Images drawn into one picture have their colours from recolor_parts().)
++    if (!converted && res && res->format == SUBBITMAP_LIBASS)
+         mangle_colors(sd, res);
+ 
+     return res;
+@@ -1168,6 +1230,11 @@ static int control(struct sd *sd, enum sd_ctrl cmd, void *arg)
+         return CONTROL_OK;
+     case SD_CTRL_SET_VIDEO_PARAMS:
+         ctx->video_params = *(struct mp_image_params *)arg;
++        // (Told only when they changed, see sub_control().) The colours of a
++        // frame go by the video's matrix (mangle_colors()): a frame held, and a
++        // picture its images were drawn into, were made for the old one.
++        ctx->held = false;
++        ctx->repack = true;
+         return CONTROL_OK;
+     case SD_CTRL_GET_FRAME_RANGE: {
+         // Only where a frame's time is the plain one (find_timestamp() moves
+@@ -1199,6 +1266,7 @@ static int control(struct sd *sd, enum sd_ctrl cmd, void *arg)
+         }
+         ctx->ass_configured = false; // ass always needs to be reconfigured
+         ctx->held = false;
++        ctx->repack = true;
+         return CONTROL_OK;
+     }
+     default:

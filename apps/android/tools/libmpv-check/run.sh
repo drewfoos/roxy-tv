@@ -18,11 +18,34 @@
 #                                          with vo=gpu (GLES, Mesa's software GL in a virtual
 #                                          X server, its texture limit held to 4096 by a
 #                                          check-only line) and vo=image (subs-check.py)
+#   tools/libmpv-check/run.sh subtime      libass/0001, mpv/0008, 0009: subtitles that take
+#                                          long to render (a check-only line makes every frame
+#                                          libass renders take as long as the check says): a
+#                                          sign that stands is rendered once, a line that moves
+#                                          and a sign that takes long to appear do not hold the
+#                                          picture, a paused picture waits for them, and every
+#                                          picture is the same as the old way (subs-time-check.py)
+#   tools/libmpv-check/run.sh subflat      mpv/0010, 0011: a frame of subtitles many times the
+#                                          picture's size is drawn into one picture before the
+#                                          GPU gets it and looks the same (against the GPU
+#                                          blending libass's images itself, and against the
+#                                          exact sum for a stack of faint layers), also after
+#                                          what its colours go by changed; a sign over the
+#                                          GPU's texture limit is drawn so; the GPU's texture
+#                                          for a large frame is let go at a new file
+#                                          (subs-flat-check.py)
+#   tools/libmpv-check/run.sh subhash      libass/0002: on 32-bit ARM (the NDK's compiler) the
+#                                          cache asks for no 64-bit division and the tag reader
+#                                          for no strtoll(); the cache puts every key in the
+#                                          bucket it was in, numbers are read and a script is
+#                                          rendered as before (libass-check.py, libass-check.c)
 #   UPTO=2 tools/libmpv-check/run.sh ...   with the mpv patches up to 0002 only: the checks of
 #                                          a later patch then fail (see a check fail without
 #                                          its fix)
+#   LIBASS_UPTO=1 tools/libmpv-check/run.sh subhash
+#                                          the same for libass's patches
 #
-# Exit status 0 = everything passed. About three minutes, most of it the desktop build.
+# Exit status 0 = everything passed. About ten minutes, a third of it the desktop build.
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 PATCHES=$HERE/../libmpv-patches/mpv
@@ -30,7 +53,8 @@ B=${LIBMPV_WORK:-$HOME/build/libmpv}/libmpv-android/buildscripts
 WHAT=${1:-all}
 GROUP=${2:-}
 UPTO=${UPTO:-9999}
-if [ ! -d "$B/deps/mpv/.git" ] || [ ! -d "$B/deps/libplacebo/src" ]; then
+LIBASS_UPTO=${LIBASS_UPTO:-9999}
+if [ ! -d "$B/deps/mpv/.git" ] || [ ! -d "$B/deps/libplacebo/src" ] || [ ! -d "$B/deps/libass/.git" ]; then
   echo "no mpv sources in $B/deps: run ../libmpv-build/build.sh once" >&2
   exit 2
 fi
@@ -38,8 +62,22 @@ JNI=$(ls "$B"/sdk/android-sdk-linux/ndk/*/toolchains/llvm/prebuilt/linux-x86_64/
 
 W=$(mktemp -d "${TMPDIR:-/tmp}/libmpv-check.XXXXXX")
 trap 'rm -r -- "$W"' EXIT
-mkdir -p "$W/mpv/subprojects/libplacebo" "$W/jni"
+mkdir -p "$W/mpv/subprojects/libplacebo" "$W/jni" "$W/libass"
 cp "$JNI" "$W/jni/"
+
+# libass as its tag has it, then Roxy's patches: the AAR's mpv is built against that one (mpv/0008
+# asks it how long a frame holds), not Debian's.
+git -C "$B/deps/libass" archive HEAD | tar -x -C "$W/libass"
+for p in "$PATCHES"/../libass/*.patch; do
+  [ -f "$p" ] || continue
+  n=$(basename "$p" | cut -c1-4)
+  # (libass as it was before 0002, for the checks of what 0002 may not change)
+  if [ "$((10#$n))" -eq 2 ]; then cp -r "$W/libass" "$W/libass-before"; fi
+  [ "$((10#$n))" -le "$LIBASS_UPTO" ] || continue
+  (cd "$W/libass" && git apply "$p")
+  echo "with libass/$(basename "$p")"
+done
+[ -d "$W/libass-before" ] || cp -r "$W/libass" "$W/libass-before"
 
 # mpv as its tag has it, then Roxy's patches (the build applies them the same way).
 git -C "$B/deps/mpv" archive HEAD | tar -x -C "$W/mpv"
@@ -54,14 +92,35 @@ done
 sed -i -e '1i #include <stdlib.h>' -e 's|^    ra->max_texture_wh = ival;$|&\n    if (getenv("ROXY_CHECK_MAX_TEXTURE")) ra->max_texture_wh = MPMIN(ra->max_texture_wh, atoi(getenv("ROXY_CHECK_MAX_TEXTURE")));|' \
   "$W/mpv/video/out/opengl/ra_gl.c"
 grep -q ROXY_CHECK_MAX_TEXTURE "$W/mpv/video/out/opengl/ra_gl.c" || { echo "the texture limit line did not apply" >&2; exit 2; }
+# Another check-only line: every frame libass renders takes ROXY_CHECK_SUB_RENDER_MS longer (when
+# set), as on a processor that needs that long for it.
+sed -i -e '1i #include <stdlib.h>\n#include "osdep/timer.h"' \
+  -e 's|^\(.*\)imgs = ass_render_frame(renderer, track, ts, &changed);$|&\n    if (getenv("ROXY_CHECK_SUB_RENDER_MS")) mp_sleep_ns(atoi(getenv("ROXY_CHECK_SUB_RENDER_MS")) * INT64_C(1000000));|' \
+  "$W/mpv/sub/sd_ass.c"
+grep -q ROXY_CHECK_SUB_RENDER_MS "$W/mpv/sub/sd_ass.c" || { echo "the render time line did not apply" >&2; exit 2; }
 # The libplacebo the AAR's mpv needs (7.387; Debian has an older one), built with it.
 (cd "$B/deps/libplacebo" && tar -c --exclude=./.git --exclude='./_build*' .) | tar -x -C "$W/mpv/subprojects/libplacebo"
 
 docker build -q -t roxy-libmpv-check "$HERE" >/dev/null
-RUN=(docker run --rm --init --network none --cpus 4 --memory 4g -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$W:/w" -v "$HERE:/h:ro" roxy-libmpv-check)
+# The NDK's compiler and the headers of the AAR's 32-bit ARM build, where the libmpv build left
+# them: libass-check.py compiles two of libass's files for the TV's processor with them.
+ARM=()
+NDK=$(ls -d "$B"/sdk/android-sdk-linux/ndk/*/toolchains/llvm/prebuilt/linux-x86_64 2>/dev/null | head -n 1 || true)
+if [ -n "$NDK" ] && [ -d "$B/prefix/armeabi-v7a/include/freetype2" ]; then
+  ARM=(-v "$NDK:/ndk:ro" -v "$B/prefix/armeabi-v7a/include:/armhdr:ro")
+fi
+RUN=(docker run --rm --init --network none --cpus 4 --memory 4g -u "$(id -u):$(id -g)" -e HOME=/tmp
+     -e LD_LIBRARY_PATH=/w/prefix/lib/x86_64-linux-gnu -e PKG_CONFIG_PATH=/w/prefix/lib/x86_64-linux-gnu/pkgconfig
+     -v "$W:/w" -v "$HERE:/h:ro" "${ARM[@]}" roxy-libmpv-check)
 
-echo "== a desktop mpv from those sources"
-if ! "${RUN[@]}" sh -c 'cd /w/mpv && meson setup build --buildtype=release -Dauto_features=disabled -Dlua=disabled \
+echo "== libass and a desktop mpv from those sources"
+if ! "${RUN[@]}" sh -c 'cd /w/libass && meson setup build --buildtype=release --prefix=/w/prefix -Dasm=disabled \
+      -Dtest=disabled -Dcompare=disabled -Dprofile=disabled -Dfuzz=disabled -Dcheckasm=disabled >/w/meson-libass.log 2>&1 \
+      && ninja -C build install >/w/ninja-libass.log 2>&1'; then
+  tail -n 30 "$W/meson-libass.log" "$W/ninja-libass.log" 2>/dev/null
+  exit 2
+fi
+if [ "$WHAT" != subhash ] && ! "${RUN[@]}" sh -c 'cd /w/mpv && meson setup build --buildtype=release -Dauto_features=disabled -Dlua=disabled \
       -Dlibmpv=false -Dcplayer=true -Dgpl=true -Dgl=enabled -Degl=enabled -Dx11=enabled -Degl-x11=enabled -Dvulkan=disabled \
       --force-fallback-for=libplacebo -Dlibplacebo:demos=false -Dlibplacebo:vulkan=disabled -Dlibplacebo:opengl=enabled \
       >/w/meson.log 2>&1 && ninja -C build >/w/ninja.log 2>&1'; then
@@ -104,6 +163,21 @@ if [ "$WHAT" = all ] || [ "$WHAT" = subtitles ]; then
   echo "== mpv/0007: subtitles too large for the GPU"
   "${RUN[@]}" env ROXY_CHECK_MAX_TEXTURE=4096 xvfb-run -a -s "-screen 0 1920x1080x24" \
     python3 -I /h/subs-check.py /w/mpv/build/mpv /w || failed=1
+fi
+
+if [ "$WHAT" = all ] || [ "$WHAT" = subtime ]; then
+  echo "== libass/0001, mpv/0008, 0009: subtitles that take long to render"
+  "${RUN[@]}" xvfb-run -a -s "-screen 0 1920x1080x24" python3 -I /h/subs-time-check.py /w/mpv/build/mpv /w || failed=1
+fi
+
+if [ "$WHAT" = all ] || [ "$WHAT" = subflat ]; then
+  echo "== mpv/0010, 0011: frames of subtitles many times the picture's size"
+  "${RUN[@]}" xvfb-run -a -s "-screen 0 1920x1080x24" python3 -I /h/subs-flat-check.py /w/mpv/build/mpv /w || failed=1
+fi
+
+if [ "$WHAT" = all ] || [ "$WHAT" = subhash ]; then
+  echo "== libass/0002: no 64-bit division for every event"
+  "${RUN[@]}" python3 -I /h/libass-check.py /w || failed=1
 fi
 
 exit $failed

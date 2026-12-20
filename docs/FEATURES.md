@@ -201,7 +201,11 @@ our patches) for video, Media3 for music; minSdk 28, targetSdk 36; version 0.8.1
   to where you were).
 - Video player on libmpv with libass: a file's own fonts fetched apart and kept, about 50
   fallback fonts bundled, hardware decode for HEVC 10-bit, 4K HDR10 and AV1 where the
-  device has it, software decode for Hi10P. On the phone the video plays at the top of the
+  device has it, software decode for Hi10P. Styled subtitles are rendered by a thread of
+  their own, ahead of the picture where they can be, and a frame of them that has not
+  changed is not rendered again: typesetting too heavy for a television's processor comes
+  a moment late instead of holding the picture, and a sign of many layers reaches the GPU
+  as one picture. On the phone the video plays at the top of the
   episode or movie page, which lies over the app: swipe the video down (or go back) and it
   docks as a small floating picture that keeps playing while the app is used, tap it to
   open it again. Turn the phone for full screen, swipe home for picture-in-picture. Skip

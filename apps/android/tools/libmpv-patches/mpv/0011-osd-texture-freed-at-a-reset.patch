@@ -1,0 +1,59 @@
+diff --git a/video/out/gpu/osd.c b/video/out/gpu/osd.c
+index eba99ac..5cfcbe6 100644
+--- a/video/out/gpu/osd.c
++++ b/video/out/gpu/osd.c
+@@ -107,6 +107,29 @@ void mpgl_osd_destroy(struct mpgl_osd *ctx)
+     talloc_free(ctx);
+ }
+ 
++// A seek or a new file. The texture only grows otherwise, so after one large
++// frame it stayed that large for as long as the VO lived (on a television:
++// through every episode of a sitting; a sign of 1,515 images left 64 MB). One
++// larger than a frame of plain lines needs is let go here: what comes next is
++// sized anew.
++void mpgl_osd_reset(struct mpgl_osd *ctx)
++{
++    for (int n = 0; n < MAX_OSD_PARTS; n++) {
++        struct mpgl_osd_part *p = ctx->parts[n];
++        if (!p->texture)
++            continue;
++        int64_t bytes = (int64_t)p->w * p->h * (p->format == SUBBITMAP_BGRA ? 4 : 1);
++        if (bytes <= (1 << 20))
++            continue;
++        MP_VERBOSE(ctx, "Subtitle texture of %dx%d (%d MB) freed at a reset.\n",
++                   p->w, p->h, (int)(bytes >> 20));
++        ra_tex_free(ctx->ra, &p->texture);
++        p->w = p->h = 0;
++        p->num_subparts = 0;
++        p->change_id = 0;       // whatever comes next is uploaded
++    }
++}
++
+ static int next_pow2(int v)
+ {
+     for (int x = 0; x < 30; x++) {
+diff --git a/video/out/gpu/osd.h b/video/out/gpu/osd.h
+index 84139ee..fbf58aa 100644
+--- a/video/out/gpu/osd.h
++++ b/video/out/gpu/osd.h
+@@ -11,6 +11,7 @@
+ struct mpgl_osd *mpgl_osd_init(struct ra *ra, struct mp_log *log,
+                                struct osd_state *osd);
+ void mpgl_osd_destroy(struct mpgl_osd *ctx);
++void mpgl_osd_reset(struct mpgl_osd *ctx);
+ 
+ void mpgl_osd_generate(struct mpgl_osd *ctx, struct mp_osd_res res, double pts,
+                        int stereo_mode, int draw_flags);
+diff --git a/video/out/gpu/video.c b/video/out/gpu/video.c
+index bf06faf..483cf38 100644
+--- a/video/out/gpu/video.c
++++ b/video/out/gpu/video.c
+@@ -4249,6 +4249,8 @@ void gl_video_uninit(struct gl_video *p)
+ void gl_video_reset(struct gl_video *p)
+ {
+     gl_video_reset_surfaces(p);
++    if (p->osd)
++        mpgl_osd_reset(p->osd);
+ }
+ 
+ bool gl_video_showing_interpolated_frame(struct gl_video *p)

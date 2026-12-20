@@ -1,7 +1,7 @@
 # Building libmpv-roxy (custom libmpv-android AAR)
 
-Output: `app/libs/libmpv-roxy-1.0.0-pl7.387-p12.aar` (23,327,006 bytes,
-sha256 `E549785B0EAA547DE4B74CE2D6D39236B5956846CA87A6A48AA634BD699C31A8`, built 2026-12-19 in the
+Output: `app/libs/libmpv-roxy-1.0.0-pl7.387-p14.aar` (23,347,279 bytes,
+sha256 `51CE34C3D2C17B75E9EC07754EA008673855E46DD1035F69592885AAD6684B03`, built 2026-12-19 in the
 container, see "Environment"), with Roxy's patches (see "Patches"). Earlier ones are listed under
 "History" at the end.
 
@@ -42,6 +42,12 @@ build (the build resets the sources and applies the files).
 | `mpv/0005-audiotrack-passthrough-delay.patch` | A passed through stream's delay was what was written ahead of the playback head, which moves when the audio system takes a frame, not when it is heard: the latency below the track (the HAL, HDMI, ARC) was never counted, and the sound came late by it (PCM counts it from `getTimestamp()` or `getLatency()`). `--audiotrack-passthrough-delay=latency` adds `getLatency()` less the track's own buffer term (`1000 * getBufferSizeInFrames() / rate`, the term Android added: no bytes are turned into time; Kodi 9d16291f15), held to 0..1 s and logged; `=timestamp` takes the frame `getTimestamp()` says is heard now against the head, from a timestamp made since the track last started and within 2 s, and the `latency` figure until there is one. The default `head` counts nothing, as before, until it is measured on the TV (bench switch `debug.roxy.ptdelay`). Checked by `tools/libmpv-check/run.sh audiotrack`. |
 | `mpv/0006-audiotrack-dead-track-plays-on.patch` | A track whose write answered `ERROR_DEAD_OBJECT` (the audio server restarted, or the output it was on went away: a soundbar switched off and on under a film) was made again but never started: a new AudioTrack does not play until `play()`, the core believes the output plays on, and the output's thread writes only to a track that plays, so the sound (and the picture timed by it) stayed off until a pause or a seek (the same in mpv upstream; Kodi #31292 found it). The new track is now started when the old one was playing, not when a pause came under the write; the counts begin again as the new track's head does (the written count carried on: the delay was the old track's); what the write that found it dead held, which AudioTrack took none of, goes to the new track (PCM and raw frames alike), so only what the dead track held is lost. Checked by `tools/libmpv-check/run.sh audiotrack dead`; not yet tried on the TV. |
 | `mpv/0007-sub-atlas-shrinks-and-says-what-it-drops.patch` | mpv puts all of a frame's subtitle images in one atlas, one texture; a frame whose atlas passes the GPU's texture limit shows no subtitles at all (Kodi #31201). Two faults around that limit: the packer only grew, so after one frame too large every later frame was laid out in rows as wide as it (8192 px for a few lines of dialogue) and was not drawn either, for the rest of the track; and a frame whose atlas would pass what an image may be (16384 x 16384, also on the CPU drawing the native-HDR subtitle surface uses) was dropped with no word. Each frame is now laid out from its own size; a frame not drawn is said once for a run of them, again after one that was drawn, with the size it needs and the GPU's limit (`Subtitles of a frame not drawn: ...`); the GL limit is logged at verbose level (`Textures may be up to NxN (GL_MAX_TEXTURE_SIZE)`); the native-HDR surface says when it cannot make a frame's overlay and empties itself instead of leaving the last lines on show. Checked by `tools/libmpv-check/run.sh subtitles` (vo=gpu on Mesa's GLES with the limit held to 4096, and vo=image). |
+| `libass/0001-frame-static-range.patch` | libass lays every event of a frame out again each time it is asked (text parsed, shaped, every cache asked), also when nothing of the frame can have changed: for a sign of 5,234 still pieces that took the TCL television's processor (32-bit code, 1.39 GHz) 125 ms a frame. `ass_frame_static_range()` says for which times the frame rendered last comes out the same: every event's start and end narrows the range, and so does every value libass reads off the time, at the six places it does (`\move`, `\fad`/`\fade`, `\t`, karaoke, the Banner and Scroll effects): a value that has not begun to move or is done moving bounds the range at that edge, one that moves makes it the single millisecond. `ass_frame_event_times()` says when a line next begins or ends, and when the first line on show ends (mpv/0009 goes by them). Nothing libass renders changes. Checked against the truth with a second renderer asked for every frame (`statcheck.c` in the report's folder): ten of the library's heaviest tracks whole (270,000 frames at 23.976) and 51,000 times a millisecond apart, none differed; libass was asked for 2 to 18% of an episode's frames and 91 to 94% of a karaoke opening's. |
+| `mpv/0008-sub-ass-frames-that-stand-are-not-rendered-again.patch` | mpv asked libass for every picture, on the thread that shows the picture (with frames blended to the display's rate: at every refresh, 60 times a second, for 24 different times). Inside the range libass gave for the frame it rendered last (libass/0001), `sd_ass` hands that frame's packed images out again and does not ask; events that come in end the range where the first of them begins, and a seek, a change of options, size or video parameters ends it. On the television, the same build with the switch off and on, 40 s of My Dress-Up Darling S01E02 from 5:22: 46 holds of 7 or 8 refreshes (125 ms) became none. `--sub-ass-hold-frames=no` asks for every frame as before (bench switch `debug.roxy.subhold no`). Checked by `tools/libmpv-check/run.sh subtime`. |
+| `mpv/0009-sub-frames-rendered-apart-from-the-picture.patch` | What 0008 leaves: a frame that does change can take longer than a picture is on show (the television: half a second for the first frame of that sign and for each frame it moves in; karaoke), and it was rendered by the thread that shows the picture, under the lock the player's core takes for every picture, so the picture stood and the sound ran dry. With `--sub-render-ahead` (the default) a thread of the subtitle decoder's own renders the frames and keeps four of them with the times each is right for: the frame the VO waits for, the next picture's (the core tells its time), and the frame at the next change of the lines, up to five seconds before it is due. A picture that is playing takes the frame that is right for its time; when there is none it waits 6 ms, then shows the newest frame from before its time while none of that frame's lines has ended, or none (late subtitles miss what has begun since, and never show what is over). A picture that stands (paused, a redraw, a screenshot, a file being written) waits as before, and a paused player draws again when a late frame is there. The core no longer waits for a frame either (it reads its packets when the lock is free; what it tells with every picture goes on only when it changed). Two small things with it: the packer gives a frame its own image while the last one is still kept (it copied 8 MB to write over), and the CPU drawing (`draw_bmp.c`: screenshots, vo=image, the native-HDR subtitle surface) clears the whole of its overlay once: beyond the picture's width it read what the memory held before, for the picture's last columns. `--sub-render-ahead=no` renders on the picture's thread as before (bench switch `debug.roxy.subahead no`). Checked by `tools/libmpv-check/run.sh subtime`, where every picture also has to be the same as the old way. Not changed: the native-HDR subtitle surface waits for its frames as before (no HDR file here has styled subtitles). (A sign whose images need an atlas of 8192 x 8192 still cost the picture's thread its upload to the GPU: 0010.) |
+| `mpv/0010-sub-ass-large-frames-drawn-into-one-picture.patch` | A VO draws libass's images one by one, each blended over what is there, at every refresh. A sign traced as 1,515 drawings (You and I Are Polar Opposites S01E02, 9:47) is 40 million pixels of them at 1080p, 19.6 times the picture, in an 8192 x 8192 atlas that the thread that shows the picture filled and sent to the GPU: the television showed ten pictures a second while it was up, and the app grew by 130 MB. `sd_ass` now has a frame whose images are together more than `--sub-ass-flatten` times the picture's size (2.5; four times that for a frame that moves, which is drawn anew for every picture and costs the processor what it saves the GPU) drawn into one picture per stretch of the frame it covers (the packer's BGRA path) by the subtitles' own thread (0009), ahead of its time like any frame, and the VO draws that: one 2048 x 1024 texture for that sign. The sums are made with 16 bits a channel, a band of 32 rows at a time, and brought to 8 at the end. mpv's own for that path (8 bits, rounded down at every image, as its CPU drawing does) lose a stack of faint layers: under twelve layers of 1/255 the GPU dims the video by a twentieth, they by a 255th. The colours go by the video's matrix as the images' own do (`mangle_colors` before they are drawn), and the picture is drawn anew when the video's parameters or an option change. What differs from the images drawn one by one: against the exact sum of the images over the same picture (six real signs, a probe in a development build) the one picture is at most 1.9 of 255 off, mpv's own CPU drawing of the images 4.1 to 24.7; against the GPU blending the images itself in a 16-bit float target, at most 2 of 255, but for a sign of eighty faint layers (4, in 129 pixels; the float target's own rounding). With it, a sign over the GPU's texture limit is drawn after all (0007 could only say it was not). `--sub-ass-flatten=0` hands every frame over as images, as before (bench switch `debug.roxy.subflat 0`). Checked by `tools/libmpv-check/run.sh subflat`. |
+| `mpv/0011-osd-texture-freed-at-a-reset.patch` | The GPU's texture for subtitles only grew, so after one large frame it stayed that large for as long as the VO lived, which in the app is every episode of a sitting: 64 MB after that sign (Kodi audit 2026-12-19, stability 3). A texture over 1 MiB is let go at the VO's reset (a seek, a new file); what comes next is sized anew. On the television, with the sign handed over as images: `Reallocating OSD texture to 8192x8192` at the sign, `Subtitle texture of 8192x8192 (64 MB) freed at a reset` at the step to the next episode, then 512 x 256. Checked by `tools/libmpv-check/run.sh subflat`. |
+| `libass/0002-no-64-bit-division-for-every-event.patch` | On a 32-bit processor (the television's) a 64-bit division is a call into the compiler's library. libass made one for every lookup in its caches (the bucket: a 64-bit hash's remainder by 65,535; four or five lookups an event) and the C library's `strtoll()` made more for every number of a tag (where a `long long` would overflow): in the profile of that sign of 5,234 events, 17% of the thread's time in `__udivmoddi4` and 2% in the reader itself. The bucket is now the remainder of the sum of the hash's four 16-bit digits, which is the same bucket for every hash (2^16 is one more than the count of buckets; a `#error` holds the count to that), and tags' numbers are read by a reader of libass's own (blanks, sign, `0x` in base 16, held to 32 bits as before). Nothing libass renders changes. On the television, the same stretch rendered the old way (both switches off): a frame of the sign took 5 or 6 refreshes where it took 7 or 8, and the profile shows no division and no `strtoll`. Checked by `tools/libmpv-check/run.sh subhash`. |
 | `wrapper.patch` | `MPVLib.attachOsdSurface(Surface)` / `detachOsdSurface()`: hand that surface to mpv and take it back (they set `android-osd-wid`). The reference to the surface given before is dropped only once mpv has taken the new value; when the set fails, the old one is kept and the new one dropped. |
 
 Everything else stays at the 1.0.0 pins: mpv 0.41.0, FFmpeg 8.1, dav1d 1.5.3, fontconfig 2.17.1, harfbuzz 14.1.0,
@@ -49,8 +55,9 @@ freetype 2.14.3, fribidi 1.0.16, libxml2 2.15.2, mbedtls 3.6.6, lua 5.2.4, libun
 ABIs: arm64-v8a and armeabi-v7a only, matching the app's abiFilters.
 
 ## Checks without a device
-`tools/libmpv-check/run.sh [encoder|audiotrack|subtitles]` checks what the mpv patches do, in a container,
-from the sources the build fetched (nothing installed, nothing left behind; one to three minutes):
+`tools/libmpv-check/run.sh [encoder|audiotrack|subtitles|subtime|subflat|subhash]` checks what the mpv and libass patches do, in a
+container, from the sources the build fetched (nothing installed, nothing left behind; two to ten minutes). The
+desktop mpv is built against the build's own libass with Roxy's patches, not Debian's:
 - `encoder`: a desktop build of the same mpv 0.42 with the patches (and libplacebo 7.387 from the
   build's sources; Debian's FFmpeg) plays a 5.1 file through the app's own `lavcac3enc` filter to
   `ao=pcm` across a seek from a tone to silence, and a new decoder reads the first frame after it.
@@ -71,8 +78,54 @@ from the sources the build fetched (nothing installed, nothing left behind; one 
   drawing of the native-HDR surface): a light frame after frames over the limit is drawn as when it
   comes first, and frames not drawn are said once a run, with their size and the limit
   (`subs-check.py`).
-`UPTO=2 tools/libmpv-check/run.sh` applies only the patches up to 0002: the checks of 0003-0007
-then fail (each was seen failing so, and against single guards taken out). What only the TV can
+- `subtime`: subtitles that take long to render, inside a file as a library's are, with a line run.sh
+  adds to the checked copy only that makes every frame libass renders take as long as the check says
+  (`ROXY_CHECK_SUB_RENDER_MS`), so nothing goes by this machine's speed (`subs-time-check.py`): a sign
+  of 150 pieces that stands for 8 s is rendered once and no picture is dropped (70 ms a frame: 119 of
+  288 dropped before); a line that moves does not hold the picture (60 dropped with 0008 alone);
+  a sign whose first frame takes half a second is rendered ahead and there on time (the picture stood
+  0.48 s with 0008 alone, 0.08 s now); a paused player opened inside that sign, and one that seeks
+  into it, show it, and one paused while its subtitles are late draws them where they belong once
+  they are there; late subtitles show a line while it lasts and not after its end (for these the
+  screen itself is looked at, not mpv's screenshot, which waits for its subtitles); and every
+  picture of a file with lines that fade, move, change, fill as karaoke, push each other up, last
+  one frame and are cut by a clip is the same the new way as with both switches off, also with the
+  file read half a second ahead so that lines come in while it plays, and for plain text lines.
+- `subflat`: frames of subtitles many times the picture's size (`subs-flat-check.py`): a sign of 14
+  drawings of 1500 x 800 over each other, solid and half clear by turns, under a line with a border,
+  a shadow and a blur, in a script that says its colours are BT.601's, is drawn into one picture
+  (the GPU's texture 2048 x 2048, against 8192 x 4096 with the switch at 0); it looks as the GPU
+  blending the images itself does (a 16-bit float target, so that its sums are not rounded at every
+  image: no pixel more than 2 of 255 apart; 1 measured); sixty layers that each let 252 of 255
+  through dim a bright picture as the exact sum says (1.0 of 255 off; mpv's CPU drawing of the
+  images one by one is 23.9 off); the GPU's texture for that sign handed over as images is let go
+  at a new file and the next file's line drawn from a small one (0011); with the GPU's texture limit
+  held to 4096, the sign is drawn as one picture and not as images; and when what the colours go by
+  is switched under the sign, the one picture is drawn anew and looks as the images do then. The
+  checks of 0007 (`subtitles`) hand every frame over as images, since such frames no longer need
+  the atlas they are about.
+- `subhash`: libass/0002 (`libass-check.py`, `libass-check.c`, built against libass's own sources
+  with the patches before 0002 and with it): the cache's and the tag reader's files compiled for
+  32-bit ARM by the NDK's compiler ask for no 64-bit division and no `strtoll` (without the patch:
+  `__aeabi_uldivmod` and `strtoll`); a cache driven through 400,000 lookups, cuts and an emptying
+  with five kinds of hashes gives the same lines from both, which count for every lookup how many
+  entries of its bucket were looked at first and carry the order an emptying walks the buckets in
+  (so every key went to the bucket it went to before); the reader of numbers against `strtoll()`
+  held to 32 bits over a table of cases and two million made-up texts, none differs; every image of
+  every frame of a script of tags with numbers of every kind, the same from both.
+`UPTO=2 tools/libmpv-check/run.sh` applies only the mpv patches up to 0002: the checks of 0003-0011
+then fail, and `LIBASS_UPTO=1` leaves libass/0002 out (each was seen failing so; those of 0003-0007
+also against single guards taken out, and
+those of libass/0001, 0008 and 0009 against ten of theirs: every event's end, a value that moves,
+lines that come in while it plays (three places), the frame at the next change, the core that does
+not wait, the picture that does not wait, late subtitles that show nothing that is over. The
+request to draw again when a late frame is there is caught by none: mpv draws a paused picture
+again by itself in every case tried. Those of 0010 and libass/0002 against six of theirs: the
+bucket by another rule, numbers past 32 bits not held, `0x` not passed over, the alpha summed in 8
+bits, the colours not changed for the video's matrix, half clear images left out. That the one
+picture is drawn anew when the video's parameters change is caught by none: they reach the
+subtitles before the first frame is drawn and do not change after it in anything tried, and an
+option's change makes libass say its frame changed anyway). What only the TV can
 say (the soundbar's lock after a pause, the HAL's own latency and timestamps) stays to be tried
 there.
 
@@ -175,7 +228,7 @@ plus ~5 min of downloads.
 ## Copy to the app and verify
 ```powershell
 Copy-Item \wsl.localhost\<distro>\home\<you>\build\libmpv-android\libmpv\build\outputs\aar\libmpv-release.aar `
-  <repo>\apps\android\app\libs\libmpv-roxy-1.0.0-pl7.387-p12.aar
+  <repo>\apps\android\app\libs\libmpv-roxy-1.0.0-pl7.387-p14.aar
 ```
 ```sh
 unzip -q libmpv-release.aar -d x
@@ -265,3 +318,34 @@ more.
   Against p11 only `libmpv.so` changed, in both ABIs; its exported and imported symbols and needed
   libraries are p11's, and the other 21 files are p11's byte for byte. `tools/libmpv-check/run.sh`:
   all passed. Not yet played on the TV or the phone.
+- 2026-12-19, `...-p13.aar` (23,345,156 bytes, sha256
+  `057E7030EE027173180106DAD5AF2AF8CD4E904DDB394BDB33A2E76458DE1BDE`): libass/0001, mpv/0008 and mpv/0009
+  (styled subtitles that held the picture on the television). The whole recipe from clean, then
+  `./patch.sh`, `./build.sh --arch <abi> -n mpv` for both and `./build.sh -n` for the last changes
+  to 0009. Against p12 only `libmpv.so` changed, in both ABIs; it exports two more symbols
+  (`ass_frame_static_range`, `ass_frame_event_times`), imports and needs what p12's did, and the other
+  23 files are p12's byte for byte. `tools/libmpv-check/run.sh`: all passed; a desktop build with the
+  thread and the address sanitizer through a viewer's session (pauses, seeks, the track off and on,
+  the delay moved, hidden and shown, a screenshot, frame steps, twice the speed): nothing of the
+  subtitle code reported. On the television (app at versionCode 263, 40 s of My Dress-Up Darling
+  S01E02 from 5:22 with Smooth Motion on, the same build with the switches off and on): 54 holds of
+  five refreshes or more (7.7 s held, 41 of them of 7 refreshes) as before; 9 (2.5 s) with 0008
+  alone; 0 and 3 (0.35 s, the longest 150 ms) in two runs with 0009. The app on the emulator (the
+  arm64 library): the sign and the lines are drawn, and gone at their ends.
+- 2026-12-19, `...-p14.aar` (23,347,279 bytes, sha256
+  `51CE34C3D2C17B75E9EC07754EA008673855E46DD1035F69592885AAD6684B03`): mpv/0010, mpv/0011 and
+  libass/0002 (the giant sign's upload off the picture's thread, the GPU's texture let go at a new
+  file, no 64-bit division for every event). The whole recipe from clean. Against p13 only
+  `libmpv.so` changed, in both ABIs, and the other 26 files are p13's byte for byte; in the 32-bit
+  library `ass_cache_get` no longer calls `__aeabi_uldivmod` and the tags' reader calls nothing.
+  `tools/libmpv-check/run.sh`: all passed (41 checks). On the television (app at versionCode 266,
+  Smooth Motion on, the same build with the switches off and on). You and I Are Polar Opposites
+  S01E02 from 9:38, the sign at 9:47: handed over as images 23 holds of five to eight refreshes
+  and one of 13 while it is up, and two "Audio/Video desynchronisation" lines; as one picture no
+  hold of five refreshes while it is up in three runs (two of four refreshes in two of them), no
+  such line. The app's memory there (PSS):
+  156 MB before, 288 while the sign is up and 249 after it as images with libass's own cache
+  limits; 221 and 208 as one picture with the limits the app sets on a device short of memory. My
+  Dress-Up Darling S01E02 from 5:22: no hold of five refreshes after the start in two runs; with
+  every switch off (so only libass/0002 differs from before) the sign's frames take 5 or 6
+  refreshes each where they took 7 or 8.

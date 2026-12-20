@@ -1,0 +1,375 @@
+"""Subtitles that take long to render, with a desktop build of the AAR's mpv (run.sh subtime).
+
+usage: subs-time-check.py <mpv> <work folder>
+
+Run under a virtual X server (xvfb-run), with mpv drawing as the app does (vo=gpu on GLES,
+here Mesa's software GL) and the app's subtitle options. The subtitles are made up (red
+pieces and white lines over a black picture) and are inside the file, as a library's are,
+read well ahead of the picture, as the app's cache reads a stream. How long libass takes is
+made up too: run.sh adds a
+check-only line to the checked copy that makes every frame libass renders take
+ROXY_CHECK_SUB_RENDER_MS longer (a television's 32-bit processor needs 125 ms for a frame of a
+sign of 5,000 pieces, and half a second for its first), so the checks do not go by this
+machine's speed.
+
+Checks:
+  1. libass/0001 + mpv/0008: a sign that stands is rendered once. 150 pieces stand for 8 s
+     and every frame libass renders takes 70 ms: before, libass was asked for every picture
+     and most pictures were dropped; now it renders the sign once and none is.
+  2. mpv/0009: a line that moves (a new frame of subtitles for every picture, 70 ms each)
+     does not hold the picture: before, it was rendered by the thread that shows the picture
+     and most pictures were dropped; now the picture plays on and the line moves as fast as
+     it can be rendered.
+  3. mpv/0009: a sign whose first frame takes half a second is there on time: it is
+     rendered ahead of the picture, at the time its lines begin; no picture is dropped and
+     no frame of subtitles comes late but the very first, which has nothing on it (before:
+     the picture stood for half a second when the sign came).
+  4. mpv/0009: a picture that stands gets its subtitles: a paused player opened inside
+     that sign, and one that seeks into it while paused, show it on the screen (the screen
+     itself is looked at, not a screenshot of mpv's, which waits for its subtitles anyway);
+     and a player paused while its subtitles are late (a line that moves, 300 ms a frame)
+     draws the frame for the picture it stands on once that frame is there.
+  5. mpv/0009: late subtitles show nothing that is over. A line that moves, 300 ms a frame:
+     while it moves it is on the screen (the newest frame of it there is), and a quarter of
+     a second after its end it is not, though the frame for that time is not rendered yet.
+  6. The pictures are the same (also for plain text lines, which mpv turns into ASS
+     itself): every frame of a file with lines that fade, move, change
+     colour, fill as karaoke, push each other up, last one frame each and are cut by a clip,
+     written out (vo=image) the new way and the old (both switches off), also with the
+     file read only half a second ahead, so lines come in while it plays.
+Exit status 0 = all passed.
+"""
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import time
+
+MPV, W = sys.argv[1], sys.argv[2]
+APP = ["--no-config", "--profile=fast", "--hwdec=no", "--sub-ass-override=no", "--sub-scale-with-window=yes",
+       "--sub-use-margins=no", "--embeddedfonts=yes", "--osd-level=0", "--ao=null", "--sid=1"]
+GPU = ["--vo=gpu", "--gpu-context=x11egl", "--opengl-es=yes", "--geometry=640x360+0+0", "--no-border",
+       "--demuxer-readahead-secs=10"]
+FPS = 24
+LEN = 12
+
+HEAD = """[Script Info]
+ScriptType: v4.00+
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+PlayResX: 640
+PlayResY: 360
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Sign,DejaVu Sans,20,&H000000FF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
+Style: Line,DejaVu Sans,28,&H00FFFFFF,&H0000FFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,2,0,2,10,10,12,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+
+failures = 0
+
+
+def result(name, ok, say):
+    global failures
+    print("%s %s: %s" % ("PASS" if ok else "FAIL", name, say), flush=True)
+    if not ok:
+        failures += 1
+
+
+def stamp(sec):
+    return "%d:%02d:%05.2f" % (sec // 3600, sec // 60 % 60, sec % 60)
+
+
+def event(start, end, style, text, layer=0):
+    return "Dialogue: %d,%s,%s,%s,,0,0,0,,%s\n" % (layer, stamp(start), stamp(end), style, text)
+
+
+def sign(start, end, pieces=150):
+    """Red pieces in rows over the upper half: a sign that stands."""
+    return [event(start, end, "Sign", "{\\an7\\pos(%d,%d)\\p1}m 0 0 l 30 0 30 10 0 10"
+                  % (20 + (i % 15) * 40, 10 + (i // 15) * 16)) for i in range(pieces)]
+
+
+def moving(start, end):
+    return [event(start, end, "Line", "{\\an5\\move(120,300,520,300)}a line that moves")]
+
+
+def mixed():
+    """Lines of every kind that goes by the time, and some that stand."""
+    out = sign(0.5, 3.0, 30)
+    out += [event(1.0, 4.0, "Line", "{\\fad(400,600)}a line that fades in and out")]
+    out += [event(2.0, 5.5, "Line", "a second line, pushed up by the first")]
+    out += [event(3.2, 7.0, "Sign", "{\\an7\\move(40,40,400,120,800,2400)\\p1}m 0 0 l 60 0 60 30 0 30")]
+    out += [event(4.5, 8.5, "Line", "{\\an8\\t(500,2500,\\c&H00FF00&\\fscx150)}a line that changes")]
+    out += [event(6.0, 9.5, "Line", "{\\an4\\kf80}ka{\\kf60}ra{\\kf100}o{\\kf60}ke")]
+    out += [event(7.0 + n / 25.0, 7.0 + (n + 1) / 25.0, "Sign",
+                  "{\\an7\\pos(%d,200)\\p1}m 0 0 l 20 0 20 20 0 20" % (100 + 6 * n)) for n in range(50)]
+    out += [event(8.0, 11.0, "Line", "{\\an6\\clip(300,100,640,360)\\fad(0,800)}a line that is cut")]
+    out += [event(9.0, 11.5, "Sign", "{\\an7\\pos(50,250)\\t(\\frz360)\\p1}m 0 0 l 40 0 40 40 0 40")]
+    return out
+
+
+def mux(name, subs, codec):
+    mkv = os.path.join(W, name + ".mkv")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=black:s=640x360:r=%d:d=%d" % (FPS, LEN),
+                    "-i", subs, "-map", "0:v", "-map", "1:s", "-c:v", "mpeg4", "-q:v", "5", "-c:s", codec, mkv], check=True)
+    return mkv
+
+
+def make(name, *parts):
+    """A file with a black picture and the lines inside it."""
+    ass = os.path.join(W, name + ".ass")
+    with open(ass, "w", encoding="utf-8") as f:
+        f.write(HEAD + "".join(line for part in parts for line in part))
+    return mux(name, ass, "ass")
+
+
+def make_plain(name):
+    """The same with plain text lines (SubRip), which mpv turns into ASS itself: lines one
+    after the other, two at once, and one in italics."""
+    def at(sec):
+        return "%02d:%02d:%06.3f" % (sec // 3600, sec // 60 % 60, sec % 60)
+    lines = [(0.5, 2.0, "a plain line"), (2.0, 3.5, "the next one right after it"), (3.0, 5.0, "and one over it"),
+             (6.0, 8.0, "<i>one in italics</i>"), (8.5, 11.0, "the last\nof two rows")]
+    srt = os.path.join(W, name + ".srt")
+    with open(srt, "w", encoding="utf-8") as f:
+        for n, (a, b, text) in enumerate(lines):
+            f.write("%d\n%s --> %s\n%s\n\n" % (n + 1, at(a).replace(".", ","), at(b).replace(".", ","), text))
+    return mux(name, srt, "subrip")
+
+
+def has_option(name):
+    out = subprocess.run([MPV, "--no-config", "--list-options"], capture_output=True, text=True).stdout
+    return re.search(r"^\s*--%s\b" % re.escape(name), out, re.M) is not None
+
+
+class Player:
+    """An mpv driven over its IPC socket, as the app drives libmpv."""
+
+    def __init__(self, log, args, render_ms=0):
+        self.sock = os.path.join(W, "mpv-%d.sock" % time.monotonic_ns())
+        self.log = log
+        self.logf = open(log, "w")
+        env = dict(os.environ)
+        if render_ms:
+            env["ROXY_CHECK_SUB_RENDER_MS"] = str(render_ms)
+        self.t0 = time.monotonic()
+        self.p = subprocess.Popen([MPV, "--input-ipc-server=" + self.sock, "--msg-level=all=warn,sub=v,sub/ass=v"] + args,
+                                  stdout=self.logf, stderr=subprocess.STDOUT, env=env)
+        for _ in range(400):
+            if os.path.exists(self.sock):
+                break
+            time.sleep(0.05)
+        self.s = socket.socket(socket.AF_UNIX)
+        self.s.connect(self.sock)
+        self.f = self.s.makefile("rwb")
+
+    def cmd(self, *c):
+        self.f.write((json.dumps({"command": list(c)}) + "\n").encode())
+        self.f.flush()
+        while True:
+            m = json.loads(self.f.readline())
+            if "event" not in m:
+                return m.get("data")
+
+    def get(self, name):
+        return self.cmd("get_property", name)
+
+    def until_end(self):
+        """Wait for the end of the file (--keep-open: it then stands on its last frame).
+        Returns how long it took, and the longest time the picture stood on one frame on
+        the way (the playback time asked 25 times a second)."""
+        last, since, stood = None, time.monotonic(), 0.0
+        while time.monotonic() - self.t0 < 120:
+            if self.get("eof-reached"):
+                break
+            pos, now = self.get("time-pos"), time.monotonic()
+            if pos != last:
+                if last is not None:
+                    stood = max(stood, now - since)
+                last, since = pos, now
+            time.sleep(0.04)
+        return time.monotonic() - self.t0, stood
+
+    def close(self):
+        try:
+            self.cmd("quit")
+        except Exception:
+            pass
+        self.p.wait(timeout=60)
+        self.logf.close()
+        return open(self.log).read()
+
+
+def played(name, mkv, render_ms, more=(), stand=0):
+    """Plays the file to its end in real time, after standing paused on its first frame
+    for [stand] seconds. Returns what mpv counted and said."""
+    p = Player(os.path.join(W, name + ".log"),
+               APP + GPU + ["--keep-open=always"] + (["--pause"] if stand else []) + list(more) + [mkv], render_ms)
+    if stand:
+        time.sleep(stand)
+        p.cmd("set_property", "pause", False)
+    wall, stood = p.until_end()
+    wall -= stand
+    dropped = p.get("frame-drop-count") or 0
+    text = p.close()
+    said = re.search(r"Subtitle frames: (\d+) asked for, (\d+) rendered", text)
+    apart = re.search(r"apart from the picture: (\d+) were ready, (\d+) were waited for, (\d+) came late.*?(\d+) were rendered ahead", text)
+    return {"dropped": dropped, "wall": wall, "stood": stood, "asked": int(said.group(1)) if said else None,
+            "rendered": int(said.group(2)) if said else None,
+            "late": int(apart.group(3)) if apart else None, "ahead": int(apart.group(4)) if apart else None}
+
+
+def seen(raw):
+    """Of a 640 x 360 picture: its red pixels (a sign), its white ones (a line), and where
+    across the picture the white ones are (the middle of them)."""
+    red = sum(1 for i in range(0, len(raw) - 2, 3) if raw[i] > 200 and raw[i + 1] < 60 and raw[i + 2] < 60)
+    white = [i // 3 % 640 for i in range(0, len(raw) - 2, 3) if raw[i] > 200 and raw[i + 1] > 200 and raw[i + 2] > 200]
+    return red, len(white), (sum(white) / len(white) if white else -1)
+
+
+def on_screen():
+    """What the screen itself shows where mpv's window is."""
+    return seen(subprocess.run(["ffmpeg", "-v", "error", "-f", "x11grab", "-video_size", "640x360", "-i",
+                                os.environ["DISPLAY"] + "+0,0", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                               check=True, capture_output=True).stdout)
+
+
+def in_file(png):
+    return seen(subprocess.run(["ffmpeg", "-v", "error", "-i", png, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                               check=True, capture_output=True).stdout)
+
+
+def pictures(name, mkv, more):
+    out = os.path.join(W, name)
+    os.makedirs(out, exist_ok=True)
+    subprocess.run([MPV] + APP + ["--untimed", "--vo=image", "--vo-image-format=png", "--vo-image-png-compression=1",
+                                  "--vo-image-outdir=" + out, "--msg-level=all=warn"] + list(more) + [mkv],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, timeout=600)
+    return {f: open(os.path.join(out, f), "rb").read() for f in sorted(os.listdir(out))}
+
+
+def main():
+    hold = has_option("sub-ass-hold-frames")
+    ahead = has_option("sub-render-ahead")
+    frames = FPS * LEN
+
+    plain = make("plain")
+    base = played("plain", plain, 0)
+    result("the picture plays by itself on this machine",
+           base["dropped"] <= 5 and base["wall"] < LEN + 4 and base["stood"] < 0.2,
+           "%d of %d pictures dropped with no subtitles, %.1f s for %d s, the picture stood %.2f s at most"
+           % (base["dropped"], frames, base["wall"], LEN, base["stood"]))
+    few = base["dropped"] + 4
+
+    # 1. A sign that stands (0008 alone where the build has 0009 too).
+    stands = make("stands", sign(1.0, 9.0))
+    r = played("stands", stands, 70, ["--sub-render-ahead=no"] if ahead else [])
+    result("a sign that stands is rendered once, and the picture plays on (each frame libass renders takes 70 ms)",
+           r["dropped"] <= few and r["rendered"] is not None and r["rendered"] <= 4 and r["asked"] >= frames * 0.6,
+           "%d pictures dropped (%d with no subtitles); libass asked for %s frames, rendered %s"
+           % (r["dropped"], base["dropped"], r["asked"], r["rendered"]))
+
+    # 2. A line that moves.
+    moves = make("moves", moving(2.0, 8.0))
+    r = played("moves", moves, 70)
+    result("a line that moves does not hold the picture (each frame of it takes 70 ms)",
+           r["dropped"] <= few and r["wall"] < LEN + 4 and (r["late"] or 0) >= 20,
+           "%d pictures dropped (%d with no subtitles), %.1f s for %d s; %s frames of subtitles came late"
+           % (r["dropped"], base["dropped"], r["wall"], LEN, r["late"]))
+
+    # 3. A sign whose first frame takes half a second. (The player stands on its first
+    # picture for two seconds first: the frame for that one, with nothing on it, takes its
+    # half second too, and is the one frame that may come late.)
+    appears = make("appears", sign(5.0, 9.0))
+    r = played("appears", appears, 500, stand=2)
+    result("a sign whose first frame takes half a second is there on time: rendered ahead, no picture waits",
+           r["dropped"] <= few and r["stood"] < 0.3 and r["late"] is not None and r["late"] <= 1 and (r["ahead"] or 0) >= 1,
+           "%d pictures dropped (%d with no subtitles), the picture stood %.2f s at most (%.2f s with no subtitles); "
+           "%s frames came late, %s were rendered ahead"
+           % (r["dropped"], base["dropped"], r["stood"], base["stood"], r["late"], r["ahead"]))
+
+    # 4. A picture that stands gets its subtitles.
+    p = Player(os.path.join(W, "paused.log"), APP + GPU + ["--keep-open=always", "--pause", "--start=6", appears], 500)
+    time.sleep(3.0)
+    shown = on_screen()[0]
+    p.cmd("seek", 2, "absolute+exact")
+    time.sleep(1.5)
+    none = on_screen()[0]
+    p.cmd("seek", 7, "absolute+exact")
+    time.sleep(3.0)
+    sought = on_screen()[0]
+    p.close()
+    result("a paused player shows a sign that takes half a second: opened inside it, and after a seek into it",
+           shown >= 20000 and none < 500 and abs(sought - shown) <= 0.05 * shown,
+           "red pixels on the screen: %d opened inside the sign, %d before it, %d after a seek into it" % (shown, none, sought))
+
+    # (4, on:) paused while its subtitles are late: a line that moves, 300 ms a frame, so
+    # what is on the screen at the pause is an older frame of it. The frame for the picture
+    # it stands on comes after the pause, and has to be drawn then: the line is then where
+    # mpv's own screenshot of that picture has it (one made from the picture and its
+    # subtitles, which waits for them; a screenshot of the window is the screen again).
+    slow = make("slow", moving(2.0, 6.0))
+    p = Player(os.path.join(W, "pause-late.log"), APP + GPU + ["--keep-open=always", slow], 300)
+    while time.monotonic() - p.t0 < 60 and (p.get("time-pos") or 0) < 4.0:
+        time.sleep(0.02)
+    p.cmd("set_property", "pause", True)
+    time.sleep(2.0)
+    shown = on_screen()
+    p.cmd("screenshot-to-file", os.path.join(W, "pause-late.png"), "subtitles")
+    time.sleep(1.0)
+    p.close()
+    right = in_file(os.path.join(W, "pause-late.png"))
+    result("a player paused while its subtitles are late draws them where they belong once they are there",
+           shown[1] >= 300 and right[1] >= 300 and abs(shown[2] - right[2]) <= 3,
+           "the line's middle on the screen two seconds after the pause: %.0f of 640 across; in mpv's screenshot of that picture: %.0f"
+           % (shown[2], right[2]))
+
+    # 5. Late subtitles show nothing that is over.
+    p = Player(os.path.join(W, "slow.log"), APP + GPU + ["--keep-open=always", slow], 300)
+    during = after = None
+    while time.monotonic() - p.t0 < 60:
+        pos = p.get("time-pos") or 0
+        if during is None and pos >= 4.0:
+            during = on_screen()[1]
+        if pos >= 6.25:
+            after = on_screen()[1]
+            break
+        time.sleep(0.02)
+    text = p.close()
+    late = re.search(r"(\d+) came late", text)
+    result("late subtitles show a line while it lasts and not after its end (each frame of it takes 300 ms)",
+           during is not None and during >= 300 and after is not None and after < 30 and late and int(late.group(1)) >= 30,
+           "white pixels on the screen: %s while the line moves, %s a quarter of a second after its end; %s frames came late"
+           % (during, after, late.group(1) if late else None))
+
+    # 6. The same pictures the new way and the old.
+    if hold and ahead:
+        mix = make("mixed", mixed())
+        plain = make_plain("plaintext")
+        old = ["--sub-ass-hold-frames=no", "--sub-render-ahead=no"]
+        comes = ["--cache=no", "--demuxer-readahead-secs=0.5"]
+        for name, mkv, more in (("styled lines, the file read whole", mix, []), ("styled lines, read as it plays", mix, comes),
+                                ("plain text lines, read as it plays", plain, comes)):
+            a = pictures("old-" + name.replace(" ", "-").replace(",", ""), mkv, old + more)
+            b = pictures("new-" + name.replace(" ", "-").replace(",", ""), mkv, more)
+            differ = [f for f in a if a[f] != b.get(f)]
+            lit = sum(1 for f in a if a[f] != a[sorted(a)[0]])
+            result("every picture is the same the new way as the old (%s)" % name,
+                   len(a) >= frames - 2 and len(a) == len(b) and not differ and lit >= frames // 3,
+                   "%d pictures the old way (%d with lines on them), %d the new, %d differ%s"
+                   % (len(a), lit, len(b), len(differ), (": " + ", ".join(differ[:4])) if differ else ""))
+    else:
+        result("every picture is the same the new way as the old", False,
+               "this mpv has no --sub-ass-hold-frames and --sub-render-ahead to compare with")
+
+    print("all passed" if not failures else "FAILED")
+    return 1 if failures else 0
+
+
+sys.exit(main())

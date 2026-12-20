@@ -55,6 +55,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
 failures = 0
 
+# mpv/0010 draws a frame whose images are many times the picture's size into one picture, which
+# needs no atlas at all: these checks are of the atlas (frames under that size on a GPU with a
+# small limit still need it), so here every frame is handed over as libass's images.
+if "sub-ass-flatten" in subprocess.run([MPV, "--no-config", "--list-options"], capture_output=True, text=True).stdout:
+    APP.append("--sub-ass-flatten=0")
+
 
 def result(name, ok, say):
     global failures

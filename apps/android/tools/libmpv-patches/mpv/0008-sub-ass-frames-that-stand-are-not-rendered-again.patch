@@ -1,0 +1,194 @@
+diff --git a/options/options.c b/options/options.c
+index f46fb35..217cab6 100644
+--- a/options/options.c
++++ b/options/options.c
+@@ -355,6 +355,7 @@ const struct m_sub_options mp_subtitle_sub_opts = {
+         {"sub-lavc-o", OPT_KEYVALUELIST(sub_avopts), .flags = UPDATE_SUB_HARD},
+         {"sub-glyph-limit", OPT_INT(sub_glyph_limit)},
+         {"sub-bitmap-max-size", OPT_INT(sub_bitmap_max_size)},
++        {"sub-ass-hold-frames", OPT_BOOL(sub_ass_hold_frames)},
+         {0}
+     },
+     .size = sizeof(OPT_BASE_STRUCT),
+@@ -372,6 +373,7 @@ const struct m_sub_options mp_subtitle_sub_opts = {
+         .ass_use_video_data = 2,
+         .ass_video_aspect = 0,
+         .sub_shaper = 1,
++        .sub_ass_hold_frames = true,
+         .use_embedded_fonts = true,
+     },
+     .change_flags = UPDATE_OSD,
+diff --git a/options/options.h b/options/options.h
+index ecdfa12..2047d0b 100644
+--- a/options/options.h
++++ b/options/options.h
+@@ -135,6 +135,7 @@ struct mp_subtitle_opts {
+     int sub_glyph_limit;
+     int sub_bitmap_max_size;
+     char **sub_avopts;
++    bool sub_ass_hold_frames;
+ };
+ 
+ // Options for both primary and secondary subs.
+diff --git a/sub/sd_ass.c b/sub/sd_ass.c
+index 6d38495..0eeb755 100644
+--- a/sub/sd_ass.c
++++ b/sub/sd_ass.c
+@@ -61,6 +61,15 @@ struct sd_ass_priv {
+     struct seen_packet *seen_packets;
+     int num_seen_packets;
+     bool check_animated;
++    // The frame libass rendered last and the times it holds for: inside them
++    // libass is not asked again (see frame_held()).
++    bool held;
++    long long held_ts, held_from, held_until;
++    struct ass_track *held_track;
++    int held_format;
++    double held_scale;
++    int held_storage_w, held_storage_h;
++    int64_t frames_asked, frames_rendered;
+ };
+ 
+ struct seen_packet {
+@@ -234,6 +243,7 @@ static void enable_output(struct sd *sd, bool enable)
+     struct sd_ass_priv *ctx = sd->priv;
+     if (enable == !!ctx->ass_renderer)
+         return;
++    ctx->held = false;
+     if (ctx->ass_renderer) {
+         ass_renderer_done(ctx->ass_renderer);
+         ctx->ass_renderer = NULL;
+@@ -387,6 +397,19 @@ static void filter_and_add(struct sd *sd, struct demux_packet *pkt)
+     ass_process_chunk(ctx->ass_track, pkt->buffer, pkt->len,
+                       floor(pkt->pts * 1000 + 1e-6),
+                       floor(pkt->duration * 1000 + 1e-6));
++    // The frame held was rendered without the events that came just now.
++    for (int n = old_n_events; ctx->held && n < track->n_events; n++) {
++        long long start = track->events[n].Start;
++        long long end = start + track->events[n].Duration;
++        if (ctx->converter || (start <= ctx->held_ts && ctx->held_ts < end)) {
++            // (A converted line may also change the length of the one before it.)
++            ctx->held = false;
++        } else if (start > ctx->held_ts) {
++            ctx->held_until = MPMIN(ctx->held_until, start);
++        } else {
++            ctx->held_from = MPMAX(ctx->held_from, end);
++        }
++    }
+     if (pkt != orig_pkt)
+         talloc_free(pkt);
+     // the seen and animated state is kept on the original packet
+@@ -540,6 +563,7 @@ static void configure_ass(struct sd *sd, struct mp_osd_res *dim,
+     struct sd_ass_priv *ctx = sd->priv;
+     ASS_Renderer *priv = ctx->ass_renderer;
+ 
++    ctx->held = false;
+     ass_set_frame_size(priv, dim->w, dim->h);
+     ass_set_margins(priv, dim->mt, dim->mb, dim->ml, dim->mr);
+ 
+@@ -735,6 +759,38 @@ static long long find_timestamp(struct sd *sd, double pts)
+ 
+ #undef END
+ 
++// Whether the frame libass rendered last is what it would render for ts now.
++static bool frame_held(struct sd *sd, ASS_Track *track, long long ts, int format,
++                       double scale, int storage_w, int storage_h)
++{
++    struct sd_ass_priv *ctx = sd->priv;
++    return ctx->held && track == ctx->held_track && track == ctx->ass_track &&
++           format == ctx->held_format && scale == ctx->held_scale &&
++           storage_w == ctx->held_storage_w && storage_h == ctx->held_storage_h &&
++           ts >= ctx->held_from && ts < ctx->held_until;
++}
++
++// Note the times the frame just rendered holds for. Only the file's own track is
++// held: the plain-text one (--sub-ass=no) is written anew for every frame.
++static void hold_frame(struct sd *sd, ASS_Track *track, long long ts, int format,
++                       double scale, int storage_w, int storage_h)
++{
++    struct sd_ass_priv *ctx = sd->priv;
++    ctx->held = false;
++#ifdef LIBASS_HAS_FRAME_STATIC_RANGE
++    if (track != ctx->ass_track || !sd->opts->sub_ass_hold_frames)
++        return;
++    ass_frame_static_range(ctx->ass_renderer, &ctx->held_from, &ctx->held_until);
++    ctx->held = ctx->held_from <= ts && ts < ctx->held_until;
++    ctx->held_ts = ts;
++    ctx->held_track = track;
++    ctx->held_format = format;
++    ctx->held_scale = scale;
++    ctx->held_storage_w = storage_w;
++    ctx->held_storage_h = storage_h;
++#endif
++}
++
+ static struct sub_bitmaps *get_bitmaps(struct sd *sd, struct mp_osd_res dim,
+                                        int format, double pts)
+ {
+@@ -777,20 +833,33 @@ static struct sub_bitmaps *get_bitmaps(struct sd *sd, struct mp_osd_res dim,
+         ctx->ass_configured = true;
+     }
+     ass_set_pixel_aspect(renderer, scale);
++    int storage_w = 0, storage_h = 0;
+     if (!converted && (!shared_opts->ass_style_override[sd->order] ||
+                        opts->ass_use_video_data >= 2))
+     {
+-        ass_set_storage_size(renderer, ctx->video_params.w, ctx->video_params.h);
+-    } else {
+-        ass_set_storage_size(renderer, 0, 0);
++        storage_w = ctx->video_params.w;
++        storage_h = ctx->video_params.h;
+     }
++    ass_set_storage_size(renderer, storage_w, storage_h);
+     long long ts = find_timestamp(sd, pts);
+ 
+     if (no_ass)
+         fill_plaintext(sd, pts);
+ 
+-    int changed;
+-    ASS_Image *imgs = ass_render_frame(renderer, track, ts, &changed);
++    // libass lays every event of a frame out again each time it is asked, also
++    // when nothing of it can have changed: a sign of 5,000 still pieces took it
++    // 125 ms a frame on a television, on the thread that shows the picture, and
++    // with frames blended to the display's rate it is asked at every refresh.
++    // It says for which times the frame it rendered holds; inside them the
++    // packed images of that frame are handed out again and it is not asked.
++    int changed = 0;
++    ASS_Image *imgs = NULL;
++    ctx->frames_asked++;
++    if (!frame_held(sd, track, ts, format, scale, storage_w, storage_h)) {
++        imgs = ass_render_frame(renderer, track, ts, &changed);
++        ctx->frames_rendered++;
++        hold_frame(sd, track, ts, format, scale, storage_w, storage_h);
++    }
+     mp_sub_packer_pack_ass(ctx->packer, &imgs, 1, changed, !converted, format, res);
+ 
+ done:
+@@ -1007,6 +1076,7 @@ static void fill_plaintext(struct sd *sd, double pts)
+ static void reset(struct sd *sd)
+ {
+     struct sd_ass_priv *ctx = sd->priv;
++    ctx->held = false;
+     if (sd->opts->sub_clear_on_seek || ctx->clear_once) {
+         ass_flush_events(ctx->ass_track);
+         ctx->num_seen_packets = 0;
+@@ -1021,6 +1091,11 @@ static void uninit(struct sd *sd)
+ {
+     struct sd_ass_priv *ctx = sd->priv;
+ 
++    if (ctx->frames_asked) {
++        MP_VERBOSE(sd, "Subtitle frames: %lld asked for, %lld rendered; "
++                   "the others stood as the one before them.\n",
++                   (long long)ctx->frames_asked, (long long)ctx->frames_rendered);
++    }
+     filters_destroy(sd);
+     if (ctx->converter)
+         lavc_conv_uninit(ctx->converter);
+@@ -1106,6 +1181,7 @@ static int control(struct sd *sd, enum sd_ctrl cmd, void *arg)
+             assobjects_init(sd);
+         }
+         ctx->ass_configured = false; // ass always needs to be reconfigured
++        ctx->held = false;
+         return CONTROL_OK;
+     }
+     default:

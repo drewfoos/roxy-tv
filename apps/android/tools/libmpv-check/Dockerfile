@@ -1,6 +1,8 @@
-# Checks of Roxy's mpv patches on a desktop (run.sh beside it): a desktop build of the mpv the
-# AAR is made from, and a compiler for the stand-in AudioTrack. Debian's FFmpeg (7.1) is used
-# for the desktop build; the encoder and S/PDIF parts the checks use are the same in 8.1.
+# Checks of Roxy's mpv and libass patches on a desktop (run.sh beside it): a desktop build of the
+# mpv the AAR is made from, against the libass it is made with (both from the build's sources:
+# Debian's libass-dev is here for what libass itself needs), and a compiler for the stand-in
+# AudioTrack. Debian's FFmpeg (7.1) is used for the desktop build; the encoder and S/PDIF parts
+# the checks use are the same in 8.1.
 # The build draws with OpenGL ES as the app does (vo=gpu): on Mesa's software GL, in a
 # virtual X server, with a font for the subtitles the checks make up.
 FROM debian:trixie

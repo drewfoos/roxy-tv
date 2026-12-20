@@ -612,6 +612,20 @@ class MpvPlayer(
         opt("sub-scale-with-window", "yes")
         opt("sub-use-margins", "no")
         opt("embeddedfonts", "yes")
+        // Bench switches for how styled subtitles are rendered (tools/libmpv-patches/libass/0001,
+        // mpv/0008, 0009, 0010): `adb shell setprop debug.roxy.subhold no` asks libass for every
+        // frame again, as before (a frame that cannot have changed is kept by default),
+        // `debug.roxy.subahead no` renders them on the thread that shows the picture, as before
+        // (by default a thread of their own renders them, ahead where it can, and a picture
+        // that is playing does not wait for them), and `debug.roxy.subflat 0` hands every
+        // frame's images to the GPU one by one, as before (by default a frame whose images are
+        // together more than 2.5 times the picture's size is drawn into one picture first).
+        sysprop("debug.roxy.subhold")?.let { opt("sub-ass-hold-frames", it) }
+        sysprop("debug.roxy.subahead")?.let { opt("sub-render-ahead", it) }
+        sysprop("debug.roxy.subflat")?.let { opt("sub-ass-flatten", it) }
+        // What libass may keep of what it rendered, held down on a device short of memory
+        // (SubtitleCacheOptions.kt; `debug.roxy.subcache <MB>` to try another limit, 0 for none).
+        for ((name, value) in subtitleCacheOptions(options.lowRam, sysprop("debug.roxy.subcache"))) opt(name, value)
         // The file's own clock, as the server, the web and every conversion count it: the
         // linked opening and ending files of an ordered-chapter release are never served, and
         // looking for them opened the stream a second time (about 100 ms more a start on a

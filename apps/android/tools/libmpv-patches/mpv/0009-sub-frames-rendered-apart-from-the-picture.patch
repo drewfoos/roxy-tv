@@ -1,0 +1,1172 @@
+diff --git a/options/options.c b/options/options.c
+index 217cab6..cccde5f 100644
+--- a/options/options.c
++++ b/options/options.c
+@@ -356,6 +356,7 @@ const struct m_sub_options mp_subtitle_sub_opts = {
+         {"sub-glyph-limit", OPT_INT(sub_glyph_limit)},
+         {"sub-bitmap-max-size", OPT_INT(sub_bitmap_max_size)},
+         {"sub-ass-hold-frames", OPT_BOOL(sub_ass_hold_frames)},
++        {"sub-render-ahead", OPT_BOOL(sub_render_ahead)},
+         {0}
+     },
+     .size = sizeof(OPT_BASE_STRUCT),
+@@ -374,6 +375,7 @@ const struct m_sub_options mp_subtitle_sub_opts = {
+         .ass_video_aspect = 0,
+         .sub_shaper = 1,
+         .sub_ass_hold_frames = true,
++        .sub_render_ahead = true,
+         .use_embedded_fonts = true,
+     },
+     .change_flags = UPDATE_OSD,
+diff --git a/options/options.h b/options/options.h
+index 2047d0b..8f99fcb 100644
+--- a/options/options.h
++++ b/options/options.h
+@@ -136,6 +136,7 @@ struct mp_subtitle_opts {
+     int sub_bitmap_max_size;
+     char **sub_avopts;
+     bool sub_ass_hold_frames;
++    bool sub_render_ahead;
+ };
+ 
+ // Options for both primary and secondary subs.
+diff --git a/player/core.h b/player/core.h
+index f0124c7..5e867ee 100644
+--- a/player/core.h
++++ b/player/core.h
+@@ -675,6 +675,7 @@ void reset_subtitle_state(struct MPContext *mpctx);
+ void reinit_sub(struct MPContext *mpctx, struct track *track);
+ void reinit_sub_all(struct MPContext *mpctx);
+ void uninit_sub(struct MPContext *mpctx, struct track *track);
++void hint_subtitles(struct MPContext *mpctx, double video_pts);
+ void uninit_sub_all(struct MPContext *mpctx);
+ void update_osd_msg(struct MPContext *mpctx);
+ bool update_subtitles(struct MPContext *mpctx, double video_pts);
+diff --git a/player/sub.c b/player/sub.c
+index 46aac7c..461cadb 100644
+--- a/player/sub.c
++++ b/player/sub.c
+@@ -199,6 +199,29 @@ static struct attachment_list *get_all_attachments(struct MPContext *mpctx)
+     return list;
+ }
+ 
++// Called by the thread that renders subtitle frames apart from the picture
++// (dec_sub.c): the core should read the subtitle packets it could not read, or
++// (redraw) a frame the VO did not get in time is there, which a paused player
++// has to draw.
++static void sub_wakeup(void *ctx, bool redraw)
++{
++    struct MPContext *mpctx = ctx;
++    if (redraw)
++        osd_request_redraw(mpctx->osd);
++    mp_wakeup_core(mpctx);
++}
++
++// The time of the picture after the one about to be shown: its subtitles can
++// be rendered while that one is on show.
++void hint_subtitles(struct MPContext *mpctx, double video_pts)
++{
++    for (int n = 0; n < num_ptracks[STREAM_SUB]; n++) {
++        struct track *track = mpctx->current_track[n][STREAM_SUB];
++        if (track && track->d_sub)
++            sub_next_frame(track->d_sub, video_pts);
++    }
++}
++
+ static bool init_subdec(struct MPContext *mpctx, struct track *track)
+ {
+     mp_assert(!track->d_sub);
+@@ -211,6 +234,7 @@ static bool init_subdec(struct MPContext *mpctx, struct track *track)
+                               get_order(mpctx, track));
+     if (!track->d_sub)
+         return false;
++    sub_set_wakeup(track->d_sub, sub_wakeup, mpctx);
+ 
+     struct track *vtrack = mpctx->current_track[0][STREAM_VIDEO];
+     struct mp_codec_params *v_c =
+diff --git a/player/video.c b/player/video.c
+index a4fb7e6..b994547 100644
+--- a/player/video.c
++++ b/player/video.c
+@@ -1264,6 +1264,8 @@ void write_video(struct MPContext *mpctx)
+         MP_VERBOSE(mpctx, "Video frame delayed due to waiting on subtitles.\n");
+         return;
+     }
++    if (mpctx->num_next_frames >= 2)
++        hint_subtitles(mpctx, mpctx->next_frames[1]->pts);
+ 
+     double time_frame = MPMAX(mpctx->time_frame, -1);
+     int64_t pts = mp_time_ns() + (int64_t)(time_frame * 1e9);
+diff --git a/sub/dec_sub.c b/sub/dec_sub.c
+index 33b3878..ff859b3 100644
+--- a/sub/dec_sub.c
++++ b/sub/dec_sub.c
+@@ -15,6 +15,7 @@
+  * License along with mpv.  If not, see <http://www.gnu.org/licenses/>.
+  */
+ 
++#include <stdatomic.h>
+ #include <stdlib.h>
+ #include <stdbool.h>
+ #include <string.h>
+@@ -33,6 +34,8 @@
+ #include "common/recorder.h"
+ #include "misc/dispatch.h"
+ #include "osdep/threads.h"
++#include "osdep/timer.h"
++#include "video/mp_image.h"
+ 
+ extern const struct sd_functions sd_ass;
+ extern const struct sd_functions sd_lavc;
+@@ -49,9 +52,102 @@ static const struct sd_functions *const sd_list[] = {
+     NULL
+ };
+ 
++// --- Frames rendered apart from the picture (--sub-render-ahead) ---
++//
++// A frame of styled subtitles can take longer to render than a frame of the
++// picture is on show: a television's processor needed half a second for the
++// first frame of a sign of 5,000 pieces and for each frame it moved in, and 60
++// to 300 ms a frame for karaoke. sub_get_bitmaps() is called by the thread that
++// shows the picture, under the lock the player's core takes for every frame of
++// it: the picture stood still for as long, and the sound ran dry.
++//
++// With the option a thread of the decoder's own renders the frames, and keeps a
++// few of them with the times each is right for (the decoder says them:
++// SD_CTRL_GET_FRAME_RANGE). It renders, in this order: the frame the VO is
++// waiting for; the frame of the picture that comes next (the player's core
++// tells its time, sub_next_frame()); and, where what is on show stands until a
++// line begins or ends, the frame at that change, up to AHEAD_SEC before it is
++// due, which is when a heavy sign costs its first frame.
++//
++// The VO takes the frame that is right for its time. When there is none it
++// asks for it and waits: for good where the picture can wait (paused, a
++// screenshot, a file being written), and LATE_WAIT_NS where it cannot
++// (may_be_late). After that it shows the newest frame from before its time for
++// as long as none of that frame's lines has ended, or nothing: subtitles that
++// are late miss what has begun since, and never show what is over. The frame
++// asked for is still rendered, the next picture finds it, and a player that
++// stands still by then is told to draw again (the wakeup callback).
++//
++// The core does not wait for the thread either: it reads its packets when the
++// lock is free (the thread lets it in before its next frame), and what it is
++// told with every picture goes on only when it changed.
++
++// The frame on show, the next picture's, the next change's, and one to spare.
++#define KEPT_FRAMES 4
++// How long a picture that cannot wait waits for a frame that is not ready.
++// Light subtitles are rendered well inside it, and are then exact as before.
++#define LATE_WAIT_NS MP_TIME_MS_TO_NS(6)
++// How far ahead of the picture the next changes of the lines are rendered, and
++// how many of them.
++#define AHEAD_SEC 5.0
++#define AHEAD_FRAMES 2
++// Nothing is rendered ahead while the frames kept hold more than this.
++#define AHEAD_BYTES (24 << 20)
++
++struct sub_frame {
++    bool used;
++    struct sub_bitmaps *bitmaps;    // NULL: nothing on show
++    struct mp_osd_res dim;
++    int format;
++    int64_t time;                   // rendered for this time (sd_frame_time())
++    struct sd_frame_range range;    // the times it is right for
++    uint64_t id;                    // another one where the picture is another
++};
++
+ struct dec_sub {
+     mp_mutex lock;
+ 
++    // Frames rendered apart from the picture. `rlock` is taken after `lock`,
++    // never the other way round, and is not held while a frame is rendered.
++    atomic_bool apart;              // the option, and a decoder it works for
++    atomic_bool visible[2];
++    atomic_bool can_preload;        // sub_can_preload()'s answer
++    atomic_int sd_serial;           // counts the decoders (a segment makes one)
++    mp_mutex rlock;
++    mp_cond rwake;                  // the thread: something to render, the end
++    mp_cond rdone;                  // a frame is done; the core has read
++    mp_thread rthread;
++    bool rthread_started, rquit;
++    struct sub_frame frames[KEPT_FRAMES];
++    uint64_t ids, last_id;          // of the frame rendered last
++    struct mp_osd_res last_dim;
++    int last_format;
++    struct mp_osd_res want_dim;     // what the VO waits for
++    int want_format;
++    double want_pts;
++    uint64_t want_seq, done_seq;
++    bool asked;                     // the VO's last question
++    struct mp_osd_res cur_dim;
++    int cur_format;
++    int64_t cur_time;
++    int64_t cur_asked;              // when (mp_time_ns())
++    bool hint;                      // the next picture's time
++    double hint_pts;
++    int64_t hopped;                 // the change rendered ahead last
++    uint64_t shown_id;              // what the VO was handed last
++    bool late;                      // it was not what it asked for
++    bool feed_wanted;               // the core found `lock` taken
++    double r_delay, r_speed;        // pts_to_subtitle()'s terms, under rlock
++    int r_dir;
++    void (*wakeup_cb)(void *ctx, bool redraw);
++    void *wakeup_ctx;
++    int64_t n_ready, n_waited, n_late, n_ahead;
++    // What the core told last with SD_CTRL_SET_VIDEO_PARAMS and
++    // SD_CTRL_SET_ANIMATED_CHECK, and to which decoder (core thread only).
++    struct mp_image_params told_params;
++    int told_params_serial, told_animated_serial;
++    bool told_animated;
++
+     struct mp_log *log;
+     struct mpv_global *global;
+     struct demux_packet_pool *packet_pool;
+@@ -144,16 +240,480 @@ static void destroy_cached_pkts(struct dec_sub *sub)
+     sub->num_cached_pkts = 0;
+ }
+ 
++static void update_segment(struct dec_sub *sub);
++
++static void free_frame(struct sub_frame *f)
++{
++    talloc_free(f->bitmaps);
++    *f = (struct sub_frame){0};
++}
++
++// Forget the frames kept: something they were rendered from has changed.
++// Called with `lock` held (so no frame is being rendered).
++static void drop_frames(struct dec_sub *sub)
++{
++    mp_mutex_lock(&sub->rlock);
++    for (int n = 0; n < KEPT_FRAMES; n++)
++        free_frame(&sub->frames[n]);
++    sub->last_id = 0;
++    sub->hopped = INT64_MIN;
++    sub->hint = false;
++    // What the VO asked for is not rendered any more: it asks again if it
++    // still waits.
++    sub->done_seq = sub->want_seq;
++    mp_cond_broadcast(&sub->rdone);
++    mp_mutex_unlock(&sub->rlock);
++}
++
++// The terms of pts_to_subtitle() for the VO, which does not take `lock`.
++// Called with `lock` held.
++static void tell_timing(struct dec_sub *sub)
++{
++    mp_mutex_lock(&sub->rlock);
++    sub->r_delay = sub->order < 0 ? 0.0 : sub->shared_opts->sub_delay[sub->order];
++    sub->r_speed = sub->sub_speed;
++    sub->r_dir = sub->play_dir;
++    mp_mutex_unlock(&sub->rlock);
++    atomic_store(&sub->visible[0], sub->shared_opts->sub_visibility[0]);
++    atomic_store(&sub->visible[1], sub->shared_opts->sub_visibility[1]);
++    atomic_store(&sub->apart, sub->opts->sub_render_ahead && sub->sd &&
++                              sub->sd->driver == &sd_ass);
++    atomic_store(&sub->can_preload, sub->sd &&
++                 sub->sd->driver->accept_packets_in_advance && !sub->preload_attempted);
++}
++
++// A line that begins at `start` and ends at `end` (the decoder's milliseconds)
++// has come in: the frames kept were rendered without it. Called with `lock` held.
++static void frames_new_line(struct dec_sub *sub, int64_t start, int64_t end)
++{
++    mp_mutex_lock(&sub->rlock);
++    for (int n = 0; n < KEPT_FRAMES; n++) {
++        struct sub_frame *f = &sub->frames[n];
++        if (!f->used)
++            continue;
++        if (start <= f->time && f->time < end) {
++            // (Rendered ahead at a change before all of its lines were here:
++            // it may be rendered ahead again.)
++            if (f->time == sub->hopped)
++                sub->hopped = INT64_MIN;
++            free_frame(f);
++        } else if (start > f->time) {
++            f->range.until = MPMIN(f->range.until, start);
++            f->range.next_change = MPMIN(f->range.next_change, start);
++        } else {
++            f->range.from = MPMAX(f->range.from, end);
++        }
++    }
++    mp_mutex_unlock(&sub->rlock);
++}
++
++// Lines have come in, and when they begin and end is not known here (a format
++// mpv converts to ASS): no frame kept is the right one for any time now. Those
++// rendered ahead of the picture go; the others stay as what to show while a
++// newer frame is late. Called with `lock` held.
++static void frames_new_lines(struct dec_sub *sub)
++{
++    mp_mutex_lock(&sub->rlock);
++    for (int n = 0; n < KEPT_FRAMES; n++) {
++        struct sub_frame *f = &sub->frames[n];
++        if (!f->used)
++            continue;
++        if (!sub->asked || f->time > sub->cur_time) {
++            free_frame(f);
++        } else {
++            f->range.from = f->range.until = f->time;
++            f->range.next_change = INT64_MAX;
++        }
++    }
++    sub->hopped = INT64_MIN;
++    mp_mutex_unlock(&sub->rlock);
++}
++
++// The frame kept that is right for this time. Called with `rlock` held.
++static struct sub_frame *find_frame(struct dec_sub *sub, struct mp_osd_res dim,
++                                    int format, int64_t time)
++{
++    for (int n = 0; n < KEPT_FRAMES; n++) {
++        struct sub_frame *f = &sub->frames[n];
++        if (f->used && f->format == format && osd_res_equals(f->dim, dim) &&
++            f->range.from <= time && time < f->range.until)
++            return f;
++    }
++    return NULL;
++}
++
++// What the frames kept hold, each packed image counted once. With `rlock` held.
++static size_t kept_bytes(struct dec_sub *sub)
++{
++    size_t bytes = 0;
++    for (int n = 0; n < KEPT_FRAMES; n++) {
++        struct sub_bitmaps *b = sub->frames[n].bitmaps;
++        if (!b || !b->packed)
++            continue;
++        bool counted = false;
++        for (int i = 0; i < n; i++) {
++            struct sub_bitmaps *o = sub->frames[i].bitmaps;
++            counted |= o && o->packed && o->packed->planes[0] == b->packed->planes[0];
++        }
++        if (!counted)
++            bytes += (size_t)b->packed->stride[0] * b->packed->h;
++    }
++    return bytes;
++}
++
++// Keep a frame the thread has rendered. Called with `lock` and `rlock` held.
++static void keep_frame(struct dec_sub *sub, struct sub_bitmaps *bitmaps,
++                       struct mp_osd_res dim, int format, int64_t time,
++                       struct sd_frame_range range)
++{
++    // The same picture as the frame rendered before it has that frame's id:
++    // the VO then keeps the texture it has.
++    uint64_t id = 0;
++    if (bitmaps) {
++        bool same = !bitmaps->change_id && sub->last_id && format == sub->last_format &&
++                    osd_res_equals(dim, sub->last_dim);
++        id = same ? sub->last_id : ++sub->ids;
++    }
++    sub->last_id = id;
++    sub->last_dim = dim;
++    sub->last_format = format;
++
++    struct sub_frame *to = NULL;
++    for (int n = 0; n < KEPT_FRAMES; n++) {
++        struct sub_frame *f = &sub->frames[n];
++        // This frame stands for the ones rendered for times it is right for.
++        if (f->used && f->format == format && osd_res_equals(f->dim, dim) &&
++            range.from <= f->time && f->time < range.until)
++            free_frame(f);
++        if (!f->used && !to)
++            to = f;
++    }
++    if (!to) {
++        // No room: one drawn for another size goes, then the oldest but the
++        // newest of those behind the picture (that one is shown while a frame
++        // is late), then the one farthest ahead.
++        struct sub_frame *behind[KEPT_FRAMES];
++        int num_behind = 0;
++        struct sub_frame *newest_behind = NULL, *farthest = NULL;
++        for (int n = 0; n < KEPT_FRAMES; n++) {
++            struct sub_frame *f = &sub->frames[n];
++            if (f->format != sub->cur_format || !osd_res_equals(f->dim, sub->cur_dim)) {
++                to = f;
++                break;
++            }
++            if (f->time <= sub->cur_time) {
++                behind[num_behind++] = f;
++                if (!newest_behind || f->time > newest_behind->time)
++                    newest_behind = f;
++            }
++            if (!farthest || f->time > farthest->time)
++                farthest = f;
++        }
++        for (int n = 0; n < num_behind; n++) {
++            if (behind[n] != newest_behind && (!to || behind[n]->time < to->time))
++                to = behind[n];
++        }
++        if (!to)
++            to = farthest;
++        free_frame(to);
++    }
++    *to = (struct sub_frame){
++        .used = true,
++        .bitmaps = bitmaps,
++        .dim = dim,
++        .format = format,
++        .time = time,
++        .range = range,
++        .id = id,
++    };
++}
++
++// What to render while the VO waits for nothing: the next picture's frame, or
++// the frame at the next change of the lines. Called with `rlock` held.
++static bool next_ahead(struct dec_sub *sub, double *pts)
++{
++    // Not for a VO that has stopped asking (the subtitles are hidden, or the
++    // player stands), and not while the frames kept are large.
++    if (!sub->asked || mp_time_ns() - sub->cur_asked > MP_TIME_S_TO_NS(1) ||
++        kept_bytes(sub) > AHEAD_BYTES)
++        return false;
++
++    if (sub->hint) {
++        sub->hint = false;
++        int64_t time = sd_frame_time(sub->hint_pts);
++        if (time > sub->cur_time &&
++            !find_frame(sub, sub->cur_dim, sub->cur_format, time))
++        {
++            *pts = sub->hint_pts;
++            return true;
++        }
++    }
++
++    // From the frame on show over the frames that follow it without a gap, but
++    // never more than AHEAD_FRAMES ahead of the picture (there is room for no
++    // more: one more would push another out, to be rendered again). Only a
++    // frame that ends because a line begins or ends is followed: one that ends
++    // because something starts to move is followed by a frame for every
++    // picture, and those are rendered when their pictures come.
++    int ahead = 0;
++    for (int n = 0; n < KEPT_FRAMES; n++)
++        ahead += sub->frames[n].used && sub->frames[n].time > sub->cur_time;
++    if (ahead >= AHEAD_FRAMES)
++        return false;
++    struct sub_frame *f = find_frame(sub, sub->cur_dim, sub->cur_format, sub->cur_time);
++    for (int n = 0; f && n < AHEAD_FRAMES; n++) {
++        int64_t time = f->range.until;
++        if (time != f->range.next_change || time == INT64_MAX ||
++            time > sub->cur_time + (int64_t)(AHEAD_SEC * 1000))
++            return false;
++        f = find_frame(sub, sub->cur_dim, sub->cur_format, time);
++        if (!f) {
++            if (time == sub->hopped)
++                return false;
++            sub->hopped = time;
++            *pts = time / 1000.0;
++            return true;
++        }
++    }
++    return false;
++}
++
++static MP_THREAD_VOID render_thread(void *arg)
++{
++    struct dec_sub *sub = arg;
++    mp_thread_set_name("sub/render");
++
++    mp_mutex_lock(&sub->rlock);
++    while (!sub->rquit) {
++        // The core reads its packets under the lock a frame is rendered under.
++        // When it found that lock taken, it goes first: it is woken, and waited
++        // for a little.
++        if (sub->feed_wanted) {
++            void (*cb)(void *ctx, bool redraw) = sub->wakeup_cb;
++            void *cb_ctx = sub->wakeup_ctx;
++            mp_mutex_unlock(&sub->rlock);
++            if (cb)
++                cb(cb_ctx, false);
++            mp_mutex_lock(&sub->rlock);
++            int64_t until = mp_time_ns() + MP_TIME_MS_TO_NS(20);
++            while (sub->feed_wanted && !sub->rquit) {
++                if (mp_cond_timedwait_until(&sub->rdone, &sub->rlock, until))
++                    break;
++            }
++            sub->feed_wanted = false;
++            continue;
++        }
++
++        struct mp_osd_res dim;
++        int format;
++        double pts;
++        uint64_t seq = 0;
++        if (sub->done_seq < sub->want_seq) {
++            dim = sub->want_dim;
++            format = sub->want_format;
++            pts = sub->want_pts;
++            seq = sub->want_seq;
++        } else if (next_ahead(sub, &pts)) {
++            dim = sub->cur_dim;
++            format = sub->cur_format;
++        } else {
++            mp_cond_wait(&sub->rwake, &sub->rlock);
++            continue;
++        }
++        mp_mutex_unlock(&sub->rlock);
++
++        mp_mutex_lock(&sub->lock);
++        int64_t time = sd_frame_time(pts);
++        struct sd_frame_range range = {time, time + 1, INT64_MAX, INT64_MAX};
++        struct sub_bitmaps *bitmaps = NULL;
++        if (seq) {
++            sub->last_vo_pts = pts;
++            update_segment(sub);
++        } else if (sub->new_segment && pts >= sub->new_segment->start) {
++            // Ahead of the picture, in a segment the decoder has not come to:
++            // that one is rendered when its pictures are shown.
++            mp_mutex_unlock(&sub->lock);
++            mp_mutex_lock(&sub->rlock);
++            continue;
++        }
++        if (!(sub->end != MP_NOPTS_VALUE && pts >= sub->end) &&
++            sub->sd->driver->get_bitmaps)
++        {
++            bitmaps = sub->sd->driver->get_bitmaps(sub->sd, dim, format, pts);
++            struct sd_frame_range said;
++            if (sub->sd->driver->control &&
++                sub->sd->driver->control(sub->sd, SD_CTRL_GET_FRAME_RANGE,
++                                         &said) == CONTROL_OK &&
++                said.from <= time && time < said.until)
++                range = said;
++        }
++
++        mp_mutex_lock(&sub->rlock);
++        keep_frame(sub, bitmaps, dim, format, time, range);
++        if (seq) {
++            sub->done_seq = seq;
++        } else {
++            sub->n_ahead++;
++        }
++        // The VO was handed something else than the frame for its time, and
++        // that frame is here now: a player that stands still draws again.
++        bool redraw = sub->late && sub->asked &&
++                      find_frame(sub, sub->cur_dim, sub->cur_format, sub->cur_time);
++        if (redraw)
++            sub->late = false;
++        void (*cb)(void *ctx, bool redraw) = sub->wakeup_cb;
++        void *cb_ctx = sub->wakeup_ctx;
++        mp_cond_broadcast(&sub->rdone);
++        mp_mutex_unlock(&sub->rlock);
++        mp_mutex_unlock(&sub->lock);
++        if (redraw && cb)
++            cb(cb_ctx, true);
++        mp_mutex_lock(&sub->rlock);
++    }
++    mp_mutex_unlock(&sub->rlock);
++    MP_THREAD_RETURN();
++}
++
++// The frame for the VO from the frames kept (see the top of the file).
++static struct sub_bitmaps *get_bitmaps_apart(struct dec_sub *sub,
++                                             struct mp_osd_res dim, int format,
++                                             double video_pts, bool may_be_late,
++                                             bool *ok)
++{
++    *ok = true;
++    mp_mutex_lock(&sub->rlock);
++    if (!sub->rthread_started) {
++        if (mp_thread_create(&sub->rthread, render_thread, sub)) {
++            atomic_store(&sub->apart, false);
++            mp_mutex_unlock(&sub->rlock);
++            *ok = false;
++            return NULL;
++        }
++        sub->rthread_started = true;
++        MP_VERBOSE(sub, "Subtitle frames are rendered apart from the picture.\n");
++    }
++    if (video_pts == MP_NOPTS_VALUE) {
++        sub->shown_id = 0;
++        mp_mutex_unlock(&sub->rlock);
++        return NULL;
++    }
++
++    double pts = (video_pts * sub->r_dir - sub->r_delay) / sub->r_speed;
++    int64_t time = sd_frame_time(pts);
++    sub->asked = true;
++    sub->cur_dim = dim;
++    sub->cur_format = format;
++    sub->cur_time = time;
++    sub->cur_asked = mp_time_ns();
++
++    struct sub_frame *f = find_frame(sub, dim, format, time);
++    if (f) {
++        sub->n_ready++;
++        // The thread goes on to what comes next.
++        mp_cond_broadcast(&sub->rwake);
++    }
++    while (!f && !sub->rquit) {
++        sub->want_dim = dim;
++        sub->want_format = format;
++        sub->want_pts = pts;
++        uint64_t seq = ++sub->want_seq;
++        mp_cond_broadcast(&sub->rwake);
++        int64_t until = mp_time_ns() + LATE_WAIT_NS;
++        while (sub->done_seq < seq && !sub->rquit) {
++            if (!may_be_late) {
++                mp_cond_wait(&sub->rdone, &sub->rlock);
++            } else if (mp_cond_timedwait_until(&sub->rdone, &sub->rlock, until)) {
++                break;
++            }
++        }
++        f = find_frame(sub, dim, format, time);
++        if (f)
++            sub->n_waited++;
++        if (may_be_late)
++            break;
++    }
++
++    if (f) {
++        sub->late = false;
++    } else {
++        for (int n = 0; n < KEPT_FRAMES; n++) {
++            struct sub_frame *o = &sub->frames[n];
++            if (o->used && o->format == format && osd_res_equals(o->dim, dim) &&
++                o->time <= time && time < o->range.first_end &&
++                (!f || o->time > f->time))
++                f = o;
++        }
++        sub->late = true;
++        sub->n_late++;
++    }
++
++    struct sub_bitmaps *res = f ? sub_bitmaps_copy(NULL, f->bitmaps) : NULL;
++    if (res) {
++        res->change_id = f->id != sub->shown_id;
++        sub->shown_id = f->id;
++    } else {
++        sub->shown_id = 0;
++    }
++    mp_mutex_unlock(&sub->rlock);
++    return res;
++}
++
++// The player's core tells the time of the picture that comes after the one it
++// is about to show: its subtitles can be rendered meanwhile.
++void sub_next_frame(struct dec_sub *sub, double video_pts)
++{
++    if (!atomic_load(&sub->apart) || video_pts == MP_NOPTS_VALUE)
++        return;
++    mp_mutex_lock(&sub->rlock);
++    double pts = (video_pts * sub->r_dir - sub->r_delay) / sub->r_speed;
++    if (sub->rthread_started && !(sub->hint && sub->hint_pts == pts)) {
++        sub->hint = true;
++        sub->hint_pts = pts;
++        mp_cond_broadcast(&sub->rwake);
++    }
++    mp_mutex_unlock(&sub->rlock);
++}
++
++// cb is called by the thread that renders the frames, with no lock held:
++// redraw=false when the core should come and read its packets, redraw=true
++// when a frame the VO did not get in time is there.
++void sub_set_wakeup(struct dec_sub *sub, void (*cb)(void *ctx, bool redraw),
++                    void *ctx)
++{
++    mp_mutex_lock(&sub->rlock);
++    sub->wakeup_cb = cb;
++    sub->wakeup_ctx = ctx;
++    mp_mutex_unlock(&sub->rlock);
++}
++
+ void sub_destroy(struct dec_sub *sub)
+ {
+     if (!sub)
+         return;
++    if (sub->rthread_started) {
++        mp_mutex_lock(&sub->rlock);
++        sub->rquit = true;
++        mp_cond_broadcast(&sub->rwake);
++        mp_cond_broadcast(&sub->rdone);
++        mp_mutex_unlock(&sub->rlock);
++        mp_thread_join(sub->rthread);
++        MP_VERBOSE(sub, "Subtitle frames rendered apart from the picture: %lld "
++                   "were ready, %lld were waited for, %lld came late (the picture "
++                   "did not wait), %lld were rendered ahead.\n",
++                   (long long)sub->n_ready, (long long)sub->n_waited,
++                   (long long)sub->n_late, (long long)sub->n_ahead);
++    }
+     demux_set_stream_wakeup_cb(sub->sh, NULL, NULL);
+     if (sub->sd) {
+         sub_reset(sub);
+         sub->sd->driver->uninit(sub->sd);
+     }
+     talloc_free(sub->sd);
++    for (int n = 0; n < KEPT_FRAMES; n++)
++        free_frame(&sub->frames[n]);
++    mp_cond_destroy(&sub->rwake);
++    mp_cond_destroy(&sub->rdone);
++    mp_mutex_destroy(&sub->rlock);
+     mp_mutex_destroy(&sub->lock);
+     talloc_free(sub);
+ }
+@@ -214,14 +774,21 @@ struct dec_sub *sub_create(struct mpv_global *global, struct track *track,
+         .last_vo_pts = MP_NOPTS_VALUE,
+         .start = MP_NOPTS_VALUE,
+         .end = MP_NOPTS_VALUE,
++        .hopped = INT64_MIN,
++        .told_params_serial = -1,
++        .told_animated_serial = -1,
+     };
+     sub->opts = sub->opts_cache->opts;
+     sub->shared_opts = sub->shared_opts_cache->opts;
+     mp_mutex_init(&sub->lock);
++    mp_mutex_init(&sub->rlock);
++    mp_cond_init(&sub->rwake);
++    mp_cond_init(&sub->rdone);
+ 
+     sub->sd = init_decoder(sub);
+     if (sub->sd) {
+         update_subtitle_speed(sub);
++        tell_timing(sub);
+         return sub;
+     }
+ 
+@@ -247,6 +814,9 @@ static void update_segment(struct dec_sub *sub)
+             talloc_free(sub->sd);
+             sub->sd = new;
+             update_subtitle_speed(sub);
++            atomic_fetch_add(&sub->sd_serial, 1);
++            tell_timing(sub);
++            drop_frames(sub);
+         } else {
+             // We'll just keep the current decoder, and feed it possibly
+             // invalid data (not our fault if it crashes or something).
+@@ -258,13 +828,11 @@ static void update_segment(struct dec_sub *sub)
+     }
+ }
+ 
++// (Asked by the core for every picture of a file that was read whole: without
++// `lock`, which a frame of subtitles being rendered holds.)
+ bool sub_can_preload(struct dec_sub *sub)
+ {
+-    bool r;
+-    mp_mutex_lock(&sub->lock);
+-    r = sub->sd->driver->accept_packets_in_advance && !sub->preload_attempted;
+-    mp_mutex_unlock(&sub->lock);
+-    return r;
++    return atomic_load(&sub->can_preload);
+ }
+ 
+ void sub_preload(struct dec_sub *sub)
+@@ -291,6 +859,8 @@ void sub_preload(struct dec_sub *sub)
+ 
+     demux_set_stream_wakeup_cb(sub->sh, NULL, NULL);
+     talloc_free(demux_waiter);
++    tell_timing(sub);
++    drop_frames(sub);
+ 
+     mp_mutex_unlock(&sub->lock);
+ }
+@@ -346,7 +916,20 @@ void sub_read_packets(struct dec_sub *sub, double video_pts, bool force,
+                       bool *packets_read, bool *sub_updated)
+ {
+     *packets_read = true;
+-    mp_mutex_lock(&sub->lock);
++    if (atomic_load(&sub->apart)) {
++        // A frame of subtitles may be on its way under this lock, for longer
++        // than the core can wait (it also feeds the sound). The packets stay
++        // with the demuxer, and the thread lets the core in before its next
++        // frame.
++        if (mp_mutex_trylock(&sub->lock)) {
++            mp_mutex_lock(&sub->rlock);
++            sub->feed_wanted = true;
++            mp_mutex_unlock(&sub->rlock);
++            return;
++        }
++    } else {
++        mp_mutex_lock(&sub->lock);
++    }
+     video_pts = pts_to_subtitle(sub, video_pts);
+     while (1) {
+         bool read_more = true;
+@@ -394,14 +977,29 @@ void sub_read_packets(struct dec_sub *sub, double video_pts, bool force,
+             break;
+         }
+ 
+-        if (!(sub->preload_attempted && sub->sd->preload_ok))
++        if (!(sub->preload_attempted && sub->sd->preload_ok)) {
+             sub->sd->driver->decode(sub->sd, pkt);
++            // An ASS packet is one line at the packet's time. What other
++            // formats are converted to is not known here.
++            if (pkt->duration >= 0 && strcmp(sub->codec->codec, "ass") == 0) {
++                int64_t start = sd_frame_time(pkt->pts);
++                frames_new_line(sub, start, start + sd_frame_time(pkt->duration));
++            } else {
++                frames_new_lines(sub);
++            }
++        }
+     }
+     if (sub->cached_pkts && sub->num_cached_pkts) {
+         bool visible = is_packet_visible(sub->cached_pkts[sub->cached_pkt_pos], video_pts);
+         *sub_updated = update_pkt_cache(sub, video_pts) || sub->sub_visible != visible;
+         sub->sub_visible = visible;
+     }
++    mp_mutex_lock(&sub->rlock);
++    if (sub->feed_wanted) {
++        sub->feed_wanted = false;
++        mp_cond_broadcast(&sub->rdone);
++    }
++    mp_mutex_unlock(&sub->rlock);
+     mp_mutex_unlock(&sub->lock);
+ }
+ 
+@@ -415,13 +1013,24 @@ void sub_redecode_cached_packets(struct dec_sub *sub)
+         sub->sd->driver->decode(sub->sd, sub->cached_pkts[index]);
+         ++index;
+     }
++    drop_frames(sub);
+     mp_mutex_unlock(&sub->lock);
+ }
+ 
+ // Unref sub_bitmaps.rc to free the result. May return NULL.
++// may_be_late: the caller shows a picture that cannot wait for its subtitles
++// (see "Frames rendered apart from the picture" at the top).
+ struct sub_bitmaps *sub_get_bitmaps(struct dec_sub *sub, struct mp_osd_res dim,
+-                                    int format, double pts)
++                                    int format, double pts, bool may_be_late)
+ {
++    if (atomic_load(&sub->apart)) {
++        bool ok;
++        struct sub_bitmaps *apart =
++            get_bitmaps_apart(sub, dim, format, pts, may_be_late, &ok);
++        if (ok)
++            return apart;
++    }
++
+     mp_mutex_lock(&sub->lock);
+ 
+     pts = pts_to_subtitle(sub, pts);
+@@ -497,6 +1106,7 @@ void sub_reset(struct dec_sub *sub)
+     destroy_cached_pkts(sub);
+     demux_packet_pool_push(sub->packet_pool, sub->new_segment);
+     sub->new_segment = NULL;
++    drop_frames(sub);
+     mp_mutex_unlock(&sub->lock);
+ }
+ 
+@@ -505,12 +1115,30 @@ void sub_select(struct dec_sub *sub, bool selected)
+     mp_mutex_lock(&sub->lock);
+     if (sub->sd->driver->select)
+         sub->sd->driver->select(sub->sd, selected);
++    drop_frames(sub);
+     mp_mutex_unlock(&sub->lock);
+ }
+ 
+ int sub_control(struct dec_sub *sub, enum sd_ctrl cmd, void *arg)
+ {
+     int r = CONTROL_UNKNOWN;
++    // The core tells these two with every picture, and must not wait here for
++    // a frame of subtitles being rendered: only a change goes on to the
++    // decoder (a new decoder is told again).
++    int serial = atomic_load(&sub->sd_serial);
++    if (cmd == SD_CTRL_SET_VIDEO_PARAMS) {
++        if (sub->told_params_serial == serial &&
++            mp_image_params_equal(&sub->told_params, arg))
++            return CONTROL_OK;
++        sub->told_params = *(struct mp_image_params *)arg;
++        sub->told_params_serial = serial;
++    } else if (cmd == SD_CTRL_SET_ANIMATED_CHECK) {
++        if (sub->told_animated_serial == serial &&
++            sub->told_animated == *(bool *)arg)
++            return CONTROL_OK;
++        sub->told_animated = *(bool *)arg;
++        sub->told_animated_serial = serial;
++    }
+     mp_mutex_lock(&sub->lock);
+     bool propagate = false;
+     switch (cmd) {
+@@ -547,6 +1175,12 @@ int sub_control(struct dec_sub *sub, enum sd_ctrl cmd, void *arg)
+     }
+     if (propagate && sub->sd->driver->control)
+         r = sub->sd->driver->control(sub->sd, cmd, arg);
++    // Everything but a step to another line may change what a frame looks like
++    // or when it is due.
++    if (cmd != SD_CTRL_SUB_STEP && cmd != SD_CTRL_SET_ANIMATED_CHECK) {
++        tell_timing(sub);
++        drop_frames(sub);
++    }
+     mp_mutex_unlock(&sub->lock);
+     return r;
+ }
+@@ -562,23 +1196,21 @@ void sub_set_play_dir(struct dec_sub *sub, int dir)
+ {
+     mp_mutex_lock(&sub->lock);
+     sub->play_dir = dir;
++    tell_timing(sub);
++    drop_frames(sub);
+     mp_mutex_unlock(&sub->lock);
+ }
+ 
++// (Asked by the VO for every picture: without `lock`, which a frame of
++// subtitles being rendered holds.)
+ bool sub_is_primary_visible(struct dec_sub *sub)
+ {
+-    mp_mutex_lock(&sub->lock);
+-    bool ret = sub->shared_opts->sub_visibility[0];
+-    mp_mutex_unlock(&sub->lock);
+-    return ret;
++    return atomic_load(&sub->visible[0]);
+ }
+ 
+ bool sub_is_secondary_visible(struct dec_sub *sub)
+ {
+-    mp_mutex_lock(&sub->lock);
+-    bool ret = sub->shared_opts->sub_visibility[1];
+-    mp_mutex_unlock(&sub->lock);
+-    return ret;
++    return atomic_load(&sub->visible[1]);
+ }
+ 
+ static int sub_line_cmp(const void *a, const void *b)
+diff --git a/sub/dec_sub.h b/sub/dec_sub.h
+index 63832cb..0488a36 100644
+--- a/sub/dec_sub.h
++++ b/sub/dec_sub.h
+@@ -23,6 +23,7 @@ enum sd_ctrl {
+     SD_CTRL_RESET_SOFT,
+     SD_CTRL_UPDATE_OPTS,
+     SD_CTRL_APPLY_DVDNAV,   // const struct stream_nav_state *
++    SD_CTRL_GET_FRAME_RANGE, // struct sd_frame_range *
+ };
+ 
+ enum sd_text_type {
+@@ -62,7 +63,10 @@ void sub_redecode_cached_packets(struct dec_sub *sub);
+ void sub_read_packets(struct dec_sub *sub, double video_pts, bool force,
+                       bool *packets_read, bool *sub_updated);
+ struct sub_bitmaps *sub_get_bitmaps(struct dec_sub *sub, struct mp_osd_res dim,
+-                                    int format, double pts);
++                                    int format, double pts, bool may_be_late);
++void sub_next_frame(struct dec_sub *sub, double video_pts);
++void sub_set_wakeup(struct dec_sub *sub, void (*cb)(void *ctx, bool redraw),
++                    void *ctx);
+ char *sub_get_text(struct dec_sub *sub, double pts, enum sd_text_type type);
+ char *sub_ass_get_extradata(struct dec_sub *sub);
+ struct sd_times sub_get_times(struct dec_sub *sub, double pts);
+diff --git a/sub/draw_bmp.c b/sub/draw_bmp.c
+index 9c22fdf..0814217 100644
+--- a/sub/draw_bmp.c
++++ b/sub/draw_bmp.c
+@@ -516,7 +516,11 @@ static void init_general(struct mp_draw_sub_cache *p)
+ 
+     p->slices = talloc_zero_array(p, struct slice, p->s_w * p->rgba_overlay->h);
+ 
+-    mp_image_clear(p->rgba_overlay, 0, 0, p->w, p->h);
++    // All of it, also what lies beyond the picture's width (the image is made
++    // SLICE_W wide at its end): the conversion to the video's format reads
++    // there for the picture's last columns, and what it read was whatever the
++    // memory held before.
++    mp_image_clear(p->rgba_overlay, 0, 0, p->rgba_overlay->w, p->rgba_overlay->h);
+     clear_rgba_overlay(p);
+ }
+ 
+diff --git a/sub/osd.c b/sub/osd.c
+index 0a073bd..d4297a2 100644
+--- a/sub/osd.c
++++ b/sub/osd.c
+@@ -317,7 +317,8 @@ void osd_resize(struct osd_state *osd, struct mp_osd_res res)
+ static struct sub_bitmaps *render_object(struct osd_state *osd,
+                                          struct osd_object *obj,
+                                          struct mp_osd_res osdres, double video_pts,
+-                                         const bool sub_formats[SUBBITMAP_COUNT])
++                                         const bool sub_formats[SUBBITMAP_COUNT],
++                                         bool sub_late)
+ {
+     int format = SUBBITMAP_LIBASS;
+     if (!sub_formats[format] || osd->opts->force_rgba_osd)
+@@ -329,10 +330,10 @@ static struct sub_bitmaps *render_object(struct osd_state *osd,
+ 
+     if (obj->type == OSDTYPE_SUB) {
+         if (obj->sub && sub_is_primary_visible(obj->sub))
+-            res = sub_get_bitmaps(obj->sub, obj->vo_res, format, video_pts);
++            res = sub_get_bitmaps(obj->sub, obj->vo_res, format, video_pts, sub_late);
+     } else if (obj->type == OSDTYPE_SUB2) {
+         if (obj->sub && sub_is_secondary_visible(obj->sub))
+-            res = sub_get_bitmaps(obj->sub, obj->vo_res, format, video_pts);
++            res = sub_get_bitmaps(obj->sub, obj->vo_res, format, video_pts, sub_late);
+     } else if (obj->type == OSDTYPE_EXTERNAL2 ||
+                obj->type == OSDTYPE_DISC_MENU) {
+         if (obj->image_overlay && obj->image_overlay->format) {
+@@ -398,7 +399,8 @@ struct sub_bitmap_list *osd_render(struct osd_state *osd, struct mp_osd_res res,
+         stats_time_start(osd->stats, stat_type_render);
+ 
+         struct sub_bitmaps *imgs =
+-            render_object(osd, obj, res, video_pts, formats);
++            render_object(osd, obj, res, video_pts, formats,
++                          draw_flags & OSD_DRAW_SUB_LATE);
+ 
+         stats_time_end(osd->stats, stat_type_render);
+ 
+@@ -520,7 +522,15 @@ bool osd_query_and_reset_want_redraw(struct osd_state *osd)
+     bool r = osd->want_redraw_notification;
+     osd->want_redraw_notification = false;
+     mp_mutex_unlock(&osd->lock);
+-    return r;
++    return atomic_exchange(&osd->want_redraw_late, false) || r;
++}
++
++// A frame of subtitles the VO did not get in time is there (called by the
++// thread that renders them). Without the lock: the VO may hold it while it
++// waits for that very thread.
++void osd_request_redraw(struct osd_state *osd)
++{
++    atomic_store(&osd->want_redraw_late, true);
+ }
+ 
+ struct mp_osd_res osd_get_vo_res(struct osd_state *osd)
+diff --git a/sub/osd.h b/sub/osd.h
+index b62836e..3e889cc 100644
+--- a/sub/osd.h
++++ b/sub/osd.h
+@@ -202,6 +202,7 @@ void osd_changed(struct osd_state *osd);
+ void osd_free(struct osd_state *osd);
+ 
+ bool osd_query_and_reset_want_redraw(struct osd_state *osd);
++void osd_request_redraw(struct osd_state *osd);
+ 
+ void osd_set_text(struct osd_state *osd, const char *text);
+ void osd_set_sub(struct osd_state *osd, int index, struct dec_sub *dec_sub);
+@@ -225,6 +226,9 @@ enum mp_osd_draw_flags {
+     OSD_DRAW_SUB_FILTER = (1 << 0),
+     OSD_DRAW_SUB_ONLY   = (1 << 1),
+     OSD_DRAW_OSD_ONLY   = (1 << 2),
++    // The picture is not held for its subtitles: a frame of them that is not
++    // ready is left for the next picture (sub_get_bitmaps(), may_be_late).
++    OSD_DRAW_SUB_LATE   = (1 << 3),
+ };
+ 
+ void osd_draw(struct osd_state *osd, struct mp_osd_res res,
+diff --git a/sub/osd_state.h b/sub/osd_state.h
+index 57bd565..89206af 100644
+--- a/sub/osd_state.h
++++ b/sub/osd_state.h
+@@ -77,6 +77,7 @@ struct osd_state {
+ 
+     bool want_redraw;
+     bool want_redraw_notification;
++    atomic_bool want_redraw_late;   // osd_request_redraw()
+ 
+     struct m_config_cache *opts_cache;
+     struct mp_osd_render_opts *opts;
+diff --git a/sub/packer.c b/sub/packer.c
+index 060c522..0f07bbb 100644
+--- a/sub/packer.c
++++ b/sub/packer.c
+@@ -18,6 +18,7 @@
+  */
+ 
+ #include <string.h>
++#include <stdlib.h>
+ #include <stdarg.h>
+ #include <stdbool.h>
+ #include <assert.h>
+@@ -82,6 +83,12 @@ static bool pack(struct mp_sub_packer *p, struct sub_bitmaps *res, int imgfmt)
+     res->packed_w = bb[1].x;
+     res->packed_h = bb[1].y;
+ 
++    // The image the last frame was packed into may still be with someone (the
++    // frames kept for the VO, dec_sub.c): it stays theirs as it is, and this
++    // frame gets one of its own, not a copy of that one to write over.
++    if (p->cached_img && !mp_image_is_writeable(p->cached_img))
++        TA_FREEP(&p->cached_img);
++
+     if (!p->cached_img || p->cached_img->w < res->packed_w ||
+                           p->cached_img->h < res->packed_h ||
+                           p->cached_img->imgfmt != imgfmt)
+diff --git a/sub/sd.h b/sub/sd.h
+index d7cea26..d5f6ac6 100644
+--- a/sub/sd.h
++++ b/sub/sd.h
+@@ -1,6 +1,8 @@
+ #ifndef MPLAYER_SD_H
+ #define MPLAYER_SD_H
+ 
++#include <math.h>
++
+ #include "dec_sub.h"
+ #include "demux/packet.h"
+ #include "misc/bstr.h"
+@@ -36,6 +38,17 @@ struct sd {
+     bool preload_ok;
+ };
+ 
++// What a decoder answers to SD_CTRL_GET_FRAME_RANGE about the frame it rendered
++// last (get_bitmaps): the times for which that frame is the right one, in the
++// decoder's own milliseconds (sd_frame_time() of a pts).
++struct sd_frame_range {
++    int64_t from, until;    // right for from <= time < until
++    int64_t next_change;    // the first time a line begins or one on show ends
++    int64_t first_end;      // the first time one of the lines on show ends
++};
++
++#define sd_frame_time(pts) ((int64_t)floor((pts) * 1000 + 1e-6))
++
+ struct sd_functions {
+     const char *name;
+     bool accept_packets_in_advance;
+diff --git a/sub/sd_ass.c b/sub/sd_ass.c
+index 0eeb755..bab20ba 100644
+--- a/sub/sd_ass.c
++++ b/sub/sd_ass.c
+@@ -65,6 +65,7 @@ struct sd_ass_priv {
+     // libass is not asked again (see frame_held()).
+     bool held;
+     long long held_ts, held_from, held_until;
++    long long held_next_change, held_first_end;
+     struct ass_track *held_track;
+     int held_format;
+     double held_scale;
+@@ -406,6 +407,7 @@ static void filter_and_add(struct sd *sd, struct demux_packet *pkt)
+             ctx->held = false;
+         } else if (start > ctx->held_ts) {
+             ctx->held_until = MPMIN(ctx->held_until, start);
++            ctx->held_next_change = MPMIN(ctx->held_next_change, start);
+         } else {
+             ctx->held_from = MPMAX(ctx->held_from, end);
+         }
+@@ -781,6 +783,8 @@ static void hold_frame(struct sd *sd, ASS_Track *track, long long ts, int format
+     if (track != ctx->ass_track || !sd->opts->sub_ass_hold_frames)
+         return;
+     ass_frame_static_range(ctx->ass_renderer, &ctx->held_from, &ctx->held_until);
++    ass_frame_event_times(ctx->ass_renderer, &ctx->held_next_change,
++                          &ctx->held_first_end);
+     ctx->held = ctx->held_from <= ts && ts < ctx->held_until;
+     ctx->held_ts = ts;
+     ctx->held_track = track;
+@@ -1165,6 +1169,19 @@ static int control(struct sd *sd, enum sd_ctrl cmd, void *arg)
+     case SD_CTRL_SET_VIDEO_PARAMS:
+         ctx->video_params = *(struct mp_image_params *)arg;
+         return CONTROL_OK;
++    case SD_CTRL_GET_FRAME_RANGE: {
++        // Only where a frame's time is the plain one (find_timestamp() moves
++        // it otherwise) and the frame rendered last is held.
++        if (!ctx->held || (sd->opts->sub_fix_timing &&
++            sd->shared_opts->ass_style_override[sd->order] != ASS_STYLE_OVERRIDE_NONE))
++            return CONTROL_FALSE;
++        struct sd_frame_range *r = arg;
++        r->from = ctx->held_from;
++        r->until = ctx->held_until;
++        r->next_change = ctx->held_next_change;
++        r->first_end = ctx->held_first_end;
++        return CONTROL_OK;
++    }
+     case SD_CTRL_UPDATE_OPTS: {
+         uint64_t flags = *(uint64_t *)arg;
+         if (flags & UPDATE_SUB_FILT) {
+diff --git a/video/out/gpu/video.c b/video/out/gpu/video.c
+index 6122e51..bf06faf 100644
+--- a/video/out/gpu/video.c
++++ b/video/out/gpu/video.c
+@@ -3664,6 +3664,10 @@ done:
+             osd_flags |= OSD_DRAW_OSD_ONLY;
+         if (!(flags & RENDER_FRAME_OSD))
+             osd_flags |= OSD_DRAW_SUB_ONLY;
++        // A picture that is playing is not held for its subtitles. One that
++        // stands (paused, a redraw, a screenshot) waits for them.
++        if (!frame->still)
++            osd_flags |= OSD_DRAW_SUB_LATE;
+ 
+         pass_draw_osd(p, osd_flags, flags, p->osd_pts, p->osd_rect, fbo, true);
+         debug_check_gl(p, "after OSD rendering");
