@@ -320,8 +320,8 @@ class MpvPlayer(
             return
         }
         // What is in mpv's chain for decoded sound only (the fold, its layout) is taken out
-        // before a stream is let through, and put in once the track is decoded: a stream
-        // that met the fold made mpv give the filter up for good ("Disabling filter").
+        // before a stream is let through, and put in once the track is decoded: a fold
+        // cannot take a stream, and mpv turns a filter that fails off (its f_output_chain).
         fun layout() {
             if (channels != channelsSet) {
                 channelsSet = channels
