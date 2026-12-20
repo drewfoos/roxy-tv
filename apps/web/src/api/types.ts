@@ -89,6 +89,14 @@ export interface Attachment {
   mime?: string
 }
 
+/** A font of a file as /v1/sources/{id}/fonts names it: by its content. */
+export interface SourceFont {
+  index: number
+  filename: string
+  size: number
+  sha256: string
+}
+
 export interface MediaSegment {
   type: 'intro' | 'outro' | 'recap' | 'preview'
   startMs: number

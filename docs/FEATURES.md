@@ -53,11 +53,13 @@ The full feature list, server and apps. The short version is in the [README](../
 
 ### Playing and converting
 
-- A Matroska file's fonts are sent apart from its video (`?attachments=apart`, the fonts
-  by their content at `/v1/sources/{id}/fonts`), so a file carrying megabytes of fonts
-  starts as fast as one with none, and each font is fetched once per device. An MP4's text
-  subtitles are served as a file of their own, so a player never reads the video back and
-  forth for them.
+- A Matroska file is sent as a player reads it in one pass (`?attachments=apart`): its
+  fonts apart from its video (by their content at `/v1/sources/{id}/fonts`), so a file
+  carrying megabytes of fonts starts as fast as one with none and each font is fetched
+  once, in the app and in the browser; and the Tags most files keep after the video are
+  not pointed at, so no player goes to the end of the file and back before the first
+  picture. An MP4's text subtitles are served as a file of their own, so a player never
+  reads the video back and forth for them.
 - What a file is, read once and kept: its streams and languages (subtitle languages told by
   their text when a track is mislabelled), the picture's shape as shown, HDR10, HDR10+ and
   Dolby Vision (and Dolby Vision with no fallback), field order, each stream's bitrate

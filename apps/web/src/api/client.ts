@@ -5,7 +5,7 @@ import type { CommentSort, CommentsPage } from './comments'
 import { session, deviceName } from './session'
 import { connection, connectionWords } from './connection'
 import type { AccountUser, ActiveSessions, AddressSettings, ApiKeyRow, ArrSettings, ArrTest, AvatarCharacter, BrowseResponse, DatabaseExamination, DatabaseInfo, IdentifyCandidate, LibraryFolder, ManageStatus, MediaRequest, SignedInDevice, TranscodingSettings, WebhookEvent } from './admin'
-import type { DiscoverDetail, DiscoverEpisode, DiscoverFilms, DiscoverItem, DiscoverResponse, ItemDetails, HomeResponse, Item, ItemsResponse, LegalDoc, RequestRow, LoginResponse, MediaSource, MediaTokenResponse, Profile, ProfilesResponse, RelatedResponse, Section, SetupStatus, SystemInfo, TrickplayManifest, UserData, Me } from './types'
+import type { DiscoverDetail, DiscoverEpisode, DiscoverFilms, DiscoverItem, DiscoverResponse, ItemDetails, HomeResponse, Item, ItemsResponse, LegalDoc, RequestRow, LoginResponse, MediaSource, MediaTokenResponse, Profile, ProfilesResponse, RelatedResponse, Section, SetupStatus, SourceFont, SystemInfo, TrickplayManifest, UserData, Me } from './types'
 import { serverWidth } from './imageWidths'
 import { tmdbSized } from './tmdbSizes'
 
@@ -380,7 +380,14 @@ export const api = {
 
   // ---- media ----
   mediaToken: (sourceId: string) => get<MediaTokenResponse>(`/v1/sources/${sourceId}/token`),
-  streamUrl: (sourceId: string, mediaToken: string) => `/v1/stream/${sourceId}?mt=${mediaToken}`,
+  /**
+   * The file itself. [playerView]: as a player reads it in one pass (`attachments=apart`: a
+   * Matroska file's fonts a gap the browser steps over, and the Tags after its clusters
+   * not pointed at). Played as it is, the browser read every font at every open (megabytes
+   * ahead of the first frame; the page fetches them itself for its subtitle renderer, see
+   * sourceFonts) and went to the end of the file and back. Never for a download.
+   */
+  streamUrl: (sourceId: string, mediaToken: string, playerView = false) => `/v1/stream/${sourceId}?mt=${mediaToken}${playerView ? '&attachments=apart' : ''}`,
   /**
    * The source re-encoded to H.264 at a height and bitrate with one browser-safe audio
    * track, timestamps from zero at startSec (web=1). [mp4]: as fragmented MP4 rather than
@@ -416,6 +423,12 @@ export const api = {
     if (!res.ok) throw new ApiError(res.status, `attachment ${index}: ${res.status}`)
     return new Uint8Array(await res.arrayBuffer())
   },
+  /**
+   * A file's fonts, named by their content: the attachments that really are fonts, each with
+   * the SHA-256 of its bytes, so a font is fetched once for every file that carries it (the
+   * episodes of a season carry the same ones). Each is fetched with attachmentBytes.
+   */
+  sourceFonts: async (sourceId: string) => (await get<{ fonts: SourceFont[] | null }>(`/v1/sources/${sourceId}/fonts`)).fonts ?? [],
   /**
    * The server's font for letters the renderer's own font lacks, by script (Chinese,
    * Japanese and Korean; Arabic; Thai), with its family name; null when it has none. The

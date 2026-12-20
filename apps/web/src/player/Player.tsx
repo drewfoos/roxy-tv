@@ -404,7 +404,8 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
         subsRef.current?.setOffset(startSec)
       } else if (direct) {
         modeRef.current = { kind: 'direct' }
-        v.src = api.streamUrl(source.id, tokenRef.current)
+        // A Matroska file as a player reads it in one pass (see api.streamUrl).
+        v.src = api.streamUrl(source.id, tokenRef.current, isMatroska(source.container))
         subsRef.current?.setOffset(0)
         if (startSec > 0) {
           // A seek set before the metadata is in is dropped by the browser: wait for it.

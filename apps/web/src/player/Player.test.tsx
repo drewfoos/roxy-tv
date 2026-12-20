@@ -11,7 +11,7 @@ import { SUBTITLES_OFF, type Item, type MediaStream } from '../api/types'
 
 const api = vi.hoisted(() => ({
   mediaToken: vi.fn(async () => ({ token: 'tok' })),
-  streamUrl: (id: string) => `/v1/stream/${id}`,
+  streamUrl: (id: string, _mt?: string, playerView?: boolean) => `/v1/stream/${id}${playerView ? '?attachments=apart' : ''}`,
   remuxUrl: (id: string, audio: number | null, start: number, _mt?: string, mp4?: boolean) => `/v1/sources/${id}/remux?start=${start}&audio=${audio}${mp4 ? '&container=mp4' : ''}`,
   transcodeUrl: (id: string, height: number, _kbps?: number, _audio?: number | null, _start?: number, _mt?: string, mp4?: boolean) => `/v1/sources/${id}/transcode?h=${height}${mp4 ? '&container=mp4' : ''}`,
   remuxStart: vi.fn(async (_id: string, start: number) => start),
@@ -303,6 +303,30 @@ describe('Player', () => {
     st(video()).paused = true
     fire('pause')
     expect(lastReport()).toMatchObject({ ms: 12000, audio: undefined, sub: undefined })
+  })
+
+  // A Matroska file carries its subtitles' fonts ahead of its first frame (megabytes: 12 on
+  // the stand-in, 79 at most in the library) and, in 86% of them, Tags after its clusters
+  // that the head points at. Played as it is, the browser read all the fonts at every open
+  // (the page fetches them itself, for its subtitle renderer) and went to the end of the
+  // file and back: the first picture came after 3.2 s on a link of 40 Mbit/s, 0.6 s with
+  // the file asked for as a player reads it in one pass. Any other file is asked for as it is.
+  it('asks for a Matroska file as a player reads it, its fonts apart', async () => {
+    const mkv = item('a', 'aac')
+    mkv.mediaSources![0].container = 'mkv'
+    await mount(mkv)
+    expect(video().src).toBe('/v1/stream/src-a?attachments=apart')
+    const mp4 = item('b', 'aac')
+    mp4.mediaSources![0].container = 'mp4'
+    await act(async () => setShown(mp4))
+    await flush()
+    expect(video().src).toBe('/v1/stream/src-b')
+    // A remux (the server reads the file itself) is a stream of its own.
+    const remuxed = item('c', 'ac3')
+    remuxed.mediaSources![0].container = 'mkv'
+    await act(async () => setShown(remuxed))
+    await flush()
+    expect(video().src).toBe('/v1/sources/src-c/remux?start=0&audio=1')
   })
 
   // The web resumed any saved position past 5 s: one in the credits (a rewatch left there)
@@ -895,7 +919,7 @@ describe('Player', () => {
     it('in Chromium a Matroska file plays as it is, and remuxes stay Matroska', async () => {
       vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(CHROMIUM)
       await mount(mkv('a', 'aac'))
-      expect(video().src).toBe('/v1/stream/src-a')
+      expect(video().src).toBe('/v1/stream/src-a?attachments=apart') // the file, as a player reads it
       act(() => root.unmount())
       host.remove()
       await mount(mkv('b', 'ac3'))

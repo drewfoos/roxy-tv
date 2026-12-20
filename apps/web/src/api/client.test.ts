@@ -7,6 +7,28 @@ import { session } from './session'
 const S = { token: 't', userId: 'u', userName: 'drew', isAdmin: false, profileId: 'p', profileName: 'Drew', profileHasAvatar: false, profileAvatarKey: '' }
 const refused = { ok: false, status: 401, json: async () => ({ error: 'sign in again' }) }
 
+// A file is asked for as it is (a download, an MP4), or as a player reads it in one pass (a
+// Matroska file played by the browser: its fonts apart, the Tags after its clusters not
+// pointed at), which is a query the server reads.
+describe('the address of a file', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('names the player\'s view only when asked to', () => {
+    expect(api.streamUrl('s1', 'tok')).toBe('/v1/stream/s1?mt=tok')
+    expect(api.streamUrl('s1', 'tok', true)).toBe('/v1/stream/s1?mt=tok&attachments=apart')
+  })
+
+  it('reads a file\'s fonts as the server names them, and none as none', async () => {
+    const fonts = [{ index: 4, filename: 'A.ttf', size: 9, sha256: 'ab' }]
+    const fetched = vi.fn(async (_url: string) => ({ ok: true, status: 200, text: async () => JSON.stringify({ fonts }) }))
+    vi.stubGlobal('fetch', fetched)
+    expect(await api.sourceFonts('s1')).toEqual(fonts)
+    expect(fetched.mock.calls[0][0]).toBe('/v1/sources/s1/fonts')
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, text: async () => '{"fonts":null}' })))
+    expect(await api.sourceFonts('s1')).toEqual([])
+  })
+})
+
 // What a 401 does to the session. It means the token the request carried is dead, which
 // is this browser's session only if that is still the token it holds.
 describe('a request the server answers with 401', () => {

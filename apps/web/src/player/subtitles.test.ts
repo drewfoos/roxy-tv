@@ -15,6 +15,7 @@ const { made, live, setTracks, calls, held, api } = vi.hoisted(() => ({
     source: vi.fn(),
     subtitleText: vi.fn(),
     attachmentBytes: vi.fn(async (_source: string, _index: number) => new Uint8Array([1, 2, 3])),
+    sourceFonts: vi.fn(async (_source: string): Promise<{ index: number; filename: string; size: number; sha256: string }[]> => []),
     subtitleFallbackFont: vi.fn(async (_script?: string): Promise<{ family: string; bytes: Uint8Array } | null> => null),
   },
 }))
@@ -50,7 +51,7 @@ vi.mock('jassub', () => ({
 
 vi.mock('../api/client', () => ({ api, ApiError: class extends Error {} }))
 
-import { createSubtitleRenderer } from './subtitles'
+import { createSubtitleRenderer, FontShelf, fontShelf, shelfBudget } from './subtitles'
 
 const SRT = '1\n00:00:01,000 --> 00:00:02,500\nHello there\n'
 const ASS = '[Script Info]\nScriptType: v4.00+\n\n[Events]\nDialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,Hello there\n'
@@ -77,8 +78,11 @@ describe('the subtitle renderer', () => {
     held.fonts = null
     api.source.mockReset().mockResolvedValue(film)
     api.subtitleText.mockReset()
-    api.attachmentBytes.mockClear()
+    api.attachmentBytes.mockReset().mockImplementation(async () => new Uint8Array([1, 2, 3]))
+    // The file's one font, named by its content (a hash of its own per file, unless a test says otherwise).
+    api.sourceFonts.mockReset().mockImplementation(async (source: string) => [{ index: 9, filename: 'Sign.ttf', size: 3, sha256: 'sha-of-' + source }])
     api.subtitleFallbackFont.mockReset().mockResolvedValue({ family: 'Droid Sans Fallback', bytes: CJK_FONT })
+    fontShelf.clear()
   })
 
   it('is handed a SubRip track as ASS, in the proportions of the picture', async () => {
@@ -170,6 +174,83 @@ describe('the subtitle renderer', () => {
     await new Promise((r) => setTimeout(r, 10))
     expect(setTracks.at(-1)).not.toContain('Dialogue:')
     expect(setTracks).toHaveLength(1)
+  })
+
+  // The episodes of a season carry the same fonts (megabytes of them: 4.6 MB in the middle
+  // file of the library, 79 MB at most), and each episode's renderer fetched them all
+  // again, by the file and its place in it. The server names a file's fonts by their
+  // content: a font the page holds is not fetched again, whichever file carries it.
+  it('fetches a font once for every file that carries it', async () => {
+    api.sourceFonts.mockImplementation(async (source: string) => [
+      { index: source === 'ep1' ? 9 : 4, filename: 'Sign.ttf', size: 3, sha256: 'same-font' },
+      { index: 10, filename: 'Only.ttf', size: 3, sha256: 'only-in-' + source },
+    ])
+    api.attachmentBytes.mockImplementation(async (source: string, index: number) => new TextEncoder().encode(`${source}/${index}`))
+    api.subtitleText.mockResolvedValue(ASS)
+    await createSubtitleRenderer(document.createElement('video')).setTrack('ep1', track(4))
+    expect(api.attachmentBytes.mock.calls).toEqual([['ep1', 9], ['ep1', 10]])
+    // The next episode, a renderer of its own: the font both carry is at hand.
+    api.attachmentBytes.mockClear()
+    const failed = vi.fn()
+    await createSubtitleRenderer(document.createElement('video'), failed).setTrack('ep2', track(4))
+    expect(api.attachmentBytes.mock.calls).toEqual([['ep2', 10]])
+    expect(made).toHaveLength(2)
+    expect(made[1].fonts.map((f) => new TextDecoder().decode(f))).toEqual(['ep1/9', 'ep2/10'])
+    expect(failed).not.toHaveBeenCalled()
+  })
+
+  it('hands a renderer each font once, and asks for the same font once when two tracks want it at a time', async () => {
+    api.sourceFonts.mockResolvedValue([
+      { index: 9, filename: 'A.ttf', size: 3, sha256: 'aa' },
+      { index: 10, filename: 'A copy.ttf', size: 3, sha256: 'aa' }, // the same font twice in one file
+    ])
+    let give = (_: Uint8Array<ArrayBuffer>) => {}
+    api.attachmentBytes.mockImplementation(() => new Promise<Uint8Array<ArrayBuffer>>((r) => (give = r)))
+    api.subtitleText.mockResolvedValue(ASS)
+    const one = createSubtitleRenderer(document.createElement('video')).setTrack('src', track(4))
+    const two = createSubtitleRenderer(document.createElement('video')).setTrack('src', track(4))
+    await vi.waitFor(() => expect(api.attachmentBytes).toHaveBeenCalled())
+    give(new Uint8Array([5]))
+    await Promise.all([one, two])
+    expect(api.attachmentBytes).toHaveBeenCalledTimes(1)
+    expect(made.map((m) => m.fonts.length)).toEqual([1, 1])
+  })
+
+  // The server could not name the fonts (the call failed): they are fetched as before, by
+  // the file's own list of what it attaches.
+  it('fetches the fonts the file lists when the server does not name them', async () => {
+    api.sourceFonts.mockRejectedValue(new Error('no answer'))
+    api.subtitleText.mockResolvedValue(ASS)
+    const subs = createSubtitleRenderer(document.createElement('video'))
+    await subs.setTrack('src', track(4))
+    expect(api.attachmentBytes.mock.calls).toEqual([['src', 9]])
+    expect(made[0].fonts).toHaveLength(1)
+    // And not again for the next track of the same file.
+    await subs.setTrack('src', track(4))
+    await vi.waitFor(() => expect(setTracks).toHaveLength(1))
+    expect(api.attachmentBytes).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps fonts within its budget, the longest unused let go first', () => {
+    const shelf = new FontShelf(10)
+    const font = (n: number) => new Uint8Array(n)
+    shelf.put('a', font(4))
+    shelf.put('b', font(4))
+    expect(shelf.get('a')).toBeDefined() // used: b is now the longest unused
+    shelf.put('c', font(4))
+    expect(shelf.get('b')).toBeUndefined()
+    expect(shelf.get('a')).toBeDefined()
+    expect(shelf.get('c')).toBeDefined()
+    // One larger than the whole budget is not kept (and pushes nothing out).
+    shelf.put('huge', font(11))
+    expect(shelf.get('huge')).toBeUndefined()
+    expect(shelf.get('a')).toBeDefined()
+    expect(shelf.bytes).toBe(8)
+    // The budget: room for the library's largest set of fonts, less where memory is short.
+    expect(shelfBudget(undefined)).toBe(128 << 20)
+    expect(shelfBudget(8)).toBe(128 << 20)
+    expect(shelfBudget(4)).toBe(64 << 20)
+    expect(shelfBudget(2)).toBe(32 << 20)
   })
 
   // A Japanese line was drawn as boxes: the renderer's own font has no such letters. A
