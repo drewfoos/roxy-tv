@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/roxy-media/roxy/server/internal/model"
 )
@@ -232,15 +234,58 @@ func (s *Store) ItemGUIDForPath(ctx context.Context, path string) (string, error
 // primary, which is the one the apps play. A single version is simply primary. Width,
 // as the version labels go by (resolutionClass): by height, a 720x576 DVD beat a
 // 1280x536 widescreen 720p encode, so the apps played the version labelled lower.
+//
+// A version whose label says 3D ("3D_FTAB", "Half SBS") or names it a trailer, a teaser or
+// a sample ("Film (2019) trailer") comes after every other: a 3D file of the film's width
+// (its name sorting first) and a stray 4K trailer named after the film played by default.
 func (s *Store) RankVersions(ctx context.Context, itemID string) error {
 	defer s.mediaChanged()
-	_, err := execSQL(ctx, s.db, `UPDATE media_sources SET is_primary = CASE WHEN id = (
-			SELECT ms.id FROM media_sources ms
-			LEFT JOIN media_streams st ON st.source_id = ms.id AND st.type = 'video'
-			WHERE ms.item_id = ?
-			GROUP BY ms.id ORDER BY COALESCE(MAX(st.width), 0) DESC, COALESCE(MAX(st.height), 0) DESC, ms.name LIMIT 1) THEN 1 ELSE 0 END
-		WHERE item_id = ?`, itemID, itemID)
-	return err
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		type version struct {
+			id, name, label string
+			w, h            int
+		}
+		vs, err := all(ctx, tx, func(r row) (version, error) {
+			var v version
+			err := r.Scan(&v.id, &v.name, &v.label, &v.w, &v.h)
+			return v, err
+		}, `SELECT ms.id, COALESCE(ms.name, ''), COALESCE(ms.version_label, ''), COALESCE(MAX(st.width), 0), COALESCE(MAX(st.height), 0)
+			FROM media_sources ms LEFT JOIN media_streams st ON st.source_id = ms.id AND st.type = 'video'
+			WHERE ms.item_id = ? GROUP BY ms.id`, itemID)
+		if err != nil || len(vs) == 0 {
+			return err
+		}
+		sort.SliceStable(vs, func(i, j int) bool {
+			a, b := vs[i], vs[j]
+			if la, lb := lesserVersion(a.label), lesserVersion(b.label); la != lb {
+				return lb
+			}
+			if a.w != b.w {
+				return a.w > b.w
+			}
+			if a.h != b.h {
+				return a.h > b.h
+			}
+			return a.name < b.name
+		})
+		_, err = execSQL(ctx, tx, `UPDATE media_sources SET is_primary = CASE WHEN id = ? THEN 1 ELSE 0 END WHERE item_id = ?`, vs[0].id, itemID)
+		return err
+	})
+}
+
+// lesserVersions are the words of a version's label that make it no film to play first:
+// 3D (Jellyfin's 3D formats) and what is not the film at all.
+var lesserVersions = map[string]bool{"3d": true, "sbs": true, "hsbs": true, "fsbs": true, "tab": true, "htab": true, "ftab": true, "mvc": true,
+	"trailer": true, "teaser": true, "sample": true}
+
+// lesserVersion says whether a version's label holds one of lesserVersions as a word.
+func lesserVersion(label string) bool {
+	for _, w := range strings.FieldsFunc(strings.ToLower(label), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		if lesserVersions[w] {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Store) GetPartByPath(ctx context.Context, path string) (*model.MediaPart, error) {
