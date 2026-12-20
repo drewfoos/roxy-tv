@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Pause
@@ -43,6 +44,9 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -71,6 +75,7 @@ import timber.log.Timber
 import tv.roxy.tv.RoxyApp
 import tv.roxy.tv.api.Item
 import tv.roxy.tv.data.downloads.DownloadEntry
+import tv.roxy.tv.data.downloads.DownloadedTitle
 import tv.roxy.tv.data.downloads.DownloadState
 import tv.roxy.tv.data.downloads.formatBytes
 import tv.roxy.tv.data.downloads.upNextOf
@@ -322,6 +327,7 @@ fun PhoneDownloads(onBack: (() -> Unit)?, onOpenTitle: (String) -> Unit, onBrows
     val titles = remember(index) { app.downloads.titles() }
     val online by app.server.online.collectAsStateWithLifecycle()
     var confirmAll by remember { mutableStateOf(false) }
+    var confirmTitle by remember { mutableStateOf<DownloadedTitle?>(null) }
 
     // onBack == null: shown as My Lists' Downloads tab, under that page's header and tabs.
     Column(modifier = Modifier.fillMaxSize().then(if (onBack != null) Modifier.statusBarsPadding() else Modifier)) {
@@ -349,7 +355,7 @@ fun PhoneDownloads(onBack: (() -> Unit)?, onOpenTitle: (String) -> Unit, onBrows
                     if (movie != null) {
                         MovieDownloadRow(movie, onPlay = { scope.launch { playItem(context, movie.item).onFailure { Timber.w(it, "play failed") } } })
                     } else {
-                        TitleDownloadRow(t.title, t.entries, onClick = { onOpenTitle(t.id) })
+                        TitleDownloadRow(t.title, t.entries, onClick = { onOpenTitle(t.id) }, onDelete = { confirmTitle = t })
                     }
                 }
             }
@@ -366,6 +372,26 @@ fun PhoneDownloads(onBack: (() -> Unit)?, onOpenTitle: (String) -> Unit, onBrows
             onDismiss = { confirmAll = false },
         )
     }
+    confirmTitle?.let { t -> DeleteTitleDialog(t, onDeleted = { confirmTitle = null }, onDismiss = { confirmTitle = null }) }
+}
+
+/**
+ * Asks before a whole show's downloads go (or a movie's): what goes, and how much room it
+ * gives back. [onDeleted] after the index has let them go (the files follow in the background).
+ */
+@Composable
+internal fun DeleteTitleDialog(group: DownloadedTitle, onDeleted: () -> Unit, onDismiss: () -> Unit) {
+    val app = RoxyApp.get(LocalContext.current)
+    val episodes = group.entries.size
+    val what = if (group.title.isMovie) group.title.title else "${group.title.title}: $episodes episode${if (episodes == 1) "" else "s"}"
+    val running = group.entries.count { !it.isDone }
+    ConfirmDialog(
+        title = "Delete ${group.title.title}?",
+        text = "$what (${formatBytes(group.bytes)}) will be removed from this phone." + if (running > 0) " Downloads under way stop." else "",
+        confirm = "Delete",
+        onConfirm = { app.downloads.deleteTitle(group.id); onDeleted() },
+        onDismiss = onDismiss,
+    )
 }
 
 /**
@@ -391,8 +417,12 @@ fun PhoneDownloadedTitle(titleId: String, onBack: () -> Unit, offlineNote: Boole
     val next = remember(group) { upNextOf(group.entries) }
     val isMovie = group.title.isMovie
     val bySeason = group.entries.groupBy { it.seasonNumber ?: 0 }
+    var confirmDelete by remember { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-        PageHeader("Downloads", onBack = onBack)
+        // The whole show's downloads go from here too, in one press (and the page closes behind them).
+        PageHeader("Downloads", onBack = onBack, trailing = {
+            Icon(Icons.Filled.Delete, contentDescription = "Delete ${group.title.title}'s downloads", tint = RoxyColors.muted, modifier = Modifier.size(40.dp).clip(CircleShape).clickable { confirmDelete = true }.padding(8.dp).testTag("delete-title"))
+        })
         LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
             item(key = "top") {
                 Column(modifier = Modifier.fillMaxWidth().padding(horizontal = PhonePad)) {
@@ -434,6 +464,7 @@ fun PhoneDownloadedTitle(titleId: String, onBack: () -> Unit, offlineNote: Boole
             }
         }
     }
+    if (confirmDelete) DeleteTitleDialog(group, onDeleted = { confirmDelete = false; onBack() }, onDismiss = { confirmDelete = false })
 }
 
 @Composable
@@ -448,8 +479,9 @@ private fun PageHeader(title: String, onBack: () -> Unit, trailing: @Composable 
 
 /** A show on the Downloads page: poster, name, "3 episodes · 1.2 GB" (or progress), chevron. */
 @Composable
-private fun TitleDownloadRow(title: Item, entries: List<DownloadEntry>, onClick: () -> Unit) {
+private fun TitleDownloadRow(title: Item, entries: List<DownloadEntry>, onClick: () -> Unit, onDelete: () -> Unit) {
     val app = RoxyApp.get(LocalContext.current)
+    var menu by remember { mutableStateOf(false) }
     val done = entries.count { it.isDone }
     val active = entries.count { it.state.isActive }
     val bytes = entries.sumOf { if (it.isDone) it.bytesTotal else it.bytesDone }
@@ -469,7 +501,16 @@ private fun TitleDownloadRow(title: Item, entries: List<DownloadEntry>, onClick:
             Text(title.title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.onBackground, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(sub, fontSize = 12.sp, color = if (active > 0) RoxyColors.accent else RoxyColors.muted, modifier = Modifier.padding(top = 3.dp))
         }
-        Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = RoxyColors.muted)
+        // The show's own things to do: a press on the row opens it, the dots delete it whole.
+        Box {
+            Box(
+                modifier = Modifier.size(48.dp).clip(CircleShape).clickable { menu = true }.semantics { contentDescription = "More for ${title.title}" }.testTag("title-more"),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Filled.MoreVert, contentDescription = null, tint = RoxyColors.muted) }
+            PageMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text("Delete downloads", color = Color.White) }, leadingIcon = { Icon(Icons.Filled.Delete, null, tint = Color.White) }, onClick = { menu = false; onDelete() })
+            }
+        }
     }
 }
 

@@ -454,6 +454,26 @@ class Downloads(
             val remaining = entries.values.map { it.titleId }.toSet()
             idx.copy(entries = entries, titles = idx.titles.filterKeys { it in remaining })
         }
+        return clearFolders()
+    }
+
+    /**
+     * Remove every download of one show (or a movie) and their files, in ONE change of the
+     * index: the Downloads page deletes a whole show at once (Drew 2026-12-20: "we need to be
+     * able to delete entire shows at once all we have is delete all"). Running ones stop, as
+     * with [delete]; another show's downloads are not touched.
+     */
+    fun deleteTitle(titleId: String): kotlinx.coroutines.Job {
+        _index.update { idx ->
+            val entries = idx.entries.filterValues { it.titleId != titleId }
+            val remaining = entries.values.map { it.titleId }.toSet()
+            idx.copy(entries = entries, titles = idx.titles.filterKeys { it in remaining })
+        }
+        return clearFolders()
+    }
+
+    /** The folders of what the index no longer holds, cleared in the background (see [delete]). */
+    private fun clearFolders(): kotlinx.coroutines.Job {
         // The folders go in the background, and only those nothing stands for by then: the
         // item may have been queued again meanwhile (delete, then download again), and this
         // used to remove the new download's first bytes and its subtitles from under it.
