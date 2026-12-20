@@ -26,6 +26,14 @@ import timber.log.Timber
 object Away {
     const val PHONE_LIMIT_MS = 30 * 60_000L
 
+    /**
+     * The phone's player off screen this long (not the floating window) is let go, its place
+     * kept with its page, and made again paused there when the page is back: a paused player
+     * kept its picture and read-ahead (about 160 MB) for as long as the app was away
+     * (six-area audit L4), and Android 17 holds a process that is not seen to a lower limit.
+     */
+    const val LET_GO_MS = 5 * 60_000L
+
     /** The TV's player, stopped: closed unless it is only being rebuilt or is closing already. */
     fun closesWhenStopped(tv: Boolean, changingConfigurations: Boolean, finishing: Boolean): Boolean =
         tv && !changingConfigurations && !finishing

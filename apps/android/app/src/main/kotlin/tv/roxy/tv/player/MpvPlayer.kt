@@ -31,7 +31,7 @@ import java.util.ArrayDeque
  * The 2026-10-31 audit (docs/research/tv-player-audit-2026-10-31.md) explains the rest.
  */
 class MpvPlayer(
-    private val context: Context,
+    context: Context,
     private val options: Options,
     private val fontsDir: File,
     private val displayRefreshRate: Float,
@@ -193,6 +193,9 @@ class MpvPlayer(
     }
 
     var listener: Listener? = null
+
+    /** The application's context: the player needs nothing of an activity's, and holds none (L11). */
+    private val context: Context = context.applicationContext
 
     private val main = Handler(Looper.getMainLooper())
 

@@ -243,7 +243,10 @@ fun PhoneEpisode(
     host.back = { dock.close() }
     host.nowPlaying = { req -> episode = req.item; expanded = false; start.moved(req.item.id) }
 
-    LaunchedEffect(episodeId) {
+    // The player let go after a long time off screen (see the stop below): made again, paused
+    // where it was, when the page is back.
+    var rebuilt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(episodeId, rebuilt) {
         // Back in the app after the system ended it: the player was dropped with the
         // composition, and this runs again. It plays what was on screen, from the server's
         // position: the request's episode and its explicit start (Play from start, a
@@ -311,7 +314,27 @@ fun PhoneEpisode(
     // Stopped means off screen: the PiP window was dismissed, or the app was left while
     // paused. Entering PiP never stops the activity, so this always pauses.
     // The page's saved state (written right after this, before the pause is heard back) says paused.
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { session?.let { start.playing(false); it.reportProgress("stop"); it.player.setPaused(true) } }
+    // Off screen the session's looks and its wait for the server rest; after minutes of it the
+    // player itself is let go (about 160 MB with its picture and read-ahead), its place kept
+    // with the page: back on screen, the page opens it again, paused there (six-area audit L4).
+    // From the stop itself, not from the page's composition, which does not run while stopped.
+    var letGoJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var letGo by remember { mutableStateOf(false) }
+    fun letGoLater(s: PlayerSession) {
+        letGoJob?.cancel()
+        letGoJob = scope.launch {
+            kotlinx.coroutines.delay(tv.roxy.tv.player.Away.LET_GO_MS)
+            if (main?.inPip == true || session !== s || s.destroyed) return@launch
+            Timber.i("player let go after %d min off screen; its place is kept", tv.roxy.tv.player.Away.LET_GO_MS / 60_000)
+            letGo = true
+            s.destroy()
+        }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { session?.let { start.playing(false); it.reportProgress("stop"); it.player.setPaused(true); it.hostStopped(); letGoLater(it) } }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) {
+        letGoJob?.cancel(); letGoJob = null
+        if (letGo) { letGo = false; session = null; rebuilt++ } else session?.hostStarted()
+    }
     // Back after a long time away (see Away): the player closes, docked or open, rather
     // than a video paused since yesterday. The activity's own stops only: the pages of the
     // app in use under a docked player are not time away.

@@ -16,6 +16,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -40,12 +41,21 @@ import tv.roxy.tv.ui.nextEpisodeLookup
  * Runs on the main thread: [MpvPlayer] posts its listener calls there.
  */
 class PlayerSession(
-    private val context: Context,
+    context: Context,
     private val app: RoxyApp,
     val params: Params,
     hostScope: CoroutineScope,
     var host: Host,
 ) {
+    /**
+     * The page's or the activity's context, held weakly (the application's once it is gone): a
+     * closed session can be held a while longer by a press handler of its page (L11), and must
+     * not hold the activity with it.
+     */
+    private val contextRef = java.lang.ref.WeakReference(context)
+    private val appContext: Context = context.applicationContext
+    private val context: Context get() = contextRef.get() ?: appContext
+
     /**
      * The session's own coroutines: under the host's (so they end with the page or the
      * activity) and ended with the session ([destroy]). Launched on the host's scope itself,
@@ -452,7 +462,8 @@ class PlayerSession(
         // A frame-rate hint switched the TV's mode (or the user did): tell mpv the new rate.
         override fun onDisplayChanged(displayId: Int) {
             if (destroyed) return
-            val fps = DeviceReport.refreshRate(context)
+            // (The session's context, not the constructor's: this listener must not hold the activity.)
+            val fps = DeviceReport.refreshRate(this@PlayerSession.context)
             Timber.i("display now %.3f Hz", fps)
             player.setDisplayFps(fps)
         }
@@ -677,7 +688,12 @@ class PlayerSession(
             var tick = 0
             while (!destroyed) {
                 delay(500)
+                // Off screen (the phone's app left with the video paused) nothing here has
+                // anything to do: it waited for the page to come back. It asked for frames of
+                // a stopped window twice a second and for the sound's route every two (L4).
+                if (!onScreen.value) onScreen.first { it }
                 tick++
+                ticks = tick
                 refreshUi()
                 watchStall()
                 watchLink()
@@ -707,6 +723,16 @@ class PlayerSession(
             }
         }
     }
+
+    /**
+     * The host went off screen (the phone's page stopped: not the floating window, which keeps
+     * it started): the half-second looks and the wait for the server rest until [hostStarted].
+     * The TV's player closes when it is stopped.
+     */
+    fun hostStopped() { onScreen.value = false }
+
+    /** The host is on screen again. */
+    fun hostStarted() { onScreen.value = true }
 
     private var duckJob: Job? = null
     /** mpv's volume as this session last set it (full, or on its way down or up: see [Duck]). */
@@ -1249,7 +1275,8 @@ class PlayerSession(
     }
 
     /**
-     * Paused on [at] until the server answers (checked every 5 s), then reopened there.
+     * Paused on [at] until the server answers (checked every 5 s, then less often: see
+     * [serverWaitMs]; not while off screen), then reopened there.
      * After a used-up round of reconnects ([usedUp]) the server is asked first: if it is
      * there and it is this stream that fails ([failedHttp], or a second round in a row), the
      * player stops and says so instead of reopening it for ever (see afterAttemptsUsedUp).
@@ -1274,8 +1301,11 @@ class PlayerSession(
                 }
                 flashOsd(WAITING_FOR_SERVER, 0)
             }
+            var looks = 0
             while (!destroyed) {
-                delay(5_000)
+                delay(serverWaitMs(looks++))
+                // Off screen it waits for the page, then looks at once.
+                if (!onScreen.value) onScreen.first { it }
                 if (app.api.reachable()) {
                     Timber.i("server back; resuming at %.1f s", at)
                     resumeAfterWaiting()
@@ -1979,8 +2009,32 @@ class PlayerSession(
         player.listener = null
         player.destroy()
         scope.cancel()
-        trickplay?.close()
+        // What a closed session held goes with it: a press handler of its page can outlive
+        // it in Compose's accessibility cache (the controls' buttons capture the session), and
+        // the session it holds then held its host (the activity, the page), its previews, its
+        // lists and lines until the next close (six-area audit L11).
+        previewsOf(null)
+        host = Closed
+        statsLines = emptyList(); fontLog = emptyList()
+        segments = emptyList(); next = null; nextCard = null; advisory = null
+        itemSubs = emptyList(); itemSidecars = emptyList(); itemCopies = emptyList()
     }
+
+    /** The host of a closed session: nothing of the page or the activity it was on. */
+    private object Closed : Host {
+        override fun back() {}
+    }
+}
+
+/**
+ * How long a player waiting for the server waits before its [look]-th look (from 0): 5 s,
+ * then half as long again each time up to 30 s. It looked every 5 s however long the server
+ * was away, also with the app left (six-area audit L4; the music's wait grows the same way).
+ */
+internal fun serverWaitMs(look: Int): Long {
+    var ms = 5_000.0
+    repeat(look.coerceAtMost(10)) { ms *= 1.5 }
+    return ms.toLong().coerceAtMost(30_000L)
 }
 
 /**
