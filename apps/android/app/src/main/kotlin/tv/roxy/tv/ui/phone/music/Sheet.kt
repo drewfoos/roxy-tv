@@ -71,7 +71,15 @@ import tv.roxy.tv.ui.components.NameBeside
 class SheetEntry(val label: String, val icon: ImageVector? = null, val danger: Boolean = false, val detail: String? = null, val second: Boolean = false, val onSelect: () -> Unit)
 
 /** What a sheet is asked to show: what it is about, and what can be done with that. */
-class SheetAsk(val title: String, val subtitle: String? = null, val entries: List<SheetEntry>, /** The cover of what the menu is about, for its head. */ val art: String? = null)
+class SheetAsk(
+    val title: String, val subtitle: String? = null, val entries: List<SheetEntry>,
+    /** The cover of what the menu is about, for its head. */
+    val art: String? = null,
+    /** It is about a suggestion (music Discover): [art] is the key of the server's copy of its picture, not a cover of the library's. */
+    val suggested: Boolean = false,
+    /** How the thing stands, in a sentence or two under the head (why a song could not be fetched). */
+    val note: String? = null,
+)
 
 /** The two entries that stand side by side at a menu's foot when it has both, as the reference's menu ends. */
 val SHEET_FOOT = listOf("Play next", "Add to queue")
@@ -174,12 +182,13 @@ fun SheetLayer(host: SheetHost, modifier: Modifier = Modifier, now: () -> Long =
         ) {
             // Its head: the cover of what it is about, its name and a line under it.
             Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (ask.art != null) Cover(ask.art, ask.title, 60.dp, shape = MusicShape.smallCover, modifier = Modifier.padding(end = 12.dp))
+                if (ask.art != null) Cover(ask.art, ask.title, 60.dp, shape = MusicShape.smallCover, modifier = Modifier.padding(end = 12.dp), suggested = ask.suggested)
                 Column(modifier = Modifier.weight(1f)) {
                     Text(ask.title, fontSize = MusicType.head, lineHeight = 19.sp, fontWeight = FontWeight.Bold, color = look.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (!ask.subtitle.isNullOrEmpty()) Text(ask.subtitle, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
                 }
             }
+            if (!ask.note.isNullOrEmpty()) Text(ask.note, fontSize = 12.sp, lineHeight = 16.sp, color = look.soft, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp).testTag("sheet-note"))
             Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(look.text.copy(alpha = 0.14f)))
             Column(modifier = Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
                 body.forEach { e ->

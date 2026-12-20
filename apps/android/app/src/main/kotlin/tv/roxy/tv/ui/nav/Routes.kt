@@ -54,6 +54,13 @@ sealed interface Route {
     @Serializable data object MusicHistory : Route
     /** A list of songs that is always there: [what] is "plays" (the most played) or "added" (the last to come in). */
     @Serializable data class MusicSongs(val what: String) : Route
+    // Music Discover (songs the library does not have, from the server's music source): the page behind Home's rows, opened on
+    // the row of that key ("" for all of them), and the pages of an artist, an album and "more like this" at the source, each
+    // named by the source's own name for it ([ref]). They keep the music side's bar.
+    @Serializable data class MusicDiscover(val row: String = "") : Route
+    @Serializable data class MusicDiscoverArtist(val ref: String) : Route
+    @Serializable data class MusicDiscoverAlbum(val ref: String) : Route
+    @Serializable data class MusicDiscoverLike(val ref: String) : Route
     /** What plays, as a page of its own: the TV's (the phone's is a layer over its pages). */
     @Serializable data object MusicPlaying : Route
     // Phone: the Downloads page (from Account, and from Home when the server is away) and one downloaded show.

@@ -144,14 +144,14 @@ internal fun <T> ReadPage(state: Read<T>, onBack: () -> Unit, onRetry: () -> Uni
 
 /** The head of such a page: its picture, its name, a line or two under it. [link]: the second line leads somewhere (an album's artist). */
 @Composable
-private fun PageHead(art: String?, name: String, second: String?, facts: String, round: Boolean = false, onSecond: (() -> Unit)? = null) {
+internal fun PageHead(art: String?, name: String, second: String?, facts: String, round: Boolean = false, /** The picture is a suggestion's (see [Cover]). */ suggested: Boolean = false, onSecond: (() -> Unit)? = null) {
     val look = LocalMusicLook.current
     val screen = LocalConfiguration.current
     if (round) {
         // An artist, the reference's way: the picture in its thin ring at the left, the name and a line beside it.
         val size = minOf(screen.screenWidthDp.dp * 0.5f, screen.screenHeightDp.dp * 0.35f) * 0.85f
         Row(modifier = Modifier.fillMaxWidth().padding(start = PhonePad, end = PhonePad, top = 8.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(modifier = Modifier.size(size).clip(CircleShape).background(look.card.copy(alpha = 0.63f)).padding(3.dp)) { Cover(art, name, size - 6.dp, shape = CircleShape) }
+            Box(modifier = Modifier.size(size).clip(CircleShape).background(look.card.copy(alpha = 0.63f)).padding(3.dp)) { Cover(art, name, size - 6.dp, shape = CircleShape, suggested = suggested) }
             Column(modifier = Modifier.weight(1f).padding(start = 16.dp)) {
                 Text(name, fontSize = 20.sp, lineHeight = 25.sp, fontWeight = FontWeight.Bold, color = look.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(facts, fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = look.soft, modifier = Modifier.padding(top = 3.dp))
@@ -162,7 +162,8 @@ private fun PageHead(art: String?, name: String, second: String?, facts: String,
     // An album, the reference's way: its cover from edge to edge as a banner, fading into the
     // page at its foot, and the name, the artist and the facts written over that fade.
     val high = (screen.screenWidthDp.dp * 0.6f).coerceIn(160.dp, maxOf(160.dp, screen.screenHeightDp.dp * 0.35f))
-    val url = RoxyApp.get(LocalContext.current).api.music.artUrl(art, widthPx(screen.screenWidthDp.dp))
+    val music = RoxyApp.get(LocalContext.current).api.music
+    val url = if (suggested) music.discoverArtUrl(art, widthPx(screen.screenWidthDp.dp)) else music.artUrl(art, widthPx(screen.screenWidthDp.dp))
     Box(modifier = Modifier.fillMaxWidth().height(high).testTag("page-banner")) {
         if (url != null) RoxyImage(url, name, modifier = Modifier.fillMaxSize(), placeholderTextSize = 0)
         else Box(modifier = Modifier.fillMaxSize().background(look.cardHigh), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.MusicNote, contentDescription = null, tint = look.soft, modifier = Modifier.size(72.dp)) }

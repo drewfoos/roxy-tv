@@ -164,7 +164,21 @@ fun MusicHomePage(bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit = {}, onOpe
     val hidden by app.prefs.musicHomeHidden.collectAsStateWithLifecycle()
     val sheet = LocalSheet.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    fun ask(now: Set<String>): SheetAsk = homeSectionsAsk(now, set = { scope.launch { app.prefs.setMusicHomeHidden(it) } }, again = { sheet.show(ask(it)) })
+    // Discover's rows (songs the library does not have), on a server with a music source: read with the page, kept by the app while it runs.
+    val discover = LocalDiscover.current
+    val found = discover?.let { d ->
+        val rows by d.store.rows.state.collectAsStateWithLifecycle()
+        val gets by d.store.gets.now.collectAsStateWithLifecycle()
+        val gone by d.store.hidden.version.collectAsStateWithLifecycle()
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { d.store.rows.want() }
+        OnServerBack { d.store.rows.read() }
+        // A song that arrived is in the library: what Home shows of the library is read again ("Recently added" has it).
+        val arrivals by d.store.gets.arrivals.collectAsStateWithLifecycle()
+        androidx.compose.runtime.LaunchedEffect(arrivals) { if (arrivals > 0) vm.load() }
+        androidx.compose.runtime.remember(rows.page, gets, gone) { rows.page?.let { p -> DiscoverHome(shownRows(p.rows, d.store.hidden::shown), gets, p.source.canGet) } }
+    }
+    val sections = androidx.compose.runtime.remember(discover != null) { homeSections(discover != null) }
+    fun ask(now: Set<String>): SheetAsk = homeSectionsAsk(now, set = { scope.launch { app.prefs.setMusicHomeHidden(it) } }, again = { sheet.show(ask(it)) }, sections = sections)
     // The years whose Wrapped card was put away on Home, each profile its own (they share the phone), kept beside Wrapped's own sound switch.
     val context = LocalContext.current
     val profile = app.prefs.session.collectAsStateWithLifecycle().value.profileId.orEmpty()
@@ -172,7 +186,7 @@ fun MusicHomePage(bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit = {}, onOpe
     val wrappedPrefs = androidx.compose.runtime.remember { context.getSharedPreferences("roxy-wrapped", android.content.Context.MODE_PRIVATE) }
     var wrappedClosed by androidx.compose.runtime.remember(closedKey) { androidx.compose.runtime.mutableStateOf(wrappedPrefs.getStringSet(closedKey, emptySet()).orEmpty().mapNotNull { it.toIntOrNull() }.toSet()) }
     MusicHomeBody(
-        state, bottomInset, onRetry = { vm.load() }, onPull = { vm.load(pulled = true) }, onOpenAlbum = onOpenAlbum, onOpenArtist = onOpenArtist, onOpenPlaylist = onOpenPlaylist,
+        state, bottomInset, onRetry = { vm.load() }, onPull = { vm.load(pulled = true); discover?.store?.rows?.read() }, onOpenAlbum = onOpenAlbum, onOpenArtist = onOpenArtist, onOpenPlaylist = onOpenPlaylist,
         hidden = hidden, onConfigure = { sheet.show(ask(hidden)) },
         wrappedClosed = wrappedClosed,
         onCloseWrapped = { year ->
@@ -180,6 +194,7 @@ fun MusicHomePage(bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit = {}, onOpe
             wrappedPrefs.edit().putStringSet(closedKey, wrappedClosed.map { it.toString() }.toSet()).apply()
         },
         day = LocalTheme.current.now.toLocalDate(),
+        discover = found,
     )
 }
 
@@ -198,6 +213,8 @@ internal fun MusicHomeBody(
     onCloseWrapped: ((Int) -> Unit)? = null,
     /** The day it is (the page's calendar clock); null: the day of [nowMs] where the phone is. */
     day: java.time.LocalDate? = null,
+    /** Discover's rows, on a server that has a music source (null: it has none, or they are not read yet). */
+    discover: DiscoverHome? = null,
 ) {
     MusicPage {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -214,7 +231,7 @@ internal fun MusicHomeBody(
                 is MusicHomeState.Ready ->
                     PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = onPull, modifier = Modifier.fillMaxSize()) {
                         if (state.data.home.counts.tracks == 0) NoMusicYet(scanning = state.data.home.scanning, bottomInset = bottomInset)
-                        else MusicHomeRows(state.data, bottomInset, onOpenAlbum, onOpenArtist, onOpenPlaylist, hidden, onConfigure, nowMs, wrappedClosed, onCloseWrapped, day)
+                        else MusicHomeRows(state.data, bottomInset, onOpenAlbum, onOpenArtist, onOpenPlaylist, hidden, onConfigure, nowMs, wrappedClosed, onCloseWrapped, day, discover)
                     }
             }
         }
@@ -234,7 +251,7 @@ private val ArtistCardWidth = 86.dp
 private fun MusicHomeRows(
     d: MusicHomeData, bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit, onOpenArtist: (MusicArtist) -> Unit, onOpenPlaylist: (MusicPlaylist) -> Unit,
     hidden: Set<String> = emptySet(), onConfigure: (() -> Unit)? = null, nowMs: Long = System.currentTimeMillis(),
-    wrappedClosed: Set<Int> = emptySet(), onCloseWrapped: ((Int) -> Unit)? = null, day: java.time.LocalDate? = null,
+    wrappedClosed: Set<Int> = emptySet(), onCloseWrapped: ((Int) -> Unit)? = null, day: java.time.LocalDate? = null, discover: DiscoverHome? = null,
 ) {
     val look = LocalMusicLook.current
     // A song played three times in a row is one card.
@@ -262,6 +279,7 @@ private fun MusicHomeRows(
     // A section's head has an arrow to the whole of what its row shows a little of, where there is a way there.
     val go = LocalMusicGoTo.current
     fun all(place: MusicPlace): (() -> Unit)? = go?.let { { it(place) } }
+    val toDiscover = LocalDiscover.current?.go
     // Every section is a sideways row of small cards under its head, as the reference's Home is: nothing on it is a list.
     LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-home"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
         item(key = "name") { HomeName(onConfigure) }
@@ -298,6 +316,17 @@ private fun MusicHomeRows(
                     // (A lone song among albums is a card of their size: a smaller one beside them read as a mistake.)
                     if (album != null) AlbumTile(album, AlbumCardWidth, onOpenAlbum, holdAlbum(album))
                     else if (track != null) SquareTile(track.title, track.artist, AlbumCardWidth, modifier = Modifier.testTag("added-song"), onClick = { play(addedSongs, addedSongs.indexOf(track)) }, onHold = holdSong(track)) { Cover(track.art, track.title, it) }
+                }
+            }
+        }
+        // Discover: songs, albums and artists the library does not have, each row of the server's a section under what the
+        // library itself last took in. A row's arrow leads to the Discover page, on that row; its cards are a few of it.
+        if (discover != null) for (row in discover.rows) {
+            if (discoverSection(row.key) in hidden || row.items.isEmpty()) continue
+            item(key = "discover:" + row.key) {
+                Column(modifier = Modifier.fillMaxWidth().padding(top = 14.dp).testTag("home-discover")) {
+                    RowHead(row.title, discoverRowIcon(row.key), onSeeAll = toDiscover?.let { go -> { go.page(row.key) } })
+                    DiscoverCards(row.items.take(DISCOVER_HOME_ROW), discover.gets, discover.canGet)
                 }
             }
         }

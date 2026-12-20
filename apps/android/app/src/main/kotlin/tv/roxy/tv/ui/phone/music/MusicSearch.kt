@@ -69,6 +69,8 @@ import tv.roxy.tv.api.MusicAlbum
 import tv.roxy.tv.api.MusicApi
 import tv.roxy.tv.api.MusicArtist
 import tv.roxy.tv.api.MusicSearch
+import tv.roxy.tv.api.DiscoverFound
+import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.runtime.remember
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -95,16 +97,42 @@ sealed interface Found {
 }
 
 /**
+ * What the music source finds for the words that the library does not have ("Not in your
+ * library", under the library's own results). A side load: a source that fails or cannot
+ * search shows nothing here, and the library's own results stand.
+ */
+sealed interface Beyond {
+    /** Not asked: the server has no music source, or there are no words to ask about. */
+    data object Nothing : Beyond
+
+    /** The words stand, and the source is being asked about them (or is about to be). */
+    data class Asking(val words: String) : Beyond
+    data class Results(val words: String, val found: DiscoverFound) : Beyond
+}
+
+/**
  * Searches the library as the words are typed. The server is asked once the typing has
  * rested for [restMs], not at every letter; an answer to words that have changed
  * meanwhile is not shown; words taken away again empty the page at once.
+ *
+ * On a server with a music source ([beyond]) that source is asked too, for what the
+ * library lacks: once the words have stood for [beyondRestMs], not at every letter (a
+ * search at the source is slow by nature, and goes out of the house).
  */
-class MusicSearchViewModel(private val music: MusicApi, private val restMs: Long = 250) : ViewModel() {
+class MusicSearchViewModel(
+    private val music: MusicApi, private val restMs: Long = 250,
+    private val beyond: (suspend (words: String) -> DiscoverFound)? = null, private val beyondRestMs: Long = tv.roxy.tv.music.BEYOND_WAIT_MS,
+) : ViewModel() {
     private val _words = MutableStateFlow("")
     val words: StateFlow<String> = _words
     private val _found = MutableStateFlow<Found>(Found.Nothing)
     val found: StateFlow<Found> = _found
+    private val _more = MutableStateFlow<Beyond>(Beyond.Nothing)
+
+    /** What the source finds beyond the library, for the words there are. */
+    val more: StateFlow<Beyond> = _more
     private var job: Job? = null
+    private var moreJob: Job? = null
 
     fun type(text: String) {
         if (text == _words.value) return
@@ -115,9 +143,33 @@ class MusicSearchViewModel(private val music: MusicApi, private val restMs: Long
     /** Asks again for the words there are (the keyboard's search key, a retry): at once. */
     fun again() = search(rest = false)
 
+    /** Asks the source about the words there are, once they have stood ([rest]) or at once. Words too few to be any are not asked about. */
+    private fun searchBeyond(asked: String, rest: Boolean) {
+        val ask = beyond ?: return
+        moreJob?.cancel()
+        if (asked.length < tv.roxy.tv.music.BEYOND_LEAST) {
+            _more.value = Beyond.Nothing
+            return
+        }
+        // What was found for these very words stays while they are asked about again.
+        if ((_more.value as? Beyond.Results)?.words != asked) _more.value = Beyond.Asking(asked)
+        moreJob = viewModelScope.launch {
+            if (rest) delay(beyondRestMs)
+            _more.value = try {
+                Beyond.Results(asked, ask(asked))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.i("music search: the source was not asked (%s)", e.message)
+                Beyond.Results(asked, DiscoverFound())
+            }
+        }
+    }
+
     private fun search(rest: Boolean) {
         job?.cancel()
         val asked = _words.value.trim()
+        searchBeyond(asked, rest)
         if (asked.isEmpty()) {
             _found.value = Found.Nothing
             return
@@ -142,9 +194,19 @@ class MusicSearchViewModel(private val music: MusicApi, private val restMs: Long
 @Composable
 fun MusicSearchPage(bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit, onOpenArtist: (MusicArtist) -> Unit) {
     val app = RoxyApp.get(LocalContext.current)
-    val vm: MusicSearchViewModel = viewModel { MusicSearchViewModel(app.api.music) }
+    // On a server with a music source, that is asked too for what the library lacks (one page model for each: with and without).
+    val discover = LocalDiscover.current
+    val vm: MusicSearchViewModel = viewModel(key = if (discover != null) "music-search-beyond" else "music-search") {
+        MusicSearchViewModel(app.api.music, beyond = if (discover != null) ({ w -> app.api.music.discoverSearch(w) }) else null)
+    }
     val words by vm.words.collectAsStateWithLifecycle()
     val found by vm.found.collectAsStateWithLifecycle()
+    val more by vm.more.collectAsStateWithLifecycle()
+    // What was found beyond the library goes by the one store of gets (read once for it), and by what was hidden here.
+    val gets = discover?.store?.gets?.now?.collectAsStateWithLifecycle()?.value ?: tv.roxy.tv.music.Gets.Now()
+    val gone = discover?.store?.hidden?.version?.collectAsStateWithLifecycle()?.value ?: 0
+    LaunchedEffect(more is Beyond.Results) { if (more is Beyond.Results) discover?.store?.gets?.want() }
+    val beyond = remember(more, gone) { (more as? Beyond.Results)?.let { r -> discover?.let { d -> r.copy(found = r.found.copy(songs = d.store.hidden.shown(r.found.songs), albums = d.store.hidden.shown(r.found.albums), artists = d.store.hidden.shown(r.found.artists))) } } ?: more }
     val profile = app.prefs.session.collectAsStateWithLifecycle().value.profileId
     val scope = rememberCoroutineScope()
     val hands = LocalPlayer.current
@@ -208,6 +270,7 @@ fun MusicSearchPage(bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit, onOpenAr
             ))
         },
         onClearRecent = { keep(RecentSearch()) },
+        beyond = beyond, gets = gets,
     )
 }
 
@@ -228,6 +291,8 @@ internal fun MusicSearchBody(
     onOpenRecent: (RecentItem) -> Unit = {},
     onHoldRecent: (RecentItem) -> Unit = {},
     onClearRecent: () -> Unit = {},
+    /** What the music source finds beyond the library, on a server that has one, and how the profile's gets stand. */
+    beyond: Beyond = Beyond.Nothing, gets: tv.roxy.tv.music.Gets.Now = tv.roxy.tv.music.Gets.Now(),
 ) {
     val look = LocalMusicLook.current
     val focus = LocalFocusManager.current
@@ -268,14 +333,21 @@ internal fun MusicSearchBody(
                 is Found.Failed -> tv.roxy.tv.ui.components.LoadError(found.message, onRetry = onAgain)
                 is Found.Results -> {
                     val r = found.found
-                    if (r.artists.isEmpty() && r.albums.isEmpty() && r.tracks.isEmpty()) Hint("Nothing found", "No song, artist or album has all of “${found.words}” in its name.")
-                    else {
+                    // What the source found for these very words, and whether it is still being asked about them.
+                    val more = (beyond as? Beyond.Results)?.takeIf { it.words == found.words }?.found?.takeIf { !it.isEmpty }
+                    val asking = beyond is Beyond.Asking && beyond.words == found.words
+                    val none = r.artists.isEmpty() && r.albums.isEmpty() && r.tracks.isEmpty()
+                    if (none && more == null) {
+                        // While the source is still asked, the page does not say "nothing found" and then find something after all.
+                        if (asking) Hint("Nothing in your library", "Looking beyond it for “${found.words}”…", waiting = true)
+                        else Hint("Nothing found", "No song, artist or album has all of “${found.words}” in its name.")
+                    } else {
                         // A found song plays the found songs from there.
                         val marked = rememberMarked(r.tracks, null)
                         // The reference's search: chips that say how many of each kind were found, and a press on one shows that kind alone.
                         var only by rememberSaveable(found.words) { mutableStateOf<String?>(null) }
                         Row(modifier = Modifier.horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 8.dp).testTag("found-kinds"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            for ((kind, name, n) in listOf(Triple("songs", "Songs", r.tracks.size), Triple("albums", "Albums", r.albums.size), Triple("artists", "Artists", r.artists.size))) {
+                            for ((kind, name, n) in listOf(Triple("songs", "Songs", r.tracks.size), Triple("albums", "Albums", r.albums.size), Triple("artists", "Artists", r.artists.size), Triple(BEYOND_KIND, "Not in your library", more?.size ?: 0))) {
                                 if (n > 0) MusicChip("$name  $n", selected = only == kind, modifier = Modifier.testTag("found-$kind")) { only = if (only == kind) null else kind }
                             }
                         }
@@ -295,6 +367,15 @@ internal fun MusicSearchBody(
                             if (r.tracks.isNotEmpty() && showsKind(only, "songs")) {
                                 item(key = "songs-head") { RowHead("Songs", Icons.Outlined.MusicNote, count = r.tracks.size) }
                                 songs(r.tracks, null, marked, pressed = onPlayed)
+                            }
+                            // Under the library's own: what the music source has for the words that the library lacks. Songs
+                            // each with their own Get; albums and artists lead to their pages at the source.
+                            if (more != null && showsKind(only, BEYOND_KIND)) {
+                                item(key = "beyond-head") { RowHead("Not in your library", Icons.Outlined.Explore, modifier = Modifier.padding(top = if (none) 0.dp else 14.dp).testTag("found-beyond-head"), count = more.size) }
+                                // (Whether the source fetches comes with what it found: a source that only suggests shows no Get.)
+                                discoverSongs(more.songs, gets, more.canGet, key = "beyond")
+                                if (more.albums.isNotEmpty()) item(key = "beyond-albums") { DiscoverCards(more.albums, gets, more.canGet, modifier = Modifier.padding(top = 12.dp), tag = "found-beyond-albums") }
+                                if (more.artists.isNotEmpty()) item(key = "beyond-artists") { DiscoverCards(more.artists, gets, more.canGet, modifier = Modifier.padding(top = 12.dp), tag = "found-beyond-artists") }
                             }
                         }
                     }
@@ -354,15 +435,19 @@ private fun RecentPanel(
     }
 }
 
-/** Words in the middle of the page where there is nothing to list. */
+/** Words in the middle of the page where there is nothing to list. [waiting]: something is still being asked, and a circle turns under them. */
 @Composable
-private fun Hint(title: String, body: String) {
+private fun Hint(title: String, body: String, waiting: Boolean = false) {
     val look = LocalMusicLook.current
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(title, fontSize = 19.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = look.text, textAlign = TextAlign.Center)
         Text(body, fontSize = 14.sp, lineHeight = 20.sp, color = look.soft, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
+        if (waiting) tv.roxy.tv.ui.components.LoadingCircle(size = 26.dp, modifier = Modifier.padding(top = 18.dp), color = look.accent, tag = "found-beyond-asking")
     }
 }
 
 /** Whether a kind of thing found is shown: all of them while no chip is chosen, else the chosen one alone. */
 fun showsKind(only: String?, kind: String): Boolean = only == null || only == kind
+
+/** The kind, among a search's chips, of what the music source found that the library lacks. */
+const val BEYOND_KIND = "beyond"

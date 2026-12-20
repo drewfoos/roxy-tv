@@ -67,7 +67,7 @@ import tv.roxy.tv.ui.phone.PhonePad
  */
 
 /** A place of the music's side that a head's arrow, a card or a button leads to. */
-enum class MusicPlace { Stats, History, MostPlayed, Added, Liked, Kept, Playlists, Albums, Artists, Wrapped }
+enum class MusicPlace { Stats, History, MostPlayed, Added, Liked, Kept, Playlists, Albums, Artists, Wrapped, /** The Discover page, every row of it (DiscoverPages.kt). */ Discover }
 
 /** Goes to a [MusicPlace]; null where there is nowhere to go (a drawing, a test of something else), and what would lead there is then not drawn. */
 val LocalMusicGoTo = staticCompositionLocalOf<((MusicPlace) -> Unit)?> { null }
@@ -305,25 +305,35 @@ private fun FigureCard(name: String, n: Int, icon: ImageVector, modifier: Modifi
 /** A section of Home, as the page that chooses among them names it. */
 class HomeSection(val key: String, val name: String, val icon: ImageVector)
 
-/** Home's sections, in the order they stand. */
+/**
+ * Home's sections, in the order they stand. The ones whose key begins with "d-" are the
+ * rows of Discover (songs the library does not have, from the server's music source), each
+ * kind of row a section ([discoverSection]): they are on Home only while the server has a
+ * music source.
+ */
 val HOME_SECTIONS: List<HomeSection> by lazy {
     listOf(
         HomeSection("wrapped", "Your year in music", Icons.Outlined.AutoAwesome),
         HomeSection("mixes", "Mixes", Icons.Outlined.MusicNote), HomeSection("quick", "Jump back in", Icons.Outlined.History),
         HomeSection("most", "Most played", Icons.AutoMirrored.Outlined.TrendingUp), HomeSection("added", "Recently added", Icons.Outlined.LibraryAdd),
+        HomeSection("d-history", "Discover: from your history", discoverRowIcon("history")), HomeSection("d-because", "Discover: because you listened", discoverRowIcon("because:")),
+        HomeSection("d-more", "Discover: more from your artists", discoverRowIcon("more")), HomeSection("d-like", "Discover: artists like yours", discoverRowIcon("like:")),
         HomeSection("explore", "Explore your albums", Icons.Outlined.Album), HomeSection("artists", "Top artists", Icons.Outlined.Person),
         HomeSection("playlists", "Your playlists", Icons.AutoMirrored.Outlined.QueueMusic),
     )
 }
 
+/** The sections Home can show on this server: all of them where it has a music source ([discover]), else all but Discover's. */
+fun homeSections(discover: Boolean): List<HomeSection> = if (discover) HOME_SECTIONS else HOME_SECTIONS.filter { !it.key.startsWith("d-") }
+
 /**
  * [hidden] (the sections Home leaves out) after a press on the section [key]: one that is
  * left out is shown again; one that is shown is left out, unless it is the last one shown
- * (a Home with nothing on it is not a choice anybody means).
+ * of [sections] (a Home with nothing on it is not a choice anybody means).
  */
-fun homeToggle(hidden: Set<String>, key: String): Set<String> = when {
+fun homeToggle(hidden: Set<String>, key: String, sections: List<HomeSection> = HOME_SECTIONS): Set<String> = when {
     key in hidden -> hidden - key
-    HOME_SECTIONS.count { it.key !in hidden } <= 1 -> hidden
+    sections.count { it.key !in hidden } <= 1 -> hidden
     else -> hidden + key
 }
 
@@ -331,7 +341,7 @@ fun homeToggle(hidden: Set<String>, key: String): Set<String> = when {
  * What the choosing of Home's sections asks: each section with how it stands, and a press
  * turns it the other way and asks again ([again]), so several can be changed in one go.
  */
-fun homeSectionsAsk(hidden: Set<String>, set: (Set<String>) -> Unit, again: (Set<String>) -> Unit): SheetAsk =
-    SheetAsk("Home", "What the page shows", HOME_SECTIONS.map { s ->
-        SheetEntry(s.name, icon = s.icon, detail = if (s.key in hidden) "Hidden" else "Shown") { homeToggle(hidden, s.key).let { next -> set(next); again(next) } }
+fun homeSectionsAsk(hidden: Set<String>, set: (Set<String>) -> Unit, again: (Set<String>) -> Unit, sections: List<HomeSection> = HOME_SECTIONS): SheetAsk =
+    SheetAsk("Home", "What the page shows", sections.map { s ->
+        SheetEntry(s.name, icon = s.icon, detail = if (s.key in hidden) "Hidden" else "Shown") { homeToggle(hidden, s.key, sections).let { next -> set(next); again(next) } }
     })

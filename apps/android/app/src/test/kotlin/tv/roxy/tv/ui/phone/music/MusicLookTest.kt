@@ -77,6 +77,21 @@ class MusicLookTest {
         }
     }
 
+    // The mark in the corner of a suggestion's cover (music Discover: the Get, the clock, the ring, the check). The cover
+    // behind it is any picture, so the mark lies on a disc of its own, and what is drawn on the disc is read on it.
+    @Test fun theMarkOnASuggestionsCoverIsReadOnItsDiscWhateverTheCover() {
+        for ((name, seed) in seeds) {
+            val look = MusicLook(seed)
+            for ((what, colours) in listOf("the Get" to markColours(look, pressed = true), "how a get stands" to markColours(look, pressed = false))) {
+                assertEquals("$name: $what lies on a solid disc", 1f, colours.disc.alpha)
+                assertTrue("$name: $what on its disc (${contrast(on(colours.glyph, colours.disc), colours.disc)})", contrast(on(colours.glyph, colours.disc), colours.disc) >= 3f)
+            }
+            val disc = markColours(look, pressed = false).disc
+            assertTrue("$name: the ring that turns while a song is fetched (${contrast(ringColour(look), disc)})", contrast(ringColour(look), disc) >= 3f)
+            assertTrue("$name: the disc of a get's state is dark, as every surface is (${disc.luminance()})", disc.luminance() < 0.06f)
+        }
+    }
+
     @Test fun theColourIsTheCoversAndACoverWithNoneGivesGreys() {
         fun hue(c: Color) = FloatArray(3).also { android.graphics.Color.colorToHSV(c.toArgb(), it) }
         val red = MusicLook(Color(0xFFFF0000))
