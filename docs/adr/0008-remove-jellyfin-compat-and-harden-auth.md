@@ -49,3 +49,7 @@ A review of how the app talks to the server also found:
 - The TV's external player can be handed a URL that exposes one video for a day, not the account.
 - Old `?api_key=` media URLs from earlier app builds stop working only where they used the
   removed routes; `/v1/stream` still accepts `api_key` for API keys (arr integrations).
+  (Corrected 2026-12-20: no longer so. Later hardening limited integration keys to
+  `/v1/webhooks/*` and `/v1/ingest/*`, and `?api_key=` is read on those routes only. A
+  media URL takes a media token, as `?mt=` or the `X-Roxy-Media-Token` header, and
+  nothing else; see "Third-party clients" in `docs/api/native.md`.)

@@ -10,15 +10,24 @@ generic **Webhook** connection with an API key in a header.
    shown once; copy it.
 2. In Sonarr: Settings → Connect → + → Webhook. URL `http://<roxy-host>:<port>/v1/webhooks/sonarr`
    (the page shows it with a copy button), method POST, triggers On Import, On Upgrade,
-   On Rename, On Series Delete, On Episode File Delete. Add a header `X-Api-Key` with the
-   key (or append `?api_key=<key>` to the URL). Same in Radarr with `/v1/webhooks/radarr`
-   and the movie triggers.
+   On Import Complete, On Rename, On Series Delete, On Episode File Delete and On Episode
+   File Delete For Upgrade (the rest may be on too: they are logged). Add a header
+   `X-Api-Key` with the key (or append `?api_key=<key>` to the URL). Same in Radarr with
+   `/v1/webhooks/radarr` and the movie triggers.
 3. Test, then Save. Both send a `Test` event, so Roxy's Recent notifications shows two.
 
+Not the arr's "Emby / Jellyfin", "Plex Media Server" or "Kodi" connection: Roxy speaks
+none of their APIs, and answers them `404` (so their Test fails at once, instead of
+passing and every import after it failing). The Webhook connection says more than they
+do anyway: which file, which episodes, what an upgrade replaced, what a rename moved.
+
 Without a webhook, titles requested through Roxy still appear on their own (the request
-tracker notices new files); anything added in Sonarr / Radarr directly then needs a scan. Payload field inventory from the
-Sonarr/Radarr source as of September 2026; JSON casing is camelCase in practice (not
-verified from serializer settings, so parse case-insensitively).
+tracker notices new files), and the folder watcher and the scans find everything else
+(see "What catches a missed notice" below).
+
+The payloads below come from the Sonarr/Radarr source (September 2026), checked against
+real notices of Sonarr 4.0 and Radarr 6.4 (the interop audit of 2026-12-20). JSON is
+camelCase; Roxy's decoder matches names case-insensitively all the same.
 
 ## Sonarr
 
@@ -26,7 +35,7 @@ verified from serializer settings, so parse case-insensitively).
 `SeriesDelete`, `EpisodeFileDelete`, `Health`, `HealthRestored`, `ApplicationUpdate`,
 `ManualInteractionRequired`.
 
-Fields Roxy uses:
+A `Download` notice (abridged; what Roxy reads of it is listed under "What Roxy reads"):
 
 ```jsonc
 {
@@ -57,9 +66,9 @@ Fields Roxy uses:
 
 Notes:
 
-- `WebhookEpisode` has **no absolute number**. Take it from the `- 001 -` token in the
-  filename (TRaSH anime format) or from the anime-lists offset.
-- `mediaInfo` lacks bit depth; Roxy always probes.
+- `WebhookEpisode` has **no absolute number**; Roxy goes by season and episode, as the
+  arr does.
+- `mediaInfo` lacks bit depth; Roxy probes every file itself and does not read it.
 - `SeriesDelete` / `EpisodeFileDelete` carry the series and file ids and paths.
 - `deletedFiles` has two shapes. On `Download` it is the list of files an upgrade
   replaced. On `SeriesDelete` (and Radarr's `MovieDelete`) it is `true` or `false`: whether
@@ -86,28 +95,53 @@ Notes:
 }
 ```
 
+## What Roxy reads
+
+`eventType`, `isUpgrade`, `series.title` / `series.path`, `movie.title` /
+`movie.folderPath`, `episodes[].seasonNumber` / `episodeNumber`, the `path` (or
+`relativePath`) of `episodeFile`, `episodeFiles[]` and `movieFile`, `deletedFiles`, and
+`renamedEpisodeFiles[]` / `renamedMovieFiles[]` (`previousPath`, `path`). Nothing else:
+the ids in the payload (`tvdbId`, `tmdbId`, `imdbId`, …) are not used, and a title is
+identified as a scan identifies it (ids in its folder or file name, an `.nfo`, then a
+search by name and year).
+
+A notice is read up to 16 MB (a rename of some 15,000 files: about a kilobyte each). One
+over 1 MB is handled one at a time, and seen through when the arr stops waiting for the
+answer.
+
 ## Handling matrix
 
 | Event | Action |
 |---|---|
-| `Test` | 200, log |
-| `Grab` | optional: show "downloading" badge via `ingest_events`; no library change |
-| `Download` | upsert series/movie by IDs; remove `deletedFiles[]` sources; add new source; probe; extract; metadata refresh; publish `LibraryChanged`; make visible in `/Items/Latest` |
-| `Rename` | update `media_parts.path` from previous->new; no probe |
-| `EpisodeFileDelete` / `MovieFileDelete` | remove source; keep item if other sources remain, else mark missing (keep user data by GUID) |
+| `Test` | 200, logged |
+| `Grab` | logged; the request tracker looks at its downloads at once (as for every notice) |
+| `Download` (import, upgrade, Sonarr's "Import Complete") | the files in `deletedFiles[]` (an upgrade) are removed first; then each file is added as a scan would add it (probed, subtitles and fonts read, the title identified, metadata fetched). Sonarr's episode list is used as the hint for a single file whose name does not say its episode. An upgrade keeps the episode's or film's watch state, play count and Watchlist place, and the old item id leads to the new one |
+| `Rename` | for each file: the source at its previous path is dropped and the new path added, keeping the episode the old one had; watch history and item ids follow (a renamed folder: the old id leads to the new one) |
+| `EpisodeFileDelete` / `MovieFileDelete` (also "for upgrade") | that source is removed; an item left with no file is pruned. Its leaving is noted for 30 days, so its history follows the file if it comes back |
 | `SeriesDelete` / `MovieDelete` | `deletedFiles: true`: each file under the folder is removed once it is gone from the disk, looked at again 5 s, 30 s, 2, 10 and 30 minutes after the notice (the arr sends the notice before it deletes the folder, and says nothing more if that fails); a file still there stays playable. Nothing is removed while the library folder is away. History follows a removed file if it comes back. `deletedFiles: false`: nothing removed, the title stays |
-| `SeriesAdd` / `MovieAdded` | create item shell with IDs and pre-fetch metadata (shows as "requested/missing") |
-| `Health*`, `ApplicationUpdate`, `ManualInteractionRequired` | 200, log |
+| `SeriesAdd` / `MovieAdded` | logged; nothing is made until a file arrives |
+| `Health*`, `ApplicationUpdate`, `ManualInteractionRequired` | 200, logged |
+| anything else | 200, logged as ignored |
 
-## Reconciliation (hourly, and on `/Library/Refresh`)
+Every notice and its outcome is in Account → Webhooks → Recent notifications (`GET
+/v1/webhooks/events`). A notice sent while Roxy is down is lost: the arr does not send it
+again.
 
-`GET {sonarr}/api/v3/series`, `/api/v3/episodefile?seriesId=`, `{radarr}/api/v3/movie`,
-`/api/v3/moviefile?movieId=` with `X-Api-Key`. Diff against `media_parts.path`; enqueue
-ingest for missing files, mark gone files missing.
+## What catches a missed notice
 
-## Filesystem watcher
+There is no polling of the arr apps. What finds what a notice did not say:
 
-Watches `/data/media/**` (inotify on Linux, polling fallback), debounced 5 s, for:
-Bazarr sidecars (`<base>.<lang>[.forced][.hi|.cc|.sdh][.tags].(srt|ass|ssa|sup|sub|idx)`),
-manual drops (fallback filename parsing with TRaSH tokens `[tvdbid-N]`, `[tmdbid-N]`,
-`[imdbid-ttN]`, `SxxEyy`, `- NNN -`).
+- **The folder watcher** (`ROXY_WATCH`, on by default; inotify on Linux): a change in a
+  library folder (a file, a sidecar from Bazarr, a folder moved) starts a scan of the
+  libraries once the folders have been quiet for 30 s (at most 5 minutes after the first
+  change). A network share changed from another machine sends no events, and a folder
+  the system refuses a watch is logged.
+- **The scan at start** (`ROXY_SCAN_ON_START`, on by default) and **a full scan** whenever
+  none has run for 12 hours (while the watcher is on).
+- **The request tracker:** for a title requested through Roxy, files the arr reports and
+  the library lacks are added as soon as its file count goes up.
+- **By hand:** Account → Library → "Scan for new files".
+
+Paths are the arr's own: they go through the arr settings' `pathMappings` first, then
+the longest tail of the path found under a library folder (see `docs/api/native.md`,
+"Webhooks").

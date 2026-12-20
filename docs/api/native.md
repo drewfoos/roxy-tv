@@ -34,8 +34,10 @@ the Sonarr / Radarr webhooks all use this API.
 
 - The token is an opaque 64-hex device token, stored hashed (SHA-256).
 - Send it as `Authorization: Bearer <token>`. Media URLs a player fetches on its own carry
-  a media token instead (`GET /v1/sources/{id}/token`, then `?mt=<token>`): one source,
-  24 hours, only its stream / transcode / subtitles / attachments / trickplay.
+  a media token instead (`GET /v1/sources/{id}/token`, then `?mt=<token>`, or the header
+  `X-Roxy-Media-Token`, which keeps it out of a player's log): one source, 24 hours, only
+  its stream / transcode / remux / subtitles / attachments / trickplay. See "Third-party
+  clients" at the end.
 - Passwords are bcrypt (cost 12). Wrong passwords are throttled per account and per address:
   5 free misses in 15 minutes, then 429 with `Retry-After` (30 s, doubling to 15 min).
 - Integration API keys (`/v1/auth/keys`, for the arr webhooks) open `/v1/webhooks/*` and
@@ -210,8 +212,8 @@ overlap) is sent as it is.
 
 ## Transcoding
 
-`GET /v1/sources/{id}/transcode?height=720&bitrate=4000&start=300.5` (Bearer or
-`?api_key=`, since libmpv cannot send headers) streams the file re-encoded to H.264 at up
+`GET /v1/sources/{id}/transcode?height=720&bitrate=4000&start=300.5` (Bearer, or the
+source's media token as `?mt=` or the `X-Roxy-Media-Token` header) streams the file re-encoded to H.264 at up
 to `height` lines and `bitrate` kb/s of video, from `start` seconds, as **Matroska over a
 plain 200 response** (no ranges, no length). It is for Roxy's own libmpv players, which
 keep rendering ASS themselves: every subtitle track, font attachment and chapter is copied
@@ -402,7 +404,7 @@ revert it.
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/v1/items/{id}/images/{type}` | `type` = poster, backdrop, logo, thumb, hero (a textless poster for the phone's Home banner; TMDB's and fanart.tv's language-less renditions, set when one exists). Backdrops prefer textless renditions too, since the clients draw the logo over them. Served from the local cache (`data/cache/images/<item>/<type>.jpg`), `Cache-Control: public, max-age=86400`, 404 if none. Optional `?w=<px>` (16-4096, never enlarges) returns a resized JPEG cached as `<type>.w<px>.jpg`. Auth: Bearer or `?api_key=`. |
+| GET | `/v1/items/{id}/images/{type}` | `type` = poster, backdrop, logo, thumb, hero (a textless poster for the phone's Home banner; TMDB's and fanart.tv's language-less renditions, set when one exists). Backdrops prefer textless renditions too, since the clients draw the logo over them. Served from the local cache (`data/cache/images/<item>/<type>.jpg`), `Cache-Control: public, max-age=86400`, 404 if none. Optional `?w=<px>` (16-4096, never enlarges) returns a resized JPEG cached as `<type>.w<px>.jpg`. Auth: Bearer, or in a browser the media cookie (see Auth). |
 | POST | `/v1/items/{id}/refresh` | re-run metadata lookup for the item (its series when given a season/episode; children are refreshed with it), 202. 404 for an unknown item. |
 | GET | `/v1/home` | `{rows: [{key, title, items: [Item]}]}` in display order: `continue` (resume list, empty for API keys; a show or film with nothing played for a year is left out, as is one removed with `DELETE /v1/me/continue/{itemId}` and not played since), `recentEpisodes` (latest 20 episodes by date added, one per series, each with `seriesId` + `seriesTitle`; fetch the series poster via `/v1/items/{seriesId}/images/poster`), `recentMovies` (20), `series` (all, by date added, 50), `movies` (all, 50). Each item carries `images` and `userData`, so the home screen needs one request. |
 
@@ -880,7 +882,7 @@ keyed by applicationId (debug and release tracked separately).
   publishedAt, size, sha256, url, profiles}`; 404 when nothing is published for that
   package. `profiles`: `[{minApi, maxApi, size, sha256, url}]`, only those whose file is
   present and whose checksum is recorded.
-- `GET /v1/apps/tv/download?package=<applicationId>` → the APK (Bearer or `api_key`).
+- `GET /v1/apps/tv/download?package=<applicationId>` → the APK (Bearer).
 - `GET /v1/apps/tv/profile?package=<applicationId>&i=<n>` → the build's n-th profile.
 
 The app checks once per launch (and at most every 6 h) after the session is validated,
@@ -892,7 +894,38 @@ time while installing it and it runs smoothly from its first launch. Android ask
 profile; if it is refused or Android rejects the install with it, the APK installs alone.
 The close button hides that build until a newer one appears.
 
+## Third-party clients
+
+What a player or an add-on that is not Roxy's own (a Kodi add-on, a TV app) needs, all
+of it in this document:
+
+- **Finding the server:** the UDP `who is roxy?` beacon on port 8096, or
+  `GET /v1/system/info` (public; `product: "roxy"`), as under "Finding the server".
+- **Signing in without a keyboard:** `POST /v1/link/start {client, device, deviceId,
+  version}` (public) answers `{code, secret, url, expiresIn}`. Show `code`, or the QR of
+  `url` (`GET /v1/link/{code}/qr.png?secret=`, 320 px). Somebody signed in opens it on a
+  phone and approves the device. Meanwhile long-poll `GET /v1/link/{code}/wait?secret=`
+  (up to 25 s a call): `{status: "pending"}` until `{status: "done", token, user,
+  deviceId}`. A code lives ten minutes. Or sign in with a password: `POST /v1/auth/login`.
+- **Every call:** the device token as `Authorization: Bearer <token>`, never in an
+  address. It ends when the device is signed out, or after 180 days unused.
+- **Playing a file:** `GET /v1/sources/{id}/token` answers `{token, expiresAt}`: a media
+  token for that one source and the signed-in device, good for 24 hours. Send it as the
+  header `X-Roxy-Media-Token` (it stays out of addresses a player writes to its log) or as
+  `?mt=`. It opens that source's stream, conversions, subtitles, attachments and seek
+  previews, and nothing else. An account token or an integration key in an address
+  opens nothing.
+- **Reporting what plays:** `POST /v1/me/progress`, `POST /v1/me/playing` and
+  `POST /v1/me/played/{id}` (Watch state); "Play on" with `/v1/sessions/commands`.
+- **Compatibility:** send `X-Roxy-Api: <level>` (see Compatibility). A caller without it
+  is never refused, and is never told it is too old either.
+
+Roxy is not a Jellyfin, Emby, Plex, Kodi or Subsonic server: an address outside `/v1`
+that is not a page of the web app answers `404 {"error": ..., "code": "not_found"}`
+(only a request whose `Accept` names `text/html`, a browser opening a page, gets the
+page).
+
 ## Not yet (see ROADMAP)
 
-Playback decision (`/v1/items/{id}/playback`), device-code login, websocket events,
-HLS transcoding for browsers and Cast, subtitle burn-in.
+Playback decision (`/v1/items/{id}/playback`), websocket events, HLS transcoding for
+browsers and Cast, subtitle burn-in.
