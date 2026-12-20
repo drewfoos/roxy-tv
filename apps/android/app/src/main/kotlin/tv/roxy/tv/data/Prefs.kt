@@ -246,6 +246,10 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
     val musicAutoplay: StateFlow<Boolean> get() = _musicAutoplay
     private val _musicAutoplay: MutableStateFlow<Boolean>
 
+    /** The quality songs are streamed at on mobile data (music/SongStreams.kt: one of SONG_QUALITIES; on Wi-Fi the file as it is). */
+    val musicMobileQuality: StateFlow<String> get() = _musicMobileQuality
+    private val _musicMobileQuality: MutableStateFlow<String>
+
     /** The open player's background (ui/phone/music/Backdrop.kt): "cover", "mesh" or "off". */
     val musicBackdrop: StateFlow<String> get() = _musicBackdrop
     private val _musicBackdrop: MutableStateFlow<String>
@@ -321,6 +325,13 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         write { it[KEY_MUSIC_HOME_HIDDEN] = hidden }
     }
 
+    suspend fun setMusicMobileQuality(quality: String) {
+        val q = tv.roxy.tv.music.songQuality(quality)
+        if (_musicMobileQuality.value == q) return
+        _musicMobileQuality.value = q
+        write { it[KEY_MUSIC_MOBILE_QUALITY] = q }
+    }
+
     suspend fun setMusicAutoplay(on: Boolean) {
         if (_musicAutoplay.value == on) return
         _musicAutoplay.value = on
@@ -388,6 +399,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         _hasMusic = MutableStateFlow(seed[KEY_HAS_MUSIC] ?: false)
         _musicLevelling = MutableStateFlow(tv.roxy.tv.music.levellingMode(seed[KEY_MUSIC_LEVELLING_MODE], seed[KEY_MUSIC_LEVELLING]))
         _musicAutoplay = MutableStateFlow(seed[KEY_MUSIC_AUTOPLAY] ?: true)
+        _musicMobileQuality = MutableStateFlow(tv.roxy.tv.music.songQuality(seed[KEY_MUSIC_MOBILE_QUALITY]))
         _musicBackdrop = MutableStateFlow(seed[KEY_MUSIC_BACKDROP] ?: "cover")
         _musicBackdropMoves = MutableStateFlow(seed[KEY_MUSIC_BACKDROP_MOVES] ?: true)
         _musicHomeHidden = MutableStateFlow(seed[KEY_MUSIC_HOME_HIDDEN] ?: emptySet())
@@ -408,6 +420,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
                 _hasMusic.value = p[KEY_HAS_MUSIC] ?: false
                 _musicLevelling.value = tv.roxy.tv.music.levellingMode(p[KEY_MUSIC_LEVELLING_MODE], p[KEY_MUSIC_LEVELLING])
                 _musicAutoplay.value = p[KEY_MUSIC_AUTOPLAY] ?: true
+                _musicMobileQuality.value = tv.roxy.tv.music.songQuality(p[KEY_MUSIC_MOBILE_QUALITY])
                 _musicBackdrop.value = p[KEY_MUSIC_BACKDROP] ?: "cover"
                 _musicBackdropMoves.value = p[KEY_MUSIC_BACKDROP_MOVES] ?: true
                 _musicHomeHidden.value = p[KEY_MUSIC_HOME_HIDDEN] ?: emptySet()
@@ -717,6 +730,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         val KEY_MUSIC_LEVELLING = booleanPreferencesKey("music_levelling")
         val KEY_MUSIC_LEVELLING_MODE = stringPreferencesKey("music_levelling_mode")
         val KEY_MUSIC_AUTOPLAY = booleanPreferencesKey("music_autoplay")
+        val KEY_MUSIC_MOBILE_QUALITY = stringPreferencesKey("music_mobile_quality")
         val KEY_MUSIC_BACKDROP = stringPreferencesKey("music_backdrop")
         val KEY_MUSIC_BACKDROP_MOVES = booleanPreferencesKey("music_backdrop_moves")
         val KEY_MUSIC_HOME_HIDDEN = androidx.datastore.preferences.core.stringSetPreferencesKey("music_home_hidden")

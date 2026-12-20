@@ -740,6 +740,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                 val queue by music.queue.collectAsStateWithLifecycle()
                 val levelling by app.prefs.musicLevelling.collectAsStateWithLifecycle()
                 val autoplay by app.prefs.musicAutoplay.collectAsStateWithLifecycle()
+                val mobileQuality by app.prefs.musicMobileQuality.collectAsStateWithLifecycle()
                 val backdrop by app.prefs.musicBackdrop.collectAsStateWithLifecycle()
                 val backdropMoves by app.prefs.musicBackdropMoves.collectAsStateWithLifecycle()
                 val visualisers by app.prefs.musicVisualisers.collectAsStateWithLifecycle()
@@ -750,6 +751,9 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                 val playback = listOf(
                     tv.roxy.tv.ui.phone.music.levellingEntry(levelling) {
                         sheet.show(tv.roxy.tv.ui.phone.music.levellingChoices(levelling) { scope.launch { app.prefs.setMusicLevelling(it) } })
+                    },
+                    tv.roxy.tv.ui.phone.music.mobileQualityEntry(mobileQuality) {
+                        sheet.show(tv.roxy.tv.ui.phone.music.mobileQualityChoices(mobileQuality) { scope.launch { app.prefs.setMusicMobileQuality(it) } })
                     },
                     tv.roxy.tv.ui.phone.music.autoplayEntry(autoplay) { scope.launch { app.prefs.setMusicAutoplay(it) } },
                     tv.roxy.tv.ui.phone.music.backdropEntry(backdrop) {

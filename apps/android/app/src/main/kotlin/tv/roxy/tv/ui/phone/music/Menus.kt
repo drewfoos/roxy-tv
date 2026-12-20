@@ -270,6 +270,18 @@ fun levellingChoices(mode: String, set: (String) -> Unit): SheetAsk = SheetAsk(
     },
 )
 
+/** The player's menu entry for the quality songs are streamed at on mobile data (music/SongStreams.kt): what it is, and a press opens the list. */
+fun mobileQualityEntry(quality: String, open: () -> Unit): SheetEntry =
+    SheetEntry("Quality on mobile data", detail = tv.roxy.tv.music.SONG_QUALITIES.firstOrNull { it.first == quality }?.second ?: "High") { open() }
+
+/** The qualities for mobile data, the one in use marked; a press uses it. On Wi-Fi a song is the file as it is, and a song kept on the phone is its copy. */
+fun mobileQualityChoices(quality: String, set: (String) -> Unit): SheetAsk = SheetAsk(
+    "Quality on mobile data", "On Wi-Fi songs play as they are",
+    entries = tv.roxy.tv.music.SONG_QUALITIES.map { (k, name, what) ->
+        SheetEntry(name, icon = if (k == quality) Icons.Filled.RadioButtonChecked else Icons.Outlined.RadioButtonUnchecked, detail = what) { set(k) }
+    },
+)
+
 /** The player's menu entry that says which background it wears and opens the list of them ([backdropChoices]; Backdrop.kt). */
 fun backdropEntry(kind: String, open: () -> Unit): SheetEntry =
     SheetEntry("Background", icon = Icons.Outlined.Wallpaper, detail = BACKDROPS.firstOrNull { it.first == kind }?.second ?: "Off") { open() }

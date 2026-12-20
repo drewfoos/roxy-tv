@@ -282,6 +282,24 @@ class ReportsTest {
         assertEquals(4, said.size)
     }
 
+    // Six-area audit M5: each "still playing" wakes the phone's radio; with the screen off, half as often.
+    @Test fun withTheScreenOffThePlayerSaysItPlaysHalfAsOften() {
+        var screenOn = false
+        val dark = PlayReports(scope, log, profile = { profile }, sendListens = {}, sendPlaying = { id, state, at, name, seq -> said += "$seq $state ${id ?: "-"} $at $name" }, now = { clock }, name = "phone-test", every = { playingEvery(screenOn) })
+        dark.started("t1", 0, sounding = true, meant = true)
+        var at = 0L
+        fun play(until: Long) { while (at < until) { at += 1_000; clock += 1_000; dark.tick(at, 600_000) } }
+        play(29_000)
+        assertEquals("not at fifteen seconds", 1, said.size)
+        play(30_000)
+        assertEquals("2 playing t1 30000 phone-test", said.last())
+        screenOn = true
+        play(45_000)
+        assertEquals("with the screen on, every fifteen again", "3 playing t1 45000 phone-test", said.last())
+        assertEquals(PLAYING_EVERY_MS, playingEvery(screenOn = true))
+        assertEquals(2 * PLAYING_EVERY_MS, playingEvery(screenOn = false))
+    }
+
     @Test fun aSongThatIsFetchedForLongGoesOnSayingThatItPlays() {
         // The network stalls for half a minute: nobody paused, and the server takes a player that says nothing for 35 s to be paused.
         reports.started("t1", 0, sounding = false, meant = true)

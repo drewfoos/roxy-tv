@@ -23,6 +23,17 @@ private const val FOUR_MINUTES = 240_000L
 /** While a song plays, the server is told so this often (docs/api/music.md, "Saying what plays"). */
 const val PLAYING_EVERY_MS = 15_000L
 
+/**
+ * The same with the phone's screen off: twice as far apart. Each report wakes the phone's
+ * radio, which stays up some seconds after it (on mobile data, a report every 15 s kept it
+ * up most of the time, six-area audit M5); with the screen off nobody looks at the phone's
+ * own player. The server takes a music player that says nothing for longer as paused.
+ */
+const val PLAYING_EVERY_DARK_MS = 30_000L
+
+/** How often "still playing" is said: [PLAYING_EVERY_MS], or [PLAYING_EVERY_DARK_MS] with the screen off. */
+fun playingEvery(screenOn: Boolean): Long = if (screenOn) PLAYING_EVERY_MS else PLAYING_EVERY_DARK_MS
+
 /** A listen is kept this long at most; the server dates an older one "now" anyway. */
 const val LISTEN_KEPT_MS = 30L * 24 * 3600 * 1000
 
@@ -266,13 +277,13 @@ suspend fun sendListens(log: ListenLog, send: suspend (Listen) -> Unit): Int {
 /**
  * When what a player is doing is worth telling the server (the web's presence.ts): a song
  * that starts, a pause and a going on at once; a song that goes on playing, again every
- * [PLAYING_EVERY_MS]; "stopped" when the player is emptied or goes.
+ * [every] ([playingEvery]); "stopped" when the player is emptied or goes.
  *
  * Nothing is said of a queue that was only put back and not played since: it is nobody
  * listening, and every phone with a kept queue would be a paused session on the owner's
  * "Now playing" page.
  */
-class Presence(private val send: (trackId: String?, state: String, positionMs: Long) -> Unit, private val now: () -> Long) {
+class Presence(private val send: (trackId: String?, state: String, positionMs: Long) -> Unit, private val now: () -> Long, private val every: () -> Long = { PLAYING_EVERY_MS }) {
     /** What the server was last told this player has (null: nothing, or that it stopped). */
     private var told: Pair<String, Boolean>? = null
     private var toldAt = 0L
@@ -283,7 +294,7 @@ class Presence(private val send: (trackId: String?, state: String, positionMs: L
         val was = told
         if (was == null && !playing) return
         val changed = was == null || was.first != id || was.second != playing
-        if (!changed && !(playing && now() - toldAt >= PLAYING_EVERY_MS)) return
+        if (!changed && !(playing && now() - toldAt >= every())) return
         send(id, if (playing) "playing" else "paused", positionMs)
         told = id to playing
         toldAt = now()
@@ -319,6 +330,8 @@ class PlayReports(
     private val now: () -> Long = System::currentTimeMillis,
     /** This player's own name to the server: another start of the app is another player. */
     val name: String = "phone-" + java.util.UUID.randomUUID().toString().take(8),
+    /** How often a song that goes on playing is said again ([playingEvery]). */
+    every: () -> Long = { PLAYING_EVERY_MS },
 ) {
     private var song: String? = null
     private var heard = Heard()
@@ -334,7 +347,7 @@ class PlayReports(
     private var seq = 0L
 
     private val says = Channel<suspend () -> Unit>(Channel.UNLIMITED)
-    private val presence = Presence({ id, state, at -> val n = ++seq; says.trySend { sendPlaying(id, state, at, name, n) } }, now)
+    private val presence = Presence({ id, state, at -> val n = ++seq; says.trySend { sendPlaying(id, state, at, name, n) } }, now, every)
 
     init {
         // One report at a time, in the order they were made.

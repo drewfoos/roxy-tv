@@ -110,27 +110,35 @@ class MusicService : MediaLibraryService() {
                 out.add(SongRenderer(context, codecAdapterFactory, mediaCodecSelector, enableDecoderFallback, eventHandler, eventListener, audioSink))
             }
         }.setEnableAudioFloatOutput(true)
+        // What each opening of a song reads (SongStreams.kt): a song kept on the phone plays from its copy (the
+        // server is not asked, there or away); on mobile data a song above the quality chosen for it comes converted;
+        // an MP3 comes with its seek table in front.
+        val connectivity = getSystemService(android.net.ConnectivityManager::class.java)
+        val streams = SongStreams(
+            kept = app.keptSongs::file,
+            trackOf = { id -> app.musicPlayer.queue.value.entries.firstOrNull { it.track.id == id }?.track },
+            metered = { connectivity?.isActiveNetworkMetered == true },
+            quality = { app.prefs.musicMobileQuality.value },
+        )
         val player = ExoPlayer.Builder(this, renderers)
-            // A song kept on the phone plays from its copy: the server is not asked, there or away.
-            .setMediaSourceFactory(
-                DefaultMediaSourceFactory(
-                    ResolvingDataSource.Factory(DefaultDataSource.Factory(this, OkHttpDataSource.Factory(app.api.http))) { spec ->
-                        songOfStream(spec.uri.pathSegments, spec.uri.encodedQuery)?.let(app.keptSongs::file)?.let { spec.withUri(Uri.fromFile(it)) } ?: spec
-                    },
-                ),
-            )
+            .setMediaSourceFactory(DefaultMediaSourceFactory(ResolvingDataSource.Factory(DefaultDataSource.Factory(this, OkHttpDataSource.Factory(songHttp(app.api.http))), streams::resolve)))
+            .setLoadControl(songLoadControl(songBufferBytes(getSystemService(android.app.ActivityManager::class.java)?.memoryClass ?: 0)))
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
-            // The song comes over the network: the processor and the Wi-Fi are held while it plays.
+            // The song comes over the network: the processor and the Wi-Fi are held while it plays (only the
+            // processor while it and the song after it are copies on the phone: wakeModeFor, below).
             .setWakeMode(C.WAKE_MODE_NETWORK)
             // Previous, this far into a song, starts the song over (SessionPlayer).
             .setMaxSeekToPreviousPositionMs(RESTART_AFTER_MS)
             .build()
 
         // What is heard is told to the server: listens, and what plays now (Reports.kt).
+        val power = getSystemService(android.os.PowerManager::class.java)
         val told = PlayReports(
             app.scope, app.listens, profile = { app.prefs.session.value.profileId }, sendListens = app::sendListens,
             sendPlaying = { id, state, at, name, seq -> app.api.music.playing(id, state, at, name, seq) },
+            // With the screen off nobody looks at the phone's music, and each "still playing" wakes its radio: half as often.
+            every = { playingEvery(screenOn = power?.isInteractive != false) },
         )
         reports = told
         app.sendListens()
@@ -254,6 +262,19 @@ class MusicService : MediaLibraryService() {
             val after = followingIndex(at, player.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET }, player.repeatMode == Player.REPEAT_MODE_ONE)
             gain?.level(factorAt(at), after?.takeIf { it in 0 until player.mediaItemCount }?.let(::factorAt))
         }
+        // The Wi-Fi is held out of its power saving only for songs that come over it: not for a song and the one after
+        // it that both play from their copies on the phone (six-area audit M5: the lock was held for every song).
+        fun wake() {
+            val at = player.currentMediaItemIndex
+            if (at !in 0 until player.mediaItemCount) return
+            val next = player.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET && it < player.mediaItemCount }
+            player.setWakeMode(wakeModeFor(app.keptSongs.file(player.getMediaItemAt(at).mediaId) != null, next?.let { app.keptSongs.file(player.getMediaItemAt(it).mediaId) != null }))
+        }
+        player.addListener(object : Player.Listener {
+            override fun onEvents(p: Player, events: Player.Events) {
+                if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_TIMELINE_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)) wake()
+            }
+        })
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(item: MediaItem?, reason: Int) { gain?.arrived(); level() }
             override fun onTimelineChanged(timeline: Timeline, reason: Int) = level()
@@ -314,6 +335,13 @@ class MusicService : MediaLibraryService() {
                 val at = player.currentPosition
                 val playing = player.playWhenReady
                 Timber.w("music: the player gave up on a song (%s)", error.errorCodeName)
+                // A conversion the server could not make (or not now): the song as it is, from where it stood, as the web does.
+                if (conversionRefused(error.errorCode, streams.converted(song.mediaId))) {
+                    Timber.i("music: a song's conversion failed; it plays as it is")
+                    streams.plainFor(song.mediaId)
+                    player.prepare()
+                    return
+                }
                 asking?.cancel()
                 asking = app.scope.launch {
                     val there = app.api.reachable()
@@ -551,6 +579,13 @@ class MusicService : MediaLibraryService() {
          */
         fun previousStartsOver(positionMs: Long, hasPrevious: Boolean): Boolean = !hasPrevious || positionMs > RESTART_AFTER_MS
 
+        /**
+         * The server answered a song asked for converted with a refusal of its own (it could not
+         * convert it, or not now): the song is then fetched as it is. Not the network's doing
+         * (that is the server away, or a song to try again).
+         */
+        fun conversionRefused(errorCode: Int, converted: Boolean): Boolean = converted && errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
+
         /** The service outlives the app's window only for a song that plays or is about to. */
         fun staysAfterSwipe(playWhenReady: Boolean, songs: Int): Boolean = playWhenReady && songs > 0
 
@@ -608,6 +643,55 @@ internal class SessionPlayer(player: Player, private val restarts: () -> Unit) :
         super.seekToPrevious()
     }
 }
+
+/**
+ * The client a song's sound is fetched with: the app's own (its sign-in, its following of
+ * the server's addresses, its connections), with a dispatcher of its own. Media3 runs its
+ * call through the client's dispatcher, whose six calls a host are the covers' as well
+ * (Coil shares the client): with covers answering slowly (a cold cache, Tailscale over
+ * mobile data) a song's start waited behind them, 0.6 s behind twelve and 1.6 s behind
+ * thirty (six-area audit M6).
+ */
+fun songHttp(http: OkHttpClient): OkHttpClient = http.newBuilder().dispatcher(okhttp3.Dispatcher()).build()
+
+/** A song is read ahead at least this far before the reading rests (and not further than [SONG_BUFFER_MAX_MS]). */
+const val SONG_BUFFER_MIN_MS = 60_000
+const val SONG_BUFFER_MAX_MS = 600_000
+
+/**
+ * How the player reads ahead: whole songs. Media3's own way for audio read 50 s ahead and
+ * then a megabyte at a time as each megabyte played (one burst every 26 s of an MP3, every
+ * 3 s of a 24-bit FLAC), with the connection open between and the phone's radio never at
+ * rest (six-area audit M5); and stopped at 13 MB whatever the time, 31 s of a 24-bit FLAC.
+ * Here it reads on to ten minutes ahead or [bytes] (a song and the ones after it, in one
+ * go), rests, and reads again once a minute is left. Time comes before size below the
+ * minute, so a 24-bit song never stands on a short read-ahead.
+ */
+@OptIn(UnstableApi::class)
+fun songLoadControl(bytes: Int): androidx.media3.exoplayer.DefaultLoadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+    .setBufferDurationsMs(
+        SONG_BUFFER_MIN_MS, SONG_BUFFER_MAX_MS,
+        androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS, androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
+    )
+    .setTargetBufferBytes(bytes)
+    .setPrioritizeTimeOverSizeThresholds(true)
+    .build()
+
+/**
+ * How many bytes of songs the player holds read ahead, by how much memory the app may use
+ * ([memoryClassMb], ActivityManager.memoryClass): a fifth of it, between 16 and 48 MB (a
+ * phone's 256 MB gives 48; a TV of 128 MB 25). Held in the app's own memory while a song is
+ * paused, so not more.
+ */
+fun songBufferBytes(memoryClassMb: Int): Int = ((if (memoryClassMb > 0) memoryClassMb else 160) / 5).coerceIn(16, 48) * 1024 * 1024
+
+/**
+ * What the player holds awake while it plays: the processor and the Wi-Fi (out of its
+ * power saving) while a song comes over the network; the processor alone while the song
+ * that plays ([keptNow]) and the one after it ([keptNext]; null: none) are copies on the
+ * phone.
+ */
+fun wakeModeFor(keptNow: Boolean, keptNext: Boolean?): Int = if (keptNow && keptNext != false) C.WAKE_MODE_LOCAL else C.WAKE_MODE_NETWORK
 
 /** The width the picture of the song that plays is asked for at, for the system's own controls (one of the server's widths). */
 const val SESSION_COVER_PX = 640
