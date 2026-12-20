@@ -154,7 +154,7 @@ fun MusicWrappedPage(bottomInset: Dp, onBack: () -> Unit) {
     // The songs under the slides: a player of the story's own; the music that played waits for it.
     val sound = remember { tv.roxy.tv.music.ExoStorySound(context, app.api.http) { app.api.baseUrl } }
     val playing = LocalNowPlaying.current.playing
-    val prefs = remember { context.getSharedPreferences("roxy-wrapped", android.content.Context.MODE_PRIVATE) }
+    val prefs = remember { context.applicationContext.getSharedPreferences("roxy-wrapped", android.content.Context.MODE_PRIVATE) }
     var muted by remember { mutableStateOf(prefs.getBoolean("muted", false)) }
     androidx.compose.runtime.DisposableEffect(Unit) {
         val was = playing

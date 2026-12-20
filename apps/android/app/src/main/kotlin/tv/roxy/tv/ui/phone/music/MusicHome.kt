@@ -183,7 +183,8 @@ fun MusicHomePage(bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit = {}, onOpe
     val context = LocalContext.current
     val profile = app.prefs.session.collectAsStateWithLifecycle().value.profileId.orEmpty()
     val closedKey = wrappedClosedKey(profile)
-    val wrappedPrefs = androidx.compose.runtime.remember { context.getSharedPreferences("roxy-wrapped", android.content.Context.MODE_PRIVATE) }
+    // (The app's context: an activity's looked at its folder on the main thread at every page, StrictMode's last disk read on Music Home.)
+    val wrappedPrefs = androidx.compose.runtime.remember { context.applicationContext.getSharedPreferences("roxy-wrapped", android.content.Context.MODE_PRIVATE) }
     var wrappedClosed by androidx.compose.runtime.remember(closedKey) { androidx.compose.runtime.mutableStateOf(wrappedPrefs.getStringSet(closedKey, emptySet()).orEmpty().mapNotNull { it.toIntOrNull() }.toSet()) }
     MusicHomeBody(
         state, bottomInset, onRetry = { vm.load() }, onPull = { vm.load(pulled = true); discover?.store?.rows?.read() }, onOpenAlbum = onOpenAlbum, onOpenArtist = onOpenArtist, onOpenPlaylist = onOpenPlaylist,
