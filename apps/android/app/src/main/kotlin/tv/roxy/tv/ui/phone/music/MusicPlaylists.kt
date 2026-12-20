@@ -271,16 +271,14 @@ internal fun MusicPlaylistBody(state: Read<PlaylistDetail>, bottomInset: Dp, onB
         val marked = rememberMarked(tracks, from)
         LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-playlist"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
             item(key = "head") { ListHead(d.playlist.name, holds(tracks), arts = tracks.mapNotNull { it.art }.distinct()) { Collage(d.playlist.art, d.playlist.name, it, shape = androidx.compose.foundation.shape.RoundedCornerShape(15.dp)) } }
-            item(key = "play") { PlayButtons(tracks, from) { PageMore(d.playlist.name, null, from, tracks) } }
-            // A playlist's own things to do are there with no song in it too.
-            if (menus != null) item(key = "own") {
-                Row(modifier = Modifier.fillMaxWidth().padding(start = PhonePad, end = PhonePad, bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    menus.playlistOwn(d.playlist, changed = onRetry, gone = onBack).forEach { e ->
-                        Text(
-                            e.label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (e.danger) look.accent else look.text,
-                            modifier = Modifier.clip(CircleShape).background(look.pill).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = e.onSelect).padding(horizontal = 16.dp, vertical = 9.dp).testTag("playlist-" + e.label.lowercase()),
-                        )
-                    }
+            // A playlist's own things to do (Rename, Delete) are at the end of its page's menu, not a row of their own (the owner,
+            // 2026-12-20: "rename and delete should be in the three dots"). A playlist with no song has no Play row: its menu
+            // stands alone where the row's would be, with those two in it.
+            val own = menus?.playlistOwn(d.playlist, changed = onRetry, gone = onBack).orEmpty()
+            item(key = "play") {
+                if (tracks.isNotEmpty()) PlayButtons(tracks, from) { PageMore(d.playlist.name, null, from, tracks, extra = own) }
+                else if (menus != null) Row(modifier = Modifier.fillMaxWidth().padding(start = PhonePad, end = 12.dp, bottom = 12.dp), horizontalArrangement = Arrangement.End) {
+                    MoreButton("More for " + d.playlist.name, size = 46.dp, tag = "page-more") { menus.sheet.show(SheetAsk(d.playlist.name, null, own)) }
                 }
             }
             songs(

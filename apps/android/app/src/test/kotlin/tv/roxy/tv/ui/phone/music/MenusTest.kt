@@ -305,12 +305,29 @@ class MenusTest {
         assertEquals("That change was not saved", said())
     }
 
-    @Test fun aPlaylistWithNoSongCanStillBeRenamedAndDeletedFromItsPage() {
+    @Test fun aPlaylistWithNoSongCanStillBeRenamedAndDeletedFromItsMenu() {
         val left = ArrayList<String>()
         playlistPage(emptyList(), left)
-        compose.onNodeWithTag("playlist-rename").performClick()
+        compose.onNodeWithTag("page-more").performClick()
+        assertEquals(listOf("Rename", "Delete"), sheet.ask!!.labels())
+        sheet.ask!!.choose("Rename")
         assertEquals("Late drives", names.ask?.initial)
-        compose.onNodeWithTag("playlist-delete").performClick()
+        names.close()
+        compose.onNodeWithTag("page-more").performClick()
+        sheet.ask!!.choose("Delete")
+        sheet.ask!!.choose("Delete it for good")
+        assertEquals(listOf("delete pl2") to listOf("left"), did.toList() to left.toList())
+    }
+
+    @Test fun aPlaylistsRenameAndDeleteAreAtTheEndOfItsMenuNotARowOfTheirOwn() {
+        val left = ArrayList<String>()
+        playlistPage(listOf(song("a").copy(entryId = 31), song("b").copy(entryId = 32)), left)
+        compose.onAllNodes(hasText("Rename")).assertCountEquals(0)
+        compose.onAllNodes(hasText("Delete")).assertCountEquals(0)
+        compose.onNodeWithTag("page-more").performClick()
+        assertEquals(listOf("Rename", "Delete"), sheet.ask!!.labels().takeLast(2))
+        assertEquals("the songs' own entries come first", "Play next", sheet.ask!!.labels().first())
+        sheet.ask!!.choose("Delete")
         sheet.ask!!.choose("Delete it for good")
         assertEquals(listOf("delete pl2") to listOf("left"), did.toList() to left.toList())
     }
