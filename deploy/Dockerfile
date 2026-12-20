@@ -45,6 +45,12 @@ ENV DEBIAN_FRONTEND=noninteractive
 # does the same for Arabic and Thai (Noto Sans Arabic UI, Noto Sans Thai UI: ?script=arab,
 # ?script=thai). No font is kept in the repository.
 #
+# fonts-liberation2 (OFL 1.1), fonts-crosextra-carlito (OFL 1.1), fonts-dejavu-core (free)
+# and fonts-wine (LGPL 2.1; its Tahoma) are the fonts made with the widths of Arial, Times
+# New Roman, Courier New, Calibri, Verdana and Tahoma: the web's subtitle renderer stands
+# them in for those when a file does not carry them, as the app does (GET
+# /v1/subtitles/stand-ins, server/internal/api/standinfont.go; about 12 MB).
+#
 # Debian's security fixes come out between two builds of the base image, so the packages
 # are brought up to date here (upgrade): the weekly scan found six fixed holes (PAM, zlib,
 # zstd) in an image built that day from the newest base. A build from Docker's cache
@@ -56,6 +62,7 @@ ARG APT_REFRESH=unset
 RUN echo "system packages as of: ${APT_REFRESH}" \
   && apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
       ca-certificates curl wget gosu tzdata fonts-droid-fallback fonts-noto-ui-core \
+      fonts-liberation2 fonts-crosextra-carlito fonts-dejavu-core fonts-wine \
   && case "${TARGETARCH:-amd64}" in \
        amd64) sum="${JELLYFIN_FFMPEG_SHA256_amd64}" ;; \
        arm64) sum="${JELLYFIN_FFMPEG_SHA256_arm64}" ;; \

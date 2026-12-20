@@ -318,6 +318,8 @@ GET    /v1/sources/{id}                        user
 GET    /v1/stream/{id}                         user
 HEAD   /v1/stream/{id}                         user
 GET    /v1/subtitles/fallback-font             user
+GET    /v1/subtitles/stand-in-font             user
+GET    /v1/subtitles/stand-ins                 user
 POST   /v1/system/database/check               admin
 GET    /v1/system/database                     admin
 GET    /v1/system/process                      admin

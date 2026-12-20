@@ -2,7 +2,6 @@ package api
 
 import (
 	"net/http"
-	"os"
 	"strings"
 )
 
@@ -64,33 +63,34 @@ func (s *Server) subtitleFallbackFont(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, c := range fonts {
-		f, err := os.Open(c.path)
-		if err != nil {
-			continue
+		if serveFont(w, r, []string{c.path}, c.family) {
+			return
 		}
-		fi, err := f.Stat()
-		// Checked of the file that was opened: a regular file, of a font's size, that
-		// begins as a font.
-		if err != nil || !fi.Mode().IsRegular() || fi.Size() > maxFallbackFont || !fontStart(f) {
-			f.Close()
-			continue
-		}
-		defer f.Close()
-		kind := "font/ttf"
-		switch {
-		case strings.HasSuffix(c.path, ".ttc"):
-			kind = "font/collection"
-		case strings.HasSuffix(c.path, ".otf"):
-			kind = "font/otf"
-		}
-		h := w.Header()
-		h.Set("Content-Type", kind)
-		h.Set("X-Roxy-Font-Family", c.family)
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
-		h.Set("Cache-Control", "private, max-age=86400")
-		http.ServeContent(w, r, "", fi.ModTime(), f)
-		return
 	}
 	writeError(w, 404, "this server has no fallback font for "+script)
+}
+
+// serveFont sends the first of paths that is a font (see openFont), its family name in
+// X-Roxy-Font-Family; false, with nothing sent, when none is.
+func serveFont(w http.ResponseWriter, r *http.Request, paths []string, family string) bool {
+	f, fi := openFont(paths)
+	if f == nil {
+		return false
+	}
+	defer f.Close()
+	kind := "font/ttf"
+	switch {
+	case strings.HasSuffix(f.Name(), ".ttc"):
+		kind = "font/collection"
+	case strings.HasSuffix(f.Name(), ".otf"):
+		kind = "font/otf"
+	}
+	h := w.Header()
+	h.Set("Content-Type", kind)
+	h.Set("X-Roxy-Font-Family", family)
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	h.Set("Cache-Control", "private, max-age=86400")
+	http.ServeContent(w, r, "", fi.ModTime(), f)
+	return true
 }
