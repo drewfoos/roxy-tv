@@ -86,6 +86,7 @@ type nfoDoc struct {
 	TMDBID    string `xml:"tmdbid"`
 	TVDBID    string `xml:"tvdbid"`
 	IMDBID    string `xml:"imdbid"`
+	IMDBIDAlt string `xml:"imdb_id"` // Jellyfin's series writer's name for it (its reader takes both)
 	AniListID string `xml:"anilistid"`
 	ID        string `xml:"id"`
 	// <episodeguide>: where a show's episodes are listed, naming the show. Kodi up to 16
@@ -423,6 +424,7 @@ func (d *nfoDoc) ids(t model.ItemType) map[string]string {
 	for k, v := range map[string]string{"tmdb": d.TMDBID, "tvdb": d.TVDBID, "imdb": d.IMDBID, "anilist": d.AniListID} {
 		put(k, v)
 	}
+	put("imdb", d.IMDBIDAlt)
 	put("imdb", d.ID)
 	if t == model.TypeSeries {
 		// A show's episode guide names it as surely as its ids do: an .nfo that named

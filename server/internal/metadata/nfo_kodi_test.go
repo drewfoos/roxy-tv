@@ -31,6 +31,11 @@ func TestOlderNFOFormsNameTheirShow(t *testing.T) {
 			map[string]string{"tvdb": "5"}},
 		"an id of no provider's shape": {`<tvshow><episodeguide>{"tvdb": "0", "imdb": "81189"}</episodeguide></tvshow>`,
 			map[string]string{}},
+		// Jellyfin's series writer (BaseNfoSaver): the IMDb id as <imdb_id>, which was lost
+		// (interop audit 2026-12-20, META-4).
+		"Jellyfin's series writer": {`<tvshow><title>Jelly Show</title><imdb_id>tt0444444</imdb_id><tmdbid>4444</tmdbid><id>444444</id>
+			<episodeguide><url cache="444444.xml">http://www.thetvdb.com/api/1D62F2F90030C444/series/444444/all/en.zip</url></episodeguide></tvshow>`,
+			map[string]string{"tvdb": "444444", "tmdb": "4444", "imdb": "tt0444444"}},
 	} {
 		docs, err := decodeNFO([]byte(c.body))
 		if err != nil {

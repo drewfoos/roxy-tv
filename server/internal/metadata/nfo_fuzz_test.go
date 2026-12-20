@@ -17,6 +17,7 @@ func FuzzDecodeNFO(f *testing.F) {
 	f.Add([]byte("\xff\xfe<\x00m\x00o\x00v\x00i\x00e\x00>\x00"))
 	f.Add([]byte(`<tvshow><id>81189</id><episodeguide>{"tvdb": 81189, "tmdb": "1396"}</episodeguide><premiered>12/25/2019</premiered><rating max="5">4</rating></tvshow>`))
 	f.Add([]byte("https://www.themoviedb.org/movie/278\n<b>x</b><movie><episodeguide><url>http://thetvdb.com/api/k/series/81189/all/en.zip</url></episodeguide></movie>"))
+	f.Add([]byte(`<tvshow><imdb_id>tt0444444</imdb_id><tmdbid>4444</tmdbid></tvshow>`))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		docs, err := decodeNFO(b)
 		if err != nil {
