@@ -26,6 +26,14 @@ import tv.roxy.tv.player.PlayerActivity
  * Also the colour mode (Kodi #15889, #24710: a display, or a television behind an AV
  * receiver, that changes the HDR or wide-gamut capability it reports closed Kodi's player
  * activity), and a touchscreen coming or going.
+ *
+ * And the system's font size, its language (and with it the direction words run in) and
+ * the bold text switch (six-area audit L9: `settings put system font_scale 1.15` under a
+ * playing episode destroyed mpv and brought the video back paused, up to 10 s earlier).
+ * Compose reads the font size from the configuration as it changes (the view's density
+ * carries it), the words of the pages are the app's own, and Compose has no use for the
+ * bold switch: a rebuild gave nothing but the stop. The device check: Settings, Font size
+ * one step up and back while a video plays: it plays on.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -44,6 +52,10 @@ class ConfigChangesTest {
         "screenLayout" to ActivityInfo.CONFIG_SCREEN_LAYOUT,
         "colorMode" to ActivityInfo.CONFIG_COLOR_MODE,
         "touchscreen" to ActivityInfo.CONFIG_TOUCHSCREEN,
+        "fontScale" to ActivityInfo.CONFIG_FONT_SCALE,
+        "locale" to ActivityInfo.CONFIG_LOCALE,
+        "layoutDirection" to ActivityInfo.CONFIG_LAYOUT_DIRECTION,
+        "fontWeightAdjustment" to ActivityInfo.CONFIG_FONT_WEIGHT_ADJUSTMENT,
     )
 
     private fun missing(activity: Class<*>): List<String> {
