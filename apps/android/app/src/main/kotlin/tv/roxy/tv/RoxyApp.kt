@@ -152,6 +152,10 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         // costly on a TV for the player's logging. Other builds log info and above under one tag.
         if (BuildConfig.DEBUG) Timber.plant(Timber.DebugTree()) else Timber.plant(InfoTree)
         tv.roxy.tv.diagnostics.CrashReports.install(this)
+        // The first read of a SharedPreferences file waits for the file to be loaded: on the
+        // main thread that was 665 ms for Music Home's on the emulator (six-area audit L10).
+        // Asked for here, off the main thread, each loads while the app starts.
+        scope.launch(Dispatchers.IO) { for (name in PREFS_READ_AHEAD) getSharedPreferences(name, MODE_PRIVATE) }
         // Not in a unit test. Nothing reads them there (libmpv cannot load in a JVM test), and
         // every test gets an app of its own whose folder is kept until the whole run ends:
         // on a machine that has the fonts that was 39 MB a test, 12 GB a run, and the run
@@ -220,6 +224,12 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
 
     companion object {
         fun get(context: Context): RoxyApp = context.applicationContext as RoxyApp
+
+        /**
+         * The SharedPreferences files read on the main thread (a page, the player's start), by
+         * name: loaded ahead at the start. A new one goes here too (PrefsReadAheadTest).
+         */
+        internal val PREFS_READ_AHEAD = listOf("roxy-wrapped", "player-offsets", "audio")
 
         /** Run by Robolectric on a computer, not on a device (it names itself in the build's fingerprint). */
         fun underUnitTest(): Boolean = android.os.Build.FINGERPRINT == "robolectric"

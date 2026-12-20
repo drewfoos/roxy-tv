@@ -23,7 +23,8 @@ suspend fun RoxyApp.markWatched(itemId: String, on: Boolean): Result<Unit> =
             // when the server is back, like the progress of an episode played offline.
             // ("Unwatched" has no such report to queue, and nothing is known of other titles.)
             if (!markWatchedOffline(e, on, downloaded = downloads.entry(itemId)?.isDone == true)) throw e
-            if (!downloads.recordProgress(itemId, 0, reportedToServer = false, played = true, durableNow = true)) throw e
+            // Written to disk before this returns (a kill right after keeps it), and not on the main thread (six-area audit L10).
+            if (!kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { downloads.recordProgress(itemId, 0, reportedToServer = false, played = true, durableNow = true) }) throw e
         }
         .onSuccess { items.userDataChanged() }
         .onFailure { Timber.w(it, "mark watched failed") }

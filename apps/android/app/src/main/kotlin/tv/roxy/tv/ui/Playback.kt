@@ -50,7 +50,9 @@ data class PlayRequest(
 suspend fun playRequest(context: Context, item: Item, fromStart: Boolean = false, startMs: Long? = null): Result<PlayRequest> {
     val askedAt = android.os.SystemClock.elapsedRealtime()
     val app = RoxyApp.get(context)
-    val local = app.downloads.localFile(item.id)
+    // The index says it is downloaded; the file is looked at here, off the main thread (it may
+    // have gone behind the app's back: the server's copy plays then).
+    val local = app.downloads.localFile(item.id)?.takeIf { f -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { f.isFile } }
     val entry = if (local != null) app.downloads.entry(item.id) else null
     val explicit = fromStart || startMs != null
     // The server's current copy, when it is needed and reachable. A download never waits long

@@ -256,6 +256,7 @@ class Downloads(
         @OptIn(FlowPreview::class)
         scope.launch(Dispatchers.IO) { settled.debounce(INDEX_WRITE_DELAY_MS).collect { save(_index.value.copy(pendingProgress = emptyList())) } }
         writeQueue() // an older install's queue (read from downloads.json) moves to its file
+        scope.launch(Dispatchers.IO) { forgetMissingImages() }
         watchNetwork()
         if (_index.value.entries.values.any { it.state == DownloadState.Queued }) kick()
     }
@@ -273,21 +274,48 @@ class Downloads(
 
     private fun partFile(e: DownloadEntry): File = File(dir(e.itemId), "video.${e.container}.part")
 
-    /** The finished local file for an item, or null when it is not downloaded (or the file went missing). */
+    /**
+     * The finished local file for an item, or null when it is not downloaded. Decided by the
+     * index, which is in memory (the start drops an entry whose file went missing, see
+     * [load]): this is asked on the main thread at each play and for each next episode, and
+     * looking at the disk there was a read each time (six-area audit L10). A player that
+     * opens it looks at the file itself (playRequest, off the main thread).
+     */
     fun localFile(itemId: String): File? {
         val e = entry(itemId)?.takeIf { it.isDone } ?: return null
-        return videoFile(e).takeIf { it.exists() }
+        return videoFile(e)
     }
 
     /**
      * An image for an item: the saved copy when there is one, else the server URL. Local
-     * files are `file://` URIs so Coil reads them without the network.
+     * files are `file://` URIs so Coil reads them without the network. Which pictures were
+     * saved is in the index ([DownloadEntry.images], [TitleSnapshot.images]): asked for by
+     * every card as it is drawn, this used to look at the disk each time, for items that
+     * were never downloaded too (12 reads a card, six-area audit L10). A picture gone from
+     * the disk behind the app's back is taken out of the index after the start
+     * ([forgetMissingImages]).
      */
     fun image(api: RoxyApi, item: Item, type: String, widthPx: Int): String? {
-        val f = imageFile(item.id, type)
-        if (f.exists() && f.length() > 0) return "file://${f.path}"
-        val snap = _index.value.titles[item.id]?.item ?: _index.value.entries[item.id]?.item
+        val idx = _index.value
+        if (type in idx.titles[item.id]?.images.orEmpty() || type in idx.entries[item.id]?.images.orEmpty()) return "file://${imageFile(item.id, type).path}"
+        val snap = idx.titles[item.id]?.item ?: idx.entries[item.id]?.item
         return api.imageUrl(snap ?: item, type, widthPx)
+    }
+
+    /** Pictures the index says were saved but whose files are gone (or empty) are forgotten, so their cards ask the server. Off the main thread. */
+    internal fun forgetMissingImages() {
+        fun there(id: String, type: String) = imageFile(id, type).let { it.isFile && it.length() > 0 }
+        val idx = _index.value
+        val goneOfTitles = idx.titles.mapValues { (id, t) -> t.images.filterNot { there(id, it) } }.filterValues { it.isNotEmpty() }
+        val goneOfEntries = idx.entries.mapValues { (id, e) -> e.images.filterNot { there(id, it) } }.filterValues { it.isNotEmpty() }
+        if (goneOfTitles.isEmpty() && goneOfEntries.isEmpty()) return
+        Timber.w("downloads: %d saved picture(s) missing; the server's are used", goneOfTitles.values.sumOf { it.size } + goneOfEntries.values.sumOf { it.size })
+        _index.update { cur ->
+            cur.copy(
+                titles = cur.titles.mapValues { (id, t) -> goneOfTitles[id]?.let { g -> t.copy(images = t.images - g.toSet()) } ?: t },
+                entries = cur.entries.mapValues { (id, e) -> goneOfEntries[id]?.let { g -> e.copy(images = e.images - g.toSet()) } ?: e },
+            )
+        }
     }
 
     fun imageFile(itemId: String, type: String): File = File(dir(itemId), "${safeSegment(type)}.img")
