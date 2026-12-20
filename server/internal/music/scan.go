@@ -1845,7 +1845,7 @@ func (s *Service) folderPictures(folder model.MusicFolder, tracks []store.MusicF
 	leaders := map[string]map[string]bool{}   // top folder -> the artists leading its songs
 	topAlbums := map[string]map[string]bool{} // top folder -> the albums of every song under it ("" for none)
 	ownerDirs := map[string]map[string]bool{} // artist -> the folders of the songs that are theirs (see owner)
-	holders := map[string]string{}            // folder -> whose every song at or below it is (mixed: several)
+	dirHolder := map[string]string{}          // folder -> whose every song directly in it is (mixed: several)
 	for _, t := range tracks {
 		if t.Missing || !within(t.Path, folder.Root) {
 			continue
@@ -1872,12 +1872,10 @@ func (s *Service) folderPictures(folder model.MusicFolder, tracks []store.MusicF
 			ownerDirs[owner] = map[string]bool{}
 		}
 		ownerDirs[owner][dir] = true
-		for at := dir; at != root && within(at, root); at = filepath.Dir(at) {
-			if was, ok := holders[at]; !ok {
-				holders[at] = owner
-			} else if was != owner {
-				holders[at] = mixed
-			}
+		if was, ok := dirHolder[dir]; !ok {
+			dirHolder[dir] = owner
+		} else if was != owner {
+			dirHolder[dir] = mixed
 		}
 		if top := topDir(folder.Root, t.Path); top != "" {
 			if leaders[top] == nil {
@@ -1886,6 +1884,22 @@ func (s *Service) folderPictures(folder model.MusicFolder, tracks []store.MusicF
 			}
 			leaders[top][t.ArtistID] = true
 			topAlbums[top][t.AlbumID] = true
+		}
+	}
+	// Whose every song at or below each folder is (mixed: several), from the folders the
+	// songs are in up to the music folder.
+	holders := map[string]string{}
+	for dir, owner := range dirHolder {
+		for at := dir; at != root && len(at) > len(root); at = filepath.Dir(at) {
+			was, ok := holders[at]
+			if ok && (was == owner || was == mixed) {
+				break // (what is above it says so already)
+			}
+			if !ok {
+				holders[at] = owner
+			} else if was != owner {
+				holders[at] = mixed
+			}
 		}
 	}
 	albumArt, artistArt := map[string]string{}, map[string]string{}
