@@ -111,8 +111,14 @@ func FuzzOwnTags(f *testing.F) {
 	f.Add(append(mp4BoxOf("ftyp", []byte("M4A ")), mp4BoxOf("moov", mp4BoxOf("udta", mp4Meta(mp4Ilst(map[string][]string{"aART": {"A"}}, map[string][]string{"ARTISTS": {"A", "B"}}))))...))
 	f.Add(id3Tag(4, id3Frame(4, "SYLT", []byte("\x03eng\x02\x01\x00First line\x00\x00\x00\x01\xf4\nSec\x00\x00\x00\x05\xdcond\x00\x00\x00\x09\xc4"))))
 	f.Add(id3Tag(3, id3Frame(3, "SYLT", append([]byte{1, 'e', 'n', 'g', 1, 1, 0, 0}, append(id3UTF16("One")[1:], 0, 0, 0, 0, 0, 125)...))))
+	f.Add(append(id3Tag(4, id3Frame(4, "RVA2", rva2("track", -3.5, 0.3))), apeTag([2]string{"REPLAYGAIN_ALBUM_GAIN", "-4.25 dB"})...))
 	f.Fuzz(func(t *testing.T, file []byte) {
 		got := ownTagsOf(bytes.NewReader(file), int64(len(file)))
+		for k, v := range got.fill {
+			if !utf8.ValidString(k) || !utf8.ValidString(v) || len(v) > maxTagLen {
+				t.Fatalf("a value to fill in that is no text: %q %q", k, v)
+			}
+		}
 		for k, vals := range got.values {
 			if !utf8.ValidString(k) || len(vals) > maxOwnValues {
 				t.Fatalf("name %q with %d values", k, len(vals))

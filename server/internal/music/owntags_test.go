@@ -3,6 +3,7 @@ package music
 import (
 	"bytes"
 	"encoding/binary"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -249,5 +250,61 @@ func TestOwnTagsRefuseWhatDoesNotFit(t *testing.T) {
 		if len(got.values) != 0 {
 			t.Errorf("%s: read %q", name, got.values)
 		}
+	}
+}
+
+// rva2 is an ID3 RVA2 frame's body: its identification, then the master channel's gain
+// (1/512 dB) and a 16-bit peak.
+func rva2(id string, gain, peak float64) []byte {
+	b := append([]byte(id), 0, 1)
+	b = binary.BigEndian.AppendUint16(b, uint16(int16(math.Round(gain*512))))
+	return binary.BigEndian.AppendUint16(append(b, 16), uint16(math.Round(peak*32768)))
+}
+
+// An MP3's ReplayGain where other players put it: mp3gain's APEv2 tag at the end of a
+// file with an ID3 tag at its head (Jellyfin and Kodi read it), and ID3's own RVA2 frame.
+// Each goes with its peak, and a TXXX gain (Picard's, foobar2000's) stands before them
+// (interop audit MUS-10).
+func TestAnMP3sAPEv2GainIsRead(t *testing.T) {
+	probe := `{"format": {"format_name": "mp3", "duration": "4", "tags": {"title": "Song"}}, "streams": [{"index": 0, "codec_name": "mp3", "codec_type": "audio", "sample_rate": "44100"}]}`
+	read := func(file []byte) *FileInfo {
+		t.Helper()
+		info, err := parseProbeOwn([]byte(probe), "/m/s.mp3", ownTagsOf(bytes.NewReader(file), int64(len(file))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info
+	}
+	is := func(v *float64, want float64) bool { return v != nil && math.Abs(*v-want) < 0.001 }
+	audio := bytes.Repeat([]byte{0xFF, 0xFB, 0x90, 0x00}, 100)
+	ape := apeTag([2]string{"REPLAYGAIN_TRACK_GAIN", "-4.25 dB"}, [2]string{"REPLAYGAIN_TRACK_PEAK", "0.912"},
+		[2]string{"REPLAYGAIN_ALBUM_GAIN", "-3.10 dB"}, [2]string{"REPLAYGAIN_ALBUM_PEAK", "0.990"}, [2]string{"MP3GAIN_MINMAX", "120,190"})
+	v1 := append([]byte("TAG"), make([]byte, 125)...)
+	head := id3Tag(4, id3Frame(4, "TIT2", id3Text("Song")))
+	for name, file := range map[string][]byte{
+		"APEv2":           bytes.Join([][]byte{head, audio, ape}, nil),
+		"APEv2 and ID3v1": bytes.Join([][]byte{head, audio, ape, v1}, nil),
+	} {
+		info := read(file)
+		if !is(info.GainTrack, -4.25) || !is(info.PeakTrack, 0.912) || !is(info.GainAlbum, -3.10) || !is(info.PeakAlbum, 0.990) {
+			t.Errorf("%s: gains %v %v, peaks %v %v", name, info.GainTrack, info.GainAlbum, info.PeakTrack, info.PeakAlbum)
+		}
+	}
+	// RVA2, track and album.
+	info := read(append(id3Tag(4, id3Frame(4, "RVA2", rva2("track", -3.5, 0.3)), id3Frame(4, "RVA2", rva2("album", -2, 0.75))), audio...))
+	if !is(info.GainTrack, -3.5) || !is(info.PeakTrack, 0.3) || !is(info.GainAlbum, -2) || !is(info.PeakAlbum, 0.75) {
+		t.Errorf("RVA2: gains %v %v, peaks %v %v", info.GainTrack, info.GainAlbum, info.PeakTrack, info.PeakAlbum)
+	}
+	// A TXXX gain stands before both; another channel than the master is passed by.
+	txxx := id3Tag(4, id3Frame(4, "TXXX", id3Text("REPLAYGAIN_TRACK_GAIN", "-1.00 dB")), id3Frame(4, "TXXX", id3Text("REPLAYGAIN_TRACK_PEAK", "0.5")),
+		id3Frame(4, "RVA2", rva2("track", -3.5, 0.3)))
+	info = read(bytes.Join([][]byte{txxx, audio, ape}, nil))
+	if !is(info.GainTrack, -1) || !is(info.PeakTrack, 0.5) {
+		t.Errorf("TXXX first: %v %v", info.GainTrack, info.PeakTrack)
+	}
+	side := rva2("track", -3.5, 0.3)
+	side[len("track")+1] = 2 // the front right channel
+	if info := read(append(id3Tag(4, id3Frame(4, "RVA2", side)), audio...)); info.GainTrack != nil {
+		t.Errorf("a channel's own gain was taken for the song's: %v", *info.GainTrack)
 	}
 }

@@ -529,7 +529,7 @@ func (s *Service) resortOnce(ctx context.Context) {
 // ("": before it was named. 2: the file's own lists (owntags.go), R128 gains only from
 // Opus, compact dates and ID3's original date, a slash after the album artist, the
 // release group and the change time kept. 3: what other servers' libraries hold: ID3
-// synchronised lyrics (SYLT).)
+// synchronised lyrics (SYLT), an MP3's ReplayGain in APEv2 and in RVA2.)
 const tagRule = "3"
 
 // tagRuleSetting is where the reading the library was last read by whole is kept.

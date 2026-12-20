@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf16"
@@ -36,6 +37,10 @@ type ownTags struct {
 	values map[string][]string
 	// synced is an ID3 tag's synchronised lyrics (SYLT), which ffprobe does not read.
 	synced *syncedLyrics
+	// fill are values that stand only where neither ffprobe nor the tag's own values say
+	// anything: an MP3's ReplayGain in an ID3 RVA2 frame, or in the APEv2 tag mp3gain
+	// puts at its end.
+	fill map[string]string
 }
 
 const (
@@ -69,12 +74,30 @@ func ownTagsOf(r io.ReaderAt, size int64) ownTags {
 	switch {
 	case n >= 10 && string(head[:3]) == "ID3":
 		if t := readID3v2(r, size); t.kind != "" {
+			// mp3gain and its kind write their ReplayGain into an APEv2 tag at the end of
+			// an MP3 that has an ID3 tag at its head (Jellyfin and Kodi read it).
+			for key, vals := range readAPEv2(r, size).values {
+				if strings.HasPrefix(key, "replaygain_") && len(vals) > 0 && len(t.values[key]) == 0 {
+					t.fillIn(key, vals[0])
+				}
+			}
 			return t
 		}
 	case n >= 8 && string(head[4:8]) == "ftyp":
 		return readMP4Tags(r, size)
 	}
 	return readAPEv2(r, size)
+}
+
+// fillIn notes a value that stands only where nothing else says one (see fill); the
+// first said stands.
+func (t *ownTags) fillIn(key, value string) {
+	if t.fill == nil {
+		t.fill = map[string]string{}
+	}
+	if _, had := t.fill[key]; !had && value != "" {
+		t.fill[key] = clipTag(key, value)
+	}
 }
 
 func (t *ownTags) add(key string, vals ...string) {
@@ -119,6 +142,11 @@ func (t ownTags) mergeInto(tags map[string]string, fillOnly bool) map[string][]s
 		tags[key] = strings.Join(vals, ";")
 		if key == "artists" || key == "artist" {
 			lists[key] = vals
+		}
+	}
+	for key, v := range t.fill {
+		if tags[key] == "" {
+			tags[key] = v
 		}
 	}
 	return lists
@@ -196,7 +224,7 @@ func readID3v2(r io.ReaderAt, size int64) ownTags {
 			break
 		}
 		off = data + n
-		want := id == "TXXX" || id == "UFID" || id3Names[id] != "" || (id == "SYLT" && t.synced == nil)
+		want := id == "TXXX" || id == "UFID" || id3Names[id] != "" || (id == "SYLT" && t.synced == nil) || id == "RVA2"
 		if !want || n == 0 || n > maxOwnFrame {
 			continue
 		}
@@ -223,6 +251,8 @@ func readID3v2(r io.ReaderAt, size int64) ownTags {
 			}
 		case "SYLT":
 			t.synced = readSYLT(b)
+		case "RVA2":
+			readRVA2(b, &t)
 		default:
 			vals := id3Strings(b[0], b[1:])
 			if id == "TCON" {
@@ -350,6 +380,49 @@ func id3Strings(enc byte, b []byte) []string {
 		out = out[:len(out)-1]
 	}
 	return out
+}
+
+// readRVA2 reads an ID3 RVA2 frame (relative volume adjustment) as ReplayGain, as
+// ReplayGain writers use it: its identification "track" (or none) or "album", and on the
+// master channel (1) the gain in 1/512 dB and the peak in as many bits as it says. Other
+// channels and frames are passed by.
+func readRVA2(b []byte, t *ownTags) {
+	id, rest, found := bytes.Cut(b, []byte{0})
+	if !found {
+		return
+	}
+	var which string
+	switch strings.ToLower(strings.TrimSpace(latin1(id))) {
+	case "track", "":
+		which = "track"
+	case "album":
+		which = "album"
+	default:
+		return
+	}
+	for len(rest) >= 4 {
+		channel, adjust, bits := rest[0], int16(binary.BigEndian.Uint16(rest[1:3])), int(rest[3])
+		size := (bits + 7) / 8
+		if len(rest) < 4+size {
+			return
+		}
+		peakBytes := rest[4 : 4+size]
+		rest = rest[4+size:]
+		if channel != 1 {
+			continue
+		}
+		t.fillIn("replaygain_"+which+"_gain", strconv.FormatFloat(float64(adjust)/512, 'f', 2, 64)+" dB")
+		// The peak's bits, from the top: as many as said, read as a fraction of full scale.
+		if bits > 0 && size <= 4 {
+			var v uint64
+			for _, c := range peakBytes {
+				v = v<<8 | uint64(c)
+			}
+			v <<= uint(((8 - bits&7) & 7) + (4-size)*8)
+			t.fillIn("replaygain_"+which+"_peak", strconv.FormatFloat(float64(v)/float64(1<<31-1), 'f', 6, 64))
+		}
+		return
+	}
 }
 
 // syncedLyrics is a SYLT frame's lines, each at its time: in milliseconds, or in MPEG
