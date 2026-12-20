@@ -34,6 +34,17 @@ var extraFolders = map[string]string{
 	"special features":  "featurette",
 	"backdrops":         "theme", // Jellyfin's theme videos
 	"theme-videos":      "theme",
+	// A BD batch's creditless openings and endings, its menus, its promotional videos and
+	// commercials (they were episodes of season 1 among the real ones).
+	"nc":    "extra",
+	"ncop":  "extra",
+	"nced":  "extra",
+	"menus": "extra",
+	"menu":  "extra",
+	"pv":    "trailer",
+	"pvs":   "trailer",
+	"cm":    "trailer",
+	"cms":   "trailer",
 }
 
 // reBonusFolder is a folder of a disc's bonus material as rips name it ("Bonus Features",
@@ -78,6 +89,32 @@ func extraSuffix(stem string) (start int, kind, num string, ok bool) {
 	return 0, "", "", false
 }
 
+// A creditless opening or ending, a menu, a promotional video or a commercial loose in a
+// show's folder, after the show's name: "[Grp] Show - NCOP [1080p]", "- NCED 2", "- Menu01",
+// "- OP1", "- PV2" (OP, ED, PV and CM in capitals only). Each was a film of its own in a
+// folder named with the show's year.
+var (
+	reLooseExtra     = regexp.MustCompile(`(?i)(?:^|\s-\s|_-_)(?:nc[\s._-]?(?:op|ed)|creditless[\s._-](?:op|ed|opening|ending)|menu)[\s._]?\d{0,2}(?:v\d)?$`)
+	reLooseExtraTags = regexp.MustCompile(`(?:^|\s-\s|_-_)(?:(OP|ED)|PV|CM)[\s._]?\d{0,2}(?:v\d)?$`)
+)
+
+// looseExtra is the kind of extra a file's name (stem) says it is by such a word, ok false
+// when it says none, or when the word is an episode's title after its number ("Show -
+// S01E13 - Menu").
+func looseExtra(stem string) (kind string, ok bool) {
+	s := stripBrackets(stem)
+	if m := reLooseExtra.FindStringIndex(s); m != nil && !numberedEpisode(s[:m[0]]) {
+		return "extra", true
+	}
+	if m := reLooseExtraTags.FindStringSubmatchIndex(s); m != nil && !numberedEpisode(s[:m[0]]) {
+		if m[2] >= 0 {
+			return "extra", true
+		}
+		return "trailer", true
+	}
+	return "", false
+}
+
 // numberedEpisode says whether a name carries an episode's number or date: " - Trailer"
 // after one is the episode's title ("Show - S00E01 - Trailer" is a special a show's guide
 // calls so), never an extra's mark.
@@ -111,6 +148,9 @@ func ExtraOf(rel string) (kind, ownerDir, base string, ok bool) {
 			k = alt
 		}
 		return k, strings.Join(parts[:len(parts)-1], "/"), strings.TrimSpace(stem[:start]), true
+	}
+	if k, found := looseExtra(stem); found && len(parts) > 1 {
+		return k, strings.Join(parts[:len(parts)-1], "/"), "", true
 	}
 	return "", "", "", false
 }

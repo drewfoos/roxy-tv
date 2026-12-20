@@ -11,7 +11,8 @@ import (
 func FuzzParseNames(f *testing.F) {
 	for _, s := range []string{"Show - S01E01-E03 - Title [Group].mkv", "Show 2x05x06.mkv", "[Group] Show - 012 [1080p].mkv", "Show (2019)", "Season 02", "Film (2020) {tmdb-123}.mkv",
 		"Show - S01E01a - Help Wanted.mkv", "Show.1x03b.mkv", "foo.S02E01S02E03.mkv", "Show.S01E05-2019.mkv", "The.Daily.Show.04.05.2024.Guest.mkv", "foo.Part.XIV.mkv",
-		"[Grp] Show B (BD 1080p)", "Show (US) (Dual-Audio) (BD Remux)"} {
+		"[Grp] Show B (BD 1080p)", "Show (US) (Dual-Audio) (BD Remux)", "[Grp] Show - 01-02 [1080p].mkv", "[Grp] Show - 01 - 02 (BD).mkv",
+		"[Grp] Show - OVA2 [1080p].mkv", "[Grp] Show - 12.5 [1080p].mkv", "[Grp] Show - NCED 2 [1080p].mkv"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, name string) {
@@ -24,8 +25,12 @@ func FuzzParseNames(f *testing.F) {
 				t.Fatalf("%q: an episode number %d", name, *n)
 			}
 		}
-		if p.EpisodeEnd != nil && (p.Episode == nil || *p.EpisodeEnd <= *p.Episode || *p.EpisodeEnd-*p.Episode > MaxEpisodeRange) {
-			t.Fatalf("%q: a range to %d from %v", name, *p.EpisodeEnd, p.Episode)
+		first := p.Episode // a range runs from the episode, or from an absolute number
+		if first == nil {
+			first = p.Absolute
+		}
+		if p.EpisodeEnd != nil && (first == nil || *p.EpisodeEnd <= *first || *p.EpisodeEnd-*first > MaxEpisodeRange) {
+			t.Fatalf("%q: a range to %d from %v", name, *p.EpisodeEnd, first)
 		}
 		if p.SubEpisode != "" && (len(p.SubEpisode) != 1 || p.SubEpisode[0] < 'a' || p.SubEpisode[0] > 'i' || p.Episode == nil) {
 			t.Fatalf("%q: a part %q of episode %v", name, p.SubEpisode, p.Episode)
@@ -42,5 +47,7 @@ func FuzzParseNames(f *testing.F) {
 		ParseSeriesDir(name)
 		ParseSeasonDir(name)
 		ParseWeakEpisode(name)
+		looseSpecial(name)
+		looseExtra(name)
 	})
 }

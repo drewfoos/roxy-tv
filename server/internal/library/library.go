@@ -1234,6 +1234,22 @@ func (l *Library) parseEpisodePath(ctx context.Context, lib model.Library, path 
 			hinted = true
 		}
 	}
+	// A special by its name alone ("[Grp] Show - OVA", "- SP01", "- 12.5"), loose in its
+	// show's folder or among its specials: season 0, as Plex and Jellyfin keep them. In a
+	// folder named with the show's year such a file was a film; without one, an unnumbered
+	// episode of season 1. A season's folder has the last word ("Season 01/Show - OVA").
+	if lib.Kind != model.KindMovies && parsed.Episode == nil && parsed.Absolute == nil && parsed.Season == nil && parsed.AirDate == "" && len(parts) > 1 {
+		if n, inSeason := folderSeason(parts, SeriesFolderIndex(parts)); !inSeason || n == 0 {
+			if sp, ok := looseSpecial(strings.TrimSuffix(fileName, filepath.Ext(fileName))); ok {
+				zero := 0
+				parsed.Season = &zero
+				if sp > 0 {
+					parsed.Episode = &sp
+				}
+				return parsed, hinted
+			}
+		}
+	}
 	// Still no number: the looser shapes (a bracketed number, "ep01", a name starting with
 	// its number), then the number in the episode's own folder name ("Show - 05/video.mkv").
 	// After the hint, so they never override the arr app's numbers. A file that looks like
@@ -1439,7 +1455,7 @@ func (l *Library) resolveParsed(ctx context.Context, lib model.Library, path str
 	// The last episode the file holds, as far as one file can (MaxEpisodeRange: an arr
 	// app's numbers, or an item's kept from before the names' ranges were bounded).
 	var epEnd *int
-	if parsed.Episode != nil && parsed.EpisodeEnd != nil && *parsed.EpisodeEnd > *parsed.Episode && *parsed.EpisodeEnd-*parsed.Episode <= MaxEpisodeRange {
+	if first := epNum; first != nil && parsed.EpisodeEnd != nil && *parsed.EpisodeEnd > *first && *parsed.EpisodeEnd-*first <= MaxEpisodeRange {
 		epEnd = parsed.EpisodeEnd
 	}
 	ep := &model.Item{
@@ -1873,7 +1889,8 @@ func episodeTitle(fileName string, p ParsedName) string {
 		if i := strings.LastIndex(last, "-"); i > 0 && p.ReleaseGroup != "" && strings.HasSuffix(last, "-"+p.ReleaseGroup) {
 			last = strings.TrimSpace(last[:i])
 		}
-		if last != "" && !reSxxExx.MatchString(last) && !reNumberOnly.MatchString(last) {
+		absRange := p.Episode == nil && p.EpisodeEnd != nil && reRangeOnly.MatchString(last) // "Show - 01-02"
+		if last != "" && !reSxxExx.MatchString(last) && !reNumberOnly.MatchString(last) && !absRange {
 			return last
 		}
 	}

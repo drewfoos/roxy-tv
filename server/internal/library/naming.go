@@ -51,9 +51,14 @@ var (
 	// "Show - 12 [1080p]", and "Show - 12 END [1080p]" / "- 24 Final": the word fansub
 	// groups put after a show's last episode (any other word after the number is a title,
 	// left to the arr app's numbers).
-	reAbsBracket = regexp.MustCompile(`\s-\s(\d{1,4})(?:v\d)?(?:\s+` + lastEpisodeWord + `)?\s*(?:\[|\(|$)`)
+	// "Show - 01-02 [1080p]": a range, as Plex reads it (group 2, its last episode).
+	reAbsBracket = regexp.MustCompile(`\s-\s(\d{1,4})(?:v\d)?(?:-(\d{1,4})(?:v\d)?)?(?:\s+` + lastEpisodeWord + `)?\s*(?:\[|\(|$)`)
+	// "Show - 01 - 02 [1080p]": what follows " - 01 - " when the range's last episode does.
+	reAbsDashEnd = regexp.MustCompile(`^(\d{1,4})(?:v\d)?\s*(?:\[|\(|$)`)
 	// "12 END", "12v2 Final": a dash part that is only the number, as a title would be.
 	reNumberOnly = regexp.MustCompile(`^\d{1,4}(?:v\d)?(?:\s+` + lastEpisodeWord + `)?$`)
+	// "01-02": a dash part that is only an absolute range.
+	reRangeOnly = regexp.MustCompile(`^\d{1,4}(?:v\d)?-\d{1,4}(?:v\d)?$`)
 	// "[DB]Tokyo Magnitude 8.0_-_01_(Dual Audio_10bit_BD1080p_x265)": underscores for spaces.
 	reAbsUnderscore = regexp.MustCompile(`_-_(\d{1,4})(?:v\d)?(?:_|\(|\[|$)`)
 	// "Episode 1 - The Golden Age" (Berserk Memorial Edition): an episode of the folder's season.
@@ -181,7 +186,7 @@ func LooksLikeMovie(p ParsedName, parts []string) bool {
 type ParsedName struct {
 	Season     *int
 	Episode    *int
-	EpisodeEnd *int
+	EpisodeEnd *int // the last episode a file holds, after Episode or Absolute
 	// SeasonDash: the numbers came from a "S2 - 01" style name (read as absolute
 	// numbers before such names were understood).
 	SeasonDash   bool
@@ -220,6 +225,15 @@ func chainEnd(first int, nums []string) int {
 		return first
 	}
 	return last
+}
+
+// absoluteEnd is the last episode of an absolute range from first to end as written
+// ("01-02"), bounded as a chain is (chainEnd); nil when it names no more than first.
+func absoluteEnd(first int, end string) *int {
+	if last := chainEnd(first, []string{end}); last > first {
+		return &last
+	}
+	return nil
 }
 
 func ParseEpisodeFile(name string) ParsedName {
@@ -274,12 +288,18 @@ func ParseEpisodeFile(name string) ParsedName {
 		e, _ := strconv.Atoi(a[4])
 		p.Season, p.Episode = &s, &e
 		p.SeasonDash = true
-	} else if a := reAbsDash.FindStringSubmatch(stem); a != nil {
-		n, _ := strconv.Atoi(a[1])
+	} else if a := reAbsDash.FindStringSubmatchIndex(stem); a != nil {
+		n, _ := strconv.Atoi(stem[a[2]:a[3]])
 		p.Absolute = &n
+		if e := reAbsDashEnd.FindStringSubmatch(stem[a[1]:]); e != nil {
+			p.EpisodeEnd = absoluteEnd(n, e[1])
+		}
 	} else if a := reAbsBracket.FindStringSubmatch(stem); a != nil {
 		n, _ := strconv.Atoi(a[1])
 		p.Absolute = &n
+		if a[2] != "" {
+			p.EpisodeEnd = absoluteEnd(n, a[2])
+		}
 	} else if a := reAbsUnderscore.FindStringSubmatchIndex(stem); a != nil && !isYear(stem[a[2]:a[3]]) {
 		n, _ := strconv.Atoi(stem[a[2]:a[3]])
 		p.Absolute = &n
@@ -709,6 +729,27 @@ func roman(n int) string {
 		}
 	}
 	return b.String()
+}
+
+var (
+	// A special loose in its show's folder or among its specials, after the show's name:
+	// "[Grp] Show - OVA [1080p]", "- OVA2", "- OAD 3", "- SP01" (group 1, its number).
+	reLooseSpecial = regexp.MustCompile(`(?i)(?:^|\s-\s|_-_|\.)(?:ova|oad|sp)[\s._]?(\d{1,3})?(?:v\d)?$`)
+	// A recap numbered between two episodes: "[Grp] Show - 12.5 [1080p]".
+	reHalfEpisode = regexp.MustCompile(`(?:^|\s-\s|_-_)\d{1,4}\.\d(?:v\d)?$`)
+)
+
+// looseSpecial says whether a file's name (stem, without its extension) is a show's
+// special by its name alone, as Plex reads "SP01" and Kodi a ".5" episode: an OVA, an OAD
+// or an SP after the show's name (and its number, 0 for none), or a recap numbered x.5
+// (no number). A fansub folder keeps them loose beside the episodes.
+func looseSpecial(stem string) (n int, ok bool) {
+	s := stripBrackets(stem)
+	if m := reLooseSpecial.FindStringSubmatch(s); m != nil {
+		n, _ = strconv.Atoi(m[1])
+		return n, true
+	}
+	return 0, reHalfEpisode.MatchString(s)
 }
 
 var reTitleNumber = regexp.MustCompile(`^(.*\S)[ ._]+(\d{1,4})$`)
