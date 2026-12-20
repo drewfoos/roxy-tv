@@ -482,3 +482,104 @@ func TestSuggestionsGoByTheNamesTheHistoryTaught(t *testing.T) {
 		t.Fatalf("suggested = %+v; want the one song the library lacks", r)
 	}
 }
+
+// A song longer than the source says it fetches is not suggested (ten hours of rain a
+// history played, an hour's mix among the songs like one): a get of it would only fail.
+// A song of no stated length stays, and so does everything while the source states no limit.
+func TestSongsLongerThanTheSourceFetchesAreNotSuggested(t *testing.T) {
+	w := newWorld(t)
+	w.played(w.song("One", "Artist"), 3, time.Hour)
+	w.heard("vid-rain", "Ten Hours Of Rain", "Weather", 40, time.Hour, "")
+	w.heard("vid-song", "A Song Played", "Singer", 5, time.Hour, "")
+	rain, song := sourcetest.Song("Ten Hours Of Rain", "Weather", 36001), sourcetest.Song("A Song Played", "Singer", 200)
+	w.src.Resolved["Ten Hours Of Rain"], w.src.Resolved["A Song Played"] = &rain, &song
+	w.src.Similar["One"] = []musicsource.Song{
+		sourcetest.Song("An Hour's Mix", "Someone", 3600), sourcetest.Song("Just Within", "Someone", 900),
+		sourcetest.Song("Just Over", "Someone", 901), sourcetest.Song("Of No Stated Length", "Someone", 0),
+	}
+	// No limit stated: all of them.
+	page := w.rows()
+	if got := titles(row(page, "history").Items) + " / " + titles(row(page, "because").Items); got != "Ten Hours Of Rain | A Song Played / An Hour's Mix | Just Within | Just Over | Of No Stated Length" {
+		t.Fatalf("with no limit stated: %s", got)
+	}
+	// Fifteen minutes stated.
+	w.src.Lock()
+	w.src.Longest = 900
+	w.src.Unlock()
+	limited := w.service(w.src.Config())
+	limited.Start(w.ctxFor(t))
+	limited.Wait()
+	if _, err := limited.Rows(w.ctx, w.scope); err != nil {
+		t.Fatal(err)
+	}
+	limited.Wait()
+	page, err := limited.Rows(w.ctx, w.scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := titles(row(page, "history").Items) + " / " + titles(row(page, "because").Items); got != "A Song Played / Just Within | Of No Stated Length" {
+		t.Fatalf("with fifteen minutes stated: %s", got)
+	}
+	// "More like this" goes by the same rule.
+	w.src.Similar["Just Within"] = []musicsource.Song{sourcetest.Song("Another Mix", "Someone", 5000), sourcetest.Song("Another Song", "Someone", 180)}
+	like, err := limited.Similar(w.ctx, w.scope, "s-just-within")
+	if err != nil || titles(like.Items) != "Another Song" {
+		t.Fatalf("more like this: %+v, %v", like, err)
+	}
+	// One that is being got all the same (asked for from a page) keeps its card.
+	if _, _, err := limited.Get(w.ctx, w.scope, "s-just-over", &musicdiscover.Said{Title: "Just Over", Artists: []string{"Someone"}, Seconds: 901}); err != nil {
+		t.Fatal(err)
+	}
+	if page, err = limited.Rows(w.ctx, w.scope); err != nil || titles(row(page, "because").Items) != "Just Within | Just Over | Of No Stated Length" {
+		t.Fatalf("with one of them being got: %+v, %v", row(page, "because"), err)
+	}
+}
+
+// A source that reads its catalogue at a pace says "later" for a moment when it could
+// not read every song asked about in time, and answers the same asking from what it
+// kept. The making of rows waits that out and asks again: the rows are whole after one
+// making, not after several tries five minutes apart. A source that holds back for
+// longer is not waited for.
+func TestASourceThatSaysLaterForAMomentIsAskedAgain(t *testing.T) {
+	w := newWorld(t)
+	europapa := w.song("Europapa", "Joost")
+	w.played(europapa, 4, time.Hour)
+	w.heard("vid-a", "A Song Played", "Singer", 5, time.Hour, "")
+	song := sourcetest.Song("A Song Played", "Singer", 200)
+	w.src.Resolved["A Song Played"] = &song
+	at := sourcetest.Song("Europapa", "Joost", 160)
+	w.src.Resolved["Europapa"] = &at
+	w.src.Artists["a-joost"] = &musicsource.ArtistPage{
+		Artist:  musicsource.Artist{Ref: "a-joost", Name: "Joost"},
+		Singles: []musicsource.Album{{Ref: "b-new", Title: "A New Single", Year: musicsource.Number(w.clock().Year()), Kind: "single"}},
+	}
+	w.src.Lock()
+	w.src.Later["/v1/resolve"] = 3 // (twice for the history's songs, once for the artists')
+	w.src.Unlock()
+	page := w.rows()
+	if row(page, "history") == nil || titles(row(page, "history").Items) != "A Song Played" || row(page, "more") == nil || page.Source.Problem != "" {
+		t.Fatalf("after one making: rows %q, problem %q", keys(page), page.Source.Problem)
+	}
+	if n := len(w.src.Calls("/v1/resolve")); n != 5 {
+		t.Errorf("resolve was asked %d times, want 5 (three said later, two answered)", n)
+	}
+
+	// Holding back for an hour: left alone, the page says so, and what was made stands.
+	w.heard("vid-b", "Another Played", "Singer", 6, time.Hour, "")
+	w.later(13 * time.Hour)
+	w.src.Lock()
+	w.src.Status["/v1/resolve"], w.src.Refusal = 503, `{"error":"held","code":"later","retryAfter":3600}`
+	w.src.Unlock()
+	w.src.Forget()
+	began := time.Now()
+	page = w.rows()
+	if took := time.Since(began); took > 5*time.Second {
+		t.Errorf("a source holding back for an hour was waited for: %s", took)
+	}
+	if n := len(w.src.Calls("/v1/resolve")); n != 1 {
+		t.Errorf("a source holding back for an hour was asked %d times, want once", n)
+	}
+	if titles(row(page, "history").Items) != "A Song Played" || page.Source.Problem != "later" {
+		t.Errorf("while it holds back: history %q, problem %q", titles(row(page, "history").Items), page.Source.Problem)
+	}
+}

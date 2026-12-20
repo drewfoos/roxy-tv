@@ -73,9 +73,9 @@ Optional fields are marked `?`. Roxy's reader is lenient where two spellings are
 
 | Call | Body or query | Answer |
 |---|---|---|
-| `GET /v1/about` | | `{"name", "version", "protocol": 1, "can": ["similar", "resolve", "search", "artist", "album", "art", "fetch"]}`. Roxy asks only for what `can` names (`can` may also be an object of booleans). Words it does not know are ignored. |
+| `GET /v1/about` | | `{"name", "version", "protocol": 1, "can": ["similar", "resolve", "search", "artist", "album", "art", "fetch"], "limits"?: {"seconds"}}`. Roxy asks only for what `can` names (`can` may also be an object of booleans). `limits.seconds` is the longest song the source fetches: Roxy leaves a longer one out of its rows. Anything else in the answer is passed over. |
 | `POST /v1/similar` | `{"seeds": [seed], "limit": 50}` | `{"songs": [song]}`: songs like these |
-| `POST /v1/resolve` | `{"songs": [seed]}`, at most 25 | `{"songs": [song or null]}`, the same length and order; `null` (or an entry without a ref) = the source does not know that song. Roxy keeps "not known" for a month: a source that could not look in time answers the whole call with `later` instead. |
+| `POST /v1/resolve` | `{"songs": [seed]}`, at most 25 | `{"songs": [song or null]}`, the same length and order; `null` (or an entry without a ref) = the source does not know that song. Roxy keeps "not known" for a month: a source that could not look in time answers the whole call with `later` instead. A `later` of up to a minute is waited out and the same songs asked about again (three times at most), so a source may read at its own pace and answer the second asking from what it kept. |
 | `GET /v1/search` | `?q=…&limit=20` | `{"songs": [song], "albums": [album], "artists": [artist]}` |
 | `GET /v1/artists/{ref}` | | `{"artist": artist, "songs": [song], "albums": [album], "singles": [album], "similar": [artist]}`: the top songs; albums and singles newest first |
 | `GET /v1/albums/{ref}` | | `{"album": album, "songs": [song]}` in the album's order. A song without artists, album or picture takes the album's. |
@@ -88,11 +88,12 @@ Optional fields are marked `?`. Roxy's reader is lenient where two spellings are
 
 - **About** is asked when the address is saved and at each start, again every minute
   until it answers. Until then the apps are told nothing of Discover.
-- **Rows** are made per profile and stand twelve hours: `resolve` for the songs of an
-  imported history that the library lacks (each asked once, the answer kept in Roxy's
-  database until the source's address changes) and to find where the source has an
-  artist of the library, `similar` for three songs the profile plays, `artist` for some
-  of its top artists. One making of a profile's rows is about a dozen calls.
+- **Rows** are made per profile and stand twelve hours: `similar` for three songs the
+  profile plays, `resolve` for the songs of an imported history that the library lacks
+  (fifty a making at most, each asked once, the answer kept in Roxy's database until the
+  source's address changes) and to find where the source has an artist of the library,
+  `artist` for some of its top artists. One making of a profile's rows is about a dozen
+  calls. A song longer than `limits.seconds` is not suggested.
 - **A get** is one `POST /v1/fetches`. While one is waiting or being fetched Roxy asks
   `GET /v1/fetches?ids=` every 5 s; once a minute while every one of them is `later`;
   and not at all otherwise. A source that does not answer keeps a get waiting for half

@@ -217,6 +217,8 @@ type view struct {
 	gets   map[string]*Get // by the key of their song, the newest
 	list   []Get           // the profile's list, the newest first
 	today  int
+	// longest: the longest song the source fetches, in seconds (0: it does not say).
+	longest int
 }
 
 // viewOf reads what a profile's cards are looked at against: the library's matcher (one
@@ -235,7 +237,7 @@ func (s *Service) viewOf(ctx context.Context, scope string, names map[string]str
 	if err != nil {
 		return nil, err
 	}
-	v.lm, v.hidden = lm.WithNames(names), hidden
+	v.lm, v.hidden, v.longest = lm.WithNames(names), hidden, s.longest()
 	return v, nil
 }
 
@@ -281,9 +283,11 @@ func (v *view) withGet(c *Card) *Get {
 }
 
 // suggest is what of cards is suggested to the profile: not what the library has, not
-// what it hid (a song or an album of an artist it hid neither), each thing once across
-// the rows of a page (seen), at most limit. A song it is getting stays, with its get; one
-// whose get arrived stays as the library's own song (fill reads it).
+// what it hid (a song or an album of an artist it hid neither), not a song longer than
+// the source fetches (hours of rain a history played: a get of it would only fail), each
+// thing once across the rows of a page (seen), at most limit. A song it is getting
+// stays, with its get; one whose get arrived stays as the library's own song (fill
+// reads it).
 func (v *view) suggest(cards []Card, seen map[string]bool, limit int) []Card {
 	out := []Card{}
 	for _, c := range cards {
@@ -305,6 +309,8 @@ func (v *view) suggest(cards []Card, seen map[string]bool, limit int) []Card {
 				c.track = g.TrackID // it arrived: the card becomes the library's song
 			case has:
 				continue // the library has it (also when a get of it failed and it came another way)
+			case g == nil && v.longest > 0 && c.Seconds > v.longest:
+				continue // longer than the source fetches
 			}
 		case "album":
 			if v.lm.HasRelease(c.Title, c.names()) {
@@ -528,21 +534,19 @@ func (s *Service) makeRows(ctx context.Context, scope string, gen int) error {
 	}
 	s.mu.Unlock()
 	lm = lm.WithNames(names)
+	// note keeps what the source could not be asked for: the rows are then tried again
+	// shortly. (How each call went is noted where it is made: heard.)
 	var failed error
 	note := func(err error) {
-		s.heard(gen, err)
 		if err != nil && !errors.Is(err, musicsource.ErrNotFound) && !errors.Is(err, musicsource.ErrUnsupported) {
 			failed = errors.Join(failed, err)
 		}
 	}
 
-	// From the history: listed from the library's own tables, then the source is asked
-	// about the ones it was not asked about yet.
+	// From the history: listed from the library's own tables (what the source said of
+	// its songs before is with them, so the row stands at once).
 	if err := s.readMisses(ctx, scope, gen); err != nil {
 		return err
-	}
-	if can("resolve") {
-		note(s.resolveMisses(ctx, c, scope, gen, resolveAtOnce))
 	}
 
 	// Because you listened to X.
@@ -556,7 +560,7 @@ func (s *Service) makeRows(ctx context.Context, scope string, gen int) error {
 			continue
 		}
 		seed := seeds[i]
-		songs, err := s.similarTo(ctx, c, seed.id, seed.seed)
+		songs, err := s.similarTo(ctx, c, gen, seed.id, seed.seed)
 		note(err)
 		if err != nil {
 			continue // the row of before stands
@@ -570,13 +574,25 @@ func (s *Service) makeRows(ctx context.Context, scope string, gen int) error {
 		s.setRow(scope, gen, slotBecause+i, row)
 	}
 
+	// The history's songs the source was not asked about yet: asked now, after the rows
+	// that are one quick call each. A source that reads at a pace may take a while over
+	// fifty songs it never read (and say "later" on the way: resolve waits that out).
+	if can("resolve") {
+		// (With nothing left to ask about, the source said nothing: not noted as an answer.)
+		if asked, err := s.resolveMisses(ctx, c, scope, gen, resolveAtOnce); asked {
+			note(err)
+		} else if err != nil {
+			return err
+		}
+	}
+
 	// More from artists you play, and artists like one of them.
 	if !can("artist") || !can("resolve") {
 		s.setRow(scope, gen, slotMore, Row{})
 		s.setRow(scope, gen, slotLike, Row{})
 		return failed
 	}
-	pages, err := s.artistPages(ctx, c, scope, lm, note)
+	pages, err := s.artistPages(ctx, c, gen, scope, lm, note)
 	if err != nil {
 		return err
 	}
@@ -684,11 +700,12 @@ func (s *Service) readMisses(ctx context.Context, scope string, gen int) error {
 
 // resolveMisses asks the source about the first songs of a profile's history it was not
 // asked about yet (at most atMost of them, the ones the profile hid left out), keeps what
-// it said and puts it with the songs.
-func (s *Service) resolveMisses(ctx context.Context, c *musicsource.Client, scope string, gen, atMost int) error {
+// it said and puts it with the songs. asked: the source was asked (the error, if any, is
+// then how that went; with asked false it is the server's own).
+func (s *Service) resolveMisses(ctx context.Context, c *musicsource.Client, scope string, gen, atMost int) (asked bool, err error) {
 	hidden, err := s.hiddenOf(ctx, scope)
 	if err != nil {
-		return err
+		return false, err
 	}
 	s.mu.Lock()
 	var ask []store.MusicImportedMiss
@@ -707,9 +724,10 @@ func (s *Service) resolveMisses(ctx context.Context, c *musicsource.Client, scop
 		for i, m := range part {
 			seeds[i] = musicsource.Seed{Title: m.Title, Artists: []string{m.Artist}, Known: []musicsource.Known{{Service: m.Known.Service, ID: m.Known.ID}}}
 		}
-		songs, err := c.Resolve(ctx, seeds)
+		asked = true
+		songs, err := s.resolve(ctx, c, gen, seeds)
 		if err != nil {
-			return err
+			return true, err
 		}
 		now := s.Now()
 		said := make([]store.MusicSourceSong, len(part))
@@ -727,7 +745,7 @@ func (s *Service) resolveMisses(ctx context.Context, c *musicsource.Client, scop
 			}
 		}
 		if err := s.store.SaveMusicSourceSongs(ctx, said); err != nil {
-			return err
+			return false, err
 		}
 		by := map[store.MusicKnown]store.MusicSourceSong{}
 		for _, k := range said {
@@ -744,7 +762,7 @@ func (s *Service) resolveMisses(ctx context.Context, c *musicsource.Client, scop
 		}
 		s.mu.Unlock()
 	}
-	return nil
+	return asked, nil
 }
 
 // topUp asks the source about more of a profile's history, behind the answer that found
@@ -776,9 +794,9 @@ func (s *Service) topUp(scope string, gen int) {
 		ctx, cancel := context.WithTimeout(musicsource.Background(life), 2*time.Minute)
 		defer cancel()
 		err := safe.DoErr("music discover: more of a history's songs", scope, func() error {
-			return s.resolveMisses(ctx, c, scope, gen, musicsource.MaxResolve)
+			_, err := s.resolveMisses(ctx, c, scope, gen, musicsource.MaxResolve)
+			return err
 		})
-		s.heard(gen, err)
 		if err != nil && ctx.Err() == nil {
 			slog.Warn("music discover: more of a history's songs could not be asked about", "err", err)
 		}
@@ -892,11 +910,12 @@ func pickForTheDay(ids []string, scope string, now time.Time, n int) []string {
 }
 
 // similarTo are the songs like a song of the library, kept for pageLife.
-func (s *Service) similarTo(ctx context.Context, c *musicsource.Client, id string, sd musicsource.Seed) ([]musicsource.Song, error) {
+func (s *Service) similarTo(ctx context.Context, c *musicsource.Client, gen int, id string, sd musicsource.Seed) ([]musicsource.Song, error) {
 	if songs, ok := s.similar.get(id, s.Now()); ok {
 		return songs, nil
 	}
 	songs, err := c.Similar(ctx, []musicsource.Seed{sd}, 50)
+	s.heard(gen, err)
 	if err != nil {
 		return nil, err
 	}
@@ -914,7 +933,7 @@ type artistOf struct {
 // the profile's top artists, the same for the whole day. The source is asked where each
 // of them is (by one of their songs, once, kept a week) and for each page (kept a day).
 // nil with no error: the source could not be asked (note was told why).
-func (s *Service) artistPages(ctx context.Context, c *musicsource.Client, scope string, lm *music.LibraryMatcher, note func(error)) ([]artistOf, error) {
+func (s *Service) artistPages(ctx context.Context, c *musicsource.Client, gen int, scope string, lm *music.LibraryMatcher, note func(error)) ([]artistOf, error) {
 	top, _, err := s.store.ListMusicArtists(ctx, scope, store.MusicArtistQuery{Sort: "plays", Limit: topArtists})
 	if err != nil {
 		return nil, err
@@ -956,7 +975,7 @@ func (s *Service) artistPages(ctx context.Context, c *musicsource.Client, scope 
 		}
 	}
 	if len(seeds) > 0 {
-		songs, err := c.Resolve(ctx, seeds)
+		songs, err := s.resolve(ctx, c, gen, seeds)
 		note(err)
 		if err != nil {
 			return nil, nil
@@ -988,7 +1007,7 @@ func (s *Service) artistPages(ctx context.Context, c *musicsource.Client, scope 
 		if ref == "" {
 			continue
 		}
-		page, err := s.artistPage(ctx, c, ref)
+		page, err := s.artistPage(ctx, c, gen, ref)
 		note(err)
 		if errors.Is(err, musicsource.ErrNotFound) {
 			continue
@@ -1005,11 +1024,12 @@ func (s *Service) artistPages(ctx context.Context, c *musicsource.Client, scope 
 }
 
 // artistPage is an artist's page at the source, kept for pageLife.
-func (s *Service) artistPage(ctx context.Context, c *musicsource.Client, ref string) (*musicsource.ArtistPage, error) {
+func (s *Service) artistPage(ctx context.Context, c *musicsource.Client, gen int, ref string) (*musicsource.ArtistPage, error) {
 	if page, ok := s.artists.get(ref, s.Now()); ok {
 		return page, nil
 	}
 	page, err := c.Artist(ctx, ref)
+	s.heard(gen, err)
 	if err != nil {
 		return nil, err
 	}

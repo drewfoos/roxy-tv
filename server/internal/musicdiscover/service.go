@@ -192,6 +192,49 @@ func (s *Service) On() bool {
 	return s.client != nil && s.about != nil
 }
 
+// longest is the longest song the source says it fetches, in seconds (0: it does not say,
+// or has not answered yet). A longer song is not suggested: a get of it would only fail.
+func (s *Service) longest() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.about == nil {
+		return 0
+	}
+	return int(s.about.Limits.Seconds)
+}
+
+// How a source that says "later" to a resolve is asked again. A source that reads its
+// catalogue at a pace answers a first asking so when it could not read every song in
+// time, and the same asking again from what it kept.
+const (
+	// resolveAgain: how many more times the same songs are asked about.
+	resolveAgain = 3
+	// resolveWait: the longest "later" that is waited out; a source holding back for
+	// longer is left alone until the rows are next made.
+	resolveWait = time.Minute
+)
+
+// resolve asks the source what it knows of songs, and again, after the while it names,
+// when it says "later" for a short while. Only for work nobody waits for (the making of
+// rows): a page never waits here. How it went in the end is noted (heard).
+func (s *Service) resolve(ctx context.Context, c *musicsource.Client, gen int, seeds []musicsource.Seed) ([]*musicsource.Song, error) {
+	for asked := 0; ; asked++ {
+		songs, err := c.Resolve(ctx, seeds)
+		var later *musicsource.Later
+		if !errors.As(err, &later) || asked >= resolveAgain || later.RetryAfter > resolveWait {
+			s.heard(gen, err)
+			return songs, err
+		}
+		t := time.NewTimer(later.RetryAfter)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return nil, ctx.Err()
+		case <-t.C:
+		}
+	}
+}
+
 // source is the client and what the source said it is, with the count of sources so far
 // (nil client: none is set).
 func (s *Service) source() (*musicsource.Client, *musicsource.About, int) {
@@ -222,7 +265,8 @@ func (s *Service) sourceState() SourceState {
 }
 
 // heard notes how a call to the source of generation gen went: it answered, or why not.
-// The error itself is logged by whoever made the call.
+// The error itself is logged by whoever made the call. Told only of calls that were
+// made: an answer from what was kept says nothing of how the source is now.
 func (s *Service) heard(gen int, err error) {
 	var later *musicsource.Later
 	problem := ""

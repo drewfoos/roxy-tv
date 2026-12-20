@@ -21,6 +21,26 @@ type About struct {
 	Version  string `json:"version"`
 	Protocol int    `json:"protocol"`
 	Can      Can    `json:"can"`
+	// Limits: what the source says it will not do (all optional).
+	Limits Limits `json:"limits"`
+}
+
+// Limits are a source's own limits, where it states them.
+type Limits struct {
+	// Seconds: the longest song it fetches (0: it does not say). A longer one asked for
+	// fails as "too_long", so Roxy does not suggest it.
+	Seconds Number `json:"seconds"`
+}
+
+// UnmarshalJSON reads {"seconds": n}; anything else is no limit, and the rest of the
+// answer is still read.
+func (l *Limits) UnmarshalJSON(b []byte) error {
+	var in struct {
+		Seconds Number `json:"seconds"`
+	}
+	_ = json.Unmarshal(b, &in)
+	*l = Limits{Seconds: in.Seconds}
+	return nil
 }
 
 func (a *About) clean() {

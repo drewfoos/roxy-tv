@@ -291,3 +291,49 @@ func TestWhatIsNotKeptForGood(t *testing.T) {
 		t.Errorf("gets kept: %d, %v", n, err)
 	}
 }
+
+// Every page says whether the source fetches songs: a client shows a Get only then.
+func TestThePagesSayWhetherASongCanBeGot(t *testing.T) {
+	for _, c := range []struct {
+		can  []string
+		want bool
+	}{
+		{[]string{"similar", "resolve", "search", "artist", "album", "art", "fetch"}, true},
+		{[]string{"similar", "resolve", "search", "artist", "album", "art"}, false},
+	} {
+		w := newWorld(t)
+		w.played(w.song("One", "Artist"), 3, time.Hour)
+		w.src.Can = c.can
+		w.src.Similar[""] = []musicsource.Song{sourcetest.Song("Like One", "Someone", 100)}
+		w.src.Found["one"] = &musicsource.Found{Songs: []musicsource.Song{sourcetest.Song("Like One", "Someone", 100)}}
+		w.src.Artists["a-someone"] = &musicsource.ArtistPage{Artist: musicsource.Artist{Ref: "a-someone", Name: "Someone"}}
+		w.src.Albums["b-x"] = &musicsource.AlbumPage{Album: musicsource.Album{Ref: "b-x", Title: "X"}}
+		d := w.service(w.src.Config())
+		d.Start(w.ctxFor(t))
+		d.Wait()
+		if _, err := d.Rows(w.ctx, w.scope); err != nil {
+			t.Fatal(err)
+		}
+		d.Wait()
+		page, err := d.Rows(w.ctx, w.scope)
+		if err != nil || page.Source.CanGet != c.want {
+			t.Errorf("can %v: the rows say canGet %v (%v)", c.can, page.Source.CanGet, err)
+		}
+		found, err := d.Search(w.ctx, w.scope, "one")
+		if err != nil || found.CanGet != c.want {
+			t.Errorf("can %v: a search says canGet %v (%v)", c.can, found, err)
+		}
+		artist, err := d.Artist(w.ctx, w.scope, "a-someone")
+		if err != nil || artist.CanGet != c.want {
+			t.Errorf("can %v: an artist's page says canGet %v (%v)", c.can, artist, err)
+		}
+		album, err := d.Album(w.ctx, w.scope, "b-x")
+		if err != nil || album.CanGet != c.want {
+			t.Errorf("can %v: an album's page says canGet %v (%v)", c.can, album, err)
+		}
+		like, err := d.Similar(w.ctx, w.scope, "s-like-one")
+		if err != nil || like.CanGet != c.want {
+			t.Errorf("can %v: more like this says canGet %v (%v)", c.can, like, err)
+		}
+	}
+}

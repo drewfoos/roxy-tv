@@ -74,10 +74,10 @@ list for a week, or until it is taken off.
 | Method | Path | Result |
 |---|---|---|
 | GET | `/v1/music/discover` | `{source, making, rows: [{key, title, items: [card]}], gets: [get], limits}` |
-| GET | `/v1/music/discover/search?q=` | `{songs, albums, artists}`: what the source finds. Songs and albums the library has are left out; artists it has come last, `inLibrary` |
-| GET | `/v1/music/discover/artists/{ref}` | `{artist, songs, albums, singles, similar}`: the top songs, albums and singles newest first, artists like them |
-| GET | `/v1/music/discover/albums/{ref}` | `{album, songs}` in the album's order. There is no getting of an album: each song has its own get |
-| GET | `/v1/music/discover/songs/{ref}/similar` | `{song, items}`: "More like this" of a song that was shown, by a row's rules |
+| GET | `/v1/music/discover/search?q=` | `{songs, albums, artists, canGet}`: what the source finds. Songs and albums the library has are left out; artists it has come last, `inLibrary` |
+| GET | `/v1/music/discover/artists/{ref}` | `{artist, songs, albums, singles, similar, canGet}`: the top songs, albums and singles newest first, artists like them |
+| GET | `/v1/music/discover/albums/{ref}` | `{album, songs, canGet}` in the album's order. There is no getting of an album: each song has its own get |
+| GET | `/v1/music/discover/songs/{ref}/similar` | `{song, items, canGet}`: "More like this" of a song that was shown, by a row's rules |
 | GET | `/v1/music/discover/art/{key}?w=` | a card's picture (JPEG) |
 
 - **The rows** are made per profile and stand twelve hours; older ones are answered at
@@ -95,14 +95,18 @@ list for a week, or until it is taken off.
 
   Whether the library has a thing, whether the profile hid it and whether it is being
   fetched is looked at **at every request**: a card disappears, gains a `get` or becomes
-  a `track` without the rows being made again. A thing is shown once on the page.
+  a `track` without the rows being made again. A thing is shown once on the page. A song
+  longer than the source says it fetches is not suggested (in a row, or as "more like
+  this"); on a page or in a search it is shown, and a get of it fails as `too_long`.
 - **On an artist's and an album's page nothing is left out**: a song the library has is
   there with its `track` (show the library's own tile; it plays), an album or an artist
   it has says `inLibrary`.
 - **`source`** is `{name?, problem?, canGet, canSearch}`. `problem` says why the source
   gave nothing when it was last asked: `away` (no answer), `key` (it refuses the
   server's key), `later` (it is holding back). The rows of before are still answered.
-  `canGet: false` = the source suggests and does not fetch: show no Get.
+  `canGet: false` = the source suggests and does not fetch: show no Get. The answers of
+  the search, of an artist's and an album's page and of "more like this" say `canGet`
+  too, beside their cards.
 - **`limits`** is `{atOnce, perDay, underWay, today}`: how many gets the profile may have
   under way and ask for within a day, and how many it has.
 - **Answers carry an `ETag`** and answer `304` to `If-None-Match`, as the music lists do.

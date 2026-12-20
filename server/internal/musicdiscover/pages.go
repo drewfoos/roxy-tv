@@ -18,11 +18,19 @@ import (
 // ErrCannot: the source cannot do what the page needs.
 var ErrCannot = errors.New("the music source cannot do that")
 
-// FoundPage is what a search at the source found, for a profile.
+// FoundPage is what a search at the source found, for a profile. (CanGet, here and on
+// the other pages: the source fetches songs, so a song's card has a Get.)
 type FoundPage struct {
 	Songs   []Card `json:"songs"`
 	Albums  []Card `json:"albums"`
 	Artists []Card `json:"artists"`
+	CanGet  bool   `json:"canGet"`
+}
+
+// canGet: the source said it fetches songs.
+func (s *Service) canGet() bool {
+	_, about, _ := s.source()
+	return about.Does("fetch")
 }
 
 // Search asks the source for songs, albums and artists by words: the songs and albums
@@ -37,7 +45,7 @@ func (s *Service) Search(ctx context.Context, scope, query string) (*FoundPage, 
 	}
 	query = strings.Join(strings.Fields(musicsource.Text(query)), " ")
 	if query == "" {
-		return &FoundPage{Songs: []Card{}, Albums: []Card{}, Artists: []Card{}}, nil
+		return &FoundPage{Songs: []Card{}, Albums: []Card{}, Artists: []Card{}, CanGet: s.canGet()}, nil
 	}
 	key := music.Fold(query)
 	found, ok := s.found.get(key, s.Now())
@@ -64,7 +72,7 @@ func (s *Service) Search(ctx context.Context, scope, query string) (*FoundPage, 
 	for _, x := range found.Artists {
 		artists = append(artists, artistCard(x))
 	}
-	out := &FoundPage{Songs: []Card{}, Albums: []Card{}, Artists: []Card{}}
+	out := &FoundPage{Songs: []Card{}, Albums: []Card{}, Artists: []Card{}, CanGet: s.canGet()}
 	for _, c := range v.onPage(songs) {
 		if !c.InLibrary || c.Get != nil {
 			out.Songs = append(out.Songs, c)
@@ -100,6 +108,7 @@ type ArtistPage struct {
 	Albums  []Card `json:"albums"`
 	Singles []Card `json:"singles"`
 	Similar []Card `json:"similar"`
+	CanGet  bool   `json:"canGet"`
 }
 
 // Artist is an artist's page: their top songs, their albums and singles, and artists
@@ -112,8 +121,7 @@ func (s *Service) Artist(ctx context.Context, scope, ref string) (*ArtistPage, e
 	if about != nil && !about.Does("artist") {
 		return nil, ErrCannot
 	}
-	page, err := s.artistPage(ctx, c, ref)
-	s.heard(gen, err)
+	page, err := s.artistPage(ctx, c, gen, ref)
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +150,7 @@ func (s *Service) Artist(ctx context.Context, scope, ref string) (*ArtistPage, e
 	for _, x := range page.Similar {
 		similar = append(similar, artistCard(x))
 	}
-	out := &ArtistPage{Artist: artistCard(page.Artist), Songs: v.onPage(songs), Albums: v.onPage(albums), Singles: v.onPage(singles), Similar: v.onPage(similar)}
+	out := &ArtistPage{Artist: artistCard(page.Artist), Songs: v.onPage(songs), Albums: v.onPage(albums), Singles: v.onPage(singles), Similar: v.onPage(similar), CanGet: s.canGet()}
 	out.Artist.InLibrary = v.lm.HasArtist(page.Artist.Name)
 	if err := v.fill(ctx, s, scope, out.Songs); err != nil {
 		return nil, err
@@ -156,8 +164,9 @@ func (s *Service) Artist(ctx context.Context, scope, ref string) (*ArtistPage, e
 
 // AlbumPage is an album's page at the source, for a profile.
 type AlbumPage struct {
-	Album Card   `json:"album"`
-	Songs []Card `json:"songs"`
+	Album  Card   `json:"album"`
+	Songs  []Card `json:"songs"`
+	CanGet bool   `json:"canGet"`
 }
 
 // Album is an album's songs in their order, each with its own get: there is no getting
@@ -201,7 +210,7 @@ func (s *Service) Album(ctx context.Context, scope, ref string) (*AlbumPage, err
 		}
 		songs = append(songs, card)
 	}
-	out := &AlbumPage{Album: album, Songs: v.onPage(songs)}
+	out := &AlbumPage{Album: album, Songs: v.onPage(songs), CanGet: s.canGet()}
 	out.Album.InLibrary = v.lm.HasRelease(album.Title, album.names())
 	if err := v.fill(ctx, s, scope, out.Songs); err != nil {
 		return nil, err
@@ -213,8 +222,9 @@ func (s *Service) Album(ctx context.Context, scope, ref string) (*AlbumPage, err
 
 // SimilarPage is the songs like a suggested song, for a profile.
 type SimilarPage struct {
-	Song  Card   `json:"song"`
-	Items []Card `json:"items"`
+	Song   Card   `json:"song"`
+	Items  []Card `json:"items"`
+	CanGet bool   `json:"canGet"`
 }
 
 // Similar is "More like this" of a suggested song: the songs like it that the library
@@ -255,7 +265,7 @@ func (s *Service) Similar(ctx context.Context, scope, ref string) (*SimilarPage,
 		cards = append(cards, like)
 	}
 	// The same rules as a row: not what the library has, not what the profile hid.
-	out := &SimilarPage{Song: card, Items: v.suggest(cards, map[string]bool{}, 50)}
+	out := &SimilarPage{Song: card, Items: v.suggest(cards, map[string]bool{}, 50), CanGet: s.canGet()}
 	if err := v.fill(ctx, s, scope, out.Items); err != nil {
 		return nil, err
 	}

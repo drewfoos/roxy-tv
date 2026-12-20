@@ -35,6 +35,11 @@ type Source struct {
 	sync.Mutex
 	Name string
 	Can  []string
+	// Longest: the longest song it says it fetches, in seconds (0: it does not say).
+	Longest int
+	// Later: a path that begins so answers "later, in a twentieth of a second" that many
+	// more times before it answers (a source that reads at a pace).
+	Later map[string]int
 	// Similar: the songs like a seed, by the seed's title ("" for any other seed).
 	Similar map[string][]musicsource.Song
 	// Resolved: what the source knows of a song named by title ("" in no table: not known).
@@ -68,6 +73,7 @@ func New(t testing.TB) *Source {
 		Similar: map[string][]musicsource.Song{}, Resolved: map[string]*musicsource.Song{}, Found: map[string]*musicsource.Found{},
 		Artists: map[string]*musicsource.ArtistPage{}, Albums: map[string]*musicsource.AlbumPage{}, Pictures: map[string][]byte{},
 		Raw: map[string]string{}, Status: map[string]int{}, Slow: map[string]time.Duration{}, fetches: map[string]*musicsource.Fetch{},
+		Later: map[string]int{},
 	}
 	s.server = httptest.NewServer(http.HandlerFunc(s.serve))
 	s.URL = s.server.URL
@@ -150,6 +156,12 @@ func (s *Source) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	refusal := s.Refusal
+	for prefix, left := range s.Later {
+		if left > 0 && strings.HasPrefix(path, prefix) && r.Header.Get("X-Api-Key") == s.Key {
+			s.Later[prefix] = left - 1
+			status, refusal = 503, `{"error":"not read yet: ask again","code":"later","retryAfter":0.05}`
+		}
+	}
 	raw, hasRaw := s.Raw[full]
 	if !hasRaw {
 		raw, hasRaw = s.Raw[path]
@@ -206,7 +218,11 @@ func (s *Source) answerLocked(r *http.Request, path string, body []byte) (any, i
 	notFound := map[string]any{"error": "not known", "code": "not_found"}
 	switch {
 	case r.Method == http.MethodGet && path == "/v1/about":
-		return map[string]any{"name": s.Name, "version": "test", "protocol": 1, "can": s.Can}, 200
+		about := map[string]any{"name": s.Name, "version": "test", "protocol": 1, "can": s.Can}
+		if s.Longest > 0 {
+			about["limits"] = map[string]any{"seconds": s.Longest}
+		}
+		return about, 200
 	case r.Method == http.MethodPost && path == "/v1/similar":
 		var in struct {
 			Seeds []musicsource.Seed `json:"seeds"`
