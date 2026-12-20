@@ -3,6 +3,7 @@ package music
 import (
 	"database/sql"
 	"errors"
+	"slices"
 	"testing"
 )
 
@@ -87,5 +88,50 @@ func TestArtistPicturesByOtherServersNames(t *testing.T) {
 	}
 	if got := l.album("Sand").Art; got != hash("Dune/Sand/folder.jpg") {
 		t.Errorf("Dune's album lost its cover: %q", got)
+	}
+}
+
+// The same tags give the same artists however deep the artist's folder is: a band whose
+// name holds a comma is kept whole in Genres/Pop/<band>/ as at the top (Jellyfin and
+// Plex both keep it whole), where the folder under the music folder ("Genres") was the
+// only one asked (interop audit MUS-8). A nested folder named with what always separates
+// two artists ("A feat. B": tools file songs by their album artist's tag so) keeps them
+// apart, and does not lead the credits.
+func TestTheArtistFolderIsTheHintAtAnyDepth(t *testing.T) {
+	credits := func(l *testLib, title string) []string {
+		t.Helper()
+		var out []string
+		for _, a := range l.track(title).Artists {
+			out = append(out, a.Name)
+		}
+		return out
+	}
+	band := func(l *testLib, rel string) {
+		l.put(rel, song{tags: tags("title", "Young Folks", "artist", "Peter, Bjorn and John", "album_artist", "Peter, Bjorn and John", "album", "Writer's Block")})
+	}
+	top, deep := newTestLib(t), newTestLib(t)
+	band(top, "Peter, Bjorn and John/Writer's Block/01.mp3")
+	band(deep, "Genres/Pop/Peter, Bjorn and John/Writer's Block/01.mp3")
+	top.scan(false)
+	deep.scan(false)
+	want := []string{"Peter, Bjorn and John"}
+	if got := credits(top, "Young Folks"); !slices.Equal(got, want) {
+		t.Errorf("at the top: %q", got)
+	}
+	if got := credits(deep, "Young Folks"); !slices.Equal(got, want) {
+		t.Errorf("nested: %q, want %q", got, want)
+	}
+	if got := deep.album("Writer's Block").Artist; got != "Peter, Bjorn and John" {
+		t.Errorf("nested, the album's artist: %q", got)
+	}
+	l := newTestLib(t)
+	l.put("YouTube/Tsumiki feat. KAFU/Song/01.mp3", song{tags: tags("title", "Song", "artist", "Tsumiki feat. KAFU", "album_artist", "Tsumiki feat. KAFU", "album", "Song")})
+	l.put("YouTube/Creepy Nuts/Album/01.mp3", song{tags: tags("title", "Guest Song", "artist", "Guest, Creepy Nuts", "album_artist", "Creepy Nuts", "album", "Album")})
+	l.scan(false)
+	if got := credits(l, "Song"); !slices.Equal(got, []string{"Tsumiki", "KAFU"}) {
+		t.Errorf("a nested folder named \"A feat. B\": %q", got)
+	}
+	if got := credits(l, "Guest Song"); !slices.Equal(got, []string{"Guest", "Creepy Nuts"}) {
+		t.Errorf("a nested folder led the credits: %q", got)
 	}
 }

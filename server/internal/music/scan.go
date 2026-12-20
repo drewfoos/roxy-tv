@@ -530,7 +530,8 @@ func (s *Service) resortOnce(ctx context.Context) {
 // Opus, compact dates and ID3's original date, a slash after the album artist, the
 // release group and the change time kept. 3: what other servers' libraries hold: ID3
 // synchronised lyrics (SYLT), an MP3's ReplayGain in APEv2 and in RVA2, Picard's
-// ID3v2.3 ARTISTS lists; an artist tag joined by ";" shown as names.)
+// ID3v2.3 ARTISTS lists; an artist tag joined by ";" shown as names; a nested artist
+// folder's name kept whole.)
 const tagRule = "3"
 
 // tagRuleSetting is where the reading the library was last read by whole is kept.
@@ -717,6 +718,9 @@ type diskFile struct {
 	ctime  int64  // the change time (0: not known): see store.MusicTrackRow.Ctime
 	top    string // the folder directly under the music folder it is in ("" for a file at the top)
 	lyrics string // lyrics file beside it that holds lyrics: "lrc", "txt" or ""
+	// nested are the folders it is in below top, the outermost first (Genres/Pop/Artist/
+	// Album/song.mp3: Pop, Artist, Album).
+	nested []string
 }
 
 // walkMusic lists the audio files under root, and for every folder the names in it
@@ -725,8 +729,8 @@ type diskFile struct {
 // nothing in it but an address does not count as the song having any).
 func walkMusic(ctx context.Context, root string, holdsLyrics func(path string, size, mtime int64, kind string) bool) (files []diskFile, dirNames map[string][]string, unread []string, err error) {
 	dirNames = map[string][]string{}
-	var walk func(dir, top string) error
-	walk = func(dir, top string) error {
+	var walk func(dir, top string, nested []string) error
+	walk = func(dir, top string, nested []string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -791,11 +795,13 @@ func walkMusic(ctx context.Context, root string, holdsLyrics func(path string, s
 			}
 			full := filepath.Join(dir, name)
 			if e.IsDir() {
-				sub := top
+				sub, below := top, nested
 				if dir == root {
 					sub = name
+				} else {
+					below = append(nested[:len(nested):len(nested)], name)
 				}
-				if err := walk(full, sub); err != nil {
+				if err := walk(full, sub, below); err != nil {
 					return err
 				}
 				continue
@@ -809,11 +815,11 @@ func walkMusic(ctx context.Context, root string, holdsLyrics func(path string, s
 				unread = append(unread, full)
 				continue
 			}
-			files = append(files, diskFile{path: full, size: info.Size(), mtime: info.ModTime().UnixNano(), ctime: changeTime(info), top: top, lyrics: lyricsOf(name)})
+			files = append(files, diskFile{path: full, size: info.Size(), mtime: info.ModTime().UnixNano(), ctime: changeTime(info), top: top, lyrics: lyricsOf(name), nested: nested})
 		}
 		return nil
 	}
-	err = walk(root, "")
+	err = walk(root, "", nil)
 	return files, dirNames, unread, err
 }
 
@@ -1571,6 +1577,7 @@ func artistRow(name string) store.MusicArtistRow {
 // buildRow turns what a file says into its track row (the id is set by the caller).
 func buildRow(folderID int64, r read, known func(string) bool) *store.MusicTrackRow {
 	info, f := r.info, r.file
+	known = folderNamed(known, f.nested, info.Artist, info.AlbumArtist)
 	title := info.Title
 	if title == "" {
 		title = TitleFromName(f.path)
@@ -1644,6 +1651,36 @@ func buildRow(folderID int64, r read, known func(string) bool) *store.MusicTrack
 		row.AlbumArtist = albumArtist
 	}
 	return row
+}
+
+// folderNamed adds to the names known as one artist (known) the name of a folder the file
+// sits in below its top folder that is its artist tag or its album artist's, whole
+// ("Genres/Pop/Peter, Bjorn and John/"): the folder says the tag is one name, as an
+// artist folder at the top does, and the same tags give the same artists at any depth
+// (Jellyfin and Plex keep the name whole there too). Not a name holding what always
+// separates two artists ("A feat. B"): tools that file songs by their album artist's tag
+// name a folder so. Such a folder does not lead the credits, as a top folder does: that
+// would give the songs of a library already read another main artist.
+func folderNamed(known func(string) bool, nested []string, tags ...string) func(string) bool {
+	var named map[string]bool
+	for _, dir := range nested {
+		k := Fold(dir)
+		if k == "" || len(splitAny(dir, strongSeps)) > 1 {
+			continue
+		}
+		for _, tag := range tags {
+			if tag != "" && Fold(tag) == k {
+				if named == nil {
+					named = map[string]bool{}
+				}
+				named[k] = true
+			}
+		}
+	}
+	if named == nil {
+		return known
+	}
+	return func(folded string) bool { return named[folded] || (known != nil && known(folded)) }
 }
 
 // slashCredits reads an artist tag in which a bare "/" stands between artists ("Joost/
