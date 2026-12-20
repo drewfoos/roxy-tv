@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"math"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -306,5 +307,48 @@ func TestAnMP3sAPEv2GainIsRead(t *testing.T) {
 	side[len("track")+1] = 2 // the front right channel
 	if info := read(append(id3Tag(4, id3Frame(4, "RVA2", side)), audio...)); info.GainTrack != nil {
 		t.Errorf("a channel's own gain was taken for the song's: %v", *info.GainTrack)
+	}
+}
+
+// Picard's ID3v2.3 lists: v2.3 has none, so ARTISTS is one value with a "/" between the
+// names, and the MusicBrainz artist ids the same. As many ids as names: the artists, each
+// credited (as the same tags in v2.4 are). A "/" in a name stays: "AC/DC" with its one id,
+// and a list whose ids do not count its names, or with none, are left whole (interop
+// audit MUS-9).
+func TestPicardsID3v23ListsSplitByTheirIDs(t *testing.T) {
+	const id1, id2, id3 = "0d1f2c3e-4a5b-4c6d-8e7f-90a1b2c3d4e5", "1e2f3a4b-5c6d-4e7f-8a9b-0c1d2e3f4a5b", "2f3a4b5c-6d7e-4f8a-9b0c-1d2e3f4a5b6c"
+	probe := `{"format": {"format_name": "mp3", "duration": "4", "tags": {"title": "Again"}}, "streams": [{"index": 0, "codec_name": "mp3", "codec_type": "audio", "sample_rate": "44100"}]}`
+	artists := func(ver int, tpe1, list, ids string) []string {
+		t.Helper()
+		frames := [][]byte{id3Frame(ver, "TPE1", id3UTF16(tpe1)), id3Frame(ver, "TXXX", id3UTF16("ARTISTS", list))}
+		if ids != "" {
+			frames = append(frames, id3Frame(ver, "TXXX", id3UTF16("MusicBrainz Artist Id", ids)))
+		}
+		tag := id3Tag(ver, frames...)
+		info, err := parseProbeOwn([]byte(probe), "/m/s.mp3", ownTagsOf(bytes.NewReader(tag), int64(len(tag))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Artists
+	}
+	for _, c := range []struct {
+		name            string
+		tpe1, list, ids string
+		want            []string
+	}{
+		{"two names, two ids", "Kestrel & Marlowe", "Kestrel/Marlowe", id1 + "/" + id2, []string{"Kestrel", "Marlowe"}},
+		{"three", "A, B & C", "A / B/C", id1 + "/" + id2 + "/" + id3, []string{"A", "B", "C"}},
+		{"AC/DC, one id", "AC/DC", "AC/DC", id1, []string{"AC/DC"}},
+		{"AC/DC and a guest, two ids", "AC/DC feat. Guest", "AC/DC/Guest", id1 + "/" + id2, []string{"AC/DC/Guest"}},
+		{"no ids", "Kestrel & Marlowe", "Kestrel/Marlowe", "", []string{"Kestrel/Marlowe"}},
+		{"ids that are none", "Kestrel & Marlowe", "Kestrel/Marlowe", "x/y", []string{"Kestrel/Marlowe"}},
+	} {
+		if got := artists(3, c.tpe1, c.list, c.ids); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+	// ID3v2.4 writes lists as lists: a "/" there is in a name, ids or not.
+	if got := artists(4, "HUNTR/X", "HUNTR/X", id1+"/"+id2); !slices.Equal(got, []string{"HUNTR/X"}) {
+		t.Errorf("v2.4: %q", got)
 	}
 }

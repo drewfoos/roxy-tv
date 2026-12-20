@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
@@ -261,7 +262,37 @@ func readID3v2(r io.ReaderAt, size int64) ownTags {
 			t.add(id3Names[id], vals...)
 		}
 	}
+	if ver == 3 {
+		t.splitV23Lists()
+	}
 	return t
+}
+
+// reMBID is a MusicBrainz id: a UUID.
+var reMBID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// splitV23Lists reads ID3v2.3's way of writing the ARTISTS list: v2.3 has no lists, and
+// Picard (mutagen's v23_sep) writes one value with a "/" between the names, and the
+// artists' MusicBrainz ids the same way. A "/" is in names too ("AC/DC", "HUNTR/X"), so
+// the value is split only where the ids say how many artists it names (Kodi's rule): as
+// many ids, each one, as names between the slashes. "AC/DC" with one id stays whole, and
+// so does a list with no ids or ids of another count.
+func (t *ownTags) splitV23Lists() {
+	names, ids := t.values["artists"], t.values["musicbrainz artist id"]
+	if len(names) != 1 || len(ids) != 1 || !strings.Contains(names[0], "/") {
+		return
+	}
+	parts, idParts := strings.Split(names[0], "/"), strings.Split(ids[0], "/")
+	if len(parts) != len(idParts) || len(parts) > maxOwnValues {
+		return
+	}
+	for i := range parts {
+		parts[i], idParts[i] = strings.TrimSpace(parts[i]), strings.TrimSpace(idParts[i])
+		if parts[i] == "" || !reMBID.MatchString(idParts[i]) {
+			return
+		}
+	}
+	t.values["artists"] = parts
 }
 
 // frameBody is a frame's data as text frames are read: nil for a frame that is

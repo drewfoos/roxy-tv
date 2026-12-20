@@ -112,6 +112,7 @@ func FuzzOwnTags(f *testing.F) {
 	f.Add(id3Tag(4, id3Frame(4, "SYLT", []byte("\x03eng\x02\x01\x00First line\x00\x00\x00\x01\xf4\nSec\x00\x00\x00\x05\xdcond\x00\x00\x00\x09\xc4"))))
 	f.Add(id3Tag(3, id3Frame(3, "SYLT", append([]byte{1, 'e', 'n', 'g', 1, 1, 0, 0}, append(id3UTF16("One")[1:], 0, 0, 0, 0, 0, 125)...))))
 	f.Add(append(id3Tag(4, id3Frame(4, "RVA2", rva2("track", -3.5, 0.3))), apeTag([2]string{"REPLAYGAIN_ALBUM_GAIN", "-4.25 dB"})...))
+	f.Add(id3Tag(3, id3Frame(3, "TXXX", id3UTF16("ARTISTS", "A/B")), id3Frame(3, "TXXX", id3UTF16("MusicBrainz Artist Id", "0d1f2c3e-4a5b-4c6d-8e7f-90a1b2c3d4e5/1e2f3a4b-5c6d-4e7f-8a9b-0c1d2e3f4a5b"))))
 	f.Fuzz(func(t *testing.T, file []byte) {
 		got := ownTagsOf(bytes.NewReader(file), int64(len(file)))
 		for k, v := range got.fill {
