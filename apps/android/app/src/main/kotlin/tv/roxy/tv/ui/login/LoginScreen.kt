@@ -74,6 +74,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.first
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -119,6 +120,47 @@ suspend fun rememberServerIdentity(app: RoxyApp, url: String) {
         .onFailure { Timber.i("server identity: %s", it.message) }
 }
 
+/** The shortest time between two asks of a code's state: the server holds each ask (about 25 s) until something happens. */
+internal const val LINK_WAIT_GAP_MS = 2_000L
+
+/**
+ * A TV's sign-in by phone: a code from the server, then a wait for a phone to approve it,
+ * a fresh code when it runs out, until one is approved ([run] returns that answer). It asks
+ * only while the page is on screen ([onScreen]): it used to renew codes and wait on them for
+ * as long as the page lived, with the app in the background too. And it relies on the
+ * server holding each wait no longer: an answer that came back at once and changed nothing
+ * is not asked again before [LINK_WAIT_GAP_MS] (six-area audit L, "the TV's sign-in link
+ * loop").
+ */
+internal class LinkLoop(
+    private val start: suspend () -> LinkStart?,
+    private val wait: suspend (LinkStart) -> tv.roxy.tv.api.LinkResult?,
+    private val onScreen: StateFlow<Boolean>,
+    private val now: () -> Long,
+    private val shown: (LinkStart?) -> Unit,
+) {
+    suspend fun run(): tv.roxy.tv.api.LinkResult {
+        while (true) {
+            onScreen.first { it }
+            val link = start()
+            shown(link)
+            if (link == null) { kotlinx.coroutines.delay(15_000); continue }
+            val until = now() + (link.expiresIn - 15) * 1000L
+            while (true) {
+                onScreen.first { it }
+                if (now() >= until) break // ran out (also while off screen)
+                val asked = now()
+                val r = wait(link)
+                if (r == null) { kotlinx.coroutines.delay(3000); continue }
+                if (r.status == "done" && r.token != null && r.user != null) return r
+                val took = now() - asked
+                if (took < LINK_WAIT_GAP_MS) kotlinx.coroutines.delay(LINK_WAIT_GAP_MS - took)
+            }
+            // Expired: a fresh code.
+        }
+    }
+}
+
 class LoginViewModel(private val app: RoxyApp) : ViewModel() {
     private val _state = MutableStateFlow(LoginUiState())
     val state: StateFlow<LoginUiState> = _state
@@ -159,32 +201,32 @@ class LoginViewModel(private val app: RoxyApp) : ViewModel() {
         _state.update { it.copy(link = null, linkServer = url, linkError = null) }
         linkJob = viewModelScope.launch {
             val deviceId = Settings.Secure.getString(app.contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
-            while (true) {
-                val link = runCatching { app.api.linkStart(url, device = "${Build.MANUFACTURER} ${Build.MODEL}", deviceId = deviceId, version = BuildConfig.VERSION_NAME) }
-                    .onFailure { Timber.i("link start: %s", it.message) }.getOrNull()
-                if (link == null) {
-                    // Not reachable, or an older server: say so, and try again in a while.
-                    _state.update { it.copy(link = null, linkError = "This server cannot sign in by phone yet.") }
-                    kotlinx.coroutines.delay(15_000)
-                    continue
-                }
-                _state.update { it.copy(link = link, linkError = null) }
-                val until = System.currentTimeMillis() + (link.expiresIn - 15) * 1000L
-                while (System.currentTimeMillis() < until) {
-                    val r = runCatching { app.api.linkWait(url, link) }.getOrNull()
-                    if (r == null) { kotlinx.coroutines.delay(3000); continue }
-                    if (r.status == "done" && r.token != null && r.user != null) {
-                        Timber.i("Linked to %s as %s", url, r.user.name)
-                        val version = runCatching { app.api.legalAt(url, "terms").version }.getOrDefault("")
-                        rememberServerIdentity(app, url)
-                        app.prefs.saveSession(Session(serverUrl = url, token = r.token, userName = r.user.name, isAdmin = r.user.isAdmin, acceptedTerms = version))
-                        return@launch
-                    }
-                }
-                // Expired: a fresh code.
-            }
+            val r = LinkLoop(
+                start = {
+                    runCatching { app.api.linkStart(url, device = "${Build.MANUFACTURER} ${Build.MODEL}", deviceId = deviceId, version = BuildConfig.VERSION_NAME) }
+                        .onFailure { Timber.i("link start: %s", it.message) }.getOrNull()
+                },
+                wait = { link -> runCatching { app.api.linkWait(url, link) }.getOrNull() },
+                onScreen = onScreen,
+                now = android.os.SystemClock::elapsedRealtime,
+                shown = { link ->
+                    // No code: not reachable, or an older server; it is asked again in a while.
+                    _state.update { it.copy(link = link, linkError = if (link == null) "This server cannot sign in by phone yet." else null) }
+                },
+            ).run()
+            val user = r.user ?: return@launch
+            val token = r.token ?: return@launch
+            Timber.i("Linked to %s as %s", url, user.name)
+            val version = runCatching { app.api.legalAt(url, "terms").version }.getOrDefault("")
+            rememberServerIdentity(app, url)
+            app.prefs.saveSession(Session(serverUrl = url, token = token, userName = user.name, isAdmin = user.isAdmin, acceptedTerms = version))
         }
     }
+
+    /** The sign-in page is on screen: a TV's code is renewed and waited on only then ([LinkLoop]). */
+    private val onScreen = MutableStateFlow(true)
+
+    fun setOnScreen(on: Boolean) { onScreen.value = on }
 
     fun login(serverUrl: String, username: String, password: String) {
         val url = normalise(serverUrl)
@@ -285,6 +327,8 @@ fun LoginScreen() {
     }
 
     if (isTelevision(context)) {
+        // The code is renewed and waited on while the page is on screen, not with the TV's app left in the background.
+        androidx.lifecycle.compose.LifecycleStartEffect(vm) { vm.setOnScreen(true); onStopOrDispose { vm.setOnScreen(false) } }
         // A code for the server in the field (once typing pauses), unless it still needs setting up.
         LaunchedEffect(serverUrl, needsSetup, reachable) {
             if (needsSetup || reachable != true) return@LaunchedEffect
