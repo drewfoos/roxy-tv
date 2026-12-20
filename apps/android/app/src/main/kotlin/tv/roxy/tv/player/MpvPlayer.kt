@@ -1205,6 +1205,7 @@ class MpvPlayer(
         gamma = mpv.now.string("video-out-params/gamma"),
         primaries = mpv.now.string("video-out-params/primaries"),
         fontLog = synchronized(fontLog) { fontLog.toList() },
+        decoderNote = decoder.note,
     )
 
     // What mpv is, read from what it last reported ([said]): none of these asks mpv, so none
@@ -1499,11 +1500,15 @@ class MpvPlayer(
     // mpv reports a property: kept as what it last said (null: it has none now). Nothing
     // here may throw: the library's event thread does not expect it.
     override fun eventProperty(property: String) = heard(property, null)
+
+    /** What became of this file's hardware decoder, if it failed (see [DecoderWatch]). */
+    private val decoder = DecoderWatch()
     override fun eventProperty(property: String, value: Long) = heard(property, value)
     override fun eventProperty(property: String, value: Double) = heard(property, value)
     override fun eventProperty(property: String, value: String) {
         heard(property, value)
         if (property == "video-params/gamma") { readShape(); post { maybeNativeHdr(value) } }
+        if (property == "hwdec-current") decoder.decoderIs(value)?.let { Timber.w("video decoder: %s", it) }
     }
 
     /**
@@ -1550,6 +1555,7 @@ class MpvPlayer(
                 queuedLoads.updateAndGet { (it - 1).coerceAtLeast(0) }
                 loading = true
                 ended = false
+                decoder.newFile()
                 post { frameRateGate.fileStarted(); if (!nativeFromStart) leaveNativeHdr() }
             }
             MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> post { frameRateGate.firstFrame()?.let { frameRate = it; applyFrameRate() } }
@@ -1734,6 +1740,8 @@ class MpvPlayer(
         if (subtitleSurfaceRefused(prefix, line)) post { listener?.onSubtitleSurfaceRefused() }
         if (line.contains(OutputCheck.REFUSED_LINE)) post { outputCheck.refusedSeen(); scheduleOutputCheck(200) }
         if (hdrActive && nativeChainFailed(line)) post { nativeOutputFailed() }
+        // A hardware decoder that had worked and failed: said, with where in the file (the stats overlay shows it).
+        decoder.logLine(line, level, dbl("time-pos"))?.let { Timber.w("video decoder: %s", it) }
         val interesting = prefix.contains("libass") || prefix.contains("sub") ||
             line.contains("fontselect") || line.contains("font provider") ||
             line.contains("Glyph") || line.contains("attachment", ignoreCase = true) ||

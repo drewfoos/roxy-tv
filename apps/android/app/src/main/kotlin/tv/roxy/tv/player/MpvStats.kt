@@ -37,9 +37,12 @@ data class MpvStats(
     val gamma: String?,
     val primaries: String?,
     val fontLog: List<String>,
+    /** What became of this file's hardware decoder when it failed (see DecoderWatch); null: nothing happened to it. */
+    val decoderNote: String? = null,
 ) {
-    fun lines(cpuPercent: Double, cores: Int): List<String> = listOf(
+    fun lines(cpuPercent: Double, cores: Int): List<String> = listOfNotNull(
         "video: ${videoCodec ?: "-"} ${width ?: 0}x${height ?: 0} ${pixelFormat ?: ""}  hwdec=${hwdecCurrent ?: "none (software)"}",
+        decoderNote?.let { "  $it" },
         "fps: container=${fmt(containerFps)} output=${fmt(estimatedVfFps)} display=${fmt(displayFps)}  avsync=${fmt(avSync, 3)}",
         "drops: vo=${frameDropCount ?: 0} decoder=${decoderFrameDropCount ?: 0} delayed=${voDelayedFrameCount ?: 0} mistimed=${mistimedFrameCount ?: 0}",
         "pos: ${fmtTime(timePos)} / ${fmtTime(duration)}  ${if (paused == true) "PAUSED" else ""}${if (pausedForCache == true) " BUFFERING" else ""}  cache=${fmt(cacheDuration)}s @${(cacheSpeedBytes ?: 0) / 1024} KiB/s",
