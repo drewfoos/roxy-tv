@@ -956,9 +956,21 @@ func (d *Detector) ArgsWith(r Request, e Encoder) []string {
 		default:
 			args = append(args, "-c:a", "aac", "-ac", "2", "-b:a", "160k")
 		}
+		// The stream's clock: zero is the start point (the page adds it back), and every
+		// picture and sound keeps the time it has in the file, counted from there. Two
+		// things moved it. Timestamps were shifted until the first one written was zero
+		// (make_zero), and with B-frames that is the first picture's decode time, two
+		// frames below its own: the page's clock, its subtitles and its skip markers ran
+		// two frames (60-83 ms) ahead of the picture in every conversion. And the encoder
+		// counted time in whole frames from the start point, so a picture that lies a part
+		// of a frame after it was put on the frame before or after (the picture up to half
+		// a frame off the sound and the clock). Nothing is shifted now, and the encoder
+		// counts in webTimeBase, every picture at its own time (-fps_mode vfr: ffmpeg's
+		// choice for Matroska anyway, and for MP4 since ffmpeg 6; before that it filled an
+		// MP4's every unit of time with a picture).
 		args = append(args, "-sn", "-dn", "-map_chapters", "-1",
-			"-avoid_negative_ts", "make_zero", "-max_muxing_queue_size", "4096")
-		return append(args, muxing(r.MP4)...)
+			"-fps_mode", "vfr", "-enc_time_base:v", webTimeBase, "-avoid_negative_ts", "disabled", "-max_muxing_queue_size", "4096")
+		return append(args, muxing(r.MP4, mp4Timed)...)
 	}
 	// Audio: every track (dub and sub stay switchable), each copied or converted on its own.
 	args = append(args, audioArgs(r)...)
@@ -968,6 +980,12 @@ func (d *Detector) ArgsWith(r Request, e Encoder) []string {
 		"-f", "matroska", "pipe:1")
 	return args
 }
+
+// webTimeBase is the unit a browser conversion's encoder counts time in: fine enough for a
+// picture to keep the time it has in the file (a millisecond is 90 of them). ffmpeg's own
+// choice is one frame, which put every picture on a whole frame from the start point.
+// Written as a number: ffmpeg before 6.1 does not know the words "filter" and "demux".
+const webTimeBase = "1:90000"
 
 // matroskaSubtitles are the subtitle codecs a Matroska stream carries as they are.
 var matroskaSubtitles = map[string]bool{

@@ -7,15 +7,18 @@ import (
 
 // A web transcode carries one audio track in a browser codec, no subtitles, and a clock
 // that restarts at the start point; the normal path keeps every track and the file's clock.
+// Its timestamps are written as they are, counted finely and each picture at its own:
+// shifted until the first decode time was zero (make_zero) they stood two frames late with
+// B-frames (TestAWebConversionKeepsTheFilesTimesFromItsStartPoint runs it).
 func TestWebArgs(t *testing.T) {
 	d := NewDetector("ffmpeg", string(Software), "")
 	web := strings.Join(d.Args(Request{Path: "/m/a.mkv", StartSec: 30, MaxHeight: 720, BitrateK: 4000, SrcHeight: 1080, Web: true, WebAudio: &WebAudioTrack{Index: 2, Codec: "eac3", Channels: 6}}), " ")
-	for _, want := range []string{"-ss 30.000 -i /m/a.mkv -map 0:V:0 -map 0:2", "-c:a aac -ac 6 -b:a 384k", "-sn -dn", "-avoid_negative_ts make_zero", "-f matroska pipe:1"} {
+	for _, want := range []string{"-ss 30.000 -i /m/a.mkv -map 0:V:0 -map 0:2", "-c:a aac -ac 6 -b:a 384k", "-sn -dn", "-fps_mode vfr -enc_time_base:v 1:90000 -avoid_negative_ts disabled", "-f matroska pipe:1"} {
 		if !strings.Contains(web, want) {
 			t.Errorf("missing %q in %s", want, web)
 		}
 	}
-	for _, bad := range []string{"-copyts", "-map 0:s?", "-map 0:t?", "-c:s"} {
+	for _, bad := range []string{"-copyts", "-map 0:s?", "-map 0:t?", "-c:s", "make_zero"} {
 		if strings.Contains(web, bad) {
 			t.Errorf("web stream must not carry %q: %s", bad, web)
 		}
@@ -29,7 +32,7 @@ func TestWebArgs(t *testing.T) {
 		t.Errorf("480p-class streams get stereo AAC: %s", low)
 	}
 	normal := strings.Join(d.Args(Request{Path: "/m/a.mkv", MaxHeight: 720, BitrateK: 4000}), " ")
-	if !strings.Contains(normal, "-copyts") || !strings.Contains(normal, "-map 0:s?") {
+	if !strings.Contains(normal, "-copyts") || !strings.Contains(normal, "-map 0:s?") || strings.Contains(normal, "-enc_time_base") || strings.Contains(normal, "-fps_mode") {
 		t.Errorf("the mpv path is unchanged: %s", normal)
 	}
 }

@@ -170,8 +170,8 @@ It is absent for bitmap subtitles and for tracks too short to classify.
 | GET | `/v1/sources/{id}/attachments/{index}` | attachment bytes (fonts), extracted eagerly at scan |
 | GET | `/v1/sources/{id}/subtitles/{index}` | text subtitle track, always as UTF-8: a file that is UTF-8 byte for byte; one that is not is read as UTF-16 by its mark, else in the code page of the track's language (its tag, else `detectedLanguage`: Windows-1251 for Russian, CP949 for Korean, Shift JIS for Japanese, GBK/Big5 for Chinese, …), else as Windows-1252 |
 | GET | `/v1/subtitles/fallback-font?script=` | a font for the letters a renderer with only its own fonts lacks (the web's libass), by script: `cjk` (Chinese, Japanese, Korean; the default when no `script` is given), `arab` (Arabic), `thai` (Thai). Its family name is in `X-Roxy-Font-Family`. 404 when the server has none for the script, 400 for a script it does not know. The image has Droid Sans Fallback, Noto Sans Arabic UI and Noto Sans Thai UI |
-| GET | `/v1/sources/{id}/transcode?height=&bitrate=&start=` | the source re-encoded, as a Matroska stream (see Transcoding). `web=1` (Roxy Web) carries one audio track (`audio=<stream index>`, else the first) in a browser codec, no subtitles, and restarts timestamps at zero at `start`; with `web=1`, `container=mp4` sends fragmented MP4 instead of Matroska (see "Streams for browsers"). |
-| GET | `/v1/sources/{id}/remux?audio=&start=` | the video copied untouched with one audio track (`audio` = the track's stream index; AC3, E-AC3, DTS, TrueHD and PCM become AAC, the rest are copied), as Matroska with timestamps restarting at zero at `start`. For browsers, which cannot switch MKV audio tracks or decode those codecs. `container=mp4` sends fragmented MP4 instead (see "Streams for browsers"). Eight at a time, then 503. |
+| GET | `/v1/sources/{id}/transcode?height=&bitrate=&start=` | the source re-encoded, as a Matroska stream (see Transcoding). `web=1` (Roxy Web) carries one audio track (`audio=<stream index>`, else the first) in a browser codec, no subtitles, and counts time from `start` (see "A browser stream's clock"); with `web=1`, `container=mp4` sends fragmented MP4 instead of Matroska (see "Streams for browsers"). |
+| GET | `/v1/sources/{id}/remux?audio=&start=` | the video copied untouched with one audio track (`audio` = the track's stream index; AC3, E-AC3, DTS, TrueHD and PCM become AAC, the rest are copied), as Matroska with a clock of its own (see "A browser stream's clock"). For browsers, which cannot switch MKV audio tracks or decode those codecs. `container=mp4` sends fragmented MP4 instead (see "Streams for browsers"). Eight at a time, then 503. |
 
 ### The player's view of a Matroska file: `attachments=apart`
 
@@ -313,12 +313,40 @@ subtitle track, font and chapter, which only Matroska holds).
   (4.5 MB). Chromium plays both containers alike. Roxy Web asks for MP4 in Firefox and
   Safari.
 - What changes inside: the same video (copied, or converted to H.264), the same start
-  and clock (timestamps from zero at `start`); fragments at every keyframe and at least
-  every second (`-movflags frag_keyframe+empty_moov+default_base_moof -frag_duration
-  1000000`). Audio is copied into MP4 only when it is AAC or MP3 (every browser plays
-  those from MP4); anything else becomes AAC (5.1 at 384 kb/s or stereo at 160 kb/s).
-  HEVC copied into MP4 is tagged `hvc1` (Safari plays it only under that name).
+  and clock (below); fragments at every keyframe and at least every second
+  (`-movflags frag_keyframe+…+default_base_moof -frag_duration 1000000`). Audio is copied
+  into MP4 only when it is AAC or MP3 (every browser plays those from MP4); anything else
+  becomes AAC (5.1 at 384 kb/s or stereo at 160 kb/s). HEVC copied into MP4 is tagged
+  `hvc1` (Safari plays it only under that name).
 - `GET /v1/sources/{id}/remux/start` is the same for both containers.
+
+### A browser stream's clock
+
+A browser's stream begins at zero, and the page adds the stream's zero back: the picture
+of file time `t` is at `t - zero` in the stream, and its sound with it. What zero is:
+
+| Stream | Zero | Written how |
+|---|---|---|
+| conversion (`transcode?web=1`), any `start` | `start` | every picture and sound at its own time counted from `start`, nothing shifted (`-avoid_negative_ts disabled`); the encoder counts time in 1/90000 s with each picture at its own (`-fps_mode vfr -enc_time_base:v 1:90000`), not in whole frames from `start` |
+| remux, `start=0` | 0: the file's own clock | nothing shifted |
+| remux, `start` > 0 | what `remux/start?start=` answers: the decode time of the keyframe the seek lands on, up to a GOP before `start` | shifted until that is zero (`-avoid_negative_ts make_zero`): a browser plays nothing from before zero, and the copied video begins before `start` |
+
+Shifted to its first decode time, a stream with B-frames (nearly every file) has its first
+picture two frames after zero. That is counted in the answer of `remux/start`; a
+conversion and a remux from the start were shifted the same way with nothing to say so,
+and the page's clock, subtitles and skip markers ran two frames (60-83 ms) ahead of the
+picture there. Measured in Chrome and Firefox with films whose pictures carry their own
+number: clock - picture is 0 ms in every stream now (a conversion with COPIED sound in
+Firefox: up to one sound packet, 21 ms, late; see below).
+
+As MP4 the header says where each track begins (an edit list, `delay_moov`) for the first
+two rows; a remux from a point keeps the empty header written at once (`empty_moov`), in
+which every track begins at its own first decode time. Firefox counts a stream from its
+first sample, sound or picture: a stream from zero has one at zero (converted sound is cut
+at `start` to the sample; from the start of the file both begin there), and a remux from
+a point has its sound's first packet there. Copied sound cannot be cut inside a packet, so
+a conversion that copies it (AAC or MP3, 720p-class and up) begins in Firefox at its first
+packet or its first picture, whichever is earlier: up to 21 ms after `start`.
 
 ### Transcoding settings (admin)
 
