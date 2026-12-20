@@ -144,8 +144,19 @@ func each(ctx context.Context, r runner, fn func(rows row) error, q SQL, args ..
 			return err
 		}
 	}
-	return endRows(rows)
+	if err := endRows(rows); err != nil {
+		return err
+	}
+	return readerLeft(ctx)
 }
+
+// readerLeft is the error of a caller that left while its rows were read. The database
+// package notices a cancelled context on a goroutine of its own and closes the rows from
+// there: a read faster than that goroutine reads every row and ends with no error, as if
+// the caller were still there (TestReadingRows failed 3 times in 8 on a busy box). The
+// rule is a read cut short is an error, never an answer, so the context is looked at
+// once more when the rows are done.
+func readerLeft(ctx context.Context) error { return ctx.Err() }
 
 // all runs a statement and reads every row of its answer with scan. How the reading
 // ended is looked at here, once, for every caller (a read cut short is an error, never
@@ -166,6 +177,9 @@ func all[T any](ctx context.Context, r runner, scan func(row) (T, error), q SQL,
 		out = append(out, v)
 	}
 	if err := endRows(rows); err != nil {
+		return nil, err
+	}
+	if err := readerLeft(ctx); err != nil {
 		return nil, err
 	}
 	return out, nil
