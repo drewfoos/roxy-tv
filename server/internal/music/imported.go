@@ -680,6 +680,12 @@ func (ev aliasEvidence) learnAliases() map[string]string {
 // or holding every one of words), as pickVersion picks it; named are all the artists the
 // entry names, for telling apart songs its title does not.
 func (m *matcher) byCredit(title string, keys, words []string, named [][]string) string {
+	return pickVersion(m.creditedBy(title, keys, words), title, named)
+}
+
+// creditedBy are the songs of the entry's bare title, recordings of its kind, that credit
+// the artist (by one of keys, or holding every one of words).
+func (m *matcher) creditedBy(title string, keys, words []string) []matched {
 	var credited []matched
 	for _, c := range m.byTitle[Fold(bareTitle(title))] {
 		ok := c.holdsWords(words)
@@ -693,7 +699,7 @@ func (m *matcher) byCredit(title string, keys, words []string, named [][]string)
 			credited = append(credited, c)
 		}
 	}
-	return pickVersion(credited, title, named)
+	return credited
 }
 
 // otherRecordings are words that make a title another recording than the song's own (a

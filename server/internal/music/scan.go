@@ -90,6 +90,12 @@ type Service struct {
 
 	albumMu    sync.Mutex // one working-out of albums' loudness at a time (RefreshAlbumLoudness)
 	albumsRead func()     // tests: called between its reading and its writing
+
+	// The matcher of what another service names against the library's songs, kept for
+	// one shape of the library (library_match.go).
+	matchMu    sync.Mutex
+	matchKept  *LibraryMatcher
+	matchShape int64
 }
 
 // unreadFile is a file that could not be read as a song, as it was then. It has no
