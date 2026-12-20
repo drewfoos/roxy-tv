@@ -398,6 +398,8 @@ class PlayerSession(
     private var itemContainer: String? = null
     /** The playing file's own fonts, in a folder, when it was opened with them apart (Fonts.kt); a reload of it opens the same way. */
     private var itemFonts: String? = null
+    /** The playing file is opened as the server's view of it for players (see playerViewWanted); a reload of it too. */
+    private var itemApart = false
     /** This item's start as it is timed (StartTimeline), until it is said; the position it was last seen at; where it began; whether from the device. */
     private var timeline: StartTimeline? = null
     private var timelineProbe: Double? = null
@@ -839,6 +841,7 @@ class PlayerSession(
         itemSidecars = emptyList()
         itemCopies = emptyList()
         itemFonts = null
+        itemApart = false
         player.subtitleLanguageOverrides = emptyMap()
         player.subtitleCopies = emptyMap()
         itemTracks = null
@@ -946,8 +949,12 @@ class PlayerSession(
                 transcoding = use && mt != null
                 itemFonts = if (transcoding) { fonts?.cancel(); null } else fonts?.await()
                 if (itemFonts != null) timeline?.mark("fonts")
+                // The server's view of a Matroska file for players, with or without fonts in it (see playerViewWanted).
+                itemApart = src != null && playerViewWanted(src.container, src.attachments.size, fontsHad = itemFonts != null, local = false, transcoded = transcoding)
+                // What the file takes of the link, for how far a seek reads back for its subtitles (SubtitlePreroll).
+                if (src != null) fileBytesPerSec = (sourceKbps(src) * 1000 / 8).toLong()
                 timeline?.mark("load")
-                Timber.i("fonts: %s", if (fonts == null) "in the file" else if (itemFonts != null) "apart" else "in the file (not had apart)")
+                Timber.i("fonts: %s%s", if (fonts == null) "none apart" else if (itemFonts != null) "apart" else "in the file (not had apart)", if (itemApart) "; opened as the server's view for players" else "")
                 applyLanguageOverrides() // numbered as what is about to be opened numbers them
                 life.fileRequested()
                 // The original file's numbering; a transcode is opened on mpv's own choice.
@@ -957,7 +964,8 @@ class PlayerSession(
                     sid = itemPreload.sid, aid = itemPreload.aid, picture = itemPicture,
                     // A transcode's sound is what the server made of it: looked at once it is open.
                     audio = if (use && mt != null) null else Sound.expected(streams.orEmpty(), itemPreload.aid, params.audioLangs),
-                    audioTracks = if (use && mt != null) null else streams?.let { Sound.tracks(it) }, fontsDir = itemFonts, softwareVideo = itemSoftware)
+                    audioTracks = if (use && mt != null) null else streams?.let { Sound.tracks(it) }, fontsDir = itemFonts, softwareVideo = itemSoftware,
+                    apart = itemApart, bytesPerSec = fileBytesPerSec)
             }
         } else {
             life.fileRequested()
@@ -1222,7 +1230,7 @@ class PlayerSession(
             // On the tracks it played on: opened on mpv's choice, the session's picks then
             // switched after the load, and each switch is one of mpv's refresh seeks.
             val tracks = reloadTracks()
-            player.play(url, at.toInt(), sid = tracks.sid, aid = tracks.aid, picture = itemPicture, fontsDir = itemFonts, softwareVideo = itemSoftware)
+            player.play(url, at.toInt(), sid = tracks.sid, aid = tracks.aid, picture = itemPicture, fontsDir = itemFonts, softwareVideo = itemSoftware, apart = itemApart, bytesPerSec = fileBytesPerSec)
         }
     }
 
@@ -1736,7 +1744,7 @@ class PlayerSession(
         reloadTarget = at
         life.reloadStarted()
         val tracks = reloadTracks()
-        player.play(directUrl, at.toInt(), transcoded = false, sid = tracks.sid, aid = tracks.aid, picture = itemPicture, fontsDir = itemFonts, softwareVideo = itemSoftware)
+        player.play(directUrl, at.toInt(), transcoded = false, sid = tracks.sid, aid = tracks.aid, picture = itemPicture, fontsDir = itemFonts, softwareVideo = itemSoftware, apart = itemApart, bytesPerSec = fileBytesPerSec)
         watchReload(at)
     }
 

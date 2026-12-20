@@ -179,10 +179,28 @@ internal fun fontsApartWanted(container: String?, attachments: Int, local: Boole
 }
 
 /**
- * The address a load opens: with its fonts apart when it was given a folder of them
- * (and it is a file on the server, not a conversion).
+ * Whether a file is opened as the server's view of it for players (`attachments=apart`): a
+ * Matroska file on the server (not a download, not a conversion) whose fonts, if it has
+ * any, are at hand apart ([fontsHad]). The view is the file with its attachments stepped
+ * over and, from a server that does so, with the tags at its end no longer pointed at:
+ * mkvmerge writes its statistics there, after the last frame, and every player went to the
+ * end of the file and back for them at every open, three connections where one does (86%
+ * of the library's Matroska files; a start away from home 0.67 -> 0.46 s: Kodi audit,
+ * 2026-12-19). A file with no attachments is asked for the same way: a server from before
+ * that change answers with the file as it is. A file whose fonts could not be had apart
+ * opens as it is, its fonts inside it, as before.
  */
-internal fun apartAddress(url: String, fontsDir: String?, transcoded: Boolean): String {
-    if (fontsDir == null || transcoded || !url.startsWith("http") || "attachments=apart" in url) return url
+internal fun playerViewWanted(container: String?, attachments: Int, fontsHad: Boolean, local: Boolean, transcoded: Boolean): Boolean {
+    if (local || transcoded || (attachments > 0 && !fontsHad)) return false
+    val c = container?.lowercase().orEmpty()
+    return "matroska" in c || "webm" in c || c == "mkv"
+}
+
+/**
+ * The address a load opens: the server's view for players when it is asked for ([apart],
+ * see [playerViewWanted]), for a file on the server, not a conversion.
+ */
+internal fun apartAddress(url: String, apart: Boolean, transcoded: Boolean): String {
+    if (!apart || transcoded || !url.startsWith("http") || "attachments=apart" in url) return url
     return url + (if ('?' in url) "&" else "?") + "attachments=apart"
 }

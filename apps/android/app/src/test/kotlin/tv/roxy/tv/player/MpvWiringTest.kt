@@ -213,7 +213,8 @@ class MpvWiringTest {
     // option, 0.6.42). A retry of the load (a token in the address) opens the same way.
     @Test fun eachLoadSetsTheFilesOwnFontsOrNone() {
         val load = body("private fun loadPending()")
-        assertTrue("the address is the apart one when a folder was given", "val url = apartAddress(pendingUrl ?: return, fontsDir, pendingTranscode)" in load)
+        assertTrue("the address is the server's view for players when that was asked for", "val url = apartAddress(pendingUrl ?: return, pendingApart, pendingTranscode)" in load)
+        assertTrue("which a folder of fonts asks for by itself", "apart: Boolean = fontsDir != null" in src)
         val set = load.indexOf("mpv.setPropertyString(\"sub-fonts-dir\", fontsDir ?: \"\")")
         assertTrue("set at every load, before it", set in 0 until load.indexOf("\"loadfile\""))
         assertTrue("a retry keeps the folder", "pendingFontsDir = lastFontsDir" in src)

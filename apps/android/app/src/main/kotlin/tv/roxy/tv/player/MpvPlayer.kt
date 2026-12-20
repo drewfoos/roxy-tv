@@ -647,7 +647,8 @@ class MpvPlayer(
      * [startNative]); a transcode is ordinary video whatever its source was.
      */
     internal fun play(url: String, start: Int = options.startSeconds, transcoded: Boolean = false, sid: Int? = null, aid: Int? = null, picture: KnownPicture? = null,
-                      audio: Sound.Track? = null, audioTracks: List<Sound.Track>? = null, fontsDir: String? = null, softwareVideo: Boolean = false) {
+                      audio: Sound.Track? = null, audioTracks: List<Sound.Track>? = null, fontsDir: String? = null, softwareVideo: Boolean = false,
+                      apart: Boolean = fontsDir != null, bytesPerSec: Long = 0) {
         if (destroyed) return
         // [audio]: the track the file is expected to open on, so its sound goes out the right
         // way from the first frame (null: not known, looked at once it is open).
@@ -663,6 +664,13 @@ class MpvPlayer(
         // [fontsDir]: the file's own fonts in a folder (Fonts.kt): it is opened with them
         // apart (attachments=apart), and mpv is given them from there.
         pendingFontsDir = if (transcoded) null else fontsDir
+        // [apart]: a Matroska file on the server is asked for as the server's view of it for
+        // players (attachments=apart): its fonts stepped over, when it has any and they are
+        // in [fontsDir], and the tags at its end no longer sent for at every open (Fonts.kt).
+        pendingApart = apart && !transcoded
+        // [bytesPerSec]: what the file takes of the link (0: not known), for how far a seek
+        // reads back for its subtitles (SubtitlePreroll).
+        pendingBytesPerSec = if (transcoded) 0 else bytesPerSec
         // [softwareVideo]: a picture no hardware decoder can be named for (see
         // needsSoftwareDecoding): decoded in software, for this file only. A conversion is
         // the server's H.264.
@@ -675,8 +683,14 @@ class MpvPlayer(
     /** The last load was decoded in software by its own option: a retry of that load is too. */
     @Volatile private var lastSoftware = false
 
-    /** The options that hold for the one file a loadfile opens (mpv puts its own back after it). */
-    private fun perFileOptions(software: Boolean): String? = if (software) "hwdec=no" else null
+    /** The options that hold for the one file a loadfile opens (mpv puts its own back after it): null when it has none. */
+    private fun perFileOptions(software: Boolean, bytesPerSec: Long, streamed: Boolean): String? =
+        (listOfNotNull("hwdec=no".takeIf { software }) + SubtitlePreroll.options(bytesPerSec, streamed)).joinToString(",").ifEmpty { null }
+
+    @Volatile private var pendingApart = false
+    @Volatile private var pendingBytesPerSec = 0L
+    /** As the last loadfile was made: a retry of that load is made the same way. */
+    @Volatile private var lastBytesPerSec = 0L
 
     @Volatile private var pendingFontsDir: String? = null
     /** The fonts folder the last loadfile was given: a retry of that load opens with it too. */
@@ -751,7 +765,11 @@ class MpvPlayer(
         // A surface coming back with nothing to load must not touch the frame-rate gate:
         // the gate is reset on the new file's START_FILE (in event order, see FrameRateGate).
         val fontsDir = pendingFontsDir
-        val url = apartAddress(pendingUrl ?: return, fontsDir, pendingTranscode)
+        val url = apartAddress(pendingUrl ?: return, pendingApart, pendingTranscode)
+        pendingApart = false
+        val bytesPerSec = pendingBytesPerSec
+        pendingBytesPerSec = 0
+        lastBytesPerSec = bytesPerSec
         pendingUrl = null
         pendingFontsDir = null
         lastFontsDir = fontsDir
@@ -826,7 +844,7 @@ class MpvPlayer(
         queuedLoads.incrementAndGet()
         // A file is on its way: mpv is no longer idle (it says so itself when the load begins).
         said.said("idle-active", false)
-        val perFile = perFileOptions(software)
+        val perFile = perFileOptions(software, bytesPerSec, streamed = loadUrl.startsWith("http") && !pendingTranscode)
         if (perFile != null) Timber.i("this file: %s", perFile)
         mpv.command(if (perFile == null) arrayOf("loadfile", loadUrl, "replace") else arrayOf("loadfile", loadUrl, "replace", "-1", perFile))
         // Playing, unless the session asked for its first file to open paused (startPaused).
@@ -1522,7 +1540,7 @@ class MpvPlayer(
         Timber.w("native HDR output: the video chain did not open; the file plays on the normal output from %.1f s", at)
         leaveNativeHdr()
         if (listener?.onNativeHdrFailed(at) == true) return
-        play(url, at.toInt(), lastTranscoded, sid = currentTrackId("sub"), aid = currentTrackId("audio").takeIf { it > 0 }, fontsDir = lastFontsDir, softwareVideo = lastSoftware)
+        play(url, at.toInt(), lastTranscoded, sid = currentTrackId("sub"), aid = currentTrackId("audio").takeIf { it > 0 }, fontsDir = lastFontsDir, softwareVideo = lastSoftware, bytesPerSec = lastBytesPerSec)
     }
 
     /** A new file starts from the normal (tone-mapped, subtitled) output, unless it began on the native one. */
@@ -1613,7 +1631,7 @@ class MpvPlayer(
                     // An older server: it only takes the token in the URL.
                     Timber.w("open with the token header failed; retrying with it in the URL")
                     tokenInHeader = false
-                    post { if (pendingUrl == null) { pendingUrl = lastUrl; pendingSid = lastLoadSid; pendingAid = lastLoadAid; pendingFontsDir = lastFontsDir; pendingSoftware = lastSoftware; if (surfaceReady) loadPending() } }
+                    post { if (pendingUrl == null) { pendingUrl = lastUrl; pendingSid = lastLoadSid; pendingAid = lastLoadAid; pendingFontsDir = lastFontsDir; pendingSoftware = lastSoftware; pendingBytesPerSec = lastBytesPerSec; if (surfaceReady) loadPending() } }
                 } else if (failed) {
                     Timber.w("the file failed to open: %s", lastUrl?.substringBefore("?"))
                     post { listener?.onLoadFailed() }

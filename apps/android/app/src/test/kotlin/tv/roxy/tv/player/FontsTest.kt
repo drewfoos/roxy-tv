@@ -102,13 +102,46 @@ class FontsTest {
         assertFalse("an MP4", fontsApartWanted("mov,mp4,m4a,3gp,3g2,mj2", 3, local = false, transcoded = false))
     }
 
+    // Kodi audit 2026-12-19 (demux 1): 1,975 of the library's 2,392 Matroska files carry
+    // mkvmerge's statistics tags after their last frame, and every player went to the end of
+    // the file and back for them at every open: three connections instead of one. The
+    // server's view for players (attachments=apart) no longer points at them, so the app
+    // asks for that view for every Matroska file, with fonts in it or without.
+    @Test fun everyMatroskaStreamAsksForThePlayerView() {
+        assertTrue("no attachments at all", playerViewWanted("matroska,webm", 0, fontsHad = false, local = false, transcoded = false))
+        assertTrue("mkv", playerViewWanted("mkv", 0, fontsHad = false, local = false, transcoded = false))
+        assertTrue("fonts, and they are at hand apart", playerViewWanted("matroska,webm", 8, fontsHad = true, local = false, transcoded = false))
+        // Its fonts could not be had apart (no answer in time, a fetch that failed): the file as it is, its fonts inside it.
+        assertFalse(playerViewWanted("matroska,webm", 8, fontsHad = false, local = false, transcoded = false))
+        assertFalse("a download is the file", playerViewWanted("matroska,webm", 0, fontsHad = false, local = true, transcoded = false))
+        assertFalse("a conversion is the server's own stream", playerViewWanted("matroska,webm", 0, fontsHad = false, local = false, transcoded = true))
+        assertFalse("an MP4 has no such view", playerViewWanted("mov,mp4,m4a,3gp,3g2,mj2", 0, fontsHad = false, local = false, transcoded = false))
+        assertFalse("a container the server did not say", playerViewWanted(null, 0, fontsHad = false, local = false, transcoded = false))
+    }
+
+    // The session's side, in its source (it needs a server to run): the view is asked for by
+    // what the server already says of the file (its container, its attachments), so it works
+    // against a server from before the view hid the tags (which answers a file without
+    // attachments with the file itself), and every reload of the file opens the same way.
+    @Test fun theSessionAsksForTheViewAndReloadsTheSameWay() {
+        val session = java.io.File("src/main/kotlin/tv/roxy/tv/player/PlayerSession.kt").readText()
+        assertTrue("itemApart = src != null && playerViewWanted(src.container, src.attachments.size, fontsHad = itemFonts != null, local = false, transcoded = transcoding)" in session)
+        assertEquals("the first open, a reconnect and a reload of the item", 3, Regex("""fontsDir = itemFonts, softwareVideo = itemSoftware,\s+apart = itemApart, bytesPerSec = fileBytesPerSec\)""").findAll(session).count())
+        assertEquals("every play of the item's own file passes its fonts with the view", Regex("""fontsDir = itemFonts""").findAll(session).count(), Regex("""apart = itemApart""").findAll(session).count())
+        assertTrue("a new item starts without it", "        itemApart = false\n" in session.substring(session.indexOf("private fun prepareAndPlay(")).substringBefore("val wantTranscode ="))
+        assertTrue("its fonts are still fetched only when it has any", "fontsApartWanted(src.container, src.attachments.size, local = false, transcoded = false)" in session)
+        val mpv = java.io.File("src/main/kotlin/tv/roxy/tv/player/MpvPlayer.kt").readText()
+        assertTrue("never for a conversion", "pendingApart = apart && !transcoded" in mpv)
+    }
+
     @Test fun theAddressAFileOpensOn() {
-        assertEquals("http://s/v1/stream/a?mt=t&attachments=apart", apartAddress("http://s/v1/stream/a?mt=t", "/f", transcoded = false))
-        assertEquals("http://s/v1/stream/a?attachments=apart", apartAddress("http://s/v1/stream/a", "/f", transcoded = false))
-        assertEquals("no folder: as it is", "http://s/v1/stream/a", apartAddress("http://s/v1/stream/a", null, transcoded = false))
-        assertEquals("a conversion: as it is", "http://s/t?x=1", apartAddress("http://s/t?x=1", "/f", transcoded = true))
-        assertEquals("a file on the device: as it is", "/data/ep.mkv", apartAddress("/data/ep.mkv", "/f", transcoded = false))
-        assertEquals("not twice", "http://s/a?attachments=apart", apartAddress("http://s/a?attachments=apart", "/f", transcoded = false))
+        assertEquals("http://s/v1/stream/a?mt=t&attachments=apart", apartAddress("http://s/v1/stream/a?mt=t", apart = true, transcoded = false))
+        assertEquals("http://s/v1/stream/a?attachments=apart", apartAddress("http://s/v1/stream/a", apart = true, transcoded = false))
+        assertEquals("not asked for: as it is", "http://s/v1/stream/a", apartAddress("http://s/v1/stream/a", apart = false, transcoded = false))
+        assertEquals("a conversion: as it is", "http://s/t?x=1", apartAddress("http://s/t?x=1", apart = true, transcoded = true))
+        assertEquals("a file on the device: as it is", "/data/ep.mkv", apartAddress("/data/ep.mkv", apart = true, transcoded = false))
+        assertEquals("not twice", "http://s/a?attachments=apart", apartAddress("http://s/a?attachments=apart", apart = true, transcoded = false))
+        assertEquals("a load made again from its own address keeps the view", "http://s/a?attachments=apart", apartAddress("http://s/a?attachments=apart", apart = false, transcoded = false))
     }
 
     // The next episode's fonts fetched ahead while this one's are fetched to play: a font
