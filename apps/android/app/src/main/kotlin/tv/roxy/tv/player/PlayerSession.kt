@@ -566,7 +566,7 @@ class PlayerSession(
             override fun seekBy(seconds: Int) = actions.seekBy(seconds)
             override fun next() = playNext()
             override fun stop() { reportProgress("stop"); host.back() }
-            override fun duck(on: Boolean) = player.setVolume(if (on) 40 else 100)
+            override fun duck(on: Boolean) = this@PlayerSession.duck(on)
             override fun isPlaying(): Boolean = !player.isPaused()
         })
         runCatching { displayManager?.registerDisplayListener(displayListener, main) }
@@ -690,6 +690,17 @@ class PlayerSession(
                 if ((tick / 2) % (PROGRESS_INTERVAL_MS / 1000).toInt() == 0 && !player.isPaused()) reportProgress("tick")
             }
         }
+    }
+
+    private var duckJob: Job? = null
+    /** mpv's volume as this session last set it (full, or on its way down or up: see [Duck]). */
+    private var volume = Duck.FULL
+
+    /** The sound down under another app's short sound, or back up: as a ramp, from wherever it is (see [Duck]). */
+    private fun duck(on: Boolean) {
+        duckJob?.cancel()
+        val steps = Duck.ramp(volume, if (on) Duck.LOW else Duck.FULL)
+        duckJob = scope.launch { for (v in steps) { volume = v; player.setVolume(v); delay(Duck.STEP_MS) } }
     }
 
     private var statsJob: Job? = null
