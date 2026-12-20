@@ -33,6 +33,7 @@ import tv.roxy.tv.api.Item
 import tv.roxy.tv.api.UserData
 import tv.roxy.tv.player.PlayerActions
 import tv.roxy.tv.player.PlayerControls
+import tv.roxy.tv.player.PlayerPosition
 import tv.roxy.tv.player.PlayerUiState
 import tv.roxy.tv.player.Sheet
 import tv.roxy.tv.ui.phone.ContinueRow
@@ -247,10 +248,10 @@ class Shots {
     }
 
     private fun tvPlayer(name: String, sheet: Sheet, with: (PlayerUiState) -> PlayerUiState = { it }) {
-        val state = with(PlayerUiState(title = "The End of the World", subtitle = "Sword Art Online  S01E14", positionSec = 1160.0, durationSec = 1421.0, bufferedSec = 1250.0, paused = true, hasNext = true, fullscreen = null))
+        val state = with(PlayerUiState(title = "The End of the World", subtitle = "Sword Art Online  S01E14", durationSec = 1421.0, paused = true, hasNext = true, fullscreen = null))
         compose.setContent {
             Box(Modifier.fillMaxSize().background(Color(0xFF6A5A4A))) {
-                PlayerControls(state = state, visible = true, sheet = sheet, onSheet = {}, onInteraction = {}, actions = noActions)
+                PlayerControls(state = state, position = { PlayerPosition(1160.0, 1250.0) }, visible = true, sheet = sheet, onSheet = {}, onInteraction = {}, actions = noActions)
             }
         }
         compose.waitForIdle()
@@ -279,11 +280,11 @@ class Shots {
     @Test @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")
     fun tvSkipHidden() = tvSkip("tv-skip-hidden", false)
     private fun tvSkip(name: String, visible: Boolean) {
-        val state = PlayerUiState(title = "The End of the World", subtitle = "Sword Art Online  S01E14", positionSec = 95.0, durationSec = 1421.0, paused = false, hasNext = true, fullscreen = null,
+        val state = PlayerUiState(title = "The End of the World", subtitle = "Sword Art Online  S01E14", durationSec = 1421.0, paused = false, hasNext = true, fullscreen = null,
             segments = listOf(tv.roxy.tv.api.MediaSegment("intro", 90_000, 180_000)))
         compose.setContent {
             Box(Modifier.fillMaxSize().background(Color(0xFF6A5A4A))) {
-                PlayerControls(state = state, visible = visible, sheet = Sheet.None, onSheet = {}, onInteraction = {}, actions = noActions)
+                PlayerControls(state = state, position = { PlayerPosition(95.0) }, visible = visible, sheet = Sheet.None, onSheet = {}, onInteraction = {}, actions = noActions)
             }
         }
         compose.waitForIdle()
@@ -292,12 +293,12 @@ class Shots {
 
     @Test @Config(qualifiers = "w412dp-h915dp-port-xxhdpi")
     fun phoneUprightSettings() {
-        val state = PlayerUiState(title = "An Explosion for This Chunchunmaru!", subtitle = "KonoSuba  S01E02", positionSec = 300.0, durationSec = 1440.0, paused = true, hasNext = true, fullscreen = false)
+        val state = PlayerUiState(title = "An Explosion for This Chunchunmaru!", subtitle = "KonoSuba  S01E02", durationSec = 1440.0, paused = true, hasNext = true, fullscreen = false)
         compose.setContent {
             // The episode page in miniature: the video, then the series and episode title.
             androidx.compose.foundation.layout.Column(Modifier.fillMaxSize().background(Color(0xFF101014))) {
                 Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color(0xFF6A5A4A))) {
-                    PlayerControls(state = state, visible = true, sheet = Sheet.Settings, onSheet = {}, onInteraction = {}, actions = noActions)
+                    PlayerControls(state = state, position = { PlayerPosition(300.0) }, visible = true, sheet = Sheet.Settings, onSheet = {}, onInteraction = {}, actions = noActions)
                 }
                 androidx.compose.material3.Text("KonoSuba", color = Color(0xFF4FA8FF), modifier = Modifier.padding(start = 16.dp, top = 14.dp))
                 androidx.compose.material3.Text("E2 - An Explosion for This Chunchunmaru!", color = Color.White,
@@ -315,10 +316,10 @@ class Shots {
 
     @Test @Config(qualifiers = "w915dp-h412dp-land-xxhdpi")
     fun phonePlayerSettings() {
-        val state = PlayerUiState(title = "An Explosion for This Chunchunmaru!", subtitle = "KonoSuba  S01E02", positionSec = 300.0, durationSec = 1440.0, paused = true, hasNext = true, fullscreen = true, autoplay = false)
+        val state = PlayerUiState(title = "An Explosion for This Chunchunmaru!", subtitle = "KonoSuba  S01E02", durationSec = 1440.0, paused = true, hasNext = true, fullscreen = true, autoplay = false)
         compose.setContent {
             Box(Modifier.fillMaxSize().background(Color(0xFF6A5A4A))) {
-                PlayerControls(state = state, visible = true, sheet = Sheet.Settings, onSheet = {}, onInteraction = {}, actions = noActions)
+                PlayerControls(state = state, position = { PlayerPosition(300.0) }, visible = true, sheet = Sheet.Settings, onSheet = {}, onInteraction = {}, actions = noActions)
             }
         }
         compose.waitForIdle()
@@ -351,10 +352,10 @@ class Shots {
 
     @Test @Config(qualifiers = "w915dp-h412dp-land-xxhdpi")
     fun phonePlayerAudioSync() {
-        val state = withTracks(PlayerUiState(title = "An Explosion for This Chunchunmaru!", subtitle = "KonoSuba  S01E02", positionSec = 300.0, durationSec = 1440.0, paused = true, hasNext = true, fullscreen = true))
+        val state = withTracks(PlayerUiState(title = "An Explosion for This Chunchunmaru!", subtitle = "KonoSuba  S01E02", durationSec = 1440.0, paused = true, hasNext = true, fullscreen = true))
         compose.setContent {
             Box(Modifier.fillMaxSize().background(Color(0xFF6A5A4A))) {
-                PlayerControls(state = state, visible = true, sheet = Sheet.AudioSync, onSheet = {}, onInteraction = {}, actions = noActions)
+                PlayerControls(state = state, position = { PlayerPosition(300.0) }, visible = true, sheet = Sheet.AudioSync, onSheet = {}, onInteraction = {}, actions = noActions)
             }
         }
         compose.waitForIdle()

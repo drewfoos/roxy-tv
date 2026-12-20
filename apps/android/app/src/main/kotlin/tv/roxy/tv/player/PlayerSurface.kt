@@ -145,6 +145,7 @@ fun PlayerSurface(
         PlayerControls(
             spinning = spinning,
             state = session.ui,
+            position = { session.position },
             visible = session.controlsVisible,
             sheet = session.sheet,
             onSheet = { s -> session.openSheet(s) },

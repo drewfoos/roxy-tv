@@ -80,6 +80,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -96,7 +98,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -105,18 +106,30 @@ import tv.roxy.tv.api.MediaSegment
 import tv.roxy.tv.ui.components.tapClick
 import tv.roxy.tv.ui.theme.RoxyColors
 
-/** Snapshot of what the controls show; refreshed by the activity a few times a second. */
+/**
+ * Where the playhead is: the one part of the controls that moves by itself, kept apart from
+ * [PlayerUiState] so that its ticks (twice a second while playing, at every press of a scrub)
+ * reach only what shows it: the times (when their second changes) and the seek bar (drawn
+ * again, not composed again). Measured on the TV (0.8.20, controls up): with the position
+ * in [PlayerUiState] every tick composed the whole layer again, 5-16 ms of the main thread's
+ * 10-26 ms a frame on its 32-bit cores, and drew all of it again.
+ */
+@androidx.compose.runtime.Immutable
+data class PlayerPosition(
+    val positionSec: Double = 0.0,
+    val bufferedSec: Double = 0.0,
+    /** Where a D-pad scrub will seek to (the seek bar previews it), or null. */
+    val scrubSec: Double? = null,
+)
+
+/** Snapshot of what the controls show; refreshed by the activity a few times a second. Where the playhead is lives in [PlayerPosition]. */
 data class PlayerUiState(
     val title: String = "",
     val subtitle: String = "",            // series + SxxEyy, or the year for movies
-    val positionSec: Double = 0.0,
     val durationSec: Double = 0.0,
-    val bufferedSec: Double = 0.0,
     val paused: Boolean = false,
     /** Waiting on the network, a seek or a (re)load while meant to be playing: the spinner. */
     val buffering: Boolean = false,
-    /** Where a D-pad scrub will seek to (the seek bar previews it), or null. */
-    val scrubSec: Double? = null,
     val muted: Boolean = false,
     val speed: Double = 1.0,
     val subtitleTracks: List<MpvPlayer.Track> = emptyList(),
@@ -152,11 +165,11 @@ data class PlayerUiState(
     /** The viewer's offset of the subtitles showing, ms (positive: later), kept for the title and track. */
     val subtitleDelayMs: Int = 0,
 ) {
-    /** The skippable segment the playhead is inside, if any. */
-    val activeSegment: MediaSegment? get() = segments.firstOrNull { positionSec >= it.startSec && positionSec < it.endSec - 1.0 }
+    /** The skippable segment the playhead at [positionSec] is inside, if any. */
+    fun activeSegment(positionSec: Double): MediaSegment? = segments.firstOrNull { positionSec >= it.startSec && positionSec < it.endSec - 1.0 }
 
     /** [activeSegment] while the Skip button is still meant to show (Crunchyroll's: a short while after it starts). */
-    val skippableSegment: MediaSegment? get() = activeSegment?.takeIf { skipWindowSec <= 0 || positionSec < it.startSec + skipWindowSec }
+    fun skippableSegment(positionSec: Double): MediaSegment? = activeSegment(positionSec)?.takeIf { skipWindowSec <= 0 || positionSec < it.startSec + skipWindowSec }
 }
 
 /**
@@ -327,6 +340,11 @@ private val Muted = Color(0xFFB0B4BA)
 @Composable
 fun PlayerControls(
     state: PlayerUiState,
+    /**
+     * Where the playhead is, read only where it shows (see [PlayerPosition]): the session
+     * hands its own state's getter, so a tick does not compose this function again.
+     */
+    position: () -> PlayerPosition,
     visible: Boolean,
     sheet: Sheet,
     onSheet: (Sheet) -> Unit,
@@ -368,7 +386,13 @@ fun PlayerControls(
     // comes and goes; it takes focus when it appears so OK skips.
     val tv = !cr && !compact
     val skipFocus = remember { FocusRequester() }
-    val skipSeg = state.skippableSegment?.takeIf { !state.autoSkip && !state.nextCardShown }
+    // The segment under the playhead changes a few times an episode, the playhead twice a
+    // second: this composes again only when the segment does.
+    val playhead = androidx.compose.runtime.rememberUpdatedState(position)
+    val segmentNow by remember(state.segments, state.skipWindowSec) {
+        androidx.compose.runtime.derivedStateOf { state.skippableSegment(playhead.value().positionSec) }
+    }
+    val skipSeg = segmentNow?.takeIf { !state.autoSkip && !state.nextCardShown }
     LaunchedEffect(skipSeg?.type, skipSeg?.startSec) { if (tv && skipSeg != null && sheet == Sheet.None) { withFrameNanos { }; runCatching { skipFocus.requestFocus() } } }
     // Skip going away with the focus on it (pressed, or the intro ended) took the focus with
     // it. Noted here, while composing, before the button is gone; see the effect below.
@@ -376,7 +400,7 @@ fun PlayerControls(
     val skipFocused = remember { booleanArrayOf(false) }
     val skipLeftFocused = remember { booleanArrayOf(false) }
     if (!tvSkipUp && skipFocused[0]) { skipFocused[0] = false; skipLeftFocused[0] = true }
-    state.skippableSegment?.let { seg ->
+    segmentNow?.let { seg ->
         if (!state.autoSkip && !state.nextCardShown) {
             if (tv) SkipButton(
                 seg.label, onClick = { actions.seekTo(seg.endSec); onInteraction() }, large = true, focusRequester = skipFocus, tag = "tv-skip", endOfRow = true, onFocusChange = { skipFocused[0] = it },
@@ -463,13 +487,15 @@ fun PlayerControls(
 
         // Bottom. On the page: the elapsed and total times, then the seek bar flush with the
         // edges (Crunchyroll). Elsewhere: seek bar, then the YouTube button row, sharing an inset.
-        if (cr) Column(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+        // The times and the bar are a layer of their own: what a tick changes is drawn again
+        // there, and the rest of the controls keeps what it drew.
+        if (cr) Column(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().graphicsLayer()) {
             Row(modifier = Modifier.fillMaxWidth().padding(horizontal = if (compact) 10.dp else 16.dp)) {
-                Text(fmtTime(state.positionSec), color = Color.White, fontSize = if (compact) 11.sp else 13.sp)
+                ClockText({ position().positionSec }, fontSize = if (compact) 11.sp else 13.sp)
                 Spacer(Modifier.weight(1f))
                 Text(fmtTime(state.durationSec), color = Color.White, fontSize = if (compact) 11.sp else 13.sp)
             }
-            SeekBar(state, trickplay, modifier = Modifier.fillMaxWidth(), onSeek = { actions.seekTo(it); onInteraction() }, actions = actions, onFocus = onInteraction, color = RoxyColors.accent, flush = true)
+            SeekBar(state, position, trickplay, modifier = Modifier.fillMaxWidth(), onSeek = { actions.seekTo(it); onInteraction() }, actions = actions, onFocus = onInteraction, color = RoxyColors.accent, flush = true)
         }
         // The TV: elapsed time, the bar, the time left, and nothing else (Crunchyroll's TV
         // app). Everything else (subtitles, audio, speed, quality, auto-skip) is under the
@@ -478,10 +504,11 @@ fun PlayerControls(
             if (state.paused) Box(modifier = Modifier.align(Alignment.Center).size(40.dp).clip(CircleShape).background(Bar), contentAlignment = Alignment.Center) {
                 Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
             }
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = TvTimesSide, end = TvTimesSide, bottom = TvBarBottom)) {
-                Text(fmtTime(state.positionSec), color = Color.White, fontSize = 17.sp)
-                SeekBar(state, trickplay, modifier = Modifier.weight(1f).padding(horizontal = 20.dp), onSeek = { actions.seekTo(it); onInteraction() }, actions = actions, onFocus = onInteraction, focusRequester = seekFocus)
-                Text(fmtTime((state.durationSec - state.positionSec).coerceAtLeast(0.0)), color = Color.White, fontSize = 17.sp)
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = TvTimesSide, end = TvTimesSide, bottom = TvBarBottom).graphicsLayer()) {
+                ClockText({ position().positionSec }, fontSize = 17.sp)
+                SeekBar(state, position, trickplay, modifier = Modifier.weight(1f).padding(horizontal = 20.dp), onSeek = { actions.seekTo(it); onInteraction() }, actions = actions, onFocus = onInteraction, focusRequester = seekFocus)
+                val duration = state.durationSec
+                ClockText({ (duration - position().positionSec).coerceAtLeast(0.0) }, fontSize = 17.sp)
             }
         }
 
@@ -695,16 +722,18 @@ private fun SkipButton(label: String, onClick: () -> Unit, modifier: Modifier, c
  * follows when the presses stop (or on OK; OK on a resting bar is play/pause).
  */
 @Composable
-private fun SeekBar(state: PlayerUiState, trickplay: TrickplayPreview?, modifier: Modifier, onSeek: (Double) -> Unit, actions: PlayerActions, onFocus: () -> Unit, color: Color = Bar, flush: Boolean = false, focusRequester: FocusRequester? = null) {
+private fun SeekBar(state: PlayerUiState, position: () -> PlayerPosition, trickplay: TrickplayPreview?, modifier: Modifier, onSeek: (Double) -> Unit, actions: PlayerActions, onFocus: () -> Unit, color: Color = Bar, flush: Boolean = false, focusRequester: FocusRequester? = null) {
     var focused by remember { mutableStateOf(false) }
     val dur = state.durationSec.takeIf { it > 0 } ?: 1.0
     var dragFraction by remember { mutableStateOf<Float?>(null) }
     val dragging = dragFraction != null
     LaunchedEffect(dragging) { while (dragging) { onFocus(); kotlinx.coroutines.delay(1500) } }
 
-    val previewSec: Double? = dragFraction?.let { it * dur } ?: state.scrubSec
-    val shownFraction = dragFraction ?: ((state.scrubSec ?: state.positionSec) / dur).toFloat().coerceIn(0f, 1f)
-    val bufferedFraction = (state.bufferedSec / dur).toFloat().coerceIn(0f, 1f)
+    // The playhead is read where the bar is drawn (a tick draws it again, composes nothing);
+    // a scrub's place is read here, for the preview's picture and time.
+    val playhead = androidx.compose.runtime.rememberUpdatedState(position)
+    val scrubSec by remember { androidx.compose.runtime.derivedStateOf { playhead.value().scrubSec } }
+    val previewSec: Double? = dragFraction?.let { it * dur } ?: scrubSec
     val big = focused || dragging
 
     BoxWithConstraints(modifier = modifier.height(if (flush) 20.dp else 32.dp)) {
@@ -764,6 +793,9 @@ private fun SeekBar(state: PlayerUiState, trickplay: TrickplayPreview?, modifier
                     )
                 },
         ) {
+            val at = playhead.value()
+            val shownFraction = dragFraction ?: ((at.scrubSec ?: at.positionSec) / dur).toFloat().coerceIn(0f, 1f)
+            val bufferedFraction = (at.bufferedSec / dur).toFloat().coerceIn(0f, 1f)
             val trackH = (if (big) 5.dp else 3.dp).toPx()
             val y = size.height / 2
             val r = CornerRadius(trackH / 2)
@@ -781,23 +813,32 @@ private fun SeekBar(state: PlayerUiState, trickplay: TrickplayPreview?, modifier
     }
 }
 
-/** Draws the trickplay tile for [positionSec], loading its sheet on demand. */
+/**
+ * Draws the trickplay tile for [positionSec]: the tile's own picture, cut from its sheet off
+ * the main thread (see [TrickplayPreview.tile]). The tile shown stays until the next one is
+ * cut, so a scrub never flashes an empty box.
+ */
 @Composable
 private fun TrickplayTile(trickplay: TrickplayPreview, positionSec: Double, modifier: Modifier) {
-    val m = trickplay.manifest
-    val tile = m.tileIndex(positionSec)
-    val sheetIndex = m.sheetOf(tile)
-    var image by remember(sheetIndex) { mutableStateOf(trickplay.cached(sheetIndex)) }
-    LaunchedEffect(sheetIndex) { if (image == null) image = trickplay.sheet(sheetIndex) }
-    val img = image ?: return
+    val tile = trickplay.manifest.tileIndex(positionSec)
+    val ready = trickplay.cachedTile(tile)
+    var last by remember(trickplay) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(trickplay, tile) { last = ready ?: trickplay.tile(tile) ?: last }
+    val img = ready ?: last ?: return
     Canvas(modifier = modifier) {
-        drawImage(
-            image = img,
-            srcOffset = IntOffset(m.columnOf(tile) * m.width, m.rowOf(tile) * m.height),
-            srcSize = IntSize(m.width, m.height),
-            dstSize = IntSize(size.width.toInt(), size.height.toInt()),
-        )
+        drawImage(image = img, dstSize = IntSize(size.width.toInt(), size.height.toInt()))
     }
+}
+
+/**
+ * A time that follows the playhead ([seconds] reads it): composed again only when the second
+ * it shows changes, not at every tick.
+ */
+@Composable
+private fun ClockText(seconds: () -> Double, fontSize: androidx.compose.ui.unit.TextUnit) {
+    val read = androidx.compose.runtime.rememberUpdatedState(seconds)
+    val text by remember { androidx.compose.runtime.derivedStateOf { fmtTime(read.value()) } }
+    Text(text, color = Color.White, fontSize = fontSize)
 }
 
 /** Flat icon button for the bottom row: white icon, white focus ring, optional red underline. */

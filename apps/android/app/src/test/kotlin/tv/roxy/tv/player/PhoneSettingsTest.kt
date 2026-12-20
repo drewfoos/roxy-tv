@@ -57,10 +57,10 @@ class PhoneSettingsTest {
 
     private fun show(): () -> Sheet {
         var sheet by mutableStateOf(Sheet.Settings)
-        val state = PlayerUiState(title = "An Explosion for This Chunchunmaru!", subtitle = "KonoSuba  S01E02", positionSec = 300.0, durationSec = 1440.0, paused = true, fullscreen = true)
+        val state = PlayerUiState(title = "An Explosion for This Chunchunmaru!", subtitle = "KonoSuba  S01E02", durationSec = 1440.0, paused = true, fullscreen = true)
         compose.setContent {
             Box(Modifier.fillMaxSize()) {
-                PlayerControls(state = state, visible = true, sheet = sheet, onSheet = { sheet = it }, onInteraction = {}, actions = actions)
+                PlayerControls(state = state, position = { PlayerPosition(300.0) }, visible = true, sheet = sheet, onSheet = { sheet = it }, onInteraction = {}, actions = actions)
             }
         }
         return { sheet }
@@ -97,10 +97,10 @@ class PhoneSettingsTest {
     @Test @Config(qualifiers = "w412dp-h915dp-port-xxhdpi")
     fun uprightSmallPlayerPageStartsUnderTheBackArrow() {
         var sheet by mutableStateOf(Sheet.Settings)
-        val state = PlayerUiState(title = "An Explosion for This Chunchunmaru!", subtitle = "KonoSuba  S01E02", positionSec = 300.0, durationSec = 1440.0, paused = true, fullscreen = false)
+        val state = PlayerUiState(title = "An Explosion for This Chunchunmaru!", subtitle = "KonoSuba  S01E02", durationSec = 1440.0, paused = true, fullscreen = false)
         compose.setContent {
             Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
-                PlayerControls(state = state, visible = true, sheet = sheet, onSheet = { sheet = it }, onInteraction = {}, actions = actions)
+                PlayerControls(state = state, position = { PlayerPosition(300.0) }, visible = true, sheet = sheet, onSheet = { sheet = it }, onInteraction = {}, actions = actions)
             }
         }
         compose.onAllNodes(isRoot()).assertCountEquals(2) // the player and the page's own window
@@ -133,12 +133,12 @@ class PhoneSettingsTest {
         var sheet by mutableStateOf(Sheet.Settings)
         var leftFullscreen = 0
         var dispatcher: androidx.activity.OnBackPressedDispatcher? = null
-        val state = PlayerUiState(title = "T", subtitle = "S  S01E02", positionSec = 300.0, durationSec = 1440.0, paused = true, fullscreen = true)
+        val state = PlayerUiState(title = "T", subtitle = "S  S01E02", durationSec = 1440.0, paused = true, fullscreen = true)
         compose.setContent {
             dispatcher = androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
             androidx.activity.compose.BackHandler { leftFullscreen++ } // the episode page's
             Box(Modifier.fillMaxSize()) {
-                PlayerControls(state = state, visible = true, sheet = sheet, onSheet = { sheet = it }, onInteraction = {}, actions = actions)
+                PlayerControls(state = state, position = { PlayerPosition(300.0) }, visible = true, sheet = sheet, onSheet = { sheet = it }, onInteraction = {}, actions = actions)
             }
         }
         compose.onNodeWithText("Subtitles").performClick()
@@ -160,9 +160,9 @@ class PhoneSettingsTest {
         var sheet by mutableStateOf(Sheet.Quality)
         var fullscreen by mutableStateOf(false)
         compose.setContent {
-            val state = PlayerUiState(title = "An Explosion for This Chunchunmaru!", subtitle = "KonoSuba  S01E02", positionSec = 300.0, durationSec = 1440.0, paused = true, fullscreen = fullscreen)
+            val state = PlayerUiState(title = "An Explosion for This Chunchunmaru!", subtitle = "KonoSuba  S01E02", durationSec = 1440.0, paused = true, fullscreen = fullscreen)
             Box(if (fullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
-                PlayerControls(state = state, visible = true, sheet = sheet, onSheet = { sheet = it }, onInteraction = {}, actions = actions)
+                PlayerControls(state = state, position = { PlayerPosition(300.0) }, visible = true, sheet = sheet, onSheet = { sheet = it }, onInteraction = {}, actions = actions)
             }
         }
         compose.onAllNodes(isRoot()).assertCountEquals(2)

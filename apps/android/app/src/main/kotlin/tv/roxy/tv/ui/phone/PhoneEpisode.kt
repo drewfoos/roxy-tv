@@ -364,7 +364,7 @@ fun PhoneEpisode(
             val s = session
             DockCardParts(
                 paused = s?.ui?.paused,
-                fraction = s?.ui?.takeIf { it.durationSec > 0.0 }?.let { (it.positionSec / it.durationSec).toFloat() },
+                fraction = s?.ui?.takeIf { it.durationSec > 0.0 }?.let { (s.position.positionSec / it.durationSec).toFloat() },
                 onPlayPause = { s?.playPause() },
                 // Off the screen first, then gone: the player ends with its page (see the session's effect above).
                 onClose = { scope.launch { motion.leave(); dock.close() } },

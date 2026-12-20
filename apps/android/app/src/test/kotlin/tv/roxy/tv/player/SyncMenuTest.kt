@@ -36,7 +36,7 @@ class SyncMenuTest {
 
     private val did = mutableListOf<String>()
     private var state by mutableStateOf(
-        PlayerUiState(title = "T", subtitle = "S  S01E02", positionSec = 300.0, durationSec = 1440.0, paused = true, fullscreen = true, currentSid = 2,
+        PlayerUiState(title = "T", subtitle = "S  S01E02", durationSec = 1440.0, paused = true, fullscreen = true, currentSid = 2,
             subtitleTracks = listOf(MpvPlayer.Track(2, "sub", "eng", "Full", "ass", false, false)), audioTracks = listOf(MpvPlayer.Track(1, "audio", "jpn", "", "aac", true, false))),
     )
     private val actions = object : PlayerActions {
@@ -63,7 +63,7 @@ class SyncMenuTest {
     private fun show(first: Sheet): () -> Sheet {
         var sheet by mutableStateOf(first)
         compose.setContent {
-            Box(Modifier.fillMaxSize()) { PlayerControls(state = state, visible = true, sheet = sheet, onSheet = { sheet = it }, onInteraction = {}, actions = actions) }
+            Box(Modifier.fillMaxSize()) { PlayerControls(state = state, position = { PlayerPosition(300.0) }, visible = true, sheet = sheet, onSheet = { sheet = it }, onInteraction = {}, actions = actions) }
         }
         compose.waitForIdle()
         return { sheet }

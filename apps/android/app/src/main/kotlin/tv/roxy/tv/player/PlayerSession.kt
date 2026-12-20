@@ -247,6 +247,8 @@ class PlayerSession(
     var subtitleSurfaceRefused by mutableStateOf(false); private set
     private var osdJob: Job? = null
     var ui by mutableStateOf(PlayerUiState()); private set
+    /** Where the playhead is, apart from [ui]: it moves twice a second, the rest seldom (see [PlayerPosition]). */
+    var position by mutableStateOf(PlayerPosition()); private set
 
     /** How this session's first start went: Playing once frames are really being shown. */
     enum class StartState { Loading, Playing, Failed }
@@ -266,6 +268,12 @@ class PlayerSession(
     var sheet by mutableStateOf(Sheet.None)
     private var hideJob: Job? = null
     var trickplay by mutableStateOf<TrickplayPreview?>(null); private set
+
+    /** The previews of the file that plays now; the ones of the file before let what they kept go. */
+    private fun previewsOf(next: TrickplayPreview?) {
+        trickplay?.takeIf { it !== next }?.close()
+        trickplay = next
+    }
     var doubleTapFlash by mutableStateOf(0); private set // -10 / +10 while the ripple shows
     private var flashJob: Job? = null
     private var lastSid = 0
@@ -498,7 +506,7 @@ class PlayerSession(
                 // A stream that ends with an error well before the end of the file (server
                 // restarted, connection reset) is a dropped connection, not the end.
                 val dur = knownDuration()
-                val pos = player.timePosSeconds() ?: ui.positionSec
+                val pos = player.timePosSeconds() ?: position.positionSec
                 if (droppedStream(pos, dur, fromDisk)) {
                     Timber.w("stream closed at %.1f of %.1f s: reconnecting", pos, dur)
                     reconnect(pos)
@@ -755,7 +763,7 @@ class PlayerSession(
     fun scrub(direction: Int, repeat: Int) {
         val step = when { repeat < 6 -> 10.0; repeat < 20 -> 30.0; else -> 60.0 }
         val dur = ui.durationSec
-        val from = scrubTarget ?: ui.positionSec
+        val from = scrubTarget ?: position.positionSec
         var t = (from + direction * step).coerceAtLeast(0.0)
         if (dur > 0) t = t.coerceAtMost((dur - 1.0).coerceAtLeast(0.0))
         scrubTarget = t
@@ -877,7 +885,7 @@ class PlayerSession(
             // Seek previews are a bonus when the server happens to be reachable.
             if (sourceId != null && app.prefs.session.value.isLoggedIn) scope.launch {
                 val m = runCatching { app.api.trickplay(sourceId) }.getOrNull()
-                if (m != null && m.sheets > 0 && this@PlayerSession.sourceId == sourceId) trickplay = TrickplayPreview(app.api, sourceId, m)
+                if (m != null && m.sheets > 0 && this@PlayerSession.sourceId == sourceId) previewsOf(TrickplayPreview(app.api, sourceId, m))
             }
         } else if (sourceId != null && app.prefs.session.value.isLoggedIn) {
             // What the server knows about the file: skippable segments (intro/outro), its
@@ -904,7 +912,7 @@ class PlayerSession(
                 repeat(6) { attempt ->
                     val m = runCatching { app.api.trickplay(sourceId) }.getOrNull()
                     if (this@PlayerSession.sourceId != sourceId) return@launch
-                    if (m != null && m.sheets > 0) { trickplay = TrickplayPreview(app.api, sourceId, m); return@launch }
+                    if (m != null && m.sheets > 0) { previewsOf(TrickplayPreview(app.api, sourceId, m)); return@launch }
                     delay(if (attempt == 0) 5_000 else 20_000)
                 }
             }
@@ -1091,7 +1099,7 @@ class PlayerSession(
         savedAudioIndex = req.item.userData?.audioIndex?.takeIf { it > 0 }
         skipped.clear()
         segments = emptyList()
-        trickplay = null
+        previewsOf(null)
         flashOsd(null)
         prepareAndPlay(req.url, req.sourceId, req.local, req.startSeconds)
         showAdvisory(req.item.id)
@@ -1131,7 +1139,7 @@ class PlayerSession(
      * mark the episode watched or jump to the next one; reopen where it stopped.
      */
     private fun handleEof() {
-        val pos = player.timePosSeconds() ?: ui.positionSec
+        val pos = player.timePosSeconds() ?: position.positionSec
         val dur = knownDuration()
         val bytes = player.streamBytes()
         if (droppedStream(pos, playableSec ?: dur, fromDisk, bytes)) {
@@ -1301,7 +1309,7 @@ class PlayerSession(
             if (!app.api.reachable() && stallTicks >= STALL_CHECK_TICKS) {
                 Timber.w("stream stalled and the server is unreachable")
                 // A download does not wait for it: mpv would retry the dead stream for minutes.
-                if (local && transcoding && !destroyed) { backToDownload(player.timePosSeconds() ?: ui.positionSec); return@launch }
+                if (local && transcoding && !destroyed) { backToDownload(player.timePosSeconds() ?: position.positionSec); return@launch }
                 stallShown = true
                 flashOsd(LOST_CONNECTION, 0)
             }
@@ -1515,21 +1523,24 @@ class PlayerSession(
         // A download plays from the phone; while the server is reachable the lower qualities
         // stream a transcode from it, and the top entry goes back to the file here.
         val menu = qualityMenu(sourceHeight, hasSource = sourceId != null, signedIn = app.prefs.session.value.isLoggedIn, local = local, serverOnline = !serverAway)
+        // A transcode stream has no length of its own; the source knows it.
+        val durationSec = (if (transcoding) sourceDurationSec else null) ?: player.durationSeconds() ?: sourceDurationSec ?: 0.0
+        position = PlayerPosition(
+            positionSec = reloadTarget ?: pendingStart ?: timePos ?: 0.0,
+            // A download playing from this device is all there: the band reaches the end.
+            bufferedSec = loadedToSec(fromDisk, durationSec, player.cacheEndSeconds()),
+            scrubSec = scrubTarget,
+        )
         ui = PlayerUiState(
             title = title,
             subtitle = subtitleLine,
-            positionSec = reloadTarget ?: pendingStart ?: timePos ?: 0.0,
-            // A transcode stream has no length of its own; the source knows it.
-            durationSec = (if (transcoding) sourceDurationSec else null) ?: player.durationSeconds() ?: sourceDurationSec ?: 0.0,
+            durationSec = durationSec,
             qualityOptions = menu.options,
             qualityKey = if (transcoding) quality.key else QualityOption.Original.key,
             qualityNote = menu.note,
             castAvailable = !(local && serverAway),
-            // A download playing from this device is all there: the band reaches the end.
-            bufferedSec = loadedToSec(fromDisk, (if (transcoding) sourceDurationSec else null) ?: player.durationSeconds() ?: sourceDurationSec ?: 0.0, player.cacheEndSeconds()),
             paused = player.isPaused(),
             buffering = (player.isBuffering() || reconnecting || (switching && reloadTarget != null)) && !player.isPaused(),
-            scrubSec = scrubTarget,
             muted = player.isMuted(),
             speed = player.speed(),
             fillScreen = player.isFill(),
@@ -1562,7 +1573,7 @@ class PlayerSession(
         val now = android.os.SystemClock.elapsedRealtime()
         if (forceGlue || wasPaused != ui.paused || now - lastGlueUpdate > 5_000) {
             lastGlueUpdate = now
-            glue.update(title, subtitleLine, ui.durationSec, ui.positionSec, !ui.paused, ui.buffering, ui.speed, ui.hasNext)
+            glue.update(title, subtitleLine, ui.durationSec, position.positionSec, !ui.paused, ui.buffering, ui.speed, ui.hasNext)
         }
         // Auto-skip: jump to the end of a segment the first time the playhead reaches it, a
         // picture's time before its start; a start sooner than the next look (twice a second)
@@ -1570,14 +1581,14 @@ class PlayerSession(
         main.removeCallbacks(skipAtStart)
         if (autoSkip && !ui.paused) {
             val done = { seg: MediaSegment -> segKey(seg) in skipped }
-            val seg = AutoSkip.due(ui.positionSec, ui.segments, done)
+            val seg = AutoSkip.due(position.positionSec, ui.segments, done)
             if (seg != null) {
                 skipped.add(segKey(seg))
                 Timber.i("auto-skip %s -> %.1f s", seg.type, seg.endSec)
                 seek(seg.endSec)
                 flashOsd("Skipped ${seg.type}")
             } else {
-                AutoSkip.msUntilNext(ui.positionSec, ui.speed, ui.paused, ui.segments, done)?.let { main.postDelayed(skipAtStart, it) }
+                AutoSkip.msUntilNext(position.positionSec, ui.speed, ui.paused, ui.segments, done)?.let { main.postDelayed(skipAtStart, it) }
             }
         }
         // Next-episode card. Where it appears depends on what follows the credits:
@@ -1594,12 +1605,12 @@ class PlayerSession(
             val triggerAt = nextCardTrigger(outro?.startSec, outro?.endSec, segments.firstOrNull { it.type == "preview" }?.startSec, ui.durationSec, autoSkip)
             // A card that is up: gone again after a seek back to before it, and no countdown
             // once autoplay is off (only with a position mpv really reported).
-            if (timePos != null) when (nextCardStep(nextCard != null, nextCard?.secondsLeft != null, autoplay, ui.positionSec, triggerAt)) {
+            if (timePos != null) when (nextCardStep(nextCard != null, nextCard?.secondsLeft != null, autoplay, position.positionSec, triggerAt)) {
                 NextCardStep.Hide -> { countdownJob?.cancel(); nextCard = null }
                 NextCardStep.StopCountdown -> { countdownJob?.cancel(); nextCard = nextCard?.copy(secondsLeft = null) }
                 NextCardStep.Keep -> {}
             }
-            if (nextCardEnabled && n != null && nextCard == null && !nextCardDismissed && !ui.paused && !host.inPip && ui.positionSec >= triggerAt) showNextCard(n)
+            if (nextCardEnabled && n != null && nextCard == null && !nextCardDismissed && !ui.paused && !host.inPip && position.positionSec >= triggerAt) showNextCard(n)
         }
     }
 
@@ -1949,6 +1960,7 @@ class PlayerSession(
         player.listener = null
         player.destroy()
         scope.cancel()
+        trickplay?.close()
     }
 }
 

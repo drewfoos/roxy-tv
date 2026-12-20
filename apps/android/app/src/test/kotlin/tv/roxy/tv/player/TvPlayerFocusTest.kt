@@ -43,7 +43,7 @@ class TvPlayerFocusTest {
         override fun next() { did += "next" }
         override fun back() {}
     }
-    private val intro = PlayerUiState(title = "T", subtitle = "S  S01E14", positionSec = 95.0, durationSec = 1421.0, fullscreen = null, hasNext = true,
+    private val intro = PlayerUiState(title = "T", subtitle = "S  S01E14", durationSec = 1421.0, fullscreen = null, hasNext = true,
         segments = listOf(tv.roxy.tv.api.MediaSegment("intro", 90_000, 180_000)))
 
     private fun press(keys: List<Key>) { for (k in keys) { compose.onRoot().performKeyInput { pressKey(k) }; compose.waitForIdle() } }
@@ -52,7 +52,7 @@ class TvPlayerFocusTest {
     // Right press went to the top bar's Next episode icon. OK there ended the episode.
     @Test fun rightFromSkipStaysOnSkip() {
         compose.setContent {
-            Box(Modifier.fillMaxSize()) { PlayerControls(state = intro, visible = true, sheet = Sheet.None, onSheet = {}, onInteraction = {}, actions = actions) }
+            Box(Modifier.fillMaxSize()) { PlayerControls(state = intro, position = { PlayerPosition(95.0) }, visible = true, sheet = Sheet.None, onSheet = {}, onInteraction = {}, actions = actions) }
         }
         compose.waitForIdle()
         press(listOf(Key.DirectionRight, Key.DirectionRight, Key.DirectionCenter))
@@ -63,7 +63,7 @@ class TvPlayerFocusTest {
     @Test fun rightFromWatchCreditsStaysOnTheCard() {
         compose.setContent {
             Box(Modifier.fillMaxSize()) {
-                PlayerControls(state = intro.copy(nextCardShown = true), visible = true, sheet = Sheet.None, onSheet = {}, onInteraction = {}, actions = actions)
+                PlayerControls(state = intro.copy(nextCardShown = true), position = { PlayerPosition(95.0) }, visible = true, sheet = Sheet.None, onSheet = {}, onInteraction = {}, actions = actions)
                 NextEpisodeCard(NextCard("S01E15  Next", null, 8), onPlayNow = { did += "play now" }, onDismiss = { did += "credits" })
             }
         }
@@ -75,12 +75,12 @@ class TvPlayerFocusTest {
     // Skip took the focus away with it (pressed, or the intro ended): OK did nothing until
     // the controls hid and came back. The seek bar has it now: OK there is play/pause.
     @Test fun theSeekBarHasTheFocusWhenSkipLeaves() {
-        var state by mutableStateOf(intro)
+        var at by mutableStateOf(PlayerPosition(95.0))
         compose.setContent {
-            Box(Modifier.fillMaxSize()) { PlayerControls(state = state, visible = true, sheet = Sheet.None, onSheet = {}, onInteraction = {}, actions = actions) }
+            Box(Modifier.fillMaxSize()) { PlayerControls(state = intro, position = { at }, visible = true, sheet = Sheet.None, onSheet = {}, onInteraction = {}, actions = actions) }
         }
         compose.waitForIdle()
-        state = intro.copy(positionSec = 181.0)
+        at = PlayerPosition(181.0)
         compose.waitForIdle()
         press(listOf(Key.DirectionCenter))
         assertEquals(listOf("pause"), did)

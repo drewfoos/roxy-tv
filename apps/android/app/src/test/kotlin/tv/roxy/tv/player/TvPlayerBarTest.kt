@@ -50,10 +50,10 @@ class TvPlayerBarTest {
     // Found on the TV: "Go to Details" showed only once the title box had focus, so nothing
     // said the title could be selected. It is there with the controls, focused or not.
     @Test fun goToDetailsShowsWithoutFocus() {
-        val state = PlayerUiState(title = "The End of the World", subtitle = "Sword Art Online  S01E14", positionSec = 60.0, durationSec = 1421.0, paused = true, fullscreen = null)
+        val state = PlayerUiState(title = "The End of the World", subtitle = "Sword Art Online  S01E14", durationSec = 1421.0, paused = true, fullscreen = null)
         compose.setContent {
             Box(Modifier.fillMaxSize()) {
-                PlayerControls(state = state, visible = true, sheet = Sheet.None, onSheet = {}, onInteraction = {}, actions = actions)
+                PlayerControls(state = state, position = { PlayerPosition(60.0) }, visible = true, sheet = Sheet.None, onSheet = {}, onInteraction = {}, actions = actions)
             }
         }
         compose.onNodeWithText("Go to Details").assertIsDisplayed()
@@ -64,11 +64,11 @@ class TvPlayerBarTest {
     // low, and Skip has one place: just above the bar's end, controls showing or not.
     @Test fun skipHasOnePlaceAboveALowBar() {
         var visible by mutableStateOf(true)
-        val state = PlayerUiState(title = "T", subtitle = "S  S01E14", positionSec = 95.0, durationSec = 1421.0, fullscreen = null,
+        val state = PlayerUiState(title = "T", subtitle = "S  S01E14", durationSec = 1421.0, fullscreen = null,
             segments = listOf(tv.roxy.tv.api.MediaSegment("intro", 90_000, 180_000)))
         compose.setContent {
             Box(Modifier.fillMaxSize()) {
-                PlayerControls(state = state, visible = visible, sheet = Sheet.None, onSheet = {}, onInteraction = {}, actions = actions)
+                PlayerControls(state = state, position = { PlayerPosition(95.0) }, visible = visible, sheet = Sheet.None, onSheet = {}, onInteraction = {}, actions = actions)
             }
         }
         val screen = compose.onRoot().getUnclippedBoundsInRoot().bottom
@@ -89,11 +89,11 @@ class TvPlayerBarTest {
     // out grey. The controls' dark layer was drawn over it, so it looked behind the bar.
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun skipIsDrawnOverTheControlsShade() {
-        val state = PlayerUiState(title = "T", subtitle = "S  S01E14", positionSec = 95.0, durationSec = 1421.0, fullscreen = null,
+        val state = PlayerUiState(title = "T", subtitle = "S  S01E14", durationSec = 1421.0, fullscreen = null,
             segments = listOf(tv.roxy.tv.api.MediaSegment("intro", 90_000, 180_000)))
         compose.setContent {
             Box(Modifier.fillMaxSize()) {
-                PlayerControls(state = state, visible = true, sheet = Sheet.None, onSheet = {}, onInteraction = {}, actions = actions)
+                PlayerControls(state = state, position = { PlayerPosition(95.0) }, visible = true, sheet = Sheet.None, onSheet = {}, onInteraction = {}, actions = actions)
             }
         }
         compose.waitForIdle()
@@ -109,12 +109,12 @@ class TvPlayerBarTest {
     // sat further right than Skip. It has Skip's place, whatever the controls do.
     @Test fun nextCardHasSkipsPlace() {
         var visible by mutableStateOf(true)
-        val state = PlayerUiState(title = "T", subtitle = "S  S01E14", positionSec = 95.0, durationSec = 1421.0, fullscreen = null,
+        val state = PlayerUiState(title = "T", subtitle = "S  S01E14", durationSec = 1421.0, fullscreen = null,
             segments = listOf(tv.roxy.tv.api.MediaSegment("intro", 90_000, 180_000)))
         var card by mutableStateOf(false)
         compose.setContent {
             Box(Modifier.fillMaxSize()) {
-                PlayerControls(state = state.copy(nextCardShown = card), visible = visible, sheet = Sheet.None, onSheet = {}, onInteraction = {}, actions = actions)
+                PlayerControls(state = state.copy(nextCardShown = card), position = { PlayerPosition(95.0) }, visible = visible, sheet = Sheet.None, onSheet = {}, onInteraction = {}, actions = actions)
                 if (card) NextEpisodeCard(NextCard("S01E15  Next", null, 8), onPlayNow = {}, onDismiss = {})
             }
         }

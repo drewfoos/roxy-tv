@@ -36,8 +36,8 @@ class AutoSkipTimingTest {
 
     @Test fun theSessionSkipsByIt() {
         val session = File("src/main/kotlin/tv/roxy/tv/player/PlayerSession.kt").readText()
-        assertTrue("val seg = AutoSkip.due(ui.positionSec, ui.segments, done)" in session)
-        assertTrue("AutoSkip.msUntilNext(ui.positionSec, ui.speed, ui.paused, ui.segments, done)?.let { main.postDelayed(skipAtStart, it) }" in session)
+        assertTrue("val seg = AutoSkip.due(position.positionSec, ui.segments, done)" in session)
+        assertTrue("AutoSkip.msUntilNext(position.positionSec, ui.speed, ui.paused, ui.segments, done)?.let { main.postDelayed(skipAtStart, it) }" in session)
         assertTrue("set again at every look", "main.removeCallbacks(skipAtStart)\n        if (autoSkip && !ui.paused) {" in session)
     }
 }

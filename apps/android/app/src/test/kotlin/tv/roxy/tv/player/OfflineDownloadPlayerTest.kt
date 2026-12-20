@@ -76,9 +76,9 @@ class OfflineDownloadPlayerTest {
     }
 
     private fun castButtons(available: Boolean): Int {
-        val state = PlayerUiState(title = "Episode", positionSec = 300.0, durationSec = 1440.0, paused = true, fullscreen = true, castAvailable = available)
+        val state = PlayerUiState(title = "Episode", durationSec = 1440.0, paused = true, fullscreen = true, castAvailable = available)
         compose.setContent {
-            Box(Modifier.fillMaxSize()) { PlayerControls(state = state, visible = true, sheet = Sheet.None, onSheet = {}, onInteraction = {}, actions = actions) }
+            Box(Modifier.fillMaxSize()) { PlayerControls(state = state, position = { PlayerPosition(300.0) }, visible = true, sheet = Sheet.None, onSheet = {}, onInteraction = {}, actions = actions) }
         }
         return compose.onAllNodesWithContentDescription("Play on another device").fetchSemanticsNodes().size
     }

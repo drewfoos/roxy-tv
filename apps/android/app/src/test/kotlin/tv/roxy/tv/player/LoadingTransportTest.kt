@@ -43,8 +43,8 @@ class LoadingTransportTest {
     }
 
     private fun show(spinning: Boolean, fullscreen: Boolean = false) {
-        val state = PlayerUiState(title = "Episode", positionSec = 0.0, durationSec = 1440.0, paused = false, buffering = spinning, fullscreen = fullscreen)
-        compose.setContent { Box(Modifier.fillMaxSize()) { PlayerControls(state = state, visible = true, sheet = Sheet.None, onSheet = {}, onInteraction = {}, actions = actions, spinning = spinning) } }
+        val state = PlayerUiState(title = "Episode", durationSec = 1440.0, paused = false, buffering = spinning, fullscreen = fullscreen)
+        compose.setContent { Box(Modifier.fillMaxSize()) { PlayerControls(state = state, position = { PlayerPosition(0.0) }, visible = true, sheet = Sheet.None, onSheet = {}, onInteraction = {}, actions = actions, spinning = spinning) } }
         compose.waitForIdle()
     }
 

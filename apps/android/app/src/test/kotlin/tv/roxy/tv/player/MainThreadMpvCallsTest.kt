@@ -88,7 +88,7 @@ class MainThreadMpvCallsTest {
 
         // Twenty seconds of playing: mpv reports the picture's time as it moves, and nobody asks.
         for (i in 1..80) { lib.say("time-pos", i * 0.25); idle(session, lib, 250) }
-        assertEquals("the controls follow what mpv reports", 20.0, session.ui.positionSec, 0.3)
+        assertEquals("the controls follow what mpv reports", 20.0, session.position.positionSec, 0.3)
         assertEquals(1440.0, session.ui.durationSec, 0.0)
         assertEquals("its tracks are listed", listOf("jpn"), session.ui.audioTracks.map { it.lang })
         assertEquals(1, session.ui.currentAid)
@@ -99,7 +99,7 @@ class MainThreadMpvCallsTest {
         assertTrue("paused, as mpv reported back", session.ui.paused)
         session.actions.togglePause()
         session.actions.seekBy(10); idle(session, lib, 500)
-        assertEquals(30.0, session.ui.positionSec, 0.3)
+        assertEquals(30.0, session.position.positionSec, 0.3)
         session.actions.toggleMute()
         assertTrue("a mute shows at once, before mpv has heard of it", session.ui.muted)
         session.actions.setSpeed(1.5)
@@ -151,12 +151,31 @@ class MainThreadMpvCallsTest {
             // (Had it called into mpv, the stand-in would have failed the test where it waited.)
             assertTrue("the main thread went on ($ms ms) while mpv answered nothing", ms < 4_000)
             assertTrue(session.ui.muted)
-            assertEquals("the place mpv last reported", 5.0, session.ui.positionSec, 0.01)
+            assertEquals("the place mpv last reported", 5.0, session.position.positionSec, 0.01)
         } finally {
             lib.release()
         }
         idle(session, lib, 500)
         assertEquals("mpv was told all of it once it answered", listOf("seek", "pause=true", "mute=true"), lib.told().takeLast(3))
         assertEquals(emptyList<MPVLib.Call>(), lib.onMain)
+    }
+
+    // Measured on the TV (0.8.20, controls up): every half-second tick of a playing video
+    // made a new controls' state, so the whole layer was composed and drawn again (5-16 ms
+    // of the main thread's 10-26 ms a frame). The playhead is its own state now: a tick
+    // moves it, and the controls' state stays the one they were drawn from.
+    @Test fun aTickMovesOnlyThePlayhead() {
+        val c = Robolectric.buildActivity(PlayerActivity::class.java, intentFor(3)).setup().also { controller = it }
+        val a = c.get()
+        val session = sessionOf(a)
+        val lib = MPVLib.newest()
+        idle(session, lib, 500); surfaceCreated(a); idle(session, lib, 1_000)
+        lib.say("time-pos", 5.0); idle(session, lib, 1_000)
+        val drawnFrom = session.ui
+        for (i in 1..12) { lib.say("time-pos", 5.0 + i * 0.25); idle(session, lib, 250) }
+        assertEquals("the playhead follows what mpv reports", 8.0, session.position.positionSec, 0.3)
+        assertTrue("the controls' state is the one they were drawn from", drawnFrom === session.ui)
+        session.actions.toggleMute(); idle(session, lib, 250)
+        assertTrue("a change of the controls themselves still makes a new one", drawnFrom !== session.ui && session.ui.muted)
     }
 }
