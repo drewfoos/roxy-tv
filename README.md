@@ -98,7 +98,8 @@ for posters and descriptions, and lets you pick the media folders.
 
 Library folders follow the usual layout (`Show Name (Year)/Season 01/...`,
 `Movie Name (Year)/...`), the same one Sonarr, Radarr, Plex and Jellyfin use; Kodi's .nfo
-files are read where you have them.
+files are read where you have them. Coming from Jellyfin, Plex or Kodi, or running Roxy
+beside one of them: [docs/MIGRATING.md](docs/MIGRATING.md).
 
 ### Apps
 
@@ -137,6 +138,8 @@ Roxy keeps everything in one SQLite database in its config folder, and is built 
 ## Documentation
 
 - [docs/FEATURES.md](docs/FEATURES.md): everything the server and apps do.
+- [docs/MIGRATING.md](docs/MIGRATING.md): moving from Jellyfin, Plex or Kodi, or running
+  beside them: what Roxy reads of your library, Sonarr and Radarr, ports.
 - [docs/DEVELOPING.md](docs/DEVELOPING.md): building from source, the repository layout,
   every setting.
 - [docs/SECURITY.md](docs/SECURITY.md) and [docs/DATABASE.md](docs/DATABASE.md): how the
