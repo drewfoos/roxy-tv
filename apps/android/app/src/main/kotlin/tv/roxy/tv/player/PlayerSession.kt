@@ -599,7 +599,8 @@ class PlayerSession(
         runCatching { displayManager?.registerDisplayListener(displayListener, main) }
         // (Called once at once with the outputs that are there: nothing has changed then.)
         runCatching { context.getSystemService(android.media.AudioManager::class.java)?.registerAudioDeviceCallback(soundDevices, main) }
-        quality = QualityOption.byKey(if (onMeteredNetwork()) settings.qualityMobile else settings.qualityWifi)
+        // Bench switch for timing a conversion on a device: `adb shell setprop debug.roxy.quality 480`.
+        quality = QualityOption.byKey(benchSwitch("debug.roxy.quality") ?: if (onMeteredNetwork()) settings.qualityMobile else settings.qualityWifi)
         if (params.startPaused) player.startPaused()
         prepareAndPlay(params.url, params.sourceId, params.local, params.startSeconds, askedAt = params.askedAt)
         showAdvisory(params.itemId)

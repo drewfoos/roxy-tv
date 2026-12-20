@@ -524,9 +524,7 @@ class MpvPlayer(
     /** Moves the subtitles [ms] later (earlier when negative): mpv's `sub-delay`, which lasts from file to file until set again. */
     fun setSubtitleDelay(ms: Int) { if (!destroyed) mpv.setPropertyDouble("sub-delay", ms / 1000.0) }
 
-    private fun sysprop(name: String): String? = runCatching {
-        Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, name) as String
-    }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+    private fun sysprop(name: String): String? = benchSwitch(name)
 
     /** The vo in use: [Options.vo], or mediacodec_embed while a file plays as native HDR. */
     @Volatile private var activeVo: String = options.vo
@@ -891,6 +889,12 @@ class MpvPlayer(
         mpv.setPropertyString("http-header-fields", if (token != null) "X-Roxy-Media-Token: $token" else "")
         // `start` is a file-local option: set it as a property right before the load.
         mpv.setPropertyString("start", if (startSeconds > 0) startSeconds.toString() else "none")
+        // Bench switch for the start of a resumed file (six-area audit N6): `adb shell setprop
+        // debug.roxy.resumeseek keyframe` starts it at the keyframe at or before its place, not
+        // exactly there (the decoder then has no run-up of up to a GOP to decode and drop).
+        keyframeStart = startSeconds > 0 && !pendingTranscode && sysprop("debug.roxy.resumeseek") == "keyframe"
+        keyframeLoaded = false
+        mpv.setPropertyString("hr-seek", if (keyframeStart) "no" else "default")
         // A transcode started mid-file has its first frame at e.g. 300 s; keep that clock so
         // the position, subtitles and skip segments line up with the original file.
         mpv.setPropertyString("rebase-start-time", if (pendingTranscode) "no" else "yes")
@@ -941,6 +945,11 @@ class MpvPlayer(
         mpv.setPropertyBoolean("pause", holdStart)
         holdStart = false
     }
+
+    /** The file being opened starts at the keyframe before its place (the bench switch debug.roxy.resumeseek). */
+    @Volatile private var keyframeStart = false
+    /** That file has loaded: its playback-restart is its own, not the last file's. */
+    @Volatile private var keyframeLoaded = false
 
     /** The next file loaded opens paused (a page rebuilt with its video paused); every later one plays. */
     @Volatile private var holdStart = false
@@ -1738,7 +1747,11 @@ class MpvPlayer(
                 decoder.newFile()
                 post { frameRateGate.fileStarted(); if (!nativeFromStart) leaveNativeHdr() }
             }
-            MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> post { frameRateGate.firstFrame()?.let { frameRate = it; applyFrameRate() } }
+            MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> post {
+                frameRateGate.firstFrame()?.let { frameRate = it; applyFrameRate() }
+                // A start at the keyframe (see keyframeStart) is made: every seek after it exact again.
+                if (keyframeStart && keyframeLoaded) { keyframeStart = false; setStr("hr-seek", "default") }
+            }
             MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> {
                 loading = false
                 keyframeLoaded = true
@@ -1788,7 +1801,7 @@ class MpvPlayer(
         Timber.i("file loaded: video=%s hwdec=%s start=%ds time-pos=%s", str("video-format"), str("hwdec-current"), startSeconds, dbl("time-pos"))
         // Belt and braces: the `start` property is set before the load, but seek anyway if
         // the file came up at 0 (seen on the refactored player; cheap to be sure).
-        if (startSeconds > 0 && (dbl("time-pos") ?: 0.0) < startSeconds - 2.0) {
+        if (startSeconds > 0 && !keyframeStart && (dbl("time-pos") ?: 0.0) < startSeconds - 2.0) {
             seekTo(startSeconds.toDouble())
         }
         applyTrackPolicy()
