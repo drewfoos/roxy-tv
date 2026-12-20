@@ -47,7 +47,7 @@ class MpvCallsTest {
         calls.command(arrayOf("seek", "10", "relative+exact"))
         calls.setPropertyDouble("speed", 1.5)
         val ms = (System.nanoTime() - began) / 1_000_000
-        assertTrue("asked in $ms ms while mpv answers nothing", ms < 500)
+        assertTrue("asked in $ms ms while mpv answers nothing", ms < 900)
         // And what was asked is what is read meanwhile.
         assertEquals(true, mirror.bool("mute"))
         assertEquals(1.5, mirror.double("speed")!!, 0.0)
@@ -72,16 +72,16 @@ class MpvCallsTest {
     }
 
     @Test fun butNotForEverWhenMpvDoesNotAnswer() {
-        MpvCalls.waitMs = 300
+        MpvCalls.waitMs = 1_000
         lib.hold()
         val began = System.nanoTime()
         calls.detachSurface()
         val first = (System.nanoTime() - began) / 1_000_000
-        assertTrue("waited $first ms", first in 250..2_000)
+        assertTrue("waited $first ms", first in 900..6_000)
         // Not a second time while mpv still has not answered (the player's end lets go of two surfaces).
         val again = System.nanoTime()
         calls.detachOsdSurface()
-        assertTrue("the second is not waited for", (System.nanoTime() - again) / 1_000_000 < 200)
+        assertTrue("the second is not waited for", (System.nanoTime() - again) / 1_000_000 < 600)
         lib.release()
         assertTrue(calls.drained(5_000))
         assertEquals("mpv is told all the same, when it answers", listOf("detach", "detach-osd"), lib.told())

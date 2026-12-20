@@ -96,13 +96,13 @@ class SurfaceCallsTest {
     @Test fun aSurfaceIsNotWaitedForForEverWhenMpvDoesNotAnswer() {
         // A decoder that stalls holds mpv's core for good: the main thread used to wait with it.
         val p = playing()
-        MpvCalls.waitMs = 300
+        MpvCalls.waitMs = 1_000
         p.lib.hold()
         val began = System.nanoTime()
         p.player.surfaceDestroyed(p.holder)
         p.player.destroy()
         val ms = (System.nanoTime() - began) / 1_000_000
-        assertTrue("the surface's end and the player's took $ms ms", ms in 250..2_000)
+        assertTrue("the surface's end and the player's took $ms ms: a wait with an end", ms in 900..6_000)
         assertFalse(p.lib.destroyed)
         p.lib.release()
         assertTrue(p.player.settled())

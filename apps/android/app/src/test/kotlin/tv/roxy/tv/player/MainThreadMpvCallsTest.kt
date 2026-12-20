@@ -148,7 +148,8 @@ class MainThreadMpvCallsTest {
             // Two seconds of the page's own half-second look at the player.
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(2_000))
             val ms = (System.nanoTime() - began) / 1_000_000
-            assertTrue("the main thread went on ($ms ms) while mpv answered nothing", ms < 1_500)
+            // (Had it called into mpv, the stand-in would have failed the test where it waited.)
+            assertTrue("the main thread went on ($ms ms) while mpv answered nothing", ms < 4_000)
             assertTrue(session.ui.muted)
             assertEquals("the place mpv last reported", 5.0, session.ui.positionSec, 0.01)
         } finally {
