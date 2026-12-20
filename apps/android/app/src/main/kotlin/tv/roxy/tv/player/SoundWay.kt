@@ -113,15 +113,33 @@ object Sound {
     const val LIMITER = "alimiter=limit=0.891251:level=false:latency=true"
 
     /**
-     * mpv's filters that fold a track of more than six channels to 5.1 under full scale, or
-     * null: mpv folds 7.1 to 5.1 itself for the Dolby Digital encoder (5.1 at most) and for
+     * Surround decoded for an output that takes no more than two channels of PCM (a phone's
+     * speaker, Bluetooth, a TV's own speakers, PCM over HDMI ARC) is folded to stereo here.
+     * Handed over as it is, Android folds it, summing the channels as they are (nothing is
+     * divided by what was added, and the LFE goes in at half): in ten minutes of each of the
+     * library's 69 surround titles, 23 came out over full scale, by up to +6.0 dBFS, and were
+     * cut off there (Kodi audit, 2026-12-19; AAC 10 of 12 titles, Opus 9 of 30). Folded by
+     * mpv and held at -1 dBFS by the server's limiter ([LIMITER]) the loudness is the same
+     * within 0.4 dB. Kodi folds itself and limits every sample. The ways that send a stream
+     * (untouched, the core, encoded to Dolby Digital) and an output that takes the surround
+     * unmixed are as they were.
+     */
+    fun foldsToStereo(track: Track?, way: SoundWay, out: SoundOutput): Boolean =
+        track != null && way == SoundWay.Decoded && out.pcmChannels < 6 && track.channels >= 3
+
+    /**
+     * mpv's filters that fold a track under full scale, or null: surround to stereo for an
+     * output that takes no more (see [foldsToStereo]), and a track of more than six channels
+     * to 5.1: mpv folds 7.1 to 5.1 itself for the Dolby Digital encoder (5.1 at most) and for
      * an output that takes six channels unmixed but not eight, summing the back and side
      * channels (+3.6 dBFS from a -1 dBFS tone in both), which the encoder and the output
      * clip. Folded first and then limited, as the server's downmix is. [limiter]: the
      * player's library has the filters (see [Libmpv.HAS_LIMITER]).
      */
     fun foldFilter(track: Track?, way: SoundWay, out: SoundOutput, limiter: Boolean): String? {
-        if (!limiter || track == null || track.channels <= 6) return null
+        if (!limiter || track == null) return null
+        if (foldsToStereo(track, way, out)) return "format=channels=stereo,lavfi=[$LIMITER]"
+        if (track.channels <= 6) return null
         val folded = when (way) {
             SoundWay.AsDolbyDigital -> true
             SoundWay.Decoded -> out.pcmChannels in 6..7
@@ -158,13 +176,33 @@ object Sound {
      * mpv's `audio-channels` for decoded sound: the layouts the output takes unmixed, so
      * a track with more channels is mixed down to the largest of them by mpv (7.1 to 5.1)
      * and not handed to the device with more than it takes, which mixes it to stereo.
-     * Without such an output: mpv's own choice, as before.
+     * Without such an output: stereo for a surround [track] that is decoded (it is folded
+     * here, see [foldsToStereo]; a mono or stereo track is left to the device, which plays
+     * mono at its own level on both speakers), else mpv's own choice, as before.
      */
-    fun channelsFor(out: SoundOutput): String = when {
+    fun channelsFor(out: SoundOutput, track: Track? = null, way: SoundWay = SoundWay.Decoded): String = when {
         out.pcmChannels >= 8 -> "7.1,5.1,stereo"
         out.pcmChannels >= 6 -> "5.1,stereo"
+        foldsToStereo(track, way, out) -> "stereo"
         else -> "auto-safe"
     }
+
+    /** What mpv's AC-3 decoder is told so that a track's dialogue comes out where a Dolby decoder puts it (see [decoderOptionsFor]). */
+    const val SOUNDBAR_LEVEL = "target_level=-31"
+
+    /**
+     * mpv's `ad-lavc-o` (its decoder's own options) for [track] going [way]: an AC-3 track
+     * decoded here on an output that takes AC-3 as it is ([takesAc3]) is brought to the level
+     * the soundbar's own decoder gives it. A Dolby decoder turns a track down by what its
+     * dialogue level ("dialnorm") says; mpv's does not. The same episode was up to 7 dB
+     * louder the moment it was decoded here (played at another speed, or after a refused
+     * passthrough) and dropped back when it was passed through again: 70 of the library's
+     * 128 AC-3 tracks say another level than "none" (Kodi audit, 2026-12-19). Nothing else
+     * is given it: an E-AC-3, AAC or Opus track never reaches this soundbar's decoder, and
+     * on an output that decodes nothing every track is as it was recorded.
+     */
+    fun decoderOptionsFor(track: Track?, way: SoundWay, takesAc3: Boolean): String =
+        if (track != null && way == SoundWay.Decoded && takesAc3 && track.codec.equals("ac3", ignoreCase = true)) SOUNDBAR_LEVEL else ""
 
     /**
      * mpv's `audio-samplerate` for a track that goes [way]: 0 (its own rate) except for

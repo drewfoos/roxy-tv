@@ -65,7 +65,7 @@ class SoundWayTest {
         assertEquals(SoundWay.Decoded, way("truehd", 8, receiver71))
         assertEquals("5.1,stereo", Sound.channelsFor(receiver51))
         assertEquals("7.1,5.1,stereo", Sound.channelsFor(receiver71))
-        assertEquals("no such output: mpv's own choice, as before", "auto-safe", Sound.channelsFor(soundbar))
+        assertEquals("no such output: mpv's own choice, as before, until a track says otherwise", "auto-safe", Sound.channelsFor(soundbar))
         assertEquals("auto-safe", Sound.channelsFor(speakers))
     }
 
@@ -232,13 +232,102 @@ class SoundWayTest {
         assertEquals("$fold,${Sound.ENCODE_FILTER}", Sound.filtersFor(seven, SoundWay.AsDolbyDigital, soundbar, limiter = true))
         assertEquals("decoded for an output that takes 5.1 unmixed", fold, Sound.filtersFor(Sound.Track("truehd", 8), SoundWay.Decoded, receiver51, limiter = true))
         assertEquals("not for one that takes 7.1", "", Sound.filtersFor(Sound.Track("truehd", 8), SoundWay.Decoded, receiver71, limiter = true))
-        assertEquals("nor for one that mixes it itself", "", Sound.filtersFor(Sound.Track("truehd", 8), SoundWay.Decoded, speakers, limiter = true))
+        assertEquals("for one that takes stereo it is folded to stereo (see surroundToAStereoOutputIsFoldedHereUnderFullScale)",
+            "format=channels=stereo,lavfi=[${Sound.LIMITER}]", Sound.filtersFor(Sound.Track("truehd", 8), SoundWay.Decoded, speakers, limiter = true))
         assertEquals("5.1 is not folded", Sound.ENCODE_FILTER, Sound.filtersFor(Sound.Track("eac3", 6), SoundWay.AsDolbyDigital, soundbar, limiter = true))
         assertEquals("a bench chain stays first", "x,$fold,${Sound.ENCODE_FILTER}", Sound.filtersFor(seven, SoundWay.AsDolbyDigital, soundbar, limiter = true, bench = "x"))
         // A library without FFmpeg's limiter could not open that chain: the track would
         // have no sound. Only the fold mpv makes itself then, as before.
         assertEquals(Sound.ENCODE_FILTER, Sound.filtersFor(seven, SoundWay.AsDolbyDigital, soundbar, limiter = false))
         assertTrue("the server's own limiter", Sound.LIMITER in File("../../../server/internal/transcode/transcode.go").readText())
+    }
+
+    // Kodi audit 2026-12-19 (audio 2): surround handed to an output that takes stereo was
+    // folded by Android, which sums the channels as they are: 23 of the library's 69 surround
+    // titles went over full scale in ten minutes each, by up to +6.0 dBFS (Spider-Man, AAC
+    // 5.1), and were cut off there. Folded by mpv and held by the server's limiter: -1.00 dBFS,
+    // the loudness within 0.4 dB.
+    @Test fun surroundToAStereoOutputIsFoldedHereUnderFullScale() {
+        val fold = "format=channels=stereo,lavfi=[alimiter=limit=0.891251:level=false:latency=true]"
+        for (track in listOf(Sound.Track("aac", 6), Sound.Track("eac3", 6), Sound.Track("opus", 6), Sound.Track("truehd", 8), Sound.Track("flac", 3))) {
+            // A phone's speaker, Bluetooth, a TV's own speakers.
+            assertEquals(SoundWay.Decoded, Sound.wayFor(track, speakers))
+            assertEquals("${track.codec} ${track.channels}", "stereo", Sound.channelsFor(speakers, track, SoundWay.Decoded))
+            assertEquals("${track.codec} ${track.channels}", fold, Sound.filtersFor(track, SoundWay.Decoded, speakers, limiter = true))
+            assertTrue(Sound.foldsToStereo(track, SoundWay.Decoded, speakers))
+        }
+        // The soundbar's output with its surround decoded after all (another speed, a refused stream): PCM arrives there as stereo.
+        val fast = Sound.wayFor(Sound.Track("eac3", 6), soundbar, 1.5)
+        assertEquals(SoundWay.Decoded, fast)
+        assertEquals("stereo", Sound.channelsFor(soundbar, Sound.Track("eac3", 6), fast))
+        assertEquals(fold, Sound.filtersFor(Sound.Track("eac3", 6), fast, soundbar, limiter = true))
+        // A bench chain stays first.
+        assertEquals("x,$fold", Sound.filtersFor(Sound.Track("aac", 6), SoundWay.Decoded, speakers, limiter = true, bench = "x"))
+    }
+
+    @Test fun everythingElseGoesOutAsItDid() {
+        // Stereo and mono are the device's, at its own level (mpv would put mono 3 dB down on each side).
+        for (track in listOf(Sound.Track("aac", 2), Sound.Track("opus", 1), Sound.Track("flac", 2))) {
+            assertEquals("auto-safe", Sound.channelsFor(speakers, track, SoundWay.Decoded))
+            assertEquals("", Sound.filtersFor(track, SoundWay.Decoded, speakers, limiter = true))
+        }
+        // A track not known yet (a conversion, a play without the server's list).
+        assertEquals("auto-safe", Sound.channelsFor(speakers, null, SoundWay.Decoded))
+        assertEquals("auto-safe", Sound.channelsFor(speakers, Sound.Track("aac", 0), SoundWay.Decoded))
+        // The soundbar's ways that send a stream: untouched, the core, encoded to Dolby Digital.
+        assertEquals("auto-safe", Sound.channelsFor(soundbar, Sound.Track("ac3", 6), SoundWay.Untouched))
+        assertEquals("", Sound.filtersFor(Sound.Track("ac3", 6), SoundWay.Untouched, soundbar, limiter = true))
+        assertEquals("", Sound.filtersFor(Sound.Track("dts", 6, "DTS-HD MA"), SoundWay.Core, soundbar, limiter = true))
+        assertEquals("auto-safe", Sound.channelsFor(soundbar, Sound.Track("eac3", 6), SoundWay.AsDolbyDigital))
+        assertEquals(Sound.ENCODE_FILTER, Sound.filtersFor(Sound.Track("eac3", 6), SoundWay.AsDolbyDigital, soundbar, limiter = true))
+        // An output that takes the surround unmixed gets it unmixed.
+        assertEquals("5.1,stereo", Sound.channelsFor(receiver51, Sound.Track("flac", 6), SoundWay.Decoded))
+        assertEquals("", Sound.filtersFor(Sound.Track("flac", 6), SoundWay.Decoded, receiver51, limiter = true))
+        assertEquals("7.1,5.1,stereo", Sound.channelsFor(receiver71, Sound.Track("truehd", 8), SoundWay.Decoded))
+        // A library without the limiter folds nothing itself: Android's fold, as before.
+        assertEquals("", Sound.filtersFor(Sound.Track("aac", 6), SoundWay.Decoded, speakers, limiter = false))
+        assertTrue("the library has it", Libmpv.HAS_LIMITER)
+    }
+
+    // Kodi audit 2026-12-19 (audio 6): the soundbar's own decoder turns an AC-3 track down by
+    // what its dialogue level says, mpv's does not: a Teen Titans episode at dialnorm -25 was
+    // 6 dB louder the moment it was decoded here (played at 1.25x, or after a refused
+    // passthrough) and dropped back when passed through again. 70 of the 128 AC-3 tracks.
+    @Test fun anAc3TrackDecodedOnASoundbarKeepsTheSoundbarsLevel() {
+        val ac3 = Sound.Track("ac3", 6)
+        val fast = Sound.wayFor(ac3, soundbar, 1.25)
+        assertEquals(SoundWay.Decoded, fast)
+        assertEquals("target_level=-31", Sound.decoderOptionsFor(ac3, fast, takesAc3 = true))
+        assertEquals("stereo too", "target_level=-31", Sound.decoderOptionsFor(Sound.Track("ac3", 2), SoundWay.Decoded, takesAc3 = true))
+        // Passed through, the soundbar does it itself.
+        assertEquals("", Sound.decoderOptionsFor(ac3, SoundWay.Untouched, takesAc3 = true))
+        // What never reaches the soundbar's decoder is as it was recorded.
+        for (other in listOf(Sound.Track("eac3", 6), Sound.Track("aac", 2), Sound.Track("opus", 6), Sound.Track("dts", 6)))
+            assertEquals(other.codec, "", Sound.decoderOptionsFor(other, SoundWay.Decoded, takesAc3 = true))
+        assertEquals("encoded to Dolby Digital", "", Sound.decoderOptionsFor(Sound.Track("eac3", 6), SoundWay.AsDolbyDigital, takesAc3 = true))
+        // An output that decodes nothing itself (a phone, the TV's speakers, passthrough off).
+        assertEquals("", Sound.decoderOptionsFor(ac3, SoundWay.Decoded, takesAc3 = false))
+        assertEquals("", Sound.decoderOptionsFor(null, SoundWay.Decoded, takesAc3 = true))
+    }
+
+    @Test fun thePlayerSetsBothBeforeTheSoundIsOpened() {
+        val mpv = File("src/main/kotlin/tv/roxy/tv/player/MpvPlayer.kt").readText()
+        val setSound = mpv.substring(mpv.indexOf("    private fun setSound(")).substringBefore("\n    }\n")
+        assertTrue("val channels = Sound.channelsFor(out, track, way)" in setSound)
+        assertTrue("mpv.setPropertyString(\"audio-channels\", channels)" in setSound)
+        assertTrue("the soundbar's level by what the output is found to take", "val decoder = Sound.decoderOptionsFor(track, way, \"ac3\" in output.passthrough)" in setSound)
+        val level = setSound.indexOf("mpv.setPropertyString(\"ad-lavc-o\", decoder)")
+        assertTrue("the decoder's option before the change that opens the decoder again", level in 0 until setSound.indexOf("mpv.setPropertyString(\"audio-spdif\""))
+        assertTrue("nothing is set when nothing changed", "af == afSet && channels == channelsSet && decoder == decoderSet" in setSound)
+        assertTrue("a new output starts from its own layouts", "channelsSet = Sound.channelsFor(now)" in mpv.substring(mpv.indexOf("fun soundOutputChanged(")).substringBefore("\n    }\n"))
+        // The library's AC-3 decoder has the option (a decoder without it would only log that it has not).
+        val aar = Regex("""implementation\(files\("(libs/libmpv-roxy-[^"]+\.aar)"\)\)""").find(File("build.gradle.kts").readText())!!.groupValues[1].let(::File)
+        java.util.zip.ZipFile(aar).use { zip ->
+            for (abi in listOf("arm64-v8a", "armeabi-v7a")) {
+                val lib = zip.getInputStream(zip.getEntry("jni/$abi/libavcodec.so")).readBytes().toString(Charsets.ISO_8859_1)
+                assertTrue("$abi: FFmpeg's AC-3 decoder takes target_level", "target level in -dBFS" in lib)
+            }
+        }
     }
 
     // Kodi audit K5: a passthrough the output refused is decoded by mpv for the rest of the

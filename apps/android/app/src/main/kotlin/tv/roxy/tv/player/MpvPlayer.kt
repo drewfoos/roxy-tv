@@ -268,9 +268,11 @@ class MpvPlayer(
     /** How the playing track's sound goes out, and the track it was chosen for (see [setSound]). */
     private var soundWay: SoundWay = SoundWay.Decoded
     private var soundTrack: Sound.Track? = null
-    /** What mpv's `audio-spdif`, `audio-samplerate`, `af` and `video-sync` hold now. */
+    /** What mpv's `audio-spdif`, `audio-samplerate`, `audio-channels`, `ad-lavc-o`, `af` and `video-sync` hold now. */
     private var spdifSet: List<String> = spdif
     private var rateSet: Int = 0
+    private var channelsSet: String = Sound.channelsFor(output)
+    private var decoderSet: String = ""
     private var afSet: String = benchAf.orEmpty()
     private var syncSet: String = Sound.videoSyncFor(SoundWay.Decoded, options.smoothMotion)
 
@@ -296,15 +298,25 @@ class MpvPlayer(
         val way = Sound.wayFor(track, out, speedNow)
         val codecs = Sound.passthroughFor(track, way, out)
         val rate = Sound.rateFor(track, way, out)
-        // The encoder for surround sent as Dolby Digital, and a fold of more than six
-        // channels held under full scale where the library can (Sound.filtersFor).
+        // Surround for an output that takes stereo is folded here, under full scale (Sound.foldsToStereo).
+        val channels = Sound.channelsFor(out, track, way)
+        // An AC-3 track decoded here at the level the soundbar's decoder gives it (Sound.decoderOptionsFor).
+        val decoder = Sound.decoderOptionsFor(track, way, "ac3" in output.passthrough)
+        // The encoder for surround sent as Dolby Digital, and a fold held under full scale
+        // where the library can (Sound.filtersFor).
         val af = Sound.filtersFor(track, way, out, Libmpv.HAS_LIMITER, benchAf)
         val sameTrack = track == soundTrack
         soundTrack = track
-        if (way == soundWay && codecs == spdifSet && rate == rateSet && af == afSet) {
+        val said = Sound.describe(track, way) + if (Sound.foldsToStereo(track, way, out)) ", folded to stereo here" else ""
+        if (way == soundWay && codecs == spdifSet && rate == rateSet && af == afSet && channels == channelsSet && decoder == decoderSet) {
             // Nothing of mpv's to change; another track going the same way is still news for the panel.
-            if (!sameTrack) soundEvent("${Sound.describe(track, way)} ($why)")
+            if (!sameTrack) soundEvent("$said ($why)")
             return
+        }
+        // Before the passthrough list: a change of that opens the decoder again, with these.
+        if (decoder != decoderSet) {
+            decoderSet = decoder
+            mpv.setPropertyString("ad-lavc-o", decoder)
         }
         if (codecs != spdifSet) {
             spdifSet = codecs
@@ -313,6 +325,10 @@ class MpvPlayer(
         if (rate != rateSet) {
             rateSet = rate
             mpv.setPropertyString("audio-samplerate", rate.toString())
+        }
+        if (channels != channelsSet) {
+            channelsSet = channels
+            mpv.setPropertyString("audio-channels", channels)
         }
         if (af != afSet) {
             afSet = af
@@ -324,8 +340,8 @@ class MpvPlayer(
             followAudioDelay()
             if (way != SoundWay.Decoded) scheduleOutputCheck()
         }
-        Timber.i("sound: %s (%s)", Sound.describe(track, way), why)
-        soundEvent("${Sound.describe(track, way)} ($why)")
+        Timber.i("sound: %s (%s)", said, why)
+        soundEvent("$said ($why)")
     }
 
     /**
@@ -422,6 +438,7 @@ class MpvPlayer(
         passthroughMemory = PassthroughMemory.of(context, now.key)
         spdif = passable(now)
         mpv.setPropertyString("audiotrack-raw-passthrough", if (spdif.isNotEmpty() && now.raw) "yes" else "no")
+        channelsSet = Sound.channelsFor(now)
         mpv.setPropertyString("audio-channels", Sound.channelsFor(now))
         mpv.setPropertyString("audiotrack-pcm-float", if (now.pcmChannels >= 6 && !now.pcmFloat) "no" else "yes")
         setSound(soundTrack, "the sound output changed")
