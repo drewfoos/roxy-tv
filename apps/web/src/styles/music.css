@@ -547,7 +547,7 @@ button.qrow__art { padding: 0; border: 0; background: none; font: inherit; color
    (by its width and its height both: an ultrawide screen is no taller), in the site's
    steps; the cover, the names, the lyrics, the shape to seek on and the small buttons
    are all that many times their drawn size. */
-.mnow { --now: 1; }
+.mnow { --now: 1; --mnow-top: 48px; }
 @media (min-width: 1720px) and (min-height: 950px) { .mnow { --now: 1.15; } }
 @media (min-width: 2160px) and (min-height: 1200px) { .mnow { --now: 1.5; } }
 @media (min-width: 3200px) and (min-height: 1800px) { .mnow { --now: 2.1; } }
@@ -555,7 +555,7 @@ button.qrow__art { padding: 0; border: 0; background: none; font: inherit; color
 .mnow__settings { display: none; position: absolute; top: 16px; right: 68px; z-index: 2; width: 44px; height: 44px; }
 .mnow__close { position: absolute; top: calc(16px * var(--now)); right: calc(16px * var(--now) + max(0px, (100% - 1900px * var(--now)) / 2)); z-index: 2; width: calc(44px * var(--now)); height: calc(44px * var(--now)); }
 .mnow__close svg { width: calc(26px * var(--now)); height: calc(26px * var(--now)); }
-.mnow__body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 48px; height: 100%; max-width: calc(1900px * var(--now)); margin: 0 auto; padding: 48px 64px 32px; }
+.mnow__body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 48px; height: 100%; max-width: calc(1900px * var(--now)); margin: 0 auto; padding: var(--mnow-top) 64px 32px; }
 .mnow__song { display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 0; min-height: 0; text-align: center; }
 .mnow__cover { width: min(100%, calc(560px * var(--now)), calc(100vh - var(--mbar-h) - 300px * var(--now))); min-width: 160px; border-radius: 10px; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6); animation: mcover-in 420ms var(--ease-out); }
 @keyframes mcover-in { from { opacity: 0; transform: scale(0.94); } to { opacity: 1; transform: none; } }
@@ -623,7 +623,12 @@ button.qrow__art { padding: 0; border: 0; background: none; font: inherit; color
 /* Its two buttons show when the pointer is over it (or the keyboard on them). */
 .mviz__tools { position: absolute; top: 0; right: 0; z-index: 2; display: flex; gap: 2px; padding: 4px; border-radius: 22px; background: rgba(18, 18, 24, 0.5); opacity: 0; transition: opacity 200ms; }
 .mviz:hover .mviz__tools, .mviz--menu .mviz__tools, .mviz__tools:focus-within { opacity: 1; }
-.mviz__caption { position: absolute; left: 0; right: 0; bottom: 8px; padding: 0 80px; color: rgba(255, 255, 255, 0.82); font-size: 15px; font-weight: 600; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+/* The picture clear of the buttons around it: its top under the close button (whose foot is
+   60px * --now down), its foot over the strip of Lyrics / Visualizer / Queue, which stands
+   under it. Over the picture they hid its corners, and from 1920 wide the close button met
+   the picture's own two buttons. Filling the window, the song's line is in that strip too. */
+.mnow__side .mviz { margin: max(0px, calc(60px * var(--now) + 12px - var(--mnow-top))) 0 calc(54px * var(--now) + 12px); }
+.mviz__caption { position: absolute; left: 0; right: 0; top: 100%; height: calc(54px * var(--now) + 12px); line-height: calc(54px * var(--now) + 12px); padding: 0 calc(146px * var(--now) + 16px); color: rgba(255, 255, 255, 0.82); font-size: calc(15px * var(--now)); font-weight: 600; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 .mmenu .mmenu__pick.on { color: var(--accent-light); }
 /* The visualizer over the whole of "now playing": the song steps aside. */
 .mnow--wide .mnow__body { grid-template-columns: minmax(0, 1fr); }
@@ -687,7 +692,8 @@ html.music-now body { padding-right: var(--music-sbw, 0px); }
 @media (max-width: 1180px) {
   .tlist { --c-album: ; --c-mark: ; }
   .trow__album, .trow__mark { display: none; }
-  .mnow__body { gap: 24px; padding: 40px 32px 24px; }
+  .mnow { --mnow-top: 40px; }
+  .mnow__body { gap: 24px; padding: var(--mnow-top) 32px 24px; }
 }
 @media (max-width: 1023px) {
   .mbar__viz { display: none; }
@@ -723,6 +729,9 @@ html.music-now body { padding-right: var(--music-sbw, 0px); }
   .mnow__controls .mslider--wave { height: 44px; }
   .mnow__controls .mbar__buttons .micon { display: inline-grid !important; }
   .mnow__switch { position: static; align-self: center; order: -1; margin: 0 0 8px; }
+  /* The strip is above the panel here, and the close button above the song. */
+  .mnow__side .mviz { margin: 0; }
+  .mviz__caption { top: auto; bottom: 8px; height: auto; line-height: normal; padding: 0 16px; }
   .mnow__queue { padding-bottom: 0; }
   .mlyrics { padding: 30% 8px; }
 }
