@@ -62,10 +62,16 @@ const noMediaMarker = ".nomedia"
 // of their own (Kodi leaves them out of a scan): the release's proof pictures and its
 // subtitles. Only inside a title's folder: at a library's root a folder so named is a
 // title ("Proof", a series).
-var insideTitleDirs = map[string]string{
-	"proof": "Release proof",
-	"subs":  "Subtitles folder",
-}
+var insideTitleDirs = func() map[string]string {
+	m := map[string]string{"proof": "Release proof"}
+	// Their subtitles are read as the videos' beside them (sidecarFiles).
+	for name := range subtitleFolders {
+		m[name] = subtitlesFolder
+	}
+	return m
+}()
+
+const subtitlesFolder = "Subtitles folder"
 
 // SkipDirReason says why the folder at path is skipped, or "" to scan it.
 func SkipDirReason(path string) string {
@@ -110,6 +116,13 @@ func SkipDirReasonUnder(root, path string) string {
 		return insideTitleDirs[strings.ToLower(filepath.Base(path))]
 	}
 	return ""
+}
+
+// IsSubtitlesFolder reports whether the folder at path, in the library whose folder is
+// root, is a subtitles folder inside a title's folder ("Film (2006)/Subs"): no media of its
+// own, but its subtitle files are the videos' beside it, so the watcher watches it.
+func IsSubtitlesFolder(root, path string) bool {
+	return SkipDirReasonUnder(root, path) == subtitlesFolder
 }
 
 // SkipFileReason says why a video file is skipped, or "" to scan it. Only exact sample

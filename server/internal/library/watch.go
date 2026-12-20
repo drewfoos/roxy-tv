@@ -177,6 +177,12 @@ func (l *Library) Watch(ctx context.Context) {
 			if err != nil || !d.IsDir() {
 				return nil
 			}
+			// A subtitles folder ("Film/Subs"): its files are the videos' beside it, so it
+			// is watched (only it: what is below it is not read).
+			if IsSubtitlesFolder(root, p) {
+				out = append(out, p)
+				return filepath.SkipDir
+			}
 			if p != dir && SkipDirReasonUnder(root, p) != "" {
 				return filepath.SkipDir
 			}
@@ -384,8 +390,8 @@ func (l *Library) Watch(ctx context.Context) {
 					isDir = true // gone again, or unreadable: a scan will tell
 				case fi.IsDir():
 					isDir = true
-					if SkipDirReasonUnder(libRootOf(ev.Name), ev.Name) == "" {
-						add(ev.Name, libRootOf(ev.Name)) // a new folder (and anything already in it)
+					if root := libRootOf(ev.Name); SkipDirReasonUnder(root, ev.Name) == "" || IsSubtitlesFolder(root, ev.Name) {
+						add(ev.Name, root) // a new folder (and anything already in it)
 						report()
 					}
 				}

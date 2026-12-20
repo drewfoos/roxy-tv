@@ -2072,7 +2072,9 @@ func allDigits(s string) bool {
 	return true
 }
 
-// sidecarSubtitles finds <base>.<lang>[.forced][.hi|.cc|.sdh][.tags].<ext> next to the file.
+// sidecarSubtitles finds <base>.<lang>[.forced][.hi|.cc|.sdh][.tags].<ext> next to the file
+// (and Kodi's <base>-<lang>, <base> <lang>, <base>_<lang>), and the same names in a
+// subtitles folder beside it ("Subs", "Subtitles": see sidecarFiles).
 // A sidecar that is a symlink out of the library root is skipped: it is served as-is to
 // any signed-in user, so one pointing at /config/roxy.db would leak the database.
 func sidecarSubtitles(videoPath, root string, startIndex int) ([]model.MediaStream, error) {
@@ -2098,8 +2100,12 @@ func sidecarSubtitles(videoPath, root string, startIndex int) ([]model.MediaStre
 			continue // sidecarFiles matched it; cannot happen
 		}
 		rest := strings.TrimSuffix(name[cut:], filepath.Ext(name))
-		tokens := strings.Split(strings.Trim(rest, "."), ".")
-		st := model.MediaStream{Index: idx, Type: model.StreamSubtitle, IsExternal: true, ExternalPath: filepath.Join(dir, name)}
+		tokens, ok := sidecarTokens(rest)
+		if !ok {
+			continue // sidecarFiles matched it; cannot happen
+		}
+		// Beside the video, or in a subtitles folder beside it (sidecarFiles).
+		st := model.MediaStream{Index: idx, Type: model.StreamSubtitle, IsExternal: true, ExternalPath: full}
 		fi, err := statFile(st.ExternalPath)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue // gone since the listing: not a subtitle any more
@@ -2340,6 +2346,27 @@ type sidecarTags struct {
 	forced, hi, isDefault bool
 }
 
+// otherLanguage is the language of a sidecar whose name has a language's place filled with
+// a word no table here reads ("Film.cz.srt" before "cz" was known, "Film.xx.srt"): ISO
+// 639-2's "uncoded languages". The track is in SOME language, so it is never one "of no
+// known language", which a viewer's player may turn on by itself; its text still decides
+// where the language detector can tell (the detected language comes first everywhere).
+const otherLanguage = "mis"
+
+// unreadLanguageWord is a token in a language's place that is no doubt meant as one: two
+// or three letters, as every language code is.
+func unreadLanguageWord(tok string) bool {
+	if n := len(tok); n < 2 || n > 3 {
+		return false
+	}
+	for _, r := range tok {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') {
+			return false
+		}
+	}
+	return true
+}
+
 // parseSidecarTags reads the dot-separated tags between a video's name and a subtitle's
 // extension ("en", "English.forced", "forced.en", "[Group].eng", "pt-BR.sdh"), as
 // Jellyfin does: from the right, flags in any order (default; forced or foreign; sdh, cc
@@ -2355,9 +2382,14 @@ func parseSidecarTags(tokens []string) sidecarTags {
 	var t sidecarTags
 	var title []string
 	hindi := false // the language is a "hi" that may yet turn out to be the flag
+	unread := ""   // the word in the language's place (the first from the right that is no flag)
+	placed := false
 	for i := len(tokens) - 1; i >= 0; i-- {
 		raw := strings.TrimSpace(tokens[i])
 		tok := strings.Trim(raw, "[]() ")
+		if open := strings.IndexByte(raw, '('); open > 0 && strings.HasSuffix(raw, ")") && strings.Count(raw, "(") == 1 {
+			tok = raw // "Portuguese (Brazil)": the region's brackets are part of the name
+		}
 		switch lt := strings.ToLower(tok); {
 		case lt == "":
 		case lt == "default":
@@ -2368,9 +2400,16 @@ func parseSidecarTags(tokens []string) sidecarTags {
 			if code, _, ok := subtitleLanguage(tok); ok {
 				t.language, hindi = code, true
 			}
-		case lt == "sdh" || lt == "cc" || lt == "hi" || lt == "hearing impaired":
+			placed = true
+		case lt == "sdh" || lt == "cc" || lt == "hi" || lt == "hearing impaired" || lt == "impaired": // "impaired": Kodi's word
 			t.hi = true
 		default:
+			if !placed {
+				placed = true
+				if _, _, ok := subtitleLanguage(tok); !ok && unreadLanguageWord(tok) {
+					unread = tok
+				}
+			}
 			if t.language == "" || hindi {
 				if code, region, ok := subtitleLanguage(tok); ok {
 					if hindi { // another language: the "hi" was the flag
@@ -2385,6 +2424,11 @@ func parseSidecarTags(tokens []string) sidecarTags {
 			}
 			title = append([]string{tok}, title...)
 		}
+	}
+	if t.language == "" && unread != "" {
+		// A language nothing here reads: another language, not "none" (its word stays in
+		// the title, which shows it).
+		t.language = otherLanguage
 	}
 	t.title = strings.Join(title, " ")
 	return t
@@ -2414,14 +2458,18 @@ func idxLanguage(path string) string {
 }
 
 // sidecarFiles is the sidecar subtitle files of videoPath among its folder's entries, in
-// the folder's order: the files sidecarSubtitles makes streams of. A sidecar is named
-// <video name>.<anything>.<ext>: the video's name must be followed by a dot, so
-// "Show - 10.en.ass" is not taken for "Show - 1.mkv" (a bare prefix match gave episode 1
-// episode 10's subtitles). When several videos in the folder fit ("Show - 1.mkv" and
-// "Show - 1.5.mkv" for "Show - 1.5.en.ass"), the one with the longest name has it. A .idx
-// is left out (the .sub carries the data), and so is a symlink out of the library root or
-// to nothing. Any other failure to check a sidecar is an error, never "no such sidecar":
-// the caller would otherwise drop a subtitle track that is really there.
+// the folder's order, then those in its subtitles folders (subtitleFolders: "Subs",
+// "Subtitles", one level down, each in its own order): the files sidecarSubtitles makes
+// streams of. A sidecar is named <video name>.<anything>.<ext>: the video's name must be
+// followed by a dot, so "Show - 10.en.ass" is not taken for "Show - 1.mkv" (a bare prefix
+// match gave episode 1 episode 10's subtitles); Kodi's other forms (sidecarOf: "-", " " or
+// "_" after the name) only when nothing but languages and flags follow. When several
+// videos in the folder fit ("Show - 1.mkv" and "Show - 1.5.mkv" for "Show - 1.5.en.ass"),
+// the one with the longest name has it. A .idx is left out (the .sub carries the data),
+// and so is a symlink out of the library root or to nothing. Any other failure to check
+// a sidecar is an error, never "no such sidecar": the caller would otherwise drop a
+// subtitle track that is really there; so is a subtitles folder that cannot be listed.
+// A subtitles folder that is a symlink is not one (its entry is no folder): not followed.
 func sidecarFiles(videoPath, root string, entries []os.DirEntry) ([]string, error) {
 	dir := filepath.Dir(videoPath)
 	base := strings.ToLower(strings.TrimSuffix(filepath.Base(videoPath), filepath.Ext(videoPath)))
@@ -2430,63 +2478,162 @@ func sidecarFiles(videoPath, root string, entries []os.DirEntry) ([]string, erro
 	var longer []string
 	for _, e := range entries {
 		if n := e.Name(); !e.IsDir() && videoExts[strings.ToLower(filepath.Ext(n))] {
-			// Only a name that itself starts with this one's plus a dot can compete for the
-			// same sidecar ("Show - 1.5" against "Show - 1").
-			if stem := strings.ToLower(strings.TrimSuffix(n, filepath.Ext(n))); sidecarOf(base, stem) {
+			// Only a name that itself starts with this one's plus a dot (or Kodi's other
+			// separators) can compete for the same sidecar ("Show - 1.5" against "Show - 1").
+			if stem := strings.ToLower(strings.TrimSuffix(n, filepath.Ext(n))); nameFollows(base, stem) {
 				longer = append(longer, stem)
 			}
 		}
 	}
 	var out []string
+	take := func(dir string, entries []os.DirEntry) error {
+		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
+			name := e.Name()
+			ext := strings.ToLower(filepath.Ext(name))
+			lower := strings.ToLower(name)
+			if !subtitleExts[ext] || ext == ".idx" || !sidecarOf(base, lower) {
+				continue
+			}
+			taken := false
+			for _, stem := range longer {
+				if sidecarOf(stem, lower) {
+					taken = true
+					break
+				}
+			}
+			if taken {
+				continue
+			}
+			full := filepath.Join(dir, name)
+			if _, err := safefs.ResolveUnder(full, root); err != nil {
+				switch {
+				case errors.Is(err, safefs.ErrEscapes):
+					slog.Warn("skipping sidecar outside the library", "path", full, "err", err)
+				case errors.Is(err, fs.ErrNotExist):
+					// Gone since the listing, or a symlink to nothing: not a subtitle.
+				default:
+					return fmt.Errorf("checking subtitle %s: %w", full, err)
+				}
+				continue
+			}
+			// A pipe, a device or a folder with a subtitle's name is not one: ffmpeg and the
+			// language sniffing would wait on a pipe for good (Stat does not wait on one).
+			if fi, err := os.Stat(full); err != nil || !fi.Mode().IsRegular() {
+				if err == nil {
+					slog.Warn("skipping a sidecar that is not a file", "path", full, "mode", fi.Mode().Type().String())
+				}
+				continue
+			}
+			out = append(out, full)
+		}
+		return nil
+	}
+	if err := take(dir, entries); err != nil {
+		return nil, err
+	}
 	for _, e := range entries {
-		if e.IsDir() {
+		if !e.IsDir() || !subtitleFolders[strings.ToLower(e.Name())] {
 			continue
 		}
-		name := e.Name()
-		ext := strings.ToLower(filepath.Ext(name))
-		lower := strings.ToLower(name)
-		if !subtitleExts[ext] || ext == ".idx" || !sidecarOf(base, lower) {
-			continue
+		sub := filepath.Join(dir, e.Name())
+		listed, err := readDir(sub)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // gone since the listing
 		}
-		taken := false
-		for _, stem := range longer {
-			if sidecarOf(stem, lower) {
-				taken = true
-				break
-			}
+		if err != nil {
+			return nil, fmt.Errorf("listing subtitles in %s: %w", sub, err)
 		}
-		if taken {
-			continue
+		if err := take(sub, listed); err != nil {
+			return nil, err
 		}
-		full := filepath.Join(dir, name)
-		if _, err := safefs.ResolveUnder(full, root); err != nil {
-			switch {
-			case errors.Is(err, safefs.ErrEscapes):
-				slog.Warn("skipping sidecar outside the library", "path", full, "err", err)
-			case errors.Is(err, fs.ErrNotExist):
-				// Gone since the listing, or a symlink to nothing: not a subtitle.
-			default:
-				return nil, fmt.Errorf("checking subtitle %s: %w", full, err)
-			}
-			continue
-		}
-		// A pipe, a device or a folder with a subtitle's name is not one: ffmpeg and the
-		// language sniffing would wait on a pipe for good (Stat does not wait on one).
-		if fi, err := os.Stat(full); err != nil || !fi.Mode().IsRegular() {
-			if err == nil {
-				slog.Warn("skipping a sidecar that is not a file", "path", full, "mode", fi.Mode().Type().String())
-			}
-			continue
-		}
-		out = append(out, full)
 	}
 	return out, nil
 }
 
+// subtitleFolders are the folders (lower case) beside a video whose subtitle files are its
+// sidecars as if they lay beside it, named after it in the same way: Kodi's names ("Subs",
+// "Subtitles", "Sub", "Subtitle", "VobSub", "VobSubs"; Plex reads the first two). A
+// season's folder has one for all its episodes ("Season 02/Subs/Show - s02e03.en.srt"):
+// each file goes to the episode it is named after. Only one level down; the folders hold
+// no media of their own (insideTitleDirs).
+var subtitleFolders = map[string]bool{"subs": true, "subtitles": true, "sub": true, "subtitle": true, "vobsub": true, "vobsubs": true}
+
+// nameFollows reports whether name (lower case) begins with stem (lower case) followed by
+// a dot or one of Kodi's other separators ("-", " ", "_"): the names that may be a
+// sidecar of stem, or a video competing with it for one.
+func nameFollows(stem, name string) bool {
+	return len(name) > len(stem) && strings.HasPrefix(name, stem) && strings.IndexByte(". -_", name[len(stem)]) >= 0
+}
+
 // sidecarOf reports whether the file name (lower case) is named after the video stem
-// (lower case): the stem, then a dot.
+// (lower case): the stem, then a dot ("Film.en.srt", "Film.Commentary.srt"); or, as Kodi
+// names them, the stem then "-", " " or "_" and nothing but languages and flags
+// ("Film-fr.srt", "Film es.srt", "Film_it.srt", "Film - English.forced.srt"). Those forms
+// take no other words: "Film - Part 2.en.srt" is another video's.
 func sidecarOf(stem, name string) bool {
-	return len(name) > len(stem) && strings.HasPrefix(name, stem) && name[len(stem)] == '.'
+	if !nameFollows(stem, name) {
+		return false
+	}
+	if name[len(stem)] == '.' {
+		return true
+	}
+	_, ok := sidecarTokens(strings.TrimSuffix(name[len(stem):], filepath.Ext(name)))
+	return ok
+}
+
+// sidecarTokens splits what a sidecar's name has between the video's name and its
+// extension into the tags parseSidecarTags reads. After a dot: the dot-separated tags, as
+// they are ("", ".en", ".en.hi", ".[Group].eng"). After Kodi's "-", " " or "_": whatever
+// comes first that is no letter or digit is left out, then the tags are split on dots,
+// and a tag that is no language or flag as a whole on spaces and dashes ("fr-forced");
+// every one must be a language or a flag, or it is not a sidecar (ok false). An "_" is
+// kept inside a tag: it is how Kodi writes a region ("pt_BR").
+func sidecarTokens(rest string) (tokens []string, ok bool) {
+	if rest == "" || rest[0] == '.' {
+		return strings.Split(strings.Trim(rest, "."), "."), true
+	}
+	if strings.IndexByte("-_ ", rest[0]) < 0 {
+		return nil, false
+	}
+	rest = strings.TrimLeftFunc(rest, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	known := func(tok string) bool {
+		if sidecarFlagWord(tok) {
+			return true
+		}
+		_, _, ok := subtitleLanguage(tok)
+		return ok
+	}
+	for _, part := range strings.Split(rest, ".") {
+		// Split where every word is a language or a flag ("fr-forced", "English forced"),
+		// else whole where the tag as a whole is a language with its region ("pt-BR").
+		words := strings.FieldsFunc(part, func(r rune) bool { return r == ' ' || r == '-' })
+		all := len(words) > 0
+		for _, w := range words {
+			all = all && known(w)
+		}
+		switch {
+		case all:
+			tokens = append(tokens, words...)
+		case known(part):
+			tokens = append(tokens, part)
+		default:
+			return nil, false
+		}
+	}
+	return tokens, len(tokens) > 0
+}
+
+// sidecarFlagWord reports whether a tag of a sidecar's name is one of the flags
+// parseSidecarTags reads.
+func sidecarFlagWord(tok string) bool {
+	switch strings.ToLower(strings.TrimSpace(tok)) {
+	case "default", "forced", "foreign", "sdh", "cc", "hi", "hearing impaired", "impaired":
+		return true
+	}
+	return false
 }
 
 func stableID(kind, path string) string {

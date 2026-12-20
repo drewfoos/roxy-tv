@@ -71,6 +71,9 @@ export function minutesLabel(it: Item): string | null {
 }
 
 export function languageName(code: string): string {
+  // A subtitle whose name has a language's place filled with a word nothing reads ("cz"
+  // before it was known, "xx"): ISO's "uncoded languages", in some language, not the viewer's.
+  if (code.toLowerCase() === 'mis') return 'Other language'
   try {
     const n = new Intl.DisplayNames(['en'], { type: 'language' }).of(code.length === 3 ? iso3to2(code) : code)
     return n && n.toLowerCase() !== code.toLowerCase() ? n : code.toUpperCase()

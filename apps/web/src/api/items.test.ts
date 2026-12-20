@@ -95,6 +95,8 @@ describe('labels', () => {
     expect(languageName('ger')).toBe('German')
     expect(languageName('en')).toBe('English')
     expect(languageName('qqq')).toBe('QQQ')
+    // A sidecar whose language the server could not read ("Film.xx.srt"): in some language.
+    expect(languageName('mis')).toBe('Other language')
   })
   it('keeps ratings as issued', () => {
     expect(ageLabel('TV-Y7')).toBe('TV-Y7') // not folded into "ALL"
@@ -155,6 +157,16 @@ describe('pickSubtitle', () => {
     expect(pickSubtitle(src([sub({ index: 1, language: 'und', detectedLanguage: 'fra' }), sub({ index: 2, language: 'und' })]), 'eng')?.index).toBe(2)
     // The viewer's language, untagged or not, is still worth more than an untagged track.
     expect(pickSubtitle(src([sub({ index: 1, codec: 'ass' }), sub({ index: 2, language: 'eng' })]), 'eng')?.index).toBe(2)
+  })
+  // A sidecar whose name has a word no table reads in the language's place ("Film.xx.srt";
+  // "Film.cz.srt" before "cz" was read) comes as "mis", another language: never turned on
+  // by itself, where an untagged track would be (a Czech file was turned on for an English
+  // viewer). C still turns it on when nothing else is there; its text, read, decides.
+  it('never turns on a track in a language nobody could read', () => {
+    expect(pickSubtitle(src([sub({ index: 1004, language: 'mis', title: 'cz', isExternal: true })]), 'eng')).toBeNull()
+    expect(pickSubtitle(src([sub({ index: 1004, language: 'mis', isExternal: true }), sub({ index: 1005, isExternal: true })]), 'eng')?.index).toBe(1005)
+    expect(pickSubtitle(src([sub({ index: 1004, language: 'mis', isExternal: true })]), 'eng', true)?.index).toBe(1004)
+    expect(pickSubtitle(src([sub({ index: 1004, language: 'mis', detectedLanguage: 'eng', isExternal: true })]), 'eng')?.index).toBe(1004)
   })
   // 226 sources carry an English SDH track and a plain English one; the first listed won.
   it('plain dialogue beats the same language for the hard of hearing, in either order; SDH alone is still chosen', () => {
@@ -234,4 +246,3 @@ describe('minutesLabel', () => {
     expect(starScore(undefined)).toBeNull()
   })
 })
-

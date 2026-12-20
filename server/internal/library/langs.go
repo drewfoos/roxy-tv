@@ -93,12 +93,28 @@ var languageByAlias = func() map[string]string {
 			m[strings.ReplaceAll(a, "_", " ")] = l.code
 		}
 	}
-	// Chinese scripts and Brazilian Portuguese are often written as their own tag.
-	for alias, code := range map[string]string{"chs": "zho", "cht": "zho", "sc": "zho", "tc": "zho", "zh-hans": "zho", "zh-hant": "zho", "pob": "por", "ptbr": "por"} {
+	// Chinese scripts and Brazilian Portuguese are often written as their own tag, and so are
+	// Bazarr's own languages: "pb" (pt-BR), "zt" (zh-TW), "ea" (Spanish of Latin America).
+	for alias, code := range regionalTags {
+		m[alias] = code
+	}
+	for alias, code := range map[string]string{"sc": "zho", "tc": "zho", "zh-hans": "zho", "zh-hant": "zho"} {
+		m[alias] = code
+	}
+	// A country's code written for its language, as hand-named files often have it: no
+	// language has these codes, so they cannot be taken for another one.
+	for alias, code := range map[string]string{"jp": "jpn", "cz": "ces", "gr": "ell", "dk": "dan"} {
 		m[alias] = code
 	}
 	return m
 }()
+
+// regionalTags are tags that name a language's regional form by themselves: the tag is
+// kept in the track's title as written, as "pt-BR" is ("Film.pb.srt": Portuguese, "pb").
+var regionalTags = map[string]string{
+	"chs": "zho", "cht": "zho", "pob": "por", "ptbr": "por", "brazilian": "por",
+	"pb": "por", "zt": "zho", "zht": "zho", "ea": "spa",
+}
 
 // subtitleLanguage reads one token of a subtitle file name as a language: an ISO 639
 // code ("en", "eng", "fre"), an English or native name ("English", "Español"), or a code
@@ -110,14 +126,21 @@ func subtitleLanguage(token string) (code, region string, ok bool) {
 		return "", "", false
 	}
 	if c, ok := languageByAlias[t]; ok {
-		if strings.ContainsAny(t, "-_") || t == "pob" || t == "ptbr" || t == "chs" || t == "cht" {
-			return c, token, true
+		if _, regional := regionalTags[t]; regional || strings.ContainsAny(t, "-_") {
+			return c, strings.TrimSpace(token), true
 		}
 		return c, "", true
 	}
 	if i := strings.IndexAny(t, "-_"); i > 0 {
 		if c, ok := languageByAlias[t[:i]]; ok && len(t[:i]) <= 3 {
-			return c, token, true
+			return c, strings.TrimSpace(token), true
+		}
+	}
+	// A name with its region in brackets, as Bazarr and Jellyfin write a language out:
+	// "Portuguese (Brazil)", "Chinese (Traditional)", "Español (Latinoamérica)".
+	if open := strings.IndexByte(t, '('); open > 0 && strings.HasSuffix(t, ")") && strings.Count(t, "(") == 1 {
+		if c, ok := languageByAlias[strings.TrimSpace(t[:open])]; ok {
+			return c, strings.TrimSpace(token), true
 		}
 	}
 	return "", "", false
