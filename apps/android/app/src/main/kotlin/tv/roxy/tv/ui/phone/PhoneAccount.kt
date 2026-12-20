@@ -289,8 +289,11 @@ fun PhoneAccount(bottomInset: Dp, onOpenDownloads: () -> Unit = {}, onLinkTv: ()
             val waiting = updateWaiting(update)
             SettingRow(
                 Icons.Outlined.SystemUpdate, "Check for updates",
-                if (waiting) updateTitle(update) else checkNote ?: "Newer builds published on your server install from here",
+                if (waiting) updateTitle(update) else checkNote ?: "Install newer builds from your server",
                 trailing = if (waiting) null else Icons.Filled.ChevronRight,
+                // One line, whatever it says: its words change with a check, and a row that went from two lines to one moved
+                // everything under it (Drew 2026-12-20: "clicking it causes a redraw").
+                lines = 1,
                 action = if (waiting) ({ UpdatePill(update, onInstall = { app.updates.install() }, tag = "update-row-install") }) else null,
             ) { if (updatePress(update) != null || !waiting) app.updates.checkNow() }
             Divider()
@@ -380,7 +383,7 @@ private fun Divider() {
 }
 
 @Composable
-private fun SettingRow(icon: ImageVector?, label: String, value: String, trailing: ImageVector? = Icons.Filled.ChevronRight, action: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
+private fun SettingRow(icon: ImageVector?, label: String, value: String, trailing: ImageVector? = Icons.Filled.ChevronRight, action: (@Composable () -> Unit)? = null, lines: Int = 2, onClick: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -390,7 +393,7 @@ private fun SettingRow(icon: ImageVector?, label: String, value: String, trailin
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(label, fontSize = 16.sp, color = RoxyColors.onBackground)
-            if (value.isNotEmpty()) Text(value, fontSize = 13.sp, color = RoxyColors.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (value.isNotEmpty()) Text(value, fontSize = 13.sp, color = RoxyColors.muted, maxLines = lines, overflow = TextOverflow.Ellipsis)
         }
         if (trailing != null) Icon(trailing, contentDescription = null, tint = RoxyColors.muted)
         action?.invoke()

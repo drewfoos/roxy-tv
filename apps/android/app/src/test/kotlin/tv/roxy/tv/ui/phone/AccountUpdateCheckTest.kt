@@ -48,11 +48,12 @@ class AccountUpdateCheckTest {
 
     private val app get() = ApplicationProvider.getApplicationContext<RoxyApp>()
     @Volatile private var offered = BuildConfig.VERSION_CODE + 1
+    @Volatile private var answerAfterMs = 0L
     private val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0).apply {
         createContext("/") { ex ->
             val body = when (ex.requestURI.path) {
                 "/v1/system/info" -> """{"product":"roxy","id":"srv-1"}"""
-                "/v1/apps/tv/latest" -> """{"versionCode":$offered,"versionName":"9.9.9","notes":"Music","size":48000000}"""
+                "/v1/apps/tv/latest" -> { Thread.sleep(answerAfterMs); """{"versionCode":$offered,"versionName":"9.9.9","notes":"Music","size":48000000}""" }
                 else -> "{}"
             }.toByteArray()
             ex.responseHeaders.add("Content-Type", "application/json")
@@ -144,15 +145,46 @@ class AccountUpdateCheckTest {
         assertTrue("a newer build is offered: ${app.updates.state.value}", app.updates.state.value is UpdateState.Available)
     }
 
+    // Pressed with nothing newer on the server: the row went from its words (two lines) to "Checking…" and to "Up to
+    // date" (one line each) in a blink, and the rows under it jumped up (Drew 2026-12-20: "clicking it causes a redraw").
+    @Test fun aQuickCheckWithNothingNewMovesNothingAndDoesNotFlash() {
+        offered = BuildConfig.VERSION_CODE
+        signIn()
+        compose.setContent { RoxyTheme { PhoneAccount(bottomInset = 0.dp) } }
+        compose.onNodeWithText("Terms of Use").performScrollTo()
+        compose.waitForIdle()
+        val under = top("Terms of Use")
+        compose.onNodeWithText("Check for updates").performClick()
+        assertFalse("no \"Checking…\" for an answer that comes at once", app.updates.checkNote.value == "Checking…")
+        waitChecked(Updates.Checked.Current)
+        assertTrue(compose.onAllNodesWithText("Up to date  ·  ${BuildConfig.VERSION_NAME}").fetchSemanticsNodes().isNotEmpty())
+        assertEquals("the rows under it stay where they were", under, top("Terms of Use"), 0.5f)
+    }
+
+    @Test fun aSlowCheckSaysItIsChecking() {
+        offered = BuildConfig.VERSION_CODE
+        answerAfterMs = 1_500
+        signIn()
+        compose.setContent { RoxyTheme { PhoneAccount(bottomInset = 0.dp) } }
+        compose.onNodeWithText("Check for updates").performScrollTo()
+        compose.onNodeWithText("Check for updates").performClick()
+        org.robolectric.shadows.ShadowLooper.idleMainLooper(tv.roxy.tv.data.CHECKING_SAID_AFTER_MS + 50, java.util.concurrent.TimeUnit.MILLISECONDS)
+        assertEquals("Checking…", app.updates.checkNote.value)
+        waitChecked(Updates.Checked.Current)
+        assertEquals("Up to date  ·  ${BuildConfig.VERSION_NAME}", app.updates.checkNote.value)
+    }
+
+    private fun top(text: String): Float = compose.onAllNodesWithText(text).fetchSemanticsNodes().first().boundsInRoot.top
+
     /** Until the check asked for has its answer: the app's work comes back on the main thread, run here. */
-    private fun waitChecked() {
+    private fun waitChecked(wanted: Updates.Checked = Updates.Checked.Found) {
         val until = System.currentTimeMillis() + 10_000
-        while (app.updates.checked.value != Updates.Checked.Found && System.currentTimeMillis() < until) {
+        while (app.updates.checked.value != wanted && System.currentTimeMillis() < until) {
             org.robolectric.shadows.ShadowLooper.idleMainLooper()
             Thread.sleep(20)
         }
         org.robolectric.shadows.ShadowLooper.idleMainLooper()
-        assertEquals(Updates.Checked.Found, app.updates.checked.value)
+        assertEquals(wanted, app.updates.checked.value)
         compose.waitForIdle()
     }
 }

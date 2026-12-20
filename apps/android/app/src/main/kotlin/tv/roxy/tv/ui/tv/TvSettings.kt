@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.testTag
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,8 +62,8 @@ import android.os.Build
  * saves it at once. Under the options, what this build and this TV are.
  */
 
-private val PanelWidth = 295.dp
-private val PanelStart = TvDims.RailWidth
+internal val PanelWidth = 295.dp
+internal val PanelStart = TvDims.RailWidth
 private val RowStart = 40.dp
 private val RowHeight = 50.dp
 
@@ -187,7 +188,7 @@ fun TvSettings(onSwitchProfile: () -> Unit, onLoggedOut: () -> Unit) {
 
 /** The update row's page at the right: the state, release notes, and Update / Install / Retry. */
 @Composable
-private fun UpdatePane(state: UpdateState, note: String?, onInstall: () -> Unit, onCheck: () -> Unit, memory: FocusMemory) {
+internal fun UpdatePane(state: UpdateState, note: String?, onInstall: () -> Unit, onCheck: () -> Unit, memory: FocusMemory) {
     val update = when (state) {
         is UpdateState.Available -> state.update
         is UpdateState.Downloading -> state.update
@@ -203,7 +204,9 @@ private fun UpdatePane(state: UpdateState, note: String?, onInstall: () -> Unit,
         is UpdateState.Failed -> "The update failed: ${state.message}"
         UpdateState.None -> note ?: "Builds published on your server install from here. You have ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})."
     }
-    Text(line, color = RoxyColors.muted, fontSize = 14.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 6.dp).widthIn(max = 560.dp))
+    // Room for two lines whatever it says: a check changes it ("Up to date" is one line where the words before it were
+    // two), and the button under it moved up under the focus (Drew 2026-12-20: "clicking it causes a redraw").
+    Text(line, color = RoxyColors.muted, fontSize = 14.sp, lineHeight = 19.sp, minLines = 2, modifier = Modifier.padding(top = 6.dp).widthIn(max = 560.dp).testTag("update-line"))
     if (update != null && update.notes.isNotBlank()) {
         Text("WHAT'S NEW", color = RoxyColors.muted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.padding(top = 22.dp, bottom = 4.dp))
         Text(update.notes, color = RoxyColors.onBackground, fontSize = 15.sp, lineHeight = 21.sp, maxLines = 8, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 560.dp))

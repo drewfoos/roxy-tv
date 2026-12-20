@@ -87,6 +87,9 @@ sealed interface UpdateState {
  * published checksum and hold nothing but a profile (no compiled code); a profile that is
  * missing or refused only means the update installs without it, as before.
  */
+/** How long a check from Settings goes before its row says "Checking…" (a quicker answer is shown straight away). */
+internal const val CHECKING_SAID_AFTER_MS = 400L
+
 class Updates(private val context: Context, private val api: RoxyApi, private val prefs: Prefs, private val scope: CoroutineScope) {
 
     private val _state = MutableStateFlow<UpdateState>(UpdateState.None)
@@ -102,15 +105,24 @@ class Updates(private val context: Context, private val api: RoxyApi, private va
     enum class Checked { Checking, Current, Unreachable, Found }
     private val _checked = MutableStateFlow<Checked?>(null)
     val checked: StateFlow<Checked?> get() = _checked
+    private var checksAsked = 0
 
     /**
      * A check the person asked for in Settings: always asks the server, says so when the
      * app is current, and offers a build they dismissed earlier again.
      */
     fun checkNow() {
-        _checkNote.value = "Checking…"
+        val asked = ++checksAsked
         _checked.value = Checked.Checking
         checkedAt = System.currentTimeMillis()
+        // "Checking…" only for an answer that is slow to come. A quick one (the server answers in
+        // milliseconds) put the row's words, then "Checking…", then the answer on screen in a blink,
+        // and the row, and everything under it, changed size with each (Drew 2026-12-20: "clicking
+        // it causes a redraw").
+        scope.launch {
+            delay(CHECKING_SAID_AFTER_MS)
+            if (asked == checksAsked && _checked.value == Checked.Checking) _checkNote.value = "Checking…"
+        }
         scope.launch {
             val result = runCatching { api.latestAppBuild(BuildConfig.APPLICATION_ID) }
             val err = result.exceptionOrNull()
