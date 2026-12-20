@@ -150,7 +150,9 @@ object ExitReports {
             ApplicationExitInfo.REASON_CRASH_NATIVE -> e.trace?.let { open -> runCatching { open()?.use { Tombstone.summary(readAtMost(it, TOMBSTONE_MAX)) } }.getOrNull() }
             else -> null
         }
-        detail?.takeIf { it.isNotBlank() }?.lines()?.forEach { append("\n    ").append(it) }
+        // An ANR's description is its subject already: said once.
+        detail?.lines()?.filterNot { it.startsWith("Subject:") && e.description.orEmpty().contains(it.removePrefix("Subject:").trim().take(60)) }
+            ?.filter { it.isNotBlank() }?.forEach { append("\n    ").append(it) }
         append('\n')
     }
 

@@ -124,6 +124,15 @@ class ExitReportsTest {
         assertFalse(head.contains("OkHttp"))
     }
 
+    @Test fun anAnrsSubjectIsSaidOnce() {
+        // As Android 14 wrote it on the emulator: the description holds the subject the dump begins with.
+        val subject = "Input dispatching timed out (8f1 tv.roxy.tv.debug/tv.roxy.tv.MainActivity is not responding. Waited 5001ms for MotionEvent)"
+        val e = ExitReports.Exit(at = now, reason = ApplicationExitInfo.REASON_ANR, description = "user request after error: $subject", trace = { ANR_DUMP.byteInputStream() })
+        val text = ExitReports.describe(e, ZoneOffset.UTC)
+        assertEquals(text, 1, Regex.fromLiteral("Waited 5001ms").findAll(text).count())
+        assertTrue(text.contains("\"main\" prio=5 tid=1 Blocked"))
+    }
+
     @Test fun noSignInLeavesInAReport() {
         val text = ExitReports.scrub("GET http://host/v1/stream/x?token=abc123&x=1 Authorization: Bearer eyJhbGci.x-y_z")
         assertFalse(text, text.contains("abc123"))
