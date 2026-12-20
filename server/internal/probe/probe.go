@@ -95,7 +95,10 @@ type ffStream struct {
 
 // ffFrame is a frame ffprobe printed (-show_frames): only what is attached to it.
 type ffFrame struct {
-	SideDataList []map[string]any `json:"side_data_list"`
+	SideDataList   []map[string]any `json:"side_data_list"`
+	ColorPrimaries string           `json:"color_primaries"`
+	ColorTransfer  string           `json:"color_transfer"`
+	ColorSpace     string           `json:"color_space"`
 }
 
 // File probes one media file.
@@ -255,10 +258,17 @@ func clockSeconds(v string) float64 {
 // carried with the frames (in HEVC, in their SEI messages), so ffprobe never lists it
 // among a stream's own side data, and a file of it was labelled plain HDR10. One packet
 // of the stream is read and decoded. A probe that fails leaves the label as it was.
+//
+// A video of 10 bits or more whose stream says nothing of its transfer is read the same
+// way: HDR said only in the bitstream (an encoder's colour flags the container did not
+// copy: the stream "unknown", its frames PQ or HLG with their mastering metadata) was
+// taken for SDR, and its conversion was not tone-mapped. Its colours are then the first
+// frame's. What the frame says of anything else (BT.709, nothing) changes nothing.
 func markHDR10Plus(ctx context.Context, ff *ffmpeg.FFmpeg, path string, res *Result) {
 	for i := range res.Streams {
 		st := &res.Streams[i]
-		if st.Type != model.StreamVideo || st.RangeType != model.RangeHDR10 {
+		silent := st.Type == model.StreamVideo && st.RangeType == model.RangeSDR && st.BitDepth >= 10 && unsaidColour(st.ColorTransfer)
+		if st.Type != model.StreamVideo || (st.RangeType != model.RangeHDR10 && !silent) {
 			continue
 		}
 		out, err := ff.Probe(ctx, "-v", "error", "-print_format", "json", "-select_streams", strconv.Itoa(st.Index),
@@ -271,12 +281,48 @@ func markHDR10Plus(ctx context.Context, ff *ffmpeg.FFmpeg, path string, res *Res
 		if err := json.Unmarshal(out, &raw); err != nil {
 			continue
 		}
+		if silent {
+			hdrOfTheFrame(st, raw.Frames)
+			if st.RangeType != model.RangeHDR10 {
+				continue
+			}
+		}
 		for _, f := range raw.Frames {
 			if hasHDR10Plus(f.SideDataList) {
 				st.RangeType = model.RangeHDR10Plus
 				break
 			}
 		}
+	}
+}
+
+// unsaidColour: a colour field ffprobe has no value for.
+func unsaidColour(v string) bool {
+	return v == "" || v == "unknown" || v == "unspecified" || v == "reserved"
+}
+
+// hdrOfTheFrame gives a video stream that says nothing of its transfer the HDR its first
+// frame says (PQ: HDR10, HLG): the frame's transfer, and its primaries and matrix where the
+// stream has none. A frame of any other transfer leaves the stream as it is.
+func hdrOfTheFrame(st *model.MediaStream, frames []ffFrame) {
+	for _, f := range frames {
+		var rt model.RangeType
+		switch f.ColorTransfer {
+		case "smpte2084":
+			rt = model.RangeHDR10
+		case "arib-std-b67":
+			rt = model.RangeHLG
+		default:
+			continue
+		}
+		st.RangeType, st.ColorTransfer = rt, f.ColorTransfer
+		if unsaidColour(st.ColorPrimaries) && !unsaidColour(f.ColorPrimaries) {
+			st.ColorPrimaries = f.ColorPrimaries
+		}
+		if unsaidColour(st.ColorSpace) && !unsaidColour(f.ColorSpace) {
+			st.ColorSpace = f.ColorSpace
+		}
+		return
 	}
 }
 

@@ -213,3 +213,51 @@ func TestHDR10PlusFromTheFirstFrame(t *testing.T) {
 		t.Errorf("SDR: range %s after %d runs, want SDR after one", got, len(calls))
 	}
 }
+
+// HDR said only in the bitstream: a 10-bit HEVC whose stream names no transfer (the
+// container's colour record has the matrix alone) while its frames are PQ (or HLG) with
+// their mastering metadata. It was taken for SDR and its conversion was not tone-mapped;
+// its first frame is read and its colours are the frame's. A frame that says nothing, or
+// BT.709, changes nothing, and an 8-bit stream is not read again.
+func TestHDRFromTheFirstFrameWhenTheStreamSaysNothing(t *testing.T) {
+	const out = `{"format": {"format_name": "matroska,webm", "duration": "6"},
+	"streams": [
+	  {"index": 0, "codec_type": "video", "codec_name": "hevc", "pix_fmt": "yuv420p10le", "width": 640, "height": 360, "color_space": "bt2020nc"},
+	  {"index": 1, "codec_type": "audio", "codec_name": "aac"}
+	]}`
+	frame := func(trc, extra string) string {
+		return `{"frames": [{"media_type": "video", "stream_index": 0, "color_space": "bt2020nc", "color_primaries": "bt2020", "color_transfer": "` + trc +
+			`", "side_data_list": [{"side_data_type": "Mastering display metadata"}, {"side_data_type": "Content light level metadata"}` + extra + `]}]}`
+	}
+	var calls []string
+	st := streamAt(t, probeOf(t, "film.mkv", out, frame("smpte2084", ""), &calls), 0)
+	if st.RangeType != model.RangeHDR10 || st.ColorTransfer != "smpte2084" || st.ColorPrimaries != "bt2020" || st.ColorSpace != "bt2020nc" || !st.NeedsToneMapping() {
+		t.Errorf("PQ in the frames: %s %q/%q/%q, want HDR10 smpte2084/bt2020/bt2020nc", st.RangeType, st.ColorTransfer, st.ColorPrimaries, st.ColorSpace)
+	}
+	if len(calls) != 2 || !strings.Contains(calls[1], "-select_streams 0") || !strings.Contains(calls[1], "-read_intervals %+#1") {
+		t.Errorf("ffprobe was asked %q, want the probe and then the first frame of stream 0", calls)
+	}
+	plus := `, {"side_data_type": "HDR Dynamic Metadata SMPTE2094-40 (HDR10+)"}`
+	if got := streamAt(t, probeOf(t, "film.mkv", out, frame("smpte2084", plus), nil), 0).RangeType; got != model.RangeHDR10Plus {
+		t.Errorf("PQ and HDR10+ in the frames: %s, want HDR10+", got)
+	}
+	if got := streamAt(t, probeOf(t, "film.mkv", out, frame("arib-std-b67", ""), nil), 0).RangeType; got != model.RangeHLG {
+		t.Errorf("HLG in the frames: %s, want HLG", got)
+	}
+	for _, trc := range []string{"bt709", "unknown", ""} {
+		st := streamAt(t, probeOf(t, "film.mkv", out, frame(trc, ""), nil), 0)
+		if st.RangeType != model.RangeSDR || st.ColorTransfer != "" || st.ColorPrimaries != "" {
+			t.Errorf("a frame saying %q: %s %q/%q, want SDR and the stream as it was", trc, st.RangeType, st.ColorTransfer, st.ColorPrimaries)
+		}
+	}
+	calls = nil
+	eight := strings.Replace(out, "yuv420p10le", "yuv420p", 1)
+	if got := streamAt(t, probeOf(t, "film.mkv", eight, frame("smpte2084", ""), &calls), 0).RangeType; got != model.RangeSDR || len(calls) != 1 {
+		t.Errorf("8 bits: %s after %d runs, want SDR after one", got, len(calls))
+	}
+	calls = nil
+	tagged := strings.Replace(out, `"color_space": "bt2020nc"`, `"color_space": "bt709", "color_transfer": "bt709"`, 1)
+	if got := streamAt(t, probeOf(t, "film.mkv", tagged, frame("smpte2084", ""), &calls), 0).RangeType; got != model.RangeSDR || len(calls) != 1 {
+		t.Errorf("a stream that says BT.709: %s after %d runs, want SDR after one", got, len(calls))
+	}
+}
