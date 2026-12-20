@@ -1806,7 +1806,8 @@ var rePart = regexp.MustCompile(`(?i)[\s._-]+(cd|dvd|part|pt|disc|disk)[\s._-]?(
 // partIndex is a part's number as written: digits, or a letter a to d (a is 1); 0 when it
 // is neither.
 func partIndex(s string) int {
-	if n, err := strconv.Atoi(s); err == nil {
+	if allDigits(s) && len(s) <= 2 {
+		n, _ := strconv.Atoi(s)
 		return n
 	}
 	if len(s) == 1 {
