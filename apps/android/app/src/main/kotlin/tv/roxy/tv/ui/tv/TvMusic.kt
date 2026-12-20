@@ -819,11 +819,13 @@ fun TvNowPlaying(now: NowPlaying, queue: PlayQueue, note: String?, hands: TvMusi
     val lastRow = remember { IntArray(1) { -1 } }
     var showLyrics by rememberSaveable { mutableStateOf(false) }
     var listHasFocus by remember { mutableStateOf(false) }
-    var position by remember(track.id) { mutableLongStateOf(hands.player.position()) }
+    // Where the song is, read only by what shows it (Following: the time, the line, the lyrics): a look
+    // twice a second composed this whole page again, 146 scopes a look with its queue (MusicTickTest).
+    val position = remember(track.id) { mutableLongStateOf(hands.player.position()) }
     var duration by remember(track.id) { mutableLongStateOf(track.measuredMs ?: track.durationMs) }
     LaunchedEffect(track.id) {
         while (true) {
-            position = hands.player.position()
+            position.longValue = hands.player.position()
             hands.player.duration().takeIf { it > 0 }?.let { duration = it }
             delay(500)
         }
@@ -840,9 +842,11 @@ fun TvNowPlaying(now: NowPlaying, queue: PlayQueue, note: String?, hands: TvMusi
             // What the player has to say of itself (the server is away, a song was passed over).
             Text(note.orEmpty(), color = RoxyColors.accent, fontSize = 14.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp).height(18.dp))
             Row(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(clock(position), color = RoxyColors.muted, fontSize = 13.sp, modifier = Modifier.width(44.dp).testTag("now-position"))
+                tv.roxy.tv.ui.Following({ clock(position.longValue) }) { time -> Text(time, color = RoxyColors.muted, fontSize = 13.sp, modifier = Modifier.width(44.dp).testTag("now-position")) }
                 Box(modifier = Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.14f))) {
-                    Box(modifier = Modifier.fillMaxWidth(if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f).fillMaxHeight().background(RoxyColors.accent))
+                    tv.roxy.tv.ui.Following({ if (duration > 0) (position.longValue.toFloat() / duration).coerceIn(0f, 1f) else 0f }) { done ->
+                        Box(modifier = Modifier.fillMaxWidth(done).fillMaxHeight().background(RoxyColors.accent))
+                    }
                 }
                 Text(clock(duration), color = RoxyColors.muted, fontSize = 13.sp, modifier = Modifier.padding(start = 10.dp))
             }
@@ -865,7 +869,7 @@ fun TvNowPlaying(now: NowPlaying, queue: PlayQueue, note: String?, hands: TvMusi
         }
         Column(modifier = Modifier.width(390.dp).fillMaxHeight().padding(end = 40.dp)) {
             Text(if (showLyrics) "LYRICS" else "QUEUE  ·  " + queueSays(queue).uppercase(), color = RoxyColors.muted, fontSize = 14.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 14.dp, bottom = 10.dp))
-            if (showLyrics) TvLyrics(track, position, lyrics)
+            if (showLyrics) tv.roxy.tv.ui.Following({ position.longValue }) { at -> TvLyrics(track, at, lyrics) }
             else LazyColumn(state = list, modifier = Modifier.fillMaxSize().onFocusChanged { listHasFocus = it.hasFocus }.testTag("now-queue"), contentPadding = PaddingValues(bottom = 32.dp)) {
                 itemsIndexed(queue.entries, key = { _, e -> e.key }) { i, e ->
                     TvSongRow(

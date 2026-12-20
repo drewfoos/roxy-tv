@@ -152,7 +152,8 @@ val MusicBarHeight = MusicBarPanel + 10.dp
 fun MusicBar(now: NowPlaying, hands: PlayerHands, modifier: Modifier = Modifier, note: String? = null, /** The bar was swiped away. Null: the player is simply emptied. */ onDismiss: (() -> Unit)? = null, onOpen: () -> Unit) {
     val track = now.track ?: return
     val look = LocalMusicLook.current
-    val position = rememberPosition(hands, track.id, everyMs = 1000).longValue
+    // Read only by the line that shows it (Following): a look at the song's place composes the line, not the bar.
+    val position = rememberPosition(hands, track.id, everyMs = 1000)
     // The reference's closed player: a rounded panel that floats over the page's foot, the
     // page's own colour with the song's laid over it (more at its top than at its foot), a
     // soft shadow around it, and where the song is as a thin line along its lower edge.
@@ -205,7 +206,9 @@ fun MusicBar(now: NowPlaying, hands: PlayerHands, modifier: Modifier = Modifier,
             // Where the song is: the played part alone, along the panel's lower edge.
             // It begins under the picture's left corner (the row's own inset) and ends as far from the other edge.
             Box(modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = BAR_INSET).fillMaxWidth().height(2.dp).testTag("music-bar-line")) {
-                Box(modifier = Modifier.fillMaxHeight().fillMaxWidth(played(position, hands.duration())).clip(CircleShape).background(look.accent.copy(alpha = 0.8f)))
+                tv.roxy.tv.ui.Following({ played(position.longValue, hands.duration()) }) { done ->
+                    Box(modifier = Modifier.fillMaxHeight().fillMaxWidth(done).clip(CircleShape).background(look.accent.copy(alpha = 0.8f)))
+                }
             }
         }
     }
@@ -314,13 +317,13 @@ fun NowPlayingPage(
 private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, playback: List<SheetEntry>, wave: (suspend (id: String) -> List<Int>)?, onQueue: () -> Unit, onLyrics: (() -> Unit)?, onClose: () -> Unit, /** The song's words are shown in the cover's place ([words] reads them); null: the cover. */ words: (suspend (id: String) -> Lyrics)? = null) {
     val track = now.track ?: return
     val look = LocalMusicLook.current
+    // Where the song is, read only by what shows it (Following: the line, the time, the words): a look at
+    // the place, four times a second, composes those, not the page.
     val positionState = rememberPosition(hands, track.id, everyMs = 250)
-    val position = positionState.longValue
     val duration = hands.duration()
     // While the line is dragged it shows the finger's place, and the song goes there when it is let go.
     var dragged by remember(track.id) { mutableStateOf<Float?>(null) }
-    var shownAt by remember(track.id) { mutableFloatStateOf(0f) }
-    shownAt = dragged ?: played(position, duration)
+    val shownAt = { dragged ?: played(positionState.longValue, duration) }
     // The song's shape, asked for once a song: flat until it is there, and for a song that has none.
     val levels by produceState(emptyList<Int>(), track.id, wave != null) {
         value = emptyList()
@@ -378,7 +381,7 @@ private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, p
                 val side = minOf(maxWidth, maxHeight)
                 // The song's words take the cover's place when they are asked for (asked for only then), and stay with the song as it changes.
                 // (They are told where the song is by this page, which asks the player already: one asking, not two.)
-                if (words != null) LyricsInPlace(track, position, hands.seekTo, words, modifier = Modifier.size(side).shadow(14.dp, RoundedCornerShape(16.dp), clip = false).onGloballyPositioned { coverBox = it.boundsInRoot() })
+                if (words != null) tv.roxy.tv.ui.Following({ positionState.longValue }) { position -> LyricsInPlace(track, position, hands.seekTo, words, modifier = Modifier.size(side).shadow(14.dp, RoundedCornerShape(16.dp), clip = false).onGloballyPositioned { coverBox = it.boundsInRoot() }) }
                 else Cover(track.art, track.title, side, shape = RoundedCornerShape(16.dp), modifier = Modifier.shadow(14.dp, RoundedCornerShape(16.dp), clip = false).onGloballyPositioned { coverBox = it.boundsInRoot() })
             }
         }
@@ -395,8 +398,8 @@ private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, p
         }
         // Where the song is, drawn as the song; a press or a drag along it moves the song there when the finger lifts.
         val mirrored = if (running != null && visualiser.main == "mirrored") remember(running, visualColours) { MirroredBars(running, visualColours) } else null
-        WaveSeek(
-            shape, shownAt, enabled = duration > 0, onDrag = { dragged = it }, mirrored = mirrored,
+        tv.roxy.tv.ui.Following(shownAt) { at -> WaveSeek(
+            shape, at, enabled = duration > 0, onDrag = { dragged = it }, mirrored = mirrored,
             onLetGo = {
                 dragged?.let { at ->
                     val ms = (at * duration).toLong()
@@ -406,10 +409,10 @@ private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, p
                 dragged = null
             },
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp).height(64.dp).testTag("now-playing-seek"),
-        )
+        ) }
         // The times stand at the two ends of the row of previous, play and next, as the reference has them.
         Row(modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(clock((shownAt * duration).toLong()), fontSize = MusicType.small, color = look.soft, modifier = Modifier.width(52.dp))
+            tv.roxy.tv.ui.Following({ clock((shownAt() * duration).toLong()) }) { time -> Text(time, fontSize = MusicType.small, color = look.soft, modifier = Modifier.width(52.dp)) }
             Spacer(Modifier.weight(1f))
             RoundButton(MusicIcons.Previous, "Previous song", 52.dp, tag = "now-playing-previous", tint = look.text, onClick = hands.previous)
             Spacer(Modifier.width(14.dp))
