@@ -2566,7 +2566,9 @@ func sidecarFiles(videoPath, root string, entries []os.DirEntry) ([]string, erro
 // "Subtitles", "Sub", "Subtitle", "VobSub", "VobSubs"; Plex reads the first two). A
 // season's folder has one for all its episodes ("Season 02/Subs/Show - s02e03.en.srt"):
 // each file goes to the episode it is named after. Only one level down; the folders hold
-// no media of their own (insideTitleDirs).
+// no media of their own (insideTitleDirs), but "Sub", which may hold a show's subtitled
+// videos beside its "Dub" (scanned as before; a subtitle there named after a video beside
+// it is that video's too).
 var subtitleFolders = map[string]bool{"subs": true, "subtitles": true, "sub": true, "subtitle": true, "vobsub": true, "vobsubs": true}
 
 // nameFollows reports whether name (lower case) begins with stem (lower case) followed by

@@ -64,9 +64,12 @@ const noMediaMarker = ".nomedia"
 // title ("Proof", a series).
 var insideTitleDirs = func() map[string]string {
 	m := map[string]string{"proof": "Release proof"}
-	// Their subtitles are read as the videos' beside them (sidecarFiles).
+	// Their subtitles are read as the videos' beside them (sidecarFiles). All but "Sub": a
+	// show keeps its subtitled videos in one beside its "Dub" as often as subtitles.
 	for name := range subtitleFolders {
-		m[name] = subtitlesFolder
+		if name != "sub" {
+			m[name] = subtitlesFolder
+		}
 	}
 	return m
 }()

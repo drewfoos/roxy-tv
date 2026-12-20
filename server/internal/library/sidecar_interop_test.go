@@ -129,10 +129,16 @@ func TestSidecarsInASubsFolder(t *testing.T) {
 		if got := sidecarNames(t, root, filepath.Join(dir, film+".mkv")); strings.Join(got, "|") != strings.Join(want, "|") {
 			t.Errorf("%s:\n got  %q\n want %q", folder, got, want)
 		}
-		if r := SkipDirReasonUnder(root, filepath.Join(dir, folder)); r != subtitlesFolder {
-			t.Errorf("%s inside a film's folder: skipped as %q, want %q", folder, r, subtitlesFolder)
+		// No media of their own: skipped by the scan, watched for subtitles. But "Sub", which
+		// may hold a show's subtitled videos beside its "Dub": scanned as before.
+		skipped := subtitlesFolder
+		if folder == "sub" {
+			skipped = ""
 		}
-		if !IsSubtitlesFolder(root, filepath.Join(dir, folder)) || IsSubtitlesFolder(root, filepath.Join(dir, folder, "deeper")) {
+		if r := SkipDirReasonUnder(root, filepath.Join(dir, folder)); r != skipped {
+			t.Errorf("%s inside a film's folder: skipped as %q, want %q", folder, r, skipped)
+		}
+		if IsSubtitlesFolder(root, filepath.Join(dir, folder)) != (skipped != "") || IsSubtitlesFolder(root, filepath.Join(dir, folder, "deeper")) {
 			t.Errorf("%s: IsSubtitlesFolder is wrong", folder)
 		}
 	}
