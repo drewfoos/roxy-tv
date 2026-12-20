@@ -54,11 +54,13 @@ type nfoDoc struct {
 	Genres        []string `xml:"genre"`
 	Studios       []string `xml:"studio"`
 	MPAA          string   `xml:"mpaa"`
-	// <rating max="100">85</rating>: out of max (10 when it names none).
+	// <rating max="100">85</rating>: out of max (10 when it names none), with Kodi's
+	// older <votes> beside it.
 	Rating struct {
 		Value string `xml:",chardata"`
 		Max   string `xml:"max,attr"`
 	} `xml:"rating"`
+	Votes        string `xml:"votes"`
 	Season       string `xml:"season"`
 	SeasonNumber string `xml:"seasonnumber"` // season.nfo
 	Episode      string `xml:"episode"`
@@ -99,6 +101,7 @@ type nfoDoc struct {
 		Default string `xml:"default,attr"`
 		Max     string `xml:"max,attr"`
 		Value   string `xml:"value"`
+		Votes   string `xml:"votes"`
 	} `xml:"ratings>rating"`
 
 	// links are the ids named by a provider's address outside the XML: a file that is
@@ -509,8 +512,8 @@ func (d *nfoDoc) meta() store.ItemMetadata {
 	if len(d.Studios) > 0 {
 		m.Studio = strings.TrimSpace(d.Studios[0])
 	}
-	if r, ok := d.rating(); ok {
-		m.CommunityRating = r
+	if r, votes, ok := d.rating(); ok {
+		m.CommunityRating, m.RatingCount = r, votes
 	}
 	y, _ := nfoNumber(d.Year, 9999)
 	if y == 0 {
@@ -572,39 +575,61 @@ var (
 	reCountryDash = regexp.MustCompile(`^[A-Za-z]{2}-([A-Za-z]{2,}[- ]?\d.*)$`)
 )
 
-// rating is the .nfo's rating out of ten: <rating> (with a decimal comma too, "7,5"), or
-// else Kodi 17's <ratings>, the one marked default first, brought to ten from its max.
-func (d *nfoDoc) rating() (float64, bool) {
+// rating is the .nfo's rating out of ten and how many votes it comes from (0: not said):
+// Kodi 17's <ratings>, the one marked default first, as Kodi reads them, and only without
+// one of those the single <rating> (with a decimal comma too, "7,5"), each brought to ten
+// from its max. <rating> was read first: an .nfo that holds both (Radarr's writer gives
+// TMDB's in <rating> and IMDb's, the default, in <ratings>) showed the one it did not mark,
+// and with no count.
+func (d *nfoDoc) rating() (float64, int, bool) {
 	read := func(v string) (float64, bool) {
 		r, err := strconv.ParseFloat(strings.Replace(strings.TrimSpace(v), ",", ".", 1), 64)
 		return r, err == nil && r > 0 && !math.IsInf(r, 0)
 	}
-	if r, ok := read(d.Rating.Value); ok {
-		if most, ok := read(d.Rating.Max); ok && most != 10 {
+	outOfTen := func(value, scale string) (float64, bool) {
+		r, ok := read(value)
+		if !ok {
+			return 0, false
+		}
+		if most, ok := read(scale); ok && most != 10 {
 			r = r * 10 / most // it was taken out of ten (an 85 of 100 was no rating)
 		}
-		if r <= 10 {
-			return r, true
-		}
+		return r, r <= 10
 	}
 	for _, def := range []bool{true, false} {
 		for _, rt := range d.Ratings {
 			if strings.EqualFold(strings.TrimSpace(rt.Default), "true") != def {
 				continue
 			}
-			r, ok := read(rt.Value)
-			if !ok {
-				continue
-			}
-			if most, ok := read(rt.Max); ok && most != 10 {
-				r = r * 10 / most
-			}
-			if r <= 10 {
-				return r, true
+			if r, ok := outOfTen(rt.Value, rt.Max); ok {
+				return r, nfoVotes(rt.Votes), true
 			}
 		}
 	}
-	return 0, false
+	if r, ok := outOfTen(d.Rating.Value, d.Rating.Max); ok {
+		return r, nfoVotes(d.Votes), true
+	}
+	return 0, 0, false
+}
+
+// maxVotes is the most votes a rating is taken to come from (IMDb's most voted title has
+// about three million): a larger count is no count.
+const maxVotes = 1_000_000_000
+
+// nfoVotes is an .nfo's <votes> as Kodi reads it, its digits alone ("12,345", "12.345"):
+// 0 when it has none or more than maxVotes.
+func nfoVotes(v string) int {
+	n := 0
+	for _, c := range v {
+		if c < '0' || c > '9' {
+			continue
+		}
+		n = n*10 + int(c-'0')
+		if n > maxVotes {
+			return 0
+		}
+	}
+	return n
 }
 
 // nfoDate is an .nfo's date as YYYY-MM-DD: as tools write it, "2019-03-01" (with a time

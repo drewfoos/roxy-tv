@@ -211,3 +211,52 @@ func TestNFOAgeRatingsAsToolsWriteThem(t *testing.T) {
 		}
 	}
 }
+
+// An .nfo that holds both forms (Radarr's writer: TMDB's value in <rating>, IMDb's, the
+// default, in <ratings>) gives the one it marks default, as Kodi reads it, and its votes
+// as the count the star line shows (interop audit 2026-12-20, META-7). <rating> was taken
+// first, and with no count.
+func TestNFORatingsBeforeRatingWithTheirVotes(t *testing.T) {
+	for _, c := range []struct {
+		body  string
+		want  float64
+		count int
+	}{
+		{`<movie><rating>6.4</rating><ratings><rating name="imdb" max="10" default="true"><value>7.9</value><votes>12,345</votes></rating>
+			<rating name="themoviedb" max="10"><value>6.4</value><votes>222</votes></rating></ratings></movie>`, 7.9, 12345},
+		{`<movie><rating>6.4</rating><ratings><rating name="themoviedb" max="10"><value>7.2</value><votes>222</votes></rating></ratings></movie>`, 7.2, 222},
+		{`<movie><rating>8.1</rating><votes>1.234</votes></movie>`, 8.1, 1234},
+		{`<movie><rating>8.1</rating></movie>`, 8.1, 0},
+		{`<movie><ratings><rating name="imdb" default="true"><value>0</value></rating></ratings><rating>5</rating></movie>`, 5, 0},
+		{`<movie><ratings><rating name="imdb" default="true"><value>7</value><votes>99999999999</votes></rating></ratings></movie>`, 7, 0},
+	} {
+		docs, err := decodeNFO([]byte(c.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := docs[0].meta()
+		if m.CommunityRating < c.want-1e-9 || m.CommunityRating > c.want+1e-9 || m.RatingCount != c.count {
+			t.Errorf("%s: rating %v from %d votes, want %v from %d", c.body, m.CommunityRating, m.RatingCount, c.want, c.count)
+		}
+	}
+
+	// And a title described by its .nfo keeps the count with its rating.
+	f := newFixture(t, false)
+	dir := filepath.Join(f.lib.Root, "Film (2001)")
+	p := filepath.Join(dir, "Film (2001).mkv")
+	writeFile(t, p, "x")
+	writeFile(t, filepath.Join(dir, "movie.nfo"), `<movie><title>Film</title><rating>6.4</rating>
+		<ratings><rating name="imdb" max="10" default="true"><value>7.9</value><votes>12345</votes></rating></ratings></movie>`)
+	f.upsert(&model.Item{ID: "film", GUID: "g:film", LibraryID: f.lib.ID, Type: model.TypeMovie, Title: "Film"})
+	if err := f.st.ReplaceSource(f.ctx, &model.MediaSource{ID: "s-film", ItemID: "film", IsPrimary: true, Parts: []model.MediaPart{{ID: "p-film", Path: p}}}, "{}"); err != nil {
+		t.Fatal(err)
+	}
+	it, _ := f.st.GetItem(f.ctx, "film")
+	if handled, err := f.svc.applyLocal(f.ctx, it); err != nil || !handled {
+		t.Fatalf("applyLocal: %v %v", handled, err)
+	}
+	it, _ = f.st.GetItem(f.ctx, "film")
+	if it.CommunityRating == nil || *it.CommunityRating != 7.9 || it.RatingCount == nil || *it.RatingCount != 12345 {
+		t.Errorf("the film's rating %v from %v votes, want 7.9 from 12345", it.CommunityRating, it.RatingCount)
+	}
+}

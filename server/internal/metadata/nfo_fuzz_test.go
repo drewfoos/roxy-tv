@@ -20,6 +20,7 @@ func FuzzDecodeNFO(f *testing.F) {
 	f.Add([]byte("https://www.themoviedb.org/movie/278\n<b>x</b><movie><episodeguide><url>http://thetvdb.com/api/k/series/81189/all/en.zip</url></episodeguide></movie>"))
 	f.Add([]byte(`<tvshow><imdb_id>tt0444444</imdb_id><tmdbid>4444</tmdbid></tvshow>`))
 	f.Add([]byte(`<movie><mpaa>Rated PG-13</mpaa></movie><movie><mpaa>US:PG-13 / GB:12A</mpaa></movie><movie><mpaa>DE-FSK-18</mpaa></movie>`))
+	f.Add([]byte(`<movie><rating>6.5</rating><votes>1,234</votes><ratings><rating name="imdb" max="10" default="true"><value>8.1</value><votes>12345</votes></rating></ratings></movie>`))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		docs, err := decodeNFO(b)
 		if err != nil {
@@ -35,8 +36,8 @@ func FuzzDecodeNFO(f *testing.F) {
 			if !strings.Contains(d.MPAA, m.OfficialRating) {
 				t.Fatalf("an age rating %q not taken from %q", m.OfficialRating, d.MPAA)
 			}
-			if r, ok := d.rating(); ok && (r <= 0 || r > 10) {
-				t.Fatalf("a rating of %v", r)
+			if r, votes, ok := d.rating(); ok && (r <= 0 || r > 10 || votes < 0 || votes > maxVotes) {
+				t.Fatalf("a rating of %v from %d votes", r, votes)
 			}
 			for _, kind := range []model.ItemType{model.TypeMovie, model.TypeSeries, model.TypeEpisode} {
 				for k, v := range d.ids(kind) {
