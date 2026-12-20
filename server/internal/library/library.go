@@ -1827,21 +1827,15 @@ var reEpisodePart = regexp.MustCompile(`(?i)[ _.-]+(?:cd|dvd|part|pt|dis[ck])[ _
 
 // splitEpisodePart says which part of an episode split over files a file is (path, its
 // name without extension stem, parsed its numbers): its name ends in a part after its
-// number, and another video in its folder is the same episode. Its part number, and its
-// name without the part (for its title); 0 when it is no such part. Titles that say "Part
-// 2" under their own number ("S01E08 - Avatar Roku, Part 2") are no parts: no other file
-// beside them has their number. A folder that cannot be listed is an error, not a guess
-// (a guess could change the file's identity from one scan to the next).
+// number, and another video in its folder is another part of the same episode. Its part
+// number, and its name without the part (for its title); 0 when it is no such part.
+// Titles that say "Part 2" under their own number ("S01E08 - Avatar Roku, Part 2") are no
+// parts, nor are two versions of one such title (both "Part 2"): no other part of their
+// episode is beside them. A folder that cannot be listed is an error, not a guess (a guess
+// could change the file's identity from one scan to the next).
 func splitEpisodePart(path, stem string, parsed ParsedName) (n int, base string, err error) {
-	s := strings.TrimSpace(stripBrackets(stem))
-	m := reEpisodePart.FindStringSubmatchIndex(s)
-	if m == nil {
-		return 0, "", nil
-	}
-	if t, ok := findSxxExx(s); ok && t.end > m[0] {
-		return 0, "", nil
-	}
-	if n = partIndex(s[m[2]:m[3]]); n == 0 {
+	n, base = episodePartOf(stem)
+	if n == 0 {
 		return 0, "", nil
 	}
 	entries, err := readDir(filepath.Dir(path))
@@ -1854,11 +1848,32 @@ func splitEpisodePart(path, stem string, parsed ParsedName) (n int, base string,
 			continue
 		}
 		o := ParseEpisodeFile(name)
-		if o.Episode != nil && *o.Episode == *parsed.Episode && o.SubEpisode == "" && num0(o.Season) == num0(parsed.Season) {
-			return n, strings.TrimSpace(s[:m[0]]), nil
+		if o.Episode == nil || *o.Episode != *parsed.Episode || o.SubEpisode != "" || num0(o.Season) != num0(parsed.Season) {
+			continue
+		}
+		if on, _ := episodePartOf(strings.TrimSuffix(name, filepath.Ext(name))); on > 0 && on != n {
+			return n, base, nil
 		}
 	}
 	return 0, "", nil
+}
+
+// episodePartOf is the part a file's name (stem) ends in after its episode's number
+// ("s01e01 - pt2" is 2), and the name without it; 0 when it ends in none.
+func episodePartOf(stem string) (int, string) {
+	s := strings.TrimSpace(stripBrackets(stem))
+	m := reEpisodePart.FindStringSubmatchIndex(s)
+	if m == nil {
+		return 0, ""
+	}
+	if t, ok := findSxxExx(s); ok && t.end > m[0] {
+		return 0, ""
+	}
+	n := partIndex(s[m[2]:m[3]])
+	if n == 0 {
+		return 0, ""
+	}
+	return n, strings.TrimSpace(s[:m[0]])
 }
 
 // num0 is a number that may be missing, -1 for none.

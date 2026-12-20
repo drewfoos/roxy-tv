@@ -66,6 +66,9 @@ func TestPartTitlesWithTheirOwnNumbersStay(t *testing.T) {
 		"Avatar (2005)/Season 01/Avatar - S01E07 - The Spirit World, Part 1.mp4",
 		"Avatar (2005)/Season 01/Avatar - S01E08 - Avatar Roku, Part 2.mp4",
 		"Show/Season 02/Show - S02E10 - The Finale (Part 2) [1080p].mkv",
+		// Two versions of a title that ends in "Part 2": versions still, not parts.
+		"Show/Season 03/Show - S03E05 - The Siege, Part 2 [1080p].mkv",
+		"Show/Season 03/Show - S03E05 - The Siege, Part 2 [720p].mkv",
 	}
 	touch(t, lib.Root, rels...)
 	for i, rel := range rels {
@@ -73,7 +76,7 @@ func TestPartTitlesWithTheirOwnNumbersStay(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := []string{":s01e0007", ":s01e0008", ":s02e0010"}[i]
+		want := []string{":s01e0007", ":s01e0008", ":s02e0010", ":s03e0005", ":s03e0005"}[i]
 		if !strings.HasSuffix(it.GUID, want) {
 			t.Errorf("%s: %s, want …%s", rel, it.GUID, want)
 		}
