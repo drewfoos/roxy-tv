@@ -57,6 +57,17 @@ class MpvOptionsTest {
         assertTrue("only with Smooth Motion: nothing is resampled to the display without it", src.indexOf("opt(\"video-sync-max-audio-change\"") == src.lastIndexOf("opt(\"video-sync-max-audio-change\""))
     }
 
+    // The same audit (demux 4 to 6) left the read-ahead and the socket's receive buffer to be
+    // measured on the TV and the phone first: bench switches, and nothing changed without them.
+    @Test fun whatIsToBeMeasuredOnADeviceFirstHasItsBenchSwitch() {
+        setBeforeInit("opt(\"demuxer-max-bytes\", sysprop(\"debug.roxy.cachebytes\") ?: if (options.lowRam) \"32MiB\" else \"64MiB\")")
+        setBeforeInit("sysprop(\"debug.roxy.cachesecs\")?.let { opt(\"cache-secs\", it) }")
+        setBeforeInit("opt(\"stream-lavf-o\", streamOptions(sysprop(\"debug.roxy.rcvbuf\")))")
+        assertEquals("as it was, without the switch", "reconnect_on_network_error=1", streamOptions(null))
+        assertEquals("reconnect_on_network_error=1,recv_buffer_size=1048576", streamOptions("1048576"))
+        assertEquals("a switch that is no number changes nothing", "reconnect_on_network_error=1", streamOptions("big"))
+    }
+
     // The same audit (clocks 7): mpv is told the display's rate; where the display runs a
     // little off it the cadence breaks every few seconds, and nothing showed the two rates.
     @Test fun theStatsOverlayShowsTheDisplaysRateAsMeasured() {

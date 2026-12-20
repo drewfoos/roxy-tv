@@ -578,10 +578,18 @@ class MpvPlayer(
 
         opt("cache", "yes")
         opt("cache-pause-initial", "yes")
-        opt("demuxer-max-bytes", if (options.lowRam) "32MiB" else "64MiB")
+        // Bench switches for what the Kodi audit of 2026-12-19 left to be measured on the
+        // devices before it is changed (its R4): how much of a stream is held ahead,
+        // `adb shell setprop debug.roxy.cachebytes 64MiB` and `debug.roxy.cachesecs 60` (the
+        // TV holds about 6 s of a remux today; twice the bytes with a limit in seconds is
+        // less memory for an episode, and its memory is what to look at), and the socket's
+        // receive buffer, `debug.roxy.rcvbuf 1048576` (on mobile data a seek waits behind
+        // what the old connection still has on its way). Clear each with `'""'`.
+        opt("demuxer-max-bytes", sysprop("debug.roxy.cachebytes") ?: if (options.lowRam) "32MiB" else "64MiB")
         opt("demuxer-max-back-bytes", if (options.lowRam) "16MiB" else "32MiB")
+        sysprop("debug.roxy.cachesecs")?.let { opt("cache-secs", it) }
         // mpv already turns on ffmpeg's HTTP reconnect; this covers resets and timeouts too.
-        opt("stream-lavf-o", "reconnect_on_network_error=1")
+        opt("stream-lavf-o", streamOptions(sysprop("debug.roxy.rcvbuf")))
 
         // Subtitles: render ASS exactly as authored, never override styles. The bundled
         // fonts are found through fontconfig (writeFontsConf lists their folder), which
@@ -1959,6 +1967,10 @@ class MpvPlayer(
 internal fun loadCacheOptions(url: String): List<Pair<String, String>> =
     if (url.startsWith("http://") || url.startsWith("https://")) listOf("cache" to "yes", "cache-pause-initial" to "yes")
     else listOf("cache" to "auto", "cache-pause-initial" to "no")
+
+/** FFmpeg's options for a stream mpv opens (`stream-lavf-o`); [receiveBuffer]: the socket's receive buffer in bytes, from the bench switch (null: the system's own). */
+internal fun streamOptions(receiveBuffer: String?): String =
+    "reconnect_on_network_error=1" + (receiveBuffer?.toLongOrNull()?.takeIf { it > 0 }?.let { ",recv_buffer_size=$it" } ?: "")
 
 /** The mpv options that each load one of its built-in Lua scripts. */
 internal val BUILTIN_SCRIPTS = listOf("osc", "load-stats-overlay", "load-console", "load-auto-profiles", "load-select", "load-positioning", "load-commands", "load-context-menu")
