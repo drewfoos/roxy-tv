@@ -309,7 +309,7 @@ only the player can say. A player sends `/v1/music/playing` when a song starts, 
 is paused and when it goes on, and again every 15 seconds while it plays (the Android
 app every 30 with the phone's screen off); `stopped` when
 its queue is emptied or its page or app closes. A player that falls silent is shown
-paused after 35 seconds and dropped after 3 minutes; one that said it paused stays for 30
+paused after 70 seconds (a video player after 35) and dropped after 3 minutes; one that said it paused stays for 30
 minutes. A queue that was only put back when the app opened, and not played since, is
 nobody listening: say nothing until something plays. A device has one music session and
 one for what it watches, so music in one tab does not end a film left paused in another.

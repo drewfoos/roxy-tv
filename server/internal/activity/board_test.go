@@ -417,3 +417,26 @@ func TestStopsAreForgottenWhenTheyAreTooOldToMatter(t *testing.T) {
 		t.Errorf("the same report come twice: %+v", got)
 	}
 }
+
+// A phone with its screen off reports its music every 30 s, not every 15: a report a
+// few seconds late must not show the song as paused on Now Playing. A video player
+// reports every 10 s and keeps the shorter limit.
+func TestAQuietSongWaitsLongerThanAQuietVideo(t *testing.T) {
+	b, at := board()
+	b.Report("phone", Report{UserID: "u", ItemID: "song1", PositionMs: 1000, Music: true})
+	b.Report("tv", Report{UserID: "u", ItemID: "ep1", PositionMs: 1000})
+	*at = at.Add(40 * time.Second)
+	paused := map[string]bool{}
+	for _, s := range b.List() {
+		paused[s.ItemID] = s.Paused
+	}
+	if paused["song1"] || !paused["ep1"] {
+		t.Fatalf("40 s after their last reports: song paused %v (want false), video paused %v (want true)", paused["song1"], paused["ep1"])
+	}
+	*at = at.Add(MusicPlayingFor)
+	for _, s := range b.List() {
+		if s.ItemID == "song1" && !s.Paused {
+			t.Fatalf("a song quiet past %s is shown as paused", MusicPlayingFor)
+		}
+	}
+}

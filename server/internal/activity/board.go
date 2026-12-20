@@ -29,6 +29,10 @@ const (
 	// PlayingFor: a session whose last report is this recent is playing, unless the report
 	// itself said paused. Players report every 10 s; three missed reports is not playing.
 	PlayingFor = 35 * time.Second
+	// MusicPlayingFor: the same for a song. Music players report every 15 s, and the
+	// Android app every 30 s with the phone's screen off: two missed reports and some
+	// slack, so a report a few seconds late does not show a playing song as paused.
+	MusicPlayingFor = 70 * time.Second
 	// PausedFor: how long a session that said it paused stays listed.
 	PausedFor = 30 * time.Minute
 	// QuietFor: how long a session that just went quiet stays listed (as paused). It never
@@ -375,7 +379,11 @@ func (b *Board) List() []Session {
 		}
 		v := s.Session
 		// Quiet past the reporting interval and it never said why: shown as paused.
-		if !v.Paused && now.Sub(s.ReportedAt) > PlayingFor {
+		limit := PlayingFor
+		if v.Music {
+			limit = MusicPlayingFor
+		}
+		if !v.Paused && now.Sub(s.ReportedAt) > limit {
 			v.Paused = true
 		}
 		if st := b.streams[streamKey(s.DeviceID, s.ItemID)]; st != nil && (s.SourceID == "" || st.SourceID == s.SourceID) {
