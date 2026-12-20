@@ -78,6 +78,7 @@ func FuzzFind(f *testing.F) {
 		file, _, _, _ := sample(300, long)
 		f.Add(file)
 	}
+	f.Add(mkvmergeLaid())
 	f.Add([]byte{0x1A, 0x45, 0xDF, 0xA3, 0x80, 0x18, 0x53, 0x80, 0x67, 0xFF})
 	f.Add([]byte{})
 	f.Fuzz(func(t *testing.T, file []byte) {
@@ -85,6 +86,12 @@ func FuzzFind(f *testing.F) {
 		a, _ := Find(c, int64(len(file)))
 		if n := c.reads.Load(); n > maxReads {
 			t.Fatalf("%d reads", n)
+		}
+		if a.Tags < 0 || a.Tags > len(a.Patches) {
+			t.Fatalf("%d entries for Tags among %d patches", a.Tags, len(a.Patches))
+		}
+		if len(a.Patches) > 0 && !a.Holds(bytes.NewReader(file)) {
+			t.Fatalf("the file does not hold what its own patches were found over")
 		}
 		ps := append([]Patch(nil), a.Patches...)
 		sort.Slice(ps, func(i, j int) bool { return ps[i].Offset < ps[j].Offset })

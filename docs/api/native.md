@@ -165,13 +165,45 @@ It is absent for bitmap subtitles and for tracks too short to classify.
 
 | Method | Path | Notes |
 |---|---|---|
-| GET/HEAD | `/v1/stream/{sourceId}` | the file, HTTP ranges honoured (`206`). `attachments=apart`: a Matroska file with its attachments (the subtitles' fonts, a cover picture) turned into a Void element of the same length, which a player steps over, and its SeekHead entries for them naming nothing; every other byte is the file's, and the ETag ends `-apart`. Any other file is sent as it is. A player given this gets the fonts from `/fonts` below (mpv: as `sub-fonts-dir`). |
+| GET/HEAD | `/v1/stream/{sourceId}` | the file, HTTP ranges honoured (`206`). `attachments=apart`: a Matroska file as a player reads it in one pass (see "The player's view of a Matroska file" below). Any other file, and a Matroska file with nothing to hide, is sent as it is, so every stream may be asked for this way. A player given this gets the fonts from `/fonts` below (mpv: as `sub-fonts-dir`). |
 | GET | `/v1/sources/{id}/fonts` | `{"fonts": [{index, filename, size, sha256}]}`: the source's attachments that are fonts, by their content, so a client keeps each font once for every file that carries it. Each is served by the address below. |
 | GET | `/v1/sources/{id}/attachments/{index}` | attachment bytes (fonts), extracted eagerly at scan |
 | GET | `/v1/sources/{id}/subtitles/{index}` | text subtitle track, always as UTF-8: a file that is UTF-8 byte for byte; one that is not is read as UTF-16 by its mark, else in the code page of the track's language (its tag, else `detectedLanguage`: Windows-1251 for Russian, CP949 for Korean, Shift JIS for Japanese, GBK/Big5 for Chinese, …), else as Windows-1252 |
 | GET | `/v1/subtitles/fallback-font?script=` | a font for the letters a renderer with only its own fonts lacks (the web's libass), by script: `cjk` (Chinese, Japanese, Korean; the default when no `script` is given), `arab` (Arabic), `thai` (Thai). Its family name is in `X-Roxy-Font-Family`. 404 when the server has none for the script, 400 for a script it does not know. The image has Droid Sans Fallback, Noto Sans Arabic UI and Noto Sans Thai UI |
 | GET | `/v1/sources/{id}/transcode?height=&bitrate=&start=` | the source re-encoded, as a Matroska stream (see Transcoding). `web=1` (Roxy Web) carries one audio track (`audio=<stream index>`, else the first) in a browser codec, no subtitles, and restarts timestamps at zero at `start`; with `web=1`, `container=mp4` sends fragmented MP4 instead of Matroska (see "Streams for browsers"). |
 | GET | `/v1/sources/{id}/remux?audio=&start=` | the video copied untouched with one audio track (`audio` = the track's stream index; AC3, E-AC3, DTS, TrueHD and PCM become AAC, the rest are copied), as Matroska with timestamps restarting at zero at `start`. For browsers, which cannot switch MKV audio tracks or decode those codecs. `container=mp4` sends fragmented MP4 instead (see "Streams for browsers"). Eight at a time, then 503. |
+
+### The player's view of a Matroska file: `attachments=apart`
+
+`GET /v1/stream/{sourceId}?attachments=apart` (ranges, HEAD and the same sign-in as the
+stream itself) sends a Matroska file as a player reads it in one pass. It is the file,
+byte for byte and of the same length, but for a few bytes of its head:
+
+- **its attachments** (the subtitles' fonts, a cover picture) are a Void element of the
+  same length, which a player steps over without reading, and the SeekHead's entries for
+  them name nothing. A third of an anime library carries more than 5 MB of fonts ahead of
+  the first frame (54 MB at most here), read at every open before the first picture;
+- **the SeekHead's entries for Tags that lie after the clusters name nothing.** mkvmerge
+  writes its statistics Tags after the last cluster (86% of the Matroska files here). A
+  player reads at the open every element the SeekHead names but the Cues, so it went to
+  the end of the file and back before the first picture: three connections instead of
+  one. The Tags stay where they are; nobody is sent to them. Tags ahead of the clusters,
+  Chapters, the Cues and a second SeekHead stay named.
+
+A client asks for it **for every file it plays as it is** (not a conversion, not a remux,
+not a download, which is the file): a file that is not Matroska, and a Matroska file with
+neither attachments nor trailing Tags, is sent as it is under the file's own ETag, and a
+server from before this view knew Tags sends the fonts apart alone, or the file. So the
+query needs no knowledge of the file. What the view hides, the client gets elsewhere:
+the fonts from `/v1/sources/{id}/fonts` (each once for every file that carries it), the
+tracks' names and languages from the item's `mediaSources`. The view's ETag ends
+`-apart-<name of what it hides>`: bytes kept of the file, or of a view that hid other
+bytes, are never joined to it.
+
+The view is made from the file's head alone (a few kilobytes, remembered while the file
+stays the same). A file it cannot read with certainty (a SeekHead over 64 KB or 1,024
+entries, an element that says it runs past the end of the file, patches that would
+overlap) is sent as it is.
 
 ## Transcoding
 

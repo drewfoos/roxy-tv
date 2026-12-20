@@ -20,14 +20,17 @@ import (
 	"github.com/roxy-media/roxy/server/internal/safefs"
 )
 
-// A Matroska file with its fonts apart (mkvfonts): /v1/stream/{id}?attachments=apart
-// serves it with its attachments a Void element a player steps over, and
-// /v1/sources/{id}/fonts names its fonts by their content, so the app fetches each font
-// once for every file that carries it and hands them to its player as a folder. A third
-// of the anime here carries more than 5 MB of fonts ahead of its first frame (54 MB at
-// most), read at every start before the first picture.
+// A Matroska file as a player reads it in one pass (mkvfonts): /v1/stream/{id}?attachments=apart
+// serves it with its attachments a Void element a player steps over and with the Tags
+// after its clusters named nothing in its SeekHead, and /v1/sources/{id}/fonts names its
+// fonts by their content, so a client fetches each font once for every file that carries
+// it (the app hands them to its player as a folder, the web to its subtitle renderer). A
+// third of the anime here carries more than 5 MB of fonts ahead of its first frame (54 MB
+// at most), read at every start before the first picture; 86% of the Matroska files have
+// Tags after the clusters, which sent every player to the end of the file and back at
+// every open. Any Matroska file may be asked for this way, with fonts or without.
 
-// apartParam is the stream's query that asks for the fonts apart.
+// apartParam is the stream's query that asks for the view.
 const apartParam = "attachments"
 
 // fontsApart remembers what each file's head says (by its path, size and time).
@@ -41,8 +44,9 @@ type apartCache struct {
 
 const apartKept = 512
 
-// find is what puts the fonts of the opened file apart (nothing when it has none or is not
-// Matroska). The file's head is read once while the file stays the same.
+// find is what makes the opened file the view (nothing when it has neither fonts nor Tags
+// after its clusters, or is not Matroska). The file's head is read once while the file
+// stays the same.
 func (c *apartCache) find(path string, fi os.FileInfo, f io.ReaderAt) mkvfonts.Apart {
 	key := fmt.Sprintf("%s\x00%d\x00%d", path, fi.Size(), fi.ModTime().UnixNano())
 	c.mu.Lock()
@@ -87,17 +91,20 @@ func matroska(container, path string) bool {
 }
 
 // apartView is what the stream sends for this request: the file, or (asked for, and it
-// has attachments) the file with them apart, and the ETag that names it.
+// has attachments or Tags after its clusters) the view of it, and the ETag that names
+// what is sent. The view's ETag names its patches: a view that hides other bytes (the
+// one of a server from before the Tags were hidden) is another thing to a client that
+// kept part of it.
 func apartView(r *http.Request, src *model.MediaSource, path string, fi os.FileInfo, f *os.File) (io.ReadSeeker, string) {
 	etag := fmt.Sprintf(`"%x-%x"`, fi.ModTime().UnixNano(), fi.Size())
 	if r.URL.Query().Get(apartParam) != "apart" || !matroska(src.Container, path) {
 		return f, etag
 	}
 	a := fontsApart.find(path, fi, f)
-	if a.Hidden == 0 {
+	if len(a.Patches) == 0 {
 		return f, etag
 	}
-	return mkvfonts.NewView(f, a), fmt.Sprintf(`"%x-%x-apart"`, fi.ModTime().UnixNano(), fi.Size())
+	return mkvfonts.NewView(f, a), fmt.Sprintf(`"%x-%x-apart-%s"`, fi.ModTime().UnixNano(), fi.Size(), a.Name())
 }
 
 // extractAttachments makes sure a source's attachments are extracted to the attachment

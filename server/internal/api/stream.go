@@ -81,8 +81,9 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		defer s.streaming(r, src, activity.Stream{Method: activity.Direct, AudioIndex: -1})()
 	}
-	// ?attachments=apart: a Matroska file's fonts (and whatever else it attaches) as a Void
-	// a player steps over (fontsapart.go); the app has them from /v1/sources/{id}/fonts.
+	// ?attachments=apart: a Matroska file as a player reads it in one pass (fontsapart.go):
+	// its fonts (and whatever else it attaches) a Void a player steps over, which a client
+	// has from /v1/sources/{id}/fonts, and the Tags after its clusters named nothing.
 	body, etag := apartView(r, src, part.Path, fi, f)
 	w.Header().Set("Content-Type", containerMime(src.Container))
 	w.Header().Set("Accept-Ranges", "bytes")

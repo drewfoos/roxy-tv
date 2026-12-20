@@ -12,6 +12,7 @@ func FuzzView(f *testing.F) {
 	file, _, _, _ := sample(500, true)
 	f.Add(file, uint32(0), uint16(7))
 	f.Add(file, uint32(70), uint16(1))
+	f.Add(mkvmergeLaid(), uint32(30), uint16(3))
 	f.Fuzz(func(t *testing.T, file []byte, from uint32, step uint16) {
 		a, _ := Find(bytes.NewReader(file), int64(len(file)))
 		want := append([]byte(nil), file...)

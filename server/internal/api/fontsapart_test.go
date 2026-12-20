@@ -94,13 +94,121 @@ func TestTheStreamWithItsFontsApart(t *testing.T) {
 	if got := apart.Body.Bytes()[attachAt]; got != 0xEC {
 		t.Errorf("the attachments' place begins with %#x, not a Void", got)
 	}
-	if et := apart.Header().Get("ETag"); !strings.HasSuffix(et, `-apart"`) || et == plain.Header().Get("ETag") {
+	if et := apart.Header().Get("ETag"); !strings.Contains(et, `-apart-`) || et == plain.Header().Get("ETag") {
 		t.Errorf("the view's ETag %s is the file's", et)
 	}
 	// A range from the middle of it: the view's bytes there.
 	part := getWith(h, "/v1/stream/fa1?attachments=apart", map[string]string{"Range": "bytes=" + itoa(int64(attachAt)) + "-" + itoa(int64(attachAt+20))})
 	if part.Code != http.StatusPartialContent || !bytes.Equal(part.Body.Bytes(), apart.Body.Bytes()[attachAt:attachAt+21]) {
 		t.Errorf("a range of the view: %d, % x", part.Code, part.Body.Bytes())
+	}
+}
+
+// mkvWithTrailingTags is a small Matroska file as mkvmerge lays it out, with no fonts: a
+// SeekHead naming its Info, its Cues and its Tags, the last two after the cluster. Returned
+// with where the SeekHead's four bytes naming the Tags are, and (fonts) the same file with
+// attachments ahead of the cluster.
+func mkvWithTrailingTags(fonts bool) ([]byte, int) {
+	short := func(id []byte, data []byte) []byte {
+		return append(append(append([]byte{}, id...), 0x80|byte(len(data))), data...)
+	}
+	entry := func(id []byte, pos int) []byte {
+		p := make([]byte, 4)
+		binary.BigEndian.PutUint32(p, uint32(pos))
+		return short([]byte{0x4D, 0xBB}, append(short([]byte{0x53, 0xAB}, id), short([]byte{0x53, 0xAC}, p)...))
+	}
+	idInfo, idCues, idTags := []byte{0x15, 0x49, 0xA9, 0x66}, []byte{0x1C, 0x53, 0xBB, 0x6B}, []byte{0x12, 0x54, 0xC3, 0x67}
+	info := ebmlElement(idInfo, []byte("info"))
+	var attach []byte
+	if fonts {
+		attach = ebmlElement([]byte{0x19, 0x41, 0xA4, 0x69}, ebmlElement([]byte{0x61, 0xA7}, bytes.Repeat([]byte{0xAB}, 4000)))
+	}
+	cluster := ebmlElement([]byte{0x1F, 0x43, 0xB6, 0x75}, []byte("frames"))
+	cues := ebmlElement(idCues, []byte("cues"))
+	tags := ebmlElement(idTags, []byte("statistics"))
+	head := func(infoAt, cuesAt, tagsAt int) []byte {
+		return short([]byte{0x11, 0x4D, 0x9B, 0x74}, append(append(entry(idInfo, infoAt), entry(idCues, cuesAt)...), entry(idTags, tagsAt)...))
+	}
+	n := len(head(0, 0, 0))
+	cuesAt := n + len(info) + len(attach) + len(cluster)
+	sh := head(n, cuesAt, cuesAt+len(cues))
+	body := append(append(append(append(append(append([]byte{}, sh...), info...), attach...), cluster...), cues...), tags...)
+	header := ebmlElement([]byte{0x1A, 0x45, 0xDF, 0xA3}, []byte{0x42, 0x86, 0x81, 0x01})
+	file := append(header, ebmlElement([]byte{0x18, 0x53, 0x80, 0x67}, body)...)
+	return file, bytes.Index(file, append([]byte{0x53, 0xAB, 0x84}, idTags...)) + 3
+}
+
+// Any Matroska file may be asked for as a player reads it in one pass, fonts or no fonts:
+// 86% of the files here have mkvmerge's Tags after their clusters, named in the SeekHead,
+// and every player went to the end of the file and back for them before the first
+// picture. The view names them nothing; every other byte is the file's.
+func TestAFileWithNoFontsIsGivenWithItsTrailingTagsNamedNothing(t *testing.T) {
+	s, h, video := streamFixture(t)
+	file, tagsID := mkvWithTrailingTags(false)
+	videoSource(t, s, video, "tt1", "tt1.mkv", "matroska,webm", file, nil)
+
+	plain := get(h, "/v1/stream/tt1")
+	if plain.Code != 200 || !bytes.Equal(plain.Body.Bytes(), file) {
+		t.Fatalf("asked for as it is: %d, the file's bytes: %v", plain.Code, bytes.Equal(plain.Body.Bytes(), file))
+	}
+	view := get(h, "/v1/stream/tt1?attachments=apart")
+	if view.Code != 200 || view.Body.Len() != len(file) {
+		t.Fatalf("the view: %d, %d bytes of %d", view.Code, view.Body.Len(), len(file))
+	}
+	got := view.Body.Bytes()
+	if !bytes.Equal(got[tagsID:tagsID+4], []byte{0, 0, 0, 0}) {
+		t.Errorf("the SeekHead still names the Tags: % x", got[tagsID:tagsID+4])
+	}
+	want := append([]byte(nil), file...)
+	copy(want[tagsID:], []byte{0, 0, 0, 0})
+	if !bytes.Equal(got, want) {
+		t.Errorf("the view differs from the file in more than the Tags' name")
+	}
+	if et := view.Header().Get("ETag"); et == plain.Header().Get("ETag") || !strings.Contains(et, "-apart-") {
+		t.Errorf("the view's ETag %s, the file's %s: a client would join the bytes of one to the other", et, plain.Header().Get("ETag"))
+	}
+	// A range of it, as a player asks: the view's bytes there.
+	part := getWith(h, "/v1/stream/tt1?attachments=apart", map[string]string{"Range": "bytes=" + itoa(int64(tagsID-2)) + "-" + itoa(int64(tagsID+8))})
+	if part.Code != http.StatusPartialContent || !bytes.Equal(part.Body.Bytes(), want[tagsID-2:tagsID+9]) {
+		t.Errorf("a range of the view: %d, % x", part.Code, part.Body.Bytes())
+	}
+}
+
+// The view of a file with fonts hides both; its name is not that of a view that hides the
+// fonts alone (what a server from before this sent under the same address).
+func TestTheViewIsNamedByWhatItHides(t *testing.T) {
+	s, h, video := streamFixture(t)
+	both, tagsID := mkvWithTrailingTags(true)
+	videoSource(t, s, video, "tt2", "tt2.mkv", "matroska,webm", both, nil)
+	view := get(h, "/v1/stream/tt2?attachments=apart")
+	got := view.Body.Bytes()
+	if view.Code != 200 || len(got) != len(both) || !bytes.Equal(got[tagsID:tagsID+4], []byte{0, 0, 0, 0}) || !bytes.Contains(got, []byte{0xEC}) {
+		t.Fatalf("the view of a file with fonts and trailing Tags: %d, %d bytes", view.Code, len(got))
+	}
+	if bytes.Contains(got, bytes.Repeat([]byte{0xAB}, 4000)) && got[bytes.Index(both, []byte{0x19, 0x41, 0xA4, 0x69})] != 0xEC {
+		t.Errorf("the fonts are not a Void in the view")
+	}
+	fontsOnly, _ := mkvWithFonts()
+	videoSource(t, s, video, "tt3", "tt3.mkv", "matroska,webm", fontsOnly, nil)
+	other := get(h, "/v1/stream/tt3?attachments=apart")
+	a, b := view.Header().Get("ETag"), other.Header().Get("ETag")
+	tail := func(et string) string { return et[strings.LastIndex(et, "-")+1:] }
+	if tail(a) == tail(b) || !strings.Contains(a, "-apart-") || !strings.Contains(b, "-apart-") {
+		t.Errorf("two views that hide different bytes are named %s and %s", a, b)
+	}
+}
+
+// A Matroska file with nothing to hide, asked for as the view, is the file, under the
+// file's own name: every stream may be asked for this way.
+func TestAMatroskaFileWithNothingToHideIsServedAsItIs(t *testing.T) {
+	s, h, video := streamFixture(t)
+	header := ebmlElement([]byte{0x1A, 0x45, 0xDF, 0xA3}, []byte{0x42, 0x86, 0x81, 0x01})
+	body := append(ebmlElement([]byte{0x15, 0x49, 0xA9, 0x66}, []byte("info")), ebmlElement([]byte{0x1F, 0x43, 0xB6, 0x75}, []byte("frames"))...)
+	file := append(header, ebmlElement([]byte{0x18, 0x53, 0x80, 0x67}, body)...)
+	videoSource(t, s, video, "tt4", "tt4.mkv", "matroska,webm", file, nil)
+	plain, view := get(h, "/v1/stream/tt4"), get(h, "/v1/stream/tt4?attachments=apart")
+	if view.Code != 200 || !bytes.Equal(view.Body.Bytes(), file) || view.Header().Get("ETag") != plain.Header().Get("ETag") {
+		t.Errorf("%d, the file's bytes: %v, ETag %s (the file's: %s)", view.Code, bytes.Equal(view.Body.Bytes(), file), view.Header().Get("ETag"), plain.Header().Get("ETag"))
 	}
 }
 

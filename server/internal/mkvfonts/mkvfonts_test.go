@@ -169,7 +169,7 @@ func TestAFileWithoutFontsOrNotMatroskaIsLeftAsItIs(t *testing.T) {
 	}
 }
 
-// Real files, read only: what each would hide, against the bytes before its first cluster.
+// Real files, read only: what the view of each would hide.
 //
 //	ROXY_MKV_FILES=<file of paths> go test ./internal/mkvfonts -run RealFiles -v
 func TestRealFiles(t *testing.T) {
@@ -181,7 +181,7 @@ func TestRealFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var files, withFonts int
+	var files, withFonts, withTags, views int
 	var hidden int64
 	for _, p := range strings.Split(strings.TrimSpace(string(paths)), "\n") {
 		f, err := os.Open(p)
@@ -200,8 +200,14 @@ func TestRealFiles(t *testing.T) {
 			withFonts++
 			hidden += a.Hidden
 		}
+		if a.Tags > 0 {
+			withTags++
+		}
+		if len(a.Patches) > 0 {
+			views++
+		}
 	}
-	t.Logf("%d files, %d with fonts put apart, %.1f MB of fonts in all", files, withFonts, float64(hidden)/1e6)
+	t.Logf("%d files, %d with fonts put apart (%.1f MB of fonts in all), %d with Tags after the clusters named nothing, %d served as a view", files, withFonts, float64(hidden)/1e6, withTags, views)
 }
 
 // A file as it is served with its fonts apart, written to try a player on it.
