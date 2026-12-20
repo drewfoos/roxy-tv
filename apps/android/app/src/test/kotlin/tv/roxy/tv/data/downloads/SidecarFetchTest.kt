@@ -156,7 +156,9 @@ class SidecarFetchTest {
         write("e2", "video.mkv.part")
         write("show", "poster.img")
 
-        downloads.delete("e1")
+        // The delete's own clearing is waited for: the files below come after it. (Not waited
+        // for, a slow machine cleared the show's folder under the write of its poster: CI, 2026-12-19.)
+        runBlocking { downloads.delete("e1").join() }
         // The service, still on e1: a subtitle, the first bytes of the video.
         write("e1", "video.eng.1000.srt")
         write("e1", "video.mkv.part")
@@ -167,7 +169,7 @@ class SidecarFetchTest {
         assertEquals("so is its show", setOf("poster.img"), files("show"))
 
         // The last download of the show goes while its poster is being fetched.
-        downloads.delete("e2")
+        runBlocking { downloads.delete("e2").join() }
         write("e2", "thumb.img")
         write("show", "poster.img")
         downloads.removeLeftovers(e2)
