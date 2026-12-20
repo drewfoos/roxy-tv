@@ -121,7 +121,8 @@ fun PhoneEpisode(
     // kept with the page's saved state, so coming back to the page resumes that one.
     val start = rememberEpisodeStart(episodeId, fromStart, startMs)
     var episode by remember { mutableStateOf(app.items[start.currentId]) }
-    var session by remember { mutableStateOf<PlayerSession?>(null) }
+    val sessionHolder = remember { mutableStateOf<PlayerSession?>(null) }
+    var session by sessionHolder
     var siblings by remember { mutableStateOf<List<Item>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
     var watchedKey by remember { mutableIntStateOf(0) }
@@ -323,7 +324,17 @@ fun PhoneEpisode(
     // at dispose time, or the effect for "no session yet" would destroy the one just made.
     // Closing the player (its card's button, another video opened) stops nothing: the final
     // position is reported here, or up to 10 s and any skip since the last tick were lost.
-    DisposableEffect(session) { val s = session; onDispose { s?.let { if (!it.destroyed) it.reportProgress("stop") }; s?.destroy() } }
+    // The page's state lets go of the session it ends: a press handler that reads it (the
+    // docked card's Play) can outlive the page in Compose's accessibility cache, and held the
+    // closed session, its player and its previews until the next close (six-area audit L11).
+    DisposableEffect(session) {
+        val s = session
+        onDispose {
+            s?.let { if (!it.destroyed) it.reportProgress("stop") }
+            s?.destroy()
+            if (s != null && session === s) session = null
+        }
+    }
 
     val ep = episode
     val next = siblings.dropWhile { it.id != ep?.id }.drop(1).firstOrNull { it.isPlayable }
@@ -365,7 +376,8 @@ fun PhoneEpisode(
             DockCardParts(
                 paused = s?.ui?.paused,
                 fraction = s?.ui?.takeIf { it.durationSec > 0.0 }?.let { (s.position.positionSec / it.durationSec).toFloat() },
-                onPlayPause = { s?.playPause() },
+                // Found when pressed (not the session drawn now): see the session's effect above.
+                onPlayPause = onPress(sessionHolder) { it.playPause() },
                 // Off the screen first, then gone: the player ends with its page (see the session's effect above).
                 onClose = { scope.launch { motion.leave(); dock.close() } },
             )
@@ -607,3 +619,12 @@ internal fun playerBoxShape(width: Int, height: Int): Pair<Int, Int> {
         else -> width to height
     }
 }
+
+/**
+ * A press handler that finds what it acts on when it is pressed, through [holder], and keeps
+ * nothing else. Compose's accessibility cache can keep the last press handlers of a page that
+ * is gone until it next looks: the docked card's Play, made with the session drawn then, held
+ * the closed player session, its player and its previews until the next close (six-area
+ * audit L11). The page lets go of the session in [holder] when it ends it.
+ */
+internal fun <T : Any> onPress(holder: androidx.compose.runtime.State<T?>, act: (T) -> Unit): () -> Unit = { holder.value?.let(act) }
