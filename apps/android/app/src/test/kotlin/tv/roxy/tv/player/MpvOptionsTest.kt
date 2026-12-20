@@ -1,6 +1,7 @@
 package tv.roxy.tv.player
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -75,15 +76,40 @@ class MpvOptionsTest {
         assertTrue("only with Smooth Motion: nothing is resampled to the display without it", src.indexOf("opt(\"video-sync-max-audio-change\"") == src.lastIndexOf("opt(\"video-sync-max-audio-change\""))
     }
 
-    // The same audit (demux 4 to 6) left the read-ahead and the socket's receive buffer to be
-    // measured on the TV and the phone first: bench switches, and nothing changed without them.
-    @Test fun whatIsToBeMeasuredOnADeviceFirstHasItsBenchSwitch() {
-        setBeforeInit("opt(\"demuxer-max-bytes\", sysprop(\"debug.roxy.cachebytes\") ?: if (options.lowRam) \"32MiB\" else \"64MiB\")")
-        setBeforeInit("sysprop(\"debug.roxy.cachesecs\")?.let { opt(\"cache-secs\", it) }")
+    // Kodi audit R4/D5/D6, decided on the TV's figures (six-area audit, 2026-12-20): a minute
+    // within 64 MiB on every device (the TV held 32 MiB, 6 s of a remux; others read four
+    // minutes of an episode ahead), the back buffer as before. +31 MB on the TV, measured.
+    @Test fun everyDeviceReadsAMinuteAheadWithin64MiB() {
+        setBeforeInit("for ((name, value) in readAheadOptions(options.lowRam, sysprop(\"debug.roxy.cachebytes\"), sysprop(\"debug.roxy.cachesecs\"))) opt(name, value)")
+        assertEquals(listOf("demuxer-max-bytes" to "64MiB", "demuxer-max-back-bytes" to "16MiB", "cache-secs" to "60"), readAheadOptions(lowRam = true, benchBytes = null, benchSecs = null))
+        assertEquals(listOf("demuxer-max-bytes" to "64MiB", "demuxer-max-back-bytes" to "32MiB", "cache-secs" to "60"), readAheadOptions(lowRam = false, benchBytes = null, benchSecs = null))
+        assertEquals("the bench switches", listOf("demuxer-max-bytes" to "32MiB", "demuxer-max-back-bytes" to "32MiB", "cache-secs" to "1000"), readAheadOptions(lowRam = false, benchBytes = "32MiB", benchSecs = "1000"))
         setBeforeInit("opt(\"stream-lavf-o\", streamOptions(sysprop(\"debug.roxy.rcvbuf\")))")
         assertEquals("as it was, without the switch", "reconnect_on_network_error=1", streamOptions(null))
         assertEquals("reconnect_on_network_error=1,recv_buffer_size=1048576", streamOptions("1048576"))
         assertEquals("a switch that is no number changes nothing", "reconnect_on_network_error=1", streamOptions("big"))
+    }
+
+    // Six-area audit N3 (part 1): a read of a file streamed as it is gives up after 10 s of
+    // nothing, and FFmpeg's reconnect opens a fresh connection; mpv's 60 s left a faded Wi-Fi
+    // waiting for the server's TCP resends (14.2 s after a 20 s dropout ended; 2.2 s so).
+    @Test fun aDirectStreamGivesUpAReadAfterTenSeconds() {
+        assertEquals("network-timeout=10", loadfileOptions(software = false, bytesPerSec = 0, http = true, conversion = false))
+        assertEquals("a file on the device: none", null, loadfileOptions(software = false, bytesPerSec = 0, http = false, conversion = false))
+        // A conversion keeps mpv's 60 s: the server sends nothing until ffmpeg's first bytes.
+        assertFalse("network-timeout" in loadfileOptions(software = false, bytesPerSec = 0, http = true, conversion = true).orEmpty())
+        val load = src.substring(src.indexOf("    private fun loadPending() {")).substringBefore("\n    }\n")
+        assertTrue("loadfileOptions(software, bytesPerSec, http = loadUrl.startsWith(\"http\"), conversion = pendingTranscode)" in load)
+        assertTrue("arrayOf(\"loadfile\", loadUrl, \"replace\", \"-1\", perFile)" in load)
+    }
+
+    // Six-area audit N9: a conversion was read 64 MiB ahead at the encoder's speed (180 s of a
+    // 480p conversion after half a minute), thrown away at every far seek, step down or stop:
+    // a minute (123 s of the server's CPU -> 80-90 s in that half minute).
+    @Test fun aConversionIsReadAMinuteAhead() {
+        assertEquals("cache-secs=60", loadfileOptions(software = false, bytesPerSec = 0, http = true, conversion = true))
+        assertFalse("cache-secs" in loadfileOptions(software = false, bytesPerSec = 0, http = true, conversion = false).orEmpty())
+        assertEquals("hwdec=no,network-timeout=10", loadfileOptions(software = true, bytesPerSec = 0, http = true, conversion = false))
     }
 
     // The same audit (clocks 7): mpv is told the display's rate; where the display runs a

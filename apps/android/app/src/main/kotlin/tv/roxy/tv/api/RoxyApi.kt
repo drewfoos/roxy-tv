@@ -328,6 +328,7 @@ class RoxyApi(private val prefs: Prefs) {
                             val ours = it.isSuccessful && isThisServer(body, s.serverId, other = url != current)
                             // The same answer says which apps the server works with.
                             if (ours) Compat.verdictOf(body)?.let { v -> onCompat?.invoke(v) }
+                            if (ours) serverApiLevel = apiLevelOf(body)
                             ours
                         }
                     }.getOrDefault(false)
@@ -357,6 +358,17 @@ class RoxyApi(private val prefs: Prefs) {
         move(best)
         return true
     }
+
+    /**
+     * The API level the server last said (`/v1/system/info`'s `api.level`; 0 for a server that
+     * says none, null until it has answered). The player goes by it (MpvPlayer.tokenGoesIntoTheUrl).
+     */
+    @Volatile var serverApiLevel: Int? = null
+        private set
+
+    @Serializable private data class ApiLevelInfo(val api: Compat.Levels? = null)
+
+    private fun apiLevelOf(body: String): Int? = runCatching { json.decodeFromString(ApiLevelInfo.serializer(), body).api?.level ?: 0 }.getOrNull()
 
     // Its own dispatcher: with the server away the shared one can be full of calls waiting
     // out their connect timeout, and the look that would end the wait must not queue behind them.

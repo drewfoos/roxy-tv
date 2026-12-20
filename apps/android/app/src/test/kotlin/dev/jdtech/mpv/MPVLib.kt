@@ -76,6 +76,10 @@ class MPVLib private constructor() {
         mapOf("id" to 1, "type" to "sub", "codec" to "ass", "lang" to "eng", "title" to "Dialogue"),
     )
     @Volatile var loads = 0; private set
+    /** The next this many `loadfile`s are refused by the server (see [refusal]): they end without opening. */
+    @Volatile var refuseLoads = 0
+    /** What mpv's log says of a refused open. */
+    @Volatile var refusal = "http: HTTP error 401 Unauthorized"
 
     init {
         props["pause"] = false; props["idle-active"] = true; props["core-idle"] = true; props["mute"] = false
@@ -165,6 +169,14 @@ class MPVLib private constructor() {
         when (cmd.firstOrNull()) {
             "loadfile" -> {
                 loads++
+                // A server that refuses the open: mpv says so in its log, and the file ends unopened.
+                if (refuseLoads > 0) {
+                    refuseLoads--
+                    send(MpvEvent.MPV_EVENT_START_FILE)
+                    log("ffmpeg", MpvLogLevel.MPV_LOG_LEVEL_WARN, refusal)
+                    send(MpvEvent.MPV_EVENT_END_FILE)
+                    return
+                }
                 send(MpvEvent.MPV_EVENT_START_FILE)
                 tracks.clear()
                 for (t in nextTracks) tracks += t.toMutableMap().also { m ->

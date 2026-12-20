@@ -201,9 +201,6 @@ class PlayerSession(
         private val RECONNECT_DELAYS_MS = longArrayOf(0, 2_000, 4_000, 8_000, 15_000, 30_000)
         private const val LOST_CONNECTION = "Lost connection to Roxy. Reconnecting…"
         private const val WAITING_FOR_SERVER = "Can't reach Roxy. Playback resumes when it's back (or press play to retry)."
-        /** Ticks (500 ms) of buffering before the stall is looked into, and before a reachable server gets a fresh stream. */
-        private const val STALL_CHECK_TICKS = 16
-        private const val STALL_RESTART_TICKS = 90
         /** After a load or a seek the stream fills up first: what it does then says nothing of the link. */
         private const val SETTLE_MS = 5_000L
     }
@@ -374,8 +371,14 @@ class PlayerSession(
     private var reconnectJob: Job? = null
     /** After the quick attempts: waits for the server to answer, then reopens at [waitingAt]. */
     private var waitJob: Job? = null
-    /** Half-second ticks the stream has been buffering with nothing else going on. */
-    private var stallTicks = 0
+    /** Whether the host is on screen (see [hostStopped]). */
+    private val onScreen = kotlinx.coroutines.flow.MutableStateFlow(true)
+    /** Half-second looks made so far (for tests). */
+    @Volatile internal var ticks = 0; private set
+    /** A stream that stands buffering with nothing else going on: when to ask the server and open it again. */
+    private val stallWatch = StallWatch()
+    /** Where the read-ahead ended at the stall watch's last look (see [watchStall]). */
+    private var stallCacheEnd: Double? = null
     private var stallShown = false
 
     /** The viewer's timing offsets, kept on this device (see [Offsets]). */
@@ -479,6 +482,8 @@ class PlayerSession(
             fontsDir = app.fontsDir,
             displayRefreshRate = DeviceReport.refreshRate(context),
         )
+        // Whether a refused open may mean a server that wants the token in the URL (MpvPlayer.tokenGoesIntoTheUrl).
+        player.serverApiLevel = { app.api.serverApiLevel }
         player.listener = object : MpvPlayer.Listener {
             override fun onFileLoaded() {
                 // Mid-switch, before the next episode's file was even asked for, a load is the
@@ -489,7 +494,7 @@ class PlayerSession(
                 if (startState.value == StartState.Loading && startProbeSec == null) startProbeSec = player.timePosSeconds() ?: 0.0
                 timeline?.let { it.mark("loaded"); if (timelineProbe == null) timelineProbe = player.timePosSeconds() ?: 0.0 }
                 if (wasReconnecting) flashOsd(null)
-                stallTicks = 0; stallShown = false
+                stallWatch.reset(); stallShown = false
                 settlingUntil = SystemClock.elapsedRealtime() + SETTLE_MS
                 applyTrackPicks()
                 addSidecars()
@@ -1295,31 +1300,39 @@ class PlayerSession(
 
     /**
      * A stream that sits buffering: mpv's ffmpeg retries a dead server quietly for minutes.
-     * After 8 s, ask the server: if it is gone say so; if it stays stuck for 45 s while the
-     * server answers (a restarted server dropped the transcode), open a fresh stream.
+     * When and whether to ask the server and to open the stream again is [StallWatch]'s: after
+     * 8 s the server is asked; away, it is asked again every 2 s and the stream opened again
+     * the moment it answers; there and nothing coming in, opened again then.
      */
     private fun watchStall() {
         val stalled = !fromDisk && !reconnecting && !switching && waitingAt == null && !player.isPaused() && player.isBuffering() && player.timePosSeconds() != null
         if (!stalled) {
             if (stallShown) { stallShown = false; if (osd == LOST_CONNECTION) flashOsd(null) }
-            stallTicks = 0
+            stallWatch.reset()
+            stallCacheEnd = player.cacheEndSeconds()
             return
         }
-        stallTicks++
-        if (stallTicks == STALL_CHECK_TICKS) scope.launch {
-            if (!app.api.reachable() && stallTicks >= STALL_CHECK_TICKS) {
+        // Something came in: the read-ahead's end moved since the last look. (Not mpv's
+        // cache-speed: it is worked out when a read returns, and a read that waits on a dead
+        // connection leaves it at what the last second brought.)
+        val end = player.cacheEndSeconds()
+        val receiving = end != null && end != stallCacheEnd
+        stallCacheEnd = end
+        if (stallWatch.tick(receiving) != StallWatch.Act.Ask) return
+        scope.launch {
+            val up = app.api.reachable()
+            if (destroyed) return@launch
+            val standing = !fromDisk && !reconnecting && !switching && waitingAt == null && !player.isPaused() && player.isBuffering()
+            if (!up && standing) {
                 Timber.w("stream stalled and the server is unreachable")
                 // A download does not wait for it: mpv would retry the dead stream for minutes.
-                if (local && transcoding && !destroyed) { backToDownload(player.timePosSeconds() ?: position.positionSec); return@launch }
+                if (local && transcoding) { stallWatch.reset(); backToDownload(player.timePosSeconds() ?: position.positionSec); return@launch }
                 stallShown = true
                 flashOsd(LOST_CONNECTION, 0)
             }
-        }
-        if (stallTicks == STALL_RESTART_TICKS) scope.launch {
-            if (app.api.reachable() && stallTicks >= STALL_RESTART_TICKS) {
+            if (stallWatch.answered(up, standing) == StallWatch.Act.Reopen) {
                 val at = player.timePosSeconds() ?: return@launch
-                Timber.w("stream stuck at %.1f s with the server up: reopening", at)
-                stallTicks = 0
+                Timber.w("stream stuck at %.1f s with the server up and nothing coming in: reopening", at)
                 reconnect(at)
             }
         }
@@ -1347,7 +1360,7 @@ class PlayerSession(
         Timber.w("the link is too slow for %s: %s from %.1f s", if (transcoding) quality.key else "the file", to.key, at)
         quality = to
         slowLink.reset()
-        stallTicks = 0
+        stallWatch.reset()
         restartTranscode(at)
         flashOsd("Slow connection: playing at ${to.label}", 6000)
         refreshUi()
@@ -1737,7 +1750,7 @@ class PlayerSession(
         if (!AddressFollow.reopens(player.openUrl, now, streaming = !fromDisk, settled = settled)) return
         val at = player.timePosSeconds() ?: return
         Timber.i("server address changed: the stream reopens there at %.1f s", at)
-        stallTicks = 0
+        stallWatch.reset()
         val paused = ui.paused // a paused video stays paused
         if (transcoding) { if (paused) player.startPaused(); restartTranscode(at); return }
         val sid = sourceId ?: return
@@ -1771,7 +1784,7 @@ class PlayerSession(
         Timber.w("download: the %s stream from the server is gone at %.1f s; playing the file", quality.key, at)
         reconnectJob?.cancel()
         waitJob?.cancel()
-        stallTicks = 0
+        stallWatch.reset()
         stallShown = false
         transcoding = false
         applyLanguageOverrides()

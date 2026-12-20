@@ -134,7 +134,7 @@ class MpvPlayer(
         val hdrDisplay: Boolean = false,
         /** A TV: frame-rate hints may switch the display mode (a short blank), which a TV wants. */
         val tv: Boolean = false,
-        /** Little RAM (under 3 GB): smaller demuxer buffers. */
+        /** Little RAM (under 3 GB): a smaller back buffer (readAheadOptions) and subtitle cache. */
         val lowRam: Boolean = false,
         /** mpv logs at verbose level (the stats overlay's decoder log); otherwise warnings only. */
         val verboseLog: Boolean = false,
@@ -590,16 +590,12 @@ class MpvPlayer(
 
         opt("cache", "yes")
         opt("cache-pause-initial", "yes")
-        // Bench switches for what the Kodi audit of 2026-12-19 left to be measured on the
-        // devices before it is changed (its R4): how much of a stream is held ahead,
-        // `adb shell setprop debug.roxy.cachebytes 64MiB` and `debug.roxy.cachesecs 60` (the
-        // TV holds about 6 s of a remux today; twice the bytes with a limit in seconds is
-        // less memory for an episode, and its memory is what to look at), and the socket's
-        // receive buffer, `debug.roxy.rcvbuf 1048576` (on mobile data a seek waits behind
-        // what the old connection still has on its way). Clear each with `'""'`.
-        opt("demuxer-max-bytes", sysprop("debug.roxy.cachebytes") ?: if (options.lowRam) "32MiB" else "64MiB")
-        opt("demuxer-max-back-bytes", if (options.lowRam) "16MiB" else "32MiB")
-        sysprop("debug.roxy.cachesecs")?.let { opt("cache-secs", it) }
+        // How much of a stream is held ahead (readAheadOptions): a minute, within 64 MiB, on
+        // every device. Bench switches to try others: `adb shell setprop debug.roxy.cachebytes
+        // 32MiB`, `debug.roxy.cachesecs 1000`; the socket's receive buffer, `debug.roxy.rcvbuf
+        // 1048576` (on mobile data a seek waits behind what the old connection still has on
+        // its way: a phone check first). Clear each with `'""'`.
+        for ((name, value) in readAheadOptions(options.lowRam, sysprop("debug.roxy.cachebytes"), sysprop("debug.roxy.cachesecs"))) opt(name, value)
         // mpv already turns on ffmpeg's HTTP reconnect; this covers resets and timeouts too.
         opt("stream-lavf-o", streamOptions(sysprop("debug.roxy.rcvbuf")))
         // HTTPS streams are verified against the system's trusted certificates (libmpv p16:
@@ -734,9 +730,6 @@ class MpvPlayer(
     /** The last load was decoded in software by its own option: a retry of that load is too. */
     @Volatile private var lastSoftware = false
 
-    /** The options that hold for the one file a loadfile opens (mpv puts its own back after it): null when it has none. */
-    private fun perFileOptions(software: Boolean, bytesPerSec: Long, streamed: Boolean): String? =
-        (listOfNotNull("hwdec=no".takeIf { software }) + SubtitlePreroll.options(bytesPerSec, streamed)).joinToString(",").ifEmpty { null }
 
     @Volatile private var pendingApart = false
     @Volatile private var pendingBytesPerSec = 0L
@@ -798,10 +791,15 @@ class MpvPlayer(
     /**
      * The media token travels as a header (X-Roxy-Media-Token), not in the URL: libmpv's
      * binding writes every URL it opens to the device log. A server from before 2026-10-31
-     * only reads ?mt=, so one failed open falls back to the URL form for this player.
+     * only reads ?mt=, so one failed open falls back to the URL form for this player, but only
+     * where the server may be that old (see [tokenGoesIntoTheUrl]).
      */
     @Volatile private var tokenInHeader = true
     @Volatile private var lastLoadUsedHeader = false
+    /** A file opened with the token in the header: this server reads it, whatever is refused later. */
+    @Volatile private var headerWorked = false
+    /** The server's API level as it last said it (`/v1/system/info`), null while not known: the session tells. */
+    @Volatile var serverApiLevel: () -> Int? = { null }
     /**
      * The open that is under way was refused by the server with a 4xx (401/403/...), seen in
      * mpv's log. Only that means "an older server that wants ?mt="; a timeout, a 5xx or a
@@ -900,7 +898,7 @@ class MpvPlayer(
         queuedLoads.incrementAndGet()
         // A file is on its way: mpv is no longer idle (it says so itself when the load begins).
         said.said("idle-active", false)
-        val perFile = perFileOptions(software, bytesPerSec, streamed = loadUrl.startsWith("http") && !pendingTranscode)
+        val perFile = loadfileOptions(software, bytesPerSec, http = loadUrl.startsWith("http"), conversion = pendingTranscode)
         if (perFile != null) Timber.i("this file: %s", perFile)
         mpv.command(if (perFile == null) arrayOf("loadfile", loadUrl, "replace") else arrayOf("loadfile", loadUrl, "replace", "-1", perFile))
         // Playing, unless the session asked for its first file to open paused (startPaused).
@@ -1686,13 +1684,15 @@ class MpvPlayer(
             MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> post { frameRateGate.firstFrame()?.let { frameRate = it; applyFrameRate() } }
             MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> {
                 loading = false
+                keyframeLoaded = true
+                if (lastLoadUsedHeader) headerWorked = true
                 readLoaded()
                 post { onFileLoaded() }
             }
             MPVLib.MpvEvent.MPV_EVENT_END_FILE -> {
                 val failed = loading && queuedLoads.get() == 0
                 loading = false
-                if (failed && lastLoadUsedHeader && tokenInHeader && lastOpenHttp4xx) {
+                if (failed && lastLoadUsedHeader && tokenInHeader && tokenGoesIntoTheUrl(lastOpenHttp4xx, headerWorked, serverApiLevel())) {
                     // An older server: it only takes the token in the URL.
                     Timber.w("open with the token header failed; retrying with it in the URL")
                     tokenInHeader = false

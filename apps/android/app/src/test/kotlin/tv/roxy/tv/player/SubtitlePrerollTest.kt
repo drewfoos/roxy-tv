@@ -38,9 +38,10 @@ class SubtitlePrerollTest {
 
     @Test fun thePlayerOpensTheFileWithIt() {
         val mpv = File("src/main/kotlin/tv/roxy/tv/player/MpvPlayer.kt").readText()
-        assertTrue("an option of that one load", "SubtitlePreroll.options(bytesPerSec, streamed)" in mpv.substring(mpv.indexOf("private fun perFileOptions(")).substringBefore("\n\n"))
+        assertTrue("an option of that one load", loadfileOptions(software = false, bytesPerSec = mbit(44.0), http = true, conversion = false).orEmpty().startsWith("demuxer-mkv-subtitle-preroll-secs-index="))
+        assertTrue("not a conversion's", "preroll" !in loadfileOptions(software = false, bytesPerSec = mbit(44.0), http = true, conversion = true).orEmpty())
         val load = mpv.substring(mpv.indexOf("    private fun loadPending() {")).substringBefore("\n    }\n")
-        assertTrue("a stream from the server as the file it is", "perFileOptions(software, bytesPerSec, streamed = loadUrl.startsWith(\"http\") && !pendingTranscode)" in load)
+        assertTrue("a stream from the server as the file it is", "loadfileOptions(software, bytesPerSec, http = loadUrl.startsWith(\"http\"), conversion = pendingTranscode)" in load)
         assertTrue("arrayOf(\"loadfile\", loadUrl, \"replace\", \"-1\", perFile)" in load)
         assertTrue("a retry of the load is made the same way", "pendingBytesPerSec = lastBytesPerSec" in mpv)
         val session = File("src/main/kotlin/tv/roxy/tv/player/PlayerSession.kt").readText()

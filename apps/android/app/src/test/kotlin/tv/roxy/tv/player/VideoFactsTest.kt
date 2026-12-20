@@ -53,7 +53,7 @@ class VideoFactsTest {
     @Test fun softwareDecodingHoldsForThatFileOnly() {
         val mpv = File("src/main/kotlin/tv/roxy/tv/player/MpvPlayer.kt").readText()
         assertTrue("a per-file option of mpv's loadfile", "arrayOf(\"loadfile\", loadUrl, \"replace\", \"-1\", perFile)" in mpv)
-        assertTrue("listOfNotNull(\"hwdec=no\".takeIf { software })" in mpv.substring(mpv.indexOf("private fun perFileOptions(software: Boolean, bytesPerSec: Long, streamed: Boolean): String? =")).substringBefore("\n\n"))
+        assertEquals("hwdec=no", loadfileOptions(software = true, bytesPerSec = 0, http = false, conversion = false))
         assertTrue("never natively (the device's decoder draws there)", "nativeFromStart = !software && startNative(pendingPicture, url)" in mpv)
         val session = File("src/main/kotlin/tv/roxy/tv/player/PlayerSession.kt").readText()
         assertEquals("every load of the item's own file says so", 4, Regex("""softwareVideo = itemSoftware""").findAll(session).count())
