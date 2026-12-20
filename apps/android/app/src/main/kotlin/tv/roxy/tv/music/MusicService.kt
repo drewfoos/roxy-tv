@@ -100,8 +100,8 @@ class MusicService : MediaLibraryService() {
         // the song has more than 16 bits: SongRenderer.)
         var gain: LevelSink? = null
         val renderers = object : DefaultRenderersFactory(this) {
-            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
-                LevelSink(DefaultAudioSink.Builder(context).setEnableFloatOutput(enableFloatOutput).setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams).build()).also { gain = it }
+            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean): AudioSink =
+                LevelSink(DefaultAudioSink.Builder(context).setEnableFloatOutput(enableFloatOutput).setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams).build()).also { gain = it }
 
             override fun buildAudioRenderers(
                 context: Context, extensionRendererMode: Int, mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector, enableDecoderFallback: Boolean,
@@ -227,11 +227,11 @@ class MusicService : MediaLibraryService() {
                     else Futures.immediateFailedFuture(UnsupportedOperationException("songs are added to the queue from the app"))
 
                 // "Resume" from the system's own controls after a restart, or a headset's play
-                // button with the app closed: the queue that was kept, where it stood.
-                override fun onPlaybackResumption(session: MediaSession, controller: MediaSession.ControllerInfo): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
-                    val kept = app.musicPlayer.keptItems() ?: return Futures.immediateFailedFuture(UnsupportedOperationException("no queue was kept"))
-                    return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(kept.first, kept.second, kept.third))
-                }
+                // button with the app closed: the queue that was kept, where it stood. Only
+                // asked what WOULD play (the system drawing its resume card after a boot), the
+                // song it stands on, and nothing is handed out (MusicPlayer.resumeCard).
+                override fun onPlaybackResumption(session: MediaSession, controller: MediaSession.ControllerInfo, isForPlayback: Boolean): ListenableFuture<MediaSession.MediaItemsWithStartPosition> =
+                    resumption(app.musicPlayer, isForPlayback)?.let { Futures.immediateFuture(it) } ?: Futures.immediateFailedFuture(UnsupportedOperationException("no queue was kept"))
             })
             .setSessionActivity(open)
             // Previous and next keep their places when there is none (the first or the last song): the phone's controls
@@ -553,6 +553,15 @@ class MusicService : MediaLibraryService() {
 
         /** The service outlives the app's window only for a song that plays or is about to. */
         fun staysAfterSwipe(playWhenReady: Boolean, songs: Int): Boolean = playWhenReady && songs > 0
+
+        /**
+         * The session's answer to "what would resume": [forPlayback], the kept queue the
+         * player is then handed and plays; else (the system drawing its card) only the song
+         * it stands on, with nothing handed out. Null: no queue was kept.
+         */
+        fun resumption(player: MusicPlayer, forPlayback: Boolean): MediaSession.MediaItemsWithStartPosition? =
+            if (forPlayback) player.keptItems()?.let { MediaSession.MediaItemsWithStartPosition(it.first, it.second, it.third) }
+            else player.resumeCard()?.let { (item, at) -> MediaSession.MediaItemsWithStartPosition(listOf(item), 0, at) }
     }
 }
 

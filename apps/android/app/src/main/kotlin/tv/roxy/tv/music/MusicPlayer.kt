@@ -286,15 +286,34 @@ class MusicPlayer(
 
     /** The kept queue as the player takes it, for a start that does not come from the app's pages (the system's "resume" after a restart, a headset's button). */
     fun keptItems(): Triple<List<MediaItem>, Int, Long>? {
-        val waits = restoredAt
-        val whose = profile()
-        val (q, at) = if (waits != null) _queue.value to waits else fromDisk { read(whose) }?.let { it.queue to it.positionMs } ?: return null
+        val (q, at) = keptQueue() ?: return null
         val song = q.current?.track ?: return null
         // Handed out, the queue that waited is the player's: the app follows the player from here
         // (as after its own hand-over). Left waiting, it heard nothing of a player resumed from
         // outside it (a headset's button, the lock screen) and its Play paused the music.
         restoredAt = null
         return Triple(items(q.entries), q.index, resumeAt(at, song.measuredMs ?: song.durationMs))
+    }
+
+    /**
+     * What the system asks to draw its "resume" card with (after a boot, Android's own media
+     * controls ask which song would play, with no wish to play it: Media3's isForPlayback
+     * false): the song the kept queue stands on, where it stands, and nothing changed. It once
+     * went through [keptItems], whose hand-out made the app take the queue for the player's:
+     * the player had nothing, the bar read 0:00, and Play started the song from its start
+     * instead of where it was left.
+     */
+    fun resumeCard(): Pair<MediaItem, Long>? {
+        val (q, at) = keptQueue() ?: return null
+        val entry = q.current ?: return null
+        return items(listOf(entry)).first() to resumeAt(at, entry.track.measuredMs ?: entry.track.durationMs)
+    }
+
+    /** The queue that waits for the player (on screen, or kept on disk for the profile in use) and where it stands; null: none. */
+    private fun keptQueue(): Pair<PlayQueue, Long>? {
+        val waits = restoredAt
+        val whose = profile()
+        return if (waits != null) _queue.value to waits else fromDisk { read(whose) }?.let { it.queue to it.positionMs }
     }
 
     /** The player's service has started: the app follows it from now on, whoever started it. */
@@ -526,9 +545,16 @@ class MusicPlayer(
     }
 
     /**
-     * Hands the queue kept from earlier to the player, prepared and paused where it stood.
-     * A player that has songs already (the system resumed it before the app's pages were
-     * there) keeps them: they are that same queue.
+     * Hands the queue kept from earlier to the player, paused where it stood. A player that
+     * has songs already (the system resumed it before the app's pages were there) keeps
+     * them: they are that same queue.
+     *
+     * Not prepared: the first Play does that (the app's own [toggle], and the session's
+     * Play for the system's controls and a headset, which prepare an idle player). The
+     * player's service starts for many things that are not a listener pressing Play (the
+     * system's "resume" card after a boot, a car or a watch looking at the library), and
+     * prepared at each it fetched the song from the server with nobody listening, and held
+     * the connection open for as long as it stood paused.
      */
     private fun handOver(c: MediaController) {
         if (restoredAt == null) return
@@ -537,10 +563,7 @@ class MusicPlayer(
         val items = if (!same) keptItems() else null
         restoredAt = null
         c.repeatMode = repeat.asPlayerMode()
-        if (items != null) {
-            c.setMediaItems(items.first, items.second, items.third)
-            c.prepare()
-        }
+        if (items != null) c.setMediaItems(items.first, items.second, items.third)
     }
 
     /**
