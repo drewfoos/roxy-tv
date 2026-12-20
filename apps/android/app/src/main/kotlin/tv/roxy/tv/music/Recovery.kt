@@ -21,6 +21,19 @@ sealed interface Step {
 /** What the listener is told while the server is away. */
 const val NOTE_SERVER_AWAY = "The server is not answering. The music goes on when it is back."
 
+/** What the listener is told once the music no longer goes on by itself (see [RESUME_WITHIN_MS]). */
+const val NOTE_SERVER_GONE = "The server did not answer for a while. Press Play when it is back."
+
+/**
+ * How long after the music stopped for a server that went away it still goes on by
+ * itself when the server answers again: within Android's ten minutes in which a paused
+ * player keeps its foreground service (Media3's). Later, the service has let go: on
+ * Android 17 a play from the background is silenced, before it the music started out of
+ * nowhere hours later when the app next ran, and Android's own word is to go on then only
+ * when the listener asks (six-area audit L5). The player waits for a press of Play.
+ */
+const val RESUME_WITHIN_MS = 9 * 60_000L
+
 /** What the listener is told of a song that was passed over, and for how long. */
 fun noteCouldNotPlay(title: String?): String = if (title.isNullOrBlank()) "That song could not be played." else "\"$title\" could not be played."
 const val NOTE_SHOWN_MS = 6_000L
@@ -45,10 +58,13 @@ const val NOTE_SHOWN_MS = 6_000L
  * moment later on the new network. Such a song is tried once more from where it stood
  * before it is taken for one that cannot be played.
  */
-class Recovery(private val most: Int = 3) {
+class Recovery(private val most: Int = 3, private val now: () -> Long = { System.nanoTime() / 1_000_000 }) {
     private var failures = 0
     private var stalled: Stalled? = null
     private var resumeWhenBack = false
+
+    /** When the player stopped to wait for the server (null: it is not waiting). */
+    private var waitingSince: Long? = null
 
     /** The song that was tried once more already (its place in the queue and its id). */
     private var retried: Pair<Int, String>? = null
@@ -59,6 +75,7 @@ class Recovery(private val most: Int = 3) {
         stalled = null
         resumeWhenBack = false
         retried = null
+        waitingSince = null
     }
 
     /**
@@ -73,6 +90,7 @@ class Recovery(private val most: Int = 3) {
         if (!serverThere) {
             resumeWhenBack = resumeWhenBack || at.playing
             failures = 0
+            if (waitingSince == null) waitingSince = now()
             return Step.Wait(at)
         }
         if (network && playing && retried != index to id) {
@@ -83,9 +101,26 @@ class Recovery(private val most: Int = 3) {
         return if (playing && hasOther && failures < most) Step.NextSong else Step.Stop
     }
 
-    /** The server answers again: where to play on from, if the player was playing when it went away (asked once). */
+    /**
+     * Whether the server is still to be waited for: for [RESUME_WITHIN_MS] from when the player
+     * stopped for it. Past that, the music no longer goes on by itself, and nothing more is
+     * asked of the server for it.
+     */
+    fun stillWaiting(): Boolean {
+        val since = waitingSince ?: return false
+        if (now() - since < RESUME_WITHIN_MS) return true
+        resumeWhenBack = false
+        return false
+    }
+
+    /** The server answers again: where to play on from, if the player was playing when it went away and that was not too long ago (asked once). */
     fun serverBack(): Stalled? {
-        if (!resumeWhenBack) return null
+        val since = waitingSince
+        waitingSince = null
+        if (!resumeWhenBack || since == null || now() - since >= RESUME_WITHIN_MS) {
+            resumeWhenBack = false
+            return null
+        }
         resumeWhenBack = false
         return stalled
     }

@@ -319,7 +319,8 @@ class MusicService : MediaLibraryService() {
         })
 
         // A song the player gave up on (Recovery.kt): the song, or the server? The server is asked.
-        val recovery = Recovery()
+        // (Its clock counts the time the phone sleeps: a window of minutes is minutes of the listener's.)
+        val recovery = Recovery(now = android.os.SystemClock::elapsedRealtime)
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (!isPlaying) return
@@ -360,6 +361,12 @@ class MusicService : MediaLibraryService() {
                             say(NOTE_SERVER_AWAY)
                             var wait = 3_000L
                             while (!app.api.reachable()) {
+                                // Too long: it no longer goes on by itself (Recovery.RESUME_WITHIN_MS), and the server is not asked again for it.
+                                if (!recovery.stillWaiting()) {
+                                    Timber.i("music: the server stayed away; the music waits for Play")
+                                    say(NOTE_SERVER_GONE)
+                                    return@launch
+                                }
                                 delay(wait)
                                 wait = (wait * 2).coerceAtMost(30_000)
                             }

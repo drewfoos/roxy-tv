@@ -104,4 +104,42 @@ class RecoveryTest {
         assertEquals("That song could not be played.", noteCouldNotPlay(null))
         assertEquals("That song could not be played.", noteCouldNotPlay(" "))
     }
+
+    // Six-area audit L5: the music went on by itself whenever the server answered again, however long later: past
+    // Android's ten minutes for a paused player's service, from the background (silenced on Android 17) or hours later.
+    @Test fun theMusicGoesOnByItselfOnlyIfTheServerIsBackWithinMinutes() {
+        var clock = 0L
+        val r = Recovery(now = { clock })
+        r.fails(4, at = 61_000, serverThere = false)
+        clock += 5 * 60_000
+        assertEquals("waited for, five minutes on", true, r.stillWaiting())
+        assertEquals(Stalled(4, "t4", 61_000, playing = true), r.serverBack())
+
+        // Back a little past the window, between two looks: it does not go on by itself.
+        val past = Recovery(now = { clock })
+        past.fails(3, serverThere = false)
+        clock += RESUME_WITHIN_MS - 1_000
+        assertEquals(true, past.stillWaiting())
+        clock += 20_000
+        assertNull("back after the window", past.serverBack())
+
+        val late = Recovery(now = { clock })
+        late.fails(2, serverThere = false)
+        clock += RESUME_WITHIN_MS
+        assertEquals("no longer waited for", false, late.stillWaiting())
+        assertNull("and when it answers after all, nothing starts by itself", late.serverBack())
+        // Play pressed by hand later: what went wrong is behind it.
+        late.played()
+        assertEquals(false, late.stillWaiting())
+    }
+
+    @Test fun aWaitThatBeganBeforeIsCountedFromItsStart() {
+        var clock = 0L
+        val r = Recovery(now = { clock })
+        r.fails(1, serverThere = false)
+        clock += 8 * 60_000
+        r.fails(1, serverThere = false) // the player gave up again meanwhile
+        clock += 2 * 60_000
+        assertEquals("ten minutes from when the music stopped", false, r.stillWaiting())
+    }
 }
