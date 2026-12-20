@@ -18,10 +18,11 @@ import (
 // transcodeSlots caps simultaneous transcodes; a GPU handles a few, software x264 fewer.
 var transcodeSlots = make(chan struct{}, 4)
 
-// GET /v1/sources/{id}/transcode?height=720&bitrate=4000&start=123.4
+// GET /v1/sources/{id}/transcode?height=720&bitrate=4000&start=123.4[&attachments=apart]
 // Streams the source re-encoded as Matroska (H.264 + AAC, subtitles, fonts and chapters
-// copied) for Roxy's players; see internal/transcode. With web=1, container=mp4 sends
-// fragmented MP4 instead (see remuxStream). Auth: Bearer or ?api_key=.
+// copied; the fonts left out with attachments=apart) for Roxy's players; see
+// internal/transcode. With web=1, container=mp4 sends fragmented MP4 instead (see
+// remuxStream). Auth: Bearer or ?api_key=.
 func (s *Server) transcodeStream(w http.ResponseWriter, r *http.Request) {
 	src, err := s.store.GetSource(r.Context(), chi.URLParam(r, "id"))
 	if err != nil {
@@ -58,6 +59,10 @@ func (s *Server) transcodeStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.MP4 = mp4
+	// attachments=apart, as the stream takes it (fontsapart.go): the player has the fonts
+	// from /v1/sources/{id}/fonts, and the conversion carries none. A web stream carries
+	// none anyway.
+	req.FontsApart = q.Get(apartParam) == "apart"
 	if q.Get("web") == "1" {
 		req.Web = true
 		want, hasWant := strconv.Atoi(q.Get("audio"))

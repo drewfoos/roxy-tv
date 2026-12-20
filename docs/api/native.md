@@ -170,7 +170,7 @@ It is absent for bitmap subtitles and for tracks too short to classify.
 | GET | `/v1/sources/{id}/attachments/{index}` | attachment bytes (fonts), extracted eagerly at scan |
 | GET | `/v1/sources/{id}/subtitles/{index}` | text subtitle track, always as UTF-8: a file that is UTF-8 byte for byte; one that is not is read as UTF-16 by its mark, else in the code page of the track's language (its tag, else `detectedLanguage`: Windows-1251 for Russian, CP949 for Korean, Shift JIS for Japanese, GBK/Big5 for Chinese, …), else as Windows-1252 |
 | GET | `/v1/subtitles/fallback-font?script=` | a font for the letters a renderer with only its own fonts lacks (the web's libass), by script: `cjk` (Chinese, Japanese, Korean; the default when no `script` is given), `arab` (Arabic), `thai` (Thai). Its family name is in `X-Roxy-Font-Family`. 404 when the server has none for the script, 400 for a script it does not know. The image has Droid Sans Fallback, Noto Sans Arabic UI and Noto Sans Thai UI |
-| GET | `/v1/sources/{id}/transcode?height=&bitrate=&start=` | the source re-encoded, as a Matroska stream (see Transcoding). `web=1` (Roxy Web) carries one audio track (`audio=<stream index>`, else the first) in a browser codec, no subtitles, and counts time from `start` (see "A browser stream's clock"); with `web=1`, `container=mp4` sends fragmented MP4 instead of Matroska (see "Streams for browsers"). |
+| GET | `/v1/sources/{id}/transcode?height=&bitrate=&start=` | the source re-encoded, as a Matroska stream (see Transcoding). `attachments=apart`: no attachments in it (the player has the fonts from `/fonts` below, as for the file itself). `web=1` (Roxy Web) carries one audio track (`audio=<stream index>`, else the first) in a browser codec, no subtitles, and counts time from `start` (see "A browser stream's clock"); with `web=1`, `container=mp4` sends fragmented MP4 instead of Matroska (see "Streams for browsers"). |
 | GET | `/v1/sources/{id}/remux?audio=&start=` | the video copied untouched with one audio track (`audio` = the track's stream index; AC3, E-AC3, DTS, TrueHD and PCM become AAC, the rest are copied), as Matroska with a clock of its own (see "A browser stream's clock"). For browsers, which cannot switch MKV audio tracks or decode those codecs. `container=mp4` sends fragmented MP4 instead (see "Streams for browsers"). Eight at a time, then 503. |
 
 ### The player's view of a Matroska file: `attachments=apart`
@@ -190,8 +190,9 @@ byte for byte and of the same length, but for a few bytes of its head:
   one. The Tags stay where they are; nobody is sent to them. Tags ahead of the clusters,
   Chapters, the Cues and a second SeekHead stay named.
 
-A client asks for it **for every file it plays as it is** (not a conversion, not a remux,
-not a download, which is the file): a file that is not Matroska, and a Matroska file with
+A client asks for it **for every file it plays as it is** (not a remux, not a download,
+which is the file; a conversion takes the same query and then carries no attachments at all:
+see Transcoding): a file that is not Matroska, and a Matroska file with
 neither attachments nor trailing Tags, is sent as it is under the file's own ETag, and a
 server from before this view knew Tags sends the fonts apart alone, or the file. So the
 query needs no knowledge of the file. What the view hides, the client gets elsewhere:
@@ -214,6 +215,15 @@ plain 200 response** (no ranges, no length). It is for Roxy's own libmpv players
 keep rendering ASS themselves: every subtitle track, font attachment and chapter is copied
 as-is (MP4 `mov_text` becomes SRT), so it plays like direct play at a lower bitrate.
 
+- `attachments=apart` (as for `/v1/stream`): the conversion carries **no attachments**,
+  and the player takes the fonts from `/v1/sources/{id}/fonts` as it does for the file
+  itself (mpv: `sub-fonts-dir`), keeping each by its content. Matroska puts attachments
+  ahead of the first picture, and a conversion is begun again at every far seek,
+  reconnect and change of quality: an episode's 44 MB of fonts took 25.5 s before the
+  first picture on a 15 Mb/s link, 123.5 s at 3 Mb/s. Without the query every attachment
+  is carried, as before (apps that do not ask keep working); a server from before the
+  query ignores it and sends them (the fonts are then had twice, which does no harm). A
+  web stream (`web=1`) carries none either way.
 - `height` names a quality the usual way (480, 720, 1080, 1440, 2160): the picture is
   fitted inside that height **and** the width a 16:9 picture of that height has, and is
   never made larger than the file. A film wider than 16:9 therefore gets fewer lines than

@@ -4,7 +4,8 @@
 // software x264.
 //
 // The output is Matroska streamed over HTTP, not HLS: video is re-encoded to H.264 and
-// audio to AAC, while every subtitle track, font attachment and chapter is copied as-is.
+// audio to AAC, while every subtitle track, font attachment and chapter is copied as-is
+// (the fonts left out for a player that has them apart: Request.FontsApart).
 // The player therefore keeps rendering ASS with libass, keeps dub/sub switching and
 // skip markers, exactly as in direct play. Timestamps keep the file's own clock
 // (-copyts, from zero at the file's start as players show it), so a stream started
@@ -79,6 +80,14 @@ type Request struct {
 	// the offset back) instead of keeping the file's clock.
 	Web      bool
 	WebAudio *WebAudioTrack
+	// FontsApart (Roxy's own players): the player has the file's fonts already, from
+	// /v1/sources/{id}/fonts as for a file played as it is (the stream's attachments=apart),
+	// so the conversion carries no attachments. Matroska puts them ahead of the first
+	// picture, and a conversion is begun again at every far seek, reconnect and change of
+	// quality: 44 MB of fonts before the first picture of an episode took 25.5 s on a
+	// 15 Mb/s link and 123.5 s at 3 Mb/s, against 1.6 s without them (2026-12-20 audit, N1).
+	// A player that does not ask gets every attachment, as before.
+	FontsApart bool
 	// MP4 (with Web): fragmented MP4 instead of Matroska, for Firefox and Safari (see
 	// RemuxRequest.MP4). Audio is copied into it only when every browser plays it from
 	// MP4; the rest becomes AAC.
@@ -926,10 +935,11 @@ func (d *Detector) ArgsWith(r Request, e Encoder) []string {
 		// rebase-start-time, and what -ss counts from). -copyts alone kept a file's own
 		// start time (seconds in a TS recording) and ran that far ahead of direct play.
 		args = append(args, "-copyts", "-start_at_zero", "-i", r.Path)
-		args = append(args,
-			"-map", "0:V:0", "-map", "0:a?", "-map", "0:s?", "-map", "0:t?",
-			"-map_metadata", "0", "-map_chapters", "0",
-		)
+		args = append(args, "-map", "0:V:0", "-map", "0:a?", "-map", "0:s?")
+		if !r.FontsApart {
+			args = append(args, "-map", "0:t?")
+		}
+		args = append(args, "-map_metadata", "0", "-map_chapters", "0")
 	}
 	_, height := OutputSize(r.SrcWidth, r.SrcHeight, r.MaxHeight)
 	args = append(args, "-vf", videoFilter(e, height, r.SrcHDR, tonemapx, r.SrcInterlaced))
@@ -975,8 +985,10 @@ func (d *Detector) ArgsWith(r Request, e Encoder) []string {
 	// Audio: every track (dub and sub stay switchable), each copied or converted on its own.
 	args = append(args, audioArgs(r)...)
 	args = append(args, subtitleArgs(r)...)
-	args = append(args, "-c:t", "copy",
-		"-avoid_negative_ts", "disabled", "-max_muxing_queue_size", "4096",
+	if !r.FontsApart {
+		args = append(args, "-c:t", "copy")
+	}
+	args = append(args, "-avoid_negative_ts", "disabled", "-max_muxing_queue_size", "4096",
 		"-f", "matroska", "pipe:1")
 	return args
 }
