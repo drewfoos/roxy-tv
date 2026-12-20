@@ -123,27 +123,29 @@ private fun CameraView(onResult: (String) -> Unit, onError: (String) -> Unit) {
         val executor = Executors.newSingleThreadExecutor()
         val scanner = BarcodeScanning.getClient(BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build())
         val providerFuture = ProcessCameraProvider.getInstance(context)
+        val start = CameraStart<ProcessCameraProvider>(bind = { provider ->
+            val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
+            val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
+            analysis.setAnalyzer(executor) { proxy ->
+                val media = proxy.image
+                if (media == null || delivered) { proxy.close(); return@setAnalyzer }
+                scanner.process(InputImage.fromMediaImage(media, proxy.imageInfo.rotationDegrees))
+                    .addOnSuccessListener { codes ->
+                        val text = codes.firstNotNullOfOrNull { it.rawValue }
+                        if (text != null && !delivered) { delivered = true; onResult(text) }
+                    }
+                    .addOnCompleteListener { proxy.close() }
+            }
+            provider.unbindAll()
+            camera = provider.bindToLifecycle(lifecycle, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+        }, unbind = { runCatching { it.unbindAll() } })
+        // The future is done when its listener runs: get() does not wait there.
         providerFuture.addListener({
-            runCatching {
-                val provider = providerFuture.get()
-                val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
-                val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
-                analysis.setAnalyzer(executor) { proxy ->
-                    val media = proxy.image
-                    if (media == null || delivered) { proxy.close(); return@setAnalyzer }
-                    scanner.process(InputImage.fromMediaImage(media, proxy.imageInfo.rotationDegrees))
-                        .addOnSuccessListener { codes ->
-                            val text = codes.firstNotNullOfOrNull { it.rawValue }
-                            if (text != null && !delivered) { delivered = true; onResult(text) }
-                        }
-                        .addOnCompleteListener { proxy.close() }
-                }
-                provider.unbindAll()
-                camera = provider.bindToLifecycle(lifecycle, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
-            }.onFailure { t -> Timber.w(t, "camera"); onError("The camera could not start (${t.message}).") }
+            runCatching { start.ready(providerFuture.get()) }
+                .onFailure { t -> Timber.w(t, "camera"); onError("The camera could not start (${t.message}).") }
         }, ContextCompat.getMainExecutor(context))
         onDispose {
-            runCatching { providerFuture.get().unbindAll() }
+            start.end()
             scanner.close()
             executor.shutdown()
         }
@@ -183,6 +185,34 @@ private fun CameraView(onResult: (String) -> Unit, onError: (String) -> Unit) {
             }
             Spacer(Modifier.height(4.dp))
         }
+    }
+}
+
+/**
+ * The camera's start and the scanner's end, which may come in either order: CameraX's
+ * provider answers in its own time (the first time in a process, after the camera service
+ * was asked), and the scanner can be closed before that. Closed first, the camera used to
+ * be bound anyway when the answer came, to the activity's lifecycle, for a scanner that was
+ * gone and with its analysis thread shut down: the camera stayed on until the activity
+ * stopped. And the close itself waited on the main thread for the provider (a blocking
+ * get()). Both run on the main thread, so a flag decides (six-area audit L13).
+ */
+internal class CameraStart<P : Any>(private val bind: (P) -> Unit, private val unbind: (P) -> Unit) {
+    private var ended = false
+    private var provider: P? = null
+
+    /** The provider answered: the camera is bound, unless the scanner was closed meanwhile. */
+    fun ready(p: P) {
+        if (ended) return
+        provider = p
+        bind(p)
+    }
+
+    /** The scanner closed: what was bound is let go, and nothing is bound after this. */
+    fun end() {
+        ended = true
+        provider?.let(unbind)
+        provider = null
     }
 }
 
