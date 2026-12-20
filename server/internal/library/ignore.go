@@ -15,6 +15,7 @@ import (
 // .ignore / .roxyignore files with patterns, read the way Jellyfin reads them (gitignore
 // rules): each folder's file applies to everything below it, including one at the library
 // root. An empty file (or one with only comments) ignores its whole folder, as before.
+// Plex's .plexignore is read with them, its own way (plexIgnore).
 //
 //	# comment          blank lines and comments are skipped
 //	*.sample.mkv       no slash: a name, at any depth below
@@ -38,37 +39,67 @@ type ignoreRules struct {
 // maxIgnore is the most an .ignore may hold.
 const maxIgnore = 1 << 20
 
-// readIgnore reads dir's .ignore or .roxyignore; nil when it has none.
+// plexIgnore is Plex's ignore file: a pattern a line for its folder and everything below
+// ("Specials/*", "*sample*", "Pet Week 2007.avi"), "#" comments. Unlike an .ignore, an empty
+// one leaves out nothing, and a line is never a "!" negation.
+const plexIgnore = ".plexignore"
+
+// readIgnore reads dir's .ignore or .roxyignore, and its .plexignore; nil when it has none.
 func readIgnore(dir string) *ignoreRules {
+	var r *ignoreRules
 	for _, m := range IgnoreMarkers {
-		// A regular file of a sane size only: a pipe named .ignore held the scan for good,
-		// and the rules are a few lines.
-		b, err := safefs.ReadRegular(filepath.Join(dir, m), maxIgnore)
-		if err != nil {
-			if !errors.Is(err, fs.ErrNotExist) {
-				slog.Warn("library: an .ignore that cannot be read is left out", "folder", dir, "err", err)
-			}
-			continue
+		if b, ok := readIgnoreFile(dir, m); ok {
+			r = parseIgnore(b, false)
+			break
 		}
-		r := &ignoreRules{}
-		for _, line := range strings.Split(string(b), "\n") {
-			line = strings.TrimRight(line, "\r")
-			if t := strings.TrimSpace(line); t == "" || strings.HasPrefix(t, "#") {
-				continue
-			}
-			if rule, ok := compileIgnore(strings.TrimSpace(line)); ok {
-				r.rules = append(r.rules, rule)
-			}
-		}
-		r.all = len(r.rules) == 0
-		return r
 	}
-	return nil
+	if b, ok := readIgnoreFile(dir, plexIgnore); ok {
+		if r == nil {
+			r = &ignoreRules{}
+		}
+		if !r.all {
+			r.rules = append(r.rules, parseIgnore(b, true).rules...)
+		}
+	}
+	return r
 }
 
-func compileIgnore(p string) (ignoreRule, bool) {
+// readIgnoreFile reads an ignore file of dir; false when there is none, or none that can
+// be read.
+func readIgnoreFile(dir, name string) ([]byte, bool) {
+	// A regular file of a sane size only: a pipe named .ignore held the scan for good, and
+	// the rules are a few lines.
+	b, err := safefs.ReadRegular(filepath.Join(dir, name), maxIgnore)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			slog.Warn("library: an ignore file that cannot be read is left out", "folder", dir, "file", name, "err", err)
+		}
+		return nil, false
+	}
+	return b, true
+}
+
+// parseIgnore reads an ignore file's lines: an .ignore's (all, when it holds none), or a
+// .plexignore's (plex: never all, never a negation).
+func parseIgnore(b []byte, plex bool) *ignoreRules {
+	r := &ignoreRules{}
+	for _, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimRight(line, "\r")
+		if t := strings.TrimSpace(line); t == "" || strings.HasPrefix(t, "#") {
+			continue
+		}
+		if rule, ok := compileIgnore(strings.TrimSpace(line), !plex); ok {
+			r.rules = append(r.rules, rule)
+		}
+	}
+	r.all = !plex && len(r.rules) == 0
+	return r
+}
+
+// compileIgnore compiles one pattern; negations says a leading "!" is one.
+func compileIgnore(p string, negations bool) (ignoreRule, bool) {
 	var r ignoreRule
-	if strings.HasPrefix(p, "!") {
+	if negations && strings.HasPrefix(p, "!") {
 		r.negate, p = true, p[1:]
 	}
 	if strings.HasSuffix(p, "/") {

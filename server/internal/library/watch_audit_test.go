@@ -110,7 +110,7 @@ func busyFile(t *testing.T, ignored bool) {
 // Found by an audit: a folder-only rule ("Bonus/") ignored a file named Bonus in a
 // subfolder; it reaches files only through their folders now.
 func TestIgnoreDirOnlyRuleSkipsFiles(t *testing.T) {
-	r, _ := compileIgnore("Bonus/")
+	r, _ := compileIgnore("Bonus/", true)
 	rules := &ignoreRules{rules: []ignoreRule{r}}
 	if ign, _ := rules.match("Show/Bonus", false); ign {
 		t.Error("folder-only rule 'Bonus/' ignored a FILE named Bonus in a subfolder")

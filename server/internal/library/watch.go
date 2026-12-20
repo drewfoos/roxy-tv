@@ -38,17 +38,16 @@ var watchRefresh = time.Minute
 // .nfo files did before they were here), and the ignore rules.
 func watchRelevant(name string) bool {
 	ext := strings.ToLower(filepath.Ext(name))
-	return videoExts[ext] || subtitleExts[ext] || ext == ".nfo" || artExts[ext] || ext == ".ignore" || ext == ".roxyignore" ||
-		strings.EqualFold(filepath.Base(name), ".ignore") || strings.EqualFold(filepath.Base(name), ".roxyignore")
+	return videoExts[ext] || subtitleExts[ext] || ext == ".nfo" || artExts[ext] || ext == ".ignore" || ext == ".roxyignore" || ext == plexIgnore || isIgnoreFile(name)
 }
 
 // artExts are the pictures read beside the media (metadata's local artwork).
 var artExts = map[string]bool{".jpg": true, ".jpeg": true, ".png": true, ".webp": true, ".tbn": true}
 
-// isIgnoreFile reports whether name is an .ignore or .roxyignore file.
+// isIgnoreFile reports whether name is an .ignore, .roxyignore or .plexignore file.
 func isIgnoreFile(name string) bool {
 	b := filepath.Base(name)
-	return strings.EqualFold(b, ".ignore") || strings.EqualFold(b, ".roxyignore")
+	return strings.EqualFold(b, ".ignore") || strings.EqualFold(b, ".roxyignore") || strings.EqualFold(b, plexIgnore)
 }
 
 // folderWatcher is the system's watcher, which also says each folder whose watch Watch
