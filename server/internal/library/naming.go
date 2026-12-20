@@ -86,7 +86,11 @@ var (
 	// "第2季", "シーズン2", "시즌 2".
 	reSeasonDir     = regexp.MustCompile(`(?i)^(?:s|` + seasonWords + `)[\s._-]*(\d{1,3}|` + seasonYear + `)(?:$|[\s._\-(\[])`)
 	reSeasonOrdinal = regexp.MustCompile(`(?i)^(\d{1,3})(?:st|nd|rd|th)[\s._-]+season\b`)
-	reSeasonCJK     = regexp.MustCompile(`^(?:第\s*(\d{1,3})\s*季|シーズン\s*(\d{1,3})|시즌\s*(\d{1,3})|(\d{1,3})\s*시즌)`)
+	reSeasonCJK     = regexp.MustCompile(`^(?:第\s*(\d{1,3})\s*[季期]|シーズン\s*(\d{1,3})|시즌\s*(\d{1,3})|(\d{1,3})\s*시즌)`)
+	// "第二季", "第十二期": the season in Chinese numerals (one to twenty).
+	reSeasonCJKNumeral = regexp.MustCompile(`^第\s*([一二三四五六七八九十]{1,3})\s*[季期]`)
+	// "第02話", "第3集": an episode's number in Japanese and Chinese.
+	reCJKEpisode = regexp.MustCompile(`第\s*(\d{1,4})\s*[話话集]`)
 	// A release folder holding a season pack: "Show.S02.1080p.WEB" / "Show S02 [1080p]".
 	reSeasonRelease = regexp.MustCompile(`(?i)[\s._\-\[]S(\d{1,2})(?:[\s._\-\]]|$)`)
 	// A show's specials: "Specials", and a BD batch's or a fansub folder's "OVA", "OVAs",
@@ -238,7 +242,9 @@ func absoluteEnd(first int, end string) *int {
 
 func ParseEpisodeFile(name string) ParsedName {
 	stem := strings.TrimSuffix(name, filepath.Ext(name))
-	p := ParsedName{ProviderIDs: idTags(stem)}
+	written := stem
+	stem = foldWidth(stem) // the numbers are read in ASCII ("- ０１", "【Grp】"); the title is as written
+	p := ParsedName{ProviderIDs: idTags(written)}
 	stem = reGluedSxxExx.ReplaceAllString(stem, "$1.$2")
 	if m, ok := findSxxExx(stem); ok {
 		s, _ := strconv.Atoi(m.season)
@@ -307,6 +313,9 @@ func ParseEpisodeFile(name string) ParsedName {
 	} else if a := reEpisodeWord.FindStringSubmatch(stem); a != nil && !isYear(a[1]) {
 		n, _ := strconv.Atoi(a[1])
 		p.Episode = &n
+	} else if a := reCJKEpisode.FindStringSubmatch(stem); a != nil {
+		n, _ := strconv.Atoi(a[1])
+		p.Episode = &n
 	}
 	if p.Season == nil && p.Episode == nil && p.Absolute == nil {
 		p.AirDate = parseAirDate(stem)
@@ -314,10 +323,54 @@ func ParseEpisodeFile(name string) ParsedName {
 	if m := reRlsGroup.FindStringSubmatch(stripBrackets(stem)); m != nil {
 		p.ReleaseGroup = m[1]
 	}
-	if p.CleanTitle == "" {
+	if written != stem {
+		p.CleanTitle = cleanTitle(written)
+	} else if p.CleanTitle == "" {
 		p.CleanTitle = cleanTitle(stem)
 	}
 	return p
+}
+
+// foldWidth is a name with full-width letters, digits and signs ("０１", "Ｓｅａｓｏｎ"), the
+// ideographic space and lenticular brackets ("【Grp】") in their ASCII forms, as Japanese
+// and Chinese releases write them: for reading its numbers, never for an identity or a
+// title. A name with none of them is returned as it is.
+func foldWidth(s string) string {
+	wide := func(r rune) bool { return r >= 0xFF01 && r <= 0xFF5E || r == 0x3000 || r == '【' || r == '】' }
+	if !strings.ContainsFunc(s, wide) {
+		return s
+	}
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r >= 0xFF01 && r <= 0xFF5E:
+			return r - 0xFEE0
+		case r == 0x3000:
+			return ' '
+		case r == '【':
+			return '['
+		case r == '】':
+			return ']'
+		}
+		return r
+	}, s)
+}
+
+// cjkNumber is a number from one to twenty in Chinese numerals ("二", "十二", "二十"); 0
+// for anything else.
+func cjkNumber(s string) int {
+	digit := map[rune]int{'一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9}
+	r := []rune(s)
+	switch {
+	case len(r) == 1 && r[0] == '十':
+		return 10
+	case len(r) == 1:
+		return digit[r[0]]
+	case len(r) == 2 && r[0] == '十' && digit[r[1]] > 0:
+		return 10 + digit[r[1]]
+	case len(r) == 2 && r[0] == '二' && r[1] == '十':
+		return 20
+	}
+	return 0
 }
 
 // sxxexx is an SxxExx token found in a name: where it starts and ends (its guards left
@@ -528,6 +581,7 @@ func SeriesFolderIndex(parts []string) int {
 // ParseSeasonDir returns the season number for "Season 01", "S2", "Specials" (0), "OVA"
 // (0).
 func ParseSeasonDir(name string) (int, bool) {
+	name = foldWidth(name)
 	if reSpecials.MatchString(strings.TrimSpace(name)) {
 		return 0, true
 	}
@@ -543,6 +597,11 @@ func ParseSeasonDir(name string) (int, bool) {
 	if m := reSeasonCJK.FindStringSubmatch(name); m != nil {
 		n, _ := strconv.Atoi(firstNonEmpty(m[1], m[2], m[3], m[4]))
 		return n, true
+	}
+	if m := reSeasonCJKNumeral.FindStringSubmatch(name); m != nil {
+		if n := cjkNumber(m[1]); n > 0 {
+			return n, true
+		}
 	}
 	// A bare number ("01", "2"): a season folder in a show folder (never a year).
 	if n, err := strconv.Atoi(name); err == nil && n >= 0 && len(name) <= 3 {
@@ -574,6 +633,7 @@ var (
 // "Show Season 3 - 12") is not a season; nor is one at the library's root (a show, read by
 // ParseSeasonDir alone: "Seinfeld Season 2").
 func seasonDirIn(dir, show string) (int, bool) {
+	dir = foldWidth(dir)
 	if n, ok := ParseSeasonDir(dir); ok {
 		return n, true
 	}
@@ -835,6 +895,7 @@ func (w weakShape) beatsYear(yearInName bool) bool {
 }
 
 func weakEpisode(stem string) (n int, how weakShape, ok bool) {
+	stem = foldWidth(stem)
 	// Loose numbers are a guess: an NCED, OVA or recap carrying the same number became
 	// that episode (several of them one item, as "versions", beside the real one). A name
 	// that holds an SxxExx the main parser could not read (a season that is no year, in
