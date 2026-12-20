@@ -1,6 +1,7 @@
 package metadata
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -18,16 +19,21 @@ func FuzzDecodeNFO(f *testing.F) {
 	f.Add([]byte(`<tvshow><id>81189</id><episodeguide>{"tvdb": 81189, "tmdb": "1396"}</episodeguide><premiered>12/25/2019</premiered><rating max="5">4</rating></tvshow>`))
 	f.Add([]byte("https://www.themoviedb.org/movie/278\n<b>x</b><movie><episodeguide><url>http://thetvdb.com/api/k/series/81189/all/en.zip</url></episodeguide></movie>"))
 	f.Add([]byte(`<tvshow><imdb_id>tt0444444</imdb_id><tmdbid>4444</tmdbid></tvshow>`))
+	f.Add([]byte(`<movie><mpaa>Rated PG-13</mpaa></movie><movie><mpaa>US:PG-13 / GB:12A</mpaa></movie><movie><mpaa>DE-FSK-18</mpaa></movie>`))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		docs, err := decodeNFO(b)
 		if err != nil {
 			return
 		}
 		for _, d := range docs {
-			if m := d.meta(); m.Premiered != "" {
+			m := d.meta()
+			if m.Premiered != "" {
 				if _, err := time.Parse("2006-01-02", m.Premiered); err != nil {
 					t.Fatalf("a date %q", m.Premiered)
 				}
+			}
+			if !strings.Contains(d.MPAA, m.OfficialRating) {
+				t.Fatalf("an age rating %q not taken from %q", m.OfficialRating, d.MPAA)
 			}
 			if r, ok := d.rating(); ok && (r <= 0 || r > 10) {
 				t.Fatalf("a rating of %v", r)

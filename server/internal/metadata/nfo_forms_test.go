@@ -172,3 +172,42 @@ func TestNFOMultiEpisodeBlocksOutOfOrder(t *testing.T) {
 		t.Fatalf("blocks E02, E01: %q, episode %v to %v; want Part One / Part Two, 1 to 2", a.Title, a.IndexAired, a.IndexAiredEnd)
 	}
 }
+
+// Age ratings as tools write them (interop audit 2026-12-20, META-3): Kodi's own scrapers
+// put "Rated " before the rating, others a country or a list of countries' ratings. Each
+// was shown in the age badge as written ("Rated PG-13"); the badge shows the rating.
+func TestNFOAgeRatingsAsToolsWriteThem(t *testing.T) {
+	for in, want := range map[string]string{
+		"Rated PG-13":            "PG-13",
+		"Rated TV-14":            "TV-14",
+		"rated: R":               "R",
+		"Rated : NC-17":          "NC-17",
+		"US:PG-13":               "PG-13",
+		"US:PG-13 / GB:12A":      "PG-13",
+		"GB:12A / US:R":          "R",
+		"GB:12A / DE:12":         "12A",
+		"Germany: FSK-18":        "FSK-18",
+		"DE-FSK-18":              "FSK-18",
+		"  PG-13 ":               "PG-13",
+		"TV-14":                  "TV-14",
+		"TV-MA":                  "TV-MA",
+		"TV-Y7":                  "TV-Y7",
+		"TV-Y7-FV":               "TV-Y7-FV",
+		"NC-17":                  "NC-17",
+		"FSK 16":                 "FSK 16",
+		"MA 15+":                 "MA 15+",
+		"Rated":                  "Rated",
+		"Ratedly":                "Ratedly",
+		"":                       "",
+		" / ":                    "",
+		"United States: TV-PG/x": "TV-PG",
+	} {
+		docs, err := decodeNFO([]byte("<movie><mpaa>" + in + "</mpaa></movie>"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := docs[0].meta().OfficialRating; got != want {
+			t.Errorf("%q: the age rating is %q, want %q", in, got, want)
+		}
+	}
+}

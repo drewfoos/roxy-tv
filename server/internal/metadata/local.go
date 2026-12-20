@@ -492,7 +492,7 @@ func (d *nfoDoc) meta() store.ItemMetadata {
 		SortTitle:      &sortTitle,
 		Overview:       strings.TrimSpace(firstNonEmpty(d.Plot, d.Outline)),
 		Tagline:        strings.TrimSpace(d.Tagline),
-		OfficialRating: strings.TrimSpace(d.MPAA),
+		OfficialRating: ageRating(d.MPAA),
 		Premiered:      nfoDate(firstNonEmpty(d.Premiered, d.Aired)),
 		Status:         strings.TrimSpace(d.Status),
 	}
@@ -527,6 +527,50 @@ func (d *nfoDoc) meta() store.ItemMetadata {
 	}
 	return m
 }
+
+// ageRating is an .nfo's age rating as the badge shows it, as TMDB's are: "PG-13", "TV-14".
+// Tools write more around it: Kodi's own scrapers "Rated PG-13" (their default prefix),
+// others a country before it ("US:PG-13", "Germany: FSK-18", "DE-FSK-18") or a list of
+// countries' ratings ("US:PG-13 / GB:12A", the US one taken, else the first). Each was
+// shown in the badge as written. Anything else is kept as written ("FSK 16", "TV-MA").
+func ageRating(s string) string {
+	s = strings.TrimSpace(s)
+	if strings.Contains(s, "/") {
+		parts := strings.Split(s, "/")
+		pick := ""
+		for _, p := range parts {
+			if p = strings.TrimSpace(p); p == "" {
+				continue
+			}
+			if pick == "" {
+				pick = p
+			}
+			if country, _, ok := strings.Cut(p, ":"); ok && usCountry[strings.ToLower(strings.TrimSpace(country))] {
+				pick = p
+				break
+			}
+		}
+		s = pick
+	}
+	if len(s) > 5 && strings.EqualFold(s[:5], "rated") && (s[5] == ' ' || s[5] == ':') {
+		if rest := strings.TrimSpace(strings.TrimLeft(s[5:], " :")); rest != "" {
+			s = rest
+		}
+	}
+	// A country before a colon (no rating holds one), or two letters and a dash before
+	// a rating that is a word and a number ("DE-FSK-18"; never "TV-14", "PG-13", "TV-MA").
+	if _, rest, ok := strings.Cut(s, ":"); ok && strings.TrimSpace(rest) != "" {
+		s = strings.TrimSpace(rest)
+	} else if m := reCountryDash.FindStringSubmatch(s); m != nil {
+		s = m[1]
+	}
+	return s
+}
+
+var (
+	usCountry     = map[string]bool{"us": true, "usa": true, "united states": true, "united states of america": true}
+	reCountryDash = regexp.MustCompile(`^[A-Za-z]{2}-([A-Za-z]{2,}[- ]?\d.*)$`)
+)
 
 // rating is the .nfo's rating out of ten: <rating> (with a decimal comma too, "7,5"), or
 // else Kodi 17's <ratings>, the one marked default first, brought to ten from its max.
