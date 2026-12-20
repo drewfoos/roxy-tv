@@ -219,12 +219,46 @@ func (l *Library) resolveExtra(ctx context.Context, lib model.Library, path, kin
 	if owner == "" {
 		return nil, fmt.Errorf("extra %s: no single title in %s to belong to (%d found)", filepath.Base(path), dir, len(owners))
 	}
-	it := &model.Item{ID: uuid.NewString(), GUID: "extra:" + hashHex(path), LibraryID: lib.ID, Type: model.TypeExtra,
-		ParentID: &owner, Title: extraTitle(filepath.Base(path), kind), ExtraType: kind, DateCreated: arrived(path)}
+	guid := "extra:" + hashHex(path)
+	parent, err := l.extraSeason(ctx, owner, ownerDir, guid)
+	if err != nil {
+		return nil, err
+	}
+	it := &model.Item{ID: uuid.NewString(), GUID: guid, LibraryID: lib.ID, Type: model.TypeExtra,
+		ParentID: &parent, Title: extraTitle(filepath.Base(path), kind), ExtraType: kind, DateCreated: arrived(path)}
 	if err := l.store.UpsertItem(ctx, it); err != nil {
 		return nil, err
 	}
 	return it, nil
+}
+
+// extraSeason is what an extra (guid) of the title owner whose files sit in ownerDir
+// (relative to the library's folder) is under: the season, when ownerDir is a season's
+// folder of a show ("Show/Season 01/trailers/trailer1.mp4", "Show/Season 01/Behind The
+// Scenes/…"), as Jellyfin and Plex keep a season's extras; else the title. A season's
+// extras were the show's: one already in the library under the show stays there (the
+// show's list of extras holds its seasons' as well, so either way it is listed there).
+func (l *Library) extraSeason(ctx context.Context, owner, ownerDir, guid string) (string, error) {
+	if cur, err := l.store.GetItemByGUID(ctx, guid); err != nil || cur != nil && cur.ParentID != nil && *cur.ParentID == owner {
+		return owner, err
+	}
+	parts := strings.Split(ownerDir, "/")
+	if len(parts) < 2 {
+		return owner, nil
+	}
+	n, ok := seasonDirIn(parts[len(parts)-1], parts[len(parts)-2])
+	if !ok {
+		return owner, nil
+	}
+	show, err := l.store.GetItem(ctx, owner)
+	if err != nil || show == nil || show.Type != model.TypeSeries {
+		return owner, err
+	}
+	season, err := l.store.GetItemByGUID(ctx, fmt.Sprintf("%s:season:%d", show.GUID, n))
+	if err != nil || season == nil || season.ParentID == nil || *season.ParentID != owner {
+		return owner, err
+	}
+	return season.ID, nil
 }
 
 // extraUpToDate reports whether an extra is already in the library as an extra and its

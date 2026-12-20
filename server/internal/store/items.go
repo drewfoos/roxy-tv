@@ -537,8 +537,8 @@ func (s *Store) PruneOrphans(ctx context.Context) (int, error) {
 	return total, nil
 }
 
-// Extras lists the extras of a film or show (trailers, featurettes, ...), by kind then
-// title, with their files.
+// Extras lists the extras of a film, a show or a season (trailers, featurettes, ...), by
+// kind then title, with their files. A show's are its own and its seasons'.
 func (s *Store) Extras(ctx context.Context, ownerID string) ([]model.Item, error) {
 	var out []model.Item
 	if err := each(ctx, s.db, func(rows row) error {
@@ -548,8 +548,9 @@ func (s *Store) Extras(ctx context.Context, ownerID string) ([]model.Item, error
 		}
 		out = append(out, *it)
 		return nil
-	}, `SELECT `+itemCols+` FROM items WHERE parent_id = ? AND type = 'extra'
-		ORDER BY CASE extra_type WHEN 'trailer' THEN 0 ELSE 1 END, extra_type, title COLLATE NOCASE`, ownerID); err != nil {
+	}, `SELECT `+itemCols+` FROM items WHERE type = 'extra'
+		AND (parent_id = ? OR parent_id IN (SELECT id FROM items WHERE parent_id = ? AND type = 'season'))
+		ORDER BY CASE extra_type WHEN 'trailer' THEN 0 ELSE 1 END, extra_type, title COLLATE NOCASE`, ownerID, ownerID); err != nil {
 		return nil, err
 	}
 
