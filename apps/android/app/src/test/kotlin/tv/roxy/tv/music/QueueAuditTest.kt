@@ -155,6 +155,26 @@ class QueueAuditTest {
         assertEquals("t2", p.now.value.track?.id)
     }
 
+    // The owner, 2026-12-20: "Play next" on a song already in the queue put it in twice. It is moved now, and the player
+    // is told the same move: its songs are the queue's at once, with nothing left to mend, on the song that played.
+    @Test fun aSongTheQueueHoldsIsMovedInThePlayerToo() {
+        val p = player().apply { restore() }
+        p.attach()
+        idle()
+        exo.seekTo(1, 30_000)
+        idle()
+        p.playNext(listOf(songs[3]))
+        idle()
+        assertEquals(listOf("t1", "t2", "t4", "t3"), p.queue.value.entries.map { it.track.id })
+        assertEquals(listOf("t1", "t2", "t4", "t3"), inPlayer())
+        p.playLast(listOf(songs[0], songs[1]))
+        idle()
+        assertEquals(listOf("t2", "t4", "t3", "t1"), p.queue.value.entries.map { it.track.id })
+        assertEquals(listOf("t2", "t4", "t3", "t1"), inPlayer())
+        assertEquals("on the song that played, untouched", "t2", exo.currentMediaItem?.mediaId)
+        assertTrue("where it was in it", exo.currentPosition >= 30_000)
+    }
+
     @Test fun aPlayerHoldingASongTheQueueDoesNotHaveIsHandedTheQueue() {
         val p = player().apply { restore() }
         p.attach()

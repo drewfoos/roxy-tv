@@ -126,21 +126,56 @@ export function previousIndex(q: Queue, repeat: Repeat): number | null {
   return repeat === 'all' ? q.tracks.length - 1 : null
 }
 
-/** Songs put right after the one playing ("Play next"), or as the queue when there is none. */
+/** Songs put right after the one playing ("Play next"), or as the queue when there is none. See addSongs. */
 export function insertNext(q: Queue, songs: MusicTrack[]): Queue {
-  if (!songs.length) return q
-  const tracks = entered(songs)
-  if (q.index < 0) return { tracks, index: 0, unshuffled: null }
-  const next = [...q.tracks.slice(0, q.index + 1), ...tracks, ...q.tracks.slice(q.index + 1)]
-  return { tracks: next, index: q.index, unshuffled: q.unshuffled ? [...q.unshuffled, ...tracks] : null }
+  return addSongs(q, songs, true)
 }
 
-/** Songs put at the end ("Add to queue"). */
+/** Songs put at the end ("Add to queue"). See addSongs. */
 export function append(q: Queue, songs: MusicTrack[]): Queue {
-  if (!songs.length) return q
-  const tracks = entered(songs)
-  if (q.index < 0) return { tracks, index: 0, unshuffled: null }
-  return { tracks: [...q.tracks, ...tracks], index: q.index, unshuffled: q.unshuffled ? [...q.unshuffled, ...tracks] : null }
+  return addSongs(q, songs, false)
+}
+
+/**
+ * Songs put in the queue, each once: right after the one playing (`next`) or at the end.
+ * A song the queue holds already is MOVED there and not added again: its entry leaves its
+ * place (the first one still to come, or else the last one played) and stays the same
+ * entry. The song playing stays where it is. (The owner, 2026-12-20: "Play next" on a
+ * song already in the queue put it in twice.) In the order from before the shuffle the
+ * new ones go to the end (where else is not said) and the moved ones stay where they were.
+ */
+function addSongs(q: Queue, songs: MusicTrack[], next: boolean): Queue {
+  const once = songs.filter((t, i) => songs.findIndex((u) => u.id === t.id) === i)
+  if (!once.length) return q
+  if (q.index < 0) return { tracks: entered(once), index: 0, unshuffled: null }
+  const playing = q.tracks[q.index]
+  const moved = new Set<MusicTrack>()
+  const fresh: MusicTrack[] = []
+  const block: MusicTrack[] = []
+  for (const t of once) {
+    if (t.id === playing.id) continue
+    const at = heldAt(q, t.id)
+    if (at >= 0) {
+      moved.add(q.tracks[at])
+      block.push(q.tracks[at])
+    } else {
+      const [entry] = entered([t])
+      fresh.push(entry)
+      block.push(entry)
+    }
+  }
+  if (!block.length) return q
+  const rest = q.tracks.filter((e) => !moved.has(e))
+  const index = rest.indexOf(playing)
+  const at = next ? index + 1 : rest.length
+  return { tracks: [...rest.slice(0, at), ...block, ...rest.slice(at)], index, unshuffled: q.unshuffled ? [...q.unshuffled, ...fresh] : null }
+}
+
+/** Where the queue holds song `id` for addSongs: its first entry still to come, else its last one played; -1 for none. */
+function heldAt(q: Queue, id: string): number {
+  for (let i = q.index + 1; i < q.tracks.length; i++) if (q.tracks[i].id === id) return i
+  for (let i = q.index - 1; i >= 0; i--) if (q.tracks[i].id === id) return i
+  return -1
 }
 
 /**

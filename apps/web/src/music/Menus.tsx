@@ -306,7 +306,8 @@ export function SongsMenu({
       const t = await tracks()
       if (!t.length) return
       fn(t)
-      if (said) toast.show(said(t.length))
+      // Songs, each once: the queue takes a song once (a list can hold one twice).
+      if (said) toast.show(said(new Set(t.map((x) => x.id)).size))
     } catch {
       toast.show('That could not be read from the server')
     }

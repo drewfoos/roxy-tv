@@ -93,19 +93,66 @@ data class PlayQueue(val entries: List<QueueEntry> = emptyList(), val index: Int
         else -> if (repeat == Repeat.All) entries.lastIndex else null
     }
 
-    /** Songs put right after the one that plays ("Play next"), or as the queue when there is none. */
-    fun playNext(tracks: List<MusicTrack>): PlayQueue = insert(tracks, after = index)
+    /** Songs put right after the one that plays ("Play next"), or as the queue when there is none. See [added]. */
+    fun playNext(tracks: List<MusicTrack>): PlayQueue = added(tracks, next = true).queue
 
-    /** Songs put at the end ("Add to queue"). */
-    fun playLast(tracks: List<MusicTrack>): PlayQueue = insert(tracks, after = entries.lastIndex)
+    /** Songs put at the end ("Add to queue"). See [added]. */
+    fun playLast(tracks: List<MusicTrack>): PlayQueue = added(tracks, next = false).queue
 
-    private fun insert(tracks: List<MusicTrack>, after: Int): PlayQueue {
-        if (tracks.isEmpty()) return this
-        val added = tracks.mapIndexed { i, t -> QueueEntry(lastKey + 1 + i, t) }
-        if (index < 0) return PlayQueue(added, 0, null, lastKey + tracks.size)
-        // In the order from before the shuffle they go to the end: where else is not said.
-        return copy(entries = entries.take(after + 1) + added + entries.drop(after + 1), unshuffled = unshuffled?.plus(added), lastKey = lastKey + tracks.size)
+    /**
+     * Songs put in the queue, each once: right after the one that plays ([next]) or at the
+     * end. A song the queue holds already is MOVED there and not added again: its entry
+     * leaves its place (the first one still to come, or else the last one played) and keeps
+     * its key. The song that plays stays where it is. (The owner, 2026-12-20: "Play next" on
+     * a song already in the queue put it in twice.) In the order from before the shuffle the
+     * new ones go to the end (where else is not said) and the moved ones stay where they were.
+     * The web's `addSongs` (queue.ts).
+     */
+    fun added(tracks: List<MusicTrack>, next: Boolean): Added {
+        val once = tracks.distinctBy { it.id }
+        if (once.isEmpty()) return Added(this, -1, 0, emptyList())
+        if (index < 0) {
+            val made = once.mapIndexed { i, t -> QueueEntry(lastKey + 1 + i, t) }
+            return Added(PlayQueue(made, 0, null, lastKey + made.size), 0, made.size, emptyList())
+        }
+        val playing = entries[index]
+        val moved = mutableListOf<Int>()
+        val fresh = mutableListOf<QueueEntry>()
+        val block = mutableListOf<QueueEntry>()
+        var key = lastKey
+        for (t in once) {
+            if (t.id == playing.track.id) continue
+            val at = heldAt(t.id)
+            if (at >= 0) {
+                moved += at
+                block += entries[at]
+            } else {
+                val entry = QueueEntry(++key, t)
+                fresh += entry
+                block += entry
+            }
+        }
+        if (block.isEmpty()) return Added(this, -1, 0, emptyList())
+        val gone = moved.map { entries[it].key }.toSet()
+        val rest = entries.filter { it.key !in gone }
+        val now = rest.indexOfFirst { it.key == playing.key }
+        val at = if (next) now + 1 else rest.size
+        return Added(copy(entries = rest.take(at) + block + rest.drop(at), index = now, unshuffled = unshuffled?.plus(fresh), lastKey = key), at, block.size, moved.sorted())
     }
+
+    /** Where the queue holds the song [id] for [added]: its first entry still to come, else its last one played; -1 for none. */
+    private fun heldAt(id: String): Int {
+        for (i in index + 1 until entries.size) if (entries[i].track.id == id) return i
+        for (i in index - 1 downTo 0) if (entries[i].track.id == id) return i
+        return -1
+    }
+
+    /**
+     * What [added] did: the queue after it; the songs handed in stand together at [at]
+     * ([size] of them); [moved]: where the entries that were moved stood before (in this
+     * queue, ascending): the player takes those out and puts the block in.
+     */
+    class Added(val queue: PlayQueue, val at: Int, val size: Int, val moved: List<Int>)
 
     /**
      * The entry at [at] taken out. Taking out the one that plays moves on to the song that

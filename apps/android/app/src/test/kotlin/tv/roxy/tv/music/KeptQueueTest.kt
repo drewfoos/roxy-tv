@@ -45,7 +45,7 @@ class KeptQueueTest {
         val back = files().read("p-1")!!.queue
         assertEquals(shuffled.entries, back.entries)
         assertEquals("so turning shuffle off still gives the old order back", songs, back.shuffle(false).entries.map { it.track })
-        assertTrue("and a song added later gets a key nothing has", back.playLast(songs.take(1)).entries.map { it.key }.toSet().size == 4)
+        assertTrue("and a song added later gets a key nothing has", back.playLast(listOf(MusicTrack(id = "t9", title = "New"))).entries.map { it.key }.toSet().size == 4)
     }
 
     @Test fun aPlaceLeftFromTheQueueBeforeIsNoPlaceInThisQueue() {

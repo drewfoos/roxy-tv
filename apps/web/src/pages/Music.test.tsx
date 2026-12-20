@@ -561,8 +561,9 @@ describe('a playlist', () => {
     await click(button('More for Morning'))
     await click(item('Add to queue'))
     await settle()
-    expect(player.get().queue.tracks.map((t) => t.id)).toEqual(['x', 'a', 'b', 'a', 'c'])
-    expect(toast.text()).toBe('4 songs added to the queue')
+    // The playlist holds a twice: the queue takes each song once, and says so.
+    expect(player.get().queue.tracks.map((t) => t.id)).toEqual(['x', 'a', 'b', 'c'])
+    expect(toast.text()).toBe('3 songs added to the queue')
   })
 
   it('says so when it is not there (another profile\'s, or deleted)', async () => {

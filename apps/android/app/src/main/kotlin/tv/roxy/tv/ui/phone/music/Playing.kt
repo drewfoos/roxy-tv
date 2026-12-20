@@ -133,11 +133,17 @@ fun PlayButtons(tracks: List<MusicTrack>, from: PlayedFrom?, modifier: Modifier 
         // (On a narrow phone the two that are also in the page's menu give way: the row must not push its heart and its menu off the page.)
         val toast = LocalToast.current
         val extra = extraButtons(LocalConfiguration.current.screenWidthDp)
-        if (extra >= 1) PillButton("Play next", MusicIcons.Next, filled = false, tag = "page-next") { hands.playNext(tracks); toast.show(if (tracks.size == 1) "Playing next" else plural(tracks.size, "song") + " playing next") }
-        if (extra >= 2) PillButton("Add to queue", Icons.AutoMirrored.Outlined.QueueMusic, filled = false, tag = "page-queue") { hands.playLast(tracks); toast.show(if (tracks.size == 1) "Added to the queue" else plural(tracks.size, "song") + " added to the queue") }
+        if (extra >= 1) PillButton("Play next", MusicIcons.Next, filled = false, tag = "page-next") { hands.playNext(tracks); toast.show(songsSaid(tracks, "Playing next", " playing next")) }
+        if (extra >= 2) PillButton("Add to queue", Icons.AutoMirrored.Outlined.QueueMusic, filled = false, tag = "page-queue") { hands.playLast(tracks); toast.show(songsSaid(tracks, "Added to the queue", " added to the queue")) }
         // What the page is has things of its own beside the two: its heart (an album, an artist), its menu.
         more?.invoke()
     }
+}
+
+/** What a page's Play next / Add to queue says: its songs counted once each (the queue takes a song once). */
+private fun songsSaid(tracks: List<MusicTrack>, one: String, many: String): String {
+    val n = tracks.distinctBy { it.id }.size
+    return if (n == 1) one else plural(n, "song") + many
 }
 
 /**

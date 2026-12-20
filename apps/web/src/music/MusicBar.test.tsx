@@ -1288,7 +1288,8 @@ describe('a tile', () => {
     expect(item('Shuffle')).not.toBeNull()
     await click(item('Add to queue'))
     await settle()
-    expect(player.get().queue.tracks.map((t) => t.id)).toEqual(['m', 'n', 'm', 'n'])
+    // The album is the queue already: its songs are not put in twice (the one playing stays, the other is moved to the end).
+    expect(player.get().queue.tracks.map((t) => t.id)).toEqual(['m', 'n'])
     expect(toast.text()).toBe('2 songs added to the queue')
   })
 

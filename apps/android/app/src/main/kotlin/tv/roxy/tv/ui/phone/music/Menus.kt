@@ -401,7 +401,8 @@ class MusicMenus(
             }
             if (t.isEmpty()) return@launch
             what(t)
-            said?.let { toast.show(it(t.size)) }
+            // Songs, each once: the queue and the phone take a song once (a list can hold one twice).
+            said?.let { toast.show(it(t.distinctBy { s -> s.id }.size)) }
         }
     }
 

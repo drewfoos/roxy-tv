@@ -299,6 +299,16 @@ describe('the queue while it plays', () => {
     expect(playing()).toBe('a')
   })
 
+  it('moves a song it holds when it is asked to play it next, and keeps playing', () => {
+    player.playTracks(songs('a', 'b', 'c', 'd'), 0, { shuffle: false })
+    player.playNext(songs('d'))
+    player.addToQueue(songs('b'))
+    expect(player.get().queue.tracks.map((t) => t.id).join('')).toBe('adcb')
+    expect(playing()).toBe('a')
+    player.playNext(songs('a'))
+    expect(player.get().queue.tracks.map((t) => t.id).join('')).toBe('adcb')
+  })
+
   it('starts playing when the first song is added to nothing', () => {
     player.addToQueue(songs('a'))
     expect(playing()).toBe('a')

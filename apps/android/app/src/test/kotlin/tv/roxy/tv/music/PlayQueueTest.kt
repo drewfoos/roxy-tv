@@ -110,6 +110,49 @@ class PlayQueueTest {
         assertSame(q, q.playNext(emptyList()))
     }
 
+    // The owner, 2026-12-20: "Play next" on a song that was in the queue already put it in twice. A song the queue
+    // holds is moved, and keeps its key (its row is not made anew). The web's queue.test.ts, case for case.
+    @Test fun playNextAndAddToQueueMoveASongTheQueueHoldsInsteadOfAddingItTwice() {
+        val q = PlayQueue.start(songs("a", "b", "c", "d", "e"), 1)
+        val d = q.entries[3]
+        val next = q.playNext(songs("d"))
+        assertEquals("abdce", ids(next))
+        assertEquals(d, next.entries[2])
+        assertEquals(1, next.index)
+        assertEquals("abdec", ids(q.playLast(songs("c"))))
+        // A song played already: it leaves its place behind, and the one that plays is still the one that plays.
+        val played = q.playNext(songs("a"))
+        assertEquals("bacde" to "b", ids(played) to playing(played))
+        // The song that plays stays where it is: nothing to do.
+        assertSame(q, q.playNext(songs("b")))
+        assertSame(q, q.playLast(songs("b")))
+        // Some held, some new, the one that plays among them: in the order handed, each once.
+        assertEquals("abexcd", ids(q.playNext(songs("e", "x", "b", "x"))))
+        assertEquals("bcdexa", ids(q.playLast(songs("x", "x", "a"))))
+        // In a queue that holds a song twice (a playlist can) the one still to come moves.
+        val twice = PlayQueue.start(songs("a", "b", "c", "a"), 1)
+        assertEquals("abac", ids(twice.playNext(songs("a"))))
+        assertEquals(twice.entries[3], twice.playNext(songs("a")).entries[2])
+        // Into an empty queue each once too.
+        assertEquals("xy", ids(PlayQueue().playNext(songs("x", "y", "x"))))
+        // What the player is told: the moved entries' old places, then the block's place and size.
+        val told = q.added(songs("e", "x", "a"), next = true)
+        assertEquals(listOf(0, 4), told.moved)
+        assertEquals(1 to 3, told.at to told.size)
+        assertEquals("bexacd", ids(told.queue))
+    }
+
+    @Test fun aSongMovedWhileShuffledKeepsItsPlaceInTheOrderFromBefore() {
+        var q = PlayQueue.start(songs("a", "b", "c", "d"), 0).shuffle(true, random)
+        val before = q.unshuffled!!.map { it.track.id }
+        q = q.playNext(listOf(q.entries[3].track))
+        assertEquals(before, q.unshuffled!!.map { it.track.id })
+        assertEquals(4, q.entries.size)
+        q = q.playNext(songs("x"))
+        assertEquals(before + "x", q.unshuffled!!.map { it.track.id })
+        assertEquals("abcdx", ids(q.shuffle(false)))
+    }
+
     @Test fun removesASongWithoutLosingItsPlace() {
         val q = PlayQueue.start(songs("a", "b", "c", "d"), 2)
         val before = q.removeAt(0)
@@ -144,7 +187,7 @@ class PlayQueueTest {
     @Test fun everyEntryHasAKeyOfItsOwnThatStaysWithIt() {
         val q = PlayQueue.start(songs("a", "a", "b"), 0)
         assertEquals("the same song twice is two entries", 3, q.entries.map { it.key }.toSet().size)
-        val more = q.playNext(songs("a")).playLast(songs("a"))
+        val more = q.playNext(songs("x")).playLast(songs("y"))
         assertEquals(5, more.entries.map { it.key }.toSet().size)
         val first = more.entries[0].key
         assertEquals("moved, it is still itself", first, more.move(0, 3).entries[3].key)

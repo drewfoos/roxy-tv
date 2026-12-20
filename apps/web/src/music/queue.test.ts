@@ -85,6 +85,45 @@ describe('the queue', () => {
     expect(insertNext(q, [])).toBe(q)
   })
 
+  // The owner, 2026-12-20: "Play next" on a song that was in the queue already put it in
+  // twice. A song the queue holds is moved, and stays the same entry (its row is not made anew).
+  it('"play next" and "add to queue" move a song the queue holds instead of adding it twice', () => {
+    const q = startQueue(songs('a', 'b', 'c', 'd', 'e'), 1, false)
+    const d = q.tracks[3]
+    const next = insertNext(q, songs('d'))
+    expect(ids(next)).toBe('abdce')
+    expect(next.tracks[2]).toBe(d)
+    expect(next.index).toBe(1)
+    expect(ids(append(q, songs('c')))).toBe('abdec')
+    // A song played already: it leaves its place behind, and the one playing is still the one playing.
+    const played = insertNext(q, songs('a'))
+    expect(ids(played)).toBe('bacde')
+    expect(played.tracks[played.index].id).toBe('b')
+    // The song playing stays where it is: nothing to do.
+    expect(insertNext(q, songs('b'))).toBe(q)
+    expect(append(q, songs('b'))).toBe(q)
+    // Some held, some new, the one playing among them: in the order handed, each once.
+    expect(ids(insertNext(q, songs('e', 'x', 'b', 'x')))).toBe('abexcd')
+    expect(ids(append(q, songs('x', 'x', 'a')))).toBe('bcdexa')
+    // In a queue that holds a song twice (a playlist can) the one still to come moves.
+    const twice = startQueue(songs('a', 'b', 'c', 'a'), 1, false)
+    expect(ids(insertNext(twice, songs('a')))).toBe('abac')
+    expect(insertNext(twice, songs('a')).tracks[2]).toBe(twice.tracks[3])
+    // Into an empty queue each once too.
+    expect(ids(insertNext(emptyQueue, songs('x', 'y', 'x')))).toBe('xy')
+  })
+
+  it('a song moved while shuffled keeps its place in the order from before', () => {
+    let q = setShuffle(startQueue(songs('a', 'b', 'c', 'd'), 0, false), true, () => 0)
+    const before = q.unshuffled!.map((t) => t.id).join('')
+    q = insertNext(q, [q.tracks[3]])
+    expect(q.unshuffled!.map((t) => t.id).join('')).toBe(before)
+    expect(q.tracks.length).toBe(4)
+    q = insertNext(q, songs('x'))
+    expect(q.unshuffled!.map((t) => t.id).join('')).toBe(before + 'x')
+    expect(ids(setShuffle(q, false))).toBe('abcdx')
+  })
+
   it('removes a song without losing its place', () => {
     const q = startQueue(songs('a', 'b', 'c', 'd'), 2, false)
     const before = removeAt(q, 0)
@@ -122,8 +161,8 @@ describe('the queue', () => {
     q = removeAt(q, 1).queue
     expect(names()).toEqual([c, b, a2])
     q = insertNext(q, [song('x')])
-    q = append(q, [song('y'), song('y')])
-    expect(names().filter((n) => !n.startsWith('x') && !n.startsWith('y'))).toEqual([c, b, a2])
+    q = append(q, [song('y'), song('z')])
+    expect(names().filter((n) => !n.startsWith('x') && !n.startsWith('y') && !n.startsWith('z'))).toEqual([c, b, a2])
     expect(new Set(names()).size).toBe(6)
     // Shuffled and put back: the same entries.
     const shuffledAndBack = setShuffle(setShuffle(q, true, () => 0.3), false)

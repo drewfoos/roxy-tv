@@ -440,20 +440,26 @@ class MusicPlayer(
     }
 
     /** [tracks] play right after the song that plays, or are the queue when there is none. */
-    fun playNext(tracks: List<MusicTrack>) = add(tracks) { it.playNext(tracks) }
+    fun playNext(tracks: List<MusicTrack>) = add(tracks, next = true)
 
     /** [tracks] play after everything else. */
-    fun playLast(tracks: List<MusicTrack>) = add(tracks) { it.playLast(tracks) }
+    fun playLast(tracks: List<MusicTrack>) = add(tracks, next = false)
 
-    private fun add(tracks: List<MusicTrack>, how: (PlayQueue) -> PlayQueue) {
+    /** A song the queue holds is moved, not added twice ([PlayQueue.added]): the player is told the same. */
+    private fun add(tracks: List<MusicTrack>, next: Boolean) {
         if (tracks.isEmpty()) return
         val was = _queue.value
-        if (was.index < 0) return play(tracks, 0)
-        val q = how(was)
-        val at = q.entries.indexOfFirst { e -> was.entries.none { it.key == e.key } }
-        _queue.value = q
+        if (was.index < 0) return play(tracks.distinctBy { it.id }, 0)
+        val a = was.added(tracks, next)
+        if (a.queue === was) return
+        _queue.value = a.queue
         keep()
-        edit { c -> c.addMediaItems(at, items(q.entries.subList(at, at + tracks.size))) }
+        edit { c ->
+            // The moved ones out of their places, the last first so the others keep theirs (the one that plays is never
+            // among them), then the songs handed in put in together where the queue has them.
+            for (i in a.moved.asReversed()) if (i < c.mediaItemCount) c.removeMediaItem(i)
+            c.addMediaItems(a.at, items(a.queue.entries.subList(a.at, a.at + a.size)))
+        }
         say()
     }
 
