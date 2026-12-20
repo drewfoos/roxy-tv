@@ -14,7 +14,7 @@ source for tests is `server/internal/musicsource/sourcetest`.
 ## The rules both ways
 
 - **HTTP, JSON both ways, UTF-8.** Every call carries the key in the header `X-Api-Key`.
-- **Roxy follows no redirect**, gives a call 15 s (a picture 20 s), and reads at most 2 MB
+- **Roxy follows no redirect**, gives a call 15 s (a resolve 30 s, a picture 20 s), and reads at most 2 MB
   of an answer (a picture: 8 MB), 200 items of a list and 300 bytes of a string. Control
   characters are taken out of every string. What a source says is text from outside: it
   is shown as text, and none of it is ever used as a path or an address.

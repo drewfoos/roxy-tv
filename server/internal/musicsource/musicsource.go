@@ -44,11 +44,21 @@ const (
 	MaxRef = 200
 	// MaxResolve is how many songs one resolve call names.
 	MaxResolve = 25
-	// CallTime bounds one call, PictureTime one picture.
-	CallTime    = 15 * time.Second
-	PictureTime = 20 * time.Second
 	// PictureWidth is the width a picture is asked for at (the smaller copies are Roxy's own).
 	PictureWidth = 640
+)
+
+// How long a call may take once it has gone out. (Variables for the tests.)
+var (
+	// CallTime bounds one call.
+	CallTime = 15 * time.Second
+	// ResolveTime bounds a resolve: up to MaxResolve songs, each of which a source may
+	// have to look up at its own pace. Nobody waits for one (it is asked while rows are
+	// made), and cut off at CallTime a source that needed a little longer to say "later"
+	// was taken for one that is away.
+	ResolveTime = 30 * time.Second
+	// PictureTime bounds one picture.
+	PictureTime = 20 * time.Second
 )
 
 // Config is what the owner saves for a source: its address and its key.
@@ -217,8 +227,12 @@ func (c *Client) Resolve(ctx context.Context, songs []Seed) ([]*Song, error) {
 	var out struct {
 		Songs []*Song `json:"songs"`
 	}
-	if err := c.call(ctx, http.MethodPost, "/v1/resolve", nil, map[string]any{"songs": cleanSeeds(songs)}, &out); err != nil {
+	data, err := c.send(ctx, http.MethodPost, "/v1/resolve", nil, map[string]any{"songs": cleanSeeds(songs)}, MaxAnswer, ResolveTime)
+	if err != nil {
 		return nil, err
+	}
+	if err := json.Unmarshal(data, &out); err != nil {
+		return nil, notTheProtocol()
 	}
 	res := make([]*Song, len(songs))
 	for i := range res {
@@ -346,9 +360,14 @@ func (c *Client) call(ctx context.Context, method, path string, q url.Values, bo
 		return err
 	}
 	if err := json.Unmarshal(data, out); err != nil {
-		return &Failed{Status: http.StatusBadGateway, Message: "its answer was not what the protocol says"}
+		return notTheProtocol()
 	}
 	return nil
+}
+
+// notTheProtocol: the answer came, and is not what the protocol says such an answer is.
+func notTheProtocol() error {
+	return &Failed{Status: http.StatusBadGateway, Message: "its answer was not what the protocol says"}
 }
 
 // send is one request to the source: its answer's bytes (at most max of them), or what

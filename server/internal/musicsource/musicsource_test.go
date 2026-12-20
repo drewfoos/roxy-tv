@@ -390,3 +390,30 @@ func TestBackgroundWaitsForAPagesCall(t *testing.T) {
 		t.Error("a background call went out while a page's call was under way")
 	}
 }
+
+// A call is given its time and no more; a resolve is given longer than another call (it
+// names up to twenty-five songs a source may have to look up one by one), so that a
+// source that needs most of it to say "later" is heard, and not taken for away.
+func TestACallIsGivenItsTime(t *testing.T) {
+	call, resolve := musicsource.CallTime, musicsource.ResolveTime
+	musicsource.CallTime, musicsource.ResolveTime = 60*time.Millisecond, 2*time.Second
+	t.Cleanup(func() { musicsource.CallTime, musicsource.ResolveTime = call, resolve })
+	src := sourcetest.New(t)
+	c := musicsource.New(src.Config())
+	song := sourcetest.Song("One", "Artist", 100)
+	src.Resolved["One"] = &song
+	src.Slow["/v1/similar"], src.Slow["/v1/resolve"] = 300*time.Millisecond, 300*time.Millisecond
+	began := time.Now()
+	if _, err := c.Similar(context.Background(), []musicsource.Seed{{Title: "One"}}, 10); err == nil || time.Since(began) > 250*time.Millisecond {
+		t.Errorf("a call that takes longer than a call may: %v after %s", err, time.Since(began))
+	}
+	got, err := c.Resolve(context.Background(), []musicsource.Seed{{Title: "One", Artists: []string{"Artist"}}})
+	if err != nil || len(got) != 1 || got[0] == nil || got[0].Ref != "s-one" {
+		t.Fatalf("a resolve that takes longer than another call may: %+v, %v", got, err)
+	}
+	// And it has its own limit.
+	musicsource.ResolveTime = 60 * time.Millisecond
+	if _, err := c.Resolve(context.Background(), []musicsource.Seed{{Title: "One"}}); err == nil {
+		t.Error("a resolve that takes longer than a resolve may was waited for")
+	}
+}
