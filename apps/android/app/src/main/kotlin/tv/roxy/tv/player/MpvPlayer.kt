@@ -40,7 +40,7 @@ class MpvPlayer(
     companion object {
         /** Forget the codecs passthrough failed on, for every sound output (the setting was touched). */
         fun resetPassthroughMemory(context: Context) =
-            PassthroughMemory.forgetAll(context.getSharedPreferences("audio", Context.MODE_PRIVATE))
+            PassthroughMemory.forgetAll(context.applicationContext.getSharedPreferences("audio", Context.MODE_PRIVATE))
 
         /** The mpv `hwdec` value for a setting: "auto" = zero-copy MediaCodec, copy mode as the fallback. */
         fun mpvHwdec(setting: String): String = when (setting) {
@@ -87,6 +87,10 @@ class MpvPlayer(
 
         /** What is asked of mpv once more when a file has loaded (see [readLoaded]). */
         private val AT_LOAD = listOf(MpvMirror.TRACKS, "time-pos", "duration", "container-fps")
+
+        /** fonts.conf as this run of the app last wrote (or found) it: written again only when it changes. */
+        private val FONTS_CONF_LOCK = Any()
+        @Volatile private var fontsConfWritten: String? = null
 
         /** [line] with token values replaced by "***", for logcat, Timber and the subtitle/font diagnostics. */
         fun redactSecrets(line: String): String =
@@ -195,23 +199,16 @@ class MpvPlayer(
     /** Runs [block] on the main thread unless the player is gone by then. */
     private fun post(block: () -> Unit) { main.post { if (!destroyed) block() } }
 
-    private val configDir = File(context.filesDir, "mpv").apply { mkdirs() }
-    private val cacheDir = File(context.cacheDir, "mpv").apply { mkdirs() }
+    // mpv's folders: made by the calls' thread in [start], which is the first to need them
+    // (their making read and wrote the disk on the main thread at every player's open: L10).
+    private val configDir by lazy { File(context.filesDir, "mpv").apply { mkdirs() } }
+    private val cacheDir by lazy { File(context.cacheDir, "mpv").apply { mkdirs() } }
 
-    // fontconfig inside libass only reads the file named by FONTCONFIG_FILE (there is no
-    // /etc/fonts on Android), so write ours and export the variable before libmpv loads.
-    // Without it libass logs "No usable fontconfig configuration file found" and the
-    // aliases below are silently ignored.
     /** What mpv last said of itself (see [MpvMirror]): what every getter here reads. mpv starts with no file. */
     private val said = MpvMirror(OBSERVED.toMap()).apply { said("idle-active", true) }
 
     /** The way into mpv (see [MpvCalls]): what it is told is told on a thread of its own, in order, and nobody waits. */
-    private val mpv: MpvCalls = run {
-        val conf = writeFontsConf(configDir, cacheDir)
-        android.system.Os.setenv("FONTCONFIG_FILE", conf.path, true)
-        android.system.Os.setenv("FONTCONFIG_PATH", conf.parent, true)
-        MpvCalls(MPVLib.create(context.applicationContext) ?: error("MPVLib.create returned null"), said)
-    }
+    private val mpv: MpvCalls = MpvCalls(MPVLib.create(context.applicationContext) ?: error("MPVLib.create returned null"), said)
     private var surfaceReady = false
     private var surface: Surface? = null
     private var pendingUrl: String? = null
@@ -510,6 +507,10 @@ class MpvPlayer(
             val rc = mpv.setOptionString(name, value)
             if (rc < 0) Timber.w("mpv option %s=%s rejected (%d)", name, value, rc)
         }
+        // fontconfig inside libass only reads the file named by FONTCONFIG_FILE (there is no
+        // /etc/fonts on Android): ours is written, and the variable set, before mpv starts
+        // (libass reads it when the first subtitles are set up, after this).
+        runCatching { useFontsConf(configDir, cacheDir) }.onFailure { Timber.w(it, "fonts.conf") }
 
         opt("config", "yes")
         opt("config-dir", configDir.path)
@@ -1923,70 +1924,24 @@ class MpvPlayer(
         }
     }
 
-    /** How libass finds the bundled fonts and the system's: through fontconfig, by name, on demand. */
-    private fun writeFontsConf(configDir: File, cacheDir: File): File {
+    /**
+     * How libass finds the bundled fonts and the system's: through fontconfig, by name, on
+     * demand ([fontsConf]). Written when it is not what it should be (once in an app's run:
+     * it was written at every player's open, on the main thread), and named to fontconfig.
+     */
+    private fun useFontsConf(configDir: File, cacheDir: File) {
         val conf = File(configDir, "fonts.conf")
-        val fcCache = File(cacheDir, "fontconfig").apply { mkdirs() }
-        // Aliases map the proprietary families subtitles ask for (Arial, Calibri, ...) onto
-        // the metric-compatible or closest bundled font, so libass does not fall through to
-        // whatever the OS has. Only used when the MKV does not attach the real font.
-        fun alias(from: String, vararg to: String) =
-            "<alias binding=\"same\"><family>$from</family><prefer>" + to.joinToString("") { "<family>$it</family>" } + "</prefer></alias>"
-        val aliases = listOf(
-            alias("Arial", "Liberation Sans", "Open Sans"),
-            alias("Arial Narrow", "Liberation Sans Narrow", "Liberation Sans"),
-            alias("Helvetica", "Liberation Sans", "Open Sans"),
-            alias("Helvetica Neue", "Open Sans", "Liberation Sans"),
-            alias("Calibri", "Carlito", "Open Sans"),
-            alias("Segoe UI", "Open Sans", "Noto Sans"),
-            alias("Verdana", "DejaVu Sans", "Noto Sans"),
-            alias("Tahoma", "DejaVu Sans", "Noto Sans"),
-            alias("Trebuchet MS", "Fira Sans", "Open Sans"),
-            alias("Myriad Pro", "Source Sans 3", "Open Sans"),
-            alias("Cronos Pro", "Cabin", "Source Sans 3"),
-            alias("Gill Sans", "Cabin", "Lato"),
-            alias("Futura", "Montserrat"),
-            alias("Century Gothic", "Montserrat"),
-            alias("Roboto", "Roboto", "Open Sans"),
-            alias("Times New Roman", "Liberation Serif", "Noto Serif"),
-            alias("MS Gothic", "Noto Sans CJK JP"),
-            alias("MS PGothic", "Noto Sans CJK JP"),
-            alias("Meiryo", "Noto Sans CJK JP"),
-            alias("Yu Gothic", "Noto Sans CJK JP"),
-            // Default family = the glyph-fallback chain libass walks for missing glyphs.
-            // Order: text fonts, then CJK, then the Noto symbol/emoji set (cleaner outlines,
-            // newer emoji), then Symbola as the widest last-resort net, then math/music.
-            alias("sans-serif", "Open Sans", "Noto Sans", "DejaVu Sans", "Noto Sans CJK JP", "Noto Sans Symbols", "Noto Sans Symbols 2", "Noto Emoji", "Symbola", "Noto Sans Math", "Noto Music"),
-        )
-        // Colour bitmap emoji fonts (CBDT/sbix) cannot be rasterised by libass; if
-        // fontconfig offers one for a missing glyph the glyph is lost. Hide them so
-        // fallback reaches the bundled monochrome Noto Emoji / Symbols fonts instead.
-        val reject = listOf(
-            "/system/fonts/NotoColorEmoji*.ttf",
-            "/system/fonts/*ColorEmoji*.ttf",
-            "/system/fonts/*Emoji*.ttf",
-            // The OS CJK collection sorts its SC/TC faces ahead of our JP one for kana and
-            // CJK punctuation; anime subs want Japanese glyph forms, so use the bundled JP.
-            "/system/fonts/NotoSansCJK*.ttc",
-            "/system/fonts/NotoSerifCJK*.ttc",
-        )
-        // Assembled line by line: the XML declaration must be the first byte of the file,
-        // and a trimIndent'ed template with multi-line insertions does not guarantee that.
-        val xml = buildString {
-            appendLine("<?xml version=\"1.0\"?>")
-            appendLine("<!DOCTYPE fontconfig SYSTEM \"fonts.dtd\">")
-            appendLine("<fontconfig>")
-            appendLine("  <dir>${fontsDir.path}</dir>")
-            appendLine("  <dir>/system/fonts</dir>")
-            appendLine("  <cachedir>${fcCache.path}</cachedir>")
-            appendLine("  <selectfont><rejectfont>")
-            reject.forEach { appendLine("    <glob>$it</glob>") }
-            appendLine("  </rejectfont></selectfont>")
-            aliases.forEach { appendLine("  $it") }
-            appendLine("</fontconfig>")
+        val fcCache = File(cacheDir, "fontconfig")
+        val xml = fontsConf(fontsDir.path, fcCache.path)
+        synchronized(FONTS_CONF_LOCK) {
+            if (fontsConfWritten != xml) {
+                fcCache.mkdirs()
+                if (!conf.isFile || conf.readText() != xml) conf.writeText(xml)
+                fontsConfWritten = xml
+            }
         }
-        conf.writeText(xml)
-        return conf
+        android.system.Os.setenv("FONTCONFIG_FILE", conf.path, true)
+        android.system.Os.setenv("FONTCONFIG_PATH", conf.parent, true)
     }
 
     // Last in the class, on purpose: mpv calls back on its own thread, and MPVLib adds the

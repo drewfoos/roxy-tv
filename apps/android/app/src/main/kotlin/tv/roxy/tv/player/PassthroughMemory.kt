@@ -66,7 +66,7 @@ internal class PassthroughMemory(
         private val thisRun: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
 
         fun of(context: Context, output: String) =
-            PassthroughMemory(context.getSharedPreferences("audio", Context.MODE_PRIVATE), output)
+            PassthroughMemory(context.applicationContext.getSharedPreferences("audio", Context.MODE_PRIVATE), output)
 
         /** Of [codecs], those decoded on [output] because passthrough failed there (this run, or for good): what the setting says. */
         fun failedOn(context: Context, output: String, codecs: List<String>): Set<String> =

@@ -86,6 +86,8 @@ internal class OffsetStore(private val prefs: SharedPreferences, private val now
     }
 
     companion object {
-        fun of(context: Context) = OffsetStore(context.getSharedPreferences("player-offsets", Context.MODE_PRIVATE))
+        // The application's context: its preferences folder is known from the app's start (where
+        // these are read ahead, RoxyApp.PREFS_READ_AHEAD); an activity's looks for it again (L10).
+        fun of(context: Context) = OffsetStore(context.applicationContext.getSharedPreferences("player-offsets", Context.MODE_PRIVATE))
     }
 }
