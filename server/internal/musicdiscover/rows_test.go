@@ -583,3 +583,49 @@ func TestASourceThatSaysLaterForAMomentIsAskedAgain(t *testing.T) {
 		t.Errorf("while it holds back: history %q, problem %q", titles(row(page, "history").Items), page.Source.Problem)
 	}
 }
+
+// The songs a day's "Because you listened to" rows are made from are that day's: the
+// same ones at any hour of it, whoever makes the rows (a server started in the evening
+// shows the rows of the morning), and others on other days.
+func TestTheSeedsAreTheDays(t *testing.T) {
+	w := newWorld(t)
+	for i := 0; i < 10; i++ {
+		title := fmt.Sprintf("Played %d", i)
+		w.played(w.song(title, "Artist"), 3, time.Hour)
+		w.src.Similar[title] = []musicsource.Song{sourcetest.Song("Like "+title, "Someone", 100)}
+	}
+	because := func(d *musicdiscover.Service) string {
+		t.Helper()
+		if _, err := d.Rows(w.ctx, w.scope); err != nil {
+			t.Fatal(err)
+		}
+		d.Wait()
+		page, err := d.Rows(w.ctx, w.scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var titles []string
+		for _, r := range page.Rows {
+			if strings.HasPrefix(r.Key, "because:") {
+				titles = append(titles, r.Title)
+			}
+		}
+		if len(titles) != 3 {
+			t.Fatalf("rows from the songs played: %v", titles)
+		}
+		return strings.Join(titles, " | ")
+	}
+	noon := because(w.d) // (the world's clock stands at noon)
+	w.later(11*time.Hour + 59*time.Minute)
+	if night := because(w.service(w.src.Config())); night != noon {
+		t.Errorf("the same day, a minute to midnight: %s; at noon: %s", night, noon)
+	}
+	days := map[string]bool{noon: true}
+	for i := 0; i < 6; i++ {
+		w.later(24 * time.Hour)
+		days[because(w.service(w.src.Config()))] = true
+	}
+	if len(days) < 3 {
+		t.Errorf("seven days had the same songs to go by but for %d", len(days))
+	}
+}

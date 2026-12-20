@@ -14,10 +14,11 @@ source for tests is `server/internal/musicsource/sourcetest`.
 ## The rules both ways
 
 - **HTTP, JSON both ways, UTF-8.** Every call carries the key in the header `X-Api-Key`.
-- **Roxy follows no redirect**, gives a call 15 s (a resolve 30 s, a picture 20 s), and reads at most 2 MB
-  of an answer (a picture: 8 MB), 200 items of a list and 300 bytes of a string. Control
-  characters are taken out of every string. What a source says is text from outside: it
-  is shown as text, and none of it is ever used as a path or an address.
+- **Roxy follows no redirect**, gives a call 15 s (a resolve 30 s, a picture 20 s), and
+  reads at most 2 MB of an answer (a picture: 8 MB), 200 items of a list and 300 bytes
+  of a string. Control characters are taken out of every string. What a source says is
+  text from outside: it is shown as text, and none of it is ever used as a path or an
+  address.
 - **A ref, a fetch id, a picture key** is a name of the source's own: 1 to 200 characters
   of `A-Z a-z 0-9` and `- _ . ~ : = @ + ,`, not beginning with a dot. They go into paths.
   Roxy never looks inside one, and hands back only names the source gave it. An item
@@ -96,8 +97,8 @@ Optional fields are marked `?`. Roxy's reader is lenient where two spellings are
   calls. A song longer than `limits.seconds` is not suggested.
 - **A get** is one `POST /v1/fetches`. While one is waiting or being fetched Roxy asks
   `GET /v1/fetches?ids=` every 5 s; once a minute while every one of them is `later`;
-  and not at all otherwise. A source that does not answer keeps a get waiting for half
-  an hour before it fails.
+  and not at all otherwise. A source that does not answer keeps a get it has not taken
+  waiting for half an hour before it fails, and one it has taken for six hours.
 - **Limits** are Roxy's own (three gets under way a profile, fifty a day:
   [SECURITY.md](../SECURITY.md)); a source may have its own and say `later`.
 - **Changing the source's address** forgets every ref Roxy kept and ends the gets that
