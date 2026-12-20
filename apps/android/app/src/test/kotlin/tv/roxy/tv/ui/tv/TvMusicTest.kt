@@ -345,6 +345,32 @@ class TvMusicTest {
         compose.onNodeWithText("Album 1").assertExists()
     }
 
+    // tv-jank.md: changing the shelf composed the whole new grid in one frame (50-111 ms on the TV, 4-8 ms a tile).
+    @Test fun anotherShelfComesInAFewTilesAFrame() {
+        val songs = (1..60).map { songTile(song("s$it")) }
+        val albums = (1..60).map { albumTile(MusicAlbum(id = "al$it", title = "Album $it")) }
+        val selected = mutableStateOf("songs")
+        compose.mainClock.autoAdvance = false
+        compose.setContent { TvMusicLibraryBody(shelves(emptyList()), selected.value, Shown.Ready(if (selected.value == "songs") songs else albums), NowPlaying(), hands(), onShelf = {}, onRetry = {}) }
+        compose.mainClock.advanceTimeBy(1_000)
+        val full = compose.onAllNodes(hasTestTag("music-tile")).fetchSemanticsNodes().size
+        assertTrue("the screen holds rows of tiles ($full)", full >= 8)
+        selected.value = "albums"
+        Snapshot.sendApplyNotifications()
+        // The frame the shelf changes in, and the one after (the grid follows its tiles a frame behind).
+        compose.mainClock.advanceTimeBy(16)
+        compose.mainClock.advanceTimeBy(16)
+        val first = compose.onAllNodes(hasTestTag("music-tile")).fetchSemanticsNodes().size
+        assertTrue("a new shelf's first frame composes $first tiles, at most $TILES_A_FRAME", first <= TILES_A_FRAME)
+        compose.onAllNodes(hasText("Song s1")).assertCountEquals(0)
+        compose.mainClock.advanceTimeBy(1_000)
+        assertEquals("then the screen is full again", full, compose.onAllNodes(hasTestTag("music-tile")).fetchSemanticsNodes().size)
+        compose.onNodeWithText("Album 1").assertExists()
+        // A grid that only changes (a tile goes) is drawn whole at once.
+        assertEquals(false, anotherGrid(albums, albums.drop(1), 4))
+        assertEquals(true, anotherGrid(songs, albums, 4))
+    }
+
     @Test fun aPageOfSongsPlaysShufflesAndHoldsWhatPlaysFromIt() {
         val saved = ArrayList<String>()
         val hearts = Hearts(scope) { kind, id, on -> saved += "$kind $id $on" }

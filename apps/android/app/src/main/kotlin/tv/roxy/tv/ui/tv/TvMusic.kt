@@ -53,12 +53,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -355,6 +357,15 @@ internal object ShelfCache {
 }
 
 private const val TILE_COLUMNS = 4
+
+/** How many tiles of a new grid are composed a frame (each costs the TV 4-8 ms: two keep a frame near its 16 ms). */
+const val TILES_A_FRAME = 2
+
+/** Whether [now] is another grid than [was] (another shelf, other results), not the same one changed: none of its first rows were there. */
+fun anotherGrid(was: List<MusicTile>, now: List<MusicTile>, columns: Int): Boolean {
+    val before = was.mapTo(HashSet()) { it.key }
+    return now.take(columns * 2).none { it.key in before }
+}
 private val TileSize = 132.dp
 private val ShelfStart = TvDims.RailWidth + 15.dp
 private val ShelfWidth = 230.dp
@@ -644,6 +655,11 @@ private fun TvTileGrid(
     // the Search: the page then showed the search in the shelf's place.
     var shown by remember { mutableStateOf(tiles) }
     val focused = remember { arrayOfNulls<String>(1) }
+    // Another grid of tiles (another shelf, another search) comes in a few tiles a frame: composed in the one frame
+    // the shelf changed in, it took that frame 50-111 ms on the TV (4-8 ms a tile), and the page was 14% janky while
+    // the remote walked the shelves (six-area audit, tv-jank.md). A grid that only changes (a suggestion that goes, a
+    // get's state) is drawn whole at once.
+    var filled by remember { mutableIntStateOf(TILES_A_FRAME) }
     LaunchedEffect(tiles) {
         if (shown === tiles) return@LaunchedEffect
         val going = focused[0]
@@ -652,7 +668,15 @@ private fun TvTileGrid(
             // The tile in its place; with none left (or that one not on screen), the list the grid was entered from.
             if (next == null || !memory.tryFocus("$key/${next.key}")) runCatching { leftTarget?.invoke()?.requestFocus() }
         }
+        if (anotherGrid(shown, tiles, columns)) filled = TILES_A_FRAME
         shown = tiles
+    }
+    LaunchedEffect(shown, filled < shown.size) {
+        while (filled < shown.size) {
+            withFrameNanos { }
+            // Once the screen is full, the rest are only places in the list: all of them at once.
+            filled = if (state.layoutInfo.visibleItemsInfo.size < filled) shown.size else filled + TILES_A_FRAME
+        }
     }
     if (shown.isEmpty() && empty != null) {
         PageMessage(empty)
@@ -664,7 +688,7 @@ private fun TvTileGrid(
         contentPadding = PaddingValues(start = start, end = 40.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier.fillMaxSize().testTag("music-tiles"),
     ) {
-        itemsIndexed(shown, key = { _, t -> t.key }) { i, tile ->
+        itemsIndexed(if (filled >= shown.size) shown else shown.subList(0, filled), key = { _, t -> t.key }) { i, tile ->
             TvMusicTile(
                 tile, playing = tile.track != null && tile.track.id == plays,
                 onClick = { pressTile(shown, tile, now, hands) }, onLongClick = if (tile.track != null || tile.card != null) ({ holdTile(tile, hands) }) else null,
