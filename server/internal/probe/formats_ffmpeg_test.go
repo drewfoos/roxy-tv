@@ -117,6 +117,13 @@ func TestRealContainersAreStillRead(t *testing.T) {
 		{"a.ogm", false, []string{"-c:v", "libtheora", "-f", "ogg"}},
 		{"a.rm", false, []string{"-c:v", "rv10", "-f", "rm"}},
 		{"a.dv", false, []string{"-s", "720x576", "-pix_fmt", "yuv420p", "-c:v", "dvvideo", "-f", "dv"}},
+		// Recordings and camera files under their own names (MPEG-TS from a satellite or
+		// DVR box, HD DVD's program stream), and a camera's MXF: Kodi and Jellyfin take them.
+		{"a.tp", true, []string{"-c:v", "mpeg2video", "-f", "mpegts"}},
+		{"a.trp", true, []string{"-c:v", "mpeg2video", "-f", "mpegts"}},
+		{"a.rec", true, []string{"-c:v", "mpeg2video", "-f", "mpegts"}},
+		{"a.evo", false, []string{"-c:v", "mpeg2video", "-f", "vob"}},
+		{"a.mxf", true, []string{"-c:v", "mpeg2video", "-f", "mxf"}},
 	}
 	made := 0
 	for _, k := range kinds {

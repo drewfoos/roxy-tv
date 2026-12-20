@@ -168,7 +168,7 @@ const localProtocols = "file,pipe"
 // picture. The script itself is an ordinary file in the library and passes every check
 // of its path. Playlists (HLS, DASH), raw samples and text screens are not on the list,
 // so none of them is ever what a library's file is read as.
-const MediaFormats = "matroska,mov,avi,mpegts,mpeg,mpegvideo,m4v,h264,hevc,asf,asf_o,wtv,flv,live_flv,ogg,rm,nsv,dv," +
+const MediaFormats = "matroska,mov,avi,mpegts,mpeg,mpegvideo,m4v,h264,hevc,asf,asf_o,wtv,flv,live_flv,ogg,rm,nsv,dv,mxf,nuv," +
 	"sami,microdvd"
 
 // LocalInputs puts, before every -i in an ffmpeg command, what the input may be opened

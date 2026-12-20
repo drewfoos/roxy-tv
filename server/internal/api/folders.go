@@ -27,8 +27,6 @@ import (
 // every library did before; "movies" = movies only) and an anime switch (AniList first).
 // Folders come from ROXY_MEDIA_ROOTS on first start and from this screen after.
 
-var videoExt = map[string]bool{".mkv": true, ".mp4": true, ".m4v": true, ".avi": true, ".mov": true, ".webm": true, ".ts": true, ".m2ts": true, ".wmv": true}
-
 // GET /v1/library/folders -> {libraries}
 func (s *Server) listFolders(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAdmin(w, r) {
@@ -225,7 +223,7 @@ func (s *Server) browseFolders(w http.ResponseWriter, r *http.Request) {
 			} else {
 				dirs = append(dirs, dir{Name: name, Path: full, Videos: countVideos(full), Audio: countFiles(full, music.IsAudioFile)})
 			}
-		} else if videoExt[strings.ToLower(filepath.Ext(name))] && library.SkipFileReason(name) == "" {
+		} else if library.IsVideoFile(name) && library.SkipFileReason(name) == "" {
 			videosHere++
 		}
 	}
@@ -400,9 +398,10 @@ func isDir(p string) bool {
 }
 
 // countVideos counts video files at most two levels down (enough to tell an empty
-// folder from a media one without walking a whole drive).
+// folder from a media one without walking a whole drive): the kinds the scan takes (a list
+// of its own here missed .mpg, .flv, .m2v and the rest, and said "no videos" of them).
 func countVideos(p string) int {
-	return countFiles(p, func(name string) bool { return videoExt[strings.ToLower(filepath.Ext(name))] })
+	return countFiles(p, library.IsVideoFile)
 }
 
 // countFiles counts the files `is` accepts at most two levels down.

@@ -47,7 +47,15 @@ var videoExts = map[string]bool{
 	".mpg": true, ".mpeg": true, ".mpe": true, ".m2v": true, ".vob": true, ".mts": true, ".m2t": true, ".mk3d": true,
 	".rmvb": true, ".rm": true, ".divx": true, ".xvid": true, ".3gp": true, ".3g2": true, ".ogv": true, ".f4v": true,
 	".asf": true, ".dvr-ms": true, ".wtv": true, ".qt": true, ".nsv": true, ".dv": true,
+	// Recordings and camera files Kodi and Jellyfin take: MPEG-TS under a satellite or DVR
+	// box's name (.tp, .trp, .rec), MythTV's NuppelVideo, HD DVD's MPEG program stream
+	// (.evo), and the MXF of professional cameras (ffmpeg.MediaFormats reads each).
+	".tp": true, ".trp": true, ".rec": true, ".nuv": true, ".evo": true, ".mxf": true,
 }
+
+// IsVideoFile reports whether a file's name is one of the kinds of video the scan takes
+// (by its extension only: whether it is skipped is SkipFileReason's).
+func IsVideoFile(name string) bool { return videoExts[strings.ToLower(filepath.Ext(name))] }
 
 var subtitleExts = map[string]bool{
 	".ass": true, ".ssa": true, ".srt": true, ".vtt": true, ".sub": true, ".idx": true, ".sup": true, ".mks": true,
