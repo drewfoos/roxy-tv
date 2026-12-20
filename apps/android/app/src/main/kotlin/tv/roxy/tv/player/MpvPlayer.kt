@@ -79,6 +79,12 @@ class MpvPlayer(
             "audio-out-params/format" to TEXT,
         )
 
+        /** libswresample's options for every resampling mpv does (see [start]): 64 taps, cut off at 0.985. */
+        internal const val RESAMPLER = "filter_size=64,cutoff=0.985"
+
+        /** mpv's `video-sync-max-audio-change` with Smooth Motion, in percent (see [start]). */
+        internal const val SMOOTH_MAX_AUDIO_CHANGE = "0.5"
+
         /** What is asked of mpv once more when a file has loaded (see [readLoaded]). */
         private val AT_LOAD = listOf(MpvMirror.TRACKS, "time-pos", "duration", "container-fps")
 
@@ -529,6 +535,19 @@ class MpvPlayer(
             opt("audio-channels", Sound.channelsFor(output))
             if (!output.pcmFloat) opt("audiotrack-pcm-float", "no")
         }
+        // Decoded sound goes to the output as floats. mpv's Android output opens a float
+        // track only for a decoder that gives floats, and 16 bits for every other: a DTS-HD
+        // MA, TrueHD or 24-bit FLAC track (their decoders give 32-bit integers) lost its
+        // lower eight bits, cut off without dither (a -80 dBFS tone came out with 12.7%
+        // distortion: Kodi audit, 2026-12-19). A float holds 24 bits exactly. Sound that is
+        // sent as a stream is not touched by this, and an output that takes surround only
+        // as 16 bits still gets them (audiotrack-pcm-float, below).
+        opt("audio-format", "float")
+        // mpv's own resampler settings (16 taps, cut off at 0.80 of the highest pitch) took
+        // the top octave off every track it resamples, which with Smooth Motion is every
+        // decoded one (-3.3 dB at 18 kHz, -9.2 dB at 20 kHz: the same audit). Kodi's
+        // default, flat within 0.4 dB to 22 kHz.
+        opt("audio-swresample-o", RESAMPLER)
         benchAf?.let { opt("af", it) }
         // The viewer's sound offset for this output (decoded sound: no track has a way yet).
         if (audioDelaySet != 0) opt("audio-delay", "%.3f".format(java.util.Locale.ROOT, audioDelaySet / 1000.0))
@@ -538,6 +557,11 @@ class MpvPlayer(
             opt("video-sync", "display-resample")
             opt("interpolation", "yes")
             opt("tscale", "oversample")
+            // After every seek or stall the sound starts about a display frame off the
+            // picture, and mpv brings it back by at most an eighth of a percent of speed:
+            // 13-18 s each time (the audit's model). Half a percent (nine hundredths of a
+            // semitone, for those few seconds) is back in about four.
+            opt("video-sync-max-audio-change", SMOOTH_MAX_AUDIO_CHANGE)
         } else {
             opt("video-sync", "audio")
         }
@@ -1199,6 +1223,7 @@ class MpvPlayer(
         containerFps = mpv.now.double("container-fps"),
         estimatedVfFps = mpv.now.double("estimated-vf-fps"),
         displayFps = mpv.now.double("display-fps"),
+        estimatedDisplayFps = mpv.now.double("estimated-display-fps"),
         frameDropCount = mpv.now.int("frame-drop-count"),
         decoderFrameDropCount = mpv.now.int("decoder-frame-drop-count"),
         voDelayedFrameCount = mpv.now.int("vo-delayed-frame-count"),
