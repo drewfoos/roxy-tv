@@ -979,7 +979,7 @@ func (s *Service) localRest(ctx context.Context, it *model.Item, loc *local) (in
 			slog.Info("metadata: empty seasons removed", "series", it.Title, "count", dropped)
 		}
 	}
-	s.localSeasonPosters(ctx, it, loc.dir)
+	s.localSeasonPosters(ctx, it, loc)
 	return n, nil
 }
 
@@ -1209,13 +1209,15 @@ func (s *Service) placeInSeason(ctx context.Context, episodeID string, season *m
 
 // localSeasonPosters picks up season posters: "seasonNN-poster" (or
 // "season-specials-poster") in the show folder, a poster inside the season's own folder
-// ("Season NN", "Season N", "Specials"), and "season-all-poster" for any season without
-// one of its own.
-func (s *Service) localSeasonPosters(ctx context.Context, series *model.Item, dir string) {
+// ("Season NN", "Season N", "Specials"; then the one folder that holds its episodes,
+// whatever it is called), and "season-all-poster" for any season without one of its own.
+func (s *Service) localSeasonPosters(ctx context.Context, series *model.Item, loc *local) {
+	dir := loc.dir
 	seasons, err := s.store.Children(ctx, series.ID, model.TypeSeason)
 	if err != nil {
 		return
 	}
+	own := s.seasonFolders(ctx, dir, seasons, loc.paths)
 	all := firstFile(dir, withExts("season-all-poster")...)
 	for _, se := range seasons {
 		if se.IndexAired == nil {
@@ -1234,6 +1236,17 @@ func (s *Service) localSeasonPosters(ctx context.Context, series *model.Item, di
 				src = posterOf(filepath.Join(dir, f), "poster", "folder", "cover")
 			}
 		}
+		// The folder its episodes are in, by Jellyfin's names (any folder) and Plex's
+		// ("Season01.jpg"; "season-specials-poster" in the specials' folder). Only those
+		// three folder names were looked into: "S01", "season 2", "Season 03 (2015)" or a
+		// Plex "Season01.jpg" gave the season no poster.
+		if f := own[se.ID]; src == "" && f != "" {
+			bases := []string{"poster", "folder", "cover", "default", fmt.Sprintf("season%02d", n), fmt.Sprintf("season%d", n)}
+			if n == 0 {
+				bases = append(bases, "season-specials-poster")
+			}
+			src = posterOf(f, bases...)
+		}
 		if src == "" {
 			src = all
 		}
@@ -1241,4 +1254,53 @@ func (s *Service) localSeasonPosters(ctx context.Context, series *model.Item, di
 			s.fetchImage(ctx, se.ID, "poster", src)
 		}
 	}
+}
+
+// seasonFolders is each season's own folder (season id -> folder): the one folder under the
+// show folder that holds its episodes, when it holds no other season's. A season whose
+// episodes lie in more than one folder, or in the show folder itself, has none: which of
+// them would be its picture is anybody's guess (and the show folder's poster is the
+// show's).
+func (s *Service) seasonFolders(ctx context.Context, showDir string, seasons []model.Item, paths []store.ItemPath) map[string]string {
+	seasonOf := map[string]string{} // episode id -> season id
+	for _, se := range seasons {
+		eps, err := s.store.Children(ctx, se.ID, model.TypeEpisode)
+		if err != nil {
+			return nil
+		}
+		for _, e := range eps {
+			seasonOf[e.ID] = se.ID
+		}
+	}
+	folders := map[string]map[string]bool{} // season id -> its episodes' folders
+	holds := map[string]map[string]bool{}   // folder -> the seasons it holds
+	for _, p := range paths {
+		se, ok := seasonOf[p.ItemID]
+		if !ok {
+			continue // an extra, or not an episode of any season
+		}
+		f := filepath.Dir(p.Path)
+		if folders[se] == nil {
+			folders[se] = map[string]bool{}
+		}
+		folders[se][f] = true
+		if holds[f] == nil {
+			holds[f] = map[string]bool{}
+		}
+		holds[f][se] = true
+	}
+	out := map[string]string{}
+	for se, fs := range folders {
+		if len(fs) != 1 {
+			continue
+		}
+		for f := range fs {
+			rel, err := filepath.Rel(showDir, f)
+			below := err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+			if below && len(holds[f]) == 1 {
+				out[se] = f
+			}
+		}
+	}
+	return out
 }
