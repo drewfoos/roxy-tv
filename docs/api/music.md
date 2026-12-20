@@ -20,8 +20,13 @@ and the getting of one) are [music-discover.md](music-discover.md).
   `A • B`). Each is credited, the main one first, and the song is listed on the page of
   each. A name is kept whole when the library knows it as one artist (it is the name of
   an artist folder, or some file is tagged with it alone), so "Tyler, The Creator" is
-  not two artists. When one of the credited artists is the one whose folder the file is
-  in, that artist leads.
+  not two artists; a folder deeper down (`Genres/Pop/Peter, Bjorn and John/`) keeps the
+  name whole when the song's artist or album-artist tag is that name. When one of the
+  credited artists is the one whose folder (right under the music folder) the file is
+  in, that artist leads. A tag of several values (an ID3v2.4 list, a FLAC's several
+  ARTIST fields) is shown as `A & B`; an ID3v2.3 ARTISTS written as `A/B` (Picard) is
+  split when its MusicBrainz artist ids count as many names, or, with no ids, when
+  every name is an artist the library knows and the whole (`AC/DC`) is not.
 - **Albums.** An album is its album artist plus its title. It is **listed once two of its
   songs are there**: a library of single songs is not a wall of one-song albums. A lone
   song still says which album it is from (`album`, `albumId`), and that album can be
@@ -34,12 +39,22 @@ and the getting of one) are [music-discover.md](music-discover.md).
   audio at all where there were songs, is what an unmounted drive looks like: its songs
   stay listed and the scan says so (`leftAlone`).
 - **Pictures.** A song's picture is the one in the file; without one, its album's. An
-  album's is `cover.*`, `folder.*`, `front.*` or `album.*` in a folder that holds that
-  album and nothing else, else the picture most of its songs carry. An artist's is
-  `artist.*` in their folder, else the picture of their newest song. Pictures are kept
-  once each, under the hash of their bytes.
-- **Lyrics.** `Song.lrc` (synced) or `Song.txt` beside `Song.mp3`, else the lyrics the
-  audio file carries. A file or a tag that holds an address and nothing sung (what a
+  album's is `cover.*`, `folder.*`, `front.*`, `album.*`, `jacket.*`, `albumart.*`,
+  `poster.*`, `default.*` or `thumb.*` (in that order) in a folder that holds that album
+  and nothing else, else the picture most of its songs carry. An artist's is `artist.*`,
+  `folder.*`, `poster.*`, `cover.*`, `jacket.*`, `default.*`, `albumart.*` or `thumb.*` in
+  their folder, wherever it is (`Genre/Artist/Album/`): the folder that holds all their
+  albums and nothing of anyone else's (`artist.*` alone in a folder with songs in it);
+  else the picture of their newest song. Pictures are kept once each, under the hash of
+  their bytes.
+- **Untagged files.** A file with no tags is named by its file (`07 - Song.mp3` is
+  "Song") and filed under its artist folder. In `Artist/Album/` with other songs it is on
+  that album (`Album (1999)`: its year; `Album/CD2/`: disc 2), numbered as its name
+  begins; a folder named as one for songs of no album (`Unknown Album`) gives none.
+- **Lyrics.** Beside `Song.mp3`: `Song.lrc`, `Song.elrc`, `Song.<language>.lrc` (`Song.en.lrc`,
+  `Song.pt-BR.lrc`; by name), then `Song.txt` and `Song.<language>.txt`; else the lyrics
+  the audio file carries (an MP3's synchronised SYLT frame before words without times).
+  A file or a tag that holds an address and nothing sung (what a
   release group writes there in place of lyrics: `www.t.me/…`) is not lyrics: the song
   counts as having none, and a line like that among real lyrics is left out.
 - **Lyrics found online** (`ROXY_LYRICS_ONLINE=1`, off by default). Songs with no lyrics
@@ -100,7 +115,7 @@ and the getting of one) are [music-discover.md](music-discover.md).
 | `container`, `codec`, `bitrate` (bits/s), `sampleRate`, `bitDepth`, `channels`, `lossless` | how the file is encoded |
 | `art` | hash of the picture to show (the file's own, else its album's); absent for none |
 | `lyrics` | `"lrc"`, `"txt"`, `"embedded"` or `"online"` (found online, the song having none of its own); absent when there are none |
-| `gainTrack`, `gainAlbum` | ReplayGain in dB, as tagged; absent when not tagged. An R128 gain tag is read only from an Opus file (RFC 7845); in any other file it is no gain |
+| `gainTrack`, `gainAlbum` | ReplayGain in dB, as tagged; absent when not tagged. An R128 gain tag is read only from an Opus file (RFC 7845); in any other file it is no gain. An MP3's gain is also read from the APEv2 tag mp3gain writes at its end and from an ID3 RVA2 frame, where its ID3 tag names none |
 | `gainTrackPeak`, `gainAlbumPeak` | the peak the file is tagged with beside each gain, in dBFS (20 log10 of ReplayGain's REPLAYGAIN_*_PEAK); absent when the file tags none |
 | `loudness`, `peak` | measured by the server: integrated loudness in LUFS and true peak in dBTP (see "Loudness" for what is left out of the peak); absent until measured |
 | `albumLoudness`, `albumPeak` | the loudness (LUFS) and true peak (dBTP) of the song's album measured as one; absent until every song of it is measured |
