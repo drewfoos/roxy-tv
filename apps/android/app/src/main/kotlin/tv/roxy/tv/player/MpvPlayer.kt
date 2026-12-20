@@ -676,7 +676,7 @@ class MpvPlayer(
      * [picture]: what the server says of the file's picture, when it is HDR (see
      * [startNative]); a transcode is ordinary video whatever its source was.
      */
-    internal fun play(url: String, start: Int = options.startSeconds, transcoded: Boolean = false, sid: Int? = null, aid: Int? = null, picture: KnownPicture? = null,
+    internal fun play(url: String, start: Int = options.startSeconds, transcoded: Boolean = false, sid: Int? = null, aid: Int? = null, sidByPolicy: Boolean = false, picture: KnownPicture? = null,
                       audio: Sound.Track? = null, audioTracks: List<Sound.Track>? = null, fontsDir: String? = null, softwareVideo: Boolean = false,
                       apart: Boolean = fontsDir != null, bytesPerSec: Long = 0) {
         if (destroyed) return
@@ -689,6 +689,7 @@ class MpvPlayer(
         startSeconds = if (transcoded) 0 else start
         pendingTranscode = transcoded
         pendingSid = if (transcoded) null else sid
+        pendingSidByPolicy = !transcoded && sid != null && sidByPolicy
         pendingAid = if (transcoded) null else aid
         pendingPicture = if (transcoded) null else picture
         // [fontsDir]: the file's own fonts in a folder (Fonts.kt): it is opened with them
@@ -740,6 +741,10 @@ class MpvPlayer(
     @Volatile private var pendingSid: Int? = null
     @Volatile private var pendingAid: Int? = null
     @Volatile private var preselectedSid: Int? = null
+    /** [pendingSid] / [preselectedSid] is the language policy's, worked out before the load (PlayerSession.loadTracks): looked at again once the file is open. */
+    @Volatile private var pendingSidByPolicy = false
+    @Volatile private var preselectedByPolicy = false
+    @Volatile private var lastLoadByPolicy = false
     /** The tracks the last loadfile was given: a retry of that load (token in the URL) opens on them too. */
     @Volatile private var lastLoadSid: Int? = null
     @Volatile private var lastLoadAid: Int? = null
@@ -841,10 +846,11 @@ class MpvPlayer(
         // on whatever numbers the last one ended on.
         // A track that plays from its copy opens on none, and waits for it (see [copiesAdded]).
         preselectedSid = pendingSid
+        preselectedByPolicy = pendingSidByPolicy
         wantedCopy = pendingSid?.takeIf { it in copies }
-        lastLoadSid = pendingSid; lastLoadAid = pendingAid
+        lastLoadSid = pendingSid; lastLoadAid = pendingAid; lastLoadByPolicy = pendingSidByPolicy
         for ((name, value) in MpvTracks.loadTrackOptions(copies.loadSid(pendingSid), pendingAid)) mpv.setPropertyString(name, value)
-        pendingSid = null; pendingAid = null
+        pendingSid = null; pendingAid = null; pendingSidByPolicy = false
         for ((name, value) in loadCacheOptions(loadUrl)) mpv.setPropertyString(name, value)
         // The file's own fonts, when it is opened with them apart: a folder of that file's
         // fonts only (libass loads each, as it did the file's). Otherwise none: the app's
@@ -1093,10 +1099,7 @@ class MpvPlayer(
      * An audio track's language: its tag, or, untagged (common on fansub dual-audio
      * releases), a language named in its title ("English 5.1", "Japanese").
      */
-    fun audioLangOf(t: Track): String {
-        if (t.lang.isNotEmpty() && t.lang != "und") return t.lang
-        return Languages.all.firstOrNull { l -> Regex("""(?i)\b${Regex.escape(l.name)}\b""").containsMatchIn(t.title) }?.iso3.orEmpty()
-    }
+    fun audioLangOf(t: Track): String = MpvTracks.audioLanguage(t.lang, t.title)
 
     /** The adb/diagnostics subtitle override; used for the first file only. */
     private var forceSid = options.forceSid
@@ -1110,15 +1113,27 @@ class MpvPlayer(
             forceSid = 0
             return
         }
-        preselectedSid?.let { sid ->
-            preselectedSid = null
-            Timber.i("subtitle chosen before the load: sid=%s (now %d)", sid, currentTrackId("sub"))
+        val byPolicy = preselectedByPolicy
+        preselectedByPolicy = false
+        val before = preselectedSid
+        preselectedSid = null
+        if (before != null && !byPolicy) {
+            Timber.i("subtitle chosen before the load: sid=%s (now %d)", before, currentTrackId("sub"))
             return
         }
         val audioLang = currentAudioLang()
         val sub = chooseSubtitle(all, options.subMode, options.subLangs, audioLang, options.anime)
-        Timber.i("subtitle policy %s: audio=%s anime=%s -> %s", options.subMode, audioLang.ifEmpty { "?" }, options.anime, sub?.let { "sid=${it.id} '${it.title}' (${it.lang}/${it.codec})" } ?: "off")
-        setSubtitleTrack(sub?.id ?: 0)
+        val chosen = sub?.id ?: 0
+        // The policy's track was worked out from the server's list before the load and the
+        // file was opened on it: the same choice from the file's own list switches nothing
+        // (a switch sent mpv back ~11 s for the new track: PlayerSession.loadTracks).
+        if (before != null && chosen == before) {
+            Timber.i("subtitle policy %s: audio=%s anime=%s -> sid=%d, as chosen before the load", options.subMode, audioLang.ifEmpty { "?" }, options.anime, chosen)
+            return
+        }
+        Timber.i("subtitle policy %s: audio=%s anime=%s -> %s%s", options.subMode, audioLang.ifEmpty { "?" }, options.anime, sub?.let { "sid=${it.id} '${it.title}' (${it.lang}/${it.codec})" } ?: "off",
+            if (before != null) " (before the load it was sid=$before)" else "")
+        setSubtitleTrack(chosen)
     }
 
     // ---- subtitle files beside the video ----
@@ -1661,7 +1676,7 @@ class MpvPlayer(
                     // An older server: it only takes the token in the URL.
                     Timber.w("open with the token header failed; retrying with it in the URL")
                     tokenInHeader = false
-                    post { if (pendingUrl == null) { pendingUrl = lastUrl; pendingSid = lastLoadSid; pendingAid = lastLoadAid; pendingFontsDir = lastFontsDir; pendingSoftware = lastSoftware; pendingBytesPerSec = lastBytesPerSec; if (surfaceReady) loadPending() } }
+                    post { if (pendingUrl == null) { pendingUrl = lastUrl; pendingSid = lastLoadSid; pendingAid = lastLoadAid; pendingSidByPolicy = lastLoadByPolicy; pendingFontsDir = lastFontsDir; pendingSoftware = lastSoftware; pendingBytesPerSec = lastBytesPerSec; if (surfaceReady) loadPending() } }
                 } else if (failed) {
                     Timber.w("the file failed to open: %s", lastUrl?.substringBefore("?"))
                     post { listener?.onLoadFailed() }

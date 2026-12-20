@@ -868,7 +868,7 @@ class PlayerSession(
             timeline?.mark("facts"); timeline?.mark("load")
             // An interlaced download plays as it is: the player cannot deinterlace (see interlacedStandIn).
             if (interlaced(src?.streams?.firstOrNull { it.type == "video" })) Timber.w("interlaced download: played as it is")
-            player.play(url, start, sid = itemPreload.sid, aid = itemPreload.aid, picture = itemPicture,
+            player.play(url, start, sid = itemPreload.sid, aid = itemPreload.aid, sidByPolicy = itemPreload.byPolicy, picture = itemPicture,
                 audio = Sound.expected(src?.streams.orEmpty(), itemPreload.aid, params.audioLangs),
                 audioTracks = src?.streams?.let { Sound.tracks(it) }, softwareVideo = itemSoftware)
             // Is the server there? The Quality menu and "Play on" depend on the answer, and
@@ -961,7 +961,7 @@ class PlayerSession(
                 itemPreload = preloadTracks(streams.orEmpty())
                 itemPicture = knownPicture(streams)
                 player.play(if (use && mt != null) app.api.transcodeUrl(sourceId, quality.height, quality.kbps, start.toDouble(), mt) else url, start, transcoded = use && mt != null,
-                    sid = itemPreload.sid, aid = itemPreload.aid, picture = itemPicture,
+                    sid = itemPreload.sid, aid = itemPreload.aid, sidByPolicy = itemPreload.byPolicy, picture = itemPicture,
                     // A transcode's sound is what the server made of it: looked at once it is open.
                     audio = if (use && mt != null) null else Sound.expected(streams.orEmpty(), itemPreload.aid, params.audioLangs),
                     audioTracks = if (use && mt != null) null else streams?.let { Sound.tracks(it) }, fontsDir = itemFonts, softwareVideo = itemSoftware,
@@ -1001,10 +1001,8 @@ class PlayerSession(
         // The original file's numbering (a transcode is never preselected, see MpvPlayer.play).
         val start = subtitleStart(subPick != null, savedSubsOff, savedSubIndex, transcoding = false)
         val plan = sidecarPlan(itemSubs, itemSidecars, subPick, savedSubsOff, savedSubIndex)
-        return TrackIds(
-            sid = sidForLoad(plan, preloadSid(start, subtitleInfos(streams), subPick)),
-            aid = preloadAid(savedAudioIndex, audioPick, streams),
-        ).also { Timber.i("tracks before the load: sid=%s aid=%s (%s)", it.sid ?: "auto", it.aid ?: "auto", start) }
+        return loadTracks(start, plan, streams, subPick, savedAudioIndex, audioPick, params)
+            .also { Timber.i("tracks before the load: sid=%s aid=%s (%s%s)", it.sid ?: "auto", it.aid ?: "auto", start, if (it.byPolicy) ", the policy's" else "") }
     }
 
     /** A reload of this item (reconnect, quality, passthrough): the tracks it plays on, else those it was opened on. */
@@ -1230,7 +1228,7 @@ class PlayerSession(
             // On the tracks it played on: opened on mpv's choice, the session's picks then
             // switched after the load, and each switch is one of mpv's refresh seeks.
             val tracks = reloadTracks()
-            player.play(url, at.toInt(), sid = tracks.sid, aid = tracks.aid, picture = itemPicture, fontsDir = itemFonts, softwareVideo = itemSoftware, apart = itemApart, bytesPerSec = fileBytesPerSec)
+            player.play(url, at.toInt(), sid = tracks.sid, aid = tracks.aid, sidByPolicy = tracks.byPolicy, picture = itemPicture, fontsDir = itemFonts, softwareVideo = itemSoftware, apart = itemApart, bytesPerSec = fileBytesPerSec)
         }
     }
 
@@ -1744,7 +1742,7 @@ class PlayerSession(
         reloadTarget = at
         life.reloadStarted()
         val tracks = reloadTracks()
-        player.play(directUrl, at.toInt(), transcoded = false, sid = tracks.sid, aid = tracks.aid, picture = itemPicture, fontsDir = itemFonts, softwareVideo = itemSoftware, apart = itemApart, bytesPerSec = fileBytesPerSec)
+        player.play(directUrl, at.toInt(), transcoded = false, sid = tracks.sid, aid = tracks.aid, sidByPolicy = tracks.byPolicy, picture = itemPicture, fontsDir = itemFonts, softwareVideo = itemSoftware, apart = itemApart, bytesPerSec = fileBytesPerSec)
         watchReload(at)
     }
 
@@ -1962,7 +1960,53 @@ class PlayerSession(
 internal data class TrackPick(val off: Boolean, val lang: String, val kind: String, val title: String, val sidecar: Int? = null)
 
 /** mpv track ids to open a file on: null = mpv's own (alang/slang) choice; sid 0 = none. */
-internal data class TrackIds(val sid: Int?, val aid: Int?)
+/**
+ * The tracks a file is opened on (null: mpv's own choice). [byPolicy]: [sid] is the language
+ * policy's, worked out from the server's list before the load: the player looks at it again
+ * with the file's own list and switches only if that says otherwise (see [loadTracks]).
+ */
+internal data class TrackIds(val sid: Int?, val aid: Int?, val byPolicy: Boolean = false)
+
+/**
+ * The tracks to open a file on, from the server's stream list: the viewer's pick in this
+ * session, the item's saved choice, and with neither the language policy itself
+ * ([policySidBeforeLoad]). Found on the TV (2026-12-19): with nothing saved the subtitle
+ * was left to after the load, so the policy's switch made mpv go back ~11 s for the new
+ * track and a resumed episode decoded and dropped that video before its picture (Dress-Up
+ * Darling at 5:22: 1.0-1.7 s to the picture, and 4.0-4.8 s once the server let mpv read the
+ * file's index only at the first seek, which the switch then landed in). Not for an added
+ * file the plan shows ([sidForLoad] opens on none), nor for the adb override.
+ */
+internal fun loadTracks(start: SubtitleStart, plan: SidecarPlan, streams: List<tv.roxy.tv.api.MediaStream>, subPick: TrackPick?,
+                        savedAudioIndex: Int?, audioPick: TrackPick?, params: PlayerSession.Params): TrackIds {
+    val aid = preloadAid(savedAudioIndex, audioPick, streams)
+    val chosen = preloadSid(start, subtitleInfos(streams), subPick)
+    val policy = if (chosen == null && start == SubtitleStart.Policy && plan !is SidecarPlan.Select && params.forceSid <= 0)
+        policySidBeforeLoad(streams, aid, params.subMode, params.subLangs, params.audioLangs, params.anime) else null
+    return TrackIds(sid = sidForLoad(plan, chosen ?: policy), aid = aid, byPolicy = policy != null && plan !is SidecarPlan.Select)
+}
+
+/**
+ * The language policy's subtitle track ([MpvTracks.chooseSubtitle]) for a file not open
+ * yet: its own subtitle tracks as mpv will number and name them, from the server's list
+ * (the sniffed language where there is one, as [languageOverrides] gives mpv), and the
+ * language of the audio it will open on ([aid], else mpv's own choice by [audioLangs]).
+ * 0 for none; null when the list has no subtitle track of the file's own (nothing to choose).
+ */
+internal fun policySidBeforeLoad(streams: List<tv.roxy.tv.api.MediaStream>, aid: Int?, mode: String, subLangs: List<String>,
+                                 audioLangs: List<String>, anime: Boolean): Int? {
+    val subStreams = streams.filter { it.type == "subtitle" }
+    val subs = subtitleInfos(streams).zip(subStreams).filter { !it.first.isExternal }.map { (s, m) ->
+        MpvPlayer.Track(id = s.mpvId, type = "sub", lang = s.effectiveLanguage, title = s.title, codec = s.codec,
+            isDefault = m.isDefault, isForced = s.isForced, isHearingImpaired = s.isHearingImpaired)
+    }
+    if (subs.isEmpty()) return null
+    val audio = streams.filter { it.type == "audio" && !it.isExternal }
+    val opened = aid?.let { audio.getOrNull(it - 1) }
+        ?: MpvTracks.audioMpvOpens(audio.map { it.language.orEmpty().lowercase() to it.isDefault }, audioLangs)?.let { audio[it] }
+    val audioLang = opened?.let { MpvTracks.audioLanguage(it.language.orEmpty().lowercase(), it.title.orEmpty()) }.orEmpty()
+    return MpvTracks.chooseSubtitle(subs, mode, subLangs, audioLang, anime)?.id ?: 0
+}
 
 /** Which subtitle track a file starts on. */
 sealed interface SubtitleStart {

@@ -42,6 +42,27 @@ internal object MpvTracks {
     fun forHearing(t: MpvPlayer.Track): Boolean = t.isHearingImpaired || hearingRegex.containsMatchIn(t.title)
 
     /**
+     * An audio track's language: its tag, or, untagged (common on fansub dual-audio
+     * releases), a language named in its title ("English 5.1", "Japanese").
+     */
+    fun audioLanguage(lang: String, title: String): String {
+        if (lang.isNotEmpty() && lang != "und") return lang
+        return Languages.all.firstOrNull { l -> Regex("""(?i)\b${Regex.escape(l.name)}\b""").containsMatchIn(title) }?.iso3.orEmpty()
+    }
+
+    /**
+     * The place (0-based) among a file's own audio tracks of the one mpv opens it on when it
+     * is not told which (`aid=auto`), as mpv's own choice goes: the first language of [alang]
+     * a track is tagged with, then the default flag, then the file's order. [tracks]: each
+     * track's tag and default flag, in the file's order. Null when it has none.
+     */
+    fun audioMpvOpens(tracks: List<Pair<String, Boolean>>, alang: List<String>): Int? {
+        if (tracks.isEmpty()) return null
+        fun rank(lang: String) = alang.indexOfFirst { sameLang(it, lang) }.let { if (it < 0) Int.MAX_VALUE else it }
+        return tracks.indices.minWith(compareBy({ rank(tracks[it].first) }, { if (tracks[it].second) 0 else 1 }, { it }))
+    }
+
+    /**
      * Picks the subtitle track from the language, the title, and (smart mode) what the
      * audio is. Release groups do not flag "full dialogue" vs "signs & songs" in any
      * machine-readable way, so the title is the signal; the file's default flag usually
