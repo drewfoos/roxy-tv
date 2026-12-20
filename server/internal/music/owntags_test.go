@@ -352,3 +352,39 @@ func TestPicardsID3v23ListsSplitByTheirIDs(t *testing.T) {
 		t.Errorf("v2.4: %q", got)
 	}
 }
+
+// Picard's ID3v2.3 list with no ids, through the scan: split only where every name
+// between the slashes is an artist the library knows and the whole is not. AC/DC filed in
+// "AC/" (as download tools cut its name) stays one artist, as do HUNTR/X and K/DA.
+func TestPicardsID3v23ListsSplitByKnownNames(t *testing.T) {
+	l := newTestLib(t)
+	v23 := func(rel, title, tpe1, artists string) {
+		tag := id3Tag(3, id3Frame(3, "TIT2", id3UTF16(title)), id3Frame(3, "TPE1", id3UTF16(tpe1)), id3Frame(3, "TXXX", id3UTF16("ARTISTS", artists)))
+		l.put(rel, song{tags: tags("title", title, "artist", tpe1), contents: string(tag) + rel})
+	}
+	l.put("Kestrel/Solo/01.mp3", song{tags: tags("title", "Solo", "artist", "Kestrel")})
+	l.put("Marlowe/Solo/01.mp3", song{tags: tags("title", "Alone", "artist", "Marlowe")})
+	v23("Kestrel & Marlowe/Version Three/01 Three.mp3", "Three", "Kestrel & Marlowe", "Kestrel/Marlowe")
+	v23("AC/Back In Black/01.mp3", "Hells Bells", "AC/DC", "AC/DC")
+	v23("DC/Something/01.mp3", "Something", "DC", "DC") // "DC" known too: AC/DC is still one
+	v23("HUNTR/Golden/01.mp3", "Golden", "HUNTR/X", "HUNTR/X")
+	v23("Unknown Pair/Album/01.mp3", "Pair", "Kestrel/Stranger", "Kestrel/Stranger")
+	l.scan(false)
+	credits := func(title string) []string {
+		var out []string
+		for _, a := range l.track(title).Artists {
+			out = append(out, a.Name)
+		}
+		return out
+	}
+	for title, want := range map[string][]string{
+		"Three":       {"Kestrel", "Marlowe"},
+		"Hells Bells": {"AC/DC"},
+		"Golden":      {"HUNTR/X"},
+		"Pair":        {"Kestrel/Stranger"},
+	} {
+		if got := credits(title); !slices.Equal(got, want) {
+			t.Errorf("%s: %q, want %q", title, got, want)
+		}
+	}
+}

@@ -286,6 +286,15 @@ func shownArtist(tag string, isWhole func(string) bool) string {
 	if len(names) < 2 {
 		return tag
 	}
+	return joinNames(names)
+}
+
+// joinNames is how a list of names is shown: "A & B", "A, B & C", and "A; B; C" when a
+// name holds an ampersand or a comma itself.
+func joinNames(names []string) string {
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
 	for _, n := range names {
 		if strings.Contains(n, "&") || strings.Contains(n, ",") {
 			return strings.Join(names, "; ")

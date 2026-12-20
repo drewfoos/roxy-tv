@@ -38,6 +38,8 @@ type ownTags struct {
 	values map[string][]string
 	// synced is an ID3 tag's synchronised lyrics (SYLT), which ffprobe does not read.
 	synced *syncedLyrics
+	// slashed is an ID3v2.3 ARTISTS value with a "/" in it that its ids did not split.
+	slashed string
 	// fill are values that stand only where neither ffprobe nor the tag's own values say
 	// anything: an MP3's ReplayGain in an ID3 RVA2 frame, or in the APEv2 tag mp3gain
 	// puts at its end.
@@ -274,12 +276,21 @@ var reMBID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[
 // splitV23Lists reads ID3v2.3's way of writing the ARTISTS list: v2.3 has no lists, and
 // Picard (mutagen's v23_sep) writes one value with a "/" between the names, and the
 // artists' MusicBrainz ids the same way. A "/" is in names too ("AC/DC", "HUNTR/X"), so
-// the value is split only where the ids say how many artists it names (Kodi's rule): as
-// many ids, each one, as names between the slashes. "AC/DC" with one id stays whole, and
-// so does a list with no ids or ids of another count.
+// the value is split here only where the ids say how many artists it names (Kodi's rule):
+// as many ids, each one, as names between the slashes. "AC/DC" with one id stays whole,
+// and so does a value whose ids count other than its names. A value with no ids at all is
+// noted (slashed): buildRow splits it only where every part is an artist the library
+// knows and the whole is not (see slashedArtists).
 func (t *ownTags) splitV23Lists() {
 	names, ids := t.values["artists"], t.values["musicbrainz artist id"]
-	if len(names) != 1 || len(ids) != 1 || !strings.Contains(names[0], "/") {
+	if len(names) != 1 || !strings.Contains(names[0], "/") {
+		return
+	}
+	if len(ids) == 0 {
+		t.slashed = names[0]
+		return
+	}
+	if len(ids) != 1 {
 		return
 	}
 	parts, idParts := strings.Split(names[0], "/"), strings.Split(ids[0], "/")

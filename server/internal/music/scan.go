@@ -1023,6 +1023,9 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 		for _, name := range names {
 			if plainName(name) {
 				knownNames[Fold(name)] = true
+				if strings.Contains(name, "/") {
+					knownNames[slashKey(name)] = true
+				}
 			}
 		}
 	}
@@ -1231,6 +1234,9 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MusicFolder, forc
 			}
 			if r.info.Artist != "" && plainName(r.info.Artist) {
 				knownNames[Fold(r.info.Artist)] = true
+				if strings.Contains(r.info.Artist, "/") {
+					knownNames[slashKey(r.info.Artist)] = true
+				}
 			}
 			if !namesSettled(r) {
 				waiting = append(waiting, r)
@@ -1385,7 +1391,7 @@ func namesSettled(r read) bool {
 	if artist == "" {
 		artist = r.file.top
 	}
-	if len(r.info.Artists) <= 1 && !plainName(artist) {
+	if len(r.info.Artists) <= 1 && (!plainName(artist) || r.info.ArtistsSlashed != "") {
 		return false
 	}
 	return r.info.Album == "" || r.info.AlbumArtist == "" || plainName(r.info.AlbumArtist)
@@ -1600,6 +1606,8 @@ func buildRow(folderID int64, r read, known func(string) bool) *store.MusicTrack
 	var names []string
 	if len(info.Artists) > 1 {
 		names = orderCredits(info.Artists, artistTag, f.top) // the file names each artist itself
+	} else if parts := slashedArtists(info.ArtistsSlashed, known); parts != nil {
+		names = orderCredits(parts, artistTag, f.top) // Picard's ID3v2.3 list
 	} else if parts := slashCredits(artistTag, info.AlbumArtist, known); parts != nil {
 		var all []string
 		for _, part := range parts {
@@ -1614,10 +1622,14 @@ func buildRow(folderID int64, r read, known func(string) bool) *store.MusicTrack
 	}
 	// The tag as it is shown: a list of names joined by ";" (ffprobe joins a field the
 	// file has several of so, and so does the file's own tag's list) as names.
-	artistTag = shownArtist(artistTag, func(name string) bool {
-		k := Fold(name)
-		return k != "" && (wholeNames[k] || (f.top != "" && k == Fold(f.top)) || (known != nil && known(k)))
-	})
+	if len(info.ArtistValues) > 1 && artistTag == info.Artist {
+		artistTag = joinNames(info.ArtistValues)
+	} else {
+		artistTag = shownArtist(artistTag, func(name string) bool {
+			k := Fold(name)
+			return k != "" && (wholeNames[k] || (f.top != "" && k == Fold(f.top)) || (known != nil && known(k)))
+		})
+	}
 	credits := make([]store.MusicArtistRow, 0, len(names))
 	for _, n := range names {
 		credits = append(credits, artistRow(n))
@@ -1756,6 +1768,35 @@ func folderNamed(known func(string) bool, nested []string, tags ...string) func(
 	}
 	return func(folded string) bool { return named[folded] || (known != nil && known(folded)) }
 }
+
+// slashedArtists reads an ID3v2.3 ARTISTS value with a "/" in it and no MusicBrainz ids
+// ("Kestrel/Marlowe": FileInfo.ArtistsSlashed) as the names between the slashes, only
+// where every one of them is an artist the library knows and the whole is not a name it
+// knows as written, slash and all (slashKey): "AC/DC" (an artist of its own, filed in
+// "AC/" as download tools cut its name) stays whole even where "AC" and "DC" are artists
+// too. nil: not such a list. (The whole is not looked up folded: folded, "Kestrel/Marlowe"
+// is the duo's folder "Kestrel & Marlowe".)
+func slashedArtists(value string, known func(string) bool) []string {
+	if value == "" || known == nil || wholeNames[Fold(value)] || known(slashKey(value)) {
+		return nil
+	}
+	parts := strings.Split(value, "/")
+	if len(parts) < 2 || len(parts) > maxOwnValues {
+		return nil
+	}
+	for i, p := range parts {
+		parts[i] = strings.TrimSpace(p)
+		if k := Fold(parts[i]); k == "" || !(wholeNames[k] || known(k)) {
+			return nil
+		}
+	}
+	return parts
+}
+
+// slashKey is how a name with a "/" in it is kept among the names the library knows (the
+// folded names), as written: lower case, after a "/" that no folded name begins with
+// (Fold makes a slash a space). See slashedArtists.
+func slashKey(name string) string { return "/" + strings.ToLower(strings.TrimSpace(name)) }
 
 // slashCredits reads an artist tag in which a bare "/" stands between artists ("Joost/
 // bbno$"): only where what comes before the first one is the artist the file's own

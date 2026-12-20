@@ -175,4 +175,12 @@ func TestASeveralValuedArtistTagIsShownJoined(t *testing.T) {
 	if identity != Identity("The Beatles", "Get Back") || len(tr.Artists) != 2 || tr.Artists[0].Name != "The Beatles" || tr.Artists[1].Name != "Billy Preston" {
 		t.Errorf("identity %q, credits %+v", identity, tr.Artists)
 	}
+	// An ID3v2.4 artist tag of two values, in the duo's folder (whose name, folded, is
+	// the two names folded: the list is shown as its values, not as one name).
+	tag := id3Tag(4, id3Frame(4, "TIT2", id3Text("Again")), id3Frame(4, "TPE1", id3Text("Kestrel", "Marlowe")))
+	l.put("Kestrel & Marlowe/Together Again/01 Again.mp3", song{tags: tags("title", "Again", "artist", "Kestrel;"), contents: string(tag) + "audio"})
+	l.scan(false)
+	if tr := l.track("Again"); tr.Artist != "Kestrel & Marlowe" || len(tr.Artists) != 2 {
+		t.Errorf("a list of two values: shown as %q, credits %+v", tr.Artist, tr.Artists)
+	}
 }

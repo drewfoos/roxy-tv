@@ -26,18 +26,25 @@ func IsAudioFile(name string) bool { return audioExts[strings.ToLower(filepath.E
 
 // FileInfo is what one audio file says about itself: its tags and how it is encoded.
 type FileInfo struct {
-	Title       string
-	Artist      string   // the artist tag as written
-	Artists     []string // the "artists" tag, when the file names each artist on its own
-	AlbumArtist string
-	Album       string
-	Compilation bool
-	Disc, Track int
-	Year        int
-	Genres      []string
-	Lyrics      string
-	MBRecording string
-	MBAlbum     string
+	Title   string
+	Artist  string   // the artist tag as written
+	Artists []string // the "artists" tag, when the file names each artist on its own
+	// ArtistValues are the artist tag's values when the file's own tag holds several
+	// (Artist is them joined by ";").
+	ArtistValues []string
+	// ArtistsSlashed is an ID3v2.3 ARTISTS of one value with a "/" in it that its
+	// MusicBrainz ids did not split (see ownTags.splitV23Lists): Picard's list, or one
+	// name with a slash in it ("AC/DC"). buildRow tells them apart by the names it knows.
+	ArtistsSlashed string
+	AlbumArtist    string
+	Album          string
+	Compilation    bool
+	Disc, Track    int
+	Year           int
+	Genres         []string
+	Lyrics         string
+	MBRecording    string
+	MBAlbum        string
 	// MBReleaseGroup is the MusicBrainz release group: one album however many releases
 	// (a standard and a deluxe edition) it has.
 	MBReleaseGroup string
@@ -191,8 +198,14 @@ func parseProbeOwn(out []byte, path string, own ownTags) (*FileInfo, error) {
 			}
 		}
 	}
-	if l := lists["artist"]; len(info.Artists) <= 1 && len(l) > 1 {
-		info.Artists = l // an artist tag of several values names each artist by itself
+	if l := lists["artist"]; len(l) > 1 {
+		info.ArtistValues = l
+		if len(info.Artists) <= 1 {
+			info.Artists = l // an artist tag of several values names each artist by itself
+		}
+	}
+	if l := lists["artists"]; len(l) == 1 && own.slashed != "" && l[0] == own.slashed && len(info.Artists) == 1 {
+		info.ArtistsSlashed = own.slashed
 	}
 	// A compilation flag is "1" (iTunes, Picard); release tools also put their own name
 	// in every field they do not use, so anything else is not a yes.
