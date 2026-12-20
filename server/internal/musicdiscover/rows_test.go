@@ -573,6 +573,9 @@ func TestASourceThatSaysLaterForAMomentIsAskedAgain(t *testing.T) {
 	w.src.Forget()
 	began := time.Now()
 	page = w.rows()
+	// What the page set going behind its answer (more of the history's songs, its row being short) is done before
+	// the source's calls are counted: counted while it ran, its ask landed first only on a slow machine (CI, once).
+	w.d.Wait()
 	if took := time.Since(began); took > 5*time.Second {
 		t.Errorf("a source holding back for an hour was waited for: %s", took)
 	}

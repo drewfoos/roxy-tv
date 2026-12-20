@@ -56,7 +56,10 @@ type Service struct {
 	about  *musicsource.About // what the source last said it is (nil: it has not answered since it was set)
 	// problem: why the source's last call gave nothing ("away", "key", "later"), "" when it answered.
 	problem string
-	life    context.Context
+	// heldUntil: the source said "later" for this long (a resolve it holds back): what nobody waits for does not ask
+	// it again before then (the making of the rows does, when they are next made).
+	heldUntil time.Time
+	life      context.Context
 	// gen counts the sources there have been: what was asked of one is not kept for the next.
 	gen      int
 	profiles map[string]*profile
@@ -285,6 +288,7 @@ func (s *Service) sourceState() SourceState {
 func (s *Service) heard(gen int, err error) {
 	var later *musicsource.Later
 	problem := ""
+	var until time.Time
 	switch {
 	case err == nil, errors.Is(err, musicsource.ErrNotFound), errors.Is(err, musicsource.ErrUnsupported):
 	case errors.Is(err, context.Canceled):
@@ -293,13 +297,14 @@ func (s *Service) heard(gen int, err error) {
 		problem = "key"
 	case errors.As(err, &later):
 		problem = "later"
+		until = s.Now().Add(later.RetryAfter)
 	default:
 		problem = "away"
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if gen == s.gen {
-		s.problem = problem
+		s.problem, s.heldUntil = problem, until
 	}
 }
 

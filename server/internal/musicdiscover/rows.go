@@ -781,7 +781,9 @@ func (s *Service) topUp(scope string, gen int) {
 			break
 		}
 	}
-	if !left || p.toppingUp || s.Now().Sub(p.topUpAt) < topUpEvery || gen != s.gen {
+	// (Nor while the source holds back: it said "later" for longer than is waited out, and was asked again a moment
+	// after by the page that came next, its row being short: CI caught the second ask once.)
+	if !left || p.toppingUp || s.Now().Sub(p.topUpAt) < topUpEvery || gen != s.gen || s.Now().Before(s.heldUntil) {
 		s.mu.Unlock()
 		return
 	}
