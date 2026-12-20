@@ -1,0 +1,195 @@
+diff --git a/audio/out/ao_audiotrack.c b/audio/out/ao_audiotrack.c
+index ec82f8c..3b9ebab 100644
+--- a/audio/out/ao_audiotrack.c
++++ b/audio/out/ao_audiotrack.c
+@@ -22,6 +22,7 @@
+  */
+ 
+ #include <math.h>
++#include <stdatomic.h>
+ #include <time.h>
+ 
+ #include "ao.h"
+@@ -97,6 +98,15 @@ struct priv {
+     bool raw_started;       // the playback head has moved since the last start or flush
+     int64_t raw_first_write; // when the first frame after a start or flush was written
+ 
++    // The sound's start after a flush (cfg_start_estimate): see start_estimate().
++    bool cfg_start_estimate;
++    int64_t started_at;     // when start() played the track (the timestamps' clock), 0: not in that stretch
++    bool played_before;     // the track has played since it was made (learned_start_ns[1])
++    int start_kind;         // which of learned_start_ns this start is
++    int64_t start_used;     // the start start_estimate() went by
++    int64_t blend_at;       // when the timestamps took over from a start that was not right
++    int64_t blend_ns;       // by how much it was not (+: the sound began later)
++
+     bool thread_terminate;
+     bool thread_created;
+     mp_thread thread;
+@@ -452,6 +462,14 @@ static int64_t stamp_now_ns(void)
+     return MP_TIME_S_TO_NS(ts.tv_sec) + ts.tv_nsec;
+ }
+ 
++// How long a PCM track takes from play() to its first frame heard, as its timestamps said
++// the last time (0: not yet known): [0] a track's first play (the output opened: on the
++// television 225 to 245 ms), [1] a track played again after a flush (a seek: 140 to 165
++// ms). For the whole process: what one file's output learned, the next one's starts with.
++static _Atomic int64_t learned_start_ns[2];
++// How long what a start estimate was off by is put right over.
++#define START_BLEND_NS MP_TIME_S_TO_NS(1)
++
+ // A track that died (a write answered ERROR_DEAD_OBJECT: the audio server restarted, or the
+ // output it was on went away, as when a soundbar is switched off and on) is made again, and
+ // started when the old one was playing: a new track does not play until play() is called,
+@@ -490,6 +508,8 @@ static int AudioTrack_Recreate(struct ao *ao)
+     p->pt_latency_at = 0;
+     p->pt_stamp_at = 0;
+     p->pt_stamp_ok = false;
++    p->started_at = 0; // (played on below at once: no start to estimate)
++    p->played_before = playing;
+     if (!playing) {
+         MP_WARN(ao, "The AudioTrack was made again; it plays when the player does.\n");
+         return 0;
+@@ -529,6 +549,27 @@ static uint32_t AudioTrack_getPlaybackHeadPosition(struct ao *ao)
+             got = false;
+             p->timestamp_fetched = now;
+         }
++        if (got && p->started_at) {
++            // The first timestamp that moves since the start: when frame 0 was heard.
++            uint32_t fpos = 0xFFFFFFFFL & MP_JNI_GET_LONG(p->timestamp, AudioTimestamp.framePosition);
++            int64_t at = MP_JNI_GET_LONG(p->timestamp, AudioTimestamp.nanoTime);
++            if (fpos != 0 && at >= p->started_at) {
++                int64_t start = at - (int64_t)(fpos / (double)p->samplerate * 1e9) - p->started_at;
++                if (start > 0 && start < MP_TIME_S_TO_NS(1)) {
++                    // What the estimate was off by is put right over a second, not at once
++                    // (the picture would stand, or skip, by all of it).
++                    if (p->start_used && llabs(start - p->start_used) < MP_TIME_MS_TO_NS(400)) {
++                        p->blend_ns = start - p->start_used;
++                        p->blend_at = now;
++                    }
++                    int64_t was = atomic_exchange(&learned_start_ns[p->start_kind], start);
++                    if (!was || llabs(start - was) >= MP_TIME_MS_TO_NS(5))
++                        MP_VERBOSE(ao, "The sound began %.1f ms after play() (%s)\n", start / 1e6,
++                                   p->start_kind ? "again" : "a new track");
++                }
++                p->started_at = 0;
++            }
++        }
+         if (got) {
+             if (!p->clock_gap_said) {
+                 p->clock_gap_said = true;
+@@ -727,6 +768,39 @@ static double pcm_below(struct ao *ao)
+     return p->pt_latency;
+ }
+ 
++// Where the sound of a PCM track is after play() (an open, a seek), until its timestamps
++// say: the frame heard now, counted from the first frame written since, and below 0 while
++// that one is not heard yet. A track plays once it is filled (at once: mpv has its queue
++// full when it starts the output); what lies between play() and its first frame heard is
++// the output's own start, which on the television is 140 to 165 ms after a seek, where
++// getLatency() says 98 ms and the timestamps say frame 0 until the frame is heard. Taking
++// the start as getLatency()'s figure (pcm_below), or the head held at 0 by such a
++// timestamp, mpv's clock ran from the first write: the pictures after a seek came 50 to 60
++// ms before their sound, and when the first timestamp that moves came (a mixer's period
++// after the start: the write waits for it) the picture stood 6 refreshes (100 ms) for the
++// sound. Here the start is the one the timestamps measured at the last start of the same
++// kind (learned_start_ns), or pcm_below's figure before there is one; the delay then says
++// when the sound will be heard also before it is (the frame heard now below 0), so the
++// pictures wait for it from the start, and what the start was off by is put right over a
++// second when the timestamps come (START_BLEND_NS), as Media3's position tracker does
++// between its two ways of telling the position.
++static bool start_estimate(struct ao *ao, int64_t now, double *heard)
++{
++    struct priv *p = ao->priv;
++    if (!p->started_at || is_passthrough(p))
++        return false;
++    if (now - p->started_at > MP_TIME_S_TO_NS(1)) {
++        p->started_at = 0; // no timestamp that moves: the head and getLatency() from now on
++        return false;
++    }
++    int64_t start = atomic_load(&learned_start_ns[p->start_kind]);
++    if (!start)
++        start = MP_TIME_S_TO_NS(pcm_below(ao));
++    p->start_used = start;
++    *heard = (now - p->started_at - start) / 1e9 * p->samplerate;
++    return true;
++}
++
+ static double AudioTrack_getLatency(struct ao *ao)
+ {
+     JNIEnv *env = MP_JNI_GET_ENV(ao);
+@@ -735,6 +809,11 @@ static double AudioTrack_getLatency(struct ao *ao)
+         return 0;
+ 
+     uint32_t playhead = AudioTrack_getPlaybackHeadPosition(ao);
++    double heard;
++    if (start_estimate(ao, stamp_now_ns(), &heard)) {
++        double delay = (p->written_frames - heard) / ao->samplerate;
++        return MPCLAMP(delay, 0.0, 2.0);
++    }
+     uint32_t diff = p->written_frames - playhead;
+     if (p->raw)
+         diff += p->raw_in_len / ao->sstride; // read from mpv, not written yet
+@@ -743,6 +822,14 @@ static double AudioTrack_getLatency(struct ao *ao)
+         delay += pcm_below(ao);
+     if (is_passthrough(p))
+         delay += passthrough_below(ao);
++    if (p->blend_at) {
++        int64_t since = stamp_now_ns() - p->blend_at;
++        if (since >= 0 && since < START_BLEND_NS) {
++            delay -= p->blend_ns / 1e9 * (1.0 - since / (double)START_BLEND_NS);
++        } else {
++            p->blend_at = 0;
++        }
++    }
+     if (delay > 2.0) {
+         //MP_WARN(ao, "getLatency: written=%u playhead=%u diff=%u delay=%f\n", p->written_frames, playhead, diff, delay);
+         p->timestamp_fetched = 0;
+@@ -997,6 +1084,12 @@ static MP_THREAD_VOID ao_thread(void *arg)
+             int len = p->held_len;
+             if (!len) {
+                 int read_samples = p->chunksize / ao->sstride;
++                // A quarter of the track at a time: read whole, the first read after a
++                // flush took most of what mpv had queued (75 to 150 ms of 200) and the next
++                // one, made at once (the track took the first without waiting), found too
++                // little: mpv's core took it for an underrun at every seek.
++                if (p->cfg_start_estimate && !is_passthrough(p))
++                    read_samples = MPMAX(read_samples / 4, 1);
+                 int64_t ts = mp_time_ns();
+                 ts += MP_TIME_S_TO_NS(read_samples / (double)(ao->samplerate));
+                 ts += MP_TIME_S_TO_NS(AudioTrack_getLatency(ao));
+@@ -1281,6 +1374,7 @@ static void stop(struct ao *ao)
+     p->playhead_offset = 0;
+     p->reset_pending = true;
+     p->written_frames = 0;
++    p->started_at = 0;
+     p->timestamp_fetched = 0;
+     p->timestamp_set = false;
+     p->resumed_at = 0;
+@@ -1304,6 +1398,11 @@ static void start(struct ao *ao)
+     p->pt_since = stamp_now_ns();
+     p->pt_stamp_at = 0;
+     p->pt_stamp_ok = false;
++    p->started_at = p->cfg_start_estimate && !is_passthrough(p) ? stamp_now_ns() : 0;
++    p->start_used = 0;
++    p->blend_at = 0;
++    p->start_kind = p->played_before;
++    p->played_before = true;
+     MP_JNI_CALL_VOID(p->audiotrack, AudioTrack.play);
+     MP_JNI_EXCEPTION_LOG(ao);
+ 
+@@ -1365,12 +1464,14 @@ const struct ao_driver audio_out_audiotrack = {
+     .priv_size = sizeof(struct priv),
+     .priv_defaults = &(const OPT_BASE_STRUCT) {
+         .cfg_pcm_float = 1,
++        .cfg_start_estimate = true,
+     },
+     .options   = (const struct m_option[]) {
+         {"pcm-float", OPT_BOOL(cfg_pcm_float)},
+         {"session-id", OPT_INT(cfg_session_id)},
+         {"raw-passthrough", OPT_BOOL(cfg_raw_passthrough)},
+         {"pause", OPT_CHOICE(cfg_pause, {"keep", PAUSE_KEEP}, {"flush", PAUSE_FLUSH})},
++        {"start-estimate", OPT_BOOL(cfg_start_estimate)},
+         {"passthrough-delay", OPT_CHOICE(cfg_passthrough_delay,
+             {"head", PT_DELAY_HEAD}, {"latency", PT_DELAY_LATENCY}, {"timestamp", PT_DELAY_TIMESTAMP})},
+         {0}

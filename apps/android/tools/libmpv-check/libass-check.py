@@ -1,30 +1,32 @@
-"""libass/0002: no 64-bit division for every event (run.sh subhash).
+"""Roxy's libass (run.sh subhash): libass/0001-0003 against the 0.17.5 release.
 
 usage: libass-check.py <work folder>
 
 In the work folder: libass (the AAR's libass with Roxy's patches, as run.sh applied them) and
-libass-before (the same without 0002 and anything after it). In the container: the NDK at /ndk
-and the headers of the AAR's 32-bit ARM build at /armhdr (run.sh mounts them).
+libass-before (the 0.17.5 release as it is). In the container: the NDK at /ndk and the headers
+of the AAR's 32-bit ARM build at /armhdr (run.sh mounts them).
 
-Why the patch: on the TV's 32-bit ARM processor a 64-bit division is a call into the compiler's
-library. libass made one for every lookup in its caches (the bucket: a 64-bit hash's remainder)
-and the C library's strtoll() made several for every number of a tag (where a long long would
-overflow): for a sign of 5,000 events, a fifth of the time a frame took.
+The patches: 0001 upstream's fixes since 0.17.5 (among them a drawing coordinate that overflowed
+int32 math and two double frees; the cache's buckets a power of two), 0002 the threads of
+libass PR #793 with the rest of the libass Roxy's web already runs (jassub's: among it a reader
+of whole numbers without strtoll()), 0003 Roxy's ass_frame_static_range(), kept per event so
+that it holds when events are rendered on several threads at once.
 
 Checks:
-  1. On 32-bit ARM, libass's cache asks the compiler's library for no 64-bit division and its
-     tag reader does not call strtoll(): both files compiled for the TV's processor by the
-     NDK's compiler, and what they ask for looked at. (Without the patch: __aeabi_uldivmod and
-     strtoll. This is the check that fails without it.)
-  2. The cache behaves the same: every key goes to the bucket it went to. A cache driven
-     through 400,000 lookups, cuts and an emptying with five kinds of hashes, by libass with
-     the patch and without: the same lines, which count for every lookup how many entries of
-     its bucket were looked at first, and carry the order an emptying walks the buckets in.
-  3. Numbers are read the same: libass's reader of whole numbers against strtoll() held to
-     32 bits, for a table of cases and two million made-up texts: the same number and the
-     same place to read on from, every time.
-  4. A script is rendered the same: every image of every frame of a made-up script (tags with
-     numbers of every kind: negative, hexadecimal, too large, with blanks and signs) by both.
+  1. On 32-bit ARM (the TV's processor, where a 64-bit division is a call into the compiler's
+     library) the cache asks for no 64-bit division and the tag reader for no strtoll(): both
+     files compiled by the NDK's compiler, what they ask for looked at. (0.17.5: the bucket was a
+     64-bit hash's remainder by 65,535, and strtoll() for every number of a tag: a fifth of the
+     time a frame of a sign of 5,000 events took there.)
+  2. Numbers are read as 0.17.5 read them (strtoll() held to 32 bits), for a table of cases and
+     two million made-up texts.
+  3. A script is rendered the same as by 0.17.5: every image of every frame of a made-up script
+     (moves, fades, karaoke, \\t, tags with numbers of every kind), on one thread and on four.
+  4. A glyph the style's font lacks is rendered from a fallback font (libass/0004: with the
+     HarfBuzz the AAR has, the thread waited for itself for good, its font's lock taken again).
+  5. The frame's static range holds on four threads: a renderer on four threads asked only when
+     the time is outside the range it gave for the frame it rendered last shows every frame as
+     one asked for every frame on one thread does.
 Exit status 0 = all passed.
 """
 import os
@@ -71,7 +73,7 @@ def built(which):
     if made.returncode:
         raise RuntimeError("libass (%s) did not build: %s" % (which, (made.stdout + made.stderr)[-600:]))
     exe = os.path.join(W, "libass-check-" + which)
-    made = sh("gcc -O2 -Wall -o %s /h/libass-check.c -I%s/libass -I%s $(PKG_CONFIG_PATH=%s/lib/x86_64-linux-gnu/pkgconfig "
+    made = sh("gcc -O2 -Wall -D_GNU_SOURCE -o %s /h/libass-check.c -I%s/libass -I%s $(PKG_CONFIG_PATH=%s/lib/x86_64-linux-gnu/pkgconfig "
               "pkg-config --cflags --libs --static libass) -lm" % (exe, src, b, prefix))
     if made.returncode:
         raise RuntimeError("libass-check (%s) did not build: %s" % (which, made.stderr[-600:]))
@@ -92,6 +94,22 @@ def script(path):
         start = i * 5
         text = "{%s}Line %d of numbers" % (tags[i % len(tags)] % (80 + (i * 37) % 1100, 60 + (i * 53) % 600), i)
         lines.append("Dialogue: %d,%s,%s,Default,,0,0,0,,%s\n" % (i % 7, stamp(start), stamp(start + 180), text))
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(HEAD + "".join(lines))
+
+
+def ranges(path):
+    """Events that stand for long, with others that move, fade, fill as karaoke and change
+    across them: a frame's range must be narrowed by each of them."""
+    def stamp(cs):
+        return "%d:%02d:%02d.%02d" % (cs // 360000, cs // 6000 % 60, cs // 100 % 60, cs % 100)
+    ev = [(0, 1400, "{\\an7\\pos(40,40)}a sign that stands"),
+          (200, 600, "{\\an5\\move(200,300,900,300,100,300)}a line that moves in its middle"),
+          (500, 800, "{\\fad(400,600)}a line that fades in and out"),
+          (850, 1100, "{\\an4\\k50\\kf80\\K40}ka ra o ke"),
+          (1000, 1300, "{\\an6\\t(800,1600,\\fscx160\\c&H00FF00&)}a line that changes"),
+          (1150, 1350, "{\\an8\\move(100,100,600,500)}one more that moves")]
+    lines = ["Dialogue: %d,%s,%s,Default,,0,0,0,,%s\n" % (i, stamp(a), stamp(b), t) for i, (a, b, t) in enumerate(ev)]
     with open(path, "w", encoding="utf-8") as f:
         f.write(HEAD + "".join(lines))
 
@@ -134,28 +152,43 @@ def main():
         result("on 32-bit ARM the cache asks for no 64-bit division and the tag reader for no strtoll()", False,
                "no NDK or no ARM headers here: ../libmpv-build/build.sh has to have run through once")
 
-    a, b = sh(after + " cache"), sh(before + " cache")
-    lines = a.stdout.strip().splitlines()
-    result("the cache behaves the same: every key goes to the bucket it went to",
-           a.returncode == 0 and b.returncode == 0 and len(lines) == 10 and a.stdout == b.stdout,
-           "%d lines, %s; e.g. \"%s\"" % (len(lines), "the same from both" if a.stdout == b.stdout else "DIFFERENT",
-                                         lines[0] if lines else ""))
-    if a.stdout != b.stdout:
-        for x, y in zip(lines, b.stdout.strip().splitlines()):
-            if x != y:
-                print("    with the patch: %s\n    without:        %s" % (x, y))
-                break
-
     n = sh(after + " numbers")
-    result("numbers are read as strtoll() held to 32 bits reads them", n.returncode == 0 and ", 0 differ" in n.stdout,
+    result("numbers are read as 0.17.5 read them (strtoll() held to 32 bits)", n.returncode == 0 and ", 0 differ" in n.stdout,
            n.stdout.strip().replace("\n", " | ")[:500])
 
     ass = os.path.join(W, "numbers.ass")
     script(ass)
-    fa, fb = sh("%s frames %s 1280 720 24" % (after, ass)), sh("%s frames %s 1280 720 24" % (before, ass))
-    da, db = fa.stdout.split("|")[0].strip(), fb.stdout.split("|")[0].strip()
-    result("a script is rendered the same", fa.returncode == 0 and fb.returncode == 0 and da == db and " 0 images" not in da,
-           "with the patch: %s; without: %s" % (da or fa.stderr[-200:], db or fb.stderr[-200:]))
+    base = sh("%s frames %s 1280 720 24" % (before, ass))
+    db = base.stdout.split("|")[0].strip()
+    for threads in (1, 4):
+        fa = sh("%s frames %s 1280 720 24 %d" % (after, ass, threads))
+        da = fa.stdout.split("|")[0].strip()
+        result("a script is rendered as 0.17.5 renders it (%d thread%s)" % (threads, "s" if threads > 1 else ""),
+               fa.returncode == 0 and base.returncode == 0 and da == db and " 0 images" not in da,
+               "with the patches: %s; 0.17.5: %s" % (da or fa.stderr[-200:], db or base.stderr[-200:]))
+
+    # A glyph the style's font lacks: a fallback face is added while the font is locked, and
+    # the HarfBuzz font made for it reads the face's tables through a callback that locks the
+    # font again (libass/0004: before it, the thread waited for itself for good).
+    fb = os.path.join(W, "fallback.ass")
+    with open(fb, "w", encoding="utf-8") as f:
+        f.write(HEAD.replace("Style: Default,DejaVu Sans,", "Style: Default,DejaVu Serif,") +
+                "Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,serif text, then \u2603 \u2708 \u203b from another font\n")
+    try:
+        r = subprocess.run("%s frames %s 1280 720 24 1" % (after, fb), shell=True, capture_output=True, text=True, timeout=60)
+        said = r.stdout.split("|")[0].strip()
+        result("a glyph from a fallback font is rendered (the font's lock taken again under it)",
+               r.returncode == 0 and " 0 images" not in said, said or r.stderr[-200:])
+    except subprocess.TimeoutExpired:
+        result("a glyph from a fallback font is rendered (the font's lock taken again under it)", False,
+               "no frame in 60 s: the thread waits for itself")
+
+    held = os.path.join(W, "ranges.ass")
+    ranges(held)
+    for name, path in (("a script of lines that stand, move, fade, fill and change", held), ("the made-up script", ass)):
+        r = sh("%s range %s 1280 720 24 4" % (after, path))
+        result("the frame's static range holds with its events rendered on four threads (%s)" % name,
+               r.returncode == 0 and ", 0 differ" in r.stdout, (r.stdout.strip() or r.stderr.strip()).replace("\n", " | ")[:400])
 
     print("all passed" if not failures else "FAILED")
     return 1 if failures else 0

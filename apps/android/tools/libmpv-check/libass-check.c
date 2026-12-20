@@ -1,22 +1,20 @@
-// libass-check: what libass/0002 (no 64-bit division for every event) may not change. Built
-// twice by run.sh subhash, against libass with the patches before it and with it, from libass's
-// own sources (the cache and the reader of numbers are not in its public interface). Each mode
-// prints lines; libass-check.py compares the two builds' lines.
+// libass-check: what Roxy's libass (libass/0001-0003: upstream since 0.17.5, the threads of the
+// web's libass, the frame's static range per event) may not change. Built by run.sh subhash
+// against libass as patched and against the 0.17.5 release, from libass's own sources (the reader
+// of numbers is not in its public interface). Each mode prints lines; libass-check.py compares.
 //
-//   libass-check cache     a cache of libass's own kind driven through 400,000 lookups, cuts and
-//                          an emptying, with five kinds of hashes: for every lookup whether it was
-//                          found, and HOW MANY ENTRIES OF ITS BUCKET WERE LOOKED AT FIRST (that is
-//                          the bucket: the same count for every lookup means every key went to
-//                          the bucket it went to before), what each cut took out and in which
-//                          order, and the order the emptying took the rest out in (the buckets'
-//                          own order)
 //   libass-check numbers   libass's reading of whole numbers (the arguments of every tag, colours,
-//                          alphas) against the C library's strtoll() held to 32 bits, which it
-//                          replaced: the same number, and the same place to read on from, for a
-//                          table of cases and two million made-up texts
-//   libass-check frames <script.ass> <w> <h> <fps>
-//                          every image of every frame of a script: a digest of place, size, colour
-//                          and every byte
+//                          alphas) against the C library's strtoll() held to 32 bits, which 0.17.5
+//                          used: the same number, and the same place to read on from, for a table
+//                          of cases and two million made-up texts
+//   libass-check frames <script.ass> <w> <h> <fps> [threads]
+//                          every image of every frame of a script, rendered on that many threads:
+//                          a digest of place, size, colour and every byte
+//   libass-check range <script.ass> <w> <h> <fps> <threads>
+//                          ass_frame_static_range() against the truth: one renderer asked for
+//                          every frame on one thread, the other on <threads> only when the time
+//                          is outside the range it gave for the frame it rendered last (as mpv
+//                          asks): every frame of the second must be the first's
 #include "config.h"
 #include "ass_compat.h"
 
@@ -28,7 +26,6 @@
 #include "ass_utils.h"
 #include "ass_font.h"
 #include "ass_outline.h"
-#include "ass_cache.h"
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -53,135 +50,6 @@ static uint64_t rnd(void)
     rnd_state ^= rnd_state >> 7;
     rnd_state ^= rnd_state << 17;
     return rnd_state;
-}
-
-// ---- cache
-
-struct key {
-    uint32_t id;
-    uint64_t hash;
-};
-
-static long made, looked, gone;
-static uint64_t gone_order;
-
-static ass_hashcode key_hash(void *key, ass_hashcode hval)
-{
-    (void) hval;
-    return ((struct key *) key)->hash;
-}
-
-static bool key_same(void *a, void *b)
-{
-    looked++;
-    return ((struct key *) a)->id == ((struct key *) b)->id;
-}
-
-static bool key_move(void *dst, void *src)
-{
-    if (dst)
-        memcpy(dst, src, sizeof(struct key));
-    return true;
-}
-
-static size_t value_make(void *key, void *value, void *priv)
-{
-    (void) priv;
-    uint32_t id = ((struct key *) key)->id;
-    *(uint32_t *) value = id * 2654435761u;
-    made++;
-    return 1 + id % 64;     // 1 is the cache's "takes no room" size: some entries have it
-}
-
-static void value_end(void *key, void *value)
-{
-    (void) value;
-    gone++;
-    gone_order = fnv(gone_order, &((struct key *) key)->id, 4);
-}
-
-static uint64_t mix(uint64_t x)
-{
-    x += 0x9e3779b97f4a7c15ULL;
-    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
-    x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
-    return x ^ (x >> 31);
-}
-
-// The kinds of hashes: well mixed (what libass's own are), and ones a careless way to pick the
-// bucket would send all to one bucket or spread otherwise.
-static uint64_t hash_of(int kind, uint32_t id)
-{
-    uint64_t m = mix(id);
-    switch (kind) {
-    case 0: return m;                                           // well mixed
-    case 1: return (m << 32) | 0x12345678;                      // only the upper half differs
-    case 2: return (m & 0xFFFFFFFF) | 0xABCDEF0100000000ULL;    // only the lower half differs
-    case 3: return (m << 32) | (m & 0xFFFFFFFF);                // both halves the same
-    default: return id % 3 ? (uint64_t) id * 0xFFFF             // multiples of the bucket count,
-                           : UINT64_MAX - (uint64_t) id * 0xFFFF; // and the same down from 2^64
-    }
-}
-
-static const CacheDesc check_desc = {
-    .hash_func = key_hash,
-    .compare_func = key_same,
-    .key_move_func = key_move,
-    .construct_func = value_make,
-    .destruct_func = value_end,
-    .key_size = sizeof(struct key),
-    .value_size = sizeof(uint32_t),
-};
-
-static int cache_mode(void)
-{
-    static const char *names[] = {"well mixed", "upper half only", "lower half only", "halves the same",
-                                  "multiples of the bucket count"};
-    for (int kind = 0; kind < 5; kind++) {
-        Cache *cache = ass_cache_create(&check_desc);
-        made = looked = gone = 0;
-        long found = 0, most = 0;
-        uint64_t story = 0xcbf29ce484222325ULL;
-        void *held[64] = {0};
-        for (long n = 0; n < 80000; n++) {
-            uint64_t r = rnd();
-            // Seven of ten lookups are of 2,000 keys asked again and again, the others of 150,000.
-            struct key key = { .id = (uint32_t) ((r >> 8) % 10 < 7 ? (r >> 16) % 2000 : (r >> 16) % 150000) };
-            key.hash = hash_of(kind, key.id);
-            long made_before = made, looked_before = looked;
-            uint32_t *value = ass_cache_get(cache, &key, NULL);
-            long step[4] = { key.id, made != made_before, looked - looked_before, value ? *value : -1 };
-            story = fnv(story, step, sizeof(step));
-            found += made == made_before;
-            if (looked - looked_before > most)
-                most = looked - looked_before;
-            if (r % 97 == 0) {              // some are held on to past the cuts, as a frame's images are
-                int slot = (r >> 40) % 64;
-                ass_cache_dec_ref(held[slot]);
-                ass_cache_inc_ref(value);
-                held[slot] = value;
-            }
-            if (n % 5000 == 4999) {
-                gone_order = 0xcbf29ce484222325ULL;
-                long gone_before = gone;
-                ass_cache_cut(cache, 60000);
-                long cut[2] = { gone - gone_before, (long) (gone_order & 0x7fffffff) };
-                story = fnv(story, cut, sizeof(cut));
-            }
-        }
-        printf("%s: 80000 lookups, %ld found, %ld made, %ld entries looked at (most for one lookup: %ld), "
-               "%ld taken out by the cuts; all of it: %016llx\n", names[kind], found, made, looked, most, gone,
-               (unsigned long long) story);
-        gone_order = 0xcbf29ce484222325ULL;
-        long gone_before = gone;
-        ass_cache_empty(cache);
-        printf("%s: emptied, %ld more taken out, in the order %016llx\n", names[kind], gone - gone_before,
-               (unsigned long long) gone_order);
-        for (int i = 0; i < 64; i++)
-            ass_cache_dec_ref(held[i]);
-        ass_cache_done(cache);
-    }
-    return 0;
 }
 
 // ---- numbers
@@ -259,11 +127,39 @@ static double now_ms(void)
     return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
 }
 
-static int frames_mode(const char *script, int w, int h, double fps)
+static ASS_Renderer *renderer(ASS_Library *lib, int threads)
+{
+    ASS_Renderer *r = ass_renderer_init(lib);
+#ifdef LIBASS_HAS_SET_THREADS
+    ass_set_threads(r, threads);
+#else
+    if (threads > 1) {
+        fprintf(stderr, "this libass has no threads\n");
+        exit(3);
+    }
+#endif
+    return r;
+}
+
+static uint64_t digest(ASS_Image *img, long *images)
+{
+    uint64_t d = 0xcbf29ce484222325ULL;
+    for (ASS_Image *i = img; i; i = i->next) {
+        int f[5] = { i->w, i->h, i->dst_x, i->dst_y, (int) i->color };
+        d = fnv(d, f, sizeof(f));
+        for (int y = 0; y < i->h; y++)
+            d = fnv(d, i->bitmap + (size_t) y * i->stride, i->w);
+        if (images)
+            (*images)++;
+    }
+    return d;
+}
+
+static int frames_mode(const char *script, int w, int h, double fps, int threads)
 {
     ASS_Library *lib = ass_library_init();
     ass_set_message_cb(lib, quiet, NULL);
-    ASS_Renderer *r = ass_renderer_init(lib);
+    ASS_Renderer *r = renderer(lib, threads);
     ass_set_frame_size(r, w, h);
     ass_set_storage_size(r, w, h);
     ass_set_fonts(r, NULL, "sans-serif", ASS_FONTPROVIDER_AUTODETECT, NULL, 1);
@@ -283,13 +179,8 @@ static int frames_mode(const char *script, int w, int h, double fps)
         double before = now_ms();
         ASS_Image *img = ass_render_frame(r, t, (long long) floor(n * frame + 0.5), NULL);
         took += now_ms() - before;
-        for (ASS_Image *i = img; i; i = i->next) {
-            int f[5] = { i->w, i->h, i->dst_x, i->dst_y, (int) i->color };
-            d = fnv(d, f, sizeof(f));
-            for (int y = 0; y < i->h; y++)
-                d = fnv(d, i->bitmap + (size_t) y * i->stride, i->w);
-            images++;
-        }
+        uint64_t one = digest(img, &images);
+        d = fnv(d, &one, sizeof(one));
         frames++;
     }
     printf("%ld frames, %ld images, all of them: %016llx | %.0f ms\n", frames, images, (unsigned long long) d, took);
@@ -299,14 +190,65 @@ static int frames_mode(const char *script, int w, int h, double fps)
     return 0;
 }
 
+static int range_mode(const char *script, int w, int h, double fps, int threads)
+{
+#ifdef LIBASS_HAS_FRAME_STATIC_RANGE
+    ASS_Library *lib = ass_library_init();
+    ass_set_message_cb(lib, quiet, NULL);
+    ASS_Renderer *truth = renderer(lib, 1), *ranged = renderer(lib, threads);
+    ASS_Renderer *both[2] = { truth, ranged };
+    for (int k = 0; k < 2; k++) {
+        ass_set_frame_size(both[k], w, h);
+        ass_set_storage_size(both[k], w, h);
+        ass_set_fonts(both[k], NULL, "sans-serif", ASS_FONTPROVIDER_AUTODETECT, NULL, 1);
+    }
+    ASS_Track *t = ass_read_file(lib, script, NULL);
+    if (!t)
+        return 2;
+    long long to = 0;
+    for (int i = 0; i < t->n_events; i++)
+        to = FFMAX(to, t->events[i].Start + t->events[i].Duration);
+    double frame = 1000.0 / fps;
+    long frames = 0, asked = 0, differ = 0;
+    long long from = 0, until = 0;
+    uint64_t kept = 0;
+    bool have = false;
+    for (long long n = 0; n <= (long long) (to / frame); n++) {
+        long long ms = (long long) floor(n * frame + 0.5);
+        uint64_t right = digest(ass_render_frame(truth, t, ms, NULL), NULL);
+        if (!have || ms < from || ms >= until) {
+            kept = digest(ass_render_frame(ranged, t, ms, NULL), NULL);
+            ass_frame_static_range(ranged, &from, &until);
+            have = true;
+            asked++;
+            if (!(from <= ms && ms < until))
+                differ++;
+        }
+        if (kept != right && differ++ < 5)
+            printf("DIFFERS at %lld ms (kept from a frame whose range was [%lld, %lld))\n", ms, from, until);
+        frames++;
+    }
+    printf("%ld frames, asked %ld, %ld differ\n", frames, asked, differ);
+    ass_free_track(t);
+    ass_renderer_done(truth);
+    ass_renderer_done(ranged);
+    ass_library_done(lib);
+    return differ ? 1 : 0;
+#else
+    fprintf(stderr, "this libass has no ass_frame_static_range()\n");
+    return 3;
+#endif
+}
+
 int main(int argc, char **argv)
 {
-    if (argc == 2 && !strcmp(argv[1], "cache"))
-        return cache_mode();
     if (argc == 2 && !strcmp(argv[1], "numbers"))
         return numbers_mode();
-    if (argc == 6 && !strcmp(argv[1], "frames"))
-        return frames_mode(argv[2], atoi(argv[3]), atoi(argv[4]), atof(argv[5]));
-    fprintf(stderr, "usage: libass-check cache | numbers | frames <script.ass> <w> <h> <fps>\n");
+    if ((argc == 6 || argc == 7) && !strcmp(argv[1], "frames"))
+        return frames_mode(argv[2], atoi(argv[3]), atoi(argv[4]), atof(argv[5]), argc == 7 ? atoi(argv[6]) : 1);
+    if (argc == 7 && !strcmp(argv[1], "range"))
+        return range_mode(argv[2], atoi(argv[3]), atoi(argv[4]), atof(argv[5]), atoi(argv[6]));
+    fprintf(stderr, "usage: libass-check numbers | frames <script.ass> <w> <h> <fps> [threads] | "
+                    "range <script.ass> <w> <h> <fps> <threads>\n");
     return 2;
 }

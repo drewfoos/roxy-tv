@@ -201,16 +201,20 @@ class LibmpvPatchTest {
         assertEquals("libmpv.so keeps a frame that stands", abis,
             abis.filter { bytes("jni/$it/libmpv.so").has("the others stood as the one before them") })
         assertEquals("libmpv.so with the switch", abis, abis.filter { bytes("jni/$it/libmpv.so").has("sub-ass-hold-frames") })
-        val libass = File("../tools/libmpv-patches/libass/0001-frame-static-range.patch").readText()
+        val libass = File("../tools/libmpv-patches/libass/0003-frame-static-range-per-event.patch").readText()
         // Every place libass reads the frame's time: a new one would have to narrow the range too.
-        for (site in listOf("ass_frame_ramp(render_priv, state->event, t,\n+                               (long long) t1 + 1, t2);",
-            "ass_frame_ramp(render_priv, state->event, t, t1, t2);", "ass_frame_ramp(state->renderer, state->event, tm_current,",
-            "// (the frame's static range) as interpolate_alpha() goes")) {
+        for (site in listOf("ass_event_ramp(state, t, (long long) t1 + 1, t2);", "ass_event_ramp(state, t, t1, t2);",
+            "ass_event_ramp(state, tm_current, tm_start, tm_end);", "// (the frame's static range) as interpolate_alpha() goes")) {
             assertTrue("libass narrows the range at: $site", libass.contains(site))
         }
         assertTrue("a banner moves with the time",
-            libass.contains("+        ass_frame_moves(render_priv);\n         state->evt_type |= EVENT_HSCROLL;"))
-        assertTrue("so does a scroll up or down", libass.contains("+        ass_frame_moves(render_priv);\n         if (v[0] < v[1]) {"))
+            libass.contains("+        ass_event_moves(state);\n         state->evt_type |= EVENT_HSCROLL;"))
+        assertTrue("so does a scroll up or down", libass.contains("+        ass_event_moves(state);\n         if (v[0] < v[1]) {"))
+        // Events are rendered on several threads at once (libass/0002): each keeps its own range
+        // in its render context, and the frame's is narrowed by every event's once they are done.
+        assertTrue("an event's range is its own", libass.contains("+    ass_range_narrow(&state->static_from, &state->static_until, from, until);"))
+        assertTrue("and the frame's is narrowed by each",
+            libass.contains("+    for (int i = 0; i < cnt; i++)\n+        ass_frame_holds(priv, priv->eimg[i].static_from, priv->eimg[i].static_until);"))
         val mpv = File(player, "MpvPlayer.kt").readText()
         assertTrue("the bench switch back to a render for every frame",
             mpv.contains("sysprop(\"debug.roxy.subhold\")?.let { opt(\"sub-ass-hold-frames\", it) }"))
@@ -275,23 +279,104 @@ class LibmpvPatchTest {
         assertTrue("only a large one", patch.contains("+        if (bytes <= (1 << 20))\n+            continue;"))
     }
 
-    // libass/0002: on a 32-bit processor (the TV's) a 64-bit division is a call into the
-    // compiler's library. libass made one for every lookup in its caches (the bucket: the
-    // remainder of a 64-bit hash) and the C library's strtoll() several for every number of
-    // a tag: a fifth of the time a frame of a sign of 5,000 pieces took there. The bucket
-    // is now worked out from the hash's four 16-bit digits (the same bucket for every hash:
-    // the count of buckets is 2^16 - 1) and tags' numbers are read by a reader of libass's
-    // own. Nothing of it can be looked for in the library: what it does is checked by
-    // tools/libmpv-check/run.sh subhash (32-bit ARM code that asks for no such division, a
-    // cache that behaves the same entry for entry, numbers read as before), and the lines
-    // are held here.
-    @Test fun libassMakesNo64BitDivisionForEveryEvent() {
-        val patch = File("../tools/libmpv-patches/libass/0002-no-64-bit-division-for-every-event.patch").readText()
-        assertTrue("the bucket from the hash's 16-bit digits", patch.contains("+    return digits % CACHE_BUCKETS;"))
-        assertTrue("which holds only for 2^16 - 1 buckets", patch.contains("+#if CACHE_BUCKETS != 0xFFFF\n+#error"))
-        assertTrue("every lookup uses it", patch.contains("+    unsigned bucket = bucket_of(desc->hash_func(key, ASS_HASH_INIT));"))
-        assertTrue("numbers are read without strtoll()", patch.contains("-    long long temp_res = strtoll(*p, p, base);"))
-        assertTrue("and stay inside 32 bits", patch.contains("+        *res = value > INT32_MAX ? INT32_MAX : (int32_t) value;"))
+    // libass/0001-0002 and mpv/0015 (libass audit S2, S3, S7, 2026-12-20): libass is upstream's
+    // since 0.17.5 (a drawing coordinate that overflowed int32 math, two double frees; the
+    // cache's buckets a power of two, so no 64-bit division for every lookup on the TV's 32-bit
+    // processor) with the threads of libass PR #793 and the rest of the libass the web already
+    // runs (jassub's; tags' numbers read without strtoll()), built with its threads;
+    // mpv asks for one a core, at most four. A heavy frame 2 to 3 times as fast on four, every
+    // image the same (tools/libmpv-check/run.sh subhash, and 70 of the library's tracks whole).
+    @Test fun libassRendersAFramesEventsOnThreads() {
+        val upstream = File("../tools/libmpv-patches/libass/0001-upstream-master-since-0.17.5.patch").readText()
+        assertTrue("the double free when HarfBuzz cannot make a blob", upstream.contains("+  // HarfBuzz frees buf itself if the blob cannot be created"))
+        assertTrue("the buckets a power of two", upstream.contains("+#define CACHE_BUCKETS 0x10000"))
+        val threads = File("../tools/libmpv-patches/libass/0002-threads-as-the-webs-libass.patch").readText()
+        assertTrue("ass_set_threads", threads.contains("+unsigned ass_set_threads(ASS_Renderer *priv, unsigned threads);"))
+        assertTrue("numbers without strtoll()", threads.contains("-    long long temp_res = strtoll(*p, p, base);"))
+        val recipe = File("../tools/libmpv-patches/recipe.patch").readText()
+        assertTrue("libass built with its threads", recipe.contains("+\t--enable-libunibreak --enable-fontconfig --enable-pthreads"))
+        // libass/0004: a glyph from a fallback face added under the font's lock, whose HarfBuzz
+        // font reads its tables through a callback that locks the font again (HarfBuzz 15):
+        // with a plain mutex the subtitles' thread waited for itself for good (on the TV, the
+        // first test build froze at the first seek into a frame that needed a fallback glyph).
+        val lock = File("../tools/libmpv-patches/libass/0004-font-lock-taken-again.patch").readText()
+        assertTrue("the font's lock is recursive", lock.contains("+    int recursive = pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);"))
+        assertEquals("libmpv.so's libass has threads", abis, abis.filter { bytes("jni/$it/libmpv.so").has("Thread startup failure") })
+        assertEquals("libmpv.so asks for them", abis,
+            abis.filter { bytes("jni/$it/libmpv.so").has("libass renders a frame's events on %u threads.") })
+        val mpv = File("../tools/libmpv-patches/mpv/0015-sub-ass-threads.patch").readText()
+        assertTrue("one a core, at most four", mpv.contains("+            threads = MPCLAMP(av_cpu_count(), 1, 4);"))
+        assertTrue("the OSD on one", mpv.contains("+    ass_set_threads(ass->render, 1);"))
+        val player = File(player, "MpvPlayer.kt").readText()
+        assertTrue("the bench switch", player.contains("sysprop(\"debug.roxy.subthreads\")?.let { opt(\"sub-ass-threads\", it) }"))
+    }
+
+    // mpv/0013 (libass audit S1, 2026-12-20): after a frame that moves (karaoke, \move, \t, a
+    // fade), the frame at the next change of the lines was rendered one picture ahead at most;
+    // when it was late, every frame kept from before held the line that ended there, so the late
+    // rule showed nothing at all: the lines that went on across the change were taken off the
+    // screen until it was rendered (on the TV ~100 ms, 116 times in one karaoke opening). The
+    // change's frame is rendered ahead for the change's own time, also before a frame the VO
+    // asked for and would show late anyway. Checked by tools/libmpv-check/run.sh subtime (7).
+    @Test fun aChangeOfLinesAfterAFrameThatMovesIsRenderedAhead() {
+        assertEquals("libmpv.so counts them", abis,
+            abis.filter { bytes("jni/$it/libmpv.so").has("of them at a change of lines after a frame that moves") })
+        val patch = File("../tools/libmpv-patches/mpv/0013-sub-change-rendered-ahead-after-a-moving-frame.patch").readText()
+        assertTrue("a moving frame is followed to its next change", patch.contains("+        if (time != f->range.next_change)\n+            return change_ahead(sub, f, pts);"))
+        assertTrue("before a frame the VO would show late", patch.contains("+        if (sub->done_seq < sub->want_seq && sub->want_late &&"))
+    }
+
+    // mpv/0014 (the TV's seek hitch, 2026-12-20): after every seek the sound output read its
+    // whole track (150 ms) of mpv's 200 ms queue at once, and the next read found too little
+    // (an underrun at every seek); and until the track's first timestamp that moved, it took the
+    // sound as begun at play(), where the TV's comes out 140-165 ms later: the pictures ran
+    // ahead of their sound and one stood 6 refreshes (100 ms) when the timestamps came. It reads
+    // a quarter of the track at a time and goes by the start its timestamps measured the last
+    // time (put right over a second when that was off). On the TV: no underrun, no hold, the
+    // pictures with their sound. Checked by tools/libmpv-check/run.sh audiotrack restart.
+    @Test fun theSoundsStartAfterASeekIsTheOneItsTimestampsMeasured() {
+        assertEquals("libmpv.so learns it", abis, abis.filter { bytes("jni/$it/libmpv.so").has("The sound began %.1f ms after play()") })
+        assertEquals("libmpv.so with the switch", abis, abis.filter { bytes("jni/$it/libmpv.so").has("start-estimate") })
+        val patch = File("../tools/libmpv-patches/mpv/0014-audiotrack-the-sounds-start-after-a-seek.patch").readText()
+        assertTrue("a quarter of the track a read", patch.contains("+                    read_samples = MPMAX(read_samples / 4, 1);"))
+        assertTrue("the frame heard before the sound began is below 0", patch.contains("+    *heard = (now - p->started_at - start) / 1e9 * p->samplerate;"))
+        assertTrue("what it was off by put right over a second", patch.contains("+#define START_BLEND_NS MP_TIME_S_TO_NS(1)"))
+        val player = File(player, "MpvPlayer.kt").readText()
+        assertTrue("the bench switch", player.contains("sysprop(\"debug.roxy.aostart\")?.let { opt(\"audiotrack-start-estimate\", it) }"))
+    }
+
+    // ffmpeg/0003 and mpv/0016 (network audit N7, 2026-12-20): an HTTPS stream was not checked
+    // at all (mpv turns tls-verify on only with libcurl or FFmpeg 63, and FFmpeg's mbedtls has
+    // no store of its own): anyone on the way could read the media token in its header. FFmpeg
+    // reads the system's trusted certificates (Conscrypt's copy, else /system's) once a process,
+    // and mpv verifies by default on Android. Checked by tools/libmpv-check/run.sh tls (a
+    // desktop build of the AAR's FFmpeg against servers of the check's own).
+    @Test fun anHttpsStreamIsVerifiedAgainstTheSystemsCertificates() {
+        assertEquals("libavformat.so reads them", abis,
+            abis.filter { bytes("jni/$it/libavformat.so").has("/apex/com.android.conscrypt/cacerts") })
+        val ffmpeg = File("../tools/libmpv-patches/ffmpeg/0003-tls-mbedtls-the-systems-certificates.patch").readText()
+        assertTrue("used where no CA file is given", ffmpeg.contains("+        mbedtls_ssl_conf_ca_chain(&tls_ctx->ssl_config, &system_ca, NULL);"))
+        assertTrue("read once", ffmpeg.contains("+        ff_thread_once(&system_ca_once, system_ca_load);"))
+        val mpv = File("../tools/libmpv-patches/mpv/0016-tls-verify-on-android.patch").readText()
+        assertTrue("mpv verifies by default on Android", mpv.contains("+#if HAVE_LIBCURL || LIBAVFORMAT_VERSION_MAJOR >= 63 || HAVE_ANDROID"))
+        val player = File(player, "MpvPlayer.kt").readText()
+        assertTrue("the bench switch", player.contains("sysprop(\"debug.roxy.tlsverify\")?.let { opt(\"tls-verify\", it) }"))
+    }
+
+    // wrapper.patch (stability X4, 2026-12-19): the event thread called the app seven times and
+    // never looked for an exception: one thrown by a callback stayed pending, and every later
+    // call of the thread was forbidden (CheckJNI aborts the app; without it the player heard
+    // nothing more). It already crashed the TV once. Each call is followed by a look that logs
+    // and clears it. Checked by tools/libmpv-check/run.sh wrapper (a stand-in JNIEnv).
+    @Test fun theEventThreadGoesOnAfterACallbackThrew() {
+        assertEquals("libplayer.so clears what a callback threw", abis,
+            abis.filter { bytes("jni/$it/libplayer.so").has("A call into the app threw (%s)") })
+        val patch = File("../tools/libmpv-patches/wrapper.patch").readText()
+        for (cleared in listOf("+    clearJavaException(env, \"eventProperty\");", "+    clearJavaException(env, \"event\");",
+            "+    clearJavaException(env, \"logMessage\");")) {
+            assertTrue("after the call: $cleared", patch.contains(cleared))
+        }
+        assertTrue("and after a string made for one", patch.contains("+    if (clearJavaException(env, \"a log line's prefix\") || !jprefix)"))
     }
 
     // The surface is the page's: mpv must have let go of it before it is destroyed, also
@@ -320,10 +405,13 @@ class LibmpvPatchTest {
         assertEquals(setOf("recipe.patch", "wrapper.patch", "0001-mediacodec-end-of-stream.patch", "0001-mediacodec-embed-subtitle-surface.patch",
             "0002-audiotrack-raw-passthrough.patch", "0003-lavcac3enc-fresh-encoder.patch", "0004-audiotrack-pause-keeps-the-queue.patch",
             "0005-audiotrack-passthrough-delay.patch", "0006-audiotrack-dead-track-plays-on.patch",
-            "0007-sub-atlas-shrinks-and-says-what-it-drops.patch", "0001-frame-static-range.patch",
+            "0007-sub-atlas-shrinks-and-says-what-it-drops.patch", "0001-upstream-master-since-0.17.5.patch",
+            "0002-threads-as-the-webs-libass.patch", "0003-frame-static-range-per-event.patch", "0004-font-lock-taken-again.patch",
             "0008-sub-ass-frames-that-stand-are-not-rendered-again.patch",
-            "0009-sub-frames-rendered-apart-from-the-picture.patch", "0002-no-64-bit-division-for-every-event.patch",
+            "0009-sub-frames-rendered-apart-from-the-picture.patch",
             "0010-sub-ass-large-frames-drawn-into-one-picture.patch", "0011-osd-texture-freed-at-a-reset.patch",
-            "0002-mediacodec-feed-loop-deadline.patch", "0012-audiotrack-timestamps-on-their-own-clock-and-no-buffer-twice.patch"), patches)
+            "0002-mediacodec-feed-loop-deadline.patch", "0012-audiotrack-timestamps-on-their-own-clock-and-no-buffer-twice.patch",
+            "0013-sub-change-rendered-ahead-after-a-moving-frame.patch", "0014-audiotrack-the-sounds-start-after-a-seek.patch",
+            "0015-sub-ass-threads.patch", "0016-tls-verify-on-android.patch", "0003-tls-mbedtls-the-systems-certificates.patch"), patches)
     }
 }

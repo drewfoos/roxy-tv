@@ -134,16 +134,18 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     // libmpv: our build of libmpv-android v1.0.0 with libplacebo 7.387.0 (GL sync leak and AV1
-    // film-grain fixes) and libass 0.17.5; mpv 0.42.0. With Roxy's patches (tools/libmpv-patches,
-    // each checked in the AAR by LibmpvPatchTest): FFmpeg's MediaCodec decoder ends its stream, mpv
-    // draws its subtitles on a second surface over a native-HDR picture (MPVLib.attachOsdSurface),
-    // its sound output's and subtitles' fixes (mpv/0002-0007), and styled subtitles that do not hold
-    // the picture: libass says how long a frame of them stands and a thread of their own renders
-    // them (libass/0001, mpv/0008, 0009; p13); a frame of them many times the picture's size is
-    // drawn into one picture before the GPU gets it, the GPU's texture for them is let go at a
-    // new file, and libass makes no 64-bit division for every event, which 32-bit ARM has to call
-    // for (mpv/0010, 0011, libass/0002; p14). Recipe: tools/build-libmpv.md.
-    implementation(files("libs/libmpv-roxy-1.0.0-pl7.387-p15.aar"))
+    // film-grain fixes) and libass 0.17.5 with upstream's fixes since and the web's threads (it
+    // renders a frame's events on four; libass/0001-0002, mpv/0015; p16); mpv 0.42.0. With Roxy's
+    // patches (tools/libmpv-patches, each checked in the AAR by LibmpvPatchTest): FFmpeg's
+    // MediaCodec decoder ends its stream, mpv draws its subtitles on a second surface over a
+    // native-HDR picture (MPVLib.attachOsdSurface), its sound output's and subtitles' fixes
+    // (mpv/0002-0007), and styled subtitles that do not hold the picture: libass says how long a
+    // frame of them stands and a thread of their own renders them (libass/0003, mpv/0008, 0009,
+    // 0013); a frame of them many times the picture's size is drawn into one picture before the
+    // GPU gets it, the GPU's texture for them is let go at a new file (mpv/0010, 0011); the sound's
+    // start after a seek as its timestamps measured it (mpv/0014); HTTPS streams verified against
+    // the system's certificates (ffmpeg/0003, mpv/0016). Recipe: tools/build-libmpv.md.
+    implementation(files("libs/libmpv-roxy-1.0.0-pl7.387-p16.aar"))
     implementation(libs.timber)
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.session)

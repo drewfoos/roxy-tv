@@ -1,0 +1,69 @@
+diff --git a/options/options.c b/options/options.c
+index 5c951bd..ec4f086 100644
+--- a/options/options.c
++++ b/options/options.c
+@@ -358,6 +358,7 @@ const struct m_sub_options mp_subtitle_sub_opts = {
+         {"sub-ass-hold-frames", OPT_BOOL(sub_ass_hold_frames)},
+         {"sub-render-ahead", OPT_BOOL(sub_render_ahead)},
+         {"sub-ass-flatten", OPT_FLOAT(sub_ass_flatten), M_RANGE(0, 1000)},
++        {"sub-ass-threads", OPT_INT(sub_ass_threads), M_RANGE(0, 16)},
+         {0}
+     },
+     .size = sizeof(OPT_BASE_STRUCT),
+diff --git a/options/options.h b/options/options.h
+index de013fe..ce73a58 100644
+--- a/options/options.h
++++ b/options/options.h
+@@ -138,6 +138,7 @@ struct mp_subtitle_opts {
+     bool sub_ass_hold_frames;
+     bool sub_render_ahead;
+     float sub_ass_flatten;
++    int sub_ass_threads;
+ };
+ 
+ // Options for both primary and secondary subs.
+diff --git a/sub/osd_libass.c b/sub/osd_libass.c
+index b8ec601..7822893 100644
+--- a/sub/osd_libass.c
++++ b/sub/osd_libass.c
+@@ -55,6 +55,10 @@ static void create_ass_renderer(struct osd_state *osd, struct ass_state *ass)
+     ass->render = ass_renderer_init(ass->library);
+     if (!ass->render)
+         abort();
++#ifdef LIBASS_HAS_SET_THREADS
++    // The OSD's few lines need no threads of libass's own (by default one a core).
++    ass_set_threads(ass->render, 1);
++#endif
+ 
+     mp_ass_configure_fonts(ass->render, osd->opts->osd_style,
+                            osd->global, ass->log);
+diff --git a/sub/sd_ass.c b/sub/sd_ass.c
+index 628dd12..4581690 100644
+--- a/sub/sd_ass.c
++++ b/sub/sd_ass.c
+@@ -22,6 +22,7 @@
+ #include <limits.h>
+ 
+ #include <libavutil/common.h>
++#include <libavutil/cpu.h>
+ #include <ass/ass.h>
+ 
+ #include "mpv_talloc.h"
+@@ -254,6 +255,17 @@ static void enable_output(struct sd *sd, bool enable)
+         ctx->ass_renderer = NULL;
+     } else {
+         ctx->ass_renderer = ass_renderer_init(ctx->ass_library);
++#ifdef LIBASS_HAS_SET_THREADS
++        // libass renders a frame's events on threads of its own (libass PR #793, as the
++        // web's libass does): a heavy frame (a karaoke opening, a sign of thousands of
++        // pieces) 2 to 3 times as fast on four. --sub-ass-threads, or 0: one a core, at most
++        // four (more gain little: the frame's events are few, its slowest one stays).
++        int threads = sd->opts->sub_ass_threads;
++        if (threads <= 0)
++            threads = MPCLAMP(av_cpu_count(), 1, 4);
++        unsigned got = ass_set_threads(ctx->ass_renderer, threads);
++        MP_VERBOSE(sd, "libass renders a frame's events on %u threads.\n", got);
++#endif
+ 
+         mp_ass_configure_fonts(ctx->ass_renderer, sd->opts->sub_style,
+                                sd->global, sd->log);

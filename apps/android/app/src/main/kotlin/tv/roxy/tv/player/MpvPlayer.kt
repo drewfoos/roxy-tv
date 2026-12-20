@@ -545,6 +545,10 @@ class MpvPlayer(
         // (`head`, the default, counts none, as before).
         sysprop("debug.roxy.aopause")?.let { opt("audiotrack-pause", it) }
         sysprop("debug.roxy.ptdelay")?.let { opt("audiotrack-passthrough-delay", it) }
+        // mpv/0014: `debug.roxy.aostart no` reads the whole track's worth of sound at once and
+        // takes the sound as begun at play(), as libmpv p15 did (an underrun and a picture held
+        // 6 refreshes after every seek on the TV).
+        sysprop("debug.roxy.aostart")?.let { opt("audiotrack-start-estimate", it) }
         // Decoded surround to an output that takes it unmixed: in its layouts and its format.
         if (output.pcmChannels >= 6) {
             opt("audio-channels", Sound.channelsFor(output))
@@ -597,6 +601,9 @@ class MpvPlayer(
         sysprop("debug.roxy.cachesecs")?.let { opt("cache-secs", it) }
         // mpv already turns on ffmpeg's HTTP reconnect; this covers resets and timeouts too.
         opt("stream-lavf-o", streamOptions(sysprop("debug.roxy.rcvbuf")))
+        // HTTPS streams are verified against the system's trusted certificates (libmpv p16:
+        // ffmpeg/0003, mpv/0016); `debug.roxy.tlsverify no` takes any certificate, as before.
+        sysprop("debug.roxy.tlsverify")?.let { opt("tls-verify", it) }
 
         // Subtitles: render ASS exactly as authored, never override styles. The bundled
         // fonts are found through fontconfig (writeFontsConf lists their folder), which
@@ -630,6 +637,9 @@ class MpvPlayer(
         sysprop("debug.roxy.subhold")?.let { opt("sub-ass-hold-frames", it) }
         sysprop("debug.roxy.subahead")?.let { opt("sub-render-ahead", it) }
         sysprop("debug.roxy.subflat")?.let { opt("sub-ass-flatten", it) }
+        // libass renders a frame's events on threads of its own (libmpv p16: one a core, at most
+        // four); `debug.roxy.subthreads 1` on one, as before, or another count.
+        sysprop("debug.roxy.subthreads")?.let { opt("sub-ass-threads", it) }
         // What libass may keep of what it rendered, held down on a device short of memory
         // (SubtitleCacheOptions.kt; `debug.roxy.subcache <MB>` to try another limit, 0 for none).
         for ((name, value) in subtitleCacheOptions(options.lowRam, sysprop("debug.roxy.subcache"))) opt(name, value)

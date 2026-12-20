@@ -1,3 +1,74 @@
+diff --git a/libmpv/src/main/cpp/event.cpp b/libmpv/src/main/cpp/event.cpp
+index b07d321..7df76a7 100644
+--- a/libmpv/src/main/cpp/event.cpp
++++ b/libmpv/src/main/cpp/event.cpp
+@@ -7,8 +7,24 @@
+ #include "log.h"
+ 
+ 
++// A call into the app that threw: what it threw is written to the log and cleared. While
++// one is pending every later JNI call of this thread is forbidden (CheckJNI aborts the app;
++// without it they fail, and the app hears of nothing more), and it would go with the thread
++// when it detaches. Called after every call into the app and every string made for one: the
++// event it was about is lost, the next one is sent.
++static bool clearJavaException(JNIEnv *env, const char *what) {
++    if (!env->ExceptionCheck())
++        return false;
++    ALOGE("A call into the app threw (%s): logged and cleared, the next event goes on", what);
++    env->ExceptionDescribe(); // (clears it too)
++    env->ExceptionClear();
++    return true;
++}
++
+ static void sendPropertyUpdateToJava(JNIEnv *env, MPVInstance* instance, mpv_event_property *prop) {
+     jstring jprop = env->NewStringUTF(prop->name);
++    if (clearJavaException(env, "a property's name") || !jprop)
++        return;
+     jstring jvalue = nullptr;
+     switch (prop->format) {
+     case MPV_FORMAT_NONE:
+@@ -25,12 +41,15 @@ static void sendPropertyUpdateToJava(JNIEnv *env, MPVInstance* instance, mpv_eve
+         break;
+     case MPV_FORMAT_STRING:
+         jvalue = env->NewStringUTF(*(const char**)prop->data);
++        if (clearJavaException(env, "a property's value") || !jvalue)
++            break;
+         env->CallVoidMethod(instance->javaObject, mpv_MPVLib_eventProperty_SS, jprop, jvalue);
+         break;
+     default:
+         ALOGV("sendPropertyUpdateToJava: Unknown property update format received in callback: %d!", prop->format);
+         break;
+     }
++    clearJavaException(env, "eventProperty");
+     if (jprop)
+         env->DeleteLocalRef(jprop);
+     if (jvalue)
+@@ -39,6 +58,7 @@ static void sendPropertyUpdateToJava(JNIEnv *env, MPVInstance* instance, mpv_eve
+ 
+ static void sendEventToJava(JNIEnv *env, MPVInstance* instance, int event) {
+     env->CallVoidMethod(instance->javaObject, mpv_MPVLib_event, event);
++    clearJavaException(env, "event");
+ }
+ 
+ static void sendLogMessageToJava(JNIEnv *env, MPVInstance* instance, mpv_event_log_message *msg) {
+@@ -52,10 +72,17 @@ static void sendLogMessageToJava(JNIEnv *env, MPVInstance* instance, mpv_event_l
+     }
+ 
+     jstring jprefix = env->NewStringUTF(msg->prefix);
++    if (clearJavaException(env, "a log line's prefix") || !jprefix)
++        return;
+     jstring jtext = env->NewStringUTF(msg->text);
++    if (clearJavaException(env, "a log line") || !jtext) {
++        env->DeleteLocalRef(jprefix);
++        return;
++    }
+ 
+     env->CallVoidMethod(instance->javaObject, mpv_MPVLib_logMessage_SiS,
+         jprefix, (jint) msg->log_level, jtext);
++    clearJavaException(env, "logMessage");
+ 
+     if (jprefix)
+         env->DeleteLocalRef(jprefix);
 diff --git a/libmpv/src/main/cpp/globals.h b/libmpv/src/main/cpp/globals.h
 index 8bf2c3b..80f1859 100644
 --- a/libmpv/src/main/cpp/globals.h

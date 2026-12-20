@@ -1,0 +1,162 @@
+diff --git a/sub/dec_sub.c b/sub/dec_sub.c
+index ff859b3..e531be1 100644
+--- a/sub/dec_sub.c
++++ b/sub/dec_sub.c
+@@ -67,7 +67,14 @@ static const struct sd_functions *const sd_list[] = {
+ // waiting for; the frame of the picture that comes next (the player's core
+ // tells its time, sub_next_frame()); and, where what is on show stands until a
+ // line begins or ends, the frame at that change, up to AHEAD_SEC before it is
+-// due, which is when a heavy sign costs its first frame.
++// due, which is when a heavy sign costs its first frame. After a frame that
++// moves (karaoke, \move, \t, a fade) the frame at that change is rendered
++// for the time of the change itself: the picture at or after it takes it as
++// its late frame (below) until a line of it ends, so a line that goes on
++// across the change is not taken off the screen while the change's own frame
++// is rendered. Where the frames are rendered slower than the pictures come (the
++// VO asks for a frame it then does not wait for, again and again), the change
++// due next is rendered before the frame the VO asked for.
+ //
+ // The VO takes the frame that is right for its time. When there is none it
+ // asks for it and waits: for good where the picture can wait (paused, a
+@@ -125,6 +132,7 @@ struct dec_sub {
+     struct mp_osd_res want_dim;     // what the VO waits for
+     int want_format;
+     double want_pts;
++    bool want_late;                 // it does not wait for it (may_be_late)
+     uint64_t want_seq, done_seq;
+     bool asked;                     // the VO's last question
+     struct mp_osd_res cur_dim;
+@@ -141,7 +149,7 @@ struct dec_sub {
+     int r_dir;
+     void (*wakeup_cb)(void *ctx, bool redraw);
+     void *wakeup_ctx;
+-    int64_t n_ready, n_waited, n_late, n_ahead;
++    int64_t n_ready, n_waited, n_late, n_ahead, n_change;
+     // What the core told last with SD_CTRL_SET_VIDEO_PARAMS and
+     // SD_CTRL_SET_ANIMATED_CHECK, and to which decoder (core thread only).
+     struct mp_image_params told_params;
+@@ -428,6 +436,31 @@ static void keep_frame(struct dec_sub *sub, struct sub_bitmaps *bitmaps,
+     };
+ }
+ 
++// After the frame `f`, which moves: the frame at the next change of its lines,
++// rendered for the time of the change. Its time is not a picture's, but the
++// picture at or after it takes it while none of its lines has ended (the late
++// rule of get_bitmaps_apart()), where every frame from before the change holds
++// a line that ended at it and none would be shown. Called with `rlock` held.
++static bool change_ahead(struct dec_sub *sub, struct sub_frame *f, double *pts)
++{
++    int64_t time = f->range.next_change;
++    if (time <= f->time || time <= sub->cur_time || time == INT64_MAX ||
++        time > sub->cur_time + (int64_t)(AHEAD_SEC * 1000) || time == sub->hopped)
++        return false;
++    for (int n = 0; n < KEPT_FRAMES; n++) {
++        struct sub_frame *o = &sub->frames[n];
++        if (o->used && o->format == sub->cur_format && osd_res_equals(o->dim, sub->cur_dim) &&
++            o->time == time)
++            return false;
++    }
++    if (find_frame(sub, sub->cur_dim, sub->cur_format, time))
++        return false;
++    sub->hopped = time;
++    sub->n_change++;
++    *pts = time / 1000.0;
++    return true;
++}
++
+ // What to render while the VO waits for nothing: the next picture's frame, or
+ // the frame at the next change of the lines. Called with `rlock` held.
+ static bool next_ahead(struct dec_sub *sub, double *pts)
+@@ -449,12 +482,13 @@ static bool next_ahead(struct dec_sub *sub, double *pts)
+         }
+     }
+ 
+-    // From the frame on show over the frames that follow it without a gap, but
+-    // never more than AHEAD_FRAMES ahead of the picture (there is room for no
+-    // more: one more would push another out, to be rendered again). Only a
+-    // frame that ends because a line begins or ends is followed: one that ends
+-    // because something starts to move is followed by a frame for every
+-    // picture, and those are rendered when their pictures come.
++    // From the frame on show over the frames that follow it, but never more
++    // than AHEAD_FRAMES ahead of the picture (there is room for no more: one
++    // more would push another out, to be rendered again). A frame that ends
++    // because a line begins or ends is followed by the frame at that time. One
++    // that ends because something moves is followed by a frame for every
++    // picture, rendered when their pictures come, and then by the frame at the
++    // next change of its lines (change_ahead()).
+     int ahead = 0;
+     for (int n = 0; n < KEPT_FRAMES; n++)
+         ahead += sub->frames[n].used && sub->frames[n].time > sub->cur_time;
+@@ -463,8 +497,9 @@ static bool next_ahead(struct dec_sub *sub, double *pts)
+     struct sub_frame *f = find_frame(sub, sub->cur_dim, sub->cur_format, sub->cur_time);
+     for (int n = 0; f && n < AHEAD_FRAMES; n++) {
+         int64_t time = f->range.until;
+-        if (time != f->range.next_change || time == INT64_MAX ||
+-            time > sub->cur_time + (int64_t)(AHEAD_SEC * 1000))
++        if (time != f->range.next_change)
++            return change_ahead(sub, f, pts);
++        if (time == INT64_MAX || time > sub->cur_time + (int64_t)(AHEAD_SEC * 1000))
+             return false;
+         f = find_frame(sub, sub->cur_dim, sub->cur_format, time);
+         if (!f) {
+@@ -478,6 +513,20 @@ static bool next_ahead(struct dec_sub *sub, double *pts)
+     return false;
+ }
+ 
++// The newest frame kept from before the picture's time (the frame on show, or
++// the one shown while the frame on show is late). Called with `rlock` held.
++static struct sub_frame *newest_behind(struct dec_sub *sub)
++{
++    struct sub_frame *f = NULL;
++    for (int n = 0; n < KEPT_FRAMES; n++) {
++        struct sub_frame *o = &sub->frames[n];
++        if (o->used && o->format == sub->cur_format && osd_res_equals(o->dim, sub->cur_dim) &&
++            o->time <= sub->cur_time && (!f || o->time > f->time))
++            f = o;
++    }
++    return f;
++}
++
+ static MP_THREAD_VOID render_thread(void *arg)
+ {
+     struct dec_sub *sub = arg;
+@@ -508,7 +557,16 @@ static MP_THREAD_VOID render_thread(void *arg)
+         int format;
+         double pts;
+         uint64_t seq = 0;
+-        if (sub->done_seq < sub->want_seq) {
++        struct sub_frame *behind = NULL;
++        if (sub->done_seq < sub->want_seq && sub->want_late &&
++            (behind = newest_behind(sub)) && change_ahead(sub, behind, &pts))
++        {
++            // The VO asked for a frame it did not wait for, and frames take longer
++            // than its pictures (what it shows is from before its time): the frame
++            // it asked for is shown late anyway, the change due next would not be.
++            dim = sub->cur_dim;
++            format = sub->cur_format;
++        } else if (sub->done_seq < sub->want_seq) {
+             dim = sub->want_dim;
+             format = sub->want_format;
+             pts = sub->want_pts;
+@@ -616,6 +674,7 @@ static struct sub_bitmaps *get_bitmaps_apart(struct dec_sub *sub,
+         sub->want_dim = dim;
+         sub->want_format = format;
+         sub->want_pts = pts;
++        sub->want_late = may_be_late;
+         uint64_t seq = ++sub->want_seq;
+         mp_cond_broadcast(&sub->rwake);
+         int64_t until = mp_time_ns() + LATE_WAIT_NS;
+@@ -699,9 +758,11 @@ void sub_destroy(struct dec_sub *sub)
+         mp_thread_join(sub->rthread);
+         MP_VERBOSE(sub, "Subtitle frames rendered apart from the picture: %lld "
+                    "were ready, %lld were waited for, %lld came late (the picture "
+-                   "did not wait), %lld were rendered ahead.\n",
++                   "did not wait), %lld were rendered ahead (%lld of them at a change "
++                   "of lines after a frame that moves).\n",
+                    (long long)sub->n_ready, (long long)sub->n_waited,
+-                   (long long)sub->n_late, (long long)sub->n_ahead);
++                   (long long)sub->n_late, (long long)sub->n_ahead,
++                   (long long)sub->n_change);
+     }
+     demux_set_stream_wakeup_cb(sub->sh, NULL, NULL);
+     if (sub->sd) {

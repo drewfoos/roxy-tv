@@ -1,0 +1,17 @@
+diff --git a/stream/network.c b/stream/network.c
+index 0087d38..92bd06a 100644
+--- a/stream/network.c
++++ b/stream/network.c
+@@ -51,7 +51,11 @@ const struct m_sub_options mp_network_conf = {
+     .defaults = &(const struct mp_network_opts){
+         .useragent = "libmpv",
+         .timeout = 60,
+-#if HAVE_LIBCURL || LIBAVFORMAT_VERSION_MAJOR >= 63
++        // On Android FFmpeg's TLS (mbedtls) is given the system's trusted certificates when
++        // no CA file is (ffmpeg/0003): an HTTPS stream is verified as the app's other
++        // connections are, and the media token in its header is not handed to whoever
++        // answers on the way.
++#if HAVE_LIBCURL || LIBAVFORMAT_VERSION_MAJOR >= 63 || HAVE_ANDROID
+         .tls_verify = true,
+ #endif
+     },

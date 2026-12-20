@@ -1,0 +1,95 @@
+diff --git a/libavformat/tls_mbedtls.c b/libavformat/tls_mbedtls.c
+index 4928009..77c16b3 100644
+--- a/libavformat/tls_mbedtls.c
++++ b/libavformat/tls_mbedtls.c
+@@ -41,6 +41,7 @@
+ #include "libavutil/parseutils.h"
+ #include "libavutil/avstring.h"
+ #include "libavutil/random_seed.h"
++#include "libavutil/thread.h"
+ 
+ static int mbedtls_x509_fingerprint(char *cert_buf, size_t cert_sz, char **fingerprint)
+ {
+@@ -324,6 +325,51 @@ int ff_dtls_export_materials(URLContext *h, char *dtls_srtp_materials, size_t ma
+     return ret;
+ }
+ 
++// The system's trusted certificates, where no CA file is given and the peer is verified:
++// mbedtls has no store of its own, so verifying with none given refused every server, and a
++// player that wanted HTTPS checked had to turn checking off. Android keeps one certificate a
++// file, PEM after a printed form of it, in Conscrypt's updatable copy (Android 14 on) or in
++// /system (as the app's own connections trust: the system's, not the user's). Read once for
++// the process and shared by every connection (it is only read from), so a seek that opens a
++// new connection does not parse them all again.
++#ifndef TLS_SYSTEM_CA_DIRS
++#ifdef __ANDROID__
++#define TLS_SYSTEM_CA_DIRS "/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts"
++#endif
++#endif
++
++#ifdef TLS_SYSTEM_CA_DIRS
++static mbedtls_x509_crt system_ca;
++static const char *system_ca_from;
++static int system_ca_unread;
++static AVOnce system_ca_once = AV_ONCE_INIT;
++
++static void system_ca_load(void)
++{
++    static const char *const dirs[] = { TLS_SYSTEM_CA_DIRS };
++    mbedtls_x509_crt_init(&system_ca);
++    for (int i = 0; i < FF_ARRAY_ELEMS(dirs); i++) {
++        // >= 0: how many files were not certificates; the first dir that gave any is the store
++        int ret = mbedtls_x509_crt_parse_path(&system_ca, dirs[i]);
++        if (ret >= 0 && system_ca.version) {
++            system_ca_from = dirs[i];
++            system_ca_unread = ret;
++            return;
++        }
++        mbedtls_x509_crt_free(&system_ca);
++        mbedtls_x509_crt_init(&system_ca);
++    }
++}
++
++static int system_ca_count(void)
++{
++    int n = 0;
++    for (const mbedtls_x509_crt *c = &system_ca; c && c->version; c = c->next)
++        n++;
++    return n;
++}
++#endif
++
+ #define OFFSET(x) offsetof(TLSContext, x)
+ 
+ static int tls_close(URLContext *h)
+@@ -546,6 +592,18 @@ static int tls_open(URLContext *h, const char *uri, int flags, AVDictionary **op
+             goto fail;
+         }
+     }
++#ifdef TLS_SYSTEM_CA_DIRS
++    else if (shr->verify && !shr->listen) {
++        ff_thread_once(&system_ca_once, system_ca_load);
++        if (!system_ca_from) {
++            av_log(h, AV_LOG_ERROR, "No trusted certificates found on this system: the server cannot be verified\n");
++            ret = AVERROR(EINVAL);
++            goto fail;
++        }
++        av_log(h, AV_LOG_VERBOSE, "The system's trusted certificates: %d from %s (%d files not read)\n",
++               system_ca_count(), system_ca_from, system_ca_unread);
++    }
++#endif
+ 
+     // load own certificate
+     if (shr->cert_file) {
+@@ -634,6 +692,11 @@ static int tls_open(URLContext *h, const char *uri, int flags, AVDictionary **op
+     mbedtls_ssl_conf_authmode(&tls_ctx->ssl_config,
+                               shr->verify ? MBEDTLS_SSL_VERIFY_OPTIONAL : MBEDTLS_SSL_VERIFY_NONE);
+     mbedtls_ssl_conf_rng(&tls_ctx->ssl_config, mbedtls_ctr_drbg_random, &tls_ctx->ctr_drbg_context);
++#ifdef TLS_SYSTEM_CA_DIRS
++    if (!shr->ca_file && shr->verify && !shr->listen)
++        mbedtls_ssl_conf_ca_chain(&tls_ctx->ssl_config, &system_ca, NULL);
++    else
++#endif
+     mbedtls_ssl_conf_ca_chain(&tls_ctx->ssl_config, &tls_ctx->ca_cert, NULL);
+ 
+     // set own certificate and private key

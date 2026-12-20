@@ -37,6 +37,14 @@ Checks:
      colour, fill as karaoke, push each other up, last one frame each and are cut by a clip,
      written out (vo=image) the new way and the old (both switches off), also with the
      file read only half a second ahead, so lines come in while it plays.
+  7. mpv/0013: a change of lines right after a frame that moves takes no line off the
+     screen that goes on across it. A line of dialogue stands from 1 s to 9 s; a sign moves
+     above it until 5 s and another one stands from 5 s; every frame libass renders takes
+     300 ms. The screen is recorded from 4 s to 7 s: the dialogue is on every picture of it
+     (before, nothing was shown from 5 s until the frame for 5 s was rendered, because every
+     frame kept from before held the sign that ended there).
+  8. mpv/0015: libass renders a frame's events on threads of its own (one a core, at most four),
+     and every picture of the file of check 6 is the same as on one thread.
 Exit status 0 = all passed.
 """
 import json
@@ -240,6 +248,16 @@ def on_screen():
                                check=True, capture_output=True).stdout)
 
 
+def recorded(seconds, fps=25):
+    """What the screen shows where mpv's window is, [fps] times a second for [seconds]:
+    (red, white, middle of the white) of each picture."""
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-f", "x11grab", "-framerate", str(fps), "-video_size", "640x360",
+                          "-i", os.environ["DISPLAY"] + "+0,0", "-t", str(seconds), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                         check=True, capture_output=True).stdout
+    size = 640 * 360 * 3
+    return [seen(raw[i:i + size]) for i in range(0, len(raw) - size + 1, size)]
+
+
 def in_file(png):
     return seen(subprocess.run(["ffmpeg", "-v", "error", "-i", png, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
                                check=True, capture_output=True).stdout)
@@ -348,6 +366,22 @@ def main():
            "white pixels on the screen: %s while the line moves, %s a quarter of a second after its end; %s frames came late"
            % (during, after, late.group(1) if late else None))
 
+    # 7. A change of lines after a frame that moves.
+    cut = make("cut", [event(1.0, 9.0, "Line", "the line of dialogue stands")],
+               [event(2.0, 5.0, "Sign", "{\\an7\\move(20,20,400,20)\\p1}m 0 0 l 120 0 120 40 0 40")],
+               [event(5.0, 8.0, "Sign", "{\\an7\\pos(300,60)\\p1}m 0 0 l 160 0 160 60 0 60")])
+    p = Player(os.path.join(W, "cut.log"), APP + GPU + ["--keep-open=always", cut], 300)
+    while time.monotonic() - p.t0 < 60 and (p.get("time-pos") or 0) < 4.0:
+        time.sleep(0.02)
+    rows = recorded(3.0)
+    text = p.close()
+    gone = sum(1 for r in rows if r[1] < 100)
+    late = re.search(r"(\d+) came late", text)
+    result("a change of lines after a frame that moves takes no line off the screen that goes on (each frame 300 ms)",
+           len(rows) >= 50 and gone == 0 and late and int(late.group(1)) >= 5,
+           "%d pictures of the screen recorded from 4 s to 7 s, the line of dialogue missing from %d; %s frames came late"
+           % (len(rows), gone, late.group(1) if late else None))
+
     # 6. The same pictures the new way and the old.
     if hold and ahead:
         mix = make("mixed", mixed())
@@ -367,6 +401,22 @@ def main():
     else:
         result("every picture is the same the new way as the old", False,
                "this mpv has no --sub-ass-hold-frames and --sub-render-ahead to compare with")
+
+    # 8. libass's threads.
+    if has_option("sub-ass-threads"):
+        mix = make("mixed", mixed())
+        one = pictures("threads-1", mix, ["--sub-ass-threads=1"])
+        many = pictures("threads-default", mix, ["--msg-level=all=warn,sub=v"])
+        differ = [f for f in one if one[f] != many.get(f)]
+        said = subprocess.run([MPV] + APP + ["--vo=null", "--ao=null", "--end=1", "--msg-level=all=warn,sub=v", mix],
+                              capture_output=True, text=True, timeout=120).stdout
+        n = re.search(r"libass renders a frame's events on (\d+) threads", said)
+        result("libass renders a frame's events on threads, and every picture is the same as on one",
+               n is not None and int(n.group(1)) > 1 and len(one) >= frames - 2 and len(one) == len(many) and not differ,
+               "%s threads; %d pictures on one thread, %d on them, %d differ" % (n.group(1) if n else "no word of", len(one),
+                                                                                len(many), len(differ)))
+    else:
+        result("libass renders a frame's events on threads", False, "this mpv has no --sub-ass-threads")
 
     print("all passed" if not failures else "FAILED")
     return 1 if failures else 0

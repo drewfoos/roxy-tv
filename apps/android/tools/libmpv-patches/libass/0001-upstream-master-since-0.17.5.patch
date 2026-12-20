@@ -1,0 +1,714 @@
+diff --git a/Changelog b/Changelog
+index 79bec30..2b77a40 100644
+--- a/Changelog
++++ b/Changelog
+@@ -1,6 +1,6 @@
+ libass (0.17.5)
+- * Fix limited OOB read and write in wrap_lines_measure (GHSA-pjjp-65r7-ppgm; CVE pending)
+- * Fix OOB bit clears for negative Matroska ReadOrder fields (GHSA-5gf7-wjfm-vmvm; CVE pending)
++ * Fix limited OOB read and write in wrap_lines_measure (GHSA-pjjp-65r7-ppgm; CVE-2026-61627)
++ * Fix OOB bit clears for negative Matroska ReadOrder fields (GHSA-5gf7-wjfm-vmvm; CVE-2026-61626)
+  * Fix \fay with glyph clusters
+  * Fix small alpha changes not always splitting runs when combined with fade
+  * Fix compilation with MSVC-mode clang
+diff --git a/MAINTAINERS b/MAINTAINERS
+index 93db19f..5b568c2 100644
+--- a/MAINTAINERS
++++ b/MAINTAINERS
+@@ -5,7 +5,11 @@ Full keys can be obtained from GitHub (linked)
+ or key servers such as https://keyserver.ubuntu.com/
+ 
+ Oleg Oshmyan (Chortos-2)  5458 C310 0671 F252 B0F4 C770 8079 D18C 21AA AAFF  https://github.com/astiob.gpg
+-Oneric                    DDAF C19E 46B2 AD2D 6B26 F843 97A0 8E0C FFD7 0951  https://github.com/TheOneric.gpg
++
++Oneric                    5EE6 3F2A 71BF 132C FE35 67E1 DFFE 615F 2824 C720  https://github.com/TheOneric.gpg
++                          signing subkeys:
++                              DDAF C19E 46B2 AD2D 6B26 F843 97A0 8E0C FFD7 0951
++
+ rcombs                    E0D5 E95A 944C F3AA F8FC 1CFB E674 C942 0777 67EB  https://github.com/rcombs.gpg
+ 
+ Changes to this list will be signed (e.g. by signing
+diff --git a/README.md b/README.md
+index 889bb6e..ff4ad92 100644
+--- a/README.md
++++ b/README.md
+@@ -38,7 +38,8 @@ and there are no stability guarantees for these manual defines.
+ 
+ - `DEBUG_LEVEL=0..3`
+   - `0` use the default set of asserts; implied if macro is not defined at all
+-  - `1`, `2` *unused*
++  - `1` enable additional asserts that may mildly impact performance
++  - `2` enable additional asserts that may seriously impact performance
+   - `3` additionally assert assumptions usually pledged to the compiler for optimization purposes
+ 
+ Information about the ASS format:
+diff --git a/libass/ass.c b/libass/ass.c
+index b9ce811..4162dce 100644
+--- a/libass/ass.c
++++ b/libass/ass.c
+@@ -1433,7 +1433,7 @@ static char *sub_recode(ASS_Library *library, char *data, size_t size,
+ {
+     iconv_t icdsc;
+     char *tocp = "UTF-8";
+-    char *outbuf;
++    char *outbuf = NULL;
+     assert(codepage);
+ 
+     if ((icdsc = iconv_open(tocp, codepage)) != (iconv_t) (-1)) {
+@@ -1443,10 +1443,13 @@ static char *sub_recode(ASS_Library *library, char *data, size_t size,
+         return NULL;
+     }
+ 
++    if (size == SIZE_MAX)
++        goto out;
++
+     {
+-        size_t osize = size;
++        size_t osize = size + 1;
+         size_t ileft = size;
+-        size_t oleft = size - 1;
++        size_t oleft = size;
+         char *ip;
+         char *op;
+         size_t rc;
+@@ -1468,7 +1471,9 @@ static char *sub_recode(ASS_Library *library, char *data, size_t size,
+             if (rc == (size_t) (-1)) {
+                 if (errno == E2BIG) {
+                     size_t offset = op - outbuf;
+-                    char *nbuf = realloc(outbuf, osize + size);
++                    char *nbuf = NULL;
++                    if (size <= SIZE_MAX - osize)
++                        nbuf = realloc(outbuf, osize + size);
+                     if (!nbuf) {
+                         free(outbuf);
+                         outbuf = 0;
+@@ -1615,6 +1620,8 @@ ASS_Track *ass_read_memory(ASS_Library *library, char *buf,
+     }
+ #endif
+     if (!copied) {
++        if (bufsize == SIZE_MAX)
++            return 0;
+         char *newbuf = malloc(bufsize + 1);
+         if (!newbuf)
+             return 0;
+diff --git a/libass/ass_cache.c b/libass/ass_cache.c
+index 47069c1..85012cd 100644
+--- a/libass/ass_cache.c
++++ b/libass/ass_cache.c
+@@ -336,7 +336,6 @@ typedef struct cache_item {
+ } CacheItem;
+ 
+ struct cache {
+-    unsigned buckets;
+     CacheItem **map;
+     CacheItem *queue_first, **queue_last;
+ 
+@@ -345,6 +344,7 @@ struct cache {
+     size_t cache_size;
+ };
+ 
++#define CACHE_BUCKETS 0x10000
+ #define CACHE_ALIGN 8
+ #define CACHE_ITEM_SIZE ((sizeof(CacheItem) + (CACHE_ALIGN - 1)) & ~(CACHE_ALIGN - 1))
+ 
+@@ -365,10 +365,9 @@ Cache *ass_cache_create(const CacheDesc *desc)
+     Cache *cache = calloc(1, sizeof(*cache));
+     if (!cache)
+         return NULL;
+-    cache->buckets = 0xFFFF;
+     cache->queue_last = &cache->queue_first;
+     cache->desc = desc;
+-    cache->map = calloc(cache->buckets, sizeof(CacheItem *));
++    cache->map = calloc(CACHE_BUCKETS, sizeof(CacheItem *));
+     if (!cache->map) {
+         free(cache);
+         return NULL;
+@@ -385,7 +384,7 @@ void *ass_cache_get(Cache *cache, void *key, void *priv)
+ {
+     const CacheDesc *desc = cache->desc;
+     size_t key_offs = CACHE_ITEM_SIZE + align_cache(desc->value_size);
+-    unsigned bucket = desc->hash_func(key, ASS_HASH_INIT) % cache->buckets;
++    unsigned bucket = desc->hash_func(key, ASS_HASH_INIT) % CACHE_BUCKETS;
+     CacheItem *item = cache->map[bucket];
+     while (item) {
+         if (desc->compare_func(key, (char *) item + key_offs)) {
+@@ -516,7 +515,7 @@ void ass_cache_cut(Cache *cache, size_t max_size)
+ 
+ void ass_cache_empty(Cache *cache)
+ {
+-    for (int i = 0; i < cache->buckets; i++) {
++    for (int i = 0; i < CACHE_BUCKETS; i++) {
+         CacheItem *item = cache->map[i];
+         while (item) {
+             assert(item->size);
+diff --git a/libass/ass_cache_template.h b/libass/ass_cache_template.h
+index 84d6f4c..c692094 100644
+--- a/libass/ass_cache_template.h
++++ b/libass/ass_cache_template.h
+@@ -34,14 +34,17 @@
+ #define START(funcname, structname) \
+     static ass_hashcode funcname##_hash(void *buf, ass_hashcode hval) \
+     { \
+-        struct structname *p = buf;
++        struct structname *p = buf; \
++        unsigned char packed[sizeof(*p) + 8] = {0}; \
++        size_t used = 0;
+ #define GENERIC(type, member) \
+-        hval = ass_hash_buf(&p->member, sizeof(p->member), hval);
++        memcpy(packed + used, &p->member, sizeof(p->member)); \
++        used += sizeof(p->member);
+ #define STRING(member) \
+         hval = ass_hash_buf(p->member.str, p->member.len, hval);
+ #define VECTOR(member) GENERIC(, member.x); GENERIC(, member.y);
+ #define END(typedefname) \
+-        return hval; \
++        return used ? ass_hash_buf(packed, (used + 7) & ~(size_t) 7, hval) : hval; \
+     }
+ 
+ #else
+@@ -70,15 +73,15 @@ END(BitmapHashKey)
+ 
+ // font is refed when inserted and unrefed when dropped
+ START(face_size_metrics, face_size_metrics_hash_key)
+-    GENERIC(ASS_Font *, font)
+     GENERIC(double, size)
++    GENERIC(ASS_Font *, font)
+     GENERIC(int, face_index)
+ END(FaceSizeMetricsHashKey)
+ 
+ // font is refed when inserted and unrefed when dropped
+ START(glyph_metrics, glyph_metrics_hash_key)
+-    GENERIC(ASS_Font *, font)
+     GENERIC(double, size)
++    GENERIC(ASS_Font *, font)
+     GENERIC(int, face_index)
+     GENERIC(int, glyph_index)
+ END(GlyphMetricsHashKey)
+@@ -86,8 +89,8 @@ END(GlyphMetricsHashKey)
+ // describes an outline glyph
+ // font is refed when inserted and unrefed when dropped
+ START(glyph, glyph_hash_key)
+-    GENERIC(ASS_Font *, font)
+     GENERIC(double, size) // font size
++    GENERIC(ASS_Font *, font)
+     GENERIC(int, face_index)
+     GENERIC(int, glyph_index)
+     GENERIC(int, bold)
+diff --git a/libass/ass_coretext.c b/libass/ass_coretext.c
+index 030ff8e..afb7325 100644
+--- a/libass/ass_coretext.c
++++ b/libass/ass_coretext.c
+@@ -274,7 +274,8 @@ static char *get_fallback(void *priv, ASS_Library *lib,
+         return NULL;
+     }
+ 
+-    CTFontRef fb = CTFontCreateForString(font, r, CFRangeMake(0, 1));
++    CTFontRef fb = CTFontCreateForString(font, r,
++                                         CFRangeMake(0, CFStringGetLength(r)));
+     CFRelease(font);
+     CFRelease(r);
+     if (!fb)
+diff --git a/libass/ass_filesystem.c b/libass/ass_filesystem.c
+index 85a8a08..57482a2 100644
+--- a/libass/ass_filesystem.c
++++ b/libass/ass_filesystem.c
+@@ -369,10 +369,12 @@ bool ass_open_dir(ASS_Dir *dir, const char *path)
+     if (!check_add_size_wtf16to8(&size, wlen) || !check_add_size_wtf16to8(&size, wlen1) ||
+             !(dir->path = malloc(size))) {
+         FindClose(dir->handle);
++        free(wpath);
+         return false;
+     }
+     dir->max_path = size;
+     char *ptr = convert_wtf16to8(dir->path, wpath, wlen);
++    free(wpath);
+     if (add_separator)
+         *ptr++ = '\\';
+     convert_wtf16to8(ptr, data.cFileName, wlen1 + 1);
+diff --git a/libass/ass_font.c b/libass/ass_font.c
+index aa12ca1..e5f9d44 100644
+--- a/libass/ass_font.c
++++ b/libass/ass_font.c
+@@ -247,6 +247,78 @@ void ass_charmap_magic(ASS_Library *library, FT_Face face)
+     }
+ }
+ 
++static bool convert_unicode_to_legacy_symbol(FT_Face face, uint32_t symbol, uint32_t *legacy_symbol)
++{
++    TT_OS2 *os2 = FT_Get_Sfnt_Table(face, FT_SFNT_OS2);
++
++    if (os2) {
++        // See: https://learn.microsoft.com/en-us/typography/legacy/legacy_arabic_fonts
++        int ARABIC_CHARSET_SIMPLIFIED  = 178;
++        int ARABIC_CHARSET_TRADITIONAL = 179;
++        uint8_t charset = (os2->fsSelection >> 8) & 0xFF;
++        if (charset == ARABIC_CHARSET_SIMPLIFIED) {
++            *legacy_symbol = ass_font_charmap_arabic_simplified(symbol);
++            return true;
++        }
++        if (charset == ARABIC_CHARSET_TRADITIONAL) {
++            *legacy_symbol = ass_font_charmap_arabic_traditional(symbol);
++            return true;
++        }
++    }
++
++    return false;
++}
++
++static uint32_t convert_unicode_to_ms_symbol(FT_Face face, uint32_t symbol)
++{
++    uint32_t legacy_symbol;
++    if (convert_unicode_to_legacy_symbol(face, symbol, &legacy_symbol))
++        return legacy_symbol;
++
++    // GDI only supports cmap format 4 for symbol fonts
++    // GDI reads the cmap's first segment startCount and
++    // uses it to know what is the first character.
++    // FT_Get_First_Char() is NOT exactly equivalent,
++    // but for well-formatted cmap, it is.
++    FT_UInt gindex;
++    FT_ULong first_char = FT_Get_First_Char(face, &gindex);
++
++    uint32_t offset;
++    switch (first_char & 0xFF00) {
++        case 0xF000:
++            offset = 0xF000;
++            break;
++
++        case 0xE000: // EUDC fonts
++        case 0x0000:
++            offset = 0;
++            break;
++
++        default:
++            offset = (uint32_t) first_char - 0x20;
++            break;
++    }
++
++    TT_OS2 *os2 = FT_Get_Sfnt_Table(face, FT_SFNT_OS2);
++    bool is_symbol_glyph_set = (offset) || (os2 &&
++                    os2->panose[0] == 5 && /* PAN_FAMILY_PICTORIAL */
++                    (os2->fsSelection & 0xFF) == 0 /* ANSI_CHARSET */);
++
++    if (!is_symbol_glyph_set)
++        return symbol;
++
++    if (symbol <= 0xFF)
++        // TODO: Use the codepage of the language track: https://github.com/libass/libass/issues/319#issuecomment-1457223424
++        // GDI use the codepage of the system to get the glyph id.
++        // There is an exception to that.
++        // If the system code page is 932, 936, 949, or 950, it will actually use 1252.
++        return offset + symbol;
++    else if (symbol >= 0xF020 && symbol <= 0xF0FF)
++        return offset + (symbol & 0xFF);
++
++    return 0;
++}
++
+ /**
+  * Adjust char index if the charmap is weird
+  * (currently all non-Unicode Microsoft cmap)
+@@ -258,26 +330,20 @@ uint32_t ass_font_index_magic(FT_Face face, uint32_t symbol)
+         return symbol;
+ 
+     if (face->charmap->platform_id == TT_PLATFORM_MICROSOFT) {
+-        switch (face->charmap->encoding) {
+-        case FT_ENCODING_MS_SYMBOL: {
+-            TT_OS2 *os2 = FT_Get_Sfnt_Table(face, FT_SFNT_OS2);
+-            if (os2) {
+-                // See: https://learn.microsoft.com/en-us/typography/legacy/legacy_arabic_fonts
+-                int ARABIC_CHARSET_SIMPLIFIED  = 178;
+-                int ARABIC_CHARSET_TRADITIONAL = 179;
+-                uint8_t charset = (os2->fsSelection >> 8) & 0xFF;
+-                if (charset == ARABIC_CHARSET_SIMPLIFIED)
+-                    return ass_font_charmap_arabic_simplified(symbol);
+-                if (charset == ARABIC_CHARSET_TRADITIONAL)
+-                    return ass_font_charmap_arabic_traditional(symbol);
+-            }
+-            return 0xF000 | symbol;
++        switch (face->charmap->encoding_id) {
++        case TT_MS_ID_SYMBOL_CS:
++            return convert_unicode_to_ms_symbol(face, symbol);
++        case TT_MS_ID_UNICODE_CS: {
++            uint32_t legacy_symbol;
++            if (convert_unicode_to_legacy_symbol(face, symbol, &legacy_symbol))
++                return legacy_symbol;
++            return symbol;
+         }
+-        case FT_ENCODING_MS_SJIS:
+-        case FT_ENCODING_MS_GB2312:
+-        case FT_ENCODING_MS_BIG5:
+-        case FT_ENCODING_MS_WANSUNG:
+-        case FT_ENCODING_MS_JOHAB:
++        case TT_MS_ID_SJIS:
++        case TT_MS_ID_GB2312:
++        case TT_MS_ID_BIG_5:
++        case TT_MS_ID_WANSUNG:
++        case TT_MS_ID_JOHAB:
+             return convert_unicode_to_mb(face->charmap->encoding, symbol);
+         default:
+             return symbol;
+diff --git a/libass/ass_fontselect.c b/libass/ass_fontselect.c
+index 2303876..31ea74a 100644
+--- a/libass/ass_fontselect.c
++++ b/libass/ass_fontselect.c
+@@ -376,7 +376,8 @@ static void free_font_info(ASS_FontProviderMetaData *meta)
+  * \param meta basic metadata of the font
+  * \param path path to the font file, or NULL
+  * \param index face index inside the file (-1 to look up by PostScript name)
+- * \param data private data for the font
++ * \param data private data for the font; ownership is taken regardless
++ *             of the result (released via destroy_font on failure)
+  * \return success
+  */
+ bool
+@@ -1000,7 +1001,6 @@ static void process_fontdata(ASS_FontProvider *priv, int idx)
+         if (!ass_font_provider_add_font(priv, &info, NULL, face_index, ft)) {
+             ass_msg(library, MSGL_WARN, "Failed to add embedded font '%s'",
+                     name);
+-            free(ft);
+         }
+ 
+         free_font_info(&info);
+diff --git a/libass/ass_fontselect.h b/libass/ass_fontselect.h
+index 9cd8cfe..59ccf27 100644
+--- a/libass/ass_fontselect.h
++++ b/libass/ass_fontselect.h
+@@ -276,7 +276,10 @@ ass_create_font_provider(ASS_Renderer *priv, ASS_FontProviderFuncs *funcs,
+  * \param path absolute path to font, or NULL for memory-based fonts
+  * \param index index inside a font collection file
+  *              (-1 to look up by PostScript name)
+- * \param data private data for font callbacks
++ * \param data private data for font callbacks. Ownership is taken
++ *             unconditionally: on failure, data is released through the
++ *             provider's destroy_font callback, so the caller must not
++ *             free it.
+  * \return success
+  *
+  */
+diff --git a/libass/ass_outline.c b/libass/ass_outline.c
+index 188f07b..f583604 100644
+--- a/libass/ass_outline.c
++++ b/libass/ass_outline.c
+@@ -79,7 +79,8 @@ void ass_outline_free(ASS_Outline *outline)
+ 
+ static bool valid_point(const FT_Vector *pt)
+ {
+-    return labs(pt->x) <= OUTLINE_MAX && labs(pt->y) <= OUTLINE_MAX;
++    return pt->x >= -OUTLINE_MAX && pt->x <= OUTLINE_MAX &&
++           pt->y >= -OUTLINE_MAX && pt->y <= OUTLINE_MAX;
+ }
+ 
+ /*
+@@ -250,8 +251,8 @@ void ass_outline_add_rect(ASS_Outline *outline,
+ {
+     assert(outline->n_points + 4 <= outline->max_points);
+     assert(outline->n_segments + 4 <= outline->max_segments);
+-    assert(abs(x0) <= OUTLINE_MAX && abs(y0) <= OUTLINE_MAX);
+-    assert(abs(x1) <= OUTLINE_MAX && abs(y1) <= OUTLINE_MAX);
++    assert(vec_in_range((ASS_Vector) { x0, y0 }, OUTLINE_MAX));
++    assert(vec_in_range((ASS_Vector) { x1, y1 }, OUTLINE_MAX));
+     assert(!outline->n_segments ||
+         (outline->segments[outline->n_segments - 1] & OUTLINE_CONTOUR_END));
+ 
+@@ -279,7 +280,7 @@ void ass_outline_add_rect(ASS_Outline *outline,
+ bool ass_outline_add_point(ASS_Outline *outline, ASS_Vector pt, char segment)
+ {
+     assert(outline->max_points);
+-    if (abs(pt.x) > OUTLINE_MAX || abs(pt.y) > OUTLINE_MAX)
++    if (!vec_in_range(pt, OUTLINE_MAX))
+         return false;
+ 
+     if (outline->n_points >= outline->max_points) {
+@@ -328,12 +329,11 @@ void ass_outline_close_contour(ASS_Outline *outline)
+  */
+ bool ass_outline_rotate_90(ASS_Outline *outline, ASS_Vector offs)
+ {
+-    assert(abs(offs.x) <= INT32_MAX - OUTLINE_MAX);
+-    assert(abs(offs.y) <= INT32_MAX - OUTLINE_MAX);
++    assert(vec_in_range(offs, INT32_MAX - OUTLINE_MAX));
+     for (size_t i = 0; i < outline->n_points; i++) {
+         ASS_Vector pt = { offs.x + outline->points[i].y,
+                           offs.y - outline->points[i].x };
+-        if (abs(pt.x) > OUTLINE_MAX || abs(pt.y) > OUTLINE_MAX)
++        if (!vec_in_range(pt, OUTLINE_MAX))
+             return false;
+         outline->points[i] = pt;
+     }
+@@ -377,7 +377,8 @@ bool ass_outline_scale_pow2(ASS_Outline *outline, const ASS_Outline *source,
+     int sy = scale_ord_y + 32;
+     const ASS_Vector *pt = source->points;
+     for (size_t i = 0; i < source->n_points; i++) {
+-        if (abs(pt[i].x) > lim_x || abs(pt[i].y) > lim_y) {
++        if (pt[i].x < -lim_x || pt[i].x > lim_x ||
++            pt[i].y < -lim_y || pt[i].y > lim_y) {
+             ass_outline_free(outline);
+             return false;
+         }
+@@ -1520,7 +1521,7 @@ bool ass_outline_stroke(ASS_Outline *result, ASS_Outline *result1,
+ 
+ #ifndef NDEBUG
+     for (size_t i = 0; i < path->n_points; i++)
+-        assert(abs(path->points[i].x) <= OUTLINE_MAX && abs(path->points[i].y) <= OUTLINE_MAX);
++        assert(vec_in_range(path->points[i], OUTLINE_MAX));
+ #endif
+ 
+     ASS_Vector *start = path->points, *cur = start;
+diff --git a/libass/ass_outline.h b/libass/ass_outline.h
+index 25848b5..7644182 100644
+--- a/libass/ass_outline.h
++++ b/libass/ass_outline.h
+@@ -87,6 +87,12 @@ typedef struct {
+ #define OUTLINE_MAX  (((int32_t) 1 << 28) - 1)
+ // cubic spline splitting requires 8 * OUTLINE_MAX + 4 <= INT32_MAX
+ 
++// well-defined for the whole int32_t range, unlike abs()-based checks
++static inline bool vec_in_range(ASS_Vector pt, int32_t lim)
++{
++    return pt.x >= -lim && pt.x <= lim && pt.y >= -lim && pt.y <= lim;
++}
++
+ void ass_outline_clear(ASS_Outline *outline);
+ bool ass_outline_alloc(ASS_Outline *outline, size_t n_points, size_t n_segments);
+ void ass_outline_free(ASS_Outline *outline);
+diff --git a/libass/ass_parse.c b/libass/ass_parse.c
+index 28d49e7..e85fc5e 100644
+--- a/libass/ass_parse.c
++++ b/libass/ass_parse.c
+@@ -219,7 +219,7 @@ static bool parse_vector_clip(RenderContext *state,
+ 
+     int scale = 1;
+     if (nargs == 2)
+-        scale = argtoi32(args[0]);
++        scale = FFMAX(argtoi32(args[0]), 1);
+ 
+     struct arg text = args[nargs - 1];
+     state->clip_drawing_text.str = text.start;
+diff --git a/libass/ass_rasterizer.c b/libass/ass_rasterizer.c
+index a0c958e..ab7fddb 100644
+--- a/libass/ass_rasterizer.c
++++ b/libass/ass_rasterizer.c
+@@ -273,7 +273,7 @@ bool ass_rasterizer_set_outline(RasterizerData *rst,
+ 
+ #ifndef NDEBUG
+     for (size_t i = 0; i < path->n_points; i++)
+-        assert(abs(path->points[i].x) <= OUTLINE_MAX && abs(path->points[i].y) <= OUTLINE_MAX);
++        assert(vec_in_range(path->points[i], OUTLINE_MAX));
+ #endif
+ 
+     ASS_Vector *start = path->points, *cur = start;
+diff --git a/libass/ass_render.c b/libass/ass_render.c
+index 18f856a..72775e3 100644
+--- a/libass/ass_render.c
++++ b/libass/ass_render.c
+@@ -180,6 +180,8 @@ void ass_renderer_done(ASS_Renderer *render_priv)
+     ass_frame_unref(render_priv->images_root);
+     ass_frame_unref(render_priv->prev_images_root);
+ 
++    render_context_done(&render_priv->state);
++
+     ass_cache_done(render_priv->cache.composite_cache);
+     ass_cache_done(render_priv->cache.bitmap_cache);
+     ass_cache_done(render_priv->cache.outline_cache);
+@@ -193,8 +195,6 @@ void ass_renderer_done(ASS_Renderer *render_priv)
+         FT_Done_FreeType(render_priv->ftlibrary);
+     free(render_priv->eimg);
+ 
+-    render_context_done(&render_priv->state);
+-
+     free(render_priv->settings.default_font);
+     free(render_priv->settings.default_family);
+ 
+@@ -3051,6 +3051,9 @@ ass_start_frame(ASS_Renderer *render_priv, ASS_Track *track,
+         && !render_priv->settings.frame_height)
+         return false;               // library not initialized
+ 
++    if (!render_priv->frame_content_width || !render_priv->frame_content_height)
++        return false;               // invalid video rectangle
++
+     if (!render_priv->fontselect)
+         return false;
+ 
+diff --git a/libass/ass_render_api.c b/libass/ass_render_api.c
+index ee1620a..bd7e923 100644
+--- a/libass/ass_render_api.c
++++ b/libass/ass_render_api.c
+@@ -37,10 +37,15 @@ static void ass_reconfigure(ASS_Renderer *priv)
+ 
+     priv->width = settings->frame_width;
+     priv->height = settings->frame_height;
+-    priv->frame_content_width = settings->frame_width - settings->left_margin -
+-        settings->right_margin;
+-    priv->frame_content_height = settings->frame_height - settings->top_margin -
+-        settings->bottom_margin;
++    long long content_width = (long long) settings->frame_width -
++        settings->left_margin - settings->right_margin;
++    long long content_height = (long long) settings->frame_height -
++        settings->top_margin - settings->bottom_margin;
++    if (content_width <= 0 || content_width > INT_MAX ||
++        content_height <= 0 || content_height > INT_MAX)
++        content_width = content_height = 0;
++    priv->frame_content_width = content_width;
++    priv->frame_content_height = content_height;
+     priv->fit_width =
+         (long long) priv->frame_content_width * priv->height >=
+         (long long) priv->frame_content_height * priv->width ?
+diff --git a/libass/ass_shaper.c b/libass/ass_shaper.c
+index d733d5d..353da02 100644
+--- a/libass/ass_shaper.c
++++ b/libass/ass_shaper.c
+@@ -59,7 +59,7 @@ struct ass_shaper {
+ 
+     // OpenType features
+     int n_features;
+-    hb_feature_t *features;
++    hb_feature_t features[NUM_FEATURES];
+     hb_language_t language;
+ 
+     // Glyph and face-size metrics caches, to speed up shaping
+@@ -68,6 +68,11 @@ struct ass_shaper {
+ 
+     hb_font_funcs_t *font_funcs;
+     hb_buffer_t *buf;
++    hb_shape_plan_t *last_plan;
++    hb_segment_properties_t last_props;
++    hb_feature_t last_features[NUM_FEATURES];
++    hb_font_t *last_font;
++    FaceSizeMetricsHashKey last_font_key;
+ 
+ #ifdef USE_FRIBIDI_EX_API
+     FriBidiBracketType *btypes;
+@@ -131,7 +136,9 @@ static bool check_par_allocations(ASS_Shaper *shaper, size_t n_pars)
+  */
+ void ass_shaper_free(ASS_Shaper *shaper)
+ {
+-    free(shaper->features);
++    hb_shape_plan_destroy(shaper->last_plan);
++    hb_font_destroy(shaper->last_font);
++    ass_cache_dec_ref(shaper->last_font_key.font);
+     free(shaper->ctypes);
+ #ifdef USE_FRIBIDI_EX_API
+     free(shaper->btypes);
+@@ -148,12 +155,8 @@ void ass_shaper_free(ASS_Shaper *shaper)
+  * \brief set up the HarfBuzz OpenType feature list with some
+  * standard features.
+  */
+-static bool init_features(ASS_Shaper *shaper)
++static void init_features(ASS_Shaper *shaper)
+ {
+-    shaper->features = calloc(NUM_FEATURES, sizeof(hb_feature_t));
+-    if (!shaper->features)
+-        return false;
+-
+     shaper->n_features = NUM_FEATURES;
+     shaper->features[VERT].tag = HB_TAG('v', 'e', 'r', 't');
+     shaper->features[VERT].end = UINT_MAX;
+@@ -165,8 +168,6 @@ static bool init_features(ASS_Shaper *shaper)
+     shaper->features[LIGA].end = UINT_MAX;
+     shaper->features[CLIG].tag = HB_TAG('c', 'l', 'i', 'g');
+     shaper->features[CLIG].end = UINT_MAX;
+-
+-    return true;
+ }
+ 
+ /**
+@@ -291,11 +292,8 @@ get_reference_table(hb_face_t *hbface, hb_tag_t tag, void *font_data)
+     return NULL;
+   }
+ 
+-  hb_blob_t *blob = hb_blob_create(buf, len, HB_MEMORY_MODE_WRITABLE, buf, free);
+-  if (len > 0 && hb_blob_is_immutable(blob))
+-      free(buf);
+-
+-  return blob;
++  // HarfBuzz frees buf itself if the blob cannot be created
++  return hb_blob_create(buf, len, HB_MEMORY_MODE_WRITABLE, buf, free);
+ }
+ 
+ static hb_bool_t
+@@ -471,6 +469,11 @@ static hb_font_t *get_hb_font(ASS_Shaper *shaper, GlyphInfo *info)
+         .face_index = info->face_index,
+         .size = info->font_size,
+     };
++    if (shaper->last_font && shaper->last_font_key.font == key.font &&
++        shaper->last_font_key.size == key.size &&
++        shaper->last_font_key.face_index == key.face_index)
++        return hb_font_reference(shaper->last_font);
++
+     FT_Size_Metrics *m = ass_cache_get(shaper->face_size_metrics_cache, &key, NULL);
+     if (!m)
+         return NULL;
+@@ -492,6 +495,13 @@ static hb_font_t *get_hb_font(ASS_Shaper *shaper, GlyphInfo *info)
+ 
+     update_hb_size(hb_font, font->faces[info->face_index], m);
+ 
++    hb_shape_plan_destroy(shaper->last_plan);
++    shaper->last_plan = NULL;
++    hb_font_destroy(shaper->last_font);
++    ass_cache_dec_ref(shaper->last_font_key.font);
++    shaper->last_font = hb_font_reference(hb_font);
++    shaper->last_font_key = key;
++    ass_cache_inc_ref(key.font);
+     return hb_font;
+ }
+ 
+@@ -659,6 +669,8 @@ shape_harfbuzz_process_run(GlyphInfo *glyphs, hb_buffer_t *buf, int offset)
+  */
+ static bool shape_harfbuzz(ASS_Shaper *shaper, GlyphInfo *glyphs, size_t len)
+ {
++    // Use the OpenType backend for compatibility with GDI-based renderers.
++    static const char *const shapers[] = {"ot", NULL};
+     int i;
+     hb_buffer_t *buf = shaper->buf;
+     hb_segment_properties_t props = HB_SEGMENT_PROPERTIES_DEFAULT;
+@@ -712,7 +724,16 @@ static bool shape_harfbuzz(ASS_Shaper *shaper, GlyphInfo *glyphs, size_t len)
+         hb_buffer_set_segment_properties(buf, &props);
+ 
+         set_run_features(shaper, glyphs + offset);
+-        hb_shape(font, buf, shaper->features, shaper->n_features);
++        if (!shaper->last_plan ||
++            !hb_segment_properties_equal(&props, &shaper->last_props) ||
++            memcmp(shaper->features, shaper->last_features, sizeof(shaper->last_features))) {
++            hb_shape_plan_destroy(shaper->last_plan);
++            shaper->last_plan = hb_shape_plan_create_cached(hb_font_get_face(font),
++                    &props, shaper->features, shaper->n_features, shapers);
++            shaper->last_props = props;
++            memcpy(shaper->last_features, shaper->features, sizeof(shaper->last_features));
++        }
++        hb_shape_plan_execute(shaper->last_plan, font, buf, shaper->features, shaper->n_features);
+ 
+         shape_harfbuzz_process_run(glyphs, buf,
+                 shaper->whole_text_layout ? 0 : offset - lead_context);
+@@ -1027,8 +1048,7 @@ ASS_Shaper *ass_shaper_new(Cache *metrics_cache, Cache *face_size_metrics_cache)
+ 
+     shaper->base_direction = FRIBIDI_PAR_ON;
+ 
+-    if (!init_features(shaper))
+-        goto error;
++    init_features(shaper);
+     shaper->face_size_metrics_cache = face_size_metrics_cache;
+     shaper->metrics_cache = metrics_cache;
+ 
+diff --git a/libass/ass_utils.h b/libass/ass_utils.h
+index 5b7cc7a..a78e2ab 100644
+--- a/libass/ass_utils.h
++++ b/libass/ass_utils.h
+@@ -55,6 +55,18 @@
+ 
+ #define FEATURE_MASK(feat) (((uint32_t) 1) << (feat))
+ 
++#if DEBUG_LEVEL >= 1
++    #define ASS_ASSERT1(x) assert(x)
++#else
++    #define ASS_ASSERT1(x) ((void) 0)
++#endif
++
++#if DEBUG_LEVEL >= 2
++    #define ASS_ASSERT2(x) assert(x)
++#else
++    #define ASS_ASSERT2(x) ((void) 0)
++#endif
++
+ #if DEBUG_LEVEL >= 3
+     #define ASSUME(x) assert(x)
+ #elif __has_builtin(__builtin_assume)

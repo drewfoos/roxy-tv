@@ -20,7 +20,7 @@
  *
  * Built and run by run.sh beside it, against an mpv source tree with the patches applied.
  * Each check prints PASS or FAIL with what it saw; exit status 0 = all passed. One group:
- * an argument (pause, seek, stamp, below, dead, clock, fallback); the output's own messages:
+ * an argument (pause, seek, stamp, below, dead, clock, fallback, restart); the output's own messages:
  * CHECK_VERBOSE=1.
  */
 
@@ -121,6 +121,7 @@ static struct track {
     int stamp_latency_ms;   // the frame presented now is this far behind the head (0 = none)
     int stale_stamps;       // after play() following a pause: give the old stamp so many times
     int stamp_after_ms;     // no timestamp at all for so long after every play() (a device slow to give one)
+    bool zero_stamps;       // before its first frame is heard, a timestamp of frame 0 (the television)
     int64_t last_play_ns;
     bool was_paused;
     int64_t old_stamp_pos, old_stamp_time;
@@ -163,8 +164,27 @@ static struct {
     double base_seen[4096];  // ... of which written and held, by its playback head (s)
     double smooth_seen[4096];// ... written and held, by the frame playing now (s)
     double queued_seen[4096];// what the track really holds (s; PCM)
+    double truth_seen[4096]; // what lies ahead of what it reads, by the frame heard now (s; PCM)
+    int64_t at_seen[4096];   // when
     int seen;
+    // mpv's queue (the `restart` group): what the decoder has made and the output not read,
+    // made at fill_per_ms frames a millisecond up to queue_max; a read that finds less than
+    // it asks for is an underrun (buffer.c stops playing until the queue is full again).
+    bool queue_on;
+    double queue, queue_max, fill_per_ms;
+    int64_t fill_at;
+    int underruns;
 } model;
+
+// The frame heard now (frames played, less those still below the track; below 0 before the
+// first one is heard). With T.lock held.
+static double heard_now(void);
+static void queue_fill(void)
+{
+    int64_t now = clock_ns();
+    model.queue = MPMIN(model.queue_max, model.queue + (now - model.fill_at) / 1e6 * model.fill_per_ms);
+    model.fill_at = now;
+}
 
 static uint8_t stream_byte(uint32_t stretch, uint64_t at)
 {
@@ -200,9 +220,20 @@ int ao_read_data(struct ao *ao, void **data, int samples, int64_t out_time_ns, b
 {
     struct priv *p = ao->priv;
     pthread_mutex_lock(&model_lock);
+    if (model.queue_on) {
+        queue_fill();
+        // After an underrun the player starts the output again once its queue is full.
+        if (!model.playing && !model.paused && model.queue >= model.queue_max)
+            model.playing = true;
+    }
     if (!model.playing || model.paused) {
         pthread_mutex_unlock(&model_lock);
         return 0;
+    }
+    bool short_read = false;
+    if (model.queue_on && model.queue < samples) {
+        samples = (int)model.queue;
+        short_read = true;
     }
     // The output reads in its own thread: what it holds is its own to read here.
     if (model.seen < 4096) {
@@ -213,7 +244,9 @@ int ao_read_data(struct ao *ao, void **data, int samples, int64_t out_time_ns, b
         pthread_mutex_lock(&T.lock);
         model.smooth_seen[model.seen] = ((int32_t)(p->written_frames - T.head) - T.owed) / rate + held;
         model.queued_seen[model.seen] = T.fifo_len / T.frame_size / rate;
+        model.truth_seen[model.seen] = (p->written_frames - heard_now()) / rate + held;
         pthread_mutex_unlock(&T.lock);
+        model.at_seen[model.seen] = mp_time_ns();
         model.delay_seen[model.seen] = (out_time_ns - mp_time_ns()) / 1e9 - samples / rate;
         model.seen++;
     }
@@ -222,6 +255,13 @@ int ao_read_data(struct ao *ao, void **data, int samples, int64_t out_time_ns, b
         d[i] = stream_byte(model.stretch, model.pos + i);
     model.pos += samples * ao->sstride;
     model.reads++;
+    if (model.queue_on) {
+        model.queue -= samples;
+        if (short_read) {
+            model.underruns++;
+            model.playing = false;
+        }
+    }
     pthread_mutex_unlock(&model_lock);
     return samples;
 }
@@ -249,6 +289,9 @@ static void bc_seek(struct ao *ao)
     pthread_mutex_lock(&model_lock);
     model.stretch++;
     model.pos = 0;
+    // The player fills its queue from the new place before it starts the output again.
+    model.queue = model.queue_max;
+    model.fill_at = clock_ns();
     bc_streaming = false;
     model.playing = false;
     bc_hw_paused = false;
@@ -642,7 +685,7 @@ static jboolean f_CallBooleanMethod(JNIEnv *env, jobject o, jmethodID m, ...)
                     T.old_stamp_time = ts->stamp_time;
                 }
             }
-            r = ts->stamp_pos > 0;
+            r = ts->stamp_pos > 0 || T.zero_stamps;
         }
         pthread_mutex_unlock(&T.lock);
     }
@@ -650,14 +693,21 @@ static jboolean f_CallBooleanMethod(JNIEnv *env, jobject o, jmethodID m, ...)
     return r;
 }
 
+static int min_buffer_bytes = 3840;
+
 static jint f_CallStaticIntMethod(JNIEnv *env, jclass c, jmethodID m, ...)
 {
     struct fmeth *f = (struct fmeth *)m;
     if (!strcmp(f->name, "getNativeOutputSampleRate"))
         return 48000;
     if (!strcmp(f->name, "getMinBufferSize"))
-        return 3840;
+        return min_buffer_bytes;
     return 0;
+}
+
+static double heard_now(void)
+{
+    return (double)T.head + T.owed - (double)T.stamp_latency_ms * T.rate / 1000;
 }
 
 static jlong f_GetLongField(JNIEnv *env, jobject o, jfieldID fid)
@@ -830,6 +880,11 @@ static bool set_option(struct ao *ao, const char *name, const char *value)
 
 static struct ao *open_ao(bool raw, const char *pause, const char *delay)
 {
+#ifdef START_BLEND_NS
+    // What an earlier check's output learned of its track's start is not this one's.
+    atomic_store(&learned_start_ns[0], 0);
+    atomic_store(&learned_start_ns[1], 0);
+#endif
     memset(&model, 0, sizeof(model));
     model.raw = raw;
     tracks_made = tracks_released = 0;
@@ -1323,6 +1378,82 @@ static void check_fallback(void)
            opened, resumed, sought);
 }
 
+// The seek hitch on the television (mpv/0014): (1) the output read its whole track (150 ms
+// there) of mpv's queue of 200 ms at once, so the next read, made at once since the track took
+// the first without waiting, found too little: an underrun at every seek; (2) until the
+// track's first timestamp that moves (a frame of the stand-in heard 150 ms after its head,
+// getLatency() saying 98: the television's figures, and a timestamp of frame 0 till then),
+// the output's delay said the sound had begun when it had not, and the picture stood 6
+// refreshes when it was put right. With the fix: no underrun, the delay right from the start
+// of the second seek on (the start learned from the first), and what the first was off by put
+// right a little at a time. With --audiotrack-start-estimate=no the output does as before.
+static void check_restart(bool estimate)
+{
+    min_buffer_bytes = 14400; // a track of 150 ms, as the television's
+    struct ao *ao = open_ao(false, "keep", NULL);
+    min_buffer_bytes = 3840;
+    char name[200];
+    snprintf(name, sizeof(name), "three seeks, PCM, a track 150 ms long whose sound comes out 150 ms after its head%s",
+             estimate ? ": no underrun, the delay right from the second seek, nothing put right at once"
+                      : ", --audiotrack-start-estimate=no: (underruns and a jump, as before)");
+    if (!ao || (!estimate && !set_option(ao, "start-estimate", "no"))) {
+        if (ao)
+            close_ao(ao);
+        result(name, estimate ? false : true, "no such output or option");
+        return;
+    }
+    pthread_mutex_lock(&T.lock);
+    T.af_latency_ms = 98;
+    T.stamp_latency_ms = 150;
+    T.zero_stamps = true;
+    T.stale_stamps = 0;
+    T.stamp_after_ms = 0;
+    pthread_mutex_unlock(&T.lock);
+    pthread_mutex_lock(&model_lock);
+    model.queue_on = true;
+    model.queue_max = 9600; // ao->buffer: 200 ms (more than the track's 150)
+    model.queue = model.queue_max;
+    model.fill_per_ms = 480; // the decoder: ten times as fast as the sound plays
+    model.fill_at = clock_ns();
+    pthread_mutex_unlock(&model_lock);
+    wait_ms(1200);
+    int seeks[3];
+    for (int i = 0; i < 3; i++) {
+        seeks[i] = reads_now();
+        bc_seek(ao);
+        wait_ms(1100);
+    }
+    int end = reads_now();
+    // For each seek: the most the delay was off by in its first 600 ms, and the largest
+    // change of that from one read to the next in its first second (a jump of mpv's clock).
+    double off[3] = {0}, step[3] = {0};
+    pthread_mutex_lock(&model_lock);
+    for (int i = 0; i < 3; i++) {
+        int to = i < 2 ? seeks[i + 1] : end;
+        int64_t t0 = seeks[i] < model.seen ? model.at_seen[seeks[i]] : 0;
+        double prev = 0;
+        bool have = false;
+        for (int k = seeks[i]; k < to && k < model.seen; k++) {
+            double e = (model.delay_seen[k] - model.truth_seen[k]) * 1000;
+            if (model.at_seen[k] - t0 < MP_TIME_MS_TO_NS(600))
+                off[i] = MPMAX(off[i], fabs(e));
+            if (have && model.at_seen[k] - t0 < MP_TIME_S_TO_NS(1))
+                step[i] = MPMAX(step[i], fabs(e - prev));
+            prev = e;
+            have = true;
+        }
+    }
+    int underruns = model.underruns;
+    pthread_mutex_unlock(&model_lock);
+    close_ao(ao);
+    bool good = underruns == 0 && off[1] <= 8 && off[2] <= 8 && step[0] <= 10 && step[1] <= 10 && step[2] <= 10;
+    bool old = underruns > 0 && (step[1] > 30 || step[2] > 30);
+    result(name, estimate ? good : old,
+           "%d underruns; said - true at most %.1f / %.1f / %.1f ms in the first 600 ms after each seek; "
+           "the largest change of that from one read to the next %.1f / %.1f / %.1f ms",
+           underruns, off[0], off[1], off[2], step[0], step[1], step[2]);
+}
+
 int main(int argc, char **argv)
 {
     verbose = getenv("CHECK_VERBOSE") != NULL;
@@ -1360,6 +1491,10 @@ int main(int argc, char **argv)
     }
     if (!*only || !strcmp(only, "fallback"))
         check_fallback();
+    if (!*only || !strcmp(only, "restart")) {
+        check_restart(true);
+        check_restart(false);
+    }
     printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;
 }

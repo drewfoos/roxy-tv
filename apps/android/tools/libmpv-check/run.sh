@@ -10,23 +10,26 @@
 #                                          TV does; the first frame after the seek must hold
 #                                          nothing of the old place (heard by a new decoder,
 #                                          as a soundbar that starts afresh at the break)
-#   tools/libmpv-check/run.sh audiotrack   mpv/0004-0006, 0012: the Android sound output against a
-#                                          stand-in AudioTrack (audiotrack-check.c): pauses,
-#                                          seeks, timestamps, the latency below the track, a
-#                                          track that died, the timestamps on their own clock,
-#                                          the delay until a track gives one (... audiotrack
-#                                          dead: that group only)
+#   tools/libmpv-check/run.sh audiotrack   mpv/0004-0006, 0012, 0014: the Android sound output
+#                                          against a stand-in AudioTrack (audiotrack-check.c):
+#                                          pauses, seeks, timestamps, the latency below the
+#                                          track, a track that died, the timestamps on their own
+#                                          clock, the delay until a track gives one, the sound's
+#                                          start after a seek (... audiotrack dead: that group
+#                                          only)
 #   tools/libmpv-check/run.sh subtitles    mpv/0007: subtitles too large for the GPU, drawn
 #                                          with vo=gpu (GLES, Mesa's software GL in a virtual
 #                                          X server, its texture limit held to 4096 by a
 #                                          check-only line) and vo=image (subs-check.py)
-#   tools/libmpv-check/run.sh subtime      libass/0001, mpv/0008, 0009: subtitles that take
-#                                          long to render (a check-only line makes every frame
-#                                          libass renders take as long as the check says): a
-#                                          sign that stands is rendered once, a line that moves
+#   tools/libmpv-check/run.sh subtime      libass/0003, mpv/0008, 0009, 0013, 0015: subtitles that
+#                                          take long to render (a check-only line makes every
+#                                          frame libass renders take as long as the check says):
+#                                          a sign that stands is rendered once, a line that moves
 #                                          and a sign that takes long to appear do not hold the
-#                                          picture, a paused picture waits for them, and every
-#                                          picture is the same as the old way (subs-time-check.py)
+#                                          picture, a paused picture waits for them, a change of
+#                                          lines after a moving frame takes no line off that goes
+#                                          on, every picture is the same as the old way and on
+#                                          libass's threads as on one (subs-time-check.py)
 #   tools/libmpv-check/run.sh subflat      mpv/0010, 0011: a frame of subtitles many times the
 #                                          picture's size is drawn into one picture before the
 #                                          GPU gets it and looks the same (against the GPU
@@ -36,16 +39,30 @@
 #                                          GPU's texture limit is drawn so; the GPU's texture
 #                                          for a large frame is let go at a new file
 #                                          (subs-flat-check.py)
-#   tools/libmpv-check/run.sh subhash      libass/0002: on 32-bit ARM (the NDK's compiler) the
-#                                          cache asks for no 64-bit division and the tag reader
-#                                          for no strtoll(); the cache puts every key in the
-#                                          bucket it was in, numbers are read and a script is
-#                                          rendered as before (libass-check.py, libass-check.c)
+#   tools/libmpv-check/run.sh subhash      libass/0001-0003 against the 0.17.5 release: on 32-bit
+#                                          ARM (the NDK's compiler) the cache asks for no 64-bit
+#                                          division and the tag reader for no strtoll(); numbers
+#                                          are read and a script is rendered as 0.17.5 does, on
+#                                          one thread and on four; the frame's static range
+#                                          holds on four (libass-check.py, libass-check.c)
+#   tools/libmpv-check/run.sh wrapper      wrapper.patch: the JNI wrapper's event thread against a
+#                                          stand-in JNIEnv that keeps JNI's rule for exceptions
+#                                          (wrapper-check.cpp): a callback of the app that throws
+#                                          takes no later event with it and leaves nothing
+#                                          pending (WRAPPER_UNPATCHED=1: the wrapper as libmpv-
+#                                          android has it, to see it fail)
+#   tools/libmpv-check/run.sh tls          ffmpeg/0003: a desktop build of the AAR's FFmpeg with
+#                                          mbedtls (its list of the system's certificate folders
+#                                          set to the check's by a check-only line) opens HTTPS
+#                                          servers of this machine: one a trusted authority signed
+#                                          is read; an untrusted, a self-signed, another host's
+#                                          are refused (tls-check.py, tls-check.c; FFMPEG_UPTO=2:
+#                                          without the patch)
 #   UPTO=2 tools/libmpv-check/run.sh ...   with the mpv patches up to 0002 only: the checks of
 #                                          a later patch then fail (see a check fail without
 #                                          its fix)
-#   LIBASS_UPTO=1 tools/libmpv-check/run.sh subhash
-#                                          the same for libass's patches
+#   LIBASS_UPTO=0 tools/libmpv-check/run.sh subhash
+#                                          the same for libass's patches (0: the release)
 #
 # Exit status 0 = everything passed. About ten minutes, a third of it the desktop build.
 set -euo pipefail
@@ -68,13 +85,13 @@ mkdir -p "$W/mpv/subprojects/libplacebo" "$W/jni" "$W/libass"
 cp "$JNI" "$W/jni/"
 
 # libass as its tag has it, then Roxy's patches: the AAR's mpv is built against that one (mpv/0008
-# asks it how long a frame holds), not Debian's.
+# asks it how long a frame holds, mpv/0015 for its threads), not Debian's.
 git -C "$B/deps/libass" archive HEAD | tar -x -C "$W/libass"
 for p in "$PATCHES"/../libass/*.patch; do
   [ -f "$p" ] || continue
   n=$(basename "$p" | cut -c1-4)
-  # (libass as it was before 0002, for the checks of what 0002 may not change)
-  if [ "$((10#$n))" -eq 2 ]; then cp -r "$W/libass" "$W/libass-before"; fi
+  # (the release as it is, for the checks of what the patches may not change)
+  if [ "$((10#$n))" -eq 1 ]; then cp -r "$W/libass" "$W/libass-before"; fi
   [ "$((10#$n))" -le "$LIBASS_UPTO" ] || continue
   (cd "$W/libass" && git apply "$p")
   echo "with libass/$(basename "$p")"
@@ -115,7 +132,41 @@ RUN=(docker run --rm --init --network none --cpus 4 --memory 4g -u "$(id -u):$(i
      -e LD_LIBRARY_PATH=/w/prefix/lib/x86_64-linux-gnu -e PKG_CONFIG_PATH=/w/prefix/lib/x86_64-linux-gnu/pkgconfig
      -v "$W:/w" -v "$HERE:/h:ro" "${ARM[@]}" roxy-libmpv-check)
 
-echo "== libass and a desktop mpv from those sources"
+# The JNI wrapper's sources as libmpv-android's tag has them, then wrapper.patch's part of them.
+mkdir -p "$W/wrapper"
+git -C "$B/.." archive HEAD libmpv/src/main/cpp | tar -x -C "$W/wrapper"
+if [ -z "${WRAPPER_UNPATCHED:-}" ]; then
+  (cd "$W/wrapper" && git apply --include='libmpv/src/main/cpp/*' "$PATCHES/../wrapper.patch")
+fi
+
+if [ "$WHAT" = all ] || [ "$WHAT" = tls ]; then
+  # FFmpeg and mbedtls as the AAR has them, FFmpeg's patches up to FFMPEG_UPTO, built for this
+  # machine with no more than TLS over TCP and HTTP. A check-only line: the system's
+  # certificate folders are the check's own (on Android: Conscrypt's, then /system's).
+  mkdir -p "$W/ffmpeg" "$W/mbedtls"
+  git -C "$B/deps/ffmpeg" archive HEAD | tar -x -C "$W/ffmpeg"
+  for p in "$PATCHES"/../ffmpeg/*.patch; do
+    n=$(basename "$p" | cut -c1-4)
+    [ "$((10#$n))" -le "${FFMPEG_UPTO:-9999}" ] || continue
+    (cd "$W/ffmpeg" && git apply "$p")
+    echo "with ffmpeg/$(basename "$p")"
+  done
+  sed -i '1i #define TLS_SYSTEM_CA_DIRS "/w/tls/apex", "/w/tls/system"' "$W/ffmpeg/libavformat/tls_mbedtls.c"
+  (cd "$B/deps/mbedtls" && tar -c --exclude=.git --exclude='*.o' --exclude='*.a' .) | tar -x -C "$W/mbedtls"
+fi
+
+if [ "$WHAT" != wrapper ] && [ "$WHAT" != tls ]; then
+echo "== HarfBuzz, libass and a desktop mpv from those sources"
+# The HarfBuzz the AAR has (Debian's is older, and makes its fonts otherwise: libass/0004).
+mkdir -p "$W/harfbuzz"
+git -C "$B/deps/harfbuzz" archive HEAD | tar -x -C "$W/harfbuzz"
+if ! "${RUN[@]}" sh -c 'cd /w/harfbuzz && meson setup build --buildtype=release --prefix=/w/prefix -Dtests=disabled -Ddocs=disabled \
+      -Dutilities=disabled -Dintrospection=disabled -Dglib=disabled -Dgobject=disabled -Dcairo=disabled -Dchafa=disabled \
+      -Dicu=disabled -Dpng=disabled -Dzlib=disabled -Dfreetype=enabled -Draster=disabled -Dvector=disabled -Dgpu=disabled \
+      -Dsubset=disabled >/w/meson-harfbuzz.log 2>&1 && ninja -j4 -C build install >/w/ninja-harfbuzz.log 2>&1'; then
+  tail -n 30 "$W/meson-harfbuzz.log" "$W/ninja-harfbuzz.log" 2>/dev/null
+  exit 2
+fi
 if ! "${RUN[@]}" sh -c 'cd /w/libass && meson setup build --buildtype=release --prefix=/w/prefix -Dasm=disabled \
       -Dtest=disabled -Dcompare=disabled -Dprofile=disabled -Dfuzz=disabled -Dcheckasm=disabled >/w/meson-libass.log 2>&1 \
       && ninja -C build install >/w/ninja-libass.log 2>&1'; then
@@ -129,8 +180,37 @@ if [ "$WHAT" != subhash ] && ! "${RUN[@]}" sh -c 'cd /w/mpv && meson setup build
   tail -n 30 "$W/meson.log" "$W/ninja.log" 2>/dev/null
   exit 2
 fi
+fi
 
 failed=0
+
+if [ "$WHAT" = all ] || [ "$WHAT" = tls ]; then
+  echo "== ffmpeg/0003: HTTPS verified against the system's certificates"
+  if "${RUN[@]}" sh -c 'cd /w/mbedtls && make -j4 -C library CC=gcc >/w/mbedtls.log 2>&1 && cd /w/ffmpeg && \
+        ./configure --cc=gcc --disable-everything --disable-programs --disable-doc --disable-avdevice --disable-swscale \
+          --disable-avfilter --disable-swresample --disable-x86asm --enable-version3 --enable-mbedtls --enable-protocol=https \
+          --enable-protocol=http --enable-protocol=tcp --enable-protocol=udp --enable-protocol=tls \
+          --extra-cflags=-I/w/mbedtls/include --extra-ldflags=-L/w/mbedtls/library >/w/ffmpeg-configure.log 2>&1 && \
+        make -j4 >/w/ffmpeg-make.log 2>&1 && \
+        gcc -O1 -I/w/ffmpeg -o /w/tls-check /h/tls-check.c /w/ffmpeg/libavformat/libavformat.a /w/ffmpeg/libavcodec/libavcodec.a \
+          /w/ffmpeg/libavutil/libavutil.a -L/w/mbedtls/library -lmbedtls -lmbedx509 -lmbedcrypto -lz -lpthread -lm'; then
+    "${RUN[@]}" python3 -I /h/tls-check.py /w/tls-check /w || failed=1
+  else
+    tail -n 30 "$W/mbedtls.log" "$W/ffmpeg-configure.log" "$W/ffmpeg-make.log" 2>/dev/null
+    failed=1
+  fi
+fi
+
+if [ "$WHAT" = all ] || [ "$WHAT" = wrapper ]; then
+  echo "== wrapper.patch: the JNI wrapper's event thread after a callback that threw"
+  if "${RUN[@]}" g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wno-unused-function \
+      -I/h/android-stub -I/w/jni -I/w/mpv/include -I/w/wrapper/libmpv/src/main/cpp \
+      -o /w/wrapper-check /h/wrapper-check.cpp -lpthread; then
+    "${RUN[@]}" env ASAN_OPTIONS=detect_leaks=0 /w/wrapper-check || failed=1
+  else
+    failed=1
+  fi
+fi
 
 if [ "$WHAT" = all ] || [ "$WHAT" = encoder ]; then
   echo "== mpv/0003: Dolby Digital encoded across a seek"
@@ -151,7 +231,7 @@ if [ "$WHAT" = all ] || [ "$WHAT" = encoder ]; then
 fi
 
 if [ "$WHAT" = all ] || [ "$WHAT" = audiotrack ]; then
-  echo "== mpv/0004-0006, 0012: ao_audiotrack against a stand-in AudioTrack"
+  echo "== mpv/0004-0006, 0012, 0014: ao_audiotrack against a stand-in AudioTrack"
   if "${RUN[@]}" gcc -D_GNU_SOURCE -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
       -Wall -Wno-unused-function -Wno-unused-variable -I/w/jni -I/w/mpv/build -I/w/mpv \
       -o /w/audiotrack-check /h/audiotrack-check.c /w/mpv/ta/ta.c /w/mpv/ta/ta_talloc.c /w/mpv/ta/ta_utils.c -lpthread -lm; then
@@ -168,7 +248,7 @@ if [ "$WHAT" = all ] || [ "$WHAT" = subtitles ]; then
 fi
 
 if [ "$WHAT" = all ] || [ "$WHAT" = subtime ]; then
-  echo "== libass/0001, mpv/0008, 0009: subtitles that take long to render"
+  echo "== libass/0003, mpv/0008, 0009, 0013, 0015: subtitles that take long to render"
   "${RUN[@]}" xvfb-run -a -s "-screen 0 1920x1080x24" python3 -I /h/subs-time-check.py /w/mpv/build/mpv /w || failed=1
 fi
 
@@ -178,7 +258,7 @@ if [ "$WHAT" = all ] || [ "$WHAT" = subflat ]; then
 fi
 
 if [ "$WHAT" = all ] || [ "$WHAT" = subhash ]; then
-  echo "== libass/0002: no 64-bit division for every event"
+  echo "== libass/0001-0004: upstream since 0.17.5, the threads, the static range per event, the font lock"
   "${RUN[@]}" python3 -I /h/libass-check.py /w || failed=1
 fi
 
