@@ -1670,8 +1670,8 @@ func slashCredits(tag, albumArtist string, known func(string) bool) []string {
 }
 
 // folderPictures finds the pictures kept in the folders: an album's ("cover.jpg" in a
-// folder that holds that album and nothing else) and an artist's ("artist.jpg" in a top
-// folder all of whose songs that artist leads). It also gives each artist the spelling of
+// folder that holds that album and nothing else) and an artist's (in the artist's folder:
+// see artistPictureNames and artistFolder). It also gives each artist the spelling of
 // their folder ("Bring Me the Horizon"), whatever the tags of single files say.
 //
 // tracks are this folder's songs, and of each only where it is, its album and who leads
@@ -1679,10 +1679,13 @@ func slashCredits(tag, albumArtist string, known func(string) bool) []string {
 // second and a half of the database, in a library of a hundred thousand, at every pass of
 // every folder, with nothing changed.)
 func (s *Service) folderPictures(folder model.MusicFolder, tracks []store.MusicFileState, dirNames map[string][]string, otherTops, unread []string) folderLook {
+	root := filepath.Clean(folder.Root)
 	albumsIn := map[string]map[string]bool{}  // folder -> the albums of the songs directly in it
 	albumDirs := map[string]map[string]bool{} // album -> the folders its songs are in
 	leaders := map[string]map[string]bool{}   // top folder -> the artists leading its songs
 	topAlbums := map[string]map[string]bool{} // top folder -> the albums of every song under it ("" for none)
+	ownerDirs := map[string]map[string]bool{} // artist -> the folders of the songs that are theirs (see owner)
+	holders := map[string]string{}            // folder -> whose every song at or below it is (mixed: several)
 	for _, t := range tracks {
 		if t.Missing || !within(t.Path, folder.Root) {
 			continue
@@ -1698,6 +1701,24 @@ func (s *Service) folderPictures(folder model.MusicFolder, tracks []store.MusicF
 			}
 			albumDirs[t.AlbumID][dir] = true
 		}
+		// Whose a song is, for the artists' folders: its album's artist (a guest who leads
+		// a song of the album does not make the album theirs), or who leads it when it is
+		// on no album.
+		owner := t.ArtistID
+		if t.AlbumID != "" && t.AlbumArtist != "" {
+			owner = ArtistID(t.AlbumArtist)
+		}
+		if ownerDirs[owner] == nil {
+			ownerDirs[owner] = map[string]bool{}
+		}
+		ownerDirs[owner][dir] = true
+		for at := dir; at != root && within(at, root); at = filepath.Dir(at) {
+			if was, ok := holders[at]; !ok {
+				holders[at] = owner
+			} else if was != owner {
+				holders[at] = mixed
+			}
+		}
 		if top := topDir(folder.Root, t.Path); top != "" {
 			if leaders[top] == nil {
 				leaders[top] = map[string]bool{}
@@ -1709,7 +1730,6 @@ func (s *Service) folderPictures(folder model.MusicFolder, tracks []store.MusicF
 	}
 	albumArt, artistArt := map[string]string{}, map[string]string{}
 	var spellings []artistSpelling
-	root := filepath.Clean(folder.Root)
 	// Whether a folder directly under the music folder is one album's and nothing else's
 	// ("Artist - Album/"): as a rule such a folder is an artist's, with loose songs.
 	wholeTop := func(dir, album string) bool {
@@ -1727,6 +1747,7 @@ func (s *Service) folderPictures(folder model.MusicFolder, tracks []store.MusicF
 		}
 		return false
 	}
+	discParents := map[string]bool{} // folders holding an album's disc folders and nothing else
 	for album, dirs := range albumDirs {
 		for dir := range dirs {
 			if notSeen(dir) {
@@ -1766,6 +1787,9 @@ func (s *Service) folderPictures(folder model.MusicFolder, tracks []store.MusicF
 				sort.Strings(discs)
 				look = append([]string{parent}, discs...)
 			}
+			if own {
+				discParents[parent] = true
+			}
 		}
 		for _, dir := range look {
 			if name := pickFolderArt(dirNames[dir]); name != "" {
@@ -1790,6 +1814,16 @@ func (s *Service) folderPictures(folder model.MusicFolder, tracks []store.MusicF
 			spelled[ArtistID(top)] = append(spelled[ArtistID(top)], top)
 		}
 	}
+	// The names an artist's picture is read by in a folder: every one where the folder
+	// holds no song itself and is no album's, else "artist" alone (a "cover.jpg" or a
+	// "folder.jpg" beside songs is theirs).
+	pictureNames := func(dir string) []string {
+		if albumsIn[dir] != nil || discParents[dir] {
+			return artistPictureNames[:1]
+		}
+		return artistPictureNames
+	}
+	given := map[string]bool{} // folders whose picture an artist was given
 	named := map[string]bool{}
 	for _, top := range tops {
 		if len(leaders[top]) != 1 {
@@ -1809,14 +1843,81 @@ func (s *Service) folderPictures(folder model.MusicFolder, tracks []store.MusicF
 				named[artistID] = true
 				spellings = append(spellings, artistSpelling{artistID, top, spelled[artistID]})
 			}
-			if name := pickFolderArt(dirNames[dir], "artist"); name != "" {
+			if name := pickFolderArt(dirNames[dir], pictureNames(dir)...); name != "" {
 				if hash := s.pictureHash(folder.Root, filepath.Join(dir, name)); hash != "" {
 					artistArt[artistID] = hash
+					given[dir] = true
 				}
 			}
 		}
 	}
+	// Then every artist's own folder wherever it is (Genre/Artist/Album/), and one at the
+	// top that a guest's song or another's on no album shares: the folder that holds all
+	// their albums and nothing of anyone else's.
+	owners := make([]string, 0, len(ownerDirs))
+	for owner := range ownerDirs {
+		owners = append(owners, owner)
+	}
+	sort.Strings(owners)
+	for _, owner := range owners {
+		if artistArt[owner] != "" {
+			continue
+		}
+		dir, ok := artistFolder(root, ownerDirs[owner], holders, discParents, albumsIn, owner)
+		if !ok || given[dir] {
+			continue
+		}
+		if notSeen(dir) {
+			artistArt[owner] = store.MusicArtAsItIs
+			continue
+		}
+		if name := pickFolderArt(dirNames[dir], pictureNames(dir)...); name != "" {
+			if hash := s.pictureHash(folder.Root, filepath.Join(dir, name)); hash != "" {
+				artistArt[owner] = hash
+				given[dir] = true
+			}
+		}
+	}
 	return folderLook{albumArt, artistArt, spellings}
+}
+
+// artistPictureNames are the names an artist's own picture is kept under in their folder,
+// best first: Roxy's own ("artist"), then those Jellyfin reads there (its saver writes
+// "folder"), then Kodi's ("thumb"). Only "artist.jpg" was read, so a library kept by
+// either showed an album's cover for every artist.
+var artistPictureNames = []string{"artist", "folder", "poster", "cover", "jacket", "default", "albumart", "thumb"}
+
+// mixed stands, among the holders of a folder, for songs of several artists.
+const mixed = "\x00"
+
+// artistFolder is the folder that is an artist's own, as Kodi finds it: the one all the
+// folders of their songs (dirs) are in, or the one above when that is an album's own
+// folder (Artist/Album/), as long as it is below the music folder and holds no song that
+// is someone else's (holders). ok is false where there is none.
+func artistFolder(root string, dirs map[string]bool, holders map[string]string, discParents map[string]bool, albumsIn map[string]map[string]bool, owner string) (string, bool) {
+	common := ""
+	for dir := range dirs {
+		if common == "" {
+			common = dir
+			continue
+		}
+		for common != root && !(dir == common || within(dir, common)) {
+			common = filepath.Dir(common)
+		}
+	}
+	// An album's own folder (its songs and nothing else's, or its discs' folders) is the
+	// album's: its pictures are its cover.
+	albumOwn := func(dir string) bool {
+		in := albumsIn[dir]
+		return discParents[dir] || (len(in) == 1 && !in[""])
+	}
+	for common != "" && common != root && albumOwn(common) {
+		common = filepath.Dir(common)
+	}
+	if common == "" || common == root || !within(common, root) || holders[common] != owner {
+		return "", false
+	}
+	return common, true
 }
 
 // plainSpelling reports whether a folder's name can be how its artist is spelled. Tools

@@ -209,6 +209,9 @@ type MusicFileState struct {
 	Art        string // the file's own picture (its hash; "" for none)
 	Artist     string // the artist tag as written, and the title: what the file said,
 	Title      string // whatever the library made of it (see music.TagKey)
+	// AlbumArtist is the album's artist, one name ("" for a song on no album; the
+	// folders' artist pictures go by it: MusicFileStates only).
+	AlbumArtist string
 }
 
 // MusicFileStates lists every track row of a folder, the hidden (missing) ones too.
@@ -216,13 +219,13 @@ func (s *Store) MusicFileStates(ctx context.Context, folderID int64) ([]MusicFil
 	var out []MusicFileState
 	if err := each(ctx, s.db, func(rows row) error {
 		var f MusicFileState
-		if err := rows.Scan(&f.ID, &f.Path, &f.Size, &f.Mtime, &f.Ctime, &f.Identity, &f.DurationMs, &f.Lyrics, &f.HasText, &f.Missing, &f.AlbumID, &f.ArtistID, &f.Art, &f.Artist, &f.Title); err != nil {
+		if err := rows.Scan(&f.ID, &f.Path, &f.Size, &f.Mtime, &f.Ctime, &f.Identity, &f.DurationMs, &f.Lyrics, &f.HasText, &f.Missing, &f.AlbumID, &f.ArtistID, &f.Art, &f.Artist, &f.Title, &f.AlbumArtist); err != nil {
 			return err
 		}
 		out = append(out, f)
 		return nil
 	}, `SELECT id, path, size, mtime, ctime, identity, duration_ms, lyrics, lyrics_text <> '', missing_since IS NOT NULL,
-		COALESCE(album_id, ''), artist_id, art, artist, title
+		COALESCE(album_id, ''), artist_id, art, artist, title, album_artist
 		FROM music_tracks WHERE folder_id = ?`, folderID); err != nil {
 		return nil, err
 	}
