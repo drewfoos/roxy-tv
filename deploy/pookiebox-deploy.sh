@@ -125,7 +125,8 @@ nobody_there() {
   {
     echo "Someone is watching or listening, so Roxy was not $1 (--force goes on anyway):"
     printf '%s\n' "$there" | sed 's/^/  /'
-    echo "A connection can be an app left open: idle ones close after two minutes."
+    echo "A connection can be an app left open (idle ones close after two minutes), or a song left"
+    echo "paused part-way through its loading: its stream is held up to ten minutes."
   } >&2
   return 1
 }

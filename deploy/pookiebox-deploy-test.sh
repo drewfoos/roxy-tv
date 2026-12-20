@@ -271,6 +271,8 @@ connection 020011AC:1FA0 3201A8C0:C351 tcp
 run
 expect_rc 3
 says "2 connection(s) from 192.168.1.50"
+# A paused song's stream is held by the server for up to ten minutes (its send stall), not two.
+says "held up to ten minutes"
 not_called "docker compose build"
 
 case_ "the box itself, Docker's networks and outgoing calls are nobody"
