@@ -98,6 +98,13 @@ func TestSubtitleStandIns(t *testing.T) {
 // font again, without a word.
 func TestTheImageInstallsTheStandIns(t *testing.T) {
 	dockerfile, err := os.ReadFile("../../../deploy/Dockerfile")
+	if os.IsNotExist(err) {
+		// Only the server's folder is here (the ffmpeg tests' container mounts no more):
+		// the whole checkout, CI's and the deploy's own go test, reads the file.
+		if _, serr := os.Stat("../../../apps"); os.IsNotExist(serr) {
+			t.Skip("the repository's deploy/ is not here, only server/")
+		}
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
