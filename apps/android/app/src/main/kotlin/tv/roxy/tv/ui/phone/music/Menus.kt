@@ -47,6 +47,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -143,7 +144,10 @@ fun ToastLayer(host: ToastHost, bottomInset: Dp, modifier: Modifier = Modifier) 
             modifier = Modifier.clip(MusicShape.toast).background(look.cardHigh).border(0.5.dp, look.text.copy(alpha = 0.25f), MusicShape.toast).padding(start = 18.dp, end = if (action != null) 6.dp else 18.dp).semantics(mergeDescendants = true) {}.testTag("music-toast"),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(said.second, fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = look.text, modifier = Modifier.padding(vertical = 11.dp))
+            // The words give way to the action, never the other way: measured first and unweighted, a long message
+            // ("<a long song's name> is in your library") took the whole width and left "Play" none (Drew's phone,
+            // 2026-12-20). Weighted but not filled, a short one still hugs its words; a long one takes two lines.
+            Text(said.second, fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = look.text, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).padding(vertical = 11.dp))
             if (action != null) Text(
                 action.label, fontSize = MusicType.medium, fontWeight = FontWeight.Bold, color = look.accent,
                 modifier = Modifier.padding(start = 8.dp).clip(MusicShape.button).clickable(role = Role.Button) { action.onClick(); host.gone(said.first) }.padding(horizontal = 12.dp, vertical = 11.dp).testTag("music-toast-action"),

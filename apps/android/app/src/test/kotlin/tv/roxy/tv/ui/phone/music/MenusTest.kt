@@ -1,7 +1,10 @@
 package tv.roxy.tv.ui.phone.music
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
@@ -20,11 +23,13 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import tv.roxy.tv.api.AlbumDetail
 import tv.roxy.tv.api.ApiException
 import tv.roxy.tv.api.MusicActions
@@ -446,6 +451,39 @@ class MenusTest {
         drawn(TOAST_SHOWN_MS)
         compose.onAllNodes(hasTestTag("music-toast")).assertCountEquals(0)
         assertNull(toast.said)
+    }
+
+    // Drew's phone, 2026-12-20: "<a long song's name> is in your library" with no Play beside it. The words were measured
+    // first with no weight and took the whole width; the action was left none.
+    // Measured with real text (the default graphics of the tests measure words as nothing).
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) fun aLongWordInPassingLeavesItsActionItsPlace() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent { PhoneTheme { ToastLayer(toast, bottomInset = 0.dp) } }
+        val action = compose.onNode(hasTestTag("music-toast-action"), useUnmergedTree = true)
+        // How wide the action is beside a word that leaves it room.
+        toast.show("Added", ToastAction("Play") {})
+        drawn()
+        val own = action.fetchSemanticsNode().size.width
+        for (words in listOf("Summer Lights (Extended Night Mixes) is in your library", "Summer Lights (Extended Night Mixes) of a far longer name than any phone has room for on one line is in your library")) {
+            toast.show(words, ToastAction("Play") {})
+            drawn()
+            action.assertIsDisplayed()
+            action.assert(hasText("Play"))
+            val shown = action.fetchSemanticsNode()
+            assertEquals("the action keeps its whole width beside \"$words\"", own, shown.size.width)
+            assertTrue("and stands inside the card (${shown.boundsInRoot})", shown.boundsInRoot.right <= compose.onNode(hasTestTag("music-toast")).fetchSemanticsNode().boundsInRoot.right + 0.5f)
+        }
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) fun aShortWordInPassingStillHugsItsWords() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent { PhoneTheme { ToastLayer(toast, bottomInset = 0.dp) } }
+        toast.show("Added", ToastAction("Undo") {})
+        drawn()
+        val card = compose.onNode(hasTestTag("music-toast")).fetchSemanticsNode().size.width
+        val screen = compose.onRoot().fetchSemanticsNode().size.width
+        assertTrue("a short word is a small card ($card of $screen)", card < screen / 2)
+        compose.onNode(hasTestTag("music-toast-action"), useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test fun aWordsTimeRunningOutDoesNotTakeANewerWordWithIt() {
