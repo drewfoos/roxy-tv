@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -715,9 +716,16 @@ func firstFile(dir string, names ...string) string {
 // lays the .nfo's own fields, episode .nfo files and local artwork over what the lookup
 // brought, as Jellyfin does.
 func (s *Service) applyLocal(ctx context.Context, it *model.Item) (handled bool, err error) {
-	loc, err := s.localFor(ctx, it)
+	handled, _, err = s.applyLocalAt(ctx, it)
+	return handled, err
+}
+
+// applyLocalAt is applyLocal, with what lies beside the item's media (nil when it has no
+// files).
+func (s *Service) applyLocalAt(ctx context.Context, it *model.Item) (handled bool, loc *local, err error) {
+	loc, err = s.localFor(ctx, it)
 	if err != nil || loc == nil || loc.nfo == nil {
-		return false, err
+		return false, loc, err
 	}
 	nfo := loc.nfo
 	if ids := nfo.ids(it.Type); len(ids) > 0 {
@@ -733,12 +741,12 @@ func (s *Service) applyLocal(ctx context.Context, it *model.Item) (handled bool,
 		}
 		if changed {
 			if err := s.store.ReplaceProviderIDs(ctx, it.ID, it.ProviderIDs); err != nil {
-				return false, err
+				return false, loc, err
 			}
 			slog.Info("metadata: ids from .nfo", "item", it.Title, "ids", ids)
 		}
 		if !nfo.locked() {
-			return false, nil
+			return false, loc, nil
 		}
 	}
 
@@ -750,14 +758,14 @@ func (s *Service) applyLocal(ctx context.Context, it *model.Item) (handled bool,
 	// Marks the title as described by its .nfo (Library settings lists it as matched).
 	m.ProviderIDs = map[string]string{"nfo": "1"}
 	if err := s.store.UpdateItemMetadata(ctx, it.ID, m); err != nil {
-		return true, err
+		return true, loc, err
 	}
 	n, err := s.localRest(ctx, it, loc)
 	if err != nil {
-		return true, err
+		return true, loc, err
 	}
 	slog.Info("metadata: from .nfo", "item", it.Title, "title", m.Title, "episodes", n)
-	return true, nil
+	return true, loc, nil
 }
 
 // overlayLocal runs after the provider lookup for an item applyLocal did not handle: the
@@ -1013,6 +1021,87 @@ func (s *Service) localArtwork(ctx context.Context, it *model.Item, loc *local) 
 		if src != "" {
 			s.fetchImage(ctx, it.ID, typ, src)
 		}
+	}
+}
+
+// localFirst is what one lookup knows of the pictures beside the media, so that a
+// provider's picture is not downloaded over one of them only to be replaced by it again a
+// moment later (Jellyfin downloads a provider's picture only for an item that has none of
+// that kind). Each refresh did: the provider's picture was saved over the local one and
+// served for a moment, the resized copies were dropped, then the local file was read back
+// over it, with a new picture tag each time, so every client fetched it again.
+//
+// While a lookup runs (withLocalFirst), a provider's picture for an item whose picture of
+// that kind is a file beside the media is held back (fetchImages); the pictures beside
+// the media laid in that lookup are noted. When the lookup has laid them (after
+// overlayLocal), a held picture whose item's picture is not one laid then (its file gone,
+// or no longer named as that item's) is downloaded after all (releaseHeld): the end is the
+// same as before, without the round trip.
+type localFirst struct {
+	mu     sync.Mutex
+	held   map[imageKey][]string        // provider pictures held back
+	offers map[imageKey]map[string]bool // the pictures beside the media laid in this lookup
+}
+
+type imageKey struct{ item, typ string }
+
+type localFirstKey struct{}
+
+// withLocalFirst is ctx for one lookup that holds a provider's picture back where one
+// beside the media is in use.
+func withLocalFirst(ctx context.Context) (context.Context, *localFirst) {
+	lf := &localFirst{held: map[imageKey][]string{}, offers: map[imageKey]map[string]bool{}}
+	return context.WithValue(ctx, localFirstKey{}, lf), lf
+}
+
+func localFirstOf(ctx context.Context) *localFirst {
+	lf, _ := ctx.Value(localFirstKey{}).(*localFirst)
+	return lf
+}
+
+// offer notes a picture beside the media laid for an item.
+func (lf *localFirst) offer(k imageKey, src string) {
+	lf.mu.Lock()
+	defer lf.mu.Unlock()
+	if lf.offers[k] == nil {
+		lf.offers[k] = map[string]bool{}
+	}
+	lf.offers[k][src] = true
+}
+
+// hold keeps a provider's pictures for an item back, the last asked for.
+func (lf *localFirst) hold(k imageKey, srcs []string) {
+	lf.mu.Lock()
+	defer lf.mu.Unlock()
+	lf.held[k] = srcs
+}
+
+// releaseHeld downloads the provider's pictures held back in a lookup whose item has no
+// picture beside the media laid in it after all. ctx is the lookup's own (without
+// withLocalFirst).
+func (s *Service) releaseHeld(ctx context.Context, lf *localFirst) {
+	type heldOne struct {
+		srcs   []string
+		offers map[string]bool
+	}
+	lf.mu.Lock()
+	held := make(map[imageKey]heldOne, len(lf.held))
+	for k, v := range lf.held {
+		held[k] = heldOne{v, lf.offers[k]}
+	}
+	lf.mu.Unlock()
+	for k, h := range held {
+		img, err := s.store.GetItemImage(ctx, k.item, k.typ)
+		if err != nil {
+			continue
+		}
+		if img != nil && h.offers[img.SourceURL] {
+			continue // the picture beside the media stands
+		}
+		if it, err := s.store.GetItem(ctx, k.item); err != nil || it == nil {
+			continue // gone in the lookup (a season emptied by the .nfo files' places)
+		}
+		s.fetchImages(ctx, k.item, k.typ, h.srcs, false)
 	}
 }
 

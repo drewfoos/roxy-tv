@@ -1,10 +1,16 @@
 package metadata
 
 import (
+	"bytes"
 	"fmt"
+	"image"
+	"image/png"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/roxy-media/roxy/server/internal/config"
@@ -189,5 +195,96 @@ func TestSeasonNFOPostersStayWithTheirFolders(t *testing.T) {
 		if got != want {
 			t.Errorf("season %d: the poster is %q, want %q", n, got, want)
 		}
+	}
+}
+
+// A title matched to a provider whose pictures lie beside its media keeps them at every
+// refresh, and the provider's are not downloaded (interop audit 2026-12-20, META-6). Each
+// refresh downloaded the provider's poster over the local one, served it for a moment,
+// dropped the resized copies, then read the local file back over it: a new picture tag
+// every time, and clients fetched it again. The same for a season's poster and an
+// episode's thumb beside the media (held back from the second refresh on). A picture
+// beside the media that is gone gives way to the provider's again.
+func TestALocalPosterIsNotReplacedByTheProvidersAtARefresh(t *testing.T) {
+	var gets atomic.Int32
+	var pic bytes.Buffer
+	if err := png.Encode(&pic, image.NewRGBA(image.Rect(0, 0, 800, 1200))); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gets.Add(1)
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(pic.Bytes())
+	}))
+	defer srv.Close()
+
+	f := artFixture(t)
+	f.svc.images = srv.Client()
+	show := filepath.Join(f.lib.Root, "Show")
+	writeFile(t, filepath.Join(show, "tvshow.nfo"), `<tvshow><title>Show</title><uniqueid type="tmdb">1399</uniqueid></tvshow>`)
+	writePNG(t, filepath.Join(show, "poster.png"))
+	writePNG(t, filepath.Join(show, "season01-poster.png"))
+	if err := os.MkdirAll(filepath.Join(show, "Season 1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.nfoEpisode(filepath.Join(show, "Season 1"), "Show - S01E01.mkv", "e1", 1, 1)
+	writePNG(t, filepath.Join(show, "Season 1", "Show - S01E01-thumb.png"))
+	f.tmdb.result = &Result{Provider: "tmdb", Title: "Show", ProviderIDs: map[string]string{"tmdb": "1399"},
+		Images: map[string]string{"poster": srv.URL + "/poster.png"}}
+	f.tmdb.seasons[1] = &Season{Number: 1, Poster: srv.URL + "/season1.png", Episodes: []EpisodeResult{{Season: 1, Episode: 1, Title: "Pilot", Thumb: srv.URL + "/e1.png"}}}
+
+	local := func(id, typ string) string {
+		t.Helper()
+		img, err := f.st.GetItemImage(f.ctx, id, typ)
+		if err != nil || img == nil {
+			t.Fatalf("%s %s: no picture (%v)", id, typ, err)
+		}
+		if !strings.HasPrefix(img.SourceURL, "file://") {
+			t.Fatalf("%s %s: the provider's picture %q, not the one beside the media", id, typ, img.SourceURL)
+		}
+		return img.SourceURL
+	}
+	if err := f.run(false); err != nil {
+		t.Fatal(err)
+	}
+	if n := gets.Load(); n > 2 {
+		t.Errorf("the first lookup downloaded %d provider pictures; the series' poster beside the media is laid first (at most the season's and the episode's, once)", n)
+	}
+	first := gets.Load()
+	poster, season, thumb := local("series", "poster"), local("season1", "poster"), local("e1", "thumb")
+	// A resized copy of each, as a client's asking makes them.
+	resized := []string{filepath.Join(f.svc.cfg.ImagesDir(), "series", "poster.w300.jpg"), filepath.Join(f.svc.cfg.ImagesDir(), "season1", "poster.w300.jpg"), filepath.Join(f.svc.cfg.ImagesDir(), "e1", "thumb.w300.jpg")}
+	for _, p := range resized {
+		writeFile(t, p, "resized")
+	}
+	for i := 0; i < 2; i++ {
+		if err := f.run(true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := gets.Load() - first; n != 0 {
+		t.Errorf("two refreshes downloaded %d provider pictures over the ones beside the media", n)
+	}
+	if local("series", "poster") != poster || local("season1", "poster") != season || local("e1", "thumb") != thumb {
+		t.Error("a picture beside the media was taken again")
+	}
+	for _, p := range resized {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("a resized copy was dropped: %v", err)
+		}
+	}
+
+	// The series' poster beside the media is gone: the provider's takes its place.
+	if err := os.Remove(filepath.Join(show, "poster.png")); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.run(true); err != nil {
+		t.Fatal(err)
+	}
+	if img, _ := f.st.GetItemImage(f.ctx, "series", "poster"); img == nil || img.SourceURL != srv.URL+"/poster.png" {
+		t.Errorf("with no poster beside the media the series' poster is %+v, want the provider's", img)
+	}
+	if local("season1", "poster") != season || local("e1", "thumb") != thumb {
+		t.Error("the season's or the episode's picture beside the media was replaced")
 	}
 }

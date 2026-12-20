@@ -456,7 +456,8 @@ func (s *Service) process(ctx context.Context, j job) error {
 	}
 	// Kodi .nfo files and artwork next to the media (One Pace ships them) come first:
 	// an .nfo with provider ids steers the lookup below; one without ids is the metadata.
-	if handled, err := s.applyLocal(ctx, it); errors.Is(err, errNFOUnreadable) {
+	handled, loc, err := s.applyLocalAt(ctx, it)
+	if errors.Is(err, errNFOUnreadable) {
 		// An .nfo that is there and cannot be read now: nothing is written, and the
 		// title is looked at again later (never as one with no .nfo).
 		slog.Warn("metadata: an .nfo cannot be read: the title's lookup waits", "item", it.Title, "err", err)
@@ -465,6 +466,11 @@ func (s *Service) process(ctx context.Context, j job) error {
 	} else if handled || err != nil {
 		return err
 	}
+	// A provider's picture is not downloaded over one beside the media (localFirst): held
+	// back through the lookup, and downloaded at its end only where none was laid.
+	plain := ctx
+	ctx, held := withLocalFirst(ctx)
+	defer s.releaseHeld(plain, held)
 	// After the lookup below, however it ends: what the .nfo sets, episode .nfo files and
 	// artwork next to the media win over the provider's (Jellyfin's order).
 	defer s.overlayLocal(ctx, it)
@@ -574,6 +580,11 @@ func (s *Service) process(ctx context.Context, j job) error {
 			return err
 		}
 		s.fillFromFanart(ctx, it, merged)
+		// The title's pictures beside the media first, so the provider's are held back
+		// from the first lookup on (localFirst).
+		if loc != nil {
+			s.localArtwork(ctx, it, loc)
+		}
 		for _, typ := range model.ImageTypes {
 			if u := merged.Images[typ]; u != "" {
 				s.fetchImageFrom(ctx, it.ID, typ, merged.imageChoices(typ))
@@ -2002,6 +2013,11 @@ func (s *Service) fetchImages(ctx context.Context, itemID, typ string, srcs []st
 	if len(list) == 0 {
 		return
 	}
+	lf := localFirstOf(ctx)
+	beside := strings.HasPrefix(list[0], "file://") // a picture beside the media
+	if lf != nil && beside {
+		lf.offer(imageKey{itemID, typ}, list[0])
+	}
 	dir := filepath.Join(s.cfg.ImagesDir(), itemID)
 	ext := ".jpg"
 	if typ == "logo" {
@@ -2010,6 +2026,12 @@ func (s *Service) fetchImages(ctx context.Context, itemID, typ string, srcs []st
 	path := filepath.Join(dir, typ+ext)
 	if existing, err := s.store.GetItemImage(ctx, itemID, typ); err == nil && existing != nil {
 		if existing.Locked && !force {
+			return
+		}
+		// A provider's picture over one beside the media: held back while the lookup lays
+		// the local ones (localFirst).
+		if lf != nil && !force && !beside && strings.HasPrefix(existing.SourceURL, "file://") {
+			lf.hold(imageKey{itemID, typ}, list)
 			return
 		}
 		at := slices.Index(list, existing.SourceURL)
