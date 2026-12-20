@@ -57,6 +57,11 @@ type Config struct {
 	// Prowlarr, optional: lets Roxy find season packs Sonarr cannot parse ("(Season 1)").
 	ProwlarrURL    string // ROXY_PROWLARR_URL
 	ProwlarrAPIKey string // ROXY_PROWLARR_API_KEY
+	// A music source, optional: a service on the owner's own network that suggests songs
+	// the library lacks and fetches one into a music folder (docs/api/music-source.md).
+	// These seed the setting when none is saved (Account, Music source).
+	MusicSourceURL string // ROXY_MUSIC_SOURCE_URL, e.g. http://192.168.1.10:8686
+	MusicSourceKey string // ROXY_MUSIC_SOURCE_KEY
 	// TrustedProxies: addresses / CIDRs of reverse proxies whose X-Forwarded-For is
 	// believed (ROXY_TRUSTED_PROXIES, comma separated). Empty: the headers are ignored.
 	TrustedProxies []string
@@ -110,6 +115,8 @@ func Load() (*Config, error) {
 		RadarrQualityProfile: env("ROXY_RADARR_QUALITY_PROFILE", ""),
 		ProwlarrURL:          strings.TrimRight(env("ROXY_PROWLARR_URL", ""), "/"),
 		ProwlarrAPIKey:       env("ROXY_PROWLARR_API_KEY", ""),
+		MusicSourceURL:       strings.TrimRight(env("ROXY_MUSIC_SOURCE_URL", ""), "/"),
+		MusicSourceKey:       env("ROXY_MUSIC_SOURCE_KEY", ""),
 		TrustedProxies:       splitList(env("ROXY_TRUSTED_PROXIES", "")),
 		AdminUser:            env("ROXY_ADMIN_USER", "roxy"),
 		AdminPassword:        env("ROXY_ADMIN_PASSWORD", ""),
