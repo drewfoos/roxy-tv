@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -43,9 +44,18 @@ class PlayerSession(
     private val context: Context,
     private val app: RoxyApp,
     val params: Params,
-    private val scope: CoroutineScope,
+    hostScope: CoroutineScope,
     var host: Host,
 ) {
+    /**
+     * The session's own coroutines: under the host's (so they end with the page or the
+     * activity) and ended with the session ([destroy]). Launched on the host's scope itself,
+     * the ones that wait for something for as long as they live (the app moving to another
+     * address, the server coming back) outlived their session: a TV player that was asked
+     * for another title forty times kept forty-one sessions, each with its player, until
+     * the activity closed (Kodi audit, 2026-12-19).
+     */
+    private val scope = CoroutineScope(hostScope.coroutineContext + Job(hostScope.coroutineContext[Job]))
     /** What one playback starts with; the extras of [PlayerActivity.intent] in a bag. */
     data class Params(
         val url: String,
@@ -1921,6 +1931,7 @@ class PlayerSession(
         glue.release()
         player.listener = null
         player.destroy()
+        scope.cancel()
     }
 }
 
