@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -65,21 +66,30 @@ fun keptSays(index: KeptIndex): String {
     val here = index.kept
     val failed = index.songs.values.count { it.state == KeptState.Failed }
     return listOfNotNull(
-        plural(here.size, "song") + if (here.isNotEmpty()) "  ·  " + longDuration(here.sumOf { it.track.measuredMs ?: it.track.durationMs }) else "",
+        plural(here.size, "song") + (if (here.isNotEmpty()) "  ·  " + longDuration(here.sumOf { it.track.measuredMs ?: it.track.durationMs }) else "") +
+            // And the room they take (the copies as they are on the phone).
+            here.sumOf { maxOf(it.bytes, it.track.size) }.let { if (it > 0) "  ·  " + tv.roxy.tv.data.downloads.formatBytes(it) else "" },
         index.waiting.takeIf { it > 0 }?.let { if (it == 1) "1 more is being fetched" else "$it more are being fetched" },
         failed.takeIf { it > 0 }?.let { if (it == 1) "1 could not be fetched" else "$it could not be fetched" },
     ).joinToString("\n")
 }
 
 @Composable
-fun MusicKeptPage(bottomInset: Dp, onBack: () -> Unit) {
+fun MusicKeptPage(bottomInset: Dp, onBack: () -> Unit, /** Opens a kept group's page (an album's, a playlist's, the liked songs'). */ onOpenGroup: (tv.roxy.tv.music.KeptGroup) -> Unit = {}) {
     val app = RoxyApp.get(LocalContext.current)
     val index by app.keptSongs.index.collectAsStateWithLifecycle()
-    MusicKeptBody(index, bottomInset, onBack)
+    val records by app.keptGroups.records.collectAsStateWithLifecycle()
+    val groups = remember(index, records) { app.keptGroups.list(index, records) }
+    val keep = LocalMenus.current?.keep
+    MusicKeptBody(index, bottomInset, onBack, groups = groups, onOpenGroup = onOpenGroup, onLetGoGroup = { g -> keep?.askToLetGo(GroupRef(g.key, g.title, g.art)) })
 }
 
 @Composable
-internal fun MusicKeptBody(index: KeptIndex, bottomInset: Dp, onBack: () -> Unit = {}) {
+internal fun MusicKeptBody(
+    index: KeptIndex, bottomInset: Dp, onBack: () -> Unit = {},
+    /** The albums, playlists and liked songs kept whole (KeptGroups.list), each with how it stands and a way to let it go. */
+    groups: List<tv.roxy.tv.music.KeptGroup> = emptyList(), onOpenGroup: (tv.roxy.tv.music.KeptGroup) -> Unit = {}, onLetGoGroup: (tv.roxy.tv.music.KeptGroup) -> Unit = {},
+) {
     val look = LocalMusicLook.current
     // The songs that are here, the one kept last first: what a press plays is this list.
     val tracks = remember(index.kept.map { it.track.id }) { index.kept.map { it.track } }
@@ -93,6 +103,8 @@ internal fun MusicKeptBody(index: KeptIndex, bottomInset: Dp, onBack: () -> Unit
                 }
             }
             item(key = "play") { PlayButtons(tracks, null) }
+            keptGroups(groups, now, onOpenGroup, onLetGoGroup)
+            if (groups.isNotEmpty() && tracks.isNotEmpty()) item(key = "songs-head") { RowHead("Songs", androidx.compose.material.icons.Icons.Outlined.MusicNote, count = tracks.size) }
             songs(tracks, null, marked)
             if (now.songs.isEmpty()) item(key = "none") {
                 Text(

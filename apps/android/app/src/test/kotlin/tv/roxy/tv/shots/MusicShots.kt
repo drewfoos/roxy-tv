@@ -172,6 +172,17 @@ class MusicShots {
     /** A cover's colour for the drawings that show the side tinted by a song (no picture loads here). */
     private val warm = Color(0xFF9A4A32)
 
+    /** Menus that ask nothing of a server (the drawings). */
+    private object noActions : tv.roxy.tv.api.MusicActions {
+        override suspend fun playlists(): List<MusicPlaylist> = emptyList()
+        override suspend fun createPlaylist(name: String, trackIds: List<String>) = MusicPlaylist(id = "n", name = name)
+        override suspend fun addToPlaylist(id: String, trackIds: List<String>) = MusicPlaylist(id = id)
+        override suspend fun renamePlaylist(id: String, name: String) = MusicPlaylist(id = id, name = name)
+        override suspend fun deletePlaylist(id: String) = Unit
+        override suspend fun removeFromPlaylist(id: String, entryIds: List<Long>) = MusicPlaylist(id = id)
+        override suspend fun radio(of: tv.roxy.tv.api.RadioOf, limit: Int): List<MusicTrack> = emptyList()
+    }
+
     @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
     fun nowPlaying() = nowPlayingWith(tv.roxy.tv.ui.phone.music.BackdropChoice(), "music-now")
 
@@ -685,5 +696,113 @@ class MusicShots {
             }
         }
         shot("music-hat-on-tab-header")
+    }
+
+    // ---- keeping a whole album, playlist or the liked songs on the phone (music/KeptGroups.kt, ui/phone/music/KeptGroups.kt)
+
+    /** A store of kept songs in a folder of its own, its groups, and menus that keep them; [slow]: the song whose fetching never ends (one still on its way). */
+    private class KeepWorld(slow: String? = null) {
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Unconfined)
+        val dir: java.io.File = java.nio.file.Files.createTempDirectory("keep-shots").toFile()
+        val never = kotlinx.coroutines.CompletableDeferred<Unit>()
+        // A whole copy is as long as its song (a file of that length, nothing written in it).
+        val songs = tv.roxy.tv.music.KeptSongs(dir, scope, fetch = { t, to, _ -> to.writeText("x"); if (t.id == slow) never.await(); java.io.RandomAccessFile(to, "rw").use { it.setLength(t.size) } })
+        val groups = tv.roxy.tv.music.KeptGroups(dir, songs, scope, read = { null }, track = { null }, profile = { "p1" }, io = kotlinx.coroutines.Dispatchers.Unconfined)
+        val sheet = tv.roxy.tv.ui.phone.music.SheetHost()
+        val toast = tv.roxy.tv.ui.phone.music.ToastHost()
+        val menus = tv.roxy.tv.ui.phone.music.MusicMenus(tv.roxy.tv.ui.phone.music.PlayerHands(), sheet, tv.roxy.tv.ui.phone.music.NameHost(), toast, tv.roxy.tv.ui.phone.music.MusicGo(), noActions, scope, kept = songs, groups = groups)
+    }
+
+    private fun keepShot(w: KeepWorld, name: String, tab: Tab, page: @androidx.compose.runtime.Composable () -> Unit) {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            PhoneTheme {
+                CompositionLocalProvider(
+                    LocalSideSwitch provides SideSwitch(Side.Music, listOf(Side.Video, Side.Music)) {}, tv.roxy.tv.ui.phone.music.LocalMusicSeed provides warm,
+                    tv.roxy.tv.ui.phone.music.LocalMenus provides w.menus, tv.roxy.tv.ui.phone.music.LocalSheet provides w.sheet, tv.roxy.tv.ui.phone.music.LocalToast provides w.toast,
+                    tv.roxy.tv.ui.phone.music.LocalKeptIds provides w.songs.index.value.kept.map { it.track.id }.toSet(), tv.roxy.tv.ui.phone.music.LocalOpenKept provides {},
+                    tv.roxy.tv.ui.phone.music.LocalMusicGoTo provides { _: tv.roxy.tv.ui.phone.music.MusicPlace -> }, tv.roxy.tv.ui.phone.music.LocalMusicSearch provides {},
+                ) {
+                    Column(Modifier.fillMaxSize().background(Color.Black)) {
+                        Box(Modifier.weight(1f)) { page() }
+                        MusicColors { MusicBottomBar(Side.Music.tabs, tab, profileName = "Drew", avatarUrl = null, onSelect = {}) }
+                    }
+                    MusicColors { tv.roxy.tv.ui.phone.music.SheetLayer(w.sheet); tv.roxy.tv.ui.phone.music.ToastLayer(w.toast, bottomInset = 80.dp) }
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(900)
+        shot(name)
+    }
+
+    private fun keepSong(i: Int, title: String, mb: Long = 9) = track(i, title, "Mara Voss").copy(disc = 1, track = i, album = "Tidelands", size = mb * 1024 * 1024)
+    private val keepAlbum = listOf(keepSong(1, "Blue Hour"), keepSong(2, "Glasshouse"), keepSong(3, "Lanterns"), keepSong(4, "Northern Line"), keepSong(5, "Paper Boats"), keepSong(6, "Quiet Hours"))
+
+    /** An album on its way to the phone: the button a ring of how many are here, the head saying so. */
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun keepAnAlbumOnItsWay() {
+        val w = KeepWorld(slow = "t3")
+        w.groups.keep("album:al1", "Tidelands", emptyList(), keepAlbum)
+        keepShot(w, "music-keep-album-coming", Tab.MusicLibrary) {
+            tv.roxy.tv.ui.phone.music.MusicAlbumBody(tv.roxy.tv.ui.phone.music.Read.Ready(tv.roxy.tv.api.AlbumDetail(album(1, "Tidelands", "Mara Voss").copy(year = 2021, artistId = "ar1"), keepAlbum)), bottomInset = 0.dp)
+        }
+    }
+
+    /** An album not kept, then kept: the button's two other states. */
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun keepAnAlbumKept() {
+        val w = KeepWorld()
+        w.groups.keep("album:al1", "Tidelands", emptyList(), keepAlbum)
+        keepShot(w, "music-keep-album-kept", Tab.MusicLibrary) {
+            tv.roxy.tv.ui.phone.music.MusicAlbumBody(tv.roxy.tv.ui.phone.music.Read.Ready(tv.roxy.tv.api.AlbumDetail(album(1, "Tidelands", "Mara Voss").copy(year = 2021, artistId = "ar1"), keepAlbum)), bottomInset = 0.dp)
+        }
+    }
+
+    /** Before a big batch: how many songs and how much room, and nothing fetched until it is answered. */
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun keepABigPlaylistAsksFirst() {
+        val w = KeepWorld()
+        val many = (1..120).map { track(it, "Song $it", "Kite").copy(size = 9L * 1024 * 1024) }
+        w.menus.keep!!.keep(tv.roxy.tv.ui.phone.music.GroupRef("playlist:p1", "Late drives", listOf("a", "b", "c", "d")), many)
+        keepShot(w, "music-keep-ask", Tab.MusicPlaylists) {
+            tv.roxy.tv.ui.phone.music.MusicPlaylistBody(tv.roxy.tv.ui.phone.music.Read.Ready(tv.roxy.tv.api.PlaylistDetail(MusicPlaylist(id = "p1", name = "Late drives", trackCount = 120, art = listOf("a", "b", "c", "d")), many)), bottomInset = 0.dp)
+        }
+    }
+
+    /** The Playlists tab: Keep at its head, each kept playlist marked, and the list to keep several at once. */
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun keepSeveralPlaylists() {
+        val w = KeepWorld(slow = "t12")
+        val lists = listOf(MusicPlaylist(id = "p1", name = "Late drives", trackCount = 3, durationMs = 600_000, art = listOf("a", "b", "c", "d")), MusicPlaylist(id = "p2", name = "Sunday", trackCount = 3, durationMs = 540_000), MusicPlaylist(id = "p3", name = "2020 vibes", trackCount = 36, durationMs = 6_540_000, art = listOf("a", "b", "c", "d")))
+        w.groups.keep("playlist:p1", "Late drives", emptyList(), keepAlbum.take(3))
+        w.groups.keep("playlist:p2", "Sunday", emptyList(), listOf(track(11, "Eleven", "Kite").copy(size = 1000), track(12, "Twelve", "Kite").copy(size = 1000), track(13, "Thirteen", "Kite").copy(size = 1000)))
+        w.menus.keep!!.choosePlaylists(lists) { emptyList() }
+        keepShot(w, "music-keep-playlists", Tab.MusicPlaylists) {
+            tv.roxy.tv.ui.phone.music.MusicPlaylistsBody(tv.roxy.tv.ui.phone.music.Read.Ready(tv.roxy.tv.ui.phone.music.PlaylistsData(liked = 12, playlists = lists, played = 205)), bottomInset = 0.dp, readList = { emptyList() })
+        }
+    }
+
+    /** The same tab with nothing asked: the Keep pill beside Add, the marks at the rows' ends. */
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun keepPlaylistsTab() {
+        val w = KeepWorld(slow = "t12")
+        val lists = listOf(MusicPlaylist(id = "p1", name = "Late drives", trackCount = 3, durationMs = 600_000, art = listOf("a", "b", "c", "d")), MusicPlaylist(id = "p2", name = "Sunday", trackCount = 3, durationMs = 540_000), MusicPlaylist(id = "p3", name = "2020 vibes", trackCount = 36, durationMs = 6_540_000, art = listOf("a", "b", "c", "d")))
+        w.groups.keep("playlist:p1", "Late drives", emptyList(), keepAlbum.take(3))
+        w.groups.keep("playlist:p2", "Sunday", emptyList(), listOf(track(11, "Eleven", "Kite").copy(size = 1000), track(12, "Twelve", "Kite").copy(size = 1000), track(13, "Thirteen", "Kite").copy(size = 1000)))
+        keepShot(w, "music-keep-playlists-tab", Tab.MusicPlaylists) {
+            tv.roxy.tv.ui.phone.music.MusicPlaylistsBody(tv.roxy.tv.ui.phone.music.Read.Ready(tv.roxy.tv.ui.phone.music.PlaylistsData(liked = 12, playlists = lists, played = 205)), bottomInset = 0.dp, readList = { emptyList() })
+        }
+    }
+
+    /** "On this phone": each group kept whole with how far it is and how big, and a way to let it go; then the songs. */
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun keptGroupsOnThePhone() {
+        val w = KeepWorld(slow = "t12")
+        w.groups.keep("album:al1", "Tidelands", emptyList(), keepAlbum)
+        w.groups.keep("playlist:p2", "Sunday", listOf("a", "b", "c", "d"), listOf(track(11, "Eleven", "Kite").copy(size = 4L * 1024 * 1024), track(12, "Twelve", "Kite").copy(size = 6L * 1024 * 1024), track(13, "Thirteen", "Kite").copy(size = 5L * 1024 * 1024)))
+        w.groups.keep("liked:p1", "Liked songs", emptyList(), listOf(keepAlbum[0], keepAlbum[3]))
+        keepShot(w, "music-kept-groups", Tab.MusicPlaylists) {
+            tv.roxy.tv.ui.phone.music.MusicKeptBody(w.songs.index.value, bottomInset = 0.dp, groups = w.groups.list())
+        }
     }
 }

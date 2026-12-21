@@ -364,7 +364,12 @@ class MusicMenus(
     private val kept: KeptSongs? = null,
     /** The hearts; without them a song's menu has no "Like". */
     private val hearts: tv.roxy.tv.music.Hearts? = null,
+    /** Albums, playlists and the liked songs kept as a whole (music/KeptGroups.kt); without them a group is kept as its songs are now. */
+    groups: tv.roxy.tv.music.KeptGroups? = null,
 ) {
+    /** Keeping a group whole, as the pages' keep buttons, these menus and the Playlists tab ask it (KeptGroups.kt). */
+    val keep: KeepHands? = groups?.let { KeepHands(it, sheet, toast, scope) }
+
     /** A song's heart, as an entry of its menu: given or taken there as on its row. */
     private fun liking(track: MusicTrack): SheetEntry? {
         val h = hearts ?: return null
@@ -379,11 +384,21 @@ class MusicMenus(
         else SheetEntry("Keep on the phone") { k.keep(listOf(track)); toast.show("Keeping it on the phone") }
     }
 
-    /** An album's or a playlist's entry for keeping its songs as they are now (an artist is not one thing to keep, as it is not one to save on the web). */
-    private fun keeping(from: PlayedFrom?, tracks: suspend () -> List<MusicTrack>): SheetEntry? {
+    /**
+     * An album's or a playlist's entry for keeping its songs (an artist is not one thing to
+     * keep, as it is not one to save on the web). With the kept groups ([keep]) it is kept
+     * whole and follows its changes, a big batch asked about first, and letting it go is
+     * asked about; without them, its songs as they are now.
+     */
+    private fun keeping(from: PlayedFrom?, title: String, tracks: suspend () -> List<MusicTrack>): SheetEntry? {
         val k = kept ?: return null
         if (from == null || (from.kind != "album" && from.kind != "playlist")) return null
         val group = from.kind + ":" + from.id
+        keep?.let { hands ->
+            val ref = GroupRef(group, title)
+            return if (hands.groups.isKept(group)) SheetEntry("Remove from the phone") { hands.askToLetGo(ref) }
+            else SheetEntry("Keep on the phone") { hands.keep(ref, tracks) }
+        }
         return if (k.index.value.has(group)) SheetEntry("Remove from the phone") { k.drop(group); toast.show("Removed from the phone") }
         else SheetEntry("Keep on the phone") { with(tracks, { n -> "Keeping " + songs(n) + " on the phone" }) { k.keep(it, group) } }
     }
@@ -455,6 +470,8 @@ class MusicMenus(
                 if (t.isEmpty()) return@launch
                 server.addToPlaylist(list.id, t.map { it.id })
                 toast.show("Added " + songs(t.size) + " to " + list.name)
+                // Kept on the phone: what was added is fetched.
+                keep?.groups?.refresh(tv.roxy.tv.music.groupKey(tv.roxy.tv.music.GROUP_PLAYLIST, list.id))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -470,6 +487,7 @@ class MusicMenus(
                 val t = tracks()
                 val made = server.createPlaylist(name, t.map { it.id })
                 toast.show(if (t.isNotEmpty()) "Added " + songs(t.size) + " to " + made.name else "Made " + made.name)
+                keep?.groups?.madeHere(made.id)
             },
         )
     }
@@ -483,6 +501,7 @@ class MusicMenus(
         SheetEntry("Rename") {
             names.show(NameAsk("Rename the playlist", "Rename", initial = list.name) { name ->
                 server.renamePlaylist(list.id, name)
+                keep?.groups?.refresh(tv.roxy.tv.music.groupKey(tv.roxy.tv.music.GROUP_PLAYLIST, list.id))
                 changed()
             })
         },
@@ -496,6 +515,8 @@ class MusicMenus(
                             scope.launch {
                                 try {
                                     server.deletePlaylist(list.id)
+                                    // Kept on the phone: its songs go with it (those kept otherwise stay).
+                                    keep?.groups?.letGo(tv.roxy.tv.music.groupKey(tv.roxy.tv.music.GROUP_PLAYLIST, list.id))
                                     gone()
                                 } catch (e: CancellationException) {
                                     throw e
@@ -522,6 +543,8 @@ class MusicMenus(
         scope.launch {
             try {
                 server.removeFromPlaylist(listId, listOf(entryId))
+                // Kept on the phone: the song taken out goes (unless it is in the playlist again, or kept otherwise).
+                keep?.groups?.refresh(tv.roxy.tv.music.groupKey(tv.roxy.tv.music.GROUP_PLAYLIST, listId))
                 changed()
             } catch (e: CancellationException) {
                 throw e
@@ -537,6 +560,7 @@ class MusicMenus(
         names.show(NameAsk("New playlist", "Create") { name ->
             val made = server.createPlaylist(name, emptyList())
             toast.show("Made " + made.name)
+            keep?.groups?.madeHere(made.id)
             changed()
         })
     }
@@ -547,6 +571,7 @@ class MusicMenus(
         names.show(NameAsk("Save the queue as a playlist", "Save") { name ->
             val made = server.createPlaylist(name, tracks.map { it.id })
             toast.show("Saved as " + made.name)
+            keep?.groups?.madeHere(made.id)
         })
     }
 
@@ -586,7 +611,7 @@ class MusicMenus(
             add(SheetEntry("Play next") { with(tracks, { n -> if (n == 1) "Playing next" else songs(n) + " playing next" }) { hands.playNext(it) } })
             add(SheetEntry("Add to queue") { with(tracks, { n -> if (n == 1) "Added to the queue" else songs(n) + " added to the queue" }) { hands.playLast(it) } })
             add(SheetEntry("Add to playlist…") { pickPlaylist(tracks) })
-            keeping(from, tracks)?.let(::add)
+            keeping(from, title, tracks)?.let(::add)
             if (from != null && (from.kind == "album" || from.kind == "artist")) add(SheetEntry("Start radio") { radio(RadioOf(from.kind, from.id)) })
             addAll(extra)
         },

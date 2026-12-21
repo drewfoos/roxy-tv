@@ -144,7 +144,10 @@ internal fun <T> ReadPage(state: Read<T>, onBack: () -> Unit, onRetry: () -> Uni
 
 /** The head of such a page: its picture, its name, a line or two under it. [link]: the second line leads somewhere (an album's artist). */
 @Composable
-internal fun PageHead(art: String?, name: String, second: String?, facts: String, round: Boolean = false, /** The picture is a suggestion's (see [Cover]). */ suggested: Boolean = false, onSecond: (() -> Unit)? = null) {
+internal fun PageHead(
+    art: String?, name: String, second: String?, facts: String, round: Boolean = false, /** The picture is a suggestion's (see [Cover]). */ suggested: Boolean = false,
+    /** How it stands on the phone, when it is kept there whole (keptLine). */ kept: String? = null, onSecond: (() -> Unit)? = null,
+) {
     val look = LocalMusicLook.current
     val screen = LocalConfiguration.current
     if (round) {
@@ -177,6 +180,7 @@ internal fun PageHead(art: String?, name: String, second: String?, facts: String
                 )
             }
             Text(facts, fontSize = MusicType.small, color = look.soft, modifier = Modifier.padding(top = 2.dp))
+            if (kept != null) Text(kept, fontSize = MusicType.small, fontWeight = FontWeight.SemiBold, color = look.accent, maxLines = 1, modifier = Modifier.padding(top = 2.dp).testTag("page-kept"))
         }
     }
     Spacer(Modifier.height(12.dp))
@@ -261,7 +265,14 @@ private fun AlbumRow(title: String, albums: List<MusicAlbum>, onOpen: (MusicAlbu
 @Composable
 fun MusicAlbumPage(albumId: String, bottomInset: Dp, onBack: () -> Unit, onOpenArtist: (id: String, name: String) -> Unit) {
     val app = RoxyApp.get(LocalContext.current)
-    val vm: ReadViewModel<AlbumDetail> = viewModel(key = "music-album:$albumId") { ReadViewModel("the album") { app.api.music.album(albumId) } }
+    val vm: ReadViewModel<AlbumDetail> = viewModel(key = "music-album:$albumId") {
+        ReadViewModel("the album") {
+            // Kept on the phone whole: it follows what it is now (a song added to the album, one gone).
+            val key = tv.roxy.tv.music.groupKey(tv.roxy.tv.music.GROUP_ALBUM, albumId)
+            val ticket = app.keptGroups.asking(key)
+            app.api.music.album(albumId).also { app.keptGroups.seen(key, tv.roxy.tv.music.GroupRead(it.album.title, listOfNotNull(it.album.art), it.tracks), ticket) }
+        }
+    }
     val state by vm.state.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
     OnServerBack { vm.load() }
@@ -275,16 +286,19 @@ internal fun MusicAlbumBody(state: Read<AlbumDetail>, bottomInset: Dp, onBack: (
         val discs = d.tracks.mapNotNull { it.disc }.distinct().size > 1
         val from = remember(a.id) { PlayedFrom.album(a.id) }
         val marked = rememberMarked(d.tracks, from)
+        val keep = remember(a.id, a.title, a.art) { GroupRef(tv.roxy.tv.music.groupKey(tv.roxy.tv.music.GROUP_ALBUM, a.id), a.title, listOfNotNull(a.art)) }
+        val kept = rememberKept(keep.key)
         LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-album"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
             item(key = "head") {
                 PageHead(
                     a.art, a.title, a.artist,
                     facts = listOfNotNull(a.year?.toString(), plural(d.tracks.size, "song"), longDuration(d.tracks.sumOf { it.measuredMs ?: it.durationMs })).joinToString("  ·  "),
+                    kept = kept?.let { (on, p) -> keptLine(on, p) },
                     onSecond = if (a.artistId.isNotEmpty()) ({ onOpenArtist(a.artistId, a.artist) }) else null,
                 )
             }
             item(key = "play") {
-                PlayButtons(d.tracks, from) {
+                PlayButtons(d.tracks, from, keep = keep) {
                     HeartButton("album", a.id, a.favorite, a.title, size = 38.dp, glyph = 22.dp)
                     PageMore(a.title, a.artist, from, d.tracks)
                 }

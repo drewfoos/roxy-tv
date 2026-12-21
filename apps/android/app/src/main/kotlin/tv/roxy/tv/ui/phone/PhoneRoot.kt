@@ -222,7 +222,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     var musicGoTo by remember { mutableStateOf<Any?>(null) }
     val menus = remember(music) {
         val go = tv.roxy.tv.ui.phone.music.MusicGo(album = { musicGoTo = Route.MusicAlbum(it) }, artist = { musicGoTo = Route.MusicArtist(it) })
-        tv.roxy.tv.ui.phone.music.MusicMenus(hands, sheet, names, toast, go, app.api.music, scope, kept = app.keptSongs, hearts = app.hearts)
+        tv.roxy.tv.ui.phone.music.MusicMenus(hands, sheet, names, toast, go, app.api.music, scope, kept = app.keptSongs, hearts = app.hearts, groups = app.keptGroups)
     }
     // Music Discover (music/Discover.kt): there only while the server says it has a music source. Its cards and menus lead to
     // pages of the music's side, each pushed over the one it was opened from (an artist like an artist like an artist: Back
@@ -478,7 +478,16 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     Page { tv.roxy.tv.ui.phone.music.MusicLikedPage(bottomInset, onBack = { nav.popBackStack() }) }
                 }
                 composable<Route.MusicKept> {
-                    Page { tv.roxy.tv.ui.phone.music.MusicKeptPage(bottomInset, onBack = { nav.popBackStack() }) }
+                    Page {
+                        tv.roxy.tv.ui.phone.music.MusicKeptPage(bottomInset, onBack = { nav.popBackStack() }, onOpenGroup = { g ->
+                            val id = tv.roxy.tv.music.groupId(g.key)
+                            when (tv.roxy.tv.music.groupKind(g.key)) {
+                                tv.roxy.tv.music.GROUP_ALBUM -> nav.navigate(Route.MusicAlbum(id))
+                                tv.roxy.tv.music.GROUP_PLAYLIST -> nav.navigate(Route.MusicPlaylist(id))
+                                tv.roxy.tv.music.GROUP_LIKED -> nav.navigate(Route.MusicLiked)
+                            }
+                        })
+                    }
                 }
                 composable<Route.MusicStats> {
                     Page { tv.roxy.tv.ui.phone.music.MusicStatsPage(bottomInset, onBack = { nav.popBackStack() }) }

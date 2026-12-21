@@ -113,12 +113,15 @@ fun pausesHere(now: NowPlaying, from: PlayedFrom?): Boolean = from != null && no
  * of what is playing already (its album, its artist, its playlist) it pauses and goes on
  * instead of starting it again from the top. Shuffle starts them in a random order.
  * A list that is not one thing (all songs, the liked ones, a genre) always starts anew.
+ * [keep]: what the page is, when it can be kept on the phone whole (an album, a playlist,
+ * the liked songs): its keep button stands after Shuffle (KeptGroups.kt).
  */
 @Composable
-fun PlayButtons(tracks: List<MusicTrack>, from: PlayedFrom?, modifier: Modifier = Modifier, more: (@Composable () -> Unit)? = null) {
+fun PlayButtons(tracks: List<MusicTrack>, from: PlayedFrom?, modifier: Modifier = Modifier, keep: GroupRef? = null, more: (@Composable () -> Unit)? = null) {
     if (tracks.isEmpty()) return
     val hands = LocalPlayer.current
     val now = LocalNowPlaying.current
+    val keeps = keep != null && LocalMenus.current?.keep != null
     val here = from != null && now.from == from
     val pauses = pausesHere(now, from)
     // The reference's way: a row of small buttons at the right, each a picture alone in a
@@ -129,10 +132,12 @@ fun PlayButtons(tracks: List<MusicTrack>, from: PlayedFrom?, modifier: Modifier 
             if (here) hands.toggle() else hands.play(tracks, 0, from)
         }
         PillButton("Shuffle", Icons.Filled.Shuffle, filled = false, tag = "page-shuffle") { hands.shuffle(tracks, from) }
+        // Before the two lesser ones, which give way to it on a narrower phone (they are in the page's menu; keeping a whole list is the button's alone).
+        if (keeps && keep != null) KeepButton(keep, tracks)
         // The reference's row has these two as well: the whole of it after the song that plays, or at the queue's end.
         // (On a narrow phone the two that are also in the page's menu give way: the row must not push its heart and its menu off the page.)
         val toast = LocalToast.current
-        val extra = extraButtons(LocalConfiguration.current.screenWidthDp)
+        val extra = extraButtons(LocalConfiguration.current.screenWidthDp, keep = keeps)
         if (extra >= 1) PillButton("Play next", MusicIcons.Next, filled = false, tag = "page-next") { hands.playNext(tracks); toast.show(songsSaid(tracks, "Playing next", " playing next")) }
         if (extra >= 2) PillButton("Add to queue", Icons.AutoMirrored.Outlined.QueueMusic, filled = false, tag = "page-queue") { hands.playLast(tracks); toast.show(songsSaid(tracks, "Added to the queue", " added to the queue")) }
         // What the page is has things of its own beside the two: its heart (an album, an artist), its menu.
@@ -148,12 +153,16 @@ private fun songsSaid(tracks: List<MusicTrack>, one: String, many: String): Stri
 
 /**
  * How many of a page's two lesser buttons (play next, add to queue) there is room for on a
- * screen [screenDp] wide: play, shuffle, the heart and the menu come first.
+ * screen [screenDp] wide: play, shuffle, the heart and the menu come first, and the keep
+ * button too when the page has one ([keep]: one more button and its gap, 54 dp).
  */
-fun extraButtons(screenDp: Int): Int = when {
-    screenDp >= 340 -> 2
-    screenDp >= 286 -> 1
-    else -> 0
+fun extraButtons(screenDp: Int, keep: Boolean = false): Int {
+    val room = screenDp - if (keep) 54 else 0
+    return when {
+        room >= 340 -> 2
+        room >= 286 -> 1
+        else -> 0
+    }
 }
 
 @Composable

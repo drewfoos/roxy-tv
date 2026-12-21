@@ -32,6 +32,7 @@ import androidx.compose.foundation.border
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.automirrored.outlined.TrendingUp
 import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.outlined.DownloadForOffline
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -89,7 +90,7 @@ fun MusicPlaylistsPage(bottomInset: Dp, onOpenPlaylist: (MusicPlaylist) -> Unit,
     val state by vm.state.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
     OnServerBack { vm.load() }
-    MusicPlaylistsBody(state, bottomInset, onRetry = { vm.load() }, onOpenPlaylist, onOpenLiked)
+    MusicPlaylistsBody(state, bottomInset, onRetry = { vm.load() }, onOpenPlaylist, onOpenLiked, readList = { app.api.music.playlist(it.id).tracks })
 }
 
 /** The first row under the liked songs: makes a playlist (its name is asked for). */
@@ -105,7 +106,11 @@ private fun NewPlaylistCard(onClick: () -> Unit) {
 }
 
 @Composable
-internal fun MusicPlaylistsBody(state: Read<PlaylistsData>, bottomInset: Dp, onRetry: () -> Unit = {}, onOpenPlaylist: (MusicPlaylist) -> Unit = {}, onOpenLiked: () -> Unit = {}) {
+internal fun MusicPlaylistsBody(
+    state: Read<PlaylistsData>, bottomInset: Dp, onRetry: () -> Unit = {}, onOpenPlaylist: (MusicPlaylist) -> Unit = {}, onOpenLiked: () -> Unit = {},
+    /** A playlist's songs, read for keeping several at once (KeepHands.choosePlaylists); null: no way to keep them from here. */
+    readList: (suspend (MusicPlaylist) -> List<MusicTrack>)? = null,
+) {
     val look = LocalMusicLook.current
     val menus = LocalMenus.current
     MusicPage {
@@ -135,6 +140,16 @@ internal fun MusicPlaylistsBody(state: Read<PlaylistsData>, bottomInset: Dp, onR
                                     Text(plural(state.value.playlists.size, "playlist"), fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = look.mid, modifier = Modifier.padding(start = 5.dp))
                                 }
                                 androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                                // Keeping several playlists on the phone at once: a list of them to tick, with "every playlist" at its head.
+                                val keep = menus?.keep
+                                if (keep != null && readList != null && state.value.playlists.isNotEmpty()) Row(
+                                    modifier = Modifier.padding(end = 8.dp).height(34.dp).clip(MusicShape.button).background(look.tint).border(0.5.dp, look.line, MusicShape.button)
+                                        .tile { keep.choosePlaylists(state.value.playlists, readList) }.padding(start = 10.dp, end = 14.dp).testTag("playlists-keep"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(androidx.compose.material.icons.Icons.Outlined.DownloadForOffline, contentDescription = null, tint = look.mid, modifier = Modifier.size(18.dp))
+                                    Text("Keep", fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = look.mid, modifier = Modifier.padding(start = 6.dp))
+                                }
                                 if (menus != null) Row(
                                     modifier = Modifier.height(34.dp).clip(MusicShape.button).background(look.tint).border(0.5.dp, look.line, MusicShape.button).tile { menus.newPlaylist(changed = onRetry) }
                                         .padding(start = 12.dp, end = 16.dp).testTag("playlist-new"),
@@ -155,7 +170,7 @@ internal fun MusicPlaylistsBody(state: Read<PlaylistsData>, bottomInset: Dp, onR
                         }
                     }
                     items(state.value.playlists, key = { it.id }) { p ->
-                        ListCard(p.name, listOf(plural(p.trackCount, "song"), longDuration(p.durationMs)).joinToString("  ·  "), onClick = { onOpenPlaylist(p) }) { Collage(p.art, p.name, it, shape = MusicShape.smallCover) }
+                        ListCard(p.name, listOf(plural(p.trackCount, "song"), longDuration(p.durationMs)).joinToString("  ·  "), onClick = { onOpenPlaylist(p) }, mark = { KeptMark(tv.roxy.tv.music.groupKey(tv.roxy.tv.music.GROUP_PLAYLIST, p.id)) }) { Collage(p.art, p.name, it, shape = MusicShape.smallCover) }
                     }
                     if (state.value.playlists.isEmpty()) item(key = "none") {
                         Text(
@@ -193,7 +208,7 @@ internal fun BlockCard(
 
 /** A list (a playlist) as a row: its cover, its name, what it holds. */
 @Composable
-private fun ListCard(name: String, holds: String, onClick: () -> Unit, modifier: Modifier = Modifier, cover: @Composable (Dp) -> Unit) {
+private fun ListCard(name: String, holds: String, onClick: () -> Unit, modifier: Modifier = Modifier, /** At its end: how it stands on the phone (KeptMark). */ mark: @Composable () -> Unit = {}, cover: @Composable (Dp) -> Unit) {
     val look = LocalMusicLook.current
     // The reference's playlist row: no card behind it; the collage of its covers in a rounded frame with a soft shadow, the name and what it holds beside it.
     Row(modifier = modifier.fillMaxWidth().tile(onClick).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -202,6 +217,7 @@ private fun ListCard(name: String, holds: String, onClick: () -> Unit, modifier:
             Text(name, fontSize = MusicType.medium, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(holds, fontSize = MusicType.small, lineHeight = 15.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        Box(modifier = Modifier.padding(end = 6.dp)) { mark() }
     }
 }
 
@@ -216,7 +232,7 @@ private fun LikedCover(size: Dp, modifier: Modifier = Modifier, shape: androidx.
 
 /** The head of a list's page: its cover, its name, what it holds. */
 @Composable
-private fun ListHead(name: String, holds: String, arts: List<String> = emptyList(), cover: @Composable (Dp) -> Unit) {
+private fun ListHead(name: String, holds: String, arts: List<String> = emptyList(), /** How it stands on the phone, when it is kept there whole (keptLine). */ kept: String? = null, cover: @Composable (Dp) -> Unit) {
     val look = LocalMusicLook.current
     val screen = LocalConfiguration.current
     val wide = screen.screenWidthDp.dp
@@ -237,6 +253,7 @@ private fun ListHead(name: String, holds: String, arts: List<String> = emptyList
             Column(modifier = Modifier.weight(1f).padding(start = 14.dp, bottom = 10.dp)) {
                 Text(name, fontSize = 18.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold, color = look.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(holds, fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = look.soft, modifier = Modifier.padding(top = 3.dp))
+                if (kept != null) Text(kept, fontSize = MusicType.small, fontWeight = FontWeight.SemiBold, color = look.accent, maxLines = 1, modifier = Modifier.padding(top = 2.dp).testTag("page-kept"))
             }
         }
     }
@@ -252,7 +269,14 @@ private fun holds(tracks: List<MusicTrack>): String = listOf(plural(tracks.size,
 @Composable
 fun MusicPlaylistPage(playlistId: String, bottomInset: Dp, onBack: () -> Unit) {
     val app = RoxyApp.get(LocalContext.current)
-    val vm: ReadViewModel<PlaylistDetail> = viewModel(key = "music-playlist:$playlistId") { ReadViewModel("the playlist") { app.api.music.playlist(playlistId) } }
+    val vm: ReadViewModel<PlaylistDetail> = viewModel(key = "music-playlist:$playlistId") {
+        ReadViewModel("the playlist") {
+            // Kept on the phone whole: it follows what it is now (songs added elsewhere are fetched, those taken out let go).
+            val key = tv.roxy.tv.music.groupKey(tv.roxy.tv.music.GROUP_PLAYLIST, playlistId)
+            val ticket = app.keptGroups.asking(key)
+            app.api.music.playlist(playlistId).also { app.keptGroups.seen(key, tv.roxy.tv.music.GroupRead(it.playlist.name, it.playlist.art, it.tracks), ticket) }
+        }
+    }
     val state by vm.state.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
     OnServerBack { vm.load() }
@@ -269,14 +293,16 @@ internal fun MusicPlaylistBody(state: Read<PlaylistDetail>, bottomInset: Dp, onB
         var takenOut by remember(d) { mutableStateOf(setOf<Long>()) }
         val tracks = remember(d, takenOut) { d.tracks.filter { it.entryId == null || it.entryId !in takenOut } }
         val marked = rememberMarked(tracks, from)
+        val keep = remember(d.playlist.id, d.playlist.name, d.playlist.art) { GroupRef(tv.roxy.tv.music.groupKey(tv.roxy.tv.music.GROUP_PLAYLIST, d.playlist.id), d.playlist.name, d.playlist.art) }
+        val kept = rememberKept(keep.key)
         LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-playlist"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
-            item(key = "head") { ListHead(d.playlist.name, holds(tracks), arts = tracks.mapNotNull { it.art }.distinct()) { Collage(d.playlist.art, d.playlist.name, it, shape = androidx.compose.foundation.shape.RoundedCornerShape(15.dp)) } }
+            item(key = "head") { ListHead(d.playlist.name, holds(tracks), arts = tracks.mapNotNull { it.art }.distinct(), kept = kept?.let { (on, p) -> keptLine(on, p) }) { Collage(d.playlist.art, d.playlist.name, it, shape = androidx.compose.foundation.shape.RoundedCornerShape(15.dp)) } }
             // A playlist's own things to do (Rename, Delete) are at the end of its page's menu, not a row of their own (the owner,
             // 2026-12-20: "rename and delete should be in the three dots"). A playlist with no song has no Play row: its menu
             // stands alone where the row's would be, with those two in it.
             val own = menus?.playlistOwn(d.playlist, changed = onRetry, gone = onBack).orEmpty()
             item(key = "play") {
-                if (tracks.isNotEmpty()) PlayButtons(tracks, from) { PageMore(d.playlist.name, null, from, tracks, extra = own) }
+                if (tracks.isNotEmpty()) PlayButtons(tracks, from, keep = keep) { PageMore(d.playlist.name, null, from, tracks, extra = own) }
                 else if (menus != null) Row(modifier = Modifier.fillMaxWidth().padding(start = PhonePad, end = 12.dp, bottom = 12.dp), horizontalArrangement = Arrangement.End) {
                     MoreButton("More for " + d.playlist.name, size = 46.dp, tag = "page-more") { menus.sheet.show(SheetAsk(d.playlist.name, null, own)) }
                 }
@@ -299,7 +325,14 @@ internal fun MusicPlaylistBody(state: Read<PlaylistDetail>, bottomInset: Dp, onB
 @Composable
 fun MusicLikedPage(bottomInset: Dp, onBack: () -> Unit) {
     val app = RoxyApp.get(LocalContext.current)
-    val vm: ReadViewModel<List<MusicTrack>> = viewModel(key = "music-liked") { ReadViewModel("your liked songs") { app.api.music.allTracks(TracksQuery(favorite = true, sort = "favorited")) } }
+    val vm: ReadViewModel<List<MusicTrack>> = viewModel(key = "music-liked") {
+        ReadViewModel("your liked songs") {
+            // Kept on the phone whole: they follow the hearts given and taken elsewhere.
+            val key = app.keptGroups.likedKey()
+            val ticket = app.keptGroups.asking(key)
+            app.api.music.allTracks(TracksQuery(favorite = true, sort = "favorited")).also { app.keptGroups.seen(key, tv.roxy.tv.music.GroupRead("Liked songs", emptyList(), it), ticket) }
+        }
+    }
     val state by vm.state.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
     OnServerBack { vm.load() }
@@ -309,11 +342,15 @@ fun MusicLikedPage(bottomInset: Dp, onBack: () -> Unit) {
 @Composable
 internal fun MusicLikedBody(state: Read<List<MusicTrack>>, bottomInset: Dp, onBack: () -> Unit = {}, onRetry: () -> Unit = {}) {
     val look = LocalMusicLook.current
+    // The liked songs are the profile's own: kept whole, they are its, and follow its hearts.
+    val likedKey = LocalMenus.current?.keep?.groups?.likedKey()
     ReadPage(state, onBack, onRetry, skeleton = { PageSkeleton() }) { tracks ->
         val marked = rememberMarked(tracks, null)
+        val keep = remember(likedKey) { likedKey?.let { GroupRef(it, "Liked songs") } }
+        val kept = keep?.let { rememberKept(it.key) }
         LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-liked"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
-            item(key = "head") { ListHead("Liked songs", holds(tracks), arts = tracks.mapNotNull { it.art }.distinct()) { LikedCover(it, shape = androidx.compose.foundation.shape.RoundedCornerShape(15.dp)) } }
-            item(key = "play") { PlayButtons(tracks, null) }
+            item(key = "head") { ListHead("Liked songs", holds(tracks), arts = tracks.mapNotNull { it.art }.distinct(), kept = kept?.let { (on, p) -> keptLine(on, p) }) { LikedCover(it, shape = androidx.compose.foundation.shape.RoundedCornerShape(15.dp)) } }
+            item(key = "play") { PlayButtons(tracks, null, keep = keep) }
             songs(tracks, null, marked)
             if (tracks.isEmpty()) item(key = "none") {
                 Text("Songs you give a heart show up here.", fontSize = 14.sp, color = look.soft, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(32.dp))
