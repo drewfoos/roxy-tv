@@ -73,7 +73,7 @@ import tv.roxy.tv.api.MusicArtist
 import tv.roxy.tv.api.MusicHome
 import tv.roxy.tv.api.MusicPlaylist
 import tv.roxy.tv.api.MusicTrack
-import tv.roxy.tv.ui.components.LoadError
+import androidx.compose.material.icons.filled.Shuffle
 import tv.roxy.tv.ui.components.OnServerBack
 import tv.roxy.tv.ui.phone.Bone
 import tv.roxy.tv.ui.phone.PhonePad
@@ -196,6 +196,8 @@ fun MusicHomePage(bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit = {}, onOpe
         },
         day = LocalTheme.current.now.toLocalDate(),
         discover = found,
+        // The server away: Home is made of what is kept on the phone (OM-2).
+        onPhone = rememberKeptLibrary().takeIf { rememberMusicAway() },
     )
 }
 
@@ -216,18 +218,24 @@ internal fun MusicHomeBody(
     day: java.time.LocalDate? = null,
     /** Discover's rows, on a server that has a music source (null: it has none, or they are not read yet). */
     discover: DiscoverHome? = null,
+    /** What is kept on the phone, while the server is away (null: it is there): Home is made of that. */
+    onPhone: tv.roxy.tv.music.KeptLibrary? = null,
 ) {
     MusicPage {
         Column(modifier = Modifier.fillMaxSize()) {
             // The bar at the top: the hat, and the way to the search at its end. No name beside the hat here: Home's own
             // head, under the bar's edge, is the app's name, as the reference's Home begins with its own.
             MusicTopBar("")
+            if (onPhone != null && !onPhone.isEmpty) {
+                AwayHome(onPhone, bottomInset, onOpenAlbum, onOpenArtist, onOpenPlaylist, onConfigure)
+                return@Column
+            }
             when (state) {
                 MusicHomeState.Loading -> { HomeName(onConfigure); MusicHomeSkeleton() }
                 is MusicHomeState.Failed -> Column(modifier = Modifier.fillMaxSize()) {
                     HomeName(onConfigure)
                     KeptCard(Modifier.padding(horizontal = PhonePad))
-                    LoadError(state.message, onRetry = onRetry)
+                    MusicLoadError(state.message, onRetry = onRetry)
                 }
                 is MusicHomeState.Ready ->
                     PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = onPull, modifier = Modifier.fillMaxSize()) {
@@ -508,6 +516,68 @@ internal fun SongCard(track: MusicTrack, mark: String? = null, playing: Boolean 
 
 @Composable
 private fun AlbumTile(a: MusicAlbum, width: Dp, onOpen: (MusicAlbum) -> Unit, onHold: (() -> Unit)? = null) = SquareTile(a.title, a.artist, width, onClick = { onOpen(a) }, onHold = onHold) { Cover(a.art, a.title, it) }
+
+/** How many songs a row of Home away holds. */
+private const val AWAY_ROW = 12
+
+/**
+ * Home with the server away (offline audit 2026-12-20, OM-2), made of what is kept on the
+ * phone: a quiet line that says so, the way to all of it, the albums and playlists kept, the
+ * songs kept last, and those played most among them. Every card plays from the phone.
+ */
+@Composable
+private fun AwayHome(
+    kept: tv.roxy.tv.music.KeptLibrary, bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit, onOpenArtist: (MusicArtist) -> Unit, onOpenPlaylist: (MusicPlaylist) -> Unit, onConfigure: (() -> Unit)?,
+) {
+    val hands = LocalPlayer.current
+    val now = LocalNowPlaying.current
+    val play = { tracks: List<MusicTrack>, i: Int -> hands.press(tracks, i, markedRow(tracks, now, null), null) }
+    val recent = kept.tracks.take(AWAY_ROW)
+    val most = kept.songs("plays").filter { it.playCount > 0 }.take(AWAY_ROW)
+    val playlists = kept.playlists
+    val albums = kept.albums("added")
+    val artists = kept.artists("tracks").take(AWAY_ROW)
+    LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-home-away"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
+        item(key = "name") { HomeName(onConfigure) }
+        item(key = "away") { AwayNote(Modifier.padding(top = 2.dp, bottom = 8.dp)) }
+        item(key = "kept") {
+            Row(modifier = Modifier.padding(horizontal = PhonePad), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                KeptCard(Modifier.weight(1f))
+                // All of it, in a new order each time: the one-press way to music on a plane.
+                Box(
+                    modifier = Modifier.size(52.dp).clip(MusicShape.card).background(LocalMusicLook.current.fill).tile { hands.shuffle(kept.tracks, null) }
+                        .semantics { contentDescription = "Shuffle what's on this phone" }.testTag("away-shuffle"),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Filled.Shuffle, contentDescription = null, tint = LocalMusicLook.current.onFill, modifier = Modifier.size(24.dp)) }
+            }
+        }
+        if (playlists.isNotEmpty()) item(key = "playlists") {
+            CardRow("Playlists on this phone", Icons.AutoMirrored.Outlined.QueueMusic, tag = "away-playlists", keys = playlists.map { it.id }) {
+                items(playlists, key = { it.id }) { p -> SquareTile(p.name, plural(p.trackCount, "song"), AlbumCardWidth, onClick = { onOpenPlaylist(p) }) { Collage(p.art, p.name, it) } }
+            }
+        }
+        if (recent.isNotEmpty()) item(key = "recent") {
+            CardRow("Kept last", Icons.Outlined.History, tag = "away-recent", keys = recent.map { it.id }) {
+                itemsIndexed(recent, key = { _, t -> t.id }) { i, t -> SongCard(t, playing = now.track?.id == t.id, onClick = { play(recent, i) }) }
+            }
+        }
+        if (most.isNotEmpty()) item(key = "most") {
+            CardRow("Played most", Icons.AutoMirrored.Outlined.TrendingUp, tag = "away-most", keys = most.map { it.id }) {
+                itemsIndexed(most, key = { _, t -> "m" + t.id }) { i, t -> SongCard(t, mark = (i + 1).toString(), playing = now.track?.id == t.id, onClick = { play(most, i) }) }
+            }
+        }
+        if (albums.isNotEmpty()) item(key = "albums") {
+            CardRow("Albums", Icons.Outlined.Album, tag = "away-albums", keys = albums.map { it.id }) {
+                items(albums, key = { it.id }) { AlbumTile(it, AlbumCardWidth, onOpenAlbum) }
+            }
+        }
+        if (artists.isNotEmpty()) item(key = "artists") {
+            CardRow("Artists", Icons.Outlined.Person, tag = "away-artists", keys = artists.map { it.id }) {
+                items(artists, key = { it.id }) { a -> SquareTile(a.name, plural(a.trackCount, "song"), ArtistCardWidth, round = true, onClick = { onOpenArtist(a) }) { Cover(a.art, a.name, it, shape = CircleShape) } }
+            }
+        }
+    }
+}
 
 /** Home before it is read: the header's place is taken already; then three rows of small cards. */
 @Composable

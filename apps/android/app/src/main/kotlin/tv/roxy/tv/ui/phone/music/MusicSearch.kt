@@ -93,7 +93,8 @@ sealed interface Found {
     data object Nothing : Found
     data object Searching : Found
     data class Failed(val message: String) : Found
-    data class Results(val words: String, val found: MusicSearch) : Found
+    /** [onPhone]: found among what is kept on the phone, the server away. */
+    data class Results(val words: String, val found: MusicSearch, val onPhone: Boolean = false) : Found
 }
 
 /**
@@ -122,6 +123,11 @@ sealed interface Beyond {
 class MusicSearchViewModel(
     private val music: MusicApi, private val restMs: Long = 250,
     private val beyond: (suspend (words: String) -> DiscoverFound)? = null, private val beyondRestMs: Long = tv.roxy.tv.music.BEYOND_WAIT_MS,
+    /**
+     * Whether the server is away just now, and what is kept on the phone then: the words are
+     * looked for there (offline audit 2026-12-20, OM-2: the search was the shows' offline page).
+     */
+    private val away: () -> Boolean = { false }, private val kept: (() -> tv.roxy.tv.music.KeptLibrary)? = null,
 ) : ViewModel() {
     private val _words = MutableStateFlow("")
     val words: StateFlow<String> = _words
@@ -147,7 +153,8 @@ class MusicSearchViewModel(
     private fun searchBeyond(asked: String, rest: Boolean) {
         val ask = beyond ?: return
         moreJob?.cancel()
-        if (asked.length < tv.roxy.tv.music.BEYOND_LEAST) {
+        // (Away, the source is not there either.)
+        if (asked.length < tv.roxy.tv.music.BEYOND_LEAST || (kept != null && away())) {
             _more.value = Beyond.Nothing
             return
         }
@@ -174,6 +181,12 @@ class MusicSearchViewModel(
             _found.value = Found.Nothing
             return
         }
+        // Away: what is on the phone, at once, letter by letter (it asks nobody).
+        val onPhone = kept?.takeIf { away() }
+        if (onPhone != null) {
+            _found.value = Found.Results(asked, onPhone().search(asked), onPhone = true)
+            return
+        }
         // The results of other words do not stand under these.
         if ((_found.value as? Found.Results)?.words != asked) _found.value = Found.Searching
         job = viewModelScope.launch {
@@ -184,7 +197,9 @@ class MusicSearchViewModel(
                 throw e
             } catch (e: Exception) {
                 Timber.w(e, "music search")
-                _found.value = Found.Failed(tv.roxy.tv.data.friendlyError(e, "the search"))
+                // The server went away under the search: what is on the phone.
+                val here = kept?.takeIf { away() }
+                _found.value = if (here != null) Found.Results(asked, here().search(asked), onPhone = true) else Found.Failed(tv.roxy.tv.data.friendlyError(e, "the search"))
             }
         }
     }
@@ -197,8 +212,12 @@ fun MusicSearchPage(bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit, onOpenAr
     // On a server with a music source, that is asked too for what the library lacks (one page model for each: with and without).
     val discover = LocalDiscover.current
     val vm: MusicSearchViewModel = viewModel(key = if (discover != null) "music-search-beyond" else "music-search") {
-        MusicSearchViewModel(app.api.music, beyond = if (discover != null) ({ w -> app.api.music.discoverSearch(w) }) else null)
+        MusicSearchViewModel(app.api.music, beyond = if (discover != null) ({ w -> app.api.music.discoverSearch(w) }) else null, away = { !app.server.online.value }, kept = { keptLibraryNow(app) })
     }
+    // The server gone away, or back: the words stand, and are looked for again where the music now is.
+    val away = rememberMusicAway()
+    var wasAway by rememberSaveable { mutableStateOf(away) }
+    LaunchedEffect(away) { if (away != wasAway) { wasAway = away; if (vm.words.value.isNotBlank()) vm.again() } }
     val words by vm.words.collectAsStateWithLifecycle()
     val found by vm.found.collectAsStateWithLifecycle()
     val more by vm.more.collectAsStateWithLifecycle()
@@ -239,9 +258,14 @@ fun MusicSearchPage(bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit, onOpenAr
                 "album" -> onOpenAlbum(MusicAlbum(id = item.id, title = item.title, artist = item.subtitle, art = item.art))
                 "artist" -> onOpenArtist(MusicArtist(id = item.id, name = item.title, art = item.art))
                 else -> scope.launch {
-                    // The song alone, as it is now (its file may have changed since).
-                    val songs = runCatching { app.api.music.tracksByIds(listOf(item.id)) }.getOrDefault(emptyList())
-                    if (songs.isEmpty()) toast.show("That song is not in the library any more") else hands.press(songs, 0, -1, null)
+                    // The song alone, as it is now (its file may have changed since); the server away, its copy on the phone.
+                    val songs = runCatching { app.api.music.tracksByIds(listOf(item.id)) }.getOrElse { if (it is CancellationException) throw it else null }
+                        ?: keptLibraryNow(app).tracks.filter { it.id == item.id }.takeIf { it.isNotEmpty() }
+                    when {
+                        songs == null -> toast.show("That song is not on this phone")
+                        songs.isEmpty() -> toast.show("That song is not in the library any more")
+                        else -> hands.press(songs, 0, -1, null)
+                    }
                 }
             }
         },
@@ -330,16 +354,18 @@ internal fun MusicSearchBody(
                 Found.Searching -> Column(modifier = Modifier.fillMaxSize().testTag("music-search-loading"), verticalArrangement = Arrangement.spacedBy(SongRowGap)) {
                     repeat(6) { Bone(Modifier.fillMaxWidth().height(SongRowHeight), shape = androidx.compose.ui.graphics.RectangleShape) }
                 }
-                is Found.Failed -> tv.roxy.tv.ui.components.LoadError(found.message, onRetry = onAgain)
+                is Found.Failed -> MusicLoadError(found.message, onRetry = onAgain)
                 is Found.Results -> {
                     val r = found.found
                     // What the source found for these very words, and whether it is still being asked about them.
                     val more = (beyond as? Beyond.Results)?.takeIf { it.words == found.words }?.found?.takeIf { !it.isEmpty }
                     val asking = beyond is Beyond.Asking && beyond.words == found.words
                     val none = r.artists.isEmpty() && r.albums.isEmpty() && r.tracks.isEmpty()
+                    if (found.onPhone) AwayNote()
                     if (none && more == null) {
                         // While the source is still asked, the page does not say "nothing found" and then find something after all.
                         if (asking) Hint("Nothing in your library", "Looking beyond it for “${found.words}”…", waiting = true)
+                        else if (found.onPhone) Hint("Nothing on this phone", "No song, artist or album kept on this phone has all of “${found.words}” in its name.")
                         else Hint("Nothing found", "No song, artist or album has all of “${found.words}” in its name.")
                     } else {
                         // A found song plays the found songs from there.

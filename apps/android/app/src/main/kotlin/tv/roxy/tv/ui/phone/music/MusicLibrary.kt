@@ -60,7 +60,6 @@ import tv.roxy.tv.api.MusicArtist
 import tv.roxy.tv.api.MusicGenre
 import tv.roxy.tv.api.MusicTrack
 import tv.roxy.tv.api.TracksQuery
-import tv.roxy.tv.ui.components.LoadError
 import tv.roxy.tv.ui.components.OnServerBack
 import tv.roxy.tv.ui.phone.Bone
 import tv.roxy.tv.ui.phone.PhonePad
@@ -90,16 +89,25 @@ val SONG_SORTS = listOf(SortChoice("title", "Title"), SortChoice("artist", "Arti
 val ALBUM_SORTS = listOf(SortChoice("artist", "Artist"), SortChoice("title", "Title"), SortChoice("added", "Date added"), SortChoice("year", "Year"), SortChoice("plays", "Plays"), SortChoice("recent", "Last played"))
 val ARTIST_SORTS = listOf(SortChoice("name", "Name"), SortChoice("plays", "Plays"), SortChoice("recent", "Last played"), SortChoice("tracks", "Songs"))
 
-/** A list of the library as a page holds it: its rows once read, or why it could not be. */
-data class Listing<T>(val rows: List<T>? = null, val failed: String? = null, val refreshing: Boolean = false)
+/** A list of the library as a page holds it: its rows once read, or why it could not be. [onPhone]: they are what is kept on the phone, the server away. */
+data class Listing<T>(val rows: List<T>? = null, val failed: String? = null, val refreshing: Boolean = false, val onPhone: Boolean = false)
 
 /**
  * Reads one list of the library, and again when its order changes or the library has. A
  * list already read stays on the page while it is read again; in another order it is
  * another list, and the placeholders show until that one is in (the old rows under the
  * new order's name would be a lie). A read that is overtaken by another is given up.
+ *
+ * With the server away ([away]) the list is what is kept on the phone ([kept]), in the
+ * order asked for, and not the rows the server gave before (offline audit 2026-12-20, OM-2:
+ * a row that cannot play offers nothing on a plane). It is read from the server again when
+ * the server is back (the page's OnServerBack).
  */
-class ListReader<T>(private val scope: CoroutineScope, first: Order, private val what: String, private val read: suspend (Order) -> List<T>) {
+class ListReader<T>(
+    private val scope: CoroutineScope, first: Order, private val what: String,
+    private val away: () -> Boolean = { false }, private val kept: ((Order) -> List<T>)? = null,
+    private val read: suspend (Order) -> List<T>,
+) {
     private val _order = MutableStateFlow(first)
     val order: StateFlow<Order> = _order
     private val _list = MutableStateFlow(Listing<T>())
@@ -118,7 +126,9 @@ class ListReader<T>(private val scope: CoroutineScope, first: Order, private val
         if (!again && order == _order.value && job?.isActive == true) return
         _order.value = order
         job?.cancel()
-        val had = _list.value.rows.takeIf { have }
+        // Away: what is on the phone, at once (the server is not waited for).
+        if (kept != null && away()) return showKept(order)
+        val had = _list.value.rows.takeIf { have && !_list.value.onPhone }
         _list.value = Listing(rows = had, refreshing = pulled && had != null)
         job = scope.launch {
             try {
@@ -130,9 +140,18 @@ class ListReader<T>(private val scope: CoroutineScope, first: Order, private val
                 throw e
             } catch (e: Exception) {
                 Timber.w(e, "music library: %s", what)
+                // The server went away under the read: what is on the phone, not the rows it gave before.
+                if (kept != null && away()) return@launch showKept(order)
                 _list.value = if (had != null) Listing(rows = had) else Listing(failed = tv.roxy.tv.data.friendlyError(e, what))
             }
         }
+    }
+
+    private fun showKept(order: Order) {
+        val rows = kept?.invoke(order) ?: return
+        readIn = null
+        fresh = false
+        _list.value = Listing(rows = rows, onPhone = true)
     }
 }
 
@@ -143,13 +162,17 @@ enum class LibrarySection(val label: String) { Songs("Songs"), Albums("Albums"),
  * (through a visit to an album and back), so a list is read once and comes back where it
  * was; [lookAgain] asks the server whether the library has moved since.
  */
-class MusicLibraryViewModel(private val music: MusicApi) : ViewModel() {
-    val songs = ListReader(viewModelScope, Order("title"), "the songs") { music.allTracks(TracksQuery(sort = it.sort, dir = it.dir)) }
-    val albums = ListReader(viewModelScope, Order("artist"), "the albums") { music.allAlbums(AlbumsQuery(sort = it.sort, dir = it.dir)) }
-    val artists = ListReader(viewModelScope, Order("name"), "the artists") { music.allArtists(ArtistsQuery(sort = it.sort, dir = it.dir)) }
+class MusicLibraryViewModel(
+    private val music: MusicApi,
+    /** Whether the server is away just now, and what is kept on the phone then: the lists are made of that (OM-2). */
+    private val away: () -> Boolean = { false }, private val kept: (() -> tv.roxy.tv.music.KeptLibrary)? = null,
+) : ViewModel() {
+    val songs = ListReader(viewModelScope, Order("title"), "the songs", away, kept?.let { k -> { o -> k().songs(o.sort, o.dir) } }) { music.allTracks(TracksQuery(sort = it.sort, dir = it.dir)) }
+    val albums = ListReader(viewModelScope, Order("artist"), "the albums", away, kept?.let { k -> { o -> k().albums(o.sort, o.dir) } }) { music.allAlbums(AlbumsQuery(sort = it.sort, dir = it.dir)) }
+    val artists = ListReader(viewModelScope, Order("name"), "the artists", away, kept?.let { k -> { o -> k().artists(o.sort, o.dir) } }) { music.allArtists(ArtistsQuery(sort = it.sort, dir = it.dir)) }
 
     /** The genres with the most songs first: the list has no orders to choose from. */
-    val genres = ListReader(viewModelScope, Order("songs"), "the genres") { music.genres().sortedWith(compareByDescending<MusicGenre> { it.trackCount }.thenBy { it.name.lowercase() }) }
+    val genres = ListReader(viewModelScope, Order("songs"), "the genres", away, kept?.let { k -> { _ -> k().genres } }) { music.genres().sortedWith(compareByDescending<MusicGenre> { it.trackCount }.thenBy { it.name.lowercase() }) }
 
     var section by mutableStateOf(LibrarySection.Songs)
 
@@ -187,9 +210,13 @@ class MusicLibraryViewModel(private val music: MusicApi) : ViewModel() {
 @Composable
 fun MusicLibraryPage(bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit = {}, onOpenArtist: (MusicArtist) -> Unit = {}, onOpenGenre: (MusicGenre) -> Unit = {}) {
     val app = RoxyApp.get(LocalContext.current)
-    val vm: MusicLibraryViewModel = viewModel { MusicLibraryViewModel(app.api.music) }
+    val vm: MusicLibraryViewModel = viewModel { MusicLibraryViewModel(app.api.music, away = { !app.server.online.value }, kept = { keptLibraryNow(app) }) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.lookAgain() }
     OnServerBack { vm.show(again = true) }
+    // The server gone away (or what is kept changed while it is): the lists are what is on the phone.
+    val away = rememberMusicAway()
+    val kept = rememberKeptLibrary()
+    LaunchedEffect(away, if (away) kept else null) { if (away) vm.show(again = true) }
     // Asked for one of its lists from elsewhere (an arrow on Home's "Top artists"): it turns to it, once.
     val asks = LocalLibraryAsk.current
     LaunchedEffect(asks?.value) { asks?.value?.let { vm.section = it; asks.value = null } }
@@ -228,9 +255,9 @@ private fun LibraryFrame(section: LibrarySection, onSection: (LibrarySection) ->
 
 /** The Library on [section] with lists that are already there: for a drawing or a test (the page above reads them). */
 @Composable
-internal fun MusicLibraryBody(section: LibrarySection, songs: List<MusicTrack>, albums: List<MusicAlbum>, artists: List<MusicArtist>, genres: List<MusicGenre>) {
+internal fun MusicLibraryBody(section: LibrarySection, songs: List<MusicTrack>, albums: List<MusicAlbum>, artists: List<MusicArtist>, genres: List<MusicGenre>, /** The lists are what is kept on the phone, the server away. */ onPhone: Boolean = false) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    fun <T> ready(rows: List<T>, order: Order) = ListReader(scope, order, "a list") { rows }.also { it.show() }
+    fun <T> ready(rows: List<T>, order: Order) = ListReader(scope, order, "a list", away = { onPhone }, kept = { rows }) { rows }.also { it.show() }
     val s = androidx.compose.runtime.remember(songs) { ready(songs, Order("title")) }
     val al = androidx.compose.runtime.remember(albums) { ready(albums, Order("artist")) }
     val ar = androidx.compose.runtime.remember(artists) { ready(artists, Order("name")) }
@@ -267,10 +294,15 @@ private fun <T> ListFrame(
         onSort = { reader.show(Order(it)) }, onTurn = { reader.show(order.turned()) },
     )
     when {
-        shown == null && list.failed != null -> LoadError(list.failed ?: "", onRetry = { reader.show(again = true) })
+        shown == null && list.failed != null -> MusicLoadError(list.failed ?: "", onRetry = { reader.show(again = true) })
         shown == null -> skeleton()
-        else -> PullToRefreshBox(isRefreshing = list.refreshing, onRefresh = { reader.show(again = true, pulled = true) }, modifier = Modifier.fillMaxSize()) {
-            if (shown.isEmpty()) MusicEmpty(emptyTitle, emptyBody) else rows(shown)
+        // Nothing of this kind on the phone, the server away: the music's own page for that.
+        list.onPhone && shown.isEmpty() -> MusicAwayPage(onRetry = { reader.show(again = true) })
+        else -> Column(modifier = Modifier.fillMaxSize()) {
+            if (list.onPhone) AwayNote()
+            PullToRefreshBox(isRefreshing = list.refreshing, onRefresh = { reader.show(again = true, pulled = true) }, modifier = Modifier.fillMaxSize()) {
+                if (shown.isEmpty()) MusicEmpty(emptyTitle, emptyBody) else rows(shown)
+            }
         }
     }
 }

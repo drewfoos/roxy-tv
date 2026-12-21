@@ -66,7 +66,6 @@ import tv.roxy.tv.api.MusicAlbum
 import tv.roxy.tv.api.MusicTrack
 import tv.roxy.tv.api.TracksQuery
 import tv.roxy.tv.music.PlayedFrom
-import tv.roxy.tv.ui.components.LoadError
 import tv.roxy.tv.ui.components.OnServerBack
 import tv.roxy.tv.ui.phone.BackCircle
 import tv.roxy.tv.ui.phone.Bone
@@ -133,7 +132,7 @@ internal fun <T> ReadPage(state: Read<T>, onBack: () -> Unit, onRetry: () -> Uni
                 if (!(banner && state is Read.Ready)) Spacer(Modifier.height(48.dp))
                 when (state) {
                     Read.Loading -> skeleton()
-                    is Read.Failed -> LoadError(state.message, onRetry = onRetry)
+                    is Read.Failed -> MusicLoadError(state.message, onRetry = onRetry)
                     is Read.Ready -> content(state.value)
                 }
             }
@@ -276,11 +275,16 @@ fun MusicAlbumPage(albumId: String, bottomInset: Dp, onBack: () -> Unit, onOpenA
     val state by vm.state.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
     OnServerBack { vm.load() }
-    MusicAlbumBody(state, bottomInset, onBack, onRetry = { vm.load() }, onOpenArtist)
+    // The server away: the album as far as it is on the phone (OM-2).
+    val away = rememberMusicAway()
+    val kept = rememberKeptLibrary()
+    val here = remember(away, kept, albumId) { if (away) kept.album(albumId) else null }
+    MusicAlbumBody(here?.let { Read.Ready(it) } ?: state, bottomInset, onBack, onRetry = { vm.load() }, onOpenArtist, onPhone = here != null)
 }
 
+/** [onPhone]: the album as far as it is kept on the phone, the server away (a line says so, and it is not kept from here). */
 @Composable
-internal fun MusicAlbumBody(state: Read<AlbumDetail>, bottomInset: Dp, onBack: () -> Unit = {}, onRetry: () -> Unit = {}, onOpenArtist: (id: String, name: String) -> Unit = { _, _ -> }) {
+internal fun MusicAlbumBody(state: Read<AlbumDetail>, bottomInset: Dp, onBack: () -> Unit = {}, onRetry: () -> Unit = {}, onOpenArtist: (id: String, name: String) -> Unit = { _, _ -> }, onPhone: Boolean = false) {
     ReadPage(state, onBack, onRetry, skeleton = { PageSkeleton() }, art = (state as? Read.Ready)?.value?.album?.art, banner = true) { d ->
         val a = d.album
         val discs = d.tracks.mapNotNull { it.disc }.distinct().size > 1
@@ -297,8 +301,9 @@ internal fun MusicAlbumBody(state: Read<AlbumDetail>, bottomInset: Dp, onBack: (
                     onSecond = if (a.artistId.isNotEmpty()) ({ onOpenArtist(a.artistId, a.artist) }) else null,
                 )
             }
+            if (onPhone) item(key = "away") { AwayNote(Modifier.padding(bottom = 6.dp)) }
             item(key = "play") {
-                PlayButtons(d.tracks, from, keep = keep) {
+                PlayButtons(d.tracks, from, keep = keep.takeIf { !onPhone }) {
                     HeartButton("album", a.id, a.favorite, a.title, size = 38.dp, glyph = 22.dp)
                     PageMore(a.title, a.artist, from, d.tracks)
                 }
@@ -329,11 +334,15 @@ fun MusicArtistPage(artistId: String, bottomInset: Dp, onBack: () -> Unit, onOpe
     val state by vm.state.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
     OnServerBack { vm.load() }
-    MusicArtistBody(state, bottomInset, onBack, onRetry = { vm.load() }, onOpenAlbum)
+    // The server away: the artist's songs and albums that are on the phone (OM-2).
+    val away = rememberMusicAway()
+    val kept = rememberKeptLibrary()
+    val here = remember(away, kept, artistId) { if (away) kept.artist(artistId) else null }
+    MusicArtistBody(here?.let { Read.Ready(it) } ?: state, bottomInset, onBack, onRetry = { vm.load() }, onOpenAlbum, onPhone = here != null)
 }
 
 @Composable
-internal fun MusicArtistBody(state: Read<ArtistDetail>, bottomInset: Dp, onBack: () -> Unit = {}, onRetry: () -> Unit = {}, onOpenAlbum: (MusicAlbum) -> Unit = {}) {
+internal fun MusicArtistBody(state: Read<ArtistDetail>, bottomInset: Dp, onBack: () -> Unit = {}, onRetry: () -> Unit = {}, onOpenAlbum: (MusicAlbum) -> Unit = {}, onPhone: Boolean = false) {
     ReadPage(state, onBack, onRetry, skeleton = { PageSkeleton(round = true) }, art = (state as? Read.Ready)?.value?.artist?.art) { d ->
         val from = remember(d.artist.id) { PlayedFrom.artist(d.artist.id) }
         val marked = rememberMarked(d.tracks, from)
@@ -341,6 +350,7 @@ internal fun MusicArtistBody(state: Read<ArtistDetail>, bottomInset: Dp, onBack:
             item(key = "head") {
                 PageHead(d.artist.art, d.artist.name, null, round = true, facts = listOfNotNull(plural(d.tracks.size, "song"), d.albums.size.takeIf { it > 0 }?.let { plural(it, "album") }).joinToString("  ·  "))
             }
+            if (onPhone) item(key = "away") { AwayNote(Modifier.padding(bottom = 6.dp)) }
             item(key = "play") {
                 PlayButtons(d.tracks, from) {
                     HeartButton("artist", d.artist.id, d.artist.favorite, d.artist.name, size = 46.dp)
@@ -376,11 +386,15 @@ fun MusicGenrePage(name: String, bottomInset: Dp, onBack: () -> Unit, onOpenAlbu
     val state by vm.state.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
     OnServerBack { vm.load() }
-    MusicGenreBody(name, state, bottomInset, onBack, onRetry = { vm.load() }, onOpenAlbum)
+    // The server away: the genre's songs and albums that are on the phone (OM-2).
+    val away = rememberMusicAway()
+    val kept = rememberKeptLibrary()
+    val here = remember(away, kept, name) { if (away) kept.genre(name).takeIf { it.second.isNotEmpty() }?.let { (albums, tracks) -> GenreDetail(name, albums, tracks) } else null }
+    MusicGenreBody(name, here?.let { Read.Ready(it) } ?: state, bottomInset, onBack, onRetry = { vm.load() }, onOpenAlbum, onPhone = here != null)
 }
 
 @Composable
-internal fun MusicGenreBody(name: String, state: Read<GenreDetail>, bottomInset: Dp, onBack: () -> Unit = {}, onRetry: () -> Unit = {}, onOpenAlbum: (MusicAlbum) -> Unit = {}) {
+internal fun MusicGenreBody(name: String, state: Read<GenreDetail>, bottomInset: Dp, onBack: () -> Unit = {}, onRetry: () -> Unit = {}, onOpenAlbum: (MusicAlbum) -> Unit = {}, onPhone: Boolean = false) {
     val look = LocalMusicLook.current
     ReadPage(state, onBack, onRetry, skeleton = {
         // A genre has no picture: its name is known already, the lists are not.
@@ -399,6 +413,7 @@ internal fun MusicGenreBody(name: String, state: Read<GenreDetail>, bottomInset:
                     Text(listOfNotNull(plural(d.tracks.size, "song"), d.albums.size.takeIf { it > 0 }?.let { plural(it, "album") }).joinToString("  ·  "), fontSize = 13.sp, color = look.soft, modifier = Modifier.padding(top = 4.dp))
                 }
             }
+            if (onPhone) item(key = "away") { AwayNote(Modifier.padding(bottom = 6.dp)) }
             item(key = "play") { PlayButtons(d.tracks, null) }
             if (d.albums.isNotEmpty()) item(key = "albums") { AlbumRow("Albums", d.albums, onOpenAlbum) }
             if (d.tracks.isNotEmpty()) {

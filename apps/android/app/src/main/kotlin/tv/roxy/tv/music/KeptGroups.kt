@@ -57,6 +57,11 @@ data class KeptGroup(
     val profile: String? = null, val addedAt: Long = 0, val had: Int = 0,
     /** Of [EVERY_PLAYLIST]'s record: the playlists let go since, which are not taken again. */
     val leftOut: List<String> = emptyList(),
+    /**
+     * Its songs' ids in its own order, as it was last read: a playlist's page with the server
+     * away lists what is here in that order (KeptLibrary). Empty for a group written down before.
+     */
+    val order: List<String> = emptyList(),
 )
 
 /** The kept groups as written down (groups.json). */
@@ -236,7 +241,7 @@ class KeptGroups(
     fun keep(key: String, title: String, art: List<String>, tracks: List<MusicTrack>) {
         newer(key)
         val had = _records.value[key]
-        put(_records.value + (key to KeptGroup(key, title, art, profile = had?.profile ?: whoseIs(key), addedAt = had?.addedAt ?: now(), had = tracks.distinctBy { it.id }.size)))
+        put(_records.value + (key to KeptGroup(key, title, art, profile = had?.profile ?: whoseIs(key), addedAt = had?.addedAt ?: now(), had = tracks.distinctBy { it.id }.size, order = tracks.map { it.id }.distinct())))
         songs.follow(key, tracks)
         counted(key)
         if (groupKind(key) == GROUP_PLAYLIST) leftOut(groupId(key), false)
@@ -370,7 +375,7 @@ class KeptGroups(
 
     private fun take(key: String, got: GroupRead) {
         val had = _records.value[key]
-        put(_records.value + (key to KeptGroup(key, got.title.ifBlank { had?.title.orEmpty() }, got.art.ifEmpty { had?.art.orEmpty() }, had?.profile ?: whoseIs(key), had?.addedAt ?: now(), had?.had ?: 0)))
+        put(_records.value + (key to KeptGroup(key, got.title.ifBlank { had?.title.orEmpty() }, got.art.ifEmpty { had?.art.orEmpty() }, had?.profile ?: whoseIs(key), had?.addedAt ?: now(), had?.had ?: 0, leftOut = had?.leftOut.orEmpty(), order = got.tracks.map { it.id }.distinct())))
         songs.follow(key, got.tracks)
         counted(key)
     }
@@ -406,6 +411,8 @@ class KeptGroups(
             } ?: return@launch
             if (!isKept(key)) return@launch
             songs.keep(listOf(t), key)
+            // The last liked comes first among the liked songs (their order away: KeptLibrary).
+            _records.value[key]?.let { g -> put(_records.value + (key to g.copy(order = listOf(t.id) + (g.order - t.id)))) }
             counted(key)
         }
     }

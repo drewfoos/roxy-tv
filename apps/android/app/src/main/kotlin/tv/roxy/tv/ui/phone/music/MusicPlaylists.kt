@@ -60,7 +60,6 @@ import tv.roxy.tv.api.MusicTrack
 import tv.roxy.tv.api.PlaylistDetail
 import tv.roxy.tv.api.TracksQuery
 import tv.roxy.tv.music.PlayedFrom
-import tv.roxy.tv.ui.components.LoadError
 import tv.roxy.tv.ui.components.OnServerBack
 import tv.roxy.tv.ui.phone.Bone
 import tv.roxy.tv.ui.phone.PhonePad
@@ -90,7 +89,11 @@ fun MusicPlaylistsPage(bottomInset: Dp, onOpenPlaylist: (MusicPlaylist) -> Unit,
     val state by vm.state.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
     OnServerBack { vm.load() }
-    MusicPlaylistsBody(state, bottomInset, onRetry = { vm.load() }, onOpenPlaylist, onOpenLiked, readList = { app.api.music.playlist(it.id).tracks })
+    // The server away: the playlists kept on the phone, and the liked songs that are here (OM-2).
+    val away = rememberMusicAway()
+    val kept = rememberKeptLibrary()
+    val here = remember(away, kept) { if (away && !kept.isEmpty) PlaylistsData(liked = kept.liked().size, playlists = kept.playlists) else null }
+    MusicPlaylistsBody(here?.let { Read.Ready(it) } ?: state, bottomInset, onRetry = { vm.load() }, onOpenPlaylist, onOpenLiked, readList = { app.api.music.playlist(it.id).tracks }, onPhone = here != null)
 }
 
 /** The first row under the liked songs: makes a playlist (its name is asked for). */
@@ -110,6 +113,8 @@ internal fun MusicPlaylistsBody(
     state: Read<PlaylistsData>, bottomInset: Dp, onRetry: () -> Unit = {}, onOpenPlaylist: (MusicPlaylist) -> Unit = {}, onOpenLiked: () -> Unit = {},
     /** A playlist's songs, read for keeping several at once (KeepHands.choosePlaylists); null: no way to keep them from here. */
     readList: (suspend (MusicPlaylist) -> List<MusicTrack>)? = null,
+    /** The playlists kept on the phone, the server away: a line says so, and nothing that needs the server is offered. */
+    onPhone: Boolean = false,
 ) {
     val look = LocalMusicLook.current
     val menus = LocalMenus.current
@@ -123,12 +128,13 @@ internal fun MusicPlaylistsBody(
                 }
                 is Read.Failed -> Column(modifier = Modifier.fillMaxSize()) {
                     KeptCard(Modifier.padding(horizontal = PhonePad))
-                    LoadError(state.message, onRetry = onRetry)
+                    MusicLoadError(state.message, onRetry = onRetry)
                 }
                 is Read.Ready -> LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-playlists"), contentPadding = PaddingValues(start = PhonePad, end = PhonePad, bottom = bottomInset + 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     // As the reference's tab begins: a bar that says how many lists there are, with the way to a new one at
                     // its end; then the lists that are always there, two across, each with a picture in a colour of its
                     // own and how many songs it holds at its end.
+                    if (onPhone) item(key = "away") { AwayNote(inset = 0.dp) }
                     item(key = "block") {
                         val go = LocalMusicGoTo.current
                         val openKept = LocalOpenKept.current
@@ -141,7 +147,7 @@ internal fun MusicPlaylistsBody(
                                 }
                                 androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
                                 // Keeping several playlists on the phone at once: a list of them to tick, with "every playlist" at its head.
-                                val keep = menus?.keep
+                                val keep = menus?.keep?.takeIf { !onPhone }
                                 if (keep != null && readList != null && state.value.playlists.isNotEmpty()) Row(
                                     modifier = Modifier.padding(end = 8.dp).height(34.dp).clip(MusicShape.button).background(look.tint).border(0.5.dp, look.line, MusicShape.button)
                                         .tile { keep.choosePlaylists(state.value.playlists, readList) }.padding(start = 10.dp, end = 14.dp).testTag("playlists-keep"),
@@ -150,7 +156,7 @@ internal fun MusicPlaylistsBody(
                                     Icon(androidx.compose.material.icons.Icons.Outlined.DownloadForOffline, contentDescription = null, tint = look.mid, modifier = Modifier.size(18.dp))
                                     Text("Keep", fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = look.mid, modifier = Modifier.padding(start = 6.dp))
                                 }
-                                if (menus != null) Row(
+                                if (menus != null && !onPhone) Row(
                                     modifier = Modifier.height(34.dp).clip(MusicShape.button).background(look.tint).border(0.5.dp, look.line, MusicShape.button).tile { menus.newPlaylist(changed = onRetry) }
                                         .padding(start = 12.dp, end = 16.dp).testTag("playlist-new"),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -159,7 +165,8 @@ internal fun MusicPlaylistsBody(
                                     Text("Add", fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = look.mid, modifier = Modifier.padding(start = 6.dp))
                                 }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            // (History and Most played are the server's: not while it is away.)
+                            if (!onPhone) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 BlockCard("History", null, Icons.Outlined.History, androidx.compose.ui.graphics.Color(0xFF9BA1A6), Modifier.weight(1f).testTag("playlist-history")) { go?.invoke(MusicPlace.History) }
                                 BlockCard("Most played", null, Icons.AutoMirrored.Outlined.TrendingUp, androidx.compose.ui.graphics.Color(0xFF46A758), Modifier.weight(1f).testTag("playlist-most"), count = state.value.played) { go?.invoke(MusicPlace.MostPlayed) }
                             }
@@ -174,7 +181,7 @@ internal fun MusicPlaylistsBody(
                     }
                     if (state.value.playlists.isEmpty()) item(key = "none") {
                         Text(
-                            "No playlists yet. Make one here, or from a song's menu.",
+                            if (onPhone) "No playlist is kept on this phone. A playlist's page has Keep: a kept playlist is here with the server away too." else "No playlists yet. Make one here, or from a song's menu.",
                             fontSize = 14.sp, lineHeight = 20.sp, color = look.soft, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 36.dp),
                         )
                     }
@@ -280,11 +287,16 @@ fun MusicPlaylistPage(playlistId: String, bottomInset: Dp, onBack: () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
     OnServerBack { vm.load() }
-    MusicPlaylistBody(state, bottomInset, onBack, onRetry = { vm.load() })
+    // The server away: the playlist's songs that are on the phone, in its order (OM-2).
+    val away = rememberMusicAway()
+    val kept = rememberKeptLibrary()
+    val here = remember(away, kept, playlistId) { if (away) kept.playlist(playlistId) else null }
+    MusicPlaylistBody(here?.let { Read.Ready(it) } ?: state, bottomInset, onBack, onRetry = { vm.load() }, onPhone = here != null)
 }
 
+/** [onPhone]: the playlist as far as it is kept on the phone, the server away (a line says so; it is not changed from here). */
 @Composable
-internal fun MusicPlaylistBody(state: Read<PlaylistDetail>, bottomInset: Dp, onBack: () -> Unit = {}, onRetry: () -> Unit = {}) {
+internal fun MusicPlaylistBody(state: Read<PlaylistDetail>, bottomInset: Dp, onBack: () -> Unit = {}, onRetry: () -> Unit = {}, onPhone: Boolean = false) {
     val look = LocalMusicLook.current
     val menus = LocalMenus.current
     ReadPage(state, onBack, onRetry, skeleton = { PageSkeleton() }, art = (state as? Read.Ready)?.value?.playlist?.art?.firstOrNull()) { d ->
@@ -300,16 +312,17 @@ internal fun MusicPlaylistBody(state: Read<PlaylistDetail>, bottomInset: Dp, onB
             // A playlist's own things to do (Rename, Delete) are at the end of its page's menu, not a row of their own (the owner,
             // 2026-12-20: "rename and delete should be in the three dots"). A playlist with no song has no Play row: its menu
             // stands alone where the row's would be, with those two in it.
-            val own = menus?.playlistOwn(d.playlist, changed = onRetry, gone = onBack).orEmpty()
+            val own = if (onPhone) emptyList() else menus?.playlistOwn(d.playlist, changed = onRetry, gone = onBack).orEmpty()
+            if (onPhone) item(key = "away") { AwayNote(Modifier.padding(bottom = 6.dp)) }
             item(key = "play") {
-                if (tracks.isNotEmpty()) PlayButtons(tracks, from, keep = keep) { PageMore(d.playlist.name, null, from, tracks, extra = own) }
-                else if (menus != null) Row(modifier = Modifier.fillMaxWidth().padding(start = PhonePad, end = 12.dp, bottom = 12.dp), horizontalArrangement = Arrangement.End) {
+                if (tracks.isNotEmpty()) PlayButtons(tracks, from, keep = keep.takeIf { !onPhone }) { PageMore(d.playlist.name, null, from, tracks, extra = own) }
+                else if (menus != null && !onPhone) Row(modifier = Modifier.fillMaxWidth().padding(start = PhonePad, end = 12.dp, bottom = 12.dp), horizontalArrangement = Arrangement.End) {
                     MoreButton("More for " + d.playlist.name, size = 46.dp, tag = "page-more") { menus.sheet.show(SheetAsk(d.playlist.name, null, own)) }
                 }
             }
             songs(
                 tracks, from, marked,
-                extra = { _, t -> t.entryId?.let { id -> menus?.takeOut(d.playlist.id, id, removed = { takenOut = takenOut + id }, back = { takenOut = takenOut - id }, changed = onRetry) }?.let(::listOf) ?: emptyList() },
+                extra = { _, t -> t.entryId?.takeIf { !onPhone }?.let { id -> menus?.takeOut(d.playlist.id, id, removed = { takenOut = takenOut + id }, back = { takenOut = takenOut - id }, changed = onRetry) }?.let(::listOf) ?: emptyList() },
                 lead = { i, _ -> (i + 1).toString() },
             )
             if (tracks.isEmpty()) item(key = "none") {
@@ -336,11 +349,15 @@ fun MusicLikedPage(bottomInset: Dp, onBack: () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
     OnServerBack { vm.load() }
-    MusicLikedBody(state, bottomInset, onBack, onRetry = { vm.load() })
+    // The server away: the liked songs that are on the phone (OM-2).
+    val away = rememberMusicAway()
+    val kept = rememberKeptLibrary()
+    val here = remember(away, kept) { if (away) kept.liked().takeIf { it.isNotEmpty() } else null }
+    MusicLikedBody(here?.let { Read.Ready(it) } ?: state, bottomInset, onBack, onRetry = { vm.load() }, onPhone = here != null)
 }
 
 @Composable
-internal fun MusicLikedBody(state: Read<List<MusicTrack>>, bottomInset: Dp, onBack: () -> Unit = {}, onRetry: () -> Unit = {}) {
+internal fun MusicLikedBody(state: Read<List<MusicTrack>>, bottomInset: Dp, onBack: () -> Unit = {}, onRetry: () -> Unit = {}, onPhone: Boolean = false) {
     val look = LocalMusicLook.current
     // The liked songs are the profile's own: kept whole, they are its, and follow its hearts.
     val likedKey = LocalMenus.current?.keep?.groups?.likedKey()
@@ -350,7 +367,8 @@ internal fun MusicLikedBody(state: Read<List<MusicTrack>>, bottomInset: Dp, onBa
         val kept = keep?.let { rememberKept(it.key) }
         LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-liked"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
             item(key = "head") { ListHead("Liked songs", holds(tracks), arts = tracks.mapNotNull { it.art }.distinct(), kept = kept?.let { (on, p) -> keptLine(on, p) }) { LikedCover(it, shape = androidx.compose.foundation.shape.RoundedCornerShape(15.dp)) } }
-            item(key = "play") { PlayButtons(tracks, null, keep = keep) }
+            if (onPhone) item(key = "away") { AwayNote(Modifier.padding(bottom = 6.dp)) }
+            item(key = "play") { PlayButtons(tracks, null, keep = keep.takeIf { !onPhone }) }
             songs(tracks, null, marked)
             if (tracks.isEmpty()) item(key = "none") {
                 Text("Songs you give a heart show up here.", fontSize = 14.sp, color = look.soft, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(32.dp))
