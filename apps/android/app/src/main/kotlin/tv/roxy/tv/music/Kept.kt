@@ -347,6 +347,7 @@ class KeptSongs(
     private fun done(songs: Map<String, KeptSong>, a: Asked): Map<String, KeptSong> = when (a.what) {
         "keep" -> withKept(songs, a.tracks, a.group)
         "drop" -> withDropped(songs, a.group, a.id)
+        "follow" -> withFollowed(songs, a.tracks, a.group) ?: songs
         "clear" -> { songs.keys.forEach(::gone); emptyMap() }
         else -> songs
     }
@@ -385,6 +386,48 @@ class KeptSongs(
     fun dropSong(id: String) {
         note("drop", KEPT_ALONE, id = id)
         set(withDropped(_index.value.songs, KEPT_ALONE, id))
+    }
+
+    /** [group] no longer keeps the song [id] (a song unliked while the liked songs are kept): it goes, unless something else keeps it. */
+    fun dropFrom(group: String, id: String) {
+        if (group !in _index.value.songs[id]?.groups.orEmpty()) return
+        note("drop", group, id = id)
+        set(withDropped(_index.value.songs, group, id))
+    }
+
+    /**
+     * [group] keeps [tracks] and only them from now on: a kept playlist, album or the liked
+     * songs as the library has them now (KeptGroups). Songs new to it are fetched; those it
+     * no longer has are let go by it, and go unless something else keeps them. Nothing is
+     * asked, written or fetched when it keeps those songs already.
+     */
+    fun follow(group: String, tracks: List<MusicTrack>) {
+        // Asked (written down) before anything goes, as a drop is.
+        if (!changes(_index.value.songs, tracks, group)) return
+        note("follow", group, tracks)
+        set(withFollowed(_index.value.songs, tracks, group) ?: return)
+        work()
+    }
+
+    /** Whether [group] keeping [tracks] and only them is a change: a song new to it, or one it keeps and no longer has. */
+    private fun changes(before: Map<String, KeptSong>, tracks: List<MusicTrack>, group: String): Boolean {
+        val ids = tracks.mapTo(HashSet()) { it.id }
+        return tracks.any { group !in before[it.id]?.groups.orEmpty() } || before.any { (id, s) -> group in s.groups && id !in ids }
+    }
+
+    /** [before] with [group] keeping [tracks] and only them; null when it keeps exactly those already. */
+    private fun withFollowed(before: Map<String, KeptSong>, tracks: List<MusicTrack>, group: String): Map<String, KeptSong>? {
+        if (!changes(before, tracks, group)) return null
+        val wanted = tracks.distinctBy { it.id }
+        val ids = wanted.mapTo(HashSet()) { it.id }
+        val added = wanted.filter { group !in before[it.id]?.groups.orEmpty() }
+        val songs = LinkedHashMap<String, KeptSong>()
+        for ((id, s) in before) {
+            if (group !in s.groups || id in ids) { songs[id] = s; continue }
+            val left = s.groups - group
+            if (left.isEmpty()) gone(id) else songs[id] = s.copy(groups = left)
+        }
+        return withKept(songs, added, group)
     }
 
     private fun withDropped(before: Map<String, KeptSong>, group: String, only: String?): Map<String, KeptSong> {

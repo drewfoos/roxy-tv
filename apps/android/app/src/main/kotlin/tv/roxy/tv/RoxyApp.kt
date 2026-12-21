@@ -82,6 +82,10 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
     lateinit var hearts: tv.roxy.tv.music.Hearts
         private set
 
+    /** Albums, playlists and the liked songs kept on this phone whole, following their changes (music/KeptGroups.kt). */
+    lateinit var keptGroups: tv.roxy.tv.music.KeptGroups
+        private set
+
     /** Music Discover: the profile's gets, what it hid and its rows (music/Discover.kt). */
     lateinit var discover: tv.roxy.tv.music.Discover
         private set
@@ -111,6 +115,8 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
     private fun settleKeptSongs() {
         if (!prefs.session.value.isLoggedIn) return
         keptSongs.retry()
+        // The albums and playlists kept whole catch up with what they are now (songs added elsewhere, taken out).
+        scope.launch { keptGroups.catchUp() }
         val ids = keptSongs.index.value.songs.keys.toList()
         if (ids.isEmpty()) return
         scope.launch {
@@ -170,7 +176,8 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         remote = RemotePlay(this, api, prefs, scope)
         musicPlayer = tv.roxy.tv.music.MusicPlayer(this, baseUrl = { api.baseUrl }, music = { api.music }, kept = tv.roxy.tv.music.QueueFiles(filesDir), profile = { prefs.session.value.profileId }, autoplay = { prefs.musicAutoplay.value }, scope = scope)
         listens = tv.roxy.tv.music.ListenLog(File(filesDir, "music-listens.json"))
-        hearts = tv.roxy.tv.music.Hearts(scope) { kind, id, on -> api.music.favorite(kind, id, on) }
+        // A heart the server took: the liked songs, kept on the phone, take the song or let it go (KeptGroups.hearted).
+        hearts = tv.roxy.tv.music.Hearts(scope) { kind, id, on -> api.music.favorite(kind, id, on); keptGroups.hearted(kind, id, on) }
         keptSongs = tv.roxy.tv.music.KeptSongs(
             File(filesDir, "music-kept"), scope,
             fetch = { track, to, progress -> tv.roxy.tv.music.fetchSong(api.http, tv.roxy.tv.music.keptUrl(api.baseUrl, track), to, progress) },
@@ -180,6 +187,14 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
             startNow = prefs.session.value.isLoggedIn, onWork = { tv.roxy.tv.music.KeptService.start(this) },
         )
         if (!underUnitTest()) tv.roxy.tv.music.KeptService.followNetworks(this, keptSongs)
+        keptGroups = tv.roxy.tv.music.KeptGroups(
+            File(filesDir, "music-kept"), keptSongs, scope,
+            read = { key -> tv.roxy.tv.music.readGroup(api.music, key) }, track = { id -> api.music.tracksByIds(listOf(id)).firstOrNull() },
+            profile = { prefs.session.value.profileId }, playlists = { api.music.playlists() },
+        )
+        // At the start, and for each profile that takes over (its playlists and liked songs are its own), the kept groups
+        // catch up with what they are now. (When the server is back: settleKeptSongs.)
+        scope.launch { prefs.session.map { it.isLoggedIn to it.profileId }.distinctUntilChanged().collect { (signedIn, _) -> if (signedIn) keptGroups.catchUp() } }
         api.music.tick = hearts::tick
         api.music.rowsSeen = hearts::seen
         discover = tv.roxy.tv.music.Discover(scope, api.music, hearts::tick)
