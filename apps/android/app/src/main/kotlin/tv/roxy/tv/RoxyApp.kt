@@ -272,8 +272,8 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         // And what was watched elsewhere meanwhile reaches the downloads (offline audit OV-1).
         server.onBack = {
             scope.launch { downloads.syncProgress(api); downloads.kick(); downloads.learnWatchState(api) }; sendListens(); lookAgainAtTheQueue(); settleKeptSongs()
-            // "The server did not answer for a while. Press Play when it is back.": it is back (PM-3).
-            if (musicPlayer.note.value == tv.roxy.tv.music.NOTE_SERVER_GONE) musicPlayer.tell(null)
+            // "The server did not answer for a while. Press Play when it is back." (or, with no network, its own words): it is back (PM-3).
+            if (tv.roxy.tv.music.asksForPlay(musicPlayer.note.value)) musicPlayer.tell(null)
         }
         sendListens()
         followTheServerOnTheLauncher()

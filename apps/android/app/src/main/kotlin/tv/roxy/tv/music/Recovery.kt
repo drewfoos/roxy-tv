@@ -16,6 +16,13 @@ sealed interface Step {
 
     /** Stop on the song, to be started again by hand. */
     data object Stop : Step
+
+    /**
+     * The server is not answering and a song of the queue's that is on the phone follows: on
+     * to it, at [index], and play on from there (the songs between are not on the phone). [say]:
+     * the first time while the server is away, when the listener is told so (once).
+     */
+    data class SkipTo(val index: Int, val say: Boolean) : Step
 }
 
 /** What the listener is told while the server is away. */
@@ -23,6 +30,32 @@ const val NOTE_SERVER_AWAY = "The server is not answering. The music goes on whe
 
 /** What the listener is told once the music no longer goes on by itself (see [RESUME_WITHIN_MS]). */
 const val NOTE_SERVER_GONE = "The server did not answer for a while. Press Play when it is back."
+
+/**
+ * The same with no network at all (offline audit 2026-12-20, OA-6): there is no server to
+ * answer on a plane, and "the music goes on when it is back" was not true there. What still
+ * plays is said instead.
+ */
+const val NOTE_NO_NETWORK = "No network connection. Songs on this phone still play."
+
+/** What the listener is told while the music waits for the server, with a network ([hasNetwork]) or none. */
+fun noteServerAway(hasNetwork: Boolean): String = if (hasNetwork) NOTE_SERVER_AWAY else NOTE_NO_NETWORK
+
+/** What the listener is told once the music no longer goes on by itself, with a network or none. */
+fun noteServerGone(hasNetwork: Boolean): String = if (hasNetwork) NOTE_SERVER_GONE else NOTE_NO_NETWORK
+
+/**
+ * What the listener is told, once while the server is away, when the queue passes over the
+ * songs that are not on the phone and plays the ones that are (offline audit 2026-12-20,
+ * OM-1). It blames nobody: with or without a network, it is what the player does.
+ */
+const val NOTE_SKIPPING = "Skipping songs not on this phone"
+
+/** How long that is said: a little longer than a song passed over is, as it is said once for many. */
+const val NOTE_SKIPPING_MS = 8_000L
+
+/** Whether [note] is one that asks for Play, made untrue by the server's return (it is cleared then: RoxyApp). */
+fun asksForPlay(note: String?): Boolean = note == NOTE_SERVER_GONE || note == NOTE_NO_NETWORK
 
 /**
  * How long after the music stopped for a server that went away it still goes on by
@@ -40,7 +73,7 @@ const val RESUME_WITHIN_MS = 9 * 60_000L
  * the artist after Play was pressed and the music played again, song after song (error audit
  * 2026-12-20, PM-3; the six-area L5 fix cleared only the other one).
  */
-fun serverNote(note: String?): Boolean = note == NOTE_SERVER_AWAY || note == NOTE_SERVER_GONE
+fun serverNote(note: String?): Boolean = note == NOTE_SERVER_AWAY || note == NOTE_SERVER_GONE || note == NOTE_NO_NETWORK
 
 /** What the listener is told of a song that was passed over, and for how long. */
 fun noteCouldNotPlay(title: String?): String = if (title.isNullOrBlank()) "That song could not be played." else "\"$title\" could not be played."
@@ -65,6 +98,14 @@ const val NOTE_SHOWN_MS = 6_000L
  * the Wi-Fi): the player then gives up on a song that is fine, and the server answers a
  * moment later on the new network. Such a song is tried once more from where it stood
  * before it is taken for one that cannot be played.
+ *
+ * And one more, for songs kept on the phone (offline audit 2026-12-20, OM-1): with the
+ * server away, a queue that holds songs kept on the phone after the one that failed goes on
+ * to the next of them, instead of waiting at the first song that is not here. A queue started
+ * before a flight (an album, the liked songs, a playlist kept in part) then plays what is on
+ * the phone for the whole flight; it stopped about ten minutes in, where the read-ahead ran
+ * out. The queue itself stays as it is: when the server is back, nothing in it moves and the
+ * songs not kept play again when they come round. It is said once while the server is away.
  */
 class Recovery(private val most: Int = 3, private val now: () -> Long = { System.nanoTime() / 1_000_000 }) {
     private var failures = 0
@@ -77,6 +118,12 @@ class Recovery(private val most: Int = 3, private val now: () -> Long = { System
     /** The song that was tried once more already (its place in the queue and its id). */
     private var retried: Pair<Int, String>? = null
 
+    /** The places passed on to since a song last sounded: a kept song that fails too is not gone round to again and again. */
+    private val skippedTo = HashSet<Int>()
+
+    /** Whether the listener was told, while the server is away, that the songs not on the phone are passed over. */
+    private var saidSkipping = false
+
     /** A song sounded: whatever went wrong before is over. */
     fun played() {
         failures = 0
@@ -84,6 +131,12 @@ class Recovery(private val most: Int = 3, private val now: () -> Long = { System
         resumeWhenBack = false
         retried = null
         waitingSince = null
+        skippedTo.clear()
+    }
+
+    /** The server answers again: the next time it is away, the songs passed over are said again. */
+    fun serverHere() {
+        saidSkipping = false
     }
 
     /**
@@ -91,8 +144,22 @@ class Recovery(private val most: Int = 3, private val now: () -> Long = { System
      * [playing]: it was meant to play. [serverThere]: the server answered when asked just
      * now. [hasOther]: another song follows (not this same one again). [network]: it was
      * the connection that failed, not an answer of the server's or the song's own data.
+     * [nextKept]: the place of the next song of the queue that is on the phone ([nextKeptIndex]),
+     * null when none follows.
      */
-    fun gaveUp(index: Int, id: String, positionMs: Long, playing: Boolean, serverThere: Boolean, hasOther: Boolean, network: Boolean = false): Step {
+    fun gaveUp(index: Int, id: String, positionMs: Long, playing: Boolean, serverThere: Boolean, hasOther: Boolean, network: Boolean = false, nextKept: Int? = null): Step {
+        if (serverThere) saidSkipping = false
+        // Away, with a song on the phone further on: on to it, if the music was meant to play (a paused player waits, and
+        // goes on to it when Play is pressed). Not where it went already with nothing sounding since (a kept copy that fails too).
+        if (!serverThere && playing && nextKept != null && nextKept != index && skippedTo.add(nextKept)) {
+            failures = 0
+            stalled = null
+            resumeWhenBack = false
+            waitingSince = null
+            val say = !saidSkipping
+            saidSkipping = true
+            return Step.SkipTo(nextKept, say)
+        }
         // Where the failing began: the first of a run of failures, not the song it has got to since.
         val at = stalled?.takeIf { failures > 0 } ?: Stalled(index, id, positionMs, playing).also { stalled = it }
         if (!serverThere) {
@@ -132,4 +199,23 @@ class Recovery(private val most: Int = 3, private val now: () -> Long = { System
         resumeWhenBack = false
         return stalled
     }
+}
+
+/**
+ * The place of the first song after [from] in a queue of [count] songs that is on the
+ * phone ([kept]), in the queue's order (which is the order it plays: shuffle is the queue's),
+ * going round to its start when the queue repeats ([round]); null when none is. The song at
+ * [from] itself is never it.
+ */
+fun nextKeptIndex(count: Int, from: Int, round: Boolean, kept: (Int) -> Boolean): Int? {
+    var i = from
+    repeat((count - 1).coerceAtLeast(0)) {
+        i++
+        if (i >= count) {
+            if (!round) return null
+            i = 0
+        }
+        if (i != from && kept(i)) return i
+    }
+    return null
 }

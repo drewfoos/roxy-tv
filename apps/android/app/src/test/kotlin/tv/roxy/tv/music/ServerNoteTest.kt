@@ -15,6 +15,10 @@ class ServerNoteTest {
     @Test fun bothNotesAboutTheServerGoWhenTheMusicPlays() {
         assertTrue(serverNote(NOTE_SERVER_AWAY))
         assertTrue(serverNote(NOTE_SERVER_GONE))
+        assertTrue("with no network, its own words go the same way", serverNote(NOTE_NO_NETWORK))
+        assertTrue(asksForPlay(NOTE_SERVER_GONE))
+        assertTrue(asksForPlay(noteServerGone(hasNetwork = false)))
+        assertFalse("the skipping is said for its own time", serverNote(NOTE_SKIPPING))
         assertFalse("a song passed over says so for its own time", serverNote(noteCouldNotPlay("Low Tide")))
         assertFalse(serverNote(null))
     }
@@ -26,6 +30,6 @@ class ServerNoteTest {
         val at = service.indexOf("override fun onIsPlayingChanged(isPlaying: Boolean)")
         val body = service.substring(at, service.indexOf("override fun onPlayerError(", at))
         assertTrue(body, "if (serverNote(app.musicPlayer.note.value)) say(null)" in body)
-        assertTrue("and the server back clears the one that asks for Play", "if (musicPlayer.note.value == tv.roxy.tv.music.NOTE_SERVER_GONE) musicPlayer.tell(null)" in app)
+        assertTrue("and the server back clears the one that asks for Play", "if (tv.roxy.tv.music.asksForPlay(musicPlayer.note.value)) musicPlayer.tell(null)" in app)
     }
 }

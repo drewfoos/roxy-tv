@@ -9,8 +9,8 @@ import org.junit.Test
  * away" and "could not be played" cases of apps/web/src/music/player.test.ts).
  */
 class RecoveryTest {
-    private fun Recovery.fails(index: Int, at: Long = 0, playing: Boolean = true, serverThere: Boolean = true, hasOther: Boolean = true, network: Boolean = false) =
-        gaveUp(index, "t$index", at, playing, serverThere, hasOther, network)
+    private fun Recovery.fails(index: Int, at: Long = 0, playing: Boolean = true, serverThere: Boolean = true, hasOther: Boolean = true, network: Boolean = false, nextKept: Int? = null) =
+        gaveUp(index, "t$index", at, playing, serverThere, hasOther, network, nextKept)
 
     @Test fun aSongThatCannotBePlayedIsPassedOverWhenTheServerIsThere() {
         assertEquals("gone from the server, or a file nothing can read", Step.NextSong, Recovery().fails(0))
@@ -141,5 +141,64 @@ class RecoveryTest {
         r.fails(1, serverThere = false) // the player gave up again meanwhile
         clock += 2 * 60_000
         assertEquals("ten minutes from when the music stopped", false, r.stillWaiting())
+    }
+
+    // Offline audit 2026-12-20, OM-1: a queue started before a flight stopped at the first song that was not on the phone,
+    // about ten minutes in (where the read-ahead ran out), and waited for a server there was no reaching, with songs kept
+    // on the phone after it in the same queue.
+    @Test fun awayTheMusicGoesOnToTheNextSongOnThePhone() {
+        val r = Recovery()
+        assertEquals("on to it, and said", Step.SkipTo(5, say = true), r.fails(2, at = 30_000, serverThere = false, nextKept = 5))
+        r.played()
+        assertEquals("said once while the server is away, not at every song passed over", Step.SkipTo(9, say = false), r.fails(6, serverThere = false, nextKept = 9))
+        r.played()
+        r.serverHere()
+        assertEquals("away again later: said again", Step.SkipTo(3, say = true), r.fails(1, serverThere = false, nextKept = 3))
+    }
+
+    @Test fun withNothingOnThePhoneFurtherOnItWaitsAsBefore() {
+        assertEquals(Step.Wait(Stalled(2, "t2", 30_000, playing = true)), Recovery().fails(2, at = 30_000, serverThere = false, nextKept = null))
+        assertEquals("a paused player is not moved on by itself", Step.Wait(Stalled(2, "t2", 0, playing = false)), Recovery().fails(2, playing = false, serverThere = false, nextKept = 5))
+        assertEquals("with the server there it is the song: the next one plays, kept or not", Step.NextSong, Recovery().fails(2, nextKept = 5))
+    }
+
+    @Test fun nothingJumpsWhenTheServerIsBackAfterSongsWerePassedOver() {
+        val r = Recovery()
+        r.fails(2, serverThere = false, nextKept = 5)
+        assertNull("the player is not taken back to the song that was not on the phone", r.serverBack())
+        assertEquals(false, r.stillWaiting())
+        // And a song that failed with the server away, before the passing over, is not where it goes back to either.
+        val after = Recovery()
+        after.fails(1, serverThere = false, nextKept = null)
+        after.fails(1, serverThere = false, nextKept = 4)
+        assertNull(after.serverBack())
+    }
+
+    @Test fun aKeptCopyThatFailsTooIsNotGoneRoundToForEver() {
+        val r = Recovery()
+        // Songs 3 and 5 are on the phone and neither can be read: round the queue once, then wait.
+        assertEquals(Step.SkipTo(3, say = true), r.fails(1, serverThere = false, nextKept = 3))
+        assertEquals(Step.SkipTo(5, say = false), r.fails(3, serverThere = false, nextKept = 5))
+        assertEquals(Step.Wait(Stalled(5, "t5", 0, playing = true)), r.fails(5, serverThere = false, nextKept = 3))
+    }
+
+    @Test fun theNextSongOnThePhoneIsFoundInTheQueuesOrder() {
+        val kept = setOf(1, 4, 6)
+        assertEquals(4, nextKeptIndex(8, 2, round = false) { it in kept })
+        assertEquals("not the song that failed itself", 6, nextKeptIndex(8, 4, round = false) { it in kept })
+        assertNull("at the queue's end with no repeat: none", nextKeptIndex(8, 6, round = false) { it in kept })
+        assertEquals("round to the start when the queue repeats", 1, nextKeptIndex(8, 6, round = true) { it in kept })
+        assertNull("the only one kept is the one that failed", nextKeptIndex(8, 4, round = true) { it == 4 })
+        assertNull(nextKeptIndex(1, 0, round = true) { true })
+        assertNull(nextKeptIndex(0, 0, round = true) { true })
+    }
+
+    @Test fun theNotesWithNoNetworkDoNotBlameTheServer() {
+        assertEquals(NOTE_SERVER_AWAY, noteServerAway(hasNetwork = true))
+        assertEquals(NOTE_SERVER_GONE, noteServerGone(hasNetwork = true))
+        for (n in listOf(noteServerAway(false), noteServerGone(false), NOTE_SKIPPING)) {
+            assertEquals(n, false, "server" in n.lowercase())
+            assertEquals(n, false, "when it is back" in n)
+        }
     }
 }

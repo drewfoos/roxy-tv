@@ -82,6 +82,9 @@ class MusicService : MediaLibraryService() {
     /** The server is being asked about a song that failed, or waited for. */
     private var asking: Job? = null
 
+    /** Follows whether the server answers, for what the player says while it is away. */
+    private var serverWatch: Job? = null
+
     /** Follows the levelling setting while the service lives. */
     private var levelling: Job? = null
     /** Keeps the heart in the system's controls as the song that plays and its heart are. */
@@ -325,6 +328,8 @@ class MusicService : MediaLibraryService() {
         // A song the player gave up on (Recovery.kt): the song, or the server? The server is asked.
         // (Its clock counts the time the phone sleeps: a window of minutes is minutes of the listener's.)
         val recovery = Recovery(now = android.os.SystemClock::elapsedRealtime)
+        // The server back: the next time it goes away, the songs not on the phone that are passed over are said again.
+        serverWatch = app.scope.launch { app.server.online.collect { if (it) recovery.serverHere() } }
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (!isPlaying) return
@@ -354,21 +359,32 @@ class MusicService : MediaLibraryService() {
                     fun stillThere() = session != null && player.playbackState == Player.STATE_IDLE && player.currentMediaItem?.mediaId == song.mediaId
                     if (!stillThere()) return@launch
                     val next = player.nextMediaItemIndex
-                    val step = recovery.gaveUp(index, song.mediaId, at, playing, serverThere = there, hasOther = next != C.INDEX_UNSET && next != index, network = networkFault(error.errorCode))
+                    // Away: the next song of the queue that is on the phone, which the music goes on to (OM-1).
+                    val nextKept = if (there) null else nextKeptIndex(player.mediaItemCount, index, round = player.repeatMode == Player.REPEAT_MODE_ALL) { app.keptSongs.file(player.getMediaItemAt(it).mediaId) != null }
+                    val step = recovery.gaveUp(index, song.mediaId, at, playing, serverThere = there, hasOther = next != C.INDEX_UNSET && next != index, network = networkFault(error.errorCode), nextKept = nextKept)
                     Timber.i("music: the server is %s: %s", if (there) "there" else "away", step::class.simpleName)
+                    // With no network at all there is no server to blame (OA-6).
+                    val hasNetwork = app.server.hasNetwork.value
                     when (step) {
+                        is Step.SkipTo -> {
+                            // The songs between are not on the phone: on to the next one that is, from its start, still playing.
+                            // The queue is not changed: when the server is back, the others play when they come round.
+                            if (step.say) say(NOTE_SKIPPING, NOTE_SKIPPING_MS)
+                            player.seekTo(step.index, 0)
+                            player.prepare()
+                        }
                         is Step.Wait -> {
                             // Back to where the failing began (songs may have been passed over before the server was known to be away).
                             val to = step.at
                             if (to.index != player.currentMediaItemIndex && to.index < player.mediaItemCount && player.getMediaItemAt(to.index).mediaId == to.id) player.seekTo(to.index, to.positionMs)
                             player.pause()
-                            say(NOTE_SERVER_AWAY)
+                            say(noteServerAway(hasNetwork))
                             var wait = 3_000L
                             while (!app.api.reachable()) {
                                 // Too long: it no longer goes on by itself (Recovery.RESUME_WITHIN_MS), and the server is not asked again for it.
                                 if (!recovery.stillWaiting()) {
                                     Timber.i("music: the server stayed away; the music waits for Play")
-                                    say(NOTE_SERVER_GONE)
+                                    say(noteServerGone(app.server.hasNetwork.value))
                                     return@launch
                                 }
                                 delay(wait)
@@ -467,6 +483,8 @@ class MusicService : MediaLibraryService() {
         main.removeCallbacks(unsay)
         asking?.cancel()
         asking = null
+        serverWatch?.cancel()
+        serverWatch = null
         levelling?.cancel()
         levelling = null
         hearting?.cancel()
