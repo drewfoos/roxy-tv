@@ -188,14 +188,16 @@ class DownloadsShots {
         shot("downloads-choosing")
     }
 
-    /** A show's menu, risen in the side's sheet. */
+    /**
+     * A show's menu: the cards' drop-down at its dots. It is a window of its own, which these
+     * drawings (the page's root) do not take in, so its entries are checked instead.
+     */
     @Test fun aShowsMenu() {
         index(seeded)
-        val sheet = SheetHost()
-        shell(true, sheet = sheet) { tv.roxy.tv.ui.phone.PhoneDownloads(onBack = {}, onOpenTitle = {}, onBrowse = {}) }
+        shell(true) { tv.roxy.tv.ui.phone.PhoneDownloads(onBack = {}, onOpenTitle = {}, onBrowse = {}) }
         compose.onNode(hasTestTag("title-more") and hasContentDescription("More for KonoSuba")).performClick()
         compose.mainClock.advanceTimeBy(800)
-        shot("downloads-menu-music")
+        for (entry in listOf("Open", "Choose several", "Delete downloads")) compose.onNode(androidx.compose.ui.test.hasText(entry)).assertExists()
     }
 
     /** Nothing on the phone. */

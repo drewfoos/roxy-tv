@@ -55,8 +55,31 @@ class DownloadedTitleMenuTest {
         }
         compose.onNode(hasText("Find more episodes")).assertDoesNotExist()
         compose.onNode(hasTestTag("downloads-more")).performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertNull("the bar's dots open a drop-down, not the sheet", sheet.ask)
         compose.onNode(hasText("Go to the show's page")).performClick()
         compose.waitForIdle()
         assertEquals("showA", opened?.id)
+    }
+
+    /** An episode's dots open the cards' drop-down too (Drew 2026-12-21: "show cards yeah that works"), and its entries act. */
+    @Test fun anEpisodesDotsOpenTheDropDown() {
+        val sheet = tv.roxy.tv.ui.phone.music.SheetHost()
+        compose.setContent {
+            RoxyTheme {
+                androidx.compose.runtime.CompositionLocalProvider(tv.roxy.tv.ui.phone.music.LocalSheet provides sheet) {
+                    androidx.compose.foundation.layout.Box {
+                        PhoneDownloadedTitle("showA", onBack = {})
+                        tv.roxy.tv.ui.phone.music.SheetLayer(sheet)
+                    }
+                }
+            }
+        }
+        compose.onAllNodes(hasTestTag("episode-more"))[0].performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertNull("an episode's dots open a drop-down, not the sheet", sheet.ask)
+        compose.onNode(hasText("Cancel download")).performClick()
+        compose.waitForIdle()
+        assertEquals("one episode is left", 1, app.downloads.titles().single().entries.size)
     }
 }

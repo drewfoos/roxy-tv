@@ -5,6 +5,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -84,7 +85,8 @@ class DownloadsPagesTest {
         assertEquals("the room once it is in", 800 * mb, freeAfterQueue(1_000 * mb, all))
         assertEquals("1 episode and 1 movie", downloadsCounted(watchedOnThePhone(all)))
         val titles = listOf(DownloadedTitle("kono", Item(id = "kono", type = "series", title = "KonoSuba"), all.take(3)), DownloadedTitle("girl", all[3].item, listOf(all[3])))
-        assertEquals("1 show  ·  1 movie  ·  ${formatBytes(roomOf(all))}\n1 downloading", downloadsSays(titles))
+        assertEquals("only what is under way: the room card says the size", "1 downloading", downloadsSays(titles))
+        assertEquals("nothing under way: nothing to say", "", downloadsSays(listOf(DownloadedTitle("girl", all[3].item, listOf(all[3])))))
         assertEquals("1 downloading  ·  33%", titleState(all.take(3)))
         assertEquals("every one here: nothing to say", null, titleState(all.take(2)))
     }
@@ -92,12 +94,28 @@ class DownloadsPagesTest {
     @Test fun deleteWatchedTakesTheWatchedOnesAndSaysTheRoom() {
         index(listOf(ep("kono", "KonoSuba", 1, watched = true), ep("kono", "KonoSuba", 2, watched = true), ep("kono", "KonoSuba", 3), film("girl", "Rascal Does Not Dream", watched = true), ep("dress", "My Dress-Up Darling", 1)))
         page { PhoneDownloads(onBack = {}, onOpenTitle = {}, onBrowse = {}) }
-        compose.onNode(hasTestTag("delete-watched") and hasText("2 episodes and 1 movie watched  ·  ${formatBytes(2_500 * mb)} to free")).performClick()
+        // From the page's dots (the card is no longer on the page: Drew 2026-12-21), with the room it frees.
+        compose.onNodeWithTag("downloads-more").performClick()
+        compose.waitForIdle()
+        compose.onNode(hasText(formatBytes(2_500 * mb))).assertExists()
+        compose.onNode(hasTestTag("downloads-menu-entry") and hasText("Delete watched", substring = true)).performClick()
         compose.onNode(hasText("2 episodes and 1 movie you have watched (${formatBytes(2_500 * mb)}) will be removed from this phone.")).assertExists()
         compose.onNode(hasText("Delete")).performClick()
         compose.waitForIdle()
         assertEquals(setOf("kono-e3", "dress-e1"), ids())
-        assertEquals("nothing watched is left to offer", 0, compose.onAllNodes(hasTestTag("delete-watched")).fetchSemanticsNodes().size)
+        compose.onNodeWithTag("downloads-more").performClick()
+        compose.waitForIdle()
+        assertEquals("nothing watched is left to offer", 0, compose.onAllNodes(hasText("Delete watched", substring = true)).fetchSemanticsNodes().size)
+    }
+
+    /** Drew 2026-12-21, of the page: "too much going on here. we dont need the delete watched here, the 1 title, the one show just the roxy and gb free". */
+    @Test fun thePageSaysOnlyTheRoomAboveItsTitles() {
+        index(listOf(ep("kono", "KonoSuba", 1, watched = true), ep("kono", "KonoSuba", 2), film("girl", "Rascal Does Not Dream", watched = true)))
+        page { PhoneDownloads(onBack = null, onOpenTitle = {}, onBrowse = {}) }
+        for (gone in listOf("downloads-says", "list-count", "delete-watched")) assertEquals("no $gone", 0, compose.onAllNodes(hasTestTag(gone)).fetchSemanticsNodes().size)
+        assertEquals("no count of titles", 0, compose.onAllNodes(hasText("title", substring = true)).fetchSemanticsNodes().size)
+        compose.onNode(hasTestTag("downloads-room") and androidx.compose.ui.test.hasAnyDescendant(hasText("Roxy ", substring = true)) and androidx.compose.ui.test.hasAnyDescendant(hasText(" free", substring = true))).assertExists()
+        compose.onNode(hasTestTag("downloads-more") and androidx.compose.ui.test.hasAnyAncestor(hasTestTag("downloads-room"))).assertExists()
     }
 
     @Test fun aPressHeldDownChoosesSeveralToDelete() {
@@ -124,7 +142,7 @@ class DownloadsPagesTest {
         page { PhoneDownloads(onBack = {}, onOpenTitle = {}, onBrowse = {}) }
         compose.onNodeWithTag("downloads-more").performClick()
         compose.waitForIdle()
-        compose.onNode(hasTestTag("sheet-entry") and hasText("Choose several")).performClick()
+        compose.onNode(hasTestTag("downloads-menu-entry") and hasText("Choose several")).performClick()
         compose.waitForIdle()
         compose.onNode(hasTestTag("downloads-chosen") and hasText("Choose what to delete")).assertExists()
         // The download moves on: the list of titles is another one at every tick.
@@ -159,19 +177,38 @@ class DownloadsPagesTest {
         val said = compose.onAllNodes(hasTestTag("download-episode-state"), useUnmergedTree = true).fetchSemanticsNodes()
         assertEquals("only the one coming in says how it stands", 1, said.size)
         compose.onNode(hasTestTag("download-episode-state") and hasText("Downloading  ·  40%"), useUnmergedTree = true).assertExists()
-        // Its own Delete watched, with the room.
-        compose.onNode(hasTestTag("title-delete-watched") and hasText("1 episode watched  ·  ${formatBytes(300 * mb)} to free")).performClick()
+        // Its own Delete watched, with the room: in its dots (the card is no longer on the page: Drew 2026-12-21).
+        compose.onNodeWithTag("downloads-more").performClick()
+        compose.waitForIdle()
+        compose.onNode(hasText(formatBytes(300 * mb))).assertExists()
+        compose.onNode(hasTestTag("downloads-menu-entry") and hasText("Delete watched", substring = true)).performClick()
         compose.onNode(hasText("Delete")).performClick()
         compose.waitForIdle()
         assertEquals(setOf("kono-e2", "kono-e3"), ids())
     }
 
-    @Test fun anEpisodesMenuRisesInTheSheetAndDeletesIt() {
+    /**
+     * Drew 2026-12-21, of a downloaded show's page: "we dont need delete watched or the 11
+     * episodes with three dots", and the next episode's name "should be above the resume".
+     * The page's dots are in its head, beside the bin.
+     */
+    @Test fun aShowsPageHasNoBarOrCardAndNamesWhatPlaysAboveItsButton() {
+        index(listOf(ep("kono", "KonoSuba", 1, watched = true), ep("kono", "KonoSuba", 2), ep("kono", "KonoSuba", 3)))
+        page { PhoneDownloadedTitle("kono", onBack = {}) }
+        for (gone in listOf("list-count", "title-delete-watched", "delete-watched")) assertEquals("no $gone", 0, compose.onAllNodes(hasTestTag(gone)).fetchSemanticsNodes().size)
+        assertEquals("no count of episodes in a bar", 0, compose.onAllNodes(hasText("3 episodes")).fetchSemanticsNodes().size)
+        compose.onNode(hasTestTag("downloads-more") and androidx.compose.ui.test.hasAnyAncestor(hasTestTag("downloaded-head"))).assertExists()
+        val name = compose.onNodeWithTag("downloaded-next-name").assertTextEquals("Episode 2").fetchSemanticsNode().boundsInRoot
+        val play = compose.onNodeWithTag("downloaded-play").fetchSemanticsNode().boundsInRoot
+        assertTrue("the episode's name stands above its button ($name, $play)", name.bottom <= play.top)
+    }
+
+    @Test fun anEpisodesMenuDropsDownAndDeletesIt() {
         index(listOf(ep("kono", "KonoSuba", 1), ep("kono", "KonoSuba", 2)))
         page { PhoneDownloadedTitle("kono", onBack = {}) }
         compose.onNode(hasTestTag("episode-more") and hasContentDescription("More for 2. Episode 2")).performClick()
         compose.waitForIdle()
-        compose.onNode(hasTestTag("sheet-entry") and hasText("Delete download")).performClick()
+        compose.onNode(hasTestTag("downloads-menu-entry") and hasText("Delete download")).performClick()
         compose.onNode(hasText("Delete")).performClick()
         compose.waitForIdle()
         assertEquals(setOf("kono-e1"), ids())

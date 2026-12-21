@@ -56,6 +56,9 @@ class DownloadsDeleteTitleTest {
             }
         }
         compose.onNode(hasTestTag("title-more") and hasContentDescription("More for Show A")).performClick()
+        compose.waitForIdle()
+        // The cards' drop-down at the dots, not the music's sheet (Drew 2026-12-21: "show cards yeah that works").
+        org.junit.Assert.assertNull("the row's dots open a drop-down, not the sheet", sheet.ask)
         compose.onNode(hasText("Delete downloads")).performClick()
         compose.onNode(hasText("Delete")).performClick()
         compose.waitForIdle()

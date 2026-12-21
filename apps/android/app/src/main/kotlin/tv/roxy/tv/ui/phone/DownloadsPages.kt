@@ -41,6 +41,7 @@ import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -86,12 +87,10 @@ import tv.roxy.tv.ui.components.ProgressBar
 import tv.roxy.tv.ui.components.RoxyImage
 import tv.roxy.tv.ui.components.widthPx
 import tv.roxy.tv.ui.phone.music.KeepRing
-import tv.roxy.tv.ui.phone.music.LocalSheet
 import tv.roxy.tv.ui.phone.music.MoreButton
 import tv.roxy.tv.ui.phone.music.MusicShape
 import tv.roxy.tv.ui.phone.music.MusicType
 import tv.roxy.tv.ui.phone.music.RowHead
-import tv.roxy.tv.ui.phone.music.SheetAsk
 import tv.roxy.tv.ui.phone.music.SheetEntry
 import tv.roxy.tv.ui.phone.music.plural
 import tv.roxy.tv.ui.phone.music.songRow
@@ -143,13 +142,9 @@ fun downloadsCounted(entries: Collection<DownloadEntry>): String {
  */
 fun downloadsSays(titles: List<DownloadedTitle>): String {
     val all = titles.flatMap { it.entries }
-    val films = titles.count { it.title.isMovie }
-    val shows = titles.size - films
-    val first = listOfNotNull(shows.takeIf { it > 0 }?.let { plural(it, "show") }, films.takeIf { it > 0 }?.let { plural(it, "movie") }, formatBytes(roomOf(all))).joinToString("  ·  ")
     val failed = all.count { it.state == DownloadState.Failed }
     val paused = all.count { it.state == DownloadState.Paused }
     return listOfNotNull(
-        first,
         underWay(all).words().takeIf { it.isNotEmpty() },
         paused.takeIf { it > 0 }?.let { "$it paused" },
         failed.takeIf { it > 0 }?.let { if (it == 1) "1 could not be downloaded" else "$it could not be downloaded" },
@@ -221,7 +216,6 @@ fun PhoneDownloads(onBack: (() -> Unit)?, onOpenTitle: (String) -> Unit, onBrows
     // A show known only by an episode's word of it (see filedUnderTheirSeries) is read from the
     // server while it answers, with its pictures saved for offline.
     LaunchedEffect(online) { if (online) { app.downloads.mendTitles(app.api); app.downloads.learnWatchState(app.api) } }
-    val sheet = LocalSheet.current
     // The titles chosen by a press held down (null: none is being chosen). A title stands for all its downloads.
     var chosen by remember { mutableStateOf<Set<String>?>(null) }
     BackHandler(enabled = chosen != null) { chosen = null }
@@ -238,46 +232,38 @@ fun PhoneDownloads(onBack: (() -> Unit)?, onOpenTitle: (String) -> Unit, onBrows
         ) { app.downloads.deleteItems(of.map { it.itemId }) }
     }
     fun pick(t: DownloadedTitle) { chosen = chosen?.let { if (t.id in it) (it - t.id).takeIf { s -> s.isNotEmpty() } else it + t.id } }
-    fun titleMenu(t: DownloadedTitle) {
+    // Why a title failed, above its menu's entries (the music's sheet said it in its head).
+    fun titleNote(t: DownloadedTitle): String? = t.entries.firstOrNull { it.state == DownloadState.Failed }?.error
+    fun titleEntries(t: DownloadedTitle): List<SheetEntry> {
         val movie = t.title.isMovie
         val active = t.entries.filter { it.state.isActive }
         val stopped = t.entries.filter { it.state == DownloadState.Paused || it.state == DownloadState.Failed }
         val seen = watchedOnThePhone(t.entries)
-        val failedWhy = t.entries.firstOrNull { it.state == DownloadState.Failed }?.error
-        sheet.show(
-            SheetAsk(
-                t.title.title, titleHolds(t), note = listOfNotNull(titleState(t.entries), failedWhy).joinToString("\n").ifEmpty { null },
-                entries = buildList {
-                    if (movie && t.entries.single().isDone) add(SheetEntry("Play", icon = Icons.Filled.PlayArrow) { play(t.entries.single().item) })
-                    if (!movie) add(SheetEntry("Open", icon = Icons.Outlined.OpenInNew) { onOpenTitle(t.id) })
-                    if (active.isNotEmpty()) add(SheetEntry(if (active.size == 1) "Pause download" else "Pause downloads", icon = Icons.Filled.Pause) { app.downloads.pauseAll(active.map { it.itemId }) })
-                    if (stopped.isNotEmpty()) add(SheetEntry(if (stopped.all { it.state == DownloadState.Failed }) "Try again" else "Resume", icon = Icons.Filled.Refresh) { app.downloads.resumeAll(stopped.map { it.itemId }) })
-                    if (!movie && seen.isNotEmpty()) add(SheetEntry("Delete watched", icon = Icons.Outlined.CheckCircle, detail = plural(seen.size, "episode") + "  ·  " + formatBytes(roomOf(seen))) { askDeleteWatched(seen) })
-                    add(SheetEntry("Choose several", icon = Icons.Filled.Check) { chosen = setOf(t.id) })
-                    add(SheetEntry(if (movie) "Delete download" else "Delete downloads", icon = Icons.Filled.Delete, danger = true) { confirmTitle = t })
-                },
-            ),
-        )
+        return buildList {
+            if (movie && t.entries.single().isDone) add(SheetEntry("Play", icon = Icons.Filled.PlayArrow) { play(t.entries.single().item) })
+            if (!movie) add(SheetEntry("Open", icon = Icons.Outlined.OpenInNew) { onOpenTitle(t.id) })
+            if (active.isNotEmpty()) add(SheetEntry(if (active.size == 1) "Pause download" else "Pause downloads", icon = Icons.Filled.Pause) { app.downloads.pauseAll(active.map { it.itemId }) })
+            if (stopped.isNotEmpty()) add(SheetEntry(if (stopped.all { it.state == DownloadState.Failed }) "Try again" else "Resume", icon = Icons.Filled.Refresh) { app.downloads.resumeAll(stopped.map { it.itemId }) })
+            if (!movie && seen.isNotEmpty()) add(SheetEntry("Delete watched", icon = Icons.Outlined.CheckCircle, detail = plural(seen.size, "episode") + "  ·  " + formatBytes(roomOf(seen))) { askDeleteWatched(seen) })
+            add(SheetEntry("Choose several", icon = Icons.Filled.Check) { chosen = setOf(t.id) })
+            add(SheetEntry(if (movie) "Delete download" else "Delete downloads", icon = Icons.Filled.Delete, danger = true) { confirmTitle = t })
+        }
     }
-    fun pageMenu() {
+    var pageMenuOpen by remember { mutableStateOf(false) }
+    fun pageEntries(): List<SheetEntry> {
         val active = all.filter { it.state.isActive }
         val paused = all.filter { it.state == DownloadState.Paused }
         val failed = all.filter { it.state == DownloadState.Failed }
-        sheet.show(
-            SheetAsk(
-                "Downloads", downloadsSays(titles).lineSequence().first(),
-                entries = buildList {
-                    if (active.isNotEmpty()) add(SheetEntry("Pause all", icon = Icons.Filled.Pause, detail = plural(active.size, "download")) { app.downloads.pauseAll(active.map { it.itemId }) })
-                    if (paused.isNotEmpty()) add(SheetEntry("Resume all", icon = Icons.Filled.PlayArrow, detail = plural(paused.size, "download")) { app.downloads.resumeAll(paused.map { it.itemId }) })
-                    if (failed.isNotEmpty()) add(SheetEntry("Try the failed ones again", icon = Icons.Filled.Refresh, detail = failed.size.toString()) { app.downloads.resumeAll(failed.map { it.itemId }) })
-                    if (watched.isNotEmpty()) add(SheetEntry("Delete watched", icon = Icons.Outlined.CheckCircle, detail = formatBytes(roomOf(watched))) { askDeleteWatched(watched) })
-                    add(SheetEntry("Choose several", icon = Icons.Filled.Check) { chosen = emptySet() })
-                    add(SheetEntry("Delete all", icon = Icons.Filled.Delete, danger = true, detail = formatBytes(roomOf(all))) {
-                        ask = Ask("Delete all downloads?", "Everything downloaded to this phone (${formatBytes(app.downloads.usedBytes())}) will be removed.", "Delete all") { app.downloads.deleteAll() }
-                    })
-                },
-            ),
-        )
+        return buildList {
+            if (active.isNotEmpty()) add(SheetEntry("Pause all", icon = Icons.Filled.Pause, detail = plural(active.size, "download")) { app.downloads.pauseAll(active.map { it.itemId }) })
+            if (paused.isNotEmpty()) add(SheetEntry("Resume all", icon = Icons.Filled.PlayArrow, detail = plural(paused.size, "download")) { app.downloads.resumeAll(paused.map { it.itemId }) })
+            if (failed.isNotEmpty()) add(SheetEntry("Try the failed ones again", icon = Icons.Filled.Refresh, detail = failed.size.toString()) { app.downloads.resumeAll(failed.map { it.itemId }) })
+            if (watched.isNotEmpty()) add(SheetEntry("Delete watched", icon = Icons.Outlined.CheckCircle, detail = formatBytes(roomOf(watched))) { askDeleteWatched(watched) })
+            add(SheetEntry("Choose several", icon = Icons.Filled.Check) { chosen = emptySet() })
+            add(SheetEntry("Delete all", icon = Icons.Filled.Delete, danger = true, detail = formatBytes(roomOf(all))) {
+                ask = Ask("Delete all downloads?", "Everything downloaded to this phone (${formatBytes(app.downloads.usedBytes())}) will be removed.", "Delete all") { app.downloads.deleteAll() }
+            })
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize().then(if (onBack != null) Modifier.statusBarsPadding() else Modifier).testTag("downloads-page")) {
@@ -289,14 +275,29 @@ fun PhoneDownloads(onBack: (() -> Unit)?, onOpenTitle: (String) -> Unit, onBrows
             return@Column
         }
         LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
-            item(key = "head") {
-                Column(modifier = Modifier.padding(start = PhonePad, end = PhonePad, top = if (onBack != null) 0.dp else 14.dp, bottom = 14.dp)) {
-                    if (onBack != null) Text("Downloads", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Words)
-                    Text(downloadsSays(titles), fontSize = 13.sp, lineHeight = 18.sp, color = Soft, modifier = Modifier.padding(top = 4.dp).testTag("downloads-says"))
+            // Drew 2026-12-21 ("too much going on here ... just the roxy and gb free"): no count of
+            // titles and size, no list bar, no "Delete watched" card on this page. The room card
+            // carries the page's dots (Delete watched, Delete all, Choose several are there); a
+            // line says only what is under way, with Pause all / Resume all beside it.
+            val says = downloadsSays(titles)
+            if (onBack != null || says.isNotEmpty()) item(key = "head") {
+                Column(modifier = Modifier.padding(start = PhonePad, end = PhonePad, top = if (onBack != null) 0.dp else 14.dp, bottom = 10.dp)) {
+                    if (onBack != null) Text("Downloads", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Words, modifier = Modifier.padding(bottom = 4.dp))
+                    if (says.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(says, fontSize = 13.sp, lineHeight = 18.sp, color = Soft, modifier = Modifier.weight(1f).testTag("downloads-says"))
+                        val active = all.any { it.state.isActive }
+                        val paused = all.filter { it.state == DownloadState.Paused }
+                        if (active) WordPill("Pause all", "downloads-pause-all") { app.downloads.pauseAll(all.filter { it.state.isActive }.map { it.itemId }) }
+                        else if (paused.isNotEmpty()) WordPill("Resume all", "downloads-resume-all") { app.downloads.resumeAll(paused.map { it.itemId }) }
+                    }
                 }
             }
             item(key = "room") {
-                RoomCard(used = app.downloads.usedBytes(), free = app.downloads.freeBytes(), toCome = stillToCome(all))
+                RoomCard(
+                    used = app.downloads.usedBytes(), free = app.downloads.freeBytes(), toCome = stillToCome(all),
+                    modifier = Modifier.padding(top = if (onBack == null && says.isEmpty()) 14.dp else 0.dp),
+                    more = { DotsMenu(pageMenuOpen, { pageMenuOpen = it }, ::pageEntries) { MoreButton("More for the downloads", tag = "downloads-more", tint = Soft, onClick = it) } },
+                )
             }
             item(key = "bar") {
                 val picked = chosen
@@ -315,21 +316,7 @@ fun PhoneDownloads(onBack: (() -> Unit)?, onOpenTitle: (String) -> Unit, onBrows
                             ) { app.downloads.deleteItems(of.map { it.itemId }); chosen = null }
                         },
                     )
-                } else {
-                    val active = all.any { it.state.isActive }
-                    val paused = all.filter { it.state == DownloadState.Paused }
-                    ListBar(
-                        count = plural(titles.size, "title"), icon = Icons.Outlined.Download,
-                        actions = {
-                            if (active) WordPill("Pause all", "downloads-pause-all") { app.downloads.pauseAll(all.filter { it.state.isActive }.map { it.itemId }) }
-                            else if (paused.isNotEmpty()) WordPill("Resume all", "downloads-resume-all") { app.downloads.resumeAll(paused.map { it.itemId }) }
-                        },
-                        onMore = { pageMenu() },
-                    )
-                }
-            }
-            if (watched.isNotEmpty() && chosen == null) item(key = "watched") {
-                WatchedCard(watched, Modifier.padding(horizontal = PhonePad).padding(bottom = 10.dp)) { askDeleteWatched(watched) }
+                } else Spacer(Modifier.height(4.dp))
             }
             val (films, shows) = titles.partition { it.title.isMovie }
             fun LazyListScope.section(key: String, name: String, icon: ImageVector, list: List<DownloadedTitle>) {
@@ -337,18 +324,19 @@ fun PhoneDownloads(onBack: (() -> Unit)?, onOpenTitle: (String) -> Unit, onBrows
                 item(key = "$key-head") { RowHead(name, icon, count = list.size, modifier = Modifier.padding(top = 6.dp)) }
                 items(list, key = { it.id }) { t ->
                     val picked = chosen
+                    var menuOpen by remember { mutableStateOf(false) }
                     TitleRow(
                         t, choosing = picked != null, chosen = picked?.contains(t.id) == true,
                         onClick = {
                             when {
                                 picked != null -> pick(t)
                                 t.title.isMovie && t.entries.single().isDone -> play(t.entries.single().item)
-                                t.title.isMovie -> titleMenu(t)
+                                t.title.isMovie -> menuOpen = true
                                 else -> onOpenTitle(t.id)
                             }
                         },
                         onHold = { chosen = (picked ?: emptySet()) + t.id },
-                        onMore = { titleMenu(t) },
+                        menuOpen = menuOpen, onMenu = { menuOpen = it }, entries = { titleEntries(t) }, note = { titleNote(t) },
                     )
                 }
             }
@@ -384,53 +372,36 @@ private fun NothingDownloaded(online: Boolean, onBrowse: () -> Unit, modifier: M
 /**
  * The room on the phone, as a card: a thin bar of what Roxy's downloads take, what the
  * queue is still to take and what is free, the figures under it (with what is left once
- * the queue is in, or that it will not all fit). The Wi-Fi-only switch is in the settings
+ * the queue is in, or that it will not all fit), and at its right [more], the page's dots
+ * (the only bar of the Downloads page). The Wi-Fi-only switch is in the settings
  * (Account → Downloads) only (Drew 2026-12-21: "the download over wifi stuff should just be
  * in settings instead").
  */
 @Composable
-private fun RoomCard(used: Long, free: Long, toCome: Long) {
+private fun RoomCard(used: Long, free: Long, toCome: Long, modifier: Modifier = Modifier, more: (@Composable () -> Unit)? = null) {
     val accent = ShowsColors.accent
     val total = (used + free).coerceAtLeast(1)
     val after = free - toCome
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = PhonePad).padding(bottom = 6.dp).clip(MusicShape.card).background(Card).padding(horizontal = 14.dp, vertical = 12.dp).testTag("downloads-room")) {
-        Row(modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(ChipGrey)) {
-            Box(modifier = Modifier.fillMaxHeight().weight((used.toFloat() / total).coerceIn(0.01f, 1f)).background(accent))
-            if (toCome > 0) Box(modifier = Modifier.fillMaxHeight().weight((toCome.coerceAtMost(free).toFloat() / total).coerceIn(0.01f, 1f)).background(accent.copy(alpha = 0.4f)))
-            val rest = (1f - (used + toCome.coerceAtMost(free)).toFloat() / total).coerceAtLeast(0f)
-            if (rest > 0f) Spacer(Modifier.weight(rest))
+    Row(modifier = modifier.fillMaxWidth().padding(horizontal = PhonePad).padding(bottom = 6.dp).clip(MusicShape.card).background(Card).padding(start = 14.dp, end = if (more != null) 2.dp else 14.dp).padding(vertical = 12.dp).testTag("downloads-room"), verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.weight(1f)) {
+            Row(modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(ChipGrey)) {
+                Box(modifier = Modifier.fillMaxHeight().weight((used.toFloat() / total).coerceIn(0.01f, 1f)).background(accent))
+                if (toCome > 0) Box(modifier = Modifier.fillMaxHeight().weight((toCome.coerceAtMost(free).toFloat() / total).coerceIn(0.01f, 1f)).background(accent.copy(alpha = 0.4f)))
+                val rest = (1f - (used + toCome.coerceAtMost(free)).toFloat() / total).coerceAtLeast(0f)
+                if (rest > 0f) Spacer(Modifier.weight(rest))
+            }
+            Row(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(accent))
+                Text("Roxy ${formatBytes(used)}", fontSize = 12.sp, color = Words, modifier = Modifier.padding(start = 6.dp))
+                Spacer(Modifier.weight(1f))
+                Text("${formatBytes(free)} free", fontSize = 12.sp, color = Soft)
+            }
+            if (toCome > 0) Text(
+                if (after >= 0) "${formatBytes(after)} free once the queue is in" else "The queue needs ${formatBytes(-after)} more than is free",
+                fontSize = 12.sp, color = if (after >= 0) Soft else RoxyColors.error, modifier = Modifier.padding(top = 2.dp).testTag("downloads-after-queue"),
+            )
         }
-        Row(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(accent))
-            Text("Roxy ${formatBytes(used)}", fontSize = 12.sp, color = Words, modifier = Modifier.padding(start = 6.dp))
-            Spacer(Modifier.weight(1f))
-            Text("${formatBytes(free)} free", fontSize = 12.sp, color = Soft)
-        }
-        if (toCome > 0) Text(
-            if (after >= 0) "${formatBytes(after)} free once the queue is in" else "The queue needs ${formatBytes(-after)} more than is free",
-            fontSize = 12.sp, color = if (after >= 0) Soft else RoxyColors.error, modifier = Modifier.padding(top = 2.dp).testTag("downloads-after-queue"),
-        )
-    }
-}
-
-/**
- * The bar over a list (the music's, over its lists): how many as a chip at its start, and
- * at its end what can be done with all of them ([actions], small pills) and the page's
- * menu (its dots).
- */
-@Composable
-private fun ListBar(count: String, icon: ImageVector, actions: @Composable () -> Unit = {}, onMore: (() -> Unit)? = null) {
-    Row(modifier = Modifier.fillMaxWidth().height(52.dp).padding(start = PhonePad, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(
-            modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(ShowsColors.accent.copy(alpha = 0.08f)).padding(horizontal = 8.dp, vertical = 7.dp).testTag("list-count"),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(icon, contentDescription = null, tint = Soft, modifier = Modifier.size(16.dp))
-            Text(count, fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = Words.copy(alpha = 0.78f), maxLines = 1, modifier = Modifier.padding(start = 5.dp))
-        }
-        Spacer(Modifier.weight(1f))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) { actions() }
-        if (onMore != null) MoreButton("More for the downloads", tag = "downloads-more", tint = Soft, onClick = onMore)
+        more?.invoke()
     }
 }
 
@@ -463,19 +434,6 @@ private fun WordPill(text: String, tag: String, danger: Boolean = false, onClick
     ) { Text(text, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = if (danger) RoxyColors.error else Words.copy(alpha = 0.86f), maxLines = 1) }
 }
 
-/** "Delete watched": what has been watched and the room it would give back, as a card to press. */
-@Composable
-private fun WatchedCard(watched: List<DownloadEntry>, modifier: Modifier = Modifier, tag: String = "delete-watched", onClick: () -> Unit) {
-    Row(modifier = modifier.fillMaxWidth().tile(onClick).clip(MusicShape.card).background(Card).padding(horizontal = 12.dp, vertical = 11.dp).testTag(tag), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = ShowsColors.accent.copy(alpha = 0.86f), modifier = Modifier.size(24.dp))
-        Column(modifier = Modifier.weight(1f).padding(start = 10.dp)) {
-            Text("Delete watched", fontSize = MusicType.medium, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = Words, maxLines = 1)
-            Text("${downloadsCounted(watched)} watched  ·  ${formatBytes(roomOf(watched))} to free", fontSize = MusicType.small, lineHeight = 15.sp, color = Soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Icon(Icons.Filled.Delete, contentDescription = null, tint = Soft, modifier = Modifier.size(20.dp))
-    }
-}
-
 /** The mark of a row while several are chosen: a ring, and the accent with a tick in it once it is one of them. */
 @Composable
 private fun ChosenMark(on: Boolean, modifier: Modifier = Modifier) {
@@ -506,7 +464,7 @@ private fun PosterFrame(item: Item, width: Dp, modifier: Modifier = Modifier, ov
  * starts choosing several.
  */
 @Composable
-private fun TitleRow(t: DownloadedTitle, choosing: Boolean, chosen: Boolean, onClick: () -> Unit, onHold: () -> Unit, onMore: () -> Unit) {
+private fun TitleRow(t: DownloadedTitle, choosing: Boolean, chosen: Boolean, onClick: () -> Unit, onHold: () -> Unit, menuOpen: Boolean, onMenu: (Boolean) -> Unit, entries: () -> List<SheetEntry>, note: () -> String?) {
     val state = titleState(t.entries)
     val coming = t.entries.filter { !it.isDone && it.state != DownloadState.Failed }
     val failed = t.entries.any { it.state == DownloadState.Failed }
@@ -533,7 +491,7 @@ private fun TitleRow(t: DownloadedTitle, choosing: Boolean, chosen: Boolean, onC
             val total = t.entries.sumOf { it.bytesTotal }.coerceAtLeast(1)
             KeepRing(t.bytes.toFloat() / total, 20.dp, if (underWay(t.entries).coming > 0) ShowsColors.accent else Soft, Modifier.padding(end = 2.dp).testTag("download-title-ring"))
         }
-        if (!choosing) MoreButton("More for ${t.title.title}", tag = "title-more", tint = Soft, onClick = onMore)
+        if (!choosing) DotsMenu(menuOpen, onMenu, entries, note) { MoreButton("More for ${t.title.title}", tag = "title-more", tint = Soft, onClick = it) }
         else Spacer(Modifier.width(12.dp))
     }
 }
@@ -554,7 +512,6 @@ fun PhoneDownloadedTitle(titleId: String, onBack: () -> Unit, offlineNote: Boole
     val online by app.server.online.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val group = remember(index) { app.downloads.titles().firstOrNull { it.id == titleId } }
-    val sheet = LocalSheet.current
     var chosen by remember { mutableStateOf<Set<String>?>(null) }
     BackHandler(enabled = chosen != null) { chosen = null }
     var ask by remember { mutableStateOf<Ask?>(null) }
@@ -578,56 +535,48 @@ fun PhoneDownloadedTitle(titleId: String, onBack: () -> Unit, offlineNote: Boole
             app.downloads.deleteItems(watched.map { it.itemId })
         }
     }
-    fun episodeMenu(e: DownloadEntry) {
+    // Why an episode failed, above its menu's entries.
+    fun episodeNote(e: DownloadEntry): String? = if (e.state == DownloadState.Failed) e.error ?: "The download failed." else null
+    fun episodeEntries(e: DownloadEntry): List<SheetEntry> {
         val ep = e.item
-        sheet.show(
-            SheetAsk(
-                episodeName(ep), listOfNotNull(group.title.title.takeIf { !isMovie }, ep.episodeCode.takeIf { it.isNotEmpty() }, formatBytes(e.bytesTotal).takeIf { e.bytesTotal > 0 }).joinToString("  ·  "),
-                note = when (e.state) {
-                    DownloadState.Done -> null
-                    DownloadState.Failed -> e.error ?: "The download failed."
-                    else -> entryLine(e)
-                },
-                entries = buildList {
-                    if (e.isDone) add(SheetEntry("Play", icon = Icons.Filled.PlayArrow) { play(ep) })
-                    if (e.state.isActive) add(SheetEntry("Pause download", icon = Icons.Filled.Pause) { app.downloads.pause(e.itemId) })
-                    if (e.state == DownloadState.Paused) add(SheetEntry("Resume download", icon = Icons.Filled.PlayArrow) { app.downloads.resume(e.itemId) })
-                    if (e.state == DownloadState.Failed) add(SheetEntry("Try again", icon = Icons.Filled.Refresh) { app.downloads.resume(e.itemId) })
-                    if (!isMovie) add(SheetEntry("Choose several", icon = Icons.Filled.Check) { chosen = setOf(e.itemId) })
-                    add(SheetEntry(if (e.isDone) "Delete download" else "Cancel download", icon = Icons.Filled.Delete, danger = true) { if (e.isDone) confirmEpisode = e else app.downloads.delete(e.itemId) })
-                },
-            ),
-        )
+        return buildList {
+            if (e.isDone) add(SheetEntry("Play", icon = Icons.Filled.PlayArrow) { play(ep) })
+            if (e.state.isActive) add(SheetEntry("Pause download", icon = Icons.Filled.Pause) { app.downloads.pause(e.itemId) })
+            if (e.state == DownloadState.Paused) add(SheetEntry("Resume download", icon = Icons.Filled.PlayArrow) { app.downloads.resume(e.itemId) })
+            if (e.state == DownloadState.Failed) add(SheetEntry("Try again", icon = Icons.Filled.Refresh) { app.downloads.resume(e.itemId) })
+            if (!isMovie) add(SheetEntry("Choose several", icon = Icons.Filled.Check) { chosen = setOf(e.itemId) })
+            add(SheetEntry(if (e.isDone) "Delete download" else "Cancel download", icon = Icons.Filled.Delete, danger = true) { if (e.isDone) confirmEpisode = e else app.downloads.delete(e.itemId) })
+        }
     }
-    fun titleMenu() {
+    var titleMenuOpen by remember { mutableStateOf(false) }
+    fun titleEntries(): List<SheetEntry> {
         val active = group.entries.filter { it.state.isActive }
         val stopped = group.entries.filter { it.state == DownloadState.Paused || it.state == DownloadState.Failed }
-        sheet.show(
-            SheetAsk(
-                group.title.title, titleHolds(group),
-                entries = buildList {
-                    // The way to the title's own page (more episodes, other seasons), while the server answers: an entry, as the music's "Go to artist" (Drew 2026-12-21: a button for it under Play was one too many).
-                    if (onOpenFull != null && online) add(SheetEntry(if (isMovie) "Go to the movie's page" else "Go to the show's page", icon = if (isMovie) Icons.Outlined.Movie else Icons.Outlined.Tv) { onOpenFull(group.title) })
-                    if (active.isNotEmpty()) add(SheetEntry("Pause downloads", icon = Icons.Filled.Pause) { app.downloads.pauseAll(active.map { it.itemId }) })
-                    if (stopped.isNotEmpty()) add(SheetEntry("Resume downloads", icon = Icons.Filled.PlayArrow) { app.downloads.resumeAll(stopped.map { it.itemId }) })
-                    if (watched.isNotEmpty()) add(SheetEntry("Delete watched", icon = Icons.Outlined.CheckCircle, detail = formatBytes(roomOf(watched))) { askDeleteWatched() })
-                    if (!isMovie) add(SheetEntry("Choose several", icon = Icons.Filled.Check) { chosen = emptySet() })
-                    add(SheetEntry(if (isMovie) "Delete download" else "Delete downloads", icon = Icons.Filled.Delete, danger = true) { confirmDelete = true })
-                },
-            ),
-        )
+        return buildList {
+            // The way to the title's own page (more episodes, other seasons), while the server answers: an entry, as the music's "Go to artist" (Drew 2026-12-21: a button for it under Play was one too many).
+            if (onOpenFull != null && online) add(SheetEntry(if (isMovie) "Go to the movie's page" else "Go to the show's page", icon = if (isMovie) Icons.Outlined.Movie else Icons.Outlined.Tv) { onOpenFull(group.title) })
+            if (active.isNotEmpty()) add(SheetEntry("Pause downloads", icon = Icons.Filled.Pause) { app.downloads.pauseAll(active.map { it.itemId }) })
+            if (stopped.isNotEmpty()) add(SheetEntry("Resume downloads", icon = Icons.Filled.PlayArrow) { app.downloads.resumeAll(stopped.map { it.itemId }) })
+            if (watched.isNotEmpty()) add(SheetEntry("Delete watched", icon = Icons.Outlined.CheckCircle, detail = formatBytes(roomOf(watched))) { askDeleteWatched() })
+            if (!isMovie) add(SheetEntry("Choose several", icon = Icons.Filled.Check) { chosen = emptySet() })
+            add(SheetEntry(if (isMovie) "Delete download" else "Delete downloads", icon = Icons.Filled.Delete, danger = true) { confirmDelete = true })
+        }
     }
     LaunchedEffect(group) { chosen = chosen?.filter { id -> group.entries.any { it.itemId == id } }?.toSet() }
 
     LazyColumn(modifier = Modifier.fillMaxSize().testTag("downloaded-title"), contentPadding = PaddingValues(bottom = 24.dp)) {
         item(key = "head") {
-            TitleHead(group, offlineNote, onBack, onDelete = { confirmDelete = true })
+            TitleHead(
+                group, offlineNote, onBack, onDelete = { confirmDelete = true },
+                more = { DotsMenu(titleMenuOpen, { titleMenuOpen = it }, ::titleEntries) { MoreButton("More for ${group.title.title}", tag = "downloads-more", tint = Color.White.copy(alpha = 0.86f), onClick = it) } },
+            )
         }
         item(key = "play") {
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = PhonePad).padding(top = 4.dp, bottom = 4.dp)) {
                 if (next != null) {
-                    PlayButton(next.label, height = 46.dp, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, modifier = Modifier.fillMaxWidth(), onClick = { play(next.entry.item) })
-                    if (!isMovie) Text(next.entry.item.title, fontSize = 13.sp, color = Soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+                    // The episode's name above the button that plays it (Drew 2026-12-21: "should be above the resume").
+                    if (!isMovie) Text(next.entry.item.title, fontSize = 13.sp, color = Soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 6.dp).testTag("downloaded-next-name"))
+                    PlayButton(next.label, height = 46.dp, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, modifier = Modifier.fillMaxWidth().testTag("downloaded-play"), onClick = { play(next.entry.item) })
                 }
             }
         }
@@ -644,22 +593,7 @@ fun PhoneDownloadedTitle(titleId: String, onBack: () -> Unit, offlineNote: Boole
                         }
                     },
                 )
-            } else {
-                val active = group.entries.filter { it.state.isActive }
-                val paused = group.entries.filter { it.state == DownloadState.Paused }
-                ListBar(
-                    count = if (isMovie) "Movie" else plural(group.entries.size, "episode"), icon = if (isMovie) Icons.Outlined.Movie else Icons.Outlined.VideoLibrary,
-                    actions = {
-                        if (active.isNotEmpty()) WordPill("Pause all", "title-pause-all") { app.downloads.pauseAll(active.map { it.itemId }) }
-                        else if (paused.isNotEmpty()) WordPill("Resume all", "title-resume-all") { app.downloads.resumeAll(paused.map { it.itemId }) }
-                    },
-                    onMore = { titleMenu() },
-                )
-            }
-        }
-        // The same card as on the Downloads page: what of this show is watched, and the room it would give back.
-        if (watched.isNotEmpty() && !isMovie && chosen == null) item(key = "watched") {
-            WatchedCard(watched, Modifier.padding(horizontal = PhonePad).padding(bottom = 4.dp), tag = "title-delete-watched") { askDeleteWatched() }
+            } else Spacer(Modifier.height(4.dp))
         }
         for ((season, entries) in bySeason) {
             if (!isMovie) item(key = "season-$season") {
@@ -668,17 +602,18 @@ fun PhoneDownloadedTitle(titleId: String, onBack: () -> Unit, offlineNote: Boole
             }
             items(entries, key = { it.itemId }) { e ->
                 val picked = chosen
+                var menuOpen by remember { mutableStateOf(false) }
                 EpisodeBand(
                     e, choosing = picked != null, chosen = picked?.contains(e.itemId) == true,
                     onClick = {
                         when {
                             picked != null -> chosen = if (e.itemId in picked) picked - e.itemId else picked + e.itemId
                             e.isDone -> play(e.item)
-                            else -> episodeMenu(e)
+                            else -> menuOpen = true
                         }
                     },
                     onHold = if (isMovie) null else ({ chosen = (picked ?: emptySet()) + e.itemId }),
-                    onMore = { episodeMenu(e) },
+                    menuOpen = menuOpen, onMenu = { menuOpen = it }, entries = { episodeEntries(e) }, note = { episodeNote(e) },
                     onPause = { app.downloads.pause(e.itemId) }, onResume = { app.downloads.resume(e.itemId) },
                 )
             }
@@ -705,7 +640,7 @@ private fun episodeName(ep: Item): String = ((ep.indexAired ?: ep.indexAbsolute)
  * top right.
  */
 @Composable
-private fun TitleHead(group: DownloadedTitle, offlineNote: Boolean, onBack: () -> Unit, onDelete: () -> Unit) {
+private fun TitleHead(group: DownloadedTitle, offlineNote: Boolean, onBack: () -> Unit, onDelete: () -> Unit, more: (@Composable () -> Unit)? = null) {
     val app = RoxyApp.get(LocalContext.current)
     val wide = LocalConfiguration.current.screenWidthDp.dp
     val backdrop = app.downloads.image(app.api, group.title, "backdrop", widthPx(wide))
@@ -722,6 +657,8 @@ private fun TitleHead(group: DownloadedTitle, offlineNote: Boolean, onBack: () -
             Row(modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 BackCircle(onBack)
                 Spacer(Modifier.weight(1f))
+                // The page's dots (Drew 2026-12-21: no bar of its own under Play), beside the bin.
+                more?.invoke()
                 // The whole show's downloads go from here too, in one press (and the page closes behind them).
                 Box(
                     modifier = Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onDelete).semantics { contentDescription = "Delete ${group.title.title}'s downloads" }.testTag("delete-title"),
@@ -758,7 +695,7 @@ private fun TitleHead(group: DownloadedTitle, offlineNote: Boolean, onBack: () -
  */
 @Composable
 private fun EpisodeBand(
-    e: DownloadEntry, choosing: Boolean, chosen: Boolean, onClick: () -> Unit, onHold: (() -> Unit)?, onMore: () -> Unit, onPause: () -> Unit, onResume: () -> Unit,
+    e: DownloadEntry, choosing: Boolean, chosen: Boolean, onClick: () -> Unit, onHold: (() -> Unit)?, menuOpen: Boolean, onMenu: (Boolean) -> Unit, entries: () -> List<SheetEntry>, note: () -> String?, onPause: () -> Unit, onResume: () -> Unit,
 ) {
     val app = RoxyApp.get(LocalContext.current)
     val ep = e.item
@@ -800,10 +737,12 @@ private fun EpisodeBand(
                 }
             }
         }
-        if (!choosing) Box(
-            modifier = Modifier.fillMaxHeight().width(SongTouch).clickable(role = Role.Button, onClick = onMore).semantics { contentDescription = "More for " + episodeName(ep) }.testTag("episode-more"),
-            contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Filled.MoreVert, contentDescription = null, tint = Soft, modifier = Modifier.size(20.dp)) }
+        if (!choosing) DotsMenu(menuOpen, onMenu, entries, note) { open ->
+            Box(
+                modifier = Modifier.fillMaxHeight().width(SongTouch).clickable(role = Role.Button, onClick = open).semantics { contentDescription = "More for " + episodeName(ep) }.testTag("episode-more"),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Filled.MoreVert, contentDescription = null, tint = Soft, modifier = Modifier.size(20.dp)) }
+        }
         else Spacer(Modifier.width(12.dp))
     }
 }
@@ -811,3 +750,35 @@ private fun EpisodeBand(
 /** An episode's band is the music's song row's height; what is pressed at its end is a thumb's width. */
 private val EpisodeBandHeight = 78.dp
 private val SongTouch = 44.dp
+
+/**
+ * A row's dots (or the bar's) and what they open: the drop-down of the shows' cards
+ * ([PageMenu], as [CardMenu]), at the dots, not the music's sheet from the foot (Drew
+ * 2026-12-21, asked which: "show cards yeah that works"). [entries] are read when it opens;
+ * [note] (why a download failed) stands above them and is not pressed. [trigger] draws what
+ * is pressed, handed what opens the menu.
+ */
+@Composable
+private fun DotsMenu(open: Boolean, onOpen: (Boolean) -> Unit, entries: () -> List<SheetEntry>, note: () -> String? = { null }, trigger: @Composable (open: () -> Unit) -> Unit) {
+    Box {
+        trigger { onOpen(true) }
+        PageMenu(expanded = open, onDismissRequest = { onOpen(false) }) {
+            if (open) {
+                note()?.let { DropdownMenuItem(text = { Text(it, fontSize = 12.5.sp, lineHeight = 16.sp, color = Soft) }, onClick = {}, enabled = false, modifier = Modifier.testTag("downloads-menu-note")) }
+                entries().forEach { e ->
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(e.label, color = Color.White)
+                                e.detail?.let { Text(it, fontSize = 12.sp, color = Soft) }
+                            }
+                        },
+                        leadingIcon = e.icon?.let { icon -> { Icon(icon, contentDescription = null, tint = Color.White) } },
+                        onClick = { onOpen(false); e.onSelect() },
+                        modifier = Modifier.testTag("downloads-menu-entry"),
+                    )
+                }
+            }
+        }
+    }
+}
