@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -735,6 +736,10 @@ private fun SeekBar(state: PlayerUiState, position: () -> PlayerPosition, trickp
     val scrubSec by remember { androidx.compose.runtime.derivedStateOf { playhead.value().scrubSec } }
     val previewSec: Double? = dragFraction?.let { it * dur } ?: scrubSec
     val big = focused || dragging
+    // The phone's bar runs edge to edge: its track starts and ends a dot's radius in, so the
+    // dot at 0:00 (or at the end) is whole on the screen and can be taken by a finger (Drew
+    // 2026-12-21: "the dot goes off the screen so its hard to slide at the start").
+    val inset = if (flush) SeekDotBig else 0.dp
 
     BoxWithConstraints(modifier = modifier.height(if (flush) 20.dp else 32.dp)) {
         val barWidth = maxWidth
@@ -765,6 +770,8 @@ private fun SeekBar(state: PlayerUiState, position: () -> PlayerPosition, trickp
                 .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
                 .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocus() }
                 .focusable()
+                // A drag from the screen's edge is the seek bar's, not Android's Back.
+                .systemGestureExclusion()
                 .onKeyEvent { ev ->
                     if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
                     when (ev.key) {
@@ -781,13 +788,13 @@ private fun SeekBar(state: PlayerUiState, position: () -> PlayerPosition, trickp
                         else -> false
                     }
                 }
-                .pointerInput(dur) {
-                    detectTapGestures { pos -> onSeek((pos.x / size.width).toDouble().coerceIn(0.0, 1.0) * dur) }
+                .pointerInput(dur, inset) {
+                    detectTapGestures { pos -> onSeek(seekFraction(pos.x, size.width.toFloat(), inset.toPx()).toDouble() * dur) }
                 }
-                .pointerInput(dur) {
+                .pointerInput(dur, inset) {
                     detectDragGestures(
-                        onDragStart = { pos -> dragFraction = (pos.x / size.width).coerceIn(0f, 1f) },
-                        onDrag = { change, _ -> dragFraction = (change.position.x / size.width).coerceIn(0f, 1f) },
+                        onDragStart = { pos -> dragFraction = seekFraction(pos.x, size.width.toFloat(), inset.toPx()) },
+                        onDrag = { change, _ -> dragFraction = seekFraction(change.position.x, size.width.toFloat(), inset.toPx()) },
                         onDragEnd = { dragFraction?.let { onSeek(it * dur) }; dragFraction = null },
                         onDragCancel = { dragFraction = null },
                     )
@@ -799,19 +806,33 @@ private fun SeekBar(state: PlayerUiState, position: () -> PlayerPosition, trickp
             val trackH = (if (big) 5.dp else 3.dp).toPx()
             val y = size.height / 2
             val r = CornerRadius(trackH / 2)
-            drawRoundRect(Color(0x66FFFFFF), topLeft = Offset(0f, y - trackH / 2), size = Size(size.width, trackH), cornerRadius = r)
-            drawRoundRect(Color(0x99FFFFFF), topLeft = Offset(0f, y - trackH / 2), size = Size(size.width * bufferedFraction, trackH), cornerRadius = r)
-            drawRoundRect(color, topLeft = Offset(0f, y - trackH / 2), size = Size(size.width * shownFraction, trackH), cornerRadius = r)
+            val x0 = inset.toPx()
+            val w = (size.width - 2 * x0).coerceAtLeast(1f)
+            drawRoundRect(Color(0x66FFFFFF), topLeft = Offset(x0, y - trackH / 2), size = Size(w, trackH), cornerRadius = r)
+            drawRoundRect(Color(0x99FFFFFF), topLeft = Offset(x0, y - trackH / 2), size = Size(w * bufferedFraction, trackH), cornerRadius = r)
+            drawRoundRect(color, topLeft = Offset(x0, y - trackH / 2), size = Size(w * shownFraction, trackH), cornerRadius = r)
             // Segment markers (intro/outro) as slightly brighter ticks on the track.
             for (seg in state.segments) {
-                val sx = (seg.startSec / dur).toFloat().coerceIn(0f, 1f) * size.width
-                val ex = (seg.endSec / dur).toFloat().coerceIn(0f, 1f) * size.width
+                val sx = x0 + (seg.startSec / dur).toFloat().coerceIn(0f, 1f) * w
+                val ex = x0 + (seg.endSec / dur).toFloat().coerceIn(0f, 1f) * w
                 drawRoundRect(Color(0x55FFFFFF), topLeft = Offset(sx, y - trackH / 2), size = Size((ex - sx).coerceAtLeast(2f), trackH), cornerRadius = r)
             }
-            drawCircle(color, radius = (if (big) 9.dp else 6.dp).toPx(), center = Offset(size.width * shownFraction, y))
+            drawCircle(color, radius = (if (big) SeekDotBig else SeekDot).toPx(), center = Offset(seekDotX(shownFraction, size.width, x0), y))
         }
     }
 }
+
+/** The seek bar's dot: its radius at rest, and while a finger or the focus is on the bar. */
+private val SeekDot = 6.dp
+internal val SeekDotBig = 9.dp
+
+/** Where on a bar [width] wide a press at [x] seeks to, its track [inset] in at each end. */
+internal fun seekFraction(x: Float, width: Float, inset: Float): Float =
+    ((x - inset) / (width - 2 * inset).coerceAtLeast(1f)).coerceIn(0f, 1f)
+
+/** Where the dot of a bar [width] wide stands at [fraction], its track [inset] in at each end. */
+internal fun seekDotX(fraction: Float, width: Float, inset: Float): Float =
+    inset + fraction.coerceIn(0f, 1f) * (width - 2 * inset).coerceAtLeast(1f)
 
 /**
  * Draws the trickplay tile for [positionSec]: the tile's own picture, cut from its sheet off
