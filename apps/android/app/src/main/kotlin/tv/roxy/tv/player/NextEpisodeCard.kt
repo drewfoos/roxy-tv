@@ -55,6 +55,8 @@ data class NextCard(
     val title: String,          // "S01E03  A Panty Treasure in This Right Hand!"
     val thumbUrl: String?,
     val secondsLeft: Int?,      // counts down to 0; null = no countdown, wait for the user
+    /** What was passed over to get here ("S1 E3 isn't on this phone": offline audit OV-11); null for nothing. */
+    val note: String? = null,
 )
 
 /**
@@ -80,6 +82,7 @@ fun NextEpisodeCard(card: NextCard, onPlayNow: () -> Unit, onDismiss: () -> Unit
                         color = RoxyColors.accent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
                     )
                     Text(card.title, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    card.note?.let { Text(it, color = RoxyColors.muted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
                 Spacer(Modifier.width(8.dp))
                 CardButton("Play", primary = true, focusRequester = playFocus, height = 28.dp, fontSize = 12.sp, onClick = onPlayNow)
@@ -105,6 +108,7 @@ fun NextEpisodeCard(card: NextCard, onPlayNow: () -> Unit, onDismiss: () -> Unit
                         color = RoxyColors.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                     )
                     Text(card.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                    card.note?.let { Text(it, color = RoxyColors.muted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp)) }
                 }
             }
             Row(modifier = Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

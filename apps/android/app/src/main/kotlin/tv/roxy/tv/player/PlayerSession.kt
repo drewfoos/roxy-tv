@@ -1283,6 +1283,8 @@ class PlayerSession(
         flashOsd(null)
         prepareAndPlay(req.url, req.sourceId, req.local, req.startSeconds)
         showAdvisory(req.item.id)
+        // Episodes passed over for not being on the phone are said as it starts (OV-11), whether the card was up or not.
+        tv.roxy.tv.ui.skippedWords(req.skipped)?.let { flashOsd(it, 4000) }
         refreshUi(forceGlue = true)
         host.nowPlaying(req)
     }
@@ -1650,6 +1652,7 @@ class PlayerSession(
             title = listOf(ep.episodeCode, ep.title).filter { it.isNotEmpty() }.joinToString("  "),
             thumbUrl = thumb,
             secondsLeft = if (autoplay) NEXT_COUNTDOWN_S else null,
+            note = tv.roxy.tv.ui.skippedWords(req.skipped),
         )
         if (!autoplay) return
         countdownJob?.cancel()

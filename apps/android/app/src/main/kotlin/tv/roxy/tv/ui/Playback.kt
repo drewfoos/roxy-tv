@@ -26,6 +26,12 @@ data class PlayRequest(
     val local: Boolean,
     /** When Play was pressed (elapsedRealtime): the player's start is timed from it (StartTimeline). */
     val askedAt: Long = android.os.SystemClock.elapsedRealtime(),
+    /**
+     * The episodes between the one playing and this one that were passed over because they are
+     * not on the phone (away from the server, the next downloaded one is taken): said, not
+     * skipped without a word (offline audit OV-11). Empty otherwise.
+     */
+    val skipped: List<Item> = emptyList(),
 ) {
     val title: String get() = item.title.ifEmpty { item.displayLabel }
     val subtitleLine: String
@@ -215,5 +221,32 @@ suspend fun nextEpisodeLookup(context: Context, itemId: String): Result<PlayRequ
     val at = ordered.indexOfFirst { it.id == current.id }
     if (at < 0) return Result.success(null)
     val next = ordered.drop(at + 1).firstOrNull { it.isPlayable && (online != null || app.downloads.localFile(it.id) != null) } ?: return Result.success(null)
-    return playRequest(context, next)
+    // Away, the list is the downloads': the show's own episodes in between are not in it. They
+    // are its regular episodes that come after this one and before the next (the specials
+    // between are left out: they were never offered next on the way).
+    val skipped = if (online != null) emptyList() else skippedOver(current, next, app.downloads.episodesOf(seriesId))
+    return playRequest(context, next).map { it.copy(skipped = skipped) }
+}
+
+/**
+ * The regular episodes between [from] and [to] (same show) that are not among [onPhone]: by
+ * season and number, as far as the two numbers tell (episodes of another season between them
+ * are not known away). Past two, the gap is counted, not named one by one ([skippedWords]).
+ */
+internal fun skippedOver(from: Item, to: Item, onPhone: List<Item>): List<Item> {
+    val fs = from.seasonAired ?: return emptyList()
+    val fe = from.indexAired ?: return emptyList()
+    val ts = to.seasonAired ?: return emptyList()
+    val te = to.indexAired ?: return emptyList()
+    if (fs != ts || fs == 0 || te <= fe + 1) return emptyList() // another season, a special, or nothing between
+    val here = onPhone.filter { it.seasonAired == fs }.mapNotNull { it.indexAired }.toSet()
+    return (fe + 1 until te).filter { it !in here }.map { n -> Item(id = "", type = "episode", seriesId = from.seriesId, seasonAired = fs, indexAired = n) }
+}
+
+/** "S1 E3 isn't on this phone", "S1 E3 and E4 aren't on this phone", "3 episodes before it aren't on this phone"; null for none. */
+fun skippedWords(skipped: List<Item>): String? = when (skipped.size) {
+    0 -> null
+    1 -> "${tv.roxy.tv.data.downloads.shortEpisode(skipped[0])} isn't on this phone"
+    2 -> "${tv.roxy.tv.data.downloads.shortEpisode(skipped[0])} and E${skipped[1].indexAired} aren't on this phone"
+    else -> "${skipped.size} episodes before it aren't on this phone"
 }
