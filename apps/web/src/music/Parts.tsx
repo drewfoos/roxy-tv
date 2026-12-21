@@ -87,9 +87,8 @@ export function useFavorite(kind: FavoriteKind, id: string, loaded: boolean): [b
     marks.set(key, mine)
     markVersion++
     markListeners.forEach((l) => l())
-    const noun = FAVORITE_NOUN[kind] ?? 'song'
-    const failed = mine.on ? `The ${noun} wasn't added to your likes` : `The ${noun} wasn't taken out of your likes`
-    void saveOrSay(failed, () => music.favorite(kind, id, mine.on)).then((ok) => {
+    const change = { what: `The ${FAVORITE_NOUN[kind] ?? 'song'}`, done: mine.on ? 'added to your likes' : 'taken out of your likes' }
+    void saveOrSay(change, () => music.favorite(kind, id, mine.on)).then((ok) => {
       // (Gone meanwhile with the profile it was pressed for: nothing of it is shown.)
       if (marks.get(key) !== mine) return
       if (ok) {

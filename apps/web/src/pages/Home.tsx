@@ -86,7 +86,7 @@ export function Home() {
   const removeFromContinue = async (it: Item) => {
     if (leaving.has(it.id)) return
     setLeaving((r) => new Set(r).add(it.id))
-    const ok = await saveOrSay(`"${it.seriesTitle ?? it.title}" wasn't removed from Continue Watching`, () => api.removeFromContinue(it.id))
+    const ok = await saveOrSay({ what: `"${it.seriesTitle ?? it.title}"`, done: 'removed from Continue Watching' }, () => api.removeFromContinue(it.id))
     setLeaving(without(it.id))
     if (!ok) return
     setRemoved((r) => new Set(r).add(it.id))

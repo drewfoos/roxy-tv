@@ -481,7 +481,7 @@ export function CardMenu({ item, played, onPlayedChange, onOpenChange, onRemoveF
     const want = !(saved ?? false)
     const name = isEpisode(item) ? (item.seriesTitle ?? 'The show') : item.title
     setSaving('watchlist')
-    const ok = await saveOrSay(want ? `"${name}" wasn't added to your Watchlist` : `"${name}" wasn't taken off your Watchlist`, () => api.setFavorite(target, want))
+    const ok = await saveOrSay({ what: `"${name}"`, done: want ? 'added to your Watchlist' : 'taken off your Watchlist' }, () => api.setFavorite(target, want))
     setSaving(null)
     if (ok) setSaved(want)
   }
@@ -489,7 +489,7 @@ export function CardMenu({ item, played, onPlayedChange, onOpenChange, onRemoveF
     if (saving) return
     const want = !watched
     setSaving('watched')
-    const ok = await saveOrSay(want ? `"${item.title}" wasn't marked as watched` : `"${item.title}" wasn't marked as unwatched`, () => api.setPlayed(item.id, want))
+    const ok = await saveOrSay({ what: `"${item.title}"`, done: want ? 'marked as watched' : 'marked as unwatched' }, () => api.setPlayed(item.id, want))
     setSaving(null)
     if (ok) setWatched(want)
   }
@@ -805,7 +805,7 @@ export function SaveButton({ item, onChanged }: { item: Item; onChanged?: (on: b
     if (saving) return
     const want = !on
     setSaving(true)
-    const ok = await saveOrSay(want ? `"${item.title}" wasn't added to your Watchlist` : `"${item.title}" wasn't taken off your Watchlist`, () => api.setFavorite(item.id, want))
+    const ok = await saveOrSay({ what: `"${item.title}"`, done: want ? 'added to your Watchlist' : 'taken off your Watchlist' }, () => api.setFavorite(item.id, want))
     setSaving(false)
     if (!ok) return
     setOn(want)

@@ -29,18 +29,33 @@ export function whyNotSaved(e: unknown): string {
   return 'Try again.'
 }
 
+/** A change, for the words: what it is of (`"Long"`, "The song") and what it does ("added to your Watchlist"). */
+export interface Change {
+  what: string
+  done: string
+}
+
+/** What is said of a change the server did not take: it was not, or, given up on, it may not have been. */
+export function notSavedWords(c: Change, e: unknown): string {
+  // Given up on after its limit, the call may still have reached the server and been
+  // taken there: saying "wasn't" would be untrue as often as not (seen in a real browser:
+  // a hung Watchlist save given up on was taken two seconds later).
+  if ((e as { name?: string } | null)?.name === 'TimedOut') return `${c.what} may not have been ${c.done}: Roxy didn't answer in time. Try again.`
+  return `${c.what} wasn't ${c.done}. ${whyNotSaved(e)}`
+}
+
 /**
  * Runs a change and resolves true once the server has taken it. Not taken (refused, no
- * answer, no answer in time): `failed` ("Couldn't add it to your Watchlist") and the reason
- * are said in a note at the foot of the page, wherever the person has gone meanwhile, and
- * it resolves false: the caller puts back what it showed.
+ * answer, no answer in time): what was not saved, and why, is said in a note at the foot
+ * of the page, wherever the person has gone meanwhile, and it resolves false: the caller
+ * puts back what it showed.
  */
-export async function saveOrSay(failed: string, call: () => Promise<unknown>): Promise<boolean> {
+export async function saveOrSay(change: Change, call: () => Promise<unknown>): Promise<boolean> {
   try {
     await call()
     return true
   } catch (e) {
-    toast.show(`${failed}. ${whyNotSaved(e)}`, NOT_SAVED_MS)
+    toast.show(notSavedWords(change, e), NOT_SAVED_MS)
     return false
   }
 }
