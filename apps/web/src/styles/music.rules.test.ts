@@ -36,11 +36,17 @@ describe('the music stylesheet', () => {
     expect(css).toMatch(/\.mtile--current \.mtile__name,\s*\.mtile--current a\.mtile__name:hover\s*\{\s*color:\s*var\(--accent\)/)
   })
 
-  it('shows the settings button of "now playing" where the bar hides its own, and nowhere else', () => {
+  // "Now playing" takes the bar's place (Drew 2026-12-20): it reaches the foot of the
+  // window over the bar (it stopped at the bar's top, the bar and its second seek line
+  // under it), and its own settings button is there on every screen.
+  it('lays "now playing" over the bar, to the foot of the window, with its settings everywhere', () => {
+    const z = (sel: string) => Number(new RegExp(sel.replace(/\./g, '\\.') + '\\s*\\{[^}]*z-index:\\s*(\\d+)').exec(css)?.[1])
+    expect(css).toMatch(/\.mnow\s*\{\s*position:\s*fixed;\s*inset:\s*0;/)
+    expect(z('.mnow')).toBeGreaterThan(z('.mbar'))
+    expect(css).not.toMatch(/\.mnow__tools[^{]*\{[^}]*display:\s*none/)
+    expect(css).not.toContain('.mnow__settings')
+    // (Where the bottom tabs are, it stops at them.)
     const phone = css.slice(css.lastIndexOf('@media (max-width: 600px)'))
-    expect(phone).toMatch(/\.mnow__settings\s*\{\s*display:\s*grid/)
-    expect(css).toMatch(/\.mnow__settings\s*\{\s*display:\s*none/)
-    // (It hides the bar's own there, with every other button of the bar's right side.)
-    expect(phone).toContain(".mbar__rest .micon:not([aria-label='Queue'])")
+    expect(phone).toMatch(/body:has\(\.bnav\) \.mnow\s*\{\s*bottom:\s*calc\(var\(--bnav-h, 56px\)/)
   })
 })

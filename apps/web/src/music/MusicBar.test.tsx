@@ -357,8 +357,8 @@ describe('the player bar', () => {
     narrow(true)
     await click(document.body.querySelector('.mbar__title'))
     expect(document.body.querySelector('.mnow')).not.toBeNull()
-    // The sheet has the whole transport (the narrow bar has only play and next).
-    expect(Array.from(document.body.querySelectorAll('.mnow__controls button')).map((b) => b.getAttribute('aria-label'))).toEqual(['Shuffle', 'Previous', 'Pause', 'Next', 'Repeat: off'])
+    // It has the whole transport (the narrow bar has only play and next), and its own volume, settings and queue.
+    expect(Array.from(document.body.querySelectorAll('.mnow__controls button')).map((b) => b.getAttribute('aria-label'))).toEqual(['Shuffle', 'Previous', 'Pause', 'Next', 'Repeat: off', 'Mute', 'Playback settings', 'Queue'])
     expect(document.body.querySelector('.mnow__controls .mslider')!.getAttribute('aria-label')).toBe('Seek')
   })
 
@@ -374,7 +374,7 @@ describe('the player bar', () => {
     expect(cover().getAttribute('aria-label')).toBe('Close now playing')
     expect(bar()).toContain('mbar--now') // the arrow points down: a press closes
     // On another tab than the one the cover opens: the cover still closes.
-    await click(document.body.querySelector('.mnow__switch button[aria-label="Queue"]'))
+    await click(document.body.querySelector('.mnow__switch button[aria-label="Lyrics"]'))
     await click(cover())
     expect(document.body.querySelector('.mnow')).toBeNull()
     expect(bar()).not.toContain('mbar--now')
@@ -428,6 +428,84 @@ describe('the player bar', () => {
     }
   })
 
+  // Drew 2026-12-20: the big player takes the bar's place while it is open, with its own
+  // controls and a Queue button; the bar's Queue and the big player's open ONE queue, the
+  // big player's over the big player, and closing it goes back there. The bar stayed under
+  // "now playing" with a second seek line, and "now playing" had a queue tab of its own;
+  // the bar's Queue button closed the big player (`open` was one state).
+  describe('"now playing" in the bar\'s place', () => {
+    it('has the controls of its own, and the bar under it takes nothing', async () => {
+      await act(async () => player.playTracks(list, 0, { shuffle: false }))
+      await renderBar()
+      expect($('.mbar')!.hasAttribute('inert')).toBe(false)
+      await click($('.mbar__cover'))
+      // The bar is under it: inert, not read.
+      expect($('.mbar')!.hasAttribute('inert')).toBe(true)
+      expect($('.mbar')!.getAttribute('aria-hidden')).toBe('true')
+      // One line to seek on that can be reached: the big player's, the song's shape.
+      const seeks = $$('[role="slider"][aria-label="Seek"]').filter((el) => !el.closest('[inert]'))
+      expect(seeks.length).toBe(1)
+      expect(seeks[0].closest('.mnow')).not.toBeNull()
+      expect(seeks[0].className).toContain('mslider--wave')
+      // Its own transport, volume, sound settings and Queue.
+      const own = $$('.mnow__controls button').map((b) => b.getAttribute('aria-label'))
+      expect(own).toEqual(['Shuffle', 'Previous', 'Pause', 'Next', 'Repeat: off', 'Mute', 'Playback settings', 'Queue'])
+      expect($('.mnow__controls [role="slider"][aria-label="Volume"]')).not.toBeNull()
+      await click($('.mnow__controls button[aria-label="Shuffle"]'))
+      expect(player.get().shuffle).toBe(true)
+      await click($('.mnow__controls button[aria-label="Playback settings"]'))
+      expect($('[role="dialog"][aria-label="Playback settings"]')).not.toBeNull()
+      await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+      expect($('[role="dialog"][aria-label="Playback settings"]')).toBeNull()
+      // Closed: the bar is back, to be used.
+      await click(button('Close'))
+      expect($('.mnow')).toBeNull()
+      expect($('.mbar')!.hasAttribute('inert')).toBe(false)
+    })
+
+    it('opens the one queue over the big player from its Queue button, and closing it goes back to the player', async () => {
+      await act(async () => player.playTracks(list, 0, { shuffle: false }))
+      await renderBar()
+      // The bar's Queue: the queue as a drawer beside the page.
+      await click($('.mbar button[aria-label="Queue"]'))
+      expect($('.mqueue')).not.toBeNull()
+      await click(button('Close the queue'))
+      expect($('.mqueue')).toBeNull()
+      // The big player's Queue: the same queue, over the big player, which stays open.
+      await click($('.mbar__cover'))
+      const queue = () => $('.mnow__tools button[aria-label="Queue"]') as HTMLButtonElement
+      expect(queue().getAttribute('aria-expanded')).toBe('false')
+      await click(queue())
+      expect($('.mnow')).not.toBeNull()
+      expect($('.mnow__sheet')).not.toBeNull()
+      expect($('.mqueue')).toBeNull() // no second queue: the drawer is the bar's
+      expect(queue().getAttribute('aria-expanded')).toBe('true')
+      expect($$('.mnow__sheet .qrow .qrow__title').map((t) => t.textContent)).toEqual(['Song a', 'Song b', 'Hi-Res Song'])
+      // What lies under it takes nothing while it is open; the keyboard is in it.
+      expect($('.mnow__body')!.hasAttribute('inert')).toBe(true)
+      expect(document.activeElement).toBe($('.mnow__sheet button[aria-label="Close the queue"]'))
+      // It is the queue: a press plays the song.
+      await click($$('.mnow__sheet .qrow')[1])
+      expect(currentTrack()!.id).toBe('b')
+      // Closed: back to the big player, the keyboard on its Queue button.
+      await click($('.mnow__sheet button[aria-label="Close the queue"]'))
+      expect($('.mnow__sheet')).toBeNull()
+      expect($('.mnow')).not.toBeNull()
+      expect($('.mnow__body')!.hasAttribute('inert')).toBe(false)
+      expect(document.activeElement).toBe(queue())
+      // Escape over it closes the queue only, then the player.
+      await click(queue())
+      await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) })
+      expect($('.mnow__sheet')).toBeNull()
+      expect($('.mnow')).not.toBeNull()
+      await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) })
+      expect($('.mnow')).toBeNull()
+      // Opened again, "now playing" starts with its queue closed.
+      await click($('.mbar__cover'))
+      expect($('.mnow__sheet')).toBeNull()
+    })
+  })
+
   it('opens the visualizer from the bar: it fills the panel, its style behind a button in its corner', async () => {
     await act(async () => player.playTracks(list, 0, { shuffle: false }))
     await renderBar()
@@ -436,7 +514,7 @@ describe('the player bar', () => {
     await click(q('.mbar button[aria-label="Visualizer"]'))
     expect(q('.mnow .mviz canvas')).not.toBeNull()
     // What is beside the song is chosen from icons in the panel's corner, each with its name.
-    expect(all('.mnow__switch button').map((b) => [b.getAttribute('aria-label'), b.getAttribute('aria-selected')])).toEqual([['Lyrics', 'false'], ['Visualizer', 'true'], ['Queue', 'false']])
+    expect(all('.mnow__switch button').map((b) => [b.getAttribute('aria-label'), b.getAttribute('aria-selected')])).toEqual([['Lyrics', 'false'], ['Visualizer', 'true']])
     expect(all('.mnow__switch button').every((b) => b.querySelector('svg') && !b.textContent)).toBe(true)
     // No row of styles over the picture: they are in a menu.
     expect(q('.menu')).toBeNull()
@@ -456,7 +534,7 @@ describe('the player bar', () => {
     expect(q('.mnow')!.className).toContain('mnow--wide')
     expect(q('.mviz__caption')!.textContent).toBe('Song a · Artist a')
     // Only the visualizer does: on another tab the song is back beside it.
-    await click(q('.mnow__switch button[aria-label="Queue"]'))
+    await click(q('.mnow__switch button[aria-label="Lyrics"]'))
     expect(q('.mnow')!.className).not.toContain('mnow--wide')
     await click(q('.mnow__switch button[aria-label="Visualizer"]'))
     await click(q('.mviz__tools button[aria-label="Back beside the song"]'))
@@ -484,7 +562,8 @@ describe('the player bar', () => {
   it('says the song to a screen reader when it changes', async () => {
     await act(async () => player.playTracks(list, 0, { shuffle: false }))
     await renderBar()
-    const said = () => document.body.querySelector('.mbar [role="status"][aria-live="polite"]')!.textContent
+    // (Beside the bar, not in it: the bar is under "now playing" while that is open.)
+    const said = () => document.body.querySelector('.msr[role="status"][aria-live="polite"]')!.textContent
     expect(said()).toBe(nowPlayingLine(list[0]))
     expect(said()).toContain(list[0].title)
     await act(async () => player.next())
@@ -568,8 +647,9 @@ describe('the player bar', () => {
     expect($$('.mlyrics__line[aria-current="true"]').map((l) => l.textContent)).toEqual(['Second line'])
     await click($$('.mlyrics__line')[2])
     expect(FakeAudio.made[0].currentTime).toBe(60)
-    // The other tab is the queue.
-    await click(document.body.querySelector('.mnow__switch button[aria-label="Queue"]'))
+    // The queue is no tab of its own beside the song: it is the big player's Queue button's.
+    expect($('.mnow__switch button[aria-label="Queue"]')).toBeNull()
+    await click($('.mnow__tools button[aria-label="Queue"]'))
     expect($$('.mnow .qrow').length).toBe(3)
     await click(button('Close'))
     expect($('.mnow')).toBeNull()
@@ -686,10 +766,12 @@ describe('the player bar', () => {
     expect(locked()).toBe(false)
     await click($('.mbar__cover'))
     expect(locked()).toBe(true)
-    // Whatever is beside the song in it (the queue here): it is still "now playing".
-    await click($$('.mnow__switch button').find((b) => b.getAttribute('aria-label') === 'Queue')!)
+    // Its queue risen over it: it is still "now playing".
+    await click($('.mnow__tools button[aria-label="Queue"]'))
     expect(locked()).toBe(true)
-    await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) })
+    await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) }) // the queue
+    expect(locked()).toBe(true)
+    await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) }) // the player
     expect(locked()).toBe(false)
     await click($('.mbar__cover'))
     expect(locked()).toBe(true)
@@ -779,7 +861,7 @@ describe('the player bar', () => {
     vi.stubGlobal('innerWidth', 3840)
     vi.stubGlobal('innerHeight', 2160)
     await click($('.mbar__cover'))
-    await click($$('.mnow__switch button').find((b) => b.getAttribute('aria-label') === 'Queue')!)
+    await click($('.mnow__tools button[aria-label="Queue"]'))
     // Asked for at least the size it is drawn on a 4K screen (40 px rows at 2.1: 84). Both
     // are the server's copies (imageWidths.ts), and both at least as wide as drawn.
     expect(drawer).toBeGreaterThanOrEqual(40)
@@ -960,20 +1042,19 @@ describe('the player bar', () => {
       await click($('.mbar__cover'))
       // Its place is held at its size from the start, by a row of low bars...
       expect($('.mnow__song')!.className).toContain('mnow__song--wave')
-      expect($('.mnow__wave .mslider--wave')).not.toBeNull()
-      expect($('.mnow__controls .mslider--wave')).not.toBeNull() // a narrow screen's, with its controls
+      expect($('.mnow__controls .mslider--wave')).not.toBeNull()
       await settle()
       // ...and then it is the song: asked of the server once, for the one that plays.
       expect(asked()).toEqual(['/v1/music/tracks/a/waveform'])
-      expect(paths()).toEqual([wavePath(waveBars([0, 255, 128, 64])), wavePath(waveBars([0, 255, 128, 64]))])
+      expect(paths()).toEqual([wavePath(waveBars([0, 255, 128, 64]))]) // one line to seek on
       expect(paths()[0]).not.toBe(wavePath(waveBars(null)))
       // What has played is the bright part: none of it yet.
-      expect(($('.mnow__wave .mwave__done') as HTMLElement).style.clipPath).toBe('inset(0 100.00% 0 0)')
+      expect(($('.mnow__controls .mwave__done') as HTMLElement).style.clipPath).toBe('inset(0 100.00% 0 0)')
       // It is still the thing to seek on.
-      expect($('.mnow__wave .mslider')!.getAttribute('role')).toBe('slider')
-      expect($('.mnow__wave .mslider')!.getAttribute('aria-label')).toBe('Seek')
-      // The bar's line stays the plain one.
-      expect($('.mbar > * .mslider--wave, .mbar__seek:not(.mnow *) .mslider--wave')).toBeNull()
+      expect($('.mnow__controls .mslider')!.getAttribute('role')).toBe('slider')
+      expect($('.mnow__controls .mslider')!.getAttribute('aria-label')).toBe('Seek')
+      // The bar's line stays the plain one (under "now playing", out of reach).
+      expect($('.mbar .mslider--wave')).toBeNull()
       // The next song has its own.
       waveLevels = [255, 255, 0, 0]
       await act(async () => player.next())
@@ -990,7 +1071,7 @@ describe('the player bar', () => {
       waveLevels = null
       await act(async () => player.next())
       await settle()
-      expect(paths()).toEqual([wavePath(waveBars(null)), wavePath(waveBars(null))])
+      expect(paths()).toEqual([wavePath(waveBars(null))])
       expect(toast.text() ?? '').not.toContain('shape') // none said at all, or nothing about it
     } finally {
       waveLevels = [0, 255, 128, 64]
@@ -1002,7 +1083,6 @@ describe('the player bar', () => {
     await renderBar()
     await click($('.mbar__cover'))
     await settle()
-    expect($('.mnow__wave')).toBeNull()
     expect($('.mnow__song')!.className).not.toContain('--wave')
     expect($$('.mslider--wave').length).toBe(0)
     expect($('.mnow__controls .mslider__line')).not.toBeNull()
@@ -1010,7 +1090,7 @@ describe('the player bar', () => {
     // Switched on from the settings: it is there.
     await act(async () => musicPrefs.set({ waveform: true }))
     await settle()
-    expect($('.mnow__wave .mslider--wave')).not.toBeNull()
+    expect($('.mnow__controls .mslider--wave')).not.toBeNull()
     expect(calls.filter((c) => c.url.endsWith('/waveform')).length).toBe(1)
     musicPrefs.reset()
     expect(musicPrefs.get().waveform).toBe(true) // kept for the next visit

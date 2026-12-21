@@ -1,13 +1,22 @@
 // The player bar along the bottom of every page while there is a queue, with what opens
 // from it: the queue (a drawer at the right), "now playing" (the cover large, with the
-// lyrics, the visualizer or the queue beside it) and how the sound is played. Three
-// parts, as music players lay them out: the song at the left, the controls over the seek
-// line in the middle, the rest at the right.
+// lyrics or the visualizer beside it) and how the sound is played. Three parts, as music
+// players lay them out: the song at the left, the controls over the seek line in the
+// middle, the rest at the right.
+//
+// "Now playing" takes the bar's place while it is open, as the phone's open player does
+// (Drew 2026-12-20): it has the controls of its own (the song's shape to seek on, the
+// transport, the volume, the sound settings) and a Queue button of its own. There is one
+// queue: the bar's button opens it as a drawer beside the page, the big player's opens
+// it over the big player, as the phone's queue rises over its player, and closing it
+// there goes back to the big player. (The bar stayed under "now playing" with a seek line
+// of its own beside the shape, and "now playing" had a queue of its own in a tab: two of
+// each, one of them useless; the bar's Queue button closed the big player.)
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { clock, codecName, isHiRes, longDuration, music, qualityLabel, type MusicTrack } from '../api/music'
 import { useAsync } from '../hooks/useAsync'
-import { IconClose, IconDrag, IconExpand, IconLyrics, IconPause, IconPlay, IconPlaylistAdd, IconQueue, IconRepeat, IconRepeatOne, IconShuffle, IconSkipNext, IconSkipPrevious, IconSpectrum, IconTune, IconVolume, IconVolumeOff } from '../components/Icons'
+import { IconChevronRight, IconClose, IconDrag, IconExpand, IconLyrics, IconPause, IconPlay, IconPlaylistAdd, IconQueue, IconRepeat, IconRepeatOne, IconShuffle, IconSkipNext, IconSkipPrevious, IconSpectrum, IconTune, IconVolume, IconVolumeOff } from '../components/Icons'
 import { FloatingMenu, MoreButton, NameDialog, SongsMenu, useKeyboardInside, type MenuAt } from './Menus'
 import { ArtistLinks, Cover, Empty, Equalizer, HeartButton } from './Parts'
 import { playlistsChanged } from './changes'
@@ -36,7 +45,7 @@ const LEVELLINGS: { id: Levelling; label: string; hint: string }[] = [
 ]
 
 type Open = 'none' | 'queue' | 'now'
-type NowTab = 'lyrics' | 'visualizer' | 'queue'
+type NowTab = 'lyrics' | 'visualizer'
 
 /** How long "now playing" and the queue take to leave (the length of their closing animation). */
 export const LEAVE_MS = 240
@@ -80,6 +89,18 @@ export function MusicBar() {
   const track = currentTrack(state)
   const { open, leaving, setOpen } = usePanels()
   const [tab, setTab] = useState<NowTab>('lyrics')
+  // The queue over the big player (its own Queue button), and on its way out. Closed with
+  // "now playing": it is the big player's.
+  const [sheet, setSheet] = useState<'none' | 'open' | 'leaving'>('none')
+  const closeSheet = () => setSheet((v) => (v === 'open' ? (animates() ? 'leaving' : 'none') : v))
+  useEffect(() => {
+    if (sheet !== 'leaving') return
+    const t = setTimeout(() => setSheet((v) => (v === 'leaving' ? 'none' : v)), LEAVE_MS)
+    return () => clearTimeout(t)
+  }, [sheet])
+  useEffect(() => {
+    if (open !== 'now') setSheet('none')
+  }, [open])
   const [settings, setSettings] = useState<MenuAt | null>(null)
   const loc = useLocation()
   const navigate = useNavigate()
@@ -181,7 +202,9 @@ export function MusicBar() {
   }, [loc.key]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && open !== 'none') setOpen('none')
+      // Escape over the big player's queue closes the queue: back to the big player.
+      if (e.key === 'Escape' && open === 'now' && sheet === 'open') closeSheet()
+      else if (e.key === 'Escape' && open !== 'none') setOpen('none')
       // Space plays and pauses on the music pages (and with the player open), unless
       // something that takes typing or pressing has the keyboard.
       if (e.key !== ' ' || e.repeat || !(open !== 'none' || loc.pathname.startsWith('/music'))) return
@@ -192,7 +215,7 @@ export function MusicBar() {
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [open, loc.pathname])
+  }, [open, loc.pathname, sheet]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!track) return null
   const showNow = (t: NowTab) => {
     setTab(t)
@@ -202,15 +225,28 @@ export function MusicBar() {
   const repeatLabel = repeatSays(state.repeat)
   return (
     <>
+      {/* Said to a screen reader when the song changes (beside the bar: it is under "now playing" while that is open). */}
+      <div className="msr" role="status" aria-live="polite">
+        {nowPlayingLine(track)}
+      </div>
       {(open === 'now' || leaving === 'now') && (
-        <NowPlaying track={track} state={state} tab={tab} onTab={setTab} onClose={() => setOpen('none')} closing={open !== 'now'} onSettings={(box) => setSettings((s) => (s ? null : { x: 0, y: 0, box }))} settingsOpen={!!settings} />
+        <NowPlaying
+          track={track}
+          state={state}
+          tab={tab}
+          onTab={setTab}
+          onClose={() => setOpen('none')}
+          closing={open !== 'now'}
+          onSettings={(box) => setSettings((s) => (s ? null : { x: 0, y: 0, box }))}
+          settingsOpen={!!settings}
+          queue={open === 'now' ? sheet : 'none'}
+          onQueue={() => setSheet((v) => (v === 'open' ? (animates() ? 'leaving' : 'none') : 'open'))}
+          onQueueClose={closeSheet}
+        />
       )}
       {(open === 'queue' || leaving === 'queue') && <QueueDrawer onClose={() => setOpen('none')} closing={open !== 'queue'} />}
-      <div className={'mbar' + (open === 'now' ? ' mbar--now' : '')} role="region" aria-label="Music player">
-        {/* Said to a screen reader when the song changes; the names below are read only when gone to. */}
-        <div className="msr" role="status" aria-live="polite">
-          {nowPlayingLine(track)}
-        </div>
+      {/* Under "now playing" while it is open, which has the controls of its own: nothing of it takes the keyboard or is read then. */}
+      <div className={'mbar' + (open === 'now' ? ' mbar--now' : '')} role="region" aria-label="Music player" inert={open === 'now' || undefined} aria-hidden={open === 'now' || undefined}>
         <div className="mbar__song">
           {/* The cover opens "now playing" and, whatever tab that is on, closes it: its arrow points the way it will go. */}
           <button type="button" className="mbar__cover" onClick={() => (open === 'now' ? setOpen('none') : showNow(first))} aria-label={open === 'now' ? 'Close now playing' : 'Now playing'} title={open === 'now' ? 'Close' : 'Now playing'} aria-expanded={open === 'now'}>
@@ -759,7 +795,32 @@ function QueueDrawer({ onClose, closing = false }: { onClose: () => void; closin
 
 // ---- now playing ----
 
-function NowPlaying({ track, state, tab, onTab, onClose, closing = false, onSettings, settingsOpen = false }: { track: MusicTrack; state: PlayerState; tab: NowTab; onTab: (t: NowTab) => void; onClose: () => void; closing?: boolean; onSettings?: (box: DOMRect) => void; settingsOpen?: boolean }) {
+function NowPlaying({
+  track,
+  state,
+  tab,
+  onTab,
+  onClose,
+  closing = false,
+  onSettings,
+  settingsOpen = false,
+  queue = 'none',
+  onQueue,
+  onQueueClose,
+}: {
+  track: MusicTrack
+  state: PlayerState
+  tab: NowTab
+  onTab: (t: NowTab) => void
+  onClose: () => void
+  closing?: boolean
+  onSettings?: (box: DOMRect) => void
+  settingsOpen?: boolean
+  /** The queue over the big player: open, on its way out, or not there. */
+  queue?: 'none' | 'open' | 'leaving'
+  onQueue?: () => void
+  onQueueClose?: () => void
+}) {
   const art = music.artUrl(track.art, 640)
   const [menu, setMenu] = useState<MenuAt | null>(null)
   const repeatLabel = repeatSays(state.repeat)
@@ -771,27 +832,30 @@ function NowPlaying({ track, state, tab, onTab, onClose, closing = false, onSett
   const tabs: [NowTab, string, typeof IconLyrics][] = [
     ['lyrics', 'Lyrics', IconLyrics],
     ['visualizer', 'Visualizer', IconSpectrum],
-    ['queue', 'Queue', IconQueue],
   ]
   const filled = wide && tab === 'visualizer'
   // It lies over the whole page: the keyboard is in it while it is open.
   const panel = useRef<HTMLDivElement>(null)
   useKeyboardInside(panel, { open: !closing, hold: true })
+  // The queue over it takes the keyboard while it is open (what lies under it is inert),
+  // and gives it back to the Queue button when it closes.
+  const sheetOpen = queue === 'open'
+  const queueButton = useRef<HTMLButtonElement>(null)
+  const sheetClose = useRef<HTMLButtonElement>(null)
+  const sheetWas = useRef(false)
+  useEffect(() => {
+    if (sheetOpen) sheetClose.current?.focus({ preventScroll: true })
+    else if (sheetWas.current) queueButton.current?.focus({ preventScroll: true })
+    sheetWas.current = sheetOpen
+  }, [sheetOpen])
   return (
     <div ref={panel} className={'mnow' + (closing ? ' mnow--closing' : '') + (filled ? ' mnow--wide' : '')} role="dialog" aria-label="Now playing" aria-hidden={closing || undefined}>
       {art && <div className="mnow__back" key={art} style={{ backgroundImage: `url("${art}")` }} />}
       <div className="mnow__shade" />
-      <button type="button" className="micon mnow__close" onClick={onClose} aria-label="Close">
+      <button type="button" className="micon mnow__close" onClick={onClose} aria-label="Close" inert={sheetOpen || undefined}>
         <IconClose size={26} />
       </button>
-      {/* A narrow screen's bar has no room for the settings button (music.css): here it
-          is, or the quality, the levelling and the equalizer could not be reached there. */}
-      {onSettings && (
-        <button type="button" className="micon mnow__settings" onClick={(e) => onSettings(e.currentTarget.getBoundingClientRect())} aria-label="Playback settings" title="Playback settings" aria-expanded={settingsOpen}>
-          <IconTune size={22} />
-        </button>
-      )}
-      <div className="mnow__body">
+      <div className="mnow__body" inert={sheetOpen || undefined}>
         <div className={'mnow__song' + (shaped ? ' mnow__song--wave' : '')}>
           <Cover art={track.art} size={nowCoverSize()} className="mnow__cover" key={track.art ?? track.id} />
           <div className="mnow__title">{track.title}</div>
@@ -809,16 +873,33 @@ function NowPlaying({ track, state, tab, onTab, onClose, closing = false, onSett
             <HeartButton kind="track" id={track.id} loaded={track.favorite} />
             <MoreButton label={'More for ' + track.title} open={!!menu} onClick={(e) => setMenu(menu ? null : { x: 0, y: 0, box: e.currentTarget.getBoundingClientRect() })} />
           </div>
-          {/* The song to seek on, drawn as its own shape (a setting; a narrow screen has it with its controls below). */}
-          {shaped && (
-            <div className="mnow__wave">
-              <SeekLine wave={wave} />
-            </div>
-          )}
-          {/* A narrow screen's bar has only play and next: the rest is here. */}
+          {/* The bar's place is this one's while it is open: the controls are its own. The
+              song's shape is the one line to seek on (the plain line where the shape is
+              turned off); the bar's line was a second one under it. */}
           <div className="mnow__controls">
             <SeekLine wave={wave} />
             <Transport state={state} repeatLabel={repeatLabel} large />
+            <div className="mnow__tools">
+              <Volume />
+              {onSettings && (
+                <button type="button" className="micon" onClick={(e) => onSettings(e.currentTarget.getBoundingClientRect())} aria-label="Playback settings" title="Playback settings" aria-expanded={settingsOpen}>
+                  <IconTune size={22} />
+                </button>
+              )}
+              {onQueue && (
+                <button ref={queueButton} type="button" className={'micon' + (sheetOpen ? ' micon--on' : '')} onClick={onQueue} aria-label="Queue" title="Queue" aria-expanded={sheetOpen}>
+                  <IconQueue size={22} />
+                </button>
+              )}
+            </div>
+            {state.error && (
+              <div className="mbar__error mnow__error" role="alert">
+                {state.error}
+                <button type="button" onClick={() => player.dismissError()} aria-label="Dismiss">
+                  <IconClose size={16} />
+                </button>
+              </div>
+            )}
           </div>
         </div>
         <div className="mnow__side">
@@ -826,11 +907,6 @@ function NowPlaying({ track, state, tab, onTab, onClose, closing = false, onSett
           <div className="mnow__panel" key={tab} role="tabpanel" id="mnow-tabpanel" aria-labelledby={'mnow-tab-' + tab}>
             {tab === 'lyrics' && <LyricsView track={track} />}
             {tab === 'visualizer' && <VisualizerPanel wide={wide} onWide={setWide} caption={filled ? `${track.title} · ${track.artist}` : undefined} />}
-            {tab === 'queue' && (
-              <div className="mnow__queue">
-                <QueueList scale={nowScale()} />
-              </div>
-            )}
           </div>
           <div className="mnow__switch" role="tablist" aria-label="Beside the song" onKeyDown={(e) => tabStripKeys(e, (i) => onTab(tabs[i][0]))}>
             {tabs.map(([id, label, Icon]) => (
@@ -841,6 +917,17 @@ function NowPlaying({ track, state, tab, onTab, onClose, closing = false, onSett
           </div>
         </div>
       </div>
+      {/* The queue, risen over the big player (the same queue as the bar's drawer). */}
+      {queue !== 'none' && (
+        <section className={'mnow__sheet' + (queue === 'leaving' ? ' mnow__sheet--closing' : '')} aria-label="Queue" aria-hidden={queue === 'leaving' || undefined}>
+          <button ref={sheetClose} type="button" className="micon mnow__sheetclose" onClick={onQueueClose} aria-label="Close the queue" title="Back to the player">
+            <IconChevronRight size={28} />
+          </button>
+          <div className="mnow__queue">
+            <QueueList scale={nowScale()} />
+          </div>
+        </section>
+      )}
       {menu && <SongsMenu at={menu} onClose={() => setMenu(null)} tracks={async () => [track]} single={track} />}
     </div>
   )

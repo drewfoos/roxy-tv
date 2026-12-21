@@ -163,8 +163,8 @@ describe('the lyrics', () => {
     await settle()
     expect($('.mlyrics__line.on')?.textContent).toBe('Second line')
     scrolls = []
-    // To the queue view and back: the lyrics view is made anew, its lyrics kept.
-    await click($$('.mnow__switch button').find((b) => b.getAttribute('aria-label') === 'Queue')!)
+    // To the visualizer and back: the lyrics view is made anew, its lyrics kept.
+    await click($$('.mnow__switch button').find((b) => b.getAttribute('aria-label') === 'Visualizer')!)
     await settle()
     await click($$('.mnow__switch button').find((b) => b.getAttribute('aria-label') === 'Lyrics')!)
     await settle()
@@ -261,10 +261,11 @@ describe('a strip of tabs, with the keyboard', () => {
     await settle()
     const tabs = () => $$('.mnow__switch [role="tab"]')
     const chosen = () => tabs().find((t) => t.getAttribute('aria-selected') === 'true')!.getAttribute('aria-label')
-    expect(tabs().map((t) => t.getAttribute('aria-label'))).toEqual(['Lyrics', 'Visualizer', 'Queue'])
+    // (The queue is no tab: it is the big player's Queue button's, over the player.)
+    expect(tabs().map((t) => t.getAttribute('aria-label'))).toEqual(['Lyrics', 'Visualizer'])
     expect(chosen()).toBe('Lyrics')
     // Only the chosen tab is a stop for the Tab key.
-    expect(tabs().map((t) => t.tabIndex)).toEqual([0, -1, -1])
+    expect(tabs().map((t) => t.tabIndex)).toEqual([0, -1])
     // What it shows says which tab it belongs to.
     const panel = $('.mnow__panel')!
     expect(panel.getAttribute('role')).toBe('tabpanel')
@@ -274,13 +275,14 @@ describe('a strip of tabs, with the keyboard', () => {
     await key('ArrowRight')
     expect(chosen()).toBe('Visualizer')
     expect(document.activeElement).toBe(tabs()[1])
-    expect(tabs().map((t) => t.tabIndex)).toEqual([-1, 0, -1])
+    expect(tabs().map((t) => t.tabIndex)).toEqual([-1, 0])
+    await key('Home')
     await key('End')
-    expect(chosen()).toBe('Queue')
+    expect(chosen()).toBe('Visualizer')
     await key('ArrowRight') // round to the first
     expect(chosen()).toBe('Lyrics')
     await key('ArrowLeft') // and back round to the last
-    expect(chosen()).toBe('Queue')
+    expect(chosen()).toBe('Visualizer')
     await key('Home')
     expect(chosen()).toBe('Lyrics')
     expect(document.activeElement).toBe(tabs()[0])
@@ -335,7 +337,8 @@ describe('"now playing" on a narrow screen', () => {
     await renderBar()
     await click($('.mbar__cover'))
     await settle()
-    const settings = $('.mnow .mnow__settings')
+    // (Among its own controls, on every screen: it is in the bar's place.)
+    const settings = $('.mnow .mnow__tools button[aria-label="Playback settings"]')
     expect(settings?.getAttribute('aria-label')).toBe('Playback settings')
     await click(settings)
     await settle()

@@ -531,7 +531,8 @@ button.qrow__art { padding: 0; border: 0; background: none; font: inherit; color
 
 /* ---------- now playing ---------- */
 /* (clip: what reaches past it, the backdrop, is cut off and cannot be scrolled to; with "hidden" a script can still scroll it.) */
-.mnow { position: fixed; inset: 0 0 var(--mbar-h) 0; z-index: 790; overflow: hidden; overflow: clip; background: #0b0b0f; isolation: isolate; animation: mnow-in 320ms var(--ease-out); }
+/* It takes the bar's place (it lies over it, the bar inert under it), with controls of its own. */
+.mnow { position: fixed; inset: 0; z-index: 810; overflow: hidden; overflow: clip; background: #0b0b0f; isolation: isolate; animation: mnow-in 320ms var(--ease-out); }
 @keyframes mnow-in { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
 .mnow--closing { animation: mnow-out 240ms cubic-bezier(0.5, 0, 0.9, 0.4) forwards; pointer-events: none; }
 @keyframes mnow-out { to { opacity: 0; transform: translateY(28px); } }
@@ -548,25 +549,28 @@ button.qrow__art { padding: 0; border: 0; background: none; font: inherit; color
 @media (min-width: 2160px) and (min-height: 1200px) { .mnow { --now: 1.5; } }
 @media (min-width: 3200px) and (min-height: 1800px) { .mnow { --now: 2.1; } }
 /* The button that closes it is at the corner of what is shown (the middle of an ultrawide window), not a screen away in the window's own corner. */
-.mnow__settings { display: none; position: absolute; top: 16px; right: 68px; z-index: 2; width: 44px; height: 44px; }
 .mnow__close { position: absolute; top: calc(16px * var(--now)); right: calc(16px * var(--now) + max(0px, (100% - 1900px * var(--now)) / 2)); z-index: 2; width: calc(44px * var(--now)); height: calc(44px * var(--now)); }
 .mnow__close svg { width: calc(26px * var(--now)); height: calc(26px * var(--now)); }
 .mnow__body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 48px; height: 100%; max-width: calc(1900px * var(--now)); margin: 0 auto; padding: var(--mnow-top) 64px 32px; }
 .mnow__song { display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 0; min-height: 0; text-align: center; }
-.mnow__cover { width: min(100%, calc(560px * var(--now)), calc(100vh - var(--mbar-h) - 300px * var(--now))); min-width: 160px; border-radius: 10px; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6); animation: mcover-in 420ms var(--ease-out); }
+.mnow__cover { width: min(100%, calc(560px * var(--now)), calc(100vh - 420px * var(--now))); min-width: 160px; border-radius: 10px; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6); animation: mcover-in 420ms var(--ease-out); }
 @keyframes mcover-in { from { opacity: 0; transform: scale(0.94); } to { opacity: 1; transform: none; } }
 .mnow__title { margin-top: calc(28px * var(--now)); max-width: 100%; font-size: calc(clamp(22px, 2.4vw, 38px) * var(--now)); font-weight: 800; line-height: 1.15; overflow-wrap: anywhere; }
 .mnow__artist { margin-top: calc(8px * var(--now)); font-size: calc(clamp(16px, 1.2vw, 22px) * var(--now)); color: rgba(255, 255, 255, 0.85); }
 .mnow__album { margin-top: calc(4px * var(--now)); font-size: calc(15px * var(--now)); color: var(--facts); }
 .mnow__artist a:hover, .mnow__album a:hover { text-decoration: underline; }
 .mnow__facts { display: flex; align-items: center; gap: 4px; margin-top: 16px; zoom: var(--now); }
-.mnow__controls { display: none; }
-/* The song to seek on, drawn as its own shape: under the song in "now playing", the
-   cover a little smaller to make its room. */
-.mnow__wave { width: min(100%, calc(560px * var(--now))); margin-top: calc(18px * var(--now)); }
-.mnow__wave .mbar__seek { grid-template-columns: calc(52px * var(--now)) minmax(0, 1fr) calc(52px * var(--now)); gap: calc(10px * var(--now)); }
-.mnow__wave .mbar__time { font-size: calc(12px * var(--now)); }
-.mnow__song--wave .mnow__cover { width: min(100%, calc(560px * var(--now)), calc(100vh - var(--mbar-h) - 384px * var(--now))); }
+/* Its own controls, under the song: the line to seek on (the song's own shape, the cover
+   a little smaller to make its room), the transport, then the volume, the sound settings
+   and the queue. */
+.mnow__controls { display: flex; flex-direction: column; align-items: center; gap: calc(4px * var(--now)); width: min(100%, calc(560px * var(--now))); margin-top: calc(14px * var(--now)); }
+.mnow__controls .mbar__seek { grid-template-columns: calc(52px * var(--now)) minmax(0, 1fr) calc(52px * var(--now)); gap: calc(10px * var(--now)); }
+.mnow__controls .mbar__time { font-size: calc(12px * var(--now)); }
+.mnow__controls .mbar__buttons--large { zoom: var(--now); height: 64px; }
+.mnow__tools { zoom: var(--now); display: flex; align-items: center; justify-content: flex-end; gap: 4px; width: 100%; }
+.mnow__tools .mbar__volume { margin-right: auto; }
+.mnow__error { position: static; transform: none; max-width: 100%; margin-top: 8px; }
+.mnow__song--wave .mnow__cover { width: min(100%, calc(560px * var(--now)), calc(100vh - 460px * var(--now))); }
 .mslider--wave { height: calc(56px * var(--now, 1)); }
 .mwave { position: relative; width: 100%; height: 100%; }
 .mwave svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; fill: rgba(255, 255, 255, 0.26); transition: fill 140ms; }
@@ -583,8 +587,16 @@ button.qrow__art { padding: 0; border: 0; background: none; font: inherit; color
 .mnow__switch button:active { transform: scale(0.9); }
 .mnow__switch button.on, .mnow__switch button.on:hover { color: var(--on-brand); background: var(--accent); }
 .mnow__switch button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.mnow__queue { display: flex; flex-direction: column; flex: 1; min-height: 0; width: min(100%, calc(640px * var(--now))); margin: 0 auto; padding-bottom: calc(60px * var(--now)); }
-.mnow__queue .mqueue__head { padding-right: 20px; }
+/* The queue risen over the big player (its own Queue button), as the phone's queue sheet
+   rises over its player; it leaves the way it came. */
+.mnow__sheet { position: absolute; left: 50%; bottom: 0; top: calc(56px * var(--now)); z-index: 4; display: flex; flex-direction: column; width: min(100%, calc(760px * var(--now))); transform: translateX(-50%); padding-top: calc(10px * var(--now)); border-radius: 18px 18px 0 0; background: #15151b; border: 1px solid rgba(255, 255, 255, 0.1); border-bottom: 0; box-shadow: 0 -18px 48px rgba(0, 0, 0, 0.55); animation: msheet-in 300ms var(--ease-out); }
+@keyframes msheet-in { from { transform: translate(-50%, 100%); } to { transform: translateX(-50%); } }
+.mnow__sheet--closing { animation: msheet-out 240ms cubic-bezier(0.5, 0, 0.9, 0.4) forwards; pointer-events: none; }
+@keyframes msheet-out { to { transform: translate(-50%, 100%); } }
+.mnow__sheetclose { position: absolute; top: calc(12px * var(--now)); right: calc(12px * var(--now)); z-index: 1; width: calc(44px * var(--now)); height: calc(44px * var(--now)); }
+.mnow__sheetclose svg { width: calc(28px * var(--now)); height: calc(28px * var(--now)); transform: rotate(90deg); }
+.mnow__queue { display: flex; flex-direction: column; flex: 1; min-height: 0; width: 100%; margin: 0 auto; }
+.mnow__queue .mqueue__head { padding-right: calc(64px * var(--now)); }
 /* The queue there grows with the rest of "now playing": it stayed 14 px on a screen where
    the title beside it was 80 px, in rows as wide as the panel (a song's length 1800 px
    from its name). */
@@ -716,12 +728,11 @@ html.music-now body { padding-right: var(--music-sbw, 0px); }
   .mnow__album { display: none; }
   .mnow__facts { grid-area: facts; margin: 0; }
   .mnow__facts .mbar__quality { display: none; }
-  .mnow__controls { grid-area: controls; display: flex; flex-direction: column; align-items: center; gap: 4px; margin-top: 14px; }
+  .mnow__controls { grid-area: controls; width: 100%; margin-top: 14px; }
   .mnow__controls .mbar__seek { position: static; display: grid; }
   .mnow__controls .mbar__seek .mbar__time { display: block; }
   .mnow__controls .mbar__seek .mslider__line { border-radius: 2px; height: 4px; }
-  /* Narrow: the shape is the seek line of the controls below; the one beside the cover is not shown. */
-  .mnow__wave { display: none; }
+  .mnow__controls .mbar__volume .mslider { display: flex; }
   .mnow__song--wave .mnow__cover { width: 76px; }
   .mnow__controls .mslider--wave { height: 44px; }
   .mnow__controls .mbar__buttons .micon { display: inline-grid !important; }
@@ -729,8 +740,8 @@ html.music-now body { padding-right: var(--music-sbw, 0px); }
   /* The strip is above the panel here, and the close button above the song. */
   .mnow__side .mviz { margin: 0; }
   .mviz__caption { top: auto; bottom: 8px; height: auto; line-height: normal; padding: 0 16px; }
-  .mnow__queue { padding-bottom: 0; }
   .mlyrics { padding: 30% 8px; }
+  .mnow__sheet { top: 40px; }
 }
 /* The phone layout: a short bar over the tabs, only what a thumb needs. */
 @media (max-width: 600px) {
@@ -748,8 +759,7 @@ html.music-now body { padding-right: var(--music-sbw, 0px); }
   .mbar__buttons { gap: 0; }
   .mbar__buttons .micon:nth-child(2) { display: none; }
   .mbar__rest .micon:not([aria-label='Queue']), .mbar__volume { display: none; }
-  /* (The settings are in "now playing" here: its own button for them.) */
-  .mnow__settings { display: grid; }
+  /* (The settings are in "now playing" here: its controls have a button for them.) */
   .mqueue { top: 0; width: 100vw; border-left: 0; }
   .trow { padding: 0 4px; gap: 10px; grid-template-columns: 40px minmax(0, 1fr) 44px 32px; min-height: 60px; }
   .tlist--noalbum .trow { grid-template-columns: 40px minmax(0, 1fr) 44px 32px; }
@@ -771,7 +781,8 @@ html.music-now body { padding-right: var(--music-sbw, 0px); }
   /* Over the bottom tabs where a page has them. */
   body:has(.bnav) .mbar { bottom: calc(var(--bnav-h, 56px) + env(safe-area-inset-bottom, 0px)); }
   body.has-mbar:has(.bnav) #root { padding-bottom: calc(var(--mbar-h) + 8px); }
-  body:has(.bnav) .mnow, body:has(.bnav) .mqueue { bottom: calc(var(--mbar-h) + var(--bnav-h, 56px) + env(safe-area-inset-bottom, 0px)); }
+  body:has(.bnav) .mqueue { bottom: calc(var(--mbar-h) + var(--bnav-h, 56px) + env(safe-area-inset-bottom, 0px)); }
+  body:has(.bnav) .mnow { bottom: calc(var(--bnav-h, 56px) + env(safe-area-inset-bottom, 0px)); }
 }
 /* Very wide and very large screens: the player's words and controls grow with them. */
 @media (min-width: 2160px) {

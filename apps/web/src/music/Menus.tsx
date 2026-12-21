@@ -147,7 +147,8 @@ export function FloatingMenu({ at, onClose, wide = false, children }: { at: Menu
 
 /** What the keyboard can stand on inside a menu, in its order. */
 function focusable(menu: HTMLElement | null): HTMLElement[] {
-  return Array.from(menu?.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])') ?? [])
+  // (Not what lies under something of its own and is inert meanwhile: "now playing" under its queue.)
+  return Array.from(menu?.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])') ?? []).filter((el) => !el.closest('[inert]'))
 }
 
 /**
