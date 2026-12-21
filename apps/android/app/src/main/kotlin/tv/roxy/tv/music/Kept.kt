@@ -600,7 +600,7 @@ class KeptSongs(
         if (again) work()
     }
 
-    /** Nobody is signed in any more: the copies were that sign-in's. */
+    /** Every kept song goes, with its file. (A log out does not: the songs stay through it, D1.) */
     fun clear() {
         note("clear")
         // The worker is told to stop, and may be a moment about it (a read in the middle of its megabyte, its half

@@ -201,7 +201,7 @@ class KeptGroupsTest {
     @Test fun aGroupLetGoBySomethingElseIsNotBroughtBack() {
         server["playlist:pl1"] = listOf(a, b)
         groups.keep("playlist:pl1", "Late drives", emptyList(), listOf(a, b))
-        // Signed out: every kept song went (KeptSongs.clear). The group is not fetched again at the next catching up.
+        // Every kept song went (KeptSongs.clear; a log out no longer does it: D1). The group is not fetched again at the next catching up.
         kept.clear()
         assertFalse(groups.isKept("playlist:pl1"))
         assertEquals(emptyList<KeptGroup>(), groups.list())
