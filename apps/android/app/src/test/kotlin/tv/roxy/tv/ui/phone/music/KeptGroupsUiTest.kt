@@ -1,5 +1,6 @@
 package tv.roxy.tv.ui.phone.music
 
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
@@ -138,6 +139,7 @@ class KeptGroupsUiTest {
         assertEquals("Keep Tidelands on the phone?", sheet.ask?.title)
         assertEquals("40 songs, about 400 MB to fetch. Songs added to it later are fetched too.", sheet.ask?.note)
         assertTrue("nothing yet", kept.index.value.songs.isEmpty())
+        assertEquals("saying no is a cross, not a tick", androidx.compose.material.icons.Icons.Outlined.Close, sheet.ask!!.entries.first { it.label == "Not now" }.icon)
         choose("Not now")
         assertTrue(kept.index.value.songs.isEmpty())
         compose.onNodeWithTag("page-keep").performClick()

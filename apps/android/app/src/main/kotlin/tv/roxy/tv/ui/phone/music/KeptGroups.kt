@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.DownloadForOffline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DownloadForOffline
 import androidx.compose.material.icons.outlined.LibraryAddCheck
 import androidx.compose.material.icons.outlined.PhonelinkErase
@@ -128,7 +129,7 @@ class KeepHands(val groups: KeptGroups, private val sheet: SheetHost, private va
             SheetAsk(
                 "Keep " + ref.title + " on the phone?", null, art = art.firstOrNull(),
                 note = batchSays(songs, bytes) + " to fetch. Songs added to it later are fetched too.",
-                entries = listOf(SheetEntry("Keep them", icon = Icons.Outlined.DownloadForOffline) { go() }, SheetEntry("Not now", icon = Icons.Filled.Check) { after() }),
+                entries = listOf(SheetEntry("Keep them", icon = Icons.Outlined.DownloadForOffline) { go() }, SheetEntry("Not now", icon = Icons.Outlined.Close) { after() }),
             ),
         )
     }
@@ -234,7 +235,7 @@ class KeepHands(val groups: KeptGroups, private val sheet: SheetHost, private va
                 SheetAsk(
                     "Keep " + plural(got.size, "playlist") + " on the phone?", null,
                     note = batchSays(songs, bytes) + " to fetch. Songs added to them later are fetched too, and playlists made later.",
-                    entries = listOf(SheetEntry("Keep them all", icon = Icons.Outlined.DownloadForOffline) { go() }, SheetEntry("Not now", icon = Icons.Filled.Check) {}),
+                    entries = listOf(SheetEntry("Keep them all", icon = Icons.Outlined.DownloadForOffline) { go() }, SheetEntry("Not now", icon = Icons.Outlined.Close) {}),
                 ),
             )
         }
