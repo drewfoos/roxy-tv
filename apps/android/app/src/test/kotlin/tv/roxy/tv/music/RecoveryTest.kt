@@ -201,4 +201,16 @@ class RecoveryTest {
             assertEquals(n, false, "when it is back" in n)
         }
     }
+
+    // The player's service goes by that rule: it asks for the next song on the phone with the server away, and goes to it.
+    @Test fun theServiceGoesOnToTheNextSongOnThePhone() {
+        val service = java.io.File("src/main/kotlin/tv/roxy/tv/music/MusicService.kt").readText()
+        val at = service.indexOf("override fun onPlayerError(")
+        val body = service.substring(at, service.indexOf("// The music's notification wears", at))
+        assertEquals(body, true, "nextKeptIndex(player.mediaItemCount, index, round = player.repeatMode == Player.REPEAT_MODE_ALL) { app.keptSongs.file(player.getMediaItemAt(it).mediaId) != null }" in body)
+        assertEquals(true, "nextKept = nextKept)" in body)
+        assertEquals("on to it from its start, still meant to play", true, Regex("""is Step\.SkipTo -> \{[^}]*player\.seekTo\(step\.index, 0\)\s*player\.prepare\(\)""").containsMatchIn(body))
+        assertEquals("said once, for its own time", true, "if (step.say) say(NOTE_SKIPPING, NOTE_SKIPPING_MS)" in body)
+        assertEquals("with no network, its own words", true, "say(noteServerAway(hasNetwork))" in body)
+    }
 }

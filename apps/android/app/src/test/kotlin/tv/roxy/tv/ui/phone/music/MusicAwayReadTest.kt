@@ -83,6 +83,13 @@ class MusicAwayReadTest {
         assertEquals("only what is kept: Glasshouse cannot play on a plane", listOf("t1"), list.rows?.map { it.id })
         assertTrue("and it says so", list.onPhone)
         assertEquals("the server was not waited for", 1, asked("/v1/music/tracks"))
+        // A list read while the server was there and shown again away without asking for it anew (the page's chips): the same.
+        away = false
+        vm.show(again = true)
+        waitFor("the server's songs") { vm.songs.list.value.rows?.size == 2 && !vm.songs.list.value.onPhone }
+        away = true
+        vm.show()
+        assertEquals("shown again away, it is what is on the phone", listOf("t1"), vm.songs.list.value.rows?.map { it.id })
         // Back: the server's own list again.
         away = false
         vm.show(again = true)

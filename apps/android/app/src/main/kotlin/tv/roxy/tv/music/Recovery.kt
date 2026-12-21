@@ -47,9 +47,11 @@ fun noteServerGone(hasNetwork: Boolean): String = if (hasNetwork) NOTE_SERVER_GO
 /**
  * What the listener is told, once while the server is away, when the queue passes over the
  * songs that are not on the phone and plays the ones that are (offline audit 2026-12-20,
- * OM-1). It blames nobody: with or without a network, it is what the player does.
+ * OM-1). It blames nobody: with or without a network, it is what the player does. Short,
+ * for the bar's one line ("Skipping songs not on this phone" was cut there; "kept" is the
+ * side's own word for a song on the phone).
  */
-const val NOTE_SKIPPING = "Skipping songs not on this phone"
+const val NOTE_SKIPPING = "Skipping songs not kept"
 
 /** How long that is said: a little longer than a song passed over is, as it is said once for many. */
 const val NOTE_SKIPPING_MS = 8_000L

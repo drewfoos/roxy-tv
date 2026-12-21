@@ -121,13 +121,18 @@ class ListReader<T>(
 
     /** Shows the list in [order]. [again]: read it though it is there (a pull down, shown by its circle when [pulled]). */
     fun show(order: Order = _order.value, again: Boolean = false, pulled: Boolean = false) {
+        // Away: what is on the phone, at once (the server is not waited for), whatever was read from it before. (A list
+        // read while the server was there, and shown again away by a change of the page's chips, kept the server's rows.)
+        if (kept != null && away()) {
+            _order.value = order
+            job?.cancel()
+            return showKept(order)
+        }
         val have = _list.value.rows != null && order == readIn
         if (!again && have && fresh) return
         if (!again && order == _order.value && job?.isActive == true) return
         _order.value = order
         job?.cancel()
-        // Away: what is on the phone, at once (the server is not waited for).
-        if (kept != null && away()) return showKept(order)
         val had = _list.value.rows.takeIf { have && !_list.value.onPhone }
         _list.value = Listing(rows = had, refreshing = pulled && had != null)
         job = scope.launch {
