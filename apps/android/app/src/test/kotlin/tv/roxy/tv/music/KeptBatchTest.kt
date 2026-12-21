@@ -86,6 +86,7 @@ class KeptBatchTest {
         assertEquals(KeptState.Kept, state("a"))
         assertTrue("the others go", state("b") == null && state("c") == null)
         assertFalse("and the playlist is no longer followed (it would fetch them again)", groups.isKept("playlist:pl1"))
+        assertFalse("its record is gone too", "playlist:pl1" in groups.records.value)
         assertEquals(0, kept.batch.value.left)
         // Done again from what was written down, if the app went before the index was written.
         assertEquals(setOf("a"), songs().index.value.songs.keys)

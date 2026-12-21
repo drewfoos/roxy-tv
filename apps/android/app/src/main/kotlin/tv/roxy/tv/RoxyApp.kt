@@ -268,6 +268,7 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
             tv.roxy.tv.music.MarksLog(File(filesDir, "music-marks.json")), profile = { prefs.session.value.profileId }, login = { tv.roxy.tv.music.loginOf(prefs.session.value) },
             hasNetwork = { if (::server.isInitialized) server.hasNetwork.value else true },
             playlists = { keptGroups.list().let { g -> tv.roxy.tv.music.KeptLibrary(keptSongs.index.value, g, prefs.session.value.profileId).playlists } },
+            place = if (isTelevision(this)) "TV" else "phone",
         )
         hearts = tv.roxy.tv.music.Hearts(
             scope, notSaved = { kind, on, e -> saveFailures.tell(tv.roxy.tv.music.heartNotSaved(kind, on), e) },

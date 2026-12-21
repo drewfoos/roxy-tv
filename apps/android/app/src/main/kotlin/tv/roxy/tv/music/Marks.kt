@@ -125,18 +125,19 @@ fun noAnswer(e: Throwable): Boolean = e is java.io.IOException && e !is ApiExcep
  * When something made away goes to the server, in words that blame nobody (OA-3, OA-6):
  * with no network, when the phone is connected again; with one, when Roxy can be reached.
  */
-fun whenSent(hasNetwork: Boolean): String = if (hasNetwork) "It goes to Roxy when Roxy can be reached." else "It goes to Roxy when the phone is connected again."
+fun whenSent(hasNetwork: Boolean, /** What the device is called: "phone", or "TV" (the hearts are the TV's too). */ place: String = "phone"): String =
+    if (hasNetwork) "It goes to Roxy when Roxy can be reached." else "It goes to Roxy when the $place is connected again."
 
 /** What is said of a heart kept for later: "Liked on this phone. It goes to Roxy when the phone is connected again." */
-fun heartKeptWords(kind: String, on: Boolean, hasNetwork: Boolean): String {
+fun heartKeptWords(kind: String, on: Boolean, hasNetwork: Boolean, place: String = "phone"): String {
     val done = if (on) "liked" else "unliked"
     val said = when (kind) { "album" -> "Album $done"; "artist" -> "Artist $done"; else -> done.replaceFirstChar { it.uppercase() } }
-    return "$said on this phone. " + whenSent(hasNetwork)
+    return "$said on this $place. " + whenSent(hasNetwork, place)
 }
 
 /** What is said of songs added to a playlist for later. */
-fun addKeptWords(songs: Int, playlist: String, hasNetwork: Boolean): String =
-    "Added " + (if (songs == 1) "1 song" else "$songs songs") + " to " + playlist + " on this phone. " + whenSent(hasNetwork)
+fun addKeptWords(songs: Int, playlist: String, hasNetwork: Boolean, place: String = "phone"): String =
+    "Added " + (if (songs == 1) "1 song" else "$songs songs") + " to " + playlist + " on this $place. " + whenSent(hasNetwork, place)
 
 /** What is said once the things made away reached the server: "2 hearts and 1 playlist change sent to Roxy". Null: none did. */
 fun marksSentWords(sent: MarksSent): String? {
@@ -159,6 +160,8 @@ class Later(
     private val hasNetwork: () -> Boolean,
     val playlists: () -> List<tv.roxy.tv.api.MusicPlaylist> = { emptyList() },
     private val now: () -> Long = System::currentTimeMillis,
+    /** What the device is called in the words: "phone", or "TV" (a heart pressed on the TV is kept for later too). */
+    private val place: String = "phone",
 ) {
     /** A heart pressed with no answer from the server: kept for later. */
     fun heart(what: String, id: String, on: Boolean) = log.add(Mark(Mark.HEART, what, id, on, at = now(), profile = profile(), login = login()))
@@ -172,9 +175,9 @@ class Later(
     /** Whether [m] is the signed-in login's and profile's to send now. */
     fun mine(m: Mark): Boolean = login() != null && m.profile == profile() && (m.login == null || m.login == login())
 
-    fun heartWords(kind: String, on: Boolean): String = heartKeptWords(kind, on, hasNetwork())
-    fun addWords(songs: Int, playlist: String): String = addKeptWords(songs, playlist, hasNetwork())
+    fun heartWords(kind: String, on: Boolean): String = heartKeptWords(kind, on, hasNetwork(), place)
+    fun addWords(songs: Int, playlist: String): String = addKeptWords(songs, playlist, hasNetwork(), place)
 
     /** The line over the list of playlists to add to while the server is away. */
-    fun pickWords(): String = "Your playlists on this phone. The songs are added here now. " + whenSent(hasNetwork())
+    fun pickWords(): String = "Your playlists on this $place. The songs are added here now. " + whenSent(hasNetwork(), place)
 }

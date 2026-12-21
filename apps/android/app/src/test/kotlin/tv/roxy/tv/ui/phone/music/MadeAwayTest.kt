@@ -84,6 +84,7 @@ class MadeAwayTest {
         later.heart("track", "t1", true)
         later.heart("track", "t1", false)
         assertEquals("one heart a thing: the phone's last word", mapOf("track:t1" to false), log.hearts("p1"))
+        assertEquals("and only that one waits (the first would be sent, then undone)", 1, log.all().size)
         later.settled("track", "t1")
         assertTrue("the server took a newer one: nothing waits to undo it", log.all().isEmpty())
     }
@@ -92,14 +93,15 @@ class MadeAwayTest {
         later.heart("track", "t1", true)
         later.add("pl1", "Flight", listOf("t2", "t3"))
         later.heart("album", "al1", true)
+        later.heart("track", "t2", true)
         val sent = ArrayList<String>()
         var away = false
         val first = sendMarks(log, later::mine, heart = { m -> if (m.id == "al1") throw IOException("no answer"); sent += "heart ${m.what}:${m.id}" }, add = { m -> sent += "add ${m.tracks} to ${m.id}" })
         assertEquals(listOf("heart track:t1", "add [t2, t3] to pl1"), sent)
-        assertEquals("the album's waits for the next time", 1, log.all().size)
+        assertEquals("the album's waits for the next time, and what came after it is not sent before it", 2, log.all().size)
         assertEquals("1 heart and 1 playlist change made away sent to Roxy", marksSentWords(first))
         val refused = sendMarks(log, later::mine, heart = { throw ApiException(404, "gone") }, add = {})
-        assertEquals("a refusal waits no more, and is said", 1, refused.refused.size)
+        assertEquals("a refusal waits no more, and is said", 2, refused.refused.size)
         assertTrue(log.all().isEmpty())
         assertNull(marksSentWords(refused))
         assertFalse("another profile's waits for it", later.mine(Mark(Mark.HEART, "track", "t9", profile = "p2", login = "srv|drew")))
@@ -178,6 +180,7 @@ class MadeAwayTest {
         assertTrue(keptSays(idx, KeptWait.Network), "1 more waits for a network connection" in keptSays(idx, KeptWait.Network))
         assertTrue("paused by hand is said as paused, not as being fetched (OM-6)", "1 more waits: paused" in keptSays(idx, null, paused = true))
         for (w in listOf(later.heartWords("track", true), later.addWords(2, "Flight"), later.pickWords())) assertFalse(w, "server" in w.lowercase())
+        assertEquals("a heart pressed on the TV is the TV's", "Liked on this TV. It goes to Roxy when the TV is connected again.", tv.roxy.tv.music.heartKeptWords("track", true, hasNetwork = false, place = "TV"))
     }
 
     @Test fun aHeartTheServerTookIsWrittenOnTheKeptSong() {
