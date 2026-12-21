@@ -809,3 +809,9 @@ html.music-now body { padding-right: var(--music-sbw, 0px); }
 .wr-close { position: absolute; top: 50%; right: calc(var(--gutter) + 12px); transform: translateY(-50%); display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: rgba(0, 0, 0, 0.22); color: #fff; cursor: pointer; }
 .wr-close:hover, .wr-close:focus-visible { background: rgba(0, 0, 0, 0.4); }
 .wr-close svg { width: 18px; height: 18px; }
+
+/* A playlist's change the server did not take: the list as arranged, with Try again and Undo (pages/Music.tsx). */
+.music .mnotsaved { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin: 0 0 14px; padding: 10px 14px; border-radius: 10px; background: rgba(255, 107, 107, 0.12); color: #ffd0cc; font-size: 14px; line-height: 20px; }
+.music .mnotsaved > span { flex: 1 1 280px; }
+.music .mnotsaved .btn { height: 32px; padding: 0 14px; font-size: 13px; }
+.music .mdfound__failed { margin: 0 0 18px; color: var(--muted); font-size: 14px; }

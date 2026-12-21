@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { retryFailedPages } from '../app/lazyPage'
+import { newBuild } from '../app/newBuild'
 
 /**
  * Catches a page that throws while rendering. Without it React unmounts everything and
@@ -20,6 +21,8 @@ export class PageErrorBoundary extends Component<{ children: ReactNode; resetKey
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('page crashed', error, info.componentStack)
+    // The usual cause of a crash in a page left open: a newer build of the server's.
+    void newBuild.look(true).then((newer) => newer && this.forceUpdate())
     // A page whose script did not load is asked for again at its next visit.
     retryFailedPages()
   }
@@ -29,7 +32,12 @@ export class PageErrorBoundary extends Component<{ children: ReactNode; resetKey
     return (
       <div className="page-error">
         <h1>This page hit a problem</h1>
-        <p className="notice notice--error">{this.state.error.message || 'Something went wrong.'}</p>
+        {/* JavaScript's own words ("Cannot read properties of undefined") go to the console only (WG-16). */}
+        <p className="notice notice--error">
+          {this.state.error.name === 'Said' && this.state.error.message
+            ? this.state.error.message
+            : `Something on this page broke. Reloading the page usually mends it${newBuild.get() ? ': Roxy was updated since this page was opened' : ''}.`}
+        </p>
         <div className="page-error__actions">
           <button type="button" className="btn btn--brand" onClick={() => window.location.reload()}>
             Reload

@@ -5,7 +5,6 @@
 // this" at the source. All of it is there only when the server says a source is set up.
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router'
-import { orEmpty } from '../api/client'
 import { tick } from '../api/music'
 import { discover, underWay, type DiscoverCard, type DiscoverFound, type DiscoverGet, type DiscoverPage, type DiscoverSource } from '../api/musicDiscover'
 import { Row } from '../components/Cards'
@@ -162,6 +161,20 @@ export function DiscoverTab() {
 }
 
 const NOTHING: DiscoverFound = { songs: [], albums: [], artists: [] }
+/** Said where the source's results would be when it could not be asked (WG-14). */
+export const SOURCE_SEARCH_FAILED = "Couldn't search outside your library right now."
+
+/**
+ * A search of the source that failed: nothing found, and a line that says so when it was
+ * the source (or the server) that failed, not a source that is not set up. The search fell
+ * quietly to "nothing" and looked like a source that has none of it (audit 2026-12-20 WG-14).
+ */
+const searchFailed = (e: unknown): DiscoverFound & { failed?: boolean } => {
+  const err = e as { status?: number; code?: string } | null
+  if (err?.status === 0) throw e // no answer: asked again when the server is back
+  if (err?.code === 'no_source' || err?.code === 'source_cannot') return NOTHING
+  return { ...NOTHING, failed: true }
+}
 
 /** A value that follows another one a moment behind it. */
 function useSettled<T>(value: T, ms: number): T {
@@ -183,7 +196,7 @@ export function NotInLibrary({ query }: { query: string }) {
   // The source is asked once the words stand, not at every letter.
   const asked = useSettled(query, SEARCH_WAIT_MS)
   const wanted = asked.trim().length >= 2 ? asked.trim() : null
-  const found = useAsync(wanted ? 'music-discover-search:' + wanted : null, () => discover.search(wanted ?? '').catch(orEmpty(NOTHING)), [wanted])
+  const found = useAsync<DiscoverFound & { failed?: boolean }>(wanted ? 'music-discover-search:' + wanted : null, () => discover.search(wanted ?? '').catch(searchFailed), [wanted])
   useHiddenVersion()
   useEffect(() => gets.want(), [])
   const d = wanted && asked === query ? found.data : null
@@ -192,13 +205,19 @@ export function NotInLibrary({ query }: { query: string }) {
   const albums = shown(d?.albums ?? [])
   const artists = shown(d?.artists ?? [])
   const can = d?.canGet !== false
-  if (!waiting && songs.length + albums.length + artists.length === 0) return null
+  const failed = !!d?.failed
+  if (!waiting && !failed && songs.length + albums.length + artists.length === 0) return null
   return (
     <div className="mdfound" data-testid="not-in-library">
       <div className="mdfound__head music__pad">
         <h2>Not in your library</h2>
         {waiting && <span className="spinner spinner--small" role="status" aria-label="Asking the music source" />}
       </div>
+      {failed && !waiting && (
+        <p className="mdfound__failed music__pad" role="status">
+          {SOURCE_SEARCH_FAILED}
+        </p>
+      )}
       {songs.length > 0 && (
         <Row title="Songs" squares>
           {songs.map((c) => (

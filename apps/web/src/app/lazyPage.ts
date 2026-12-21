@@ -50,7 +50,8 @@ export async function loadPage<T>(
   try {
     page = await load()
   } catch (e) {
-    if (flag.get() || !(await there())) throw new Error(COULD_NOT, { cause: e })
+    // Named as words for people (the page's error boundary shows only such words).
+    if (flag.get() || !(await there())) throw Object.assign(new Error(COULD_NOT, { cause: e }), { name: 'Said' })
     try {
       flag.set()
     } catch {

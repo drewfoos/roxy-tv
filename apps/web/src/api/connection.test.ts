@@ -81,7 +81,7 @@ describe('a server that cannot be reached', () => {
     await api.item('x').catch(() => undefined)
     expect(connection.get()).toBe('away')
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404, json: async () => ({ error: 'no such item' }) })))
-    await expect(api.item('x')).rejects.toThrow('No such item.')
+    await expect(api.item('x')).rejects.toThrow("This title isn't in the library any more.")
     expect(connection.get()).toBe('ok')
   })
 

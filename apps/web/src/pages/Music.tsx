@@ -12,7 +12,8 @@ import { lazyPage } from '../app/lazyPage'
 import { TopBar } from '../components/TopBar'
 import { Footer } from '../components/Footer'
 import { Row } from '../components/Cards'
-import { LoadError } from '../components/Connection'
+import { LoadError, Said } from '../components/Connection'
+import { NOT_SAVED_MS, whyNotSaved } from '../app/saving'
 import { IconAdd, IconAlbum, IconClose, IconHeart, IconMusicNote, IconPause, IconPlay, IconPlaylist, IconSearch, IconShuffle } from '../components/Icons'
 import { playlistsChanged, usePlaylistsVersion } from '../music/changes'
 import { MoreButton, NameDialog, SongsMenu, useMenu } from '../music/Menus'
@@ -1128,11 +1129,19 @@ export function MusicPlaylistPage() {
   // first without the second for a moment.
   const chain = useRef<Promise<unknown>>(Promise.resolve())
   const waiting = useRef(0)
+  // Changes the server did not take, and why: the list stays as the person arranged it,
+  // with Try again (sends them again) and Undo (the server's list). A failed change
+  // snapped the list back to the server's order with a 2.6 s "That change was not saved"
+  // (audit 2026-12-20 WG-10).
+  const [unsaved, setUnsaved] = useState<{ why: string; asks: Array<() => Promise<unknown>> } | null>(null)
+  const unsavedNow = useRef(unsaved)
+  unsavedNow.current = unsaved
   useEffect(() => {
-    if (waiting.current === 0) setLocal(null)
+    if (waiting.current === 0 && !unsavedNow.current) setLocal(null)
   }, [page.data])
   useEffect(() => {
     setLocal(null)
+    setUnsaved(null)
   }, [id])
   const d = page.data?.found ?? null
   if (page.loading && !d)
@@ -1154,20 +1163,32 @@ export function MusicPlaylistPage() {
   const total = tracks.reduce((ms, t) => ms + t.durationMs, 0)
   const change = (next: PlaylistEntry[], ask: () => Promise<unknown>) => {
     setLocal(next)
+    send([ask])
+  }
+  /** Sends changes in order after those already under way; those the server does not take are kept (see unsaved). */
+  const send = (asks: Array<() => Promise<unknown>>) => {
     waiting.current++
-    let failed = false
-    chain.current = chain.current
-      .then(ask)
-      .catch(() => {
-        failed = true
-        toast.show('That change was not saved')
+    const failedAsks: Array<() => Promise<unknown>> = []
+    let why = ''
+    for (const ask of asks)
+      chain.current = chain.current.then(ask).catch((e: unknown) => {
+        failedAsks.push(ask)
+        why = whyNotSaved(e)
       })
-      .then(() => {
-        if (--waiting.current > 0) return
-        // The lists of playlists show its count and cover; this page reads its own list.
-        playlistsChanged()
-        if (failed) setLocal(null)
-      })
+    chain.current = chain.current.then(() => {
+      const left = [...(unsavedNow.current?.asks.filter((a) => !asks.includes(a)) ?? []), ...failedAsks]
+      unsavedNow.current = left.length ? { why: why || (unsavedNow.current?.why ?? ''), asks: left } : null
+      setUnsaved(unsavedNow.current)
+      if (--waiting.current > 0) return
+      // The lists of playlists show its count and cover; this page reads its own list.
+      playlistsChanged()
+    })
+  }
+  const undoUnsaved = () => {
+    unsavedNow.current = null
+    setUnsaved(null)
+    setLocal(null)
+    void page.reload(true)
   }
   const move = (from: number, to: number) => {
     const next = tracks.slice()
@@ -1220,13 +1241,26 @@ export function MusicPlaylistPage() {
                       toast.show(`Deleted ${p.name}`)
                       nav('/music?tab=playlists', { replace: true })
                     })
-                    .catch(() => toast.show('The playlist could not be deleted'))
+                    .catch((e: unknown) => toast.show(`The playlist could not be deleted. ${whyNotSaved(e)}`, NOT_SAVED_MS))
                 }
               />
             </PlayButtons>
           </div>
         </div>
         <div className="mpage__main music__pad">
+          {unsaved && (
+            <div className="mnotsaved" role="alert">
+              <span>
+                Your last change to this playlist wasn't saved. <Said text={unsaved.why} />
+              </span>
+              <button type="button" className="btn btn--grey" onClick={() => send(unsaved.asks)}>
+                Try again
+              </button>
+              <button type="button" className="btn btn--ghost" onClick={undoUnsaved}>
+                Undo
+              </button>
+            </div>
+          )}
           {tracks.length ? (
             <TrackList
               tracks={tracks}

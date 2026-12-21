@@ -130,6 +130,15 @@ describe('a get from the press to the song', () => {
     expect(toast.button()).toBeNull()
   })
 
+  // A word of the source's own was shown as it came: "Pear: an error in the helper
+  // (TypeError)" (audit 2026-12-20 WG-15).
+  it('says a failure the source named in its own word plainly', async () => {
+    await gets.ask(card('Pear'))
+    server.gets = [get('Pear', 'failed', { reason: 'helper_crashed', message: 'an error in the helper (TypeError)' })]
+    await wait(GETS_POLL_MS)
+    expect(toast.text()).toBe("Pear: It couldn't be fetched. The source had a problem.")
+  })
+
   it('says the server\'s own words when a song may not be asked for, and has the list read again', async () => {
     server.refuse = { status: 429, body: { error: '3 songs are being fetched for you already. Wait for one to arrive.', code: 'too_many_gets', limit: 'at_once' } }
     expect(await gets.ask(card('Pear'))).toBe(false)

@@ -88,6 +88,7 @@ beforeEach(() => {
         return Promise.resolve({ ok: true, status: 201, headers: { get: () => 'application/json' }, json: async () => made, text: async () => JSON.stringify(made) })
       }
       if (url.includes('/favorites/') && failFavorite) return Promise.resolve({ ok: false, status: 500, headers: { get: () => 'application/json' }, json: async () => ({ error: 'no' }), text: async () => '{"error":"no"}' })
+      if (url === '/v1/music/playlists/pl1/tracks' && method === 'POST' && playlistFull) return Promise.resolve({ ok: false, status: 400, headers: { get: () => 'application/json' }, json: async () => ({ error: 'a playlist holds at most 10000 songs', code: 'playlist_full' }), text: async () => '{}' })
       if (url.endsWith('/lyrics') && failLyrics) return Promise.resolve({ ok: false, status: 500, headers: { get: () => 'application/json' }, json: async () => ({ error: 'x', code: 'server_error', ref: 'ly000500' }), text: async () => '{}' })
       if (url.endsWith('/waveform') && waveLevels == null) return Promise.resolve({ ok: false, status: 404, headers: { get: () => 'application/json' }, json: async () => ({ error: 'no shape for this song' }), text: async () => '{"error":"no shape for this song"}' })
       if (url.endsWith('/waveform')) return Promise.resolve({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({ levels: waveLevels }), text: async () => JSON.stringify({ levels: waveLevels }) })
@@ -127,6 +128,8 @@ afterEach(async () => {
 let lyricsFrom = 'lrc'
 /** The stand-in server fails to read a song's lyrics. */
 let failLyrics = false
+/** The stand-in server's playlist "Morning" is full. */
+let playlistFull = false
 /** The lines the stand-in server sends for a song's lyrics (null: three of them). */
 let lyricLines: { ms: number; text: string }[] | null = null
 /** A song's shape as the stand-in server gives it (null: it has none for the file). */
@@ -1219,6 +1222,22 @@ describe('a list of songs', () => {
     expect(calls.find((c) => c.method === 'POST' && c.url === '/v1/music/playlists/pl1/tracks')!.body).toEqual({ trackIds: ['b'] })
     expect(toast.text()).toBe('Added 1 song to Morning')
     expect($('.menu')).toBeNull()
+  })
+
+  // "Could not add to Morning" said nothing of why (audit 2026-12-20 WG-10).
+  it('says why a song could not be added to a playlist', async () => {
+    playlistFull = true
+    try {
+      await renderList()
+      await click(button('More for Song b'))
+      await click(item('Add to playlist'))
+      await settle()
+      await click(item('Morning'))
+      await settle()
+      expect(toast.text()).toBe('Could not add to Morning. That playlist is full.')
+    } finally {
+      playlistFull = false
+    }
   })
 
   it('makes a new playlist with the song in it, and a press inside the name window does not close it', async () => {

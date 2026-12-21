@@ -3,6 +3,9 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { api } from '../api/client'
 import { useSession } from '../app/useSession'
 import { WitchHat } from '../components/Icons'
+import { LoadError } from '../components/Connection'
+import { Notice } from '../components/Form'
+import { useAsync } from '../hooks/useAsync'
 
 /**
  * /link/:code — the page a TV's QR code opens. Signed in here, you see which device is
@@ -19,23 +22,35 @@ export function LinkTv() {
   const { code = '' } = useParams()
   const typedOnEnter = (useLocation().state as { typed?: string } | null)?.typed ?? ''
   const s = useSession()
-  const [info, setInfo] = useState<{ client: string; device: string; approved: boolean; network?: 'home' | 'tailscale' | 'internet' } | null>(null)
+  const gone = (e: unknown) => {
+    const err = e as { status?: number; code?: string; message?: string } | null
+    return err?.status === 404 && (err.code === 'link_expired' || !err.code) ? (err.message ?? 'This code has expired. Ask the TV for a new one.') : null
+  }
+  // Read through useAsync: a lookup that got no answer is read again by itself when the
+  // server is back (it said "Can't reach your Roxy server" beside the strip's "Back online",
+  // and the only way on was to scan again: audit 2026-12-20 WG-3).
+  const look = useAsync(
+    code ? 'link:' + code : null,
+    () =>
+      api.linkInfo(code).catch((e: unknown) => {
+        const end = gone(e)
+        if (end) return { gone: end }
+        throw e
+      }),
+    [code],
+  )
+  const info = look.data && !('gone' in look.data) ? look.data : null
+  const lookGone = look.data && 'gone' in look.data ? look.data.gone : null
   const [typed, setTyped] = useState(typedOnEnter)
   const matches = normCode(typed) !== '' && normCode(typed) === normCode(code)
+  // Why the last approval did not go through: said under the button, the form kept, the
+  // button there to press again. It replaced the whole form, the typed code with it.
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState(false)
   const [busy, setBusy] = useState(false)
-
-  useEffect(() => {
-    let live = true
-    api
-      .linkInfo(code)
-      .then((i) => live && setInfo(i))
-      .catch((e: unknown) => live && setError(e instanceof Error ? e.message : 'This code is not valid'))
-    return () => {
-      live = false
-    }
-  }, [code])
+  // Only a code the server does not know is the end (it lived its ten minutes, or was used).
+  const [expired, setExpired] = useState<string | null>(null)
+  useEffect(() => setExpired(null), [code])
 
   const approve = async () => {
     if (busy || !matches) return
@@ -45,7 +60,9 @@ export function LinkTv() {
       await api.linkApprove(code)
       setDone(true)
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not sign the device in')
+      const end = gone(e)
+      if (end) setExpired(end)
+      else setError(e instanceof Error && e.message ? `Couldn't sign the ${kind} in. ${e.message}` : `Couldn't sign the ${kind} in. Try again.`)
     } finally {
       setBusy(false)
     }
@@ -71,13 +88,18 @@ export function LinkTv() {
               Back to Roxy
             </Link>
           </>
-        ) : error ? (
+        ) : expired || lookGone ? (
           <>
             <h2 className="linktv__title">Sign in a {kind}</h2>
-            <p className="error">{error}</p>
+            <p className="error">{expired ?? lookGone}</p>
             <Link className="btn btn--grey btn--pill" to="/">
               Back to Roxy
             </Link>
+          </>
+        ) : look.error && !info ? (
+          <>
+            <h2 className="linktv__title">Sign in a {kind}</h2>
+            <LoadError error={look.error} onRetry={() => void look.reload()} />
           </>
         ) : (
           <>
@@ -122,6 +144,11 @@ export function LinkTv() {
             <button className="btn btn--brand btn--pill" type="button" onClick={approve} disabled={busy || !info || info.approved || !matches}>
               {busy ? 'Signing in…' : info?.approved ? 'Already approved' : `Sign in this ${kind}`}
             </button>
+            {error && (
+              <div role="alert">
+                <Notice kind="error">{error}</Notice>
+              </div>
+            )}
             <Link className="muted linktv__cancel" to="/">
               Not now
             </Link>

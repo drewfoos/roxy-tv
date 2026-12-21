@@ -18,6 +18,7 @@ import { useScrollVar } from "../hooks/useScrollVar";
 import { PageErrorBoundary } from "../components/PageErrorBoundary";
 import { mediaPass } from "./mediaPass";
 import { PassNotice } from "./PassNotice";
+import { NewBuildNotice } from "./NewBuildNotice";
 
 // Loaded when first opened (and fetched ahead once the first page is idle): the player
 // with its subtitle renderer, the account and admin pages, Discover, and the small pages
@@ -111,6 +112,7 @@ export default function App() {
   const pageKey = loc.pathname.startsWith("/watch/") ? "/watch" : /^\/account(\/|$)/.test(loc.pathname) ? "/account" : loc.pathname;
   return (
     <>
+    <NewBuildNotice />
     <PassNotice />
     <PageErrorBoundary key={pageKey} resetKey={loc.pathname}>
       {/* A page whose script is still coming shows what the pages themselves show while

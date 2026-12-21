@@ -20,7 +20,7 @@ vi.mock('../components/TopBar', () => ({ TopBar: () => null }))
 vi.mock('../components/Footer', () => ({ Footer: () => null }))
 
 import { Music } from './Music'
-import { MusicDiscoverAlbumPage, MusicDiscoverArtistPage, MusicDiscoverLikePage, NotInLibrary, ROWS_POLL_MS, SEARCH_WAIT_MS } from './MusicDiscover'
+import { MusicDiscoverAlbumPage, MusicDiscoverArtistPage, MusicDiscoverLikePage, NotInLibrary, ROWS_POLL_MS, SEARCH_WAIT_MS, SOURCE_SEARCH_FAILED } from './MusicDiscover'
 
 const S = { token: 't', userId: 'u', userName: 'drew', isAdmin: false, profileId: 'p', profileName: 'Drew', profileHasAvatar: false, profileAvatarKey: '', musicDiscover: true }
 const track = (id: string, title: string): MusicTrack => ({ id, title, artist: 'Zed', artistId: 'ar-zed', artists: [{ id: 'ar-zed', name: 'Zed' }], durationMs: 180000, container: 'opus', codec: 'opus', lossless: false, size: 1, favorite: false, playCount: 0, addedAt: '' })
@@ -458,14 +458,16 @@ describe('"Not in your library", under a search', () => {
     expect($('[data-testid="not-in-library"]')).toBeNull()
   })
 
-  it('shows nothing when the source fails or finds nothing: the library\'s own results stand', async () => {
+  // A source that failed made "Not in your library" vanish, as if it had nothing (audit
+  // 2026-12-20 WG-14): a quiet line says it could not be asked; the library's results stand.
+  it('says quietly that the source could not be asked when it fails: the library\'s own results stand', async () => {
     server.refuse = (_method, url) => (url.startsWith('/v1/music/discover/search') ? { status: 502, body: { error: 'The music source did not answer. Try again in a moment.', code: 'source_away' } } : null)
     await open('/music?q=pear')
     await until('the source was asked', () => searches().length === 1)
     await settle()
-    expect($('[data-testid="not-in-library"]')).toBeNull()
+    expect($('[data-testid="not-in-library"] .mdfound__failed')!.textContent).toBe(SOURCE_SEARCH_FAILED)
+    expect($('[data-testid="not-in-library"] .mtile')).toBeNull()
     expect($$('.trow__title').map((t) => t.textContent)).toEqual(['Pear Tree'])
-    expect(document.body.textContent).not.toMatch(/did not answer/)
   })
 
   it('is not asked for where no music source is set up', async () => {

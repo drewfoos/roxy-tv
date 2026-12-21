@@ -117,6 +117,12 @@ describe('an error answer', () => {
     expect(e.message).not.toMatch(/500|POST|\/v1/)
   })
 
+  it('of a title the library no longer has says so in words, not "item not found" (WG-15)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => answer(404, { error: 'item not found' })))
+    const e = (await api.item('x').catch((x: unknown) => x)) as ApiError
+    expect(e.message).toBe("This title isn't in the library any more.")
+  })
+
   it('cut short is said as such, not as the browser\'s JSON error (WG-6)', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), text: async () => '{"items":[{"id' })))
     const e = (await api.item('x').catch((x: unknown) => x)) as ApiError

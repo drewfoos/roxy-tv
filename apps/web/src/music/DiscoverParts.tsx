@@ -8,7 +8,7 @@ import { Link, useNavigate } from 'react-router'
 import { clock } from '../api/music'
 import { discover, discoverLink, underWay, type DiscoverCard, type DiscoverGet } from '../api/musicDiscover'
 import { IconAdd, IconAlert, IconCheck, IconClock, IconPause, IconPlay } from '../components/Icons'
-import { gets, useGet } from './gets'
+import { failedWords, gets, useGet } from './gets'
 import { hides } from './hidden'
 import { FloatingMenu, MenuItems, MoreButton, SongsMenu, useMenu, type MenuAt, type MenuItem } from './Menus'
 import { Cover, HeartButton, TrackTile } from './Parts'
@@ -40,7 +40,7 @@ export function getWords(get: DiscoverGet): string {
       return when ? `Held back: tried again at ${when}` : 'Held back: tried again later'
     }
     case 'failed':
-      return get.message || 'It could not be fetched'
+      return failedWords(get) || 'It could not be fetched'
     default:
       return 'In your library'
   }

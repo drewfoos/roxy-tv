@@ -447,22 +447,43 @@ describe('a playlist', () => {
     expect(server.playlists[0].entries.map((e) => e.entryId)).toEqual([12, 11, 13, 14])
   })
 
-  it('puts the list back at once when a change is refused and the server cannot be read either', async () => {
+  // A change the server did not take snapped the list back to its order, with a 2.6 s
+  // "That change was not saved" (audit 2026-12-20 WG-10): the arrangement is kept, said
+  // with why, and sent again by Try again or let go by Undo.
+  it('keeps the arrangement when a change is refused and the server cannot be read either, and says why', async () => {
     await open('/music/playlist/pl1')
     server.refuse = () => true
     await key($$('[data-reorder-handle]')[0], 'ArrowDown')
     await settle()
-    expect(rows()).toEqual(['Song a', 'Song b', 'Song a', 'Song c'])
-    expect(toast.text()).toBe('That change was not saved')
+    expect(rows()).toEqual(['Song b', 'Song a', 'Song a', 'Song c'])
+    expect($('.mnotsaved')!.textContent).toContain("Your last change to this playlist wasn't saved.")
   })
 
-  it('puts the list back and says so when the server refuses a change', async () => {
+  it('keeps the arrangement when the server refuses a change; Try again sends it, and it is saved', async () => {
     server.refuse = (method) => method === 'PUT'
     await open('/music/playlist/pl1')
     await key($$('[data-reorder-handle]')[0], 'ArrowDown')
     await settle()
+    expect(rows()).toEqual(['Song b', 'Song a', 'Song a', 'Song c'])
+    expect($('.mnotsaved')).not.toBeNull()
+    server.refuse = () => false
+    await click([...$$('.mnotsaved button')].find((b) => b.textContent === 'Try again')!)
+    await settle()
+    expect($('.mnotsaved')).toBeNull()
+    expect(server.playlists[0].entries.map((e) => e.entryId)).toEqual([12, 11, 13, 14])
+    expect(rows()).toEqual(['Song b', 'Song a', 'Song a', 'Song c'])
+  })
+
+  it('Undo of a change the server refused goes back to its list', async () => {
+    server.refuse = (method) => method === 'PUT'
+    await open('/music/playlist/pl1')
+    await key($$('[data-reorder-handle]')[0], 'ArrowDown')
+    await settle()
+    server.refuse = () => false
+    await click([...$$('.mnotsaved button')].find((b) => b.textContent === 'Undo')!)
+    await settle()
+    expect($('.mnotsaved')).toBeNull()
     expect(rows()).toEqual(['Song a', 'Song b', 'Song a', 'Song c'])
-    expect(toast.text()).toBe('That change was not saved')
   })
 
   it('takes a new name', async () => {

@@ -94,7 +94,7 @@ describe('a page opened while the server cannot be reached', () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404, json: async () => ({ error: 'no such item' }) })))
     act(() => root.render(<Page />))
     await flush()
-    expect(host.querySelector('.offline p')?.textContent).toBe('No such item.')
+    expect(host.querySelector('.offline p')?.textContent).toBe("This title isn't in the library any more.")
     expect(host.querySelector('.conn')).toBeNull()
   })
 })

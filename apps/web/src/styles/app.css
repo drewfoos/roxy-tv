@@ -1519,6 +1519,7 @@ body:has(.conn) .mtoast { bottom: calc(var(--mbar-h, 0px) + 76px); }
 /* The browser's media pass refused (app/PassNotice): every picture and song would fail. */
 .passnote { position: sticky; top: 0; z-index: 60; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 10px 16px; background: #3a1f1f; color: #ffd6d2; font-size: 14px; line-height: 20px; }
 .passnote > span { flex: 1 1 320px; }
+.passnote--info { background: #1f2a3a; color: #dbe6ff; }
 .passnote__btn { height: 32px; padding: 0 14px; font-size: 13px; }
 
 /* The music's kept queue that could not be read back, in the bar's place (music/MusicBarHost). */

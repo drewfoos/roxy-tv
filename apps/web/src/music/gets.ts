@@ -78,8 +78,19 @@ function sayEnded(was: DiscoverGet | undefined, now: DiscoverGet) {
   if ((now.state === 'done' || now.state === 'found') && track) {
     toast.show(`${now.title} is in your library`, undefined, { label: 'Play', onSelect: () => player.playTracks([track], 0, { shuffle: false }) })
   } else if (now.state === 'failed') {
-    toast.show(now.message ? `${now.title}: ${now.message}` : `${now.title} could not be fetched`, 5000)
+    toast.show(failedWords(now) ? `${now.title}: ${failedWords(now)}` : `${now.title} could not be fetched`, 5000)
   }
+}
+
+/** The reasons a failed get gives that the server words itself (docs/api/music-discover.md). */
+const KNOWN_REASONS = new Set(['not_found', 'refused', 'too_long', 'no_room', 'lost', 'unseen', 'source_away', 'source_changed', 'unsupported', 'rejected'])
+/**
+ * Why a get failed, for a person: the server's words for a reason it knows; for a word of
+ * the source's own, plain words ("an error in the helper (TypeError)" was shown: WG-15).
+ */
+export function failedWords(g: DiscoverGet): string {
+  if (g.reason && !KNOWN_REASONS.has(g.reason)) return "It couldn't be fetched. The source had a problem."
+  return g.message ?? ''
 }
 
 /** The same get, standing as it stood: whoever draws it need not draw it again. */

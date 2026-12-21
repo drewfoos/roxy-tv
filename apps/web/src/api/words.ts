@@ -172,6 +172,9 @@ export function wordsFor(status: number, code: string, facts: ErrorFacts, admin 
 export const NOT_ROXY = "Can't reach your Roxy server: something else answered in its place."
 
 
+/** Said for a title the library no longer has (a 404 of the title itself). */
+export const TITLE_GONE = "This title isn't in the library any more."
+
 /** Said for an answer that arrived cut short (half its JSON). */
 export const CUT_SHORT = "The server's answer was cut short. Try again."
 

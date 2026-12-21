@@ -12,6 +12,7 @@ import { playlistsChanged } from './changes'
 import { DOWNLOAD_CHECK_MS, startDownload, type DownloadKind } from './save'
 import { player, type PlayedFrom } from './player'
 import { toast } from './toast'
+import { NOT_SAVED_MS, whyNotSaved } from '../app/saving'
 
 export type MenuItem = { label: string; onSelect: () => void; danger?: boolean } | 'divider'
 
@@ -246,8 +247,9 @@ function PlaylistPicker({ tracks, onBack, onNew, onClose }: { tracks: () => Prom
       await music.addToPlaylist(list.id, songs.map((t) => t.id))
       playlistsChanged()
       toast.show(`Added ${plural(songs.length)} to ${list.name}`)
-    } catch {
-      toast.show('Could not add to ' + list.name)
+    } catch (e) {
+      // Why (the server's words for its code: "That playlist is full."), with its reference.
+      toast.show(`Could not add to ${list.name}. ${whyNotSaved(e)}`, NOT_SAVED_MS)
     }
   }
   return (

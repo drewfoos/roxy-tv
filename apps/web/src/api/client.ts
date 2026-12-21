@@ -8,7 +8,7 @@ import type { AccountUser, ActiveSessions, AddressSettings, ApiKeyRow, ArrSettin
 import type { DiscoverDetail, DiscoverEpisode, DiscoverFilms, DiscoverItem, DiscoverResponse, ItemDetails, HomeResponse, Item, ItemsResponse, LegalDoc, RequestRow, LoginResponse, MediaSource, MediaTokenResponse, Profile, ProfilesResponse, RelatedResponse, Section, SetupStatus, SourceFont, StandInFace, StandInTable, SystemInfo, TrickplayManifest, UserData, Me } from './types'
 import { serverWidth } from './imageWidths'
 import { tmdbSized } from './tmdbSizes'
-import { CUT_SHORT, NOT_ROXY, readAnswer, SIGNED_OUT, TOOK_TOO_LONG, type ErrorFacts } from './words'
+import { CUT_SHORT, NOT_ROXY, readAnswer, SIGNED_OUT, TITLE_GONE, TOOK_TOO_LONG, type ErrorFacts } from './words'
 
 // The words of every error code live beside the client; reached from here as well.
 export * from './words'
@@ -451,7 +451,12 @@ export const api = {
     collectPages((limit, offset) => api.items({ ...query, limit, offset })),
   /** The episode a show's Play means for this profile (a film: itself), worked out by the server. */
   next: (id: string) => get<{ item: Item | null }>(`/v1/items/${id}/next`).then((r) => r.item),
-  item: (id: string) => get<Item>(`/v1/items/${id}`),
+  /** A title (show, film, episode); one the library no longer has says so in words ("item not found" was a page's error: WG-15). */
+  item: (id: string) =>
+    get<Item>(`/v1/items/${id}`).catch((e: unknown) => {
+      if (e instanceof ApiError && e.status === 404 && (e.code === '' || e.code === 'not_found')) throw new ApiError(404, TITLE_GONE, e.code, { ref: e.ref, serverWords: e.serverWords })
+      throw e
+    }),
   source: (id: string) => get<MediaSource>(`/v1/sources/${id}`),
   related: (id: string) => get<RelatedResponse>(`/v1/items/${id}/related`),
   sections: (id: string) => get<{ sections: Section[] }>(`/v1/items/${id}/sections`).then((r) => r.sections),
