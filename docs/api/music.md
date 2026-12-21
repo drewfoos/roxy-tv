@@ -474,6 +474,9 @@ their song of the library played most that year (what the story plays under them
 
 An error is `{"error": "...", "code": "..."}` where a client may want to tell it from
 another of the same status; the words are for people and may change, the codes do not.
+The music's codes are below; every code of the server, with the words Roxy's clients
+show for it and the `ref` and `Retry-After` that come with it, is in
+[errors.md](errors.md).
 
 | Status | `code` | What |
 |---|---|---|

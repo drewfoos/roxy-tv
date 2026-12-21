@@ -105,3 +105,16 @@ func TestAFullDiskIsSaidAndReferenced(t *testing.T) {
 		t.Errorf("the log has no line under %s:\n%s", first.Ref, log.String())
 	}
 }
+
+// First-time setup whose database fails says so, with a reference: it said "this server
+// is already set up; sign in instead" (409), and its owner went to a sign-in that had no
+// account to sign in with (EC-11).
+func TestSetupWhoseDatabaseFailsSaysSo(t *testing.T) {
+	h, st, _ := newBareServer(t)
+	st.Close()
+	rec := setupTry(t, h, "192.168.1.50:4000", "any code")
+	a := answerOf(t, rec.Body.Bytes())
+	if rec.Code != 500 || a.Code != fault.CodeServer || a.Ref == "" || strings.Contains(a.Error, "already set up") {
+		t.Errorf("setup on a failing database: %d %s", rec.Code, rec.Body)
+	}
+}

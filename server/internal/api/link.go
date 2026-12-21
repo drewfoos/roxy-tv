@@ -13,8 +13,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	qrcode "github.com/skip2/go-qrcode"
 
-	"github.com/roxy-media/roxy/server/internal/fault"
 	"github.com/roxy-media/roxy/server/internal/auth"
+	"github.com/roxy-media/roxy/server/internal/fault"
 	"github.com/roxy-media/roxy/server/internal/model"
 	"github.com/roxy-media/roxy/server/internal/safe"
 )

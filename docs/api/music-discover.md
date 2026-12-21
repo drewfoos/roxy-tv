@@ -150,7 +150,8 @@ list for a week, or until it is taken off.
 
 An error is `{"error": "...", "code": "..."}`; the words are for people and may change,
 the codes do not. What the source itself said is in the server's log, never in an
-answer.
+answer. Every code of the server, with the words Roxy's clients show for it, is in
+[errors.md](errors.md).
 
 | Status | `code` | What |
 |---|---|---|

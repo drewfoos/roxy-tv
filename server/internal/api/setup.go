@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/roxy-media/roxy/server/internal/auth"
+	"github.com/roxy-media/roxy/server/internal/fault"
 	"github.com/roxy-media/roxy/server/internal/model"
 )
 
@@ -72,7 +73,10 @@ func (s *Server) setupAdmin(w http.ResponseWriter, r *http.Request) {
 	}
 	setupMu.Lock()
 	defer setupMu.Unlock()
-	if n, err := s.store.CountUsers(r.Context()); err != nil || n > 0 {
+	if n, err := s.store.CountUsers(r.Context()); err != nil {
+		serverError(w, r, err) // the database's failure: it said "already set up" (EC-11)
+		return
+	} else if n > 0 {
 		writeError(w, 409, "this server is already set up; sign in instead")
 		return
 	}
@@ -80,7 +84,7 @@ func (s *Server) setupAdmin(w http.ResponseWriter, r *http.Request) {
 	// password is not counted as a wrong code.
 	if !s.setup.matches(b.Code) {
 		slog.Warn("setup: wrong setup code", "from", peerIP(r))
-		writeJSON(w, 403, map[string]any{
+		fault.Write(w, 403, map[string]any{
 			"code":  "setup_code",
 			"error": "That is not this server's setup code. It is in the server's log from when it started, and in " + setupCodeFile + " in its data folder.",
 		})

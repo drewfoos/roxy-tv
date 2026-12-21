@@ -44,7 +44,11 @@ the Sonarr / Radarr webhooks all use this API.
   `/v1/ingest/*` and nothing else, as `X-Api-Key` or `?api_key=`; anywhere else a key is
   as good as none (401).
 - Unauthenticated calls to anything but `system/info` and `auth/login` get
-  `401 {"error": "...", "code": "unauthorized"}`.
+  `401 {"error": "...", "code": "unauthorized"}`, with `reason` when the server ended
+  this device's sign-in itself (signed out from another device, a password changed, six
+  months unused: [errors.md](errors.md)).
+- Every error's codes, headers (`X-Roxy-Code`, `X-Roxy-Ref`, `Retry-After`) and the words
+  clients show for each are in [errors.md](errors.md).
 
 ## Finding the server
 
