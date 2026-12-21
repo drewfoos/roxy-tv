@@ -1517,7 +1517,9 @@ body:has(.conn) .mtoast { bottom: calc(var(--mbar-h, 0px) + 76px); }
 }
 
 /* The browser's media pass refused (app/PassNotice): every picture and song would fail. */
-.passnote { position: sticky; top: 0; z-index: 60; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 10px 16px; background: #3a1f1f; color: #ffd6d2; font-size: 14px; line-height: 20px; }
+/* Under the top bar, over the page (the top bar keeps its place and its links). */
+.passnote { position: fixed; top: calc(var(--topbar-h, 60px) + 10px); left: 50%; transform: translateX(-50%); z-index: 850; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; width: min(760px, calc(100vw - 24px)); padding: 10px 14px 10px 16px; border-radius: 12px; background: #3a1f1f; color: #ffd6d2; font-size: 14px; line-height: 20px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); }
+.passnote + .passnote { top: calc(var(--topbar-h, 60px) + 86px); }
 .passnote > span { flex: 1 1 320px; }
 .passnote--info { background: #1f2a3a; color: #dbe6ff; }
 .passnote__btn { height: 32px; padding: 0 14px; font-size: 13px; }
