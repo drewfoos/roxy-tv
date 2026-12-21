@@ -285,6 +285,8 @@ class PlayerSession(
     private var lastSid = 0
     private var autoSkip = false
     private var segments: List<MediaSegment> = emptyList()
+    /** The file's chapters as the player offers them (see [Chapters]). */
+    private var chapters: List<ChapterMark> = emptyList()
     /** Segments auto-skipped this playback, by type and start (an episode can have two of a type). */
     private val skipped = HashSet<String>()
     private fun segKey(s: MediaSegment) = "${s.type}@${s.startSec}"
@@ -811,11 +813,28 @@ class PlayerSession(
         val from = scrubTarget ?: position.positionSec
         var t = (from + direction * step).coerceAtLeast(0.0)
         if (dur > 0) t = t.coerceAtMost((dur - 1.0).coerceAtLeast(0.0))
-        scrubTarget = t
+        scrubTo(t)
+    }
+
+    /** The preview goes to [seconds], and one seek follows when the presses stop. */
+    private fun scrubTo(seconds: Double) {
+        scrubTarget = seconds
         showControls()
         refreshUi()
         scrubJob?.cancel()
         scrubJob = scope.launch { delay(SCRUB_COMMIT_MS); commitScrub() }
+    }
+
+    /**
+     * The remote's next ([by] 1) and previous (-1) chapter: a scrub to its start, so the
+     * preview shows its picture and name, a second press goes on from there, and one seek
+     * follows. False when the file has no chapters or a list is open (the key is then not the player's).
+     */
+    fun scrubChapter(by: Int): Boolean {
+        if (chapters.isEmpty() || sheet != Sheet.None) return false
+        val to = Chapters.step(chapters, scrubTarget ?: position.positionSec, by)
+        if (to != null) scrubTo(to.startSec) else showControls()
+        return true
     }
 
     /** Seek to the scrubbed position now; false when nothing was being scrubbed. */
@@ -908,6 +927,7 @@ class PlayerSession(
         if (snapshot != null) {
             val src = snapshot.primarySource
             segments = src?.segments.orEmpty()
+            chapters = Chapters.of(src?.chapters, src?.durationMs?.let { it / 1000.0 })
             // The Quality menu names the file by its resolution ("1080p", "4K") offline too.
             sourceHeight = QualityOption.classHeight(src?.streams)
             sourceDurationSec = src?.durationMs?.let { it / 1000.0 }
@@ -949,6 +969,7 @@ class PlayerSession(
                 val src = source.await() ?: return@launch
                 if (this@PlayerSession.sourceId != sourceId) return@launch
                 segments = src.segments
+                chapters = Chapters.of(src.chapters, src.durationMs?.let { it / 1000.0 })
                 segments.forEach { Timber.i("segment %s %.1f-%.1f s (%s)", it.type, it.startSec, it.endSec, it.origin) }
                 sourceHeight = QualityOption.classHeight(src.streams)
                 sourceDurationSec = src.durationMs?.let { it / 1000.0 }
@@ -1279,6 +1300,7 @@ class PlayerSession(
         savedAudioIndex = req.item.userData?.audioIndex?.takeIf { it > 0 }
         skipped.clear()
         segments = emptyList()
+        chapters = emptyList()
         previewsOf(null)
         flashOsd(null)
         prepareAndPlay(req.url, req.sourceId, req.local, req.startSeconds)
@@ -1745,6 +1767,7 @@ class PlayerSession(
             nextCardShown = nextCard != null,
             advisory = if (advisoryUp) advisory else null,
             segments = if (settling) emptyList() else segments,
+            chapters = chapters,
             autoSkip = autoSkip,
             autoplay = autoplay,
             skipWindowSec = skipWindowSec,
@@ -2167,7 +2190,7 @@ class PlayerSession(
         previewsOf(null)
         host = Closed
         statsLines = emptyList(); fontLog = emptyList()
-        segments = emptyList(); next = null; nextCard = null; advisory = null
+        segments = emptyList(); chapters = emptyList(); next = null; nextCard = null; advisory = null
         itemSubs = emptyList(); itemSidecars = emptyList(); itemCopies = emptyList()
     }
 

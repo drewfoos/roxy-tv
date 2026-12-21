@@ -160,11 +160,17 @@ controls hidden. **Auto-skip intro & outro** in the Settings popup jumps over th
 automatically (persisted; seeking back into a segment re-arms it). Files without chapters
 get no segments yet; audio fingerprinting across a season is the follow-up.
 
+**Chapters.** A file's own chapters (`chapters` on the media source, `player/Chapters.kt`:
+the web's rules) are the first row of the settings, a gap in the seek bar where each begins,
+the name in a scrub's preview and, on the phone, beside the time (a press opens the list).
+A download has those it was saved with.
+
 | Key | Action |
 |---|---|
 | Any D-pad key (controls hidden) | show controls; Left/Right also seek ±10 s immediately |
 | Play-Pause / Space | toggle pause |
 | Rewind / Fast-forward | seek -10 s / +10 s |
+| Channel up / down, Page up / down | next / previous chapter: a scrub to its start, one seek when the presses stop (a file with chapters) |
 | Captions / A | open the Subtitles / Audio sheet |
 | Menu / I | toggle the diagnostics stats overlay |
 | Back | close sheet → hide controls → exit (reports the final position) |

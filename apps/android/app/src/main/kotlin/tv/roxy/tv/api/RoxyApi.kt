@@ -1544,9 +1544,11 @@ data class Item(
         /** See [MediaSource.incomplete], [MediaSource.playableMs]. */
         val incomplete: Boolean = false,
         val playableMs: Long? = null,
+        /** See [MediaSource.chapters]. */
+        val chapters: List<Chapter> = emptyList(),
     ) {
         /** The same file as `/v1/sources/{id}` answers it: the server fills both from one read. */
-        fun asMediaSource() = MediaSource(id, container, size, durationMs, streams, attachments, segments, incomplete, playableMs)
+        fun asMediaSource() = MediaSource(id, container, size, durationMs, streams, attachments, segments, incomplete, playableMs, chapters)
     }
 
     val isPlayable: Boolean get() = hasMedia && availability != "missing" && availability != "unaired"
@@ -1617,7 +1619,13 @@ data class MediaSource(
     val incomplete: Boolean = false,
     /** With [incomplete]: how far the file plays. */
     val playableMs: Long? = null,
+    /** The file's own chapters, in order: two or more, or none. Sent with one item or one source, never in a list. */
+    val chapters: List<Chapter> = emptyList(),
 )
+
+/** A chapter of a file: where it starts and its title, "" when the file gives none (see [tv.roxy.tv.player.Chapters]). */
+@Serializable
+data class Chapter(val startMs: Long, val title: String = "")
 
 /** A skippable range: intro | outro | recap | preview. */
 @Serializable

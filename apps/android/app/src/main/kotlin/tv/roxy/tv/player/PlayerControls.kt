@@ -151,6 +151,8 @@ data class PlayerUiState(
     /** The next-episode card is up: the Skip button yields its corner to it. */
     val nextCardShown: Boolean = false,
     val segments: List<MediaSegment> = emptyList(),
+    /** The file's chapters (see [Chapters]); empty when it has none. */
+    val chapters: List<ChapterMark> = emptyList(),
     val autoSkip: Boolean = false,
     /** The next episode plays at the end (settings; switched in the player's settings too). */
     val autoplay: Boolean = true,
@@ -287,7 +289,7 @@ interface PlayerActions {
     fun resetSubtitleDelay() {}
 }
 
-enum class Sheet { None, Settings, Subtitles, Audio, Quality, Speed, AudioSync, SubtitleSync }
+enum class Sheet { None, Settings, Chapters, Subtitles, Audio, Quality, Speed, AudioSync, SubtitleSync }
 
 /** The list Back goes up to from [sheet]: a timing list to its own list, the others to Settings. */
 internal fun sheetAbove(sheet: Sheet): Sheet = when (sheet) {
@@ -393,6 +395,8 @@ fun PlayerControls(
     val segmentNow by remember(state.segments, state.skipWindowSec) {
         androidx.compose.runtime.derivedStateOf { state.skippableSegment(playhead.value().positionSec) }
     }
+    // The chapter under the playhead, the same way: read by what shows it (its name beside the time, the menus).
+    val chapterNow = remember(state.chapters) { androidx.compose.runtime.derivedStateOf { Chapters.at(state.chapters, playhead.value().positionSec) } }
     val skipSeg = segmentNow?.takeIf { !state.autoSkip && !state.nextCardShown }
     LaunchedEffect(skipSeg?.type, skipSeg?.startSec) { if (tv && skipSeg != null && sheet == Sheet.None) { withFrameNanos { }; runCatching { skipFocus.requestFocus() } } }
     // Skip going away with the focus on it (pressed, or the intro ended) took the focus with
@@ -491,9 +495,11 @@ fun PlayerControls(
         // The times and the bar are a layer of their own: what a tick changes is drawn again
         // there, and the rest of the controls keeps what it drew.
         if (cr) Column(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().graphicsLayer()) {
-            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = if (compact) 10.dp else 16.dp)) {
+            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = if (compact) 10.dp else 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 ClockText({ position().positionSec }, fontSize = if (compact) 11.sp else 13.sp)
-                Spacer(Modifier.weight(1f))
+                // YouTube's: the chapter that plays after the time; a press opens the list.
+                if (state.chapters.isEmpty()) Spacer(Modifier.weight(1f))
+                else ChapterName(state.chapters, chapterNow, fontSize = if (compact) 11.sp else 13.sp, modifier = Modifier.weight(1f), onClick = { onInteraction(); onSheet(Sheet.Chapters) })
                 Text(fmtTime(state.durationSec), color = Color.White, fontSize = if (compact) 11.sp else 13.sp)
             }
             SeekBar(state, position, trickplay, modifier = Modifier.fillMaxWidth(), onSeek = { actions.seekTo(it); onInteraction() }, actions = actions, onFocus = onInteraction, color = RoxyColors.accent, flush = true)
@@ -534,7 +540,7 @@ fun PlayerControls(
                     Sheet.Settings -> MenuPopup(
                         title = null,
                         // Audio, Subtitles, Quality, Playback speed, the switches last (Autoplay at the bottom).
-                        rows = listOf(
+                        rows = (if (state.chapters.isEmpty()) emptyList() else listOf(MenuRow("chapters", "Chapters", state.chapters.getOrNull(chapterNow.value)?.name, submenu = true))) + listOf(
                             MenuRow("audio", "Audio", state.audioTracks.firstOrNull { it.id == state.currentAid }?.let { shortTrackName(it) } ?: "—", submenu = true),
                             MenuRow("subtitles", "Subtitles", state.subtitleTracks.firstOrNull { it.id == state.currentSid }?.let { shortTrackName(it) } ?: "Off", submenu = true),
                             MenuRow("quality", "Quality", state.qualityOptions.firstOrNull { it.key == state.qualityKey }?.label ?: QualityOption.byKey(state.qualityKey).label, submenu = true),
@@ -544,6 +550,7 @@ fun PlayerControls(
                         ),
                         onPick = { key ->
                             when (key) {
+                                "chapters" -> onSheet(Sheet.Chapters)
                                 "quality" -> onSheet(Sheet.Quality)
                                 "speed" -> onSheet(Sheet.Speed)
                                 "audio" -> onSheet(Sheet.Audio)
@@ -553,6 +560,12 @@ fun PlayerControls(
                             }
                         },
                         onInteraction = onInteraction,
+                    )
+                    // Each with where it starts; opens at the one that plays.
+                    Sheet.Chapters -> MenuPopup(
+                        title = "Chapters",
+                        rows = state.chapters.mapIndexed { i, c -> MenuRow(i.toString(), c.name, fmtTime(c.startSec), checked = i == chapterNow.value) },
+                        onPick = { key -> state.chapters.getOrNull(key.toInt())?.let { actions.seekTo(it.startSec) }; onSheet(Sheet.None) }, onBack = { onSheet(Sheet.Settings) }, onInteraction = onInteraction,
                     )
                     Sheet.Subtitles -> MenuPopup(
                         title = "Subtitles",
@@ -761,6 +774,9 @@ private fun SeekBar(state: PlayerUiState, position: () -> PlayerPosition, trickp
                         TrickplayTile(trickplay, previewSec, modifier = Modifier.fillMaxSize())
                     }
                 }
+                state.chapters.getOrNull(Chapters.at(state.chapters, previewSec))?.let { c ->
+                    Text(c.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp).background(Color(0xCC000000), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
+                }
                 Text(fmtTime(previewSec), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp).background(Color(0xCC000000), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
             }
         }
@@ -817,6 +833,11 @@ private fun SeekBar(state: PlayerUiState, position: () -> PlayerPosition, trickp
                 val ex = x0 + (seg.endSec / dur).toFloat().coerceIn(0f, 1f) * w
                 drawRoundRect(Color(0x55FFFFFF), topLeft = Offset(sx, y - trackH / 2), size = Size((ex - sx).coerceAtLeast(2f), trackH), cornerRadius = r)
             }
+            // Where a chapter begins: a gap in the bar (the first one, at 0, is the bar's own beginning).
+            for (c in state.chapters) if (c.startSec > 0) {
+                val gap = 2.dp.toPx()
+                drawRect(Color(0xBF000000), topLeft = Offset(x0 + (c.startSec / dur).toFloat().coerceIn(0f, 1f) * w - gap / 2, y - trackH / 2), size = Size(gap, trackH))
+            }
             drawCircle(color, radius = (if (big) SeekDotBig else SeekDot).toPx(), center = Offset(seekDotX(shownFraction, size.width, x0), y))
         }
     }
@@ -860,6 +881,18 @@ private fun ClockText(seconds: () -> Double, fontSize: androidx.compose.ui.unit.
     val read = androidx.compose.runtime.rememberUpdatedState(seconds)
     val text by remember { androidx.compose.runtime.derivedStateOf { fmtTime(read.value()) } }
     Text(text, color = Color.White, fontSize = fontSize)
+}
+
+/** The name of the chapter that plays ([now], its index), after the time on the phone: composed again only when the chapter changes. */
+@Composable
+private fun ChapterName(chapters: List<ChapterMark>, now: androidx.compose.runtime.State<Int>, fontSize: androidx.compose.ui.unit.TextUnit, modifier: Modifier, onClick: () -> Unit) {
+    Box(modifier = modifier) {
+        val chapter = chapters.getOrNull(now.value) ?: return@Box
+        Text(
+            "\u00b7  ${chapter.name}", color = Color.White, fontSize = fontSize, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.testTag("chapter-name").tapClick(onClick).padding(horizontal = 8.dp, vertical = 4.dp),
+        )
+    }
 }
 
 /** Flat icon button for the bottom row: white icon, white focus ring, optional red underline. */
@@ -974,16 +1007,20 @@ private fun PhoneMenuPanel(title: String, rows: List<MenuRow>, onPick: (String) 
     val compact = LocalCompactMenu.current
     // Upright there is room: Crunchyroll's taller rows. Sideways they shrink to fit under the title bar.
     val tall = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp >= 600
+    val rowHeight = when { compact -> 40.dp; tall -> 56.dp; rows.size == 7 -> 42.dp; else -> 46.dp }
+    // A long list opens where the viewer is (the chapter that plays, the track in use), two
+    // rows above it in view; the remote's panel gets there by its focus.
+    val opensAt = with(androidx.compose.ui.platform.LocalDensity.current) { (rowHeight * (rows.indexOfFirst { it.key == menuFocusKey(rows) } - 2).coerceAtLeast(0)).roundToPx() }
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
             .pointerInput(Unit) { detectTapGestures { } } // taps here are the panel's, not the scrim's
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(rememberScrollState(opensAt))
             .padding(horizontal = if (compact) 12.dp else 20.dp, vertical = 4.dp),
     ) {
-        // Header and rows sized so the six settings fit under the title bar on a phone held
-        // sideways (~410 dp tall), Autoplay last and in view without scrolling.
+        // Header and rows sized so the six settings (seven with Chapters) fit under the title
+        // bar on a phone held sideways (~410 dp tall), Autoplay last and in view without scrolling.
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(modifier = Modifier.size(if (compact) 36.dp else 40.dp).clip(CircleShape).tapClick { onInteraction(); onBack() }, contentAlignment = Alignment.Center) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(if (compact) 20.dp else 26.dp))
@@ -993,7 +1030,7 @@ private fun PhoneMenuPanel(title: String, rows: List<MenuRow>, onPick: (String) 
         rows.forEach { row ->
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().height(if (compact) 40.dp else if (tall) 56.dp else 46.dp).tapClick { onInteraction(); onPick(row.key) },
+                modifier = Modifier.fillMaxWidth().height(rowHeight).tapClick { onInteraction(); onPick(row.key) },
             ) {
                 Text(row.label, color = Color.White, fontSize = if (compact) 14.sp else 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 when {
@@ -1006,8 +1043,10 @@ private fun PhoneMenuPanel(title: String, rows: List<MenuRow>, onPick: (String) 
                         if (row.value != null) Text(row.value, color = Color(0xFFD8D8D8), fontSize = if (compact) 13.sp else 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp))
                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Color(0xFFD8D8D8), modifier = Modifier.padding(start = 8.dp).size(if (compact) 20.dp else 26.dp))
                     }
-                    row.checked -> Icon(Icons.Filled.Check, contentDescription = "Selected", tint = Bar, modifier = Modifier.size(if (compact) 20.dp else 24.dp))
-                    row.value != null -> Text(row.value, color = Color(0xFFD8D8D8), fontSize = if (compact) 13.sp else 15.sp)
+                    else -> {
+                        if (row.checked) Icon(Icons.Filled.Check, contentDescription = "Selected", tint = Bar, modifier = Modifier.size(if (compact) 20.dp else 24.dp))
+                        if (row.value != null) Text(row.value, color = Color(0xFFD8D8D8), fontSize = if (compact) 13.sp else 15.sp, modifier = Modifier.padding(start = 12.dp))
+                    }
                 }
             }
         }
@@ -1052,6 +1091,8 @@ private fun TvMenuPanel(title: String, rows: List<MenuRow>, onPick: (String) -> 
                     .padding(horizontal = 16.dp),
             ) {
                 Text(row.label, color = ink, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                // A choice with a value of its own (a chapter and its start) has both.
+                if (row.value != null && row.checked && !row.submenu && !row.toggle) Icon(Icons.Filled.Check, contentDescription = "Selected", tint = ink, modifier = Modifier.padding(start = 12.dp).size(20.dp))
                 when {
                     row.value != null -> Text(row.value, color = if (focused) ink else Muted, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 16.dp).widthIn(max = 160.dp))
                     row.checked -> Icon(Icons.Filled.Check, contentDescription = "Selected", tint = ink, modifier = Modifier.padding(start = 12.dp).size(20.dp))

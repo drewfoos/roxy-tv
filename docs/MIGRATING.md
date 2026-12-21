@@ -151,7 +151,7 @@ Roxy is told about imports by a **Webhook** connection, not by the arr's "Emby /
 | Recordings and camera files (`.ts`, `.m2ts`, `.tp`, `.trp`, `.rec`, `.nuv`, `.evo`, `.mxf`) | yes; in a browser a recording is repackaged, not converted, where it can be |
 | HDR10 and HLG said only inside the video stream | yes |
 | Audio in separate files (`Film.en.ac3`) | no |
-| Chapters | no: not offered in the players |
+| Chapters | yes: a list in the player, marks on the seek bar, next and previous chapter; no pictures of them |
 
 ### Music
 
@@ -213,7 +213,6 @@ Roxy is told about imports by a **Webhook** connection, not by the arr's "Emby /
 - **External audio files.**
 - **Stacked parts** played as one film or episode.
 - **Collections** (`<set>`, box sets), video playlists, ratings of your own.
-- **Chapters** in the players.
 
 Favourites move as the Watchlist does: it holds shows and films. A favourite episode, season
 or extra is not kept (the API refuses one: `not_a_title`).

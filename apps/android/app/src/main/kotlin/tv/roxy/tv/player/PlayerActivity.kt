@@ -400,6 +400,9 @@ class PlayerActivity : ComponentActivity() {
             KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { session.actions.seekTo(0.0); session.showControls(); return true }
             KeyEvent.KEYCODE_MEDIA_REWIND -> { session.scrub(-1, event.repeatCount); return true }
             KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { session.scrub(1, event.repeatCount); return true }
+            // Kodi's keys for it (and mpv's Page Up / Down): a remote without them has the list under the gear.
+            KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> if (session.scrubChapter(1)) return true
+            KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> if (session.scrubChapter(-1)) return true
             KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_I -> { session.toggleStats(); return true }
             KeyEvent.KEYCODE_CAPTIONS -> { session.openSheet(Sheet.Subtitles); return true }
             KeyEvent.KEYCODE_MEDIA_AUDIO_TRACK, KeyEvent.KEYCODE_A -> { session.openSheet(Sheet.Audio); return true }

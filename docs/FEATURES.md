@@ -61,6 +61,9 @@ The full feature list, server and apps. The short version is in the [README](../
 - Intro and outro markers from chapter markers, else by audio fingerprint across a season
   (Chromaprint, Intro Skipper's method); seek-preview thumbnails (trickplay), HDR ones
   tone-mapped and interlaced ones deinterlaced.
+- A file's own chapters in the players: a list with where each starts, a gap in the seek
+  bar where each begins, the name of the one that plays, next and previous (Shift+N and
+  Shift+P on the web, channel or page up and down on a TV's remote).
 
 ### Playing and converting
 

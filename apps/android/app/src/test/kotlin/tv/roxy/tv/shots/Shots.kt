@@ -362,6 +362,44 @@ class Shots {
         shot("phone-player-audio-sync")
     }
 
+    // The file's chapters: their gaps in the bar, the name after the time, the list.
+    private val withChapters: (PlayerUiState) -> PlayerUiState = {
+        it.copy(chapters = listOf(0.0 to "Prologue", 62.0 to "Opening", 152.0 to "Part A: The Long Road to the Western Capital", 640.0 to "Part B", 1180.0 to "Ending", 1290.0 to "Epilogue", 1392.0 to "Preview")
+            .map { (at, name) -> tv.roxy.tv.player.ChapterMark(at, name) })
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")
+    fun tvPlayerChapters() = tvPlayer("tv-player-chapters", Sheet.Chapters, withChapters)
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")
+    fun tvPlayerChapterScrub() {
+        compose.setContent {
+            Box(Modifier.fillMaxSize().background(Color(0xFF6A5A4A))) {
+                PlayerControls(state = withChapters(PlayerUiState(title = "The End of the World", subtitle = "Sword Art Online  S01E14", durationSec = 1421.0, hasNext = true, fullscreen = null)),
+                    position = { PlayerPosition(300.0, 500.0, scrubSec = 640.0) }, visible = true, sheet = Sheet.None, onSheet = {}, onInteraction = {}, actions = noActions)
+            }
+        }
+        compose.waitForIdle()
+        shot("tv-player-chapter-scrub")
+    }
+
+    private fun phoneChapters(name: String, sheet: Sheet, fullscreen: Boolean) {
+        val state = withChapters(PlayerUiState(title = "An Explosion for This Chunchunmaru!", subtitle = "KonoSuba  S01E02", durationSec = 1440.0, paused = true, hasNext = true, fullscreen = fullscreen))
+        compose.setContent {
+            Box(Modifier.fillMaxSize().background(Color(0xFF101014))) {
+                Box((if (fullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(16f / 9f)).background(Color(0xFF6A5A4A))) {
+                    PlayerControls(state = state, position = { PlayerPosition(300.0, 420.0) }, visible = true, sheet = sheet, onSheet = {}, onInteraction = {}, actions = noActions)
+                }
+            }
+        }
+        compose.waitForIdle()
+        shot(name)
+    }
+    @Test @Config(qualifiers = "w915dp-h412dp-land-xxhdpi") fun phonePlayerWithChapters() = phoneChapters("phone-player-chapters-bar", Sheet.None, true)
+    @Test @Config(qualifiers = "w412dp-h915dp-port-xxhdpi") fun phoneUprightWithChapters() = phoneChapters("phone-player-chapters-upright", Sheet.None, false)
+    @Test @Config(qualifiers = "w915dp-h412dp-land-xxhdpi") fun phonePlayerChapterList() = phoneChapters("phone-player-chapters-list", Sheet.Chapters, true)
+    @Test @Config(qualifiers = "w915dp-h412dp-land-xxhdpi") fun phonePlayerSettingsWithChapters() = phoneChapters("phone-player-chapters-settings", Sheet.Settings, true)
+
     // ---- Offline: the server away, with and without a network or downloads. ----
 
     private fun <T> setFlow(owner: Any, field: String, value: T) {
