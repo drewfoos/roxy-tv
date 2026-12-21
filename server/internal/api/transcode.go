@@ -30,7 +30,7 @@ func (s *Server) transcodeStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if src == nil || len(src.Parts) == 0 {
-		writeError(w, 404, "source not found")
+		sourceGone(w, r)
 		return
 	}
 	q := r.URL.Query()
@@ -42,7 +42,7 @@ func (s *Server) transcodeStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	start = clampStart(start, src)
-	video, ok := mediaFile(w, src.Parts[0].Path)
+	video, ok := mediaFile(w, r, src.Parts[0].Path)
 	if !ok {
 		return
 	}
@@ -107,14 +107,14 @@ func (s *Server) transcodeStream(w http.ResponseWriter, r *http.Request) {
 	// started, and one client's newest ends its oldest rather than taking a third place.
 	client := conversionClient(r)
 	if !s.conv.mayStart(client) {
-		tooManyConversions(w)
+		tooManyConversions(w, r)
 		return
 	}
 	ctx, superseded, end := s.conv.begin(r.Context(), "transcode", client, clientShare(transcodeSlots))
 	defer end()
 	r = r.WithContext(ctx)
 	if !takeSlot(ctx, transcodeSlots, superseded, func() bool { return s.conv.giveWay("transcode") }) {
-		writeError(w, 503, "the server is already transcoding as much as it can")
+		conversionsFull(w, r, "transcode")
 		return
 	}
 	defer func() { <-transcodeSlots }()

@@ -443,7 +443,15 @@ func serverError(w http.ResponseWriter, r *http.Request, err error) {
 // already has that name", "at most 5 profiles per account". The same error value can
 // also be the database's or the disk's (the code that checks the name also asks the
 // database), and that text is not the caller's to read: then it is serverError.
+//
+// An error that another service let the request down with (Sonarr refusing, a
+// connection that found nobody) is neither: it is answered 502 by upstreamFailed, in
+// words with no address or path in them.
 func refuse(w http.ResponseWriter, r *http.Request, status int, err error) {
+	if _, _, ok := upstreamOf(err); ok {
+		upstreamFailed(w, r, err)
+		return
+	}
 	if ownFailure(err) {
 		serverError(w, r, err)
 		return
@@ -451,8 +459,13 @@ func refuse(w http.ResponseWriter, r *http.Request, status int, err error) {
 	writeError(w, status, err.Error())
 }
 
-// ownFailure: the error is, or wraps, one from the database or the filesystem.
+// ownFailure: the error is, or wraps, one from the database or the filesystem. Not one
+// from a connection to another service: a refused one wraps a system call's error too,
+// and Sonarr not answering read as "Something went wrong on the server" (EC-6).
 func ownFailure(err error) bool {
+	if _, _, ok := upstreamOf(err); ok {
+		return false
+	}
 	var db *sqlite.Error
 	var path *fs.PathError
 	var link *os.LinkError

@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	qrcode "github.com/skip2/go-qrcode"
 
+	"github.com/roxy-media/roxy/server/internal/fault"
 	"github.com/roxy-media/roxy/server/internal/auth"
 	"github.com/roxy-media/roxy/server/internal/model"
 	"github.com/roxy-media/roxy/server/internal/safe"
@@ -32,6 +33,12 @@ import (
 //	  -> {status: "pending"} | {status: "done", token, user, deviceId}
 //	GET  /v1/link/{code}                                      (signed in) which device asks
 //	POST /v1/link/{code}/approve                              (signed in) sign that device in
+
+// codeLinkExpired: the sign-in code is not known (any more): it lived its ten minutes, was
+// used, or the server restarted (codes are kept in memory). The device that showed it
+// asks for a new one. Both of the code's sides answer it: the TV's wait and QR, and the
+// phone's look and approval (which said it in two different sentences).
+const codeLinkExpired = "link_expired"
 
 const (
 	linkTTL = 10 * time.Minute
@@ -237,7 +244,7 @@ func (s *Server) linkStart(w http.ResponseWriter, r *http.Request) {
 	if !s.links.roomFor(e.client.Address) {
 		s.links.mu.Unlock()
 		w.Header().Set("Retry-After", "60")
-		writeError(w, http.StatusTooManyRequests, "Too many sign-in codes are waiting. Try again in a minute.")
+		writeErrorCode(w, http.StatusTooManyRequests, fault.CodeBusy, "Too many sign-in codes are waiting. Try again in a minute.")
 		return
 	}
 	for {
@@ -260,7 +267,7 @@ func (s *Server) linkStart(w http.ResponseWriter, r *http.Request) {
 func (s *Server) linkEntryFor(w http.ResponseWriter, r *http.Request) *linkEntry {
 	e := s.links.get(chi.URLParam(r, "code"))
 	if e == nil || subtle.ConstantTimeCompare([]byte(e.secret), []byte(r.URL.Query().Get("secret"))) != 1 {
-		writeError(w, 404, "code expired or unknown")
+		writeErrorCode(w, 404, codeLinkExpired, "This code has expired. Ask for a new one.")
 		return nil
 	}
 	return e
@@ -300,7 +307,7 @@ func (s *Server) linkWait(w http.ResponseWriter, r *http.Request) {
 	s.links.mu.Lock()
 	if e.delivered {
 		s.links.mu.Unlock()
-		writeError(w, 404, "code expired or unknown")
+		writeErrorCode(w, 404, codeLinkExpired, "This code has expired. Ask for a new one.")
 		return
 	}
 	e.delivered = true
@@ -314,7 +321,7 @@ func (s *Server) linkWait(w http.ResponseWriter, r *http.Request) {
 func (s *Server) linkInfo(w http.ResponseWriter, r *http.Request) {
 	e := s.links.get(chi.URLParam(r, "code"))
 	if e == nil {
-		writeError(w, 404, "This code has expired. Ask the TV for a new one.")
+		writeErrorCode(w, 404, codeLinkExpired, "This code has expired. Ask the TV for a new one.")
 		return
 	}
 	s.links.mu.Lock()
@@ -341,7 +348,7 @@ func (s *Server) linkApprove(w http.ResponseWriter, r *http.Request) {
 	}
 	e, ok := s.links.claim(chi.URLParam(r, "code"))
 	if e == nil {
-		writeError(w, 404, "This code has expired. Ask the TV for a new one.")
+		writeErrorCode(w, 404, codeLinkExpired, "This code has expired. Ask the TV for a new one.")
 		return
 	}
 	if !ok {

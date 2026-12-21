@@ -182,7 +182,7 @@ func (s *Server) discoverBrowse(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := s.discover.Browse(r.Context(), bq)
 	if err != nil {
-		upstreamError(w, "discover browse", err)
+		upstreamError(w, r, "tmdb", "discover browse", err)
 		return
 	}
 	writeJSON(w, 200, res)

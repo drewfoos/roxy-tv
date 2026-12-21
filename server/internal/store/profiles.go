@@ -67,6 +67,9 @@ func (s *Store) DefaultProfileID(ctx context.Context, userID string) (string, er
 	return p.ID, tx.Commit()
 }
 
+// ErrTooManyProfiles: the login has as many profiles as one may (model.MaxProfilesPerUser).
+var ErrTooManyProfiles = fmt.Errorf("at most %d profiles per account", model.MaxProfilesPerUser)
+
 // CreateProfile adds a profile to a login. The count and the insert share a transaction
 // so two concurrent creates can neither pass the limit nor both become the default.
 func (s *Store) CreateProfile(ctx context.Context, userID, name, avatarURL, avatarName string) (*model.Profile, error) {
@@ -81,7 +84,7 @@ func (s *Store) CreateProfile(ctx context.Context, userID, name, avatarURL, avat
 		return nil, err
 	}
 	if n >= model.MaxProfilesPerUser {
-		return nil, fmt.Errorf("at most %d profiles per account", model.MaxProfilesPerUser)
+		return nil, ErrTooManyProfiles
 	}
 	p, err := insertProfile(ctx, tx, userID, name, avatarURL, avatarName, n == 0)
 	if err != nil {

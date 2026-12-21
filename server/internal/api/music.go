@@ -24,6 +24,7 @@ import (
 	"github.com/roxy-media/roxy/server/internal/activity"
 	"github.com/roxy-media/roxy/server/internal/auth"
 	"github.com/roxy-media/roxy/server/internal/config"
+	"github.com/roxy-media/roxy/server/internal/fault"
 	"github.com/roxy-media/roxy/server/internal/imaging"
 	"github.com/roxy-media/roxy/server/internal/library"
 	"github.com/roxy-media/roxy/server/internal/model"
@@ -483,7 +484,7 @@ func (s *Server) musicWaveform(w http.ResponseWriter, r *http.Request) {
 	if t == nil {
 		return
 	}
-	real, ok := mediaFile(w, t.Path)
+	real, ok := mediaFile(w, r, t.Path)
 	if !ok {
 		return
 	}
@@ -582,7 +583,7 @@ func (s *Server) sendSong(w http.ResponseWriter, r *http.Request, download bool)
 			refuse(w, r, 400, err)
 			return
 		}
-		path, ok := mediaFile(w, t.Path)
+		path, ok := mediaFile(w, r, t.Path)
 		if !ok {
 			return
 		}
@@ -612,7 +613,7 @@ func (s *Server) sendSong(w http.ResponseWriter, r *http.Request, download bool)
 			if !errors.Is(err, music.ErrCannotConvert) { // said once, when it was tried
 				slog.Warn("music: conversion failed", "ref", ref, "track", t.ID, "format", f.Codec, "err", err)
 			}
-			writeJSON(w, 500, map[string]any{"error": "this song could not be converted (reference " + ref + ")", "code": "cannot_convert", "ref": ref})
+			fault.Write(w, 500, map[string]any{"error": "This song could not be converted (reference " + ref + ").", "code": "cannot_convert", "ref": ref})
 			return
 		}
 		ctype = f.Mime()
@@ -627,7 +628,7 @@ func (s *Server) sendSong(w http.ResponseWriter, r *http.Request, download bool)
 				file, err = os.Open(converted)
 			}
 			if err != nil {
-				writeError(w, 404, "file missing on disk")
+				serverError(w, r, err) // the server's own copy, in its own cache
 				return
 			}
 		}
@@ -643,7 +644,7 @@ func (s *Server) sendSong(w http.ResponseWriter, r *http.Request, download bool)
 		// The song's own file: opened and then checked, so that what is sent is what was
 		// checked (see safefs.OpenMedia).
 		var ok bool
-		if file, ok = openMediaFile(w, t.Path); !ok {
+		if file, ok = openMediaFile(w, r, t.Path); !ok {
 			return
 		}
 		if notMedia(w, r, file) {

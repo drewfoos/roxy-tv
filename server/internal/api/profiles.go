@@ -27,6 +27,7 @@ import (
 	"github.com/roxy-media/roxy/server/internal/metadata"
 	"github.com/roxy-media/roxy/server/internal/model"
 	"github.com/roxy-media/roxy/server/internal/netguard"
+	"github.com/roxy-media/roxy/server/internal/store"
 )
 
 // Profiles (docs/api/native.md "Profiles"): several viewers on one login. Clients send
@@ -99,6 +100,10 @@ func (s *Server) createProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	prof, err := s.store.CreateProfile(r.Context(), p.UserID, strings.TrimSpace(body.Name), body.AvatarURL, body.AvatarName)
+	if errors.Is(err, store.ErrTooManyProfiles) {
+		writeErrorCode(w, 400, "too_many_profiles", "An account has at most "+strconv.Itoa(model.MaxProfilesPerUser)+" profiles. Remove one to add another.")
+		return
+	}
 	if err != nil {
 		refuse(w, r, 400, err)
 		return
@@ -347,7 +352,7 @@ func (s *Server) avatarSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	chars, err := s.meta.AniList().SearchCharacters(r.Context(), r.URL.Query().Get("q"))
 	if err != nil {
-		refuse(w, r, 502, err)
+		upstreamError(w, r, "anilist", "avatar search", err) // anyone may ask: AniList's own words stay in the log
 		return
 	}
 	if chars == nil {

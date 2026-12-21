@@ -16,6 +16,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/roxy-media/roxy/server/internal/fault"
 	"github.com/roxy-media/roxy/server/internal/musicdiscover"
 	"github.com/roxy-media/roxy/server/internal/musicsource"
 	"github.com/roxy-media/roxy/server/internal/safe"
@@ -68,13 +69,13 @@ func (s *Server) musicSourceError(w http.ResponseWriter, r *http.Request, err er
 	case errors.Is(err, musicdiscover.ErrNoSource):
 		writeErrorCode(w, http.StatusNotFound, "no_source", "No music source is set up on this server.")
 	case errors.As(err, &has):
-		writeJSON(w, http.StatusConflict, map[string]any{"error": "That song is already in the library.", "code": "in_library", "trackId": has.TrackID})
+		fault.Write(w, http.StatusConflict, map[string]any{"error": "That song is already in the library.", "code": "in_library", "trackId": has.TrackID})
 	case errors.As(err, &many):
 		words, which := fmt.Sprintf("%d songs are being fetched for you already. Wait for one to arrive.", many.Limit), "at_once"
 		if many.Day {
 			words, which = fmt.Sprintf("That is %d songs within a day. More tomorrow.", many.Limit), "per_day"
 		}
-		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": words, "code": "too_many_gets", "limit": which})
+		fault.Write(w, http.StatusTooManyRequests, map[string]any{"error": words, "code": "too_many_gets", "limit": which})
 	case errors.Is(err, musicdiscover.ErrUnknownSong):
 		writeErrorCode(w, http.StatusNotFound, "unknown_song", "That suggestion is not known any more. Open Discover again.")
 	case errors.Is(err, musicdiscover.ErrNoSuchGet):
@@ -95,10 +96,11 @@ func (s *Server) musicSourceError(w http.ResponseWriter, r *http.Request, err er
 	case ownFailure(err):
 		serverError(w, r, err)
 	default:
+		ref := fault.Ref() // the source's own words are in the log under it, not in the answer
 		if r.Context().Err() == nil {
-			slog.Warn("music discover: the source did not answer", "route", routeOf(r), "err", err)
+			slog.Warn("music discover: the source did not answer", "ref", ref, "route", routeOf(r), "err", err)
 		}
-		writeErrorCode(w, http.StatusBadGateway, "source_away", "The music source did not answer. Try again in a moment.")
+		fault.Write(w, http.StatusBadGateway, map[string]any{"error": "The music source did not answer. Try again in a moment.", "code": "source_away", "ref": ref})
 	}
 }
 

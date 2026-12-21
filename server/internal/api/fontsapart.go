@@ -119,7 +119,7 @@ func (s *Server) extractAttachments(w http.ResponseWriter, r *http.Request, src 
 		writeError(w, 404, "source has no file")
 		return nil, false
 	}
-	video, ok := mediaFile(w, src.Parts[0].Path)
+	video, ok := mediaFile(w, r, src.Parts[0].Path)
 	if !ok {
 		return nil, false
 	}
@@ -190,7 +190,7 @@ type fontFile struct {
 func (s *Server) sourceFonts(w http.ResponseWriter, r *http.Request) {
 	src, err := s.store.GetSource(r.Context(), chi.URLParam(r, "id"))
 	if err != nil || src == nil {
-		writeError(w, 404, "source not found")
+		writeErrorCode(w, 404, codeFileGone, "This video is no longer in the library.")
 		return
 	}
 	atts, ok := s.extractAttachments(w, r, src)

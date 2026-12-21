@@ -258,8 +258,8 @@ func takeSlot(ctx context.Context, slots chan struct{}, wait bool, makeRoom func
 	}
 }
 
-// tooManyConversions answers a client that starts conversions faster than a player does.
-func tooManyConversions(w http.ResponseWriter) {
-	w.Header().Set("Retry-After", "2")
-	writeErrorCode(w, http.StatusTooManyRequests, "too_many_conversions", "too many conversions started; slow down")
+// tooManyConversions answers a client that starts conversions faster than a player does
+// (logged and referenced as every refused start is: refuseStart).
+func tooManyConversions(w http.ResponseWriter, r *http.Request) {
+	refuseStart(w, r, http.StatusTooManyRequests, "too_many_conversions", "Too many conversions were started on this device at once. Wait a moment.", 2)
 }

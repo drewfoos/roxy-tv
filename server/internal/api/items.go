@@ -287,7 +287,7 @@ func (s *Server) getSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if src == nil {
-		writeError(w, 404, "source not found")
+		writeErrorCode(w, 404, codeFileGone, "This video is no longer in the library.")
 		return
 	}
 	writeJSON(w, 200, src)

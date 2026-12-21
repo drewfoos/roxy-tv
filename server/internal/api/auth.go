@@ -12,6 +12,11 @@ import (
 	"github.com/roxy-media/roxy/server/internal/model"
 )
 
+// codeWrongPasswords: the sign-in (or a password change) is held back after too many wrong
+// passwords, for Retry-After seconds. Not rate_limited: that one is any call too often,
+// and a client words them apart (docs/api/errors.md).
+const codeWrongPasswords = "too_many_wrong_passwords"
+
 // Native auth for Roxy clients. Tokens are the same opaque device tokens the compat
 // surface issues, so one store serves both; clients send `Authorization: Bearer <token>`
 // or, for media URLs the player fetches itself, `?api_key=<token>`.
@@ -55,7 +60,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		secs := int(retry.After.Seconds()) + 1
 		slog.Warn("login throttled", "user", body.Username, "from", ci.Address, "wait_s", secs)
 		w.Header().Set("Retry-After", strconv.Itoa(secs))
-		writeError(w, http.StatusTooManyRequests, fmt.Sprintf("Too many wrong passwords. Try again in %s.", humanWait(secs)))
+		writeErrorCode(w, http.StatusTooManyRequests, codeWrongPasswords, fmt.Sprintf("Too many wrong passwords. Try again in %s.", humanWait(secs)))
 		return
 	}
 	if err != nil {
@@ -122,7 +127,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 	case errors.As(err, &retry):
 		secs := int(retry.After.Seconds()) + 1
 		w.Header().Set("Retry-After", strconv.Itoa(secs))
-		writeError(w, http.StatusTooManyRequests, fmt.Sprintf("Too many wrong passwords. Try again in %s.", humanWait(secs)))
+		writeErrorCode(w, http.StatusTooManyRequests, codeWrongPasswords, fmt.Sprintf("Too many wrong passwords. Try again in %s.", humanWait(secs)))
 	case errors.Is(err, auth.ErrWrongPassword):
 		slog.Warn("password change: wrong current password", "user", p.User.Name)
 		refuse(w, r, 403, err)

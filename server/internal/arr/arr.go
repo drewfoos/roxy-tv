@@ -154,7 +154,7 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, body
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u, rdr)
 	if err != nil {
-		return err
+		return &Error{App: c.Name, Kind: KindAway, text: err.Error(), err: err} // an address that is not one
 	}
 	req.Header.Set("X-Api-Key", c.cfg.APIKey)
 	req.Header.Set("Accept", "application/json")
@@ -164,9 +164,10 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, body
 	resp, err := c.http.Do(req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "deadline exceeded") {
-			return fmt.Errorf("%s at %s did not answer (check the address, and that Roxy Server can reach it)", c.Name, c.cfg.URL)
+			return &Error{App: c.Name, Kind: KindAway, err: err,
+				text: fmt.Sprintf("%s at %s did not answer (check the address, and that Roxy Server can reach it)", c.Name, c.cfg.URL)}
 		}
-		return fmt.Errorf("%s: %w", c.Name, err)
+		return &Error{App: c.Name, Kind: KindAway, err: err, text: fmt.Sprintf("%s: %v", c.Name, err)}
 	}
 	defer resp.Body.Close()
 	// One byte past the limit shows a reply that does not fit. A reply cut short used to
@@ -174,20 +175,23 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, body
 	// episode list or history, or a big search result, is well over a megabyte.
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxReply+1))
 	if err != nil {
-		return fmt.Errorf("%s: reading the reply to %s %s: %w", c.Name, method, path, err)
+		return &Error{App: c.Name, Kind: KindAway, err: err, text: fmt.Sprintf("%s: reading the reply to %s %s: %v", c.Name, method, path, err)}
 	}
 	if int64(len(data)) > maxReply {
-		return fmt.Errorf("%s: the reply to %s %s is larger than %d MB", c.Name, method, path, maxReply>>20)
+		return &Error{App: c.Name, Kind: KindUnreadable, text: fmt.Sprintf("%s: the reply to %s %s is larger than %d MB", c.Name, method, path, maxReply>>20)}
 	}
 	if resp.StatusCode == 401 {
-		return fmt.Errorf("%s: the API key was rejected", c.Name)
+		return &Error{App: c.Name, Kind: KindKey, Status: 401, text: fmt.Sprintf("%s: the API key was rejected", c.Name)}
 	}
 	if resp.StatusCode >= 300 {
 		msg := arrMessage(data)
-		return fmt.Errorf("%s: HTTP %d %s %s: %s", c.Name, resp.StatusCode, method, path, msg)
+		return &Error{App: c.Name, Kind: KindRefused, Status: resp.StatusCode, Message: msg,
+			text: fmt.Sprintf("%s: HTTP %d %s %s: %s", c.Name, resp.StatusCode, method, path, msg)}
 	}
 	if out != nil && len(data) > 0 {
-		return json.Unmarshal(data, out)
+		if err := json.Unmarshal(data, out); err != nil {
+			return &Error{App: c.Name, Kind: KindUnreadable, err: err, text: err.Error()}
+		}
 	}
 	return nil
 }

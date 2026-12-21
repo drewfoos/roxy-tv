@@ -29,6 +29,7 @@ func (s *Server) adminRequests(w http.ResponseWriter, r *http.Request) {
 		if q.Status == "approval" {
 			waiting++
 		}
+		q.ErrorRef = discover.FailureRef(&q) // the admins read the reason, and the reference with it
 		out = append(out, row{Request: q, Poster: q.PosterPath, Download: s.discover.Download(q.ID)})
 	}
 	writeJSON(w, 200, map[string]any{"requests": out, "waiting": waiting})

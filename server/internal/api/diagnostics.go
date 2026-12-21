@@ -29,7 +29,8 @@ var crashReports = sync.OnceValue(func() *rateLimiter { return newRateLimiter(1.
 // it can be read from the server's log (docker logs roxy | grep "client crash").
 func (s *Server) clientCrash(w http.ResponseWriter, r *http.Request) {
 	if !crashReports().allow(reporter(r)) {
-		writeError(w, http.StatusTooManyRequests, "too many crash reports")
+		w.Header().Set("Retry-After", "60") // one a minute, after a burst of five
+		writeErrorCode(w, http.StatusTooManyRequests, "rate_limited", "too many crash reports")
 		return
 	}
 	var body struct {
@@ -66,7 +67,8 @@ var startReports = sync.OnceValue(func() *rateLimiter { return newRateLimiter(0.
 // "player start"): the device's own timings, from every play.
 func (s *Server) clientStart(w http.ResponseWriter, r *http.Request) {
 	if !startReports().allow(reporter(r)) {
-		writeError(w, http.StatusTooManyRequests, "too many start reports")
+		w.Header().Set("Retry-After", "2") // one every two seconds, after a burst of ten
+		writeErrorCode(w, http.StatusTooManyRequests, "rate_limited", "too many start reports")
 		return
 	}
 	var body struct {

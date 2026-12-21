@@ -32,7 +32,7 @@ func (s *Server) trickplayManifest(w http.ResponseWriter, r *http.Request) {
 	}
 	src, err := s.store.GetSource(r.Context(), id)
 	if err != nil || src == nil {
-		writeError(w, 404, "source not found")
+		writeErrorCode(w, 404, codeFileGone, "This video is no longer in the library.")
 		return
 	}
 	if s.trick.Failed(id) {

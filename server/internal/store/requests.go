@@ -59,8 +59,11 @@ type Request struct {
 	FilmSeasons []int  `json:"filmSeasons,omitempty"`
 	ArrID       int    `json:"arrId,omitempty"`
 	Error       string `json:"error,omitempty"`
-	CreatedAt   string `json:"createdAt"`
-	UpdatedAt   string `json:"updatedAt"`
+	// ErrorRef: a failed request's reference in the server's log (discover.FailureRef),
+	// set by the API where it answers with the request; not a column.
+	ErrorRef  string `json:"errorRef,omitempty"`
+	CreatedAt string `json:"createdAt"`
+	UpdatedAt string `json:"updatedAt"`
 }
 
 const requestCols = `r.id, r.media_type, r.tmdb_id, r.title, COALESCE(r.year, 0), COALESCE(r.poster_path, ''), r.user_id, COALESCE(NULLIF(r.requested_by, ''), u.name, ''), r.status, COALESCE(r.arr_id, 0), COALESCE(r.error, ''), r.created_at, r.updated_at, COALESCE(r.seasons, ''), COALESCE(r.episodes, ''), r.film_scope`

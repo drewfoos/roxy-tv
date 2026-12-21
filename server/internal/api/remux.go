@@ -29,14 +29,14 @@ func (s *Server) remuxStream(w http.ResponseWriter, r *http.Request) {
 	}
 	client := conversionClient(r)
 	if !s.conv.mayStart(client) {
-		tooManyConversions(w)
+		tooManyConversions(w, r)
 		return
 	}
 	ctx, superseded, end := s.conv.begin(r.Context(), "remux", client, clientShare(remuxSlots))
 	defer end()
 	r = r.WithContext(ctx)
 	if !takeSlot(ctx, remuxSlots, superseded, func() bool { return s.conv.giveWay("remux") }) {
-		writeError(w, 503, "the server is already remuxing as much as it can")
+		conversionsFull(w, r, "remux")
 		return
 	}
 	defer func() { <-remuxSlots }()
@@ -75,7 +75,7 @@ func (s *Server) remuxRequest(w http.ResponseWriter, r *http.Request) (*model.Me
 		return nil, req, false
 	}
 	if src == nil || len(src.Parts) == 0 {
-		writeError(w, 404, "source not found")
+		sourceGone(w, r)
 		return nil, req, false
 	}
 	q := r.URL.Query()
@@ -85,7 +85,7 @@ func (s *Server) remuxRequest(w http.ResponseWriter, r *http.Request) (*model.Me
 		return nil, req, false
 	}
 	start = clampStart(start, src)
-	video, ok := mediaFile(w, src.Parts[0].Path)
+	video, ok := mediaFile(w, r, src.Parts[0].Path)
 	if !ok {
 		return nil, req, false
 	}

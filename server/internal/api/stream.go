@@ -44,7 +44,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if src == nil || len(src.Parts) == 0 {
-		writeError(w, 404, "source not found")
+		sourceGone(w, r)
 		return
 	}
 	// No part asked for is the first. One that is asked for must be a whole number: "abc"
@@ -65,7 +65,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	}
 	// Opened and then checked, so that what is sent is what was checked: the name checked
 	// and then opened again could be another file by then (see safefs.OpenMedia).
-	f, ok := openMediaFile(w, part.Path)
+	f, ok := openMediaFile(w, r, part.Path)
 	if !ok {
 		return
 	}
@@ -93,15 +93,11 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 }
 
 // mediaFile resolves a media path (video, sidecar) and refuses one that a symlink leads
-// out of the media folders: 403, and ok is false. A missing file is a 404.
-func mediaFile(w http.ResponseWriter, path string) (string, bool) {
+// out of the media folders: 403, and ok is false. A missing file is a 404 (refuseFile).
+func mediaFile(w http.ResponseWriter, r *http.Request, path string) (string, bool) {
 	real, err := safefs.MediaPath(path)
 	if err != nil {
-		if os.IsNotExist(err) {
-			writeError(w, 404, "file missing on disk")
-		} else {
-			writeError(w, 403, "file is outside the media folders")
-		}
+		refuseFile(w, r, path, err)
 		return "", false
 	}
 	return real, true
@@ -109,14 +105,11 @@ func mediaFile(w http.ResponseWriter, path string) (string, bool) {
 
 // openMediaFile opens a media file that is about to be sent as it is: mediaFile's check,
 // made of the file that was opened and not of its name a moment before (safefs.OpenMedia).
-func openMediaFile(w http.ResponseWriter, path string) (*os.File, bool) {
+// A file that is there and cannot be read was called "outside the media folders".
+func openMediaFile(w http.ResponseWriter, r *http.Request, path string) (*os.File, bool) {
 	f, _, err := safefs.OpenMedia(path)
 	if err != nil {
-		if os.IsNotExist(err) {
-			writeError(w, 404, "file missing on disk")
-		} else {
-			writeError(w, 403, "file is outside the media folders")
-		}
+		refuseFile(w, r, path, err)
 		return nil, false
 	}
 	return f, true
@@ -131,7 +124,7 @@ func notMedia(w http.ResponseWriter, r *http.Request, f *os.File) bool {
 		return false
 	}
 	slog.Warn("refused to send a file that is not media", "file", f.Name(), "err", err)
-	refuse(w, r, http.StatusUnsupportedMediaType, err)
+	refuseStart(w, r, http.StatusUnsupportedMediaType, codeNotMedia, "What is in this file's place on the server is not a video or a song.", 0, "file", f.Name())
 	return true
 }
 
@@ -141,7 +134,7 @@ func notMedia(w http.ResponseWriter, r *http.Request, f *os.File) bool {
 func (s *Server) getAttachment(w http.ResponseWriter, r *http.Request) {
 	src, err := s.store.GetSource(r.Context(), chi.URLParam(r, "id"))
 	if err != nil || src == nil {
-		writeError(w, 404, "source not found")
+		writeErrorCode(w, 404, codeFileGone, "This video is no longer in the library.")
 		return
 	}
 	idx, ok := pathIndex(w, r)
@@ -285,7 +278,7 @@ func contentDisposition(kind, name string) string {
 func (s *Server) getSubtitle(w http.ResponseWriter, r *http.Request) {
 	src, err := s.store.GetSource(r.Context(), chi.URLParam(r, "id"))
 	if err != nil || src == nil {
-		writeError(w, 404, "source not found")
+		writeErrorCode(w, 404, codeFileGone, "This video is no longer in the library.")
 		return
 	}
 	idx, ok := pathIndex(w, r)
@@ -320,7 +313,7 @@ func (s *Server) getSubtitle(w http.ResponseWriter, r *http.Request) {
 		// name checked and then opened again could be another file by then, or a pipe
 		// that never answers).
 		var ok bool
-		if f, ok = openMediaFile(w, st.ExternalPath); !ok {
+		if f, ok = openMediaFile(w, r, st.ExternalPath); !ok {
 			return
 		}
 		defer f.Close()
@@ -339,7 +332,7 @@ func (s *Server) getSubtitle(w http.ResponseWriter, r *http.Request) {
 			input, index := "", st.Index
 			var others []probe.TextTrack
 			if st.ExternalPath != "" {
-				p, ok := mediaFile(w, st.ExternalPath)
+				p, ok := mediaFile(w, r, st.ExternalPath)
 				if !ok {
 					return
 				}
@@ -348,7 +341,7 @@ func (s *Server) getSubtitle(w http.ResponseWriter, r *http.Request) {
 					index = *st.ExternalIndex // a track inside a .mks
 				}
 			} else {
-				video, ok := mediaFile(w, src.Parts[0].Path)
+				video, ok := mediaFile(w, r, src.Parts[0].Path)
 				if !ok {
 					return
 				}

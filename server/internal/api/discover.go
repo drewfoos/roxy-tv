@@ -13,8 +13,10 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/roxy-media/roxy/server/internal/arr"
 	"github.com/roxy-media/roxy/server/internal/auth"
 	"github.com/roxy-media/roxy/server/internal/discover"
+	"github.com/roxy-media/roxy/server/internal/fault"
 	"github.com/roxy-media/roxy/server/internal/model"
 	"github.com/roxy-media/roxy/server/internal/store"
 )
@@ -22,9 +24,18 @@ import (
 // Discover (Roxy's request flow): TMDB rows and search annotated with what the library has
 // and what was requested; requests go to Sonarr / Radarr when configured.
 
+// The codes of a part of the server its owner has not set up (docs/api/errors.md).
+const (
+	codeDiscoverNotSetUp = "discover_not_set_up" // no TMDB key: Discover, its requests and their settings
+	codeRequestsNotSetUp = "requests_not_set_up" // no Sonarr (series) or Radarr (films) to send a request to
+)
+
+// discoverGuard answers 503 discover_not_set_up while the server has no TMDB key. The
+// words named the variable the key is set by to every user; how to set it up is for the
+// owner, and is on the Account page and in the docs.
 func (s *Server) discoverGuard(w http.ResponseWriter) bool {
 	if s.discover == nil || !s.discover.Enabled() {
-		writeError(w, 503, "Discover needs a TMDB key on the server (ROXY_TMDB_API_KEY)")
+		writeErrorCode(w, 503, codeDiscoverNotSetUp, "Discover isn't set up on this server yet: it needs a TMDB key, which the server's owner adds under Account.")
 		return false
 	}
 	return true
@@ -37,7 +48,7 @@ func (s *Server) discoverRows(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, err := s.discover.Rows(r.Context())
 	if err != nil {
-		upstreamError(w, "discover rows", err)
+		upstreamError(w, r, "tmdb", "discover rows", err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{
@@ -53,7 +64,7 @@ func (s *Server) discoverSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	items, err := s.discover.Search(r.Context(), r.URL.Query().Get("q"))
 	if err != nil {
-		upstreamError(w, "discover search", err)
+		upstreamError(w, r, "tmdb", "discover search", err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"items": items})
@@ -72,7 +83,7 @@ func (s *Server) discoverEpisodes(w http.ResponseWriter, r *http.Request) {
 	}
 	eps, err := s.discover.Episodes(r.Context(), id, n)
 	if err != nil {
-		upstreamError(w, "discover episodes", err)
+		upstreamError(w, r, "tmdb", "discover episodes", err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"episodes": eps})
@@ -94,7 +105,7 @@ func (s *Server) discoverFilms(w http.ResponseWriter, r *http.Request) {
 	}
 	films, err := s.discover.Films(r.Context(), id)
 	if err != nil {
-		upstreamError(w, "discover films", err)
+		upstreamError(w, r, "tmdb", "discover films", err)
 		return
 	}
 	if films.Films == nil {
@@ -127,7 +138,7 @@ func (s *Server) itemSimilar(w http.ResponseWriter, r *http.Request) {
 	}
 	items, err := s.discover.Similar(r.Context(), kind, id)
 	if err != nil {
-		upstreamError(w, "similar", err)
+		upstreamError(w, r, "tmdb", "similar", err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"items": items})
@@ -145,7 +156,7 @@ func (s *Server) person(w http.ResponseWriter, r *http.Request) {
 	}
 	p, err := s.discover.Person(r.Context(), id)
 	if err != nil {
-		upstreamError(w, "person", err)
+		upstreamError(w, r, "tmdb", "person", err)
 		return
 	}
 	writeJSON(w, 200, p)
@@ -162,18 +173,38 @@ func (s *Server) discoverDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	d, err := s.discover.Detail(r.Context(), chi.URLParam(r, "type"), id)
 	if err != nil {
-		upstreamError(w, "discover detail", err)
+		upstreamError(w, r, "tmdb", "discover detail", err)
 		return
 	}
-	// Who asked is the requester's and the admins' business: others see the request's
-	// state, not the account behind it. (A copy: the detail is cached and shared.)
-	if p := auth.PrincipalFrom(r.Context()); d.Request != nil && (p == nil || (!p.IsAdmin && p.UserID != d.Request.UserID)) {
-		dd, rq := *d, *d.Request
-		rq.UserID, rq.UserName, rq.ArrID = "", "", 0
-		dd.Request = &rq
+	if d.Request != nil {
+		dd := *d // a copy: the detail is cached and shared
+		dd.Request = requestFor(auth.PrincipalFrom(r.Context()), d.Request)
 		d = &dd
 	}
 	writeJSON(w, 200, d)
+}
+
+// requestFailedWords is what a failed request says to whoever may not read why (D2).
+const requestFailedWords = "The request could not be sent. The server's owner can see why"
+
+// requestFor is a request as p may read it, a copy:
+//   - who asked is the requester's and the admins' business: others see the request's
+//     state, not the account behind it;
+//   - why it failed, in a request app's own words, is the admins' alone. Those words name
+//     the app's address on the home network, Docker's resolver, a folder of the media disk
+//     and an account on it, and every user was shown them. Everyone else reads a plain
+//     sentence with the reference the failure is logged under (D2, EC-5). A declined
+//     request's reason is the admin's words to the household, and stays.
+func requestFor(p *model.Principal, rq *store.Request) *store.Request {
+	c := *rq
+	admin := p != nil && p.IsAdmin
+	if !admin && (p == nil || p.UserID != rq.UserID) {
+		c.UserID, c.UserName, c.ArrID = "", "", 0
+	}
+	if c.ErrorRef = discover.FailureRef(rq); c.ErrorRef != "" && !admin {
+		c.Error = requestFailedWords + " (reference " + c.ErrorRef + ")."
+	}
+	return &c
 }
 
 // GET /v1/discover/{type}/{tmdbId}/details -> the "More details" page for a title that
@@ -191,7 +222,7 @@ func (s *Server) discoverMoreDetails(w http.ResponseWriter, r *http.Request) {
 	}
 	d, err := s.discover.Detail(r.Context(), kind, id)
 	if err != nil {
-		upstreamError(w, "discover details", err)
+		upstreamError(w, r, "tmdb", "discover details", err)
 		return
 	}
 	it := model.Item{Type: model.TypeSeries, Title: d.Title, Overview: d.Overview, Genres: d.Genres, IsAnime: d.IsAnime, ProviderIDs: map[string]string{"tmdb": strconv.Itoa(id)}}
@@ -283,7 +314,7 @@ func (s *Server) discoverRequest(w http.ResponseWriter, r *http.Request) {
 		if body.Type == "movie" {
 			app = "Radarr"
 		}
-		writeError(w, 412, app+" isn't connected to Roxy Server yet. An admin can connect it under Account → Server → Sonarr & Radarr.")
+		writeErrorCode(w, 412, codeRequestsNotSetUp, app+" isn't connected to Roxy Server yet. An admin can connect it under Account → Server → Sonarr & Radarr.")
 		return
 	}
 	var req *store.Request
@@ -297,7 +328,7 @@ func (s *Server) discoverRequest(w http.ResponseWriter, r *http.Request) {
 		refuse(w, r, 409, err)
 		return
 	}
-	writeJSON(w, 200, req)
+	writeJSON(w, 200, requestFor(p, req))
 }
 
 // POST /v1/discover/requests/{id}/search -> {ok}: ask Sonarr / Radarr to look again for
@@ -405,11 +436,34 @@ func searchBody(w http.ResponseWriter, r *http.Request) (searchTarget, bool) {
 
 var episodeCodeRe = regexp.MustCompile(`^[sS](\d{1,4})[eE](\d{1,5})$`)
 
-// upstreamError logs the real cause and tells the client only that TMDB did not answer:
-// transport errors quote URLs and must not reach the app.
-func upstreamError(w http.ResponseWriter, what string, err error) {
-	slog.Warn(what+" failed", "err", err)
-	writeError(w, 502, "TMDB did not answer; try again in a moment")
+// upstreamError answers a request that TMDB (or, by its name, another service the
+// server reads from) let down: it logs the real cause under a reference and tells the
+// client only that the service did not answer, with the code upstream_away: transport
+// errors quote URLs and must not reach the app. A failure of the server's own on the way
+// (its database) is that, not TMDB's.
+func upstreamError(w http.ResponseWriter, r *http.Request, service, what string, err error) {
+	if ownFailure(err) {
+		serverError(w, r, err)
+		return
+	}
+	ref := fault.Ref()
+	if r.Context().Err() == nil {
+		slog.Warn(what+" failed", "ref", ref, "upstream", service, "err", err)
+	}
+	fault.Write(w, http.StatusBadGateway, map[string]any{
+		"error": upstreamTitle(service) + " did not answer; try again in a moment", "code": codeUpstreamAway, "upstream": service, "ref": ref,
+	})
+}
+
+// upstreamTitle is a service's name as people write it.
+func upstreamTitle(service string) string {
+	switch service {
+	case "tmdb":
+		return "TMDB"
+	case "anilist":
+		return "AniList"
+	}
+	return arr.Title(service)
 }
 
 // GET /v1/discover/requests -> {items}
@@ -451,7 +505,7 @@ func (s *Server) discoverApprove(w http.ResponseWriter, r *http.Request) {
 		refuse(w, r, 400, err)
 		return
 	}
-	writeJSON(w, 200, req)
+	writeJSON(w, 200, requestFor(auth.PrincipalFrom(r.Context()), req))
 }
 
 // POST /v1/discover/requests/{id}/decline {reason?} (admin) -> request

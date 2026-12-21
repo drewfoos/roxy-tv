@@ -19,8 +19,12 @@ func (s *Server) mediaToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	src, err := s.store.GetSource(r.Context(), chi.URLParam(r, "id"))
-	if err != nil || src == nil {
-		writeError(w, 404, "source not found")
+	if err != nil {
+		serverError(w, r, err) // the database's failure, not a file gone
+		return
+	}
+	if src == nil {
+		sourceGone(w, r)
 		return
 	}
 	tok, exp, err := s.authSvc.NewMediaToken(r.Context(), src.ID, p.UserID, p.DeviceID)

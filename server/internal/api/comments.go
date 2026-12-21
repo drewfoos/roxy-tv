@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/roxy-media/roxy/server/internal/auth"
+	"github.com/roxy-media/roxy/server/internal/fault"
 	"github.com/roxy-media/roxy/server/internal/model"
 	"github.com/roxy-media/roxy/server/internal/trakt"
 )
@@ -300,7 +301,7 @@ func (s *Server) traktSettingsPut(w http.ResponseWriter, r *http.Request) {
 	// A client id is letters, digits and a few signs: anything else is not one, is not
 	// kept and is sent nowhere.
 	if body.ClientID != "" && !trakt.ValidKey(body.ClientID) {
-		writeJSON(w, 400, map[string]any{"error": "That is not a Trakt Client ID: it is the long line of letters and digits on your app's page at Trakt.", "code": "trakt_key"})
+		fault.Write(w, 400, map[string]any{"error": "That is not a Trakt Client ID: it is the long line of letters and digits on your app's page at Trakt.", "code": "trakt_key"})
 		return
 	}
 	if body.ClientID != "" && body.ClientID != cur.ClientID {
@@ -308,7 +309,7 @@ func (s *Server) traktSettingsPut(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		// Any show will do: the question is whether Trakt takes the key.
 		if _, err := s.traktWith(r.Context(), body.ClientID).FindShow(ask, map[string]string{"tmdb": "1396"}); errors.Is(err, trakt.ErrKey) {
-			writeJSON(w, 400, map[string]any{"error": "Trakt refused this key. It is the Client ID of an app under your Trakt settings.", "code": "trakt_key"})
+			fault.Write(w, 400, map[string]any{"error": "Trakt refused this key. It is the Client ID of an app under your Trakt settings.", "code": "trakt_key"})
 			return
 		} else if err != nil && !errors.Is(err, trakt.ErrNotFound) {
 			slog.Warn("comments: the Trakt key could not be tried", "err", err)

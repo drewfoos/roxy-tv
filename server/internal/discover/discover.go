@@ -5,6 +5,7 @@ package discover
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -1363,6 +1364,19 @@ func seasonsForSonarr(r *store.Request) []int {
 	return out
 }
 
+// FailureRef is the reference a failed request is logged under when it fails, and shown
+// with to the people who may not read why (D2: a request app's own words name addresses
+// of the home network and folders of the media disk; they are for the log and the
+// admins). It is made of the request and its error, so it is the same wherever it is
+// shown and needs no column of its own. "" for a request that has not failed.
+func FailureRef(r *store.Request) string {
+	if r == nil || r.Status != "failed" || r.Error == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(r.ID + "\x00" + r.Error))
+	return hex.EncodeToString(sum[:4])
+}
+
 func (s *Service) send(ctx context.Context, r *store.Request, det *Detail) {
 	sonarr, radarr := s.clients()
 	switch r.MediaType {
@@ -1372,6 +1386,7 @@ func (s *Service) send(ctx context.Context, r *store.Request, det *Detail) {
 		}
 		if det.TVDBID == 0 {
 			r.Status, r.Error = "failed", "TMDB has no TVDB id for this series"
+			slog.Warn("discover: request failed", "ref", FailureRef(r), "title", r.Title, "err", r.Error)
 			return
 		}
 		// Episodes (specials) are monitored inside AddSeries: for a new series only once
@@ -1379,7 +1394,7 @@ func (s *Service) send(ctx context.Context, r *store.Request, det *Detail) {
 		id, err := sonarr.AddSeries(ctx, det.TVDBID, det.IsAnime, seasonsForSonarr(r), r.Episodes, s.specialRefs(ctx, r))
 		if err != nil {
 			r.Status, r.Error = "failed", err.Error()
-			slog.Warn("discover: sonarr add failed", "title", r.Title, "err", err)
+			slog.Warn("discover: sonarr add failed", "ref", FailureRef(r), "title", r.Title, "err", err)
 			return
 		}
 		r.Status, r.ArrID, r.Error = "sent", id, ""
@@ -1391,7 +1406,7 @@ func (s *Service) send(ctx context.Context, r *store.Request, det *Detail) {
 		id, err := radarr.AddMovie(ctx, r.TMDBID, det != nil && det.IsAnime)
 		if err != nil {
 			r.Status, r.Error = "failed", err.Error()
-			slog.Warn("discover: radarr add failed", "title", r.Title, "err", err)
+			slog.Warn("discover: radarr add failed", "ref", FailureRef(r), "title", r.Title, "err", err)
 			return
 		}
 		r.Status, r.ArrID, r.Error = "sent", id, ""
