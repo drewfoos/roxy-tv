@@ -4,14 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/roxy-media/roxy/server/internal/model"
+	"github.com/roxy-media/roxy/server/internal/netguard"
 )
 
 // TMDB is the themoviedb.org v3 provider. Movies and series; TVDB ids from Sonarr are
@@ -112,6 +115,52 @@ func (t *TMDB) image(size, path string) string {
 	}
 	return t.images + size + path
 }
+
+// tmdbPicturePath is a picture's path as TMDB names them ("/kqjL17yufvn9OVLyXYpvtyrFfak.jpg"):
+// one name, no folders, nothing that could make the address another.
+var tmdbPicturePath = regexp.MustCompile(`^/[A-Za-z0-9_-]{1,64}\.(?:jpg|jpeg|png|webp)$`)
+
+// ErrNotAPicturePath: a path that is not one of TMDB's pictures' was not asked for.
+var ErrNotAPicturePath = errors.New("not a TMDB picture's path")
+
+// Picture reads one of TMDB's pictures (path as TMDB names it, at size: "w780",
+// "original"), at most max bytes, for a server that keeps its own copy (Discover's
+// vertical banner): from TMDB's picture servers, which the API's rate limit does not
+// cover, following no redirect off the public internet.
+func (t *TMDB) Picture(ctx context.Context, size, path string, max int64) ([]byte, error) {
+	if !tmdbPicturePath.MatchString(path) || (size != "original" && !tmdbPictureSize.MatchString(size)) {
+		return nil, ErrNotAPicturePath
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, t.image(size, path), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", userAgent)
+	c := *t.client
+	c.CheckRedirect = netguard.CheckRedirect
+	resp, err := c.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound, http.StatusForbidden, http.StatusGone:
+		return nil, fmt.Errorf("%w (status %d)", errImageGone, resp.StatusCode)
+	default:
+		return nil, fmt.Errorf("status %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, max+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > max {
+		return nil, fmt.Errorf("larger than %d MB", max>>20)
+	}
+	return data, nil
+}
+
+var tmdbPictureSize = regexp.MustCompile(`^[wh][0-9]{2,4}$`)
 
 // ---- wire types ----
 
@@ -638,3 +687,6 @@ func tmdbAdvisories(descriptors []string) []string {
 	}
 	return out
 }
+
+// PictureGone says a picture read by Picture is not there any more (404, 403, 410).
+func PictureGone(err error) bool { return errors.Is(err, errImageGone) }

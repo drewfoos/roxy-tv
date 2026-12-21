@@ -69,6 +69,9 @@ type Detail struct {
 	// Logo is the title's logo art (English or language-less), drawn over the banner
 	// like the library's title pages; empty when TMDB has none.
 	Logo string `json:"logo,omitempty"`
+	// Hero is the address of the title's vertical banner (TMDB's best poster with no words
+	// on it, the server's own copy: hero.go), the phone's banner; empty when TMDB has none.
+	Hero string `json:"hero,omitempty"`
 	// OfficialRating is the US age rating (TV-14, PG-13), shown as the age badge.
 	OfficialRating string         `json:"officialRating,omitempty"`
 	SeasonCount    int            `json:"seasonCount,omitempty"`
@@ -150,9 +153,13 @@ type Service struct {
 	// TMDB is a shared public service: besides the client's own token bucket (shared
 	// with metadata matching), details and searches are cached so typing in the search
 	// box or reopening a page does not cost another call.
-	details  *ttlCache[*Detail]
-	search   *ttlCache[[]Item]
-	episodes *ttlCache[[]Episode]
+	details *ttlCache[*Detail]
+	search  *ttlCache[[]Item]
+	// heroPicks: each title's vertical banner as chosen (TMDB's path, "" for none), kept
+	// longer than its details; heroes: the pictures read and kept (hero.go).
+	heroPicks *ttlCache[string]
+	heroes    *heroPictures
+	episodes  *ttlCache[[]Episode]
 	// specials: the last TMDB specials list read per title (see specialRefs).
 	specials sync.Map
 	dl       tracker
@@ -203,8 +210,14 @@ func (c *ttlCache[T]) put(k string, v T) {
 	c.data[k] = cacheEntry[T]{v: v, at: time.Now()}
 }
 
+func (c *ttlCache[T]) drop(k string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.data, k)
+}
+
 func New(st *store.Store, cfg *config.Config, tmdb *metadata.TMDB) *Service {
-	s := &Service{store: st, cfg: cfg, tmdb: tmdb, genres: map[string]map[int]string{}, details: newTTLCache[*Detail](detailsLife, 1000), search: newTTLCache[[]Item](5*time.Minute, 300), browse: newTTLCache[*BrowseResult](5*time.Minute, 300), people: newTTLCache[*Person](time.Hour, 300), similar: newTTLCache[[]Item](time.Hour, 500), episodes: newTTLCache[[]Episode](10*time.Minute, 500), radarrHas: newTTLCache[bool](2*time.Minute, 500), life: context.Background()}
+	s := &Service{store: st, cfg: cfg, tmdb: tmdb, genres: map[string]map[int]string{}, details: newTTLCache[*Detail](detailsLife, 1000), search: newTTLCache[[]Item](5*time.Minute, 300), browse: newTTLCache[*BrowseResult](5*time.Minute, 300), people: newTTLCache[*Person](time.Hour, 300), similar: newTTLCache[[]Item](time.Hour, 500), episodes: newTTLCache[[]Episode](10*time.Minute, 500), radarrHas: newTTLCache[bool](2*time.Minute, 500), heroPicks: newTTLCache[string](heroPicksLife, heroPicksMax), heroes: newHeroPictures(), life: context.Background()}
 	s.storyGraph = metadata.NewAniList().StoryGraph
 	s.dl = tracker{status: map[string]*Download{}, progress: map[string]progressMark{}, kick: make(chan struct{}, 1), refresh: map[string]time.Time{}, stalled: map[string]time.Time{}}
 	s.loadArr(context.Background())
@@ -345,6 +358,7 @@ func (s *Service) Start(ctx context.Context) {
 			case <-t.C:
 				_ = safe.Do("discover: pending requests", nil, func() { s.RetryPending(ctx) })
 				_ = safe.Do("discover: films of requests", nil, func() { s.AcquireStoryFilms(ctx) })
+				_ = safe.Do("discover: old vertical banners", nil, func() { s.sweepHeroes(time.Now()) })
 			}
 		}
 	})
@@ -948,6 +962,7 @@ type tmdbDetail struct {
 	Images *struct {
 		Backdrops []tmdbArt `json:"backdrops"`
 		Logos     []tmdbArt `json:"logos"`
+		Posters   []tmdbArt `json:"posters"` // the vertical banner's choice (hero.go)
 	} `json:"images"`
 	ContentRatings *struct { // tv
 		Results []struct {
@@ -1051,6 +1066,7 @@ func (s *Service) detailBase(ctx context.Context, kind string, tmdbID int) (*Det
 			} else if l := pickArt(d.Images.Logos, ""); l != "" {
 				base.Logo = s.tmdb.ImageURL("w500", l)
 			}
+			base.Hero = heroAddress(kind, tmdbID, s.pickHero(kind, tmdbID, d.Images.Posters))
 		}
 		if base.RuntimeM == 0 && len(d.EpisodeRunTime) > 0 {
 			base.RuntimeM = d.EpisodeRunTime[0]

@@ -408,7 +408,7 @@ revert it.
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/v1/items/{id}/images/{type}` | `type` = poster, backdrop, logo, thumb, hero (a textless poster for the phone's Home banner; TMDB's and fanart.tv's language-less renditions, set when one exists). Backdrops prefer textless renditions too, since the clients draw the logo over them. Served from the local cache (`data/cache/images/<item>/<type>.jpg`), `Cache-Control: public, max-age=86400`, 404 if none. Optional `?w=<px>` (16-4096, never enlarges) returns a resized JPEG cached as `<type>.w<px>.jpg`. Auth: Bearer, or in a browser the media cookie (see Auth). |
+| GET | `/v1/items/{id}/images/{type}` | `type` = poster, backdrop, logo, thumb, hero (the vertical banner: a textless poster for the phone's banners, Home and the title pages; Kodi's `keyart` beside the media first, then TMDB's and fanart.tv's language-less renditions, set when one exists; the TV and the web keep the backdrop). Backdrops prefer textless renditions too, since the clients draw the logo over them. Served from the local cache (`data/cache/images/<item>/<type>.jpg`), `Cache-Control: public, max-age=86400`, 404 if none. Optional `?w=<px>` (16-4096, never enlarges) returns a resized JPEG cached as `<type>.w<px>.jpg`. Auth: Bearer, or in a browser the media cookie (see Auth). |
 | POST | `/v1/items/{id}/refresh` | re-run metadata lookup for the item (its series when given a season/episode; children are refreshed with it), 202. 404 for an unknown item. |
 | GET | `/v1/home` | `{rows: [{key, title, items: [Item]}]}` in display order: `continue` (resume list, empty for API keys; a show or film with nothing played for a year is left out, as is one removed with `DELETE /v1/me/continue/{itemId}` and not played since), `recentEpisodes` (latest 20 episodes by date added, one per series, each with `seriesId` + `seriesTitle`; fetch the series poster via `/v1/items/{seriesId}/images/poster`), `recentMovies` (20), `series` (all, by date added, 50), `movies` (all, 50). Each item carries `images` and `userData`, so the home screen needs one request. |
 
@@ -618,7 +618,13 @@ TMDB client has its own token bucket, so the app cannot hammer TMDB.
   popular movies, upcoming movies, popular series.
 - `GET /v1/discover/search?q=` → `{items}` (TV and movies).
 - `GET /v1/discover/{tv|movie}/{tmdbId}` → the item plus `tagline, status, seasons,
-  episodes, runtimeMinutes, networks, tvdbId, imdbId, request, requestsEnabled`.
+  episodes, runtimeMinutes, networks, tvdbId, imdbId, request, requestsEnabled`, and
+  `hero` when TMDB has a poster with no words on it: the address of the title's vertical
+  banner (the phone's banner; the TV and the web keep `backdrop`).
+- `GET /v1/discover/{tv|movie}/{tmdbId}/images/hero?v=&w=` → that picture as a JPEG, from
+  the server's own copy (chosen from the images that come with the details, kept longer
+  than them, read from TMDB once; `?w=` as for an item's pictures). With the `?v=` the
+  detail names, `Cache-Control: immutable`. 404 when the title has none.
 - `POST /v1/discover/request` `{type, tmdbId}` → the request row. Sent to Sonarr
   (by TVDB id) or Radarr (by TMDB id) once that app is set up for requests: an address,
   a key, **and** a root folder and quality profile chosen in the settings (Account →

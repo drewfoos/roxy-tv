@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -182,6 +183,52 @@ func (s *Server) discoverDetail(w http.ResponseWriter, r *http.Request) {
 		d = &dd
 	}
 	writeJSON(w, 200, d)
+}
+
+// GET /v1/discover/{type}/{tmdbId}/images/hero[?w=<px>]: a title page's vertical banner
+// (the detail's "hero": TMDB's best poster with no words on it), from the server's own
+// copy of it, read from TMDB the first time (discover/hero.go). ?w= resizes, never
+// enlarges, to one of the server's widths. With the ?v= its detail names it by, it is
+// kept by the client for good: another picture has another address.
+func (s *Server) discoverHero(w http.ResponseWriter, r *http.Request) {
+	if !s.discoverGuard(w) {
+		return
+	}
+	id, err := strconv.Atoi(chi.URLParam(r, "tmdbId"))
+	if err != nil || id <= 0 {
+		writeError(w, 404, "no such picture")
+		return
+	}
+	path, tag, err := s.discover.HeroPicture(r.Context(), chi.URLParam(r, "type"), id)
+	if err != nil {
+		writeError(w, 404, "no such picture")
+		return
+	}
+	if width, _ := strconv.Atoi(r.URL.Query().Get("w")); width > 0 {
+		variant := fmt.Sprintf("%s.w%d.jpg", path, snapWidth(width))
+		if variantFresh(variant, path) || itemPictures.smaller(r.Context(), path, variant, snapWidth(width)) {
+			path = variant
+		}
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		writeError(w, 404, "no such picture")
+		return
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	// Always the server's own JPEG (discover/hero.go), whatever TMDB sent.
+	w.Header().Set("Content-Type", "image/jpeg")
+	if r.URL.Query().Get("v") == tag {
+		w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "private, max-age=86400")
+	}
+	http.ServeContent(w, r, "", fi.ModTime(), f)
 }
 
 // requestFailedWords is what a failed request says to whoever may not read why (D2).

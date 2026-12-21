@@ -237,6 +237,7 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 			r.Get("/discover/tv/{tmdbId}/films", s.discoverFilms)
 			r.Get("/discover/{type}/{tmdbId}", s.discoverDetail)
 			r.Get("/discover/{type}/{tmdbId}/details", s.discoverMoreDetails)
+			r.Get("/discover/{type}/{tmdbId}/images/hero", s.discoverHero)
 			r.Post("/webhooks/{source}", s.webhook)
 			r.Post("/ingest/{source}", s.webhook)
 			r.Get("/webhooks/events", s.webhookEvents)
