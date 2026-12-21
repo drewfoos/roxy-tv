@@ -9,7 +9,7 @@ import { useNavigate } from 'react-router'
 import { music, type MusicPlaylist, type MusicTrack, type RadioOf } from '../api/music'
 import { IconAdd, IconBack, IconMore } from '../components/Icons'
 import { playlistsChanged } from './changes'
-import { saveFile } from './save'
+import { DOWNLOAD_CHECK_MS, startDownload, type DownloadKind } from './save'
 import { player, type PlayedFrom } from './player'
 import { toast } from './toast'
 
@@ -312,9 +312,14 @@ export function SongsMenu({
       toast.show('That could not be read from the server')
     }
   }
-  const save = (address: string, said: string) => {
-    saveFile(address)
-    toast.show(said)
+  // A download is said once the server has said yes, or why it did not (save.ts). A check
+  // that takes a while says it is under way.
+  const save = (address: string, kind: DownloadKind) => {
+    const slow = setTimeout(() => toast.show(`Asking Roxy for the ${kind}…`, DOWNLOAD_CHECK_MS), 1000)
+    void startDownload(address, kind).then(({ ok, said }) => {
+      clearTimeout(slow)
+      toast.show(said, ok ? undefined : 6000)
+    })
   }
   // A radio: songs that go with this one (or this artist, this album), picked by the
   // server, played from the first. It takes the queue's place, as Play does.
@@ -345,13 +350,13 @@ export function SongsMenu({
     // The song's own address, to hand to somebody (it is also what the address bar shows while "now playing" is open).
     items.push({ label: 'Copy link', onSelect: () => void copyText(songLink(single.id)).then((ok) => toast.show(ok ? 'Link copied' : 'The link could not be copied')) })
     // The song as a file, named for the song.
-    items.push({ label: 'Download', onSelect: () => save(music.trackDownloadUrl(single.id), 'Downloading the song') })
+    items.push({ label: 'Download', onSelect: () => save(music.trackDownloadUrl(single.id), 'song') })
   } else if (from?.kind === 'album' || from?.kind === 'playlist') {
     // An album or a playlist as one ZIP of its songs as they are. (An artist is not one thing to save.)
     items.push('divider')
     items.push({
       label: 'Download',
-      onSelect: () => save(from.kind === 'album' ? music.albumDownloadUrl(from.id) : music.playlistDownloadUrl(from.id), from.kind === 'album' ? 'Downloading the album' : 'Downloading the playlist'),
+      onSelect: () => (from.kind === 'album' ? save(music.albumDownloadUrl(from.id), 'album') : save(music.playlistDownloadUrl(from.id), 'playlist')),
     })
   }
   if (extra.length) items.push('divider', ...extra)
