@@ -136,11 +136,34 @@ func File(ctx context.Context, ff *ffmpeg.FFmpeg, path string) (*Result, error) 
 		slog.Warn("probe: the file ends before its own header says (a copy cut short)", "file", filepath.Base(path),
 			"header_ms", res.DurationMs, "plays_ms", res.PlayableMs)
 	}
+	res.Chapters = chaptersOf(path, &raw)
+	return res, nil
+}
+
+// Chapters reads only the chapter list of the file at path, as File gives it: for a file
+// read before its chapters were kept, without probing all of it again (its streams, its
+// frames, its end). ffprobe still opens the file, a few tens of milliseconds a file.
+func Chapters(ctx context.Context, ff *ffmpeg.FFmpeg, path string) ([]Chapter, error) {
+	out, err := ff.Probe(ctx, "-v", "error", "-print_format", "json", "-show_format", "-show_chapters", "-i", path)
+	if err != nil {
+		return nil, fmt.Errorf("ffprobe %s: %w", filepath.Base(path), err)
+	}
+	var raw ffprobeOut
+	if err := json.Unmarshal(out, &raw); err != nil {
+		return nil, fmt.Errorf("parsing ffprobe output for %s: %w", filepath.Base(path), err)
+	}
+	return chaptersOf(path, &raw), nil
+}
+
+// chaptersOf is the chapter list of the file at path from what ffprobe printed of it: a
+// Matroska file's corrected by its editions (see ownChapters).
+func chaptersOf(path string, raw *ffprobeOut) []Chapter {
+	var chapters []Chapter
 	var uids []uint64 // ffprobe's chapter id is the Matroska chapter UID, printed signed
 	for _, c := range raw.Chapters {
 		st, _ := strconv.ParseFloat(c.StartTime, 64)
 		en, _ := strconv.ParseFloat(c.EndTime, 64)
-		res.Chapters = append(res.Chapters, Chapter{StartMs: int64(st * 1000), EndMs: int64(en * 1000), Title: c.Tags["title"]})
+		chapters = append(chapters, Chapter{StartMs: int64(st * 1000), EndMs: int64(en * 1000), Title: c.Tags["title"]})
 		uids = append(uids, uint64(c.ID))
 	}
 	if strings.Contains(raw.Format.FormatName, "matroska") {
@@ -150,9 +173,9 @@ func File(ctx context.Context, ff *ffmpeg.FFmpeg, path string) (*Result, error) 
 			// which this could not find out.
 			slog.Warn("probe: could not read the file's own chapter list", "file", filepath.Base(path), "err", err)
 		}
-		res.Chapters = ownChapters(eds, res.Chapters, uids)
+		chapters = ownChapters(eds, chapters, uids)
 	}
-	return res, nil
+	return chapters
 }
 
 // addStreams fills in the file's streams and attachments from what ffprobe listed.

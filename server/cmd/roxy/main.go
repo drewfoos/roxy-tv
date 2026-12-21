@@ -236,6 +236,7 @@ func serve(cfg *config.Config, db *store.Store, lib *library.Library, ff *ffmpeg
 		_ = safe.Do("start: missing previews", nil, func() { trick.SweepMissing(ctx) })
 		_ = safe.Do("start: intro detection", nil, func() { segs.SweepAll(ctx) })
 		safe.Work("start: files probed by an older build", func() { reprobeOlder(ctx, db, readAgain(lib)) }) // (reprobe.go)
+		safe.Work("start: chapters of files read before they were kept", func() { readOlderChapters(ctx, lib) })
 		sweepCaches(ctx, lib)
 	}
 	if cfg.ScanOnStart {
@@ -324,6 +325,16 @@ func lastScanEnded(lib *library.Library) func() time.Time {
 func recheckChapterSegments(ctx context.Context, lib *library.Library) {
 	if _, err := lib.RecheckChapterSegments(ctx); err != nil && ctx.Err() == nil {
 		slog.Warn("chapter segment recheck failed", "err", err)
+	}
+}
+
+// readOlderChapters reads, in the background, the chapter lists of the files read before
+// chapters were kept, or read again since by an older build (see
+// library.ReadOlderChapters): a list in the player and marks on its seek bar for every
+// file that has chapters, without probing the library again.
+func readOlderChapters(ctx context.Context, lib *library.Library) {
+	if _, _, err := lib.ReadOlderChapters(ctx); err != nil && ctx.Err() == nil {
+		slog.Warn("chapters: the chapter lists of older files could not all be read; the rest are read at the next start", "err", err)
 	}
 }
 

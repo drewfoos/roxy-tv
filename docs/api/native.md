@@ -97,8 +97,8 @@ it; the player plays with its own engine (the TV app: libmpv + libass). In memor
 | POST | `/v1/libraries/scan` | async full rescan, 202 |
 | GET | `/v1/library/manage` | admin: `{scanning, lastScanAt?, lastScanError?, titles, queue}`. `lastScanError` names each library the last full scan failed on (the others were still scanned); gone after a clean scan |
 | GET | `/v1/items` | `{items: [Item], total}`; query below |
-| GET | `/v1/items/{id}` | Item with `mediaSources` |
-| GET | `/v1/sources/{id}` | MediaSource |
+| GET | `/v1/items/{id}` | Item with `mediaSources`, each with its `chapters` (see Chapters) |
+| GET | `/v1/sources/{id}` | MediaSource, with its `chapters` |
 
 `/v1/items` query: `type=episode,movie,series,season` · `parent=<id>` · `recursive=1` ·
 `library=<id>` · `sort=date_created|title|index` · `desc=1` · `limit` · `offset` ·
@@ -515,6 +515,31 @@ gives the outro; a chapter of 45 s or less right after the outro is the preview.
 /v1/libraries/scan?force=1` re-probes unchanged files, which is how existing items pick
 segments up after a probe change. Planned origins: `fingerprint` (audio match across a
 season for files without chapters) and `manual`.
+
+## Chapters
+
+`MediaSource.chapters[]`: `{startMs, title}`, the file's chapters as a viewer is offered
+them (a list in the player, marks on the seek bar, next and previous chapter). Sent only
+with one item (`GET /v1/items/{id}`) or one source (`GET /v1/sources/{id}`): never in a
+list (`include=sources`, Home's rows), which a player does not open. Left out when there
+are none.
+
+- **What is in the list:** the file's own chapters as the probe reads them (ffprobe's list;
+  a Matroska file's by its played edition), in order of their starts, one chapter a start.
+  A chapter that plays from another file (Matroska segment linking: an opening kept once
+  for a season) is not in the list: the file plays without it, by design. One that starts
+  at or after the file's end is left out, one before 0 starts at 0. At most 500.
+- **Two or more, or none:** a file with one chapter has none in the list (one chapter is
+  the whole file).
+- **`title`:** the file's own text, as plain text: valid UTF-8, no control characters (a
+  line break or tab is a space), no direction overrides, runs of spaces as one, at most
+  200 bytes. `""` when the file names none: a client shows "Chapter N" (N counted from 1).
+  It is never markup: a client shows it as text.
+- **A chapter's end** is the next one's start; the last one's is the file's end.
+- **Files read before chapters were kept** (a server upgraded to this) get theirs in the
+  background after the start: each file's chapter list alone is read, at the background's
+  priority (tens of milliseconds a file), nothing else of it again. Until then, and for a
+  file read again by an older build since, `chapters` is left out.
 
 ## Trickplay (seek-preview thumbnails)
 

@@ -158,6 +158,18 @@ type MediaSource struct {
 	// connection.
 	Incomplete bool  `json:"incomplete,omitempty"`
 	PlayableMs int64 `json:"playableMs,omitempty"`
+	// Chapters are the file's chapters as a viewer is offered them (a list and marks on
+	// the seek bar), in order, two or more or none. Sent only with one item or one source
+	// (GET /v1/items/{id}, GET /v1/sources/{id}), never in lists.
+	Chapters []Chapter `json:"chapters,omitempty"`
+}
+
+// Chapter is one chapter of a file: where it starts and its title as the file names it
+// ("" when it names none; a client numbers it). A title is the file's text, so it is
+// kept as plain text of a bounded length (library.ViewerChapters).
+type Chapter struct {
+	StartMs int64  `json:"startMs"`
+	Title   string `json:"title"`
 }
 
 // PlayableDurationMs is how far the source plays: its length, or for a file cut short

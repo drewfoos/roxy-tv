@@ -195,6 +195,15 @@ CREATE TABLE libraries (
     created_at  TEXT    NOT NULL
 , root_identity TEXT NOT NULL DEFAULT '');
 
+-- media_chapters
+CREATE TABLE media_chapters (
+    source_id     TEXT NOT NULL REFERENCES media_sources(id) ON DELETE CASCADE,
+    chapter_index INTEGER NOT NULL,
+    start_ms      INTEGER NOT NULL,
+    title         TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (source_id, chapter_index)
+);
+
 -- media_parts
 CREATE TABLE media_parts (
     id          TEXT PRIMARY KEY,
@@ -230,7 +239,7 @@ CREATE TABLE media_sources (
     is_primary    INTEGER NOT NULL DEFAULT 1,
     probed_at     TEXT,
     probe_json    TEXT
-, sidecar_next_index INTEGER NOT NULL DEFAULT 0, probe_version INTEGER NOT NULL DEFAULT 0, probe_version_at TEXT, incomplete INTEGER NOT NULL DEFAULT 0, playable_ms INTEGER);
+, sidecar_next_index INTEGER NOT NULL DEFAULT 0, probe_version INTEGER NOT NULL DEFAULT 0, probe_version_at TEXT, incomplete INTEGER NOT NULL DEFAULT 0, playable_ms INTEGER, chapters_at TEXT);
 CREATE INDEX media_sources_item ON media_sources(item_id);
 
 -- media_streams

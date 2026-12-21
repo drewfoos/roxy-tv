@@ -209,6 +209,11 @@ func (s *Server) getItem(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, err)
 		return
 	}
+	// One item is what a player opens: its files' chapters come with it (never in lists).
+	if err := s.store.AddChapters(r.Context(), it.Sources); err != nil {
+		serverError(w, r, err)
+		return
+	}
 	one := []model.Item{*it}
 	s.fillSeriesRefs(r.Context(), one)
 	s.fillWatchOrder(r.Context(), one)
@@ -290,5 +295,10 @@ func (s *Server) getSource(w http.ResponseWriter, r *http.Request) {
 		writeErrorCode(w, 404, codeFileGone, "This video is no longer in the library.")
 		return
 	}
-	writeJSON(w, 200, src)
+	one := []model.MediaSource{*src}
+	if err := s.store.AddChapters(r.Context(), one); err != nil {
+		serverError(w, r, err)
+		return
+	}
+	writeJSON(w, 200, one[0])
 }

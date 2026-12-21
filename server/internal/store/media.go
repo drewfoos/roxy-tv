@@ -29,15 +29,16 @@ func (s *Store) ReplaceSource(ctx context.Context, src *model.MediaSource, _ str
 	now := Now()
 	// Which prober read it, and at which write (probe_version_at = probed_at): an older
 	// build reading the file again sets probed_at and leaves these (SourcesToProbeAgain).
+	// The chapters are kept with this read (chapters_at = probed_at: see SourcesWithoutChapters).
 	if _, err := execSQL(ctx, tx, `INSERT INTO media_sources (id, item_id, name, container, size, duration_ms, bitrate, version_label, is_primary, probed_at,
-			probe_version, probe_version_at, incomplete, playable_ms)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+			probe_version, probe_version_at, incomplete, playable_ms, chapters_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET item_id=excluded.item_id, name=excluded.name, container=excluded.container, size=excluded.size,
 		duration_ms=excluded.duration_ms, bitrate=excluded.bitrate, version_label=excluded.version_label, is_primary=excluded.is_primary,
 		probed_at=excluded.probed_at, probe_version=excluded.probe_version, probe_version_at=excluded.probe_version_at,
-		incomplete=excluded.incomplete, playable_ms=excluded.playable_ms`,
+		incomplete=excluded.incomplete, playable_ms=excluded.playable_ms, chapters_at=excluded.chapters_at`,
 		src.ID, src.ItemID, nullStr(src.Name), nullStr(src.Container), src.Size, src.DurationMs, nullInt64(src.Bitrate), nullStr(src.VersionLabel), boolInt(src.IsPrimary), now,
-		model.ProbeRevision, now, boolInt(src.Incomplete), nullInt64(src.PlayableMs)); err != nil {
+		model.ProbeRevision, now, boolInt(src.Incomplete), nullInt64(src.PlayableMs), now); err != nil {
 		return err
 	}
 	// Raise the sidecar high-water mark past every sidecar number this ingest gives out
@@ -65,7 +66,7 @@ func (s *Store) ReplaceSource(ctx context.Context, src *model.MediaSource, _ str
 			return err
 		}
 	}
-	for _, t := range []SQL{"media_parts", "media_streams", "attachments", "media_segments", "segment_detection"} {
+	for _, t := range []SQL{"media_parts", "media_streams", "attachments", "media_segments", "segment_detection", "media_chapters"} {
 		if _, err := execSQL(ctx, tx, `DELETE FROM `+t+` WHERE source_id = ?`, src.ID); err != nil {
 			return err
 		}
@@ -109,6 +110,9 @@ func (s *Store) ReplaceSource(ctx context.Context, src *model.MediaSource, _ str
 			src.ID, sg.Type, sg.StartMs, sg.EndMs, sg.Origin); err != nil {
 			return err
 		}
+	}
+	if err := insertChapters(ctx, tx, src.ID, src.Chapters); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
