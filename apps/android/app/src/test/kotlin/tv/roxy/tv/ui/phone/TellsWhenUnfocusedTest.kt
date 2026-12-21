@@ -83,7 +83,7 @@ class TellsWhenUnfocusedTest {
         assertTrue("every menu", "DropdownMenu(expanded = expanded, onDismissRequest = onDismissRequest, containerColor = RoxyColors.surfaceHigh) {\n        TellsWhenUnfocused()" in ui)
         assertTrue("File info", "text = {\n            TellsWhenUnfocused()" in File(dir, "PhoneSeries.kt").readText())
         val downloads = File(dir, "PhoneDownloads.kt").readText()
-        assertEquals("the two dialogs of downloads", 2, Regex("text = \\{ TellsWhenUnfocused\\(\\); Text\\(").findAll(downloads).count())
+        assertEquals("the three dialogs of downloads (not enough room, not started, and the ask before a delete)", 3, Regex("text = \\{ TellsWhenUnfocused\\(\\); Text\\(").findAll(downloads).count())
         assertTrue("the play-on sheet", "TellsWhenUnfocused()\n        Column(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp).navigationBarsPadding())" in File(dir, "PhoneCast.kt").readText())
         // No menu of a page is drawn without the wrapper that carries it.
         for (name in listOf("PhoneSeries.kt", "PhoneDetails.kt", "PhoneDownloads.kt")) {

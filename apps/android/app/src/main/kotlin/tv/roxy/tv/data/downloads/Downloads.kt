@@ -560,6 +560,37 @@ class Downloads(
         }
     }
 
+    /**
+     * The downloads' watch state is the server's while it answers. A download kept the state of
+     * the day it was made: an episode watched at home afterwards was still "Play S1 E1" on the
+     * plane (offline audit OV-1, 2026-12-20). Each show's episodes (and each film) are read and
+     * their watch state taken in, except where this phone has progress the server has not had
+     * yet (its own is newer). Quiet on a failure: the next look tries again.
+     */
+    suspend fun learnWatchState(api: RoxyApi) {
+        val byTitle = _index.value.entries.values.groupBy { it.titleId }
+        val learned = mutableMapOf<String, tv.roxy.tv.api.UserData?>()
+        for ((titleId, entries) in byTitle) {
+            val items = try {
+                if (entries.all { it.item.isMovie }) entries.map { api.item(it.itemId) }
+                else api.allItems(type = "episode", parent = titleId, recursive = true).items
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.i("downloads: the watch state of %s could not be read (%s)", titleId, e.message)
+                continue
+            }
+            for (it in items) learned[it.id] = it.userData
+        }
+        if (learned.isEmpty()) return
+        _index.update { idx ->
+            val notSent = idx.pendingProgress.map { it.itemId }.toSet()
+            val changed = idx.entries.filter { (id, e) -> id in learned && id !in notSent && e.item.userData != learned[id] }
+            if (changed.isEmpty()) idx
+            else idx.copy(entries = idx.entries + changed.mapValues { (id, e) -> e.copy(item = e.item.copy(userData = learned[id])) })
+        }
+    }
+
     fun markTitleImage(titleId: String, type: String) {
         _index.update { idx ->
             val t = idx.titles[titleId] ?: return@update idx

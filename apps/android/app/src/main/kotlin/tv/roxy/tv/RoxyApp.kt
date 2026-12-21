@@ -192,7 +192,8 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         scope.launch { keepPlaceWhilePlaying(musicPlayer.now.map { it.playing }) { musicPlayer.keepPlace() } }
         server = tv.roxy.tv.data.ServerStatus(this, api, prefs, scope)
         // Back after a restart or a Wi-Fi drop: positions saved meanwhile go up, waiting downloads resume.
-        server.onBack = { scope.launch { downloads.syncProgress(api); downloads.kick() }; sendListens(); lookAgainAtTheQueue(); settleKeptSongs() }
+        // And what was watched elsewhere meanwhile reaches the downloads (offline audit OV-1).
+        server.onBack = { scope.launch { downloads.syncProgress(api); downloads.kick(); downloads.learnWatchState(api) }; sendListens(); lookAgainAtTheQueue(); settleKeptSongs() }
         sendListens()
         followTheServerOnTheLauncher()
         if (prefs.session.value.isLoggedIn) {

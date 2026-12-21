@@ -118,23 +118,56 @@ fun rememberDownloadStarter(): (items: List<Item>, title: Item, seasonName: Stri
             confirmButton = { TextButton(onClick = { short = null }) { Text("OK", color = Color.White) } },
         )
     }
+    // Why a download did not start, said instead of nothing (error rule 1).
+    var notStarted by remember { mutableStateOf<String?>(null) }
+    notStarted?.let { why ->
+        ClosedForPip { notStarted = null }
+        AlertDialog(
+            onDismissRequest = { notStarted = null },
+            containerColor = RoxyColors.surfaceHigh, titleContentColor = RoxyColors.onBackground, textContentColor = RoxyColors.onBackground,
+            title = { Text("Download not started") },
+            text = { TellsWhenUnfocused(); Text(why) },
+            confirmButton = { TextButton(onClick = { notStarted = null }) { Text("OK", color = Color.White) } },
+        )
+    }
+    val scope = rememberCoroutineScope()
     return remember {
         { all, title, seasonName ->
-            // Episodes already here (or on their way) are skipped, so they don't count toward the space check.
-            val items = all.filter { app.downloads.entry(it.id).let { e -> e == null || e.state == DownloadState.Failed } }
-            // Room for the whole batch plus a margin, before anything is queued; a season
-            // that would stop two-thirds through is worse than one that never starts.
-            val needed = items.sumOf { it.primarySource?.size ?: 0L }
-            val free = app.downloads.freeBytes()
-            if (needed > 0 && free < needed + (200L shl 20)) {
-                short = needed to free
-            } else {
-                if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                    ask.launch(Manifest.permission.POST_NOTIFICATIONS)
+            scope.launch {
+                // Episodes already here (or on their way) are skipped, so they don't count toward the space check.
+                val wanted = all.filter { app.downloads.entry(it.id).let { e -> e == null || e.state == DownloadState.Failed } }
+                // An item handed in without its file (a list's row knows its episode, not the file: the episode
+                // page's Next Episode row) is read in full first. Without a file it was skipped by the queue while
+                // the log said "queued 1" (offline audit OV-3, 2026-12-20).
+                val items = try {
+                    wanted.map { if (it.primarySource == null) app.api.item(it.id) else it }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.i("download: could not read %d item(s) in full (%s)", wanted.size, e.message)
+                    notStarted = "Roxy could not be asked for the file to download. Check the connection and try again."
+                    return@launch
                 }
-                app.downloads.enqueue(items, title, seasonName)
-                Timber.i("queued %d download(s) for %s (%s, %s free)", items.size, title.title, formatBytes(needed), formatBytes(free))
+                val withFile = items.filter { it.primarySource != null }
+                if (withFile.isEmpty() && items.isNotEmpty()) {
+                    notStarted = if (items.size == 1) "There is no file to download for this one on the server." else "There are no files to download for these on the server."
+                    return@launch
+                }
+                // Room for the whole batch plus a margin, before anything is queued; a season
+                // that would stop two-thirds through is worse than one that never starts.
+                val needed = withFile.sumOf { it.primarySource?.size ?: 0L }
+                val free = app.downloads.freeBytes()
+                if (needed > 0 && free < needed + (200L shl 20)) {
+                    short = needed to free
+                } else {
+                    if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                        ask.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                    app.downloads.enqueue(withFile, title, seasonName)
+                    Timber.i("queued %d download(s) for %s (%s, %s free)", withFile.size, title.title, formatBytes(needed), formatBytes(free))
+                }
             }
+            Unit
         }
     }
 }
@@ -330,7 +363,7 @@ fun PhoneDownloads(onBack: (() -> Unit)?, onOpenTitle: (String) -> Unit, onBrows
     var confirmAll by remember { mutableStateOf(false) }
     // A show known only by an episode's word of it (see filedUnderTheirSeries) is read from the
     // server while it answers, with its pictures saved for offline.
-    LaunchedEffect(online) { if (online) app.downloads.mendTitles(app.api) }
+    LaunchedEffect(online) { if (online) { app.downloads.mendTitles(app.api); app.downloads.learnWatchState(app.api) } }
     var confirmTitle by remember { mutableStateOf<DownloadedTitle?>(null) }
 
     // onBack == null: shown as My Lists' Downloads tab, under that page's header and tabs.
