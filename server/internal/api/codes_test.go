@@ -220,9 +220,9 @@ func TestAServiceThatDoesNotAnswerIsNotTheServers(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/v1/discover/requests/x/search", nil)
 	req = req.WithContext(auth.WithPrincipal(req.Context(), user))
 	rec := httptest.NewRecorder()
-	refuse(rec, req, 409, &arr.Error{App: "radarr", Kind: arr.KindRefused, Status: 400, Message: "Folder '/data/Movies' is not writable by user 'abc'"})
+	refuse(rec, req, 409, &arr.Error{App: "radarr", Kind: arr.KindRefused, Status: 400, Message: "Folder '/data/Movies' is not writable by user 'storageuser'"})
 	a := coded(t, "a refusal of Radarr's to a member", rec, 502, codeUpstreamError)
-	if strings.Contains(rec.Body.String(), "/data") || strings.Contains(rec.Body.String(), "abc") || strings.Contains(rec.Body.String(), "detail") || !strings.Contains(a.Error, "Radarr") {
+	if strings.Contains(rec.Body.String(), "/data") || strings.Contains(rec.Body.String(), "storageuser") || strings.Contains(rec.Body.String(), "detail") || !strings.Contains(a.Error, "Radarr") {
 		t.Errorf("a member reads: %s", rec.Body.String())
 	}
 	rec = httptest.NewRecorder()
@@ -264,7 +264,7 @@ func TestAFailedRequestsReasonIsTheOwners(t *testing.T) {
 	radarr := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		rw.Header().Set("Content-Type", "application/json")
 		rw.WriteHeader(400)
-		_, _ = rw.Write([]byte(`{"message":"Folder '/data/Movies' is not writable by user 'abc'"}`))
+		_, _ = rw.Write([]byte(`{"message":"Folder '/data/Movies' is not writable by user 'storageuser'"}`))
 	}))
 	t.Cleanup(radarr.Close)
 	if err := st.SetSetting(ctx, "arr", discover.ArrSettings{Radarr: arr.Config{URL: radarr.URL, APIKey: "k", RootFolder: "/data/Movies", QualityProfileID: 4}}); err != nil {
@@ -303,7 +303,7 @@ func TestAFailedRequestsReasonIsTheOwners(t *testing.T) {
 		t.Fatalf("the request: %+v", row)
 	}
 	for _, said := range []string{rec.Body.String(), as(member, http.MethodGet, "/v1/discover/movie/550", "").Body.String()} {
-		for _, inside := range []string{"/data", "abc", "HTTP 400", "127.0.0.1", "http://"} {
+		for _, inside := range []string{"/data", "storageuser", "HTTP 400", "127.0.0.1", "http://"} {
 			if strings.Contains(said, inside) {
 				t.Errorf("a member reads %q: %s", inside, said)
 			}
