@@ -17,7 +17,9 @@ class CommentsWiringTest {
     // The row is on the page only by the rule (an episode, a server that shows comments and
     // is there), and starts closed: a closed row asks nothing of Trakt.
     @Test fun theEpisodePageHasTheRowOnlyByTheRuleAndClosed() {
-        assertTrue(Regex("""if \(CommentWords\.shown\(ep, login\.comments, serverThere\)\) \{\n\s+PhoneComments\(""").containsMatchIn(episode))
+        // The row's rule with whether this episode plays from its download (no comments then: Drew 2026-12-21).
+        assertTrue(Regex("""if \(CommentWords\.shown\(ep, login\.comments, serverThere, downloaded = onThePhone\.entries\[ep\.id]\?\.isDone == true\)\) \{\r?\n\s+PhoneComments\(""").containsMatchIn(episode))
+        assertTrue("val onThePhone by app.downloads.settled.collectAsStateWithLifecycle()" in episode)
         assertEquals("the one place the row is made", 1, Regex("PhoneComments\\(").findAll(episode).count())
         assertTrue("var commentsOpen by rememberSaveable { mutableStateOf(false) }" in episode)
         assertTrue("open = commentsOpen" in episode)

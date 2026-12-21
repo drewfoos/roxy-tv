@@ -178,7 +178,7 @@ class DownloadService : Service() {
             val outcome = try { fetch(next) } catch (t: Throwable) {
                 if (t is kotlinx.coroutines.CancellationException) throw t
                 Timber.e(t, "download %s crashed", next.itemId) // never take the app down with it
-                downloads.update(next.itemId) { if (it.state == DownloadState.Downloading) it.copy(state = DownloadState.Queued, error = t.message) else it }
+                downloads.update(next.itemId) { if (it.state == DownloadState.Downloading) it.copy(state = DownloadState.Queued, error = downloadFailureWords(t)) else it }
                 Outcome.Retry
             }
             // Deleted while it was being fetched: whatever was written after the delete goes too.
@@ -369,13 +369,13 @@ class DownloadService : Service() {
             if (t is SourceGone && downloads.followReplacedFile(app.api, itemId)) return Outcome.Moved
             if (t is PermanentFailure) {
                 Timber.w(t, "download %s failed", label)
-                downloads.update(itemId) { it.copy(state = DownloadState.Failed, bytesDone = part.length(), error = t.message) }
+                downloads.update(itemId) { it.copy(state = DownloadState.Failed, bytesDone = part.length(), error = downloadFailureWords(t)) }
                 return Outcome.Failed
             }
             // Connection lost, server restarting, stream cut short: keep the bytes (the .part
             // file is only renamed once complete) and queue it again; runQueue decides when.
             Timber.w("download %s interrupted at %s: %s", label, formatBytes(part.length()), t.message)
-            downloads.update(itemId) { it.copy(state = DownloadState.Queued, bytesDone = part.length(), error = t.message ?: t::class.simpleName) }
+            downloads.update(itemId) { it.copy(state = DownloadState.Queued, bytesDone = part.length(), error = downloadFailureWords(t)) }
             return Outcome.Retry
         } finally {
             if (awake?.isHeld == true) awake.release()
@@ -392,10 +392,10 @@ class DownloadService : Service() {
     }.onFailure { Timber.w(it, "no wake lock for downloads") }.getOrNull()?.also { wake = it }
 
     /** A failure that retrying will not fix (not found, no space). */
-    private open class PermanentFailure(message: String) : IOException(message)
+    internal open class PermanentFailure(message: String) : IOException(message)
 
     /** The server has no file at the download's source (404): gone, unless the item has another now. */
-    private class SourceGone : PermanentFailure("HTTP 404")
+    internal class SourceGone : PermanentFailure("HTTP 404")
 
     /** Poster, backdrop and logo of the show (once), and the episode's thumb. Failures are ignored. */
     private suspend fun fetchImages(e: DownloadEntry) {
@@ -505,3 +505,23 @@ internal fun downloadsNotification(context: Context, title: String, text: String
  */
 internal fun runAgain(queueChanged: Boolean, nudged: Boolean, gaveUpOnServer: Boolean): Boolean =
     queueChanged || (nudged && !gaveUpOnServer)
+
+/**
+ * What a download that stopped says on the Downloads pages and in its menu: never the raw
+ * exception or a bare HTTP code (Drew's error rule 6; the error audit's PV-8, which round 2
+ * left to the downloads). The log keeps the real error.
+ */
+internal fun downloadFailureWords(t: Throwable): String = when {
+    t is DownloadService.SourceGone -> "This video is no longer on the server."
+    t is DownloadService.PermanentFailure -> when (t.message) {
+        "HTTP 404" -> "This video is no longer on the server."
+        "HTTP 401" -> "Signed out of the server. Sign in again to download this."
+        "HTTP 403" -> "The server did not allow this download."
+        "Not enough free space" -> "Not enough free space on this phone."
+        "Could not move the finished file into place" -> "The finished file could not be saved on this phone."
+        else -> "The server refused this download."
+    }
+    t is IOException && t.message?.startsWith("HTTP 5") == true -> "Roxy had a problem sending this. It will be tried again."
+    t is tv.roxy.tv.api.ApiException || t is IOException -> tv.roxy.tv.api.errorWords(t).toString()
+    else -> "This download ran into a problem. It will be tried again."
+}
