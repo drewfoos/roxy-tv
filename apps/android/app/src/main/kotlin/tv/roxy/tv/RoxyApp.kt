@@ -124,11 +124,14 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
      * The server is back: copies that could not be fetched are tried again, and the kept
      * songs are asked about (one gone from the library goes from the phone).
      */
-    private fun settleKeptSongs() {
+    /** [retryFailed]: the server's return (copies that failed are tried again, the kept groups catch up); else only the songs are asked about. */
+    private fun settleKeptSongs(retryFailed: Boolean = true) {
         if (!prefs.session.value.isLoggedIn) return
-        keptSongs.retry()
-        // The albums and playlists kept whole catch up with what they are now (songs added elsewhere, taken out).
-        scope.launch { keptGroups.catchUp() }
+        if (retryFailed) {
+            keptSongs.retry()
+            // The albums and playlists kept whole catch up with what they are now (songs added elsewhere, taken out).
+            scope.launch { keptGroups.catchUp() }
+        }
         val ids = keptSongs.index.value.songs.keys.toList()
         if (ids.isEmpty()) return
         scope.launch {
@@ -246,6 +249,9 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         // songs kept on the phone stay, as the downloads do (Drew's call D1, error audit 2026-12-20: the log-out dialog says
         // so, and both were deleted).
         scope.launch { prefs.session.map { it.isLoggedIn }.distinctUntilChanged().collect { if (!it) musicPlayer.signedOut() } }
+        // Kept songs found on the phone with no index to name them (it could not be read): the library is asked what they
+        // are at once, not at the server's next return (EC-2).
+        if (keptSongs.index.value.songs.values.any { it.found }) settleKeptSongs(retryFailed = false)
         // Where the player stands is written down every few seconds while a song plays, and
         // nothing runs while none does (six-area audit L8: a loop that woke every 10 s for good).
         scope.launch { keepPlaceWhilePlaying(musicPlayer.now.map { it.playing }) { musicPlayer.keepPlace() } }
