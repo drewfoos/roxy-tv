@@ -15,6 +15,8 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    /** The server's name for the refusal (its `code`: "downloads_busy"), '' when it gave none. */
+    public code = '',
   ) {
     super(message)
   }
@@ -24,6 +26,18 @@ export class ApiError extends Error {
 export class NetworkError extends ApiError {
   constructor(message: string) {
     super(0, message)
+  }
+}
+
+/**
+ * The request was given up on at its limit (callLimitMs): no answer in time. A kind of
+ * NetworkError, so everything that waits for the server treats it as one; what said "not
+ * saved" can say "Roxy didn't answer in time" instead of "can't reach" (app/saving.ts).
+ */
+export class TimedOut extends NetworkError {
+  constructor(message: string) {
+    super(message)
+    this.name = 'TimedOut'
   }
 }
 
@@ -51,7 +65,17 @@ export const CALL_LIMIT_MS = 30_000
  */
 export const SLOW_CALL_LIMIT_MS = 120_000
 
+/**
+ * Changes that are one flag on one row, which the server makes in milliseconds: a heart,
+ * the Watchlist, watched, Continue Watching. Given the 120 s of every change, a hung one
+ * looked saved for two minutes and then quietly undid itself (audit 2026-12-20 WG-1); it
+ * is given up on sooner, and said (app/saving.ts).
+ */
+export const QUICK_CHANGE_LIMIT_MS = 20_000
+const QUICK_CHANGES = ['/v1/me/favorite/', '/v1/me/played/', '/v1/me/continue/', '/v1/music/favorites/']
+
 export function callLimitMs(method: string, path: string): number {
+  if (method !== 'GET' && QUICK_CHANGES.some((p) => path.startsWith(p))) return QUICK_CHANGE_LIMIT_MS
   if (method !== 'GET' || path.startsWith('/v1/discover/') || path.startsWith('/v1/link/') || path.startsWith('/v1/music/discover/')) return SLOW_CALL_LIMIT_MS
   return CALL_LIMIT_MS
 }
@@ -101,7 +125,8 @@ async function send<T>(method: string, path: string, body: unknown, auth: boolea
     // say what happened instead, and let the app show it is waiting for the server.
     connection.failed()
     const link = connection.get()
-    throw new NetworkError(connectionWords(link === 'ok' ? 'away' : link).title)
+    const words = connectionWords(link === 'ok' ? 'away' : link).title
+    throw signal.aborted ? new TimedOut(words) : new NetworkError(words)
   }
   // A proxy in front of the server answering for it (502 / 503 / 504 with a page of its
   // own) is not Roxy answering; Roxy's own errors with those codes are JSON.
@@ -124,7 +149,7 @@ async function send<T>(method: string, path: string, body: unknown, auth: boolea
     // The profile this request named is not this login's any more (deleted on another
     // device): forget it, which sends the app to "Who's watching?".
     if (res.status === 409 && code === 'profile_gone' && auth && s?.profileId) session.forgetProfile(s.profileId)
-    throw new ApiError(res.status, msg)
+    throw new ApiError(res.status, msg, code)
   }
   if (res.status === 204) return undefined as T
   let text: string
@@ -135,7 +160,7 @@ async function send<T>(method: string, path: string, body: unknown, auth: boolea
     if (!signal.aborted) throw e
     if (left?.aborted) throw leftError()
     connection.failed()
-    throw new NetworkError(connectionWords('away').title)
+    throw new TimedOut(connectionWords('away').title)
   }
   return (text ? JSON.parse(text) : undefined) as T
 }

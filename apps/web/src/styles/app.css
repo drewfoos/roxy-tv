@@ -214,6 +214,13 @@ img { display: block; }
 .btn[disabled] { opacity: 0.5; cursor: default; pointer-events: none; }
 .save-btn { width: 40px; height: 40px; border-radius: var(--radius-button); border: 2px solid var(--accent); color: var(--accent); display: grid; place-items: center; flex: none; }
 .save-btn:hover { background: rgba(62, 166, 255, 0.12); }
+/* A press on its way to the server (app/saving.ts): what was asked for, faded and pulsing, never shown as done. */
+.save-btn--saving { cursor: progress; }
+.save-btn--saving svg { animation: saving-pulse 1.1s ease-in-out infinite; }
+@keyframes saving-pulse { 0%, 100% { opacity: 0.2; } 50% { opacity: 0.5; } }
+/* A Continue Watching card whose removal the server has not answered yet: faded, gone once it has said yes. */
+.card--leaving { opacity: 0.45; transition: opacity 0.2s; }
+@media (prefers-reduced-motion: reduce) { .save-btn--saving svg { animation: none; opacity: 0.35; } }
 .chip { height: 34px; padding: 0 16px; border-radius: var(--radius-chip); background: var(--chip-grey); color: #fff; font-weight: 600; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; }
 .chip--on { background: #fff; color: #000; }
 .icon-btn { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; color: var(--muted); }
@@ -1398,6 +1405,24 @@ button.setup__back:hover { background: rgba(255,255,255,0.08); }
   .offline { padding: 72px 24px 56px; }
 }
 @media (prefers-reduced-motion: reduce) { .conn { animation: none; } }
+
+/* The note that says what a press did, or that it was not saved (music/toast.ts, app/saving.ts): over the music's
+   bar when there is one (its height is the music's, 0 where the music was never opened), and over the strip that
+   says the server is away when that is up, so the two never lie on each other. */
+.mtoast { position: fixed; left: 50%; bottom: calc(var(--mbar-h, 0px) + 24px); z-index: 1200; max-width: calc(100vw - 32px); padding: 11px 18px; border-radius: 22px; background: #f2f2f5; color: #0b0b0f; font-size: 14px; font-weight: 600; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); transform: translate(-50%, 12px); opacity: 0; pointer-events: none; }
+body:has(.conn) .mtoast { bottom: calc(var(--mbar-h, 0px) + 76px); }
+.mtoast--in { animation: mtoast 2600ms var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1)) forwards; }
+@keyframes mtoast { 0% { opacity: 0; transform: translate(-50%, 12px); } 8%, 88% { opacity: 1; transform: translate(-50%, 0); } 100% { opacity: 0; transform: translate(-50%, 4px); } }
+/* A note with something to press ("Play", "Undo"): it takes the pointer, and stays longer (music/toast.ts). */
+.mtoast--act { display: flex; align-items: center; gap: 14px; padding-right: 8px; pointer-events: auto; }
+.mtoast__act { flex: none; height: 30px; padding: 0 14px; border-radius: 15px; background: #0b0b0f; color: #fff; font: inherit; font-size: 13px; font-weight: 700; }
+.mtoast__act:hover { background: #2a2a33; }
+.mtoast__act:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 600px) {
+  .mtoast { bottom: calc(var(--mbar-h, 0px) + var(--bnav-h, 56px) + 20px); }
+  body:has(.conn) .mtoast { bottom: calc(var(--mbar-h, 0px) + var(--bnav-h, 56px) + 68px); }
+}
+@media (prefers-reduced-motion: reduce) { .mtoast--in { animation: none; opacity: 1; transform: translate(-50%, 0); } }
 
 /*
  * Now Playing (admin): one card per device that is watching. The still, the title and who

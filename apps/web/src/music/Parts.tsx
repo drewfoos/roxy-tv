@@ -10,6 +10,7 @@ import { MoreButton, SongsMenu, useMenu, type MenuItem } from './Menus'
 import { player, type PlayedFrom, type PlayerState } from './player'
 import { useReorder } from './Reorder'
 import { toast } from './toast'
+import { saveOrSay } from '../app/saving'
 import { useCurrentTrackId, usePlayerPart, usePlaying, usePlayingFrom } from './usePlayer'
 
 // ---- favourites ----
@@ -23,7 +24,9 @@ import { useCurrentTrackId, usePlayerPart, usePlaying, usePlayingFrom } from './
 // another device), and it is kept here in the pressed word's place, so that the places
 // drawn from older lists follow it too. A pressed mark won for the rest of the visit: a
 // like taken back on the phone stayed a like here whatever was read.
-type Mark = { on: boolean; saved: number | null } // saved: when the server had it (tick); null while it is being told
+// saved: when the server had it (tick); null while it is being told. saving: the press is
+// on its way to the server: shown as under way, never as done (app/saving.ts).
+type Mark = { on: boolean; saved: number | null; saving?: boolean }
 const marks = new Map<string, Mark>()
 const markListeners = new Set<() => void>()
 let markVersion = 0
@@ -63,47 +66,61 @@ function subscribeMarks(l: () => void) {
   }
 }
 
-/** Whether something is a favourite: what was pressed here since, else what the server said. */
-export function useFavorite(kind: FavoriteKind, id: string, loaded: boolean): [boolean, () => void] {
+const FAVORITE_NOUN: Record<FavoriteKind, string> = { track: 'song', album: 'album', artist: 'artist' }
+
+/**
+ * Whether something is a favourite: what was pressed here since, else what the server
+ * said; and whether a press of it is still on its way to the server (then the first is
+ * what was asked for, not yet what is saved). A press is put back, and said, when the
+ * server does not take it; one under way is answered before another is taken.
+ */
+export function useFavorite(kind: FavoriteKind, id: string, loaded: boolean): [boolean, () => void, boolean] {
   useSyncExternalStore(subscribeMarks, () => markVersion)
   const key = kind + ':' + id
-  const on = marks.get(key)?.on ?? loaded
+  const mark = marks.get(key)
+  const on = mark?.on ?? loaded
+  const saving = mark?.saving === true
   const toggle = () => {
+    if (marks.get(key)?.saving) return
     const before = marks.get(key)
-    const mine: Mark = { on: !on, saved: null }
+    const mine: Mark = { on: !on, saved: null, saving: true }
     marks.set(key, mine)
     markVersion++
     markListeners.forEach((l) => l())
-    music.favorite(kind, id, mine.on).then(
-      () => {
+    const noun = FAVORITE_NOUN[kind] ?? 'song'
+    const failed = mine.on ? `The ${noun} wasn't added to your likes` : `The ${noun} wasn't taken out of your likes`
+    void saveOrSay(failed, () => music.favorite(kind, id, mine.on)).then((ok) => {
+      // (Gone meanwhile with the profile it was pressed for: nothing of it is shown.)
+      if (marks.get(key) !== mine) return
+      if (ok) {
         mine.saved = tick()
-      },
-      () => {
-        // Not saved: back to what it was (unless it was pressed again since).
-        if (marks.get(key) !== mine) return
-        if (before) marks.set(key, before)
-        else marks.set(key, { on, saved: tick() })
-        markVersion++
-        markListeners.forEach((l) => l())
-      },
-    )
+        mine.saving = false
+      } else if (before) marks.set(key, { ...before, saving: false })
+      else marks.set(key, { on, saved: tick() })
+      markVersion++
+      markListeners.forEach((l) => l())
+    })
   }
-  return [on, toggle]
+  return [on, toggle, saving]
 }
 
 export function HeartButton({ kind, id, loaded, size = 20, className = '' }: { kind: FavoriteKind; id: string; loaded: boolean; size?: number; className?: string }) {
-  const [on, toggle] = useFavorite(kind, id, loaded)
+  const [on, toggle, saving] = useFavorite(kind, id, loaded)
+  // While a press is on its way the heart shows what was asked for, faded and pulsing:
+  // under way, not done. What it says it is (pressed or not) is what is saved.
+  const label = saving ? (on ? 'Adding to liked…' : 'Removing from liked…') : on ? 'Remove from liked' : 'Add to liked'
   return (
     <button
       type="button"
-      className={'mheart' + (on ? ' mheart--on' : '') + (className ? ' ' + className : '')}
+      className={'mheart' + (on ? ' mheart--on' : '') + (saving ? ' mheart--saving' : '') + (className ? ' ' + className : '')}
       onClick={(e) => {
         e.stopPropagation()
         toggle()
       }}
-      aria-pressed={on}
-      aria-label={on ? 'Remove from liked' : 'Add to liked'}
-      title={on ? 'Remove from liked' : 'Add to liked'}
+      aria-pressed={saving ? !on : on}
+      aria-busy={saving || undefined}
+      aria-label={label}
+      title={label}
     >
       {on ? <IconHeart size={size} /> : <IconHeartOutline size={size} />}
     </button>

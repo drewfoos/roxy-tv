@@ -4,6 +4,7 @@ import { api } from '../api/client'
 import { isEpisode, isMovie, isSeries } from '../api/items'
 import type { HomeRow, Item } from '../api/types'
 import { useAsync, useReloadOnFocus } from '../hooks/useAsync'
+import { saveOrSay } from '../app/saving'
 import { TopBar } from '../components/TopBar'
 import { Footer } from '../components/Footer'
 import { Hero, type HeroPick } from '../components/Hero'
@@ -71,22 +72,26 @@ async function resolveHeroes(rows: HomeRow[]): Promise<HeroPick[]> {
 export function Home() {
   const { data, error, loading, reload } = useAsync('home', () => api.home())
   const [heroes, setHeroes] = useState<HeroPick[]>([])
-  // Cards taken off Continue Watching here: gone at once, until Home has been read again
-  // (or the server refused, and the card comes back).
+  // Cards asked off Continue Watching here: faded while the server has not answered
+  // (`leaving`), then gone (`removed`) until Home has been read again. Refused or not
+  // answered, the card is as it was and a note says so (app/saving.ts). The card used to
+  // go at the press and come back without a word.
+  const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set())
   const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set())
-  const removeFromContinue = (it: Item) => {
+  const without = (id: string) => (r: ReadonlySet<string>) => {
+    const left = new Set(r)
+    left.delete(id)
+    return left
+  }
+  const removeFromContinue = async (it: Item) => {
+    if (leaving.has(it.id)) return
+    setLeaving((r) => new Set(r).add(it.id))
+    const ok = await saveOrSay(`"${it.seriesTitle ?? it.title}" wasn't removed from Continue Watching`, () => api.removeFromContinue(it.id))
+    setLeaving(without(it.id))
+    if (!ok) return
     setRemoved((r) => new Set(r).add(it.id))
-    api
-      .removeFromContinue(it.id)
-      .then(() => reload())
-      .catch(() => {})
-      .finally(() =>
-        setRemoved((r) => {
-          const left = new Set(r)
-          left.delete(it.id)
-          return left
-        }),
-      )
+    await reload()
+    setRemoved(without(it.id))
   }
 
   const picksKey = data ? heroPicksKey(data.rows) : null
@@ -141,7 +146,7 @@ export function Home() {
           {cont && (
             <Row title="Continue Watching" thumbs more={<Link className="link" to="/lists?tab=history">View history <IconChevronRight size={20} /></Link>}>
               {contItems.map((it) => (
-                <ContinueTile key={it.id} item={it} width={420} onRemove={() => removeFromContinue(it)} />
+                <ContinueTile key={it.id} item={it} width={420} onRemove={() => void removeFromContinue(it)} leaving={leaving.has(it.id)} />
               ))}
             </Row>
           )}

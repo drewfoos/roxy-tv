@@ -6,6 +6,7 @@ import { tmdbSized, tmdbWidth } from '../api/tmdbSizes'
 import { useDrawnWidth } from '../hooks/useDrawnWidth'
 import { audioBadge, episodeCode, episodeNumber, isEpisode, isMovie, isSeries, minutesLabel, progressFraction, ratingCountLabel, runtimeLabel, starScore, timeLeftLabel, yearOf } from '../api/items'
 import type { Item } from '../api/types'
+import { saveOrSay } from '../app/saving'
 import { IconBookmark, IconBookmarkOutline, IconCalendar, IconCheckCircle, IconChevronLeft, IconChevronRight, IconClose, IconMore, IconPlay, IconReplay, WitchHat } from './Icons'
 
 /** Where a card goes: a show to its page, a film to its page, an episode straight to the player. */
@@ -208,7 +209,7 @@ export function PosterTile({ item, width = 200 }: { item: Item; width?: number }
  * they sit at the still's right, in a list of two, and the mouse lifts the card onto a
  * dark ground with "Continue E2" under the title instead (.ctile in the stylesheet).
  */
-export function ContinueTile({ item, width = 420, onRemove }: { item: Item; width?: number; onRemove?: () => void }) {
+export function ContinueTile({ item, width = 420, onRemove, leaving = false }: { item: Item; width?: number; onRemove?: () => void; leaving?: boolean }) {
   const movie = isMovie(item)
   const [box, w] = useDrawnWidth<HTMLAnchorElement>(width)
   const url = stillOf(item, w)
@@ -219,7 +220,10 @@ export function ContinueTile({ item, width = 420, onRemove }: { item: Item; widt
   const hover = useHoverPanel()
   const [menuOpen, setMenuOpen] = useState(false)
   return (
-    <div className="card ctile" onMouseEnter={hover.enter} onMouseLeave={hover.leave}>
+    // leaving: "Remove from Continue Watching" is on its way to the server. The card stays,
+    // faded, until the server has said yes (app/saving.ts): gone at the press, it came back
+    // without a word when the server refused.
+    <div className={'card ctile' + (leaving ? ' card--leaving' : '')} aria-busy={leaving || undefined} onMouseEnter={hover.enter} onMouseLeave={hover.leave}>
       <Link ref={box} to={itemPath(item)} className="card__art card__art--thumb ctile__art">
         <Art url={url} title="" />
         <span className="ctile__center">
@@ -239,9 +243,9 @@ export function ContinueTile({ item, width = 420, onRemove }: { item: Item; widt
         <IconPlay size={24} /> <span>{playCta(item, shown)}</span>
       </Link>
       <span className="ctile__menu">
-        <CardMenu item={item} played={played} onPlayedChange={setPlayed} onOpenChange={setMenuOpen} onRemoveFromContinue={onRemove} />
+        <CardMenu item={item} played={played} onPlayedChange={setPlayed} onOpenChange={setMenuOpen} onRemoveFromContinue={onRemove} removing={leaving} />
       </span>
-      {(hover.on || menuOpen) && <EpisodeHover item={item} shown={shown} played={played} onPlayedChange={setPlayed} onMenuOpenChange={setMenuOpen} onRemoveFromContinue={onRemove} />}
+      {(hover.on || menuOpen) && <EpisodeHover item={item} shown={shown} played={played} onPlayedChange={setPlayed} onMenuOpenChange={setMenuOpen} onRemoveFromContinue={onRemove} removing={leaving} />}
     </div>
   )
 }
@@ -311,7 +315,7 @@ export function playCta(item: Item, shown: Item): string {
  * show, "E2 — Title", the air date, the synopsis, then "Continue E2" and the three-dot
  * menu. `shown` is the item as the card draws it (its own copy of watched).
  */
-function EpisodeHover({ item, shown, played, onPlayedChange, onMenuOpenChange, onRemoveFromContinue }: { item: Item; shown: Item; played: boolean; onPlayedChange: (v: boolean) => void; onMenuOpenChange: (open: boolean) => void; onRemoveFromContinue?: () => void }) {
+function EpisodeHover({ item, shown, played, onPlayedChange, onMenuOpenChange, onRemoveFromContinue, removing }: { item: Item; shown: Item; played: boolean; onPlayedChange: (v: boolean) => void; onMenuOpenChange: (open: boolean) => void; onRemoveFromContinue?: () => void; removing?: boolean }) {
   const movie = isMovie(item)
   const name = movie ? item.title : (item.seriesTitle ?? item.title)
   const epNo = movie ? null : episodeNumber(item)
@@ -334,7 +338,7 @@ function EpisodeHover({ item, shown, played, onPlayedChange, onMenuOpenChange, o
         <Link to={itemPath(item)} className="card__hover-cta">
           <IconPlay size={22} /> {cta}
         </Link>
-        <CardMenu item={item} played={played} onPlayedChange={onPlayedChange} onOpenChange={onMenuOpenChange} onRemoveFromContinue={onRemoveFromContinue} />
+        <CardMenu item={item} played={played} onPlayedChange={onPlayedChange} onOpenChange={onMenuOpenChange} onRemoveFromContinue={onRemoveFromContinue} removing={removing} />
       </div>
     </div>
   )
@@ -401,11 +405,15 @@ export function useWatchedState(item: Item): [boolean, (v: boolean) => void] {
  * The three-dot menu: Watch now, Watchlist, Mark as watched. A card that draws the
  * watched state passes `played` and `onPlayedChange` so it redraws with the menu.
  * Continue Watching's cards pass `onRemoveFromContinue`, which adds "Remove from
- * Continue Watching" (the page takes the card away and tells the server).
+ * Continue Watching" (the page tells the server, and takes the card away once it has
+ * said yes; `removing` while it has not).
+ * A change made here (the Watchlist, watched) shows only once the server has taken it:
+ * meanwhile its entry says it is under way and the dots turn; refused or unanswered, it
+ * is said and nothing changes (app/saving.ts).
  * The menu floats over the page (a portal): inside a row it would be cut off by the
  * row's sideways scroll, and it used to turn the row into a vertical scroller instead.
  */
-export function CardMenu({ item, played, onPlayedChange, onOpenChange, onRemoveFromContinue }: { item: Item; played?: boolean; onPlayedChange?: (played: boolean) => void; onOpenChange?: (open: boolean) => void; onRemoveFromContinue?: () => void }) {
+export function CardMenu({ item, played, onPlayedChange, onOpenChange, onRemoveFromContinue, removing = false }: { item: Item; played?: boolean; onPlayedChange?: (played: boolean) => void; onOpenChange?: (open: boolean) => void; onRemoveFromContinue?: () => void; removing?: boolean }) {
   const [open, setOpenState] = useState(false)
   const [pos, setPos] = useState<{ top?: number; bottom?: number; right: number } | null>(null)
   const btn = useRef<HTMLButtonElement>(null)
@@ -465,29 +473,30 @@ export function CardMenu({ item, played, onPlayedChange, onOpenChange, onRemoveF
     api.item(target).then((s) => { if (live) setSaved(s.userData?.isFavorite ?? false) }).catch(() => {})
     return () => { live = false }
   }, [open, target]) // eslint-disable-line react-hooks/exhaustive-deps
+  // The change asked for here that the server has not answered yet (one at a time).
+  const [saving, setSaving] = useState<'watchlist' | 'watched' | null>(null)
+  const busy = saving != null || removing
   const toggleSave = async () => {
-    if (!target) return
+    if (!target || saving) return
     const want = !(saved ?? false)
-    setSaved(want)
-    try {
-      await api.setFavorite(target, want)
-    } catch {
-      setSaved(!want)
-    }
+    const name = isEpisode(item) ? (item.seriesTitle ?? 'The show') : item.title
+    setSaving('watchlist')
+    const ok = await saveOrSay(want ? `"${name}" wasn't added to your Watchlist` : `"${name}" wasn't taken off your Watchlist`, () => api.setFavorite(target, want))
+    setSaving(null)
+    if (ok) setSaved(want)
   }
   const toggleWatched = async () => {
+    if (saving) return
     const want = !watched
-    setWatched(want)
-    try {
-      await api.setPlayed(item.id, want)
-    } catch {
-      setWatched(!want)
-    }
+    setSaving('watched')
+    const ok = await saveOrSay(want ? `"${item.title}" wasn't marked as watched` : `"${item.title}" wasn't marked as unwatched`, () => api.setPlayed(item.id, want))
+    setSaving(null)
+    if (ok) setWatched(want)
   }
   return (
     <div ref={ref} style={{ position: 'relative' }} className="card__menu">
-      <button ref={btn} className="icon-btn" onClick={() => setOpen((o) => !o)} aria-label="More" aria-expanded={open}>
-        <IconMore size={20} />
+      <button ref={btn} className="icon-btn" onClick={() => setOpen((o) => !o)} aria-label="More" aria-expanded={open} aria-busy={busy || undefined} title={busy ? 'Saving…' : undefined}>
+        {busy ? <span className="spinner spinner--small spinner--inherit" /> : <IconMore size={20} />}
       </button>
       {open && pos && createPortal(
         <div ref={menu} className="menu menu--float" style={pos} onClick={() => setOpen(false)}>
@@ -497,18 +506,18 @@ export function CardMenu({ item, played, onPlayedChange, onOpenChange, onRemoveF
             <IconPlay size={20} /> Watch now
           </Link>
           {target && (
-            <button onClick={toggleSave}>
-              {saved ? <IconBookmark size={20} /> : <IconBookmarkOutline size={20} />} {saved ? 'Remove from Watchlist' : 'Add to Watchlist'}
+            <button onClick={toggleSave} disabled={saving === 'watchlist'}>
+              {saved ? <IconBookmark size={20} /> : <IconBookmarkOutline size={20} />} {saving === 'watchlist' ? (saved ? 'Removing from Watchlist…' : 'Adding to Watchlist…') : saved ? 'Remove from Watchlist' : 'Add to Watchlist'}
             </button>
           )}
           {(isEpisode(item) || isMovie(item)) && (
-            <button onClick={toggleWatched}>
-              <IconCheckCircle size={20} /> {watched ? 'Mark as unwatched' : 'Mark as watched'}
+            <button onClick={toggleWatched} disabled={saving === 'watched'}>
+              <IconCheckCircle size={20} /> {saving === 'watched' ? (watched ? 'Marking as unwatched…' : 'Marking as watched…') : watched ? 'Mark as unwatched' : 'Mark as watched'}
             </button>
           )}
           {onRemoveFromContinue && (
-            <button onClick={onRemoveFromContinue}>
-              <IconClose size={20} /> Remove from Continue Watching
+            <button onClick={onRemoveFromContinue} disabled={removing}>
+              <IconClose size={20} /> {removing ? 'Removing from Continue Watching…' : 'Remove from Continue Watching'}
             </button>
           )}
         </div>,
@@ -788,20 +797,25 @@ export function Row({ title, children, thumbs = false, squares = false, more }: 
 /** The brand-blue round bookmark beside a Play pill. */
 export function SaveButton({ item, onChanged }: { item: Item; onChanged?: (on: boolean) => void }) {
   const [on, setOn] = useState(item.userData?.isFavorite ?? false)
+  // The press on its way to the server: the bookmark shows what was asked for, faded and
+  // pulsing, and says it is saved only once the server has said yes (app/saving.ts).
+  const [saving, setSaving] = useState(false)
   useEffect(() => setOn(item.userData?.isFavorite ?? false), [item.id, item.userData?.isFavorite])
   const toggle = async () => {
+    if (saving) return
     const want = !on
+    setSaving(true)
+    const ok = await saveOrSay(want ? `"${item.title}" wasn't added to your Watchlist` : `"${item.title}" wasn't taken off your Watchlist`, () => api.setFavorite(item.id, want))
+    setSaving(false)
+    if (!ok) return
     setOn(want)
-    try {
-      await api.setFavorite(item.id, want)
-      onChanged?.(want)
-    } catch {
-      setOn(!want)
-    }
+    onChanged?.(want)
   }
+  const shown = saving ? !on : on
+  const label = saving ? (shown ? 'Adding to Watchlist…' : 'Removing from Watchlist…') : on ? 'Remove from Watchlist' : 'Add to Watchlist'
   return (
-    <button className="save-btn" onClick={toggle} aria-label={on ? 'Remove from Watchlist' : 'Add to Watchlist'} title={on ? 'Saved' : 'Save'}>
-      {on ? <IconBookmark /> : <IconBookmarkOutline />}
+    <button className={'save-btn' + (saving ? ' save-btn--saving' : '')} onClick={toggle} aria-label={label} aria-busy={saving || undefined} title={saving ? label : on ? 'Saved' : 'Save'}>
+      {shown ? <IconBookmark /> : <IconBookmarkOutline />}
     </button>
   )
 }

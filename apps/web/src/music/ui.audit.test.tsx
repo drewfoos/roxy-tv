@@ -12,6 +12,8 @@ import { musicPrefs } from './prefs'
 import { forgetShapes, MusicBar } from './MusicBar'
 import { HeartButton, TrackList } from './Parts'
 import { player, resetPlayerForTests } from './player'
+import { toast } from './toast'
+import { connection } from '../api/connection'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -483,6 +485,65 @@ describe('a heart that was just pressed', () => {
     await click($$('.mheart')[1])
     await settle()
     expect(hearts()).toEqual(['true', 'true'])
+  })
+})
+
+// A heart the server does not take (audit 2026-12-20 WG-1, WP-12): it was filled at the
+// press and emptied without a word when the server refused (or after two minutes of no
+// answer). It shows the press as under way, never as done, until the server has said yes;
+// refused or unanswered, it is put back and said, with the server's reference.
+describe('a heart the server does not take', () => {
+  /** The favourite call: held until `answer` is called with a status (and its body). */
+  let answer: (status: number, body?: unknown) => void = () => undefined
+  const holdFavorites = () =>
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: { method?: string }) => {
+        if (url.startsWith('/v1/music/favorites/') && init?.method !== 'GET')
+          return new Promise((done) => {
+            answer = (status, body = {}) => done({ ok: status < 300, status, headers: { get: () => 'application/json' }, json: async () => body, text: async () => JSON.stringify(body) })
+          })
+        return Promise.resolve({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({}), text: async () => '{}' })
+      }),
+    )
+  const heart = () => $('.mheart')!
+
+  it('is under way, not done, until the server says yes', async () => {
+    holdFavorites()
+    await act(async () => root.render(<MemoryRouter><HeartButton kind="track" id="held" loaded={false} /></MemoryRouter>))
+    await click(heart())
+    await settle()
+    expect(heart().getAttribute('aria-pressed'), 'not liked until the server has it').toBe('false')
+    expect(heart().getAttribute('aria-busy')).toBe('true')
+    expect(heart().className).toContain('mheart--saving')
+    await click(heart()) // a second press while the first is out changes nothing
+    await act(async () => answer(204))
+    await settle()
+    expect(heart().getAttribute('aria-pressed')).toBe('true')
+    expect(heart().getAttribute('aria-busy')).toBeNull()
+    expect(heart().className).not.toContain('mheart--saving')
+  })
+
+  it('refused, is put back and says why, with the reference', async () => {
+    holdFavorites()
+    await act(async () => root.render(<MemoryRouter><HeartButton kind="track" id="refused" loaded={false} /></MemoryRouter>))
+    await click(heart())
+    await act(async () => answer(500, { error: "Something went wrong on the server (reference fav500). The server's log says what.", ref: 'fav500' }))
+    await settle()
+    expect(heart().getAttribute('aria-pressed')).toBe('false')
+    expect(heart().className).not.toContain('mheart--saving')
+    expect(toast.text()).toContain("The song wasn't added to your likes")
+    expect(toast.text()).toContain('reference fav500')
+  })
+
+  it('taken back while the server is away, is put back and says so', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))))
+    await act(async () => root.render(<MemoryRouter><HeartButton kind="album" id="away" loaded={true} /></MemoryRouter>))
+    await click(heart())
+    await settle()
+    expect(heart().getAttribute('aria-pressed')).toBe('true')
+    expect(toast.text()).toBe("The album wasn't taken out of your likes. Can't reach your Roxy server. Try again when it's back.")
+    connection.reset()
   })
 })
 

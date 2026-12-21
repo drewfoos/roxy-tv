@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { api, ApiError, CALL_LIMIT_MS, callLimitMs, NetworkError, orEmpty, SLOW_CALL_LIMIT_MS } from './client'
+import { api, ApiError, CALL_LIMIT_MS, callLimitMs, NetworkError, orEmpty, QUICK_CHANGE_LIMIT_MS, SLOW_CALL_LIMIT_MS, TimedOut } from './client'
+import { music } from './music'
 import { connection } from './connection'
 import { session } from './session'
 
@@ -229,6 +230,33 @@ describe('a call that gets no answer', () => {
     expect(callLimitMs('POST', '/v1/discover/requests')).toBe(SLOW_CALL_LIMIT_MS)
     expect(callLimitMs('PUT', '/v1/settings/arr')).toBe(SLOW_CALL_LIMIT_MS)
     expect(CALL_LIMIT_MS).toBeLessThan(SLOW_CALL_LIMIT_MS)
+  })
+
+  // A heart, the Watchlist, watched, Continue Watching: given the 120 s of every change, a
+  // hung one looked saved for two minutes (audit 2026-12-20 WG-1). They are given up on at
+  // QUICK_CHANGE_LIMIT_MS, as calls that got no answer in time (TimedOut).
+  it('gives up on a one-flag change sooner, as one that got no answer in time', async () => {
+    vi.stubGlobal('fetch', silent())
+    const calls = [api.setFavorite('x', true), api.setPlayed('x', true), api.removeFromContinue('x'), music.favorite('track', 'a', true)].map((c) => c.then(() => 'answered', (e: unknown) => e))
+    const outcomes: unknown[] = ['waiting', 'waiting', 'waiting', 'waiting']
+    calls.forEach((c, i) => void c.then((o) => (outcomes[i] = o)))
+    await vi.advanceTimersByTimeAsync(QUICK_CHANGE_LIMIT_MS - 1)
+    expect(outcomes).toEqual(['waiting', 'waiting', 'waiting', 'waiting'])
+    await vi.advanceTimersByTimeAsync(1)
+    for (const o of outcomes) {
+      expect(o).toBeInstanceOf(TimedOut)
+      expect(o).toBeInstanceOf(NetworkError) // everything that waits for the server takes it as one
+    }
+    expect(callLimitMs('DELETE', '/v1/me/continue/x')).toBe(QUICK_CHANGE_LIMIT_MS)
+    expect(callLimitMs('GET', '/v1/me/favorite/x')).toBe(CALL_LIMIT_MS)
+    expect(QUICK_CHANGE_LIMIT_MS).toBeLessThan(SLOW_CALL_LIMIT_MS)
+  })
+
+  it('keeps the code of a refusal the server named', async () => {
+    vi.useRealTimers()
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 429, headers: new Headers({ 'content-type': 'application/json' }), json: async () => ({ error: 'too many downloads', code: 'downloads_busy' }) })))
+    const e = (await api.item('x').catch((err: unknown) => err)) as ApiError
+    expect([e.status, e.code, e.message]).toEqual([429, 'downloads_busy', 'too many downloads'])
   })
 
   it('leaves no timer behind once a call is answered', async () => {

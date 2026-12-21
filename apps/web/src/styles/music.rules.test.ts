@@ -18,10 +18,13 @@ const block = (from: string) => {
 
 describe('the music stylesheet', () => {
   it('shows a note where less motion is asked for (it is shown by its animation, which is cut there)', () => {
-    const less = block('@media (prefers-reduced-motion: reduce)')
-    expect(less).toMatch(/\.mtoast--in\s*\{[^}]*animation:\s*none[^}]*opacity:\s*1/)
-    // And is not in the list of what is cut to nothing.
-    expect(less).not.toMatch(/\.mtoast\s*[,{]/)
+    // The note is the whole app's since it says what was not saved on the shows' pages too
+    // (app/saving.ts): its rules are in app.css, which every page loads.
+    const app = readFileSync(join(__dirname, 'app.css'), 'utf8')
+    const less = app.slice(app.indexOf('@media (prefers-reduced-motion: reduce) { .mtoast--in'))
+    expect(less).toMatch(/^@media \(prefers-reduced-motion: reduce\) \{ \.mtoast--in\s*\{[^}]*animation:\s*none[^}]*opacity:\s*1/)
+    // And the music's own list of what is cut to nothing does not hold it.
+    expect(block('@media (prefers-reduced-motion: reduce)')).not.toMatch(/\.mtoast/)
   })
 
   it("shows a row's heart where there is no pointer to hover with (unseen, it was still pressed)", () => {

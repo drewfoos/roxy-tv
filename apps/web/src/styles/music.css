@@ -79,6 +79,10 @@ body.has-mbar .conn { bottom: calc(var(--mbar-h) + 16px); }
 .mheart--on, .mheart--on:hover { color: var(--accent); }
 .mheart--on svg { animation: mheart-pop 320ms var(--ease-out); }
 .mheart:active { transform: scale(0.86); }
+/* A press on its way to the server: what was asked for, faded and pulsing; not done until it is saved (app/saving.ts). */
+.mheart--saving, .mheart--saving:hover { cursor: progress; transform: none; }
+.mheart--saving svg { animation: mheart-saving 1.1s ease-in-out infinite; }
+@keyframes mheart-saving { 0%, 100% { opacity: 0.2; } 50% { opacity: 0.5; } }
 @keyframes mheart-pop { 0% { transform: scale(0.6); } 55% { transform: scale(1.25); } 100% { transform: scale(1); } }
 
 .mcover { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 1 / 1; overflow: hidden; border-radius: 6px; background: var(--surface-high); color: rgba(255, 255, 255, 0.28); flex: none; }
@@ -401,14 +405,6 @@ button.trow__n { width: 100%; padding: 0; border: 0; background: none; font: inh
 .mdialog__error { color: var(--error); font-size: 14px; }
 .mdialog__actions { display: flex; justify-content: flex-end; gap: 10px; }
 
-.mtoast { position: fixed; left: 50%; bottom: calc(var(--mbar-h) + 24px); z-index: 1200; max-width: calc(100vw - 32px); padding: 11px 18px; border-radius: 22px; background: #f2f2f5; color: #0b0b0f; font-size: 14px; font-weight: 600; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); transform: translate(-50%, 12px); opacity: 0; pointer-events: none; }
-.mtoast--in { animation: mtoast 2600ms var(--ease-out) forwards; }
-@keyframes mtoast { 0% { opacity: 0; transform: translate(-50%, 12px); } 8%, 88% { opacity: 1; transform: translate(-50%, 0); } 100% { opacity: 0; transform: translate(-50%, 4px); } }
-/* A note with something to press ("Play", "Undo"): it takes the pointer, and stays longer (music/toast.ts). */
-.mtoast--act { display: flex; align-items: center; gap: 14px; padding-right: 8px; pointer-events: auto; }
-.mtoast__act { flex: none; height: 30px; padding: 0 14px; border-radius: 15px; background: #0b0b0f; color: #fff; font: inherit; font-size: 13px; font-weight: 700; }
-.mtoast__act:hover { background: #2a2a33; }
-.mtoast__act:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* ---------- the player bar ---------- */
 .mbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 800; height: var(--mbar-h); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: center; padding: 0 calc(var(--mbar-pad) + var(--stage-side) + var(--music-sbw, 0px)) 0 calc(var(--mbar-pad) + var(--stage-side)); background: #101014; border-top: 1px solid rgba(255, 255, 255, 0.1); animation: mbar-in 320ms var(--ease-out); }
@@ -663,10 +659,10 @@ html.music-now body { padding-right: var(--music-sbw, 0px); }
   .trow:hover .mcover, .mtile:hover .mtile__art { transform: none; }
   .meq--on i { animation: none; height: 70%; }
   .mbar, .mqueue, .mnow, .mnow__cover, .mnow__back, .music__tab, .mhero, .mmenu, .mdialog, .mheart--on svg, .mempty, .mempty__icon { animation: none; }
+  .mheart--saving svg { animation: none; opacity: 0.35; }
   /* A note is shown by its animation (it rests unseen, and the animation ends unseen):
      cut to nothing with the rest, every note was invisible, "that was not saved" among
      them. It is simply there until it is taken away. */
-  .mtoast--in { animation: none; opacity: 1; transform: translate(-50%, 0); }
   .mempty__ring { animation: none; opacity: 0.25; transform: scale(1.3); }
   .mempty__ring:nth-child(2) { transform: scale(1.65); opacity: 0.14; }
   .mempty__ring:nth-child(3) { display: none; }
@@ -764,7 +760,6 @@ html.music-now body { padding-right: var(--music-sbw, 0px); }
   .mhero { padding-top: 24px; }
   .mhero__art { width: 148px; }
   .mhero__title { font-size: 26px; }
-  .mtoast { bottom: calc(var(--mbar-h) + var(--bnav-h, 56px) + 20px); }
   /* A row at the source: its number, picture and names, its Get (or heart) and its menu. */
   .mdrow { grid-template-columns: 24px 40px minmax(0, 1fr) auto auto 32px; gap: 10px; padding: 0 4px; min-height: 60px; }
   .mdrow--get { grid-template-columns: 40px minmax(0, 1fr) auto auto; }
