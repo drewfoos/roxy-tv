@@ -104,6 +104,8 @@ export function useAsync<T>(key: string | null, fn: () => Promise<T>, deps: unkn
   // The newest load: one that was overtaken ends when this one does, so a caller waiting
   // on `reload()` is not told "done" while the answer that will be shown is still out.
   const latest = useRef<Promise<void> | null>(null)
+  // Whether what this component shows is a failed load (see the catch below, and onBack).
+  const failed = useRef(false)
 
   const run = useCallback(
     (silent = false): Promise<void> => {
@@ -135,7 +137,20 @@ export function useAsync<T>(key: string | null, fn: () => Promise<T>, deps: unkn
           if (my !== gen.current) return overtaken()
           if (myEpoch !== epoch) return again.current(silent)
           const error = e instanceof Error ? e.message : String(e)
+          // Failed from now on, not from the next drawing: another of the page's calls can
+          // be answered before React draws this failure, and the server's "back" it brings
+          // (connection.onBack) found the page not failed yet. Nothing asked again, and
+          // nothing ever would: the connection was 'ok' from then on, so no later "back"
+          // came, and the page said "Can't reach your Roxy server" for good while the
+          // server answered (audit 2026-12-20 WG-5).
+          failed.current = true
           setHeld((h) => (h.key === key && h.epoch === myEpoch ? { ...h, error, loading: false } : { key, epoch: myEpoch, data: null, error, loading: false, fresh: false }))
+          // No answer, though the server has answered since (the "back" came first): ask it
+          // now and load again if it is there. (A NetworkError is the client's status 0.)
+          if ((e as { status?: unknown } | null)?.status === 0 && connection.get() === 'ok')
+            void connection.check().then((up) => {
+              if (up && failed.current && my === gen.current) void again.current(true)
+            })
         })
       latest.current = mine
       return mine
@@ -147,7 +162,6 @@ export function useAsync<T>(key: string | null, fn: () => Promise<T>, deps: unkn
   again.current = run
   // The server is back after being unreachable: a page left showing "can't reach" (or
   // old data its refresh could not replace) loads by itself.
-  const failed = useRef(false)
   failed.current = held.key === key && held.error != null
   useEffect(() => connection.onBack(() => { if (failed.current) again.current(true) }), [])
   // Gone from the screen: whatever is still in flight for this component is ignored.

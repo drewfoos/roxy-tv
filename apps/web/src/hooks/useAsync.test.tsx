@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { connection } from '../api/connection'
 import { clearAsyncCache, useAsync, usePoll } from './useAsync'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -272,5 +273,68 @@ describe('after the cache is cleared', () => {
     await act(async () => { await signIn(false); await tick() }) // signing out clears the cache itself
     expect(calls).toBe(before)
     act(() => root.unmount())
+  })
+})
+
+// A page opened while one of its calls got no answer and the app's other calls were
+// answered (a server restarting mid-load, a proxy's 502 page): the answered call brought
+// the server's "back" before React had drawn the failed load, so the page was not failed
+// yet when "back" came, nothing asked again, and it said "Can't reach your Roxy server"
+// for good while the server answered (audit 2026-12-20 WG-5, 4 of 4 in a real browser).
+describe('a load that got no answer while another call was answered', () => {
+  const noAnswer = () => Object.assign(new Error("Can't reach your Roxy server"), { status: 0 })
+  beforeEach(() => connection.reset())
+  afterEach(() => connection.reset())
+
+  it('loads again by itself when the server answered before the failure was drawn', async () => {
+    let calls = 0
+    let fail: (e: Error) => void = () => undefined
+    const page = { data: null as string | null, error: null as string | null }
+    function Page() {
+      const s = useAsync('wg5', () => {
+        calls++
+        return calls === 1 ? new Promise<string>((_, no) => (fail = no)) : Promise.resolve('the page')
+      })
+      page.data = s.data
+      page.error = s.error
+      return null
+    }
+    const root = createRoot(document.createElement('div'))
+    await act(async () => root.render(<Page />))
+    await act(async () => {
+      // As the client does: the call that got no answer marks the server away, then throws.
+      connection.failed()
+      fail(noAnswer())
+      await tick() // the failure is taken, not drawn yet
+      connection.answered() // another of the page's calls is answered: the server is back
+    })
+    await act(tick)
+    expect(calls).toBe(2)
+    expect(page).toEqual({ data: 'the page', error: null })
+    act(() => root.unmount())
+  })
+
+  it('asks the server itself when the failure comes after the server was back', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ status: 'ok' }) })))
+    let calls = 0
+    let fail: (e: Error) => void = () => undefined
+    const page = { data: null as string | null }
+    function Page() {
+      const s = useAsync('wg5b', () => {
+        calls++
+        return calls === 1 ? new Promise<string>((_, no) => (fail = no)) : Promise.resolve('the page')
+      })
+      page.data = s.data
+      return null
+    }
+    const root = createRoot(document.createElement('div'))
+    await act(async () => root.render(<Page />))
+    // The server is 'ok' (another call was answered first) when this one's failure is taken.
+    await act(async () => { fail(noAnswer()); await tick() })
+    await act(tick)
+    expect(calls).toBe(2)
+    expect(page.data).toBe('the page')
+    act(() => root.unmount())
+    vi.unstubAllGlobals()
   })
 })
