@@ -399,6 +399,16 @@ class ReportsTest {
         assertTrue("the other profile's one listen is still there", kept.any { it.trackId == "theirs" })
     }
 
+    // Offline audit OM-12 (2026-12-20): at most 200 listens waited, so a 14-hour flight's first
+    // listens were let go before it landed. A long trip's listens all wait now.
+    @Test fun aLongFlightsListensAllWait() {
+        val waiting = ListenLog(file(), atOnce) { clock }
+        (1..600).forEach { waiting.add(Listen("t$it", clock + it, "p-1")) }
+        val kept = ListenLog(file(), atOnce) { clock }.all()
+        assertEquals("600 songs on a trip: none let go", 600, kept.size)
+        assertEquals("t1", kept.first().trackId)
+    }
+
     @Test fun aListenOlderThanThirtyDaysIsNotSentAnyMore() {
         ListenLog(file(), atOnce).apply { add(Listen("old", clock - LISTEN_KEPT_MS - 1)); add(Listen("new", clock - LISTEN_KEPT_MS)) }
         assertEquals(listOf("new"), ListenLog(file(), atOnce) { clock }.all().map { it.trackId })

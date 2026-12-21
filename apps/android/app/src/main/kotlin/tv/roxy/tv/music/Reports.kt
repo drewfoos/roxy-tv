@@ -37,8 +37,12 @@ fun playingEvery(screenOn: Boolean): Long = if (screenOn) PLAYING_EVERY_MS else 
 /** A listen is kept this long at most; the server dates an older one "now" anyway. */
 const val LISTEN_KEPT_MS = 30L * 24 * 3600 * 1000
 
-/** How many listens wait for one profile at most: the oldest are let go past it. */
-const val LISTENS_A_PROFILE = 200
+/**
+ * How many listens wait for one profile at most: the oldest are let go past it. Two hundred
+ * let a long flight's first listens go before it landed (a 14-hour flight is ~210 songs:
+ * offline audit OM-12, 2026-12-20); two thousand is a week of listening away, about 200 KB.
+ */
+const val LISTENS_A_PROFILE = 2000
 
 /** A listen the server has failed on this often is let go: it is not going to count. */
 const val LISTEN_TRIES = 5
