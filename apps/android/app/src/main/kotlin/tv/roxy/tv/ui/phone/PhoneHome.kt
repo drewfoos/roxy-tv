@@ -355,15 +355,20 @@ internal fun OfflineState(serverUrl: String, titles: List<DownloadedTitle>, bott
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().padding(bottom = bottomInset + 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (titles.isEmpty()) {
             val (retryWord, retry) = rememberRetry(onRetry)
-            Sonar(modifier = Modifier.padding(top = 56.dp)) { WitchHat(size = 64.dp) }
+            // Away, the hat is still the way to the music (its songs kept on the phone play
+            // away): Drew 2026-12-21, "I cant swap between shows and music on home page offline".
+            val switch = canSwitchSides()
+            if (switch) Row(modifier = Modifier.fillMaxWidth().padding(horizontal = PhonePad, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) { SideHat(size = 32.dp) }
+            Sonar(modifier = Modifier.padding(top = if (switch) 4.dp else 56.dp)) { WitchHat(size = 64.dp) }
             Text(words.title, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.padding(top = 8.dp))
             Text(serverUrl.removePrefix("http://").removePrefix("https://"), fontSize = 13.sp, color = RoxyColors.muted, modifier = Modifier.padding(top = 4.dp))
             Text(words.body, fontSize = 14.sp, lineHeight = 21.sp, color = RoxyColors.muted, textAlign = TextAlign.Center, modifier = Modifier.padding(start = 40.dp, end = 40.dp, top = 12.dp, bottom = 24.dp))
             PlayButton(retryWord, icon = Icons.Filled.Refresh, pill = true, onClick = retry)
             return@Column
         }
-        // Home's own top (the hat) and Home's own rows and cards, filled from the downloads.
-        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = PhonePad, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) { WitchHat(size = 32.dp) }
+        // Home's own top (the hat, the way to the music as online) and Home's own rows and
+        // cards, filled from the downloads.
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = PhonePad, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) { SideHat(size = 32.dp) }
         OfflineNote(onRetry = onRetry, modifier = Modifier.padding(top = 10.dp))
         val saved: (Item, String, Int) -> String? = { item, type, px -> app.downloads.image(app.api, item, type, px) }
         if (resume.isNotEmpty()) {
