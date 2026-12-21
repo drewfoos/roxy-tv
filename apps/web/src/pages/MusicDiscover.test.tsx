@@ -300,7 +300,7 @@ describe('the Discover tab', () => {
   it('says what the server says when Discover cannot be opened', async () => {
     server.refuse = (_method, url) => (url === '/v1/music/discover' ? { status: 404, body: { error: 'No music source is set up on this server.', code: 'no_source' } } : null)
     await open('/music?tab=discover')
-    await until('it says so', () => /No music source is set up/.test(document.body.textContent ?? ''))
+    await until('it says so', () => /Music Discover isn't set up on this server/.test(document.body.textContent ?? ''))
   })
 })
 
@@ -538,7 +538,7 @@ describe('the pages at the source', () => {
     root = createRoot(host)
     server.refuse = (_method, url) => (url.includes('/songs/') ? { status: 404, body: { error: 'That suggestion is not known any more. Open Discover again.', code: 'unknown_song' } } : null)
     await open('/music/discover/like?ref=s-gone')
-    await until('it says so', () => /not known any more/.test(document.body.textContent ?? ''))
+    await until('it says so', () => /That suggestion isn't there any more/.test(document.body.textContent ?? ''))
     expect($('.mdback a')!.getAttribute('href')).toBe('/music?tab=discover')
   })
 })

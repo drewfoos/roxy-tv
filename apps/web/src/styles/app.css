@@ -361,7 +361,9 @@ img { display: block; }
 .title__facts { font-size: 13px; color: var(--facts); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .title__facts b { color: #fff; font-weight: 600; }
 .title__facts a { text-decoration: underline; text-underline-offset: 2px; }
-.title__actions { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
+.title__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 4px; }
+/* Why the last press was refused, beside the buttons it is about (WG-2). */
+.dtitle__said { flex-basis: 100%; order: 10; max-width: 560px; margin: 2px 0 0; }
 .title__more { position: absolute; right: var(--gutter); top: calc(var(--topbar-h) + 12px); z-index: 3; display: flex; align-items: center; gap: 4px; color: #fff; font-weight: 700; font-size: 13px; letter-spacing: 0.4px; text-transform: uppercase; }
 .title__below { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 48px; padding: 8px var(--gutter) 0; }
 @media (max-width: 1023px) { .title__below { grid-template-columns: 1fr; gap: 20px; } }
@@ -601,6 +603,7 @@ img { display: block; }
 .signin__where { font-size: 13px; line-height: 1.45; color: #b8bcc6; font-weight: 400; }
 .signin__where code { font-size: 12.5px; color: #d6d9e0; }
 .signin__error { padding: 11px 13px; border-radius: 12px; font-size: 14px; line-height: 1.45; color: #ffb4ab; background: rgba(255,82,82,0.10); border: 1px solid rgba(255,82,82,0.28); }
+.signin__ended { margin: 0 0 14px; padding: 11px 13px; border-radius: 12px; font-size: 14px; line-height: 1.45; color: #e8eaed; background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.16); }
 
 .signin__primary, .signin__secondary { display: flex; align-items: center; justify-content: center; gap: 10px; height: 50px; border-radius: 12px; font-size: 15.5px; font-weight: 700; transition: filter 120ms, background-color 120ms, border-color 120ms; }
 .signin__primary { margin-top: 4px; color: var(--on-brand); background: var(--accent); }
@@ -755,6 +758,7 @@ button.setup__back:hover { background: rgba(255,255,255,0.08); }
 .profiles { --tile: 112px; position: relative; min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 40px 24px; background: var(--bg); }
 .profiles__hat { display: flex; justify-content: center; }
 .profiles h1 { font-size: 26px; font-weight: 700; margin: 14px 0 36px; }
+.profiles__note { margin: -24px auto 28px; max-width: 420px; color: var(--muted, #a0a0a0); font-size: 14px; }
 .profiles__back { position: absolute; top: 12px; left: 12px; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; color: #fff; }
 .profiles__back:hover { background: rgba(255,255,255,0.08); }
 .profiles__list { display: flex; gap: 28px; justify-content: center; flex-wrap: wrap; max-width: 1100px; }
@@ -873,6 +877,8 @@ button.setup__back:hover { background: rgba(255,255,255,0.08); }
 .notice--action { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .notice--action .btn { height: 34px; padding: 0 16px; }
 .notice--error { background: rgba(255, 107, 107, 0.12); color: #ffb3b3; }
+/* The server's reference under an error's words: for the server's owner, not for reading. */
+.said__ref { display: block; margin-top: 4px; font-size: 12px; font-weight: 400; letter-spacing: 0.02em; opacity: 0.72; }
 .notice--ok { background: rgba(62, 166, 255, 0.12); color: #cfe8ff; }
 .btn--danger { background: #c62828; color: #fff; }
 .btn--danger:hover { background: #e53935; }

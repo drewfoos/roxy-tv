@@ -81,7 +81,7 @@ describe('a server that cannot be reached', () => {
     await api.item('x').catch(() => undefined)
     expect(connection.get()).toBe('away')
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404, json: async () => ({ error: 'no such item' }) })))
-    await expect(api.item('x')).rejects.toThrow('no such item')
+    await expect(api.item('x')).rejects.toThrow('No such item.')
     expect(connection.get()).toBe('ok')
   })
 
@@ -120,7 +120,7 @@ describe('a server that cannot be reached', () => {
     }
     // Roxy's own 503 ("already transcoding as much as it can") is an answer.
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 503, headers: new Headers({ 'content-type': 'application/json' }), json: async () => ({ error: 'busy' }) })))
-    await expect(api.item('x')).rejects.toThrow('busy')
+    await expect(api.item('x')).rejects.toThrow('Roxy had a problem. Try again in a moment.')
     expect(connection.get()).toBe('ok')
   })
 

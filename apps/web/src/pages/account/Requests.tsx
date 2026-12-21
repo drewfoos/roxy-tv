@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { api } from '../../api/client'
+import { withReference } from '../../api/words'
+import { Said } from '../../components/Connection'
 import { SizedImg } from '../../components/Cards'
 import type { MediaRequest } from '../../api/admin'
 import { useAsync } from '../../hooks/useAsync'
@@ -29,7 +31,7 @@ function statusLine(r: MediaRequest): string {
     case 'declined':
       return r.error ? `Declined · ${r.error}` : 'Declined'
     case 'failed':
-      return r.error ? `Couldn't send · ${r.error}` : "Couldn't send"
+      return withReference(r.error ? `Couldn't send · ${r.error}` : "Couldn't send", r.errorRef && !(r.error ?? '').includes(r.errorRef) ? r.errorRef : undefined)
     case 'pending':
       return `Waiting for ${r.type === 'movie' ? 'Radarr' : 'Sonarr'}`
   }
@@ -141,7 +143,7 @@ export function RequestsPage() {
                 <div className="req__sub">
                   {r.userName ?? 'someone'} · {formatWhen(r.createdAt)}
                 </div>
-                <div className={'req__status' + (r.status === 'approval' ? ' req__status--wait' : '')}>{statusLine(r)}</div>
+                <div className={'req__status' + (r.status === 'approval' ? ' req__status--wait' : '')}><Said text={statusLine(r)} /></div>
                 {r.status === 'approval' &&
                   (declining === r.id ? (
                     <div className="req__decline">

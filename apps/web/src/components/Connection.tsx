@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { connection, connectionWords, type Link } from '../api/connection'
+import { splitReference, TOOK_TOO_LONG } from '../api/words'
 import { IconCheck, IconReplay } from './Icons'
 
 export function useConnection(): Link {
@@ -43,6 +44,44 @@ export function ConnectionStrip() {
 }
 
 /**
+ * An error's words, with the server's reference (when they end with one) small under
+ * them: "Reference 6004615f" is for the server's owner to look up, not for reading.
+ */
+export function Said({ text }: { text: string }) {
+  const { words, ref } = splitReference(text)
+  if (!ref) return <>{text}</>
+  return (
+    <>
+      {words} <small className="said__ref">Reference {ref}</small>
+    </>
+  )
+}
+
+/** Words that say the server could not be reached (or did not answer in time): an error that is over when it is back. */
+export function saysConnection(text: string | null | undefined): boolean {
+  if (!text) return false
+  return [connectionWords('away').title, connectionWords('offline').title, TOOK_TOO_LONG].some((w) => text.includes(w))
+}
+
+/**
+ * True once the server has answered again after `text` (an action's error that says it
+ * could not be reached) was shown: the error is over, and the place stops showing it.
+ * Every account save that failed while the server was away said "Can't reach your Roxy
+ * server" under its button long after the server was back (audit 2026-12-20 WG-11).
+ * A new error (even the same words set again after a clear) shows again.
+ */
+export function useOverWhenBack(text: string | null | undefined): boolean {
+  const [over, setOver] = useState<string | null>(null)
+  const network = saysConnection(text)
+  useEffect(() => {
+    setOver(null)
+    if (!network || !text) return
+    return connection.onBack(() => setOver(text))
+  }, [text, network])
+  return network && over != null && over === text
+}
+
+/**
  * A page that could not load. While the server is unreachable every page says the same
  * calm thing (and loads by itself once it is back); otherwise the page's own heading
  * with what the server said.
@@ -80,7 +119,7 @@ export function LoadError({ error, onRetry, title, children }: { error: string |
   return (
     <div className="offline">
       {title && <h2>{title}</h2>}
-      <p className={title ? undefined : 'error'}>{error ?? 'Something went wrong'}</p>
+      <p className={title ? undefined : 'error'}>{error ? <Said text={error} /> : 'Something went wrong'}</p>
       {children}
       {onRetry && (
         <button className="btn btn--grey offline__btn" onClick={onRetry}>

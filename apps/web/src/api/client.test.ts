@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { api, ApiError, CALL_LIMIT_MS, callLimitMs, NetworkError, orEmpty, QUICK_CHANGE_LIMIT_MS, SLOW_CALL_LIMIT_MS, TimedOut } from './client'
+import { api, ApiError, CALL_LIMIT_MS, callLimitMs, NetworkError, orEmpty, QUICK_CHANGE_LIMIT_MS, SLOW_CALL_LIMIT_MS, TimedOut, TOOK_TOO_LONG } from './client'
+import { PROBE_LIMIT_MS } from './connection'
 import { music } from './music'
 import { connection } from './connection'
 import { session } from './session'
@@ -175,9 +176,30 @@ describe('a call that gets no answer', () => {
     )
     await vi.advanceTimersByTimeAsync(CALL_LIMIT_MS - 1)
     expect(outcome).toBe('waiting')
-    await vi.advanceTimersByTimeAsync(1)
+    // Given up on, the server is looked for (its health check, which says nothing either).
+    await vi.advanceTimersByTimeAsync(1 + PROBE_LIMIT_MS)
     expect(outcome).toBeInstanceOf(NetworkError)
     expect(connection.get()).toBe('away')
+  })
+
+  // A call given up on while the server answers its health check is a slow call, not a
+  // server away: the strip said "Can't reach your Roxy server" while the server answered
+  // (audit 2026-12-20 WG-13).
+  it('given up on while the server answers, says it took too long and leaves the connection alone', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) =>
+        url === '/healthz'
+          ? Promise.resolve({ ok: true, status: 200, json: async () => ({ status: 'ok' }) })
+          : new Promise<never>((_res, rej) => init?.signal?.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError')))),
+      ),
+    )
+    const call = api.discoverRequest('tv', 1).catch((e: unknown) => e)
+    await vi.advanceTimersByTimeAsync(SLOW_CALL_LIMIT_MS + 1)
+    const e = (await call) as Error
+    expect(e).toBeInstanceOf(TimedOut)
+    expect(e.message).toBe(TOOK_TOO_LONG)
+    expect(connection.get()).toBe('ok')
   })
 
   it('also when the answer began and its body never came', async () => {
@@ -212,7 +234,7 @@ describe('a call that gets no answer', () => {
     await vi.advanceTimersByTimeAsync(SLOW_CALL_LIMIT_MS - 1)
     expect(films).toBe('waiting')
     expect(change).toBe('waiting')
-    await vi.advanceTimersByTimeAsync(1)
+    await vi.advanceTimersByTimeAsync(1 + PROBE_LIMIT_MS)
     expect(films).toBeInstanceOf(NetworkError)
     expect(change).toBeInstanceOf(NetworkError)
   })
@@ -242,7 +264,7 @@ describe('a call that gets no answer', () => {
     calls.forEach((c, i) => void c.then((o) => (outcomes[i] = o)))
     await vi.advanceTimersByTimeAsync(QUICK_CHANGE_LIMIT_MS - 1)
     expect(outcomes).toEqual(['waiting', 'waiting', 'waiting', 'waiting'])
-    await vi.advanceTimersByTimeAsync(1)
+    await vi.advanceTimersByTimeAsync(1 + PROBE_LIMIT_MS)
     for (const o of outcomes) {
       expect(o).toBeInstanceOf(TimedOut)
       expect(o).toBeInstanceOf(NetworkError) // everything that waits for the server takes it as one
@@ -256,7 +278,8 @@ describe('a call that gets no answer', () => {
     vi.useRealTimers()
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 429, headers: new Headers({ 'content-type': 'application/json' }), json: async () => ({ error: 'too many downloads', code: 'downloads_busy' }) })))
     const e = (await api.item('x').catch((err: unknown) => err)) as ApiError
-    expect([e.status, e.code, e.message]).toEqual([429, 'downloads_busy', 'too many downloads'])
+    // Said in the table's words for its code (docs/api/errors.md); the server's own kept beside them.
+    expect([e.status, e.code, e.message, e.serverWords]).toEqual([429, 'downloads_busy', 'Too many downloads are under way. Try again when one has finished.', 'too many downloads'])
   })
 
   it('leaves no timer behind once a call is answered', async () => {

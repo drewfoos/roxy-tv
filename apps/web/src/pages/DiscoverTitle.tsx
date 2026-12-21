@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { api } from '../api/client'
+import { TOOK_TOO_LONG, withReference } from '../api/words'
 import { usePrefs } from '../api/prefs'
 import type { DiscoverDetail, DiscoverEpisode, DiscoverFilm, DiscoverSeason, Item, ItemDetails } from '../api/types'
 import { useAsync, markStale, usePoll } from '../hooks/useAsync'
@@ -9,7 +10,7 @@ import { Art, Row, SizedImg } from '../components/Cards'
 import { tmdbSized, tmdbWidth } from '../api/tmdbSizes'
 import { TitleBanner, TitleBelow } from '../components/TitlePage'
 import { TopBar } from '../components/TopBar'
-import { LoadError } from '../components/Connection'
+import { LoadError, Said } from '../components/Connection'
 import { Footer } from '../components/Footer'
 import { PhoneTitleHeader } from '../components/PhoneChrome'
 import { IconCheck, IconCheckCircle, IconExpand, IconHistory, IconPlay, IconSettings } from '../components/Icons'
@@ -49,13 +50,11 @@ export function DiscoverTitle() {
   }, [filmsKey])
   const pending = filmsPending(filmsKey != null, films != null || filmsError != null || filmsWaited === filmsKey)
   const [busy, setBusy] = useState(false)
+  // Why the last press was refused, said beside the buttons until the next press or another
+  // title. It was said under the synopsis, below the fold of a laptop's window, and taken
+  // away after 6 s: a refused request looked like a press that did nothing (WG-2).
   const [notice, setNotice] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (!notice) return
-    const h = window.setTimeout(() => setNotice(null), 6000)
-    return () => window.clearTimeout(h)
-  }, [notice])
+  useEffect(() => setNotice(null), [type, tmdbId])
 
   // A search was just asked for: poll fast for a minute so its result shows up.
   const [burst, setBurst] = useState(false)
@@ -79,11 +78,14 @@ export function DiscoverTitle() {
     if (acting.current) return
     acting.current = true
     setBusy(true)
+    setNotice(null)
     try {
       await fn()
       after?.()
     } catch (e) {
-      setNotice(e instanceof Error ? e.message : String(e))
+      // Given up on while the server answers: it may well have been sent (WG-13). The page
+      // is read again below, and shows the request if it was.
+      setNotice((e as Error | null)?.name === 'TimedOut' && (e as Error).message === TOOK_TOO_LONG ? "Roxy didn't answer in time. It may still have been sent: this page shows it once it has." : e instanceof Error ? e.message : String(e))
     }
     markStale('discover')
     reloadFilms(true)
@@ -200,7 +202,7 @@ export function DiscoverTitle() {
       req.status === 'sent'
         ? `Requested by ${who}  ·  sent to ${arr}`
         : req.status === 'failed'
-          ? `Request failed  ·  ${req.error || 'unknown error'}`
+          ? withReference(`Request failed  ·  ${req.error || 'unknown error'}`, req.errorRef && !(req.error ?? '').includes(req.errorRef) ? req.errorRef : undefined)
           : req.status === 'approval'
             ? `Requested by ${who}  ·  waiting for an admin to approve`
             : req.status === 'declined'
@@ -213,10 +215,28 @@ export function DiscoverTitle() {
   return (
     <div className="page page--phone">
       <TopBar phone="title" />
-      <TitleBanner item={item} badge={extentLabel(d)} extra={statusWord(d.status)} actions={actions} />
+      <TitleBanner
+        item={item}
+        badge={extentLabel(d)}
+        extra={statusWord(d.status)}
+        actions={
+          <>
+            {actions}
+            {notice && (
+              <div className="notice notice--error dtitle__said" role="alert">
+                <Said text={notice} />
+              </div>
+            )}
+          </>
+        }
+      />
       <TitleBelow item={item}>
         {d.tagline && <p className="dtitle__tagline">{d.tagline}</p>}
-        {reqLine && <div className={'dtitle__line' + (reqBad ? ' dtitle__line--bad' : '')}>{reqLine}</div>}
+        {reqLine && (
+          <div className={'dtitle__line' + (reqBad ? ' dtitle__line--bad' : '')}>
+            <Said text={reqLine} />
+          </div>
+        )}
         {req?.status === 'approval' && admin && (
           <div className="dtitle__row">
             <button className="btn btn--grey" disabled={busy} onClick={() => act(() => api.declineRequest(req.id))}>
@@ -243,7 +263,6 @@ export function DiscoverTitle() {
             {admin ? `Choose a root folder and quality profile for ${arr} under Account → Sonarr & Radarr to turn them on.` : `Requests go to ${arr}, which isn't set up on this server yet. Ask whoever runs it.`}
           </div>
         )}
-        {notice && <div className="notice notice--error dtitle__off">{notice}</div>}
       </TitleBelow>
 
       {seasons.length > 0 && (

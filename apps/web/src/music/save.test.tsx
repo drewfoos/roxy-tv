@@ -137,7 +137,17 @@ describe('saving music as files', () => {
       await click(item('Download'))
       await settle()
       expect(saved).toEqual([])
-      expect(toast.text()).toBe("Couldn't download the playlist. Something went wrong on the server (reference f00d0007). The server's log says what.")
+      expect(toast.text()).toBe("Couldn't download the playlist. Roxy had a problem. Try again in a moment. Reference f00d0007.")
+    })
+
+    // The table's words for the server's code (docs/api/errors.md), not its own text.
+    it('a song whose file is gone says so in the words for its code', async () => {
+      answer = () => ({ status: 404, body: { error: 'file missing on disk', code: 'file_gone', ref: 'a1b2c3d4' } })
+      await open({ single: song })
+      await click(item('Download'))
+      await settle()
+      expect(saved).toEqual([])
+      expect(toast.text()).toBe("Couldn't download the song. This song is no longer on the server.")
     })
 
     it('a refused media pass is asked for anew once, and then it is saved', async () => {

@@ -16,6 +16,19 @@ export interface Session {
   musicDiscover?: boolean
 }
 
+/** What the sign-in page says after the server ended this browser's sign-in. */
+export interface EndedNote {
+  why: string
+  /** The name signed in with, kept in the form. */
+  userName: string
+  path: string
+}
+let endedNote: EndedNote | null = null
+/** The page to go back to once signed in again (and a profile chosen). */
+let returnPath: string | null = null
+let profileNote: string | null = null
+const here = () => (typeof window === 'undefined' ? '/' : window.location.pathname + window.location.search)
+
 const KEY = 'roxy.session'
 const DEVICE_KEY = 'roxy.deviceId'
 const listeners = new Set<() => void>()
@@ -51,6 +64,12 @@ export const session = {
     return read()
   },
   set(next: Session | null) {
+    // Signed in again after the server ended the sign-in: the page that was open is where
+    // the app goes back to (after "Who's watching?"), and the note has been read.
+    if (next && !cached && endedNote) {
+      if (endedNote.path && endedNote.path !== '/' && !endedNote.path.startsWith('/profiles')) returnPath = endedNote.path
+      endedNote = null
+    }
     cached = next
     try {
       if (next) localStorage.setItem(KEY, JSON.stringify(next))
@@ -65,7 +84,7 @@ export const session = {
    * When another tab has signed in again since the request left, the refusal is about the
    * old token, so the newer session stays (it used to be wiped for every tab).
    */
-  expire(token: string) {
+  expire(token: string, why?: string) {
     const now = stored()
     if (now && now.token !== token) {
       if (cached?.token !== now.token) {
@@ -74,7 +93,23 @@ export const session = {
       }
       return
     }
-    if (read()?.token === token) session.set(null)
+    const was = read()
+    if (was?.token !== token) return
+    // Said on the sign-in page, with the name kept and the page that was open gone back
+    // to after: the app used to turn into a plain sign-in form with no word why, the film
+    // or the song gone with it (audit 2026-12-20 WG-8, WP-9).
+    endedNote = { why: why || "You're signed out. Sign in again.", userName: was.userName, path: here() }
+    session.set(null)
+  },
+  /** Why this browser was signed out by the server, its user name and the page it was on; null when it was not (or once taken). */
+  ended(): EndedNote | null {
+    return endedNote
+  },
+  /** The page the sign-out happened on, once: the place to go back to after signing in again (null when none). */
+  takeReturnPath(): string | null {
+    const p = returnPath
+    returnPath = null
+    return p
   },
   update(patch: Partial<Session>) {
     const cur = read()
@@ -98,11 +133,18 @@ export const session = {
    * Drops the selected profile if it is still [id]: the server refused a request naming
    * it (409 profile_gone). A profile picked meanwhile is left alone. True when dropped.
    */
-  forgetProfile(id: string): boolean {
+  forgetProfile(id: string, why?: string): boolean {
     const cur = read()
     if (!cur?.profileId || cur.profileId !== id) return false
+    profileNote = why || 'That profile no longer exists. Choose a profile.'
     session.set({ ...cur, profileId: null, profileName: '', profileHasAvatar: false, profileAvatarKey: '' })
     return true
+  },
+  /** Why the profile in use was dropped ("Who's watching?" says it once), or null. */
+  takeProfileNote(): string | null {
+    const n = profileNote
+    profileNote = null
+    return n
   },
   subscribe(l: () => void) {
     listeners.add(l)

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { IconCheck, IconClose, IconExpand } from './Icons'
+import { Said, useOverWhenBack } from './Connection'
 
 /*
  * The settings controls, drawn like Crunchyroll's account pages: a small grey label over
@@ -174,8 +175,15 @@ export function RadioList<T extends string | number>({ value, options, onChange 
   )
 }
 
+/**
+ * A line under a form. An error's words show the server's reference small under them, and
+ * an error that says the server could not be reached goes when it is back (WG-11).
+ */
 export function Notice({ kind = 'info', children }: { kind?: 'info' | 'error' | 'ok'; children: ReactNode }) {
-  return <div className={'notice notice--' + kind}>{children}</div>
+  const text = typeof children === 'string' ? children : null
+  const over = useOverWhenBack(kind === 'error' ? text : null)
+  if (over) return null
+  return <div className={'notice notice--' + kind}>{text != null && kind === 'error' ? <Said text={text} /> : children}</div>
 }
 
 /**

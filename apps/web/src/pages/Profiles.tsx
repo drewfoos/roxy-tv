@@ -52,8 +52,12 @@ export function Profiles() {
     }
     clearAsyncCache()
     session.update({ profileId: p.id, profileName: p.name, profileHasAvatar: !!p.hasAvatar, profileAvatarKey: p.avatarKey ?? '' })
-    nav('/', { replace: true })
+    // Signed in again after the server ended the sign-in: back to the page that was open
+    // (the film, the album), not Home.
+    nav(session.takeReturnPath() ?? '/', { replace: true })
   }
+  // Why the profile in use was dropped (deleted on another device), said once.
+  const [note] = useState(() => session.takeProfileNote())
 
   if (editing) {
     return (
@@ -87,6 +91,11 @@ export function Profiles() {
         <WitchHat size={44} />
       </span>
       <h1>Who's watching?</h1>
+      {note && (
+        <p className="profiles__note" role="status">
+          {note}
+        </p>
+      )}
       {loading && !data ? (
         <div className="profiles__list" aria-hidden>
           <div className="bone profiles__bone" />

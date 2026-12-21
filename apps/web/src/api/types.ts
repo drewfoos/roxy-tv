@@ -326,6 +326,8 @@ export interface RequestRow {
   /** pending | sent | failed | approval | declined */
   status: string
   error?: string
+  /** The reference the server's log has a failed request's cause under. */
+  errorRef?: string
   seasons?: number[]
   episodes?: string[]
   createdAt?: string

@@ -3,7 +3,8 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { QUALITY_PREFS, type QualityPref } from '../api/prefs'
-import { ActionButton, CONFIRM_ARM_MS, ConfirmButton, Select, copyText } from './Form'
+import { ActionButton, CONFIRM_ARM_MS, ConfirmButton, Notice, Select, copyText } from './Form'
+import { connection } from '../api/connection'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -241,5 +242,33 @@ describe('copyText', () => {
     expect(await copyText('x')).toBe(false)
     delete (document as { execCommand?: unknown }).execCommand
     expect(await copyText('x')).toBe(false)
+  })
+})
+
+// An action's error that says the server could not be reached stayed under its form long
+// after the server was back ("Can't reach your Roxy server" under the TMDB key 12 s after,
+// audit 2026-12-20 WG-11): it goes when the server answers again; a refusal stays.
+describe('Notice', () => {
+  afterEach(() => connection.reset())
+
+  it("says an error's reference small under its words", () => {
+    act(() => root.render(<Notice kind="error">{'Roxy had a problem. Try again in a moment. Reference 0bad0001.'}</Notice>))
+    expect(host.querySelector('.notice')!.firstChild!.textContent).toBe('Roxy had a problem. Try again in a moment.')
+    expect(host.querySelector('.said__ref')!.textContent).toBe('Reference 0bad0001')
+  })
+
+  it('that says the server could not be reached goes when it is back; a refusal stays', () => {
+    act(() =>
+      root.render(
+        <>
+          <Notice kind="error">{"Can't reach your Roxy server"}</Notice>
+          <Notice kind="error">{'That key was refused.'}</Notice>
+        </>,
+      ),
+    )
+    act(() => connection.failed())
+    expect(host.querySelectorAll('.notice').length).toBe(2)
+    act(() => connection.answered())
+    expect([...host.querySelectorAll('.notice')].map((n) => n.textContent)).toEqual(['That key was refused.'])
   })
 })

@@ -57,6 +57,8 @@ export interface MediaRequest {
   episodes?: string[]
   /** Why it failed to send, or the decline reason. */
   error?: string
+  /** The reference the server's log has a failed request's cause under. */
+  errorRef?: string
   createdAt?: string
   updatedAt?: string
   poster?: string

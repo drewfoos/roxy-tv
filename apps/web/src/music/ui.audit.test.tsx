@@ -533,7 +533,7 @@ describe('a heart the server does not take', () => {
     expect(heart().getAttribute('aria-pressed')).toBe('false')
     expect(heart().className).not.toContain('mheart--saving')
     expect(toast.text()).toContain("The song wasn't added to your likes")
-    expect(toast.text()).toContain('reference fav500')
+    expect(toast.text()).toContain('Reference fav500')
   })
 
   it('taken back while the server is away, is put back and says so', async () => {

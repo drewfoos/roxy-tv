@@ -8,17 +8,34 @@ import type { AccountUser, ActiveSessions, AddressSettings, ApiKeyRow, ArrSettin
 import type { DiscoverDetail, DiscoverEpisode, DiscoverFilms, DiscoverItem, DiscoverResponse, ItemDetails, HomeResponse, Item, ItemsResponse, LegalDoc, RequestRow, LoginResponse, MediaSource, MediaTokenResponse, Profile, ProfilesResponse, RelatedResponse, Section, SetupStatus, SourceFont, StandInFace, StandInTable, SystemInfo, TrickplayManifest, UserData, Me } from './types'
 import { serverWidth } from './imageWidths'
 import { tmdbSized } from './tmdbSizes'
+import { CUT_SHORT, NOT_ROXY, SIGNED_OUT, TOOK_TOO_LONG, wordsFor, type ErrorFacts } from './words'
+
+// The words of every error code live beside the client; reached from here as well.
+export * from './words'
 
 export const APP_VERSION = '0.1.0'
 
 export class ApiError extends Error {
+  ref: string
+  retryAfterSec: number | undefined
+  reason: string
+  upstream: string
+  detail: string
+  serverWords: string
   constructor(
     public status: number,
     message: string,
     /** The server's name for the refusal (its `code`: "downloads_busy"), '' when it gave none. */
     public code = '',
+    facts: ErrorFacts = {},
   ) {
     super(message)
+    this.ref = facts.ref ?? ''
+    this.retryAfterSec = facts.retryAfterSec
+    this.reason = facts.reason ?? ''
+    this.upstream = facts.upstream ?? ''
+    this.detail = facts.detail ?? ''
+    this.serverWords = facts.serverWords ?? message
   }
 }
 
@@ -28,6 +45,43 @@ export class NetworkError extends ApiError {
     super(0, message)
   }
 }
+
+/**
+ * The error an answer that is not OK stands for, from its status, its headers and its body
+ * (already read, or null when it was not JSON). Every place that reads an error answer
+ * itself (a download's check, the players' look at a stream) makes its error here, so all
+ * of them say the table's words.
+ */
+export function errorOfAnswer(status: number, headers: Headers | undefined | null, body: unknown): ApiError {
+  const j = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>
+  const str = (v: unknown) => (typeof v === 'string' ? v : undefined)
+  // A header is taken only in its own shape: a code is a word, a reference letters and
+  // digits, a wait a number (whatever else a stand-in or a proxy puts there is not).
+  const header = (name: string, shape: RegExp) => {
+    const v = headers?.get?.(name)
+    return typeof v === 'string' && shape.test(v.trim()) ? v.trim() : undefined
+  }
+  const code = str(j.code) ?? header('X-Roxy-Code', /^[a-z][a-z_]{1,40}$/) ?? ''
+  const retry = Number(header('Retry-After', /^\d{1,6}$/) ?? NaN)
+  const facts: ErrorFacts = {
+    ref: str(j.ref) ?? header('X-Roxy-Ref', /^[0-9A-Za-z-]{4,40}$/),
+    retryAfterSec: Number.isFinite(retry) && retry >= 0 ? retry : undefined,
+    reason: str(j.reason),
+    upstream: str(j.upstream),
+    detail: str(j.detail),
+    serverWords: str(j.error) ?? '',
+  }
+  return new ApiError(status, wordsFor(status, code, facts), code, facts)
+}
+
+/**
+ * Codes a client asks again for by itself after `Retry-After`, saying nothing unless that
+ * fails too ("Quietly" in docs/api/errors.md): the server did nothing with the request.
+ */
+const QUIET_CODES = new Set(['rate_limited', 'too_many_at_once', 'busy'])
+/** Times a call is asked again quietly, and the longest wait taken for it. */
+export const QUIET_TRIES = 2
+export const QUIET_WAIT_MAX_SEC = 10
 
 /**
  * The request was given up on at its limit (callLimitMs): no answer in time. A kind of
@@ -94,12 +148,26 @@ export function callLimitMs(method: string, path: string): number {
  */
 async function request<T>(method: string, path: string, body?: unknown, auth = true, keepalive = false, left?: AbortSignal): Promise<T> {
   const limit = new AbortController()
-  const timer = setTimeout(() => limit.abort(), callLimitMs(method, path))
+  const ms = callLimitMs(method, path)
+  const until = Date.now() + ms
+  const timer = setTimeout(() => limit.abort(), ms)
   const leave = () => limit.abort()
   if (left?.aborted) leave()
   else left?.addEventListener('abort', leave)
   try {
-    return await send<T>(method, path, body, auth, keepalive, limit.signal, left)
+    for (let tries = 0; ; tries++) {
+      try {
+        return await send<T>(method, path, body, auth, keepalive, limit.signal, left)
+      } catch (e) {
+        // Too many requests, or the server busy for a moment: asked again after the wait it
+        // named, a few times, within the call's own limit, and said only when that fails too
+        // (docs/api/errors.md). A page used to show "too many requests; slow down" (WG-15).
+        const wait = e instanceof ApiError && QUIET_CODES.has(e.code) ? e.retryAfterSec : undefined
+        if (wait == null || tries >= QUIET_TRIES || wait > QUIET_WAIT_MAX_SEC || Date.now() + wait * 1000 >= until || left?.aborted) throw e
+        await new Promise((r) => setTimeout(r, Math.max(wait, 0.25) * 1000))
+        if (left?.aborted) throw leftError()
+      }
+    }
   } finally {
     clearTimeout(timer)
     left?.removeEventListener('abort', leave)
@@ -124,46 +192,68 @@ async function send<T>(method: string, path: string, body: unknown, auth: boolea
     if (left?.aborted) throw leftError()
     // The browser's own text here is "Failed to fetch" / "NetworkError when attempting…":
     // say what happened instead, and let the app show it is waiting for the server.
+    if (signal.aborted) throw await givenUp()
     connection.failed()
     const link = connection.get()
-    const words = connectionWords(link === 'ok' ? 'away' : link).title
-    throw signal.aborted ? new TimedOut(words) : new NetworkError(words)
+    throw new NetworkError(connectionWords(link === 'ok' ? 'away' : link).title)
   }
   // A proxy in front of the server answering for it (502 / 503 / 504 with a page of its
   // own) is not Roxy answering; Roxy's own errors with those codes are JSON.
-  if (res.status >= 502 && res.status <= 504 && !(res.headers?.get('content-type') ?? '').includes('json')) {
+  const json = (res.headers?.get('content-type') ?? '').includes('json')
+  if (res.status >= 502 && res.status <= 504 && !json) {
     connection.failed()
     throw new NetworkError(connectionWords('away').title)
   }
   connection.answered()
   if (!res.ok) {
-    let msg = `${res.status} ${method} ${path}`
-    let code = ''
+    let body: unknown = null
     try {
-      const j = (await res.json()) as { error?: string; code?: string }
-      if (j.error) msg = j.error
-      if (j.code) code = j.code
+      body = await res.json()
     } catch {
       /* not JSON */
     }
-    if (res.status === 401 && auth && s) session.expire(s.token)
+    // An error that is not JSON is not Roxy's (an HTML page: a proxy, another server on
+    // that address): its words are not said. It used to read "500 POST /v1/music/playlists".
+    const err = body && typeof body === 'object' ? errorOfAnswer(res.status, res.headers, body) : new ApiError(res.status, NOT_ROXY)
+    if (res.status === 401 && auth && s) session.expire(s.token, err.code === 'unauthorized' || !err.code ? err.message : SIGNED_OUT)
     // The profile this request named is not this login's any more (deleted on another
-    // device): forget it, which sends the app to "Who's watching?".
-    if (res.status === 409 && code === 'profile_gone' && auth && s?.profileId) session.forgetProfile(s.profileId)
-    throw new ApiError(res.status, msg, code)
+    // device): forget it, which sends the app to "Who's watching?", saying why.
+    if (res.status === 409 && err.code === 'profile_gone' && auth && s?.profileId) session.forgetProfile(s.profileId, err.message)
+    throw err
   }
   if (res.status === 204) return undefined as T
   let text: string
   try {
     text = await res.text()
-  } catch (e) {
-    // The answer began and never ended within the limit: no answer, as far as the page goes.
-    if (!signal.aborted) throw e
+  } catch {
     if (left?.aborted) throw leftError()
+    // The answer began and never ended within the limit: no answer, as far as the page goes.
+    if (signal.aborted) throw await givenUp()
+    // Cut off in the middle (the connection dropped): no answer either. Its own text was
+    // the browser's ("Failed to fetch") and the app never looked for the server (WG-6).
     connection.failed()
-    throw new TimedOut(connectionWords('away').title)
+    throw new NetworkError(connectionWords(connection.get() === 'offline' ? 'offline' : 'away').title)
   }
-  return (text ? JSON.parse(text) : undefined) as T
+  if (!text) return undefined as T
+  try {
+    return JSON.parse(text) as T
+  } catch {
+    // Half an answer: "Unterminated string in JSON at position 864" was what a page said.
+    throw new ApiError(res.status, CUT_SHORT)
+  }
+}
+
+
+/**
+ * A call given up on at its limit. That is the server away only when it does not answer
+ * its health check either: a slow call behind a server that answers (it waits on Sonarr,
+ * a hung save) marked the connection lost, and the strip said "Can't reach your Roxy
+ * server" beside a page the server was answering (WG-13). Asked, so it is said rightly.
+ */
+async function givenUp(): Promise<TimedOut> {
+  const up = await connection.check()
+  const link = connection.get()
+  return new TimedOut(up ? TOOK_TOO_LONG : connectionWords(link === 'ok' ? 'away' : link).title)
 }
 
 const get = <T>(path: string, auth = true) => request<T>('GET', path, undefined, auth)

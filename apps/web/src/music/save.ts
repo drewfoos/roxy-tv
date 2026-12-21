@@ -1,7 +1,7 @@
 // Saving music as files ("Download" in a menu). The browser saves what an address sends
 // as an attachment when it is sent there by a link that says so; the server names the
 // file (a song by what it is, an album or a playlist as a ZIP: docs/api/music.md).
-import { api } from '../api/client'
+import { api, errorOfAnswer } from '../api/client'
 
 /**
  * Has the browser save what is at `address` (one of the music download addresses, on
@@ -65,6 +65,7 @@ interface Look {
   /** 0: no answer; -1: no answer in time. */
   status: number
   code: string
+  /** What the table of codes says for the answer (docs/api/errors.md), with its reference. */
   words: string
 }
 
@@ -81,13 +82,10 @@ async function check(address: string): Promise<Look> {
       stop.abort() // the download itself is the browser's to make
       return { status: res.status, code: '', words: '' }
     }
-    let code = ''
-    let words = ''
+    let body: unknown = null
     if ((res.headers.get('content-type') ?? '').includes('json')) {
       try {
-        const j = (await res.json()) as { error?: string; code?: string }
-        code = j.code ?? ''
-        words = j.error ?? ''
+        body = await res.json()
       } catch {
         /* cut short: the status says enough */
       }
@@ -95,7 +93,8 @@ async function check(address: string): Promise<Look> {
       // A proxy in front of the server answering for it: the server is not there.
       return { status: 0, code: '', words: '' }
     }
-    return { status: res.status, code, words }
+    const e = errorOfAnswer(res.status, res.headers, body)
+    return { status: res.status, code: e.code, words: e.message }
   } catch {
     return { status: late ? -1 : 0, code: '', words: '' }
   } finally {
@@ -103,14 +102,17 @@ async function check(address: string): Promise<Look> {
   }
 }
 
-function refusal(l: Look, kind: DownloadKind): string {
+/**
+ * Why a download was refused: the table's words for the server's code (docs/api/errors.md,
+ * through errorOfAnswer), with this page's own words where the table's speak of a video.
+ */
+export function refusal(l: Look, kind: DownloadKind): string {
   if (l.status === -1) return "Roxy didn't answer in time. Try again."
   if (l.status === 0) return "Can't reach your Roxy server. Try again when it's back."
-  if (l.code === 'downloads_busy') return 'Too many downloads are under way. Try again when one has finished.'
-  if (l.status === 429) return 'Roxy is busy. Wait a moment and try again.'
-  if (l.status === 401) return 'Roxy did not take this browser\'s sign-in for it. Reload the page and try again.'
-  if (l.status === 404) return `That ${kind} isn't in the library any more.`
-  // The server's own words (a failure of its own carries its reference).
-  if (l.words) return l.words[0].toUpperCase() + l.words.slice(1) + (/[.!?]$/.test(l.words) ? '' : '.')
-  return `Roxy refused it (error ${l.status}). Try again.`
+  if (l.code === 'file_gone') return kind === 'song' ? 'This song is no longer on the server.' : `That ${kind} isn't in the library any more.`
+  if (l.status === 401 && (l.code === '' || l.code === 'unauthorized') && !/signed out|account/i.test(l.words))
+    return 'Roxy did not take this browser\'s sign-in for it. Reload the page and try again.'
+  if (l.status === 404 && (l.code === '' || l.code === 'not_found')) return `That ${kind} isn't in the library any more.`
+  if (l.status === 429 && !l.code) return 'Roxy is busy. Wait a moment and try again.'
+  return l.words || `Roxy refused it (error ${l.status}). Try again.`
 }

@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { UNENCRYPTED_WARNING, unencryptedOutside } from '../app/transport'
 import { api, ApiError, APP_VERSION } from '../api/client'
+import { withReference } from '../api/words'
 import type { LoginResponse, SetupStatus } from '../api/types'
 import { session } from '../api/session'
 import { WitchHat } from '../components/Icons'
 import { LegalText } from '../components/LegalText'
+import { Said, useOverWhenBack } from '../components/Connection'
+import { connectionWords } from '../api/connection'
 import { SetupWizard } from './Setup'
 
 type View = 'password' | 'phone' | 'server'
@@ -50,17 +53,27 @@ export interface Terms {
 
 const MUST_AGREE = 'Please agree to the Terms of Use and Privacy Policy to continue.'
 
-/** A sign-in error in words a person can act on. */
-function friendly(err: unknown): string {
+const CANT_REACH = "Can't reach the server. Check it's switched on and that you're on the same network."
+
+/**
+ * A sign-in error in words a person can act on: the table's words for its code
+ * (docs/api/errors.md), with the server's reference when it was the server's own failure
+ * (it was dropped here, where every other page showed it: WG-12).
+ */
+export function friendly(err: unknown): string {
   if (err instanceof ApiError) {
+    if (err.status === 0) return CANT_REACH
     if (err.status === 401) return "That username and password don't match. Check both and try again."
     if (err.status === 429) return err.message // the server says how long to wait
-    if (err.status >= 500) return 'The server had a problem signing you in. Try again in a moment.'
+    if (err.status >= 500 && (err.code === '' || err.code === 'server_error')) return withReference('Roxy had a problem signing you in. Try again in a moment.', err.ref)
     return err.message
   }
-  if (err instanceof TypeError) return "Can't reach the server. Check it's switched on and that you're on the same network."
+  if (err instanceof TypeError) return CANT_REACH
   return err instanceof Error ? err.message : 'Sign-in failed'
 }
+
+/** The password typed is kept unless it was the password that was refused (or tried too often). */
+const passwordRefused = (err: unknown) => err instanceof ApiError && (err.status === 401 || err.code === 'too_many_wrong_passwords')
 
 // ---- servers this browser has used (for "Change server") ----
 
@@ -198,8 +211,11 @@ export function Login() {
   )
 }
 
-function PasswordSignIn({ terms, onPhone }: { terms: Terms; onPhone: () => void }) {
-  const [name, setName] = useState('')
+export function PasswordSignIn({ terms, onPhone }: { terms: Terms; onPhone: () => void }) {
+  // Signed out by the server (from another device, a changed password): why, and the name
+  // signed in with, kept for signing in again.
+  const [ended] = useState(() => session.ended())
+  const [name, setName] = useState(ended?.userName ?? '')
   const [password, setPassword] = useState('')
   const [show, setShow] = useState(false)
   const [caps, setCaps] = useState(false)
@@ -226,13 +242,17 @@ function PasswordSignIn({ terms, onPhone }: { terms: Terms; onPhone: () => void 
       signIn(r)
     } catch (err) {
       setError(friendly(err))
-      setPassword('')
+      // Only a refused password is cleared: after the server's own failure, or with the
+      // server away, what was typed is still right (WG-12: it was cleared every time).
+      if (passwordRefused(err)) setPassword('')
       passRef.current?.focus()
     } finally {
       setBusy(false)
     }
   }
   const capsCheck = (e: KeyboardEvent<HTMLInputElement>) => setCaps(e.getModifierState?.('CapsLock') ?? false)
+  // "Can't reach the server" is over when it answers again (WG-11).
+  const errorOver = useOverWhenBack(error === CANT_REACH ? connectionWords('away').title : null)
 
   return (
     <>
@@ -242,15 +262,20 @@ function PasswordSignIn({ terms, onPhone }: { terms: Terms; onPhone: () => void 
           {UNENCRYPTED_WARNING}
         </div>
       )}
+      {ended && !error && (
+        <div className="signin__ended" role="status">
+          {ended.why}
+        </div>
+      )}
       <form className="signin__form" onSubmit={submit} noValidate>
         <label className="signin__field">
           <span>Username</span>
-          <input value={name} onChange={(e) => setName(e.target.value)} autoComplete="username" autoCapitalize="none" spellCheck={false} autoFocus />
+          <input value={name} onChange={(e) => setName(e.target.value)} autoComplete="username" autoCapitalize="none" spellCheck={false} autoFocus={!ended?.userName} />
         </label>
         <label className="signin__field">
           <span>Password</span>
           <span className="signin__password">
-            <input ref={passRef} type={show ? 'text' : 'password'} value={password} onChange={(e) => setPassword(e.target.value)} onKeyUp={capsCheck} onKeyDown={capsCheck} autoComplete="current-password" />
+            <input ref={passRef} autoFocus={!!ended?.userName} type={show ? 'text' : 'password'} value={password} onChange={(e) => setPassword(e.target.value)} onKeyUp={capsCheck} onKeyDown={capsCheck} autoComplete="current-password" />
             <button type="button" className="signin__eye" onClick={() => setShow((v) => !v)} aria-label={show ? 'Hide password' : 'Show password'} aria-pressed={show}>
               {show ? <IconEyeOff /> : <IconEye />}
             </button>
@@ -258,9 +283,9 @@ function PasswordSignIn({ terms, onPhone }: { terms: Terms; onPhone: () => void 
         </label>
         {caps && <div className="signin__hint">Caps Lock is on.</div>}
         <TermsLine terms={terms} />
-        {error && (
+        {error && !errorOver && (
           <div className="signin__error" role="alert">
-            {error}
+            <Said text={error} />
           </div>
         )}
         <button className="signin__primary" type="submit" disabled={busy}>
