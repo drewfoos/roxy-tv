@@ -90,8 +90,7 @@ fun PlayerBackdrop(
     Box(modifier = modifier.fillMaxSize().testTag("player-backdrop-$kind")) {
         when (kind) {
             COVER -> {
-                val app = RoxyApp.get(LocalContext.current)
-                val url = remember(art) { app.api.music.artUrl(art, BLURRED_COVER_PX) }
+                val url = artAddress(art, BLURRED_COVER_PX)
                 BlurredBackdrop(url, level, picture ?: { RoxyImage(it, "", modifier = Modifier.fillMaxSize(), placeholderTextSize = 0) })
             }
             IMAGE -> if (own == null && picture != null) BlurredBackdrop(IMAGE, level, picture) else BlurredBackdrop(own, level) { Image(it, null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }

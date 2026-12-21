@@ -165,7 +165,7 @@ internal fun PageHead(
     // page at its foot, and the name, the artist and the facts written over that fade.
     val high = (screen.screenWidthDp.dp * 0.6f).coerceIn(160.dp, maxOf(160.dp, screen.screenHeightDp.dp * 0.35f))
     val music = RoxyApp.get(LocalContext.current).api.music
-    val url = if (suggested) music.discoverArtUrl(art, widthPx(screen.screenWidthDp.dp)) else music.artUrl(art, widthPx(screen.screenWidthDp.dp))
+    val url = if (suggested) music.discoverArtUrl(art, widthPx(screen.screenWidthDp.dp)) else artAddress(art, widthPx(screen.screenWidthDp.dp))
     Box(modifier = Modifier.fillMaxWidth().height(high).testTag("page-banner")) {
         if (url != null) RoxyImage(url, name, modifier = Modifier.fillMaxSize(), placeholderTextSize = 0)
         else Box(modifier = Modifier.fillMaxSize().background(look.cardHigh), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.MusicNote, contentDescription = null, tint = look.soft, modifier = Modifier.size(72.dp)) }

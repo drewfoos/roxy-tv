@@ -136,7 +136,8 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         if (ids.isEmpty()) return
         scope.launch {
             runCatching { api.music.tracksByIds(ids).associateBy { it.id } }
-                .onSuccess { keptSongs.settle(it) }
+                // And the covers, words and shapes not on the phone yet (songs kept before they travelled with them).
+                .onSuccess { keptSongs.settle(it); keptSongs.fillExtras() }
                 .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else Timber.i("music: the kept songs could not be asked about (%s)", it.message) }
         }
     }
@@ -239,13 +240,23 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
             waitsFor = keptWaitsFor,
             // A song that could not be kept is said, with why and a way to try again (error audit 2026-12-20, PM-4).
             couldNotKeep = { failed -> saveFailures.say(tv.roxy.tv.data.SaveFailures.Said(tv.roxy.tv.music.keptFailedWords(failed)) { keptSongs.retry() }) },
+            // A kept song's cover, words and shape travel with it (offline audit OM-4).
+            extras = tv.roxy.tv.music.KeptExtras(
+                File(filesDir, "music-kept"),
+                fetchCover = { art, to -> tv.roxy.tv.music.fetchCoverInto(api.http, api.music.artUrl(art, tv.roxy.tv.music.KEPT_COVER_PX) ?: throw java.io.FileNotFoundException("no such cover"), to) },
+                fetchLyrics = { id -> api.music.lyrics(id) }, fetchWave = { id -> api.music.waveform(id) },
+            ),
         )
+        api.music.keptLyrics = { id -> keptSongs.extras?.lyrics(id) }
+        api.music.keptWave = { id -> keptSongs.extras?.wave(id) }
         if (!underUnitTest()) tv.roxy.tv.music.KeptService.followNetworks(this, keptSongs)
         keptGroups = tv.roxy.tv.music.KeptGroups(
             File(filesDir, "music-kept"), keptSongs, scope,
             read = { key -> tv.roxy.tv.music.readGroup(api.music, key) }, track = { id -> api.music.tracksByIds(listOf(id)).firstOrNull() },
             profile = { prefs.session.value.profileId }, playlists = { api.music.playlists() },
         )
+        // The covers, words and shapes of songs kept before they travelled with them, or that could not be fetched then (OM-4).
+        if (prefs.session.value.isLoggedIn) keptSongs.fillExtras()
         // At the start, and for each profile that takes over (its playlists and liked songs are its own), the kept groups
         // catch up with what they are now. (When the server is back: settleKeptSongs.)
         scope.launch { prefs.session.map { it.isLoggedIn to it.profileId }.distinctUntilChanged().collect { (signedIn, _) -> if (signedIn) keptGroups.catchUp() } }

@@ -148,7 +148,7 @@ fun Modifier.tile(onClick: (() -> Unit)?, onHold: (() -> Unit)?): Modifier = if 
 fun Cover(art: String?, name: String, size: Dp, modifier: Modifier = Modifier, shape: Shape = MusicShape.cover, suggested: Boolean = false) {
     val look = LocalMusicLook.current
     val music = RoxyApp.get(LocalContext.current).api.music
-    val url = if (suggested) music.discoverArtUrl(art, widthPx(size)) else music.artUrl(art, widthPx(size))
+    val url = if (suggested) music.discoverArtUrl(art, widthPx(size)) else artAddress(art, widthPx(size))
     Box(modifier = modifier.size(size).clip(shape).background(look.cardHigh), contentAlignment = Alignment.Center) {
         if (url == null) Icon(Icons.Outlined.MusicNote, contentDescription = null, tint = look.soft, modifier = Modifier.size(size * 0.42f))
         else RoxyImage(url, name, modifier = Modifier.fillMaxSize(), placeholderTextSize = 0)

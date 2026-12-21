@@ -11,6 +11,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -194,7 +195,29 @@ fun MusicColors(seed: Color = LocalMusicSeed.current, content: @Composable () ->
     // Every word of the side is written in the side's own typeface, where the build has it (MusicFont.kt).
     val font = musicFont(LocalContext.current)
     val words = LocalTextStyle.current
-    CompositionLocalProvider(LocalMusicLook provides look, LocalTextStyle provides if (font == null) words else words.copy(fontFamily = font), content = content)
+    CompositionLocalProvider(LocalMusicLook provides look, LocalTextStyle provides if (font == null) words else words.copy(fontFamily = font), LocalKeptCover provides rememberKeptCovers(), content = content)
+}
+
+/**
+ * Where a cover is read from with the server away: its copy kept with a kept song (KeptExtras;
+ * offline audit OM-4), as a file's address, or null where there is none. Null itself while the
+ * server is there: covers come from it then.
+ */
+val LocalKeptCover = androidx.compose.runtime.compositionLocalOf<((String?) -> String?)?> { null }
+
+@Composable
+private fun rememberKeptCovers(): ((String?) -> String?)? {
+    val app = tv.roxy.tv.RoxyApp.get(LocalContext.current)
+    val online by app.server.online.collectAsStateWithLifecycle()
+    return remember(online) { if (online) null else { art: String? -> app.keptSongs.extras?.cover(art)?.let { android.net.Uri.fromFile(it).toString() } } }
+}
+
+/** The address of the cover named [art] at [widthPx]: the server's, or with the server away its copy kept on the phone where there is one. */
+@Composable
+fun artAddress(art: String?, widthPx: Int): String? {
+    val kept = LocalKeptCover.current
+    val music = tv.roxy.tv.RoxyApp.get(LocalContext.current).api.music
+    return remember(art, widthPx, kept) { kept?.invoke(art) ?: music.artUrl(art, widthPx) }
 }
 
 /** A page of the music side: its colours, and the tinted page itself under [content]. */

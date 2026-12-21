@@ -291,6 +291,8 @@ class KeptSongs(
      * not be kept in it (each with its [KeptSong.why]): once a pass, not once a song.
      */
     private val couldNotKeep: (List<KeptSong>) -> Unit = {},
+    /** What travels with a kept song beside its sound: its cover, words and shape (KeptExtras.kt; OM-4). Null: nothing does. */
+    val extras: KeptExtras? = null,
 ) {
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
     private val indexFile = File(dir, "index.json")
@@ -444,9 +446,15 @@ class KeptSongs(
     fun file(id: String): File? = if (_index.value.isKept(id)) fileOf(id).takeIf { it.isFile } else null
 
     private fun set(songs: Map<String, KeptSong>, write: Boolean = true) {
+        val before = _index.value.songs.size
         val next = KeptIndex(songs, asked)
         _index.value = next
         if (write) toWrite.trySend(next)
+        // Songs went: the covers no kept song shows any more go too (a song's words and shape went with it: gone).
+        if (extras != null && songs.size < before) {
+            val shown = songs.values.mapNotNullTo(HashSet()) { it.track.art }
+            scope.launch(io) { runCatching { extras.sweep(shown) } }
+        }
     }
 
     /**
@@ -620,6 +628,7 @@ class KeptSongs(
         stopFetching(id)
         fileOf(id).delete()
         dropPart(id)
+        extras?.gone(id)
     }
 
     /** Fetches what waits, if it may. Called at the app's start, when something was asked for, and when the network or the server is back. */
@@ -678,6 +687,8 @@ class KeptSongs(
                     if (!part.renameTo(fileOf(id))) throw NotACopy("the copy could not be put in place")
                     dropPart(id)
                     update(id) { it.copy(state = KeptState.Kept, size = next.track.size, of = copyOf(next.track), bytes = fileOf(id).length()) }
+                    // Its cover, words and shape come with it (OM-4): a nicety, whose failure leaves the song kept.
+                    extras?.keep(next.track)
                 } catch (e: CancellationException) {
                     // Given up for the song (dropped, or its file replaced in the library): what was fetched of it is nobody's.
                     val wanted = _index.value.songs[id]
@@ -708,6 +719,19 @@ class KeptSongs(
         _working.value = true
         onWork()
         job.invokeOnCompletion { if (worker === job || worker?.isActive != true) _working.value = false }
+    }
+
+    private var filling: Job? = null
+
+    /**
+     * The kept songs' covers, words and shapes that are not on the phone yet are fetched
+     * (songs kept before they travelled with the song, or whose things could not be fetched
+     * then): at the start and when the server is back, if fetching is allowed now.
+     */
+    fun fillExtras() {
+        val e = extras ?: return
+        if (filling?.isActive == true || !mayFetch()) return
+        filling = scope.launch { e.fill(_index.value.kept.map { it.track }) }
     }
 
     /** Songs whose fetching failed are tried again (asked for when the server is back, or by "Try again"). */

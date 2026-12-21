@@ -107,6 +107,8 @@ fun rememberCoverSeed(art: String?): Color? {
                     if (resp.isSuccessful) pixelsOf(resp.body.bytes())?.let { px -> CoverColour.mix(px)?.let { it to CoverLight.of(px, 32) } } else null
                 }
             }.getOrNull()
+                // The server away: a kept song's cover, kept with it (OM-4), gives the page its colour all the same.
+                ?: app.keptSongs.extras?.cover(art)?.let { kept -> runCatching { pixelsOf(kept.readBytes())?.let { px -> CoverColour.mix(px)?.let { it to CoverLight.of(px, 32) } } }.getOrNull() }
         } ?: return@produceState
         CoverSeeds.keep(art, read.first)
         CoverLights.keep(art, read.second)

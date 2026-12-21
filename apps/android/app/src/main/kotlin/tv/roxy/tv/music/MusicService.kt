@@ -254,7 +254,8 @@ class MusicService : MediaLibraryService() {
             .setSessionExtras(slotsKept())
             // Covers come from the server and need the sign-in: the session's own loader has none.
             // (A queue's song names its picture by the app's own cover address, which a car can read: fetched here from the server it stands for.)
-            .setBitmapLoader(CacheBitmapLoader(CoverLoader(app.api.http) { uri -> if (uri.scheme == "content") CoverProvider.artOf(uri, packageName)?.let { app.api.music.artUrl(it, SESSION_COVER_PX) } else uri.toString() }.also { covers = it }))
+            // A kept song's own cover, kept with it, comes first: the lock screen and a car show it with the server away (OM-4).
+            .setBitmapLoader(CacheBitmapLoader(CoverLoader(app.api.http, local = { uri -> CoverProvider.artOf(uri, packageName)?.let { app.keptSongs.extras?.cover(it) } }) { uri -> if (uri.scheme == "content") CoverProvider.artOf(uri, packageName)?.let { app.api.music.artUrl(it, SESSION_COVER_PX) } else uri.toString() }.also { covers = it }))
             .build()
 
         // The song that plays is turned by its own figure, or by its album's beside another song of that
@@ -762,6 +763,8 @@ fun coverSample(width: Int, height: Int, most: Int): Int {
 @OptIn(UnstableApi::class)
 internal class CoverLoader(
     private val http: OkHttpClient,
+    /** The picture an address stands for as kept on the phone (a kept song's cover: KeptExtras), read in place of the server's. */
+    private val local: (Uri) -> java.io.File? = { null },
     /** Where a picture's address is fetched from: itself, unless it is one of the app's own cover addresses, which stand for a picture on the server. Null: no such picture. */
     private val address: (Uri) -> String? = { it.toString() },
 ) : BitmapLoader {
@@ -772,6 +775,7 @@ internal class CoverLoader(
     override fun decodeBitmap(data: ByteArray): ListenableFuture<Bitmap> = load { decode(data) }
 
     override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> = load {
+        local(uri)?.let { kept -> if (kept.length() in 1..COVER_MOST_BYTES) return@load decode(kept.readBytes()) }
         http.newCall(Request.Builder().url(address(uri) ?: throw IOException("cover: no such picture")).build()).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("cover: HTTP ${resp.code}")
             decode(readAtMost(resp.body.source(), COVER_MOST_BYTES))

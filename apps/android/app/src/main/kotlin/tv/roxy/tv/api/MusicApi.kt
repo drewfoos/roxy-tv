@@ -26,6 +26,14 @@ class MusicApi(private val api: RoxyApi) : MusicActions, MusicBrowse, DiscoverCa
     /** The count that puts a question and a saving in order (Hearts.tick). */
     var tick: () -> Long = { 0 }
 
+    /**
+     * A kept song's words and shape as they were kept with it (music/KeptExtras.kt), for when
+     * the server cannot be reached (offline audit OM-4: away, the words and the shape of a kept
+     * song were the server's alone). Null: none.
+     */
+    var keptLyrics: ((String) -> Lyrics?)? = null
+    var keptWave: ((String) -> List<Int>?)? = null
+
     private suspend fun <T> told(
         read: suspend () -> T,
         tracks: (T) -> List<MusicTrack> = { emptyList() }, albums: (T) -> List<MusicAlbum> = { emptyList() }, artists: (T) -> List<MusicArtist> = { emptyList() },
@@ -133,10 +141,18 @@ class MusicApi(private val api: RoxyApi) : MusicActions, MusicBrowse, DiscoverCa
      * A song's words: `lines`, each with when it starts when they are `synced`. 404 (an
      * ApiException) when the song has none. No longer than a page can draw ([boundedLyrics]).
      */
-    suspend fun lyrics(id: String): Lyrics = boundedLyrics(api.read("/v1/music/tracks/" + id.inPath() + "/lyrics", Lyrics.serializer()))
+    suspend fun lyrics(id: String): Lyrics = keptIfAway({ keptLyrics?.invoke(id) }) { boundedLyrics(api.read("/v1/music/tracks/" + id.inPath() + "/lyrics", Lyrics.serializer())) }
 
     /** The song's shape: levels from 0 to 255 from its start to its end (docs/api/music.md), for a seek bar drawn as the song. */
-    suspend fun waveform(id: String): List<Int> = api.read("/v1/music/tracks/" + id.inPath() + "/waveform", WaveLevels.serializer()).levels
+    suspend fun waveform(id: String): List<Int> = keptIfAway({ keptWave?.invoke(id) }) { api.read("/v1/music/tracks/" + id.inPath() + "/waveform", WaveLevels.serializer()).levels }
+
+    /** [read] from the server; when it cannot be reached (no answer: not a refusal), what was kept on the phone ([kept]) if there is any. */
+    private suspend fun <T> keptIfAway(kept: () -> T?, read: suspend () -> T): T = try {
+        read()
+    } catch (e: java.io.IOException) {
+        if (e is ApiException) throw e
+        kept() ?: throw e
+    }
 
     /** A radio: songs that go with one song, album or artist, picked by the server (docs/api/music.md, "Radio"). Not the same list every time. */
     override suspend fun radio(of: RadioOf, limit: Int): List<MusicTrack> =

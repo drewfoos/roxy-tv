@@ -56,6 +56,11 @@ class CoverProvider : ContentProvider() {
             throw SecurityException("covers are for the player's own controllers")
         }
         val art = uri.lastPathSegment?.takeIf(::artName) ?: throw FileNotFoundException("no such cover")
+        // A kept song's cover, kept with it on the phone: a car shows it with the server away too (OM-4).
+        RoxyApp.get(context).keptSongs.extras?.cover(art)?.let { own ->
+            Timber.i("music: cover %s served to %s (kept with its song, %d bytes)", art.take(12), callingPackage, own.length())
+            return ParcelFileDescriptor.open(own, ParcelFileDescriptor.MODE_READ_ONLY)
+        }
         val kept = File(File(context.cacheDir, FOLDER), art)
         val had = kept.isFile
         if (!had) fetch(art, kept)

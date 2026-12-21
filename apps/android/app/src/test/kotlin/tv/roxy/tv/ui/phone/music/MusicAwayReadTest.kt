@@ -44,6 +44,8 @@ class MusicAwayReadTest {
             "/v1/system/info" -> 200 to """{"product":"roxy","id":"srv1"}"""
             "/v1/music/tracks" -> 200 to """{"total":2,"tracks":[{"id":"t1","title":"Blue Hour"},{"id":"t9","title":"Glasshouse"}]}"""
             "/v1/music/search" -> 200 to """{"artists":[],"albums":[],"tracks":[{"id":"t9","title":"Glasshouse"}]}"""
+            "/v1/music/tracks/t1/lyrics" -> 200 to """{"source":"lrc","synced":false,"lines":[{"ms":0,"text":"From the server"}]}"""
+            "/v1/music/tracks/t2/lyrics" -> 404 to """{"error":"none"}"""
             else -> 404 to """{"error":"not found"}"""
         }
     }
@@ -99,5 +101,16 @@ class MusicAwayReadTest {
         away = false
         vm.again()
         waitFor("the server's answer once it is back") { (vm.found.value as? Found.Results)?.let { !it.onPhone && it.found.tracks.firstOrNull()?.id == "t9" } == true }
+    }
+
+    // OM-4: a kept song's words and shape are kept with it, and read with the server away.
+    @Test fun aKeptSongsWordsAreTheServersAndWithTheServerAwayItsKeptOnes() = runBlocking {
+        val music = RoxyApi(prefs).music
+        music.keptLyrics = { id -> if (id == "t1" || id == "t2") tv.roxy.tv.api.Lyrics("lrc", lines = listOf(tv.roxy.tv.api.LyricLine(0, "Kept"))) else null }
+        assertEquals("the server's while it answers", "From the server", music.lyrics("t1").lines.single().text)
+        assertTrue("a refusal is the server's word, not a reason for the kept words", runCatching { music.lyrics("t2") }.exceptionOrNull() is tv.roxy.tv.api.ApiException)
+        server.close()
+        assertEquals("no answer: the words kept with it", "Kept", music.lyrics("t1").lines.single().text)
+        assertTrue("and none kept: the failure stands", runCatching { music.lyrics("t3") }.isFailure)
     }
 }

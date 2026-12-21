@@ -251,7 +251,7 @@ private fun ListHead(name: String, holds: String, arts: List<String> = emptyList
         if (strip > 0.dp) {
             val app = RoxyApp.get(LocalContext.current)
             Row(modifier = Modifier.fillMaxWidth().height(strip)) {
-                arts.take(5).forEach { a -> RoxyImage(app.api.music.artUrl(a, 320), name, modifier = Modifier.weight(1f).fillMaxHeight(), placeholderTextSize = 0) }
+                arts.take(5).forEach { a -> RoxyImage(artAddress(a, 320), name, modifier = Modifier.weight(1f).fillMaxHeight(), placeholderTextSize = 0) }
             }
             Box(modifier = Modifier.fillMaxWidth().height(strip).background(Brush.verticalGradient(0.2f to androidx.compose.ui.graphics.Color.Transparent, 1f to look.page)))
         }
