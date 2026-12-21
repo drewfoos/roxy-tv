@@ -7,13 +7,14 @@ import { pictureShape } from './shape'
 import { SUBTITLES_OFF, type Item, type MediaSegment, type MediaStream, type TrickplayManifest } from '../api/types'
 import { IconFullscreen, IconPause, IconPlay, IconSettings, IconSkipNext, IconSubtitles, IconVolume, IconVolumeOff, IconForward10, IconReplay10 } from '../components/Icons'
 import { fmt } from './format'
-import { chooseStream, classHeight, decodeErrorIsCut, isMatroska, MOVED_SEC, offeredQualities, opensAsIs, playedQuality, prefersMp4, QUALITY_KBPS, ReopenBudget, resumeFrom, startQuality, StreamClock, streamEnded, type Mode } from './stream'
+import { chooseStream, classHeight, decodeErrorIsCut, isMatroska, MAX_REOPENS, MOVED_SEC, offeredQualities, opensAsIs, playedQuality, prefersMp4, QUALITY_KBPS, ReopenBudget, resumeFrom, startQuality, StreamClock, streamEnded, type Mode } from './stream'
 import { canPlayVideo } from './canPlay'
 import { SettingsPanel, SpeedPanel, TracksPanel, type Quality } from './PlayerPanels'
 import { SeekBar } from './SeekBar'
 import { createSubtitleRenderer, type SubtitleRenderer } from './subtitles'
 import { clampDelay, delayLabel, savedSubDelay, saveSubDelay, SUB_DELAY_STEP } from './subOffset'
 import { usePlayerKeys } from './usePlayerKeys'
+import { placeNotSaved, placeSaves } from './placeSaves'
 
 /** How long a remux load waits for the stream's zero (see load) before playing without it. */
 export const REMUX_ZERO_WAIT_MS = 1000
@@ -110,6 +111,16 @@ function errorText(e: unknown): string {
 type StreamLook = { kind: 'ok' } | { kind: 'away' } | { kind: 'expired' } | { kind: 'error'; text: string }
 
 export const TOKEN_EXPIRED = 'The playback link expired. Reload the page to keep watching.'
+/** Said when a stream stopped sending again and again while the server still answers (see STALL_MS). */
+export const STOPPED_SENDING = 'The server stopped sending this video.'
+
+/**
+ * How long the player waits on a stream that has stopped sending while it is meant to play
+ * before it asks the server and opens the stream again where it was (counted as a cut, see
+ * ReopenBudget). A hung server or disk, or a link that drops packets without closing, left
+ * the spinner over a frozen picture for as long as one cared to look (audit 2026-12-20 WP-2).
+ */
+export const STALL_MS = 15_000
 /** Said while the player waits for a server that does not answer (as the apps say it). */
 export const WAITING_FOR_SERVER = "Can't reach Roxy. Playback goes on by itself when it's back."
 
@@ -348,9 +359,39 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       const lm = lastMoved.current
       if (Math.abs(pos - lm.pos) > MOVED_SEC || tracks !== lm.tracks) lastMoved.current = { pos, at: mono, tracks }
       const ageMs = Math.max(0, Math.round(mono - lastMoved.current.at))
-      api.progress(item.id, positionMs, audio, sub, ageMs, sourceId || undefined, duration > 0 ? Math.round(duration * 1000) : undefined, state).catch(() => undefined)
+      // Not taken, it is kept and sent again (placeSaves), and said below; it is also no
+      // longer "the report sent", so the same place is reported again (at a pause, on close).
+      void placeSaves
+        .send({ itemId: item.id, title: item.title, positionMs, audio, sub, sourceId: sourceId || undefined, durationMs: duration > 0 ? Math.round(duration * 1000) : undefined, state, reachedAt: Date.now() - ageMs })
+        .then((ok) => {
+          if (!ok && lastSent.current === sent) lastSent.current = ''
+        })
     },
-    [item.id, absTime, audioIndex, subIndex, subsOn, sourceId, duration],
+    [item.id, item.title, absTime, audioIndex, subIndex, subsOn, sourceId, duration],
+  )
+  // The server not taking this title's reports (its disk full, its database failing, or
+  // not answering them while it answers the rest): said for as long as it lasts, from the
+  // second in a row (the first is tried again within seconds), and gone at the first one
+  // taken. No answer at all is the server away, said already (the strip, WAITING_FOR_SERVER),
+  // and those reports are sent when it is back. It used to be said nowhere (WP-1).
+  const [placeTrouble, setPlaceTrouble] = useState<string | null>(null)
+  const refusedInRow = useRef(0)
+  const itemIdRef = useRef(item.id)
+  itemIdRef.current = item.id
+  useEffect(
+    () =>
+      placeSaves.listen((id, outcome) => {
+        if (id !== itemIdRef.current) return
+        if (outcome.taken) {
+          refusedInRow.current = 0
+          setPlaceTrouble(null)
+          return
+        }
+        const e = outcome.error as { status?: number; name?: string } | null
+        if (e?.status === 0 && e.name !== 'TimedOut') return
+        if (++refusedInRow.current >= 2) setPlaceTrouble(placeNotSaved(outcome.error))
+      }),
+    [],
   )
   // The start effect's cleanup sends the final report when the item changes or the player
   // closes. It runs from the closure made at mount, whose report still holds the tracks the
@@ -462,11 +503,19 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       setCurrent(startSec)
       setBuffered(startSec)
       v.playbackRate = rate
-      if (wasPlaying || resume || firstLoad.current) await v.play().catch(() => undefined)
+      let refused = false
+      if (wasPlaying || resume || firstLoad.current)
+        await v.play().catch(() => {
+          refused = true
+        })
       // play() settles only once playback starts (seconds on a slow link): a seek made
       // meanwhile started a newer load, which still needs the intent. Only the newest
-      // load clears it.
-      if (!stale()) meantToPlay.current = false
+      // load clears it, and only when it played: a stream that could not load (the server
+      // away) refuses play() and pauses the element, and the viewer's intent read after
+      // that was "paused". A second seek while the server was away then opened paused, and
+      // back from the outage the film sat paused under the spinner though the player had
+      // said it would go on by itself (audit 2026-12-20 WP-3).
+      if (!stale() && !refused) meantToPlay.current = false
       if (stale()) return
       firstLoad.current = false
       started.current = true
@@ -523,6 +572,19 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     [reload],
   )
 
+  /**
+   * The player's error has a way on: the stream opened again where the viewer was, from a
+   * fresh count of cuts (and a fresh media token when it was the token that failed). It
+   * used to be words alone, some saying "Try again" with nothing to press; Play played an
+   * element that had no stream.
+   */
+  const tryAgain = () => {
+    reopens.current.reset()
+    tokenRenewed.current = false
+    if (error === TOKEN_EXPIRED) tokenRef.current = ''
+    reload(started.current ? lastAbs.current : askedStart.current, audioIndexRef.current, true)
+  }
+
   const seekTo = useCallback(
     (t: number, auto = false) => {
       const v = videoRef.current
@@ -578,6 +640,8 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     setAway(false)
     tokenRenewed.current = false
     lastSent.current = ''
+    refusedInRow.current = 0
+    setPlaceTrouble(null)
     // The first report waits a full interval after the start, like every later one.
     lastReport.current = Date.now()
     setNotice(null)
@@ -704,17 +768,56 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
         api.playState(item.id, 'playing').catch(() => undefined)
       }
     }
+    // ---- a stream that stopped sending (WP-2) ----
+    let stallTimer: number | null = null
+    const dropStall = () => {
+      if (stallTimer != null) window.clearTimeout(stallTimer)
+      stallTimer = null
+    }
+    const onStall = () => {
+      stallTimer = null
+      if (v.paused) return
+      // Asked of the server, as a failure is: away, it is waited for; the token refused,
+      // renewed; the file gone, said. Served, the stream is opened again where it was, as
+      // a cut is, and said after a few in a row.
+      askServer(() => {
+        const at = Math.max(absTime(), askedStart.current)
+        if (reopens.current.used >= MAX_REOPENS) {
+          lastAbs.current = at
+          report(true, at)
+          return STOPPED_SENDING
+        }
+        reopens.current.reopened(at)
+        reload(at, audioIndexRef.current, true)
+        return null
+      })
+    }
+    // The spinner, and the watch on it, end with whatever ends the wait: playing, a pause,
+    // a new stream, a failure. It was cleared only by playing, and stayed over a film that
+    // had stopped (WP-3).
+    const endWait = () => {
+      dropStall()
+      setWaiting(false)
+    }
     const onPause = () => {
       setPlaying(false)
+      endWait()
       dropSkipTimer()
+      // A pause of the viewer's (the media keys, the system's controls) ends the intent to
+      // play, as the player's own button does; a stream that failed pauses with its error
+      // set, and one being replaced has nothing to show yet: the intent stands (WP-3).
+      if (!v.error && v.readyState >= 2) meantToPlay.current = false
       // A server stream that ran out pauses at the header's duration before 'ended': not
       // where the viewer is (reported, it marked the episode watched).
       if (!clock.current.pauseIsReal(v, modeRef.current.kind === 'server')) return
       report(true)
     }
-    const onWaiting = () => setWaiting(true)
+    const onWaiting = () => {
+      setWaiting(true)
+      if (!v.paused && stallTimer == null) stallTimer = window.setTimeout(onStall, STALL_MS)
+    }
     const onPlaying = () => {
-      setWaiting(false)
+      endWait()
       tokenRenewed.current = false // the token in use works: a later refusal may be renewed again
     }
     // A server stream (transcode or remux) that ended or dropped well before the end of
@@ -820,6 +923,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       return reconnect() !== 'end'
     }
     const onError = () => {
+      endWait()
       const code = v.error?.code
       if (code === 2 && reconnect() !== 'end') return
       if (code === 3 && cutMidFragment()) return
@@ -866,8 +970,11 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     v.addEventListener('playing', onPlaying)
     v.addEventListener('error', onError)
     v.addEventListener('ended', onEnd)
+    v.addEventListener('emptied', endWait)
     return () => {
       dropSkipTimer()
+      dropStall()
+      v.removeEventListener('emptied', endWait)
       v.removeEventListener('seeked', onSeeked)
       v.removeEventListener('loadstart', onSeeked)
       v.removeEventListener('loadstart', newStream)
@@ -943,7 +1050,10 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     const v = videoRef.current
     if (!v) return
     if (v.paused) void v.play().catch(() => undefined)
-    else v.pause()
+    else {
+      meantToPlay.current = false // the viewer's own pause: no load under way plays after it
+      v.pause()
+    }
   }, [])
   const toggleFullscreen = useCallback(() => {
     const box = boxRef.current
@@ -1020,15 +1130,33 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
           {skip.type === 'intro' ? 'Skip intro' : 'Skip outro'}
         </button>
       )}
-      {error && <div className="player__error">{error}</div>}
-      {away && !error && (
-        <div className="player__notice" role="status">
-          {WAITING_FOR_SERVER}
+      {error && (
+        <div className="player__error" role="alert">
+          <div className="player__error-box">
+            <p>{error}</p>
+            <button type="button" className="btn btn--white" onClick={tryAgain}>
+              Try again
+            </button>
+          </div>
         </div>
       )}
-      {notice && !error && (
-        <div className="player__notice" role="status">
-          {notice}
+      {!error && (away || placeTrouble || notice) && (
+        <div className="player__notes">
+          {away && (
+            <div className="player__notice" role="status">
+              {WAITING_FOR_SERVER}
+            </div>
+          )}
+          {placeTrouble && !away && (
+            <div className="player__notice player__notice--lasting" role="alert">
+              {placeTrouble}
+            </div>
+          )}
+          {notice && (
+            <div className="player__notice" role="status">
+              {notice}
+            </div>
+          )}
         </div>
       )}
 

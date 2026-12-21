@@ -67,12 +67,13 @@ export const SLOW_CALL_LIMIT_MS = 120_000
 
 /**
  * Changes that are one flag on one row, which the server makes in milliseconds: a heart,
- * the Watchlist, watched, Continue Watching. Given the 120 s of every change, a hung one
+ * the Watchlist, watched, Continue Watching, a video's place (player/placeSaves: one not
+ * taken is kept and sent again). Given the 120 s of every change, a hung one
  * looked saved for two minutes and then quietly undid itself (audit 2026-12-20 WG-1); it
  * is given up on sooner, and said (app/saving.ts).
  */
 export const QUICK_CHANGE_LIMIT_MS = 20_000
-const QUICK_CHANGES = ['/v1/me/favorite/', '/v1/me/played/', '/v1/me/continue/', '/v1/music/favorites/']
+const QUICK_CHANGES = ['/v1/me/favorite/', '/v1/me/played/', '/v1/me/continue/', '/v1/music/favorites/', '/v1/me/progress']
 
 export function callLimitMs(method: string, path: string): number {
   if (method !== 'GET' && QUICK_CHANGES.some((p) => path.startsWith(p))) return QUICK_CHANGE_LIMIT_MS

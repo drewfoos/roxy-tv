@@ -34,8 +34,9 @@ vi.mock('./subtitles', () => ({ createSubtitleRenderer: () => subs }))
 const canPlay = vi.hoisted(() => ({ ok: true }))
 vi.mock('./canPlay', () => ({ canPlayVideo: async () => canPlay.ok }))
 
-import { Player, REMUX_ZERO_WAIT_MS, TOKEN_EXPIRED, WAITING_FOR_SERVER } from './Player'
+import { Player, REMUX_ZERO_WAIT_MS, STALL_MS, STOPPED_SENDING, TOKEN_EXPIRED, WAITING_FOR_SERVER } from './Player'
 import { connection } from '../api/connection'
+import { placeSaves } from './placeSaves'
 
 // ---- a <video> the test drives ----
 interface Fake {
@@ -56,6 +57,32 @@ const st = (v: HTMLMediaElement): Fake => {
 const play = vi.fn()
 /** How far the element has buffered, on its own clock (0 = nothing: every seek in a server stream opens a new one). */
 let bufferedTo = 0
+/**
+ * While set, no stream can load (the server is away), and the element fails as Chrome's
+ * does (the audit's event log, 2026-12-20 WP-3): a new src fails with error 4 a moment
+ * later, and a play() made meanwhile fires play and waiting, then error and pause, and is
+ * refused (NotSupportedError) after them. jsdom's play() never refused, and a test of the
+ * way back from an outage passed while the browser sat paused under the spinner.
+ */
+let streamsFail = false
+const refusePlay = new WeakMap<HTMLMediaElement, (e: Error) => void>()
+function failSoon(v: HTMLMediaElement, src: string) {
+  // The new stream's own start, as the browser says it (a task later): its clock is at 0.
+  queueMicrotask(() => {
+    v.dispatchEvent(new Event('emptied'))
+    v.dispatchEvent(new Event('loadstart'))
+  })
+  setTimeout(() => {
+    if (!streamsFail || st(v).src !== src) return
+    Object.defineProperty(v, 'error', { value: { code: 4 }, configurable: true })
+    const was = !st(v).paused
+    st(v).paused = true
+    v.dispatchEvent(new Event('error'))
+    if (was) v.dispatchEvent(new Event('pause'))
+    refusePlay.get(v)?.(new DOMException('The element has no supported sources.', 'NotSupportedError'))
+    refusePlay.delete(v)
+  }, 0)
+}
 const proto = HTMLMediaElement.prototype
 Object.defineProperties(proto, {
   currentTime: { configurable: true, get() { return st(this).t }, set(x: number) { st(this).t = x } },
@@ -65,7 +92,7 @@ Object.defineProperties(proto, {
   readyState: { configurable: true, get() { return 4 } },
   buffered: { configurable: true, get() { return bufferedTo > 0 ? { length: 1, start: () => 0, end: () => bufferedTo } : { length: 0, start: () => 0, end: () => 0 } } },
   // As in a browser, a new src stops what was playing.
-  src: { configurable: true, get() { return st(this).src }, set(x: string) { const f = st(this); f.src = x; f.paused = true } },
+  src: { configurable: true, get() { return st(this).src }, set(x: string) { const f = st(this); f.src = x; f.paused = true; if (streamsFail && x) { f.t = 0; failSoon(this, x) } } },
 })
 // The picture's width (jsdom's own is always 0, and lives on the video element's prototype).
 Object.defineProperty(HTMLVideoElement.prototype, 'videoWidth', { configurable: true, get() { return st(this).w ?? 1920 } })
@@ -75,6 +102,10 @@ proto.play = function (this: HTMLMediaElement) {
   play(st(this).src)
   st(this).paused = false
   this.dispatchEvent(new Event('play'))
+  if (streamsFail) {
+    this.dispatchEvent(new Event('waiting'))
+    return new Promise<void>((_ok, no) => refusePlay.set(this, no))
+  }
   return playSettlesMs ? new Promise<void>((r) => setTimeout(r, playSettlesMs)) : Promise.resolve()
 }
 proto.pause = function (this: HTMLMediaElement) {
@@ -150,7 +181,10 @@ beforeEach(() => {
   vi.clearAllMocks()
   canPlay.ok = true
   bufferedTo = 0
+  streamsFail = false
   api.remuxStart.mockImplementation(async (_id: string, start: number) => start)
+  api.progress.mockImplementation(async () => undefined)
+  placeSaves.reset()
   onEnded = () => undefined
 })
 afterEach(() => {
@@ -982,6 +1016,31 @@ describe('Player', () => {
       expect(host.querySelector('.player__error')).toBeNull()
     })
 
+    // The audit's case (2026-12-20 WP-3): a remux playing, the server gone, the viewer
+    // seeks ahead twice. Back, the film opened paused under a spinner that never ended,
+    // though the player had said it would go on by itself.
+    it('seeks made while it is away play on from the last of them when it is back, the spinner gone', async () => {
+      await mount(item('a', 'ac3')) // remuxed
+      await act(async () => { await video().play() })
+      playTo(20)
+      up = false
+      streamsFail = true
+      const key = (k: string) => act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })) })
+      key('l') // past what is buffered: a new stream, which cannot load
+      await flush()
+      key('l') // and again
+      await flush()
+      expect(host.textContent).toContain(WAITING_FOR_SERVER)
+      play.mockClear()
+      streamsFail = false
+      await back()
+      expect(play.mock.calls.map((c) => c[0]), 'it plays again, where the last seek went').toEqual(['/v1/sources/src-a/remux?start=40&audio=1'])
+      expect(video().paused).toBe(false)
+      fire('playing')
+      expect(host.querySelector('.player__wait')).toBeNull()
+      expect(host.textContent).not.toContain(WAITING_FOR_SERVER)
+    })
+
     it('opened while the server is away, starts when it answers', async () => {
       up = false
       api.mediaToken.mockRejectedValueOnce(new TypeError('Failed to fetch'))
@@ -1027,6 +1086,159 @@ describe('Player', () => {
       await flush()
       expect(host.textContent).toContain('no longer on the server')
       expect(host.textContent).not.toContain(WAITING_FOR_SERVER)
+    })
+  })
+
+  describe('the spinner', () => {
+    it('goes with a pause, a new stream or a failure: it said "loading" over a film that had stopped', async () => {
+      await mount(item('a', 'aac'))
+      const spinner = () => host.querySelector('.player__wait') != null
+      for (const ends of ['pause', 'emptied', 'error']) {
+        fire('waiting')
+        expect(spinner()).toBe(true)
+        fire(ends)
+        expect(spinner(), ends).toBe(false)
+      }
+    })
+  })
+
+  // A stream that stops sending while the connection stays open (a hung server or disk, a
+  // link that drops packets): the spinner turned over a frozen picture for as long as one
+  // looked, and nothing was said (audit 2026-12-20 WP-2).
+  describe('a stream that stops sending', () => {
+    const stall = async () => {
+      fire('waiting')
+      await act(async () => { await vi.advanceTimersByTimeAsync(STALL_MS) })
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    }
+    beforeEach(() => {
+      connection.reset()
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+      connection.reset()
+    })
+
+    it('is opened again where it was, after a while, and said after a few in a row', async () => {
+      await mount(item('a', 'ac3')) // remuxed
+      await act(async () => { await video().play() })
+      playTo(20)
+      vi.useFakeTimers()
+      play.mockClear()
+      await stall()
+      expect(play.mock.calls.map((c) => c[0])).toEqual(['/v1/sources/src-a/remux?start=20&audio=1'])
+      for (let i = 0; i < 2; i++) {
+        st(video()).t = 0
+        fire('loadstart')
+        await stall()
+      }
+      expect(play).toHaveBeenCalledTimes(3)
+      expect(host.querySelector('.player__error')).toBeNull()
+      st(video()).t = 0
+      fire('loadstart')
+      await stall() // the fourth in a row: said, and saved where it got to
+      expect(play).toHaveBeenCalledTimes(3)
+      expect(host.querySelector('.player__error')?.textContent).toContain(STOPPED_SENDING)
+      expect(lastReport()?.ms).toBe(20000)
+    })
+
+    it('a paused film is left alone, and one that plays on in time is too', async () => {
+      await mount(item('a', 'aac'))
+      await act(async () => { await video().play() })
+      playTo(20)
+      vi.useFakeTimers()
+      play.mockClear()
+      fire('waiting')
+      await act(async () => { await vi.advanceTimersByTimeAsync(STALL_MS - 1000) })
+      fire('playing')
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+      expect(play).not.toHaveBeenCalled()
+      st(video()).paused = true
+      fire('waiting')
+      await act(async () => { await vi.advanceTimersByTimeAsync(STALL_MS * 2) })
+      expect(play).not.toHaveBeenCalled()
+    })
+
+    it('waits for a server that is away instead', async () => {
+      await mount(item('a', 'aac'))
+      await act(async () => { await video().play() })
+      playTo(20)
+      vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch') }))
+      vi.useFakeTimers()
+      await stall()
+      expect(host.textContent).toContain(WAITING_FOR_SERVER)
+    })
+  })
+
+  describe("the player's error", () => {
+    it('has a Try again that opens the stream again where the viewer was', async () => {
+      await mount(item('a', 'aac'))
+      await act(async () => { await video().play() })
+      playTo(30)
+      Object.defineProperty(video(), 'error', { value: { code: 3 }, configurable: true })
+      canPlay.ok = true
+      fire('error') // the decoder gave up: a conversion is tried
+      await flush()
+      Object.defineProperty(video(), 'error', { value: { code: 99 }, configurable: true })
+      fire('error')
+      await flush()
+      const button = host.querySelector<HTMLButtonElement>('.player__error button')
+      expect(button?.textContent).toBe('Try again')
+      play.mockClear()
+      await act(async () => { button!.click() })
+      await flush()
+      expect(host.querySelector('.player__error')).toBeNull()
+      expect(play).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  // The server's disk filled while a film played: every report was refused, nothing said
+  // so, and the film opened again at 0:00 (audit 2026-12-20 WP-1). The place not being saved
+  // is said while it lasts, with the server's reference, and the report is kept to be sent
+  // again; the first report taken ends it.
+  describe('a place the server does not take', () => {
+    const refused = (ref: string) => Object.assign(new Error(`Something went wrong on the server (reference ${ref}). The server's log says what.`), { status: 500 })
+    const pause = async () => {
+      st(video()).paused = true
+      fire('pause')
+      await flush()
+    }
+    const resume = async () => {
+      await act(async () => { await video().play() })
+    }
+    const note = () => host.querySelector('.player__notice--lasting')?.textContent ?? null
+
+    it('is said while it lasts, with the reference, kept to be sent again, and gone at the first one taken', async () => {
+      await mount(item('a', 'aac'))
+      await resume()
+      playTo(20)
+      api.progress.mockRejectedValue(refused('r1'))
+      await pause() // refused once: tried again first, not said yet
+      expect(note()).toBeNull()
+      await resume()
+      playTo(25)
+      await pause() // refused again: said
+      expect(note()).toBe("Roxy can't save your place right now (reference r1). Playback goes on, and Roxy keeps trying.")
+      expect(host.querySelector('.player__notice--lasting')?.getAttribute('role')).toBe('alert')
+      expect(placeSaves.kept('a')?.positionMs, 'the newest place is kept to be sent again').toBe(25000)
+      api.progress.mockImplementation(async () => undefined)
+      await resume()
+      playTo(30)
+      await pause()
+      expect(note()).toBeNull()
+      expect(placeSaves.kept('a')).toBeNull()
+    })
+
+    it('the same place refused at a pause is sent again on leaving, not taken as sent', async () => {
+      await mount(item('a', 'aac'))
+      await resume()
+      playTo(20)
+      api.progress.mockRejectedValueOnce(refused('r2'))
+      await pause()
+      api.progress.mockClear()
+      pagehide()
+      await flush()
+      expect(reports().map((r) => r.ms)).toEqual([20000])
     })
   })
 
