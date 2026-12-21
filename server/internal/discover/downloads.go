@@ -97,6 +97,82 @@ type Download struct {
 	// IsProblem: failed, cannot be imported, or stalled (the admin Requests filter).
 	IsProblem bool      `json:"isProblem"`
 	UpdatedAt time.Time `json:"updatedAt"`
+	// arrSaid: the messages above that hold Sonarr's or Radarr's own words (see Shown),
+	// each with the words that stand for it ("": the state's plainWords).
+	arrSaid map[string]string
+}
+
+// Shown is a status as everyone but the server's owner reads it (D2 of the error audit,
+// 2026-12-20): Sonarr's and Radarr's own words for a problem ("No files found are eligible
+// for import in /downloads/…", a manual import to make) name folders of the media disk and
+// the download client's, and are the owner's business; the admin Requests page reads the
+// status whole (Download). Here each of them gives way to what state it is in, in Roxy's
+// words. Roxy's own words (searching, "No progress for 12 minutes.") stay. A copy: the
+// kept status is not touched.
+func (d *Download) Shown() *Download {
+	if d == nil {
+		return nil
+	}
+	c := *d
+	c.arrSaid = nil
+	plain := func(state, msg string) string {
+		instead, ok := d.arrSaid[msg]
+		switch {
+		case msg == "" || !ok:
+			return msg
+		case instead != "":
+			return instead
+		}
+		return plainWords(state)
+	}
+	c.Message = plain(c.State, c.Message)
+	c.Items = append([]DownloadItem(nil), d.Items...)
+	for i := range c.Items {
+		c.Items[i].Message = plain(c.Items[i].State, c.Items[i].Message)
+	}
+	c.Episodes = append([]EpisodeDL(nil), d.Episodes...)
+	for i := range c.Episodes {
+		c.Episodes[i].Message = plain(c.Episodes[i].State, c.Episodes[i].Message)
+	}
+	c.Groups = append([]DownloadGroup(nil), d.Groups...)
+	for i := range c.Groups {
+		c.Groups[i].Message = plain(c.Groups[i].State, c.Groups[i].Message)
+	}
+	return &c
+}
+
+// plainWords: what a problem's state says to someone who may not read the arr's words.
+func plainWords(state string) string {
+	switch state {
+	case DLFailed:
+		return "The download failed. The server's owner can see why."
+	case DLAttention:
+		return "The download is in but could not be added to the library yet. The server's owner can see why."
+	case DLStalled:
+		return "The download client reported a problem with this download. The server's owner can see why."
+	}
+	return "The server's owner can see the details."
+}
+
+// noteArrSaid: which of d's messages are the arr's own words (each item that took one
+// keeps it in said, where it was read).
+func noteArrSaid(d *Download) {
+	for _, it := range d.Items {
+		if it.said != "" {
+			arrSaid(d, it.said, "")
+		}
+	}
+}
+
+// arrSaid notes that msg holds the arr's words, and what a user reads in its place
+// ("": the state's plainWords).
+func arrSaid(d *Download, msg, instead string) {
+	if d.arrSaid == nil {
+		d.arrSaid = map[string]string{}
+	}
+	if _, ok := d.arrSaid[msg]; !ok {
+		d.arrSaid[msg] = instead
+	}
 }
 
 // The rules behind CanSearch / CanRetry (and what the actions enforce).
@@ -140,6 +216,7 @@ type DownloadItem struct {
 	queueIDs    []int
 	episodeIDs  []int
 	eps         []arr.Episode
+	said        string // the arr's own words this item took for its Message, if any
 }
 
 type tracker struct {
@@ -371,6 +448,12 @@ func inScope(r *store.Request, e arr.Episode) bool {
 }
 
 func (s *Service) seriesStatusWith(r *store.Request, eps []arr.Episode, queue []arr.QueueItem, history []arr.HistoryRecord, cmds []arr.Command, now time.Time) *Download {
+	d := s.seriesStatusOf(r, eps, queue, history, cmds, now)
+	noteArrSaid(d)
+	return d
+}
+
+func (s *Service) seriesStatusOf(r *store.Request, eps []arr.Episode, queue []arr.QueueItem, history []arr.HistoryRecord, cmds []arr.Command, now time.Time) *Download {
 	d := &Download{UpdatedAt: now}
 	byID := map[int]arr.Episode{}
 	var missing []arr.Episode
@@ -449,7 +532,7 @@ func (s *Service) seriesStatusWith(r *store.Request, eps []arr.Episode, queue []
 		}
 	}
 	if len(failed) > 0 {
-		it := DownloadItem{Label: episodesLabel(failed), State: DLFailed, Message: failMsg, eps: failed, CanRetry: true}
+		it := DownloadItem{Label: episodesLabel(failed), State: DLFailed, Message: failMsg, said: failMsg, eps: failed, CanRetry: true}
 		for _, e := range failed {
 			it.episodeIDs = append(it.episodeIDs, e.ID)
 		}
@@ -625,6 +708,7 @@ func (s *Service) movieStatusWith(r *store.Request, m *arr.Movie, queue []arr.Qu
 	if searching && !inClient && d.State != DLComplete {
 		d.State, d.Message, d.CanRetry = DLSearching, "Radarr is searching right now.", false
 	}
+	noteArrSaid(d)
 	return d
 }
 
@@ -677,7 +761,7 @@ func (s *Service) movieStatusBase(r *store.Request, m *arr.Movie, queue []arr.Qu
 				break
 			}
 			if h.EventType == "downloadFailed" {
-				d.Items = append(d.Items, DownloadItem{Label: r.Title, State: DLFailed, Message: h.Data["message"], CanRetry: true})
+				d.Items = append(d.Items, DownloadItem{Label: r.Title, State: DLFailed, Message: h.Data["message"], said: h.Data["message"], CanRetry: true})
 				break
 			}
 		}
@@ -746,6 +830,7 @@ func noteRetry(d *Download, history []arr.HistoryRecord, now time.Time, ours fun
 			d.Message = "Trying another release, as asked." // our own Try another release
 		} else if m != "" {
 			d.Message = "Trying another release: the last one failed (" + m + ")."
+			arrSaid(d, d.Message, "Trying another release: the last one failed.")
 		}
 		return
 	}
@@ -778,6 +863,9 @@ func (s *Service) queueItem(key string, recs []arr.QueueItem, byID map[int]arr.E
 		it.TimeLeftSec = t
 	}
 	it.State, it.Message = queueState(q)
+	if it.Message != "" && it.Message == q.Messages() {
+		it.said = it.Message // the arr's words, not one of queueState's own
+	}
 	// The client's own stall warning ("stalled with no connections"), as opposed to paused
 	// or an unreachable client: a fresh download shows it for its first moments while it
 	// finds peers.

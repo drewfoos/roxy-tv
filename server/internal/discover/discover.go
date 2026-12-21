@@ -638,7 +638,7 @@ func (s *Service) annotate(ctx context.Context, items []Item) {
 			it.RequestStatus = r.Status
 			// Every row shows the same corner box as "Your requests".
 			if it.Download == nil {
-				it.Download = s.Download(r.ID)
+				it.Download = s.Download(r.ID).Shown()
 			}
 		}
 	}
@@ -1127,7 +1127,7 @@ func (s *Service) withLocalState(ctx context.Context, kind string, tmdbID int, b
 	det.Download = nil
 	if r, err := s.store.GetRequest(ctx, kind, tmdbID); err == nil && r != nil {
 		det.Request = r
-		det.Download = s.Download(r.ID)
+		det.Download = s.Download(r.ID).Shown()
 	}
 	// Seasons: library counts and request coverage are live; copy the slice first.
 	det.Seasons = append([]Season(nil), base.Seasons...)
@@ -1442,7 +1442,7 @@ func (s *Service) Requests(ctx context.Context) ([]Item, error) {
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 6)
 	for i, r := range all {
-		items[i] = Item{TMDBID: r.TMDBID, Type: r.MediaType, Title: r.Title, Year: r.Year, Poster: r.PosterPath, RequestStatus: r.Status, Download: s.Download(r.ID)}
+		items[i] = Item{TMDBID: r.TMDBID, Type: r.MediaType, Title: r.Title, Year: r.Year, Poster: r.PosterPath, RequestStatus: r.Status, Download: s.Download(r.ID).Shown()}
 		wg.Add(1)
 		safe.Go("discover: a request's title", func() {
 			defer wg.Done()
@@ -1597,7 +1597,7 @@ func (s *Service) Episodes(ctx context.Context, tmdbID, season int) ([]Episode, 
 				out[i].Requested = containsStr(r.Episodes, fmt.Sprintf("S0E%d", out[i].Number)) || contains(r.Seasons, 0)
 			}
 		}
-		if d := s.Download(r.ID); d != nil {
+		if d := s.Download(r.ID).Shown(); d != nil {
 			for i := range out {
 				for j := range d.Episodes {
 					if e := d.Episodes[j]; e.Season == season && e.Episode == out[i].Number {

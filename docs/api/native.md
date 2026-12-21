@@ -676,13 +676,20 @@ Once Sonarr / Radarr have a request, `GET /v1/discover/{type}/{tmdbId}` and ever
   "groups": [{ "state": "downloading", "label": "Season 1 · 5 episodes", "count": 5, "progress": 0.4 }] }
 ```
 
-`state` is the most important of: `failed` (the arr's reason in `message`), `attention`
+`state` is the most important of: `failed` (the arr's reason in `message` for the owner), `attention`
 (downloaded but cannot be imported), `stalled` (an arr warning, paused in the client, or
 no bytes for 10 minutes), `downloading`, `importing`, `queued`, `notFound` (searched,
 nothing grabbed; the arr keeps looking), `searching`, `waiting` (not aired / released
 yet; `nextAir`), `complete`. `have` / `wanted` count requested, aired episodes. While
 the arr app replaces a failed release on its own, `message` says "Trying another
 release: the last one failed (…)". `groups` folds `items` by state for display.
+
+Sonarr's and Radarr's own words for a problem name folders of the media disk and the
+download client's, so they are the owner's: the admin `GET /v1/requests` carries them,
+and everywhere else (`message` of the status, its `items`, `episodes` and `groups`) a
+user reads the state in Roxy's words instead: "The download failed. The server's owner
+can see why.", "Trying another release: the last one failed." and so on. Roxy's own
+words ("Sonarr is searching right now.", "No progress for 12 minutes.") reach everyone.
 
 The server builds it from each title's own queue (`/queue/details`, unpaged, not the
 first 10 queue records `/queue` returns), episodes (`hasFile`, `airDateUtc`, `lastSearchTime`)

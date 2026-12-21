@@ -355,3 +355,74 @@ func TestUpgradeOfCompleteSeasonIsComplete(t *testing.T) {
 		t.Fatalf("missing episode: got %s", d.State)
 	}
 }
+
+// The arr's own words for a problem name folders of the media disk; everyone but the
+// owner reads the state in Roxy's words instead (Shown), on the status, its items, its
+// episodes and its groups. The owner's Requests page reads the status whole. Roxy's own
+// words stay for everyone.
+func TestTheArrsWordsAreTheOwners(t *testing.T) {
+	now := time.Date(2026, 10, 26, 12, 0, 0, 0, time.UTC)
+	past := tp(now.Add(-30 * 24 * time.Hour))
+	r := &store.Request{Seasons: []int{1}}
+	s := newTestService()
+	eps := []arr.Episode{ep(2, 1, 2, false, past, nil), ep(3, 1, 3, false, past, nil), ep(4, 1, 4, false, past, nil)}
+	q := []arr.QueueItem{
+		{ID: 11, DownloadID: "b", EpisodeID: 3, Status: "completed", TrackedDownloadStatus: "warning", TrackedDownloadState: "importBlocked",
+			StatusMessages: []arr.StatusMessage{{Title: "x.mkv", Messages: []string{"No files found are eligible for import in /downloads/complete/Show.S01E03"}}}},
+		{ID: 12, DownloadID: "c", EpisodeID: 4, Status: "paused", Size: 10, SizeLeft: 6},
+	}
+	h := []arr.HistoryRecord{{EpisodeID: 2, EventType: "downloadFailed", Date: now.Add(-time.Minute), Data: map[string]string{"message": "Import failed, path /data/Anime/Show does not exist"}}}
+	d := s.seriesStatus(r, eps, q, h, now)
+	if !strings.Contains(d.Message, "/data/Anime") {
+		t.Fatalf("the owner reads the arr's words: %q", d.Message)
+	}
+	shown := d.Shown()
+	var all []string
+	all = append(all, shown.Message)
+	for _, it := range shown.Items {
+		all = append(all, it.Message)
+	}
+	for _, e := range shown.Episodes {
+		all = append(all, e.Message)
+	}
+	for _, g := range shown.Groups {
+		all = append(all, g.Message)
+	}
+	for _, m := range all {
+		if strings.Contains(m, "/") {
+			t.Errorf("a path reached a user: %q", m)
+		}
+	}
+	if shown.Message != plainWords(DLFailed) {
+		t.Errorf("headline: %q", shown.Message)
+	}
+	said, paused := map[string]bool{}, false
+	for _, m := range all {
+		said[m] = true
+		paused = paused || strings.HasPrefix(m, "Paused in the download client.")
+	}
+	if !said[plainWords(DLAttention)] || !paused {
+		t.Errorf("the failure in plain words and Roxy's own words kept: %q", all)
+	}
+	if !strings.Contains(d.Message, "/data/Anime") || !strings.Contains(d.Items[0].Message+d.Items[1].Message+d.Items[2].Message, "/data/Anime") {
+		t.Error("Shown changed the kept status")
+	}
+
+	mv := s.movieStatus(&store.Request{Title: "Film", MediaType: "movie"}, &arr.Movie{IsAvailable: true, LastSearchTime: tp(now.Add(-2 * time.Hour))}, nil,
+		[]arr.HistoryRecord{{EventType: "downloadFailed", Date: now.Add(-time.Minute), Data: map[string]string{"message": "Import failed, path /data/Movies/Film does not exist"}}}, now)
+	if m := mv.Shown().Message; m != plainWords(DLFailed) {
+		t.Errorf("a film's failure: %q", m)
+	}
+	// A release replaced by the arr on its own: the note quotes the arr's reason.
+	q2 := []arr.QueueItem{{ID: 20, DownloadID: "n", EpisodeID: 2, Status: "downloading", TrackedDownloadState: "downloading", Size: 100, SizeLeft: 50}}
+	again := s.seriesStatus(r, eps[:1], q2, h, now)
+	if !strings.Contains(again.Message, "/data/Anime") {
+		t.Fatalf("the owner reads why the last one failed: %q", again.Message)
+	}
+	if m := again.Shown().Message; m != "Trying another release: the last one failed." {
+		t.Errorf("a retry's note: %q", m)
+	}
+	if (*Download)(nil).Shown() != nil {
+		t.Error("no status is no status")
+	}
+}
