@@ -24,6 +24,17 @@ import (
 // often about a minute long, would be taken for the OP and skipped.
 // With the ED elsewhere the file's last chapter is still its preview when it is short and
 // its title says so.
+// chapterSegmentsFor is what a file of an item of kind t gets from its chapters: nothing for
+// a film (it has no OP or ED: a film's chapters of that shape are scenes, and its credits
+// are not skipped to a next episode; Drew 2026-12-21, "movies still have skip intro and
+// outro I dont think they should"), segmentsFromChapters for anything else.
+func chapterSegmentsFor(t model.ItemType, chapters []probe.Chapter, durationMs int64) []model.MediaSegment {
+	if t == model.TypeMovie {
+		return nil
+	}
+	return segmentsFromChapters(chapters, durationMs)
+}
+
 func segmentsFromChapters(chapters []probe.Chapter, durationMs int64) []model.MediaSegment {
 	if len(chapters) < 3 || durationMs <= 0 {
 		return nil

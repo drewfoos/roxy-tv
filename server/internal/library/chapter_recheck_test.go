@@ -70,6 +70,10 @@ func mkvWithChapters(ordered bool, chapters ...testChapter) []byte {
 func TestRecheckChapterSegments(t *testing.T) {
 	l, st, _, paths := recordedLibrary(t)
 	ctx := context.Background()
+	// The files stand for episodes: a film's chapters make no segments (chapterSegmentsFor).
+	if _, err := st.DB().ExecContext(ctx, `UPDATE items SET type = 'episode' WHERE type = 'movie'`); err != nil {
+		t.Fatal(err)
+	}
 	const duration = 1_345_971
 
 	seg := func(kind string, start, end int64, origin string) model.MediaSegment {

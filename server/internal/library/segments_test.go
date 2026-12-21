@@ -176,3 +176,22 @@ func TestSegmentsFromChapters_LinkedChapterDoesNotMakeThree(t *testing.T) {
 		t.Fatalf("want no segments, got %+v", segs)
 	}
 }
+
+// A film whose chapters have an episode's shape (a short opening scene, a 90 s chapter in
+// the first minutes, one of 95 s near the end) got "Skip intro" and "Skip credits" (Drew
+// 2026-12-21: "movies still have skip intro and outro I dont think they should"). A film
+// gets nothing from its chapters; an episode with the same chapters still does.
+func TestAFilmGetsNoSegmentsFromItsChapters(t *testing.T) {
+	ch := []probe.Chapter{
+		{StartMs: 0, EndMs: 18_018},
+		{StartMs: 18_018, EndMs: 108_483},
+		{StartMs: 108_483, EndMs: 7_000_000},
+		{StartMs: 7_000_000, EndMs: 7_095_000},
+	}
+	if segs := chapterSegmentsFor(model.TypeMovie, ch, 7_100_000); len(segs) != 0 {
+		t.Fatalf("a film: %+v", segs)
+	}
+	if segs := chapterSegmentsFor(model.TypeEpisode, ch, 7_100_000); len(segs) == 0 {
+		t.Fatal("an episode with the same chapters keeps its segments")
+	}
+}

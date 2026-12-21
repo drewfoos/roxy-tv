@@ -77,7 +77,7 @@ func (l *Library) RecheckChapterSegments(ctx context.Context) (changed int, err 
 				taken[sg.Type] = true
 			}
 		}
-		for _, sg := range segmentsFromChapters(chapters, src.DurationMs) {
+		for _, sg := range chapterSegmentsFor(src.ItemType, chapters, src.DurationMs) {
 			if !taken[sg.Type] {
 				wanted = append(wanted, sg)
 			}

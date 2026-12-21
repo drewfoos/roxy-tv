@@ -197,6 +197,7 @@ func (s *Store) MarkAniSkipAsked(ctx context.Context, sourceID, mal string) erro
 // SegmentSource is a media source's file with the segments known for it.
 type SegmentSource struct {
 	SourceID   string
+	ItemType   model.ItemType // the kind of item the file is of (a film's chapters make no segments)
 	Path       string
 	DurationMs int64
 	Segments   []model.MediaSegment
@@ -210,7 +211,7 @@ func (s *Store) SourcesWithSegments(ctx context.Context) ([]SegmentSource, error
 		var src SegmentSource
 		var kind, origin sql.NullString
 		var start, end sql.NullInt64
-		if err := rows.Scan(&src.SourceID, &src.Path, &src.DurationMs, &kind, &start, &end, &origin); err != nil {
+		if err := rows.Scan(&src.SourceID, &src.ItemType, &src.Path, &src.DurationMs, &kind, &start, &end, &origin); err != nil {
 			return err
 		}
 		if n := len(out); n == 0 || out[n-1].SourceID != src.SourceID {
@@ -222,8 +223,9 @@ func (s *Store) SourcesWithSegments(ctx context.Context) ([]SegmentSource, error
 		}
 		return nil
 	}, `
-		SELECT ms.id, mp.path, ms.duration_ms, sg.type, sg.start_ms, sg.end_ms, sg.origin
+		SELECT ms.id, i.type, mp.path, ms.duration_ms, sg.type, sg.start_ms, sg.end_ms, sg.origin
 		FROM media_sources ms
+		JOIN items i ON i.id = ms.item_id
 		JOIN media_parts mp ON mp.source_id = ms.id AND mp.part_index = 0
 		LEFT JOIN media_segments sg ON sg.source_id = ms.id
 		ORDER BY mp.path, ms.id, sg.start_ms, sg.type`); err != nil {

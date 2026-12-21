@@ -932,7 +932,7 @@ func (l *Library) AddFileHinted(ctx context.Context, lib model.Library, path str
 		}},
 		Streams:     res.Streams,
 		Attachments: res.Attachments,
-		Segments:    segmentsFromChapters(res.Chapters, res.DurationMs),
+		Segments:    chapterSegmentsFor(item.Type, res.Chapters, res.DurationMs),
 		Incomplete:  res.Incomplete,
 		PlayableMs:  res.PlayableMs,
 	}
