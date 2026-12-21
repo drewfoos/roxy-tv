@@ -8,7 +8,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -16,6 +15,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/roxy-media/roxy/server/internal/fault"
 	"github.com/roxy-media/roxy/server/internal/model"
 	"github.com/roxy-media/roxy/server/internal/safe"
 	"github.com/roxy-media/roxy/server/internal/store"
@@ -443,8 +443,10 @@ func (s *Service) Middleware(required bool) func(http.Handler) http.Handler {
 				if r.Context().Err() != nil {
 					return
 				}
-				slog.Error("auth: the caller could not be looked up", "path", r.URL.Path, "err", err)
-				refuseJSON(w, http.StatusInternalServerError, `{"error":"The server could not check who is asking. Its log says why."}`)
+				// A reference in the answer and the log line, as every failure of the server's
+				// own has (fault.Answer): these two had none, and they are what every request
+				// gets while the database fails.
+				fault.Answer(w, r, "auth: the caller could not be looked up", err)
 				return
 			}
 			// API keys exist for the Sonarr / Radarr webhooks and do nothing else: a key read
@@ -509,8 +511,7 @@ func (s *Service) Middleware(required bool) func(http.Handler) http.Handler {
 						if r.Context().Err() != nil {
 							return // (the asker left: see above)
 						}
-						slog.Error("auth: the profile could not be read", "path", r.URL.Path, "err", err)
-						refuseJSON(w, http.StatusInternalServerError, `{"error":"The server could not read the profile. Its log says why."}`)
+						fault.Answer(w, r, "auth: the profile could not be read", err)
 						return
 					}
 					p.ScopeID = scope

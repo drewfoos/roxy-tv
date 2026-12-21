@@ -5,9 +5,7 @@ package api
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -15,7 +13,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +24,7 @@ import (
 	"github.com/roxy-media/roxy/server/internal/auth"
 	"github.com/roxy-media/roxy/server/internal/config"
 	"github.com/roxy-media/roxy/server/internal/discover"
+	"github.com/roxy-media/roxy/server/internal/fault"
 	"github.com/roxy-media/roxy/server/internal/ffmpeg"
 	"github.com/roxy-media/roxy/server/internal/library"
 	"github.com/roxy-media/roxy/server/internal/metadata"
@@ -152,7 +150,7 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 	r.Use(trustedRealIP(parseNets(cfg.TrustedProxies)))
 	r.Use(limitBodies)
 	r.Use(requestLogger)
-	r.Use(middleware.Recoverer)
+	r.Use(recoverer) // a handler's panic answered with a reference (recover.go)
 	r.Use(cors)
 	r.Use(securityHeaders)
 	r.Use(withRoute(r)) // which route this is, for the rate limit and the media cookie
@@ -425,29 +423,20 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 
 // writeErrorCode is writeError with a name for the refusal: what a client goes by to tell
 // one refusal from another (four different answers are 429, and the words are for people
-// and may change). The codes are listed in docs/api/native.md.
+// and may change). The code is in the X-Roxy-Code header too, for a reader that sees no
+// body (a HEAD, a player). Every code is in the table of docs/api/errors.md.
 func writeErrorCode(w http.ResponseWriter, status int, code, msg string) {
-	writeJSON(w, status, map[string]any{"error": cleanError(msg), "code": code})
+	fault.Write(w, status, map[string]any{"error": cleanError(msg), "code": code})
 }
 
 // serverError answers a failure that is the server's own: the database, the disk, a
 // program it runs. What went wrong is for whoever runs the server, not for whoever
 // asked: the error's text (a query the database refused, a path on the disk) is written
-// to the log under a reference, and the answer carries the reference alone. The text
-// itself used to be the answer.
+// to the log under a reference, and the answer carries the reference alone (in its body
+// and its X-Roxy-Ref header), with a code that says a full disk or a busy database from
+// any other failure (fault.Answer). The text itself used to be the answer.
 func serverError(w http.ResponseWriter, r *http.Request, err error) {
-	ref := errorRef()
-	attrs := []any{"ref", ref, "method", r.Method, "route", routeOf(r), "path", r.URL.Path, "err", err}
-	if r.Context().Err() != nil {
-		// Whoever asked has gone, which is as a rule why it failed: not worth an alarm.
-		slog.Debug("request failed (the caller had left)", attrs...)
-	} else {
-		slog.Error("request failed", attrs...)
-	}
-	writeJSON(w, http.StatusInternalServerError, map[string]any{
-		"error": "Something went wrong on the server (reference " + ref + "). The server's log says what.",
-		"ref":   ref,
-	})
+	fault.Answer(w, r, "request failed", err, "route", routeOf(r))
 }
 
 // refuse answers a request its caller got wrong, in the error's own words: "someone
@@ -473,13 +462,7 @@ func ownFailure(err error) bool {
 }
 
 // errorRef is a short name for one failure, to find it in the log by.
-func errorRef() string {
-	b := make([]byte, 4)
-	if _, err := rand.Read(b); err != nil {
-		return strconv.FormatInt(time.Now().UnixNano()&0xffffffff, 16)
-	}
-	return hex.EncodeToString(b)
-}
+func errorRef() string { return fault.Ref() }
 
 // cleanError keeps an error readable and short: an upstream service (TMDB, AniList,
 // Sonarr) can answer with a whole HTML page, which is noise to the app and shows more
