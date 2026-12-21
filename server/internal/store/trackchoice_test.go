@@ -119,7 +119,7 @@ func TestATrackChoiceMadeInAnotherVersion(t *testing.T) {
 	}
 	putFile(t, s, ctx, "cut", "f", true, tracks{1: {"eng", ""}, 2: {"jpn", ""}}, nil)
 	putFile(t, s, ctx, "extended", "f", false, tracks{1: {"jpn", ""}, 2: {"eng", ""}}, nil)
-	if _, err := s.SetProgressMinFrom(ctx, "u", "g:f", "extended", nil, 600_000, 30_000, ip(1), nil); err != nil {
+	if _, err := s.SetProgressMinFrom(ctx, "u", "g:f", "extended", nil, 600_000, 30_000, 30_000, ip(1), nil); err != nil {
 		t.Fatal(err)
 	}
 	a, sb := savedTracks(t, s, ctx, "g:f")

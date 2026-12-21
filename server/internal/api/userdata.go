@@ -106,6 +106,13 @@ func (s *Server) progress(w http.ResponseWriter, r *http.Request) {
 		// player closed). Left out by players that do not say; the position is saved the
 		// same either way.
 		State string `json:"state"`
+		// Whether the sender's copy of the item said it was watched when this viewing
+		// began (a phone playing its download from what it had last read). False on an
+		// item the server has as watched: it was finished elsewhere, unknown to the sender,
+		// and a position that is not itself a finish leaves it watched unless it is past
+		// half its length (store.UnknowingRewatchMs). Left out: as before (a position past
+		// the minimum begins a rewatch).
+		KnewPlayed *bool `json:"knewPlayed"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ItemID == "" {
 		writeError(w, 400, "invalid request body")
@@ -166,7 +173,11 @@ func (s *Server) progress(w http.ResponseWriter, r *http.Request) {
 		if hasAsOf {
 			at = &asOf
 		}
-		applied, err = s.store.SetProgressMinFrom(r.Context(), p.ScopeID, it.GUID, version, at, body.PositionMs, minMs, body.AudioIndex, body.SubtitleIndex)
+		rewatchMs := minMs
+		if body.KnewPlayed != nil && !*body.KnewPlayed {
+			rewatchMs = store.UnknowingRewatchMs(runtime, minMs)
+		}
+		applied, err = s.store.SetProgressMinFrom(r.Context(), p.ScopeID, it.GUID, version, at, body.PositionMs, minMs, rewatchMs, body.AudioIndex, body.SubtitleIndex)
 	}
 	if err != nil {
 		serverError(w, r, err)

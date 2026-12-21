@@ -96,6 +96,10 @@ suspend fun playRequest(context: Context, item: Item, fromStart: Boolean = false
         snapshot != null -> { watched = snapshot.played; position = snapshot.positionMs }
         else -> { watched = item.userData?.played == true; position = item.userData?.positionMs ?: 0L }
     }
+    // What this viewing knows of the item: its reports say so, and the server leaves an item
+    // finished elsewhere meanwhile as it is (offline audit OA-1: a download's copy older than a
+    // finish made at home offered that episode on the plane, and a minute of it undid the finish).
+    app.downloads.playStarts(item.id, watched)
     val startAt = when {
         fromStart -> 0L
         startMs != null -> startMs

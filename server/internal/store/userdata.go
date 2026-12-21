@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"math"
 	"time"
 
 	"github.com/roxy-media/roxy/server/internal/model"
@@ -73,13 +74,29 @@ func (s *Store) SetProgressMin(ctx context.Context, userID, guid string, asOf *t
 
 // SetProgressMinFrom is SetProgressMin for a report that names the version playing
 // ([sourceID]): the tracks chosen are that version's (see chosenAudio). "" is the item's
-// primary version.
-func (s *Store) SetProgressMinFrom(ctx context.Context, userID, guid, sourceID string, asOf *time.Time, positionMs, minMs int64, audio, sub *int) (bool, error) {
+// primary version. [rewatchMs] is how far into an item the store has as watched the
+// position must be to begin a rewatch: [minMs] for a viewer who knew it was watched, more
+// for one who did not (see UnknowingRewatchMs).
+func (s *Store) SetProgressMinFrom(ctx context.Context, userID, guid, sourceID string, asOf *time.Time, positionMs, minMs, rewatchMs int64, audio, sub *int) (bool, error) {
 	stamp := ""
 	if asOf != nil {
 		stamp = asOfStamp(*asOf)
 	}
-	return s.setProgress(ctx, userID, guid, sourceID, positionMs, audio, sub, stamp, minMs, minMs)
+	return s.setProgressRewatch(ctx, userID, guid, sourceID, positionMs, audio, sub, stamp, minMs, minMs, max(rewatchMs, minMs))
+}
+
+// UnknowingRewatchMs is where a rewatch begins for a viewer who did not know the item was
+// watched: a phone that played its download from what it had last read, while the item
+// was finished on another device (offline audit OA-1, 2026-12-20: a minute of an episode
+// finished at home, played on the plane from a stale copy, made it "in progress" again on
+// every device). Half of the item's length: a viewing that went that far is a rewatch
+// whatever the viewer knew, a shorter one leaves the item watched. With no length known,
+// never: nothing says how far it went.
+func UnknowingRewatchMs(runtimeMs, minMs int64) int64 {
+	if runtimeMs <= 0 {
+		return math.MaxInt64
+	}
+	return max(minMs, runtimeMs/2)
 }
 
 // MinResumeMs is the minimum resume point for an item [runtimeMs] long (Jellyfin's
@@ -145,6 +162,13 @@ const unlessNewer = ` WHERE ? = '' OR ((user_item_data.last_played_at IS NULL OR
 // of a short item IS [RewatchMinMs]: telling "no minimum" from the value let a peek at a
 // short episode through to Continue Watching.
 func (s *Store) setProgress(ctx context.Context, userID, guid, sourceID string, positionMs int64, audio, sub *int, asOf string, minMs, unwatchedMin int64) (bool, error) {
+	return s.setProgressRewatch(ctx, userID, guid, sourceID, positionMs, audio, sub, asOf, minMs, unwatchedMin, minMs)
+}
+
+// setProgressRewatch is setProgress with where a rewatch of a watched item begins given
+// apart ([rewatchMs], never under [minMs]): a position under it on a watched item is a
+// peek, which changes nothing.
+func (s *Store) setProgressRewatch(ctx context.Context, userID, guid, sourceID string, positionMs int64, audio, sub *int, asOf string, minMs, unwatchedMin, rewatchMs int64) (bool, error) {
 	newPos, newStamp := positionMs, any(stampOr(asOf))
 	if positionMs < unwatchedMin {
 		newPos, newStamp = 0, nil
@@ -156,7 +180,8 @@ func (s *Store) setProgress(ctx context.Context, userID, guid, sourceID string, 
 		ON CONFLICT(scope_id, item_guid) DO UPDATE SET
 			position_ms = CASE WHEN user_item_data.played = 1 AND excluded.position_ms < ? THEN user_item_data.position_ms
 				WHEN excluded.position_ms < ? THEN 0 ELSE excluded.position_ms END,
-			last_played_at = CASE WHEN excluded.position_ms < ? THEN user_item_data.last_played_at ELSE COALESCE(excluded.last_played_at, user_item_data.last_played_at) END,
+			last_played_at = CASE WHEN excluded.position_ms < ? OR (user_item_data.played = 1 AND excluded.position_ms < ?) THEN user_item_data.last_played_at
+				ELSE COALESCE(excluded.last_played_at, user_item_data.last_played_at) END,
 			played = CASE WHEN user_item_data.played = 1 AND excluded.position_ms < ? THEN 1 ELSE 0 END,
 			play_count = CASE WHEN user_item_data.played = 1 AND excluded.position_ms >= ? THEN MAX(user_item_data.play_count, 1) ELSE user_item_data.play_count END,
 			audio_stream_index = COALESCE(excluded.audio_stream_index, user_item_data.audio_stream_index),
@@ -166,7 +191,7 @@ func (s *Store) setProgress(ctx context.Context, userID, guid, sourceID string, 
 			audio_stream_key_for = CASE WHEN excluded.audio_stream_index IS NULL THEN user_item_data.audio_stream_key_for ELSE excluded.audio_stream_key_for END,
 			subtitle_stream_key_for = CASE WHEN excluded.subtitle_stream_index IS NULL THEN user_item_data.subtitle_stream_key_for ELSE excluded.subtitle_stream_key_for END`+unlessNewer,
 		userID, guid, newPos, newStamp, a, b, a, a, guid, sourceID, b, b, guid, sourceID, a, b,
-		minMs, unwatchedMin, minMs, minMs, minMs, asOf, asOf, asOf)
+		rewatchMs, unwatchedMin, minMs, rewatchMs, rewatchMs, rewatchMs, asOf, asOf, asOf)
 	return applied(res, err)
 }
 

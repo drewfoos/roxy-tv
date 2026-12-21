@@ -106,7 +106,26 @@ data class PendingProgress(
      */
     val elapsedAt: Long? = null,
     val bootCount: Int? = null,
+    /**
+     * Whether this phone had the item as watched when the viewing began (offline audit OA-1,
+     * sent as `knewPlayed`): a download's copy can be older than a finish made elsewhere, and
+     * a minute played from it then made the server take a finished episode for unfinished.
+     * Null: not known (a mark, an entry of an older build, a player started without a play
+     * request): the server's rule from before.
+     */
+    val knewPlayed: Boolean? = null,
 )
+
+/**
+ * What a viewing of [itemId] by [profile] knew of its watched state, for its reports'
+ * [PendingProgress.knewPlayed]: its reports not sent yet when there are some (a viewing that
+ * goes on from them knew what they knew; one after a watched mark of this phone's knew it was
+ * watched), else what it knew when it began ([started], see [Downloads.playStarts]).
+ */
+fun knewOf(queue: List<PendingProgress>, profile: String?, itemId: String, started: Boolean?): Boolean? {
+    val last = queue.lastOrNull { it.itemId == itemId && it.profileId == profile } ?: return started
+    return if (last.played) true else last.knewPlayed ?: started
+}
 
 /**
  * The queue after recording [next] for one item: it replaces the item's latest entry when
@@ -673,14 +692,34 @@ class Downloads(
                 idx.entries + (itemId to e.copy(item = e.item.copy(userData = ud)))
             }
             val ago = ageMs.coerceAtLeast(0)
+            val knew = if (played) null else knewOf(idx.pendingProgress, profile, itemId, startedKnowing[profile to itemId])
             val pending = pendingAfter(idx.pendingProgress, profile, itemId, reportedToServer,
                 PendingProgress(profile, itemId, positionMs, clock.wallMs() - ago, played, audioIndex, subtitleIndex, sourceId, durationMs,
-                    elapsedAt = clock.elapsedMs() - ago, bootCount = clock.bootCount()))
+                    elapsedAt = clock.elapsedMs() - ago, bootCount = clock.bootCount(), knewPlayed = knew))
             idx.copy(entries = entries, pendingProgress = pending)
         }
+        // A watched mark of this phone's own is what it knows from now on (a viewing after it, too).
+        if (played) startedKnowing[profile to itemId] = true
         if (durableNow) return writeQueueNow()
         writeQueue()
         return true
+    }
+
+    /**
+     * What each viewing knew of its item's watched state when it began, by (profile, item):
+     * [playStarts] notes it, [recordProgress] sends it with the viewing's reports
+     * ([PendingProgress.knewPlayed], offline audit OA-1). In memory: a viewing outlives no
+     * process, and its unsent reports keep what it knew themselves.
+     */
+    private val startedKnowing = java.util.concurrent.ConcurrentHashMap<Pair<String?, String>, Boolean>()
+
+    /**
+     * A viewing of [itemId] begins, from a copy that had it as watched or not ([played]: the
+     * server's answer when it gave one, else this phone's own). Reports of this item not sent
+     * yet win over it: a viewing that goes on from them knew what they knew (see [knewOf]).
+     */
+    fun playStarts(itemId: String, played: Boolean, profile: String? = prefs.session.value.profileId) {
+        startedKnowing[profile to itemId] = knewOf(_index.value.pendingProgress, profile, itemId, played) ?: played
     }
 
     /**
@@ -767,7 +806,7 @@ class Downloads(
                 // of two dates; at stays for an older server.
                 val age = ageOf(p)
                 if (p.played) api.setPlayed(p.itemId, true, at = p.at, ageMs = age, profileId = p.profileId)
-                else api.progress(p.itemId, p.positionMs, p.audioIndex, p.subtitleIndex, at = p.at, ageMs = age, sourceId = p.sourceId, durationMs = p.durationMs, profileId = p.profileId)
+                else api.progress(p.itemId, p.positionMs, p.audioIndex, p.subtitleIndex, at = p.at, ageMs = age, sourceId = p.sourceId, durationMs = p.durationMs, profileId = p.profileId, knewPlayed = p.knewPlayed)
             },
             remove = { p ->
                 _index.update { idx -> idx.copy(pendingProgress = idx.pendingProgress - p) }

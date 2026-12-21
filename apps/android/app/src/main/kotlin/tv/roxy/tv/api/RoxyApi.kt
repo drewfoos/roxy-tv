@@ -743,8 +743,8 @@ class RoxyApi(private val prefs: Prefs) {
      * [profileId]: the profile that watched, sent with this request whichever profile is
      * active now (a queued report); null = the active one, as every other call.
      */
-    suspend fun progress(itemId: String, positionMs: Long, audioIndex: Int? = null, subtitleIndex: Int? = null, at: Long? = null, ageMs: Long? = null, sourceId: String? = null, durationMs: Long? = null, profileId: String? = null) {
-        val body = ProgressRequest(itemId, positionMs, audioIndex, subtitleIndex, at, ageMs, sourceId, durationMs)
+    suspend fun progress(itemId: String, positionMs: Long, audioIndex: Int? = null, subtitleIndex: Int? = null, at: Long? = null, ageMs: Long? = null, sourceId: String? = null, durationMs: Long? = null, profileId: String? = null, knewPlayed: Boolean? = null) {
+        val body = ProgressRequest(itemId, positionMs, audioIndex, subtitleIndex, at, ageMs, sourceId, durationMs, knewPlayed)
         postNoBody("/v1/me/progress", json.encodeToString(ProgressRequest.serializer(), body), profileId)
     }
 
@@ -2179,7 +2179,9 @@ data class WebhookEvent(val id: Long = 0, val at: String = "", val source: Strin
 data class WebhookEventsResponse(val events: List<WebhookEvent> = emptyList())
 
 @Serializable
-private data class ProgressRequest(val itemId: String, val positionMs: Long, val audioIndex: Int? = null, val subtitleIndex: Int? = null, val at: Long? = null, val ageMs: Long? = null, val sourceId: String? = null, val durationMs: Long? = null)
+private data class ProgressRequest(val itemId: String, val positionMs: Long, val audioIndex: Int? = null, val subtitleIndex: Int? = null, val at: Long? = null, val ageMs: Long? = null, val sourceId: String? = null, val durationMs: Long? = null,
+    /** What the viewing knew of the item's watched state when it began (offline audit OA-1). */
+    val knewPlayed: Boolean? = null)
 
 /**
  * Subtitle tracks as mpv will number them (1..N in container order; embedded first,
