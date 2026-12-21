@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.sp
 import tv.roxy.tv.api.DownloadGroup
 import tv.roxy.tv.api.DownloadStatus
 import tv.roxy.tv.ui.theme.RoxyColors
+import tv.roxy.tv.ui.theme.ShowsColors
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
@@ -80,10 +81,11 @@ internal fun PollWhileResumed(intervalMs: Long, key: Any? = null, block: suspend
     }
 }
 
+@Composable @androidx.compose.runtime.ReadOnlyComposable
 internal fun stateColor(state: String): Color = when (state) {
     "failed", "attention" -> RoxyColors.error
     "stalled" -> Amber
-    "downloading", "importing", "complete" -> RoxyColors.accent
+    "downloading", "importing", "complete" -> ShowsColors.accent
     else -> RoxyColors.muted
 }
 
@@ -304,7 +306,7 @@ internal fun DownloadStatusCard(
         val canReplace = admin && d.canRetry
         if (canSearch || canReplace) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 4.dp)) {
-                if (canReplace) PlayButton(if (busy) "…" else "Try another release", icon = Icons.Filled.Refresh, pill = true, height = 38.dp, container = RoxyColors.accent, content = OnBrand, onClick = { if (!busy) onTryAnother() })
+                if (canReplace) PlayButton(if (busy) "…" else "Try another release", icon = Icons.Filled.Refresh, pill = true, height = 38.dp, container = ShowsColors.accent, content = ShowsColors.onAccent, onClick = { if (!busy) onTryAnother() })
                 if (canSearch) PlayButton(if (busy && !canReplace) "…" else "Search again", icon = Icons.Filled.Search, pill = true, height = 38.dp, container = ChipGrey, content = Color.White, onClick = { if (!busy) onSearchAgain() })
             }
         }

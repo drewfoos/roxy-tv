@@ -52,6 +52,7 @@ import tv.roxy.tv.RoxyApp
 import tv.roxy.tv.api.ApiKeyRow
 import tv.roxy.tv.api.WebhookEvent
 import tv.roxy.tv.ui.theme.RoxyColors
+import tv.roxy.tv.ui.theme.ShowsColors
 
 /**
  * Admin page: how Sonarr and Radarr tell Roxy about imports, renames and deletes. Shows
@@ -106,7 +107,7 @@ fun PhoneWebhooks(onBack: () -> Unit) {
         SectionTitle("API keys", modifier = Modifier.padding(top = 12.dp))
         newToken?.let { t ->
             Column(modifier = Modifier.padding(horizontal = PhonePad).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(RoxyColors.surfaceHigh).padding(12.dp)) {
-                Text("New key (shown once, copy it now)", fontSize = 12.sp, color = RoxyColors.accent, fontWeight = FontWeight.SemiBold)
+                Text("New key (shown once, copy it now)", fontSize = 12.sp, color = ShowsColors.accent, fontWeight = FontWeight.SemiBold)
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
                     Text(if (revealToken) t else "•".repeat(minOf(t.length, 24)), fontSize = 13.sp, fontFamily = FontFamily.Monospace, color = RoxyColors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     Icon(

@@ -102,11 +102,18 @@ import tv.roxy.tv.api.RoxyApi
 import tv.roxy.tv.ui.matchesSearch
 import tv.roxy.tv.ui.playItem
 import tv.roxy.tv.ui.theme.RoxyColors
+import tv.roxy.tv.ui.theme.ShowsColors
 
 data class LibraryUiState(val items: List<Item>? = null, val error: String? = null, val refreshing: Boolean = false)
 
 /** Browse's kinds, as chips: everything, the series, the movies. */
 val BROWSE_KINDS = listOf("all" to "All", "series" to "Series", "movies" to "Movies")
+
+/**
+ * The chip for what is on the phone, after the kinds while anything is (offline audit
+ * OV-10: before leaving, the shows on the phone could be seen only on the Downloads page).
+ */
+const val BROWSE_DOWNLOADED = "downloaded"
 
 /** What Browse can be sorted by, each its natural way round: the newest, A first, the newest year, the highest rated. */
 val BROWSE_SORTS = listOf("added" to "Newest", "title" to "A–Z", "year" to "Year", "rating" to "Rating")
@@ -134,10 +141,10 @@ fun browseGenres(all: List<Item>): List<String> = all.flatMap { it.genres }.grou
  * first (as sorted: "The" set aside), the newest year, the highest rated; a tie kept by
  * title; titles with nothing to sort by go last.
  */
-fun browsePick(all: List<Item>, kind: String, chosen: Set<String>, sort: String): List<Item> {
+fun browsePick(all: List<Item>, kind: String, chosen: Set<String>, sort: String, /** The titles with something on the phone (the Downloaded chip). */ downloaded: Set<String> = emptySet()): List<Item> {
     val byTitle = compareBy<Item> { it.sortTitle ?: it.title.lowercase() }
     val kept = all.filter { x ->
-        (kind == "all" || (kind == "series" && x.isSeries) || (kind == "movies" && x.isMovie)) && x.genres.containsAll(chosen)
+        (kind == "all" || (kind == "series" && x.isSeries) || (kind == "movies" && x.isMovie) || (kind == BROWSE_DOWNLOADED && x.id in downloaded)) && x.genres.containsAll(chosen)
     }
     fun <T : Comparable<T>> highestFirst(key: (Item) -> T?): List<Item> {
         val (has, none) = kept.partition { key(it) != null }
@@ -165,18 +172,22 @@ class LibraryViewModel(private val api: RoxyApi, private val favoritesOnly: Bool
 
     private val choice = MutableStateFlow(BrowseUiState())
 
+    /** The titles with something on the phone, for the Downloaded chip (set by the page from the downloads' index). */
+    private val onPhone = MutableStateFlow<Set<String>>(emptySet())
+    fun downloadedAre(ids: Set<String>) { onPhone.value = ids }
+
     /**
      * Browse's chips, order and grid, sorted and filtered off the main thread. Kept in the
      * view model so coming back from a title page shows the same choice and list at once.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    val browse: StateFlow<BrowseUiState> = combine(_state.map { it.items }.distinctUntilChanged(), choice) { items, c -> items to c }
-        .mapLatest { (items, c) ->
+    val browse: StateFlow<BrowseUiState> = combine(_state.map { it.items }.distinctUntilChanged(), choice, onPhone) { items, c, here -> Triple(items, c, here) }
+        .mapLatest { (items, c, here) ->
             if (items == null) c.copy(items = null)
             else withContext(Dispatchers.Default) {
                 val genres = browseGenres(items)
                 val chosen = c.chosen.filter { it in genres }.toSet()
-                c.copy(genres = genres, chosen = chosen, items = browsePick(items, c.kind, chosen, c.sort))
+                c.copy(genres = genres, chosen = chosen, items = browsePick(items, c.kind, chosen, c.sort, here))
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BrowseUiState())
@@ -185,7 +196,7 @@ class LibraryViewModel(private val api: RoxyApi, private val favoritesOnly: Bool
     fun filterGenres(chosen: Set<String>) { choice.value = choice.value.copy(chosen = chosen) }
 
     /** How many titles a filter of [chosen] genres would show (the sheet's button says it before it is pressed). */
-    fun countWith(chosen: Set<String>): Int = _state.value.items?.let { browsePick(it, choice.value.kind, chosen, choice.value.sort).size } ?: 0
+    fun countWith(chosen: Set<String>): Int = _state.value.items?.let { browsePick(it, choice.value.kind, chosen, choice.value.sort, onPhone.value).size } ?: 0
     fun sortBy(sort: String) { choice.value = choice.value.copy(sort = sort) }
 
     /** [version] is the library version the caller sees (ItemCache.version); a change forces a refetch. */
@@ -225,6 +236,11 @@ fun PhoneBrowse(onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit, onSea
     OnUserDataChanged { vm.load(version = items.version) }
     val scope = rememberCoroutineScope()
     val gridState = rememberLazyGridState()
+    // The titles with an episode or the film on the phone: the Downloaded chip shows while there are any.
+    val downloads = RoxyApp.get(LocalContext.current).downloads
+    val settled by downloads.settled.collectAsStateWithLifecycle()
+    val onPhone = remember(settled) { settled.entries.values.filter { it.isDone }.map { it.titleId }.toSet() }
+    LaunchedEffect(onPhone) { vm.downloadedAre(onPhone) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         // A bar of its own across the top, in the bottom bar's grey, with the page's name and search: the categories are not in it
@@ -239,7 +255,7 @@ fun PhoneBrowse(onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit, onSea
         Row(modifier = Modifier.fillMaxWidth().padding(start = PhonePad, end = PhonePad, top = 10.dp).testTag("browse-chips"), verticalAlignment = Alignment.CenterVertically) {
             Row(modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 if (browse.items == null) listOf(44.dp, 62.dp, 66.dp).forEach { Bone(Modifier.width(it).height(30.dp), shape = RoundedCornerShape(8.dp)) }
-                else BROWSE_KINDS.forEach { (k, label) ->
+                else (BROWSE_KINDS + listOfNotNull((BROWSE_DOWNLOADED to "Downloaded").takeIf { onPhone.isNotEmpty() || browse.kind == BROWSE_DOWNLOADED })).forEach { (k, label) ->
                     tv.roxy.tv.ui.phone.music.MusicChip(label, selected = k == browse.kind, modifier = Modifier.testTag("browse-$k")) {
                         if (k != browse.kind) { vm.selectKind(k); toTop() }
                     }
@@ -259,7 +275,7 @@ fun PhoneBrowse(onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit, onSea
         Row(modifier = Modifier.fillMaxWidth().height(48.dp).padding(start = PhonePad, end = PhonePad - 6.dp).testTag("browse-order"), verticalAlignment = Alignment.CenterVertically) {
             browse.items?.let { titles ->
                 Row(
-                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(RoxyColors.accent.copy(alpha = 0.08f)).padding(horizontal = 8.dp, vertical = 7.dp).testTag("list-count"),
+                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(ShowsColors.accent.copy(alpha = 0.08f)).padding(horizontal = 8.dp, vertical = 7.dp).testTag("list-count"),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(Icons.Outlined.Movie, contentDescription = null, tint = RoxyColors.muted, modifier = Modifier.size(16.dp))
@@ -271,7 +287,7 @@ fun PhoneBrowse(onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit, onSea
                 val on = k == browse.sort
                 Text(
                     label, fontSize = tv.roxy.tv.ui.phone.music.MusicType.medium, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
-                    color = if (on) RoxyColors.accent else RoxyColors.muted, maxLines = 1,
+                    color = if (on) ShowsColors.accent else RoxyColors.muted, maxLines = 1,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = androidx.compose.ui.semantics.Role.Tab) { if (!on) { vm.sortBy(k); toTop() } }
                         .semantics { selected = on }.padding(horizontal = 7.dp, vertical = 8.dp).testTag("browse-sort-$k"),
                 )
@@ -469,7 +485,7 @@ private fun GenreFilterSheet(genres: List<String>, chosen: Set<String>, countWit
         Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.8f).testTag("browse-filter-sheet")) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = PhonePad)) {
                 Text("Filter", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.weight(1f))
-                if (picked.isNotEmpty()) Text("Clear", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.accent, modifier = Modifier.clickable { picked = emptySet() }.padding(8.dp).testTag("browse-filter-clear"))
+                if (picked.isNotEmpty()) Text("Clear", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ShowsColors.accent, modifier = Modifier.clickable { picked = emptySet() }.padding(8.dp).testTag("browse-filter-clear"))
             }
             Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = PhonePad).padding(top = 12.dp, bottom = 16.dp)) {
                 Text("Genres", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.muted, modifier = Modifier.padding(bottom = 8.dp))
@@ -483,7 +499,7 @@ private fun GenreFilterSheet(genres: List<String>, chosen: Set<String>, countWit
             val shows = countWith(picked)
             Box(modifier = Modifier.fillMaxWidth().background(RoxyColors.surface).navigationBarsPadding().padding(horizontal = PhonePad, vertical = 12.dp)) {
                 PlayButton(
-                    if (shows == 1) "Show 1 title" else "Show $shows titles", pill = true, container = RoxyColors.accent, content = OnBrand,
+                    if (shows == 1) "Show 1 title" else "Show $shows titles", pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent,
                     modifier = Modifier.fillMaxWidth().testTag("browse-filter-show"), icon = Icons.Filled.Check, onClick = { onApply(picked) },
                 )
             }

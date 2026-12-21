@@ -119,6 +119,7 @@ import tv.roxy.tv.api.DiscoverRow
 import tv.roxy.tv.api.DiscoverSeason
 import tv.roxy.tv.api.RoxyApi
 import tv.roxy.tv.ui.theme.RoxyColors
+import tv.roxy.tv.ui.theme.ShowsColors
 
 /*
  * Discover: Roxy's request flow. TMDB rows (trending, new anime this season, popular and
@@ -266,7 +267,7 @@ fun PhoneDiscover(onOpen: (DiscoverItem) -> Unit, bottomInset: Dp) {
                         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         items(items, key = { "${it.type}:${it.tmdbId}" }) { DiscoverCard(it, modifier = Modifier.fillMaxWidth(), onClick = { onOpen(it) }) }
-                        if (state.browseLoading) item(span = { GridItemSpan(3) }) { Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = RoxyColors.accent, modifier = Modifier.size(24.dp), strokeWidth = 2.dp) } }
+                        if (state.browseLoading) item(span = { GridItemSpan(3) }) { Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = ShowsColors.accent, modifier = Modifier.size(24.dp), strokeWidth = 2.dp) } }
                     }
                 }
             }
@@ -343,7 +344,7 @@ private fun FilterSheet(filters: BrowseFilters, genres: List<Genre>, onDismiss: 
         Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.92f)) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = PhonePad)) {
                 Text("Filters", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.weight(1f))
-                Text("Reset", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.accent, modifier = Modifier.clickable { f = BrowseFilters(type = f.type) }.padding(8.dp))
+                Text("Reset", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ShowsColors.accent, modifier = Modifier.clickable { f = BrowseFilters(type = f.type) }.padding(8.dp))
             }
             // The sections scroll; Show results stays pinned underneath.
             Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = PhonePad).padding(top = 12.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -365,7 +366,7 @@ private fun FilterSheet(filters: BrowseFilters, genres: List<Genre>, onDismiss: 
             }
             }
             Box(modifier = Modifier.fillMaxWidth().background(RoxyColors.surface).navigationBarsPadding().padding(horizontal = PhonePad, vertical = 12.dp)) {
-                PlayButton("Show results", pill = true, container = RoxyColors.accent, content = OnBrand, modifier = Modifier.fillMaxWidth(), icon = Icons.Filled.Check, onClick = { onApply(f.copy(browsing = true)) })
+                PlayButton("Show results", pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, modifier = Modifier.fillMaxWidth(), icon = Icons.Filled.Check, onClick = { onApply(f.copy(browsing = true)) })
             }
         }
     }
@@ -392,7 +393,7 @@ private fun SearchBox(query: String, onChange: (String) -> Unit, modifier: Modif
             BasicTextField(
                 value = query, onValueChange = onChange, singleLine = true,
                 textStyle = TextStyle(color = RoxyColors.onBackground, fontSize = 14.sp),
-                cursorBrush = SolidColor(RoxyColors.accent),
+                cursorBrush = SolidColor(ShowsColors.accent),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -459,12 +460,15 @@ private fun DiscoverCard(item: DiscoverItem, modifier: Modifier = Modifier, onCl
 @Composable
 internal fun StatusBadge(inLibrary: Boolean, requestStatus: String?, modifier: Modifier = Modifier, download: tv.roxy.tv.api.DownloadStatus? = null) {
     if (inLibrary) {
-        ShadowedMark(Icons.Filled.Check, "In the library", RoxyColors.accent, 20.dp, modifier.size(22.dp).testTag("in-library"))
+        ShadowedMark(Icons.Filled.Check, "In the library", ShowsColors.accent, 20.dp, modifier.size(22.dp).testTag("in-library"))
         return
     }
-    val (icon, bg, says) = badgeOf(requestStatus, download?.state) ?: return
+    val (icon, given, says) = badgeOf(requestStatus, download?.state) ?: return
+    // The accent's disc is drawn in the shows' accent of the moment (ShowsColors), with the words' colour that goes on it.
+    val accent = given == RoxyColors.accent
+    val bg = if (accent) ShowsColors.accent else given
     Box(modifier = modifier.size(22.dp).clip(CircleShape).background(bg).border(1.5.dp, Color(0x66000000), CircleShape).testTag("status-badge"), contentAlignment = Alignment.Center) {
-        Icon(icon, contentDescription = says, tint = Color.White, modifier = Modifier.size(14.dp))
+        Icon(icon, contentDescription = says, tint = if (accent) ShowsColors.mark else Color.White, modifier = Modifier.size(14.dp))
     }
 }
 
@@ -619,7 +623,7 @@ fun PhoneDiscoverDetail(
                         }
                         // Crunchyroll's "More details": cast, studio, dates, keywords, links.
                         Text(
-                            "More details", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.accent,
+                            "More details", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ShowsColors.accent,
                             modifier = Modifier.padding(top = 10.dp).clickable { onMoreDetails(d.title) }.padding(vertical = 4.dp, horizontal = 8.dp),
                         )
                     }
@@ -708,7 +712,7 @@ fun PhoneDiscoverDetail(
                                 GreyButton("Decline", modifier = Modifier.height(40.dp), onClick = {
                                     if (!busy) { busy = true; scope.launch { runCatching { app.api.declineRequest(r.id) }.onFailure(::failed); reload(); busy = false } }
                                 })
-                                PlayButton("Approve", icon = Icons.Filled.Check, height = 40.dp, pill = true, container = RoxyColors.accent, content = OnBrand, onClick = {
+                                PlayButton("Approve", icon = Icons.Filled.Check, height = 40.dp, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, onClick = {
                                     if (!busy) { busy = true; scope.launch { runCatching { app.api.approveRequest(r.id) }.onFailure(::failed); reload(); busy = false } }
                                 })
                             }
@@ -758,9 +762,9 @@ fun PhoneDiscoverDetail(
                 )
                 val openLibrary = { val id = d.libraryItemId; if (id != null) { if (d.isMovie) onOpenMovie(id, d.title) else onOpenSeries(id, d.title) } }
                 when {
-                    d.inLibrary && (d.seasons.isEmpty() || missing.isEmpty()) -> PlayButton("Watch", modifier = Modifier.fillMaxWidth(), height = 44.dp, pill = true, container = RoxyColors.accent, content = OnBrand, onClick = openLibrary)
+                    d.inLibrary && (d.seasons.isEmpty() || missing.isEmpty()) -> PlayButton("Watch", modifier = Modifier.fillMaxWidth(), height = 44.dp, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, onClick = openLibrary)
                     d.inLibrary -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        PlayButton("Watch", modifier = Modifier.weight(1f), height = 44.dp, pill = true, container = RoxyColors.accent, content = OnBrand, onClick = openLibrary)
+                        PlayButton("Watch", modifier = Modifier.weight(1f), height = 44.dp, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, onClick = openLibrary)
                         GreyButton(if (busy) "…" else "Request ${missing.size} season${if (missing.size == 1) "" else "s"}${filmsSuffix(mainFilms.size)}", modifier = Modifier.height(44.dp), loading = filmsPending && !busy, onClick = { if (!filmsPending) requestSeasons(missing.map { it.number }, mainFilms) })
                     }
                     d.request != null && d.request.status != "failed" && d.request.status != "declined" && missing.isEmpty() -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -784,7 +788,7 @@ fun PhoneDiscoverDetail(
                             missing.isNotEmpty() && missing.size < d.seasons.count { !it.special } -> "Request ${missing.size} more season${if (missing.size == 1) "" else "s"}${filmsSuffix(mainFilms.size)}"
                             else -> "Request${filmsSuffix(mainFilms.size)}"
                         },
-                        modifier = Modifier.fillMaxWidth(), icon = Icons.Outlined.AddCircleOutline, height = 44.dp, pill = true, container = RoxyColors.accent, content = OnBrand,
+                        modifier = Modifier.fillMaxWidth(), icon = Icons.Outlined.AddCircleOutline, height = 44.dp, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent,
                         // What this button sends is not known until the films are: no words yet, and no press.
                         loading = filmsPending && !busy,
                         onClick = {
@@ -821,8 +825,8 @@ internal fun DiscoverFilmRow(f: tv.roxy.tv.api.DiscoverFilm, requestsEnabled: Bo
         }
         when (val state = filmState(f, requestsEnabled)) {
             FilmState.Library -> Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Check, contentDescription = null, tint = RoxyColors.accent, modifier = Modifier.size(18.dp))
-                Text("In library", fontSize = 13.sp, color = RoxyColors.accent, modifier = Modifier.padding(start = 4.dp))
+                Icon(Icons.Filled.Check, contentDescription = null, tint = ShowsColors.accent, modifier = Modifier.size(18.dp))
+                Text("In library", fontSize = 13.sp, color = ShowsColors.accent, modifier = Modifier.padding(start = 4.dp))
             }
             FilmState.Requested, FilmState.Approval -> Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Schedule, contentDescription = null, tint = RoxyColors.muted, modifier = Modifier.size(18.dp))
@@ -869,8 +873,8 @@ private fun SeasonRow(
             when {
                 sn.special && !sn.requested -> Chip(if (sn.have > 0) "Request the rest" else "Request all", selected = false, onClick = onRequest)
                 sn.complete -> Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Check, contentDescription = null, tint = RoxyColors.accent, modifier = Modifier.size(18.dp))
-                    Text("In library", fontSize = 13.sp, color = RoxyColors.accent, modifier = Modifier.padding(start = 4.dp))
+                    Icon(Icons.Filled.Check, contentDescription = null, tint = ShowsColors.accent, modifier = Modifier.size(18.dp))
+                    Text("In library", fontSize = 13.sp, color = ShowsColors.accent, modifier = Modifier.padding(start = 4.dp))
                 }
                 // Requested but not all there yet: asking again searches for what is missing.
                 sn.requested && episodeAction != null && !sn.special && canSearchAgain -> Chip("Search again", selected = false, onClick = onRequest)
@@ -910,7 +914,7 @@ private fun EpisodeRow(e: DiscoverEpisode, special: Boolean, onRequest: () -> Un
         Row(verticalAlignment = Alignment.Top) {
             Icon(
                 if (e.have) Icons.Filled.CheckCircle else Icons.Outlined.Circle, contentDescription = null,
-                tint = if (e.have) RoxyColors.accent else RoxyColors.muted.copy(alpha = 0.5f), modifier = Modifier.padding(top = 2.dp).size(16.dp),
+                tint = if (e.have) ShowsColors.accent else RoxyColors.muted.copy(alpha = 0.5f), modifier = Modifier.padding(top = 2.dp).size(16.dp),
             )
             Column(modifier = Modifier.weight(1f).padding(start = 8.dp)) {
                 Text("${e.number}.  ${e.title.ifEmpty { "Episode ${e.number}" }}", fontSize = 13.sp, lineHeight = 17.sp, color = if (e.have) RoxyColors.onBackground else RoxyColors.muted)
@@ -929,7 +933,7 @@ private fun EpisodeRow(e: DiscoverEpisode, special: Boolean, onRequest: () -> Un
                 onAction != null && dl != null && dl.canRetry && admin -> SmallAction("Retry") { onAction(true) }
                 onAction != null && dl != null && dl.canSearch -> SmallAction("Search") { onAction(false) }
                 special && !e.have && e.requested -> Text("Requested", fontSize = 12.sp, color = RoxyColors.muted, modifier = Modifier.padding(start = 8.dp, top = 2.dp))
-                special && !e.have -> Text("Request", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.accent, modifier = Modifier.padding(start = 8.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onRequest).padding(horizontal = 8.dp, vertical = 4.dp))
+                special && !e.have -> Text("Request", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ShowsColors.accent, modifier = Modifier.padding(start = 8.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onRequest).padding(horizontal = 8.dp, vertical = 4.dp))
             }
         }
         if (open) {
@@ -948,7 +952,7 @@ private fun EpisodeRow(e: DiscoverEpisode, special: Boolean, onRequest: () -> Un
 /** A small text button at the end of an episode row. */
 @Composable
 private fun SmallAction(label: String, onClick: () -> Unit) {
-    Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.accent, modifier = Modifier.padding(start = 8.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 4.dp))
+    Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ShowsColors.accent, modifier = Modifier.padding(start = 8.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 4.dp))
 }
 
 /**
@@ -973,7 +977,7 @@ internal fun RequestsSetupDialog(type: String, onDismiss: () -> Unit) {
         },
         confirmButton = {
             if (admin) Text(
-                "Set up", color = RoxyColors.accent, fontWeight = FontWeight.Bold,
+                "Set up", color = ShowsColors.accent, fontWeight = FontWeight.Bold,
                 modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onDismiss(); app.openArrSettings?.invoke() }.padding(horizontal = 12.dp, vertical = 8.dp),
             )
         },

@@ -56,6 +56,7 @@ import tv.roxy.tv.RoxyApp
 import tv.roxy.tv.api.ApiException
 import tv.roxy.tv.api.LinkInfo
 import tv.roxy.tv.ui.theme.RoxyColors
+import tv.roxy.tv.ui.theme.ShowsColors
 
 private const val CodeLength = 6
 
@@ -138,12 +139,12 @@ fun PhoneLinkTv(onBack: () -> Unit, initialCode: String = "") {
                     if (fromLink) Text(
                         "You opened a sign-in link. To be safe, type the code shown on the TV's screen below. Only do this for a TV you are standing in front of.",
                         fontSize = 14.sp, lineHeight = 20.sp, color = RoxyColors.onBackground,
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(RoxyColors.accent.copy(alpha = 0.14f)).padding(14.dp),
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(ShowsColors.accent.copy(alpha = 0.14f)).padding(14.dp),
                     )
                     StepsCard()
                     PlayButton(
                         "Scan the TV's code", icon = Icons.Outlined.QrCodeScanner, height = 52.dp, pill = true,
-                        container = RoxyColors.accent, content = OnBrand, modifier = Modifier.fillMaxWidth(),
+                        container = ShowsColors.accent, content = ShowsColors.onAccent, modifier = Modifier.fillMaxWidth(),
                         onClick = { error = null; scanning = true },
                     )
                     OrDivider()
@@ -164,12 +165,12 @@ fun PhoneLinkTv(onBack: () -> Unit, initialCode: String = "") {
 private fun StepsCard() {
     Column(
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
-            .background(Brush.verticalGradient(listOf(RoxyColors.accent.copy(alpha = 0.18f), RoxyColors.surface)))
+            .background(Brush.verticalGradient(listOf(ShowsColors.accent.copy(alpha = 0.18f), RoxyColors.surface)))
             .padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(modifier = Modifier.size(72.dp).clip(CircleShape).background(RoxyColors.accent.copy(alpha = 0.2f)), contentAlignment = Alignment.Center) {
-            Icon(Icons.Outlined.Tv, contentDescription = null, tint = RoxyColors.accent, modifier = Modifier.size(38.dp))
+        Box(modifier = Modifier.size(72.dp).clip(CircleShape).background(ShowsColors.accent.copy(alpha = 0.2f)), contentAlignment = Alignment.Center) {
+            Icon(Icons.Outlined.Tv, contentDescription = null, tint = ShowsColors.accent, modifier = Modifier.size(38.dp))
         }
         Text("Sign in on your TV without typing", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 14.dp, bottom = 14.dp))
         Step(1, "Open Roxy on the TV.")
@@ -181,8 +182,8 @@ private fun StepsCard() {
 @Composable
 private fun Step(n: Int, text: String) {
     Row(modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(modifier = Modifier.size(24.dp).clip(CircleShape).background(RoxyColors.accent), contentAlignment = Alignment.Center) {
-            Text("$n", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = OnBrand)
+        Box(modifier = Modifier.size(24.dp).clip(CircleShape).background(ShowsColors.accent), contentAlignment = Alignment.Center) {
+            Text("$n", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = ShowsColors.onAccent)
         }
         Text(text, fontSize = 14.sp, lineHeight = 19.sp, color = RoxyColors.onBackground, modifier = Modifier.padding(start = 12.dp))
     }
@@ -216,7 +217,7 @@ private fun CodeBoxes(code: String, onChange: (String) -> Unit) {
                         val active = i == code.length
                         Box(
                             modifier = Modifier.width(44.dp).height(56.dp).clip(RoundedCornerShape(10.dp)).background(RoxyColors.surface)
-                                .border(2.dp, if (active) RoxyColors.accent else RoxyColors.surfaceHigh, RoundedCornerShape(10.dp)),
+                                .border(2.dp, if (active) ShowsColors.accent else RoxyColors.surfaceHigh, RoundedCornerShape(10.dp)),
                             contentAlignment = Alignment.Center,
                         ) { Text(code.getOrNull(i)?.toString() ?: "", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground) }
                     }
@@ -233,24 +234,24 @@ private fun ApproveCard(info: LinkInfo, code: String, userName: String, busy: Bo
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(RoxyColors.surface).padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(modifier = Modifier.size(64.dp).clip(CircleShape).background(RoxyColors.accent.copy(alpha = 0.2f)), contentAlignment = Alignment.Center) {
-            Icon(Icons.Outlined.Tv, contentDescription = null, tint = RoxyColors.accent, modifier = Modifier.size(34.dp))
+        Box(modifier = Modifier.size(64.dp).clip(CircleShape).background(ShowsColors.accent.copy(alpha = 0.2f)), contentAlignment = Alignment.Center) {
+            Icon(Icons.Outlined.Tv, contentDescription = null, tint = ShowsColors.accent, modifier = Modifier.size(34.dp))
         }
         // The name is whatever the asking device says it is: shown, but not something to trust.
         Text(info.device.take(60).ifBlank { "A TV" }, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, textAlign = TextAlign.Center, maxLines = 2, modifier = Modifier.padding(top = 12.dp))
         Text("wants to sign in as $userName", fontSize = 14.sp, color = RoxyColors.muted, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 2.dp))
         networkLine(info.network)?.let { (text, warn) ->
-            Text(text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (warn) RoxyColors.error else RoxyColors.accent, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
+            Text(text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (warn) RoxyColors.error else ShowsColors.accent, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
         }
         Text(
-            code.chunked(3).joinToString("  "), fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 4.sp, color = RoxyColors.accent,
+            code.chunked(3).joinToString("  "), fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 4.sp, color = ShowsColors.accent,
             modifier = Modifier.padding(top = 18.dp).clip(RoundedCornerShape(12.dp)).background(RoxyColors.background).padding(horizontal = 20.dp, vertical = 8.dp),
         )
         Text("Make sure this matches the code on its screen.", fontSize = 13.sp, color = RoxyColors.muted, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
         Text("Only approve a TV you are standing in front of.", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.onBackground, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp, bottom = 20.dp))
         PlayButton(
             when { busy -> "Signing in…"; info.approved -> "Already approved"; else -> "Sign in this TV" }, icon = Icons.Filled.Check, height = 52.dp, pill = true,
-            container = if (busy || info.approved) RoxyColors.surfaceHigh else RoxyColors.accent, content = if (busy || info.approved) RoxyColors.muted else OnBrand,
+            container = if (busy || info.approved) RoxyColors.surfaceHigh else ShowsColors.accent, content = if (busy || info.approved) RoxyColors.muted else ShowsColors.onAccent,
             modifier = Modifier.fillMaxWidth(), onClick = onApprove,
         )
         Text("Not this device", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.muted, modifier = Modifier.padding(top = 14.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onCancel).padding(horizontal = 12.dp, vertical = 6.dp))
@@ -272,7 +273,7 @@ private fun DoneCard(device: String, userName: String) {
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(RoxyColors.surface).padding(vertical = 32.dp, horizontal = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = RoxyColors.accent, modifier = Modifier.size(64.dp))
+        Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = ShowsColors.accent, modifier = Modifier.size(64.dp))
         Text("You're all set", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.padding(top = 12.dp))
         Spacer(Modifier.height(6.dp))
         Text("$device is signing in as $userName. Pick a profile there.", fontSize = 14.sp, lineHeight = 20.sp, color = RoxyColors.muted, textAlign = TextAlign.Center)

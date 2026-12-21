@@ -65,6 +65,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import tv.roxy.tv.ui.theme.RoxyColors
+import tv.roxy.tv.ui.theme.ShowsColors
 import kotlin.math.roundToInt
 
 /** How the picture settles at either end of its way, and the docked card in its corner: quick, with no bounce to speak of. */
@@ -295,7 +296,7 @@ internal fun BoxScope.DockCardParts(paused: Boolean?, fraction: Float?, onPlayPa
     DockButton(Icons.Filled.Close, "Close the player", Alignment.TopEnd, "dock-close", onClose)
     if (fraction != null) {
         Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(2.dp).background(Color.White.copy(alpha = 0.28f))) {
-            Box(Modifier.fillMaxHeight().fillMaxWidth(fraction.coerceIn(0f, 1f)).background(RoxyColors.accent).testTag("dock-progress"))
+            Box(Modifier.fillMaxHeight().fillMaxWidth(fraction.coerceIn(0f, 1f)).background(ShowsColors.accent).testTag("dock-progress"))
         }
     }
 }

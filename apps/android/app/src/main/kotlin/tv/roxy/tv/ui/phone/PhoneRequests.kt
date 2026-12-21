@@ -49,6 +49,7 @@ import kotlinx.coroutines.launch
 import tv.roxy.tv.RoxyApp
 import tv.roxy.tv.api.AdminRequest
 import tv.roxy.tv.ui.theme.RoxyColors
+import tv.roxy.tv.ui.theme.ShowsColors
 import java.time.Duration
 import java.time.Instant
 
@@ -174,7 +175,7 @@ private fun RequestCard(r: AdminRequest, busy: Boolean, onOpen: () -> Unit, onAp
                 Text("${r.userName.ifEmpty { "Someone" }}  ·  ${ago(r.createdAt)}", fontSize = 12.sp, color = RoxyColors.muted)
                 val dl = r.download
                 val (line, color) = when {
-                    r.status == "approval" -> "Waiting for your approval" to RoxyColors.accent
+                    r.status == "approval" -> "Waiting for your approval" to ShowsColors.accent
                     r.status == "declined" -> ("Declined" + (r.error?.takeIf { it.isNotBlank() }?.let { "  ·  $it" } ?: "")) to RoxyColors.error
                     r.status == "failed" -> ("Couldn't send  ·  ${r.error ?: "unknown error"}") to RoxyColors.error
                     r.status == "pending" -> "Waiting for ${if (r.type == "movie") "Radarr" else "Sonarr"}" to RoxyColors.muted
@@ -187,7 +188,7 @@ private fun RequestCard(r: AdminRequest, busy: Boolean, onOpen: () -> Unit, onAp
         if (r.status == "approval") {
             Row(modifier = Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
                 GreyButton(if (busy) "…" else "Decline", modifier = Modifier.height(38.dp), onClick = onDecline)
-                PlayButton(if (busy) "…" else "Approve", icon = Icons.Filled.Check, height = 38.dp, pill = true, container = RoxyColors.accent, content = OnBrand, onClick = onApprove)
+                PlayButton(if (busy) "…" else "Approve", icon = Icons.Filled.Check, height = 38.dp, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, onClick = onApprove)
             }
         }
     }

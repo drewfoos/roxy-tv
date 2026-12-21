@@ -32,6 +32,7 @@ import tv.roxy.tv.RoxyApp
 import tv.roxy.tv.api.ApiException
 import tv.roxy.tv.ui.components.RoxyTextField
 import tv.roxy.tv.ui.theme.RoxyColors
+import tv.roxy.tv.ui.theme.ShowsColors
 
 /**
  * Change password: the current one, then the new one twice. The server checks the
@@ -69,7 +70,7 @@ fun PhoneChangePassword(onBack: () -> Unit) {
             PlayButton(
                 when { done -> "Password changed"; saving -> "Saving…"; else -> "Change password" },
                 icon = Icons.Filled.Check, pill = true,
-                container = if (ready || done) RoxyColors.accent else RoxyColors.surface, content = if (ready || done) OnBrand else RoxyColors.muted,
+                container = if (ready || done) ShowsColors.accent else RoxyColors.surface, content = if (ready || done) ShowsColors.onAccent else RoxyColors.muted,
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
                     when {

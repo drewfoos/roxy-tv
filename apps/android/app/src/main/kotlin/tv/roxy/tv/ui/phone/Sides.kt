@@ -50,6 +50,7 @@ import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import tv.roxy.tv.ui.theme.RoxyColors
+import tv.roxy.tv.ui.theme.ShowsColors
 
 /**
  * The app's sides. A side is one kind of media with a bottom bar of its own; the hat at
@@ -195,8 +196,8 @@ internal fun SideHat(modifier: Modifier = Modifier, size: Dp = 32.dp) {
                 val here = side == switch.current
                 DropdownMenuItem(
                     text = { Text(side.label, fontSize = 15.sp, fontWeight = if (here) FontWeight.SemiBold else FontWeight.Normal, color = RoxyColors.onBackground) },
-                    leadingIcon = { Icon(side.icon, contentDescription = null, tint = if (here) RoxyColors.accent else RoxyColors.onBackground, modifier = Modifier.size(22.dp)) },
-                    trailingIcon = { if (here) Icon(Icons.Filled.Check, contentDescription = "You are here", tint = RoxyColors.accent, modifier = Modifier.size(20.dp)) },
+                    leadingIcon = { Icon(side.icon, contentDescription = null, tint = if (here) ShowsColors.accent else RoxyColors.onBackground, modifier = Modifier.size(22.dp)) },
+                    trailingIcon = { if (here) Icon(Icons.Filled.Check, contentDescription = "You are here", tint = ShowsColors.accent, modifier = Modifier.size(20.dp)) },
                     onClick = {
                         open = false
                         if (!here) switch.pick(side)

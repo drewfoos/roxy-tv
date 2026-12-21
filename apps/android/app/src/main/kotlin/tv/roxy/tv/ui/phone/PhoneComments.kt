@@ -57,6 +57,7 @@ import tv.roxy.tv.ui.CommentWords
 import tv.roxy.tv.ui.CommentsSource
 import tv.roxy.tv.ui.components.LoadingCircle
 import tv.roxy.tv.ui.theme.RoxyColors
+import tv.roxy.tv.ui.theme.ShowsColors
 
 /**
  * What people wrote about an episode at Trakt, on the episode's page: a "Comments" row
@@ -138,7 +139,7 @@ fun PhoneComments(itemId: String, source: CommentsSource, admin: Boolean, open: 
 private fun Failed(onRetry: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 10.dp)) {
         Text("The comments could not be loaded.", fontSize = 14.sp, color = RoxyColors.muted, modifier = Modifier.testTag("comments-failed"))
-        Text("Try again", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = RoxyColors.accent, modifier = Modifier.padding(start = 12.dp).clickable(role = Role.Button, onClick = onRetry).testTag("comments-retry"))
+        Text("Try again", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ShowsColors.accent, modifier = Modifier.padding(start = 12.dp).clickable(role = Role.Button, onClick = onRetry).testTag("comments-retry"))
     }
 }
 
@@ -229,7 +230,7 @@ private fun CommentRow(c: Comment, source: CommentsSource, reply: Boolean = fals
                     modifier = Modifier.padding(top = 2.dp).clickable(role = Role.Button) { unfolded = !unfolded }.testTag("comment-more-${c.id}"),
                 )
                 if (!parts && CommentWords.hasSpoilerParts(c)) Text(
-                    "Show the spoiler", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = RoxyColors.accent,
+                    "Show the spoiler", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = ShowsColors.accent,
                     modifier = Modifier.padding(top = 6.dp).clickable(role = Role.Button) { parts = true }.testTag("comment-spoiler-${c.id}"),
                 )
             }
@@ -272,8 +273,8 @@ private fun CommentRow(c: Comment, source: CommentsSource, reply: Boolean = fals
                         .testTag("comment-replies-${c.id}").padding(vertical = 8.dp).padding(end = 14.dp),
                 ) {
                     if (asking) LoadingCircle(16.dp, tag = "comment-replies-loading-${c.id}")
-                    else Icon(if (repliesOpen) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, contentDescription = null, tint = RoxyColors.accent, modifier = Modifier.size(20.dp))
-                    Text(if (repliesFailed) "Replies could not be loaded. Try again" else count, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.accent, modifier = Modifier.padding(start = 6.dp))
+                    else Icon(if (repliesOpen) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, contentDescription = null, tint = ShowsColors.accent, modifier = Modifier.size(20.dp))
+                    Text(if (repliesFailed) "Replies could not be loaded. Try again" else count, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ShowsColors.accent, modifier = Modifier.padding(start = 6.dp))
                 }
             }
             if (repliesOpen) replies?.takeIf { it.isNotEmpty() }?.let { list ->

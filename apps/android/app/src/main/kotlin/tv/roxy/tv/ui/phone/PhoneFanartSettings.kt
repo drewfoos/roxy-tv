@@ -35,6 +35,7 @@ import tv.roxy.tv.RoxyApp
 import tv.roxy.tv.api.TmdbSettings
 import tv.roxy.tv.ui.components.RoxyTextField
 import tv.roxy.tv.ui.theme.RoxyColors
+import tv.roxy.tv.ui.theme.ShowsColors
 
 /**
  * Admin: TMDB, fanart.tv & Trakt, the keys of outside services (the web app's page of the
@@ -85,12 +86,12 @@ fun PhoneFanartSettings(onBack: () -> Unit) {
                     t.set -> "A TMDB key is saved" + (if (t.source == "server") " on the server" else "") + ". Paste a new one to replace it."
                     else -> "No TMDB key yet. Discover and metadata lookups need one."
                 },
-                fontSize = 13.sp, lineHeight = 18.sp, color = if (t?.set == true) RoxyColors.accent else RoxyColors.muted,
+                fontSize = 13.sp, lineHeight = 18.sp, color = if (t?.set == true) ShowsColors.accent else RoxyColors.muted,
             )
             RoxyTextField(tmdbKey, { tmdbKey = it; tmdbSaved = false }, label = "TMDB API key", password = true, imeAction = ImeAction.Done)
             Text("Free at themoviedb.org: Settings → API → Create. Checked with TMDB when you save.", fontSize = 12.sp, lineHeight = 16.sp, color = RoxyColors.muted)
             tmdbError?.let { Text(it, fontSize = 13.sp, color = RoxyColors.error) }
-            PlayButton(if (tmdbSaved) "Saved" else "Save TMDB key", icon = Icons.Filled.Check, pill = true, container = RoxyColors.accent, content = OnBrand, modifier = Modifier.fillMaxWidth(), onClick = {
+            PlayButton(if (tmdbSaved) "Saved" else "Save TMDB key", icon = Icons.Filled.Check, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, modifier = Modifier.fillMaxWidth(), onClick = {
                 val k = tmdbKey.trim()
                 if (k.isEmpty()) return@PlayButton
                 scope.launch {
@@ -107,14 +108,14 @@ fun PhoneFanartSettings(onBack: () -> Unit) {
                     true -> "fanart.tv is on: logos and backgrounds come from it when TMDB has none."
                     false -> "Off. Add a project key to get logos and backgrounds for the art picker."
                 },
-                fontSize = 13.sp, lineHeight = 18.sp, color = if (fanartOn == true) RoxyColors.accent else RoxyColors.muted,
+                fontSize = 13.sp, lineHeight = 18.sp, color = if (fanartOn == true) ShowsColors.accent else RoxyColors.muted,
             )
             RoxyTextField(fanartKey, { fanartKey = it; fanartSaved = false }, label = "Project API key", password = true, imeAction = ImeAction.Done)
             Text("Free at fanart.tv under your account's API page. An empty key turns fanart.tv off; picks already made stay.", fontSize = 12.sp, lineHeight = 16.sp, color = RoxyColors.muted)
             fanartError?.let { Text(it, fontSize = 13.sp, color = RoxyColors.error) }
             PlayButton(
                 if (fanartSaved) "Saved" else if (fanartKey.isBlank()) "Turn fanart.tv off" else "Save fanart.tv key",
-                icon = Icons.Filled.Check, pill = true, container = RoxyColors.accent, content = OnBrand, modifier = Modifier.fillMaxWidth(),
+                icon = Icons.Filled.Check, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, modifier = Modifier.fillMaxWidth(),
                 onClick = {
                     scope.launch {
                         runCatching { app.api.saveFanartSettings(fanartKey.trim()) }
@@ -129,7 +130,7 @@ fun PhoneFanartSettings(onBack: () -> Unit) {
             Text("Trakt (episode comments)", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.padding(top = 16.dp))
             Text(
                 TraktWords.state(traktOn),
-                fontSize = 13.sp, lineHeight = 18.sp, color = if (traktOn == true) RoxyColors.accent else RoxyColors.muted, modifier = Modifier.testTag("trakt-state"),
+                fontSize = 13.sp, lineHeight = 18.sp, color = if (traktOn == true) ShowsColors.accent else RoxyColors.muted, modifier = Modifier.testTag("trakt-state"),
             )
             RoxyTextField(traktKey, { traktKey = it; traktSaved = false }, label = "Trakt Client ID", password = true, imeAction = ImeAction.Done, modifier = Modifier.testTag("trakt-key"))
             Text(TraktWords.HINT, fontSize = 12.sp, lineHeight = 16.sp, color = RoxyColors.muted)
@@ -139,7 +140,7 @@ fun PhoneFanartSettings(onBack: () -> Unit) {
             PlayButton(
                 if (traktSaved) "Saved" else action.label,
                 icon = Icons.Filled.Check, pill = true, loading = traktSaving,
-                container = if (action.enabled) RoxyColors.accent else ButtonGrey, content = if (action.enabled) OnBrand else RoxyColors.muted,
+                container = if (action.enabled) ShowsColors.accent else ButtonGrey, content = if (action.enabled) ShowsColors.onAccent else RoxyColors.muted,
                 modifier = Modifier.fillMaxWidth().testTag("trakt-save"),
                 onClick = {
                     if (!action.enabled || traktSaving) return@PlayButton

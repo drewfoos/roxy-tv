@@ -93,6 +93,7 @@ import tv.roxy.tv.api.MetadataEdit
 import tv.roxy.tv.ui.components.RoxyTextField
 import tv.roxy.tv.ui.matchesSearch
 import tv.roxy.tv.ui.theme.RoxyColors
+import tv.roxy.tv.ui.theme.ShowsColors
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -151,8 +152,8 @@ fun PhoneLibrarySettings(onBack: () -> Unit, onIdentify: (LibraryTitle) -> Unit,
                     else -> "Up to date"
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (busy) Icon(Icons.Filled.Sync, null, tint = RoxyColors.accent, modifier = Modifier.size(16.dp).padding(end = 2.dp))
-                    Text(line, fontSize = 13.sp, color = if (busy) RoxyColors.accent else RoxyColors.muted, modifier = Modifier.padding(start = if (busy) 6.dp else 0.dp))
+                    if (busy) Icon(Icons.Filled.Sync, null, tint = ShowsColors.accent, modifier = Modifier.size(16.dp).padding(end = 2.dp))
+                    Text(line, fontSize = 13.sp, color = if (busy) ShowsColors.accent else RoxyColors.muted, modifier = Modifier.padding(start = if (busy) 6.dp else 0.dp))
                 }
                 // The libraries the last full scan could not read ("Anime: open /data/Anime:
                 // no such file or directory"), until a clean scan; the others were scanned.
@@ -190,7 +191,7 @@ fun PhoneLibrarySettings(onBack: () -> Unit, onIdentify: (LibraryTitle) -> Unit,
                 if (unmatched.isEmpty()) {
                     item(key = "all-good") {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.Check, null, tint = RoxyColors.accent, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Filled.Check, null, tint = ShowsColors.accent, modifier = Modifier.size(18.dp))
                             Text("Every title matched. Fix one from its page: ⋮ › Identify or Edit details.", fontSize = 13.sp, color = RoxyColors.muted, modifier = Modifier.padding(start = 8.dp))
                         }
                     }
@@ -257,7 +258,7 @@ fun PhoneRefreshPicker(onBack: () -> Unit) {
                 Icon(Icons.Filled.Search, null, tint = RoxyColors.muted, modifier = Modifier.size(20.dp))
                 Box(modifier = Modifier.weight(1f).padding(start = 10.dp)) {
                     if (query.isEmpty()) Text("Search your library", color = RoxyColors.muted, fontSize = 14.sp)
-                    BasicTextField(query, { query = it }, singleLine = true, textStyle = TextStyle(color = RoxyColors.onBackground, fontSize = 14.sp), cursorBrush = SolidColor(RoxyColors.accent), modifier = Modifier.fillMaxWidth())
+                    BasicTextField(query, { query = it }, singleLine = true, textStyle = TextStyle(color = RoxyColors.onBackground, fontSize = 14.sp), cursorBrush = SolidColor(ShowsColors.accent), modifier = Modifier.fillMaxWidth())
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -265,7 +266,7 @@ fun PhoneRefreshPicker(onBack: () -> Unit) {
                 Chip("Series", selected = kind == "series", onClick = { kind = "series" })
                 Chip("Movies", selected = kind == "movie", onClick = { kind = "movie" })
                 Spacer(Modifier.weight(1f))
-                if (selected.isNotEmpty()) Text("Clear", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.accent, modifier = Modifier.clickable { selected = emptySet() }.padding(6.dp))
+                if (selected.isNotEmpty()) Text("Clear", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ShowsColors.accent, modifier = Modifier.clickable { selected = emptySet() }.padding(6.dp))
             }
             error?.let { Text(it, fontSize = 13.sp, color = RoxyColors.error) }
         }
@@ -285,7 +286,7 @@ fun PhoneRefreshPicker(onBack: () -> Unit) {
             PlayButton(
                 when { sending -> "Starting…"; n == 0 -> "Pick titles to refresh"; n == 1 -> "Refresh 1 title"; else -> "Refresh $n titles" },
                 icon = Icons.Filled.Refresh, pill = true,
-                container = if (n > 0) RoxyColors.accent else RoxyColors.surface, content = if (n > 0) OnBrand else RoxyColors.muted,
+                container = if (n > 0) ShowsColors.accent else RoxyColors.surface, content = if (n > 0) ShowsColors.onAccent else RoxyColors.muted,
                 modifier = Modifier.fillMaxWidth(),
                 onClick = { if (n > 0 && !sending) dialog = true },
             )
@@ -317,7 +318,7 @@ fun PhoneRefreshPicker(onBack: () -> Unit) {
 private fun PickRow(t: LibraryTitle, checked: Boolean, poster: String?, onClick: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(RoxyColors.surface)
-            .then(if (checked) Modifier.border(1.5.dp, RoxyColors.accent, RoundedCornerShape(12.dp)) else Modifier)
+            .then(if (checked) Modifier.border(1.5.dp, ShowsColors.accent, RoundedCornerShape(12.dp)) else Modifier)
             .clickable(onClick = onClick).padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -336,7 +337,7 @@ private fun PickRow(t: LibraryTitle, checked: Boolean, poster: String?, onClick:
         }
         Icon(
             if (checked) Icons.Filled.CheckCircle else Icons.Outlined.Circle, contentDescription = if (checked) "Selected" else "Not selected",
-            tint = if (checked) RoxyColors.accent else RoxyColors.muted, modifier = Modifier.size(24.dp),
+            tint = if (checked) ShowsColors.accent else RoxyColors.muted, modifier = Modifier.size(24.dp),
         )
     }
 }
@@ -361,7 +362,7 @@ private fun RefreshDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onPrimary, enabled = parts.any) { Text(primary, color = if (parts.any) RoxyColors.accent else RoxyColors.muted, fontWeight = FontWeight.SemiBold) }
+            TextButton(onClick = onPrimary, enabled = parts.any) { Text(primary, color = if (parts.any) ShowsColors.accent else RoxyColors.muted, fontWeight = FontWeight.SemiBold) }
         },
         dismissButton = {
             Row {
@@ -377,7 +378,7 @@ private fun PartRow(title: String, sub: String, checked: Boolean, onChange: (Boo
     Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { onChange(!checked) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(
             if (checked) Icons.Filled.CheckBox else Icons.Filled.CheckBoxOutlineBlank, contentDescription = null,
-            tint = if (checked) RoxyColors.accent else RoxyColors.muted, modifier = Modifier.size(24.dp),
+            tint = if (checked) ShowsColors.accent else RoxyColors.muted, modifier = Modifier.size(24.dp),
         )
         Column(modifier = Modifier.padding(start = 12.dp)) {
             Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.onBackground)
@@ -438,7 +439,7 @@ private fun TitleRow(
             when {
                 t.locked -> Icon(Icons.Filled.Lock, "Edited", tint = RoxyColors.muted, modifier = Modifier.size(18.dp))
                 !t.matched -> Icon(Icons.Outlined.ErrorOutline, "No match", tint = RoxyColors.error, modifier = Modifier.size(20.dp))
-                else -> Icon(Icons.Filled.Check, "Matched", tint = RoxyColors.accent, modifier = Modifier.size(20.dp))
+                else -> Icon(Icons.Filled.Check, "Matched", tint = ShowsColors.accent, modifier = Modifier.size(20.dp))
             }
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = RoxyColors.surfaceHigh) {
@@ -495,13 +496,13 @@ fun PhoneIdentify(itemId: String, title: String, type: String, onBack: () -> Uni
                 Icon(Icons.Filled.Search, null, tint = RoxyColors.muted, modifier = Modifier.size(20.dp))
                 BasicTextField(
                     query, { query = it }, singleLine = true,
-                    textStyle = TextStyle(color = RoxyColors.onBackground, fontSize = 15.sp), cursorBrush = SolidColor(RoxyColors.accent),
+                    textStyle = TextStyle(color = RoxyColors.onBackground, fontSize = 15.sp), cursorBrush = SolidColor(ShowsColors.accent),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { search() }),
                     modifier = Modifier.weight(1f).padding(start = 10.dp),
                 )
-                Text("Search", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.accent, modifier = Modifier.clickable { search() }.padding(6.dp))
+                Text("Search", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ShowsColors.accent, modifier = Modifier.clickable { search() }.padding(6.dp))
             }
-            if (done) Text("Looking it up from the new match. The title page shows it in a moment.", fontSize = 13.sp, color = RoxyColors.accent)
+            if (done) Text("Looking it up from the new match. The title page shows it in a moment.", fontSize = 13.sp, color = ShowsColors.accent)
             error?.let { Text(it, fontSize = 13.sp, color = RoxyColors.error) }
         }
         val list = results
@@ -611,11 +612,11 @@ fun PhoneEditMetadata(itemId: String, fallbackTitle: String, onBack: () -> Unit)
                     Text("Keep my edits", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.onBackground)
                     Text("Metadata refreshes leave this title alone. Identify undoes it.", fontSize = 12.sp, lineHeight = 16.sp, color = RoxyColors.muted)
                 }
-                Switch(checked = lock, onCheckedChange = { lock = it }, colors = SwitchDefaults.colors(checkedTrackColor = RoxyColors.accent, checkedThumbColor = Color.White))
+                Switch(checked = lock, onCheckedChange = { lock = it }, colors = SwitchDefaults.colors(checkedTrackColor = ShowsColors.accent, checkedThumbColor = ShowsColors.mark))
             }
             PlayButton(
                 if (saving) "Saving…" else "Save", icon = Icons.Filled.Check, pill = true,
-                container = RoxyColors.accent, content = OnBrand, modifier = Modifier.fillMaxWidth(),
+                container = ShowsColors.accent, content = ShowsColors.onAccent, modifier = Modifier.fillMaxWidth(),
                 onClick = {
                     // Only what was read can be saved (the form is not drawn before, this is the guard behind it).
                     if (saving || !loaded) return@PlayButton
@@ -652,9 +653,9 @@ private fun MultiLineField(value: String, onValueChange: (String) -> Unit, label
         Text(label, fontSize = 12.sp, color = RoxyColors.muted, modifier = Modifier.padding(bottom = 4.dp))
         BasicTextField(
             value = value, onValueChange = onValueChange, interactionSource = interaction,
-            textStyle = TextStyle(color = RoxyColors.onBackground, fontSize = 15.sp, lineHeight = 21.sp), cursorBrush = SolidColor(RoxyColors.accent),
+            textStyle = TextStyle(color = RoxyColors.onBackground, fontSize = 15.sp, lineHeight = 21.sp), cursorBrush = SolidColor(ShowsColors.accent),
             modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp).clip(RoundedCornerShape(10.dp)).background(RoxyColors.surfaceHigh)
-                .border(1.dp, if (focused) RoxyColors.accent else Color.Transparent, RoundedCornerShape(10.dp)).padding(12.dp),
+                .border(1.dp, if (focused) ShowsColors.accent else Color.Transparent, RoundedCornerShape(10.dp)).padding(12.dp),
         )
     }
 }

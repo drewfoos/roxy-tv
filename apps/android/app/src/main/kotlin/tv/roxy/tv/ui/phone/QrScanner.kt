@@ -75,6 +75,7 @@ import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import timber.log.Timber
 import tv.roxy.tv.ui.theme.RoxyColors
+import tv.roxy.tv.ui.theme.ShowsColors
 import java.util.concurrent.Executors
 
 /**
@@ -98,7 +99,7 @@ fun QrScanner(onResult: (String) -> Unit, onClose: () -> Unit, onError: (String)
             refused -> Column(modifier = Modifier.align(Alignment.Center).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("Camera access is off", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 Text("Allow the camera for Roxy in the phone's settings, or close this and type the code from the TV.", fontSize = 14.sp, lineHeight = 20.sp, color = Color.White.copy(alpha = 0.75f), textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp, bottom = 20.dp))
-                PlayButton("Ask again", pill = true, container = RoxyColors.accent, content = OnBrand, onClick = { refused = false; ask.launch(Manifest.permission.CAMERA) })
+                PlayButton("Ask again", pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, onClick = { refused = false; ask.launch(Manifest.permission.CAMERA) })
             }
         }
         // Close, over everything.
@@ -174,7 +175,7 @@ private fun CameraView(onResult: (String) -> Unit, onError: (String) -> Unit) {
                 Icon(Icons.Outlined.ZoomOut, contentDescription = "Zoom out", tint = Color.White, modifier = Modifier.size(22.dp).clickable { zoom = (zoom - 0.15f).coerceAtLeast(0f) })
                 Slider(
                     value = zoom, onValueChange = { zoom = it }, modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
-                    colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = RoxyColors.accent, inactiveTrackColor = Color.White.copy(alpha = 0.3f)),
+                    colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = ShowsColors.accent, inactiveTrackColor = Color.White.copy(alpha = 0.3f)),
                 )
                 Icon(Icons.Outlined.ZoomIn, contentDescription = "Zoom in", tint = Color.White, modifier = Modifier.size(22.dp).clickable { zoom = (zoom + 0.15f).coerceAtMost(1f) })
                 Spacer(Modifier.width(14.dp))
@@ -219,6 +220,7 @@ internal class CameraStart<P : Any>(private val bind: (P) -> Unit, private val u
 /** The dimmed screen with a clear rounded square in the middle and accent corner brackets. */
 @Composable
 private fun ScanFrame() {
+    val accent = ShowsColors.accent
     Canvas(modifier = Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
         val side = size.minDimension * 0.68f
         val topLeft = Offset((size.width - side) / 2f, (size.height - side) / 2f - size.height * 0.06f)
@@ -227,7 +229,7 @@ private fun ScanFrame() {
         drawRoundRect(Color.Transparent, topLeft, Size(side, side), CornerRadius(radius), blendMode = BlendMode.Clear)
         val len = side * 0.16f
         val w = 5.dp.toPx()
-        val c = RoxyColors.accent
+        val c = accent
         val l = topLeft.x; val t = topLeft.y; val r = l + side; val b = t + side
         // Each corner: an arc with two straight arms.
         fun corner(cx: Float, cy: Float, sx: Float, sy: Float, start: Float) {

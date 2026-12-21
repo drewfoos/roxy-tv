@@ -70,6 +70,7 @@ import tv.roxy.tv.ui.components.RoxyImage
 import tv.roxy.tv.ui.components.widthPx
 import tv.roxy.tv.ui.playRequest
 import tv.roxy.tv.ui.theme.RoxyColors
+import tv.roxy.tv.ui.theme.ShowsColors
 
 /**
  * Crunchyroll's episode page, in YouTube's place in the app. The one player
@@ -412,7 +413,7 @@ fun PhoneEpisode(
                 if (ep != null) {
                     Column(modifier = Modifier.padding(horizontal = PhonePad, vertical = 14.dp)) {
                         // Series name over an episode; "Movie" over a film.
-                        (ep.seriesTitle?.takeIf { it.isNotBlank() } ?: if (ep.isMovie) "Movie" else null)?.let { Text(it, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        (ep.seriesTitle?.takeIf { it.isNotBlank() } ?: if (ep.isMovie) "Movie" else null)?.let { Text(it, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ShowsColors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         val code = if (ep.isMovie) null else (ep.indexAired ?: ep.indexAbsolute)?.let { "E$it" }
                         Text(
                             listOfNotNull(code, ep.title.takeIf { it.isNotBlank() }).joinToString(" - "),
@@ -463,7 +464,7 @@ fun PhoneEpisode(
                     Box(modifier = Modifier.fillMaxWidth().padding(top = 14.dp), contentAlignment = Alignment.Center) {
                         // To the title's own page, with the player docked over it (see openTitleUnderPlayer).
                         val title = playerTitle(ep, series)
-                        Text(if (ep.isMovie) "Back to the movie" else "All Episodes", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = RoxyColors.accent, modifier = Modifier.testTag("to-title").clickable { if (title != null) onOpenTitle(title) else leave() }.padding(horizontal = 16.dp, vertical = 8.dp))
+                        Text(if (ep.isMovie) "Back to the movie" else "All Episodes", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = ShowsColors.accent, modifier = Modifier.testTag("to-title").clickable { if (title != null) onOpenTitle(title) else leave() }.padding(horizontal = 16.dp, vertical = 8.dp))
                     }
                     // What people wrote about the episode at Trakt, on a server whose owner turned
                     // that on. Under everything else: opened, it is as long as its comments.
@@ -511,7 +512,8 @@ internal fun ExpandableSynopsis(text: String, expanded: Boolean, onToggle: () ->
     BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(top = 6.dp).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onToggle)) {
         val widthPx = constraints.maxWidth
         val link = "Read more"
-        val shown: AnnotatedString = remember(text, expanded, widthPx) {
+        val accent = ShowsColors.accent
+        val shown: AnnotatedString = remember(text, expanded, widthPx, accent) {
             if (expanded) return@remember AnnotatedString(text)
             val full = measurer.measure(AnnotatedString(text), style = style, constraints = Constraints(maxWidth = widthPx))
             if (full.lineCount <= 3) return@remember AnnotatedString(text)
@@ -521,7 +523,7 @@ internal fun ExpandableSynopsis(text: String, expanded: Boolean, onToggle: () ->
             while (end > 0) {
                 val candidate = buildAnnotatedString {
                     append(text.substring(0, end).trimEnd()); append(suffix)
-                    withStyle(SpanStyle(color = RoxyColors.accent, fontWeight = FontWeight.SemiBold)) { append(link) }
+                    withStyle(SpanStyle(color = accent, fontWeight = FontWeight.SemiBold)) { append(link) }
                 }
                 val m = measurer.measure(candidate, style = style, constraints = Constraints(maxWidth = widthPx))
                 if (m.lineCount <= 3) return@remember candidate

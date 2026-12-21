@@ -47,6 +47,7 @@ import tv.roxy.tv.api.ServerUser
 import tv.roxy.tv.ui.components.RoxyTextField
 import tv.roxy.tv.ui.profiles.AvatarCircle
 import tv.roxy.tv.ui.theme.RoxyColors
+import tv.roxy.tv.ui.theme.ShowsColors
 
 private val roles = listOf(
     "admin" to ("Admin" to "Everything, including these settings"),
@@ -110,7 +111,7 @@ fun PhoneUsers(onBack: () -> Unit) {
                             Text(u.name + if (u.isYou) "  (you)" else "", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.onBackground)
                             Text(
                                 roleName(u.role) + if (u.isDisabled) "  ·  disabled" else "",
-                                fontSize = 12.sp, color = if (u.isDisabled) RoxyColors.error else if (u.role == "admin") RoxyColors.accent else RoxyColors.muted,
+                                fontSize = 12.sp, color = if (u.isDisabled) RoxyColors.error else if (u.role == "admin") ShowsColors.accent else RoxyColors.muted,
                             )
                         }
                         Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, tint = RoxyColors.muted)
@@ -124,8 +125,8 @@ fun PhoneUsers(onBack: () -> Unit) {
                         modifier = Modifier.fillMaxWidth().clickable { adding = !adding; open = null }.padding(horizontal = 14.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Filled.Add, null, tint = RoxyColors.accent, modifier = Modifier.size(22.dp))
-                        Text("Add user", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.accent, modifier = Modifier.padding(start = 12.dp).weight(1f))
+                        Icon(Icons.Filled.Add, null, tint = ShowsColors.accent, modifier = Modifier.size(22.dp))
+                        Text("Add user", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = ShowsColors.accent, modifier = Modifier.padding(start = 12.dp).weight(1f))
                         if (adding) Icon(Icons.Filled.ExpandLess, null, tint = RoxyColors.muted)
                     }
                     if (adding) AddUserForm(onDone = done)
@@ -153,7 +154,7 @@ private fun AddUserForm(onDone: () -> Unit) {
         val ready = name.isNotBlank() && password.length >= 8 && !saving
         PlayButton(
             if (saving) "Adding…" else "Add user", icon = Icons.Filled.Check, pill = true,
-            container = if (ready) RoxyColors.accent else RoxyColors.surfaceHigh, content = if (ready) OnBrand else RoxyColors.muted,
+            container = if (ready) ShowsColors.accent else RoxyColors.surfaceHigh, content = if (ready) ShowsColors.onAccent else RoxyColors.muted,
             modifier = Modifier.fillMaxWidth(),
             onClick = {
                 when {
@@ -203,7 +204,7 @@ private fun EditUserForm(u: ServerUser, onDone: () -> Unit) {
         val changed = role != u.role || newPassword.isNotEmpty()
         PlayButton(
             if (saving) "Saving…" else "Save", icon = Icons.Filled.Check, pill = true,
-            container = if (changed) RoxyColors.accent else RoxyColors.surfaceHigh, content = if (changed) OnBrand else RoxyColors.muted,
+            container = if (changed) ShowsColors.accent else RoxyColors.surfaceHigh, content = if (changed) ShowsColors.onAccent else RoxyColors.muted,
             modifier = Modifier.fillMaxWidth(),
             onClick = {
                 when {
@@ -217,7 +218,7 @@ private fun EditUserForm(u: ServerUser, onDone: () -> Unit) {
         Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
             Text(
                 if (u.isDisabled) "Enable account" else "Disable account", fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                color = if (u.isDisabled) RoxyColors.accent else RoxyColors.error,
+                color = if (u.isDisabled) ShowsColors.accent else RoxyColors.error,
                 modifier = Modifier.clickable { run { app.api.updateUser(u.id, disabled = !u.isDisabled) } }.padding(vertical = 6.dp),
             )
             Text(
@@ -238,7 +239,7 @@ private fun RolePicker(role: String, onRole: (String) -> Unit) {
         Text("Level", fontSize = 12.sp, color = RoxyColors.muted, modifier = Modifier.padding(bottom = 2.dp))
         roles.forEach { (key, t) ->
             Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { onRole(key) }.padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(if (role == key) Icons.Filled.RadioButtonChecked else Icons.Filled.RadioButtonUnchecked, null, tint = if (role == key) RoxyColors.accent else RoxyColors.muted, modifier = Modifier.size(22.dp))
+                Icon(if (role == key) Icons.Filled.RadioButtonChecked else Icons.Filled.RadioButtonUnchecked, null, tint = if (role == key) ShowsColors.accent else RoxyColors.muted, modifier = Modifier.size(22.dp))
                 Column(modifier = Modifier.padding(start = 12.dp)) {
                     Text(t.first, fontSize = 15.sp, color = RoxyColors.onBackground)
                     Text(t.second, fontSize = 12.sp, lineHeight = 16.sp, color = RoxyColors.muted)

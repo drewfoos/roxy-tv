@@ -58,6 +58,7 @@ import tv.roxy.tv.api.FolderEntry
 import tv.roxy.tv.api.MediaFolder
 import tv.roxy.tv.ui.components.RoxyTextField
 import tv.roxy.tv.ui.theme.RoxyColors
+import tv.roxy.tv.ui.theme.ShowsColors
 
 private fun kindLabel(kind: String, anime: Boolean) =
     (if (kind == "movies") "Movies only" else "Shows & movies") + if (anime) "  ·  anime" else ""
@@ -112,8 +113,8 @@ fun MediaFoldersCard(reloadKey: Any?, onAdd: () -> Unit, onChanged: () -> Unit) 
             }
             Box(modifier = Modifier.fillMaxWidth().padding(start = 52.dp).height(1.dp).background(Color.White.copy(alpha = 0.06f)))
             Row(modifier = Modifier.fillMaxWidth().clickable(onClick = onAdd).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Add, null, tint = RoxyColors.accent, modifier = Modifier.size(22.dp))
-                Text("Add folder", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.accent, modifier = Modifier.padding(start = 14.dp))
+                Icon(Icons.Filled.Add, null, tint = ShowsColors.accent, modifier = Modifier.size(22.dp))
+                Text("Add folder", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = ShowsColors.accent, modifier = Modifier.padding(start = 14.dp))
             }
         }
         error?.let { Text(it, fontSize = 12.sp, color = RoxyColors.error) }
@@ -142,7 +143,7 @@ private fun KindChooser(kind: String, anime: Boolean, onKind: (String) -> Unit, 
             "movies" to ("Movies only" to "Every video is a movie"),
         ).forEach { (k, t) ->
             Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { onKind(k) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(if (kind == k) Icons.Filled.RadioButtonChecked else Icons.Filled.RadioButtonUnchecked, null, tint = if (kind == k) RoxyColors.accent else RoxyColors.muted, modifier = Modifier.size(22.dp))
+                Icon(if (kind == k) Icons.Filled.RadioButtonChecked else Icons.Filled.RadioButtonUnchecked, null, tint = if (kind == k) ShowsColors.accent else RoxyColors.muted, modifier = Modifier.size(22.dp))
                 Column(modifier = Modifier.padding(start = 12.dp)) {
                     Text(t.first, fontSize = 15.sp, color = RoxyColors.onBackground)
                     Text(t.second, fontSize = 12.sp, lineHeight = 16.sp, color = RoxyColors.muted)
@@ -154,7 +155,7 @@ private fun KindChooser(kind: String, anime: Boolean, onKind: (String) -> Unit, 
                 Text("Anime", fontSize = 15.sp, color = RoxyColors.onBackground)
                 Text("Look titles up on AniList first (Dub | Sub, anime episode numbering)", fontSize = 12.sp, lineHeight = 16.sp, color = RoxyColors.muted)
             }
-            Switch(checked = anime, onCheckedChange = onAnime, colors = SwitchDefaults.colors(checkedTrackColor = RoxyColors.accent, checkedThumbColor = Color.White))
+            Switch(checked = anime, onCheckedChange = onAnime, colors = SwitchDefaults.colors(checkedTrackColor = ShowsColors.accent, checkedThumbColor = ShowsColors.mark))
         }
     }
 }
@@ -190,7 +191,7 @@ private fun FolderEditDialog(folder: MediaFolder, onDismiss: () -> Unit, onSave:
                 Text("Remove folder", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.error, modifier = Modifier.clickable { confirmRemove = true }.padding(vertical = 6.dp))
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(name.trim(), kind, anime) }) { Text("Save", color = RoxyColors.accent, fontWeight = FontWeight.SemiBold) } },
+        confirmButton = { TextButton(onClick = { onSave(name.trim(), kind, anime) }) { Text("Save", color = ShowsColors.accent, fontWeight = FontWeight.SemiBold) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = RoxyColors.muted) } },
     )
 }
@@ -260,7 +261,7 @@ fun PhoneAddFolder(onBack: () -> Unit) {
         if (path.isNotEmpty()) {
             Box(modifier = Modifier.fillMaxWidth().background(RoxyColors.background).navigationBarsPadding().padding(horizontal = PhonePad, vertical = 10.dp)) {
                 PlayButton(
-                    "Use this folder", icon = Icons.Filled.Check, pill = true, container = RoxyColors.accent, content = OnBrand, modifier = Modifier.fillMaxWidth(),
+                    "Use this folder", icon = Icons.Filled.Check, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, modifier = Modifier.fillMaxWidth(),
                     onClick = { name = path.substringAfterLast('/').ifEmpty { path }; kind = if (name.contains("movie", true) || name.contains("film", true)) "movies" else "series"; anime = name.contains("anime", true); choosing = true },
                 )
             }
@@ -290,7 +291,7 @@ fun PhoneAddFolder(onBack: () -> Unit) {
                             .onFailure { t -> if (t is kotlinx.coroutines.CancellationException) throw t; error = t.message?.substringAfter(": ")?.trim('{', '}', '"')?.removePrefix("error\":\"") }
                         saving = false
                     }
-                }) { Text(if (saving) "Adding…" else "Add and scan", color = RoxyColors.accent, fontWeight = FontWeight.SemiBold) }
+                }) { Text(if (saving) "Adding…" else "Add and scan", color = ShowsColors.accent, fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = { TextButton(onClick = { choosing = false }) { Text("Cancel", color = RoxyColors.muted) } },
         )

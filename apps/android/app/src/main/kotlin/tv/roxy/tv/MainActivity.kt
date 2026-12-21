@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import tv.roxy.tv.data.downloads.DownloadService
 import tv.roxy.tv.ui.CompatGate
 import tv.roxy.tv.ui.Splash
 import tv.roxy.tv.ui.components.ServerBanner
@@ -379,11 +380,15 @@ class MainActivity : ComponentActivity() {
     /** A title's page the player asked for ("Go to Details", roxytv://open/<id>). */
     var pendingOpen by mutableStateOf<WatchNext.OpenDetails?>(null)
 
+    /** The downloads' notification was pressed (roxytv://downloads): the phone opens its Downloads page. */
+    var pendingDownloads by mutableStateOf(false)
+
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         WatchNext.itemIdFrom(intent.data)?.let { pendingPlayId = it }
         WatchNext.detailsFrom(intent.data)?.let { pendingOpen = it }
         linkCodeFrom(intent.data)?.let { pendingLinkCode = it }
+        if (DownloadService.opensDownloads(intent.data)) pendingDownloads = true
     }
 
     /**
@@ -430,6 +435,7 @@ class MainActivity : ComponentActivity() {
             WatchNext.itemIdFrom(intent?.data)?.let { pendingPlayId = it }
             WatchNext.detailsFrom(intent?.data)?.let { pendingOpen = it }
             linkCodeFrom(intent?.data)?.let { pendingLinkCode = it }
+            if (DownloadService.opensDownloads(intent?.data)) pendingDownloads = true
         }
         // The TV UI is a landscape, D-pad layout; the phone browses in portrait like Netflix
         // (the player is landscape on both, set in the manifest).

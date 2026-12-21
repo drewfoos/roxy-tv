@@ -50,6 +50,7 @@ import tv.roxy.tv.RoxyApp
 import tv.roxy.tv.api.ArtCandidate
 import tv.roxy.tv.api.Item
 import tv.roxy.tv.ui.theme.RoxyColors
+import tv.roxy.tv.ui.theme.ShowsColors
 
 /**
  * Admin's art picker (Jellyfin's "Images" tab, on a phone): every backdrop, poster, logo
@@ -93,7 +94,7 @@ fun ArtPickerDialog(item: Item, type: String, onDismiss: () -> Unit, onChanged: 
             }
             when {
                 all == null && error != null -> Text(error ?: "", color = RoxyColors.error, modifier = Modifier.padding(PhonePad))
-                all == null -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = RoxyColors.accent, strokeWidth = 3.dp, strokeCap = StrokeCap.Round, modifier = Modifier.size(36.dp)) }
+                all == null -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = ShowsColors.accent, strokeWidth = 3.dp, strokeCap = StrokeCap.Round, modifier = Modifier.size(36.dp)) }
                 all.isEmpty() && type == "hero" -> Text("No posters without words for this title. The phone's banners show its backdrop instead.", color = RoxyColors.muted, modifier = Modifier.padding(PhonePad))
                 all.isEmpty() -> Text("No alternatives for this title. A fanart.tv key (Account → Server) adds more for most shows.", color = RoxyColors.muted, modifier = Modifier.padding(PhonePad))
                 else -> {
@@ -107,7 +108,7 @@ fun ArtPickerDialog(item: Item, type: String, onDismiss: () -> Unit, onChanged: 
                                 Box(
                                     modifier = Modifier.fillMaxWidth().aspectRatio(aspect).clip(RoundedCornerShape(6.dp))
                                         .background(if (type == "logo") Color(0xFF2A2A32) else RoxyColors.surfaceHigh)
-                                        .border(2.dp, if (c.selected) RoxyColors.accent else Color.Transparent, RoundedCornerShape(6.dp))
+                                        .border(2.dp, if (c.selected) ShowsColors.accent else Color.Transparent, RoundedCornerShape(6.dp))
                                         .clickable(enabled = busy == null && !c.selected) {
                                             busy = c.url
                                             scope.launch {
@@ -119,7 +120,7 @@ fun ArtPickerDialog(item: Item, type: String, onDismiss: () -> Unit, onChanged: 
                                         },
                                 ) {
                                     AsyncImage(model = c.preview, contentDescription = null, contentScale = if (type == "logo") ContentScale.Fit else ContentScale.Crop, modifier = Modifier.fillMaxSize().padding(if (type == "logo") 10.dp else 0.dp))
-                                    if (c.selected) Icon(Icons.Filled.Check, contentDescription = "In use", tint = Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp).background(RoxyColors.accent, RoundedCornerShape(11.dp)).padding(3.dp))
+                                    if (c.selected) Icon(Icons.Filled.Check, contentDescription = "In use", tint = ShowsColors.mark, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp).background(ShowsColors.accent, RoundedCornerShape(11.dp)).padding(3.dp))
                                     if (busy == c.url) Box(modifier = Modifier.fillMaxSize().background(Color(0x80000000)), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(24.dp)) }
                                 }
                                 Text(

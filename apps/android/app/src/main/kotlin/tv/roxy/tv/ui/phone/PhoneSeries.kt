@@ -107,6 +107,7 @@ import tv.roxy.tv.ui.detail.SeriesViewModel
 import tv.roxy.tv.ui.detail.rowNumber
 import tv.roxy.tv.ui.playItem
 import tv.roxy.tv.ui.theme.RoxyColors
+import tv.roxy.tv.ui.theme.ShowsColors
 
 /**
  * Netflix's phone title page: 16:9 backdrop, title and meta, full-width Play, My List,
@@ -314,7 +315,7 @@ fun PhoneSeries(
                             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = PhonePad, vertical = 8.dp).background(RoxyColors.surfaceHigh, RoundedCornerShape(6.dp)).padding(12.dp)) {
                                 Text("Couldn't load the episodes.", fontSize = 14.sp, color = RoxyColors.onBackground)
                                 Text(state.episodesError.orEmpty(), fontSize = 12.sp, color = RoxyColors.muted, modifier = Modifier.padding(top = 2.dp))
-                                Text("Try again", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = RoxyColors.accent, modifier = Modifier.padding(top = 6.dp).clickable { vm.retryEpisodes() }.padding(vertical = 4.dp))
+                                Text("Try again", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ShowsColors.accent, modifier = Modifier.padding(top = 6.dp).clickable { vm.retryEpisodes() }.padding(vertical = 4.dp))
                             }
                         }
                     } else if (state.episodesLoading && state.episodes.isEmpty()) {
@@ -332,7 +333,7 @@ fun PhoneSeries(
                     if (state.episodesIncomplete && !state.episodesLoading) item(key = "eps-incomplete") {
                         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = PhonePad, vertical = 8.dp).background(RoxyColors.surfaceHigh, RoundedCornerShape(6.dp)).padding(12.dp)) {
                             Text("Some episodes could not be loaded (${state.episodes.size} of ${state.episodesExpected}).", fontSize = 14.sp, color = RoxyColors.onBackground)
-                            Text("Try again", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = RoxyColors.accent, modifier = Modifier.padding(top = 6.dp).clickable { vm.retryEpisodes() }.padding(vertical = 4.dp))
+                            Text("Try again", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ShowsColors.accent, modifier = Modifier.padding(top = 6.dp).clickable { vm.retryEpisodes() }.padding(vertical = 4.dp))
                         }
                     }
                     items(state.episodes, key = { it.id }) { ep ->
@@ -361,7 +362,7 @@ fun SectionTabs(tabs: List<String>, selected: Int, modifier: Modifier = Modifier
                 val on = i == selected
                 Column(modifier = Modifier.width(IntrinsicSize.Max).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onSelect(i) }.padding(end = 28.dp)) {
                     Text(tab, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = if (on) RoxyColors.onBackground else RoxyColors.muted, modifier = Modifier.padding(vertical = 10.dp))
-                    Box(modifier = Modifier.fillMaxWidth().height(2.dp).background(if (on) RoxyColors.accent else Color.Transparent))
+                    Box(modifier = Modifier.fillMaxWidth().height(2.dp).background(if (on) ShowsColors.accent else Color.Transparent))
                 }
             }
         }
@@ -713,7 +714,7 @@ fun TitleInfo(item: Item, api: RoxyApi, badge: String?, seasons: Int = 0, extra:
         // Crunchyroll's "More details": a centred link in the brand colour, not a button.
         if (onMoreDetails != null) {
             Text(
-                "More details", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.accent,
+                "More details", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ShowsColors.accent,
                 modifier = Modifier.padding(top = 10.dp).clickable(onClick = onMoreDetails).padding(vertical = 4.dp, horizontal = 8.dp),
             )
         }
@@ -989,11 +990,11 @@ private fun RequestSeasonRow(tmdbId: Int, season: Int, label: String) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val on = requested == true
-        Icon(if (on) Icons.Outlined.Schedule else Icons.Outlined.AddCircleOutline, contentDescription = null, tint = if (on) RoxyColors.muted else RoxyColors.accent, modifier = Modifier.size(22.dp))
+        Icon(if (on) Icons.Outlined.Schedule else Icons.Outlined.AddCircleOutline, contentDescription = null, tint = if (on) RoxyColors.muted else ShowsColors.accent, modifier = Modifier.size(22.dp))
         Column(modifier = Modifier.padding(start = 10.dp)) {
             Text(
                 when { requested == null -> "Checking…"; on -> "$label requested"; busy -> "Requesting…"; status == "failed" || status == "declined" -> "Request $label again"; else -> "Request $label" },
-                fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (on) RoxyColors.muted else RoxyColors.accent,
+                fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (on) RoxyColors.muted else ShowsColors.accent,
             )
             Text(error ?: when { on && status == "approval" -> "Waiting for an admin to approve"; on && status == "pending" -> "Waiting for Sonarr"; on && notOut != null -> "$notOut · Sonarr grabs it when it airs"; on -> "Sonarr is fetching it"; !enabled -> "Not in your library · requests need Sonarr"; notOut != null -> "$notOut · request it to get it when it airs"; else -> "Not in your library yet" }, fontSize = 12.sp, color = if (error != null) RoxyColors.error else RoxyColors.muted)
         }

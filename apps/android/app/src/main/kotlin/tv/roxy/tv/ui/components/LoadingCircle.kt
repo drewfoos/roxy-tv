@@ -28,7 +28,7 @@ import tv.roxy.tv.ui.theme.RoxyColors
  * what comes IS known, a skeleton takes its place instead.
  */
 @Composable
-fun LoadingCircle(size: Dp, modifier: Modifier = Modifier, color: Color = RoxyColors.accent, stroke: Dp = size / 8, tag: String = "loading-circle") {
+fun LoadingCircle(size: Dp, modifier: Modifier = Modifier, color: Color = tv.roxy.tv.ui.theme.ShowsColors.accent, stroke: Dp = size / 8, tag: String = "loading-circle") {
     val turn by rememberInfiniteTransition(label = "loading-circle").animateFloat(
         initialValue = 0f, targetValue = 360f,
         animationSpec = infiniteRepeatable(tween(durationMillis = 900, easing = LinearEasing), RepeatMode.Restart), label = "turn",

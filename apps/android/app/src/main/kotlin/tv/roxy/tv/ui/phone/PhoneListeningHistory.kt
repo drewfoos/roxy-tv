@@ -60,6 +60,7 @@ import tv.roxy.tv.ui.components.LoadingCircle
 import tv.roxy.tv.music.NotAHistory
 import tv.roxy.tv.music.takeoutEntriesOf
 import tv.roxy.tv.ui.theme.RoxyColors
+import tv.roxy.tv.ui.theme.ShowsColors
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.text.NumberFormat
@@ -284,7 +285,7 @@ fun ListeningHistoryBody(
             fontSize = 13.sp, lineHeight = 18.sp, color = RoxyColors.muted, modifier = Modifier.padding(horizontal = PhonePad),
         )
         error?.let { Note(it, RoxyColors.error, Modifier.testTag("import-error")) }
-        said?.let { Note(it, RoxyColors.accent, Modifier.testTag("import-said")) }
+        said?.let { Note(it, ShowsColors.accent, Modifier.testTag("import-said")) }
 
         SectionTitle("From Google Takeout", modifier = Modifier.padding(top = 12.dp))
         for ((i, step) in STEPS.withIndex()) {
@@ -296,8 +297,8 @@ fun ListeningHistoryBody(
         Box(modifier = Modifier.padding(horizontal = PhonePad, vertical = 12.dp)) {
             Text(
                 "Choose the Takeout file",
-                fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
-                modifier = Modifier.clip(RoundedCornerShape(100.dp)).background(if (busy) RoxyColors.muted else RoxyColors.accent)
+                fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (busy) Color.White else ShowsColors.onAccent,
+                modifier = Modifier.clip(RoundedCornerShape(100.dp)).background(if (busy) RoxyColors.muted else ShowsColors.accent)
                     .clickable(enabled = !busy, onClick = onPick).padding(horizontal = 20.dp, vertical = 11.dp).testTag("import-pick"),
             )
         }
@@ -311,13 +312,13 @@ fun ListeningHistoryBody(
 
         if (summary == null) return@Column
         if (summary.pending && !busy) {
-            Column(modifier = Modifier.padding(horizontal = PhonePad, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(RoxyColors.accent.copy(alpha = 0.16f)).padding(12.dp).testTag("import-pending")) {
+            Column(modifier = Modifier.padding(horizontal = PhonePad, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(ShowsColors.accent.copy(alpha = 0.16f)).padding(12.dp).testTag("import-pending")) {
                 Text(
                     "The last import stopped before it was counted. Pick the file again to send the rest (nothing is counted twice), or count what was sent.",
                     fontSize = 14.sp, lineHeight = 19.sp, color = RoxyColors.onBackground,
                 )
                 Text(
-                    "Count what was sent", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.accent,
+                    "Count what was sent", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ShowsColors.accent,
                     modifier = Modifier.padding(top = 8.dp).clickable(onClick = onFinish).padding(vertical = 4.dp).testTag("import-finish"),
                 )
             }
@@ -332,7 +333,7 @@ fun ListeningHistoryBody(
             }
             Switch(
                 checked = summary.video, onCheckedChange = { onVideo(it) }, enabled = !busy, modifier = Modifier.testTag("import-video"),
-                colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = RoxyColors.accent, uncheckedThumbColor = RoxyColors.muted, uncheckedTrackColor = ChipGrey),
+                colors = SwitchDefaults.colors(checkedThumbColor = ShowsColors.mark, checkedTrackColor = ShowsColors.accent, uncheckedThumbColor = RoxyColors.muted, uncheckedTrackColor = ChipGrey),
             )
         }
         if (summary.entries == 0) return@Column
@@ -355,7 +356,7 @@ fun ListeningHistoryBody(
                 }
                 if (m.artist.isNotEmpty() && naming != m.artist) {
                     Text(
-                        "${m.artist} is in my library", fontSize = 13.sp, color = RoxyColors.accent,
+                        "${m.artist} is in my library", fontSize = 13.sp, color = ShowsColors.accent,
                         modifier = Modifier.padding(horizontal = PhonePad).clickable(enabled = !busy) { naming = m.artist; onNaming() }.padding(vertical = 4.dp).testTag("import-same"),
                     )
                 }
@@ -374,7 +375,7 @@ fun ListeningHistoryBody(
                         if (a.gone) Text("No artist of that name now: say it again above", fontSize = 13.sp, color = RoxyColors.error)
                     }
                     Text(
-                        "Undo", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.accent,
+                        "Undo", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ShowsColors.accent,
                         modifier = Modifier.clickable(enabled = !busy) { onForgetName(a.name) }.padding(8.dp).testTag("import-undo-name"),
                     )
                 }
@@ -460,7 +461,7 @@ private fun NamePicker(name: String, artists: List<MusicArtist>?, onPick: (Strin
             if (query.isEmpty()) Text("Type a name", fontSize = 14.sp, color = RoxyColors.muted)
             BasicTextField(
                 query, { query = it }, singleLine = true, textStyle = TextStyle(color = RoxyColors.onBackground, fontSize = 14.sp),
-                cursorBrush = SolidColor(RoxyColors.accent), modifier = Modifier.fillMaxWidth().testTag("import-picker-field"),
+                cursorBrush = SolidColor(ShowsColors.accent), modifier = Modifier.fillMaxWidth().testTag("import-picker-field"),
             )
         }
         if (artists == null) {

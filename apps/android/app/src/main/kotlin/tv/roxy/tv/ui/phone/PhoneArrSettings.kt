@@ -54,6 +54,7 @@ import tv.roxy.tv.api.ArrSettings
 import tv.roxy.tv.data.downloads.formatBytes
 import tv.roxy.tv.ui.components.RoxyTextField
 import tv.roxy.tv.ui.theme.RoxyColors
+import tv.roxy.tv.ui.theme.ShowsColors
 
 /**
  * Admin page: the Sonarr and Radarr servers Discover requests go to, laid out like
@@ -139,7 +140,7 @@ private fun ArrForm(kind: String, cfg: ArrConfig, onChange: (ArrConfig) -> Unit,
         val uri = LocalUriHandler.current
         Text("$name's own key: in $name, Settings → General → Security → API Key. A saved key stays unless you type a new one.", fontSize = 12.sp, lineHeight = 16.sp, color = RoxyColors.muted)
         if (keyPage != null) {
-            Text("Open $name's General settings", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = RoxyColors.accent, modifier = Modifier.clickable { runCatching { uri.openUri(keyPage) } })
+            Text("Open $name's General settings", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = ShowsColors.accent, modifier = Modifier.clickable { runCatching { uri.openUri(keyPage) } })
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             GreyButton(if (testing) "Testing…" else "Test connection", onClick = {
@@ -152,7 +153,7 @@ private fun ArrForm(kind: String, cfg: ArrConfig, onChange: (ArrConfig) -> Unit,
                     testing = false
                 }
             })
-            probe?.let { Text("${it.appName.ifEmpty { name }} ${it.version}", fontSize = 13.sp, color = if (it.supported) RoxyColors.accent else RoxyColors.error) }
+            probe?.let { Text("${it.appName.ifEmpty { name }} ${it.version}", fontSize = 13.sp, color = if (it.supported) ShowsColors.accent else RoxyColors.error) }
         }
         probe?.note?.let { Text(it, fontSize = 12.sp, lineHeight = 16.sp, color = RoxyColors.error) }
         testError?.let { Text(it, fontSize = 13.sp, color = RoxyColors.error) }
@@ -193,7 +194,7 @@ private fun ArrForm(kind: String, cfg: ArrConfig, onChange: (ArrConfig) -> Unit,
         RoxyTextField(cfg.externalUrl, { onChange(cfg.copy(externalUrl = it)) }, label = "External URL (optional, for links)", keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done)
 
         Spacer(Modifier.height(4.dp))
-        PlayButton(if (saved) "Saved" else "Save", icon = Icons.Filled.Check, pill = true, container = RoxyColors.accent, content = OnBrand, modifier = Modifier.fillMaxWidth(), onClick = onSave)
+        PlayButton(if (saved) "Saved" else "Save", icon = Icons.Filled.Check, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, modifier = Modifier.fillMaxWidth(), onClick = onSave)
         error?.let { Text(it, fontSize = 13.sp, color = RoxyColors.error) }
         Text("Saving sends any requests made earlier. Leave the URL empty to disconnect; requesting is then turned off.", fontSize = 12.sp, lineHeight = 16.sp, color = RoxyColors.muted)
         Spacer(Modifier.height(24.dp))
@@ -238,7 +239,7 @@ private fun TagPicker(label: String, tags: List<ArrNamed>, selected: List<Int>, 
 private fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(modifier = Modifier.fillMaxWidth().clickable { onChange(!checked) }, verticalAlignment = Alignment.CenterVertically) {
         Text(label, fontSize = 15.sp, color = RoxyColors.onBackground, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = RoxyColors.accent, uncheckedThumbColor = RoxyColors.muted, uncheckedTrackColor = ChipGrey))
+        Switch(checked = checked, onCheckedChange = onChange, colors = SwitchDefaults.colors(checkedThumbColor = ShowsColors.mark, checkedTrackColor = ShowsColors.accent, uncheckedThumbColor = RoxyColors.muted, uncheckedTrackColor = ChipGrey))
         Spacer(Modifier.width(4.dp))
     }
 }
@@ -252,7 +253,7 @@ private fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
 private fun RootFolderCheck(rf: tv.roxy.tv.api.ArrNamed?, app: String) {
     if (rf == null) return
     val (text, color) = when (rf.roxyMatch) {
-        "yes" -> "Roxy reads this folder (library \"${rf.roxy}\"), so downloads show up by themselves." to RoxyColors.accent
+        "yes" -> "Roxy reads this folder (library \"${rf.roxy}\"), so downloads show up by themselves." to ShowsColors.accent
         "maybe" -> "Probably the library \"${rf.roxy}\" (same folder name). If $app runs in its own container, make sure both see the same disk; downloads that don't show up mean they don't." to RoxyColors.muted
         else -> "Roxy doesn't read ${rf.path}: downloads saved there won't show up. Add it in Library > Media folders, or pick a folder Roxy reads. (In Docker, $app and Roxy may see the same folder under different paths.)" to RoxyColors.error
     }

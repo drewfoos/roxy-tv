@@ -89,6 +89,7 @@ import tv.roxy.tv.ui.components.ProgressBar
 import tv.roxy.tv.ui.components.RoxyImage
 import tv.roxy.tv.ui.components.widthPx
 import tv.roxy.tv.ui.theme.RoxyColors
+import tv.roxy.tv.ui.theme.ShowsColors
 
 /*
  * Phone building blocks, Netflix-style: Material 3 supplies the theme, ripples, bottom
@@ -111,7 +112,7 @@ fun PhoneTheme(content: @Composable () -> Unit) {
         colorScheme = darkColorScheme(
             primary = Color.White,
             onPrimary = Color.Black,
-            secondary = RoxyColors.accent,
+            secondary = ShowsColors.accent,
             background = RoxyColors.background,
             onBackground = RoxyColors.onBackground,
             surface = RoxyColors.surface,
@@ -405,7 +406,7 @@ val OnBrand = Color(0xFF07182B)
 @Composable
 fun PlayAndSaveRow(label: String?, item: Item, api: RoxyApi, modifier: Modifier = Modifier, onPlay: () -> Unit, onSaved: () -> Unit = {}) {
     Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        PlayButton(label, modifier = Modifier.weight(1f), height = 44.dp, pill = true, container = RoxyColors.accent, content = OnBrand, onClick = onPlay)
+        PlayButton(label, modifier = Modifier.weight(1f), height = 44.dp, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, onClick = onPlay)
         SaveButton(item, api, onSaved = onSaved)
     }
 }
@@ -716,7 +717,7 @@ fun SaveButton(item: Item, api: RoxyApi, onSaved: () -> Unit = {}) {
     val app = RoxyApp.get(LocalContext.current)
     var on by remember(item.id, item.userData?.isFavorite) { mutableStateOf(item.userData?.isFavorite == true) }
     Box(
-        modifier = Modifier.size(44.dp).clip(CircleShape).border(2.dp, RoxyColors.accent, CircleShape).clickable {
+        modifier = Modifier.size(44.dp).clip(CircleShape).border(2.dp, ShowsColors.accent, CircleShape).clickable {
             val want = !on
             on = want
             scope.launch {
@@ -727,7 +728,7 @@ fun SaveButton(item: Item, api: RoxyApi, onSaved: () -> Unit = {}) {
         },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(if (on) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder, contentDescription = if (on) "Saved" else "Save", tint = RoxyColors.accent, modifier = Modifier.size(24.dp))
+        Icon(if (on) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder, contentDescription = if (on) "Saved" else "Save", tint = ShowsColors.accent, modifier = Modifier.size(24.dp))
     }
 }
 
@@ -764,8 +765,8 @@ fun Chip(text: String, selected: Boolean, trailing: ImageVector? = null, onClick
     val words = if (selected) Color.White.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.71f)
     val shape = RoundedCornerShape(8.dp)
     Row(
-        modifier = Modifier.height(34.dp).clip(shape).background(RoxyColors.accent.copy(alpha = 0.18f * on))
-            .border(1.dp, RoxyColors.accent.copy(alpha = 0.22f + 0.38f * on), shape)
+        modifier = Modifier.height(34.dp).clip(shape).background(ShowsColors.accent.copy(alpha = 0.18f * on))
+            .border(1.dp, ShowsColors.accent.copy(alpha = 0.22f + 0.38f * on), shape)
             .clickable(onClick = onClick).semantics { this.selected = selected }.padding(start = 16.dp, end = if (trailing != null) 8.dp else 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

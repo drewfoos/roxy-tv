@@ -43,6 +43,7 @@ import tv.roxy.tv.RoxyApp
 import tv.roxy.tv.api.EncoderOption
 import tv.roxy.tv.api.TranscodingSettings
 import tv.roxy.tv.ui.theme.RoxyColors
+import tv.roxy.tv.ui.theme.ShowsColors
 
 /**
  * Admin: which encoder the server transcodes with (the player's lower qualities). Auto
@@ -91,8 +92,8 @@ fun PhoneTranscodingSettings(onBack: () -> Unit) {
                 PlayButton(
                     when { saving -> "Saving…"; saved && !dirty -> "Saved"; else -> "Save" },
                     icon = Icons.Filled.Check, pill = true,
-                    container = if (dirty) RoxyColors.accent else RoxyColors.surface,
-                    content = if (dirty) OnBrand else RoxyColors.muted,
+                    container = if (dirty) ShowsColors.accent else RoxyColors.surface,
+                    content = if (dirty) ShowsColors.onAccent else RoxyColors.muted,
                     modifier = Modifier.fillMaxWidth(),
                     onClick = {
                         val choice = selected
@@ -125,7 +126,7 @@ private fun EncoderRow(o: EncoderOption, checked: Boolean, onClick: () -> Unit) 
         Icon(
             if (checked) Icons.Filled.RadioButtonChecked else Icons.Filled.RadioButtonUnchecked,
             contentDescription = null,
-            tint = if (checked) RoxyColors.accent else RoxyColors.muted,
+            tint = if (checked) ShowsColors.accent else RoxyColors.muted,
             modifier = Modifier.size(22.dp),
         )
         Column(modifier = Modifier.padding(start = 14.dp)) {

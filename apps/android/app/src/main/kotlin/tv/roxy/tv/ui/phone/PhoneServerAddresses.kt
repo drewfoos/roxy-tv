@@ -43,6 +43,7 @@ import tv.roxy.tv.api.AddressCheck
 import tv.roxy.tv.api.AddressSettings
 import tv.roxy.tv.ui.components.RoxyTextField
 import tv.roxy.tv.ui.theme.RoxyColors
+import tv.roxy.tv.ui.theme.ShowsColors
 
 /**
  * The list to save when [typed] is added to [saved], or null when there is nothing to add:
@@ -125,13 +126,13 @@ fun PhoneServerAddresses(onBack: () -> Unit) {
             s.addresses.forEach { a -> AddressRow("Other address", a, onRemove = { save(s.addresses - a, clearTyped = false) }) }
             s.checks.forEach { c ->
                 val (good, words) = addressCheckWords(c)
-                Text(words, fontSize = 13.sp, lineHeight = 18.sp, color = if (good) RoxyColors.accent else RoxyColors.muted)
+                Text(words, fontSize = 13.sp, lineHeight = 18.sp, color = if (good) ShowsColors.accent else RoxyColors.muted)
             }
 
             RoxyTextField(typed, { typed = it; error = null }, label = "Add an address", keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done, modifier = Modifier.padding(top = 8.dp))
             Text("For example http://100.64.0.7:8097 or https://roxy.example.com. Plain http is only for a home-network or Tailscale IP address, or a .ts.net name; anything else needs https.", fontSize = 12.sp, lineHeight = 16.sp, color = RoxyColors.muted)
             error?.let { Text(it, fontSize = 13.sp, lineHeight = 18.sp, color = RoxyColors.error) }
-            PlayButton(if (busy) "Checking…" else "Add address", icon = Icons.Filled.Add, pill = true, container = RoxyColors.accent, content = OnBrand, modifier = Modifier.fillMaxWidth(), onClick = {
+            PlayButton(if (busy) "Checking…" else "Add address", icon = Icons.Filled.Add, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, modifier = Modifier.fillMaxWidth(), onClick = {
                 when (val list = withAddress(s.addresses, typed)) {
                     null -> if (typed.isNotBlank()) error = "That address is already in the list."
                     else -> save(list, clearTyped = true)

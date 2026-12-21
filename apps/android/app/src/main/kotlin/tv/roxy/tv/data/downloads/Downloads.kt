@@ -474,6 +474,24 @@ class Downloads(
         return clearFolders()
     }
 
+    /**
+     * Remove the downloads of [itemIds] and their files in ONE change of the index: the
+     * Downloads pages' "Delete watched" and a selection of several (offline audit OV-9).
+     * Running ones stop, as with [delete]; nothing else is touched.
+     */
+    fun deleteItems(itemIds: Collection<String>): kotlinx.coroutines.Job {
+        val gone = itemIds.toSet()
+        _index.update { idx ->
+            val entries = idx.entries.filterKeys { it !in gone }
+            val remaining = entries.values.map { it.titleId }.toSet()
+            idx.copy(entries = entries, titles = idx.titles.filterKeys { it in remaining })
+        }
+        return clearFolders()
+    }
+
+    /** Every paused or failed download of [itemIds] queued again ("Resume all"). */
+    fun resumeAll(itemIds: Collection<String>) = itemIds.forEach { resume(it) }
+
     /** The folders of what the index no longer holds, cleared in the background (see [delete]). */
     private fun clearFolders(): kotlinx.coroutines.Job {
         // The folders go in the background, and only those nothing stands for by then: the

@@ -55,6 +55,7 @@ import tv.roxy.tv.RoxyApp
 import tv.roxy.tv.api.RemoteCommand
 import tv.roxy.tv.api.RemotePlayer
 import tv.roxy.tv.ui.theme.RoxyColors
+import tv.roxy.tv.ui.theme.ShowsColors
 
 /**
  * The Cast icon: white when playing here, the brand blue "connected" glyph when a
@@ -69,7 +70,7 @@ fun CastIcon(modifier: Modifier = Modifier, size: Int = 24) {
     Icon(
         if (target != null) Icons.Filled.CastConnected else Icons.Filled.Cast,
         contentDescription = if (target != null) "Playing on ${target?.name}" else "Play on another device",
-        tint = if (target != null) RoxyColors.accent else Color.White,
+        tint = if (target != null) ShowsColors.accent else Color.White,
         modifier = modifier.size(size.dp).clickable { open = true },
     )
     if (open) CastSheet(onDismiss = { open = false })
@@ -97,7 +98,7 @@ fun CastSheet(onDismiss: () -> Unit) {
             }
             when {
                 loading -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = PhonePad, vertical = 14.dp)) {
-                    CircularProgressIndicator(color = RoxyColors.accent, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                    CircularProgressIndicator(color = ShowsColors.accent, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
                     Text("Looking for devices on your server…", fontSize = 13.sp, color = RoxyColors.muted, modifier = Modifier.padding(start = 12.dp))
                 }
                 players.isEmpty() -> Text(
@@ -106,7 +107,7 @@ fun CastSheet(onDismiss: () -> Unit) {
                 )
             }
             Spacer(Modifier.height(4.dp))
-            Text("Scan again", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.accent, modifier = Modifier.padding(horizontal = PhonePad).clickable { scope.launch { loading = true; remote.refreshPlayers(); loading = false } }.padding(vertical = 8.dp))
+            Text("Scan again", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ShowsColors.accent, modifier = Modifier.padding(horizontal = PhonePad).clickable { scope.launch { loading = true; remote.refreshPlayers(); loading = false } }.padding(vertical = 8.dp))
         }
     }
 }
@@ -114,12 +115,12 @@ fun CastSheet(onDismiss: () -> Unit) {
 @Composable
 private fun DeviceRow(icon: ImageVector, name: String, sub: String?, selected: Boolean, onClick: () -> Unit) {
     Row(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = PhonePad, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, contentDescription = null, tint = if (selected) RoxyColors.accent else RoxyColors.onBackground, modifier = Modifier.size(24.dp))
+        Icon(icon, contentDescription = null, tint = if (selected) ShowsColors.accent else RoxyColors.onBackground, modifier = Modifier.size(24.dp))
         Column(modifier = Modifier.weight(1f).padding(start = 14.dp)) {
             Text(name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
             sub?.let { Text(it, fontSize = 12.sp, color = RoxyColors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
-        if (selected) Icon(Icons.Filled.Check, contentDescription = "Selected", tint = RoxyColors.accent, modifier = Modifier.size(20.dp))
+        if (selected) Icon(Icons.Filled.Check, contentDescription = "Selected", tint = ShowsColors.accent, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -138,7 +139,7 @@ fun RemoteBar() {
     fun send(type: String, seconds: Int = 0) { scope.launch { remote.send(RemoteCommand(type = type, seconds = seconds)) } }
     Column(modifier = Modifier.fillMaxWidth().background(RoxyColors.surfaceHigh)) {
         Row(modifier = Modifier.fillMaxWidth().padding(start = PhonePad, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.CastConnected, contentDescription = null, tint = RoxyColors.accent, modifier = Modifier.size(22.dp))
+            Icon(Icons.Filled.CastConnected, contentDescription = null, tint = ShowsColors.accent, modifier = Modifier.size(22.dp))
             Column(modifier = Modifier.weight(1f).padding(start = 12.dp, end = 8.dp)) {
                 Text("On ${t.name}", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(now?.title?.ifEmpty { null } ?: if (now != null) "Playing" else "Nothing playing yet. Pick something and it plays there.", fontSize = 11.sp, color = RoxyColors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)

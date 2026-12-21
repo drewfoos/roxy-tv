@@ -69,6 +69,7 @@ import tv.roxy.tv.ui.shownCast
 import tv.roxy.tv.ui.components.RoxyImage
 import tv.roxy.tv.ui.components.widthPx
 import tv.roxy.tv.ui.theme.RoxyColors
+import tv.roxy.tv.ui.theme.ShowsColors
 
 /**
  * The "More details" page (Crunchyroll's): a short backdrop, then everything there is to
@@ -199,7 +200,7 @@ internal fun DetailsSections(d: ItemDetails, onOpenPerson: (CastMember) -> Unit 
                     modifier = Modifier.fillMaxWidth().clickable { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) } }.padding(vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(label, fontSize = 14.sp, color = RoxyColors.accent, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Text(label, fontSize = 14.sp, color = ShowsColors.accent, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                     Icon(Icons.Filled.OpenInNew, contentDescription = null, tint = RoxyColors.muted, modifier = Modifier.size(18.dp))
                 }
             }

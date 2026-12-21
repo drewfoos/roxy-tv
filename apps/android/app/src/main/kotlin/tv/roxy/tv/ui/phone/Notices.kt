@@ -47,6 +47,7 @@ import tv.roxy.tv.ui.phone.music.LocalToast
 import tv.roxy.tv.ui.phone.music.ToastAction
 import tv.roxy.tv.ui.phone.music.ToastHost
 import tv.roxy.tv.ui.theme.RoxyColors
+import tv.roxy.tv.ui.theme.ShowsColors
 
 /*
  * What the phone tells you without a strip of its own at the screen's foot (where the
@@ -185,8 +186,8 @@ internal fun updatePress(state: UpdateState): String? = when {
 internal fun UpdatePill(state: UpdateState, onInstall: () -> Unit, tag: String) {
     val word = updatePress(state) ?: return
     Text(
-        word, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = OnBrand,
-        modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(RoxyColors.accent).clickable(onClick = onInstall).padding(horizontal = 16.dp, vertical = 8.dp).testTag(tag),
+        word, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = ShowsColors.onAccent,
+        modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(ShowsColors.accent).clickable(onClick = onInstall).padding(horizontal = 16.dp, vertical = 8.dp).testTag(tag),
     )
 }
 
@@ -211,7 +212,7 @@ fun UpdateCard(state: UpdateState, onInstall: () -> Unit, onDismiss: () -> Unit,
     val update = updateOf(state) ?: return
     Column(modifier = modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(RoxyColors.surface).testTag("update-card")) {
         Row(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.SystemUpdate, contentDescription = null, tint = RoxyColors.accent, modifier = Modifier.size(24.dp))
+            Icon(Icons.Outlined.SystemUpdate, contentDescription = null, tint = ShowsColors.accent, modifier = Modifier.size(24.dp))
             Column(modifier = Modifier.weight(1f).padding(start = 14.dp, end = 12.dp)) {
                 Text(updateTitle(state), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.onBackground, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 val sub = listOfNotNull(update.notes.takeIf { it.isNotBlank() }, update.size.takeIf { it > 0 }?.let { formatBytes(it) }).joinToString("  ·  ")
@@ -225,7 +226,7 @@ fun UpdateCard(state: UpdateState, onInstall: () -> Unit, onDismiss: () -> Unit,
         }
         if (state is UpdateState.Downloading) {
             Box(modifier = Modifier.fillMaxWidth().height(3.dp).background(ChipGrey)) {
-                Box(modifier = Modifier.fillMaxHeight().fillMaxWidth(state.fraction.coerceIn(0.02f, 1f)).background(RoxyColors.accent))
+                Box(modifier = Modifier.fillMaxHeight().fillMaxWidth(state.fraction.coerceIn(0.02f, 1f)).background(ShowsColors.accent))
             }
         }
     }

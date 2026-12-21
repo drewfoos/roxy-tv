@@ -103,6 +103,7 @@ import tv.roxy.tv.ui.home.HomeUiState
 import tv.roxy.tv.ui.home.HomeViewModel
 import tv.roxy.tv.ui.playItem
 import tv.roxy.tv.ui.theme.RoxyColors
+import tv.roxy.tv.ui.theme.ShowsColors
 
 /** How long each hero slide stays before the carousel moves on. */
 private const val HERO_DWELL_MS = 8000
@@ -164,7 +165,7 @@ fun PhoneHome(
 
     when (val s = state) {
         HomeUiState.Loading -> Box(Modifier.fillMaxSize().padding(bottom = bottomInset), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = RoxyColors.accent, strokeWidth = 3.dp, strokeCap = StrokeCap.Round, modifier = Modifier.size(40.dp))
+            CircularProgressIndicator(color = ShowsColors.accent, strokeWidth = 3.dp, strokeCap = StrokeCap.Round, modifier = Modifier.size(40.dp))
         }
         is HomeUiState.Error -> when {
             // The server restarted or the Wi-Fi dropped: reload once it answers again.
@@ -288,11 +289,11 @@ private fun EmptyLibrary(isAdmin: Boolean, bottomInset: Dp, onOpenDiscover: () -
         if (body.isNotEmpty()) Text(body, fontSize = 14.sp, lineHeight = 20.sp, color = RoxyColors.muted, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 10.dp, bottom = 24.dp))
         when {
             isAdmin && f != null && f.isEmpty() -> {
-                PlayButton("Add media folder", icon = Icons.Filled.Add, pill = true, container = RoxyColors.accent, content = OnBrand, modifier = Modifier.fillMaxWidth(0.8f), onClick = onAddFolder)
+                PlayButton("Add media folder", icon = Icons.Filled.Add, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, modifier = Modifier.fillMaxWidth(0.8f), onClick = onAddFolder)
                 GreyButton("Discover something", modifier = Modifier.padding(top = 12.dp).fillMaxWidth(0.8f), onClick = onOpenDiscover)
             }
             isAdmin && f != null && (unreachable.isNotEmpty() || f.sumOf { it.files } == 0) -> {
-                PlayButton(if (scanning) "Scanning…" else "Scan again", icon = Icons.Filled.Refresh, pill = true, container = RoxyColors.accent, content = OnBrand, modifier = Modifier.fillMaxWidth(0.8f), onClick = {
+                PlayButton(if (scanning) "Scanning…" else "Scan again", icon = Icons.Filled.Refresh, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, modifier = Modifier.fillMaxWidth(0.8f), onClick = {
                     if (scanning) return@PlayButton
                     scanning = true
                     scope.launch {
@@ -306,7 +307,7 @@ private fun EmptyLibrary(isAdmin: Boolean, bottomInset: Dp, onOpenDiscover: () -
                 GreyButton("Media folders", modifier = Modifier.padding(top = 12.dp).fillMaxWidth(0.8f), onClick = onOpenLibrarySettings)
             }
             else -> {
-                PlayButton("Discover something", icon = Icons.Filled.Explore, pill = true, container = RoxyColors.accent, content = OnBrand, modifier = Modifier.fillMaxWidth(0.8f), onClick = onOpenDiscover)
+                PlayButton("Discover something", icon = Icons.Filled.Explore, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, modifier = Modifier.fillMaxWidth(0.8f), onClick = onOpenDiscover)
                 if (isAdmin) GreyButton("Library settings", modifier = Modifier.padding(top = 12.dp).fillMaxWidth(0.8f), onClick = onOpenLibrarySettings)
             }
         }
@@ -402,6 +403,7 @@ private fun Sonar(modifier: Modifier = Modifier, content: @Composable () -> Unit
             label = "ring$i",
         )
     }
+    val accent = ShowsColors.accent
     Box(modifier = modifier.size(220.dp), contentAlignment = Alignment.Center) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val maxR = size.minDimension / 2
@@ -409,8 +411,8 @@ private fun Sonar(modifier: Modifier = Modifier, content: @Composable () -> Unit
                 val t = p.value
                 val r = 36.dp.toPx() + (maxR - 36.dp.toPx()) * t
                 val alpha = (1f - t) * 0.55f
-                drawCircle(color = RoxyColors.accent.copy(alpha = alpha), radius = r, style = Stroke(width = 2.dp.toPx()))
-                drawCircle(color = RoxyColors.accent.copy(alpha = alpha * 0.12f), radius = r)
+                drawCircle(color = accent.copy(alpha = alpha), radius = r, style = Stroke(width = 2.dp.toPx()))
+                drawCircle(color = accent.copy(alpha = alpha * 0.12f), radius = r)
             }
         }
         Box(modifier = Modifier.size(88.dp).clip(CircleShape).background(RoxyColors.surface), contentAlignment = Alignment.Center) { content() }
@@ -526,7 +528,7 @@ private fun TimerBars(count: Int, current: Int, progress: Float, width: Dp, modi
         repeat(count) { i ->
             val fill = when { i < current -> 1f; i == current -> progress; else -> 0f }
             Box(modifier = Modifier.weight(1f).height(7.dp).clip(RoundedCornerShape(3.5.dp)).background(Color.White.copy(alpha = 0.55f))) {
-                Box(modifier = Modifier.fillMaxWidth(fill).height(7.dp).clip(RoundedCornerShape(3.5.dp)).background(RoxyColors.accent))
+                Box(modifier = Modifier.fillMaxWidth(fill).height(7.dp).clip(RoundedCornerShape(3.5.dp)).background(ShowsColors.accent))
             }
         }
     }

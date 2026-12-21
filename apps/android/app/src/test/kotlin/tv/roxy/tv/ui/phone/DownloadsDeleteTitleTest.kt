@@ -46,7 +46,15 @@ class DownloadsDeleteTitleTest {
     private fun titles() = app.downloads.titles().map { it.id }.toSet()
 
     @Test fun theDotsOnAShowsRowDeleteTheWholeShow() {
-        compose.setContent { RoxyTheme { PhoneDownloads(onBack = {}, onOpenTitle = {}, onBrowse = {}) } }
+        // The row's menu rises in the side's sheet, which the shell draws over the page.
+        val sheet = tv.roxy.tv.ui.phone.music.SheetHost()
+        compose.setContent {
+            RoxyTheme {
+                androidx.compose.runtime.CompositionLocalProvider(tv.roxy.tv.ui.phone.music.LocalSheet provides sheet) {
+                    androidx.compose.foundation.layout.Box { PhoneDownloads(onBack = {}, onOpenTitle = {}, onBrowse = {}); tv.roxy.tv.ui.phone.music.SheetLayer(sheet) }
+                }
+            }
+        }
         compose.onNode(hasTestTag("title-more") and hasContentDescription("More for Show A")).performClick()
         compose.onNode(hasText("Delete downloads")).performClick()
         compose.onNode(hasText("Delete")).performClick()

@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import tv.roxy.tv.ui.theme.RoxyColors
+import tv.roxy.tv.ui.theme.ShowsColors
 
 /** One row of the Seasons page: its name, the count on the right, a note under the name. */
 data class SeasonEntry(val key: String, val label: String, val count: String?, val selected: Boolean, val note: String? = null, val enabled: Boolean = true)
@@ -56,7 +57,7 @@ fun SeasonsPage(entries: List<SeasonEntry>, onPick: (SeasonEntry) -> Unit, onDis
                             Text(
                                 e.label, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 fontWeight = if (e.selected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (e.selected) RoxyColors.accent else RoxyColors.onBackground,
+                                color = if (e.selected) ShowsColors.accent else RoxyColors.onBackground,
                             )
                             e.note?.let { Text(it, fontSize = 12.sp, color = RoxyColors.muted) }
                         }

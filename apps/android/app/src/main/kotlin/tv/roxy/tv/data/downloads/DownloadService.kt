@@ -60,6 +60,17 @@ class DownloadService : Service() {
 
         fun startIntent(context: Context, queueChanged: Boolean = false): Intent =
             Intent(context, DownloadService::class.java).setAction(ACTION_START).putExtra(EXTRA_QUEUE_CHANGED, queueChanged)
+
+        /** The notification's Pause: every download under way stops where it is (Resume on the Downloads page). */
+        internal const val ACTION_PAUSE = "tv.roxy.tv.downloads.PAUSE"
+        /** The notification's Cancel: the download coming in now goes (its bytes too); the rest of the queue carries on. */
+        internal const val ACTION_CANCEL = "tv.roxy.tv.downloads.CANCEL"
+
+        /** What a press on the notification opens: the Downloads page (offline audit OV-9: it opened the app wherever it was). */
+        val DOWNLOADS_LINK: android.net.Uri = android.net.Uri.parse("roxytv://downloads")
+
+        /** Whether [uri] is the notification's way to the Downloads page. */
+        fun opensDownloads(uri: android.net.Uri?): Boolean = uri != null && uri.scheme == DOWNLOADS_LINK.scheme && uri.host == DOWNLOADS_LINK.host
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, t -> Timber.e(t, "download service") })
@@ -89,6 +100,11 @@ class DownloadService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // The notification's buttons: the worker sees the entries change and stops on them by itself.
+        when (intent?.action) {
+            ACTION_PAUSE -> downloads.pauseAll(downloads.index.value.entries.values.filter { it.state.isActive }.map { it.itemId })
+            ACTION_CANCEL -> downloads.index.value.entries.values.firstOrNull { it.state == DownloadState.Downloading }?.let { downloads.delete(it.itemId) }
+        }
         val running = worker?.isActive == true
         // Every start is answered in the foreground (the system asks it of each one). While
         // a worker runs that is the notification as it stands: "Preparing downloads" used to
@@ -446,19 +462,37 @@ class DownloadService : Service() {
         runCatching { nm.notify(NOTIFICATION_ID, n) }
     }
 
-    private fun notification(title: String, text: String?, fraction: Float, indeterminate: Boolean): Notification {
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        return NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setProgress(100, (fraction * 100).toInt(), indeterminate)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setContentIntent(open)
-            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .build()
-    }
+    private fun notification(title: String, text: String?, fraction: Float, indeterminate: Boolean): Notification =
+        downloadsNotification(this, title, text, fraction, indeterminate, coming = downloads.index.value.entries.values.any { it.state == DownloadState.Downloading })
+}
+
+/**
+ * The downloads' notification: what comes in and how far. A press opens the Downloads page
+ * (DOWNLOADS_LINK), and while something comes in it has Pause (all of them) and Cancel (the
+ * one coming in) beside it, as Plex's has (offline audit OV-9).
+ */
+internal fun downloadsNotification(context: Context, title: String, text: String?, fraction: Float, indeterminate: Boolean, coming: Boolean): Notification {
+    val open = PendingIntent.getActivity(
+        context, 0, Intent(context, MainActivity::class.java).setData(DownloadService.DOWNLOADS_LINK).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+    fun act(action: String, code: Int) = PendingIntent.getService(context, code, Intent(context, DownloadService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    return NotificationCompat.Builder(context, "downloads")
+        .setSmallIcon(R.drawable.ic_launcher_foreground)
+        .setContentTitle(title)
+        .setContentText(text)
+        .setProgress(100, (fraction * 100).toInt(), indeterminate)
+        .setOngoing(true)
+        .setOnlyAlertOnce(true)
+        .setContentIntent(open)
+        .apply {
+            if (coming) {
+                addAction(0, "Pause", act(DownloadService.ACTION_PAUSE, 1))
+                addAction(0, "Cancel", act(DownloadService.ACTION_CANCEL, 2))
+            }
+        }
+        .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+        .build()
 }
 
 /**

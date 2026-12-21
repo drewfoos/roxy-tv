@@ -144,7 +144,7 @@ private fun ArtFallback(title: String, textSize: Int) {
 fun ProgressBar(fraction: Float?, modifier: Modifier = Modifier) {
     if (fraction == null) return
     Box(modifier = modifier.fillMaxWidth().height(4.dp).background(Color(0x88000000))) {
-        Box(modifier = Modifier.fillMaxHeight().fillMaxWidth(fraction).background(RoxyColors.progress))
+        Box(modifier = Modifier.fillMaxHeight().fillMaxWidth(fraction).background(tv.roxy.tv.ui.theme.ShowsColors.accent))
     }
 }
 

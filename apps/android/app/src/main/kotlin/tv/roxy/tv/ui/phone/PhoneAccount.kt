@@ -103,6 +103,7 @@ import tv.roxy.tv.ui.components.widthPx
 import tv.roxy.tv.ui.profiles.AvatarCircle
 import tv.roxy.tv.ui.profiles.ProfilePicker
 import tv.roxy.tv.ui.theme.RoxyColors
+import tv.roxy.tv.ui.theme.ShowsColors
 
 private class Pick(val title: String, val options: List<String>, val selected: String, val onPick: (String) -> Unit)
 
@@ -159,7 +160,7 @@ fun PhoneAccount(bottomInset: Dp, onOpenDownloads: () -> Unit = {}, onLinkTv: ()
             Column(modifier = Modifier.weight(1f).padding(start = 14.dp)) {
                 Text(session.profileName.ifEmpty { session.userName }, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground)
                 Text(session.userName + "  ·  " + session.serverUrl.removePrefix("http://").removePrefix("https://"), fontSize = 12.sp, color = RoxyColors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("Edit profile", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.accent, modifier = Modifier.padding(top = 4.dp))
+                Text("Edit profile", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ShowsColors.accent, modifier = Modifier.padding(top = 4.dp))
             }
             Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = RoxyColors.muted)
         }
@@ -390,7 +391,7 @@ private fun SettingRow(icon: ImageVector?, label: String, value: String, trailin
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(modifier = Modifier.width(36.dp), contentAlignment = Alignment.CenterStart) {
-            if (icon != null) Icon(icon, contentDescription = null, tint = RoxyColors.accent, modifier = Modifier.size(22.dp))
+            if (icon != null) Icon(icon, contentDescription = null, tint = ShowsColors.accent, modifier = Modifier.size(22.dp))
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(label, fontSize = 16.sp, color = RoxyColors.onBackground)
@@ -408,12 +409,12 @@ private fun SwitchRow(icon: ImageVector?, label: String, checked: Boolean, onCha
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(modifier = Modifier.width(36.dp), contentAlignment = Alignment.CenterStart) {
-            if (icon != null) Icon(icon, contentDescription = null, tint = RoxyColors.accent, modifier = Modifier.size(22.dp))
+            if (icon != null) Icon(icon, contentDescription = null, tint = ShowsColors.accent, modifier = Modifier.size(22.dp))
         }
         Text(label, fontSize = 16.sp, color = RoxyColors.onBackground, modifier = Modifier.weight(1f))
         Switch(
             checked = checked, onCheckedChange = onChange,
-            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = RoxyColors.accent, uncheckedThumbColor = RoxyColors.muted, uncheckedTrackColor = ChipGrey),
+            colors = SwitchDefaults.colors(checkedThumbColor = ShowsColors.mark, checkedTrackColor = ShowsColors.accent, uncheckedThumbColor = RoxyColors.muted, uncheckedTrackColor = ChipGrey),
         )
     }
 }
@@ -436,13 +437,13 @@ fun LanguagePickerDialog(title: String, selected: String, onDismiss: () -> Unit,
                     Icon(Icons.Filled.Search, contentDescription = null, tint = RoxyColors.muted, modifier = Modifier.size(18.dp))
                     Box(modifier = Modifier.weight(1f).padding(start = 8.dp)) {
                         if (query.isEmpty()) Text("Search languages", color = RoxyColors.muted, fontSize = 14.sp)
-                        BasicTextField(value = query, onValueChange = { query = it }, singleLine = true, textStyle = TextStyle(color = RoxyColors.onBackground, fontSize = 14.sp), cursorBrush = SolidColor(RoxyColors.accent), modifier = Modifier.fillMaxWidth())
+                        BasicTextField(value = query, onValueChange = { query = it }, singleLine = true, textStyle = TextStyle(color = RoxyColors.onBackground, fontSize = 14.sp), cursorBrush = SolidColor(ShowsColors.accent), modifier = Modifier.fillMaxWidth())
                     }
                 }
                 LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).padding(top = 8.dp)) {
                     items(shown, key = { it.iso3 }) { l ->
                         Row(modifier = Modifier.fillMaxWidth().clickable { onPick(l.iso3) }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(selected = l.iso3 == Languages.canonical(selected), onClick = null, colors = RadioButtonDefaults.colors(selectedColor = RoxyColors.accent, unselectedColor = RoxyColors.muted))
+                            RadioButton(selected = l.iso3 == Languages.canonical(selected), onClick = null, colors = RadioButtonDefaults.colors(selectedColor = ShowsColors.accent, unselectedColor = RoxyColors.muted))
                             Text(l.name, fontSize = 15.sp, color = RoxyColors.onBackground, modifier = Modifier.weight(1f).padding(start = 10.dp))
                             Text(l.iso3, fontSize = 12.sp, color = RoxyColors.muted)
                         }

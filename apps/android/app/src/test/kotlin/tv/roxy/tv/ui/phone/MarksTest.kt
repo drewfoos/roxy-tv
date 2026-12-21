@@ -73,6 +73,20 @@ class MarksTest {
         assertEquals("the one under way says so", 1, compose.onAllNodes(hasContentDescription("Downloading"), useUnmergedTree = true).fetchSemanticsNodes().size)
     }
 
+    // Offline audit OV-10: a show's card carried nothing ("Shows have no corner"), so away from the Downloads pages
+    // nothing said which shows were on the phone.
+    @Test fun aShowsCardSaysHowManyOfItsEpisodesAreOnThePhone() {
+        val show = Item(id = "kono", type = "series", title = "KonoSuba")
+        val other = Item(id = "dress", type = "series", title = "My Dress-Up Darling")
+        fun ep(n: Int, state: DownloadState) = DownloadEntry(itemId = "kono-e$n", sourceId = "src", titleId = "kono", state = state, bytesTotal = 1_000, item = Item(id = "kono-e$n", type = "episode", title = "e$n", seriesId = "kono"))
+        index(listOf(ep(1, DownloadState.Done), ep(2, DownloadState.Done), ep(3, DownloadState.Downloading)))
+        compose.setContent { RoxyTheme { Row { DownloadCorner(show); DownloadCorner(other) } } }
+        compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("download-done-count")).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("one show with something on the phone, the other with nothing", 1, compose.onAllNodes(hasTestTag("download-done-count")).fetchSemanticsNodes().size)
+        compose.onNode(hasTestTag("download-done-count") and hasContentDescription("2 episodes downloaded")).assertExists()
+        compose.onNode(hasTestTag("download-done-count") and androidx.compose.ui.test.hasText("2")).assertExists()
+    }
+
     @Test fun everyBadgeSaysWhatItMeans() {
         assertEquals("Requested", badgeOf("pending", null)?.third)
         assertEquals("Request failed", badgeOf("failed", null)?.third)
