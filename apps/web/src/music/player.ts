@@ -60,6 +60,18 @@ const SAVED_MAX = 500
 const SAVE_EVERY_SECONDS = 5
 /** How long the note about a song that would not play stays up. */
 export const ERROR_SHOWN_MS = 6000
+/**
+ * How long a song may wait for its sound while it is meant to play before the player
+ * looks into it: the server asked, and the song opened again where it was, or given up as
+ * one that would not play. A stream that stopped sending (a hung server or disk, a link
+ * that drops packets without closing) left the bar saying "Pause" over silence, the time
+ * stuck, for as long as one cared to look (audit 2026-12-20 WP-2).
+ */
+export const STALL_MS = 15_000
+/** Times in a row a song that stopped coming is opened again before it counts as one that would not play. */
+const STALL_REOPENS = 2
+/** How far a song opened again must play on for its reopenings to stop counting as "in a row" (seconds). */
+const STALL_RECOVERED_SECONDS = 30
 
 const fresh = (): PlayerState => ({ queue: emptyQueue, playing: false, waiting: false, shuffle: false, repeat: 'off', volume: 1, muted: false, error: null, stream: null, from: null })
 let state: PlayerState = fresh()
@@ -69,7 +81,55 @@ const progressListeners = new Set<() => void>()
 
 function set(patch: Partial<PlayerState>) {
   state = { ...state, ...patch }
+  watchStall()
   stateListeners.forEach((l) => l())
+}
+
+// ---- a song that stopped coming (see STALL_MS) ----
+
+let stallTimer: ReturnType<typeof setTimeout> | undefined
+/** The song (its place and id) the watch is on, while one is waiting for its sound and meant to play. */
+let stallOn: string | null = null
+/** Openings again in a row of the song playing, and where the last was. */
+let stallReopens = 0
+let stallFrom = 0
+
+function watchStall() {
+  const track = currentTrack()
+  const on = state.playing && state.waiting && track ? state.queue.index + ':' + track.id : null
+  if (on === stallOn) return
+  clearTimeout(stallTimer)
+  stallOn = on
+  if (on) stallTimer = setTimeout(onStall, STALL_MS)
+}
+
+function onStall() {
+  const track = currentTrack()
+  const on = stallOn
+  stallOn = null
+  if (!track || !on || !state.playing || !state.waiting) return
+  const index = state.queue.index
+  const position = progress.position
+  // Where to come back to if it is the server that is gone (see serverAway).
+  if (failures === 0) stalled = { index, id: track.id, position, playing: true }
+  void connection.check().then((up) => {
+    // Moved on meanwhile, or the sound came: nothing to do.
+    if (state.queue.index !== index || currentTrack()?.id !== track.id || !state.playing || !state.waiting) return
+    if (!up) {
+      serverAway()
+      return
+    }
+    if (stallReopens < STALL_REOPENS) {
+      stallReopens++
+      stallFrom = position
+      const was = counted
+      load(index, true, position, true)
+      counted = was // the same play goes on
+      return
+    }
+    stallReopens = 0
+    onError(`"${track.title}" stopped coming from the server.`)
+  })
 }
 
 function setProgress(next: Progress) {
@@ -214,6 +274,7 @@ function onTime() {
   const position = engine.position()
   const duration = engine.duration()
   setProgress({ position, duration })
+  if (stallReopens > 0 && position >= stallFrom + STALL_RECOVERED_SECONDS) stallReopens = 0
   const track = currentTrack()
   if (track && !counted && engine.heard() >= heardEnough(duration)) {
     counted = true
@@ -281,7 +342,8 @@ function showError(message: string) {
   }, ERROR_SHOWN_MS)
 }
 
-function onError() {
+/** A song that would not play: `words` say why, when it is known better than "could not be played". */
+function onError(words?: string) {
   const track = currentTrack()
   // A conversion that fails is the conversion's doing as a rule (the server says so of a
   // file it cannot convert, and a full queue answers the same way to a player): the file
@@ -311,7 +373,7 @@ function onError() {
   })
   failures++
   set({ waiting: false })
-  showError(track ? `"${track.title}" could not be played.` : 'That song could not be played.')
+  showError(words ?? (track ? `"${track.title}" could not be played.` : 'That song could not be played.'))
   const at = nextIndex(state.queue, state.repeat === 'one' ? 'off' : state.repeat, false)
   // One bad file is skipped; a run of them (the server gone, a format the browser has no
   // decoder for) stops the player instead of racing through the whole queue.
@@ -356,11 +418,13 @@ connection.onBack(() => {
   load(at.index, true, at.position)
 })
 
-/** Makes the song at `index` the current one, playing it when `play` is set. */
-function load(index: number, play: boolean, startAt = 0) {
+/** Makes the song at `index` the current one, playing it when `play` is set (`fresh`: its file asked for anew). */
+function load(index: number, play: boolean, startAt = 0, fresh = false) {
   const made = engineTrack(index)
   const track = state.queue.tracks[index]
   if (!made || !track) return
+  if (!fresh) stallReopens = 0 // another song, or the listener's own doing: a fresh count
+  stallOn = null // a new load is watched from its own start
   counted = false
   prepared = null
   broken = false
@@ -369,7 +433,7 @@ function load(index: number, play: boolean, startAt = 0) {
   set({ queue: { ...state.queue, index }, playing: play, waiting: play, error: failures > 0 ? state.error : null, stream: made.stream })
   tellProgress()
   engine.setVolume(state.volume, state.muted)
-  engine.load(made.track, play, startAt)
+  engine.load(made.track, play, startAt, fresh)
   mediaTrack(track)
   saveNow()
   prepareNext()
@@ -1106,6 +1170,9 @@ if (typeof window !== 'undefined')
 export function resetPlayerForTests() {
   clearTimeout(saveTimer)
   clearTimeout(errorTimer)
+  clearTimeout(stallTimer)
+  stallOn = null
+  stallReopens = 0
   engine = makeEngine()
   eqApplied = undefined
   applyEq()

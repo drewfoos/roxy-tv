@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MusicTrack } from '../api/music'
 import { session } from '../api/session'
-import { ERROR_SHOWN_MS, currentTrack, forgetProfilesMusic, playAnswer, player, resetPlayerForTests, restorePlayer, sendPlays } from './player'
+import { ERROR_SHOWN_MS, STALL_MS, currentTrack, forgetProfilesMusic, playAnswer, player, resetPlayerForTests, restorePlayer, sendPlays } from './player'
 import { FakeAudio } from './fakeAudio'
 import { Engine } from './engine'
 import { eqPreset } from './eqPresets'
@@ -287,6 +287,61 @@ describe('songs that will not play', () => {
     await Promise.resolve()
     expect(player.get().playing).toBe(false)
     expect(player.get().waiting).toBe(false)
+  })
+})
+
+// A song whose stream stops coming while the connection stays open (a hung server or
+// disk, a link that drops packets): the bar said "Pause" over silence, the time stuck, for
+// as long as one looked (audit 2026-12-20 WP-2).
+describe('a song that stops coming', () => {
+  const stall = async () => {
+    sounding()!.emit('waiting')
+    expect(player.get().waiting).toBe(true)
+    await vi.advanceTimersByTimeAsync(STALL_MS)
+  }
+  const element = () => FakeAudio.made.find((a) => a.src.endsWith(`/v1/music/tracks/${currentTrack()!.id}/stream`))!
+
+  it('is asked for anew where it was after a while, and after a few times in a row is said and passed', async () => {
+    vi.useFakeTimers()
+    player.playTracks(library, 0, { shuffle: false })
+    sounding()!.playTo(30, 200)
+    const loads = element().loads
+    await stall()
+    expect(calls.some((c) => c.url === '/healthz'), 'the server was asked').toBe(true)
+    expect(element().loads, 'its file asked for anew').toBe(loads + 1)
+    expect(element().currentTime).toBe(30)
+    expect([playing(), player.get().playing, player.get().error]).toEqual(['a', true, null])
+    await stall()
+    expect(element().loads).toBe(loads + 2)
+    await stall()
+    expect(player.get().error).toBe('"Song a" stopped coming from the server.')
+    expect(playing()).toBe('b')
+  })
+
+  it('a song that plays on in time, or a paused one, is left alone', async () => {
+    vi.useFakeTimers()
+    player.playTracks(library, 0, { shuffle: false })
+    sounding()!.playTo(30, 200)
+    const loads = element().loads
+    sounding()!.emit('waiting')
+    await vi.advanceTimersByTimeAsync(STALL_MS - 1000)
+    sounding()!.emit('playing')
+    await vi.advanceTimersByTimeAsync(STALL_MS)
+    player.pause()
+    element().emit('waiting')
+    await vi.advanceTimersByTimeAsync(STALL_MS * 2)
+    expect(element().loads).toBe(loads)
+    expect(calls.some((c) => c.url === '/healthz')).toBe(false)
+  })
+
+  it('waits on its place for a server that is away, and plays on from there when it is back', async () => {
+    vi.useFakeTimers()
+    player.playTracks(library, 0, { shuffle: false })
+    sounding()!.playTo(30, 200)
+    vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))))
+    await stall()
+    expect(player.get().error).toBe('The server is not answering. The music goes on when it is back.')
+    expect([playing(), player.get().playing]).toEqual(['a', false])
   })
 })
 

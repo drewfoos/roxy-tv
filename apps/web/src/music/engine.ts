@@ -923,9 +923,11 @@ export class Engine {
 
   /**
    * Plays `track` from `startAt` (or holds it there, paused). When it is the song that was
-   * made ready as next, that voice is used.
+   * made ready as next, that voice is used. `fresh`: its file is asked for anew even when
+   * the element has it already (a stream that stopped coming: the element would go on
+   * waiting on the same request).
    */
-  load(track: EngineTrack, play: boolean, startAt = 0) {
+  load(track: EngineTrack, play: boolean, startAt = 0, fresh = false) {
     if (play) this.graph()
     this.wake()
     this.unjoin()
@@ -934,7 +936,7 @@ export class Engine {
     this.heardNow = new Heard()
     this.wanted = play
     let voice: Voice | null = null
-    if (this.next && this.nextTrack?.url === track.url) {
+    if (this.next && this.nextTrack?.url === track.url && !fresh) {
       voice = this.next
       voice.track = track
       this.next = null
@@ -954,7 +956,7 @@ export class Engine {
     if (!voice) {
       const el = this.element()
       this.quiet(el)
-      if (!el.src.endsWith(track.url) || el.error) {
+      if (!el.src.endsWith(track.url) || el.error || fresh) {
         el.src = track.url
         this.loadAnew(el)
       }
