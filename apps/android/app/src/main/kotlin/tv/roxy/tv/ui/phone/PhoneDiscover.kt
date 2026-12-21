@@ -479,7 +479,7 @@ internal fun badgeOf(requestStatus: String?, download: String?): Triple<androidx
 }
 
 /**
- * The Discover title page: backdrop, name and facts from TMDB, then Watch when the
+ * The Discover title page: its banner, name and facts from TMDB, then Watch when the
  * library has it, Request otherwise. A request shows its state (pending until Sonarr /
  * Radarr are connected, then sent, or failed with the reason) and can be withdrawn.
  */
@@ -593,8 +593,9 @@ fun PhoneDiscoverDetail(
     val pinned by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > titleFromPx } }
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(modifier = Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 120.dp)) {
-            // TMDB's art straight from TMDB: nothing is saved, and there is no art picker here.
-            item(key = "banner") { TitleBannerArt(d.backdrop ?: d.poster, d.title, listState) }
+            // TMDB's art: its vertical banner the server keeps (PhoneBanner), else TMDB's
+            // backdrop; nothing is saved, and there is no art picker here.
+            item(key = "banner") { TitleBannerArt(d.title, listState) { w, h -> PhoneBanner.ofDiscover(app.api, d, w, h) } }
             item(key = "info") {
                 TitleLogoColumn(logo = d.logo, title = d.title) {
                     FactsLine(

@@ -52,8 +52,9 @@ import tv.roxy.tv.api.Item
 import tv.roxy.tv.ui.theme.RoxyColors
 
 /**
- * Admin's art picker (Jellyfin's "Images" tab, on a phone): every backdrop, poster or
- * logo TMDB and fanart.tv hold for the title, the one in use ticked, tap to switch.
+ * Admin's art picker (Jellyfin's "Images" tab, on a phone): every backdrop, poster, logo
+ * or vertical banner (a poster with no words on it: the phone's banners, [PhoneBanner])
+ * TMDB and fanart.tv hold for the title, the one in use ticked, tap to switch.
  * The choice is stored and locked on the server, so a metadata refresh keeps it.
  */
 @Composable
@@ -69,7 +70,7 @@ fun ArtPickerDialog(item: Item, type: String, onDismiss: () -> Unit, onChanged: 
             .onSuccess { candidates = it }
             .onFailure { t -> Timber.w(t, "candidates"); error = t.message }
     }
-    val title = when (type) { "backdrop" -> "Banner"; "poster" -> "Poster"; "hero" -> "Home banner"; else -> "Logo" }
+    val title = when (type) { "backdrop" -> "Banner"; "poster" -> "Poster"; "hero" -> "Vertical banner"; else -> "Logo" }
     val aspect = when (type) { "backdrop" -> 16f / 9f; "poster", "hero" -> 2f / 3f; else -> 2.5f }
     val columns = if (type == "poster" || type == "hero") 3 else 2
 
@@ -93,7 +94,7 @@ fun ArtPickerDialog(item: Item, type: String, onDismiss: () -> Unit, onChanged: 
             when {
                 all == null && error != null -> Text(error ?: "", color = RoxyColors.error, modifier = Modifier.padding(PhonePad))
                 all == null -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = RoxyColors.accent, strokeWidth = 3.dp, strokeCap = StrokeCap.Round, modifier = Modifier.size(36.dp)) }
-                all.isEmpty() && type == "hero" -> Text("No textless posters for this title. The Home banner falls back to the poster.", color = RoxyColors.muted, modifier = Modifier.padding(PhonePad))
+                all.isEmpty() && type == "hero" -> Text("No posters without words for this title. The phone's banners show its backdrop instead.", color = RoxyColors.muted, modifier = Modifier.padding(PhonePad))
                 all.isEmpty() -> Text("No alternatives for this title. A fanart.tv key (Account → Server) adds more for most shows.", color = RoxyColors.muted, modifier = Modifier.padding(PhonePad))
                 else -> {
                     val shown = if (source == "all") all else all.filter { it.source == source }

@@ -468,12 +468,14 @@ private fun HeroCarousel(heroes: List<HeroPick>, api: RoxyApi, onPlay: (HeroPick
 @Composable
 private fun HeroSlide(hero: HeroPick, api: RoxyApi, onOpen: () -> Unit, onPlay: () -> Unit) {
     val title = hero.title
-    Box(modifier = Modifier.fillMaxSize().background(RoxyColors.surfaceHigh).clickable(onClick = onOpen)) {
-        // Textless key art when the server has one (the logo is drawn over it, so a poster
-        // with the title on it would show the name twice), else the poster.
-        // At the screen's width (the slide's): a fixed 480 dp asked for more than it draws.
-        val px = widthPx(LocalConfiguration.current.screenWidthDp.dp)
-        val art = api.imageUrl(title, "hero", px) ?: api.imageUrl(title, "poster", px) ?: api.imageUrl(hero.play, "thumb", px)
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().background(RoxyColors.surfaceHigh).clickable(onClick = onOpen)) {
+        // The phone's one rule for banners (PhoneBanner): the title's vertical banner (the
+        // logo is drawn over it, so a poster with the title on it would show the name
+        // twice), else its backdrop cropped tall, else the poster; at the width each is
+        // drawn in the slide (a fixed 480 dp asked for more than it draws).
+        val w = constraints.maxWidth
+        val h = constraints.maxHeight
+        val art = PhoneBanner.of(api, title, w, h) ?: api.imageUrl(hero.play, "thumb", PhoneBanner.drawnWidth(w, h, 16f / 9f))
         RoxyImage(art, title.title, modifier = Modifier.fillMaxSize(), placeholderTextSize = 18)
         // Top scrim under the header; a long bottom fade so the picture shows through behind the text.
         Box(modifier = Modifier.matchParentSize().background(Brush.verticalGradient(0f to Color(0x80000000), 0.2f to Color.Transparent)))

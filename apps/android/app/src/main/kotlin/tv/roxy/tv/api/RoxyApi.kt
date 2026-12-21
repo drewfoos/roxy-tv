@@ -1748,6 +1748,8 @@ data class DiscoverDetail(
     val logo: String? = null,
     /** US age rating (TV-14, PG-13). */
     val officialRating: String? = null,
+    /** The vertical banner (TMDB's poster with no words on it, the server's copy): a server address, asked at its width. The phone's banner only. */
+    val hero: String? = null,
 ) {
     val isMovie: Boolean get() = type == "movie"
     val inLibrary: Boolean get() = !libraryItemId.isNullOrEmpty()

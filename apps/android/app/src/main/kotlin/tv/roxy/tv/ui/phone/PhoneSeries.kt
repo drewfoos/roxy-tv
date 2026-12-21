@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -100,7 +101,6 @@ import tv.roxy.tv.api.RelatedEntry
 import tv.roxy.tv.api.RoxyApi
 import tv.roxy.tv.ui.components.ProgressBar
 import tv.roxy.tv.ui.components.RoxyImage
-import tv.roxy.tv.ui.components.ImageMemo
 import tv.roxy.tv.ui.components.widthPx
 import tv.roxy.tv.ui.detail.SeriesUiState
 import tv.roxy.tv.ui.detail.SeriesViewModel
@@ -450,7 +450,7 @@ fun TitlePageScaffold(
     content: @Composable (bottomInset: Dp) -> Unit,
 ) {
     val isAdmin = RoxyApp.get(LocalContext.current).prefs.session.collectAsStateWithLifecycle().value.isAdmin
-    var pickArt by remember { mutableStateOf<String?>(null) } // "backdrop" | "poster" | "logo"
+    var pickArt by remember { mutableStateOf<String?>(null) } // "backdrop" | "poster" | "logo" | "hero"
     val cache = RoxyApp.get(LocalContext.current).items
     // New art: every list that showed the old URL refetches on its next resume.
     pickArt?.let { type -> ArtPickerDialog(item, type, onDismiss = { pickArt = null }, onChanged = { cache.touch(); onArtChanged() }) }
@@ -508,10 +508,9 @@ fun TitlePageScaffold(
                             DropdownMenuItem(text = { Text("Identify", color = Color.White) }, leadingIcon = { Icon(Icons.Outlined.ManageSearch, null, tint = Color.White) }, onClick = { open = false; app.openTitleAdmin?.invoke(item, "identify") })
                             DropdownMenuItem(text = { Text("Edit details", color = Color.White) }, leadingIcon = { Icon(Icons.Filled.Edit, null, tint = Color.White) }, onClick = { open = false; app.openTitleAdmin?.invoke(item, "edit") })
                             // Admin only: swap the art for any the providers hold (TMDB, fanart.tv).
-                            DropdownMenuItem(text = { Text("Change banner", color = Color.White) }, leadingIcon = { Icon(Icons.Outlined.Image, null, tint = Color.White) }, onClick = { open = false; pickArt = "backdrop" })
-                            DropdownMenuItem(text = { Text("Change poster", color = Color.White) }, leadingIcon = { Icon(Icons.Outlined.Image, null, tint = Color.White) }, onClick = { open = false; pickArt = "poster" })
-                            DropdownMenuItem(text = { Text("Change logo", color = Color.White) }, leadingIcon = { Icon(Icons.Outlined.Image, null, tint = Color.White) }, onClick = { open = false; pickArt = "logo" })
-                            DropdownMenuItem(text = { Text("Change Home banner", color = Color.White) }, leadingIcon = { Icon(Icons.Outlined.Image, null, tint = Color.White) }, onClick = { open = false; pickArt = "hero" })
+                            ArtChoices.forEach { (words, type) ->
+                                DropdownMenuItem(text = { Text(words, color = Color.White) }, leadingIcon = { Icon(Icons.Outlined.Image, null, tint = Color.White) }, onClick = { open = false; pickArt = type })
+                            }
                         }
                     }
                 }
@@ -527,6 +526,13 @@ fun TitlePageScaffold(
         }
     }
 }
+
+/**
+ * The title menu's art entries (admins), each opening [ArtPickerDialog] for its kind. The
+ * vertical banner ("hero") is the picture the phone's banners take ([PhoneBanner]); it
+ * was "Home banner" while only Home's carousel took it.
+ */
+internal val ArtChoices = listOf("Change banner" to "backdrop", "Change poster" to "poster", "Change logo" to "logo", "Change vertical banner" to "hero")
 
 /** The quiet white the facts, genres and year share; the star rating is a shade brighter. */
 val FactsGrey = Color.White.copy(alpha = 0.72f)
@@ -567,28 +573,34 @@ internal fun HeaderIcon(icon: ImageVector, description: String, tint: Color = Co
 internal val HeaderRow = 52.dp
 
 /**
- * Full-bleed key art (the backdrop, cropped tall) starting just above the X, with the
- * status bar black above it and a short fade at its top edge. Pinned where it is while
- * the page scrolls over it, dimming to black on the way, like Crunchyroll's: the content
- * brings its own fade (see [TitleInfo]), so nothing bright is ever under the text. The
- * logo is not here; it scrolls with the content.
+ * Full-bleed key art starting just above the X, with the status bar black above it and a
+ * short fade at its top edge: the title's vertical banner, else its backdrop cropped tall
+ * ([PhoneBanner], the phone's one rule for banners). Pinned where it is while the page
+ * scrolls over it, dimming to black on the way, like Crunchyroll's: the content brings its
+ * own fade (see [TitleInfo]), so nothing bright is ever under the text. The logo is not
+ * here; it scrolls with the content.
  */
 @Composable
 fun TitleBanner(item: Item, api: RoxyApi, listState: LazyListState) {
-    val backdrop = api.imageUrl(item, "backdrop", widthPx(420.dp) * 2)
-    val poster = api.imageUrl(item, "poster", widthPx(420.dp) * 2)
-    // Start from whichever rendition of this art a list already loaded (the card's
-    // poster, the hero's backdrop), so the banner is never a grey box mid-slide.
-    val warm = ImageMemo.lastFor(backdrop) ?: ImageMemo.lastFor(poster)
-    TitleBannerArt(backdrop ?: poster, item.title, listState, warm)
+    // Start from whichever rendition of this art a list already loaded (Home's slide, the
+    // card's poster), so the banner is never a grey box mid-slide.
+    TitleBannerArt(item.title, listState, warm = PhoneBanner.warm(api, item)) { w, h -> PhoneBanner.of(api, item, w, h) }
 }
 
-/** [TitleBanner]'s picture from any URL: Discover's title pages pass TMDB's art (nothing is saved). */
+/**
+ * [TitleBanner]'s frame around any picture: [pick] is handed the banner's size in px and
+ * names the picture at the width it is drawn. Discover's title pages pass TMDB's art (its
+ * vertical banner the server keeps, else TMDB's backdrop; nothing is saved).
+ */
 @Composable
-fun TitleBannerArt(url: String?, title: String, listState: LazyListState, warm: String? = null) {
+fun TitleBannerArt(title: String, listState: LazyListState, warm: String? = null, pick: (boxW: Int, boxH: Int) -> String?) {
     val top = (WindowInsets.statusBars.asPaddingValues().calculateTopPadding() - 6.dp).coerceAtLeast(0.dp)
     PinnedBanner(listState, top) {
-        RoxyImage(url, title, modifier = Modifier.fillMaxSize(), placeholderTextSize = 16, placeholderKey = warm)
+        // The box is the banner's own (the screen's width, BannerHeight): known before the
+        // first picture is asked for, so it is asked for once, at its drawn width.
+        BoxWithConstraints(modifier = Modifier.fillMaxSize().testTag("title-banner")) {
+            RoxyImage(pick(constraints.maxWidth, constraints.maxHeight), title, modifier = Modifier.fillMaxSize(), placeholderTextSize = 16, placeholderKey = warm)
+        }
         // A short fade from the black status bar into the art, which the X and icons sit on.
         val fadePx = with(LocalDensity.current) { (HeaderRow + 40.dp).toPx() }
         Box(modifier = Modifier.matchParentSize().background(Brush.verticalGradient(colorStops = arrayOf(0f to Color.Black, 0.35f to Color(0x99000000), 1f to Color.Transparent), startY = 0f, endY = fadePx)))
