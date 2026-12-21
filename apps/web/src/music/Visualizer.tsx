@@ -2,7 +2,7 @@
 // It reads the player's analyser (the real audio on its way out), so it shows nothing
 // for a paused song and needs Web Audio.
 import { lessMotionAsked } from './motion'
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import { IconCheck, IconFullscreen, IconFullscreenExit, IconTune } from '../components/Icons'
 import { FloatingMenu, type MenuAt } from './Menus'
 import { player } from './player'
@@ -141,8 +141,43 @@ function draw(ctx: CanvasRenderingContext2D, w: number, h: number, style: Visual
   }
 }
 
-// The Milkdrop pictures are a part of their own, fetched when that style is picked.
-const Milkdrop = lazy(() => import('./Milkdrop').then((m) => ({ default: m.Milkdrop })))
+// The Milkdrop pictures are a part of their own, fetched when that style is picked. Made
+// anew for Try again: React keeps a lazy part's failure for good.
+const milkdropPart = () => lazy(() => import('./Milkdrop').then((m) => ({ default: m.Milkdrop })))
+let Milkdrop = milkdropPart()
+
+/**
+ * The pictures that could not be loaded or drawn, said in their own panel. A part of
+ * them that failed to load (an open tab after a deploy: the old build's script names are
+ * gone, as app/lazyPage.ts says) threw up to the player bar's own guard, which took the
+ * whole bar away while the music played on, with nothing left to pause it with (audit
+ * 2026-12-20 WP-10). The bar stays; the other styles stay in the menu.
+ */
+class PictureGuard extends Component<{ children: ReactNode; onRetry: () => void }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+  componentDidCatch(e: unknown) {
+    console.warn('visualizer: could not be shown', e)
+  }
+  render() {
+    if (!this.state.failed) return this.props.children
+    return (
+      <div className="mviz__note mviz__still" role="alert">
+        <p>The pictures could not be loaded. Check the connection to the server and try again. If Roxy was updated since this page was opened, reloading the page brings them (the music stops).</p>
+        <div className="mviz__acts">
+          <button type="button" className="btn btn--ghost" onClick={this.props.onRetry}>
+            Try again
+          </button>
+          <button type="button" className="btn btn--ghost" onClick={() => window.location.reload()}>
+            Reload the page
+          </button>
+        </div>
+      </div>
+    )
+  }
+}
 
 /** The canvas. It draws only while it is on screen, and rests once the sound has died away. */
 export function Visualizer({ style }: { style: VisualizerStyle }) {
@@ -217,6 +252,12 @@ export function VisualizerPanel({ wide = false, onWide, caption }: { wide?: bool
   const [still, setStill] = useState(() => lessMotionAsked())
   // The Milkdrop picture on show now, by its name.
   const [preset, setPreset] = useState('')
+  // Tries of the pictures (Try again after one failed): each is a fresh guard and part.
+  const [tries, setTries] = useState(0)
+  const again = () => {
+    Milkdrop = milkdropPart()
+    setTries((n) => n + 1)
+  }
   return (
     <div className={'mviz' + (menu ? ' mviz--menu' : '')}>
       {still ? (
@@ -226,12 +267,16 @@ export function VisualizerPanel({ wide = false, onWide, caption }: { wide?: bool
             Show it moving
           </button>
         </div>
-      ) : prefs.visualizer === 'milkdrop' ? (
-        <Suspense fallback={null}>
-          <Milkdrop onName={setPreset} />
-        </Suspense>
       ) : (
-        <Visualizer style={prefs.visualizer} />
+        <PictureGuard key={prefs.visualizer + ':' + tries} onRetry={again}>
+          {prefs.visualizer === 'milkdrop' ? (
+            <Suspense fallback={null}>
+              <Milkdrop onName={setPreset} />
+            </Suspense>
+          ) : (
+            <Visualizer style={prefs.visualizer} />
+          )}
+        </PictureGuard>
       )}
       {!still && prefs.visualizer === 'milkdrop' && preset && <div className="mviz__preset">{preset}</div>}
       {!still && !ready && <div className="mviz__note">{state.playing ? 'This browser gives no access to the sound, so there is nothing to draw.' : 'Press play to see the sound.'}</div>}

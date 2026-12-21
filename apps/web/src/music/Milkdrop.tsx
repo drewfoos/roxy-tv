@@ -52,6 +52,12 @@ export function Milkdrop({ onName }: { onName?: (name: string) => void }) {
   const playing = usePlayer().playing
   const ready = player.analyser() != null
   const [failed, setFailed] = useState(false)
+  // Its drawing code (butterchurn) could not be fetched: the same case as this part's own
+  // script not loading (a deploy since the tab opened), handed to the panel's guard
+  // (Visualizer.tsx) to say so with Try again. It was blamed on the browser: "This browser
+  // cannot draw these", for a browser that drew them a minute before (audit 2026-12-20 WP-11).
+  const [unloaded, setUnloaded] = useState<unknown>(null)
+  if (unloaded) throw unloaded
   const loaded = useRef<Loaded | null>(null)
   const draw = useRef(playing)
   draw.current = playing
@@ -76,8 +82,15 @@ export function Milkdrop({ onName }: { onName?: (name: string) => void }) {
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(fit) : null
     ro?.observe(el)
     void (async () => {
+      let parts: [typeof import('butterchurn'), unknown]
       try {
-        const [{ default: butterchurn }, pack] = await Promise.all([import('butterchurn'), import('butterchurn-presets/dist/minimal.min.js')])
+        parts = await Promise.all([import('butterchurn'), import('butterchurn-presets/dist/minimal.min.js')])
+      } catch (e) {
+        if (!gone) setUnloaded(e ?? new Error('the Milkdrop pictures could not be loaded'))
+        return
+      }
+      try {
+        const [{ default: butterchurn }, pack] = parts
         if (gone) return
         const presets = presetsOf(pack)
         const names = Object.keys(presets)
