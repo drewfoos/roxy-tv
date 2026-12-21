@@ -71,6 +71,16 @@ CREATE TABLE devices (
     created_at     TEXT NOT NULL
 , last_ip TEXT);
 
+-- ended_sign_ins
+CREATE TABLE ended_sign_ins (
+    token_hash TEXT PRIMARY KEY,
+    device_id  TEXT NOT NULL,
+    reason     TEXT NOT NULL,
+    ended_at   TEXT NOT NULL
+);
+CREATE INDEX ended_sign_ins_at ON ended_sign_ins(ended_at);
+CREATE INDEX ended_sign_ins_device ON ended_sign_ins(device_id);
+
 -- ingest_events
 CREATE TABLE ingest_events (
     id           INTEGER PRIMARY KEY,

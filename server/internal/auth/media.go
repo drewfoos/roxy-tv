@@ -27,6 +27,17 @@ const MediaTokenTTL = 24 * time.Hour
 
 var errBadMediaToken = errors.New("invalid media token")
 
+// deviceSignedOut: a media token or the media cookie, well made and in time, for a device
+// that is no longer signed in. It is the bad token's error (or the cookie's) still; the
+// device is named so that the refusal can say why it was signed out.
+type deviceSignedOut struct {
+	device string
+	err    error
+}
+
+func (e *deviceSignedOut) Error() string { return e.err.Error() }
+func (e *deviceSignedOut) Unwrap() error { return e.err }
+
 type mediaKey struct {
 	once sync.Once
 	key  []byte
@@ -113,8 +124,10 @@ func (s *Service) verifyMediaToken(ctx context.Context, tok string) (sourceID, u
 	}
 	// The device that asked must still be signed in, and for the token's user (logout,
 	// Device Management's sign out and a password change all end its streams too).
-	if u, err := s.deviceUser(ctx, parts[1], parts[2]); err != nil || u == nil {
+	if u, err := s.deviceUser(ctx, parts[1], parts[2]); err != nil {
 		return "", "", "", errBadMediaToken
+	} else if u == nil {
+		return "", "", "", &deviceSignedOut{device: parts[2], err: errBadMediaToken}
 	}
 	return parts[0], parts[1], parts[2], nil
 }

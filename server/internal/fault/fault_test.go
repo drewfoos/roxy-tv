@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/roxy-media/roxy/server/internal/store"
 	_ "modernc.org/sqlite"
 )
 
@@ -88,6 +89,7 @@ func TestFailuresAreToldApart(t *testing.T) {
 		{"SQLite's disk full", full, CodeDiskFull, 0},
 		{"a write the system refused for room", &fs.PathError{Op: "write", Path: "/config/cache/x", Err: syscall.ENOSPC}, CodeDiskFull, 0},
 		{"over the quota", fmt.Errorf("saving: %w", &fs.PathError{Op: "write", Path: "/x", Err: syscall.EDQUOT}), CodeDiskFull, 0},
+		{"what the store names a full disk", fmt.Errorf("%w (3 MB free in /config): disk I/O error (4874)", store.ErrDiskFull), CodeDiskFull, 0},
 		{"a database something else holds", busy, CodeBusy, BusyRetryAfter},
 		{"anything else", &fs.PathError{Op: "open", Path: "/config/roxy.db", Err: syscall.EACCES}, CodeServer, 0},
 	} {

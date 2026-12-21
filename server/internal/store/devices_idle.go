@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"time"
 )
 
@@ -12,10 +13,18 @@ import (
 // leaves it).
 func (s *Store) DeleteIdleDevices(ctx context.Context, cutoff time.Time) (int64, error) {
 	defer s.signInsChanged()
-	res, err := execSQL(ctx, s.db, `DELETE FROM devices WHERE last_seen IS NOT NULL AND last_seen != '' AND last_seen < ?`,
-		cutoff.UTC().Format(TimeFormat))
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
+	var n int64
+	at := cutoff.UTC().Format(TimeFormat)
+	err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := noteEnded(ctx, tx, EndedIdle, `last_seen IS NOT NULL AND last_seen != '' AND last_seen < ?`, at); err != nil {
+			return err
+		}
+		res, err := execSQL(ctx, tx, `DELETE FROM devices WHERE last_seen IS NOT NULL AND last_seen != '' AND last_seen < ?`, at)
+		if err != nil {
+			return err
+		}
+		n, _ = res.RowsAffected()
+		return nil
+	})
+	return n, err
 }

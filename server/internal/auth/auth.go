@@ -177,8 +177,16 @@ func (s *Service) CreateAPIKey(ctx context.Context, name string) (*model.APIKey,
 // ResolveFrom turns a bearer token into a Principal, or nil if unknown. The request came
 // from ip, which a device token records as the device's last address (Device Management).
 func (s *Service) ResolveFrom(ctx context.Context, token, ip string) (*model.Principal, error) {
+	p, _, err := s.resolve(ctx, token, ip)
+	return p, err
+}
+
+// resolve is ResolveFrom, and with no Principal, why the token no longer signs in when
+// the server knows (store.Ended*: it ended the sign-in itself, or the account is turned
+// off), from the reads it makes anyway.
+func (s *Service) resolve(ctx context.Context, token, ip string) (*model.Principal, string, error) {
 	if token == "" {
-		return nil, nil
+		return nil, "", nil
 	}
 	hash := HashToken(token)
 	// The store's count of changes is read BEFORE anything else: an answer read while a
@@ -190,33 +198,39 @@ func (s *Service) ResolveFrom(ctx context.Context, token, ip string) (*model.Pri
 		// request gets its own copy of the user: a handler may not change another's.)
 		u := k.user
 		s.noteSeen(ctx, k.device.ID, ip)
-		return &model.Principal{UserID: u.ID, User: &u, DeviceID: k.device.ID, IsAdmin: u.IsAdmin, Token: token}, nil
+		return &model.Principal{UserID: u.ID, User: &u, DeviceID: k.device.ID, IsAdmin: u.IsAdmin, Token: token}, "", nil
 	}
 	if d, err := s.store.GetDeviceByTokenHash(ctx, hash); err != nil {
-		return nil, err
+		return nil, "", err
 	} else if d != nil {
 		u, err := s.store.GetUser(ctx, d.UserID)
-		if err != nil || u == nil || u.IsDisabled {
-			return nil, err
+		if err != nil || u == nil {
+			return nil, "", err
 		}
-		// A sign-in nobody has used for half a year is a lost or forgotten device: it ends.
+		if u.IsDisabled {
+			return nil, store.EndedDisabled, nil
+		}
+		// A sign-in nobody has used for half a year is a lost or forgotten device: it ends,
+		// and the device is told why (now, and when it asks again).
 		if !d.LastSeen.IsZero() && time.Since(d.LastSeen) > DeviceIdleExpiry {
-			_ = s.store.DeleteDevice(ctx, d.ID)
-			return nil, nil
+			_ = s.store.EndDevice(ctx, d.ID, store.EndedIdle)
+			return nil, store.EndedIdle, nil
 		}
 		s.noteSeen(ctx, d.ID, ip)
 		if s.who.looked != nil {
 			s.who.looked()
 		}
 		s.who.put(key, gen, known{device: *d, user: *u})
-		return &model.Principal{UserID: u.ID, User: u, DeviceID: d.ID, IsAdmin: u.IsAdmin, Token: token}, nil
+		return &model.Principal{UserID: u.ID, User: u, DeviceID: d.ID, IsAdmin: u.IsAdmin, Token: token}, "", nil
 	}
-	if k, err := s.store.GetAPIKeyByHash(ctx, hash); err != nil {
-		return nil, err
-	} else if k != nil {
-		return &model.Principal{IsAPIKey: true, Token: token}, nil
+	isKey, ended, err := s.store.KeyOrEnded(ctx, hash)
+	if err != nil {
+		return nil, "", err
 	}
-	return nil, nil
+	if isKey {
+		return &model.Principal{IsAPIKey: true, Token: token}, "", nil
+	}
+	return nil, ended, nil
 }
 
 // ClientInfo is what the MediaBrowser Authorization header carries about the caller.
@@ -423,19 +437,12 @@ func PrincipalFrom(ctx context.Context) *model.Principal {
 	return p
 }
 
-// refuseJSON answers with a ready JSON body.
-func refuseJSON(w http.ResponseWriter, status int, body string) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_, _ = w.Write([]byte(body))
-}
-
 // Middleware resolves the caller. If required is true, unauthenticated requests get 401.
 func (s *Service) Middleware(required bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			token, _ := TokenFromRequest(r)
-			p, err := s.ResolveFrom(r.Context(), token, RemoteIP(r))
+			p, ended, err := s.resolve(r.Context(), token, RemoteIP(r))
 			if err != nil {
 				// The asker left while it was looked up (a page scrolled on, its pictures no
 				// longer wanted): there is nobody to answer and nothing is wrong here. Each
@@ -458,16 +465,26 @@ func (s *Service) Middleware(required bool) func(http.Handler) http.Handler {
 			// comes as ?mt= (the browser's <video> cannot send headers) or as the
 			// X-Roxy-Media-Token header (the TV player: it keeps the token out of URLs, which
 			// libmpv writes to the device log).
+			// endedDevice: a media token or the media cookie made for a device that is no
+			// longer signed in, to say why when the request is refused.
+			endedDevice := ""
 			if p == nil {
 				mt := r.Header.Get(MediaTokenHeader)
 				if mt == "" {
 					mt = r.URL.Query().Get("mt")
 				}
 				if mt != "" {
-					if src, uid, dev, err := s.verifyMediaToken(r.Context(), mt); err == nil && mediaPathFor(r.URL.Path, src) {
+					src, uid, dev, err := s.verifyMediaToken(r.Context(), mt)
+					if err == nil && mediaPathFor(r.URL.Path, src) {
 						if u, err := s.deviceUser(r.Context(), uid, dev); err == nil && u != nil && !u.IsDisabled {
 							p = &model.Principal{UserID: u.ID, User: u, MediaSource: src, MediaDevice: dev}
+						} else if err == nil {
+							endedDevice = dev
 						}
+					}
+					var gone *deviceSignedOut
+					if errors.As(err, &gone) {
+						endedDevice = gone.device
 					}
 				}
 			}
@@ -476,10 +493,17 @@ func (s *Service) Middleware(required bool) func(http.Handler) http.Handler {
 			// here, so a cookie cannot widen what those may do.
 			if p == nil && (r.Method == http.MethodGet || r.Method == http.MethodHead) && s.CookieRoute != nil {
 				if c, err := r.Cookie(MediaCookie); err == nil && c.Value != "" && s.CookieRoute(r) {
-					if uid, dev, err := s.verifyMediaCookie(r.Context(), c.Value); err == nil {
+					uid, dev, err := s.verifyMediaCookie(r.Context(), c.Value)
+					if err == nil {
 						if u, err := s.deviceUser(r.Context(), uid, dev); err == nil && u != nil && !u.IsDisabled {
 							p = &model.Principal{UserID: u.ID, User: u, MediaDevice: dev, MediaCookie: true}
+						} else if err == nil {
+							endedDevice = dev
 						}
+					}
+					var gone *deviceSignedOut
+					if errors.As(err, &gone) {
+						endedDevice = gone.device
 					}
 				}
 			}
@@ -494,7 +518,8 @@ func (s *Service) Middleware(required bool) func(http.Handler) http.Handler {
 				}
 				// In the form every other error has ({"error", "code"}): it was {"Message":
 				// "Unauthorized"}, a shape no client of Roxy's reads and the documents never had.
-				refuseJSON(w, http.StatusUnauthorized, `{"error":"Not signed in.","code":"unauthorized"}`)
+				// With why, when the server ended this sign-in itself (SignedOutReason).
+				s.refuseSignedOut(w, r, ended, endedDevice)
 				return
 			}
 			if p != nil {

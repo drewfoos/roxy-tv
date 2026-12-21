@@ -10,6 +10,7 @@ import (
 
 	"github.com/roxy-media/roxy/server/internal/auth"
 	"github.com/roxy-media/roxy/server/internal/model"
+	"github.com/roxy-media/roxy/server/internal/store"
 )
 
 // codeWrongPasswords: the sign-in (or a password change) is held back after too many wrong
@@ -141,7 +142,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	p := auth.PrincipalFrom(r.Context())
 	if p != nil && p.DeviceID != "" {
-		_ = s.store.DeleteDevice(r.Context(), p.DeviceID)
+		_ = s.store.EndDevice(r.Context(), p.DeviceID, store.EndedSignedOut) // another tab or copy of the app is told why
 		s.hub.Remove(p.DeviceID)
 		s.board.Forget(p.DeviceID)
 	}

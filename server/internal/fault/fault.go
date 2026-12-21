@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/roxy-media/roxy/server/internal/store"
 	"modernc.org/sqlite"
 )
 
@@ -59,13 +60,14 @@ func Ref() string {
 }
 
 // DiskFull: err is, or wraps, the disk's being full: SQLite's "database or disk is full",
-// or a write the system refused for want of room (or of the owner's quota).
+// a write the system refused for want of room (or of the owner's quota), or what the
+// store names a full disk where SQLite says "disk I/O error" (store.ErrDiskFull).
 func DiskFull(err error) bool {
 	var db *sqlite.Error
 	if errors.As(err, &db) && db.Code()&0xff == sqliteFull {
 		return true
 	}
-	return errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT)
+	return errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) || errors.Is(err, store.ErrDiskFull)
 }
 
 // Busy: err is SQLite giving up on a database something else held (another program

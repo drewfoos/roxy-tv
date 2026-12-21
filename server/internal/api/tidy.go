@@ -46,4 +46,8 @@ func (s *Server) signOutIdleDevices(ctx context.Context) {
 	case n > 0:
 		slog.Info("devices: signed out the ones nobody had used for half a year", "devices", n)
 	}
+	// Why a sign-in ended is kept a while for the device that comes back (store.EndedSignInsKept).
+	if _, err := s.store.ForgetEndedSignIns(ctx, time.Now()); err != nil && ctx.Err() == nil {
+		slog.Warn("devices: old notes of ended sign-ins could not be dropped", "err", err)
+	}
 }

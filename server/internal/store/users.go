@@ -117,15 +117,23 @@ func (s *Store) ListDevices(ctx context.Context, userID string) ([]model.Device,
 	return out, err
 }
 
-// DeleteUserDevice signs one of the user's devices out; false when it isn't theirs.
+// DeleteUserDevice signs one of the user's devices out (from Devices on another one);
+// false when it isn't theirs.
 func (s *Store) DeleteUserDevice(ctx context.Context, userID, id string) (bool, error) {
 	defer s.signInsChanged()
-	res, err := execSQL(ctx, s.db, `DELETE FROM devices WHERE id = ? AND user_id = ?`, id, userID)
-	if err != nil {
-		return false, err
-	}
-	n, _ := res.RowsAffected()
-	return n > 0, nil
+	var n int64
+	err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := noteEnded(ctx, tx, EndedRemoved, `id = ? AND user_id = ?`, id, userID); err != nil {
+			return err
+		}
+		res, err := execSQL(ctx, tx, `DELETE FROM devices WHERE id = ? AND user_id = ?`, id, userID)
+		if err != nil {
+			return err
+		}
+		n, _ = res.RowsAffected()
+		return nil
+	})
+	return n > 0, err
 }
 
 // TouchDevice marks a device seen now, from ip when known (empty keeps the last one).
@@ -135,10 +143,9 @@ func (s *Store) TouchDevice(ctx context.Context, id, ip string) error {
 	return err
 }
 
+// DeleteDevice signs a device out as removed (EndedRemoved); EndDevice names another reason.
 func (s *Store) DeleteDevice(ctx context.Context, id string) error {
-	defer s.signInsChanged()
-	_, err := execSQL(ctx, s.db, `DELETE FROM devices WHERE id = ?`, id)
-	return err
+	return s.EndDevice(ctx, id, EndedRemoved)
 }
 
 // DeviceSignedIn: deviceID is a device of userID that is still signed in.
@@ -230,6 +237,9 @@ func (s *Store) ChangePassword(ctx context.Context, userID, hash, keepDevice str
 	if _, err := execSQL(ctx, tx, `UPDATE users SET password_hash = ? WHERE id = ?`, hash, userID); err != nil {
 		return err
 	}
+	if err := noteEnded(ctx, tx, EndedPassword, `user_id = ? AND id <> ?`, userID, keepDevice); err != nil {
+		return err
+	}
 	if _, err := execSQL(ctx, tx, `DELETE FROM devices WHERE user_id = ? AND id <> ?`, userID, keepDevice); err != nil {
 		return err
 	}
@@ -278,6 +288,16 @@ func (s *Store) SaveUserChanges(ctx context.Context, u *model.User, passwordHash
 		}
 	}
 	if signOut {
+		why := EndedRemoved
+		switch {
+		case passwordHash != "":
+			why = EndedPassword
+		case u.IsDisabled:
+			why = EndedDisabled
+		}
+		if err := noteEnded(ctx, tx, why, `user_id = ?`, u.ID); err != nil {
+			return err
+		}
 		if _, err := execSQL(ctx, tx, `DELETE FROM devices WHERE user_id = ?`, u.ID); err != nil {
 			return err
 		}
@@ -305,6 +325,9 @@ func (s *Store) DeleteUser(ctx context.Context, id, heir string) error {
 	}
 	defer tx.Rollback()
 	if _, err := execSQL(ctx, tx, `UPDATE requests SET requested_by = COALESCE(NULLIF(requested_by, ''), (SELECT name FROM users WHERE id = ?)), user_id = ? WHERE user_id = ?`, id, heir, id); err != nil {
+		return err
+	}
+	if err := noteEnded(ctx, tx, EndedDeleted, `user_id = ?`, id); err != nil { // its devices go with it
 		return err
 	}
 	if _, err := execSQL(ctx, tx, `DELETE FROM users WHERE id = ?`, id); err != nil {
