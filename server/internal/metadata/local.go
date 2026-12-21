@@ -34,9 +34,9 @@ import (
 // home video) carry their own: tvshow.nfo + poster.jpg in the show folder, and an .nfo
 // (+ "-thumb.jpg") per episode.
 //
-//   <Show>/tvshow.nfo, poster.jpg|folder.jpg, fanart.jpg|backdrop.jpg, clearlogo.png|logo.png
+//   <Show>/tvshow.nfo, poster.jpg|folder.jpg, fanart.jpg|backdrop.jpg, clearlogo.png|logo.png, keyart.jpg
 //   <Show>/[Season NN/]<episode>.nfo, <episode>-thumb.jpg
-//   <Movie>/movie.nfo or <file>.nfo, poster.jpg, fanart.jpg, clearlogo.png
+//   <Movie>/movie.nfo or <file>.nfo, poster.jpg, fanart.jpg, clearlogo.png, keyart.jpg
 //
 // An .nfo that names provider ids (<uniqueid type="tmdb">, <tmdbid>, ...) only points the
 // normal lookup at the right entry. One without ids is the metadata itself.
@@ -1103,15 +1103,18 @@ func (s *Service) localArtwork(ctx context.Context, it *model.Item, loc *local) 
 	}
 	backdrop := []string{"fanart", "backdrop", "background", "art", "fanart1", "backdrop1"}
 	logo := []string{"clearlogo", "logo"}
+	// Kodi's keyart: a poster with no words on it, the vertical banner ("hero").
+	hero := []string{"keyart"}
 	if it.Type == model.TypeMovie && loc.shared {
 		// A film in a collection folder: only the artwork named after its own file.
-		poster, backdrop, logo = []string{loc.stem + "-poster", loc.stem}, nil, nil
+		poster, backdrop, logo, hero = []string{loc.stem + "-poster", loc.stem}, nil, nil, nil
 	}
 	if it.Type == model.TypeMovie {
 		backdrop = append([]string{loc.stem + "-fanart", loc.stem + "-backdrop"}, backdrop...)
 		logo = append([]string{loc.stem + "-clearlogo", loc.stem + "-logo"}, logo...)
+		hero = append([]string{loc.stem + "-keyart"}, hero...)
 	}
-	for typ, bases := range map[string][]string{"poster": poster, "backdrop": backdrop, "logo": logo} {
+	for typ, bases := range map[string][]string{"poster": poster, "backdrop": backdrop, "logo": logo, "hero": hero} {
 		src := firstFile(loc.dir, withExts(bases...)...)
 		if typ == "poster" {
 			src = posterOf(loc.dir, bases...)

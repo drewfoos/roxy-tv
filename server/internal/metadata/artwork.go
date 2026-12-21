@@ -77,7 +77,7 @@ func (t *TMDB) Candidates(ctx context.Context, isMovie bool, tmdbID int, typ str
 		src = list.Posters
 		preview = "w342"
 	case "hero":
-		// The Home banner: posters without a title on them.
+		// The vertical banner (the phone's Home and title pages): posters without a title on them.
 		for _, im := range list.Posters {
 			if Textless(im.Lang) {
 				src = append(src, im)

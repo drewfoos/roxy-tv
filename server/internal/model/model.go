@@ -122,8 +122,10 @@ type UserData struct {
 	SubtitleIndex *int       `json:"subtitleIndex,omitempty"`
 }
 
-// ImageTypes are the image kinds an item can carry. "hero" is a textless poster (no
-// title baked in) for the phone's Home banner, where the logo is drawn over it.
+// ImageTypes are the image kinds an item can carry. "hero" is the vertical banner: a
+// textless poster (no title baked in; Kodi's "keyart" beside the media, else TMDB's or
+// fanart.tv's) for the phone's banners (Home and the title pages), where the logo is
+// drawn over it. The TV and the web keep the backdrop.
 var ImageTypes = []string{"poster", "backdrop", "logo", "thumb", "hero"}
 
 func IsImageType(t string) bool {
