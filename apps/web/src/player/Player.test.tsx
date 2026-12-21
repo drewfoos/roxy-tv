@@ -34,7 +34,7 @@ vi.mock('./subtitles', () => ({ createSubtitleRenderer: () => subs }))
 const canPlay = vi.hoisted(() => ({ ok: true }))
 vi.mock('./canPlay', () => ({ canPlayVideo: async () => canPlay.ok }))
 
-import { Player, REMUX_ZERO_WAIT_MS, STALL_MS, STOPPED_SENDING, TOKEN_EXPIRED, WAITING_FOR_SERVER } from './Player'
+import { FILE_REPLACED, NO_ANSWER_WAIT_SEC, Player, QUIET_TRIES, REMUX_ZERO_WAIT_MS, STALL_MS, STOPPED_SENDING, TOKEN_EXPIRED, WAITING_FOR_SERVER } from './Player'
 import { connection } from '../api/connection'
 import { placeSaves } from './placeSaves'
 
@@ -1189,6 +1189,153 @@ describe('Player', () => {
       await flush()
       expect(host.querySelector('.player__error')).toBeNull()
       expect(play).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  // The element cannot read why a stream failed: the player asked only the file itself,
+  // so a conversion refused because every place was taken read "the server could not
+  // prepare a stream this browser can play" and was never asked again; a busy remux was
+  // converted instead; a token refused with "too many requests" said the server's raw
+  // words, and a "can't reach" stayed beside "Back online" (audit 2026-12-20 WP-4 to WP-7).
+  describe('a stream the server refuses', () => {
+    const json = (status: number, body: unknown, headers: Record<string, string> = {}) => ({
+      ok: status < 400,
+      status,
+      headers: new Headers({ 'content-type': 'application/json', ...headers }),
+      json: async () => body,
+    })
+    /** The server, answering a look at a stream with `answer` (by method and address), its health and the rest with OK. */
+    const server = (answer: (method: string, url: string) => unknown) =>
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string, init?: RequestInit) => {
+          if (url === '/healthz') return { ok: true, status: 200, json: async () => ({ status: 'ok' }) }
+          return answer(init?.method ?? 'GET', url) ?? { ok: true, status: 200, headers: new Headers() }
+        }),
+      )
+    const fail = async (code: number) => {
+      Object.defineProperty(video(), 'error', { value: { code }, configurable: true })
+      fire('error')
+      await flush()
+    }
+    const wait = (ms: number) => act(async () => { await new Promise((r) => setTimeout(r, ms)) })
+    const said = () => host.querySelector('.player__error p')
+    const tryButton = () => host.querySelector<HTMLButtonElement>('.player__error button')
+
+    it('every conversion place taken: asked again quietly after the wait named, then said with the reference', async () => {
+      prefs.set({ quality: 480 })
+      server((method, url) => (method === 'GET' && url.includes('/transcode') ? json(503, { error: 'Every conversion place is taken.', code: 'conversions_full', ref: 'cf010203' }, { 'Retry-After': '0' }) : null))
+      await mount(item('a', 'aac'))
+      await act(async () => { await video().play() })
+      const conversion = st(video()).src
+      expect(conversion).toContain('/transcode')
+      for (let i = 0; i < QUIET_TRIES; i++) {
+        play.mockClear()
+        await fail(4)
+        expect(said()).toBeNull() // quietly
+        await wait(300)
+        await flush()
+        expect(play).toHaveBeenCalledWith(conversion) // the same conversion, asked again
+      }
+      await fail(4)
+      expect(said()?.textContent).toContain('The server is converting as many videos as it can.')
+      expect(said()?.textContent).not.toContain('this browser')
+      expect(said()?.querySelector('.said__ref')?.textContent).toBe('Reference cf010203')
+      expect(tryButton()?.textContent).toBe('Try again')
+    })
+
+    it('a busy remux is asked again, not made a conversion (a dearer job for a busy server)', async () => {
+      server((method, url) => (method === 'GET' && url.includes('/remux') ? json(503, { error: 'busy', code: 'conversions_full' }, { 'Retry-After': '0' }) : null))
+      await mount(item('a', 'ac3'))
+      await act(async () => { await video().play() })
+      expect(st(video()).src).toContain('/remux')
+      play.mockClear()
+      await fail(4)
+      await wait(300)
+      await flush()
+      expect(play.mock.calls.map((c) => String(c[0]))).toEqual([expect.stringContaining('/remux')])
+      expect(play.mock.calls.some((c) => String(c[0]).includes('/transcode'))).toBe(false)
+    })
+
+    it('a token refused for too many requests is asked for again by itself, and plays', async () => {
+      api.mediaToken.mockRejectedValueOnce(Object.assign(new Error('Roxy is getting too many requests from this device. Try again in a moment.'), { status: 429, code: 'rate_limited', retryAfterSec: 0 }))
+      await mount(item('a', 'aac'))
+      expect(said()).toBeNull()
+      await wait(300)
+      await flush()
+      expect(api.mediaToken).toHaveBeenCalledTimes(2)
+      expect(play).toHaveBeenCalled()
+      expect(said()).toBeNull()
+    })
+
+    it('no answer from a server that answers is asked again, and said with a Try again only after that', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        const noAnswer = () => Object.assign(new Error("Roxy didn't answer in time. Try again."), { status: 0, name: 'TimedOut' })
+        api.mediaToken.mockRejectedValue(noAnswer())
+        host = document.createElement('div')
+        document.body.appendChild(host)
+        root = createRoot(host)
+        await act(async () => root.render(<Harness first={item('a', 'aac')} />))
+        for (let i = 0; i < 10; i++) await act(async () => { await vi.advanceTimersByTimeAsync(NO_ANSWER_WAIT_SEC * 1000) })
+        expect(api.mediaToken).toHaveBeenCalledTimes(QUIET_TRIES + 1)
+        expect(said()?.textContent).toBe("Roxy didn't answer in time. Try again.")
+        // The server is back after being away: the error is over, and it plays by itself.
+        api.mediaToken.mockReset()
+        api.mediaToken.mockResolvedValue({ token: 'tok' })
+        act(() => connection.failed())
+        await act(async () => { connection.answered() })
+        for (let i = 0; i < 5; i++) await act(async () => { await vi.advanceTimersByTimeAsync(10) })
+        expect(said()).toBeNull()
+        expect(play).toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('a file that is gone says so, with no Try again (asking again gets the same)', async () => {
+      server((method, url) => (method === 'HEAD' && url.includes('/v1/stream/') ? { ok: false, status: 404, headers: new Headers({ 'X-Roxy-Code': 'file_gone', 'X-Roxy-Ref': 'ab12cd34' }) } : null))
+      await mount(item('a', 'aac'))
+      await act(async () => { await video().play() })
+      await fail(4)
+      expect(said()?.textContent).toContain('This video is no longer on the server.')
+      expect(tryButton()).toBeNull()
+    })
+
+    it('another file in its place is said as such, not as a dropped connection', async () => {
+      const it1 = item('a', 'aac')
+      it1.mediaSources![0].size = 1000
+      server((method, url) => (method === 'HEAD' && url.includes('/v1/stream/') ? { ok: true, status: 200, headers: new Headers({ 'Content-Length': '2000' }) } : null))
+      await mount(it1)
+      await act(async () => { await video().play() })
+      playTo(10)
+      await fail(2)
+      expect(said()?.textContent).toBe(FILE_REPLACED)
+      expect(tryButton()).not.toBeNull()
+    })
+
+    it('never says a bare "Playback error" number', async () => {
+      await mount(item('a', 'aac'))
+      await act(async () => { await video().play() })
+      await fail(99)
+      expect(said()?.textContent).not.toMatch(/Playback error|99/)
+    })
+  })
+
+  // Subtitles switched during a blip stayed off after "Back online", the switch saying on
+  // (audit 2026-12-20 WP-15); a server failure's note had no reference.
+  describe('subtitles that could not be loaded', () => {
+    it('are loaded again when the server is back, and the note has the reference', async () => {
+      subs.setTrack.mockRejectedValueOnce(Object.assign(new Error('x'), { status: 500, ref: 'subs0001' }))
+      await mount(item('a', 'aac'))
+      expect(host.querySelector('.player__notice')?.textContent).toContain("Subtitles couldn't be loaded.")
+      expect(host.querySelector('.player__notice .said__ref')?.textContent).toBe('Reference subs0001')
+      const asked = subs.setTrack.mock.calls.length
+      act(() => connection.failed())
+      await act(async () => { connection.answered() })
+      await flush()
+      expect(subs.setTrack.mock.calls.length).toBe(asked + 1)
+      expect((subs.setTrack.mock.calls.at(-1)![1] as { index: number } | null)?.index).toBe(2)
     })
   })
 

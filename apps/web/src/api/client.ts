@@ -8,7 +8,7 @@ import type { AccountUser, ActiveSessions, AddressSettings, ApiKeyRow, ArrSettin
 import type { DiscoverDetail, DiscoverEpisode, DiscoverFilms, DiscoverItem, DiscoverResponse, ItemDetails, HomeResponse, Item, ItemsResponse, LegalDoc, RequestRow, LoginResponse, MediaSource, MediaTokenResponse, Profile, ProfilesResponse, RelatedResponse, Section, SetupStatus, SourceFont, StandInFace, StandInTable, SystemInfo, TrickplayManifest, UserData, Me } from './types'
 import { serverWidth } from './imageWidths'
 import { tmdbSized } from './tmdbSizes'
-import { CUT_SHORT, NOT_ROXY, SIGNED_OUT, TOOK_TOO_LONG, wordsFor, type ErrorFacts } from './words'
+import { CUT_SHORT, NOT_ROXY, readAnswer, SIGNED_OUT, TOOK_TOO_LONG, type ErrorFacts } from './words'
 
 // The words of every error code live beside the client; reached from here as well.
 export * from './words'
@@ -47,31 +47,13 @@ export class NetworkError extends ApiError {
 }
 
 /**
- * The error an answer that is not OK stands for, from its status, its headers and its body
- * (already read, or null when it was not JSON). Every place that reads an error answer
- * itself (a download's check, the players' look at a stream) makes its error here, so all
- * of them say the table's words.
+ * The error an answer that is not OK stands for (see readAnswer): every place that reads
+ * an error answer itself (a download's check) makes its error here, so all of them say
+ * the table's words.
  */
 export function errorOfAnswer(status: number, headers: Headers | undefined | null, body: unknown): ApiError {
-  const j = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>
-  const str = (v: unknown) => (typeof v === 'string' ? v : undefined)
-  // A header is taken only in its own shape: a code is a word, a reference letters and
-  // digits, a wait a number (whatever else a stand-in or a proxy puts there is not).
-  const header = (name: string, shape: RegExp) => {
-    const v = headers?.get?.(name)
-    return typeof v === 'string' && shape.test(v.trim()) ? v.trim() : undefined
-  }
-  const code = str(j.code) ?? header('X-Roxy-Code', /^[a-z][a-z_]{1,40}$/) ?? ''
-  const retry = Number(header('Retry-After', /^\d{1,6}$/) ?? NaN)
-  const facts: ErrorFacts = {
-    ref: str(j.ref) ?? header('X-Roxy-Ref', /^[0-9A-Za-z-]{4,40}$/),
-    retryAfterSec: Number.isFinite(retry) && retry >= 0 ? retry : undefined,
-    reason: str(j.reason),
-    upstream: str(j.upstream),
-    detail: str(j.detail),
-    serverWords: str(j.error) ?? '',
-  }
-  return new ApiError(status, wordsFor(status, code, facts), code, facts)
+  const a = readAnswer(status, headers, body)
+  return new ApiError(status, a.words, a.code, a.facts)
 }
 
 /**
@@ -533,12 +515,12 @@ export const api = {
   /** Subtitle and font bytes are fetched with the device token (fetch, not a URL the browser follows). */
   async subtitleText(sourceId: string, index: number): Promise<string> {
     const res = await signedFetch(`/v1/sources/${sourceId}/subtitles/${index}`)
-    if (!res.ok) throw new ApiError(res.status, `subtitle ${index}: ${res.status}`)
+    if (!res.ok) throw errorOfAnswer(res.status, res.headers, await res.json().catch(() => null))
     return res.text()
   },
   async attachmentBytes(sourceId: string, index: number): Promise<Uint8Array> {
     const res = await signedFetch(`/v1/sources/${sourceId}/attachments/${index}`)
-    if (!res.ok) throw new ApiError(res.status, `attachment ${index}: ${res.status}`)
+    if (!res.ok) throw errorOfAnswer(res.status, res.headers, await res.json().catch(() => null))
     return new Uint8Array(await res.arrayBuffer())
   },
   /**

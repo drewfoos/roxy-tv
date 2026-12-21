@@ -177,3 +177,38 @@ export const CUT_SHORT = "The server's answer was cut short. Try again."
 
 /** Said for a call given up on at its limit while the server answers its health check. */
 export const TOOK_TOO_LONG = "Roxy didn't answer in time. Try again."
+
+/** What an error answer says: its code, the table's words for it, and the rest it carries. */
+export interface Answer {
+  status: number
+  code: string
+  words: string
+  facts: ErrorFacts
+}
+
+/**
+ * Reads an answer that is not OK from its status, its headers and its body (already read,
+ * or null when it was not JSON): the players' look at a stream and the client's errors
+ * both go by it, so all of them say the table's words.
+ */
+export function readAnswer(status: number, headers: Headers | undefined | null, body: unknown): Answer {
+  const j = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>
+  const str = (v: unknown) => (typeof v === 'string' ? v : undefined)
+  // A header is taken only in its own shape: a code is a word, a reference letters and
+  // digits, a wait a number (whatever else a stand-in or a proxy puts there is not).
+  const header = (name: string, shape: RegExp) => {
+    const v = headers?.get?.(name)
+    return typeof v === 'string' && shape.test(v.trim()) ? v.trim() : undefined
+  }
+  const code = str(j.code) ?? header('X-Roxy-Code', /^[a-z][a-z_]{1,40}$/) ?? ''
+  const retry = Number(header('Retry-After', /^\d{1,6}$/) ?? NaN)
+  const facts: ErrorFacts = {
+    ref: str(j.ref) ?? header('X-Roxy-Ref', /^[0-9A-Za-z-]{4,40}$/),
+    retryAfterSec: Number.isFinite(retry) && retry >= 0 ? retry : undefined,
+    reason: str(j.reason),
+    upstream: str(j.upstream),
+    detail: str(j.detail),
+    serverWords: str(j.error) ?? '',
+  }
+  return { status, code, words: wordsFor(status, code, facts), facts }
+}

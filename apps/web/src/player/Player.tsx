@@ -15,6 +15,8 @@ import { createSubtitleRenderer, type SubtitleRenderer } from './subtitles'
 import { clampDelay, delayLabel, savedSubDelay, saveSubDelay, SUB_DELAY_STEP } from './subOffset'
 import { usePlayerKeys } from './usePlayerKeys'
 import { placeNotSaved, placeSaves } from './placeSaves'
+import { BUSY_CODES, BUSY_WAIT_SEC, lookAtStream } from './look'
+import { Said } from '../components/Connection'
 
 /** How long a remux load waits for the stream's zero (see load) before playing without it. */
 export const REMUX_ZERO_WAIT_MS = 1000
@@ -107,9 +109,6 @@ function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
 }
 
-/** What a look at a stream found: it would be served; the server is away; the media token was refused; something else, in words. */
-type StreamLook = { kind: 'ok' } | { kind: 'away' } | { kind: 'expired' } | { kind: 'error'; text: string }
-
 export const TOKEN_EXPIRED = 'The playback link expired. Reload the page to keep watching.'
 /** Said when a stream stopped sending again and again while the server still answers (see STALL_MS). */
 export const STOPPED_SENDING = 'The server stopped sending this video.'
@@ -125,21 +124,20 @@ export const STALL_MS = 15_000
 export const WAITING_FOR_SERVER = "Can't reach Roxy. Playback goes on by itself when it's back."
 
 /**
- * Asks the server for a file's stream headers only (HEAD). Sent without the app's 401
- * handling on purpose: an expired media token is not a signed-out session.
+ * Times in a row a load the server refused for now (every conversion place taken, too
+ * many requests) or did not answer while it answers its health check is asked for again
+ * by itself, after the wait the server named, before the player says so (with Try again).
+ * Said at once, "the server could not prepare a stream this browser can play" blamed the
+ * browser for a busy server, and nothing ever asked again (audit 2026-12-20 WP-4, WP-5).
  */
-async function probeStream(url: string): Promise<StreamLook> {
-  try {
-    const res = await fetch(url, { method: 'HEAD' })
-    if (res.ok) return { kind: 'ok' }
-    if (res.status === 404) return { kind: 'error', text: 'This file is no longer on the server. It may have been deleted or replaced.' }
-    if (res.status === 401 || res.status === 403) return { kind: 'expired' }
-    return { kind: 'error', text: `The server could not stream this file (HTTP ${res.status}).` }
-  } catch {
-    return { kind: 'away' }
-  }
-}
+export const QUIET_TRIES = 2
+/** The wait before a load that got no answer from a server that answers is asked again. */
+export const NO_ANSWER_WAIT_SEC = 3
+/** Said when the file in the library's place is another one than the player opened. */
+export const FILE_REPLACED = 'This file was replaced on the server. Try again to play the new copy from where you were.'
 
+/** What kind of error the player shows: over when the server is back (net), never to be tried again (final), or another. */
+type ErrorKind = 'net' | 'final' | 'other'
 
 /**
  * Roxy's player, laid out like Crunchyroll's: a seek bar across the top of the controls
@@ -222,7 +220,23 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
   // What the player was doing at the last report (playing | paused | stopped).
   const lastState = useRef('')
 
-  const [error, setError] = useState<string | null>(null)
+  const [error, setErrorState] = useState<string | null>(null)
+  // Its kind (see ErrorKind), and the error itself for handlers made at mount.
+  const [errorKind, setErrorKind] = useState<ErrorKind>('other')
+  const errorNow = useRef<{ text: string; kind: ErrorKind } | null>(null)
+  const setError = useCallback((text: string | null, kind: ErrorKind = 'other') => {
+    errorNow.current = text ? { text, kind } : null
+    setErrorState(text)
+    setErrorKind(kind)
+  }, [])
+  // Loads asked for again by themselves in a row (QUIET_TRIES), and the one waiting to be.
+  const quietTries = useRef(0)
+  const quietTimer = useRef<number | null>(null)
+  const dropQuiet = () => {
+    if (quietTimer.current != null) window.clearTimeout(quietTimer.current)
+    quietTimer.current = null
+  }
+  useEffect(() => dropQuiet, [])
   // The server does not answer: the player waits for it, and goes on from where the stream
   // stopped when it does (the apps do the same). It used to give up at once, "Couldn't
   // reach the server", with nothing to try again by itself.
@@ -305,6 +319,9 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
   // waits for this item's. It is the only place subtitles are fetched: the start effect
   // fetched them too, in the same commit, megabytes of text and fonts beside the video.
   const [tracksOf, setTracksOf] = useState(item.id)
+  // The shown subtitle track's last load failed; counted up to load it again.
+  const subsFailed = useRef(false)
+  const [subsTry, setSubsTry] = useState(0)
 
   const absTime = useCallback(() => {
     const v = videoRef.current
@@ -531,21 +548,54 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
   const reload = useCallback(
     (startSec: number, audio: number | null, resume = false) => {
       const my = loadGen.current + 1 // the number this load takes
+      dropQuiet()
       setError(null) // a new try: an earlier failure's message no longer applies
       const play = resume || meantToPlay.current || (videoRef.current ? !videoRef.current.paused : false)
-      load(startSec, audio, resume).catch((e: unknown) => {
-        if (my !== loadGen.current) return
-        // The media token could not be had: is the server there at all?
-        void connection.check().then((up) => {
-          if (my !== loadGen.current) return
-          if (up) setError(errorText(e))
-          else waitForServer(startSec, audio, play)
-        })
-      })
+      load(startSec, audio, resume).catch((e: unknown) => loadFailed(e, my, startSec, audio, play))
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [load],
   )
+
+  /**
+   * A load that failed before its stream opened (the media token could not be had): the
+   * server away is waited for; no answer from a server that answers, or a refusal that
+   * passes (too many requests, Roxy busy), is asked again by itself after a moment; the
+   * rest is said, in the table's words with its reference.
+   */
+  const loadFailed = (e: unknown, my: number, at: number, audio: number | null, play: boolean) => {
+    if (my !== loadGen.current) return
+    void connection.check().then((up) => {
+      if (my !== loadGen.current) return
+      if (!up) return waitForServer(at, audio, play)
+      const err = e as { status?: number; code?: string; retryAfterSec?: number } | null
+      if (err?.status === 0) return later(at, audio, play, NO_ANSWER_WAIT_SEC, errorText(e), 'net')
+      if (BUSY_CODES.has(err?.code ?? '')) return later(at, audio, play, err?.retryAfterSec ?? BUSY_WAIT_SEC, errorText(e))
+      setError(errorText(e))
+    })
+  }
+
+  /**
+   * Asks for the stream again after [waitSec], quietly (the spinner turns), up to
+   * QUIET_TRIES times in a row; then [words] are said, with Try again.
+   */
+  const later = (at: number, audio: number | null, play: boolean, waitSec: number, words: string, kind: ErrorKind = 'other') => {
+    dropQuiet()
+    if (quietTries.current >= QUIET_TRIES) {
+      setError(words, kind)
+      return
+    }
+    quietTries.current++
+    setError(null)
+    setWaiting(true)
+    const my = loadGen.current
+    meantToPlay.current = meantToPlay.current || play
+    quietTimer.current = window.setTimeout(() => {
+      quietTimer.current = null
+      if (my !== loadGen.current) return // the viewer moved on meanwhile
+      reload(at, audio, play)
+    }, Math.max(0.25, Math.min(waitSec, 30)) * 1000)
+  }
 
   /**
    * The server does not answer: the player waits where the stream stopped ([at], on the
@@ -563,7 +613,12 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     () =>
       connection.onBack(() => {
         const w = resumeWhenBack.current
-        if (!w) return
+        if (!w) {
+          // An error that said the server could not be reached is over: the stream is
+          // opened again by itself (it stayed beside the strip's "Back online": WP-4).
+          if (errorNow.current?.kind === 'net') tryAgainRef.current()
+          return
+        }
         resumeWhenBack.current = null
         setAway(false)
         reopens.current.reset() // the cuts were the server's absence, not the stream's
@@ -580,10 +635,13 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
    */
   const tryAgain = () => {
     reopens.current.reset()
+    quietTries.current = 0
     tokenRenewed.current = false
-    if (error === TOKEN_EXPIRED) tokenRef.current = ''
+    if (errorNow.current?.text === TOKEN_EXPIRED) tokenRef.current = ''
     reload(started.current ? lastAbs.current : askedStart.current, audioIndexRef.current, true)
   }
+  const tryAgainRef = useRef(tryAgain)
+  tryAgainRef.current = tryAgain
 
   const seekTo = useCallback(
     (t: number, auto = false) => {
@@ -638,6 +696,8 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     firstLoad.current = true
     resumeWhenBack.current = null
     setAway(false)
+    quietTries.current = 0
+    dropQuiet()
     tokenRenewed.current = false
     lastSent.current = ''
     refusedInRow.current = 0
@@ -672,14 +732,11 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       if (!live) return
       playableRef.current = ok
       setPlayable(ok)
-      load(at, tracks.audio).catch((e: unknown) => {
-        if (!live) return
-        // Opened while the server was away (its media token could not be had): wait for it.
-        void connection.check().then((up) => {
-          if (!live) return
-          if (up) setError(errorText(e))
-          else waitForServer(at, tracks.audio, true)
-        })
+      const loading = load(at, tracks.audio)
+      const my = loadGen.current
+      // Opened while the server was away (its media token could not be had): wait for it.
+      loading.catch((e: unknown) => {
+        if (live) loadFailed(e, my, at, tracks.audio, true)
       })
     })
     api.trickplay(source.id).then((m) => live && setTrick(m)).catch(() => undefined)
@@ -819,6 +876,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     const onPlaying = () => {
       endWait()
       tokenRenewed.current = false // the token in use works: a later refusal may be renewed again
+      quietTries.current = 0 // and a later refusal is asked again quietly from a fresh count
     }
     // A server stream (transcode or remux) that ended or dropped well before the end of
     // the file is a lost connection, not the end: the server ends a stream nobody read for
@@ -883,17 +941,23 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
      * the player waits for it; the media token refused, a new one is asked for, once; the
      * file gone or refused, that is said; served, [served] decides (null: go on with that).
      */
-    const askServer = (served: () => string | null) => {
+    const askServer = (served: (length: number | null) => string | null, failedStream = false) => {
       const my = loadGen.current
       const at = Math.max(absTime(), askedStart.current)
       const audio = audioIndexRef.current
       const play = !v.paused || meantToPlay.current
-      probeStream(api.streamUrl(source.id, tokenRef.current)).then((look) => {
+      // The stream that failed, when it was the server's (a conversion or a remux refused:
+      // its own answer says why); else the file itself, which says whether the server is
+      // there and the file still is. Only the file was asked, so a busy conversion was
+      // taken for one this browser could not play (WP-5), and a busy remux was converted
+      // instead, a dearer job for a busy server (WP-6).
+      const server = failedStream && modeRef.current.kind === 'server' && !!v.src
+      lookAtStream(server ? v.src : api.streamUrl(source.id, tokenRef.current), server).then((look) => {
         if (my !== loadGen.current) return // a newer load replaced this stream meanwhile
         if (look.kind === 'away') {
           void connection.check().then((up) => {
             if (my !== loadGen.current) return
-            if (up) setError("Couldn't reach the server. Check the connection and try again.")
+            if (up) later(at, audio, play, NO_ANSWER_WAIT_SEC, "Couldn't reach the server. Check the connection and try again.", 'net')
             else waitForServer(at, audio, play)
           })
           return
@@ -905,8 +969,9 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
           reload(at, audio, play)
           return
         }
-        if (look.kind === 'error') return setError(look.text)
-        const text = served()
+        if (look.kind === 'busy') return later(at, audio, play, look.waitSec, look.words)
+        if (look.kind === 'refused') return setError(look.words, look.final ? 'final' : 'other')
+        const text = served(look.length)
         if (text) setError(text)
       })
     }
@@ -930,12 +995,15 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       if (code === 3 && convertInstead()) return
       if (code === 2 && modeRef.current.kind === 'direct') {
         // The file itself, cut off (the server went away, or the link's token ran out at a
-        // seek): asked about, before giving up on it.
-        askServer(() => 'The connection to the server dropped while playing. Try again.')
+        // seek): asked about, before giving up on it. Another size than the file opened is
+        // another file in its place (replaced on the disk): said as such, and Try again
+        // plays the new copy (it was "the connection dropped", WP-7).
+        askServer((length) => (length != null && source.size && length !== source.size ? FILE_REPLACED : 'The connection to the server dropped while playing. Try again.'))
         return
       }
       if (code !== 4) {
-        setError(code === 2 ? 'The connection to the server dropped while playing. Try again.' : code === 3 ? 'The video could not be decoded.' : `Playback error ${code ?? ''}`.trim())
+        // (Never "Playback error 1": a number the browser gave says nothing to a person.)
+        setError(code === 2 ? 'The connection to the server dropped while playing. Try again.' : code === 3 ? 'The video could not be decoded.' : code === 1 ? 'The video stopped loading. Try again.' : 'This browser could not play the video. Try again.')
         return
       }
       // Code 4 ("source not supported") is also what the browser reports when the URL
@@ -947,7 +1015,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       askServer(() => {
         if (own && convertInstead()) return null
         return direct ? 'This file cannot be played in this browser (unsupported video or audio codec).' : 'The server could not prepare a stream this browser can play.'
-      })
+      }, true)
     }
     const onEnd = () => {
       if (reconnect() !== 'end') return
@@ -1018,10 +1086,17 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     subDelayRef.current = delay
     setSubDelay(delay)
     subs.setDelay(delay)
-    subs.setTrack(source.id, track).catch(() => {
-      if (subsRef.current === subs) showNotice(SUBS_FAILED)
+    subsFailed.current = false
+    subs.setTrack(source.id, track).catch((e: unknown) => {
+      if (subsRef.current !== subs) return
+      // Loaded again when the server is back (they stayed off, the switch saying on: WP-15),
+      // and the server's reference said when it was its own failure.
+      subsFailed.current = true
+      const ref = (e as { ref?: string } | null)?.ref
+      showNotice(ref ? `${SUBS_FAILED} Reference ${ref}.` : SUBS_FAILED)
     })
-  }, [subIndex, subsOn, source, subTracks, showNotice, tracksOf, item.id])
+  }, [subIndex, subsOn, source, subTracks, showNotice, tracksOf, item.id, subsTry])
+  useEffect(() => connection.onBack(() => { if (subsFailed.current) setSubsTry((n) => n + 1) }), [])
   /** The viewer moves the shown subtitles by [by] seconds (later when above 0), or back to none (null). */
   const moveSubDelay = (by: number | null, say = false) => {
     if (!subsOn || subIndex == null) return
@@ -1133,10 +1208,15 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       {error && (
         <div className="player__error" role="alert">
           <div className="player__error-box">
-            <p>{error}</p>
-            <button type="button" className="btn btn--white" onClick={tryAgain}>
-              Try again
-            </button>
+            <p>
+              <Said text={error} />
+            </p>
+            {/* A file that is gone stays gone: asking again gets the same (docs/api/errors.md). */}
+            {errorKind !== 'final' && (
+              <button type="button" className="btn btn--white" onClick={tryAgain}>
+                Try again
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -1154,7 +1234,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
           )}
           {notice && (
             <div className="player__notice" role="status">
-              {notice}
+              <Said text={notice} />
             </div>
           )}
         </div>
