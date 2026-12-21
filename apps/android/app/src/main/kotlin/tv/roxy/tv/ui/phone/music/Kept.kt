@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.outlined.MusicNote
@@ -70,7 +71,7 @@ fun KeptCard(modifier: Modifier = Modifier) {
  * come (being fetched, or waiting and for what: [waits]) or did not come. Songs that only
  * wait for the Wi-Fi were said to be "being fetched" (error audit 2026-12-20, PM-5).
  */
-fun keptSays(index: KeptIndex, waits: KeptWait? = null): String {
+fun keptSays(index: KeptIndex, waits: KeptWait? = null, /** The fetching was paused by hand (OM-6). */ paused: Boolean = false): String {
     val here = index.kept
     val failed = index.songs.values.count { it.state == KeptState.Failed }
     val fetching = index.songs.values.any { it.state == KeptState.Fetching }
@@ -80,8 +81,10 @@ fun keptSays(index: KeptIndex, waits: KeptWait? = null): String {
             here.sumOf { maxOf(it.bytes, it.track.size) }.let { if (it > 0) "  ·  " + tv.roxy.tv.data.downloads.formatBytes(it) else "" },
         index.waiting.takeIf { it > 0 }?.let { n ->
             when {
+                paused -> (if (n == 1) "1 more waits" else "$n more wait") + ": paused"
                 fetching || waits == null -> if (n == 1) "1 more is being fetched" else "$n more are being fetched"
                 waits == KeptWait.Wifi -> (if (n == 1) "1 more waits" else "$n more wait") + " for Wi-Fi"
+                waits == KeptWait.Network -> (if (n == 1) "1 more waits" else "$n more wait") + " for a network connection"
                 else -> (if (n == 1) "1 more waits" else "$n more wait") + " for you to sign in"
             }
         },
@@ -97,10 +100,53 @@ fun MusicKeptPage(bottomInset: Dp, onBack: () -> Unit, /** Opens a kept group's 
     val groups = remember(index, records) { app.keptGroups.list(index, records) }
     val keep = LocalMenus.current?.keep
     val waits by app.keptSongs.waiting.collectAsStateWithLifecycle()
+    val batch by app.keptSongs.batch.collectAsStateWithLifecycle()
+    val paused by app.keptSongs.paused.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     MusicKeptBody(
         index, bottomInset, onBack, groups = groups, onOpenGroup = onOpenGroup, onLetGoGroup = { g -> keep?.askToLetGo(GroupRef(g.key, g.title, g.art)) },
         waits = waits, onTryAgain = app.keptSongs::retry, onTryAll = { app.keptSongs.retry() }, onRemove = app.keptSongs::dropSong,
+        batch = batch, paused = paused,
+        onPause = { app.keptSongs.pause(); tv.roxy.tv.music.KeptService.showPaused(context, app.keptSongs.batch.value) },
+        onResume = { tv.roxy.tv.music.KeptService.showPaused(context, null); app.keptSongs.resume() },
+        onCancel = { tv.roxy.tv.music.KeptService.showPaused(context, null); app.keptGroups.cancelComing() },
     )
+}
+
+/**
+ * The batch being kept, as a whole, at the head of the page (OM-6): how many of its songs
+ * are here and how much of its room, a bar, Pause (or Resume) and Cancel, which asks first
+ * and says what goes and what stays.
+ */
+@Composable
+private fun BatchRow(batch: tv.roxy.tv.music.BatchProgress, paused: Boolean, onPause: () -> Unit, onResume: () -> Unit, onCancel: () -> Unit) {
+    val look = LocalMusicLook.current
+    val sheet = LocalSheet.current
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 10.dp).clip(MusicShape.card).background(look.card).padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp).testTag("kept-batch")) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    (if (paused) "Paused: " else "Keeping ") + "${batch.here} of ${batch.songs} songs",
+                    fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = look.text, maxLines = 1, modifier = Modifier.testTag("kept-batch-says"),
+                )
+                if (batch.bytes > 0) Text(tv.roxy.tv.data.downloads.formatBytes(batch.hereBytes) + " of " + tv.roxy.tv.data.downloads.formatBytes(batch.bytes), fontSize = MusicType.small, color = look.soft, maxLines = 1)
+            }
+            if (paused) WordButton("Resume", "Resume keeping", "kept-batch-resume", onResume) else WordButton("Pause", "Pause keeping", "kept-batch-pause", onPause)
+            WordButton("Cancel", "Stop keeping what has not come", "kept-batch-cancel") {
+                sheet.show(
+                    SheetAsk(
+                        "Stop keeping these songs?", null,
+                        listOf(SheetEntry("Stop keeping them", danger = true, second = true) { onCancel() }, SheetEntry("Keep it going") {}),
+                        note = tv.roxy.tv.music.cancelWords(batch),
+                    ),
+                )
+            }
+        }
+        val done = if (batch.bytes > 0) batch.hereBytes.toFloat() / batch.bytes else if (batch.songs > 0) batch.here.toFloat() / batch.songs else 0f
+        Box(modifier = Modifier.padding(top = 8.dp, end = 8.dp).fillMaxWidth().height(3.dp).clip(MusicShape.chip).background(look.text.copy(alpha = 0.12f))) {
+            Box(modifier = Modifier.fillMaxWidth(done.coerceIn(0f, 1f)).height(3.dp).background(look.accent))
+        }
+    }
 }
 
 /**
@@ -130,6 +176,9 @@ internal fun MusicKeptBody(
     groups: List<tv.roxy.tv.music.KeptGroup> = emptyList(), onOpenGroup: (tv.roxy.tv.music.KeptGroup) -> Unit = {}, onLetGoGroup: (tv.roxy.tv.music.KeptGroup) -> Unit = {},
     /** What the songs that wait wait for (KeptSongs.waiting), and what can be done about those that could not be kept. */
     waits: KeptWait? = null, onTryAgain: (String) -> Unit = {}, onTryAll: () -> Unit = {}, onRemove: (String) -> Unit = {},
+    /** The batch being kept as a whole, whether it was paused by hand, and its Pause, Resume and Cancel (OM-6). */
+    batch: tv.roxy.tv.music.BatchProgress = tv.roxy.tv.music.BatchProgress(), paused: Boolean = false,
+    onPause: () -> Unit = {}, onResume: () -> Unit = {}, onCancel: () -> Unit = {},
 ) {
     val look = LocalMusicLook.current
     // The songs that are here, the one kept last first: what a press plays is this list.
@@ -140,9 +189,10 @@ internal fun MusicKeptBody(
             item(key = "head") {
                 Column(modifier = Modifier.padding(start = PhonePad, end = PhonePad, bottom = 20.dp)) {
                     Text("On this phone", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = look.text)
-                    Text(keptSays(now, waits), fontSize = 13.sp, lineHeight = 18.sp, color = look.soft, modifier = Modifier.padding(top = 4.dp).testTag("kept-says"))
+                    Text(keptSays(now, waits, paused), fontSize = 13.sp, lineHeight = 18.sp, color = look.soft, modifier = Modifier.padding(top = 4.dp).testTag("kept-says"))
                 }
             }
+            if (batch.left > 0 && batch.songs > 1 || paused && batch.left > 0) item(key = "batch") { BatchRow(batch, paused, onPause, onResume, onCancel) }
             item(key = "play") { PlayButtons(tracks, null) }
             // What could not be kept, first: each with why, and a way to try again.
             val failed = now.songs.values.filter { it.state == KeptState.Failed }

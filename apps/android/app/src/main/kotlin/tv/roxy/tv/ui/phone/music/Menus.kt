@@ -359,6 +359,7 @@ private fun songs(n: Int) = plural(n, "song")
 internal fun keepingWords(what: String, waits: tv.roxy.tv.music.KeptWait?): String = "Keeping $what on the phone" + when (waits) {
     tv.roxy.tv.music.KeptWait.Wifi -> " when you're on Wi-Fi"
     tv.roxy.tv.music.KeptWait.SignIn -> " when you sign in"
+    tv.roxy.tv.music.KeptWait.Network -> " when the phone is connected"
     null -> ""
 }
 
@@ -376,6 +377,8 @@ class MusicMenus(
     private val hearts: tv.roxy.tv.music.Hearts? = null,
     /** Albums, playlists and the liked songs kept as a whole (music/KeptGroups.kt); without them a group is kept as its songs are now. */
     groups: tv.roxy.tv.music.KeptGroups? = null,
+    /** What is kept for later while the server cannot be reached (music/Marks.kt; OA-3); without it, such a change is refused. */
+    private val later: tv.roxy.tv.music.Later? = null,
 ) {
     /** Keeping a group whole, as the pages' keep buttons, these menus and the Playlists tab ask it (KeptGroups.kt). */
     val keep: KeepHands? = groups?.let { KeepHands(it, sheet, toast, scope) }
@@ -400,8 +403,22 @@ class MusicMenus(
         return when {
             had?.state == tv.roxy.tv.music.KeptState.Failed -> SheetEntry("Try keeping again") { k.retry(track.id); toast.show(keepingWords("it", k.waitsNow())) }
             KEPT_ALONE in had?.groups.orEmpty() -> SheetEntry("Remove from the phone") { k.dropSong(track.id); toast.show("Removed from the phone") }
+            // On the phone because of an album, a playlist or the liked songs (the menu's head says which): it can be kept
+            // on its own as well, and then stays when they go (OM-11: it offered "Keep on the phone" as if it were not there).
+            had != null -> SheetEntry("Keep on its own too") { k.keep(listOf(track)); toast.show("Kept on its own too: it stays when the others go") }
             else -> SheetEntry("Keep on the phone") { k.keep(listOf(track)); toast.show(keepingWords("it", k.waitsNow())) }
         }
+    }
+
+    /**
+     * Why the song is on the phone, or coming to it, in a line under its menu's head: on its
+     * own, and with which album, playlist or the liked songs (OM-11). Null: it is not kept.
+     */
+    private fun keptNote(track: MusicTrack): String? {
+        val k = kept ?: return null
+        val had = k.index.value.songs[track.id] ?: return null
+        val names = keep?.groups?.list()?.associate { it.key to it.title }.orEmpty()
+        return tv.roxy.tv.music.keptReason(had, names)
     }
 
     /**
@@ -462,7 +479,12 @@ class MusicMenus(
         }
     }
 
-    /** The playlists to add [tracks] to: "New playlist" first, then the profile's, the one changed last first, each with what it holds. */
+    /**
+     * The playlists to add [tracks] to: "New playlist" first, then the profile's, the one
+     * changed last first, each with what it holds. With no answer from the server, those kept
+     * on the phone, and what is added to one waits there to be sent (OA-3: it was refused, in
+     * words that blamed the server).
+     */
     private fun pickPlaylist(tracks: suspend () -> List<MusicTrack>) {
         scope.launch {
             val lists = try {
@@ -470,7 +492,14 @@ class MusicMenus(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                toast.show("That could not be read from the server")
+                val l = later?.takeIf { tv.roxy.tv.music.noAnswer(e) }
+                if (l == null) {
+                    toast.show("That could not be read from the server")
+                    return@launch
+                }
+                val known = l.playlists()
+                if (known.isEmpty()) toast.show("No playlist is on this phone to add it to")
+                else sheet.show(SheetAsk("Add to playlist", null, known.map { list -> SheetEntry(list.name, detail = songs(list.trackCount)) { addTo(list, tracks) } }, note = l.pickWords()))
                 return@launch
             }
             sheet.show(
@@ -482,12 +511,23 @@ class MusicMenus(
         }
     }
 
-    /** The songs go to the end of [list]; one that is in it already is added again, unasked (as the web does). */
+    /**
+     * The songs go to the end of [list]; one that is in it already is added again, unasked (as
+     * the web does). With no answer from the server they are added on the phone for now, and
+     * sent when it can be reached (an addition never undoes another: OA-3).
+     */
     private fun addTo(list: MusicPlaylist, tracks: suspend () -> List<MusicTrack>) {
         scope.launch {
+            val t = try {
+                tracks()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                toast.show("Could not add to " + list.name)
+                return@launch
+            }
+            if (t.isEmpty()) return@launch
             try {
-                val t = tracks()
-                if (t.isEmpty()) return@launch
                 server.addToPlaylist(list.id, t.map { it.id })
                 toast.show("Added " + songs(t.size) + " to " + list.name)
                 // Kept on the phone: what was added is fetched.
@@ -495,7 +535,11 @@ class MusicMenus(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                toast.show("Could not add to " + list.name)
+                val l = later?.takeIf { tv.roxy.tv.music.noAnswer(e) }
+                if (l != null) {
+                    l.add(list.id, list.name, t.map { it.id })
+                    toast.show(l.addWords(t.size, list.name))
+                } else toast.show("Could not add to " + list.name)
             }
         }
     }
@@ -602,6 +646,7 @@ class MusicMenus(
      */
     fun song(track: MusicTrack, extra: List<SheetEntry> = emptyList()): SheetAsk = SheetAsk(
         track.title, listOfNotNull(track.artist.takeIf { it.isNotEmpty() }, track.album?.takeIf { it.isNotEmpty() }).joinToString("  \u2022  "), art = track.art,
+        note = keptNote(track),
         entries = buildList {
             add(SheetEntry("Play next") { hands.playNext(listOf(track)); toast.show("Playing next") })
             add(SheetEntry("Add to queue") { hands.playLast(listOf(track)); toast.show("Added to the queue") })

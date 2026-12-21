@@ -101,7 +101,7 @@ fun entryIcon(e: SheetEntry): ImageVector = e.icon ?: when {
     e.label == "Play next" -> MusicIcons.Next
     e.label == "Add to queue" -> Icons.AutoMirrored.Outlined.QueueMusic
     e.label.startsWith("Add to playlist") || e.label.startsWith("New playlist") || e.label.startsWith("Save") -> Icons.AutoMirrored.Outlined.PlaylistAdd
-    e.label == "Keep on the phone" -> Icons.Outlined.DownloadForOffline
+    e.label == "Keep on the phone" || e.label == "Keep on its own too" -> Icons.Outlined.DownloadForOffline
     e.label == "Remove from the phone" -> Icons.Outlined.PhonelinkErase
     e.label == "Start radio" -> Icons.Outlined.Sensors
     e.label == "Go to artist" -> Icons.Outlined.Person

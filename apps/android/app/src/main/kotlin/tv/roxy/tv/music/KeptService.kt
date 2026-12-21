@@ -46,7 +46,7 @@ class KeptService : Service() {
         val app = RoxyApp.get(this)
         channel(this)
         val shown = runCatching {
-            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(this, app.keptSongs.index.value), if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0)
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(this, app.keptSongs.index.value, app.keptSongs.batch.value), if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0)
             true
         }.getOrElse { Timber.i("music: the kept songs' service could not come to the front (%s)", it.message); false }
         if (!shown || !app.keptSongs.working.value) {
@@ -55,9 +55,9 @@ class KeptService : Service() {
         }
         if (following?.isActive != true) {
             following = app.scope.launch {
-                combine(app.keptSongs.working, app.keptSongs.index) { working, index -> working to index }.collect { (working, index) ->
+                combine(app.keptSongs.working, app.keptSongs.index, app.keptSongs.batch) { working, index, batch -> Triple(working, index, batch) }.collect { (working, index, batch) ->
                     if (!working) stop()
-                    else runCatching { getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification(this@KeptService, index)) }
+                    else runCatching { getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification(this@KeptService, index, batch)) }
                 }
             }
         }
@@ -98,23 +98,61 @@ class KeptService : Service() {
             if (nm.getNotificationChannel(CHANNEL) == null) nm.createNotificationChannel(NotificationChannel(CHANNEL, "Songs kept on this phone", NotificationManager.IMPORTANCE_LOW))
         }
 
-        /** "Keeping songs on this phone", how many are left, and the one being fetched as a bar. */
-        fun notification(context: Context, index: KeptIndex): Notification {
+        /** The notification that stands while the fetching is paused by hand, with Resume and Cancel. */
+        private const val PAUSED_ID = 44
+
+        /**
+         * "Keeping 37 of 140 songs", how far the batch is as a whole (its bytes) as the bar, the
+         * song coming in now, and Pause and Cancel (OM-6: it was the one song's bar and nothing
+         * to press). A batch whose sizes are not known is counted by its songs.
+         */
+        fun notification(context: Context, index: KeptIndex, batch: BatchProgress = BatchProgress()): Notification {
             val fetching = index.songs.values.firstOrNull { it.state == KeptState.Fetching }
-            val left = index.waiting
+            val b = base(context, batchTitle(batch), batchDetail(batch, fetching?.track?.title, index.waiting)).setOngoing(true)
+            when {
+                batch.bytes > 0 -> b.setProgress(1000, ((batch.hereBytes * 1000) / batch.bytes).toInt().coerceIn(0, 1000), false)
+                batch.songs > 0 -> b.setProgress(batch.songs, batch.here, false)
+                else -> b.setProgress(0, 0, true)
+            }
+            b.addAction(0, "Pause", KeptActions.intent(context, KeptActions.PAUSE))
+            b.addAction(0, "Cancel", KeptActions.intent(context, KeptActions.CANCEL))
+            return b.build()
+        }
+
+        /** While paused: how far it got, and Resume and Cancel (the service itself has gone; it comes back at Resume). */
+        fun pausedNotification(context: Context, batch: BatchProgress): Notification =
+            base(context, "Keeping paused", batchDetail(batch, null, batch.left))
+                .apply { if (batch.songs > 0) setProgress(batch.songs, batch.here, false) }
+                .addAction(0, "Resume", KeptActions.intent(context, KeptActions.RESUME))
+                .addAction(0, "Cancel", KeptActions.intent(context, KeptActions.CANCEL))
+                .build()
+
+        private fun base(context: Context, title: String, text: String): NotificationCompat.Builder {
             val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            val b = NotificationCompat.Builder(context, CHANNEL)
+            return NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_roxy_mark)
-                .setContentTitle("Keeping songs on this phone")
-                .setContentText(keptLine(left, fetching?.track?.title))
+                .setContentTitle(title)
+                .setContentText(text)
                 .setContentIntent(open)
-                .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setSilent(true)
-            val size = fetching?.track?.size ?: 0
-            if (fetching != null && size > 0) b.setProgress(1000, ((fetching.bytes * 1000) / size).toInt().coerceIn(0, 1000), false)
-            else b.setProgress(0, 0, true)
-            return b.build()
+        }
+
+        /** Shows (or takes away: [batch] null) the notification of a paused fetching. */
+        fun showPaused(context: Context, batch: BatchProgress?) {
+            channel(context)
+            val nm = context.getSystemService(NotificationManager::class.java) ?: return
+            runCatching { if (batch == null) nm.cancel(PAUSED_ID) else nm.notify(PAUSED_ID, pausedNotification(context, batch)) }
+        }
+
+        /** The notification's head: the batch as a whole ("Keeping 37 of 140 songs"); one song alone, as it was. */
+        fun batchTitle(batch: BatchProgress): String = if (batch.songs <= 1) "Keeping songs on this phone" else "Keeping ${batch.here} of ${batch.songs} songs"
+
+        /** Its line: how much of the batch's room has come, and the song coming in now (or how many are left, when not known as a batch). */
+        fun batchDetail(batch: BatchProgress, title: String?, left: Int): String {
+            if (batch.songs <= 1) return keptLine(left, title)
+            val size = if (batch.bytes > 0) tv.roxy.tv.data.downloads.formatBytes(batch.hereBytes) + " of " + tv.roxy.tv.data.downloads.formatBytes(batch.bytes) else null
+            return listOfNotNull(size, title?.takeIf { it.isNotBlank() }).joinToString(" · ").ifEmpty { keptLine(left, title) }
         }
 
         /** The notification's line: how many songs are left, and which is being fetched. */

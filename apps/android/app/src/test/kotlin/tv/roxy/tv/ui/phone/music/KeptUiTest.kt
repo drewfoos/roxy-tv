@@ -89,8 +89,9 @@ class KeptUiTest {
         menus.songsOf("Tidelands", null, album, play = false) { three }.choose("Keep on the phone")
         assertEquals("Keeping 3 songs on the phone", toast.said?.second)
         assertEquals(setOf("a", "b", "c"), kept.index.value.kept.map { it.track.id }.toSet())
-        // A song of it that is also kept for itself stays when the album goes.
-        menus.song(three[1]).choose("Keep on the phone")
+        // A song of it that is also kept for itself stays when the album goes. (Kept with the album, its own menu offers to keep
+        // it on its own too, not "Keep on the phone" as if it were not there: offline audit OM-11.)
+        menus.song(three[1]).choose("Keep on its own too")
         menus.songsOf("Tidelands", null, album, play = false) { three }.choose("Remove from the phone")
         assertEquals(setOf("b"), kept.index.value.songs.keys)
         assertEquals(setOf(KEPT_ALONE), kept.index.value.songs["b"]!!.groups)

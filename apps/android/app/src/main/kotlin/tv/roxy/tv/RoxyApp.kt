@@ -96,6 +96,42 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
     /** The listens the player counted that have not reached the server yet (music/Reports.kt). */
     lateinit var listens: tv.roxy.tv.music.ListenLog
         private set
+
+    /** Hearts and playlist additions made while the server could not be reached, to be sent when it is back (music/Marks.kt; OA-3). */
+    lateinit var later: tv.roxy.tv.music.Later
+        private set
+    private val sendingMarks = kotlinx.coroutines.sync.Mutex()
+
+    /**
+     * Sends what was made away (hearts, songs added to playlists), the oldest first: at the
+     * start, for a profile that takes over, and when the server is back. What reached the
+     * server is said once in passing; what it refused is said as any save it refused.
+     */
+    fun sendMarks() {
+        if (!prefs.session.value.isLoggedIn) return
+        scope.launch {
+            if (!sendingMarks.tryLock()) return@launch
+            try {
+                val sent = tv.roxy.tv.music.sendMarks(
+                    later.log, later::mine,
+                    heart = { m ->
+                        api.music.favorite(m.what, m.id, m.on)
+                        hearts.sent(m.what, m.id, m.on)
+                        if (m.what == "track") keptSongs.hearted(m.id, m.on)
+                        keptGroups.hearted(m.what, m.id, m.on)
+                    },
+                    add = { m -> api.music.addToPlaylist(m.id, m.tracks); keptGroups.refresh(tv.roxy.tv.music.groupKey(tv.roxy.tv.music.GROUP_PLAYLIST, m.id)) },
+                )
+                tv.roxy.tv.music.marksSentWords(sent)?.let { saveFailures.say(tv.roxy.tv.data.SaveFailures.Said(it)) }
+                for ((m, e) in sent.refused) {
+                    if (m.kind == tv.roxy.tv.music.Mark.HEART) hearts.dropped(m.what, m.id)
+                    saveFailures.tell(if (m.kind == tv.roxy.tv.music.Mark.HEART) tv.roxy.tv.music.heartNotSaved(m.what, m.on) else "Couldn't add the songs to " + m.name, e)
+                }
+            } finally {
+                sendingMarks.unlock()
+            }
+        }
+    }
     private val sendingListens = kotlinx.coroutines.sync.Mutex()
 
     /**
@@ -115,6 +151,7 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
     private val keptWaitsFor: () -> tv.roxy.tv.music.KeptWait? = {
         when {
             !prefs.session.value.isLoggedIn -> tv.roxy.tv.music.KeptWait.SignIn
+            ::server.isInitialized && !server.hasNetwork.value -> tv.roxy.tv.music.KeptWait.Network
             prefs.downloadsWifiOnly.value && !downloads.isUnmetered() -> tv.roxy.tv.music.KeptWait.Wifi
             else -> null
         }
@@ -226,7 +263,22 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         listens = tv.roxy.tv.music.ListenLog(File(filesDir, "music-listens.json"))
         // A heart the server took: the liked songs, kept on the phone, take the song or let it go (KeptGroups.hearted). One it
         // did not take goes back and is said (SaveFailures).
-        hearts = tv.roxy.tv.music.Hearts(scope, notSaved = { kind, on, e -> saveFailures.tell(tv.roxy.tv.music.heartNotSaved(kind, on), e) }) { kind, id, on -> api.music.favorite(kind, id, on); keptGroups.hearted(kind, id, on) }
+        // A heart pressed with no answer from the server (a flight) is kept to be sent when it is back, and said so (OA-3).
+        later = tv.roxy.tv.music.Later(
+            tv.roxy.tv.music.MarksLog(File(filesDir, "music-marks.json")), profile = { prefs.session.value.profileId }, login = { tv.roxy.tv.music.loginOf(prefs.session.value) },
+            hasNetwork = { if (::server.isInitialized) server.hasNetwork.value else true },
+            playlists = { keptGroups.list().let { g -> tv.roxy.tv.music.KeptLibrary(keptSongs.index.value, g, prefs.session.value.profileId).playlists } },
+        )
+        hearts = tv.roxy.tv.music.Hearts(
+            scope, notSaved = { kind, on, e -> saveFailures.tell(tv.roxy.tv.music.heartNotSaved(kind, on), e) },
+            later = { kind, id, on -> later.heart(kind, id, on); saveFailures.say(tv.roxy.tv.data.SaveFailures.Said(later.heartWords(kind, on))); true },
+        ) { kind, id, on ->
+            api.music.favorite(kind, id, on)
+            // Taken: one made away on the same thing no longer waits (it would undo this), and the kept song says it.
+            later.settled(kind, id)
+            if (kind == "track") keptSongs.hearted(id, on)
+            keptGroups.hearted(kind, id, on)
+        }
         keptSongs = tv.roxy.tv.music.KeptSongs(
             File(filesDir, "music-kept"), scope,
             fetch = { track, to, progress -> tv.roxy.tv.music.fetchSong(api.http, tv.roxy.tv.music.keptUrl(api.baseUrl, track), to, progress) },
@@ -267,7 +319,7 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         discover = tv.roxy.tv.music.Discover(scope, api.music, hearts::tick)
         // The queue is a profile's: put back for the one in use, and gone from the bar when another takes over. Signed in
         // (again): the listens that waited for this login go out.
-        scope.launch { prefs.session.map { it.profileId }.distinctUntilChanged().collect { id -> musicPlayer.profileIs(id); hearts.forget(); discover.forget(); lookAgainAtTheQueue(); sendListens(); if (prefs.session.value.isLoggedIn) keptSongs.work() } }
+        scope.launch { prefs.session.map { it.profileId }.distinctUntilChanged().collect { id -> musicPlayer.profileIs(id); hearts.forget(); hearts.pending(later.log.hearts(id)); discover.forget(); lookAgainAtTheQueue(); sendListens(); sendMarks(); if (prefs.session.value.isLoggedIn) keptSongs.work() } }
         // Signed out: its profiles' queues go. The listens not sent yet wait for that login to sign in here again, and the
         // songs kept on the phone stay, as the downloads do (Drew's call D1, error audit 2026-12-20: the log-out dialog says
         // so, and both were deleted).
@@ -282,7 +334,7 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         // Back after a restart or a Wi-Fi drop: positions saved meanwhile go up, waiting downloads resume.
         // And what was watched elsewhere meanwhile reaches the downloads (offline audit OV-1).
         server.onBack = {
-            scope.launch { downloads.syncProgress(api); downloads.kick(); downloads.learnWatchState(api) }; sendListens(); lookAgainAtTheQueue(); settleKeptSongs()
+            scope.launch { downloads.syncProgress(api); downloads.kick(); downloads.learnWatchState(api) }; sendListens(); sendMarks(); lookAgainAtTheQueue(); settleKeptSongs()
             // "The server did not answer for a while. Press Play when it is back." (or, with no network, its own words): it is back (PM-3).
             if (tv.roxy.tv.music.asksForPlay(musicPlayer.note.value)) musicPlayer.tell(null)
         }

@@ -805,4 +805,95 @@ class MusicShots {
             tv.roxy.tv.ui.phone.music.MusicKeptBody(w.songs.index.value, bottomInset = 0.dp, groups = w.groups.list())
         }
     }
+
+    // ---- the music side with the server away (offline audit 2026-12-20, OM-1, OM-2, OM-6, OM-11, OA-3)
+
+    /** A world with a kept playlist and album, some songs kept on their own, for the pages made of what is kept. */
+    private fun awayWorld(slow: String? = null): KeepWorld {
+        val w = KeepWorld(slow = slow)
+        w.groups.keep("playlist:p1", "Flight", listOf("a", "b", "c", "d"), listOf(keepAlbum[0], keepAlbum[2], track(21, "Night Swim", "Kite").copy(size = 7L * 1024 * 1024, album = "Night Shift", albumId = "al2", artistId = "ar2"), track(22, "Europapa", "Joost").copy(size = 6L * 1024 * 1024, album = "Unity", albumId = "al3", artistId = "ar3")))
+        w.groups.keep("album:al1", "Tidelands", emptyList(), keepAlbum.map { it.copy(albumId = "al1", artistId = "ar1") })
+        w.songs.keep(listOf(track(23, "Low Tide", "Mara Voss").copy(size = 5L * 1024 * 1024, playCount = 12, artistId = "ar1"), track(24, "Lanterns", "Kite").copy(size = 5L * 1024 * 1024, playCount = 4, artistId = "ar2")))
+        return w
+    }
+
+    private fun library(w: KeepWorld) = tv.roxy.tv.music.KeptLibrary(w.songs.index.value, w.groups.list(), "p1")
+
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun awayHome() {
+        val w = awayWorld()
+        keepShot(w, "music-away-home", Tab.MusicHome) { MusicHomeBody(MusicHomeState.Failed("Can't reach Roxy"), bottomInset = 0.dp, onPhone = library(w)) }
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun awayLibraryAlbums() {
+        val w = awayWorld()
+        val lib = library(w)
+        keepShot(w, "music-away-library", Tab.MusicLibrary) { tv.roxy.tv.ui.phone.music.MusicLibraryBody(tv.roxy.tv.ui.phone.music.LibrarySection.Albums, lib.songs(), lib.albums(), lib.artists(), lib.genres, onPhone = true) }
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun awayLibrarySongs() {
+        val w = awayWorld()
+        val lib = library(w)
+        keepShot(w, "music-away-library-songs", Tab.MusicLibrary) { tv.roxy.tv.ui.phone.music.MusicLibraryBody(tv.roxy.tv.ui.phone.music.LibrarySection.Songs, lib.songs(), lib.albums(), lib.artists(), lib.genres, onPhone = true) }
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun awaySearch() {
+        val w = awayWorld()
+        val lib = library(w)
+        keepShot(w, "music-away-search", Tab.MusicSearch) { tv.roxy.tv.ui.phone.music.MusicSearchBody("mara", tv.roxy.tv.ui.phone.music.Found.Results("mara", lib.search("mara"), onPhone = true), bottomInset = 0.dp) }
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun awayPlaylist() {
+        val w = awayWorld()
+        keepShot(w, "music-away-playlist", Tab.MusicPlaylists) { tv.roxy.tv.ui.phone.music.MusicPlaylistBody(tv.roxy.tv.ui.phone.music.Read.Ready(library(w).playlist("p1")!!), bottomInset = 0.dp, onPhone = true) }
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun awayPlaylistsTab() {
+        val w = awayWorld()
+        val lib = library(w)
+        keepShot(w, "music-away-playlists-tab", Tab.MusicPlaylists) { tv.roxy.tv.ui.phone.music.MusicPlaylistsBody(tv.roxy.tv.ui.phone.music.Read.Ready(tv.roxy.tv.ui.phone.music.PlaylistsData(liked = lib.liked().size, playlists = lib.playlists)), bottomInset = 0.dp, readList = { emptyList() }, onPhone = true) }
+    }
+
+    /** The music's own page for the server away, with no network (nothing kept stands in for the page asked for). */
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun awayPage() {
+        val w = awayWorld()
+        keepShot(w, "music-away-page", Tab.MusicLibrary) {
+            tv.roxy.tv.ui.phone.music.MusicPage { tv.roxy.tv.ui.phone.music.MusicAwayBody(hasNetwork = false, kept = 10, onRetry = "Try again" to {}, open = {}) }
+        }
+    }
+
+    /** "On this phone" while a batch comes: the batch as a whole, Pause and Cancel (OM-6). */
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun keptBatch() {
+        val w = KeepWorld(slow = "t3")
+        w.groups.keep("album:al1", "Tidelands", emptyList(), keepAlbum)
+        keepShot(w, "music-kept-batch", Tab.MusicPlaylists) {
+            tv.roxy.tv.ui.phone.music.MusicKeptBody(w.songs.index.value, bottomInset = 0.dp, groups = w.groups.list(), batch = w.songs.batch.value)
+        }
+    }
+
+    /** The same, paused by hand. */
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun keptBatchPaused() {
+        val w = KeepWorld(slow = "t3")
+        w.groups.keep("album:al1", "Tidelands", emptyList(), keepAlbum)
+        w.songs.pause()
+        keepShot(w, "music-kept-batch-paused", Tab.MusicPlaylists) {
+            tv.roxy.tv.ui.phone.music.MusicKeptBody(w.songs.index.value, bottomInset = 0.dp, groups = w.groups.list(), batch = w.songs.batch.value, paused = true)
+        }
+    }
+
+    /** A song kept with a playlist: its menu says why it is on the phone, and offers to keep it on its own (OM-11). */
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun keptSongsMenuSaysWhy() {
+        val w = awayWorld()
+        w.sheet.show(w.menus.song(keepAlbum[2]))
+        keepShot(w, "music-kept-why", Tab.MusicPlaylists) { tv.roxy.tv.ui.phone.music.MusicKeptBody(w.songs.index.value, bottomInset = 0.dp, groups = w.groups.list()) }
+    }
 }

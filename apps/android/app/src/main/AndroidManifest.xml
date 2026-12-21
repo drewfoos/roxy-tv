@@ -103,6 +103,12 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- Pause, Resume and Cancel in the notification of songs being kept (music/KeptService.kt). Only the app's own
+             notification sends to it. -->
+        <receiver
+            android:name=".music.KeptActions"
+            android:exported="false" />
+
         <!-- The music's player. Exported so the system's controls (the notification, the lock
              screen, a headset, a car) can find it; who may control it is decided in the
              service itself (MusicService.mayControl). -->

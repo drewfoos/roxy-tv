@@ -267,6 +267,24 @@ class KeptGroups(
         if (groupKind(key) == GROUP_PLAYLIST) leftOut(groupId(key), true)
     }
 
+    /**
+     * What has not come yet is let go (the Cancel of a batch: OM-6): the songs that wait or
+     * are coming in go, and the groups they came with are no longer followed (a following
+     * group would fetch them again at its next catching up); those groups' songs that are
+     * here stay, kept on their own. A playlist so let go is not taken again by "every
+     * playlist". Returns how many songs were let go.
+     */
+    fun cancelComing(): Int {
+        val coming = songs.index.value.songs.values.filter { it.state == KeptState.Waiting || it.state == KeptState.Fetching }
+        if (coming.isEmpty()) return 0
+        val keys = coming.flatMap { it.groups - KEPT_ALONE }.toSet()
+        for (k in keys) newer(k)
+        put(_records.value - keys)
+        for (k in keys) if (groupKind(k) == GROUP_PLAYLIST) leftOut(groupId(k), true)
+        songs.cancelComing(keys)
+        return coming.size
+    }
+
     /** Whether a group's catching up may read it now: another profile's playlist or liked songs are not read as this one's. */
     private fun readable(g: KeptGroup): Boolean = when (groupKind(g.key)) {
         GROUP_LIKED -> g.key == likedKey()
@@ -415,5 +433,33 @@ class KeptGroups(
             _records.value[key]?.let { g -> put(_records.value + (key to g.copy(order = listOf(t.id) + (g.order - t.id)))) }
             counted(key)
         }
+    }
+}
+
+/**
+ * Why [song] is on the phone, or is coming to it, in a person's words (offline audit
+ * 2026-12-20, OM-11: a song kept with a playlist offered "Keep on the phone" in its own menu,
+ * and nothing said why it was there): "On this phone with the playlist Flight." [names]:
+ * the kept groups' names by key (KeptGroups.list).
+ */
+fun keptReason(song: KeptSong, names: Map<String, String>): String {
+    if (song.state == KeptState.Failed) return "Couldn't be kept. " + (song.why ?: "It could not be fetched.")
+    val withs = song.groups.filter { it != KEPT_ALONE }.sortedBy { groupKind(it) }.map { key ->
+        val name = names[key]?.takeIf { it.isNotBlank() }
+        when (groupKind(key)) {
+            GROUP_LIKED -> "your liked songs"
+            GROUP_ALBUM -> if (name != null) "the album $name" else "its album"
+            else -> if (name != null) "the playlist $name" else "a playlist"
+        }
+    }
+    val parts = listOfNotNull(
+        "on its own".takeIf { KEPT_ALONE in song.groups },
+        withs.takeIf { it.isNotEmpty() }?.let { w -> "with " + (if (w.size == 1) w[0] else w.dropLast(1).joinToString(", ") + " and " + w.last()) },
+    )
+    val where = if (song.state == KeptState.Kept) "On this phone" else "Coming to this phone"
+    return when (parts.size) {
+        0 -> "$where."
+        1 -> if (parts[0].startsWith("with")) "$where ${parts[0]}." else "$where, ${parts[0]}."
+        else -> "$where, ${parts[0]} and ${parts[1]}."
     }
 }

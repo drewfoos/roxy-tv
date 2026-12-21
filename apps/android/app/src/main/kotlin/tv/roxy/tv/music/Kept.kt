@@ -35,8 +35,12 @@ import java.io.File
 @Serializable
 enum class KeptState { Waiting, Fetching, Kept, Failed }
 
-/** What songs that wait to be fetched wait for: the Wi-Fi ("Wi-Fi only"), or somebody to sign in. */
-enum class KeptWait { Wifi, SignIn }
+/**
+ * What songs that wait to be fetched wait for: the Wi-Fi ("Wi-Fi only"), somebody to sign
+ * in, or a network at all (OA-6: with none, a song kept on a plane failed as "Roxy could not
+ * be reached" instead of waiting for one).
+ */
+enum class KeptWait { Wifi, SignIn, Network }
 
 /**
  * A song that is kept, or is to be. [groups]: why it is kept (by itself: [KEPT_ALONE]; as
@@ -251,7 +255,11 @@ data class KeptIndex(val songs: Map<String, KeptSong> = emptyMap(), val asked: L
  * asked for, fetch again one that was let go, or keep the list of somebody signed out.
  */
 @Serializable
-data class Asked(val seq: Long, val what: String, val group: String = "", val tracks: List<MusicTrack> = emptyList(), val id: String? = null)
+data class Asked(
+    val seq: Long, val what: String, val group: String = "", val tracks: List<MusicTrack> = emptyList(), val id: String? = null,
+    /** Of "cancel": the groups that are no longer followed (their songs that are here stay, kept on their own). */
+    val groups: List<String> = emptyList(),
+)
 
 /**
  * The kept songs: an index (which songs, why, how far) and their files, in one folder.
@@ -339,6 +347,20 @@ class KeptSongs(
     /** Whether a writing failed and was told ([unwritten]), with none gone through since. */
     private val toldUnwritten = java.util.concurrent.atomic.AtomicBoolean(false)
 
+    /** The marker of a fetching paused by hand: it stays paused through a start of the app. */
+    private val pausedFile = File(dir, "paused")
+    private val _paused = MutableStateFlow(pausedFile.isFile)
+
+    /** Whether the fetching was paused by hand (the notification's or the page's Pause; OM-6): what waits, waits until Resume. */
+    val paused: StateFlow<Boolean> = _paused
+
+    /** The songs of the batch being fetched: those that waited when it began and those asked for since, until nothing waits (its progress: [batch]). */
+    private val batchIds = LinkedHashSet<String>()
+    private val _batch = MutableStateFlow(BatchProgress())
+
+    /** How the batch being fetched stands, as a whole (the notification's "37 of 140 songs"). */
+    val batch: StateFlow<BatchProgress> = _batch
+
     init {
         scope.launch(io) {
             for (next in toWrite) {
@@ -354,6 +376,7 @@ class KeptSongs(
         // What was waiting when the app last went (a long album kept, then the app closed or ended by the phone) goes on
         // now: it waited before for the next song kept or the server to come back (six-area audit M3).
         if (startNow) work()
+        counted()
     }
 
     /** Something of the kept songs could not be written down: logged, and told once ([unwritten]). */
@@ -449,6 +472,7 @@ class KeptSongs(
         val before = _index.value.songs.size
         val next = KeptIndex(songs, asked)
         _index.value = next
+        counted()
         if (write) toWrite.trySend(next)
         // Songs went: the covers no kept song shows any more go too (a song's words and shape went with it: gone).
         if (extras != null && songs.size < before) {
@@ -461,8 +485,8 @@ class KeptSongs(
      * Writes down what is being asked, before it is done: one line, on the caller's thread.
      * The list begins anew whenever the index, as written down, holds everything in it.
      */
-    private fun note(what: String, group: String = "", tracks: List<MusicTrack> = emptyList(), id: String? = null) {
-        val a = Asked(++asked, what, group, tracks, id)
+    private fun note(what: String, group: String = "", tracks: List<MusicTrack> = emptyList(), id: String? = null, groups: List<String> = emptyList()) {
+        val a = Asked(++asked, what, group, tracks, id, groups)
         // The list begins anew when the index, as written down, holds everything in it.
         if (written.get() >= listed) runCatching { askedFile.delete() }
         listed = a.seq
@@ -484,6 +508,7 @@ class KeptSongs(
         "keep" -> withKept(songs, a.tracks, a.group)
         "drop" -> withDropped(songs, a.group, a.id)
         "follow" -> withFollowed(songs, a.tracks, a.group) ?: songs
+        "cancel" -> withCancelled(songs, a.groups.toSet())
         "clear" -> { songs.keys.forEach(::gone); emptyMap() }
         else -> songs
     }
@@ -631,9 +656,67 @@ class KeptSongs(
         extras?.gone(id)
     }
 
+    /** The fetching stops where it is, and goes on from there at [resume] (a song half fetched keeps what came). */
+    fun pause() {
+        if (_paused.value) return
+        _paused.value = true
+        runCatching { dir.mkdirs(); pausedFile.writeText("") }
+        worker?.let { it.cancel(); ending = ending.filter { old -> !old.isCompleted } + it }
+        worker = null
+        // What was coming in waits again (from where it stopped).
+        val songs = _index.value.songs
+        if (songs.values.any { it.state == KeptState.Fetching }) set(songs.mapValues { (id, s) -> if (s.state == KeptState.Fetching) s.copy(state = KeptState.Waiting, bytes = partOf(id).length()) else s })
+        _working.value = false
+        counted()
+    }
+
+    /** The fetching paused by hand goes on. */
+    fun resume() {
+        if (!_paused.value) return
+        _paused.value = false
+        pausedFile.delete()
+        work()
+    }
+
+    /**
+     * What has not come yet is let go: the songs that wait or are coming in go, and [groups]
+     * (those they came with, which the caller no longer follows) no longer keep the songs of
+     * theirs that are here, which stay, kept on their own (OM-6's Cancel). Written down first.
+     */
+    fun cancelComing(groups: Set<String>) {
+        if (_index.value.songs.values.none { it.state == KeptState.Waiting || it.state == KeptState.Fetching }) return
+        note("cancel", groups = groups.toList())
+        set(withCancelled(_index.value.songs, groups))
+        batchIds.clear()
+        counted()
+        if (_paused.value) { _paused.value = false; pausedFile.delete() }
+    }
+
+    private fun withCancelled(before: Map<String, KeptSong>, groups: Set<String>): Map<String, KeptSong> {
+        val songs = LinkedHashMap<String, KeptSong>()
+        for ((id, s) in before) {
+            when {
+                s.state == KeptState.Waiting || s.state == KeptState.Fetching -> gone(id)
+                s.groups.any { it in groups } -> songs[id] = s.copy(groups = (s.groups - groups) + KEPT_ALONE)
+                else -> songs[id] = s
+            }
+        }
+        return songs
+    }
+
+    /** The batch's progress, worked out again from the index (and the batch begun anew when nothing is coming). */
+    private fun counted() {
+        val songs = _index.value.songs
+        songs.values.filter { it.state == KeptState.Waiting || it.state == KeptState.Fetching }.forEach { batchIds += it.track.id }
+        batchIds.retainAll(songs.keys)
+        _batch.value = batchProgress(songs, batchIds)
+        if (_batch.value.left == 0 && !_paused.value) batchIds.clear()
+    }
+
     /** Fetches what waits, if it may. Called at the app's start, when something was asked for, and when the network or the server is back. */
     fun work() {
         if (worker?.isActive == true) return
+        if (_paused.value) return
         if (_index.value.songs.values.none { it.state == KeptState.Waiting }) return
         // (Not "is active": a job that was told to stop is not active any more, and is not done either.)
         val before = ending.filter { !it.isCompleted }
@@ -734,6 +817,16 @@ class KeptSongs(
         filling = scope.launch { e.fill(_index.value.kept.map { it.track }) }
     }
 
+    /**
+     * The song [id]'s heart is [on] now, as the server has it (saved here): its kept entry
+     * says so too, so the pages made of what is kept show it after the app starts again with
+     * the server away (OA-3: a heart given after the song was kept showed empty there).
+     */
+    fun hearted(id: String, on: Boolean) {
+        if (_index.value.songs[id]?.track?.favorite ?: return == on) return
+        update(id) { it.copy(track = it.track.copy(favorite = on)) }
+    }
+
     /** Songs whose fetching failed are tried again (asked for when the server is back, or by "Try again"). */
     fun retry() {
         val songs = _index.value.songs
@@ -754,4 +847,41 @@ class KeptSongs(
         val s = songs[id] ?: return
         set(songs + (id to change(s)), write)
     }
+}
+
+/**
+ * A batch of songs being kept, as a whole (OM-6: the notification showed one song's bar,
+ * "Saltwater · 4 more", and nothing could pause or stop it): how many of its songs are here
+ * and how many it has, and their bytes.
+ */
+data class BatchProgress(val here: Int = 0, val songs: Int = 0, val hereBytes: Long = 0, val bytes: Long = 0) {
+    val left: Int get() = songs - here
+}
+
+/** How the batch of [ids] stands among [songs]: a song kept counts whole, one coming in counts what came of it. */
+fun batchProgress(songs: Map<String, KeptSong>, ids: Set<String>): BatchProgress {
+    var p = BatchProgress()
+    for (id in ids) {
+        val s = songs[id] ?: continue
+        val size = maxOf(s.track.size, 0)
+        p = when (s.state) {
+            KeptState.Kept -> p.copy(here = p.here + 1, songs = p.songs + 1, hereBytes = p.hereBytes + maxOf(size, s.bytes), bytes = p.bytes + maxOf(size, s.bytes))
+            KeptState.Waiting, KeptState.Fetching -> p.copy(songs = p.songs + 1, hereBytes = p.hereBytes + s.bytes.coerceIn(0, size.coerceAtLeast(s.bytes)), bytes = p.bytes + size)
+            // (One that could not be kept is not counted as coming: it is said apart.)
+            KeptState.Failed -> p
+        }
+    }
+    return p
+}
+
+/** What Cancel of a batch asks with: what goes and what stays. */
+fun cancelWords(batch: BatchProgress): String {
+    val left = batch.left
+    val goes = if (left == 1) "1 song not on the phone yet is let go" else "$left songs not on the phone yet are let go"
+    val stays = when (batch.here) {
+        0 -> ""
+        1 -> " The 1 song here stays."
+        else -> " The ${batch.here} songs here stay."
+    }
+    return "$goes, and the albums and playlists they came with are no longer kept up to date.$stays"
 }
