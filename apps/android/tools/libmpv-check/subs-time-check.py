@@ -45,6 +45,13 @@ Checks:
      frame kept from before held the sign that ended there).
   8. mpv/0015: libass renders a frame's events on threads of its own (one a core, at most four),
      and every picture of the file of check 6 is the same as on one thread.
+  9. mpv/0017: a sign written as new lines for every picture (as typesetters make one that
+     moves), each frame of it slower than a picture, takes nothing off the screen: a line of
+     dialogue stands from 1 s to 9 s, the sign is up from 3 s to 8 s, a frame of subtitles
+     takes 80 ms, and once 300. The dialogue and the sign are on every picture recorded from
+     3.8 s to 7 s (before: on none, every line of the newest frame was over by the next
+     picture; at about a picture's time a frame they flickered: My Dress-Up Darling on the TV).
+     And when both are over, nothing stays.
 Exit status 0 = all passed.
 """
 import json
@@ -381,6 +388,35 @@ def main():
            len(rows) >= 50 and gone == 0 and late and int(late.group(1)) >= 5,
            "%d pictures of the screen recorded from 4 s to 7 s, the line of dialogue missing from %d; %s frames came late"
            % (len(rows), gone, late.group(1) if late else None))
+
+    # 9. New lines for every picture.
+    rows9 = []
+    for n in range(int(5.0 * FPS)):
+        a = 3.0 + n / FPS
+        rows9 += [event(a, a + 1 / FPS, "Sign", "{\\an7\\pos(%d,%d)\\p1}m 0 0 l 30 0 30 10 0 10"
+                        % (20 + (i % 10) * 34 + 2 * (n % 60), 10 + (i // 10) * 16)) for i in range(20)]
+    each = make("each", [event(1.0, 9.0, "Line", "the line of dialogue stands")], rows9)
+    for ms in (80, 300):
+        p = Player(os.path.join(W, "each%d.log" % ms), APP + GPU + ["--keep-open=always", each], ms)
+        while time.monotonic() - p.t0 < 60 and (p.get("time-pos") or 0) < 3.8:
+            time.sleep(0.02)
+        rows = recorded(3.2)
+        after = None
+        while time.monotonic() - p.t0 < 60:
+            if (p.get("time-pos") or 0) >= 9.7:
+                after = on_screen()
+                break
+            time.sleep(0.02)
+        text = p.close()
+        line_gone = sum(1 for r in rows if r[1] < 100)
+        sign_gone = sum(1 for r in rows if r[0] < 100)
+        late = re.search(r"(\d+) came late", text)
+        result("a sign of new lines for every picture takes nothing off the screen (each frame %d ms)" % ms,
+               len(rows) >= 50 and line_gone == 0 and sign_gone == 0 and late and int(late.group(1)) >= 40
+               and after is not None and after[0] < 100 and after[1] < 100,
+               "%d pictures of the screen recorded from 3.8 s to 7 s, the dialogue missing from %d, the sign from %d; %s frames came late; "
+               "after the last line red %s, white %s" % (len(rows), line_gone, sign_gone, late.group(1) if late else None,
+                                                         after and after[0], after and after[1]))
 
     # 6. The same pictures the new way and the old.
     if hold and ahead:

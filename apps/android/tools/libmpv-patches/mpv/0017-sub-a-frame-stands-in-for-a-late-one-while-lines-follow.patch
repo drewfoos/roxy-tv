@@ -1,0 +1,153 @@
+diff --git a/sub/dec_sub.c b/sub/dec_sub.c
+index e531be1..feab333 100644
+--- a/sub/dec_sub.c
++++ b/sub/dec_sub.c
+@@ -80,8 +80,14 @@ static const struct sd_functions *const sd_list[] = {
+ // asks for it and waits: for good where the picture can wait (paused, a
+ // screenshot, a file being written), and LATE_WAIT_NS where it cannot
+ // (may_be_late). After that it shows the newest frame from before its time for
+-// as long as none of that frame's lines has ended, or nothing: subtitles that
+-// are late miss what has begun since, and never show what is over. The frame
++// as long as none of that frame's lines has ended, and, where one has, while
++// other lines go on or follow without a gap, for SD_STAND_IN_MS at most; else
++// nothing. Subtitles that are late miss what has begun since, and are gone when
++// the last line is over. (A moving sign is often written as new lines for every
++// picture, each one picture long. With no frame standing in for a late one, a
++// device that needs longer than a picture for a frame of it showed nothing at
++// all while the sign was up, the dialogue under it included, or flickered where
++// it needed about as long.) The frame
+ // asked for is still rendered, the next picture finds it, and a player that
+ // stands still by then is told to draw again (the wakeup callback).
+ //
+@@ -149,7 +155,7 @@ struct dec_sub {
+     int r_dir;
+     void (*wakeup_cb)(void *ctx, bool redraw);
+     void *wakeup_ctx;
+-    int64_t n_ready, n_waited, n_late, n_ahead, n_change;
++    int64_t n_ready, n_waited, n_late, n_ahead, n_change, n_stood_in;
+     // What the core told last with SD_CTRL_SET_VIDEO_PARAMS and
+     // SD_CTRL_SET_ANIMATED_CHECK, and to which decoder (core thread only).
+     struct mp_image_params told_params;
+@@ -299,6 +305,9 @@ static void frames_new_line(struct dec_sub *sub, int64_t start, int64_t end)
+         struct sub_frame *f = &sub->frames[n];
+         if (!f->used)
+             continue;
++        // It may be the one that follows the lines there were.
++        if (start <= f->range.lines_until && end > f->range.lines_until)
++            f->range.lines_until = MPMIN(end, f->time + SD_STAND_IN_MS);
+         if (start <= f->time && f->time < end) {
+             // (Rendered ahead at a change before all of its lines were here:
+             // it may be rendered ahead again.)
+@@ -698,12 +707,15 @@ static struct sub_bitmaps *get_bitmaps_apart(struct dec_sub *sub,
+         for (int n = 0; n < KEPT_FRAMES; n++) {
+             struct sub_frame *o = &sub->frames[n];
+             if (o->used && o->format == format && osd_res_equals(o->dim, dim) &&
+-                o->time <= time && time < o->range.first_end &&
++                o->time <= time &&
++                (time < o->range.first_end || time < o->range.lines_until) &&
+                 (!f || o->time > f->time))
+                 f = o;
+         }
+         sub->late = true;
+         sub->n_late++;
++        if (f && f->bitmaps && time >= f->range.first_end)
++            sub->n_stood_in++;
+     }
+ 
+     struct sub_bitmaps *res = f ? sub_bitmaps_copy(NULL, f->bitmaps) : NULL;
+@@ -759,10 +771,12 @@ void sub_destroy(struct dec_sub *sub)
+         MP_VERBOSE(sub, "Subtitle frames rendered apart from the picture: %lld "
+                    "were ready, %lld were waited for, %lld came late (the picture "
+                    "did not wait), %lld were rendered ahead (%lld of them at a change "
+-                   "of lines after a frame that moves).\n",
++                   "of lines after a frame that moves). For %lld of the late ones a "
++                   "frame whose lines were over stood in, others following them.\n",
+                    (long long)sub->n_ready, (long long)sub->n_waited,
+                    (long long)sub->n_late, (long long)sub->n_ahead,
+-                   (long long)sub->n_change);
++                   (long long)sub->n_change,
++                   (long long)sub->n_stood_in);
+     }
+     demux_set_stream_wakeup_cb(sub->sh, NULL, NULL);
+     if (sub->sd) {
+diff --git a/sub/sd.h b/sub/sd.h
+index d5f6ac6..fb52a2f 100644
+--- a/sub/sd.h
++++ b/sub/sd.h
+@@ -45,8 +45,16 @@ struct sd_frame_range {
+     int64_t from, until;    // right for from <= time < until
+     int64_t next_change;    // the first time a line begins or one on show ends
+     int64_t first_end;      // the first time one of the lines on show ends
++    int64_t lines_until;    // until when lines follow each other from this
++                            // frame's time on, with no moment that has none
+ };
+ 
++// How far lines_until looks, and so the longest a frame of subtitles stands in
++// for a late one. (It is not what keeps old subtitles off the screen: the frame
++// that replaces it is being rendered all the while, so one that stands in is
++// two renderings old at most.)
++#define SD_STAND_IN_MS 2000
++
+ #define sd_frame_time(pts) ((int64_t)floor((pts) * 1000 + 1e-6))
+ 
+ struct sd_functions {
+diff --git a/sub/sd_ass.c b/sub/sd_ass.c
+index 4581690..798e6cb 100644
+--- a/sub/sd_ass.c
++++ b/sub/sd_ass.c
+@@ -66,7 +66,7 @@ struct sd_ass_priv {
+     // libass is not asked again (see frame_held()).
+     bool held;
+     long long held_ts, held_from, held_until;
+-    long long held_next_change, held_first_end;
++    long long held_next_change, held_first_end, held_lines_until;
+     struct ass_track *held_track;
+     int held_format;
+     int pack_format;        // what the frame rendered last was packed as
+@@ -789,6 +789,30 @@ static bool frame_held(struct sd *sd, ASS_Track *track, long long ts, int format
+            ts >= ctx->held_from && ts < ctx->held_until;
+ }
+ 
++#ifdef LIBASS_HAS_FRAME_STATIC_RANGE
++// Until when there are lines from ts on without a moment that has none, looked
++// at for SD_STAND_IN_MS. A sign that moves is often written as a new set of
++// lines for every picture, each of them one picture long: every line of a frame
++// is over at the next picture, and the subtitles are not.
++static long long lines_until(ASS_Track *track, long long ts)
++{
++    long long until = ts, limit = ts + SD_STAND_IN_MS;
++    // (Lines are in the order they came in, mostly that of their times: a
++    // second look is there for the ones that are not.)
++    for (bool more = true; more && until < limit;) {
++        more = false;
++        for (int n = 0; n < track->n_events; n++) {
++            ASS_Event *ev = &track->events[n];
++            if (ev->Start <= until && ev->Start + ev->Duration > until) {
++                until = ev->Start + ev->Duration;
++                more = true;
++            }
++        }
++    }
++    return MPMIN(until, limit);
++}
++#endif
++
+ // Note the times the frame just rendered holds for. Only the file's own track is
+ // held: the plain-text one (--sub-ass=no) is written anew for every frame.
+ static void hold_frame(struct sd *sd, ASS_Track *track, long long ts, int format,
+@@ -802,6 +826,7 @@ static void hold_frame(struct sd *sd, ASS_Track *track, long long ts, int format
+     ass_frame_static_range(ctx->ass_renderer, &ctx->held_from, &ctx->held_until);
+     ass_frame_event_times(ctx->ass_renderer, &ctx->held_next_change,
+                           &ctx->held_first_end);
++    ctx->held_lines_until = lines_until(track, ts);
+     ctx->held = ctx->held_from <= ts && ts < ctx->held_until;
+     ctx->held_ts = ts;
+     ctx->held_track = track;
+@@ -1259,6 +1284,7 @@ static int control(struct sd *sd, enum sd_ctrl cmd, void *arg)
+         r->until = ctx->held_until;
+         r->next_change = ctx->held_next_change;
+         r->first_end = ctx->held_first_end;
++        r->lines_until = ctx->held_lines_until;
+         return CONTROL_OK;
+     }
+     case SD_CTRL_UPDATE_OPTS: {

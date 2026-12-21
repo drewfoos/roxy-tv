@@ -326,6 +326,22 @@ class LibmpvPatchTest {
         assertTrue("before a frame the VO would show late", patch.contains("+        if (sub->done_seq < sub->want_seq && sub->want_late &&"))
     }
 
+    // mpv/0017 (Drew 2026-12-21: "I had subtitles flicker on my dress up darling"): a sign that
+    // moves is often written as new lines for every picture, each one picture long. Every line
+    // of a frame of it is over at the next picture, so where a frame took longer than a picture
+    // to render the late rule had nothing it could show: the whole of the subtitles, the dialogue
+    // under the sign included, was gone while the sign was up, or went on and off. The newest
+    // frame now stands in while other lines go on or follow without a gap, and nothing does
+    // when the last line is over. Checked by tools/libmpv-check/run.sh subtime (9).
+    @Test fun aFrameStandsInForALateOneWhileLinesFollow() {
+        assertEquals("libmpv.so counts them", abis,
+            abis.filter { bytes("jni/$it/libmpv.so").has("frame whose lines were over stood in, others following them.") })
+        val patch = File("../tools/libmpv-patches/mpv/0017-sub-a-frame-stands-in-for-a-late-one-while-lines-follow.patch").readText()
+        assertTrue("while lines follow", patch.contains("+                (time < o->range.first_end || time < o->range.lines_until) &&"))
+        assertTrue("without a gap", patch.contains("+            if (ev->Start <= until && ev->Start + ev->Duration > until) {"))
+        assertTrue("a line that comes in later follows too", patch.contains("+        if (start <= f->range.lines_until && end > f->range.lines_until)"))
+    }
+
     // mpv/0014 (the TV's seek hitch, 2026-12-20): after every seek the sound output read its
     // whole track (150 ms) of mpv's 200 ms queue at once, and the next read found too little
     // (an underrun at every seek); and until the track's first timestamp that moved, it took the
@@ -412,6 +428,6 @@ class LibmpvPatchTest {
             "0010-sub-ass-large-frames-drawn-into-one-picture.patch", "0011-osd-texture-freed-at-a-reset.patch",
             "0002-mediacodec-feed-loop-deadline.patch", "0012-audiotrack-timestamps-on-their-own-clock-and-no-buffer-twice.patch",
             "0013-sub-change-rendered-ahead-after-a-moving-frame.patch", "0014-audiotrack-the-sounds-start-after-a-seek.patch",
-            "0015-sub-ass-threads.patch", "0016-tls-verify-on-android.patch", "0003-tls-mbedtls-the-systems-certificates.patch"), patches)
+            "0015-sub-ass-threads.patch", "0017-sub-a-frame-stands-in-for-a-late-one-while-lines-follow.patch", "0016-tls-verify-on-android.patch", "0003-tls-mbedtls-the-systems-certificates.patch"), patches)
     }
 }

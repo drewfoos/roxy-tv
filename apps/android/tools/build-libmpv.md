@@ -1,7 +1,7 @@
 # Building libmpv-roxy (custom libmpv-android AAR)
 
-Output: `app/libs/libmpv-roxy-1.0.0-pl7.387-p16.aar` (23,361,669 bytes,
-sha256 `443A679B51C014489C9F8BAAB98535523D854875B888B268EDCE0AE95D7F979D`, built 2026-12-20 in the
+Output: `app/libs/libmpv-roxy-1.0.0-pl7.387-p17.aar` (23,362,072 bytes,
+sha256 `5AC1DDDAC54F84ACEC2110A89D071F5507BAC5C3D5A5FA013A0DD6A6C26940DF`, built 2026-12-21 in the
 container, see "Environment"), with Roxy's patches (see "Patches"). Earlier ones are listed under
 "History" at the end.
 
@@ -57,6 +57,7 @@ build (the build resets the sources and applies the files).
 | `mpv/0014-audiotrack-the-sounds-start-after-a-seek.patch` | The seek hitch on the television (2026-12-20; with Smooth Motion off, after every seek: "Audio device underrun detected", then one frame held 6 refreshes about 0.4 s on). Two causes, both found in the output's own log on the TV. (1) After a flush the output read its whole track (150 ms there) of mpv's queue of 200 ms at once and wrote it to the empty track without waiting, so its next read found 40-70 ms where it asked for 150: an underrun for mpv's core at every seek (and a delay said 86 ms too long until the next read). It now reads a quarter of the track at a time. (2) The TV's track gives a timestamp of frame 0 until its sound is heard, 140-165 ms after `play()` (getLatency() says 98 ms below the track); until the first timestamp that moved (only at the next write, which waits for the mixer's 96 ms period: ~285 ms after the start) the output took the sound as begun, so the pictures ran 50-60 ms ahead of their sound and one stood 6 refreshes when the timestamps came. The output now learns how long its sound takes from `play()` to the first frame heard (from that first timestamp: frame 0's time; one figure for a new track's first play, 225-245 ms there, one for a track played again after a flush, process-wide) and until the timestamps move says where the sound is by it, also before it is heard (the frame heard now below 0: the pictures wait for it); what that start was off by is put right over a second (`START_BLEND_NS`, Media3's mode-switch smoothing) instead of at once. `--audiotrack-start-estimate=no` reads and counts as before (bench switch `debug.roxy.aostart no`). Passthrough is not changed. Checked by `tools/libmpv-check/run.sh audiotrack restart` (a stand-in track whose sound comes 150 ms after its head, with getLatency() saying 98 and a timestamp of frame 0 till then, and a queue that refills ten times as fast as it plays: before, 4 underruns in three seeks and the delay off by 150 ms, jumping 98 ms from one read to the next; with it none, the second and third seeks within 1 ms, the first put right in steps of 3 ms at most). On the TV (test builds 301-303 and 330, My Dress-Up Darling S01E02 from 5:00, Smooth Motion off, three seeks a run, the video layer's presents read from SurfaceFlinger): before, after every seek an underrun and a frame held 6 refreshes at +414 to +426 ms (6 of 6); with it no underrun (0 in 12 seeks) and no such hold: the first seek of a process (no start learned yet) put right over a second in one-refresh steps, the later ones a clean 3/2 cadence from the first new picture (which now comes with its sound, +194 to +222 ms after "restart complete", where it came 50-60 ms ahead of it). The TV's starts as learned: 140-165 ms after `play()` at a seek, 224-243 ms for a new track. Passthrough (Rick and Morty S09E03, AC-3 5.1 to the soundbar) plays and seeks as before (its own hold of 4-6 refreshes after a seek is another matter: FIX-aar.md). |
 | `mpv/0015-sub-ass-threads.patch` | `--sub-ass-threads=<n>` (0: one a core, at most four, the default; 1: one, as before): libass renders a frame's events on that many threads of its own (libass/0002, `ass_set_threads`); the OSD's renderer on one. The verbose log says how many ("libass renders a frame's events on 4 threads."). Bench switch `debug.roxy.subthreads`. Checked by `tools/libmpv-check/run.sh subtime` (check 8: every picture of the file of check 6 the same on four threads as on one). |
 | `mpv/0016-tls-verify-on-android.patch` | `--tls-verify` is on by default on Android too (mpv sets it only with libcurl or FFmpeg 63): with ffmpeg/0003 an HTTPS stream is verified against the system's certificates. Bench switch `debug.roxy.tlsverify no` (any certificate, as before). |
+| `mpv/0017-sub-a-frame-stands-in-for-a-late-one-while-lines-follow.patch` | What 0009's late rule and 0013 left (Drew, 2026-12-21: "I had subtitles flicker on my dress up darling"). A typesetter makes a sign that moves as a new set of lines for every picture, each one picture long (that season: 335 s of it, up to 120 lines and 100 KB of text a picture), so every line of a frame is over at the next picture. A frame that took longer than a picture was therefore never one the late rule could show: nothing at all was drawn for as long as the sign was up, the dialogue under it included, and where the frames took about a picture's time the subtitles went on and off. Now the newest frame stands in for a late one also when lines of it are over, while other lines go on or follow without a gap (`sd_frame_range.lines_until`, looked at 2 s ahead at most); when the last line is over nothing is shown, as before. A frame that stands in is two renderings old at most, because the one that replaces it is being rendered: a heavy sign moves in steps, a line of dialogue that begins or ends under it does so that much late. Its summary line counts them ("For %lld of the late ones a frame whose lines were over stood in"). At the television's speed over 43 stretches of that season (its own tracks over a black picture, libass made 7 times as slow): 449 of 8,248 pictures with nothing where lines were due, in 45 gaps, before; 20 with it (the first picture after each start, and one the script itself has nothing on). Checked by `tools/libmpv-check/run.sh subtime` (check 9: a line of dialogue under such a sign, 80 and 300 ms a frame: missing from 0 of 80 recorded pictures; from all 80 without the patch). |
 | `wrapper.patch` | `MPVLib.attachOsdSurface(Surface)` / `detachOsdSurface()`: hand that surface to mpv and take it back (they set `android-osd-wid`). The reference to the surface given before is dropped only once mpv has taken the new value; when the set fails, the old one is kept and the new one dropped. And (stability X4, 2026-12-19) the event thread looks for an exception after every call into the app and every string made for one (`clearJavaException`: described in the log, cleared, that event lost, the next one sent): it called the app seven times and never looked, so one exception thrown by a callback stayed pending, after which every JNI call of the thread is forbidden (CheckJNI aborts the app; without it the player heard nothing more, and the thread detached with it). It crashed the TV once. Checked by `tools/libmpv-check/run.sh wrapper` (a stand-in JNIEnv that keeps JNI's rule: before, 17 calls with an exception pending and none of 6 later events reached the app; with it none and all 6). |
 
 Everything else stays at the 1.0.0 pins: mpv 0.41.0, FFmpeg 8.1, dav1d 1.5.3, fontconfig 2.17.1, harfbuzz 14.1.0,
@@ -137,9 +138,9 @@ desktop mpv is built against the build's own libass with Roxy's patches, not Deb
   for a self-signed certificate, for one that names another host, and when Conscrypt's copy (read
   first) lacks the authority /system has; read with `tls_verify 0`, as before; refused, with a word,
   when no folder holds a certificate (`FFMPEG_UPTO=2`: without the patch even the first is refused).
-- `audiotrack restart` (mpv/0014) and `subtime` checks 7 and 8 (mpv/0013, 0015): see their rows.
+- `audiotrack restart` (mpv/0014) and `subtime` checks 7, 8 and 9 (mpv/0013, 0015, 0017): see their rows.
 `UPTO=2 tools/libmpv-check/run.sh` applies only the mpv patches up to 0002: the checks of 0003-0011
-then fail (and with `UPTO=12` those of 0013, `UPTO=13` those of 0014), and `LIBASS_UPTO=0` leaves
+then fail (and with `UPTO=12` those of 0013, `UPTO=13` those of 0014, `UPTO=16` that of 0017), and `LIBASS_UPTO=0` leaves
 all of libass's patches out (each was seen failing so; those of 0003-0007
 also against single guards taken out, and
 those of libass/0001, 0008 and 0009 against ten of theirs: every event's end, a value that moves,
@@ -254,7 +255,7 @@ plus ~5 min of downloads.
 ## Copy to the app and verify
 ```powershell
 Copy-Item \wsl.localhost\<distro>\home\<you>\build\libmpv-android\libmpv\build\outputs\aar\libmpv-release.aar `
-  <repo>\apps\android\app\libs\libmpv-roxy-1.0.0-pl7.387-p16.aar
+  <repo>\apps\android\app\libs\libmpv-roxy-1.0.0-pl7.387-p17.aar
 ```
 ```sh
 unzip -q libmpv-release.aar -d x
@@ -418,3 +419,9 @@ more.
   subtitles' thread waited for its own font lock (libass/0004's row); p16 is the build with 0004.
   Seeks (My Dress-Up Darling S01E02 from 5:00, Smooth Motion off; that build with subtitles off, the
   sound path being p16's): see mpv/0014's row and FIX-aar.md.
+- 2026-12-21, `...-p17.aar` (23,362,072 bytes, sha256
+  `5AC1DDDAC54F84ACEC2110A89D071F5507BAC5C3D5A5FA013A0DD6A6C26940DF`): mpv/0017, a frame that stands in for a
+  late one while lines follow. Built by `tools/libmpv-build/build.sh` (the whole recipe, 5 minutes with the sources
+  there); against p16 only `libmpv.so` changed, in both ABIs. `tools/libmpv-check/run.sh subtime`: all 14 passed.
+  Seen on the emulator (software decoding, the real app): My Dress-Up Darling S01E08 from 14:13, where three lines
+  of dialogue in a row had not been shown. Not tried on the television yet.
