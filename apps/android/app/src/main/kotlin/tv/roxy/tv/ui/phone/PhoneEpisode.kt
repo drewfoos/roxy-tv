@@ -133,6 +133,7 @@ fun PhoneEpisode(
     var commentsOpen by rememberSaveable { mutableStateOf(false) }
     val login by app.prefs.session.collectAsStateWithLifecycle()
     val serverThere by app.server.online.collectAsStateWithLifecycle()
+    val onThePhone by app.downloads.settled.collectAsStateWithLifecycle()
     val commentsSource = remember(app) { app.api.asCommentsSource() }
     val pageScroll = rememberScrollState()
 
@@ -468,7 +469,7 @@ fun PhoneEpisode(
                     }
                     // What people wrote about the episode at Trakt, on a server whose owner turned
                     // that on. Under everything else: opened, it is as long as its comments.
-                    if (CommentWords.shown(ep, login.comments, serverThere)) {
+                    if (CommentWords.shown(ep, login.comments, serverThere, downloaded = onThePhone.entries[ep.id]?.isDone == true)) {
                         PhoneComments(ep.id, commentsSource, admin = login.isAdmin, open = commentsOpen, onToggle = { commentsOpen = !commentsOpen }, modifier = Modifier.padding(top = 10.dp))
                     }
                 } else if (error == null) {

@@ -37,9 +37,12 @@ object CommentWords {
     /**
      * An episode's page has a Comments row: only for an episode, on a server that shows
      * comments ([serverShows], from auth/me), and while that server can be reached (a
-     * downloaded episode played away from it has nobody to ask).
+     * downloaded episode played away from it has nobody to ask). Never for an episode
+     * played from its download on this phone ([downloaded]), the network there or not: a
+     * download is the offline way to watch (Drew 2026-12-21: "for offline play we shouldn't
+     * have trakt comments").
      */
-    fun shown(item: Item?, serverShows: Boolean, online: Boolean): Boolean = serverShows && online && item?.type == "episode"
+    fun shown(item: Item?, serverShows: Boolean, online: Boolean, downloaded: Boolean = false): Boolean = serverShows && online && !downloaded && item?.type == "episode"
 
     /** One line for a page of comments that has none to show; null when it has some (or the server shows none at all). */
     fun line(page: CommentsPage, admin: Boolean): String? = when {

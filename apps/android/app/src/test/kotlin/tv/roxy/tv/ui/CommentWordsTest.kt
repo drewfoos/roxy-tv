@@ -23,6 +23,7 @@ class CommentWordsTest {
         assertTrue(CommentWords.shown(episode, serverShows = true, online = true))
         assertFalse("a server without a key", CommentWords.shown(episode, serverShows = false, online = true))
         assertFalse("a download played away from the server", CommentWords.shown(episode, serverShows = true, online = false))
+        assertFalse("a download played on the phone, the server there or not (Drew 2026-12-21)", CommentWords.shown(episode, serverShows = true, online = true, downloaded = true))
         assertFalse("a film", CommentWords.shown(Item(id = "m", type = "movie", title = "Film"), serverShows = true, online = true))
         assertFalse("nothing read yet", CommentWords.shown(null, serverShows = true, online = true))
     }
