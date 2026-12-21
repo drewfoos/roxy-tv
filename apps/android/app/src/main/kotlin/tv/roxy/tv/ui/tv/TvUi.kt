@@ -202,12 +202,21 @@ class FocusMemory(private val saved: androidx.compose.runtime.MutableState<Strin
  */
 class PageEntry {
     var enter: () -> Boolean = { false }
+    /** Hands the focus to the page's [enter] over the next frames (set by the shell): an error panel that had it and went. */
+    var reenter: () -> Unit = {}
     /** Which rail page registered [enter]: a page on its way out (still composed during the
      *  switch) must not take the focus meant for the one coming in. */
     var owner: Any? = null
 }
 
 val LocalPageEntry = compositionLocalOf<PageEntry?> { null }
+
+/**
+ * Whether something on the rail page has the remote's focus (set by the shell): an error
+ * panel takes the focus only when nothing does (a tab row it sits under keeps it).
+ * Null outside the shell (title pages, the sign-in): nothing to keep, the panel takes it.
+ */
+val LocalPageFocused = compositionLocalOf<androidx.compose.runtime.State<Boolean>?> { null }
 
 /** The rail page being shown, as the shell knows it; pages register their entry under it. */
 val LocalPageOwner = compositionLocalOf<Any?> { null }

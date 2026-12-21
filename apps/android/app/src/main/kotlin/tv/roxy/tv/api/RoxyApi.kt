@@ -28,11 +28,33 @@ import java.io.IOException
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
-/** An HTTP error from Roxy Server. `code == 404` on a contract endpoint means "server not updated yet". */
 /** A call not sent because the server is known to be away (see [RoxyApi.awayGate]). Reads as any failed connection. */
 class ServerAwayException : IOException("Can't reach Roxy")
 
-class ApiException(val code: Int, message: String, /** The server's own name for the refusal ("setup_code"), when it gave one. */ val errorCode: String? = null) : IOException(message) {
+/**
+ * An HTTP error from Roxy Server. `code == 404` on a contract endpoint means "server not
+ * updated yet". Its message is a sentence for people (the server's own `error`, or plain
+ * words when the answer was not Roxy's), never the request's line or its body; what a
+ * person is shown goes through [errorWords] (docs/api/errors.md).
+ */
+class ApiException(
+    val code: Int,
+    message: String,
+    /** The server's own name for the refusal ("setup_code"), when it gave one (its body's `code`, or X-Roxy-Code). */
+    val errorCode: String? = null,
+    /** The reference the server's log has the real cause under (its body's `ref`, or X-Roxy-Ref). */
+    val ref: String? = null,
+    /** Why this device was signed out, on a 401 (`removed`, `password`, `idle`, …). */
+    val reason: String? = null,
+    /** Retry-After, in seconds, when the answer had one. */
+    val retryAfterSec: Int? = null,
+    /** The other service that let the server down (`sonarr`, `tmdb`, …), on an `upstream_*` refusal. */
+    val upstream: String? = null,
+    /** That service's own words, given to an admin only. */
+    val detail: String? = null,
+    /** Roxy answered (its JSON); false for a page of a proxy or another server in front of it. */
+    val roxy: Boolean = true,
+) : IOException(message) {
     val isUnauthorized: Boolean get() = code == 401
     val isNotFound: Boolean get() = code == 404
 }
@@ -90,6 +112,15 @@ class RoxyApi(private val prefs: Prefs) {
             // device): the server refuses it instead of quietly using another profile. If it is
             // the active one, back to "Who's watching?".
             profileRefused(resp.code, resp.header(PROFILE_GONE_HEADER), sent.header(PROFILE_HEADER))?.let { prefs.forgetProfile(it) }
+            // The server ended this device's sign-in (signed out from another device, the
+            // password changed, six months unused): every page and the players hear it at once,
+            // with the server's reason, instead of a dead end each (error audit PV-11, TV-2, PM-2).
+            // Only a request that carried this sign-in's token, answered by Roxy's JSON (a HEAD
+            // has no reason to give: the next GET says it).
+            if (resp.code == 401 && s.token != null && sent.header("Authorization") == "Bearer ${s.token}") {
+                val said = runCatching { resp.peekBody(4096).string() }.getOrDefault("")
+                if (serverCode(said) == "unauthorized") onSignedOut?.invoke(s.token, serverField(said, "reason"))
+            }
             // The server no longer serves this version of the app: the "Update needed" page.
             if (resp.code == Compat.REFUSED && Compat.refused(resp.code, runCatching { resp.peekBody(4096).string() }.getOrDefault(""))) onCompat?.invoke(Compat.Verdict.AppTooOld)
             // The answer can still die on its way (a long list over a link that drops): that
@@ -107,6 +138,13 @@ class RoxyApi(private val prefs: Prefs) {
      * ServerStatus; any thread).
      */
     @Volatile var onCompat: ((Compat.Verdict) -> Unit)? = null
+
+    /**
+     * Told that the server refused this sign-in ([token]) as signed out, with its `reason`
+     * when it gave one (set by RoxyApp: the session goes, and the sign-in page says why;
+     * any thread).
+     */
+    @Volatile var onSignedOut: ((token: String, reason: String?) -> Unit)? = null
 
     /** Asked before each call to the server: true = it is away, fail the call at once (set by ServerStatus; any thread, may block for one probe). */
     @Volatile var awayGate: (() -> Boolean)? = null
@@ -545,11 +583,8 @@ class RoxyApi(private val prefs: Prefs) {
     suspend fun imageCandidates(itemId: String, type: String): ArtCandidates = get("/v1/items/$itemId/images/$type/candidates")
 
     /** Store [url] as the item's image of [type] and lock it against metadata refreshes. */
-    suspend fun setImage(itemId: String, type: String, url: String) = withContext(Dispatchers.IO) {
-        val req = request("/v1/items/$itemId/images/$type").put(json.encodeToString(ImageUrlBody.serializer(), ImageUrlBody(url)).toRequestBody(JSON_TYPE)).build()
-        http.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw ApiException(resp.code, "HTTP ${resp.code} PUT ${req.url.encodedPath}: ${resp.body.string().take(200)}")
-        }
+    suspend fun setImage(itemId: String, type: String, url: String) {
+        withContext(Dispatchers.IO) { answered(request("/v1/items/$itemId/images/$type").put(json.encodeToString(ImageUrlBody.serializer(), ImageUrlBody(url)).toRequestBody(JSON_TYPE)).build()) }
     }
 
     suspend fun fanartSettings(): FanartSettings = get("/v1/settings/fanart")
@@ -667,12 +702,9 @@ class RoxyApi(private val prefs: Prefs) {
     suspend fun sessionCommands(name: String, client: String, waitSec: Int = 25): RemoteCommand? = withContext(Dispatchers.IO) {
         // caps=handoff: this app echoes a handed-over "play"'s id back in its state (RemotePlay.handOver).
         val req = request("/v1/sessions/commands?name=${name.urlEncoded()}&client=${client.urlEncoded()}&wait=$waitSec&caps=handoff").get().build()
-        http.newCall(req).execute().use { resp ->
-            if (resp.code == 204) return@use null
-            val text = resp.body.string()
-            if (!resp.isSuccessful) throw ApiException(resp.code, serverMessage(text) ?: "HTTP ${resp.code} sessions/commands")
-            json.decodeFromString(RemoteCommandBody.serializer(), text).command
-        }
+        val text = answered(req)
+        if (text.isBlank()) null // 204: nothing to do
+        else decoded(req, text) { json.decodeFromString(RemoteCommandBody.serializer(), it) }.command
     }
 
     /** This player's state for "Play on" ([RemoteNow.seq] orders the reports; see RemotePlay.reportState). */
@@ -769,6 +801,23 @@ class RoxyApi(private val prefs: Prefs) {
 
     fun streamUrl(sourceId: String, mediaToken: String): String = "$baseUrl/v1/stream/$sourceId?mt=$mediaToken"
 
+    /**
+     * Why the server would not open [sourceId] for the player, which saw only a status (mpv
+     * reads no body): a HEAD of the file's stream under this sign-in, which starts no
+     * conversion and reads nothing of the file. Null when the file itself opens (the refusal
+     * was the media token's or the conversion's); the refusal with its code and reference
+     * otherwise (X-Roxy-Code, X-Roxy-Ref). A sign-in the server ended is asked once more with
+     * a GET, whose answer names the reason (and tells the app it is signed out). Throws an
+     * IOException when nothing answers: the server is away.
+     */
+    suspend fun whyRefused(sourceId: String): ApiException? = withContext(Dispatchers.IO) {
+        val resp = http.fetch(request("/v1/stream/$sourceId").head().build())
+        if (resp.ok) return@withContext null
+        val refused = refusal(resp.code, resp.text, resp.headers)
+        if (refused.code != 401 || !refused.roxy) return@withContext refused
+        try { answered(request("/v1/auth/me").get().build()); refused } catch (e: ApiException) { e }
+    }
+
     /** The stream with no credential in it, for requests made with [http] (it sends the token as a header). */
     fun streamUrlForHttp(sourceId: String): String = "$baseUrl/v1/stream/$sourceId"
 
@@ -833,11 +882,12 @@ class RoxyApi(private val prefs: Prefs) {
         execute<T>(request(path).get().build())
     }
 
-    private suspend fun postNoBody(path: String, body: String, profileId: String? = null) = withContext(Dispatchers.IO) {
-        val req = request(path).post(body.toRequestBody(JSON_TYPE)).apply { if (profileId != null) header(PROFILE_HEADER, profileId) }.build()
-        http.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw ApiException(resp.code, "HTTP ${resp.code} POST ${req.url.encodedPath}: ${resp.body.string().take(200)}")
-        }
+    /**
+     * A POST whose answer is not read. Its refusal is read as every other call's ([answered]):
+     * the server's words and code, never "HTTP 409 POST /v1/…: {json}" (error audit EC-4).
+     */
+    private suspend fun postNoBody(path: String, body: String, profileId: String? = null) {
+        withContext(Dispatchers.IO) { answered(request(path).post(body.toRequestBody(JSON_TYPE)).apply { if (profileId != null) header(PROFILE_HEADER, profileId) }.build()) }
     }
 
     private suspend inline fun <reified T> postJson(path: String, body: String): T = withContext(Dispatchers.IO) {
@@ -852,11 +902,9 @@ class RoxyApi(private val prefs: Prefs) {
         execute<T>(request(path).put(body.toRequestBody(JSON_TYPE)).build())
     }
 
-    private suspend fun delete(path: String) = withContext(Dispatchers.IO) {
-        val req = request(path).delete().build()
-        http.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw ApiException(resp.code, "HTTP ${resp.code} DELETE ${req.url.encodedPath}: ${resp.body.string().take(200)}")
-        }
+    /** A DELETE whose answer is not read; refused as every other call is ([answered]). */
+    private suspend fun delete(path: String) {
+        withContext(Dispatchers.IO) { answered(request(path).delete().build()) }
     }
 
     private fun request(path: String): Request.Builder = Request.Builder().url(baseUrl + path)
@@ -868,8 +916,9 @@ class RoxyApi(private val prefs: Prefs) {
         val resp = http.fetch(req)
         val text = resp.text
         if (!resp.ok) {
+            // The request's line is for the log; what a person reads comes from the answer.
             Timber.w("HTTP %d %s %s", resp.code, req.method, req.url.encodedPath)
-            throw ApiException(resp.code, serverMessage(text) ?: "HTTP ${resp.code} ${req.method} ${req.url.encodedPath}: ${text.take(200)}", serverCode(text))
+            throw refusal(resp.code, text, resp.headers)
         }
         return text
     }
@@ -880,7 +929,8 @@ class RoxyApi(private val prefs: Prefs) {
      */
     private suspend fun <T> decoded(req: Request, text: String, parse: (String) -> T): T =
         try { parseUnlessCancelled(text, parse) } catch (e: IllegalArgumentException) { // SerializationException is one
-            throw IOException("Unexpected answer from the server at ${req.url.encodedPath}", e)
+            Timber.w("not Roxy's answer to %s %s", req.method, req.url.encodedPath)
+            throw NotRoxyAnswer(e)
         }
 
     /**
@@ -907,6 +957,39 @@ class RoxyApi(private val prefs: Prefs) {
     }
 
     /** The server's `{"error": "..."}` text when the body is one, for messages shown to people. */
+    private fun serverField(body: String, name: String): String? = runCatching {
+        kotlinx.serialization.json.Json.parseToJsonElement(body).let { (it as? kotlinx.serialization.json.JsonObject)?.get(name) as? kotlinx.serialization.json.JsonPrimitive }?.takeIf { it.isString }?.content
+    }.getOrNull()?.takeIf { it.isNotBlank() }
+
+    /**
+     * A refusal as this client names it: the server's words, code, reference, reason and
+     * wait, from its JSON and from its X-Roxy-Code / X-Roxy-Ref / Retry-After headers (a HEAD
+     * and some answers carry no body). An answer that is not Roxy's JSON (a proxy's page)
+     * says so in plain words: its HTML never reaches a message.
+     */
+    internal fun refusal(code: Int, text: String, headers: okhttp3.Headers): ApiException {
+        val roxyJson = serverMessage(text) != null || serverCode(text) != null
+        val roxy = roxyJson || headers[CODE_HEADER] != null || answeredByRoxy(code, headers["Content-Type"]) && !looksLikeAPage(text)
+        val words = serverMessage(text) ?: when {
+            !roxy -> "Can't reach Roxy right now."
+            code >= 500 -> "Roxy had a problem."
+            else -> "Roxy refused that (${code})."
+        }
+        return ApiException(
+            code, words,
+            errorCode = serverCode(text) ?: headers[CODE_HEADER]?.takeIf { it.isNotBlank() },
+            ref = serverField(text, "ref") ?: headers[REF_HEADER]?.takeIf { it.isNotBlank() },
+            reason = serverField(text, "reason"),
+            retryAfterSec = headers["Retry-After"]?.trim()?.toIntOrNull(),
+            upstream = serverField(text, "upstream"),
+            detail = serverField(text, "detail"),
+            roxy = roxy,
+        )
+    }
+
+    /** A body that is a web page (a proxy's, a captive portal's), not an answer of Roxy's. */
+    private fun looksLikeAPage(text: String): Boolean = text.trimStart().let { it.startsWith("<") }
+
     private fun serverMessage(body: String): String? = runCatching {
         kotlinx.serialization.json.Json.parseToJsonElement(body).let { (it as? kotlinx.serialization.json.JsonObject)?.get("error") as? kotlinx.serialization.json.JsonPrimitive }?.content
     }.getOrNull()?.takeIf { it.isNotBlank() }
@@ -920,6 +1003,8 @@ class RoxyApi(private val prefs: Prefs) {
         val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
         const val PROFILE_HEADER = "X-Roxy-Profile"
         const val PROFILE_GONE_HEADER = "X-Roxy-Profile-Gone"
+        const val CODE_HEADER = "X-Roxy-Code"
+        const val REF_HEADER = "X-Roxy-Ref"
     }
 }
 
@@ -1590,6 +1675,10 @@ data class Attachment(val index: Int = 0, val filename: String = "", val mime: S
 data class StartReport(
     val itemId: String, val way: String, val via: String, val device: String, val resumeSec: Int,
     val factsMs: Long? = null, val fontsMs: Long? = null, val loadMs: Long? = null, val loadedMs: Long? = null, val playingMs: Long? = null,
+    /** The start failed: the refusal's code ("conversions_full"), else the app's own word ("http 503", "away"). */
+    val failed: String? = null,
+    /** The refusal's reference, so the owner finds this report beside the server's "play refused" line. */
+    val ref: String? = null,
 )
 
 /** A font a file carries, by its content (GET /v1/sources/{id}/fonts). */

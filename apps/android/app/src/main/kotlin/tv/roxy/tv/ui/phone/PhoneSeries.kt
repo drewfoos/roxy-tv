@@ -983,7 +983,7 @@ private fun RequestSeasonRow(tmdbId: Int, season: Int, label: String) {
             scope.launch {
                 runCatching { app.api.discoverRequest("tv", tmdbId, listOf(season)) }
                     .onSuccess { r -> requested = true; take(r) }
-                    .onFailure { t -> error = t.message ?: "Request failed" }
+                    .onFailure { t -> error = tv.roxy.tv.data.friendlyError(t) }
                 busy = false
             }
         }.padding(horizontal = PhonePad, vertical = 10.dp),

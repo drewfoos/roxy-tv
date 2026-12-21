@@ -367,7 +367,9 @@ class MusicApiTest {
         } catch (e: ApiException) {
             fail("not a refusal by the server: $e")
         } catch (e: IOException) {
-            assertTrue(e.message.orEmpty().contains("/v1/music/albums/portal"))
+            // Said as what it is, and never with the address asked (error audit PV-12, rule 9).
+            assertTrue(e is NotRoxyAnswer)
+            assertFalse(e.message.orEmpty().contains("/v1/"))
         }
     }
 }

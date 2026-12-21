@@ -113,7 +113,7 @@ fun TvDiscover(onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit, onOpen
     val vm: DiscoverViewModel = viewModel(viewModelStoreOwner = activity, key = "tv-discover") { DiscoverViewModel(app.api, rowsFreshMs = 30 * 60_000L) }
     val state by vm.state.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
-    tv.roxy.tv.ui.components.OnServerBack { vm.load() }
+    tv.roxy.tv.ui.components.OnServerBack { vm.load(); if (vm.state.value.searchError != null) vm.search(vm.state.value.query) }
     // "Your requests" moves while the page shows: fast while something downloads.
     val anyActive = state.requests.any { it.download?.isActive == true }
     PollWhileResumed(if (anyActive) PollFastMs else PollSlowMs) { vm.refreshRequests() }
@@ -172,7 +172,7 @@ fun TvDiscover(onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit, onOpen
         )
         Spacer(Modifier.height(16.dp))
         when {
-            state.searchError != null -> PageMessage("Search failed: ${state.searchError}", color = RoxyColors.error)
+            state.searchError != null -> tv.roxy.tv.ui.components.TvPageError("Search failed. ${state.searchError}", onRetry = { vm.search(state.query) }, start = 15.dp)
             searching -> {
                 val results = state.results
                 if (results == null) Unit // typing; results on their way
@@ -269,10 +269,13 @@ fun TvDiscoverTitle(type: String, tmdbId: Int, onOpenSeries: (Item) -> Unit, onO
     var detail by remember(type, tmdbId) { mutableStateOf(DetailCache.get(cacheKey)) }
     var error by remember(type, tmdbId) { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    /** A film's request that was refused: its TMDB id and why, said on its pill. */
+    var filmRefused by remember(type, tmdbId) { mutableStateOf<Pair<Int, String>?>(null) }
+    LaunchedEffect(filmRefused) { if (filmRefused != null) { delay(15_000); filmRefused = null } }
     suspend fun load() {
         runCatching { app.api.discoverDetail(type, tmdbId) }
             .onSuccess { detail = it; DetailCache.put(cacheKey, it) }
-            .onFailure { if (detail == null) error = it.message ?: "Could not load this title" }
+            .onFailure { if (detail == null) error = tv.roxy.tv.data.friendlyError(it) }
     }
     // Opened again within a few minutes (Back and forth from Discover): shown from memory, no request.
     LaunchedEffect(type, tmdbId) { if (detail == null) load() }
@@ -309,8 +312,16 @@ fun TvDiscoverTitle(type: String, tmdbId: Int, onOpenSeries: (Item) -> Unit, onO
     LaunchedEffect(type, tmdbId, wantsFilms) { if (wantsFilms) { kotlinx.coroutines.delay(tv.roxy.tv.ui.FilmsWaitMs); filmsAnswered = true } }
     val filmsPending = tv.roxy.tv.ui.filmsPending(wantsFilms, filmsAnswered)
     val d = detail
+    // A title that could not be read: the TV's error panel (friendly words, Try again with
+    // the remote's focus, the offline page while the server is away), read again by itself
+    // when the server is back. It was raw text ("HTTP 502 GET /v1/discover/…: <html>…"),
+    // nothing to press, and stayed until Back (error audit TV-6).
+    if (d == null) tv.roxy.tv.ui.components.OnServerBack { if (detail == null) { error = null; scope.launch { load() } } }
     if (d == null) {
-        if (error != null) PageMessage(error!!, color = RoxyColors.error) else DiscoverTitleSkeleton()
+        val e = error
+        if (e != null) Column(Modifier.fillMaxSize().padding(start = TvDims.RailWidth, top = 60.dp)) {
+            tv.roxy.tv.ui.components.TvPageError(e, onRetry = { error = null; scope.launch { load() } })
+        } else DiscoverTitleSkeleton()
         return
     }
     val mainFilms = if (wantsFilms) buttonFilms(films) else emptyList()
@@ -396,7 +407,7 @@ fun TvDiscoverTitle(type: String, tmdbId: Int, onOpenSeries: (Item) -> Unit, onO
                         canRequest -> scope.launch {
                             busy = true
                             error = null
-                            runCatching { app.api.discoverRequest(d.type, d.tmdbId, missing.map { it.number }, films = mainFilms) }.onFailure { error = it.message ?: "The request failed" }
+                            runCatching { app.api.discoverRequest(d.type, d.tmdbId, missing.map { it.number }, films = mainFilms) }.onFailure { error = tv.roxy.tv.data.friendlyError(it) }
                             load()
                             busy = false // after load(): the old state would re-enable Request for a moment
                         }
@@ -414,7 +425,7 @@ fun TvDiscoverTitle(type: String, tmdbId: Int, onOpenSeries: (Item) -> Unit, onO
                         if (!busy && !filmsPending) scope.launch {
                             busy = true
                             error = null
-                            runCatching { app.api.discoverRequest("tv", d.tmdbId, missing.map { it.number }, films = mainFilms) }.onFailure { error = it.message ?: "The request failed" }
+                            runCatching { app.api.discoverRequest("tv", d.tmdbId, missing.map { it.number }, films = mainFilms) }.onFailure { error = tv.roxy.tv.data.friendlyError(it) }
                             load()
                             busy = false
                         }
@@ -436,7 +447,7 @@ fun TvDiscoverTitle(type: String, tmdbId: Int, onOpenSeries: (Item) -> Unit, onO
             val placed = placeFilms(films?.films.orEmpty(), seasons.map { it.number })
             val filmsOn = films?.requestsEnabled == true
             val film: @Composable (DiscoverFilm) -> Unit = { f ->
-                TvFilmPill(f, filmsOn) {
+                TvFilmPill(f, filmsOn, refused = filmRefused?.takeIf { it.first == f.tmdbId }?.second) {
                     when (filmAction(f, filmsOn)) {
                         FilmAction.OpenLibrary -> onOpenMovie(Item(id = f.libraryItemId.orEmpty(), type = "movie", title = f.title))
                         FilmAction.OpenPage -> f.tmdbId?.let { onOpenDiscover("movie", it) }
@@ -444,7 +455,10 @@ fun TvDiscoverTitle(type: String, tmdbId: Int, onOpenSeries: (Item) -> Unit, onO
                           scope.launch {
                             busy = true
                             error = null
-                            runCatching { app.api.discoverRequest("movie", film) }.onFailure { error = it.message ?: "The request failed" }
+                            filmRefused = null
+                            // Said on the film's own pill, where the remote is: the page's line is far
+                            // from it, at the top of the page (error audit TV-16).
+                            runCatching { app.api.discoverRequest("movie", film) }.onFailure { filmRefused = film to tv.roxy.tv.api.errorWords(it).text }
                             filmsTick++
                             busy = false
                           }
@@ -557,7 +571,7 @@ private fun SeasonPill(s: DiscoverSeason) {
  * takes no focus: there is nothing to do with it.
  */
 @Composable
-internal fun TvFilmPill(f: DiscoverFilm, requestsEnabled: Boolean, onClick: () -> Unit) {
+internal fun TvFilmPill(f: DiscoverFilm, requestsEnabled: Boolean, refused: String? = null, onClick: () -> Unit) {
     val action = filmAction(f, requestsEnabled)
     val bright = !f.libraryItemId.isNullOrEmpty() || f.withRequest
     TvFocusable(onClick = onClick, enabled = action != FilmAction.None, focusedBackground = RoxyColors.accent, background = RoxyColors.surfaceHigh, shape = RoundedCornerShape(6.dp)) { focused ->
@@ -565,6 +579,7 @@ internal fun TvFilmPill(f: DiscoverFilm, requestsEnabled: Boolean, onClick: () -
             Text(f.title, color = if (focused) OnAccent else RoxyColors.onBackground, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val line = if (focused) filmActionWord(action) else listOfNotNull("Film", f.year?.takeIf { it > 0 }?.toString(), filmWord(f).ifEmpty { null }).joinToString("  ·  ")
             Text(line, color = if (focused) OnAccent else if (bright) RoxyColors.accent else RoxyColors.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            refused?.let { Text(it, color = if (focused) OnAccent else RoxyColors.error, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis) }
         }
     }
 }

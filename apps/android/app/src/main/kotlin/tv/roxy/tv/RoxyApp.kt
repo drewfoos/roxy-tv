@@ -168,8 +168,10 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
             sendingListens.lock()
             try { sendWaitingListens() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Timber.i("music: the listens could not be sent before the log out (%s)", e.message) } finally { sendingListens.unlock() }
         }
-        runCatching { api.logout() }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else Timber.w("logout: %s", it.message) }
-        prefs.clearSession()
+        val told = runCatching { api.logout() }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else Timber.w("logout: %s", it.message) }.isSuccess
+        // The server never heard it (away): this device is signed out all the same, and the
+        // sign-in page says the server still lists it (error audit TV-20).
+        prefs.clearSession(signedOutWhy = if (told) null else LOGGED_OUT_UNTOLD)
     }
 
     /**
@@ -205,6 +207,16 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         fontsDir = if (underUnitTest()) File(filesDir, "fonts") else Fonts.install(this)
         prefs = Prefs(this, scope)
         api = RoxyApi(prefs)
+        // The server ended this device's sign-in: back to the sign-in page, which says why,
+        // with the user name kept (error audit PV-11, TV-2, TV-7, EC-10). Only for the sign-in
+        // the refused request carried: an answer to the one before a new sign-in is not this one's.
+        api.onSignedOut = { token, reason ->
+            scope.launch {
+                if (prefs.session.value.token != token) return@launch
+                Timber.w("the server signed this device out (%s)", reason ?: "no reason given")
+                prefs.clearSession(signedOutWhy = tv.roxy.tv.api.signedOutWords(reason))
+            }
+        }
         downloads = Downloads(this, prefs, scope)
         prefs.onProfileForgotten = { downloads.dropPendingOf(it) }
         updates = Updates(this, api, prefs, scope)
@@ -372,3 +384,6 @@ private object InfoTree : Timber.Tree() {
         if (t != null) android.util.Log.println(priority, "Roxy", android.util.Log.getStackTraceString(t))
     }
 }
+
+/** The sign-in page's line after a log out the server did not hear (it was away). */
+const val LOGGED_OUT_UNTOLD = "Signed out on this device. Roxy couldn't be reached, so it still lists this device: remove it under Account → Devices in Roxy on the web."

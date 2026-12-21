@@ -16,6 +16,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import tv.roxy.tv.api.ApiException
+import tv.roxy.tv.api.errorWords
 import tv.roxy.tv.api.RoxyApi
 import java.io.IOException
 
@@ -293,14 +294,14 @@ fun tvOfflineWords(hasNetwork: Boolean): TvOfflineWords = if (hasNetwork) TvOffl
 )
 
 /**
- * Words for an error shown to people: a connection failure reads "Can't reach Roxy"
- * instead of "failed to connect to /192.168.1.50 (port 8096)…"; the server's own
- * messages (ApiException) pass through.
+ * Words for an error shown to people, as one text (see [errorWords], the one mapping of
+ * docs/api/errors.md): a connection failure reads "Can't reach Roxy right now." instead
+ * of "failed to connect to /192.168.1.50 (port 8096)…"; a refusal the server explains
+ * reads in its words or the table's; a failure of the server's own reads "Roxy had a
+ * problem loading [what]" with its reference on a line of its own (error audit PV-16,
+ * TV-13: the reference used to be dropped, so nobody could find the cause in the log).
  */
-fun friendlyError(t: Throwable, what: String? = null): String = when {
-    t is ApiException && t.isUnauthorized -> "Your session has expired. Sign in again."
-    t is ApiException && t.code >= 500 -> "Roxy had a problem${what?.let { " loading $it" } ?: ""}. Try again in a moment."
-    t is ApiException -> t.message ?: "Something went wrong"
-    t is IOException -> "Can't reach Roxy right now."
-    else -> t.message ?: "Something went wrong"
-}
+fun friendlyError(t: Throwable, what: String? = null): String = errorWords(t, doing = what?.let { "loading $it" }).toString()
+
+/** [friendlyError] for an admin's pages: the table's words an admin can act on ("Sonarr isn't answering. Check its address…"). */
+fun adminError(t: Throwable, what: String? = null): String = errorWords(t, doing = what?.let { "loading $it" }, admin = true).toString()

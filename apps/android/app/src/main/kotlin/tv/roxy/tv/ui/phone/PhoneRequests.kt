@@ -88,7 +88,7 @@ fun PhoneRequests(onBack: () -> Unit, onOpen: (type: String, tmdbId: Int) -> Uni
     var declining by remember { mutableStateOf<AdminRequest?>(null) }
     var reason by remember { mutableStateOf("") }
     suspend fun reload() {
-        runCatching { app.api.adminRequests() }.onSuccess { list = it; error = null }.onFailure { error = it.message }
+        runCatching { app.api.adminRequests() }.onSuccess { list = it; error = null }.onFailure { error = tv.roxy.tv.data.adminError(it) }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { scope.launch { reload() } }
     // An approve / decline / retry the server refused: kept apart from [error], which reload() clears.
@@ -97,7 +97,7 @@ fun PhoneRequests(onBack: () -> Unit, onOpen: (type: String, tmdbId: Int) -> Uni
         if (busy != null) return
         busy = id
         actionError = null
-        scope.launch { runCatching { block() }.onFailure { actionError = it.message ?: "Something went wrong" }; reload(); busy = null }
+        scope.launch { runCatching { block() }.onFailure { actionError = tv.roxy.tv.data.adminError(it) }; reload(); busy = null }
     }
 
     val all = list.orEmpty()

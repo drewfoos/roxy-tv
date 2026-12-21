@@ -62,7 +62,7 @@ fun PhoneTranscodingSettings(onBack: () -> Unit) {
     LaunchedEffect(Unit) {
         runCatching { app.api.transcodingSettings() }
             .onSuccess { current = it; selected = it.hwAccel }
-            .onFailure { t -> Timber.w(t, "transcoding settings"); error = t.message }
+            .onFailure { t -> Timber.w(t, "transcoding settings"); error = tv.roxy.tv.data.adminError(t) }
     }
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState())) {
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -102,7 +102,7 @@ fun PhoneTranscodingSettings(onBack: () -> Unit) {
                         scope.launch {
                             runCatching { app.api.saveTranscodingSettings(choice) }
                                 .onSuccess { current = it; selected = it.hwAccel; saved = true; error = null }
-                                .onFailure { t -> error = t.message }
+                                .onFailure { t -> error = tv.roxy.tv.data.adminError(t) }
                             saving = false
                         }
                     },

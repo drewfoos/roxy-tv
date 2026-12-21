@@ -381,6 +381,15 @@ class PlayerSession(
     private var reconnectJob: Job? = null
     /** After the quick attempts: waits for the server to answer, then reopens at [waitingAt]. */
     private var waitJob: Job? = null
+
+    /**
+     * The server answered and would not open the stream (see [afterRefusedOpen]): what the
+     * player says, with its button, in place of the controls; null while nothing is refused.
+     */
+    var refused by mutableStateOf<Refusal?>(null); private set
+    /** Times this open was asked again since it last opened (a refusal asked again quietly, a fresh token). */
+    private var refusedTries = 0
+    private var refusalJob: Job? = null
     /** Whether the host is on screen (see [hostStopped]). */
     private val onScreen = kotlinx.coroutines.flow.MutableStateFlow(true)
     /** Half-second looks made so far (for tests). */
@@ -507,6 +516,9 @@ class PlayerSession(
                 if (startState.value == StartState.Loading && startProbeSec == null) startProbeSec = player.timePosSeconds() ?: 0.0
                 timeline?.let { it.mark("loaded"); if (timelineProbe == null) timelineProbe = player.timePosSeconds() ?: 0.0 }
                 if (wasReconnecting) flashOsd(null)
+                // Open: whatever was refused before is over.
+                refusedTries = 0
+                if (refused != null) refused = null
                 stallWatch.reset(); stallShown = false
                 settlingUntil = SystemClock.elapsedRealtime() + SETTLE_MS
                 applyTrackPicks()
@@ -537,9 +549,9 @@ class PlayerSession(
 
             override fun onLoadFailed() {
                 if (startState.value == StartState.Loading) startState.value = StartState.Failed
-                if (fromDisk) { life.localFileFailed(); reloadTarget = null; flashOsd("This download could not be played", 6000); showControls(); return }
+                if (fromDisk) { life.localFileFailed(); reloadTarget = null; flashOsd("This download could not be played", 6000); showControls(); sayFailedStart("local", null); return }
                 val at = reloadTarget ?: pendingStart ?: player.timePosSeconds() ?: 0.0
-                reconnect(at, failedHttp = player.lastOpenHttpStatus)
+                openFailed(at, player.lastOpenHttpStatus)
             }
 
             override fun onEofReached() {
@@ -587,7 +599,7 @@ class PlayerSession(
             }
         }
         glue = PlaybackGlue(context, object : PlaybackGlue.Controls {
-            override fun play() { if (!retryAfterGivingUp()) player.setPaused(false); refreshUi(forceGlue = true) }
+            override fun play() { if (!retryRefused() && !retryAfterGivingUp()) player.setPaused(false); refreshUi(forceGlue = true) }
             override fun pause() { player.setPaused(true); refreshUi(forceGlue = true) }
             override fun seekTo(seconds: Double) = actions.seekTo(seconds)
             override fun seekBy(seconds: Int) = actions.seekBy(seconds)
@@ -857,6 +869,10 @@ class PlayerSession(
         // made while the last one played), and said to the server once it plays (StartTimeline).
         timeline = StartTimeline(askedAt)
         timelineProbe = null
+        // A new file: nothing of the last one's refusal holds.
+        refusalJob?.cancel()
+        refused = null
+        refusedTries = 0
         timelineResume = start
         timelineLocal = local
         directUrl = url
@@ -1066,6 +1082,135 @@ class PlayerSession(
         val r = tl.report(id, StartTimeline.wayOf(timelineLocal, transcoding, itemFonts != null), StartTimeline.viaOf(app.api.baseUrl), device, timelineResume) ?: return
         Timber.i("start: %s", r)
         app.scope.launch { runCatching { app.api.startReport(r) }.onFailure { Timber.i("start not said: %s", it.message) } }
+    }
+
+    /**
+     * The start did not get to a moving picture: said to the server once, with the refusal's
+     * code (or the app's own word for why, "http 503", "away", "local") and its reference, so
+     * the owner finds it beside the server's "play refused" line (error audit EC-9).
+     */
+    private fun sayFailedStart(failed: String, ref: String?) {
+        val tl = timeline ?: return
+        timeline = null
+        timelineProbe = null
+        val id = itemId ?: return
+        if (!app.prefs.session.value.isLoggedIn) return
+        val device = (if (host.fullscreen == null) "tv " else "phone ") + android.os.Build.MODEL
+        val r = tl.report(id, StartTimeline.wayOf(timelineLocal, transcoding, itemFonts != null), StartTimeline.viaOf(app.api.baseUrl), device, timelineResume, failed = failed, ref = ref) ?: return
+        Timber.i("start failed: %s", r)
+        app.scope.launch { runCatching { app.api.startReport(r) }.onFailure { Timber.i("failed start not said: %s", it.message) } }
+    }
+
+    /**
+     * An open failed at [at] with the server's [status] (mpv's word of its answer), or with
+     * none (the connection: nothing answered, or the stream broke). With a status the server
+     * is asked why (RoxyApi.whyRefused: a HEAD of the file), and the player does what that
+     * says ([afterRefusedOpen]): a refusal is said at once, in words, and never taken for a
+     * lost connection; only a server that does not answer is reconnected to and waited for.
+     */
+    private fun openFailed(at: Double, status: Int?) {
+        if (destroyed) return
+        if (status == null) { reconnect(at); return }
+        // A download playing a lower quality from the server: its own file is right here.
+        if (local && transcoding) { backToDownload(at); return }
+        refusalJob?.cancel()
+        reconnectJob?.cancel()
+        waitJob?.cancel()
+        val sid = sourceId
+        refusalJob = scope.launch {
+            val asked = if (sid == null) Asked.FileFine else try {
+                app.api.whyRefused(sid)?.let { Asked.Refused(it) } ?: Asked.FileFine
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: java.io.IOException) { Asked.Away }
+            if (destroyed) return@launch
+            val step = afterRefusedOpen(status, asked, transcoding, refusedTries)
+            Timber.w("open refused (http %d) at %.1f s: %s -> %s", status, at, asked, step)
+            // A quality asked of a video that was playing, refused for want of a conversion
+            // place: the file it played goes on where it was, and says so. It used to stop the
+            // video that was playing for a minute of reconnects and a bare "error 503" (PV-23).
+            if (transcoding && life.finishedByMovingOn && conversionRefused(step)) {
+                autoQuality = false
+                quality = QualityOption.Original
+                transcoding = false
+                applyLanguageOverrides()
+                if (sid != null) app.api.forgetMediaToken(sid)
+                val url = if (sid != null) runCatching { app.api.streamUrl(sid, app.api.mediaToken(sid)) }.getOrNull() else null
+                if (url != null) directUrl = url
+                reopenSameItem(at)
+                flashOsd(PLAYING_THE_ORIGINAL, 6000)
+                refreshUi()
+                return@launch
+            }
+            when (step) {
+                OpenStep.Away -> reconnect(at, failedHttp = status)
+                is OpenStep.Reopen -> { refusedTries++; reopenAfterRefusal(at, freshToken = step.freshToken) }
+                is OpenStep.Wait -> {
+                    refusedTries++
+                    reloadTarget = at
+                    if (step.words != null) flashOsd(step.words, 0)
+                    delay(step.ms)
+                    if (destroyed) return@launch
+                    if (step.words != null) flashOsd(null)
+                    reopenAfterRefusal(at, freshToken = false)
+                }
+                is OpenStep.Refuse -> refuse(at, step.refusal)
+            }
+        }
+    }
+
+    /** Stopped on [at], saying why ([r]): the controls give way to the words and their button. */
+    private fun refuse(at: Double, r: Refusal) {
+        reloadTarget = null
+        life.refused(at)
+        player.setPaused(true)
+        flashOsd(null)
+        refused = r
+        sayFailedStart(r.code, r.words.ref)
+        refreshUi(forceGlue = true)
+    }
+
+    /** The refusal's button: Try again, Sign in (the sign-in page, which says why), or back out of the player. */
+    fun refusalAction() {
+        val r = refused ?: return
+        when (r.action) {
+            RefusalAction.TryAgain -> retryRefused()
+            RefusalAction.Back -> host.back()
+            RefusalAction.SignIn -> {
+                // The server's answer has already sent the app to its sign-in as a rule
+                // (RoxyApp.onSignedOut); an older server's bare 401 is sent there from here.
+                app.scope.launch { if (app.prefs.session.value.isLoggedIn) app.prefs.clearSession(signedOutWhy = r.words.text) }
+                host.back()
+            }
+        }
+    }
+
+    /** Try again after a refusal: asked again at once, with a fresh media token. False when nothing was refused. */
+    fun retryRefused(): Boolean {
+        val r = refused ?: return false
+        val at = life.refusedAt ?: return false
+        if (r.action != RefusalAction.TryAgain) return true // nothing to ask again: the button goes back or signs in
+        refused = null
+        refusedTries = 0
+        reopenAfterRefusal(at, freshToken = true)
+        refreshUi(forceGlue = true)
+        return true
+    }
+
+    /** The refused stream opened again at [at]: the reconnect's way, but no "Lost connection": the server is there. */
+    private fun reopenAfterRefusal(at: Double, freshToken: Boolean) {
+        if (destroyed) return
+        val sid = sourceId
+        if (freshToken && sid != null) app.api.forgetMediaToken(sid)
+        life.reconnectScheduled(at)
+        reloadTarget = at
+        player.setPaused(false)
+        scope.launch {
+            if (destroyed || !life.reopening()) return@launch
+            if (transcoding) { restartTranscode(at); return@launch }
+            val url = if (sid != null && !local) runCatching { app.api.streamUrl(sid, app.api.mediaToken(sid)) }.getOrNull() ?: directUrl else directUrl
+            directUrl = url
+            val tracks = reloadTracks()
+            player.play(url, at.toInt(), sid = tracks.sid, aid = tracks.aid, sidByPolicy = tracks.byPolicy, picture = itemPicture, fontsDir = itemFonts, softwareVideo = itemSoftware, apart = itemApart, bytesPerSec = fileBytesPerSec)
+        }
     }
 
     private fun lookUpNext(id: String) {
@@ -1298,6 +1443,7 @@ class PlayerSession(
                 if (afterAttemptsUsedUp(up, failedHttp, reconnects.failedRounds) == AfterAttempts.GiveUp) {
                     Timber.w("the server answers but the stream does not open (http %s, round %d): giving up at %.1f s", failedHttp, reconnects.failedRounds, at)
                     flashOsd(cannotOpenMessage(failedHttp), 0)
+                    sayFailedStart(failedHttp?.let { "http $it" } ?: "broken", null)
                     return@launch
                 }
                 flashOsd(WAITING_FOR_SERVER, 0)
@@ -1872,8 +2018,9 @@ class PlayerSession(
         return if (src.size > 0 && ms > 0) src.size * 8.0 / (ms / 1000.0) / 1000.0 else 0.0
     }
 
-    /** Play/pause from a key or button; after the reconnects gave up, it tries again instead. */
+    /** Play/pause from a key or button; after a refusal or the reconnects gave up, it tries again instead. */
     fun playPause(play: Boolean? = null) {
+        if (retryRefused()) return
         if (retryAfterGivingUp()) return
         if (play == null) player.togglePause() else player.setPaused(!play)
         showControls()

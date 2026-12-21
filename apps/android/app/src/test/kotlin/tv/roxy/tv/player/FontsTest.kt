@@ -127,7 +127,7 @@ class FontsTest {
     @Test fun theSessionAsksForTheViewAndReloadsTheSameWay() {
         val session = java.io.File("src/main/kotlin/tv/roxy/tv/player/PlayerSession.kt").readText()
         assertTrue("itemApart = src != null && playerViewWanted(src.container, src.attachments.size, fontsHad = itemFonts != null, local = false, transcoded = transcoding)" in session)
-        assertEquals("the first open, a reconnect and a reload of the item", 3, Regex("""fontsDir = itemFonts, softwareVideo = itemSoftware,\s+apart = itemApart, bytesPerSec = fileBytesPerSec\)""").findAll(session).count())
+        assertEquals("the first open, a reconnect, a reopen after a refusal and a reload of the item", 4, Regex("""fontsDir = itemFonts, softwareVideo = itemSoftware,\s+apart = itemApart, bytesPerSec = fileBytesPerSec\)""").findAll(session).count())
         assertEquals("every play of the item's own file passes its fonts with the view", Regex("""fontsDir = itemFonts""").findAll(session).count(), Regex("""apart = itemApart""").findAll(session).count())
         assertTrue("a new item starts without it", "        itemApart = false\n" in session.substring(session.indexOf("private fun prepareAndPlay(")).substringBefore("val wantTranscode ="))
         assertTrue("its fonts are still fetched only when it has any", "fontsApartWanted(src.container, src.attachments.size, local = false)" in session)

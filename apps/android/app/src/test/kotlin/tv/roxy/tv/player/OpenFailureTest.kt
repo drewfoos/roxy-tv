@@ -109,8 +109,10 @@ class OpenFailureTest {
         assertTrue("and before a transcode is restarted", forget < reconnect.indexOf("restartTranscode(at)"))
     }
 
-    @Test fun theMessageNamesTheServersAnswer() {
-        assertTrue(cannotOpenMessage(404).contains("404"))
+    // A bare "(error 503)" told a person nothing (error audit TV-1, PV-2): words for the answer.
+    @Test fun theMessageSaysTheServersAnswerInWords() {
+        assertEquals("This video is no longer on the server.", cannotOpenMessage(404))
+        for (s in listOf(401, 403, 404, 429, 500, 503)) assertFalse("$s", cannotOpenMessage(s).contains(s.toString()))
         assertTrue(cannotOpenMessage(null).contains("Press play"))
     }
 }

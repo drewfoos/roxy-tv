@@ -119,7 +119,7 @@ fun PhoneLibrarySettings(onBack: () -> Unit, onIdentify: (LibraryTitle) -> Unit,
     suspend fun reload() {
         runCatching { app.api.libraryManage() }
             .onSuccess { state = it; error = null }
-            .onFailure { t -> Timber.w(t, "library manage"); error = t.message }
+            .onFailure { t -> Timber.w(t, "library manage"); error = tv.roxy.tv.data.adminError(t) }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { scope.launch { reload() } }
     // While something runs, follow it (on screen: the page left in the background asks nothing).
@@ -128,12 +128,12 @@ fun PhoneLibrarySettings(onBack: () -> Unit, onIdentify: (LibraryTitle) -> Unit,
     fun refresh(ids: List<String>, all: Boolean, p: RefreshParts, label: String) = scope.launch {
         runCatching { app.api.libraryRefresh(ids, all, p) }
             .onSuccess { notice = "Refreshing $label: ${p.describe()}…"; delay(1500); reload(); app.items.userDataChanged() }
-            .onFailure { t -> notice = t.message }
+            .onFailure { t -> notice = tv.roxy.tv.data.adminError(t) }
     }
     fun run(mode: String, message: String) = scope.launch {
         runCatching { app.api.libraryScan(mode) }
             .onSuccess { notice = message; delay(800); reload(); app.items.userDataChanged() }
-            .onFailure { t -> notice = t.message }
+            .onFailure { t -> notice = tv.roxy.tv.data.adminError(t) }
     }
 
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
@@ -243,7 +243,7 @@ fun PhoneRefreshPicker(onBack: () -> Unit) {
     LaunchedEffect(Unit) {
         runCatching { app.api.libraryManage().titles.sortedBy { it.title.lowercase() } }
             .onSuccess { titles = it }
-            .onFailure { t -> error = t.message }
+            .onFailure { t -> error = tv.roxy.tv.data.adminError(t) }
     }
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -304,7 +304,7 @@ fun PhoneRefreshPicker(onBack: () -> Unit) {
                 scope.launch {
                     runCatching { app.api.libraryRefresh(ids, false, parts) }
                         .onSuccess { app.items.userDataChanged(); onBack() }
-                        .onFailure { t -> error = t.message }
+                        .onFailure { t -> error = tv.roxy.tv.data.adminError(t) }
                     sending = false
                 }
             },
@@ -471,7 +471,7 @@ fun PhoneIdentify(itemId: String, title: String, type: String, onBack: () -> Uni
         scope.launch {
             runCatching { app.api.identifySearch(itemId, provider, query) }
                 .onSuccess { results = it.candidates.orEmpty() }
-                .onFailure { t -> error = t.message; results = emptyList() }
+                .onFailure { t -> error = tv.roxy.tv.data.adminError(t); results = emptyList() }
             searching = false
         }
     }
@@ -524,7 +524,7 @@ fun PhoneIdentify(itemId: String, title: String, type: String, onBack: () -> Uni
                 scope.launch {
                     runCatching { app.api.identify(itemId, c.provider, c.id) }
                         .onSuccess { done = true; delay(2500); app.items.userDataChanged(); onBack() }
-                        .onFailure { t -> error = t.message }
+                        .onFailure { t -> error = tv.roxy.tv.data.adminError(t) }
                 }
             },
             onDismiss = { picked = null },
@@ -630,7 +630,7 @@ fun PhoneEditMetadata(itemId: String, fallbackTitle: String, onBack: () -> Unit)
                     scope.launch {
                         runCatching { app.api.editMetadata(itemId, edit) }
                             .onSuccess { app.items.userDataChanged(); onBack() }
-                            .onFailure { t -> error = t.message }
+                            .onFailure { t -> error = tv.roxy.tv.data.adminError(t) }
                         saving = false
                     }
                 },

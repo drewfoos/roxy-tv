@@ -61,11 +61,11 @@ fun PhoneFanartSettings(onBack: () -> Unit) {
     var traktSaved by remember { mutableStateOf(false) }
     var traktSaving by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        runCatching { app.api.traktSettings() }.onSuccess { traktOn = it.enabled }.onFailure { t -> Timber.w(t, "trakt settings"); traktError = t.message }
+        runCatching { app.api.traktSettings() }.onSuccess { traktOn = it.enabled }.onFailure { t -> Timber.w(t, "trakt settings"); traktError = tv.roxy.tv.data.adminError(t) }
     }
     LaunchedEffect(Unit) {
-        runCatching { app.api.tmdbSettings() }.onSuccess { tmdb = it }.onFailure { t -> Timber.w(t, "tmdb settings"); tmdbError = t.message }
-        runCatching { app.api.fanartSettings() }.onSuccess { fanartOn = it.enabled }.onFailure { t -> Timber.w(t, "fanart settings"); fanartError = t.message }
+        runCatching { app.api.tmdbSettings() }.onSuccess { tmdb = it }.onFailure { t -> Timber.w(t, "tmdb settings"); tmdbError = tv.roxy.tv.data.adminError(t) }
+        runCatching { app.api.fanartSettings() }.onSuccess { fanartOn = it.enabled }.onFailure { t -> Timber.w(t, "fanart settings"); fanartError = tv.roxy.tv.data.adminError(t) }
     }
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -97,7 +97,7 @@ fun PhoneFanartSettings(onBack: () -> Unit) {
                 scope.launch {
                     runCatching { app.api.saveTmdbKey(k) }
                         .onSuccess { tmdb = it; tmdbKey = ""; tmdbSaved = true; tmdbError = null }
-                        .onFailure { e -> tmdbError = e.message }
+                        .onFailure { e -> tmdbError = tv.roxy.tv.data.adminError(e) }
                 }
             })
 
@@ -120,7 +120,7 @@ fun PhoneFanartSettings(onBack: () -> Unit) {
                     scope.launch {
                         runCatching { app.api.saveFanartSettings(fanartKey.trim()) }
                             .onSuccess { fanartOn = it.enabled; fanartKey = ""; fanartSaved = true; fanartError = null }
-                            .onFailure { e -> fanartError = e.message }
+                            .onFailure { e -> fanartError = tv.roxy.tv.data.adminError(e) }
                     }
                 },
             )
@@ -154,7 +154,7 @@ fun PhoneFanartSettings(onBack: () -> Unit) {
                                 app.prefs.setComments(it.enabled)
                                 traktOn = it.enabled; traktKey = ""; traktSaved = true; traktError = null
                             }
-                            .onFailure { e -> traktError = e.message }
+                            .onFailure { e -> traktError = tv.roxy.tv.data.adminError(e) }
                         traktSaving = false
                     }
                 },

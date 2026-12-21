@@ -48,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -77,7 +78,7 @@ fun MediaFoldersCard(reloadKey: Any?, onAdd: () -> Unit, onChanged: () -> Unit) 
     var editing by remember { mutableStateOf<MediaFolder?>(null) }
     var tick by remember { mutableStateOf(0) }
     LaunchedEffect(reloadKey, tick) {
-        runCatching { app.api.mediaFolders() }.onSuccess { folders = it; error = null }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; error = it.message }
+        runCatching { app.api.mediaFolders() }.onSuccess { folders = it; error = null }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; error = tv.roxy.tv.data.adminError(it) }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Media folders", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.padding(top = 6.dp))
@@ -119,17 +120,35 @@ fun MediaFoldersCard(reloadKey: Any?, onAdd: () -> Unit, onChanged: () -> Unit) 
         }
         error?.let { Text(it, fontSize = 12.sp, color = RoxyColors.error) }
     }
+    // The window stays open until the server took the change, and says a refusal in it with
+    // what was typed kept: it closed before the call, the error flashed under the list, and
+    // the list's reload wiped it within a round trip (error audit PV-19).
+    var editError by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
     editing?.let { f ->
         FolderEditDialog(
             folder = f,
-            onDismiss = { editing = null },
+            error = editError, saving = saving,
+            onDismiss = { editing = null; editError = null },
             onSave = { name, kind, anime ->
-                editing = null
-                scope.launch { runCatching { app.api.updateMediaFolder(f.id, name, kind, anime) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; error = it.message }; tick++; onChanged() }
+                saving = true
+                editError = null
+                scope.launch {
+                    runCatching { app.api.updateMediaFolder(f.id, name, kind, anime) }
+                        .onSuccess { editing = null; tick++; onChanged() }
+                        .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; editError = tv.roxy.tv.data.adminError(it) }
+                    saving = false
+                }
             },
             onRemove = {
-                editing = null
-                scope.launch { runCatching { app.api.removeMediaFolder(f.id) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; error = it.message }; tick++; app.items.userDataChanged(); onChanged() }
+                saving = true
+                editError = null
+                scope.launch {
+                    runCatching { app.api.removeMediaFolder(f.id) }
+                        .onSuccess { editing = null; tick++; app.items.userDataChanged(); onChanged() }
+                        .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; editError = tv.roxy.tv.data.adminError(it) }
+                    saving = false
+                }
             },
         )
     }
@@ -161,7 +180,7 @@ private fun KindChooser(kind: String, anime: Boolean, onKind: (String) -> Unit, 
 }
 
 @Composable
-private fun FolderEditDialog(folder: MediaFolder, onDismiss: () -> Unit, onSave: (String, String, Boolean) -> Unit, onRemove: () -> Unit) {
+private fun FolderEditDialog(folder: MediaFolder, error: String? = null, saving: Boolean = false, onDismiss: () -> Unit, onSave: (String, String, Boolean) -> Unit, onRemove: () -> Unit) {
     var name by remember { mutableStateOf(folder.name) }
     var kind by remember { mutableStateOf(folder.kind) }
     var anime by remember { mutableStateOf(folder.animeMode) }
@@ -180,20 +199,28 @@ private fun FolderEditDialog(folder: MediaFolder, onDismiss: () -> Unit, onSave:
         onDismissRequest = onDismiss,
         containerColor = RoxyColors.surfaceHigh, titleContentColor = RoxyColors.onBackground, textContentColor = RoxyColors.onBackground,
         title = { Text(folder.name) },
-        text = {
+        text = { FolderEditBody(folder, name, { name = it }, kind, { kind = it }, anime, { anime = it }, error, onRemoveAsked = { confirmRemove = true }) },
+        confirmButton = { TextButton(enabled = !saving, onClick = { onSave(name.trim(), kind, anime) }) { Text(if (saving) "Saving…" else "Save", color = ShowsColors.accent, fontWeight = FontWeight.SemiBold) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = RoxyColors.muted) } },
+    )
+}
+
+/** The edit window's body (tested as it is: a Dialog redraws only in a JVM's first test). */
+@Composable
+internal fun FolderEditBody(
+    folder: MediaFolder, name: String, onName: (String) -> Unit, kind: String, onKind: (String) -> Unit, anime: Boolean, onAnime: (Boolean) -> Unit,
+    error: String?, onRemoveAsked: () -> Unit,
+) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(folder.root, fontSize = 12.sp, color = RoxyColors.muted)
-                RoxyTextField(name, { name = it }, label = "Name")
-                KindChooser(kind, anime, onKind = { kind = it }, onAnime = { anime = it })
+                RoxyTextField(name, onName, label = "Name")
+                KindChooser(kind, anime, onKind = onKind, onAnime = onAnime)
                 if (kind != folder.kind || anime != folder.animeMode) {
                     Text("Changing the type or anime setting looks every title up again.", fontSize = 12.sp, color = RoxyColors.muted)
                 }
-                Text("Remove folder", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.error, modifier = Modifier.clickable { confirmRemove = true }.padding(vertical = 6.dp))
+                error?.let { tv.roxy.tv.ui.components.ErrorLines(it, color = RoxyColors.error, fontSize = 13.sp, modifier = Modifier.testTag("folder-edit-error")) }
+                Text("Remove folder", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.error, modifier = Modifier.clickable(onClick = onRemoveAsked).padding(vertical = 6.dp))
             }
-        },
-        confirmButton = { TextButton(onClick = { onSave(name.trim(), kind, anime) }) { Text("Save", color = ShowsColors.accent, fontWeight = FontWeight.SemiBold) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = RoxyColors.muted) } },
-    )
 }
 
 /**
@@ -220,7 +247,7 @@ fun PhoneAddFolder(onBack: () -> Unit) {
         scope.launch {
             runCatching { app.api.browseFolders(p) }
                 .onSuccess { r -> path = r.path; parent = r.parent?.takeIf { it.isNotEmpty() }; dirs = r.dirs; videosHere = r.videos }
-                .onFailure { t -> if (t is kotlinx.coroutines.CancellationException) throw t; error = t.message; dirs = emptyList() }
+                .onFailure { t -> if (t is kotlinx.coroutines.CancellationException) throw t; error = tv.roxy.tv.data.adminError(t); dirs = emptyList() }
         }
     }
     LaunchedEffect(Unit) { open("") }
@@ -288,7 +315,7 @@ fun PhoneAddFolder(onBack: () -> Unit) {
                     scope.launch {
                         runCatching { app.api.addMediaFolder(path, name.trim(), kind, anime) }
                             .onSuccess { choosing = false; app.items.userDataChanged(); onBack() }
-                            .onFailure { t -> if (t is kotlinx.coroutines.CancellationException) throw t; error = t.message?.substringAfter(": ")?.trim('{', '}', '"')?.removePrefix("error\":\"") }
+                            .onFailure { t -> if (t is kotlinx.coroutines.CancellationException) throw t; error = tv.roxy.tv.data.adminError(t) }
                         saving = false
                     }
                 }) { Text(if (saving) "Adding…" else "Add and scan", color = ShowsColors.accent, fontWeight = FontWeight.SemiBold) }

@@ -117,7 +117,7 @@ fun TvProfileEditor(api: RoxyApi, profile: Profile?, onSaved: (Profile) -> Unit,
             runCatching {
                 if (profile == null) api.createProfile(name.trim(), picked?.image, picked?.name)
                 else api.updateProfile(profile.id, name.trim().takeIf { it != profile.name }, picked?.image, picked?.name)
-            }.onSuccess { onSaved(it) }.onFailure { t -> error = t.message ?: "Could not save"; busy = false }
+            }.onSuccess { onSaved(it) }.onFailure { t -> error = tv.roxy.tv.data.friendlyError(t); busy = false }
         }
     }
 
@@ -152,7 +152,7 @@ fun TvProfileEditor(api: RoxyApi, profile: Profile?, onSaved: (Profile) -> Unit,
                     label = if (confirmDelete) "Press again to delete" else "Delete profile", icon = Icons.Outlined.Delete,
                     onClick = {
                         if (!confirmDelete) confirmDelete = true
-                        else scope.launch { runCatching { api.deleteProfile(profile.id) }.onSuccess { onDeleted() }.onFailure { t -> error = t.message } }
+                        else scope.launch { runCatching { api.deleteProfile(profile.id) }.onSuccess { onDeleted() }.onFailure { t -> error = tv.roxy.tv.data.friendlyError(t) } }
                     },
                     modifier = Modifier.width(LeftWidth - 20.dp).then(right),
                 )

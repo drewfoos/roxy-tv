@@ -100,11 +100,8 @@ internal const val STEP_DETAILS = 2
 internal const val STEP_MEDIA = 3
 internal const val STEP_DONE = 4
 
-internal fun apiError(t: Throwable): String {
-    val m = t.message ?: return "Something went wrong."
-    return Regex(""""error":"([^"]+)"""").find(m)?.groupValues?.get(1)?.replaceFirstChar { it.uppercase() }
-        ?: if (t is ApiException) m else "Can't reach the server: $m"
-}
+/** A setup step's failure in words (the one mapping): never OkHttp's text with the server's address in it. */
+internal fun apiError(t: Throwable): String = if (t is ApiException) tv.roxy.tv.api.errorWords(t, admin = true).toString() else "Can't reach the server. " + tv.roxy.tv.api.errorWords(t).text
 
 /**
  * First-time setup: someone's first look at Roxy TV. Welcome (the hat and the name),
@@ -616,7 +613,7 @@ private fun TermsPage(serverUrl: String, onBack: () -> Unit) {
     var err by remember { mutableStateOf<String?>(null) }
     BackHandler(onBack = onBack)
     LaunchedEffect(serverUrl) {
-        runCatching { app.api.legalAt(serverUrl, "terms") }.onSuccess { body = it.body }.onFailure { err = "Couldn't load the terms from the server: ${it.message}" }
+        runCatching { app.api.legalAt(serverUrl, "terms") }.onSuccess { body = it.body }.onFailure { err = "Couldn't load the terms from the server. " + tv.roxy.tv.data.friendlyError(it) }
     }
     Column(modifier = Modifier.fillMaxSize().background(RoxyColors.background).statusBarsPadding().navigationBarsPadding()) {
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {

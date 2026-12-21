@@ -171,4 +171,4 @@ A new code goes into this table, in the same commit: `TestEveryCodeIsInTheTableO
 (`server/internal/api`) fails on a code the server writes that is not here, and on one
 here that it does not write. Write it as a constant, or as the literal third argument of
 `writeErrorCode`. The words of the "What a client says" column are the clients' (the
-web's `api/words.ts`, the app's one mapping): change them here first.
+web's `api/words.ts`, the app's `api/ErrorWords.kt`, which `ErrorWordsTableTest` holds to this table): change them here first.

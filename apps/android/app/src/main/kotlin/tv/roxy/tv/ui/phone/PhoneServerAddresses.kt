@@ -81,7 +81,7 @@ fun PhoneServerAddresses(onBack: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        runCatching { app.api.addressSettings() }.onSuccess { settings = it }.onFailure { t -> Timber.w(t, "address settings"); error = t.message }
+        runCatching { app.api.addressSettings() }.onSuccess { settings = it }.onFailure { t -> Timber.w(t, "address settings"); error = tv.roxy.tv.data.adminError(t) }
     }
 
     fun save(list: List<String>, clearTyped: Boolean) {
@@ -96,7 +96,7 @@ fun PhoneServerAddresses(onBack: () -> Unit) {
                     // This phone learns the new list now, not at its next start.
                     runCatching { app.api.me() }.onSuccess { me -> if (app.prefs.setAddresses(me.addresses, me.serverId)) app.server.checkSoon() }
                 }
-                .onFailure { e -> error = e.message }
+                .onFailure { e -> error = tv.roxy.tv.data.adminError(e) }
             busy = false
         }
     }

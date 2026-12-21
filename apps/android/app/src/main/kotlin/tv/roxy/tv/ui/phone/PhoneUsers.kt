@@ -57,11 +57,8 @@ private val roles = listOf(
 
 private fun roleName(r: String) = roles.firstOrNull { it.first == r }?.second?.first ?: r
 
-/** The server's message out of an API error ("HTTP 400 ...: {"error":"..."}"). */
-private fun apiMessage(t: Throwable): String {
-    val m = t.message ?: return "Something went wrong."
-    return Regex(""""error":"([^"]+)"""").find(m)?.groupValues?.get(1)?.replaceFirstChar { it.uppercase() } ?: m
-}
+/** An API error in words (the one mapping, admin's words: the server's sentence, its code's words, a reference). */
+private fun apiMessage(t: Throwable): String = tv.roxy.tv.data.adminError(t)
 
 /**
  * Admin: Users. Every account has its own password and its own profiles. Three levels:

@@ -69,7 +69,7 @@ fun ArtPickerDialog(item: Item, type: String, onDismiss: () -> Unit, onChanged: 
     LaunchedEffect(item.id, type) {
         runCatching { app.api.imageCandidates(item.id, type).candidates }
             .onSuccess { candidates = it }
-            .onFailure { t -> Timber.w(t, "candidates"); error = t.message }
+            .onFailure { t -> Timber.w(t, "candidates"); error = tv.roxy.tv.data.adminError(t) }
     }
     val title = when (type) { "backdrop" -> "Banner"; "poster" -> "Poster"; "hero" -> "Vertical banner"; else -> "Logo" }
     val aspect = when (type) { "backdrop" -> 16f / 9f; "poster", "hero" -> 2f / 3f; else -> 2.5f }
@@ -114,7 +114,7 @@ fun ArtPickerDialog(item: Item, type: String, onDismiss: () -> Unit, onChanged: 
                                             scope.launch {
                                                 runCatching { app.api.setImage(item.id, type, c.url) }
                                                     .onSuccess { candidates = all.map { it.copy(selected = it.url == c.url) }; onChanged() }
-                                                    .onFailure { t -> error = t.message }
+                                                    .onFailure { t -> error = tv.roxy.tv.data.adminError(t) }
                                                 busy = null
                                             }
                                         },

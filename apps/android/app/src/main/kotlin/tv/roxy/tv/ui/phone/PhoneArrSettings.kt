@@ -69,12 +69,13 @@ fun PhoneArrSettings(onBack: () -> Unit) {
     var settings by remember { mutableStateOf<ArrSettings?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var saved by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
     var tab by rememberSaveable { mutableStateOf("sonarr") }
 
     LaunchedEffect(Unit) {
         runCatching { app.api.arrSettings() }
             .onSuccess { settings = ArrSettings(it.sonarr, it.radarr) }
-            .onFailure { t -> Timber.w(t, "arr settings"); error = t.message }
+            .onFailure { t -> Timber.w(t, "arr settings"); error = tv.roxy.tv.data.adminError(t) }
     }
 
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
@@ -95,14 +96,20 @@ fun PhoneArrSettings(onBack: () -> Unit) {
                 ArrForm(
                     kind = tab, cfg = cfg,
                     onChange = { c -> settings = if (tab == "sonarr") s.copy(sonarr = c) else s.copy(radarr = c); saved = false },
+                    // "Saving…" while the server checks, one save at a time, and never "Saved" beside a
+                    // refusal: a failure after an earlier success left the button saying so (PV-20).
                     onSave = {
+                        if (saving) return@ArrForm
+                        saving = true
+                        saved = false
                         scope.launch {
                             runCatching { app.api.saveArrSettings(settings ?: return@launch) }
                                 .onSuccess { r -> settings = ArrSettings(r.sonarr, r.radarr); saved = true; error = null }
-                                .onFailure { t -> error = t.message }
+                                .onFailure { t -> saved = false; error = tv.roxy.tv.data.adminError(t) }
+                            saving = false
                         }
                     },
-                    saved = saved, error = error,
+                    saved = saved, saving = saving, error = error,
                 )
             }
         }
@@ -112,7 +119,7 @@ fun PhoneArrSettings(onBack: () -> Unit) {
 private val availabilityChoices = listOf("announced" to "Announced", "inCinemas" to "In cinemas", "released" to "Released")
 
 @Composable
-private fun ArrForm(kind: String, cfg: ArrConfig, onChange: (ArrConfig) -> Unit, onSave: () -> Unit, saved: Boolean, error: String?) {
+private fun ArrForm(kind: String, cfg: ArrConfig, onChange: (ArrConfig) -> Unit, onSave: () -> Unit, saved: Boolean, error: String?, saving: Boolean = false) {
     val app = RoxyApp.get(LocalContext.current)
     val scope = rememberCoroutineScope()
     var probe by remember(kind) { mutableStateOf<ArrProbe?>(null) }
@@ -149,7 +156,8 @@ private fun ArrForm(kind: String, cfg: ArrConfig, onChange: (ArrConfig) -> Unit,
                 scope.launch {
                     runCatching { app.api.testArr(kind, cfg.url.trim(), cfg.apiKey) }
                         .onSuccess { p -> probe = p }
-                        .onFailure { t -> testError = t.message ?: "failed" }
+                        // A failed test is not shown beside the last one's success and pickers.
+                        .onFailure { t -> probe = null; testError = tv.roxy.tv.data.adminError(t) }
                     testing = false
                 }
             })
@@ -194,7 +202,7 @@ private fun ArrForm(kind: String, cfg: ArrConfig, onChange: (ArrConfig) -> Unit,
         RoxyTextField(cfg.externalUrl, { onChange(cfg.copy(externalUrl = it)) }, label = "External URL (optional, for links)", keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done)
 
         Spacer(Modifier.height(4.dp))
-        PlayButton(if (saved) "Saved" else "Save", icon = Icons.Filled.Check, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, modifier = Modifier.fillMaxWidth(), onClick = onSave)
+        PlayButton(if (saving) "Saving…" else if (saved) "Saved" else "Save", icon = Icons.Filled.Check, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, modifier = Modifier.fillMaxWidth(), onClick = onSave)
         error?.let { Text(it, fontSize = 13.sp, color = RoxyColors.error) }
         Text("Saving sends any requests made earlier. Leave the URL empty to disconnect; requesting is then turned off.", fontSize = 12.sp, lineHeight = 16.sp, color = RoxyColors.muted)
         Spacer(Modifier.height(24.dp))

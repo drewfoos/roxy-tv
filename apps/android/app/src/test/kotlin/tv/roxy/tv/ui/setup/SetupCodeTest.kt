@@ -113,7 +113,7 @@ class SetupCodeTest {
         }
         val api = File(dir, "api/RoxyApi.kt").readText()
         assertTrue("the code is in what is posted", "SetupAdmin(name, password, device, deviceId, version, code)" in api)
-        assertTrue("the server's name for a refusal is read", "\"HTTP \${resp.code} \${req.method} \${req.url.encodedPath}: \${text.take(200)}\", serverCode(text))" in api)
+        assertTrue("the server's name for a refusal is read", "errorCode = serverCode(text) ?: headers[CODE_HEADER]" in api)
         assertEquals(1, Regex("val code: String = \"\"\\)").findAll(api).count())
     }
 }

@@ -52,7 +52,10 @@ fun notSavedWords(what: String, t: Throwable): String = "$what. ${whyNotSaved(t)
 internal fun whyNotSaved(t: Throwable): String = when {
     t is ApiException && t.isUnauthorized -> "This device was signed out of Roxy."
     // (Short, so the reference is never what a toast's two lines cut off.)
-    t is ApiException && t.code >= 500 -> "Roxy had a problem" + (referenceIn(t.message)?.let { " (reference $it)" } ?: "") + "."
+    t is ApiException && !t.roxy -> "Roxy can't be reached right now."
+    t is ApiException && t.code >= 500 && t.errorCode != "disk_full" -> "Roxy had a problem" + ((t.ref ?: referenceIn(t.message))?.let { " (reference $it)" } ?: "") + "."
+    // A refusal the table of codes words (docs/api/errors.md): its words, the same everywhere.
+    t is ApiException && t.errorCode != null -> tv.roxy.tv.api.errorWords(t).toString().replace("\n", " ")
     t is ApiException -> serverSentence(t) ?: "Roxy did not accept it."
     t is IOException -> "Roxy can't be reached right now."
     else -> "Try again in a moment."

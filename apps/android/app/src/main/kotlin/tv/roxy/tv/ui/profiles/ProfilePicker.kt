@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -302,8 +303,16 @@ private fun TvPickerRow(
         Text("Who's watching?", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.padding(top = 14.dp, bottom = 36.dp))
         when {
             profiles == null && error != null -> {
-                Text(error, color = RoxyColors.error, textAlign = TextAlign.Center)
-                TvPill("Try again", onClick = onRetry, modifier = Modifier.padding(top = 16.dp))
+                // Try again has the remote's focus, and Log out stays beside it: it was a lone
+                // pill that nothing focused, and no way out but restarting the app (TV-7). A
+                // sign-out the server made is not seen here: the app goes to its sign-in.
+                tv.roxy.tv.ui.components.ErrorLines(error, color = RoxyColors.error, fontSize = 16.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 80.dp))
+                val retry = remember { FocusRequester() }
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.padding(top = 16.dp)) {
+                    TvPill("Try again", onClick = onRetry, modifier = Modifier.focusRequester(retry).testTag("picker-retry"))
+                    TvPill("Log out", onClick = onLogout, modifier = Modifier.testTag("picker-logout"))
+                }
+                LaunchedEffect(Unit) { retryEachFrame("profiles: try again") { retry.tryFocus() } }
             }
             profiles == null -> Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
                 repeat(2) { Box(Modifier.size(tile).clip(CircleShape).background(RoxyColors.surfaceHigh)) }
@@ -506,7 +515,7 @@ private fun ProfileEditor(api: RoxyApi, profile: Profile?, onSaved: (Profile) ->
             runCatching {
                 if (profile == null) api.createProfile(name.trim(), picked?.image, picked?.name)
                 else api.updateProfile(profile.id, name.trim().takeIf { it != profile.name }, picked?.image, picked?.name)
-            }.onSuccess { onSaved(it) }.onFailure { t -> error = t.message; busy = false }
+            }.onSuccess { onSaved(it) }.onFailure { t -> error = tv.roxy.tv.data.friendlyError(t); busy = false }
         }
     }
 
@@ -575,7 +584,7 @@ private fun ProfileEditor(api: RoxyApi, profile: Profile?, onSaved: (Profile) ->
             Text(
                 "Delete profile", color = RoxyColors.error, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.align(Alignment.CenterHorizontally).clickable {
-                    scope.launch { runCatching { api.deleteProfile(profile.id) }.onSuccess { onDeleted() }.onFailure { t -> error = t.message } }
+                    scope.launch { runCatching { api.deleteProfile(profile.id) }.onSuccess { onDeleted() }.onFailure { t -> error = tv.roxy.tv.data.friendlyError(t) } }
                 }.padding(8.dp),
             )
         }

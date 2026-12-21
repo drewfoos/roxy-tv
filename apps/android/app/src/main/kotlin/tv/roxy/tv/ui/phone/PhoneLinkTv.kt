@@ -90,7 +90,7 @@ fun PhoneLinkTv(onBack: () -> Unit, initialCode: String = "") {
         busy = true; error = null; info = null
         runCatching { app.api.linkInfo(code) }
             .onSuccess { info = it }
-            .onFailure { t -> error = if ((t as? ApiException)?.code == 404) "That code has expired or is wrong. The TV shows a fresh one every ten minutes." else t.message ?: "Could not check the code." }
+            .onFailure { t -> error = if ((t as? ApiException)?.code == 404) "That code has expired or is wrong. The TV shows a fresh one every ten minutes." else tv.roxy.tv.data.friendlyError(t) }
         busy = false
     }
 
@@ -129,7 +129,7 @@ fun PhoneLinkTv(onBack: () -> Unit, initialCode: String = "") {
                         scope.launch {
                             runCatching { app.api.linkApprove(code) }
                                 .onSuccess { done = true; delay(2500); onBack() }
-                                .onFailure { t -> error = t.message ?: "Could not sign the TV in." }
+                                .onFailure { t -> error = tv.roxy.tv.data.friendlyError(t) }
                             busy = false
                         }
                     },

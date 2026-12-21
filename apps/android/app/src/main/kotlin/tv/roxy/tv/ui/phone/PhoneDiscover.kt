@@ -173,7 +173,7 @@ class DiscoverViewModel(private val api: RoxyApi, private val rowsFreshMs: Long 
                     loadedAt = System.currentTimeMillis()
                     _state.value = _state.value.copy(rows = d.rows, requestsEnabled = d.requestsEnabled, requests = reqs.await() ?: _state.value.requests, error = null)
                 }
-                .onFailure { t -> Timber.w(t, "discover failed"); _state.value = _state.value.copy(error = t.message) }
+                .onFailure { t -> Timber.w(t, "discover failed"); _state.value = _state.value.copy(error = tv.roxy.tv.data.friendlyError(t, "Discover")) }
         }
     }
 
@@ -223,7 +223,7 @@ class DiscoverViewModel(private val api: RoxyApi, private val rowsFreshMs: Long 
             _state.value = _state.value.copy(searching = true)
             runCatching { api.discoverSearch(q) }
                 .onSuccess { r -> if (_state.value.query == q) _state.value = _state.value.copy(results = r, searching = false) }
-                .onFailure { t -> Timber.w(t, "discover search"); if (_state.value.query == q) _state.value = _state.value.copy(searching = false, results = null, searchError = t.message ?: "search failed") }
+                .onFailure { t -> Timber.w(t, "discover search"); if (_state.value.query == q) _state.value = _state.value.copy(searching = false, results = null, searchError = tv.roxy.tv.data.friendlyError(t)) }
         }
     }
 }
@@ -527,7 +527,7 @@ fun PhoneDiscoverDetail(
     suspend fun reload() {
         runCatching { app.api.discoverDetail(type, tmdbId) }
             .onSuccess { detail = it; error = null }
-            .onFailure { t -> Timber.w(t, "discover detail"); error = t.message }
+            .onFailure { t -> Timber.w(t, "discover detail"); error = tv.roxy.tv.data.friendlyError(t, "this title") }
     }
     // A movie has no seasons: its page carries what "More details" would (cast, studio,
     // dates, keywords, links) instead of a link to it.
@@ -669,7 +669,7 @@ fun PhoneDiscoverDetail(
                                         if (!busy) {
                                             busy = true
                                             scope.launch {
-                                                runCatching { if (retry) app.api.tryAnotherRelease(reqId, listOf(code)) else app.api.searchAgain(reqId, listOf(code)) }.onFailure { t -> notice = t.message }
+                                                runCatching { if (retry) app.api.tryAnotherRelease(reqId, listOf(code)) else app.api.searchAgain(reqId, listOf(code)) }.onFailure { t -> notice = tv.roxy.tv.data.friendlyError(t) }
                                                 reload(); busy = false
                                             }
                                         }
@@ -692,8 +692,8 @@ fun PhoneDiscoverDetail(
                     if (cardShown && dl != null && d.request != null) {
                         DownloadStatusCard(
                             dl, isMovie = d.isMovie, admin = app.prefs.session.value.isAdmin, busy = busy,
-                            onSearchAgain = { val id = d.request.id; busy = true; scope.launch { runCatching { app.api.searchAgain(id) }.onFailure { t -> notice = t.message }; reload(); busy = false } },
-                            onTryAnother = { val id = d.request.id; busy = true; scope.launch { runCatching { app.api.tryAnotherRelease(id) }.onFailure { t -> notice = t.message }; reload(); busy = false } },
+                            onSearchAgain = { val id = d.request.id; busy = true; scope.launch { runCatching { app.api.searchAgain(id) }.onFailure { t -> notice = tv.roxy.tv.data.friendlyError(t) }; reload(); busy = false } },
+                            onTryAnother = { val id = d.request.id; busy = true; scope.launch { runCatching { app.api.tryAnotherRelease(id) }.onFailure { t -> notice = tv.roxy.tv.data.friendlyError(t) }; reload(); busy = false } },
                             modifier = Modifier.padding(top = 18.dp),
                         )
                         notice?.let { Text(it.replaceFirstChar { c -> c.uppercase() }, fontSize = 13.sp, lineHeight = 18.sp, color = RoxyColors.muted, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp)) }

@@ -132,7 +132,7 @@ class HomeViewModel(
                 // A silent reload (back from the player) that fails keeps the rows on screen.
                 if (silent && !unauthorized && _state.value is HomeUiState.Ready) return@onFailure
                 val offline = t !is ApiException && !api.reachable()
-                _state.value = HomeUiState.Error(t.message ?: t::class.simpleName.orEmpty(), unauthorized, offline)
+                _state.value = HomeUiState.Error(tv.roxy.tv.data.friendlyError(t, "the library"), unauthorized, offline)
             }
         }
     }

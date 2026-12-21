@@ -87,9 +87,10 @@ class PipSpinnerTest {
     @Test fun thePipWindowKeepsTheSpinnerAndNothingElse() {
         val src = File("src/main/kotlin/tv/roxy/tv/player/PlayerSurface.kt").readText()
         // (In PiP the spinner never stands in the controls' place: inTransport needs them up, and not in PiP.)
-        val spinner = src.indexOf("BufferingSpinner(spinning && !inTransport, compact = session.host.inPip || session.ui.fullscreen == false)")
+        val spinner = src.indexOf("BufferingSpinner(spinning && !inTransport && refusal == null, compact = session.host.inPip || session.ui.fullscreen == false)")
         assertTrue("not in the transport in PiP", src.contains("session.sheet == Sheet.None && !session.host.inPip"))
-        val pipStop = src.indexOf("if (session.host.inPip) return@Box")
+        // (Since the error audit's round 2 the PiP window also has one line saying why it does not play: DockLineTest.)
+        val pipStop = src.indexOf("if (session.host.inPip) {")
         val controls = src.indexOf("PlayerControls(")
         assertTrue("the spinner is drawn, small in PiP", spinner > 0)
         assertTrue("before the point where the PiP window stops drawing the player's layers", spinner < pipStop)

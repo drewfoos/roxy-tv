@@ -100,11 +100,14 @@ private fun ListMessage(text: String, color: androidx.compose.ui.graphics.Color 
     Text(text, color = color, fontSize = 16.sp, modifier = Modifier.padding(start = TvDims.FocusBorder, top = 10.dp))
 }
 
-/** A list that could not load: the offline page while the server is away, the error's line otherwise. */
+/**
+ * A list that could not load: the offline page while the server is away, else the TV's
+ * error panel with Try again, which Down reaches from the tabs (it was a line with nothing
+ * to press: TV-11).
+ */
 @Composable
 private fun ListError(text: String, onRetry: () -> Unit) {
-    val online by RoxyApp.get(LocalContext.current).server.online.collectAsStateWithLifecycle()
-    if (!online) tv.roxy.tv.ui.components.TvOfflinePage(onRetry, takeFocus = false) else ListMessage(text, color = RoxyColors.error)
+    tv.roxy.tv.ui.components.TvPageError(text, onRetry = onRetry, start = TvDims.FocusBorder)
 }
 
 /** The saved titles (the profile's favourites), newest saved first. */

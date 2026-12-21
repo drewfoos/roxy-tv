@@ -43,7 +43,7 @@ fun PhoneLegal(doc: String, onBack: (() -> Unit)? = null) {
     var text by remember(doc) { mutableStateOf<LegalDoc?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(doc) {
-        runCatching { app.api.legal(doc) }.onSuccess { text = it }.onFailure { t -> Timber.w(t, "legal"); error = t.message }
+        runCatching { app.api.legal(doc) }.onSuccess { text = it }.onFailure { t -> Timber.w(t, "legal"); error = tv.roxy.tv.data.friendlyError(t) }
     }
     val d = text
     Box(modifier = Modifier.fillMaxSize()) {

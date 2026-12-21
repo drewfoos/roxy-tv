@@ -70,7 +70,8 @@ sealed interface UpdateState {
      * or waiting for the confirmation to open); Install does nothing meanwhile.
      */
     data class Ready(val update: AppUpdate, val file: File, val profile: File? = null, val installing: Boolean = false) : UpdateState
-    data class Failed(val update: AppUpdate, val message: String) : UpdateState
+    /** [installing]: Android refused it (the download was whole); else the download failed. [message]: why, in words (see [updateFailureWords]). */
+    data class Failed(val update: AppUpdate, val message: String, val installing: Boolean = false) : UpdateState
 }
 
 /**
@@ -128,7 +129,11 @@ class Updates(private val context: Context, private val api: RoxyApi, private va
             val err = result.exceptionOrNull()
             val u = result.getOrNull()
             when {
-                err != null && !(err is ApiException && err.isNotFound) -> { _checkNote.value = "Couldn't reach the server"; _checked.value = Checked.Unreachable }
+                // Answered with a failure is not "couldn't reach" (PV-22, TV-12): the server's words.
+                err != null && !(err is ApiException && err.isNotFound) -> {
+                    _checkNote.value = if (err is ApiException && err.roxy) "Couldn't check for updates. " + tv.roxy.tv.api.errorWords(err, doing = "checking for updates").text else "Couldn't reach the server"
+                    _checked.value = Checked.Unreachable
+                }
                 u == null || u.versionCode <= BuildConfig.VERSION_CODE -> { _checkNote.value = "Up to date  ·  ${BuildConfig.VERSION_NAME}"; _checked.value = Checked.Current }
                 else -> {
                     _checked.value = Checked.Found
@@ -199,12 +204,12 @@ class Updates(private val context: Context, private val api: RoxyApi, private va
                     _state.value = ready
                     installPackage(ready)
                 }
-                .onFailure { t -> Timber.w(t, "update download failed"); _state.value = UpdateState.Failed(u, t.message ?: "download failed") }
+                .onFailure { t -> Timber.w(t, "update download failed"); _state.value = UpdateState.Failed(u, updateFailureWords(t)) }
         }
     }
 
     /** Refused updates say why in the bar; the message is the exception's. */
-    private class UpdateRejected(message: String) : IOException(message)
+    internal class UpdateRejected(message: String) : IOException(message)
 
     private suspend fun download(u: AppUpdate): File = withContext(Dispatchers.IO) {
         val path = safeAppPath(u.url) ?: throw UpdateRejected("The server offered an update from an unexpected address; not downloading it.")
@@ -217,7 +222,7 @@ class Updates(private val context: Context, private val api: RoxyApi, private va
         val digest = MessageDigest.getInstance("SHA-256")
         val req = Request.Builder().url(api.baseUrl + path).get().build()
         api.http.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+            if (!resp.isSuccessful) throw UpdateNotSent(resp.code)
             val total = resp.body.contentLength().takeIf { it > 0 } ?: u.size
             target.outputStream().use { out ->
                 val buf = ByteArray(256 * 1024)
@@ -423,7 +428,7 @@ class Updates(private val context: Context, private val api: RoxyApi, private va
                         _state.value = alone
                         scope.launch { installPackage(alone) }
                     } else {
-                        _state.value = UpdateState.Failed(ready.update, "Android couldn't install it" + (message?.let { " ($it)" } ?: ""))
+                        _state.value = UpdateState.Failed(ready.update, installFailureWords(status), installing = true)
                     }
                 }
             }
@@ -544,4 +549,33 @@ internal fun updateOfState(state: UpdateState): AppUpdate? = when (state) {
     is UpdateState.Ready -> state.update
     is UpdateState.Failed -> state.update
     UpdateState.None -> null
+}
+
+/** The server would not send the update's file ([code]: its status). */
+internal class UpdateNotSent(val code: Int) : IOException("the update was not sent ($code)")
+
+/**
+ * Why an update did not download, in words (error audit PV-22, TV-12): "HTTP 404" and
+ * "unexpected end of stream" were shown as they were, and Java's own words for a full disk
+ * would have named the app's cache path.
+ */
+internal fun updateFailureWords(t: Throwable): String = when {
+    t is Updates.UpdateRejected -> t.message ?: "The update was refused."
+    t is UpdateNotSent && (t.code == 404 || t.code == 410) -> "The server doesn't have this build any more."
+    t is UpdateNotSent && t.code == 401 -> tv.roxy.tv.api.signedOutWords(null)
+    t is UpdateNotSent && t.code >= 500 -> "Roxy had a problem sending the update. Try again in a moment."
+    t is UpdateNotSent -> "Roxy would not send the update."
+    tv.roxy.tv.api.noRoom(t) -> "There isn't room for the update on this device."
+    t is java.io.IOException -> "The download stopped. Check the connection and try again."
+    else -> "The update didn't download."
+}
+
+/** Why Android did not install the update ([status]: the installer's EXTRA_STATUS), in words, never its own codes. */
+internal fun installFailureWords(status: Int): String = when (status) {
+    android.content.pm.PackageInstaller.STATUS_FAILURE_STORAGE -> "There isn't room on this device to install the update."
+    android.content.pm.PackageInstaller.STATUS_FAILURE_CONFLICT, android.content.pm.PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ->
+        "Android refused the update: it doesn't match the app installed."
+    android.content.pm.PackageInstaller.STATUS_FAILURE_BLOCKED -> "Android blocked the update."
+    android.content.pm.PackageInstaller.STATUS_FAILURE_INVALID -> "Android found the update damaged. Try again."
+    else -> "Android couldn't install the update."
 }

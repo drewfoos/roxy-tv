@@ -140,8 +140,17 @@ fun PlayerSurface(
         // On the page with its controls up the spinner stands where Pause is (PlayerControls):
         // not a second one over it.
         val inTransport = session.ui.fullscreen != null && session.controlsVisible && session.sheet == Sheet.None && !session.host.inPip
-        BufferingSpinner(spinning && !inTransport, compact = session.host.inPip || session.ui.fullscreen == false)
-        if (session.host.inPip) return@Box
+        val refusal = session.refused
+        BufferingSpinner(spinning && !inTransport && refusal == null, compact = session.host.inPip || session.ui.fullscreen == false)
+        if (session.host.inPip) {
+            // Docked or in PiP: why it does not play, in a line (PV-10).
+            dockLine(refusal, session.osd)?.let { DockNotice(it) }
+            return@Box
+        }
+        if (refusal != null) {
+            RefusedPanel(refusal, tv = session.ui.fullscreen == null, onAction = { session.refusalAction() }, onClose = { session.host.back() })
+            return@Box
+        }
         PlayerControls(
             spinning = spinning,
             state = session.ui,
@@ -163,10 +172,14 @@ fun PlayerSurface(
             )
         }
         session.osd?.let { text ->
+            // On the TV with its controls up, under the top bar: over it, the line hid the
+            // settings gear and Next episode while the remote was on them (TV-15).
+            val underTopBar = session.ui.fullscreen == null && session.controlsVisible
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(32.dp)
+                    .padding(start = 32.dp, end = 32.dp, bottom = 32.dp, top = if (underTopBar) TV_TOP_BAR_CLEAR else 32.dp)
+                    .testTag("player-osd")
                     .background(Color(0xB3000000), RoundedCornerShape(8.dp))
                     .padding(horizontal = 16.dp, vertical = 10.dp),
             ) {
@@ -247,6 +260,9 @@ internal fun BufferingSpinner(shown: Boolean, compact: Boolean) {
         )
     }
 }
+
+/** How far down the TV's top bar (title box, gear, Next) reaches: the player's line goes under it while the controls are up. */
+internal val TV_TOP_BAR_CLEAR = 140.dp
 
 /** How long the video may wait (the network, a seek, a load) before the spinner shows. */
 internal const val BUFFERING_GRACE_MS = 400L

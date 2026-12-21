@@ -66,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -104,6 +105,8 @@ data class LoginUiState(
     val link: LinkStart? = null,
     val linkServer: String = "",
     val linkError: String? = null,
+    /** TV: a line under a fresh code that replaced one the server no longer knew ("That code expired. Here's a new one."). */
+    val linkNote: String? = null,
     /** Servers found on the network so far, in the order they answered. */
     val servers: List<FoundServer> = emptyList(),
     val scanning: Boolean = false,
@@ -120,6 +123,9 @@ suspend fun rememberServerIdentity(app: RoxyApp, url: String) {
         .onFailure { Timber.i("server identity: %s", it.message) }
 }
 
+/** How often an address where nothing answered is looked at again on the sign-in page. */
+internal const val UNREACHABLE_RECHECK_MS = 5_000L
+
 /** The shortest time between two asks of a code's state: the server holds each ask (about 25 s) until something happens. */
 internal const val LINK_WAIT_GAP_MS = 2_000L
 
@@ -134,10 +140,13 @@ internal const val LINK_WAIT_GAP_MS = 2_000L
  */
 internal class LinkLoop(
     private val start: suspend () -> LinkStart?,
+    /** The code's state: null when the ask failed, [EXPIRED] when the server no longer knows the code. */
     private val wait: suspend (LinkStart) -> tv.roxy.tv.api.LinkResult?,
     private val onScreen: StateFlow<Boolean>,
     private val now: () -> Long,
     private val shown: (LinkStart?) -> Unit,
+    /** A code the server no longer knows (it restarted, or the code was used) is being replaced. */
+    private val expired: () -> Unit = {},
 ) {
     suspend fun run(): tv.roxy.tv.api.LinkResult {
         while (true) {
@@ -153,12 +162,58 @@ internal class LinkLoop(
                 val r = wait(link)
                 if (r == null) { kotlinx.coroutines.delay(3000); continue }
                 if (r.status == "done" && r.token != null && r.user != null) return r
+                // The server forgot the code (a restart, the deploy's ordinary path): a fresh
+                // one at once. It used to stay on screen, dead, until its own ten minutes ran
+                // out, asked about 210 times (error audit TV-3).
+                if (r.status == EXPIRED) { expired(); break }
                 val took = now() - asked
                 if (took < LINK_WAIT_GAP_MS) kotlinx.coroutines.delay(LINK_WAIT_GAP_MS - took)
             }
             // Expired: a fresh code.
         }
     }
+
+    companion object {
+        /** The state of a code the server answers `link_expired` for. */
+        const val EXPIRED = "expired"
+    }
+}
+
+/** The state of a code from the server's answer: a code it does not know is [LinkLoop.EXPIRED]; any other failure is null (asked again). */
+internal suspend fun linkState(ask: suspend () -> tv.roxy.tv.api.LinkResult): tv.roxy.tv.api.LinkResult? = try {
+    ask()
+} catch (e: kotlinx.coroutines.CancellationException) {
+    throw e
+} catch (e: tv.roxy.tv.api.ApiException) {
+    if (e.errorCode == "link_expired" || e.isNotFound) tv.roxy.tv.api.LinkResult(LinkLoop.EXPIRED) else null
+} catch (e: Exception) {
+    null
+}
+
+/** What the TV says when it could not get a sign-in code ([t]: why; null when nothing failed). */
+internal fun linkStartWords(t: Throwable?): String = when {
+    t is tv.roxy.tv.api.ApiException && t.roxy && t.isNotFound -> "This server cannot sign in by phone yet. Use a user name and password."
+    t is tv.roxy.tv.api.ApiException && t.roxy -> tv.roxy.tv.api.errorWords(t, doing = "making a sign-in code").toString()
+    t is java.io.IOException || t is tv.roxy.tv.api.ApiException -> "Can't reach the server. Trying again…"
+    else -> "No sign-in code yet. Trying again…"
+}
+
+/** The words of the TV's line under a code that replaced one the server no longer knew (docs/api/errors.md, `link_expired`). */
+internal const val LINK_RENEWED = "That code expired. Here's a new one."
+
+/**
+ * What the sign-in says when it failed ([t]): the server's words for a throttle, the
+ * reference for a failure of its own, plain words when nothing answered (never OkHttp's
+ * "Failed to connect to /192.168.1.50:8097", an address on a screen Drew may stream).
+ */
+internal fun signInWords(t: Throwable): String = when {
+    t is tv.roxy.tv.api.ApiException && !t.roxy -> "Roxy can't be reached at that address. Check it, and that Roxy is running."
+    t is tv.roxy.tv.api.ApiException && t.code == 401 -> "Wrong user name or password."
+    t is tv.roxy.tv.api.ApiException -> tv.roxy.tv.api.errorWords(t, doing = "signing you in").toString()
+    t is tv.roxy.tv.api.NotRoxyAnswer -> "That address isn't a Roxy server."
+    t is java.net.SocketTimeoutException -> "The server didn't answer in time. Check the address, and that Roxy is running."
+    t is java.io.IOException -> "Nothing answers at that address. Check it, and that Roxy is running."
+    else -> tv.roxy.tv.api.errorWords(t).toString()
 }
 
 class LoginViewModel(private val app: RoxyApp) : ViewModel() {
@@ -201,18 +256,23 @@ class LoginViewModel(private val app: RoxyApp) : ViewModel() {
         _state.update { it.copy(link = null, linkServer = url, linkError = null) }
         linkJob = viewModelScope.launch {
             val deviceId = Settings.Secure.getString(app.contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
+            var why: Throwable? = null
+            var renewed = false
             val r = LinkLoop(
                 start = {
                     runCatching { app.api.linkStart(url, device = "${Build.MANUFACTURER} ${Build.MODEL}", deviceId = deviceId, version = BuildConfig.VERSION_NAME) }
-                        .onFailure { Timber.i("link start: %s", it.message) }.getOrNull()
+                        .onFailure { why = it; Timber.i("link start: %s", it.message) }.onSuccess { why = null }.getOrNull()
                 },
-                wait = { link -> runCatching { app.api.linkWait(url, link) }.getOrNull() },
+                wait = { link -> linkState { app.api.linkWait(url, link) } },
                 onScreen = onScreen,
                 now = android.os.SystemClock::elapsedRealtime,
                 shown = { link ->
-                    // No code: not reachable, or an older server; it is asked again in a while.
-                    _state.update { it.copy(link = link, linkError = if (link == null) "This server cannot sign in by phone yet." else null) }
+                    // No code: why, by its cause (the server away, busy, an older server);
+                    // it is asked again in a while. A fresh code that replaced a forgotten one says so.
+                    _state.update { it.copy(link = link, linkError = if (link == null) linkStartWords(why) else null, linkNote = if (link != null && renewed) LINK_RENEWED else null) }
+                    if (link != null) renewed = false
                 },
+                expired = { renewed = true },
             ).run()
             val user = r.user ?: return@launch
             val token = r.token ?: return@launch
@@ -246,7 +306,7 @@ class LoginViewModel(private val app: RoxyApp) : ViewModel() {
                 _state.update { it.copy(busy = false) }
             }.onFailure { t ->
                 Timber.w(t, "login failed")
-                _state.update { it.copy(busy = false, error = friendly(t)) }
+                _state.update { it.copy(busy = false, error = signInWords(t)) }
             }
         }
     }
@@ -258,11 +318,6 @@ class LoginViewModel(private val app: RoxyApp) : ViewModel() {
         return s
     }
 
-    private fun friendly(t: Throwable): String = when {
-        t is tv.roxy.tv.api.ApiException && t.code == 401 -> "Wrong user name or password"
-        t is tv.roxy.tv.api.ApiException -> "Server error: HTTP ${t.code}"
-        else -> "Cannot reach the server: ${t.message ?: t::class.simpleName}"
-    }
 }
 
 @Composable
@@ -277,7 +332,11 @@ fun LoginScreen() {
     // Dev defaults (spike.properties) prefill the phone's form in debug builds only; a TV
     // never shows someone else's name and password on a shared screen.
     val onTv = isTelevision(context)
-    var username by rememberSaveable { mutableStateOf(if (onTv) "" else BuildConfig.DEFAULT_USERNAME) }
+    // Signed out by the server: the same user signs in again, so the name stays (PV-11).
+    val keptUser = app.prefs.session.value.userName
+    var username by rememberSaveable { mutableStateOf(keptUser.ifEmpty { if (onTv) "" else BuildConfig.DEFAULT_USERNAME }) }
+    // Why the server signed this device out, when it did: said over the sign-in (EC-10).
+    val signedOut by app.prefs.signedOut.collectAsStateWithLifecycle()
     var password by rememberSaveable { mutableStateOf(if (onTv) "" else BuildConfig.DEFAULT_PASSWORD) }
     var showPassword by rememberSaveable { mutableStateOf(false) }
     // Signing in means agreeing to the terms. The text lives on the server, so the link
@@ -295,19 +354,32 @@ fun LoginScreen() {
     // (same address or same name): a look-alike, or the server was reinstalled. Say so.
     var notPinned by remember { mutableStateOf(false) }
     var compat by remember { mutableStateOf(tv.roxy.tv.data.Compat.Verdict.Ok) }
-    LaunchedEffect(serverUrl) {
-        setup = null
-        reachable = null
-        notPinned = false
-        compat = tv.roxy.tv.data.Compat.Verdict.Ok
-        val url = serverUrl.trim().trimEnd('/').let { if (it.isEmpty() || it.startsWith("http")) it else "http://$it" }
-        if (url.isEmpty()) return@LaunchedEffect
-        kotlinx.coroutines.delay(500) // typing: wait for a pause
+    // Asked again by hand (the TV's "Choose another server", the same server picked again).
+    var checkTick by remember { mutableStateOf(0) }
+    suspend fun check(url: String) {
         setup = runCatching { app.api.setupStatus(url) }.getOrNull()
         reachable = setup != null
         val who = runCatching { app.api.serverInfoAt(url) }.getOrNull()
         notPinned = who != null && app.prefs.pinConflict(url, who.id, who.name)
         if (who != null && who.product == "roxy") compat = tv.roxy.tv.data.Compat.verdict(who.api)
+    }
+    val typedUrl = serverUrl.trim().trimEnd('/').let { if (it.isEmpty() || it.startsWith("http")) it else "http://$it" }
+    LaunchedEffect(serverUrl) {
+        setup = null
+        reachable = null
+        notPinned = false
+        compat = tv.roxy.tv.data.Compat.Verdict.Ok
+        if (typedUrl.isEmpty()) return@LaunchedEffect
+        kotlinx.coroutines.delay(500) // typing: wait for a pause
+        check(typedUrl)
+    }
+    // Nothing answered: looked at again every few seconds, and at once when asked, so a
+    // server that comes back (a power cut that brought the TV up first) goes on to the
+    // sign-in by itself. It was looked at once per address, for good (error audit TV-4).
+    LaunchedEffect(typedUrl, reachable == false, checkTick) {
+        if (reachable != false || typedUrl.isEmpty()) return@LaunchedEffect
+        if (checkTick > 0) check(typedUrl)
+        while (reachable == false) { kotlinx.coroutines.delay(UNREACHABLE_RECHECK_MS); check(typedUrl) }
     }
     val serverWarning = when {
         notPinned -> "This isn't the server you signed in to before. Only continue if you trust it."
@@ -345,6 +417,7 @@ fun LoginScreen() {
             canConnect = canConnect, onConnect = { vm.login(serverUrl, username, password) },
             needsSetup = needsSetup, setupAllowed = setup?.allowed == true, setupName = setup?.serverName?.ifEmpty { null }, onOpenSetup = { openSetup = true },
             onRescan = vm::scan, onShowTerms = { showTerms = true },
+            onRecheck = { checkTick++ }, signedOut = signedOut,
         )
         if (showTerms) LoginTermsDialog(serverUrl = serverUrl, onDismiss = { showTerms = false }, onAgree = { agreed = true; showTerms = false })
         return
@@ -364,6 +437,12 @@ fun LoginScreen() {
             WitchHat(size = 84.dp, modifier = Modifier.padding(top = 8.dp))
             Text("Roxy TV", fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.5.sp, color = RoxyColors.onBackground, modifier = Modifier.padding(top = 14.dp))
             Text("Sign in to your server", fontSize = 14.sp, color = RoxyColors.muted, modifier = Modifier.padding(top = 4.dp, bottom = 32.dp))
+            signedOut?.let {
+                Text(
+                    it, color = RoxyColors.onBackground, fontSize = 14.sp, lineHeight = 19.sp, textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 18.dp).clip(RoundedCornerShape(14.dp)).background(RoxyColors.accent.copy(alpha = 0.14f)).padding(14.dp).testTag("signed-out-why"),
+                )
+            }
 
             LoginField(serverUrl, { serverUrl = it }, placeholder = "Server address", icon = Icons.Outlined.Dns, keyboardType = KeyboardType.Uri)
             serverWarning?.let {
@@ -425,7 +504,7 @@ fun LoginScreen() {
                     onClick = { if (canConnect) vm.login(serverUrl, username, password) },
                 )
                 state.error?.let {
-                    Text(it, color = RoxyColors.error, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 14.dp))
+                    tv.roxy.tv.ui.components.ErrorLines(it, color = RoxyColors.error, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 14.dp).testTag("sign-in-error"))
                 }
             }
             if (needsSetup && setup?.allowed != true) Text(
@@ -530,7 +609,7 @@ private fun LoginTermsDialog(serverUrl: String, onDismiss: () -> Unit, onAgree: 
     var body by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(serverUrl) {
-        runCatching { app.api.legalAt(serverUrl, "terms") }.onSuccess { body = it.body }.onFailure { error = "Could not load the terms from that server: ${it.message}" }
+        runCatching { app.api.legalAt(serverUrl, "terms") }.onSuccess { body = it.body }.onFailure { error = "Couldn't load the terms from that server. " + tv.roxy.tv.data.friendlyError(it) }
     }
     AlertDialog(
         onDismissRequest = onDismiss,

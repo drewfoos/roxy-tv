@@ -11,8 +11,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** A response read whole: its status and body text. */
-class Fetched(val code: Int, val ok: Boolean, val text: String)
+/** A response read whole: its status, body text and headers (a refusal's code and reference ride in them too). */
+class Fetched(val code: Int, val ok: Boolean, val text: String, val headers: okhttp3.Headers = okhttp3.Headers.headersOf())
 
 /**
  * Runs [req] and reads its body, and stops the HTTP call when the coroutine is cancelled.
@@ -29,7 +29,7 @@ suspend fun OkHttpClient.fetch(req: Request): Fetched = withContext(Dispatchers.
         try { awaitCancellation() } finally { if (!done.get()) call.cancel() }
     }
     try {
-        call.execute().use { Fetched(it.code, it.isSuccessful, it.body.string()) }
+        call.execute().use { Fetched(it.code, it.isSuccessful, it.body.string(), it.headers) }
             .also { ensureActive() } // given up while the last bytes came in: not handed on
     } catch (e: java.io.IOException) {
         // Stopped because the caller gave up: that is a cancellation, not a network error

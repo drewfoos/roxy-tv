@@ -72,6 +72,37 @@ class LinkLoopTest {
         assertEquals(asked, waits)
     }
 
+    // The server restarted (the deploy's ordinary path) and forgot the code: its wait answers
+    // `link_expired`. The dead code stayed on screen until its own ten minutes ran out, asked
+    // about some 210 times, with nothing to press (error audit TV-3).
+    @Test fun aCodeTheServerForgotIsReplacedAtOnce() {
+        var forgotten = false
+        var expired = 0
+        val loop = LinkLoop(
+            start = { codes++; LinkStart(code = "ABC$codes", secret = "s", url = "u", expiresIn = 600) },
+            wait = { link -> waits++; kotlinx.coroutines.delay(5)
+                linkState { if (forgotten && link.code == "ABC1") throw tv.roxy.tv.api.ApiException(404, "This code has expired. Ask for a new one.", "link_expired") else LinkResult("pending") } },
+            onScreen = onScreen, now = { scope.currentTime }, shown = { shown += it }, expired = { expired++ },
+        )
+        scope.async { loop.run() }
+        pass(60_000)
+        forgotten = true // the server restarts
+        pass(5_000)
+        assertEquals("a fresh code within 5 s", "ABC2", shown.last()?.code)
+        assertEquals(1, expired)
+        val asked = waits
+        pass(60_000)
+        assertTrue("the new code is the one waited on", waits > asked)
+        assertEquals(2, codes)
+    }
+
+    @Test fun aWaitThatFailsOtherwiseIsAskedAgain() {
+        // Not every failure is an expired code: the server away is asked again, the code kept.
+        assertEquals(null, kotlinx.coroutines.runBlocking { linkState { throw java.io.IOException("Failed to connect") } })
+        assertEquals(null, kotlinx.coroutines.runBlocking { linkState { throw tv.roxy.tv.api.ApiException(500, "boom") } })
+        assertEquals(LinkLoop.EXPIRED, kotlinx.coroutines.runBlocking { linkState { throw tv.roxy.tv.api.ApiException(404, "code expired or unknown") } }?.status)
+    }
+
     @Test fun aCodeThatRunsOutIsReplaced() {
         scope.async { loop.run() }
         pass(600_000)

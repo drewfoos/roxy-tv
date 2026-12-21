@@ -85,6 +85,10 @@ fun TvLogin(
     canConnect: Boolean, onConnect: () -> Unit,
     needsSetup: Boolean, setupAllowed: Boolean, setupName: String?, onOpenSetup: () -> Unit,
     onRescan: () -> Unit, onShowTerms: () -> Unit,
+    /** Look at the server again now (the same one picked again, "Choose another server"). */
+    onRecheck: () -> Unit = {},
+    /** Why the server signed this TV out, when it did: said over the card. */
+    signedOut: String? = null,
 ) {
     // Which card: the server picker while there is no server (or on "Different server?"),
     // else sign-in, by phone code first.
@@ -100,7 +104,8 @@ fun TvLogin(
         }
     }
     val showServers = choosingServer || serverUrl.isBlank()
-    val pickServer = { url: String -> onServerUrl(url); choosingServer = false }
+    // The same server picked again sets the same address: it is looked at again all the same.
+    val pickServer = { url: String -> onServerUrl(url); choosingServer = false; onRecheck() }
 
     Box(modifier = Modifier.fillMaxSize().background(RoxyColors.background)) {
         if (serverReachable == true) PosterWall(serverUrl)
@@ -113,6 +118,12 @@ fun TvLogin(
                 Text("Roxy TV", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.padding(start = 12.dp))
             }
             Spacer(Modifier.height(22.dp))
+            signedOut?.let {
+                Text(
+                    it, fontSize = 16.sp, color = RoxyColors.onBackground, textAlign = TextAlign.Center,
+                    modifier = Modifier.width(CardWidth).padding(bottom = 14.dp).clip(RoundedCornerShape(12.dp)).background(RoxyColors.accent.copy(alpha = 0.16f)).padding(12.dp),
+                )
+            }
             Column(
                 modifier = Modifier.width(CardWidth).clip(RoundedCornerShape(18.dp)).background(RoxyColors.surface.copy(alpha = 0.95f))
                     .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp)).padding(horizontal = 36.dp, vertical = 30.dp),
@@ -120,7 +131,7 @@ fun TvLogin(
                 when {
                     showServers -> ServerCard(state, serverUrl, onPick = pickServer, onRescan = onRescan, canGoBack = serverUrl.isNotBlank(), onBack = { choosingServer = false })
                     needsSetup -> SetupCard(setupAllowed, setupName, onOpenSetup)
-                    serverReachable == false -> Unreachable(serverUrl, onRescan = { onRescan(); choosingServer = true })
+                    serverReachable == false -> Unreachable(serverUrl, onRescan = { onRescan(); onRecheck(); choosingServer = true })
                     byPassword -> PasswordCard(state, username, onUsername, password, onPassword, agreed, onAgreed, canConnect, onConnect, onShowTerms, onUsePhone = { byPassword = false })
                     else -> PhoneCard(state, serverUrl, onUsePassword = { byPassword = true }, onShowTerms = onShowTerms)
                 }
@@ -190,7 +201,8 @@ private fun PhoneCard(state: LoginUiState, serverUrl: String, onUsePassword: () 
                 fontSize = 15.sp, color = RoxyColors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             Text(link?.code?.chunked(3)?.joinToString(" ") ?: "••• •••", fontSize = 40.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 5.sp, color = RoxyColors.accent, modifier = Modifier.padding(top = 2.dp))
-            state.linkError?.let { Text(it, fontSize = 13.sp, color = RoxyColors.error, modifier = Modifier.padding(top = 4.dp)) }
+            state.linkError?.let { tv.roxy.tv.ui.components.ErrorLines(it, color = RoxyColors.error, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp)) }
+            state.linkNote?.let { Text(it, fontSize = 13.sp, color = RoxyColors.muted, modifier = Modifier.padding(top = 4.dp)) }
         }
     }
     Spacer(Modifier.height(26.dp))
@@ -232,7 +244,7 @@ private fun PasswordCard(
             CardButton(if (state.busy) "Signing in…" else "Sign in", primary = true, enabled = canConnect, onClick = { if (canConnect) onConnect() }, modifier = Modifier.weight(1f))
             CardButton("Use your phone", icon = Icons.Outlined.Smartphone, primary = false, onClick = onUsePhone, modifier = Modifier.weight(1f))
         }
-        state.error?.let { Text(it, color = RoxyColors.error, fontSize = 14.sp) }
+        state.error?.let { tv.roxy.tv.ui.components.ErrorLines(it, color = RoxyColors.error, fontSize = 14.sp) }
         if (state.error == null && !agreed && username.isNotBlank()) Text("Tick the box to agree to the Terms of Use first.", color = RoxyColors.muted, fontSize = 13.sp)
     }
 }
@@ -289,10 +301,16 @@ private fun SetupCard(setupAllowed: Boolean, setupName: String?, onOpenSetup: ()
     else Text("Open Roxy TV on a phone on the same network as the server to set it up.", color = RoxyColors.accent, fontSize = 14.sp, lineHeight = 19.sp)
 }
 
+/**
+ * Nothing answers at the server's address. The page looks again every few seconds and goes
+ * on to the sign-in by itself once it answers; the button has the remote's focus (TV-4).
+ */
 @Composable
-private fun Unreachable(serverUrl: String, onRescan: () -> Unit) {
-    CardTitle("Can't reach the server", "Nothing answered at ${serverUrl.removePrefix("http://")}. Check the server is running and this TV is on the same network.")
-    CardButton("Choose another server", icon = Icons.Outlined.Refresh, primary = true, onClick = onRescan)
+internal fun Unreachable(serverUrl: String, onRescan: () -> Unit) {
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { retryEachFrame("login: unreachable") { first.tryFocus() } }
+    CardTitle("Can't reach the server", "Nothing answered at ${serverUrl.removePrefix("http://")}. Check the server is running and this TV is on the same network. This card looks again by itself.")
+    CardButton("Choose another server", icon = Icons.Outlined.Refresh, primary = true, onClick = onRescan, modifier = Modifier.focusRequester(first))
 }
 
 /** "Signing in to myserver · 192.168.1.50:8096 · Different server?" under the card. */

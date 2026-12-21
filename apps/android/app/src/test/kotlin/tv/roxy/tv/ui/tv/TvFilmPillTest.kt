@@ -51,6 +51,13 @@ class TvFilmPillTest {
         assertEquals(1, pressed)
     }
 
+    // A film's refused request was said under the main Request at the top of the page, far
+    // from the pill the remote was on (error audit TV-16): it is said on the pill.
+    @Test fun aRefusedRequestIsSaidOnItsPill() {
+        compose.setContent { TvFilmPill(DiscoverFilm(anilistId = 1, tmdbId = 13, title = "Aside", note = "Side story"), requestsEnabled = true, refused = "Radarr isn't answering. Try again later.") { pressed++ } }
+        compose.onNodeWithText("Radarr isn't answering. Try again later.").assertExists()
+    }
+
     @Test fun focusedItSaysWhatOkDoes() {
         compose.setContent { Pill(DiscoverFilm(anilistId = 1, tmdbId = 13, title = "Aside", note = "Side story")) }
         compose.onNodeWithText("Film  ·  Side story").assertExists()

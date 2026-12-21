@@ -521,6 +521,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
     }
 
     suspend fun saveSession(s: Session) {
+        if (s.token != null) _signedOut.value = null
         _session.value = s
         write {
             it[KEY_SERVER] = s.serverUrl
@@ -576,9 +577,24 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
     /** Told which profile [forgetProfile] dropped (set by RoxyApp: its queued reports go too). */
     @Volatile var onProfileForgotten: ((String) -> Unit)? = null
 
-    suspend fun clearSession() {
-        val keepUrl = _session.value.serverUrl
-        _session.value = Session(serverUrl = keepUrl)
+    /**
+     * Why the server signed this device out, in words for the sign-in page (the server's
+     * reason, docs/api/errors.md); null after a sign-in, and after a log out of one's own.
+     */
+    val signedOut: StateFlow<String?> get() = _signedOut
+    private val _signedOut = MutableStateFlow<String?>(null)
+
+    /**
+     * Back to the sign-in: everything of the session but the address goes. [signedOutWhy]:
+     * the server ended this sign-in, and the sign-in page says so; the user name stays in
+     * the form then (a person signed out elsewhere signs in again as the same user).
+     */
+    suspend fun clearSession(signedOutWhy: String? = null) {
+        val was = _session.value
+        val keepUrl = was.serverUrl
+        val keepUser = if (signedOutWhy != null) was.userName else ""
+        _signedOut.value = signedOutWhy
+        _session.value = Session(serverUrl = keepUrl, userName = keepUser)
         _cachedProfiles.value = null
         // Whether there is music is the server's: the next sign-in may be to one with none.
         _hasMusic.value = false
@@ -587,7 +603,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         // the mirror, on a session with no login.
         write {
             it.remove(KEY_TOKEN)
-            it.remove(KEY_USER)
+            if (keepUser.isEmpty()) it.remove(KEY_USER) else it[KEY_USER] = keepUser
             it.remove(KEY_ADMIN)
             it.remove(KEY_COMMENTS)
             it.remove(KEY_MUSIC_DISCOVER)

@@ -510,7 +510,7 @@ private fun TvMediaStep(changed: Int, onAdd: () -> Unit, onEdit: (MediaFolder) -
     val next = remember { FocusRequester() }
     LaunchedEffect(changed) {
         runCatching { app.api.mediaFolders() }.onSuccess { folders = it; error = null }
-            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; error = it.message; folders = emptyList() }
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; error = tv.roxy.tv.data.friendlyError(it); folders = emptyList() }
     }
     // No folders yet: Add folder. Some (or one just added): Continue.
     LaunchedEffect(folders != null) { val f = folders ?: return@LaunchedEffect; focusSoon(if (f.isEmpty()) add else next) }
@@ -640,7 +640,7 @@ private fun TvTermsPage(serverUrl: String, onBack: () -> Unit, onAgree: () -> Un
     var err by remember { mutableStateOf<String?>(null) }
     BackHandler(onBack = onBack)
     LaunchedEffect(serverUrl) {
-        runCatching { app.api.legalAt(serverUrl, "terms") }.onSuccess { body = it.body }.onFailure { err = "Couldn't load the terms from the server: ${it.message}" }
+        runCatching { app.api.legalAt(serverUrl, "terms") }.onSuccess { body = it.body }.onFailure { err = "Couldn't load the terms from the server. " + tv.roxy.tv.data.friendlyError(it) }
     }
     val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
@@ -715,7 +715,7 @@ private fun TvFolderBrowser(onBack: () -> Unit, onAdded: () -> Unit) {
         scope.launch {
             runCatching { app.api.browseFolders(p) }
                 .onSuccess { r -> path = r.path; parent = r.parent?.takeIf { it.isNotEmpty() }; dirs = r.dirs; videosHere = r.videos }
-                .onFailure { t -> if (t is kotlinx.coroutines.CancellationException) throw t; error = t.message; dirs = emptyList() }
+                .onFailure { t -> if (t is kotlinx.coroutines.CancellationException) throw t; error = tv.roxy.tv.data.friendlyError(t); dirs = emptyList() }
         }
     }
     val goUp = { if (path.isNotEmpty()) open(parent ?: "", from = path) else onBack() }

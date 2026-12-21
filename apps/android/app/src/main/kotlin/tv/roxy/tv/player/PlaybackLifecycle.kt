@@ -41,6 +41,12 @@ class PlaybackLifecycle {
         data class Ended(val waitingForNext: Boolean) : Phase
         /** A downloaded file would not open: nothing plays, nothing to reconnect to. */
         data object Failed : Phase
+        /**
+         * The server answered and would not open the stream (the file is gone, every
+         * conversion place is taken, this device was signed out): stopped on [at], saying
+         * why, until Try again. Not "away": nothing is reopened by itself.
+         */
+        data class Refused(val at: Double) : Phase
     }
 
     /** What is known of the episode after this one. */
@@ -195,6 +201,14 @@ class PlaybackLifecycle {
         reloadStarted()
         return true
     }
+
+    /** The server refused the stream at [at] (see [Phase.Refused]). */
+    fun refused(at: Double) {
+        phase = Phase.Refused(at)
+    }
+
+    /** Where the refused stream stood, or null when nothing was refused. */
+    val refusedAt: Double? get() = (phase as? Phase.Refused)?.at
 
     /** Reconnects used up: paused until the server answers. */
     fun waitForServer(at: Double) {

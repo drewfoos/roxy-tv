@@ -511,7 +511,7 @@ private fun AppRoot(tv: Boolean) {
                 .onFailure { t ->
                     if (t is ApiException && t.isUnauthorized) {
                         Timber.w("stored token rejected (401); logging out")
-                        app.prefs.clearSession()
+                        app.prefs.clearSession(signedOutWhy = signedOutWordsOf(t))
                     } else Timber.w("auth/me check failed (%s); keeping session", t.message)
                 }
             Timber.d("token check done")
@@ -694,3 +694,6 @@ private fun TvRoot(onUnauthorized: () -> Unit) {
         androidx.compose.foundation.layout.Box(modifier = Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.BottomCenter) { tv.roxy.tv.ui.tv.TvMusicToast(musicToast) }
     }
 }
+
+/** The sign-in page's words for a start whose stored sign-in the server refused ([t]: its 401). */
+private fun signedOutWordsOf(t: tv.roxy.tv.api.ApiException): String = tv.roxy.tv.api.signedOutWords(t.reason)

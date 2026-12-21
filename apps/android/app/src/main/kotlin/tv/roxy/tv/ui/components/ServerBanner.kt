@@ -18,6 +18,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.layout.width
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -71,7 +73,9 @@ fun ServerBanner(tv: Boolean, modifier: Modifier = Modifier) {
     LaunchedEffect(Unit) { app.server.backOnline.drop(1).collect { back = true; delay(2500); back = false } }
     val signedIn = session.isLoggedIn && !session.setupInProgress
     val show = signedIn && !playing && (!online || back)
-    Box(modifier = modifier.fillMaxWidth().then(if (tv) Modifier.padding(top = 18.dp) else Modifier.statusBarsPadding().padding(top = 6.dp)), contentAlignment = Alignment.TopCenter) {
+    // On the TV the pill stands in the top right corner: centred, it sat over the list pages'
+    // own centred title (MUSIC, MY LISTS) for as long as the TV was offline (OA-8).
+    Box(modifier = modifier.fillMaxWidth().then(if (tv) Modifier.padding(top = 18.dp, end = 28.dp) else Modifier.statusBarsPadding().padding(top = 6.dp)), contentAlignment = if (tv) Alignment.TopEnd else Alignment.TopCenter) {
         AnimatedVisibility(show, enter = fadeIn(), exit = fadeOut()) {
             Row(
                 modifier = Modifier.background(if (online) Color(0xF01E8E3E) else Color(0xF026262B), RoundedCornerShape(50)).padding(horizontal = if (tv) 18.dp else 14.dp, vertical = if (tv) 8.dp else 6.dp),
@@ -105,24 +109,109 @@ fun TvOfflinePage(onRetry: () -> Unit, modifier: Modifier = Modifier, takeFocus:
         Icon(Icons.Outlined.CloudOff, contentDescription = null, tint = RoxyColors.muted, modifier = Modifier.size(64.dp))
         Text(words.title, color = RoxyColors.onBackground, fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp))
         Text(words.body, color = RoxyColors.muted, fontSize = 15.sp, lineHeight = 22.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp, bottom = 26.dp).widthIn(max = 460.dp))
-        TvButton(if (checking > 0) "Checking…" else "Try again", onClick = { checking++; app.server.checkSoon(); onRetry() }, modifier = button.focusRequester(focus))
+        TvButton(if (checking > 0) "Checking…" else "Try again", onClick = { checking++; app.server.checkSoon(); onRetry() }, modifier = button.focusRequester(focus).testTag("page-retry"))
     }
-    if (takeFocus) LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    if (takeFocus) TakeFocusUnlessThePageHasIt(focus, "offline page: take focus")
 }
 
 /**
  * A TV page's "could not load" under its own heading or tabs: the offline page while the
- * server is away; otherwise the error's own line with "Try again" under it. The page
- * retries once by itself (OnServerBack); when that fails too, with the server there, the
- * button is the only way to ask again short of leaving the page.
+ * server is away; otherwise [TvErrorPanel]. The page retries once by itself (OnServerBack);
+ * when that fails too, with the server there, the button is the only way to ask again
+ * short of leaving the page. Either takes the remote's focus when nothing on the page has
+ * it, and gives it back to the page after a retry that worked (see [TvErrorPanel]).
  */
 @Composable
-fun TvPageError(message: String, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+fun TvPageError(message: String, onRetry: () -> Unit, modifier: Modifier = Modifier, returnFocus: FocusRequester? = null, start: androidx.compose.ui.unit.Dp = TvDims.ContentStart) {
     val online by RoxyApp.get(LocalContext.current).server.online.collectAsStateWithLifecycle()
-    if (!online) TvOfflinePage(onRetry, modifier = modifier, takeFocus = false)
-    else Column(modifier = modifier) {
-        PageMessage(message, color = RoxyColors.error)
-        TvButton("Try again", onClick = onRetry, modifier = Modifier.padding(start = TvDims.ContentStart).testTag("page-retry"))
+    // Either takes the focus when it comes, unless something on the page has it (the tab row above it).
+    if (!online) TvOfflinePage(onRetry, modifier = modifier, takeFocus = true)
+    else TvErrorPanel(message, onRetry = onRetry, modifier = modifier, returnFocus = returnFocus, start = start)
+}
+
+/**
+ * Takes the focus with [focus] once the page has settled, unless something else on the
+ * rail page has it ([tv.roxy.tv.ui.tv.LocalPageFocused]: a tab row the error sits under,
+ * a list beside it). Read after the frame in which the error came: the element that had
+ * the focus (and went with the page's content) has let it go by then.
+ */
+@Composable
+private fun TakeFocusUnlessThePageHasIt(focus: FocusRequester, what: String) {
+    val pageFocused = tv.roxy.tv.ui.tv.LocalPageFocused.current
+    LaunchedEffect(Unit) {
+        androidx.compose.runtime.withFrameNanos { }
+        if (pageFocused?.value == true) return@LaunchedEffect
+        retryEachFrame(what, budgetMs = 1_000) { runCatching { focus.requestFocus() }.getOrDefault(false) }
+    }
+}
+
+/**
+ * The TV's one error panel (error audit TV-4, -6, -7, -10, -11, -12; Drew's rule 8: the
+ * remote can always act on an error). The words (with the server's reference small under
+ * them, see [ErrorLines]) and a button ("Try again", or what the failure asks for: "Sign
+ * in", "New code"):
+ * - it takes the remote's focus when it comes, unless [takeFocus] is false (something else
+ *   on the page has it: a tab row the error sits under, where Down reaches the button);
+ * - when it goes with the focus on it (a retry that worked), the focus goes back to the
+ *   page: [returnFocus] when given, else the rail page's own entry (the element it had
+ *   last), so the arrows never go dead under a page that has filled in.
+ * [extra] is a second button beside the first (Log out under "Who's watching?").
+ */
+@Composable
+fun TvErrorPanel(
+    message: String,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+    button: String = "Try again",
+    takeFocus: Boolean = true,
+    returnFocus: FocusRequester? = null,
+    start: androidx.compose.ui.unit.Dp = TvDims.ContentStart,
+    extra: (@Composable () -> Unit)? = null,
+) {
+    val focus = remember { FocusRequester() }
+    val entry = tv.roxy.tv.ui.tv.LocalPageEntry.current
+    // Whether the focus was on the panel as it went: on its button, or Try again was pressed
+    // with it (the button lets the focus go as it leaves, before the panel's own end is heard).
+    val held = remember { booleanArrayOf(false, false) }
+    val latestReturn by rememberUpdatedState(returnFocus)
+    Column(modifier = modifier.testTag("error-panel")) {
+        ErrorLines(message, color = RoxyColors.error, fontSize = 16.sp, modifier = Modifier.fillMaxWidth().padding(start = start, end = TvDims.ContentStart, top = 24.dp, bottom = 24.dp))
+        Row(modifier = Modifier.padding(start = start), verticalAlignment = Alignment.CenterVertically) {
+            TvButton(button, onClick = { held[1] = true; onRetry() }, modifier = Modifier.focusRequester(focus).onFocusChanged { held[0] = it.isFocused }.testTag("page-retry"))
+            if (extra != null) { Box(Modifier.width(16.dp)); extra() }
+        }
+    }
+    if (takeFocus) TakeFocusUnlessThePageHasIt(focus, "error panel: take focus")
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            if (!held[0] && !held[1]) return@onDispose
+            // The page that comes in its place is composed after this: the focus is handed to it then.
+            val r = latestReturn
+            if (r != null) focusSoon { runCatching { r.requestFocus() }.getOrDefault(false) }
+            else entry?.reenter?.invoke()
+        }
+    }
+}
+
+/** [attempt] on the main thread each frame for up to a second, until it says it is done (a page still composing). */
+private fun focusSoon(attempt: () -> Boolean) {
+    val main = android.os.Handler(android.os.Looper.getMainLooper())
+    val until = android.os.SystemClock.uptimeMillis() + 1_000
+    fun next() { main.postDelayed({ if (!attempt() && android.os.SystemClock.uptimeMillis() < until) next() }, 16) }
+    next()
+}
+
+/**
+ * An error's words, with the server's reference (the last line of an [ErrorWords] as one
+ * text, "Reference 6004615f") small and quiet under them: the owner finds the cause in the
+ * server's log by it (decision D3).
+ */
+@Composable
+fun ErrorLines(text: String, color: Color, fontSize: androidx.compose.ui.unit.TextUnit, modifier: Modifier = Modifier, textAlign: TextAlign? = null, lineHeight: androidx.compose.ui.unit.TextUnit = androidx.compose.ui.unit.TextUnit.Unspecified) {
+    val w = remember(text) { tv.roxy.tv.api.ErrorWords.of(text) }
+    Column(modifier = modifier, horizontalAlignment = if (textAlign == TextAlign.Center) Alignment.CenterHorizontally else Alignment.Start) {
+        Text(w.text, color = color, fontSize = fontSize, textAlign = textAlign, lineHeight = lineHeight)
+        w.ref?.let { Text("${tv.roxy.tv.api.ErrorWords.REFERENCE} $it", color = RoxyColors.muted, fontSize = fontSize * 0.75f, textAlign = textAlign, modifier = Modifier.padding(top = 4.dp).testTag("error-ref")) }
     }
 }
 
@@ -168,7 +257,7 @@ fun LoadError(message: String, onRetry: () -> Unit, modifier: Modifier = Modifie
     } else if (tv) {
         val focus = remember { FocusRequester() }
         Column(modifier = modifier.fillMaxWidth().padding(start = TvDims.ContentStart, end = TvDims.ContentStart, top = 120.dp)) {
-            Text(message, color = RoxyColors.onBackground, fontSize = 18.sp)
+            ErrorLines(message, color = RoxyColors.onBackground, fontSize = 18.sp)
             Box(Modifier.padding(top = 20.dp)) { TvButton("Retry", onClick = onRetry, modifier = Modifier.focusRequester(focus)) }
         }
         LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
@@ -180,7 +269,7 @@ fun LoadError(message: String, onRetry: () -> Unit, modifier: Modifier = Modifie
             modifier = modifier.fillMaxSize().padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
         ) {
-            Text(message, color = RoxyColors.onBackground, fontSize = 15.sp, textAlign = TextAlign.Center)
+            ErrorLines(message, color = RoxyColors.onBackground, fontSize = 15.sp, textAlign = TextAlign.Center)
             GreyButton("Retry", modifier = Modifier.padding(top = 16.dp), onClick = onRetry)
         }
     }

@@ -126,7 +126,10 @@ fun TvShell(current: RailPage?, onSelect: (RailPage) -> Unit, onSwitchProfile: (
     }
     val app = RoxyApp.get(androidx.compose.ui.platform.LocalContext.current)
     val update by app.updates.state.collectAsStateWithLifecycle()
-    CompositionLocalProvider(LocalPageEntry provides entry, LocalPageOwner provides current) {
+    // An error panel that had the focus and went (a retry that worked) hands it back here.
+    androidx.compose.runtime.SideEffect { entry.reenter = { enterTick++ } }
+    val pageFocused = remember { mutableStateOf(false) }
+    CompositionLocalProvider(LocalPageEntry provides entry, LocalPageOwner provides current, LocalPageFocused provides pageFocused) {
         Box(modifier = Modifier.fillMaxSize()) {
             Box(
                 modifier = Modifier
@@ -134,6 +137,7 @@ fun TvShell(current: RailPage?, onSelect: (RailPage) -> Unit, onSwitchProfile: (
                     // While the rail is open the page cannot take focus, so Up / Down on the
                     // rail never land on a page element that happens to be nearer.
                     .focusProperties { canFocus = !railOpen || closing }
+                    .onFocusChanged { pageFocused.value = it.hasFocus }
                     .onPreviewKeyEvent { ev ->
                         // Left with nowhere to go inside the page opens the rail.
                         if (current == null || railOpen || ev.type != KeyEventType.KeyDown || ev.key != Key.DirectionLeft) return@onPreviewKeyEvent false
@@ -183,15 +187,18 @@ private fun TvUpdateNotice(state: UpdateState, modifier: Modifier = Modifier) {
     }
     // "Available" leaves the screen after a while; the rail keeps the way to it.
     var shown by remember(update.versionCode) { mutableStateOf(true) }
-    LaunchedEffect(update.versionCode, state is UpdateState.Available) {
+    // A failure leaves too: it sat over the foot of every rail page for good, over Settings'
+    // lower rows while the remote was on them (TV-12); the rail's Update row keeps the way back.
+    val passing = state is UpdateState.Available || state is UpdateState.Failed
+    LaunchedEffect(update.versionCode, passing, (state as? UpdateState.Failed)?.message) {
         shown = true
-        if (state is UpdateState.Available) { kotlinx.coroutines.delay(15_000); shown = false }
+        if (passing) { kotlinx.coroutines.delay(NOTICE_SHOWN_MS); shown = false }
     }
     if (!shown) return
     val title = when (state) {
         is UpdateState.Downloading -> "Downloading Roxy TV ${update.versionName}  \u00b7  ${(state.fraction * 100).toInt()}%"
         is UpdateState.Ready -> if (state.installing) "Installing Roxy TV ${update.versionName}" else "Roxy TV ${update.versionName} is ready to install"
-        is UpdateState.Failed -> "The update didn't download"
+        is UpdateState.Failed -> if (state.installing) "Android didn't install the update" else "The update didn't download"
         else -> "Roxy TV ${update.versionName} is available"
     }
     val hint = when (state) {
@@ -325,3 +332,6 @@ private fun Rail(current: RailPage, open: Boolean, onSelect: (RailPage) -> Unit,
         }
     }
 }
+
+/** How long an update's notice (offered, failed) stays at the foot of a rail page. */
+internal const val NOTICE_SHOWN_MS = 15_000L

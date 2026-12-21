@@ -85,8 +85,9 @@ fun PhoneChangePassword(onBack: () -> Unit) {
                                     .onFailure { t ->
                                         error = when ((t as? ApiException)?.code) {
                                             403 -> "That's not your current password."
-                                            429 -> "Too many wrong passwords. Wait a little and try again."
-                                            else -> t.message ?: "Could not change the password."
+                                            // The server's wait, in the table's words (too_many_wrong_passwords).
+                                            429 -> tv.roxy.tv.api.errorWords(t).toString()
+                                            else -> tv.roxy.tv.data.friendlyError(t)
                                         }
                                     }
                                 saving = false

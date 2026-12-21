@@ -68,11 +68,13 @@ fun PhoneWebhooks(onBack: () -> Unit) {
     var keys by remember { mutableStateOf<List<ApiKeyRow>?>(null) }
     var events by remember { mutableStateOf<List<WebhookEvent>?>(null) }
     var newToken by remember { mutableStateOf<String?>(null) }
+    // Which key the token shown once belongs to: only its own deletion takes it off the page.
+    var newKeyId by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
 
     suspend fun reload() {
-        runCatching { app.api.apiKeys() }.onSuccess { keys = it }.onFailure { error = it.message }
-        runCatching { app.api.webhookEvents() }.onSuccess { events = it }.onFailure { error = it.message }
+        runCatching { app.api.apiKeys() }.onSuccess { keys = it }.onFailure { error = tv.roxy.tv.data.adminError(it, "the keys") }
+        runCatching { app.api.webhookEvents() }.onSuccess { events = it }.onFailure { error = tv.roxy.tv.data.adminError(it) }
     }
     LaunchedEffect(Unit) { reload() }
 
@@ -125,14 +127,21 @@ fun PhoneWebhooks(onBack: () -> Unit) {
                     Text("Created ${k.createdAt.take(10)}", fontSize = 12.sp, color = RoxyColors.muted)
                 }
                 Icon(Icons.Filled.Delete, contentDescription = "Delete key", tint = RoxyColors.muted, modifier = Modifier.size(22.dp).clickable {
-                    scope.launch { runCatching { app.api.deleteApiKey(k.id) }.onFailure { error = it.message }; if (newToken != null) newToken = null; reload() }
+                    // The key just made is shown once: deleting another key (or failing to) kept
+                    // wiping it before it was copied (error audit PV-21). A later success clears an old error.
+                    scope.launch {
+                        runCatching { app.api.deleteApiKey(k.id) }
+                            .onSuccess { error = null; if (k.id == newKeyId) { newToken = null; newKeyId = null } }
+                            .onFailure { error = tv.roxy.tv.data.adminError(it) }
+                        reload()
+                    }
                 })
             }
         }
         if (keys?.isEmpty() == true) Text("No keys yet.", fontSize = 13.sp, color = RoxyColors.muted, modifier = Modifier.padding(horizontal = PhonePad, vertical = 6.dp))
         Row(modifier = Modifier.padding(horizontal = PhonePad, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            GreyButton("New key for Sonarr", onClick = { scope.launch { runCatching { app.api.createApiKey("Sonarr") }.onSuccess { newToken = it.token; reload() }.onFailure { error = it.message } } })
-            GreyButton("For Radarr", onClick = { scope.launch { runCatching { app.api.createApiKey("Radarr") }.onSuccess { newToken = it.token; reload() }.onFailure { error = it.message } } })
+            GreyButton("New key for Sonarr", onClick = { scope.launch { runCatching { app.api.createApiKey("Sonarr") }.onSuccess { newToken = it.token; newKeyId = it.id; error = null; reload() }.onFailure { error = tv.roxy.tv.data.adminError(it) } } })
+            GreyButton("For Radarr", onClick = { scope.launch { runCatching { app.api.createApiKey("Radarr") }.onSuccess { newToken = it.token; newKeyId = it.id; error = null; reload() }.onFailure { error = tv.roxy.tv.data.adminError(it) } } })
         }
         error?.let { Text(it, fontSize = 13.sp, color = RoxyColors.error, modifier = Modifier.padding(horizontal = PhonePad)) }
 

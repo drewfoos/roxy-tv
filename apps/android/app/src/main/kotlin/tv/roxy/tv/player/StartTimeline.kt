@@ -20,13 +20,18 @@ internal class StartTimeline(startAt: Long? = null, private val now: () -> Long 
         if (!said && step !in marks) marks[step] = now() - start
     }
 
-    /** The report, once: null after it was made. */
-    fun report(itemId: String, way: String, via: String, device: String, resumeSec: Int): StartReport? {
+    /**
+     * The report, once: null after it was made. [failed]: the start did not get to a moving
+     * picture (the refusal's code, or the app's own word for why) and [ref] the refusal's
+     * reference: a failed start is said too (error audit EC-9; only starts that played were).
+     */
+    fun report(itemId: String, way: String, via: String, device: String, resumeSec: Int, failed: String? = null, ref: String? = null): StartReport? {
         if (said) return null
         said = true
         return StartReport(
             itemId = itemId, way = way, via = via, device = device, resumeSec = resumeSec,
             factsMs = marks["facts"], fontsMs = marks["fonts"], loadMs = marks["load"], loadedMs = marks["loaded"], playingMs = marks["playing"],
+            failed = failed, ref = ref,
         )
     }
 
