@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -1027,6 +1028,7 @@ fun TvMusicToast(host: ToastHost, modifier: Modifier = Modifier) {
     val said = host.said ?: return
     LaunchedEffect(said.first) { delay(TOAST_SHOWN_MS); host.gone(said.first) }
     Box(modifier = modifier.padding(bottom = 36.dp).clip(RoundedCornerShape(12.dp)).background(RoxyColors.surfaceHigh).border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(12.dp)).padding(horizontal = 22.dp, vertical = 12.dp).testTag("music-toast")) {
-        Text(said.second, color = RoxyColors.onBackground, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // Two lines: a save that did not take says what and why, and the why may carry the server's reference.
+        Text(said.second, color = RoxyColors.onBackground, fontSize = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 720.dp))
     }
 }

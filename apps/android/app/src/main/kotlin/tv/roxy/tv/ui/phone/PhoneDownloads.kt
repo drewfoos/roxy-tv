@@ -277,13 +277,16 @@ fun SeasonDownloadRow(episodes: List<Item>, seasonLabel: String, onDownloadAll: 
     var open by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
 
+    // What comes in, or what it only waits for (PV-9: waiting read "Downloading").
+    val under = tv.roxy.tv.data.downloads.underWay(active)
     val (icon, label, tint) = when {
-        active.isNotEmpty() -> {
+        active.isNotEmpty() && under.coming > 0 -> {
             val bytesDone = entries.sumOf { if (it.isDone) it.bytesTotal else it.bytesDone }
             val bytesAll = entries.sumOf { it.bytesTotal }
             val pct = if (bytesAll > 0) (bytesDone * 100 / bytesAll).toInt() else 0
             Triple(Icons.Outlined.Download, "Downloading $seasonLabel  ·  $done of ${playable.size}  ·  $pct%", RoxyColors.accent)
         }
+        active.isNotEmpty() -> Triple(if (under.wifi > 0) Icons.Filled.Wifi else Icons.Outlined.CloudOff, "${under.short}  ·  $seasonLabel  ·  $done of ${playable.size}", RoxyColors.muted)
         paused.isNotEmpty() && remaining.isEmpty() -> Triple(Icons.Filled.Pause, "Season download paused  ·  $done of ${playable.size}", RoxyColors.muted)
         remaining.isEmpty() -> Triple(Icons.Filled.DownloadDone, "$seasonLabel downloaded  ·  ${formatBytes(entries.sumOf { it.bytesTotal })}", RoxyColors.accent)
         done > 0 || paused.isNotEmpty() -> Triple(Icons.Outlined.Download, "Download ${remaining.size} remaining  ·  ${formatBytes(remainingBytes)}", RoxyColors.onBackground)
@@ -303,7 +306,7 @@ fun SeasonDownloadRow(episodes: List<Item>, seasonLabel: String, onDownloadAll: 
             // word beside it ("Download all" to start, the state otherwise). The 36 dp box
             // and 24 dp glyph match DownloadButton, so the icons line up with the rows below.
             val short = when {
-                active.isNotEmpty() -> "Downloading"
+                active.isNotEmpty() -> under.short
                 paused.isNotEmpty() && remaining.isEmpty() -> "Paused"
                 remaining.isEmpty() -> "Downloaded"
                 done > 0 || paused.isNotEmpty() -> "Download ${remaining.size} more"
@@ -520,11 +523,11 @@ private fun TitleDownloadRow(title: Item, entries: List<DownloadEntry>, onClick:
     val app = RoxyApp.get(LocalContext.current)
     var menu by remember { mutableStateOf(false) }
     val done = entries.count { it.isDone }
-    val active = entries.count { it.state.isActive }
+    val under = tv.roxy.tv.data.downloads.underWay(entries)
     val bytes = entries.sumOf { if (it.isDone) it.bytesTotal else it.bytesDone }
     val sub = buildList {
         if (done > 0) add("$done episode${if (done == 1) "" else "s"}  ·  ${formatBytes(bytes)}")
-        if (active > 0) add("Downloading $active")
+        if (under.any) add(under.words())
         val paused = entries.count { it.state == DownloadState.Paused }
         if (paused > 0) add("$paused paused")
         val failed = entries.count { it.state == DownloadState.Failed }
@@ -536,7 +539,7 @@ private fun TitleDownloadRow(title: Item, entries: List<DownloadEntry>, onClick:
         }
         Column(modifier = Modifier.weight(1f).padding(start = 14.dp)) {
             Text(title.title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.onBackground, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(sub, fontSize = 12.sp, color = if (active > 0) RoxyColors.accent else RoxyColors.muted, modifier = Modifier.padding(top = 3.dp))
+            Text(sub, fontSize = 12.sp, color = if (under.coming > 0) RoxyColors.accent else RoxyColors.muted, modifier = Modifier.padding(top = 3.dp))
         }
         // The show's own things to do: a press on the row opens it, the dots delete it whole.
         Box {

@@ -18,10 +18,20 @@ import timber.log.Timber
  * like taken back on another device stayed a like here, whatever was read). [tick] is
  * the count that puts a question and a saving in order.
  *
+ * A heart the server did not take goes back, and is SAID ([notSaved]: the app tells its
+ * shells, which say it where the person is): it went back with only a log line before, from
+ * the row, the song's menu, the notification and the car alike (error audit 2026-12-20,
+ * PM-1, TV-14). Whatever says the press was done says so once it was ([toggle]'s saved).
+ *
  * They are a profile's: [forget] when the profile is another.
  * Everything here is called on the main thread.
  */
-class Hearts(private val scope: CoroutineScope, private val save: suspend (kind: String, id: String, on: Boolean) -> Unit) {
+class Hearts(
+    private val scope: CoroutineScope,
+    /** A press of [kind] meant to make it [on] was not saved, because of the failure given: it went back, and this says so. */
+    private val notSaved: (kind: String, on: Boolean, e: Throwable) -> Unit = { _, _, _ -> },
+    private val save: suspend (kind: String, id: String, on: Boolean) -> Unit,
+) {
     /** [saved]: when the server had it ([tick]); null while it is being told. */
     private class Mark(var on: Boolean, var saved: Long?)
 
@@ -39,8 +49,12 @@ class Hearts(private val scope: CoroutineScope, private val save: suspend (kind:
     /** Whether it is a favourite: what was pressed here since, else what its list was [loaded] with. */
     fun isOn(kind: String, id: String, loaded: Boolean): Boolean = marks["$kind:$id"]?.on ?: loaded
 
-    /** The heart of [kind] [id] is pressed: shown at once, then told to the server. Not saved, it goes back to what it was (unless it was pressed again since). */
-    fun toggle(kind: String, id: String, loaded: Boolean) {
+    /**
+     * The heart of [kind] [id] is pressed: shown at once, then told to the server. Not saved,
+     * it goes back to what it was (unless it was pressed again since), and that is said
+     * ([notSaved], then [failed]). [saved]: once the server has it, for what says it was done.
+     */
+    fun toggle(kind: String, id: String, loaded: Boolean, saved: (() -> Unit)? = null, failed: ((Throwable) -> Unit)? = null) {
         val key = "$kind:$id"
         val before = marks[key]
         val was = before?.on ?: loaded
@@ -51,13 +65,17 @@ class Hearts(private val scope: CoroutineScope, private val save: suspend (kind:
             try {
                 save(kind, id, mine.on)
                 mine.saved = tick()
+                saved?.invoke()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Timber.i("music: a heart was not saved (%s)", e.message)
+                // Pressed again since: that press is the one that counts, and its own saving says how it went.
                 if (marks[key] !== mine) return@launch
                 marks[key] = before ?: Mark(was, tick())
                 _version.value++
+                notSaved(kind, mine.on, e)
+                failed?.invoke(e)
             }
         }
     }
@@ -85,4 +103,10 @@ class Hearts(private val scope: CoroutineScope, private val save: suspend (kind:
         marks.clear()
         _version.value++
     }
+}
+
+/** What a heart that was not saved failed to do, as the first half of its words (SaveFailures): "Couldn't add it to your liked songs". */
+fun heartNotSaved(kind: String, on: Boolean): String {
+    val list = when (kind) { "album" -> "liked albums"; "artist" -> "liked artists"; else -> "liked songs" }
+    return if (on) "Couldn't add it to your $list" else "Couldn't take it from your $list"
 }

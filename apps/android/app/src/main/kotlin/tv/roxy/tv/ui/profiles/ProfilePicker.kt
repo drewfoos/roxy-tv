@@ -184,10 +184,7 @@ fun ProfilePicker(editOnly: Profile? = null, onDone: () -> Unit = {}) {
                     onRetry = { scope.launch { reload() } },
                     onBack = last?.let { l -> { scope.launch { app.prefs.selectProfile(l.id, l.name, l.hasAvatar, l.avatarKey); onDone() } } },
                     onLogout = {
-                        scope.launch {
-                            runCatching { app.api.logout() }.onFailure { Timber.w("logout: %s", it.message) }
-                            app.prefs.clearSession()
-                        }
+                        app.scope.launch { app.logOut() }
                     },
                 )
                 else -> PickerGrid(
@@ -201,10 +198,7 @@ fun ProfilePicker(editOnly: Profile? = null, onDone: () -> Unit = {}) {
                     onRetry = { scope.launch { reload() } },
                     onBack = last?.let { l -> { scope.launch { app.prefs.selectProfile(l.id, l.name, l.hasAvatar, l.avatarKey); onDone() } } },
                     onLogout = {
-                        scope.launch {
-                            runCatching { app.api.logout() }.onFailure { Timber.w("logout: %s", it.message) }
-                            app.prefs.clearSession()
-                        }
+                        app.scope.launch { app.logOut() }
                     },
                 )
             }

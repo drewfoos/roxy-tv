@@ -353,6 +353,16 @@ class MusicGo(val album: (id: String) -> Unit = {}, val artist: (id: String) -> 
 private fun songs(n: Int) = plural(n, "song")
 
 /**
+ * What is said when songs are kept ([what]: "it", "6 songs"): when they will come, if not
+ * now ("Keeping 6 songs on the phone" while they only waited for Wi-Fi: PM-5).
+ */
+internal fun keepingWords(what: String, waits: tv.roxy.tv.music.KeptWait?): String = "Keeping $what on the phone" + when (waits) {
+    tv.roxy.tv.music.KeptWait.Wifi -> " when you're on Wi-Fi"
+    tv.roxy.tv.music.KeptWait.SignIn -> " when you sign in"
+    null -> ""
+}
+
+/**
  * The menus of the music's side and what their entries do. One is made by the phone's
  * shell with the player's hands, the sheet the menus rise in, the window that asks for a
  * name, the words said in passing, the ways to a page, and the server.
@@ -374,14 +384,24 @@ class MusicMenus(
     private fun liking(track: MusicTrack): SheetEntry? {
         val h = hearts ?: return null
         val on = h.isOn("track", track.id, track.favorite)
-        return SheetEntry(if (on) "Unlike" else "Like") { h.toggle("track", track.id, track.favorite); toast.show(if (on) "Taken from your liked songs" else "Added to your liked songs") }
+        // Said once the server has it: "Added" for a heart that was not saved was the one false "done" of the
+        // music's side (error audit 2026-12-20, PM-1). Not saved, the hearts say that instead (Hearts.notSaved).
+        return SheetEntry(if (on) "Unlike" else "Like") { h.toggle("track", track.id, track.favorite, saved = { toast.show(if (on) "Taken from your liked songs" else "Added to your liked songs") }) }
     }
 
-    /** A song's own entry for keeping: kept for its own sake it can be let go; else it can be kept. */
+    /**
+     * A song's own entry for keeping: one that could not be kept is tried again (it offered
+     * "Remove from the phone" for a song that was not there: PM-4); kept for its own sake it
+     * can be let go; else it can be kept.
+     */
     private fun keeping(track: MusicTrack): SheetEntry? {
         val k = kept ?: return null
-        return if (KEPT_ALONE in k.index.value.songs[track.id]?.groups.orEmpty()) SheetEntry("Remove from the phone") { k.dropSong(track.id); toast.show("Removed from the phone") }
-        else SheetEntry("Keep on the phone") { k.keep(listOf(track)); toast.show("Keeping it on the phone") }
+        val had = k.index.value.songs[track.id]
+        return when {
+            had?.state == tv.roxy.tv.music.KeptState.Failed -> SheetEntry("Try keeping again") { k.retry(track.id); toast.show(keepingWords("it", k.waitsNow())) }
+            KEPT_ALONE in had?.groups.orEmpty() -> SheetEntry("Remove from the phone") { k.dropSong(track.id); toast.show("Removed from the phone") }
+            else -> SheetEntry("Keep on the phone") { k.keep(listOf(track)); toast.show(keepingWords("it", k.waitsNow())) }
+        }
     }
 
     /**
@@ -400,7 +420,7 @@ class MusicMenus(
             else SheetEntry("Keep on the phone") { hands.keep(ref, tracks) }
         }
         return if (k.index.value.has(group)) SheetEntry("Remove from the phone") { k.drop(group); toast.show("Removed from the phone") }
-        else SheetEntry("Keep on the phone") { with(tracks, { n -> "Keeping " + songs(n) + " on the phone" }) { k.keep(it, group) } }
+        else SheetEntry("Keep on the phone") { with(tracks, { n -> keepingWords(songs(n), k.waitsNow()) }) { k.keep(it, group) } }
     }
 
     /** Reads the songs and does [what] with them, saying [said] of it; a failed read is said instead, and nothing done. */

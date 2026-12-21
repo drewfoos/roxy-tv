@@ -34,6 +34,14 @@ const val NOTE_SERVER_GONE = "The server did not answer for a while. Press Play 
  */
 const val RESUME_WITHIN_MS = 9 * 60_000L
 
+/**
+ * Whether [note] is one about the server that the music playing again makes untrue: both
+ * of them. "The server did not answer for a while. Press Play…" stood on the bar in place of
+ * the artist after Play was pressed and the music played again, song after song (error audit
+ * 2026-12-20, PM-3; the six-area L5 fix cleared only the other one).
+ */
+fun serverNote(note: String?): Boolean = note == NOTE_SERVER_AWAY || note == NOTE_SERVER_GONE
+
 /** What the listener is told of a song that was passed over, and for how long. */
 fun noteCouldNotPlay(title: String?): String = if (title.isNullOrBlank()) "That song could not be played." else "\"$title\" could not be played."
 const val NOTE_SHOWN_MS = 6_000L

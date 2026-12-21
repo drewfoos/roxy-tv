@@ -105,9 +105,12 @@ class Heard {
 /**
  * A listen that was counted: the song, when it counted (Unix ms: the server knows the
  * listen by it), the profile that listened, and how often the server failed on it.
+ * [login]: whose sign-in it was counted under ([loginOf]): a listen waits through a log out
+ * and is sent when that login is signed in again, never under another's (null: counted
+ * before listens said so, when a log out still let them go: the sign-in of then).
  */
 @Serializable
-data class Listen(val trackId: String, val at: Long, val profileId: String? = null, val tries: Int = 0) {
+data class Listen(val trackId: String, val at: Long, val profileId: String? = null, val tries: Int = 0, val login: String? = null) {
     /** The same listen, however often it was tried. */
     fun same(o: Listen): Boolean = trackId == o.trackId && at == o.at && profileId == o.profileId
 }
@@ -171,7 +174,7 @@ class ListenLog(
         write(list)
     }
 
-    /** Nobody is signed in any more: what waited was theirs, and goes with them (a writing not done yet included). */
+    /** Every listen goes (a writing not done yet included). A log out does NOT: they wait for that login (Listen.login). */
     @Synchronized fun clear() {
         kept = mutableListOf()
         toWrite = null
@@ -250,13 +253,14 @@ fun listenAnswer(e: Throwable): Answer = when {
  * server refused (its song is gone) shows a server that answers, not one that can write
  * a listen down.
  */
-suspend fun sendListens(log: ListenLog, send: suspend (Listen) -> Unit): Int {
+suspend fun sendListens(log: ListenLog, mine: (Listen) -> Boolean = { true }, send: suspend (Listen) -> Unit): Int {
     val tried = ArrayList<Listen>()
     val failed = ArrayList<Listen>()
     var sent = 0
     var taken = false
     while (true) {
-        val listen = log.all().firstOrNull { l -> tried.none { it.same(l) } } ?: break
+        // Only the signed-in login's ([mine]): another's would be refused as not its profile's, and let go.
+        val listen = log.all().firstOrNull { l -> mine(l) && tried.none { it.same(l) } } ?: break
         tried += listen
         val answer = try {
             send(listen)
@@ -328,6 +332,8 @@ class PlayReports(
     private val scope: CoroutineScope,
     private val log: ListenLog,
     private val profile: () -> String?,
+    /** Whose sign-in a listen is counted under (Listen.login). */
+    private val login: () -> String? = { null },
     /** Sends the listens that wait in [log] (the app does it, one sending at a time: RoxyApp.sendListens). */
     private val sendListens: () -> Unit,
     private val sendPlaying: suspend (trackId: String?, state: String, positionMs: Long, player: String, seq: Long) -> Unit,
@@ -445,7 +451,7 @@ class PlayReports(
         val id = song ?: return
         if (counted || !listenDue(heard.total(if (sounding) positionMs else null), lengthMs)) return
         counted = true
-        log.add(Listen(id, at = now(), profileId = profile()))
+        log.add(Listen(id, at = now(), profileId = profile(), login = login()))
         Timber.i("music: a listen was counted")
         sendListens()
     }
@@ -472,3 +478,12 @@ class PlayReports(
         lengthMs = length
     }
 }
+
+/**
+ * A sign-in, as listens name it ([Listen.login]): the server (its id, or the address of one
+ * that does not say it) and the user. Null when nobody is signed in.
+ */
+fun loginOf(s: tv.roxy.tv.data.Session): String? = if (!s.isLoggedIn) null else (s.serverId.ifEmpty { s.serverUrl.trimEnd('/') } + "|" + s.userName)
+
+/** Whether [l] is the signed-in [login]'s to send (a listen from before they said so is). */
+fun listenIsOf(l: Listen, login: String?): Boolean = login != null && (l.login == null || l.login == login)

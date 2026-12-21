@@ -35,6 +35,9 @@ import java.io.File
 @Serializable
 enum class KeptState { Waiting, Fetching, Kept, Failed }
 
+/** What songs that wait to be fetched wait for: the Wi-Fi ("Wi-Fi only"), or somebody to sign in. */
+enum class KeptWait { Wifi, SignIn }
+
 /**
  * A song that is kept, or is to be. [groups]: why it is kept (by itself: [KEPT_ALONE]; as
  * part of an album or a playlist that is kept: "album:<id>", "playlist:<id>"); it stays
@@ -45,8 +48,16 @@ enum class KeptState { Waiting, Fetching, Kept, Failed }
 data class KeptSong(
     val track: MusicTrack, val groups: Set<String> = emptySet(), val state: KeptState = KeptState.Waiting,
     val size: Long = 0, val bytes: Long = 0, val addedAt: Long = 0, val error: String? = null,
+    /** Why it could not be fetched, in a person's words ([keptWhy]); [error] is what went wrong, for the log. */
+    val why: String? = null,
     /** What the copy was made of (see [CopyOf]). Null: a copy from before that was written down, known by its size alone. */
     val of: CopyOf? = null,
+    /**
+     * Found on the phone with no index to say what it is (the index could not be read): a
+     * whole copy of the song, of the library's file as it is when it is next asked about
+     * (it is not fetched anew for want of the word on which file it was made of).
+     */
+    val found: Boolean = false,
 )
 
 /**
@@ -84,7 +95,7 @@ data class CopyOf(
 fun copyOf(t: MusicTrack) = CopyOf(t.size, t.container, t.codec, t.bitrate, t.sampleRate, t.bitDepth, t.durationMs, t.loudness, t.peak, t.rev)
 
 /** Whether the library's file for a kept song ([now]) is another one than its copy was made of. */
-fun staleCopy(kept: KeptSong, now: MusicTrack): Boolean = kept.of?.let { !it.same(copyOf(now)) } ?: (now.size > 0 && kept.size != now.size)
+fun staleCopy(kept: KeptSong, now: MusicTrack): Boolean = !kept.found && (kept.of?.let { !it.same(copyOf(now)) } ?: (now.size > 0 && kept.size != now.size))
 
 /** A fetch was stopped because fetching is not allowed just now (Wi-Fi only, and the Wi-Fi went): the song waits; it has not failed. */
 class NotNow : java.io.IOException("not on this connection")
@@ -94,6 +105,42 @@ class Refused(val code: Int) : java.io.IOException("HTTP $code")
 
 /** The bytes fetched are not the song's whole copy (cut short, or another file's): they are of no use. */
 class NotACopy(message: String) : java.io.IOException(message)
+
+/** The phone has not the room for the song ([need] bytes, with [KEEP_FREE_BYTES] left over): it is not fetched. */
+class NoRoom(val need: Long) : java.io.IOException("no room for $need bytes")
+
+/** What is left free on the phone whatever is kept: a song does not fill it to the last byte. */
+const val KEEP_FREE_BYTES = 50L * 1024 * 1024
+
+/** Whether [e] says the storage is full (Android's own word for it, ENOSPC). */
+fun noSpace(e: Throwable): Boolean = e is NoRoom || generateSequence(e) { it.cause }.any { c -> c.message?.let { "ENOSPC" in it || "No space left" in it } == true }
+
+/**
+ * Why a song could not be kept, in a person's words (error audit 2026-12-20, PM-4: the
+ * reason was kept as "HTTP 401" or "write failed: ENOSPC …" and never shown).
+ */
+fun keptWhy(e: Throwable): String = when {
+    noSpace(e) -> "No room on this phone."
+    e is Refused && e.code == 401 -> "This phone was signed out of Roxy."
+    e is Refused && (e.code == 404 || e.code == 410) -> "It is no longer in the library."
+    e is Refused && e.code >= 500 -> "Roxy had a problem sending it."
+    e is Refused -> "Roxy would not send it."
+    e is NotACopy -> "It came incomplete."
+    e is java.io.IOException -> "Roxy could not be reached."
+    else -> "It could not be fetched."
+}
+
+/**
+ * What is said in passing when songs could not be kept ([failed], those of one pass of the
+ * fetching): one notice for them all, the song named when it is one.
+ */
+fun keptFailedWords(failed: List<KeptSong>): String {
+    val why = failed.lastOrNull()?.why ?: "It could not be fetched."
+    // Short: it stands beside "Try again" in a toast of two lines.
+    val what = if (failed.size == 1) failed[0].track.title.takeIf { it.isNotBlank() }?.let { "Couldn't keep \"$it\"." } ?: "Couldn't keep a song."
+    else "Couldn't keep ${failed.size} songs."
+    return "$what $why"
+}
 
 /**
  * Where a song kept on the phone is fetched from: its stream, an MP3 with its seek table in
@@ -174,6 +221,9 @@ fun songOfStream(pathParts: List<String>, query: String?): String? {
 /** A song kept for its own sake. */
 const val KEPT_ALONE = "song"
 
+/** Said once when what is kept could not be written down (KeptSongs' unwritten). */
+const val KEPT_UNWRITTEN = "Couldn't note down the songs kept on this phone. Its storage may be full."
+
 /** Up to this many songs, what is asked is written down on the caller's thread at once; a longer list is written behind it. */
 const val NOTE_AT_ONCE = 50
 
@@ -225,6 +275,22 @@ class KeptSongs(
     startNow: Boolean = false,
     /** Told when fetching begins (the app keeps its process up for it: KeptService). */
     private val onWork: () -> Unit = {},
+    /**
+     * Told, from any thread, when what is kept could not be written down (a full phone, a
+     * folder that cannot be written): once, and again only after a writing went through.
+     * While it lasts the songs stay as they are here, and what was asked since the last
+     * index that was written stays in its list, so a start of the app does not forget them.
+     */
+    private val unwritten: () -> Unit = {},
+    /** What fetching waits for when it may not fetch ([mayFetch] said no). */
+    private val waitsFor: () -> KeptWait? = { KeptWait.Wifi },
+    /** The room left on the phone where the songs are written (a song is not fetched without room for it: [NoRoom]). */
+    private val room: (File) -> Long = { it.usableSpace },
+    /**
+     * Told at the end of a pass of the fetching, on the main thread, of the songs that could
+     * not be kept in it (each with its [KeptSong.why]): once a pass, not once a song.
+     */
+    private val couldNotKeep: (List<KeptSong>) -> Unit = {},
 ) {
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
     private val indexFile = File(dir, "index.json")
@@ -238,6 +304,17 @@ class KeptSongs(
     /** Whether songs are being fetched now. */
     private val _working = MutableStateFlow(false)
     val working: StateFlow<Boolean> = _working
+
+    /**
+     * What the songs that wait are waiting for, as the fetching last found (null: nothing,
+     * they are being fetched or there are none): the page says it in place of "being
+     * fetched" (error audit 2026-12-20, PM-5).
+     */
+    private val _waiting = MutableStateFlow<KeptWait?>(null)
+    val waiting: StateFlow<KeptWait?> = _waiting
+
+    /** What fetching would wait for if it were asked now (null: it may fetch). */
+    fun waitsNow(): KeptWait? = if (mayFetch()) null else (waitsFor() ?: KeptWait.Wifi)
 
     /** Workers that were told to stop (signed out) and may still be putting away what they were fetching. The next one starts when they are done. */
     private var ending: List<Job> = emptyList()
@@ -257,11 +334,17 @@ class KeptSongs(
     /** Up to which asking the index holds, as it was last written down (the writer says). */
     private val written = java.util.concurrent.atomic.AtomicLong(-1)
 
+    /** Whether a writing failed and was told ([unwritten]), with none gone through since. */
+    private val toldUnwritten = java.util.concurrent.atomic.AtomicBoolean(false)
+
     init {
         scope.launch(io) {
             for (next in toWrite) {
-                runCatching { writeWhole(indexFile, json.encodeToString(KeptIndex.serializer(), next)); written.set(next.asked) }
-                    .onFailure { Timber.w(it, "music: the kept songs' index could not be written") }
+                // Written, or not: writeWhole says which (it never throws). Taken as written when it was not, the list of
+                // what was asked was deleted at the next asking, and a start after that forgot every song kept since the
+                // last index that was written (error audit 2026-12-20, EC-2).
+                val ok = runCatching { writeWhole(indexFile, json.encodeToString(KeptIndex.serializer(), next)) }.getOrElse { Timber.w(it, "music: the kept songs' index could not be made"); false }
+                if (ok) { written.set(next.asked); toldUnwritten.set(false) } else notWritten("the kept songs' index")
             }
         }
         // What the list held is in the index now (read did it again): written down whole, so the list can begin anew.
@@ -271,8 +354,48 @@ class KeptSongs(
         if (startNow) work()
     }
 
+    /** Something of the kept songs could not be written down: logged, and told once ([unwritten]). */
+    private fun notWritten(what: String) {
+        Timber.w("music: %s could not be written down; what is kept stays as it is", what)
+        if (toldUnwritten.compareAndSet(false, true)) unwritten()
+    }
+
+    /**
+     * The index as it was written down. One that is there and cannot be read (another
+     * build's, damaged) is kept aside as it is (index.json.bad), and the songs whose copies
+     * are on the phone are found again from their files ([read]): it was taken for "nothing
+     * kept", and the copies stayed on the phone with nothing to list or play them.
+     */
+    private fun readIndex(): KeptIndex {
+        if (!indexFile.isFile) return KeptIndex()
+        return runCatching { json.decodeFromString(KeptIndex.serializer(), indexFile.readText()) }.getOrElse { e ->
+            Timber.w(e, "music: the kept songs' index could not be read; it is kept aside and the songs are found from their files")
+            val aside = File(dir, "index.json.bad")
+            aside.delete()
+            if (!indexFile.renameTo(aside)) runCatching { indexFile.copyTo(aside, overwrite = true) }
+            KeptIndex()
+        }
+    }
+
+    /** The whole copies in the folder, as songs found with no index ([KeptSong.found]), each by its file's name. */
+    private fun songsOnThePhone(): Map<String, KeptSong> {
+        val songs = LinkedHashMap<String, KeptSong>()
+        val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".song") }.orEmpty().sortedBy { it.lastModified() }
+        for (f in files) {
+            val id = idOf(f.name.removeSuffix(".song")) ?: continue
+            songs[id] = KeptSong(MusicTrack(id = id), setOf(KEPT_ALONE), KeptState.Kept, size = 0, bytes = f.length(), addedAt = f.lastModified(), found = true)
+        }
+        return songs
+    }
+
+    /** A song's id from its file's name ([name]): null for a name that is not one. */
+    private fun idOf(name: String): String? {
+        if (name.isEmpty() || name.length % 2 != 0 || name.any { it !in '0'..'9' && it !in 'a'..'f' }) return null
+        return String(ByteArray(name.length / 2) { name.substring(it * 2, it * 2 + 2).toInt(16).toByte() })
+    }
+
     private fun read(): KeptIndex {
-        var kept = runCatching { json.decodeFromString(KeptIndex.serializer(), indexFile.readText()) }.getOrDefault(KeptIndex())
+        var kept = readIndex()
         // What was asked after the index was last written down (the app went before the writer had its turn) is done
         // again here, in the order it was asked. A line cut short by the app's end is no line.
         // (In the order asked, which is not always the order written: a long line is written behind a short one.)
@@ -282,6 +405,11 @@ class KeptSongs(
             if (a.seq <= kept.asked) continue
             kept = KeptIndex(done(kept.songs, a), a.seq)
         }
+        // A whole copy on the phone that neither the index nor the list of what was asked names: kept when neither
+        // could be written down (a full phone), so it is a song that was kept. Found, it stays kept.
+        val listed = kept.songs.keys
+        val strays = songsOnThePhone().filterKeys { it !in listed }
+        if (strays.isNotEmpty()) kept = KeptIndex(kept.songs + strays, kept.asked)
         // A copy that was being fetched when the app went is fetched again; one whose file is gone is not kept.
         return KeptIndex(kept.songs.mapValues { (id, s) ->
             when {
@@ -334,7 +462,7 @@ class KeptSongs(
         // next one with it.
         val write = {
             runCatching { dir.mkdirs(); askedFile.appendText("\n" + json.encodeToString(Asked.serializer(), a) + "\n") }
-                .onFailure { Timber.w(it, "music: what was asked of the kept songs could not be written down") }
+                .onFailure { Timber.w(it, "music: what was asked of the kept songs could not be written down"); notWritten("what was asked of the kept songs") }
             Unit
         }
         // A long list of songs (a large playlist kept) is a long line, and is written behind the caller as the index
@@ -369,7 +497,9 @@ class KeptSongs(
                 had == null -> KeptSong(t, setOf(group), addedAt = at++)
                 // Another file than the one that was fetched (it was replaced in the library): fetched anew.
                 had.state == KeptState.Kept && staleCopy(had, t) -> { fileOf(t.id).delete(); had.copy(track = t, groups = had.groups + group, state = KeptState.Waiting, bytes = 0) }
-                had.state == KeptState.Failed -> had.copy(track = t, groups = had.groups + group, state = KeptState.Waiting, bytes = 0, error = null)
+                had.state == KeptState.Failed -> had.copy(track = t, groups = had.groups + group, state = KeptState.Waiting, bytes = 0, error = null, why = null)
+                // Found on the phone with no index: the copy is the library's file as it is now (see KeptSong.found).
+                had.found -> had.copy(track = t, groups = had.groups + group, size = t.size, of = copyOf(t), found = false)
                 else -> had.copy(track = t, groups = had.groups + group)
             }
         }
@@ -452,6 +582,8 @@ class KeptSongs(
             val t = found[id]
             when {
                 t == null -> gone(id)
+                // Found on the phone with no index: the copy is the library's file as it is now (see KeptSong.found).
+                s.found -> songs[id] = s.copy(track = t, size = t.size, of = copyOf(t), found = false)
                 // The library has another file for the song than the one its copy was made of: the copy is fetched anew
                 // (as keeping it again would do; it was only brought up to date, and went on playing the old file).
                 s.state == KeptState.Kept && staleCopy(s, t) -> { fileOf(id).delete(); songs[id] = s.copy(track = t, state = KeptState.Waiting, bytes = 0); again = true }
@@ -501,15 +633,22 @@ class KeptSongs(
             // A worker told to stop (signed out, and signed in again at once) may not be done putting away what it
             // was fetching, and it puts away a file of the very name this one would write: this one begins when it is done.
             before.joinAll()
+            /** The songs that could not be kept in this pass: said once, when it is over. */
+            val failedHere = ArrayList<String>()
             while (true) {
                 ensureActive()
                 val next = _index.value.songs.values.firstOrNull { it.state == KeptState.Waiting } ?: break
-                if (!mayFetch()) break
+                if (!mayFetch()) { _waiting.value = waitsFor() ?: KeptWait.Wifi; break }
+                _waiting.value = null
                 val id = next.track.id
                 val part = partOf(id)
-                update(id) { it.copy(state = KeptState.Fetching, bytes = part.length(), error = null) }
+                update(id) { it.copy(state = KeptState.Fetching, bytes = part.length(), error = null, why = null) }
                 try {
                     dir.mkdirs()
+                    // Room for what is still to come of it, and some left over: else it is not begun (PM-4). A file that
+                    // could not be written whole would be a full phone's half a song.
+                    val need = (next.track.size - part.length()).coerceAtLeast(0) + KEEP_FREE_BYTES
+                    if (dir.isDirectory && room(dir) < need) throw NoRoom(need)
                     var said = 0L
                     // The fetching is a job of its own under this one, so that it alone can be stopped (its song dropped) and its failing is only its own.
                     supervisorScope {
@@ -548,16 +687,22 @@ class KeptSongs(
                 } catch (e: NotNow) {
                     // Gone on from where it stopped, when it may be fetched again.
                     update(id) { it.copy(state = KeptState.Waiting, bytes = part.length()) }
+                    _waiting.value = waitsFor() ?: KeptWait.Wifi
                     break
                 } catch (e: Exception) {
                     Timber.i("music: a song could not be kept (%s)", e.message)
                     // Cut off on its way (the network, the server gone quiet): kept, to be gone on from at the next try.
-                    // Refused, or no copy of the song: of no use.
-                    val cutOff = e is java.io.IOException && e !is Refused && e !is NotACopy
+                    // Refused, or no copy of the song: of no use. And with no room, what there is of it goes, to give some back.
+                    val cutOff = e is java.io.IOException && e !is Refused && e !is NotACopy && !noSpace(e)
                     if (!cutOff) dropPart(id)
-                    update(id) { it.copy(state = KeptState.Failed, bytes = if (cutOff) part.length() else 0, error = e.message) }
+                    update(id) { it.copy(state = KeptState.Failed, bytes = if (cutOff) part.length() else 0, error = e.message, why = keptWhy(e)) }
+                    failedHere += id
                 }
             }
+            if (_index.value.songs.values.none { it.state == KeptState.Waiting }) _waiting.value = null
+            // Over: what could not be kept in it is said, once (PM-4: it failed out of sight, said only by the log).
+            val failed = failedHere.distinct().mapNotNull { _index.value.songs[it] }.filter { it.state == KeptState.Failed }
+            if (failed.isNotEmpty()) couldNotKeep(failed)
         }
         worker = job
         _working.value = true
@@ -565,11 +710,18 @@ class KeptSongs(
         job.invokeOnCompletion { if (worker === job || worker?.isActive != true) _working.value = false }
     }
 
-    /** Songs whose fetching failed are tried again (asked for when the server is back). */
+    /** Songs whose fetching failed are tried again (asked for when the server is back, or by "Try again"). */
     fun retry() {
         val songs = _index.value.songs
         if (songs.values.none { it.state == KeptState.Failed }) return work()
-        set(songs.mapValues { (_, s) -> if (s.state == KeptState.Failed) s.copy(state = KeptState.Waiting, error = null) else s })
+        set(songs.mapValues { (_, s) -> if (s.state == KeptState.Failed) s.copy(state = KeptState.Waiting, error = null, why = null) else s })
+        work()
+    }
+
+    /** The song [id], which could not be kept, is tried again ("Try again" on its row, "Try keeping again" in its menu). */
+    fun retry(id: String) {
+        if (_index.value.songs[id]?.state != KeptState.Failed) return work()
+        update(id) { it.copy(state = KeptState.Waiting, error = null, why = null) }
         work()
     }
 

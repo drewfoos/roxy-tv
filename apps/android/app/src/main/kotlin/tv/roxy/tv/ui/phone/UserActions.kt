@@ -11,8 +11,11 @@ import tv.roxy.tv.RoxyApp
 
 /*
  * Watched state and the Watchlist change from many places (card menus, title pages, the
- * episode list, the bookmark button). Every change goes through these, so every list and
- * title page on screen refreshes: Home, Browse, My Lists, the series / movie / episode pages.
+ * episode list, the bookmark button), on the phone and on the TV. Every change goes through
+ * these, so every list and title page on screen refreshes: Home, Browse, My Lists, the
+ * series / movie / episode pages. And every one the server does not take is said where the
+ * person is (SaveFailures: the phone's toast, the TV's words at the foot of the screen): the
+ * menu closed, nothing changed and only the log knew (error audit 2026-12-20, PV-5, TV-5).
  */
 
 /** Mark watched / unwatched (a show or season: every episode under it), then refresh everywhere. */
@@ -27,7 +30,7 @@ suspend fun RoxyApp.markWatched(itemId: String, on: Boolean): Result<Unit> =
             if (!kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { downloads.recordProgress(itemId, 0, reportedToServer = false, played = true, durableNow = true) }) throw e
         }
         .onSuccess { items.userDataChanged() }
-        .onFailure { Timber.w(it, "mark watched failed") }
+        .onFailure { Timber.w(it, "mark watched failed"); notSaved(if (on) "Couldn't mark it as watched" else "Couldn't mark it as unwatched", it) }
 
 /** A failed "mark watched" that can wait on this device: the server did not answer (not: it refused), and the item is a download. */
 internal fun markWatchedOffline(failure: Throwable, on: Boolean, downloaded: Boolean): Boolean =
@@ -37,13 +40,19 @@ internal fun markWatchedOffline(failure: Throwable, on: Boolean, downloaded: Boo
 suspend fun RoxyApp.setWatchlist(itemId: String, on: Boolean): Result<Unit> =
     runCatching { api.setFavorite(itemId, on) }
         .onSuccess { items.userDataChanged() }
-        .onFailure { Timber.w(it, "watchlist failed") }
+        .onFailure { Timber.w(it, "watchlist failed"); notSaved(if (on) "Couldn't add it to your Watchlist" else "Couldn't remove it from your Watchlist", it) }
 
 /** Take a Continue Watching card's show (or film) off it until it is played again, then refresh everywhere. */
 suspend fun RoxyApp.removeFromContinue(itemId: String): Result<Unit> =
     runCatching { api.removeFromContinue(itemId) }
         .onSuccess { items.userDataChanged() }
-        .onFailure { Timber.w(it, "remove from Continue Watching failed") }
+        .onFailure { Timber.w(it, "remove from Continue Watching failed"); notSaved("Couldn't remove it from Continue Watching", it) }
+
+/** A save that did not take is said (not when it was given up: the page went, and the press with it). */
+private fun RoxyApp.notSaved(what: String, t: Throwable) {
+    if (t is kotlinx.coroutines.CancellationException) return
+    saveFailures.tell(what, t)
+}
 
 /** Runs [action] each time watched state or the Watchlist changes after this screen appeared. */
 @Composable

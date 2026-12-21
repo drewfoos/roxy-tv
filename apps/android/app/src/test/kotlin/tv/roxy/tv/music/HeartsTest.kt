@@ -55,6 +55,36 @@ class HeartsTest {
         assertTrue("and stays what it was when its list is read anew with the old word", failing.isOn("album", "a1", loaded = true))
     }
 
+    @Test fun aPressThatWasNotSavedIsSaidOnceAndNeverSaidDone() {
+        // (Error audit 2026-12-20, PM-1/TV-14: it went back with only a log line, and the song's menu had said "Added" already.)
+        val said = ArrayList<String>()
+        val failing = Hearts(scope, notSaved = { kind, on, e -> said += "$kind $on ${e.message}" }) { _, _, _ -> throw IOException("no route") }
+        var done = 0
+        val here = ArrayList<String>()
+        failing.toggle("track", "t1", loaded = false, saved = { done++ }, failed = { here += it.message.orEmpty() })
+        assertFalse("back to what it was", failing.isOn("track", "t1", loaded = false))
+        assertEquals("said once, with what it was meant to do", listOf("track true no route"), said)
+        assertEquals("and to what pressed it (the car)", listOf("no route"), here)
+        assertEquals("never done", 0, done)
+        failing.toggle("album", "a1", loaded = true)
+        assertEquals(listOf("track true no route", "album false no route"), said)
+        assertEquals("Couldn't add it to your liked songs", heartNotSaved("track", true))
+        assertEquals("Couldn't take it from your liked albums", heartNotSaved("album", false))
+    }
+
+    @Test fun donIsSaidOnlyOnceTheServerHasIt() {
+        held = true
+        var done = 0
+        val said = ArrayList<String>()
+        val h = Hearts(scope, notSaved = { _, _, _ -> said += "not saved" }) { _, _, _ -> CompletableDeferred<Unit>().also { waiting += it }.await() }
+        h.toggle("track", "t1", loaded = false, saved = { done++ })
+        assertTrue("shown at once", h.isOn("track", "t1", loaded = false))
+        assertEquals("but not said done while the server has not answered", 0, done)
+        waiting.single().complete(Unit)
+        assertEquals(1, done)
+        assertTrue(said.isEmpty())
+    }
+
     @Test fun aPressThatFailsDoesNotUndoAPressMadeSince() {
         held = true
         hearts.toggle("track", "t1", loaded = false) // on, being told

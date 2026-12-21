@@ -55,6 +55,9 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
     lateinit var server: tv.roxy.tv.data.ServerStatus
         private set
 
+    /** Saves made in passing that the server did not take (a heart, the Watchlist, a watched mark): the shells say them (data/SaveFailures.kt). */
+    val saveFailures = tv.roxy.tv.data.SaveFailures()
+
     /** Items the lists have shown, so a detail page can draw its header before its own fetch lands. */
     val items = ItemCache()
 
@@ -108,6 +111,15 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         scope.launch { runCatching { musicPlayer.lookAgain() }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else Timber.i("music: the kept queue's songs could not be asked for (%s)", it.message) } }
     }
 
+    /** What fetching the kept songs waits for now: somebody signed in, and the Wi-Fi when "Wi-Fi only" is on (null: nothing). */
+    private val keptWaitsFor: () -> tv.roxy.tv.music.KeptWait? = {
+        when {
+            !prefs.session.value.isLoggedIn -> tv.roxy.tv.music.KeptWait.SignIn
+            prefs.downloadsWifiOnly.value && !downloads.isUnmetered() -> tv.roxy.tv.music.KeptWait.Wifi
+            else -> null
+        }
+    }
+
     /**
      * The server is back: copies that could not be fetched are tried again, and the kept
      * songs are asked about (one gone from the library goes from the phone).
@@ -130,11 +142,31 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         if (!prefs.session.value.isLoggedIn) return
         scope.launch {
             if (!sendingListens.tryLock()) return@launch
-            try {
-                val sent = tv.roxy.tv.music.sendListens(listens) { api.music.played(it.trackId, it.at, it.profileId) }
-                if (sent > 0) Timber.i("music: %d listen(s) reached the server, %d wait", sent, listens.all().size)
-            } finally { sendingListens.unlock() }
+            try { sendWaitingListens() } finally { sendingListens.unlock() }
         }
+    }
+
+    /** One sending of the signed-in login's listens that wait (the caller holds [sendingListens]). */
+    private suspend fun sendWaitingListens() {
+        val login = tv.roxy.tv.music.loginOf(prefs.session.value) ?: return
+        val sent = tv.roxy.tv.music.sendListens(listens, mine = { tv.roxy.tv.music.listenIsOf(it, login) }) { api.music.played(it.trackId, it.at, it.profileId) }
+        if (sent > 0) Timber.i("music: %d listen(s) reached the server, %d wait", sent, listens.all().size)
+    }
+
+    /**
+     * Logs this device out (every profile of the login). What waits to be told the server
+     * goes first, while the server answers (at most [LOG_OUT_SENDS_MS]): the listens counted
+     * with the server away (a flight). What could not be sent stays on the phone, with the
+     * songs kept on it and the downloads, and is sent when that login signs in here again
+     * (error audit 2026-12-20, PM-6: a log out deleted both while its dialog said they stay).
+     */
+    suspend fun logOut() {
+        kotlinx.coroutines.withTimeoutOrNull(LOG_OUT_SENDS_MS) {
+            sendingListens.lock()
+            try { sendWaitingListens() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Timber.i("music: the listens could not be sent before the log out (%s)", e.message) } finally { sendingListens.unlock() }
+        }
+        runCatching { api.logout() }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else Timber.w("logout: %s", it.message) }
+        prefs.clearSession()
     }
 
     /**
@@ -176,15 +208,22 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         remote = RemotePlay(this, api, prefs, scope)
         musicPlayer = tv.roxy.tv.music.MusicPlayer(this, baseUrl = { api.baseUrl }, music = { api.music }, kept = tv.roxy.tv.music.QueueFiles(filesDir), profile = { prefs.session.value.profileId }, autoplay = { prefs.musicAutoplay.value }, scope = scope)
         listens = tv.roxy.tv.music.ListenLog(File(filesDir, "music-listens.json"))
-        // A heart the server took: the liked songs, kept on the phone, take the song or let it go (KeptGroups.hearted).
-        hearts = tv.roxy.tv.music.Hearts(scope) { kind, id, on -> api.music.favorite(kind, id, on); keptGroups.hearted(kind, id, on) }
+        // A heart the server took: the liked songs, kept on the phone, take the song or let it go (KeptGroups.hearted). One it
+        // did not take goes back and is said (SaveFailures).
+        hearts = tv.roxy.tv.music.Hearts(scope, notSaved = { kind, on, e -> saveFailures.tell(tv.roxy.tv.music.heartNotSaved(kind, on), e) }) { kind, id, on -> api.music.favorite(kind, id, on); keptGroups.hearted(kind, id, on) }
         keptSongs = tv.roxy.tv.music.KeptSongs(
             File(filesDir, "music-kept"), scope,
             fetch = { track, to, progress -> tv.roxy.tv.music.fetchSong(api.http, tv.roxy.tv.music.keptUrl(api.baseUrl, track), to, progress) },
             // The same word as for shows: on Wi-Fi only, unless that was turned off.
-            mayFetch = { !prefs.downloadsWifiOnly.value || downloads.isUnmetered() },
+            // Signed out, nothing is fetched (the songs stay, and wait for a sign-in: D1).
+            mayFetch = { keptWaitsFor() == null },
             // What waited when the app last went goes on now, and the process is kept up while songs are fetched.
             startNow = prefs.session.value.isLoggedIn, onWork = { tv.roxy.tv.music.KeptService.start(this) },
+            // Once, and again only after a writing went through (error audit 2026-12-20, EC-2).
+            unwritten = { scope.launch { saveFailures.say(tv.roxy.tv.data.SaveFailures.Said(tv.roxy.tv.music.KEPT_UNWRITTEN)) } },
+            waitsFor = keptWaitsFor,
+            // A song that could not be kept is said, with why and a way to try again (error audit 2026-12-20, PM-4).
+            couldNotKeep = { failed -> saveFailures.say(tv.roxy.tv.data.SaveFailures.Said(tv.roxy.tv.music.keptFailedWords(failed)) { keptSongs.retry() }) },
         )
         if (!underUnitTest()) tv.roxy.tv.music.KeptService.followNetworks(this, keptSongs)
         keptGroups = tv.roxy.tv.music.KeptGroups(
@@ -195,20 +234,29 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         // At the start, and for each profile that takes over (its playlists and liked songs are its own), the kept groups
         // catch up with what they are now. (When the server is back: settleKeptSongs.)
         scope.launch { prefs.session.map { it.isLoggedIn to it.profileId }.distinctUntilChanged().collect { (signedIn, _) -> if (signedIn) keptGroups.catchUp() } }
+        // "Wi-Fi only" turned off: the songs that waited for Wi-Fi are fetched now, as the downloads are.
+        scope.launch { prefs.downloadsWifiOnly.drop(1).collect { if (!it) keptSongs.work() } }
         api.music.tick = hearts::tick
         api.music.rowsSeen = hearts::seen
         discover = tv.roxy.tv.music.Discover(scope, api.music, hearts::tick)
-        // The queue is a profile's: put back for the one in use, and gone from the bar when another takes over.
-        scope.launch { prefs.session.map { it.profileId }.distinctUntilChanged().collect { id -> musicPlayer.profileIs(id); hearts.forget(); discover.forget(); lookAgainAtTheQueue() } }
-        // Signed out: what was kept here was that sign-in's (its profiles' queues, the listens not yet sent).
-        scope.launch { prefs.session.map { it.isLoggedIn }.distinctUntilChanged().collect { if (!it) { musicPlayer.signedOut(); listens.clear(); keptSongs.clear() } } }
+        // The queue is a profile's: put back for the one in use, and gone from the bar when another takes over. Signed in
+        // (again): the listens that waited for this login go out.
+        scope.launch { prefs.session.map { it.profileId }.distinctUntilChanged().collect { id -> musicPlayer.profileIs(id); hearts.forget(); discover.forget(); lookAgainAtTheQueue(); sendListens(); if (prefs.session.value.isLoggedIn) keptSongs.work() } }
+        // Signed out: its profiles' queues go. The listens not sent yet wait for that login to sign in here again, and the
+        // songs kept on the phone stay, as the downloads do (Drew's call D1, error audit 2026-12-20: the log-out dialog says
+        // so, and both were deleted).
+        scope.launch { prefs.session.map { it.isLoggedIn }.distinctUntilChanged().collect { if (!it) musicPlayer.signedOut() } }
         // Where the player stands is written down every few seconds while a song plays, and
         // nothing runs while none does (six-area audit L8: a loop that woke every 10 s for good).
         scope.launch { keepPlaceWhilePlaying(musicPlayer.now.map { it.playing }) { musicPlayer.keepPlace() } }
         server = tv.roxy.tv.data.ServerStatus(this, api, prefs, scope)
         // Back after a restart or a Wi-Fi drop: positions saved meanwhile go up, waiting downloads resume.
         // And what was watched elsewhere meanwhile reaches the downloads (offline audit OV-1).
-        server.onBack = { scope.launch { downloads.syncProgress(api); downloads.kick(); downloads.learnWatchState(api) }; sendListens(); lookAgainAtTheQueue(); settleKeptSongs() }
+        server.onBack = {
+            scope.launch { downloads.syncProgress(api); downloads.kick(); downloads.learnWatchState(api) }; sendListens(); lookAgainAtTheQueue(); settleKeptSongs()
+            // "The server did not answer for a while. Press Play when it is back.": it is back (PM-3).
+            if (musicPlayer.note.value == tv.roxy.tv.music.NOTE_SERVER_GONE) musicPlayer.tell(null)
+        }
         sendListens()
         followTheServerOnTheLauncher()
         if (prefs.session.value.isLoggedIn) {
@@ -251,6 +299,9 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
          * name: loaded ahead at the start. A new one goes here too (PrefsReadAheadTest).
          */
         internal val PREFS_READ_AHEAD = listOf("roxy-wrapped", "player-offsets", "audio")
+
+        /** How long a log out waits for the listens that wait to be sent first (RoxyApp.logOut). */
+        const val LOG_OUT_SENDS_MS = 5_000L
 
         /** Run by Robolectric on a computer, not on a device (it names itself in the build's fingerprint). */
         fun underUnitTest(): Boolean = android.os.Build.FINGERPRINT == "robolectric"

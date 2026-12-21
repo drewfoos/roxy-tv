@@ -43,7 +43,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
 import kotlinx.coroutines.launch
-import timber.log.Timber
 import tv.roxy.tv.BuildConfig
 import tv.roxy.tv.RoxyApp
 import tv.roxy.tv.data.Languages
@@ -141,11 +140,10 @@ fun TvSettings(onSwitchProfile: () -> Unit, onLoggedOut: () -> Unit) {
                     label = "Log Out", value = null, selected = false, memory = memory, key = "logout",
                     onFocused = { selected = "logout" },
                     onClick = {
-                        scope.launch {
-                            runCatching { app.api.logout() }.onFailure { Timber.w("logout: %s", it.message) }
-                            app.prefs.clearSession()
-                            onLoggedOut()
-                        }
+                        // The log out itself on the app's scope (it may wait for the listens to be sent first, and must
+                        // not end with this page); the page's own step after it on the page's.
+                        val out = app.scope.launch { app.logOut() }
+                        scope.launch { out.join(); onLoggedOut() }
                     },
                 )
             }

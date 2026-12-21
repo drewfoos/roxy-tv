@@ -19,7 +19,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -32,7 +31,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
-import timber.log.Timber
 import tv.roxy.tv.BuildConfig
 import tv.roxy.tv.RoxyApp
 import tv.roxy.tv.data.Compat
@@ -106,7 +104,6 @@ fun CompatGate(tv: Boolean, content: @Composable () -> Unit) {
     if (!blocked) { content(); return }
     // An update offered and dismissed earlier is offered again; one already on its way is left alone.
     LaunchedEffect(verdict) { if (verdict == Compat.Verdict.AppTooOld && app.updates.state.value is UpdateState.None) app.updates.checkNow() }
-    val scope = rememberCoroutineScope()
     val words = compatWords(verdict, update, checked, BuildConfig.VERSION_NAME) ?: return
     CompatPage(
         tv = tv, words = words,
@@ -118,10 +115,7 @@ fun CompatGate(tv: Boolean, content: @Composable () -> Unit) {
             }
         },
         onSignOut = {
-            scope.launch {
-                runCatching { app.api.logout() }.onFailure { Timber.w("logout: %s", it.message) }
-                app.prefs.clearSession()
-            }
+            app.scope.launch { app.logOut() }
         },
     )
 }

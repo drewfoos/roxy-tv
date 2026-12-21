@@ -76,6 +76,7 @@ import androidx.compose.foundation.background
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.testTag
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -89,7 +90,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
-import timber.log.Timber
 import tv.roxy.tv.BuildConfig
 import tv.roxy.tv.RoxyApp
 import tv.roxy.tv.api.Profile
@@ -244,10 +244,10 @@ fun PhoneAccount(bottomInset: Dp, onOpenDownloads: () -> Unit = {}, onLinkTv: ()
 
         GroupCard("Downloads") {
             val dlDone = downloadIndex.entries.values.count { it.isDone }
-            val dlActive = downloadIndex.entries.values.count { it.state.isActive }
+            val dlUnder = tv.roxy.tv.data.downloads.underWay(downloadIndex.entries.values)
             val dlLine = buildList {
                 add(if (dlDone == 0) "Nothing downloaded yet" else "$dlDone ${if (dlDone == 1) "item" else "items"}  ·  ${formatBytes(app.downloads.usedBytes())}")
-                if (dlActive > 0) add("$dlActive downloading")
+                if (dlUnder.any) add(dlUnder.words())
             }.joinToString("  ·  ")
             SettingRow(Icons.Outlined.Download, "Downloads", dlLine, onClick = onOpenDownloads)
             Divider()
@@ -330,14 +330,15 @@ fun PhoneAccount(bottomInset: Dp, onOpenDownloads: () -> Unit = {}, onLinkTv: ()
             onDismissRequest = { confirmLogout = false },
             containerColor = RoxyColors.surfaceHigh, titleContentColor = RoxyColors.onBackground, textContentColor = RoxyColors.onBackground,
             title = { Text("Log out?") },
-            text = { Text("Every profile on this login signs out of this device. Downloads stay until you remove them.") },
+            text = {
+                val waiting = remember { tv.roxy.tv.music.loginOf(session)?.let { me -> app.listens.all().count { tv.roxy.tv.music.listenIsOf(it, me) } } ?: 0 }
+                Text(logOutWords(waiting), modifier = Modifier.testTag("logout-words"))
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmLogout = false
-                    scope.launch {
-                        runCatching { app.api.logout() }.onFailure { Timber.w("logout: %s", it.message) }
-                        app.prefs.clearSession() // AppRoot switches to the login screen
-                    }
+                    // Listens that wait go first while the server answers; AppRoot then switches to the login screen.
+                    app.scope.launch { app.logOut() }
                 }) { Text("Log out", color = RoxyColors.error) }
             },
             dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text("Cancel", color = Color.White) } },
@@ -453,3 +454,16 @@ fun LanguagePickerDialog(title: String, selected: String, onDismiss: () -> Unit,
     )
 }
 
+
+/**
+ * What a log out does, as its dialog says it: nothing of the phone's own goes with the
+ * login (the downloads, the songs kept on the phone), and the listens not sent yet ([waiting])
+ * go to Roxy first, or wait here for this login (RoxyApp.logOut; Drew's call D1, error audit
+ * 2026-12-20, PM-6: the words said "Downloads stay" and the kept songs and listens went).
+ */
+internal fun logOutWords(waiting: Int): String {
+    val stays = "Every profile on this login signs out of this device. Downloads and songs kept on this phone stay until you remove them."
+    if (waiting <= 0) return stays
+    val listens = if (waiting == 1) "1 listen not sent yet is" else "$waiting listens not sent yet are"
+    return "$stays $listens sent to Roxy first, or when you sign in again."
+}

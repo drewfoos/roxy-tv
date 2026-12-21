@@ -135,7 +135,7 @@ class MusicService : MediaLibraryService() {
         // What is heard is told to the server: listens, and what plays now (Reports.kt).
         val power = getSystemService(android.os.PowerManager::class.java)
         val told = PlayReports(
-            app.scope, app.listens, profile = { app.prefs.session.value.profileId }, sendListens = app::sendListens,
+            app.scope, app.listens, profile = { app.prefs.session.value.profileId }, login = { loginOf(app.prefs.session.value) }, sendListens = app::sendListens,
             sendPlaying = { id, state, at, name, seq -> app.api.music.playing(id, state, at, name, seq) },
             // With the screen off nobody looks at the phone's music, and each "still playing" wakes its radio: half as often.
             every = { playingEvery(screenOn = power?.isInteractive != false) },
@@ -165,7 +165,11 @@ class MusicService : MediaLibraryService() {
                         // The song that plays, liked or not as everywhere else in the app (music/Hearts.kt: shown at once, then told to the server).
                         HEART_COMMAND -> {
                             val track = now.track ?: return Futures.immediateFuture(SessionResult(SessionError.ERROR_BAD_VALUE))
-                            app.hearts.toggle("track", track.id, track.favorite)
+                            // Not saved, it goes back and the app's pages say so; what pressed it (a car, the lock screen) is told too.
+                            val want = !app.hearts.isOn("track", track.id, track.favorite)
+                            app.hearts.toggle("track", track.id, track.favorite, failed = { e ->
+                                this@MusicService.session?.sendError(SessionError(SessionError.ERROR_IO, tv.roxy.tv.data.notSavedWords(heartNotSaved("track", want), e)))
+                            })
                         }
                         // Shuffle by the app's queue (PlayQueue), never the player's own: the order on screen is the order that plays.
                         SHUFFLE_COMMAND -> if (now.track != null) app.musicPlayer.shuffle(!now.shuffled) else return Futures.immediateFuture(SessionResult(SessionError.ERROR_BAD_VALUE))
@@ -327,7 +331,7 @@ class MusicService : MediaLibraryService() {
                 recovery.played()
                 asking?.cancel()
                 asking = null
-                if (app.musicPlayer.note.value == NOTE_SERVER_AWAY) say(null)
+                if (serverNote(app.musicPlayer.note.value)) say(null)
             }
 
             override fun onPlayerError(error: PlaybackException) {

@@ -2,6 +2,7 @@ package tv.roxy.tv.ui.phone.music
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -127,7 +128,7 @@ class KeptUiTest {
 
     @Test fun thePageListsWhatIsHereAndSaysWhatIsStillToCome() {
         val now = index(three[0] to KeptState.Kept, three[1] to KeptState.Kept, three[2] to KeptState.Fetching, song("d") to KeptState.Failed)
-        assertEquals("2 songs  ·  6 min\n1 more is being fetched\n1 could not be fetched", keptSays(now))
+        assertEquals("2 songs  ·  6 min\n1 more is being fetched\n1 could not be kept", keptSays(now))
         assertEquals("0 songs", keptSays(KeptIndex()))
         compose.mainClock.autoAdvance = false
         compose.setContent { CompositionLocalProvider(LocalPlayer provides hands) { PhoneTheme { MusicKeptBody(now, bottomInset = 0.dp) } } }
@@ -135,6 +136,49 @@ class KeptUiTest {
         compose.onAllNodes(hasText("Song c")).assertCountEquals(0) // not here yet: not to be played
         compose.onNodeWithText("Song a").performClick()
         assertEquals("what is here, the one kept last first", listOf("play ba from 1"), did)
+    }
+
+    // ---- what waits, and what could not be kept (error audit 2026-12-20, PM-4, PM-5)
+
+    @Test fun songsThatWaitForWifiSaySoNotThatTheyAreBeingFetched() {
+        val waits = index(three[0] to KeptState.Waiting, three[1] to KeptState.Waiting, three[2] to KeptState.Waiting)
+        assertEquals("0 songs\n3 more wait for Wi-Fi", keptSays(waits, tv.roxy.tv.music.KeptWait.Wifi))
+        assertEquals("0 songs\n3 more wait for you to sign in", keptSays(waits, tv.roxy.tv.music.KeptWait.SignIn))
+        assertEquals("one coming in now is being fetched", "0 songs\n2 more are being fetched", keptSays(index(three[0] to KeptState.Fetching, three[1] to KeptState.Waiting), tv.roxy.tv.music.KeptWait.Wifi))
+        // And when they are kept on mobile data with "Wi-Fi only" on, the words say when they will come.
+        val onMobile = KeptSongs(folder.root, scope, fetch = { t, to, _ -> to.writeText(t.id) }, mayFetch = { false })
+        val m = MusicMenus(hands, sheet, NameHost(), toast, MusicGo(), server, scope, kept = onMobile)
+        m.songsOf("Tidelands", null, PlayedFrom.album("al1"), play = false) { three }.choose("Keep on the phone")
+        assertEquals("Keeping 3 songs on the phone when you're on Wi-Fi", toast.said?.second)
+        assertEquals(tv.roxy.tv.music.KeptWait.Wifi, onMobile.waiting.value)
+        assertEquals("0 songs\n3 more wait for Wi-Fi", keptSays(onMobile.index.value, onMobile.waiting.value))
+        // The same through the kept groups (an album's or a playlist's page, the menus with groups).
+        val groups = tv.roxy.tv.music.KeptGroups(folder.root, onMobile, scope, read = { null }, track = { null }, profile = { "p1" }, io = Dispatchers.Unconfined)
+        KeepHands(groups, sheet, toast, scope).keep(GroupRef("album:al2", "Night Shift"), listOf(song("d"), song("e")))
+        assertEquals(true, toast.said?.second?.endsWith(" on the phone when you're on Wi-Fi"))
+    }
+
+    @Test fun aSongThatCouldNotBeKeptIsNamedWithWhyAndCanBeTriedAgain() {
+        var refuse = true
+        val k = KeptSongs(folder.root, scope, fetch = { t, to, _ -> if (refuse) throw tv.roxy.tv.music.Refused(500) else to.writeText(t.id) })
+        val m = MusicMenus(hands, sheet, NameHost(), toast, MusicGo(), server, scope, kept = k)
+        m.song(three[0]).choose("Keep on the phone")
+        assertEquals(KeptState.Failed, k.index.value.songs["a"]!!.state)
+        assertEquals("its menu tries again, not \"Remove\" a song that is not there", true, "Try keeping again" in m.song(three[0]).labels())
+        var tried = ""
+        compose.mainClock.autoAdvance = false
+        compose.setContent { CompositionLocalProvider(LocalPlayer provides hands) { PhoneTheme { MusicKeptBody(k.index.value, bottomInset = 0.dp, onTryAgain = { tried = it }) } } }
+        compose.mainClock.advanceTimeBy(200)
+        compose.onNodeWithText("Could not be kept").assertExists()
+        compose.onNodeWithTag("kept-failed-row").assertExists()
+        compose.onNodeWithText("Song a").assertExists()
+        compose.onNodeWithTag("kept-failed-why", useUnmergedTree = true).assertTextEquals("Roxy had a problem sending it.")
+        compose.onNodeWithTag("kept-again", useUnmergedTree = true).performClick()
+        assertEquals("a", tried)
+        refuse = false
+        m.song(three[0]).choose("Try keeping again")
+        assertEquals(KeptState.Kept, k.index.value.songs["a"]!!.state)
+        assertNull(k.index.value.songs["a"]!!.why)
     }
 
     @Test fun aSongsRowSaysItIsOnThePhoneAndTheWayToThePageIsThereWhileSomethingIs() {

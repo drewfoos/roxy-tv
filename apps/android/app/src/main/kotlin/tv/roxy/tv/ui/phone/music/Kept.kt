@@ -32,8 +32,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import tv.roxy.tv.RoxyApp
+import tv.roxy.tv.music.KEPT_ALONE
 import tv.roxy.tv.music.KeptIndex
+import tv.roxy.tv.music.KeptSong
 import tv.roxy.tv.music.KeptState
+import tv.roxy.tv.music.KeptWait
+import androidx.compose.ui.text.style.TextOverflow
 import tv.roxy.tv.ui.phone.PhonePad
 
 /*
@@ -61,16 +65,27 @@ fun KeptCard(modifier: Modifier = Modifier) {
     BlockCard("On this phone", plural(here, "song"), Icons.Filled.DownloadDone, androidx.compose.ui.graphics.Color(0xFF3E9BE9), modifier.fillMaxWidth().testTag("kept-card"), onClick = open)
 }
 
-/** What the page says under its name: how many songs and how long, and what is still to come or did not come. */
-fun keptSays(index: KeptIndex): String {
+/**
+ * What the page says under its name: how many songs and how long, and what is still to
+ * come (being fetched, or waiting and for what: [waits]) or did not come. Songs that only
+ * wait for the Wi-Fi were said to be "being fetched" (error audit 2026-12-20, PM-5).
+ */
+fun keptSays(index: KeptIndex, waits: KeptWait? = null): String {
     val here = index.kept
     val failed = index.songs.values.count { it.state == KeptState.Failed }
+    val fetching = index.songs.values.any { it.state == KeptState.Fetching }
     return listOfNotNull(
         plural(here.size, "song") + (if (here.isNotEmpty()) "  ·  " + longDuration(here.sumOf { it.track.measuredMs ?: it.track.durationMs }) else "") +
             // And the room they take (the copies as they are on the phone).
             here.sumOf { maxOf(it.bytes, it.track.size) }.let { if (it > 0) "  ·  " + tv.roxy.tv.data.downloads.formatBytes(it) else "" },
-        index.waiting.takeIf { it > 0 }?.let { if (it == 1) "1 more is being fetched" else "$it more are being fetched" },
-        failed.takeIf { it > 0 }?.let { if (it == 1) "1 could not be fetched" else "$it could not be fetched" },
+        index.waiting.takeIf { it > 0 }?.let { n ->
+            when {
+                fetching || waits == null -> if (n == 1) "1 more is being fetched" else "$n more are being fetched"
+                waits == KeptWait.Wifi -> (if (n == 1) "1 more waits" else "$n more wait") + " for Wi-Fi"
+                else -> (if (n == 1) "1 more waits" else "$n more wait") + " for you to sign in"
+            }
+        },
+        failed.takeIf { it > 0 }?.let { if (it == 1) "1 could not be kept" else "$it could not be kept" },
     ).joinToString("\n")
 }
 
@@ -81,7 +96,31 @@ fun MusicKeptPage(bottomInset: Dp, onBack: () -> Unit, /** Opens a kept group's 
     val records by app.keptGroups.records.collectAsStateWithLifecycle()
     val groups = remember(index, records) { app.keptGroups.list(index, records) }
     val keep = LocalMenus.current?.keep
-    MusicKeptBody(index, bottomInset, onBack, groups = groups, onOpenGroup = onOpenGroup, onLetGoGroup = { g -> keep?.askToLetGo(GroupRef(g.key, g.title, g.art)) })
+    val waits by app.keptSongs.waiting.collectAsStateWithLifecycle()
+    MusicKeptBody(
+        index, bottomInset, onBack, groups = groups, onOpenGroup = onOpenGroup, onLetGoGroup = { g -> keep?.askToLetGo(GroupRef(g.key, g.title, g.art)) },
+        waits = waits, onTryAgain = app.keptSongs::retry, onTryAll = { app.keptSongs.retry() }, onRemove = app.keptSongs::dropSong,
+    )
+}
+
+/**
+ * A song that could not be kept, on the page of what is kept: its name, why in a person's
+ * words, and Try again (PM-4: it said only "1 could not be fetched", with no song named,
+ * no reason and nothing to press). Remove when it is kept for its own sake.
+ */
+@Composable
+private fun NotKeptRow(song: KeptSong, onTryAgain: () -> Unit, onRemove: (() -> Unit)?) {
+    val look = LocalMusicLook.current
+    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 6.dp).clip(MusicShape.card).background(look.card).padding(start = 8.dp, top = 8.dp, bottom = 8.dp, end = 4.dp).testTag("kept-failed-row"), verticalAlignment = Alignment.CenterVertically) {
+        Cover(song.track.art, song.track.title, 46.dp, shape = MusicShape.smallCover)
+        Column(modifier = Modifier.weight(1f).padding(start = 10.dp, end = 4.dp)) {
+            Text(song.track.title.ifBlank { "A song" }, fontSize = MusicType.medium, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (song.track.artist.isNotEmpty()) Text(song.track.artist, fontSize = MusicType.small, lineHeight = 15.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(song.why ?: "It could not be fetched.", fontSize = MusicType.small, lineHeight = 15.sp, color = look.accent, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("kept-failed-why"))
+        }
+        WordButton("Try again", "Try again: " + song.track.title, "kept-again", onTryAgain)
+        if (onRemove != null) WordButton("Remove", "Remove from the phone: " + song.track.title, "kept-remove", onRemove)
+    }
 }
 
 @Composable
@@ -89,6 +128,8 @@ internal fun MusicKeptBody(
     index: KeptIndex, bottomInset: Dp, onBack: () -> Unit = {},
     /** The albums, playlists and liked songs kept whole (KeptGroups.list), each with how it stands and a way to let it go. */
     groups: List<tv.roxy.tv.music.KeptGroup> = emptyList(), onOpenGroup: (tv.roxy.tv.music.KeptGroup) -> Unit = {}, onLetGoGroup: (tv.roxy.tv.music.KeptGroup) -> Unit = {},
+    /** What the songs that wait wait for (KeptSongs.waiting), and what can be done about those that could not be kept. */
+    waits: KeptWait? = null, onTryAgain: (String) -> Unit = {}, onTryAll: () -> Unit = {}, onRemove: (String) -> Unit = {},
 ) {
     val look = LocalMusicLook.current
     // The songs that are here, the one kept last first: what a press plays is this list.
@@ -99,10 +140,23 @@ internal fun MusicKeptBody(
             item(key = "head") {
                 Column(modifier = Modifier.padding(start = PhonePad, end = PhonePad, bottom = 20.dp)) {
                     Text("On this phone", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = look.text)
-                    Text(keptSays(now), fontSize = 13.sp, lineHeight = 18.sp, color = look.soft, modifier = Modifier.padding(top = 4.dp).testTag("kept-says"))
+                    Text(keptSays(now, waits), fontSize = 13.sp, lineHeight = 18.sp, color = look.soft, modifier = Modifier.padding(top = 4.dp).testTag("kept-says"))
                 }
             }
             item(key = "play") { PlayButtons(tracks, null) }
+            // What could not be kept, first: each with why, and a way to try again.
+            val failed = now.songs.values.filter { it.state == KeptState.Failed }
+            if (failed.isNotEmpty()) {
+                item(key = "failed-head") {
+                    Row(modifier = Modifier.fillMaxWidth().padding(start = PhonePad, end = 4.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Could not be kept", fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = look.text, modifier = Modifier.weight(1f))
+                        if (failed.size > 1) WordButton("Try all again", "Try all again", "kept-again-all", onTryAll)
+                    }
+                }
+                for (f in failed) item(key = "failed-" + f.track.id) {
+                    NotKeptRow(f, onTryAgain = { onTryAgain(f.track.id) }, onRemove = if (KEPT_ALONE in f.groups) ({ onRemove(f.track.id) }) else null)
+                }
+            }
             keptGroups(groups, now, onOpenGroup, onLetGoGroup)
             if (groups.isNotEmpty() && tracks.isNotEmpty()) item(key = "songs-head") { RowHead("Songs", androidx.compose.material.icons.Icons.Outlined.MusicNote, count = tracks.size) }
             songs(tracks, null, marked)

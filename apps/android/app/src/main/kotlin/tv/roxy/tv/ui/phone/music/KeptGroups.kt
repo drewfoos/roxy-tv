@@ -121,7 +121,8 @@ class KeepHands(val groups: KeptGroups, private val sheet: SheetHost, private va
         val art = ref.art.ifEmpty { tracks.mapNotNull { it.art }.distinct().take(if (groupKind(ref.key) == GROUP_ALBUM) 1 else 4) }
         val go = {
             groups.keep(ref.key, ref.title, art, tracks)
-            toast.show(if (songs == 0) "Kept on the phone" else "Keeping " + batchSays(songs, bytes) + " on the phone")
+            // When they will come, if not now (error audit 2026-12-20, PM-5: "Keeping 6 songs" while they only waited for Wi-Fi).
+            toast.show(if (songs == 0) "Kept on the phone" else keepingWords(batchSays(songs, bytes), groups.songs.waitsNow()))
             after()
         }
         if (!bigBatch(songs, bytes)) return go()
@@ -229,7 +230,7 @@ class KeepHands(val groups: KeptGroups, private val sheet: SheetHost, private va
             val go = {
                 for ((l, t) in got) groups.keep(groupKey(GROUP_PLAYLIST, l.id), l.name, l.art, t)
                 groups.keepEveryPlaylist(true)
-                toast.show("Keeping " + plural(got.size, "playlist") + " on the phone")
+                toast.show(keepingWords(plural(got.size, "playlist"), groups.songs.waitsNow()))
             }
             sheet.show(
                 SheetAsk(

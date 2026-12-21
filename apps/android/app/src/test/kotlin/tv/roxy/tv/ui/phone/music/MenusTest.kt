@@ -22,6 +22,7 @@ import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -130,6 +131,33 @@ class MenusTest {
         assertEquals(listOf("next a") to "Playing next", did.toList() to said())
         menus.song(a).choose("Add to queue")
         assertEquals(listOf("next a", "last a") to "Added to the queue", did.toList() to said())
+    }
+
+    @Test fun aLikeIsSaidAddedOnlyOnceSavedAndNotSavedWhenItWasNot() {
+        // The shell says what the hearts could not save (SaysWhatWasNotSaved): here, the same toast.
+        var saving: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+        var refuse = false
+        val hearts = tv.roxy.tv.music.Hearts(
+            scope,
+            save = { _, _, _ -> saving?.await(); if (refuse) throw IOException("Failed to connect to /10.0.2.2:18240") },
+            notSaved = { kind, on, e -> toast.show(tv.roxy.tv.data.notSavedWords(tv.roxy.tv.music.heartNotSaved(kind, on), e)) },
+        )
+        val liking = MusicMenus(hands, sheet, names, toast, go, server, scope, hearts = hearts)
+        // Saved: said once the server has it, not before (error audit 2026-12-20, PM-1).
+        saving = kotlinx.coroutines.CompletableDeferred()
+        liking.song(a).choose("Like")
+        assertTrue("the heart shows at once", hearts.isOn("track", "a", false))
+        assertNull("nothing said while it is being saved", said())
+        saving!!.complete(Unit)
+        assertEquals("Added to your liked songs", said())
+
+        // Not saved: the heart goes back, and that is what is said: never "Added".
+        saving = null
+        refuse = true
+        liking.song(song("b")).choose("Like")
+        assertFalse(hearts.isOn("track", "b", false))
+        assertEquals("Couldn't add it to your liked songs. Roxy can't be reached right now.", said())
+        assertFalse("no address on screen", said()!!.contains("10.0.2.2"))
     }
 
     @Test fun goToLeadsToTheSongsArtistAndAlbum() {

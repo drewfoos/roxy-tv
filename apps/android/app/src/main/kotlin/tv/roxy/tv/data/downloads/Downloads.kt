@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.os.StatFs
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
@@ -18,6 +17,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.update
@@ -258,6 +258,8 @@ class Downloads(
         writeQueue() // an older install's queue (read from downloads.json) moves to its file
         scope.launch(Dispatchers.IO) { forgetMissingImages() }
         watchNetwork()
+        // "Wi-Fi only" turned off: what waited for Wi-Fi may go now (it waited on until something else was queued: PV-7).
+        scope.launch { prefs.downloadsWifiOnly.drop(1).collect { only -> if (!only) kick() } }
         if (_index.value.entries.values.any { it.state == DownloadState.Queued }) kick()
     }
 
@@ -915,19 +917,25 @@ class Downloads(
     }
 
     /**
-     * Resume waiting downloads when a usable network appears (Wi-Fi after cellular, or any
-     * network after none): on those changes only ([NetworkTurns]). Every capabilities change
-     * of an unmetered network used to kick, and a network that comes brings several (it is
-     * validated, its signal moves): two Wi-Fi off/on cycles started the service 9 times over
-     * (six-area audit L7).
+     * Resume waiting downloads when the phone's traffic can go over a usable network (Wi-Fi
+     * after mobile data, or any network after none): on those changes only ([NetworkTurns]).
+     * Every capabilities change of an unmetered network used to kick, and a network that
+     * comes brings several (it is validated, its signal moves): two Wi-Fi off/on cycles
+     * started the service 9 times over (six-area audit L7).
+     *
+     * It follows the DEFAULT network, the one the queue asks about ([isUnmetered]: the active
+     * network) and the one the bytes would come over. A Wi-Fi that comes is reported first,
+     * while the phone still goes over mobile data until the Wi-Fi is found to work: kicked
+     * then (by every network's callback, after L7), the service found mobile data, put the
+     * download back to waiting, and the Wi-Fi taking over a moment later woke nothing; it
+     * waited until something else was queued (error audit 2026-12-20, PV-7).
      */
     private fun watchNetwork() {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val req = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
         val turns = NetworkTurns<Network>()
         runCatching {
-            cm.registerNetworkCallback(req, object : ConnectivityManager.NetworkCallback() {
-                // Each network's capabilities follow its onAvailable at once (API 26+): it is counted there.
+            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                // The default network's capabilities follow its onAvailable at once (API 26+): it is counted there.
                 override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                     if (turns.seen(network, unmetered = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))) kick()
                 }
@@ -938,24 +946,67 @@ class Downloads(
 }
 
 /**
- * Which changes of the device's networks are worth waking the downloads for: a network
- * after none, and a network that is not metered after only metered ones (for "Wi-Fi only").
- * Anything else (a second network, a network's signal or validation changing, one of two
- * going) changes nothing the queue waits for. Callbacks come one at a time on the system's
- * thread; [N] names a network (tests use strings).
+ * Which changes of the device's default network (the one its traffic goes over) are worth
+ * waking the downloads for: a network after none, and one that is not metered after a
+ * metered one (for "Wi-Fi only"). Anything else (its signal or validation changing, another
+ * network of the same kind taking over, Wi-Fi giving way to mobile data) changes nothing the
+ * queue waits for. Callbacks come one at a time on the system's thread; [N] names a network
+ * (tests use strings).
  */
 internal class NetworkTurns<N : Any> {
-    private val networks = HashMap<N, Boolean>() // network -> not metered
+    private var current: N? = null
+    private var free = false
 
-    /** [network] is up, metered or not. True when this is a turn for the better. */
+    /** [network] is the default network now, metered or not. True when this is a turn for the better. */
     @Synchronized fun seen(network: N, unmetered: Boolean): Boolean {
-        val anyBefore = networks.isNotEmpty()
-        val freeBefore = networks.values.any { it }
-        networks[network] = unmetered
-        return !anyBefore || (unmetered && !freeBefore)
+        val turn = current == null || (unmetered && !free)
+        current = network
+        free = unmetered
+        return turn
     }
 
-    @Synchronized fun lost(network: N) { networks.remove(network) }
+    /** [network] went: if it was the default, there is none until the next is [seen]. */
+    @Synchronized fun lost(network: N) {
+        if (network != current) return
+        current = null
+        free = false
+    }
+}
+
+/**
+ * Downloads under way, as a summary says them: how many come in now ([coming]), and how
+ * many only wait, and for what: the Wi-Fi ([wifi]), Roxy to answer ([roxy]). One that only
+ * waits never reads "downloading" (error audit 2026-12-20, PV-9: a season waiting for Wi-Fi
+ * said "Downloading Season 1 · 1 of 3 · 33%", and Account "1 downloading", while the
+ * episode's own menu said "Waiting for Wi-Fi").
+ */
+data class UnderWay(val coming: Int = 0, val wifi: Int = 0, val roxy: Int = 0) {
+    val any: Boolean get() = coming + wifi + roxy > 0
+
+    /** In a summary's line: "2 downloading  ·  1 waiting for Wi-Fi" (empty when there is none). */
+    fun words(): String = listOfNotNull(
+        coming.takeIf { it > 0 }?.let { "$it downloading" },
+        wifi.takeIf { it > 0 }?.let { "$it waiting for Wi-Fi" },
+        roxy.takeIf { it > 0 }?.let { "$it waiting for Roxy" },
+    ).joinToString("  ·  ")
+
+    /** In a word or three, as a season's own state: what comes in, else what it waits for. */
+    val short: String get() = when {
+        coming > 0 -> "Downloading"
+        wifi > 0 -> "Waiting for Wi-Fi"
+        roxy > 0 -> "Waiting for Roxy"
+        else -> ""
+    }
+}
+
+fun underWay(entries: Collection<DownloadEntry>): UnderWay {
+    var coming = 0; var wifi = 0; var roxy = 0
+    for (e in entries) when {
+        e.state == DownloadState.WaitingForWifi -> wifi++
+        e.state == DownloadState.Queued && e.error == DownloadService.WAITING_FOR_SERVER -> roxy++
+        e.state == DownloadState.Queued || e.state == DownloadState.Downloading -> coming++
+    }
+    return UnderWay(coming, wifi, roxy)
 }
 
 /** "1.2 GB", "340 MB", "12 KB". */

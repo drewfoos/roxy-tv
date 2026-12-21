@@ -504,7 +504,7 @@ internal fun GetRow(get: DiscoverGet, modifier: Modifier = Modifier, nowMs: Long
 
 /** A word to press at a row's end. */
 @Composable
-private fun WordButton(word: String, says: String, tag: String, onClick: () -> Unit) {
+internal fun WordButton(word: String, says: String, tag: String, onClick: () -> Unit) {
     Text(
         word, fontSize = MusicType.small, fontWeight = FontWeight.SemiBold, color = LocalMusicLook.current.accent, maxLines = 1,
         modifier = Modifier.clip(MusicShape.button).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = says }.padding(horizontal = 10.dp, vertical = 14.dp).testTag(tag),

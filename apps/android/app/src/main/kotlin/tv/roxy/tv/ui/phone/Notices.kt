@@ -113,7 +113,7 @@ fun OfflineMark(modifier: Modifier = Modifier) {
 
 /**
  * What the shell says in passing about the server and the app's updates ([toast] is the
- * one the music's side says its words with): the server gone ("No network connection",
+ * one the music's side says its words with): a save the server did not take; the server gone ("No network connection",
  * "Can't reach your Roxy server") and back ("Back online"); an update offered, once a build,
  * with "Update" to press; an update under way, for as long as it is ([updateWork]); an update
  * that failed, with "Retry".
@@ -122,6 +122,7 @@ fun OfflineMark(modifier: Modifier = Modifier) {
 fun ShellNotices(toast: ToastHost) {
     val app = RoxyApp.get(LocalContext.current)
     val scope = rememberCoroutineScope()
+    SaysWhatWasNotSaved(toast)
     // The state when the shell opens is not news: the head's cloud says it. A change after that is.
     // The words are read as the change comes (the network and the server are often lost together).
     LaunchedEffect(Unit) {
@@ -143,6 +144,20 @@ fun ShellNotices(toast: ToastHost) {
     LaunchedEffect(work) { if (work != null) toast.hold(work) else toast.letGo() }
     LaunchedEffect(update is UpdateState.Failed) {
         if (update is UpdateState.Failed) toast.show("The update failed", ToastAction("Retry") { app.updates.install() })
+    }
+}
+
+/**
+ * A save the server did not take (a heart, the Watchlist, a watched mark, Continue Watching):
+ * it went back, and [toast] says so with why (SaveFailures). The phone's shell and the TV's
+ * both say them this way, over whatever page is there: the menu that asked has closed.
+ */
+@Composable
+fun SaysWhatWasNotSaved(toast: ToastHost) {
+    val app = RoxyApp.get(LocalContext.current)
+    androidx.compose.runtime.DisposableEffect(app.saveFailures, toast) {
+        val hearing = app.saveFailures.hear { said -> toast.show(said.words, said.tryAgain?.let { again -> ToastAction("Try again", again) }) }
+        onDispose { hearing.close() }
     }
 }
 

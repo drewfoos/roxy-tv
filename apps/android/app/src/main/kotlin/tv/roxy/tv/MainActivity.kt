@@ -601,6 +601,9 @@ private fun TvRoot(onUnauthorized: () -> Unit) {
         app.discover.says { said -> musicToast.show(said.text) }
         onDispose { app.discover.says(null) }
     }
+    // A save the server did not take (a heart, the Watchlist, a watched mark, Continue Watching): it went back, and it is
+    // said at the foot of the screen, over whatever page is there (SaveFailures; the menus that asked have closed).
+    tv.roxy.tv.ui.phone.SaysWhatWasNotSaved(musicToast)
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_START) { app.discover.gets.looking(true) }
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { app.discover.gets.looking(false) }
     val musicHands = remember(music, nav, session.musicDiscover) {

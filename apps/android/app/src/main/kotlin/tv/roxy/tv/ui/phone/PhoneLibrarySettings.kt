@@ -84,6 +84,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import tv.roxy.tv.RoxyApp
+import tv.roxy.tv.data.friendlyError
+import androidx.compose.ui.platform.testTag
 import tv.roxy.tv.api.LibraryManage
 import tv.roxy.tv.api.LibraryTitle
 import tv.roxy.tv.api.MatchCandidate
@@ -546,12 +548,20 @@ private fun CandidateRow(c: MatchCandidate, onClick: () -> Unit) {
 /**
  * Edit details: type a title's name, year, synopsis, genres, studio and premiere date.
  * "Keep my edits" locks them so metadata refreshes leave them alone (custom shows).
+ *
+ * The form is drawn only from the title as the server has it. When it cannot be read, the
+ * page says so with a Retry (and reads it again by itself when the server is back), and
+ * there is nothing to save: a form drawn anyway was empty but for the title, and Save wrote
+ * those empty fields over the real ones and locked them (error audit 2026-12-20, PV-1).
  */
 @Composable
 fun PhoneEditMetadata(itemId: String, fallbackTitle: String, onBack: () -> Unit) {
     val app = RoxyApp.get(LocalContext.current)
     val scope = rememberCoroutineScope()
     var loaded by remember { mutableStateOf(false) }
+    /** Why the title could not be read (null: it was, or it is being read). */
+    var failed by remember { mutableStateOf<Throwable?>(null) }
+    var attempt by remember { mutableStateOf(0) }
     var title by remember { mutableStateOf(fallbackTitle) }
     var year by remember { mutableStateOf("") }
     var overview by remember { mutableStateOf("") }
@@ -561,19 +571,26 @@ fun PhoneEditMetadata(itemId: String, fallbackTitle: String, onBack: () -> Unit)
     var lock by remember { mutableStateOf(true) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(itemId) {
+    LaunchedEffect(itemId, attempt) {
         runCatching { app.api.item(itemId) }
             .onSuccess { it ->
                 title = it.title; year = it.year?.toString().orEmpty(); overview = it.overview.orEmpty()
                 genres = it.genres.joinToString(", "); studio = it.studio.orEmpty(); premiered = it.premiered.orEmpty()
+                failed = null
                 loaded = true
             }
-            .onFailure { t -> error = t.message; loaded = true }
+            .onFailure { t -> if (t is kotlinx.coroutines.CancellationException) throw t else failed = t }
     }
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             BackCircle(onBack)
             Text("Edit details", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.padding(start = 12.dp))
+        }
+        failed?.takeIf { !loaded }?.let { t ->
+            Box(Modifier.fillMaxSize().navigationBarsPadding().testTag("edit-details-failed")) {
+                tv.roxy.tv.ui.components.LoadError(friendlyError(t, "this title's details"), onRetry = { failed = null; attempt++ })
+            }
+            return@Column
         }
         Column(
             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = PhonePad).navigationBarsPadding(),
@@ -600,7 +617,8 @@ fun PhoneEditMetadata(itemId: String, fallbackTitle: String, onBack: () -> Unit)
                 if (saving) "Saving…" else "Save", icon = Icons.Filled.Check, pill = true,
                 container = RoxyColors.accent, content = OnBrand, modifier = Modifier.fillMaxWidth(),
                 onClick = {
-                    if (saving) return@PlayButton
+                    // Only what was read can be saved (the form is not drawn before, this is the guard behind it).
+                    if (saving || !loaded) return@PlayButton
                     if (title.isBlank()) { error = "A title is required."; return@PlayButton }
                     saving = true; error = null
                     val edit = MetadataEdit(

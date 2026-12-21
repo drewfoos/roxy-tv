@@ -48,7 +48,9 @@ class NotificationHeartTest {
         val at = service.indexOf("override fun onCustomCommand(")
         val body = service.substring(at, service.indexOf("override fun onDisconnected(", at))
         assertTrue(body, "HEART_COMMAND -> {" in body && "else -> return super.onCustomCommand(session, controller, customCommand, args)" in body)
-        assertTrue(body, "app.hearts.toggle(\"track\", track.id, track.favorite)" in body)
+        assertTrue(body, "app.hearts.toggle(\"track\", track.id, track.favorite, failed = { e ->" in body)
+        // Not saved, what pressed it (a car, the lock screen) is told, besides the app's pages (error audit 2026-12-20, PM-1).
+        assertTrue(body, "sendError(SessionError(SessionError.ERROR_IO, tv.roxy.tv.data.notSavedWords(heartNotSaved(\"track\", want), e)))" in body)
         assertTrue("let in with the heart's command", ".setAvailableSessionCommands(withHeart(MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS))" in service)
     }
 

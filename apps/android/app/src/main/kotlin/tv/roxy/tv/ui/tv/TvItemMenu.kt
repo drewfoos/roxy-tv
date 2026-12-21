@@ -148,9 +148,9 @@ fun TvTitleMenu(item: Item, onDismiss: () -> Unit, onOpen: () -> Unit) {
                         onClick = {
                             then {
                                 app.scope.launch {
+                                    // Not saved: said at the foot of the screen with why, as every save that did not take (SaveFailures).
                                     app.setWatchlist(item.id, !saved)
                                         .onSuccess { toast(if (saved) "Removed $name from your Watchlist" else "Added $name to your Watchlist") }
-                                        .onFailure { toast("Couldn't update your Watchlist") }
                                 }
                             }
                         },
