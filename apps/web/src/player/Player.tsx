@@ -5,11 +5,12 @@ import { ageLabel, pickAudio, pickForcedSubtitle, pickSignsSubtitle, pickSubtitl
 import { lang3, prefs } from '../api/prefs'
 import { pictureShape } from './shape'
 import { SUBTITLES_OFF, type Item, type MediaSegment, type MediaStream, type TrickplayManifest } from '../api/types'
-import { IconFullscreen, IconPause, IconPlay, IconSettings, IconSkipNext, IconSubtitles, IconVolume, IconVolumeOff, IconForward10, IconReplay10 } from '../components/Icons'
+import { IconChevronRight, IconFullscreen, IconPause, IconPlay, IconSettings, IconSkipNext, IconSubtitles, IconVolume, IconVolumeOff, IconForward10, IconReplay10 } from '../components/Icons'
 import { fmt } from './format'
 import { chooseStream, classHeight, decodeErrorIsCut, isMatroska, MAX_REOPENS, MOVED_SEC, offeredQualities, opensAsIs, playedQuality, prefersMp4, QUALITY_KBPS, ReopenBudget, resumeFrom, startQuality, StreamClock, streamEnded, type Mode } from './stream'
 import { canPlayVideo } from './canPlay'
-import { SettingsPanel, SpeedPanel, TracksPanel, type Quality } from './PlayerPanels'
+import { chapterAt, chaptersOf, chapterStep, type ChapterMark } from './chapters'
+import { ChaptersPanel, SettingsPanel, SpeedPanel, TracksPanel, type Quality } from './PlayerPanels'
 import { SeekBar } from './SeekBar'
 import { createSubtitleRenderer, type SubtitleRenderer } from './subtitles'
 import { clampDelay, delayLabel, savedSubDelay, saveSubDelay, SUB_DELAY_STEP } from './subOffset'
@@ -269,7 +270,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
   const [muted, setMuted] = useState(false)
   const [rate, setRate] = useState(1)
   const [visible, setVisible] = useState(true)
-  const [menu, setMenu] = useState<'none' | 'tracks' | 'quality' | 'speed'>('none')
+  const [menu, setMenu] = useState<'none' | 'chapters' | 'tracks' | 'quality' | 'speed'>('none')
   // Account > Preferences sets the defaults; the gear menu overrides them. The saved
   // quality is weighed against each file (startQuality; again in the start effect, since
   // the next episode may be another size); one picked in the menu is kept as picked.
@@ -1137,6 +1138,14 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     else void box.requestFullscreen().catch(() => undefined)
   }, [])
 
+  // ---- chapters ----
+  const chapters = useMemo(() => chaptersOf(source, duration), [source, duration])
+  const chapter = chapterAt(chapters, current)
+  const goToChapter = (c: ChapterMark) => {
+    setMenu('none')
+    seekTo(c.start)
+  }
+
   // ---- keyboard ----
   usePlayerKeys({
     togglePlay,
@@ -1150,6 +1159,12 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     },
     subDelayBy: (sec) => moveSubDelay(sec, true),
     next: next && onNext ? onNext : null,
+    chapter: chapters.length
+      ? (by) => {
+          const to = chapterStep(chapters, absTime(), by)
+          if (to) goToChapter(to)
+        }
+      : null,
     closeMenu: () => setMenu('none'),
     poke,
   })
@@ -1241,7 +1256,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       )}
 
       <div className="player__controls" onClick={(e) => e.stopPropagation()}>
-        <SeekBar sourceId={source.id} duration={duration} current={current} buffered={buffered} segments={source.segments ?? []} trick={trick} onSeek={seekTo} />
+        <SeekBar sourceId={source.id} duration={duration} current={current} buffered={buffered} segments={source.segments ?? []} chapters={chapters} trick={trick} onSeek={seekTo} />
         <div className="controls">
           <button className="controls__btn" onClick={() => seekTo(absTime() - 10)} aria-label="Back 10 seconds">
             <IconReplay10 size={26} />
@@ -1261,7 +1276,17 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
           <div className="controls__time">
             {fmt(current)} / {fmt(duration)}
           </div>
-          <div className="controls__spacer" />
+          {chapters.length > 0 ? (
+            <div className="controls__chapters">
+              <button className={'controls__chapter' + (menu === 'chapters' ? ' controls__chapter--open' : '')} onClick={() => setMenu((m) => (m === 'chapters' ? 'none' : 'chapters'))} aria-label={chapter >= 0 ? `Chapters: ${chapters[chapter].name}` : 'Chapters'} aria-expanded={menu === 'chapters'}>
+                <span>{chapter >= 0 ? chapters[chapter].name : 'Chapters'}</span>
+                <IconChevronRight size={18} />
+              </button>
+              {menu === 'chapters' && <ChaptersPanel chapters={chapters} current={chapter} onChapter={goToChapter} />}
+            </div>
+          ) : (
+            <div className="controls__spacer" />
+          )}
           {next && (
             <button className="controls__btn" onClick={onNext} aria-label="Next episode" title={next.title}>
               <IconSkipNext size={28} />

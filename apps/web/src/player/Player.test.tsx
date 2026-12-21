@@ -1692,4 +1692,76 @@ describe('Player', () => {
       expect(shown()).toBe(4)
     })
   })
+
+  describe('chapters', () => {
+    const withChapters = (id: string, chapters: { startMs: number; title: string }[] = [
+      { startMs: 0, title: 'Prologue' },
+      { startMs: 90_000, title: '' },
+      { startMs: 300_000, title: '<b>Part A</b>' },
+      { startMs: 700_000, title: 'Part B' },
+    ]) => {
+      const it = item(id, 'aac')
+      it.mediaSources![0].chapters = chapters
+      return it
+    }
+    const click = (el: Element | null) => act(() => { el!.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const button = () => host.querySelector('.controls__chapter')
+    const rows = () => [...host.querySelectorAll('.panel--chapters .panel__row')]
+    const key = (k: string, init: KeyboardEventInit = {}) => act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, ...init })) })
+
+    it('names the chapter that plays, and lists them all with their times', async () => {
+      await mount(withChapters('a'))
+      expect(button()!.textContent).toBe('Prologue')
+      st(video()).t = 310
+      fire('timeupdate')
+      expect(button()!.getAttribute('aria-label')).toBe('Chapters: <b>Part A</b>')
+      click(button())
+      expect(rows().map((r) => [...r.children].map((c) => c.textContent))).toEqual([['Prologue', '0:00'], ['Chapter 2', '1:30'], ['<b>Part A</b>', '5:00'], ['Part B', '11:40']])
+      // A title is the file's text: shown, never made into markup.
+      expect(host.querySelector('.panel--chapters b, .controls__chapter b')).toBeNull()
+      expect(rows().map((r) => r.getAttribute('aria-current'))).toEqual([null, null, 'true', null])
+    })
+
+    it('goes to the chapter pressed and closes the list', async () => {
+      await mount(withChapters('a'))
+      click(button())
+      click(rows()[3])
+      expect(st(video()).t).toBe(700)
+      expect(rows()).toHaveLength(0)
+      expect(button()!.textContent).toBe('Part B')
+    })
+
+    it('Shift+N and Shift+P go to the next chapter and back', async () => {
+      await mount(withChapters('a'))
+      key('N', { shiftKey: true })
+      expect(st(video()).t).toBe(90)
+      key('N', { shiftKey: true })
+      expect(st(video()).t).toBe(300)
+      key('P', { shiftKey: true }) // at its very start: the one before
+      expect(st(video()).t).toBe(90)
+      st(video()).t = 120
+      key('P', { shiftKey: true }) // well into it: back to its start
+      expect(st(video()).t).toBe(90)
+    })
+
+    it('marks where each begins on the bar, but not at the bar\'s own beginning', async () => {
+      await mount(withChapters('a'))
+      expect([...host.querySelectorAll<HTMLElement>('.seek__chapter')].map((e) => Math.round(parseFloat(e.style.left) * 10) / 10)).toEqual([6.4, 21.4, 50])
+      expect(host.querySelector('.seek')!.getAttribute('aria-valuetext')).toBe('0:00 of 23:20, Prologue')
+    })
+
+    it('offers nothing for a file without chapters, and the next episode gets its own', async () => {
+      await mount(withChapters('a'))
+      act(() => setShown(item('b', 'aac')))
+      await flush()
+      expect(button()).toBeNull()
+      expect(host.querySelectorAll('.seek__chapter')).toHaveLength(0)
+      const was = st(video()).t
+      key('N', { shiftKey: true })
+      expect(st(video()).t).toBe(was)
+      act(() => setShown(withChapters('c', [{ startMs: 0, title: 'One' }, { startMs: 60_000, title: 'Two' }])))
+      await flush()
+      expect(button()!.textContent).toBe('One')
+    })
+  })
 })

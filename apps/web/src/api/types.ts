@@ -126,6 +126,11 @@ export interface MediaSource {
   streams?: MediaStream[]
   attachments?: Attachment[]
   segments?: MediaSegment[]
+  /**
+   * The file's own chapters, in order: two or more, or none. Sent with one item or one
+   * source only, never in a list. A title is the file's text ('' when it gives none).
+   */
+  chapters?: { startMs: number; title: string }[]
 }
 
 export type ItemType = 'series' | 'season' | 'episode' | 'movie'

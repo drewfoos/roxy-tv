@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { api } from '../api/client'
 import type { MediaSegment, TrickplayManifest } from '../api/types'
+import { chapterAt, type ChapterMark } from './chapters'
 import { fmt } from './format'
 
 export interface SeekBarProps {
@@ -9,15 +10,20 @@ export interface SeekBarProps {
   current: number
   buffered: number
   segments: MediaSegment[]
+  /** The file's chapters: a gap in the bar where each begins, its name over the time on hover. */
+  chapters?: ChapterMark[]
   trick: TrickplayManifest | null
   onSeek: (t: number) => void
 }
 
+const NO_CHAPTERS: ChapterMark[] = []
+
 /**
  * The bar across the top of the controls: buffered and played, a round thumb, the intro /
- * outro segments, and on hover the time with a trickplay still from the sprite sheets.
+ * outro segments, a gap where each chapter begins, and on hover the time (and the
+ * chapter's name) with a trickplay still from the sprite sheets.
  */
-export function SeekBar({ sourceId, duration, current, buffered, segments, trick, onSeek }: SeekBarProps) {
+export function SeekBar({ sourceId, duration, current, buffered, segments, chapters = NO_CHAPTERS, trick, onSeek }: SeekBarProps) {
   const ref = useRef<HTMLDivElement>(null)
   const [hover, setHover] = useState<{ x: number; t: number } | null>(null)
   const barTime = (e: ReactMouseEvent) => {
@@ -50,6 +56,8 @@ export function SeekBar({ sourceId, duration, current, buffered, segments, trick
   }
   const played = duration ? Math.min(1, current / duration) : 0
   const buff = duration ? Math.min(1, buffered / duration) : 0
+  const here = chapters[chapterAt(chapters, current)]?.name
+  const under = hover ? chapters[chapterAt(chapters, hover.t)]?.name : undefined
   return (
     <div
       ref={ref}
@@ -60,7 +68,7 @@ export function SeekBar({ sourceId, duration, current, buffered, segments, trick
       aria-valuemin={0}
       aria-valuemax={Math.round(duration)}
       aria-valuenow={Math.round(Math.min(current, duration || current))}
-      aria-valuetext={`${fmt(current)} of ${fmt(duration)}`}
+      aria-valuetext={`${fmt(current)} of ${fmt(duration)}${here ? `, ${here}` : ''}`}
       onKeyDown={onKey}
       onMouseMove={(e) => setHover(barTime(e))}
       onMouseLeave={() => setHover(null)}
@@ -72,6 +80,8 @@ export function SeekBar({ sourceId, duration, current, buffered, segments, trick
       <div className="seek__track">
         <div className="seek__buffered" style={{ width: `${buff * 100}%` }} />
         <div className="seek__played" style={{ width: `${played * 100}%` }} />
+        {/* The first one, at 0, is the bar's own beginning. */}
+        {chapters.map((c, i) => (duration && c.start > 0 ? <div key={i} className="seek__chapter" style={{ left: `${(c.start / duration) * 100}%` }} /> : null))}
       </div>
       <div className="seek__thumb" style={{ left: `${played * 100}%` }} />
       {segments.map((s, i) =>
@@ -82,6 +92,7 @@ export function SeekBar({ sourceId, duration, current, buffered, segments, trick
           {preview && trick && (
             <div className="seek__thumbnail" style={{ width: trick.width, height: trick.height, backgroundImage: `url(${api.trickplaySheetUrl(sourceId, preview.sheet)})`, backgroundPosition: `-${preview.x}px -${preview.y}px` }} />
           )}
+          {under && <div className="seek__chapter-name">{under}</div>}
           <div className="seek__time">{fmt(hover.t)}</div>
         </div>
       )}

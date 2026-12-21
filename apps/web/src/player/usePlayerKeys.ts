@@ -10,6 +10,8 @@ export interface PlayerKeyActions {
   /** Moves the subtitles' timing by this many seconds (later when above 0). */
   subDelayBy: (seconds: number) => void
   next: (() => void) | null
+  /** To the next chapter (1) or back a chapter (-1); null when the file has none. */
+  chapter: ((by: 1 | -1) => void) | null
   closeMenu: () => void
   /** Any handled key: show the controls again. */
   poke: () => void
@@ -32,7 +34,8 @@ function typesInto(target: HTMLElement | null): boolean {
 /**
  * The player's keyboard: space / K play-pause, ← / J and → / L 10 s, ↑ ↓ volume, F
  * fullscreen, M mute, C subtitles, Z / X subtitles a tenth of a second earlier / later,
- * N next episode, Esc closes a menu. Ignored while typing in a field.
+ * N next episode, Shift+N / Shift+P next / previous chapter (VLC's), Esc closes a menu.
+ * Ignored while typing in a field.
  */
 export function usePlayerKeys(actions: PlayerKeyActions) {
   // Read through a ref, so the listener is added once and always calls the latest actions.
@@ -86,8 +89,17 @@ export function usePlayerKeys(actions: PlayerKeyActions) {
         case 'Z':
           a.subDelayBy(0.1)
           break
+        // By Shift, not by the letter's case alone: with Caps Lock on, a plain N comes in as
+        // 'N' and Shift+N as 'n', and the second left the episode for the next one.
         case 'n':
-          a.next?.()
+        case 'N':
+          if (e.shiftKey) a.chapter?.(1)
+          else a.next?.()
+          break
+        case 'p':
+        case 'P':
+          if (!e.shiftKey) return
+          a.chapter?.(-1)
           break
         case 'Escape':
           a.closeMenu()

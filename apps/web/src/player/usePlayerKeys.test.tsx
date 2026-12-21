@@ -24,7 +24,7 @@ function Harness({ a }: { a: PlayerKeyActions }) {
 }
 
 beforeEach(() => {
-  actions = { togglePlay: vi.fn(), seekBy: vi.fn(), volumeBy: vi.fn(), toggleFullscreen: vi.fn(), toggleMute: vi.fn(), toggleSubs: vi.fn(), subDelayBy: vi.fn(), next: vi.fn(), closeMenu: vi.fn(), poke: vi.fn() }
+  actions = { togglePlay: vi.fn(), seekBy: vi.fn(), volumeBy: vi.fn(), toggleFullscreen: vi.fn(), toggleMute: vi.fn(), toggleSubs: vi.fn(), subDelayBy: vi.fn(), next: vi.fn(), chapter: vi.fn(), closeMenu: vi.fn(), poke: vi.fn() }
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
@@ -116,5 +116,27 @@ describe('usePlayerKeys', () => {
     press('k', {}, search)
     search.remove()
     expect(actions.togglePlay).not.toHaveBeenCalled()
+  })
+})
+
+describe('the chapter keys', () => {
+  it('Shift+N and Shift+P step through the chapters, and N alone is still the next episode', () => {
+    press('N', { shiftKey: true })
+    press('P', { shiftKey: true })
+    expect(actions.chapter.mock.calls).toEqual([[1], [-1]])
+    expect(actions.next).not.toHaveBeenCalled()
+    press('n')
+    expect(actions.next).toHaveBeenCalledTimes(1)
+    press('p')
+    expect(actions.chapter).toHaveBeenCalledTimes(2)
+  })
+
+  it('goes by Shift, not by the letter: Caps Lock turns the two around', () => {
+    press('n', { shiftKey: true }) // Shift+N with Caps Lock on
+    press('p', { shiftKey: true })
+    expect(actions.chapter.mock.calls).toEqual([[1], [-1]])
+    expect(actions.next).not.toHaveBeenCalled()
+    press('N') // N with Caps Lock on
+    expect(actions.next).toHaveBeenCalledTimes(1)
   })
 })

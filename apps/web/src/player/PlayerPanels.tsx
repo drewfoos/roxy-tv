@@ -1,6 +1,8 @@
+import { useLayoutEffect, useRef } from 'react'
 import type { MediaStream } from '../api/types'
 import { IconCheckCircle } from '../components/Icons'
-import { trackLabel } from './format'
+import type { ChapterMark } from './chapters'
+import { fmt, trackLabel } from './format'
 import { delayLabel } from './subOffset'
 import { resolutionLabel, type QualityStep } from './stream'
 
@@ -64,6 +66,34 @@ export function TracksPanel({ audioTracks, audioIndex, onAudio, subTracks, subIn
             </button>
           </div>
         )}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * The file's chapters, each with where it starts; the one that plays ([current], -1 for none
+ * yet) is marked, and in view when the list opens.
+ */
+export function ChaptersPanel({ chapters, current, onChapter }: { chapters: ChapterMark[]; current: number; onChapter: (chapter: ChapterMark) => void }) {
+  const list = useRef<HTMLDivElement>(null)
+  // Once, as it opens: the list's own scrolling (scrollIntoView moves the page with it).
+  const opensAt = useRef(current)
+  useLayoutEffect(() => {
+    const box = list.current
+    const row = box?.children[opensAt.current] as HTMLElement | undefined
+    if (box && row) box.scrollTop = row.offsetTop - box.offsetTop - (box.clientHeight - row.offsetHeight) / 2
+  }, [])
+  return (
+    <div className="panel panel--chapters">
+      <div className="panel__head">Chapters</div>
+      <div className="panel__list" ref={list}>
+        {chapters.map((c, i) => (
+          <button key={i} className={'panel__row' + (i === current ? ' panel__row--on' : '')} aria-current={i === current ? 'true' : undefined} onClick={() => onChapter(c)}>
+            <span className="panel__chapter">{c.name}</span>
+            <span className="panel__at">{fmt(c.start)}</span>
+          </button>
+        ))}
       </div>
     </div>
   )
