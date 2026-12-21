@@ -19,7 +19,7 @@ export type StreamLook =
   | { kind: 'refused'; words: string; final: boolean; code: string }
 
 /** Refusals that pass: asked again after their wait (docs/api/errors.md, "Quietly"). */
-export const BUSY_CODES = new Set(['conversions_full', 'too_many_conversions', 'rate_limited', 'too_many_at_once', 'busy'])
+export const BUSY_CODES = new Set(['conversions_full', 'too_many_conversions', 'conversions_busy', 'rate_limited', 'too_many_at_once', 'busy'])
 /** The wait for a busy refusal that named none. */
 export const BUSY_WAIT_SEC = 5
 /** How long a look may take before it counts as no answer. */

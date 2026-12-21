@@ -11,6 +11,7 @@ import { IconClose, IconDrag, IconExpand, IconLyrics, IconPause, IconPlay, IconP
 import { FloatingMenu, MoreButton, NameDialog, SongsMenu, useKeyboardInside, type MenuAt } from './Menus'
 import { ArtistLinks, Cover, Empty, Equalizer, HeartButton } from './Parts'
 import { playlistsChanged } from './changes'
+import { Said } from '../components/Connection'
 import { claimMediaKeys, currentTrack, player, type PlayerState } from './player'
 import { musicPrefs, QUALITIES, type Levelling } from './prefs'
 import { entryKey, lyricIndexAt } from './queue'
@@ -907,7 +908,20 @@ function LyricsView({ track }: { track: MusicTrack }) {
       </div>
     )
   if (lyrics.loading && !lyrics.data) return <div className="mlyrics mlyrics--none" aria-busy="true" />
-  if (!lines.length) return <div className="mlyrics mlyrics--none">{lyrics.error ? 'The lyrics could not be read.' : 'No lyrics for this song.'}</div>
+  // Not read: why (the server's words and reference), and a way to ask again; it said only
+  // "could not be read" until the song changed (audit 2026-12-20 WP-18).
+  if (!lines.length && lyrics.error)
+    return (
+      <div className="mlyrics mlyrics--none" role="alert">
+        <p>
+          The lyrics could not be read. <Said text={lyrics.error} />
+        </p>
+        <button type="button" className="btn btn--ghost" onClick={() => void lyrics.reload()}>
+          Try again
+        </button>
+      </div>
+    )
+  if (!lines.length) return <div className="mlyrics mlyrics--none">No lyrics for this song.</div>
   return (
     <div className={'mlyrics' + (synced ? ' mlyrics--synced' : '')} ref={box} onWheel={touched} onTouchMove={touched}>
       {lines.map((l, i) => (

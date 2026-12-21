@@ -88,6 +88,7 @@ beforeEach(() => {
         return Promise.resolve({ ok: true, status: 201, headers: { get: () => 'application/json' }, json: async () => made, text: async () => JSON.stringify(made) })
       }
       if (url.includes('/favorites/') && failFavorite) return Promise.resolve({ ok: false, status: 500, headers: { get: () => 'application/json' }, json: async () => ({ error: 'no' }), text: async () => '{"error":"no"}' })
+      if (url.endsWith('/lyrics') && failLyrics) return Promise.resolve({ ok: false, status: 500, headers: { get: () => 'application/json' }, json: async () => ({ error: 'x', code: 'server_error', ref: 'ly000500' }), text: async () => '{}' })
       if (url.endsWith('/waveform') && waveLevels == null) return Promise.resolve({ ok: false, status: 404, headers: { get: () => 'application/json' }, json: async () => ({ error: 'no shape for this song' }), text: async () => '{"error":"no shape for this song"}' })
       if (url.endsWith('/waveform')) return Promise.resolve({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({ levels: waveLevels }), text: async () => JSON.stringify({ levels: waveLevels }) })
       const body = url.endsWith('/lyrics')
@@ -124,6 +125,8 @@ afterEach(async () => {
 
 /** Where the stand-in server says a song's lyrics are from. */
 let lyricsFrom = 'lrc'
+/** The stand-in server fails to read a song's lyrics. */
+let failLyrics = false
 /** The lines the stand-in server sends for a song's lyrics (null: three of them). */
 let lyricLines: { ms: number; text: string }[] | null = null
 /** A song's shape as the stand-in server gives it (null: it has none for the file). */
@@ -526,6 +529,26 @@ describe('the player bar', () => {
     expect(switches.map((i) => i.checked)).toEqual([true, true]) // gapless, the waveform
     await click(switches[0])
     expect(musicPrefs.get().gapless).toBe(false)
+  })
+
+  // Lyrics the server failed to read said "could not be read", with no reference and no
+  // way to ask again until the song changed (audit 2026-12-20 WP-18).
+  it('says why lyrics could not be read, with the reference, and asks again on Try again', async () => {
+    failLyrics = true
+    try {
+      await act(async () => player.playTracks(list, 2, { shuffle: false }))
+      await renderBar()
+      await click(button('Lyrics'))
+      await settle()
+      expect($('.mlyrics--none')!.textContent).toContain('The lyrics could not be read.')
+      expect($('.mlyrics--none .said__ref')!.textContent).toBe('Reference ly000500')
+      failLyrics = false
+      await click($('.mlyrics--none button'))
+      await settle()
+      expect($$('.mlyrics__line').map((l) => l.textContent)).toEqual(['First line', 'Second line', 'Third line'])
+    } finally {
+      failLyrics = false
+    }
   })
 
   it('opens "now playing" with the lyrics, the line being sung lit, and a press on a line goes there', async () => {

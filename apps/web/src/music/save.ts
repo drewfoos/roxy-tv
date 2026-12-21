@@ -1,7 +1,8 @@
 // Saving music as files ("Download" in a menu). The browser saves what an address sends
 // as an attachment when it is sent there by a link that says so; the server names the
 // file (a song by what it is, an album or a playlist as a ZIP: docs/api/music.md).
-import { api, errorOfAnswer } from '../api/client'
+import { errorOfAnswer } from '../api/client'
+import { mediaPass } from '../app/mediaPass'
 
 /**
  * Has the browser save what is at `address` (one of the music download addresses, on
@@ -50,7 +51,7 @@ export interface DownloadOutcome {
 export async function startDownload(address: string, kind: DownloadKind): Promise<DownloadOutcome> {
   let look = await check(address)
   if (look.status === 401) {
-    await api.cookie().catch(() => undefined)
+    await mediaPass.renew()
     look = await check(address)
   }
   if (look.status >= 200 && look.status < 300) {

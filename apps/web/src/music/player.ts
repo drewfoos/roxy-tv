@@ -9,6 +9,9 @@ import { musicPrefs } from './prefs'
 import { append, asEntries, emptyQueue, entered, heardEnough, insertNext, moveItem, nextIndex, previousIndex, removeAt, setShuffle, startQueue, type Queue, type Repeat } from './queue'
 import { makePresence } from './presence'
 import { chooseStream, inAlbumRun, levelGain, runsOn, type Stream } from './stream'
+import { lookAtStream } from '../player/look'
+import { CODE_WORDS } from '../api/words'
+import { mediaPass } from '../app/mediaPass'
 
 export interface PlayerState {
   queue: Queue
@@ -27,6 +30,8 @@ export interface PlayerState {
   stream: Stream | null
   /** What the queue was started from (an album, an artist, a playlist); null for songs picked from a list of songs. */
   from: PlayedFrom | null
+  /** The kept queue could not be read back, in words (the bar's place says so, with Try again); null otherwise. */
+  restoreFailed: string | null
 }
 
 /**
@@ -73,7 +78,7 @@ const STALL_REOPENS = 2
 /** How far a song opened again must play on for its reopenings to stop counting as "in a row" (seconds). */
 const STALL_RECOVERED_SECONDS = 30
 
-const fresh = (): PlayerState => ({ queue: emptyQueue, playing: false, waiting: false, shuffle: false, repeat: 'off', volume: 1, muted: false, error: null, stream: null, from: null })
+const fresh = (): PlayerState => ({ queue: emptyQueue, playing: false, waiting: false, shuffle: false, repeat: 'off', volume: 1, muted: false, error: null, stream: null, from: null, restoreFailed: null })
 let state: PlayerState = fresh()
 let progress: Progress = { position: 0, duration: 0 }
 const stateListeners = new Set<() => void>()
@@ -224,6 +229,8 @@ function onEngine(e: EngineEvent) {
     case 'playing':
       failures = 0
       stalled = null
+      if (stoppedNote && state.error === stoppedNote) set({ error: null })
+      stoppedNote = null
       if (state.waiting) set({ waiting: false })
       mediaState()
       break
@@ -345,17 +352,19 @@ function showError(message: string) {
 /** A song that would not play: `words` say why, when it is known better than "could not be played". */
 function onError(words?: string) {
   const track = currentTrack()
+  const failed = state.stream
   // A conversion that fails is the conversion's doing as a rule (the server says so of a
   // file it cannot convert, and a full queue answers the same way to a player): the file
   // itself is tried once before the song is given up. It was skipped as unplayable.
-  if (track && state.stream?.converted && !isPlainOnly(track.id)) {
+  if (track && failed?.converted && !isPlainOnly(track.id)) {
     plainOnly.set(track.id, Date.now())
-    if (chooseStream(track, 'original').url !== state.stream.url) {
+    if (chooseStream(track, 'original').url !== failed.url) {
       // The same play goes on, from where it was (loaded as a new one, a long song that
       // had been counted was counted a second time four minutes on).
       const was = counted
       load(state.queue.index, state.playing, progress.position)
       counted = was
+      sayWhyNotConverted(track, failed.url)
       return
     }
   }
@@ -373,7 +382,11 @@ function onError(words?: string) {
   })
   failures++
   set({ waiting: false })
-  showError(words ?? (track ? `"${track.title}" could not be played.` : 'That song could not be played.'))
+  const said = words ?? (track ? `"${track.title}" could not be played.` : 'That song could not be played.')
+  showError(said)
+  // Why, asked of the server about the same song (the element cannot read its answer):
+  // the file gone, refused, or the browser's media pass lost (WP-8, WP-14).
+  if (track && failed && !words) sayWhyNotPlayed(track, failed.url, said, state.queue.index)
   const at = nextIndex(state.queue, state.repeat === 'one' ? 'off' : state.repeat, false)
   // One bad file is skipped; a run of them (the server gone, a format the browser has no
   // decoder for) stops the player instead of racing through the whole queue.
@@ -387,6 +400,63 @@ function onError(words?: string) {
   set({ playing: false })
   engine.pause()
   broken = true
+  // Stopped after a run of them: said until the listener plays again. The note went after
+  // 6 s and a stopped bar was left with no word why (WP-8).
+  if (failures >= MAX_FAILURES) {
+    clearTimeout(errorTimer)
+    stoppedNote = `${failures} songs in a row could not be played. ${state.error ?? said}`
+    set({ error: stoppedNote })
+  }
+}
+
+/** The note saying the player stopped after a run of songs that would not play (it stays until a song plays). */
+let stoppedNote: string | null = null
+
+/**
+ * Why a song would not play, as the server says it of the same address: its words take
+ * the place of "could not be played" while that note still names the song. A refused
+ * media pass is asked for again, and the song loaded once more if the player stopped on it.
+ */
+function sayWhyNotPlayed(track: MusicTrack, url: string, said: string, index: number) {
+  void lookAtStream(url, false).then(async (look) => {
+    let better: string | null = null
+    if (look.kind === 'refused')
+      better = look.code === 'file_gone' ? `"${track.title}" is no longer on the server.` : `"${track.title}" could not be played. ${look.words}`
+    else if (look.kind === 'expired') {
+      // The pass every song, cover and poster is fetched with was refused: asked for again.
+      const ok = await mediaPass.renew()
+      if (ok && broken && state.queue.index === index && currentTrack()?.id === track.id) {
+        if (state.error === said || state.error === stoppedNote) set({ error: null })
+        stoppedNote = null
+        failures = 0
+        load(index, true, progress.position)
+        return
+      }
+    }
+    if (!better) return
+    if (state.error === said) showError(better)
+    else if (stoppedNote && state.error === stoppedNote && stoppedNote.endsWith(said)) {
+      stoppedNote = stoppedNote.slice(0, stoppedNote.length - said.length) + better
+      set({ error: stoppedNote })
+    }
+  })
+}
+
+/**
+ * A conversion that failed, the song's own file playing in its place: said why. Busy
+ * converting, the file plays only until the server's wait is over (it was pinned for ten
+ * minutes, against "data saver", with nothing said: WP-17); a song that cannot be
+ * converted says so.
+ */
+function sayWhyNotConverted(track: MusicTrack, url: string) {
+  void lookAtStream(url, true).then((look) => {
+    if (look.kind === 'busy') {
+      plainOnly.set(track.id, Date.now() - PLAIN_ONLY_MS + Math.max(1, look.waitSec) * 1000)
+      if (currentTrack()?.id === track.id) showError(CODE_WORDS.conversions_busy as string)
+    } else if (look.kind === 'refused' && look.code === 'cannot_convert') {
+      if (currentTrack()?.id === track.id) showError(CODE_WORDS.cannot_convert as string)
+    }
+  })
 }
 
 /**
@@ -1060,9 +1130,16 @@ async function restore(key: string, again = 0): Promise<void> {
       restoreAgain = setTimeout(() => {
         if (session.get() && restoredFor == null && storageKey() === key) void restore2(key, again + 1)
       }, RESTORE_AGAIN_MS[again])
+    } else if ((e as { status?: number } | null)?.status && storageKey() === key) {
+      // Asked again and again and still refused: said in the bar's place, with Try again.
+      // The queue was gone for the visit with no word, and the next song played wrote it
+      // over for good (audit 2026-12-20 WP-13).
+      const why = e instanceof Error && e.message ? ` ${e.message}` : ''
+      set({ restoreFailed: `Your queue couldn't be brought back.${why}` })
     }
     return
   }
+  if (state.restoreFailed) set({ restoreFailed: null })
   // The queue as it was saved: in its order (whatever order the answer came in), a song
   // that was in it twice in it twice, a song that is gone left out.
   const byId = new Map(found.map((t) => [t.id, t]))
@@ -1094,6 +1171,22 @@ async function restore(key: string, again = 0): Promise<void> {
 connection.onBack(() => {
   if (session.get() && restoredFor == null) void restorePlayer()
 })
+
+/** The listener's Try again (and a return to the tab) for a kept queue that could not be read back. */
+export function restoreAgainNow(): Promise<void> {
+  clearTimeout(restoreAgain)
+  if (!state.restoreFailed) return Promise.resolve()
+  set({ restoreFailed: null })
+  restoredFor = null
+  return restorePlayer()
+}
+/** Lets the kept queue go: the next song played starts a new one (the listener said so). */
+export function forgetUnrestoredQueue() {
+  set({ restoreFailed: null })
+  const key = storageKey()
+  if (key) settledFor = key
+}
+if (typeof window !== 'undefined') window.addEventListener('focus', () => void (state.restoreFailed && restoreAgainNow()))
 
 /** What the browser keeps for the people who use it, not for a profile: left at sign-out. */
 const BROWSERS_OWN = new Set(['roxy.music.prefs', 'roxy.music.nodecode', 'roxy.music.decoding'])

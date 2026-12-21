@@ -1515,3 +1515,15 @@ body:has(.conn) .mtoast { bottom: calc(var(--mbar-h, 0px) + 76px); }
   .np-who { margin-top: 0; }
   .np-play__head { flex-direction: column; align-items: flex-start; gap: 8px; }
 }
+
+/* The browser's media pass refused (app/PassNotice): every picture and song would fail. */
+.passnote { position: sticky; top: 0; z-index: 60; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 10px 16px; background: #3a1f1f; color: #ffd6d2; font-size: 14px; line-height: 20px; }
+.passnote > span { flex: 1 1 320px; }
+.passnote__btn { height: 32px; padding: 0 14px; font-size: 13px; }
+
+/* The music's kept queue that could not be read back, in the bar's place (music/MusicBarHost). */
+.mrestore { position: fixed; left: 50%; bottom: 16px; z-index: 40; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; max-width: min(640px, calc(100vw - 24px)); padding: 10px 12px 10px 16px; border-radius: 12px; background: #26262c; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); color: #e8eaed; font-size: 14px; line-height: 20px; }
+.mrestore__words { flex: 1; }
+.mrestore__btn { height: 32px; padding: 0 14px; font-size: 13px; flex: none; }
+.mrestore__close { flex: none; width: 32px; height: 32px; border: 0; border-radius: 50%; background: transparent; color: inherit; font-size: 20px; cursor: pointer; }
+.mrestore__close:hover { background: rgba(255, 255, 255, 0.08); }

@@ -4,7 +4,8 @@ import { useSession } from '../app/useSession'
 import { lazyPage } from '../app/lazyPage'
 import { music } from '../api/music'
 import { useAsync } from '../hooks/useAsync'
-import { claimMediaKeys, player, releaseMediaKeys, restorePlayer } from './player'
+import { claimMediaKeys, forgetUnrestoredQueue, player, releaseMediaKeys, restoreAgainNow, restorePlayer } from './player'
+import { Said } from '../components/Connection'
 import { usePlayer } from './usePlayer'
 
 // The bar itself (with the queue, the lyrics and its styles) is fetched when there is
@@ -45,6 +46,8 @@ export function MusicBarHost() {
     document.body.classList.toggle('has-mbar', show)
     return () => document.body.classList.remove('has-mbar')
   }, [show])
+  // The kept queue could not be read back: said in the bar's place, with Try again (WP-13).
+  if (!show && profile != null && !video && state.restoreFailed && loc.pathname !== '/profiles') return <RestoreFailed text={state.restoreFailed} />
   if (!show) return null
   // A bar that could not be drawn is tried again with the next song (it stayed away for
   // the whole visit, the sound going on with nothing to stop it by).
@@ -77,4 +80,21 @@ class Quiet extends Component<{ song: string; children: ReactNode }, { failed: b
   render() {
     return this.state.failed ? null : this.props.children
   }
+}
+
+/** A kept queue that could not be read back, in the bar's place: Try again, or let it go. */
+function RestoreFailed({ text }: { text: string }) {
+  return (
+    <div className="mrestore" role="alert">
+      <span className="mrestore__words">
+        <Said text={text} />
+      </span>
+      <button type="button" className="btn btn--grey mrestore__btn" onClick={() => void restoreAgainNow()}>
+        Try again
+      </button>
+      <button type="button" className="mrestore__close" aria-label="Start a new queue" title="Start a new queue" onClick={forgetUnrestoredQueue}>
+        ×
+      </button>
+    </div>
+  )
 }

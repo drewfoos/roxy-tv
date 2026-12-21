@@ -16,6 +16,8 @@ import { session } from "../api/session";
 import { Spinner } from "../components/Skeleton";
 import { useScrollVar } from "../hooks/useScrollVar";
 import { PageErrorBoundary } from "../components/PageErrorBoundary";
+import { mediaPass } from "./mediaPass";
+import { PassNotice } from "./PassNotice";
 
 // Loaded when first opened (and fetched ahead once the first page is idle): the player
 // with its subtitle renderer, the account and admin pages, Discover, and the small pages
@@ -52,10 +54,9 @@ export default function App() {
     const token = s?.token;
     if (!token) return;
     let live = true;
-    api
-      .cookie()
-      .catch(() => undefined)
-      .then(() => live && setCookieFor(token));
+    // A refusal is asked again and said when it lasts (mediaPass): it was dropped here,
+    // and every picture and song failed with nothing saying why (WG-9, WP-14).
+    void mediaPass.renew().then(() => live && setCookieFor(token));
     return () => {
       live = false;
     };
@@ -109,6 +110,8 @@ export default function App() {
   // lost (Tab started again from the top of the site).
   const pageKey = loc.pathname.startsWith("/watch/") ? "/watch" : /^\/account(\/|$)/.test(loc.pathname) ? "/account" : loc.pathname;
   return (
+    <>
+    <PassNotice />
     <PageErrorBoundary key={pageKey} resetKey={loc.pathname}>
       {/* A page whose script is still coming shows what the pages themselves show while
           their data is: the spinner, in the same place. */}
@@ -141,5 +144,6 @@ export default function App() {
       </Routes>
       </Suspense>
     </PageErrorBoundary>
+    </>
   );
 }
