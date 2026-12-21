@@ -32,7 +32,6 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Download
@@ -43,8 +42,6 @@ import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -218,7 +215,6 @@ fun PhoneDownloads(onBack: (() -> Unit)?, onOpenTitle: (String) -> Unit, onBrows
     val context = LocalContext.current
     val app = RoxyApp.get(context)
     val index by app.downloads.index.collectAsStateWithLifecycle()
-    val wifiOnly by app.prefs.downloadsWifiOnly.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val titles = remember(index) { app.downloads.titles() }
     val online by app.server.online.collectAsStateWithLifecycle()
@@ -300,7 +296,7 @@ fun PhoneDownloads(onBack: (() -> Unit)?, onOpenTitle: (String) -> Unit, onBrows
                 }
             }
             item(key = "room") {
-                RoomCard(used = app.downloads.usedBytes(), free = app.downloads.freeBytes(), toCome = stillToCome(all), wifiOnly = wifiOnly, onWifiOnly = { scope.launch { app.prefs.setDownloadsWifiOnly(it) } })
+                RoomCard(used = app.downloads.usedBytes(), free = app.downloads.freeBytes(), toCome = stillToCome(all))
             }
             item(key = "bar") {
                 val picked = chosen
@@ -388,10 +384,12 @@ private fun NothingDownloaded(online: Boolean, onBrowse: () -> Unit, modifier: M
 /**
  * The room on the phone, as a card: a thin bar of what Roxy's downloads take, what the
  * queue is still to take and what is free, the figures under it (with what is left once
- * the queue is in, or that it will not all fit), and the Wi-Fi-only switch.
+ * the queue is in, or that it will not all fit). The Wi-Fi-only switch is in the settings
+ * (Account → Downloads) only (Drew 2026-12-21: "the download over wifi stuff should just be
+ * in settings instead").
  */
 @Composable
-private fun RoomCard(used: Long, free: Long, toCome: Long, wifiOnly: Boolean, onWifiOnly: (Boolean) -> Unit) {
+private fun RoomCard(used: Long, free: Long, toCome: Long) {
     val accent = ShowsColors.accent
     val total = (used + free).coerceAtLeast(1)
     val after = free - toCome
@@ -412,14 +410,6 @@ private fun RoomCard(used: Long, free: Long, toCome: Long, wifiOnly: Boolean, on
             if (after >= 0) "${formatBytes(after)} free once the queue is in" else "The queue needs ${formatBytes(-after)} more than is free",
             fontSize = 12.sp, color = if (after >= 0) Soft else RoxyColors.error, modifier = Modifier.padding(top = 2.dp).testTag("downloads-after-queue"),
         )
-        Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp).clickable { onWifiOnly(!wifiOnly) }, verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.Wifi, contentDescription = null, tint = Soft, modifier = Modifier.size(16.dp))
-            Text("Download over Wi-Fi only", fontSize = 13.sp, color = Words, modifier = Modifier.weight(1f).padding(start = 8.dp))
-            Switch(
-                checked = wifiOnly, onCheckedChange = onWifiOnly, modifier = Modifier.testTag("downloads-wifi-only"),
-                colors = SwitchDefaults.colors(checkedThumbColor = ShowsColors.mark, checkedTrackColor = accent, uncheckedThumbColor = Soft, uncheckedTrackColor = ChipGrey, uncheckedBorderColor = Color.Transparent, checkedBorderColor = Color.Transparent),
-            )
-        }
     }
 }
 
@@ -553,7 +543,7 @@ private fun TitleRow(t: DownloadedTitle, choosing: Boolean, chosen: Boolean, onC
  * frame and what is on the phone; Play for what comes next (see upNextOf); the bar with
  * how many and what can be done with all of them; then its episodes by season, each a
  * band across the page. [offlineNote]: it stands in for the title's own page while the
- * server is away, and says so. [onOpenFull] opens that page ("Find more episodes"),
+ * server is away, and says so. [onOpenFull] opens that page (the title menu's "Go to the show's page"),
  * offered while the server answers.
  */
 @Composable
@@ -616,6 +606,8 @@ fun PhoneDownloadedTitle(titleId: String, onBack: () -> Unit, offlineNote: Boole
             SheetAsk(
                 group.title.title, titleHolds(group),
                 entries = buildList {
+                    // The way to the title's own page (more episodes, other seasons), while the server answers: an entry, as the music's "Go to artist" (Drew 2026-12-21: a button for it under Play was one too many).
+                    if (onOpenFull != null && online) add(SheetEntry(if (isMovie) "Go to the movie's page" else "Go to the show's page", icon = if (isMovie) Icons.Outlined.Movie else Icons.Outlined.Tv) { onOpenFull(group.title) })
                     if (active.isNotEmpty()) add(SheetEntry("Pause downloads", icon = Icons.Filled.Pause) { app.downloads.pauseAll(active.map { it.itemId }) })
                     if (stopped.isNotEmpty()) add(SheetEntry("Resume downloads", icon = Icons.Filled.PlayArrow) { app.downloads.resumeAll(stopped.map { it.itemId }) })
                     if (watched.isNotEmpty()) add(SheetEntry("Delete watched", icon = Icons.Outlined.CheckCircle, detail = formatBytes(roomOf(watched))) { askDeleteWatched() })
@@ -636,9 +628,6 @@ fun PhoneDownloadedTitle(titleId: String, onBack: () -> Unit, offlineNote: Boole
                 if (next != null) {
                     PlayButton(next.label, height = 46.dp, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, modifier = Modifier.fillMaxWidth(), onClick = { play(next.entry.item) })
                     if (!isMovie) Text(next.entry.item.title, fontSize = 13.sp, color = Soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
-                }
-                if (onOpenFull != null && online) {
-                    GreyButton(if (isMovie) "Open the movie's page" else "Find more episodes", modifier = Modifier.fillMaxWidth().padding(top = 10.dp), onClick = { onOpenFull(group.title) })
                 }
             }
         }
