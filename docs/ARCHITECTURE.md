@@ -281,7 +281,7 @@ picked up.
 - **App updates:** the server hosts the Android APK and a `latest.json` (package, version,
   sha256); the app verifies the package, signing certificate and hash before installing.
 - **Crash reports** from the apps (`/v1/diagnostics/crash`; a few in a burst, then one a minute per device), and terms and privacy pages.
-- **Start reports** from the apps (`/v1/diagnostics/start`): how long a video took from the press to a moving picture and where the time went (its file's facts, its fonts when they come apart, the file asked for and open), how it was opened (`apart|file|local|transcode`) and over which address (`home|tailscale|other`). One line in the server's log each (`player start`); nothing kept.
+- **Start reports** from the apps (`/v1/diagnostics/start`): how long a video took from the press to a moving picture and where the time went (its file's facts, its fonts when they come apart, the file asked for and open), how it was opened (`apart|file|local|transcode`) and over which address (`home|tailscale|other`). A start that did not happen says so with `failed` (the refusal's code, or the app's word for why) and `ref` (the reference the server's refusal carried), so the report and the refusal's own `play refused` line are found together. One line in the server's log each (`player start`); nothing kept.
 
 ### 4.12 Configuration and operations
 

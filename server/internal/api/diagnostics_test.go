@@ -150,3 +150,33 @@ func TestCrashReportsFromOneDeviceAreLimited(t *testing.T) {
 		t.Errorf("another device's report: %d, want 204", rec.Code)
 	}
 }
+
+// A start that did not happen is reported with the app's word for why and the
+// reference the server's refusal carried, and both are in the line, so the owner finds
+// the refusal ("play refused ref=…") and the device's report of it together (EC-9: the
+// apps reported only starts that succeeded). A reference not of the server's shape is
+// not written.
+func TestAFailedStartIsLoggedWithItsReference(t *testing.T) {
+	s, _, _ := streamFixture(t)
+	var logged strings.Builder
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	post := func(body string) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		s.clientStart(rec, httptest.NewRequest(http.MethodPost, "/v1/diagnostics/start", strings.NewReader(body)))
+		if rec.Code != 204 {
+			t.Fatalf("%s: %d", body, rec.Code)
+		}
+	}
+	post(`{"itemId":"item1","way":"file","loadMs":120,"failed":"conversions_full","ref":"0a1b2c3d"}`)
+	if line := logged.String(); !strings.Contains(line, "failed=conversions_full") || !strings.Contains(line, "ref=0a1b2c3d") {
+		t.Errorf("a failed start: %s", line)
+	}
+	logged.Reset()
+	post(`{"itemId":"item1","way":"file","failed":"http 503","ref":"not a ref \u001b[31m"}`)
+	if line := logged.String(); !strings.Contains(line, `failed="http 503"`) || strings.Contains(line, "ref=") {
+		t.Errorf("a reference of another shape was written: %s", line)
+	}
+}

@@ -102,7 +102,9 @@ A reason is kept 30 days; after that the device gets `unauthorized` with none.
 The server logs `file_gone`, `file_unreadable`, `not_media`, `conversions_full` and
 `too_many_conversions` with their `ref`, as `play refused` (`docker logs roxy | grep "play
 refused"`): once a minute for the same device and address, so a player that tries again
-and again gets the reference of that one line.
+and again gets the reference of that one line. An app that could not start a video
+says so in its start report (`POST /v1/diagnostics/start` with `failed`, the code or its
+own word for why, and `ref`, the refusal's reference), which goes to the same log.
 
 ### Not set up
 

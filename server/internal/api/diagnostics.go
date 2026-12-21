@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"sync"
 	"unicode"
 
@@ -82,6 +83,11 @@ func (s *Server) clientStart(w http.ResponseWriter, r *http.Request) {
 		LoadMs    *int64 `json:"loadMs"`
 		LoadedMs  *int64 `json:"loadedMs"`
 		PlayingMs *int64 `json:"playingMs"`
+		// A start that did not happen: the app's short word for why (the refusal's code,
+		// "http 503", "timeout"), and the reference the server's refusal carried
+		// (X-Roxy-Ref), so this line and the refusal's own are found together.
+		Failed string `json:"failed"`
+		Ref    string `json:"ref"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, maxStartBody)).Decode(&body); err != nil || body.ItemID == "" {
 		writeError(w, 400, "invalid request body")
@@ -89,6 +95,12 @@ func (s *Server) clientStart(w http.ResponseWriter, r *http.Request) {
 	}
 	attrs := []any{"way", oneOf(body.Way, "apart", "file", "local", "transcode"), "via", oneOf(body.Via, "home", "tailscale", "other"),
 		"device", printable(body.Device, 40), "resume", max(body.ResumeSec, 0)}
+	if body.Failed != "" {
+		attrs = append(attrs, "failed", printable(body.Failed, 60))
+	}
+	if refShape.MatchString(body.Ref) {
+		attrs = append(attrs, "ref", body.Ref)
+	}
 	for _, step := range []struct {
 		name string
 		ms   *int64
@@ -118,6 +130,10 @@ func (s *Server) clientStart(w http.ResponseWriter, r *http.Request) {
 	slog.Info("player start", append([]any{"user", user, "item", printable(item, 80)}, attrs...)...)
 	w.WriteHeader(204)
 }
+
+// refShape is a reference as the server makes them (fault.Ref): anything else a start
+// report names is not written to the log.
+var refShape = regexp.MustCompile(`^[0-9a-f]{8}$`)
 
 // reporter is who a report is counted for: the device signed in, else the address.
 func reporter(r *http.Request) string {
