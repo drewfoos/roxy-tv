@@ -138,7 +138,7 @@ class DownloadsShots {
                         Box(Modifier.fillMaxSize().background(RoxyColors.background)) {
                             Column(Modifier.fillMaxSize()) {
                                 Box(Modifier.weight(1f)) { content() }
-                                if (music) MusicColors { tv.roxy.tv.ui.phone.music.MusicBar(now, hands, onOpen = {}) }
+                                if (music) MusicColors { tv.roxy.tv.ui.phone.music.MusicBar(now, hands, ground = tv.roxy.tv.ui.phone.music.musicBarGround(Side.Video, tv.roxy.tv.ui.phone.music.LocalMusicLook.current), onOpen = {}) }
                                 BottomBar(current = tab, profileName = "Drew", avatarUrl = null, look = if (music) look else null, onSelect = {})
                             }
                             MusicColors { SheetLayer(sheet) }

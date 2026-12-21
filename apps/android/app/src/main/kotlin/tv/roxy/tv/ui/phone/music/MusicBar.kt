@@ -98,6 +98,17 @@ import tv.roxy.tv.ui.phone.PhonePad
  */
 fun musicBarShown(music: NowPlaying, videoOpen: Boolean): Boolean = music.active && !videoOpen
 
+/**
+ * What the music's bar lies on: the page of the side it is on. The strip around its panel is
+ * painted in it and the panel's colour laid over it, so the panel floats over the page as it
+ * does on the music's own pages. The shows' pages keep their own black while the music plays
+ * (only their controls follow the song); the strip in the music's page colour stood there as a
+ * grey band between the black page and the bottom bar (Drew 2026-12-21: "it isnt transparent
+ * like it is on music").
+ */
+internal fun musicBarGround(side: tv.roxy.tv.ui.phone.Side, look: MusicLook): Color =
+    if (side == tv.roxy.tv.ui.phone.Side.Music) look.page else tv.roxy.tv.ui.theme.RoxyColors.background
+
 /** How far through the song the player is, from 0 to 1; 0 while its length is not known. */
 fun played(positionMs: Long, durationMs: Long): Float = if (durationMs <= 0) 0f else (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
 
@@ -149,15 +160,21 @@ val MusicBarPanel = 76.dp
 val MusicBarHeight = MusicBarPanel + 10.dp
 
 @Composable
-fun MusicBar(now: NowPlaying, hands: PlayerHands, modifier: Modifier = Modifier, note: String? = null, /** The bar was swiped away. Null: the player is simply emptied. */ onDismiss: (() -> Unit)? = null, onOpen: () -> Unit) {
+fun MusicBar(
+    now: NowPlaying, hands: PlayerHands, modifier: Modifier = Modifier, note: String? = null,
+    /** The bar was swiped away. Null: the player is simply emptied. */ onDismiss: (() -> Unit)? = null,
+    /** The page the bar lies on ([musicBarGround]); null: the music's own page. */ ground: Color? = null,
+    onOpen: () -> Unit,
+) {
     val track = now.track ?: return
     val look = LocalMusicLook.current
+    val under = ground ?: look.page
     // Read only by the line that shows it (Following): a look at the song's place composes the line, not the bar.
     val position = rememberPosition(hands, track.id, everyMs = 1000)
     // The reference's closed player: a rounded panel that floats over the page's foot, the
     // page's own colour with the song's laid over it (more at its top than at its foot), a
     // soft shadow around it, and where the song is as a thin line along its lower edge.
-    Box(modifier = modifier.fillMaxWidth().background(look.page).padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 6.dp)) {
+    Box(modifier = modifier.fillMaxWidth().background(under).padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 6.dp)) {
         // A swipe to either side closes it (counted in the gesture itself, as the open player's pull is); it follows the
         // finger sideways only. A press opens it. Up and down do nothing here: the page under it is what scrolls.
         val scope = rememberCoroutineScope()
@@ -183,7 +200,7 @@ fun MusicBar(now: NowPlaying, hands: PlayerHands, modifier: Modifier = Modifier,
                     }
                 }
                 .shadow(10.dp, MusicShape.panel, clip = false).clip(MusicShape.panel)
-                .background(Brush.verticalGradient(listOf(look.panelTop(0.26f), look.panelFoot(0.20f)))).testTag("music-bar"),
+                .background(Brush.verticalGradient(listOf(look.panelTop(0.26f, under), look.panelFoot(0.20f, under)))).testTag("music-bar"),
         ) {
             Row(
                 modifier = Modifier.fillMaxSize()

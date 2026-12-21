@@ -713,7 +713,11 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                 // press went through to the row scrolled under them, and played a song (Drew 2026-12-16, the music's Library).
                 Column(modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { barsHeight = it.height }.takesTouches()) {
                     RemoteBar()
-                    if (musicBar) tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.MusicBar(nowPlaying, hands, note = musicNote, onDismiss = { if (music.putAway()) toast.show("Music closed", tv.roxy.tv.ui.phone.music.ToastAction("Undo") { music.bringBack() }) }, onOpen = { playerOpen = true }) }
+                    if (musicBar) tv.roxy.tv.ui.phone.music.MusicColors {
+                        // On the page of the side it is on: the shows' black there, the music's own page on the music's side.
+                        val ground = tv.roxy.tv.ui.phone.music.musicBarGround(side, tv.roxy.tv.ui.phone.music.LocalMusicLook.current)
+                        tv.roxy.tv.ui.phone.music.MusicBar(nowPlaying, hands, note = musicNote, onDismiss = { if (music.putAway()) toast.show("Music closed", tv.roxy.tv.ui.phone.music.ToastAction("Undo") { music.bringBack() }) }, ground = ground, onOpen = { playerOpen = true })
+                    }
                     val profileName = session.profileName.ifEmpty { session.userName }
                     val avatarUrl = session.profileId?.takeIf { session.profileHasAvatar }?.let { app.api.profileAvatarUrl(it, widthPx(22.dp) * 3, session.profileAvatarKey.ifEmpty { session.profileAvatarVersion.toString() }) }
                     val select = { tab: Tab ->
