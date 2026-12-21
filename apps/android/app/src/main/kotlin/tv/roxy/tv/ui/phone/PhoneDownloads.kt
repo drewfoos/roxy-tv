@@ -52,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -327,6 +328,9 @@ fun PhoneDownloads(onBack: (() -> Unit)?, onOpenTitle: (String) -> Unit, onBrows
     val titles = remember(index) { app.downloads.titles() }
     val online by app.server.online.collectAsStateWithLifecycle()
     var confirmAll by remember { mutableStateOf(false) }
+    // A show known only by an episode's word of it (see filedUnderTheirSeries) is read from the
+    // server while it answers, with its pictures saved for offline.
+    LaunchedEffect(online) { if (online) app.downloads.mendTitles(app.api) }
     var confirmTitle by remember { mutableStateOf<DownloadedTitle?>(null) }
 
     // onBack == null: shown as My Lists' Downloads tab, under that page's header and tabs.

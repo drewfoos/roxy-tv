@@ -429,7 +429,7 @@ fun PhoneEpisode(
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
                             Text(fileFacts(ep), fontSize = 12.sp, color = RoxyColors.muted, maxLines = 2, lineHeight = 16.sp, modifier = Modifier.weight(1f).padding(end = 8.dp))
                             val startDownload = rememberDownloadStarter()
-                            if (ep.isPlayable) DownloadButton(ep, onDownload = { startDownload(listOf(ep), ep, null) }, size = 24.dp)
+                            if (ep.isPlayable) DownloadButton(ep, onDownload = { startDownload(listOf(ep), downloadTitle(ep, series), seasonName(ep)) }, size = 24.dp)
                             EpisodeMenu(ep, app.api, onMarkWatched = { on -> scope.launch { app.markWatched(ep.id, on) } })
                         }
                         ep.overview?.takeIf { it.isNotBlank() }?.let { ExpandableSynopsis(it, expanded, onToggle = { expanded = !expanded }) }
@@ -451,7 +451,7 @@ fun PhoneEpisode(
                         PhoneEpisodeRow(
                             next, app.api,
                             onClick = { onOpenEpisode(next) },
-                            onDownload = { startDownload(listOf(next), next, null) },
+                            onDownload = { startDownload(listOf(next), downloadTitle(next, series), seasonName(next)) },
                             onMarkWatched = { on -> scope.launch { app.markWatched(next.id, on) } },
                         )
                     }
@@ -482,6 +482,17 @@ fun PhoneEpisode(
  * Three lines of synopsis with "...Read more" inline at the end of the third, the way
  * Crunchyroll does it; tapping anywhere expands, and a synopsis that fits gets no link.
  */
+/**
+ * What an episode downloaded from its page is filed under: its series, never the episode
+ * itself (filed under itself, it was a show of its own on the Downloads page and its "Find
+ * more episodes" asked the server for a series by an episode's id: "not found", Drew
+ * 2026-12-20). A film is its own title.
+ */
+internal fun downloadTitle(item: Item, series: Item?): Item = playerTitle(item, series) ?: item
+
+/** The season an episode is downloaded under, named as the card's menu names it. */
+internal fun seasonName(item: Item): String? = if (!item.isEpisode) null else item.seasonAired?.let { if (it == 0) "Specials" else "Season $it" }
+
 /**
  * The title a player page belongs to: the film itself, an episode's series ([series]
  * when it has been read, else what the episode says of it); null for an episode that

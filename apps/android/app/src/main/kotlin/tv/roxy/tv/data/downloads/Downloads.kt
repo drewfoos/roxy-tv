@@ -523,6 +523,43 @@ class Downloads(
         }
     }
 
+    /**
+     * Shows whose snapshot is only what an episode said of them (a name and no pictures: see
+     * [filedUnderTheirSeries]) are read from the server, and their poster, backdrop and logo
+     * saved for offline, as [DownloadService] saves a show's at its first download. Quiet on a
+     * failure: the next look tries again.
+     */
+    suspend fun mendTitles(api: RoxyApi) {
+        val thin = _index.value.titles.filter { (_, t) -> t.item.isSeries && t.item.images.isEmpty() }.keys
+        for (id in thin) {
+            val full = try {
+                api.item(id)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.i("downloads: the show %s could not be read (%s)", id, e.message)
+                continue
+            }
+            _index.update { idx -> idx.titles[id]?.let { t -> idx.copy(titles = idx.titles + (id to t.copy(item = full))) } ?: idx }
+            for ((type, px) in listOf("poster" to 720, "backdrop" to 1280, "logo" to 640)) {
+                val url = api.imageUrl(full, type, px) ?: continue
+                val saved = try {
+                    val bytes = api.bytes(url)
+                    withContext(Dispatchers.IO) {
+                        val f = imageFile(id, type)
+                        f.parentFile?.mkdirs()
+                        bytes.isNotEmpty() && run { f.writeBytes(bytes); true }
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    false
+                }
+                if (saved) markTitleImage(id, type)
+            }
+        }
+    }
+
     fun markTitleImage(titleId: String, type: String) {
         _index.update { idx ->
             val t = idx.titles[titleId] ?: return@update idx
@@ -837,7 +874,7 @@ class Downloads(
             }
         }.toMap()
         val queue = journal.read() ?: idx.pendingProgress
-        return idx.copy(entries = entries, pendingProgress = queue)
+        return filedUnderTheirSeries(idx.copy(entries = entries, pendingProgress = queue))
     }
 
     private suspend fun save(idx: DownloadIndex) = withContext(Dispatchers.IO) {
@@ -896,4 +933,25 @@ fun formatBytes(b: Long): String = when {
     b >= 1L shl 20 -> "%d MB".format(b / (1L shl 20))
     b >= 1L shl 10 -> "%d KB".format(b / (1L shl 10))
     else -> "$b B"
+}
+
+/**
+ * Episodes downloaded from their own page were filed under the episode itself as their show
+ * (the page passed the episode where its series belonged): the Downloads page listed each one
+ * as a show of its own, and its "Find more episodes" opened a series page for an episode's id,
+ * which the server answers "not found" (Drew 2026-12-20, KonoSuba). Each such entry is filed
+ * under its series again, and the series' snapshot is what the episode says of it (its name)
+ * until [Downloads.mendTitles] reads the server's. Nothing else changes.
+ */
+internal fun filedUnderTheirSeries(idx: DownloadIndex): DownloadIndex {
+    val misfiled = idx.entries.filterValues { e -> e.item.isEpisode && e.titleId == e.itemId && e.item.seriesId != null }
+    if (misfiled.isEmpty()) return idx
+    val entries = idx.entries + misfiled.mapValues { (_, e) -> e.copy(titleId = e.item.seriesId!!) }
+    val titles = idx.titles.toMutableMap()
+    for (e in misfiled.values) {
+        val series = e.item.seriesId!!
+        if (series !in titles) titles[series] = TitleSnapshot(Item(id = series, type = "series", title = e.item.seriesTitle.orEmpty()))
+    }
+    val inUse = entries.values.map { it.titleId }.toSet()
+    return idx.copy(entries = entries, titles = titles.filterKeys { it in inUse })
 }
