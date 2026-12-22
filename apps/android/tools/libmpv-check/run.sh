@@ -21,7 +21,7 @@
 #                                          with vo=gpu (GLES, Mesa's software GL in a virtual
 #                                          X server, its texture limit held to 4096 by a
 #                                          check-only line) and vo=image (subs-check.py)
-#   tools/libmpv-check/run.sh subtime      libass/0003, mpv/0008, 0009, 0013, 0015, 0017: subtitles that
+#   tools/libmpv-check/run.sh subtime      libass/0003, mpv/0008, 0009, 0013, 0015, 0017-0019: subtitles that
 #                                          take long to render (a check-only line makes every
 #                                          frame libass renders take as long as the check says):
 #                                          a sign that stands is rendered once, a line that moves
@@ -29,8 +29,11 @@
 #                                          picture, a paused picture waits for them, a change of
 #                                          lines after a moving frame takes no line off that goes
 #                                          on, nor does a sign written as new lines for every
-#                                          picture, every picture is the same as the old way and on
-#                                          libass's threads as on one (subs-time-check.py)
+#                                          picture, a large sign after a large one that moved is
+#                                          there when it is due, a player started in the middle shows
+#                                          every line on screen there however many, every picture
+#                                          is the same as the old way and on libass's threads as
+#                                          on one (subs-time-check.py)
 #   tools/libmpv-check/run.sh subflat      mpv/0010, 0011: a frame of subtitles many times the
 #                                          picture's size is drawn into one picture before the
 #                                          GPU gets it and looks the same (against the GPU
@@ -40,12 +43,16 @@
 #                                          GPU's texture limit is drawn so; the GPU's texture
 #                                          for a large frame is let go at a new file
 #                                          (subs-flat-check.py)
-#   tools/libmpv-check/run.sh subhash      libass/0001-0003 against the 0.17.5 release: on 32-bit
+#   tools/libmpv-check/run.sh subhash      libass/0001-0006 against the 0.17.5 release: on 32-bit
 #                                          ARM (the NDK's compiler) the cache asks for no 64-bit
 #                                          division and the tag reader for no strtoll(); numbers
 #                                          are read and a script is rendered as 0.17.5 does, on
 #                                          one thread and on four; the frame's static range
-#                                          holds on four (libass-check.py, libass-check.c)
+#                                          holds on four; libass's own checks of its filters run
+#                                          as built for 32-bit ARM (qemu-arm): the blur with NEON
+#                                          is there and gives what the C one gives; no lock is
+#                                          destroyed twice where no font can be had
+#                                          (libass-check.py, libass-check.c)
 #   tools/libmpv-check/run.sh wrapper      wrapper.patch: the JNI wrapper's event thread against a
 #                                          stand-in JNIEnv that keeps JNI's rule for exceptions
 #                                          (wrapper-check.cpp): a callback of the app that throws
@@ -113,9 +120,10 @@ sed -i -e '1i #include <stdlib.h>' -e 's|^    ra->max_texture_wh = ival;$|&\n   
   "$W/mpv/video/out/opengl/ra_gl.c"
 grep -q ROXY_CHECK_MAX_TEXTURE "$W/mpv/video/out/opengl/ra_gl.c" || { echo "the texture limit line did not apply" >&2; exit 2; }
 # Another check-only line: every frame libass renders takes ROXY_CHECK_SUB_RENDER_MS longer (when
-# set), as on a processor that needs that long for it.
+# set), as on a processor that needs that long for it; ROXY_CHECK_SUB_INK_MS: every one with
+# something on it (an empty frame costs nothing).
 sed -i -e '1i #include <stdlib.h>\n#include "osdep/timer.h"' \
-  -e 's|^\(.*\)imgs = ass_render_frame(renderer, track, ts, &changed);$|&\n    if (getenv("ROXY_CHECK_SUB_RENDER_MS")) mp_sleep_ns(atoi(getenv("ROXY_CHECK_SUB_RENDER_MS")) * INT64_C(1000000));|' \
+  -e 's|^\(.*\)imgs = ass_render_frame(renderer, track, ts, &changed);$|&\n    if (getenv("ROXY_CHECK_SUB_RENDER_MS")) mp_sleep_ns(atoi(getenv("ROXY_CHECK_SUB_RENDER_MS")) * INT64_C(1000000));\n    if (imgs \&\& getenv("ROXY_CHECK_SUB_INK_MS")) mp_sleep_ns(atoi(getenv("ROXY_CHECK_SUB_INK_MS")) * INT64_C(1000000));|' \
   "$W/mpv/sub/sd_ass.c"
 grep -q ROXY_CHECK_SUB_RENDER_MS "$W/mpv/sub/sd_ass.c" || { echo "the render time line did not apply" >&2; exit 2; }
 # The libplacebo the AAR's mpv needs (7.387; Debian has an older one), built with it.
@@ -123,7 +131,7 @@ grep -q ROXY_CHECK_SUB_RENDER_MS "$W/mpv/sub/sd_ass.c" || { echo "the render tim
 
 docker build -q -t roxy-libmpv-check "$HERE" >/dev/null
 # The NDK's compiler and the headers of the AAR's 32-bit ARM build, where the libmpv build left
-# them: libass-check.py compiles two of libass's files for the TV's processor with them.
+# them: libass-check.py compiles libass's files for the TV's processor with them.
 ARM=()
 NDK=$(ls -d "$B"/sdk/android-sdk-linux/ndk/*/toolchains/llvm/prebuilt/linux-x86_64 2>/dev/null | head -n 1 || true)
 if [ -n "$NDK" ] && [ -d "$B/prefix/armeabi-v7a/include/freetype2" ]; then
@@ -249,7 +257,7 @@ if [ "$WHAT" = all ] || [ "$WHAT" = subtitles ]; then
 fi
 
 if [ "$WHAT" = all ] || [ "$WHAT" = subtime ]; then
-  echo "== libass/0003, mpv/0008, 0009, 0013, 0015, 0017: subtitles that take long to render"
+  echo "== libass/0003, mpv/0008, 0009, 0013, 0015, 0017-0019: subtitles that take long to render"
   "${RUN[@]}" xvfb-run -a -s "-screen 0 1920x1080x24" python3 -I /h/subs-time-check.py /w/mpv/build/mpv /w || failed=1
 fi
 
@@ -259,8 +267,12 @@ if [ "$WHAT" = all ] || [ "$WHAT" = subflat ]; then
 fi
 
 if [ "$WHAT" = all ] || [ "$WHAT" = subhash ]; then
-  echo "== libass/0001-0004: upstream since 0.17.5, the threads, the static range per event, the font lock"
-  "${RUN[@]}" python3 -I /h/libass-check.py /w || failed=1
+  echo "== libass/0001-0006: upstream since 0.17.5, the threads, the static range per event, the font lock, the blur on 32-bit ARM"
+  # (Docker's filter of system calls refuses the question Android's C library asks the kernel at a
+  # program's start, "personality", as qemu-arm hands it on: off for this container, which has no
+  # network and no privileges.)
+  "${RUN[@]:0:3}" --security-opt seccomp=unconfined --security-opt no-new-privileges "${RUN[@]:3}" \
+    python3 -I /h/libass-check.py /w || failed=1
 fi
 
 exit $failed

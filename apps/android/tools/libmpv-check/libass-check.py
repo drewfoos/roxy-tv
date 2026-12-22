@@ -1,4 +1,4 @@
-"""Roxy's libass (run.sh subhash): libass/0001-0003 against the 0.17.5 release.
+"""Roxy's libass (run.sh subhash): libass/0001-0006 against the 0.17.5 release.
 
 usage: libass-check.py <work folder>
 
@@ -10,7 +10,9 @@ The patches: 0001 upstream's fixes since 0.17.5 (among them a drawing coordinate
 int32 math and two double frees; the cache's buckets a power of two), 0002 the threads of
 libass PR #793 with the rest of the libass Roxy's web already runs (jassub's: among it a reader
 of whole numbers without strtoll()), 0003 Roxy's ass_frame_static_range(), kept per event so
-that it holds when events are rendered on several threads at once.
+that it holds when events are rendered on several threads at once, 0004 a font's lock that may be
+taken again by the thread that holds it, 0005 the blur with NEON on 32-bit ARM, 0006 a font's lock
+destroyed once.
 
 Checks:
   1. On 32-bit ARM (the TV's processor, where a 64-bit division is a call into the compiler's
@@ -27,9 +29,18 @@ Checks:
   5. The frame's static range holds on four threads: a renderer on four threads asked only when
      the time is outside the range it gave for the frame it rendered last shows every frame as
      one asked for every frame on one thread does.
+  6. libass/0005: libass's own checks of its filters (checkasm: random pictures of random sizes,
+     the C filters against the fast ones, and nothing written outside), built by the NDK for
+     32-bit ARM and run there (qemu-arm): the blur is the fast one and gives what the C one gives,
+     bit for bit. (libass has assembly for x86 and 64-bit ARM only: the TV, whose app is 32-bit,
+     spent most of a heavy sign's frame in the C blur.)
+  7. libass/0006: a script rendered with no font to be had and let go destroys no lock that is not
+     one (a font no face of which opened destroyed its lock twice, and Android ended the program:
+     "pthread_mutex_destroy called on a destroyed mutex").
 Exit status 0 = all passed.
 """
 import os
+import re
 import subprocess
 import sys
 
@@ -73,7 +84,7 @@ def built(which):
     if made.returncode:
         raise RuntimeError("libass (%s) did not build: %s" % (which, (made.stdout + made.stderr)[-600:]))
     exe = os.path.join(W, "libass-check-" + which)
-    made = sh("gcc -O2 -Wall -D_GNU_SOURCE -o %s /h/libass-check.c -I%s/libass -I%s $(PKG_CONFIG_PATH=%s/lib/x86_64-linux-gnu/pkgconfig "
+    made = sh("gcc -O2 -Wall -D_GNU_SOURCE -Wl,--wrap=pthread_mutex_init,--wrap=pthread_mutex_destroy -o %s /h/libass-check.c -I%s/libass -I%s $(PKG_CONFIG_PATH=%s/lib/x86_64-linux-gnu/pkgconfig "
               "pkg-config --cflags --libs --static libass) -lm" % (exe, src, b, prefix))
     if made.returncode:
         raise RuntimeError("libass-check (%s) did not build: %s" % (which, made.stderr[-600:]))
@@ -128,6 +139,23 @@ def asks(src, config):
         found[name] = sorted(w for w in wanted if w in ("__aeabi_uldivmod", "__aeabi_ldivmod", "__udivmoddi4", "__udivdi3",
                                                          "__umoddi3", "__divdi3", "__moddi3") or w.startswith("strto"))
     return found
+
+
+def on_arm(src, config):
+    """libass's own checks of its filters as built for 32-bit ARM: what they say there."""
+    exe = os.path.join(W, "arm-checkasm")
+    files = " ".join("%s/libass/%s" % (src, f) for f in ("ass_bitmap_engine.c", "ass_rasterizer.c", "ass_utils.c",
+                                                          "ass_string.c", "c/*.c", "arm/*.c"))
+    made = sh("shopt -s nullglob; /ndk/bin/clang --target=armv7a-linux-androideabi21 -O2 -std=gnu11 -static -DHAVE_CONFIG_H -w "
+              "-I%s -I%s -I%s/libass -I/armhdr/freetype2 -I/armhdr/harfbuzz -I/armhdr/fribidi -I/armhdr -o %s %s/checkasm/*.c %s -lm"
+              % (config, src, src, exe, src, files), executable="/bin/bash")
+    if made.returncode:
+        raise RuntimeError("the checks did not build for 32-bit ARM: %s" % made.stderr[-600:])
+    says = []
+    for seed in (1, 22, 333, 4444):
+        r = sh("qemu-arm %s %d" % (exe, seed), timeout=300)
+        says.append((r.returncode, r.stdout + r.stderr))
+    return says
 
 
 def main():
@@ -189,6 +217,23 @@ def main():
         r = sh("%s range %s 1280 720 24 4" % (after, path))
         result("the frame's static range holds with its events rendered on four threads (%s)" % name,
                r.returncode == 0 and ", 0 differ" in r.stdout, (r.stdout.strip() or r.stderr.strip()).replace("\n", " | ")[:400])
+
+    name = "on 32-bit ARM the fast blur is there and gives what the C one gives"
+    try:
+        says = on_arm(os.path.join(W, "libass"), config)
+        blurs = ["blur%d_%s16" % (n, way) for n in (4, 5, 6, 7, 8) for way in ("horz", "vert")] + ["add_bitmaps"]
+        lacks = sorted({b for _, text in says for b in blurs if not re.search(r"%s\s+\[OK\]" % b, text)})
+        result(name, all(code == 0 for code, _ in says) and not lacks,
+               "%s; %s" % (" | ".join(text.strip().splitlines()[-1] if text.strip() else "nothing said" for _, text in says),
+                           "not checked or not the same: " + ", ".join(lacks) if lacks else "every blur checked"))
+    except (RuntimeError, subprocess.TimeoutExpired) as e:
+        result(name, False, str(e)[-600:])
+
+    r = sh("%s nofont %s 1280 720 24" % (after, ass))
+    m = re.search(r"(\d+) images; (\d+) locks made, (\d+) destroyed, (\d+) destroyed that were none", r.stdout)
+    result("a script no font can be had for is let go with every lock destroyed once",
+           r.returncode == 0 and m is not None and m.group(2) == m.group(3) and int(m.group(2)) > 1 and m.group(4) == "0",
+           r.stdout.strip() or r.stderr[-200:])
 
     print("all passed" if not failures else "FAILED")
     return 1 if failures else 0

@@ -52,6 +52,18 @@ Checks:
      3.8 s to 7 s (before: on none, every line of the newest frame was over by the next
      picture; at about a picture's time a frame they flickered: My Dress-Up Darling on the TV).
      And when both are over, nothing stays.
+ 10. mpv/0018: a sign as large as the picture that follows another one is there when it is
+     due. 14 layers over a picture of 1920x1080 move from 2 s to 4 s, as new lines for every
+     picture, and stand again from 5.5 s to 8 s; a frame with something on it takes 500 ms. The
+     sign is on every picture recorded from 5.5 s on, but for one at most (before: the frames
+     of the first one, behind the picture by then, filled what may be kept, the second was
+     begun when it was due and was half a second late: the title cards in an opening on the
+     TV).
+ 11. mpv/0019: a player started in the middle shows every line that is on screen there. 1,200
+     pieces of a sign and, after them in the file, a line of dialogue stand from 2 s to 10 s; the
+     picture at 6 s is the same started there as played to (before: 500 lines at most, the
+     rest of the drawing and the dialogue missing until they were over: the magazine cover in
+     My Dress-Up Darling's second episode after a skip).
 Exit status 0 = all passed.
 """
 import json
@@ -129,19 +141,19 @@ def mixed():
     return out
 
 
-def mux(name, subs, codec):
+def mux(name, subs, codec, mark="null"):
     mkv = os.path.join(W, name + ".mkv")
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=black:s=640x360:r=%d:d=%d" % (FPS, LEN),
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=black:s=640x360:r=%d:d=%d,%s" % (FPS, LEN, mark),
                     "-i", subs, "-map", "0:v", "-map", "1:s", "-c:v", "mpeg4", "-q:v", "5", "-c:s", codec, mkv], check=True)
     return mkv
 
 
-def make(name, *parts):
-    """A file with a black picture and the lines inside it."""
+def make(name, *parts, mark="null"):
+    """A file with a black picture ([mark]: a filter that draws on it) and the lines inside it."""
     ass = os.path.join(W, name + ".ass")
     with open(ass, "w", encoding="utf-8") as f:
         f.write(HEAD + "".join(line for part in parts for line in part))
-    return mux(name, ass, "ass")
+    return mux(name, ass, "ass", mark)
 
 
 def make_plain(name):
@@ -166,13 +178,15 @@ def has_option(name):
 class Player:
     """An mpv driven over its IPC socket, as the app drives libmpv."""
 
-    def __init__(self, log, args, render_ms=0):
+    def __init__(self, log, args, render_ms=0, ink_ms=0):
         self.sock = os.path.join(W, "mpv-%d.sock" % time.monotonic_ns())
         self.log = log
         self.logf = open(log, "w")
         env = dict(os.environ)
         if render_ms:
             env["ROXY_CHECK_SUB_RENDER_MS"] = str(render_ms)
+        if ink_ms:
+            env["ROXY_CHECK_SUB_INK_MS"] = str(ink_ms)
         self.t0 = time.monotonic()
         self.p = subprocess.Popen([MPV, "--input-ipc-server=" + self.sock, "--msg-level=all=warn,sub=v,sub/ass=v"] + args,
                                   stdout=self.logf, stderr=subprocess.STDOUT, env=env)
@@ -417,6 +431,40 @@ def main():
                "%d pictures of the screen recorded from 3.8 s to 7 s, the dialogue missing from %d, the sign from %d; %s frames came late; "
                "after the last line red %s, white %s" % (len(rows), line_gone, sign_gone, late.group(1) if late else None,
                                                          after and after[0], after and after[1]))
+
+    # 10. A large sign after a large one that moved. The picture itself has a white mark from
+    # 5.5 s on, above the sign, so each picture of the screen says whether the sign is due.
+    def large(start, end, x=0):
+        return [event(start, end, "Sign", "{\\an7\\pos(%d,0)\\alpha&HC0&\\p1}m 0 15 l 640 15 640 360 0 360" % x, i)
+                for i in range(14)]
+    two = make("two", *[large(2.0 + n / FPS, 2.0 + (n + 1) / FPS, n % 9) for n in range(2 * FPS)], large(5.5, 8.0),
+               mark="drawbox=0:0:80:14:white:fill:enable='gte(t,5.5)'")
+    p = Player(os.path.join(W, "two.log"), APP + GPU + ["--geometry=1920x1080+0+0", "--keep-open=always", two], ink_ms=500)
+    while time.monotonic() - p.t0 < 60 and (p.get("time-pos") or 0) < 5.0:
+        time.sleep(0.02)
+    rows = recorded(1.6)
+    p.close()
+    early = [r for r in rows if r[1] < 1000]
+    due = [r for r in rows if r[1] >= 1000]
+    none = sum(1 for r in due if r[0] < 100000)
+    result("a large sign after a large one that moved is there when it is due (each frame 500 ms)",
+           len(early) >= 3 and all(r[0] < 500 for r in early) and len(due) >= 15 and none <= 1,
+           "%d pictures of the screen recorded before the second sign is due, %d with a sign on them; %d from then on, %d without it"
+           % (len(early), sum(1 for r in early if r[0] >= 500), len(due), none))
+
+    # 11. More lines on screen than a player that starts there used to take.
+    crowd = make("crowd", [event(2.0, 10.0, "Sign", "{\\an7\\pos(%d,%d)\\p1}m 0 0 l 8 0 8 4 0 4"
+                                 % (4 + (i % 60) * 10, 4 + (i // 60) * 8)) for i in range(1200)],
+                 [event(2.0, 10.0, "Line", "the line of dialogue, last in the file")])
+    through = pictures("crowd-through", crowd, ["--end=6.5"])
+    there = pictures("crowd-there", crowd, ["--start=6", "--frames=1"])
+    at6 = "%08d.png" % (6 * FPS + 1)
+    first = sorted(there)[0] if there else ""
+    want = in_file(os.path.join(W, "crowd-through", at6)) if at6 in through else (0, 0, 0)
+    got = in_file(os.path.join(W, "crowd-there", first)) if there else (0, 0, 0)
+    result("a player started in the middle shows every line that is on screen there (1,201 of them)",
+           want[0] >= 1200 * 20 and want[1] > 300 and got == want,   # (a piece: 8 x 4, its edges softer)
+           "red and white pixels at 6 s: %d and %d played to, %d and %d started there" % (want[0], want[1], got[0], got[1]))
 
     # 6. The same pictures the new way and the old.
     if hold and ahead:

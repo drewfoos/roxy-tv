@@ -15,6 +15,10 @@
 //                          every frame on one thread, the other on <threads> only when the time
 //                          is outside the range it gave for the frame it rendered last (as mpv
 //                          asks): every frame of the second must be the first's
+//   libass-check nofont <script.ass> <w> <h> <fps>
+//                          the script rendered with no font to be had, and all of it let go: no
+//                          lock may be destroyed that is not one (Android ends a program for it;
+//                          this C library says nothing). Linked with --wrap for the two calls.
 #include "config.h"
 #include "ass_compat.h"
 
@@ -240,6 +244,61 @@ static int range_mode(const char *script, int w, int h, double fps, int threads)
 #endif
 }
 
+// ---- no font
+
+#include <pthread.h>
+
+int __real_pthread_mutex_init(pthread_mutex_t *m, const pthread_mutexattr_t *attr);
+int __real_pthread_mutex_destroy(pthread_mutex_t *m);
+
+static pthread_mutex_t *locks[4096];    // those that are one now (0: a free place)
+static long made, let_go, not_one;
+
+int __wrap_pthread_mutex_init(pthread_mutex_t *m, const pthread_mutexattr_t *attr)
+{
+    for (int i = 0; i < 4096; i++)
+        if (!locks[i]) {
+            locks[i] = m;
+            made++;
+            break;
+        }
+    return __real_pthread_mutex_init(m, attr);
+}
+
+int __wrap_pthread_mutex_destroy(pthread_mutex_t *m)
+{
+    for (int i = 0; i < 4096; i++)
+        if (locks[i] == m) {
+            locks[i] = NULL;
+            let_go++;
+            return __real_pthread_mutex_destroy(m);
+        }
+    not_one++;
+    return 0;
+}
+
+static int nofont_mode(const char *script, int w, int h, double fps)
+{
+    ASS_Library *lib = ass_library_init();
+    ass_set_message_cb(lib, quiet, NULL);
+    ASS_Renderer *r = ass_renderer_init(lib);
+    ass_set_frame_size(r, w, h);
+    ass_set_storage_size(r, w, h);
+    ass_set_fonts(r, NULL, NULL, ASS_FONTPROVIDER_NONE, NULL, 0);
+    ASS_Track *t = ass_read_file(lib, (char *)script, NULL);
+    if (!t)
+        return 2;
+    long images = 0;
+    for (int n = 0; n < fps * 3; n++)
+        for (ASS_Image *img = ass_render_frame(r, t, (long long)(n * 1000 / fps), NULL); img; img = img->next)
+            images++;
+    ass_free_track(t);
+    ass_renderer_done(r);
+    ass_library_done(lib);
+    printf("%ld images; %ld locks made, %ld destroyed, %ld destroyed that were none\n", images, made, let_go, not_one);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "numbers"))
@@ -248,7 +307,9 @@ int main(int argc, char **argv)
         return frames_mode(argv[2], atoi(argv[3]), atoi(argv[4]), atof(argv[5]), argc == 7 ? atoi(argv[6]) : 1);
     if (argc == 7 && !strcmp(argv[1], "range"))
         return range_mode(argv[2], atoi(argv[3]), atoi(argv[4]), atof(argv[5]), atoi(argv[6]));
+    if (argc == 6 && !strcmp(argv[1], "nofont"))
+        return nofont_mode(argv[2], atoi(argv[3]), atoi(argv[4]), atof(argv[5]));
     fprintf(stderr, "usage: libass-check numbers | frames <script.ass> <w> <h> <fps> [threads] | "
-                    "range <script.ass> <w> <h> <fps> <threads>\n");
+                    "range <script.ass> <w> <h> <fps> <threads> | nofont <script.ass> <w> <h> <fps>\n");
     return 2;
 }

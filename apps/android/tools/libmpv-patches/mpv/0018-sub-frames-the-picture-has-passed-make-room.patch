@@ -1,0 +1,102 @@
+diff --git a/sub/dec_sub.c b/sub/dec_sub.c
+--- a/sub/dec_sub.c
++++ b/sub/dec_sub.c
+@@ -155,7 +155,7 @@
+     int r_dir;
+     void (*wakeup_cb)(void *ctx, bool redraw);
+     void *wakeup_ctx;
+-    int64_t n_ready, n_waited, n_late, n_ahead, n_change, n_stood_in;
++    int64_t n_ready, n_waited, n_late, n_ahead, n_change, n_stood_in, n_passed;
+     // What the core told last with SD_CTRL_SET_VIDEO_PARAMS and
+     // SD_CTRL_SET_ANIMATED_CHECK, and to which decoder (core thread only).
+     struct mp_image_params told_params;
+@@ -445,6 +445,40 @@
+     };
+ }
+ 
++// The newest frame kept from before the picture's time (the frame on show, or
++// the one shown while the frame on show is late). Called with `rlock` held.
++static struct sub_frame *newest_behind(struct dec_sub *sub)
++{
++    struct sub_frame *f = NULL;
++    for (int n = 0; n < KEPT_FRAMES; n++) {
++        struct sub_frame *o = &sub->frames[n];
++        if (o->used && o->format == sub->cur_format && osd_res_equals(o->dim, sub->cur_dim) &&
++            o->time <= sub->cur_time && (!f || o->time > f->time))
++            f = o;
++    }
++    return f;
++}
++
++// A frame from before the picture's time is not shown again, but for the frame
++// on show and the newest of them (shown while a frame is late): the others go.
++// After a large sign that moves they held more than AHEAD_BYTES by themselves,
++// so nothing was rendered ahead any more, and the sign after it was begun when
++// it was due (the title cards of My Dress-Up Darling's opening came 125 to 210
++// ms late). Called with `rlock` held.
++static void drop_passed(struct dec_sub *sub)
++{
++    struct sub_frame *shown =
++        find_frame(sub, sub->cur_dim, sub->cur_format, sub->cur_time);
++    struct sub_frame *newest = newest_behind(sub);
++    for (int n = 0; n < KEPT_FRAMES; n++) {
++        struct sub_frame *f = &sub->frames[n];
++        if (f->used && f->time <= sub->cur_time && f != shown && f != newest) {
++            free_frame(f);
++            sub->n_passed++;
++        }
++    }
++}
++
+ // After the frame `f`, which moves: the frame at the next change of its lines,
+ // rendered for the time of the change. Its time is not a picture's, but the
+ // picture at or after it takes it while none of its lines has ended (the late
+@@ -476,8 +510,10 @@
+ {
+     // Not for a VO that has stopped asking (the subtitles are hidden, or the
+     // player stands), and not while the frames kept are large.
+-    if (!sub->asked || mp_time_ns() - sub->cur_asked > MP_TIME_S_TO_NS(1) ||
+-        kept_bytes(sub) > AHEAD_BYTES)
++    if (!sub->asked || mp_time_ns() - sub->cur_asked > MP_TIME_S_TO_NS(1))
++        return false;
++    drop_passed(sub);
++    if (kept_bytes(sub) > AHEAD_BYTES)
+         return false;
+ 
+     if (sub->hint) {
+@@ -522,20 +558,6 @@
+     return false;
+ }
+ 
+-// The newest frame kept from before the picture's time (the frame on show, or
+-// the one shown while the frame on show is late). Called with `rlock` held.
+-static struct sub_frame *newest_behind(struct dec_sub *sub)
+-{
+-    struct sub_frame *f = NULL;
+-    for (int n = 0; n < KEPT_FRAMES; n++) {
+-        struct sub_frame *o = &sub->frames[n];
+-        if (o->used && o->format == sub->cur_format && osd_res_equals(o->dim, sub->cur_dim) &&
+-            o->time <= sub->cur_time && (!f || o->time > f->time))
+-            f = o;
+-    }
+-    return f;
+-}
+-
+ static MP_THREAD_VOID render_thread(void *arg)
+ {
+     struct dec_sub *sub = arg;
+@@ -772,11 +794,12 @@
+                    "were ready, %lld were waited for, %lld came late (the picture "
+                    "did not wait), %lld were rendered ahead (%lld of them at a change "
+                    "of lines after a frame that moves). For %lld of the late ones a "
+-                   "frame whose lines were over stood in, others following them.\n",
++                   "frame whose lines were over stood in, others following them. "
++                   "%lld the picture had passed made room for one ahead.\n",
+                    (long long)sub->n_ready, (long long)sub->n_waited,
+                    (long long)sub->n_late, (long long)sub->n_ahead,
+                    (long long)sub->n_change,
+-                   (long long)sub->n_stood_in);
++                   (long long)sub->n_stood_in, (long long)sub->n_passed);
+     }
+     demux_set_stream_wakeup_cb(sub->sh, NULL, NULL);
+     if (sub->sd) {

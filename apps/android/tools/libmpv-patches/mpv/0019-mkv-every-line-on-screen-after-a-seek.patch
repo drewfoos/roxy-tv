@@ -1,0 +1,29 @@
+diff --git a/demux/demux_mkv.c b/demux/demux_mkv.c
+index d3e565e..00c1c9b 100644
+--- a/demux/demux_mkv.c
++++ b/demux/demux_mkv.c
+@@ -284,7 +284,12 @@ const struct m_sub_options demux_mkv_conf = {
+ 
+ // Maximum number of subtitle packets that are accepted for pre-roll.
+ // (Subtitle packets added before first A/V keyframe packet is found with seek.)
+-#define NUM_SUB_PREROLL_PACKETS 500
++// Lines that began before the place sought to and are still on screen there:
++// they have been read by then, so letting one go saves nothing, and a drawing
++// typeset out of more pieces than this many lost the rest of them, and every
++// line after them, until it was over. (500 before: the magazine cover in My
++// Dress-Up Darling's second episode has more.)
++#define NUM_SUB_PREROLL_PACKETS 20000
+ 
+ static void probe_last_timestamp(struct demuxer *demuxer, int64_t start_pos);
+ static void probe_first_timestamp(struct demuxer *demuxer);
+@@ -3170,6 +3175,10 @@ static int handle_block(demuxer_t *demuxer, struct block_info *block_info)
+             if (use_this_block) {
+                 if (mkv_d->subtitle_preroll) {
+                     mkv_d->subtitle_preroll--;
++                    if (!mkv_d->subtitle_preroll)
++                        MP_WARN(demuxer, "More than %d lines of subtitles began before the place "
++                                "sought to and are on screen there: the rest are left out.\n",
++                                NUM_SUB_PREROLL_PACKETS);
+                 } else {
+                     // This could overflow the demuxer queue.
+                     use_this_block = 0;

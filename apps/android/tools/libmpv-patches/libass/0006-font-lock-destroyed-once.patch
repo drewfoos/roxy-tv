@@ -1,0 +1,20 @@
+diff --git a/libass/ass_font.c b/libass/ass_font.c
+index 8550947..1f05342 100644
+--- a/libass/ass_font.c
++++ b/libass/ass_font.c
+@@ -628,12 +628,10 @@ size_t ass_font_construct(void *key, void *value, void *priv)
+     font->library = render_priv->library;
+ 
+     int error = add_face(render_priv->fontselect, font, 0);
+-    if (error == -1) {
++    // (The lock is destroyed with the font, by ass_font_clear(), also where no face
++    // could be opened: destroyed here as well, Android ended the program for it.)
++    if (error == -1)
+         font->library = NULL;
+-#if ENABLE_THREADS
+-        pthread_mutex_destroy(&font->mutex);
+-#endif
+-    }
+     return 1;
+ }
+ 

@@ -342,6 +342,45 @@ class LibmpvPatchTest {
         assertTrue("a line that comes in later follows too", patch.contains("+        if (start <= f->range.lines_until && end > f->range.lines_until)"))
     }
 
+    // mpv/0018 (Drew 2026-12-22, the same show looked through sign by sign): the frames kept
+    // from before the picture counted against what may be rendered ahead. After a sign as large
+    // as the picture that moved, they filled it, nothing was rendered ahead any more, and the
+    // sign after it was begun when it was due: an opening's title cards came 125 to 210 ms
+    // late in every episode. A frame the picture has passed is let go, but for the one on show
+    // and the one that would stand in. Checked by tools/libmpv-check/run.sh subtime (10).
+    @Test fun framesThePictureHasPassedMakeRoomForTheNext() {
+        assertEquals("libmpv.so counts them", abis,
+            abis.filter { bytes("jni/$it/libmpv.so").has("the picture had passed made room for one ahead.") })
+        val patch = File("../tools/libmpv-patches/mpv/0018-sub-frames-the-picture-has-passed-make-room.patch").readText()
+        assertTrue("before what is kept is counted", patch.contains("+    drop_passed(sub);\n+    if (kept_bytes(sub) > AHEAD_BYTES)"))
+        assertTrue("never the one on show, nor the one that would stand in",
+            patch.contains("+        if (f->used && f->time <= sub->cur_time && f != shown && f != newest) {"))
+    }
+
+    // mpv/0019 (the same look through that show): a player started in the middle took 500 lines
+    // at most that began before the place and are still on screen there. A magazine cover
+    // typeset out of more pieces lost the rest of them, and the lines after them, after a skip
+    // or a resume into it. Checked by tools/libmpv-check/run.sh subtime (11).
+    @Test fun everyLineOnScreenIsThereAfterASeek() {
+        assertEquals("libmpv.so says it when lines are left out", abis,
+            abis.filter { bytes("jni/$it/libmpv.so").has("lines of subtitles began before the place sought to and are on screen there") })
+        val patch = File("../tools/libmpv-patches/mpv/0019-mkv-every-line-on-screen-after-a-seek.patch").readText()
+        assertTrue("20,000 of them", patch.contains("+#define NUM_SUB_PREROLL_PACKETS 20000"))
+    }
+
+    // libass/0005 (2026-12-22): libass has fast blurs for x86 and 64-bit ARM only; the TV, whose
+    // app is 32-bit, blurred in plain C, which was most of the time of a heavy sign's frame. Now
+    // with NEON there, the same picture bit for bit. libass/0006: the lock of a font no face of
+    // which opened was destroyed twice, for which Android ends a program. Both checked by
+    // tools/libmpv-check/run.sh subhash.
+    @Test fun libassBlursWithNeonOnTheTvsProcessor() {
+        val words = "Blurring with NEON on 32-bit ARM"
+        assertTrue("the 32-bit libmpv.so's libass", bytes("jni/armeabi-v7a/libmpv.so").has(words))
+        assertTrue("the 64-bit one is as it was", !bytes("jni/arm64-v8a/libmpv.so").has(words))
+        val font = File("../tools/libmpv-patches/libass/0006-font-lock-destroyed-once.patch").readText()
+        assertTrue("the lock is destroyed with the font only", font.contains("-        pthread_mutex_destroy(&font->mutex);"))
+    }
+
     // mpv/0014 (the TV's seek hitch, 2026-12-20): after every seek the sound output read its
     // whole track (150 ms) of mpv's 200 ms queue at once, and the next read found too little
     // (an underrun at every seek); and until the track's first timestamp that moved, it took the
@@ -428,6 +467,8 @@ class LibmpvPatchTest {
             "0010-sub-ass-large-frames-drawn-into-one-picture.patch", "0011-osd-texture-freed-at-a-reset.patch",
             "0002-mediacodec-feed-loop-deadline.patch", "0012-audiotrack-timestamps-on-their-own-clock-and-no-buffer-twice.patch",
             "0013-sub-change-rendered-ahead-after-a-moving-frame.patch", "0014-audiotrack-the-sounds-start-after-a-seek.patch",
-            "0015-sub-ass-threads.patch", "0017-sub-a-frame-stands-in-for-a-late-one-while-lines-follow.patch", "0016-tls-verify-on-android.patch", "0003-tls-mbedtls-the-systems-certificates.patch"), patches)
+            "0015-sub-ass-threads.patch", "0017-sub-a-frame-stands-in-for-a-late-one-while-lines-follow.patch",
+            "0018-sub-frames-the-picture-has-passed-make-room.patch", "0019-mkv-every-line-on-screen-after-a-seek.patch",
+            "0005-blur-with-neon-on-32-bit-arm.patch", "0006-font-lock-destroyed-once.patch", "0016-tls-verify-on-android.patch", "0003-tls-mbedtls-the-systems-certificates.patch"), patches)
     }
 }

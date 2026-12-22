@@ -1,0 +1,522 @@
+diff --git a/checkasm/checkasm.c b/checkasm/checkasm.c
+index 857938b..7f562c8 100644
+--- a/checkasm/checkasm.c
++++ b/checkasm/checkasm.c
+@@ -74,7 +74,7 @@ static const struct {
+     { "SSE2",               "sse2",      ASS_CPU_FLAG_X86_SSE2 },
+     { "SSSE3",              "ssse3",     ASS_CPU_FLAG_X86_SSSE3 },
+     { "AVX2",               "avx2",      ASS_CPU_FLAG_X86_AVX2 },
+-#elif ARCH_AARCH64
++#elif ARCH_AARCH64 || ASS_ARM32_NEON
+     { "NEON",               "neon",      ASS_CPU_FLAG_ARM_NEON },
+ #endif
+     { 0 }
+diff --git a/libass/Makefile_library.am b/libass/Makefile_library.am
+index 02bfb87..d23e907 100644
+--- a/libass/Makefile_library.am
++++ b/libass/Makefile_library.am
+@@ -30,6 +30,7 @@ libass_libass_internal_la_SOURCES = \
+     libass/c/c_shift_bitmap.c \
+     libass/c/c_be_blur.c \
+     libass/c/blur_template.h libass/c/c_blur.c \
++    libass/arm/blur_neon.c \
+     libass/wyhash.h
+ 
+ if ASM
+diff --git a/libass/arm/blur_neon.c b/libass/arm/blur_neon.c
+new file mode 100644
+index 0000000..cb130a0
+--- /dev/null
++++ b/libass/arm/blur_neon.c
+@@ -0,0 +1,409 @@
++/*
++ * This file is part of libass.
++ *
++ * Permission to use, copy, modify, and distribute this software for any
++ * purpose with or without fee is hereby granted, provided that the above
++ * copyright notice and this permission notice appear in all copies.
++ *
++ * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
++ * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
++ * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
++ * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
++ * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
++ * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
++ * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
++ */
++
++/*
++ * The blur filters and the bitmap sum for 32-bit ARM with NEON (Roxy, for a
++ * television whose app is 32-bit: libass has assembly for x86 and for 64-bit
++ * ARM only). They give what c/blur_template.h gives with a stripe of eight,
++ * bit for bit; checkasm holds them to it. Each filter's comment is there.
++ *
++ * The images are stripes of 8 x height, a pixel 0 to 0x4000. The sums below
++ * stay within 16 bits for those, and the parametric filters also for pixels
++ * from -0x2000 to 0x6000 (a kernel's rounding may leave that range by a few).
++ */
++
++#include "config.h"
++#include "ass_compat.h"
++#include "ass_bitmap_engine.h"
++
++#if ASS_ARM32_NEON
++
++#include <arm_neon.h>
++#include <stdbool.h>
++#include <string.h>
++
++#define STRIPE 8
++#define INLINE static inline __attribute__((always_inline))
++#define UNROLL _Pragma("clang loop unroll(full)")
++
++static const int16_t zero_line[STRIPE] __attribute__((aligned(16)));
++
++// The stripe `x` of an image of `count` of them: its lines and the step from
++// one to the next, or a line of zeros again and again where there is none.
++typedef struct {
++    const int16_t *ptr;
++    size_t inc;
++} Stripe;
++
++INLINE Stripe stripe_at(const int16_t *src, ptrdiff_t x, size_t count, size_t step)
++{
++    if (x < 0 || (size_t) x >= count)
++        return (Stripe) {zero_line, 0};
++    return (Stripe) {src + x * step, STRIPE};
++}
++
++INLINE int16x8_t next_line(Stripe *s)
++{
++    int16x8_t v = vld1q_s16(s->ptr);
++    s->ptr += s->inc;
++    return v;
++}
++
++// The line `y` of a stripe of `height` lines, zeros outside of it.
++INLINE int16x8_t line_at(const int16_t *src, ptrdiff_t y, size_t height)
++{
++    return y < 0 || (size_t) y >= height ? vdupq_n_s16(0) : vld1q_s16(src + y * STRIPE);
++}
++
++// Eight pixels from the k-th of (a, b) on; k is known when compiled.
++INLINE int16x8_t from(int16x8_t a, int16x8_t b, int k)
++{
++    switch (k) {
++    case 0: return a;
++    case 1: return vextq_s16(a, b, 1);
++    case 2: return vextq_s16(a, b, 2);
++    case 3: return vextq_s16(a, b, 3);
++    case 4: return vextq_s16(a, b, 4);
++    case 5: return vextq_s16(a, b, 5);
++    case 6: return vextq_s16(a, b, 6);
++    case 7: return vextq_s16(a, b, 7);
++    default: return b;
++    }
++}
++
++
++void ass_stripe_unpack16_neon(int16_t *restrict dst, const uint8_t *restrict src,
++                              ptrdiff_t src_stride, size_t width, size_t height)
++{
++    size_t step = STRIPE * height;
++    for (size_t x = 0; x < width; x += 2 * STRIPE) {
++        const uint8_t *in = src + x;
++        bool two = width - x > STRIPE;
++        for (size_t y = 0; y < height; y++) {
++            uint8x8_t a = vld1_u8(in);
++            uint16x8_t v = vaddw_u8(vshll_n_u8(a, 7), vshr_n_u8(a, 1));
++            vst1q_s16(dst, vreinterpretq_s16_u16(vrshrq_n_u16(v, 1)));
++            if (two) {
++                uint8x8_t b = vld1_u8(in + STRIPE);
++                v = vaddw_u8(vshll_n_u8(b, 7), vshr_n_u8(b, 1));
++                vst1q_s16(dst + step, vreinterpretq_s16_u16(vrshrq_n_u16(v, 1)));
++            }
++            dst += STRIPE;
++            in  += src_stride;
++        }
++        dst += step;
++    }
++}
++
++INLINE uint8x8_t pack_line(const int16_t *src, int16x8_t dither)
++{
++    int16x8_t v = vld1q_s16(src);
++    v = vaddq_s16(vsubq_s16(v, vshrq_n_s16(v, 8)), dither);
++    return vshrn_n_u16(vreinterpretq_u16_s16(v), 6);
++}
++
++void ass_stripe_pack16_neon(uint8_t *restrict dst, ptrdiff_t dst_stride,
++                            const int16_t *restrict src, size_t width, size_t height)
++{
++    static const int16_t dither_line[2][STRIPE] __attribute__((aligned(16))) = {
++        { 8, 40,  8, 40,  8, 40,  8, 40},
++        {56, 24, 56, 24, 56, 24, 56, 24},
++    };
++    int16x8_t dither[2] = {vld1q_s16(dither_line[0]), vld1q_s16(dither_line[1])};
++
++    size_t step = STRIPE * height;
++    for (size_t x = 0; x < width; x += 2 * STRIPE) {
++        uint8_t *out = dst + x;
++        bool two = width - x > STRIPE;
++        for (size_t y = 0; y < height; y++) {
++            vst1_u8(out, pack_line(src, dither[y & 1]));
++            if (two)
++                vst1_u8(out + STRIPE, pack_line(src + step, dither[y & 1]));
++            out += dst_stride;
++            src += STRIPE;
++        }
++        src += step;
++    }
++
++    size_t full = (width + STRIPE - 1) & ~(size_t) (STRIPE - 1);
++    if ((size_t) dst_stride > full)
++        for (size_t y = 0; y < height; y++)
++            memset(dst + y * dst_stride + full, 0, dst_stride - full);
++}
++
++
++// (1 * p1p + 5 * p1n + 10 * z0p + 10 * z0n + 5 * n1p + 1 * n1n + 16) >> 5
++INLINE int16x8_t shrink_func(int16x8_t p1p, int16x8_t p1n, int16x8_t z0p,
++                             int16x8_t z0n, int16x8_t n1p, int16x8_t n1n)
++{
++    uint16x8_t one  = vreinterpretq_u16_s16(vaddq_s16(p1p, n1n));
++    uint16x8_t five = vreinterpretq_u16_s16(vaddq_s16(p1n, n1p));
++    uint16x8_t ten  = vreinterpretq_u16_s16(vaddq_s16(z0p, z0n));
++    uint16x8_t r = vhaddq_u16(one, five);
++    r = vhaddq_u16(r, ten);
++    r = vhaddq_u16(r, five);
++    return vreinterpretq_s16_u16(vrshrq_n_u16(vhaddq_u16(r, ten), 1));
++}
++
++void ass_shrink_horz16_neon(int16_t *restrict dst, const int16_t *restrict src,
++                            size_t src_width, size_t src_height)
++{
++    size_t dst_width = (src_width + 5) >> 1;
++    size_t count = (src_width + STRIPE - 1) / STRIPE, step = STRIPE * src_height;
++    ptrdiff_t at = 0;
++    for (size_t x = 0; x < dst_width; x += STRIPE, at += 2) {
++        Stripe a = stripe_at(src, at - 1, count, step);
++        Stripe b = stripe_at(src, at,     count, step);
++        Stripe c = stripe_at(src, at + 1, count, step);
++        for (size_t y = 0; y < src_height; y++) {
++            // the even and the odd pixels from 2 * k on, and those of the stripe before
++            int16x8_t before = next_line(&a), first = next_line(&b), second = next_line(&c);
++            int16x8x2_t old = vuzpq_s16(before, before);
++            int16x8x2_t now = vuzpq_s16(first, second);
++            vst1q_s16(dst, shrink_func(
++                from(old.val[0], now.val[0], 6), from(old.val[1], now.val[1], 6),
++                from(old.val[0], now.val[0], 7), from(old.val[1], now.val[1], 7),
++                now.val[0], now.val[1]));
++            dst += STRIPE;
++        }
++    }
++}
++
++void ass_shrink_vert16_neon(int16_t *restrict dst, const int16_t *restrict src,
++                            size_t src_width, size_t src_height)
++{
++    size_t dst_height = (src_height + 5) >> 1;
++    for (size_t x = 0; x < src_width; x += STRIPE) {
++        int16x8_t p1p = vdupq_n_s16(0), p1n = p1p, z0p = p1p, z0n = p1p;
++        for (size_t y = 0; y < dst_height; y++) {
++            int16x8_t n1p = line_at(src, 2 * y,     src_height);
++            int16x8_t n1n = line_at(src, 2 * y + 1, src_height);
++            vst1q_s16(dst, shrink_func(p1p, p1n, z0p, z0n, n1p, n1n));
++            dst += STRIPE;
++            p1p = z0p; p1n = z0n;
++            z0p = n1p; z0n = n1n;
++        }
++        src += STRIPE * src_height;
++    }
++}
++
++
++// (5 * p1 + 10 * z0 + 1 * n1 + 8) >> 4 and (1 * p1 + 10 * z0 + 5 * n1 + 8) >> 4
++INLINE int16x8x2_t expand_func(int16x8_t p1_, int16x8_t z0_, int16x8_t n1_)
++{
++    uint16x8_t p1 = vreinterpretq_u16_s16(p1_);
++    uint16x8_t z0 = vreinterpretq_u16_s16(z0_);
++    uint16x8_t n1 = vreinterpretq_u16_s16(n1_);
++    uint16x8_t r = vhaddq_u16(vhaddq_u16(p1, n1), z0);
++    int16x8x2_t res = {{
++        vreinterpretq_s16_u16(vrhaddq_u16(vhaddq_u16(r, p1), z0)),
++        vreinterpretq_s16_u16(vrhaddq_u16(vhaddq_u16(r, n1), z0)),
++    }};
++    return res;
++}
++
++void ass_expand_horz16_neon(int16_t *restrict dst, const int16_t *restrict src,
++                            size_t src_width, size_t src_height)
++{
++    size_t dst_width = 2 * src_width + 4;
++    size_t count = (src_width + STRIPE - 1) / STRIPE, step = STRIPE * src_height;
++    ptrdiff_t at = 0;
++    for (size_t x = 0; x < dst_width; x += 2 * STRIPE, at++) {
++        Stripe a = stripe_at(src, at - 1, count, step);
++        Stripe b = stripe_at(src, at,     count, step);
++        bool two = dst_width - x > STRIPE;
++        for (size_t y = 0; y < src_height; y++) {
++            int16x8_t before = next_line(&a), now = next_line(&b);
++            int16x8x2_t r = expand_func(from(before, now, 6), from(before, now, 7), now);
++            r = vzipq_s16(r.val[0], r.val[1]);
++            vst1q_s16(dst, r.val[0]);
++            if (two)
++                vst1q_s16(dst + step, r.val[1]);
++            dst += STRIPE;
++        }
++        dst += step;
++    }
++}
++
++void ass_expand_vert16_neon(int16_t *restrict dst, const int16_t *restrict src,
++                            size_t src_width, size_t src_height)
++{
++    size_t dst_height = 2 * src_height + 4;
++    for (size_t x = 0; x < src_width; x += STRIPE) {
++        int16x8_t p1 = vdupq_n_s16(0), z0 = p1;
++        for (size_t y = 0; y < dst_height; y += 2) {
++            int16x8_t n1 = line_at(src, y / 2, src_height);
++            int16x8x2_t r = expand_func(p1, z0, n1);
++            vst1q_s16(dst, r.val[0]);
++            vst1q_s16(dst + STRIPE, r.val[1]);
++            dst += 2 * STRIPE;
++            p1 = z0; z0 = n1;
++        }
++        src += STRIPE * src_height;
++    }
++}
++
++
++/*
++ * dst = c0 + ((sum of p[i] * ((l[i] - c0) + (r[i] - c0)) + 0x8000) >> 16),
++ * l[i] and r[i] the pixels i to either side of c0. With P the sum of p[i]:
++ *   sum of p[i] * (l[i] + r[i] - 0x4000)  -  P * (2 * c0 - 0x4000)
++ * which takes half the multiplications, and each factor stays in 16 bits. P may
++ * be 0x8000: it is taken in two halves.
++ */
++typedef struct {
++    int16x4_t p[8], half[2];
++} Kernel;
++
++INLINE Kernel load_kernel(const int16_t *param, const int n)
++{
++    Kernel k;
++    int32_t sum = 0;
++    UNROLL for (int i = 0; i < n; i++) {
++        k.p[i] = vld1_dup_s16(param + i);
++        sum += param[i];
++    }
++    k.half[0] = vdup_n_s16(sum >> 1);
++    k.half[1] = vdup_n_s16(sum - (sum >> 1));
++    return k;
++}
++
++INLINE void add_pair(int32x4_t acc[2], int16x8_t l, int16x8_t r, int16x4_t p)
++{
++    int16x8_t v = vaddq_s16(vsubq_s16(l, vdupq_n_s16(0x4000)), r);
++    acc[0] = vmlal_s16(acc[0], vget_low_s16(v),  p);
++    acc[1] = vmlal_s16(acc[1], vget_high_s16(v), p);
++}
++
++INLINE void begin(int32x4_t acc[2], int16x8_t center, const Kernel *k)
++{
++    int16x8_t v = vsubq_s16(vaddq_s16(center, center), vdupq_n_s16(0x4000));
++    UNROLL for (int i = 0; i < 2; i++) {
++        int16x4_t half = i ? vget_high_s16(v) : vget_low_s16(v);
++        acc[i] = vmlsl_s16(vdupq_n_s32(0x8000), half, k->half[0]);
++        acc[i] = vmlsl_s16(acc[i], half, k->half[1]);
++    }
++}
++
++INLINE int16x8_t finish(const int32x4_t acc[2], int16x8_t center)
++{
++    return vaddq_s16(center, vcombine_s16(vshrn_n_s32(acc[0], 16), vshrn_n_s32(acc[1], 16)));
++}
++
++INLINE void blur_horz(int16_t *restrict dst, const int16_t *restrict src,
++                      size_t src_width, size_t src_height,
++                      const int16_t *restrict param, const int n)
++{
++    const Kernel k = load_kernel(param, n);
++    size_t dst_width = src_width + 2 * n;
++    size_t count = (src_width + STRIPE - 1) / STRIPE, step = STRIPE * src_height;
++    ptrdiff_t at = 0;
++    for (size_t x = 0; x < dst_width; x += STRIPE, at++) {
++        Stripe a = stripe_at(src, at - 2, count, step);
++        Stripe b = stripe_at(src, at - 1, count, step);
++        Stripe c = stripe_at(src, at,     count, step);
++        for (size_t y = 0; y < src_height; y++) {
++            // the pixels from -16 on (from -8 where the kernel is short enough)
++            int16x8_t v0 = n > 4 ? next_line(&a) : vdupq_n_s16(0);
++            int16x8_t v1 = next_line(&b), v2 = next_line(&c);
++#define PIXELS(offs) ((offs) < -8 ? from(v0, v1, (offs) + 16) : from(v1, v2, (offs) + 8))
++            int16x8_t center = PIXELS(-n);
++            int32x4_t acc[2];
++            begin(acc, center, &k);
++            UNROLL for (int i = 1; i <= n; i++)
++                add_pair(acc, PIXELS(-n - i), PIXELS(-n + i), k.p[i - 1]);
++#undef PIXELS
++            vst1q_s16(dst, finish(acc, center));
++            dst += STRIPE;
++        }
++    }
++}
++
++// The lines `y` to `end` of a blurred stripe; `edge`: some of the lines they are
++// made of may lie outside of it.
++INLINE int16_t *blur_lines(int16_t *restrict dst, const int16_t *restrict src,
++                           size_t y, size_t end, size_t height,
++                           const Kernel *k, const int n, const bool edge)
++{
++    for (; y < end; y++) {
++        ptrdiff_t mid = (ptrdiff_t) y - n;
++        const int16_t *line = edge ? src : src + mid * STRIPE;
++        int32x4_t acc[2];
++        int16x8_t center = edge ? line_at(src, mid, height) : vld1q_s16(line);
++        begin(acc, center, k);
++        UNROLL for (int i = 1; i <= n; i++)
++            add_pair(acc, edge ? line_at(src, mid - i, height) : vld1q_s16(line - i * STRIPE),
++                          edge ? line_at(src, mid + i, height) : vld1q_s16(line + i * STRIPE), k->p[i - 1]);
++        vst1q_s16(dst, finish(acc, center));
++        dst += STRIPE;
++    }
++    return dst;
++}
++
++INLINE void blur_vert(int16_t *restrict dst, const int16_t *restrict src,
++                      size_t src_width, size_t src_height,
++                      const int16_t *restrict param, const int n)
++{
++    const Kernel k = load_kernel(param, n);
++    size_t dst_height = src_height + 2 * n;
++    size_t last = src_height > 2 * n ? src_height : 2 * n;  // the first line of the foot
++    for (size_t x = 0; x < src_width; x += STRIPE) {
++        dst = blur_lines(dst, src, 0,     2 * n,      src_height, &k, n, true);
++        dst = blur_lines(dst, src, 2 * n, last,       src_height, &k, n, false);
++        dst = blur_lines(dst, src, last,  dst_height, src_height, &k, n, true);
++        src += STRIPE * src_height;
++    }
++}
++
++#define BLUR(n) \
++    void ass_blur ## n ## _horz16_neon(int16_t *restrict dst, const int16_t *restrict src, \
++                                       size_t src_width, size_t src_height, \
++                                       const int16_t *restrict param) \
++    { \
++        blur_horz(dst, src, src_width, src_height, param, n); \
++    } \
++    void ass_blur ## n ## _vert16_neon(int16_t *restrict dst, const int16_t *restrict src, \
++                                       size_t src_width, size_t src_height, \
++                                       const int16_t *restrict param) \
++    { \
++        blur_vert(dst, src, src_width, src_height, param, n); \
++    }
++
++BLUR(4)
++BLUR(5)
++BLUR(6)
++BLUR(7)
++BLUR(8)
++
++
++void ass_add_bitmaps_neon(uint8_t *restrict dst, ptrdiff_t dst_stride,
++                          const uint8_t *restrict src, ptrdiff_t src_stride,
++                          size_t width, size_t height)
++{
++    for (size_t y = 0; y < height; y++) {
++        size_t x = 0;
++        for (; x + 16 <= width; x += 16)
++            vst1q_u8(dst + x, vqaddq_u8(vld1q_u8(dst + x), vld1q_u8(src + x)));
++        for (; x < width; x++) {
++            unsigned v = dst[x] + src[x];
++            dst[x] = v > 255 ? 255 : v;
++        }
++        dst += dst_stride;
++        src += src_stride;
++    }
++}
++
++#endif
+diff --git a/libass/ass_bitmap_engine.c b/libass/ass_bitmap_engine.c
+index 0470e35..4b01678 100644
+--- a/libass/ass_bitmap_engine.c
++++ b/libass/ass_bitmap_engine.c
+@@ -1110,7 +1110,7 @@ unsigned ass_get_cpu_flags(unsigned mask)
+ 
+ #endif
+ 
+-#if ARCH_AARCH64
++#if ARCH_AARCH64 || ASS_ARM32_NEON
+     flags = ASS_CPU_FLAG_ARM_NEON;
+ #endif
+ 
+@@ -1161,6 +1161,16 @@ BitmapEngine ass_bitmap_engine_init(unsigned mask)
+         BLUR_FUNCTIONS(5, 32, c)
+     }
+ 
++#if ASS_ARM32_NEON
++    if (ass_get_cpu_flags(mask) & ASS_CPU_FLAG_ARM_NEON) {
++        ALL_PROTOTYPES(16, neon)
++        GENERIC_FUNCTION(add_bitmaps, neon)
++        if (!(mask & ASS_FLAG_WIDE_STRIPE)) {
++            BLUR_FUNCTIONS(4, 16, neon)
++        }
++    }
++#endif
++
+ #if defined(__wasm_simd128__)
+     engine.add_bitmaps  = ass_add_bitmaps_wasm;
+     engine.imul_bitmaps = ass_imul_bitmaps_wasm;
+diff --git a/libass/ass_bitmap_engine.h b/libass/ass_bitmap_engine.h
+index c52ff2a..c28af6c 100644
+--- a/libass/ass_bitmap_engine.h
++++ b/libass/ass_bitmap_engine.h
+@@ -95,13 +95,20 @@ typedef struct {
+     ParamFilterFunc *blur_horz[5], *blur_vert[5];
+ } BitmapEngine;
+ 
++// 32-bit ARM built with NEON: arm/blur_neon.c (no assembly, so no CONFIG_ASM).
++#if defined(__ARM_NEON) && !defined(__aarch64__) && defined(__clang__)
++#define ASS_ARM32_NEON 1
++#else
++#define ASS_ARM32_NEON 0
++#endif
++
+ enum {
+     ASS_CPU_FLAG_NONE          = 0x0000,
+ #if ARCH_X86
+     ASS_CPU_FLAG_X86_SSE2      = 0x0001,
+     ASS_CPU_FLAG_X86_SSSE3     = 0x0002,
+     ASS_CPU_FLAG_X86_AVX2      = 0x0004,
+-#elif ARCH_AARCH64
++#elif ARCH_AARCH64 || ASS_ARM32_NEON
+     ASS_CPU_FLAG_ARM_NEON      = 0x0001,
+ #endif
+     ASS_CPU_FLAG_ALL           = 0x0FFF,
+diff --git a/libass/ass_render.c b/libass/ass_render.c
+index 6cea723..d00a2e1 100644
+--- a/libass/ass_render.c
++++ b/libass/ass_render.c
+@@ -144,6 +144,9 @@ ASS_Renderer *ass_renderer_init(ASS_Library *library)
+     flags |= ASS_FLAG_LARGE_TILES;
+ #endif
+     priv->engine = ass_bitmap_engine_init(flags);
++#if ASS_ARM32_NEON
++    ass_msg(library, MSGL_V, "Blurring with NEON on 32-bit ARM");
++#endif
+ 
+     priv->cache.font_cache = ass_font_cache_create();
+     priv->cache.bitmap_cache = ass_bitmap_cache_create();
+diff --git a/libass/meson.build b/libass/meson.build
+index 9868843..1eca255 100644
+--- a/libass/meson.build
++++ b/libass/meson.build
+@@ -45,6 +45,7 @@ libass_src = files(
+     'c/c_be_blur.c',
+     'c/c_blend_bitmaps.c',
+     'c/c_blur.c',
++    'arm/blur_neon.c',
+     'c/c_shift_bitmap.c',
+     'c/c_rasterizer.c',
+     'ass.c',
