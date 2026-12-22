@@ -25,6 +25,7 @@ import { claimMediaKeys, currentTrack, player, type PlayerState } from './player
 import { musicPrefs, QUALITIES, type Levelling } from './prefs'
 import { entryKey, lyricIndexAt } from './queue'
 import { tabStripKeys } from './tabs'
+import { holdPointer } from './pointer'
 import { useReorder } from './Reorder'
 import { inAlbumRun, levelGain } from './stream'
 import { toast } from './toast'
@@ -377,7 +378,7 @@ function Slider({ value, max, onChange, onCommit, label, text, step, className =
     // The main button only: a right-click on the line moved the song there, and where the
     // menu it opens takes the release, the line went on following the pointer.
     if (!(max > 0) || e.button > 0) return
-    ref.current!.setPointerCapture?.(e.pointerId)
+    holdPointer(ref.current!, e.pointerId)
     const v = at(e)
     setDrag(v)
     onChange?.(v)

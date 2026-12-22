@@ -48,7 +48,7 @@ export default defineConfig({
   worker: { format: 'es', plugins: () => [wideBlend()] },
   // jassub's worker files import one another without the ".js" Node needs: the tests take
   // them through Vite (src/player/wideBlend.test.ts renders with its renderer).
-  test: { server: { deps: { inline: ['jassub'] } } },
+  test: { setupFiles: ['src/testSetup.ts'], server: { deps: { inline: ['jassub'] } } },
   build: {
     outDir,
     emptyOutDir: true,

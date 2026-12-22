@@ -3,6 +3,7 @@
 // passes. The list itself is not touched here: `onMove(from, to)` is told where a row was
 // dropped, and the owner of the list moves it.
 import { useCallback, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { holdPointer, letPointerGo } from './pointer'
 
 export interface Reorder {
   /** The row being dragged (null when nothing is dragged). */
@@ -186,7 +187,7 @@ export function useReorder(count: number, onMove: (from: number, to: number) => 
       if (state.current) end()
       e.preventDefault()
       e.stopPropagation()
-      ;(e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId)
+      holdPointer(e.currentTarget, e.pointerId)
       const els = rows()
       if (!els[index]) return
       const boxes = els.map((r) => {
@@ -234,7 +235,7 @@ export function useReorder(count: number, onMove: (from: number, to: number) => 
     },
     onPointerUp: (e: ReactPointerEvent) => {
       const s = state.current
-      ;(e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId)
+      letPointerGo(e.currentTarget, e.pointerId)
       if (!s || s.settling !== undefined) return
       cancelAnimationFrame(s.raf)
       s.raf = 0

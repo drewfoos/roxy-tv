@@ -1049,7 +1049,7 @@ describe('the player bar', () => {
       expect(paths()).toEqual([wavePath(waveBars([0, 255, 128, 64]))]) // one line to seek on
       expect(paths()[0]).not.toBe(wavePath(waveBars(null)))
       // What has played is the bright part: none of it yet.
-      expect(($('.mnow__controls .mwave__done') as HTMLElement).style.clipPath).toBe('inset(0 100.00% 0 0)')
+      expect(($('.mnow__controls .mwave__done') as HTMLElement).style.clipPath).toMatch(/^inset\(0(px)? 100(\.00)?% 0(px)? 0(px)?\)$/)
       // It is still the thing to seek on.
       expect($('.mnow__controls .mslider')!.getAttribute('role')).toBe('slider')
       expect($('.mnow__controls .mslider')!.getAttribute('aria-label')).toBe('Seek')
