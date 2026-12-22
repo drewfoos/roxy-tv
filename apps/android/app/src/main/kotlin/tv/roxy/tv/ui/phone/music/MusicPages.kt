@@ -131,7 +131,8 @@ internal fun <T> ReadPage(state: Read<T>, onBack: () -> Unit, onRetry: () -> Uni
                 // A page whose head is a banner starts at the very top, under the way back; any other leaves that row free.
                 if (!(banner && state is Read.Ready)) Spacer(Modifier.height(48.dp))
                 when (state) {
-                    Read.Loading -> skeleton()
+                    // With the server away nothing is coming: that is said at once.
+                    Read.Loading -> if (rememberMusicAway()) MusicAwayPage(onRetry) else skeleton()
                     is Read.Failed -> MusicLoadError(state.message, onRetry = onRetry)
                     is Read.Ready -> content(state.value)
                 }

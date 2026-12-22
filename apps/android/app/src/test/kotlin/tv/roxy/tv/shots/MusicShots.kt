@@ -864,7 +864,7 @@ class MusicShots {
     fun awayPage() {
         val w = awayWorld()
         keepShot(w, "music-away-page", Tab.MusicLibrary) {
-            tv.roxy.tv.ui.phone.music.MusicPage { tv.roxy.tv.ui.phone.music.MusicAwayBody(hasNetwork = false, kept = 10, onRetry = "Try again" to {}, open = {}) }
+            tv.roxy.tv.ui.phone.music.MusicPage { tv.roxy.tv.ui.phone.music.MusicAwayBody(tv.roxy.tv.data.Link.Airplane, kept = 10, onRetry = false to {}, open = {}) }
         }
     }
 

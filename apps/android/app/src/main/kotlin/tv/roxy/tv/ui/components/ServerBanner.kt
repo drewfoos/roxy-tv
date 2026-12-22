@@ -38,7 +38,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -50,8 +52,11 @@ import tv.roxy.tv.ui.tv.PageMessage
 import kotlinx.coroutines.flow.drop
 import tv.roxy.tv.RoxyApp
 import tv.roxy.tv.isTelevision
-import tv.roxy.tv.ui.phone.GreyButton
 import tv.roxy.tv.ui.phone.OfflinePage
+import tv.roxy.tv.ui.phone.Scene
+import tv.roxy.tv.ui.phone.SceneAction
+import tv.roxy.tv.ui.phone.SceneLook
+import tv.roxy.tv.ui.phone.showsScene
 import tv.roxy.tv.ui.theme.RoxyColors
 import tv.roxy.tv.ui.tv.TvButton
 import tv.roxy.tv.ui.tv.TvDims
@@ -247,7 +252,7 @@ internal suspend fun onReturns(returns: Flow<Int>, seen: () -> Int, mark: (Int) 
  * the Retry button takes focus, so the remote can reach it at once.
  */
 @Composable
-fun LoadError(message: String, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+fun LoadError(message: String, onRetry: () -> Unit, modifier: Modifier = Modifier, /** What the phone's page is drawn in (null: the shows' colours). */ look: SceneLook? = null, /** Another way on from the phone's page, under Retry. */ second: SceneAction? = null) {
     val context = LocalContext.current
     val tv = remember { isTelevision(context) }
     val online by RoxyApp.get(context).server.online.collectAsStateWithLifecycle()
@@ -265,12 +270,11 @@ fun LoadError(message: String, onRetry: () -> Unit, modifier: Modifier = Modifie
         // The server is away, whatever this call's own error said: the offline page.
         OfflinePage(onRetry = onRetry, modifier = modifier)
     } else {
-        Column(
-            modifier = modifier.fillMaxSize().padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
-        ) {
-            ErrorLines(message, color = RoxyColors.onBackground, fontSize = 15.sp, textAlign = TextAlign.Center)
-            GreyButton("Retry", modifier = Modifier.padding(top = 16.dp), onClick = onRetry)
-        }
+        // The server is there and the read failed: the same page as the offline one's, with what went wrong.
+        val colours = look ?: showsScene
+        Scene(
+            Icons.Outlined.ErrorOutline, title = null, text = null, modifier = modifier, look = colours, tag = "load-error",
+            main = SceneAction("Retry", Icons.Filled.Refresh, onClick = onRetry), second = second,
+        ) { ErrorLines(message, color = colours.words, fontSize = 15.sp, lineHeight = 22.sp, textAlign = TextAlign.Center) }
     }
 }

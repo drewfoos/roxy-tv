@@ -33,7 +33,6 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.DownloadDone
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -672,7 +671,7 @@ private fun TitleHead(group: DownloadedTitle, offlineNote: Boolean, onBack: () -
                     Text(group.title.title, fontSize = 20.sp, lineHeight = 25.sp, fontWeight = FontWeight.Bold, color = Words, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     Text(titleHolds(group), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Soft, modifier = Modifier.padding(top = 3.dp))
                     Row(modifier = Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(if (offlineNote) Icons.Outlined.CloudOff else Icons.Outlined.DownloadDone, contentDescription = null, tint = if (offlineNote) Soft else ShowsColors.accent, modifier = Modifier.size(16.dp))
+                        Icon(if (offlineNote) linkIcon(rememberLink()) else Icons.Outlined.DownloadDone, contentDescription = null, tint = if (offlineNote) Soft else ShowsColors.accent, modifier = Modifier.size(16.dp))
                         Text(
                             if (!offlineNote) "Downloaded to this phone" else if (group.title.isMovie) "Offline: playing from this phone" else "Offline: downloaded episodes only",
                             fontSize = 12.5.sp, color = Soft, modifier = Modifier.padding(start = 6.dp),

@@ -526,7 +526,7 @@ fun TabHeader(
             Text(title, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground)
             Spacer(Modifier.weight(1f))
         }
-        OfflineMark()
+        OfflineMark(if (cast) Modifier.padding(end = 10.dp) else Modifier)
         if (cast) CastIcon()
         if (onSearch != null) {
             Spacer(Modifier.size(18.dp))

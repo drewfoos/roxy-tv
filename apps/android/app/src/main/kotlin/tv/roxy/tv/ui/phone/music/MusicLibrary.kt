@@ -293,18 +293,20 @@ private fun <T> ListFrame(
     val order by reader.order.collectAsStateWithLifecycle()
     val list by reader.list.collectAsStateWithLifecycle()
     val shown = list.rows
-    if (sorts.isNotEmpty() || shown != null) OrderRow(
+    // Nothing to sort or play where the page only says that something is in the way.
+    val blank = if (shown == null) list.failed != null || rememberMusicAway() else list.onPhone && shown.isEmpty()
+    if (!blank && (sorts.isNotEmpty() || shown != null)) OrderRow(
         sorts, order, count = shown?.let { plural(it.size, one) },
         onPlay = if (play != null && !shown.isNullOrEmpty()) ({ play(shown) }) else null, onShuffle = if (shuffle != null && !shown.isNullOrEmpty()) ({ shuffle(shown) }) else null,
         onSort = { reader.show(Order(it)) }, onTurn = { reader.show(order.turned()) },
     )
     when {
-        shown == null && list.failed != null -> MusicLoadError(list.failed ?: "", onRetry = { reader.show(again = true) })
+        shown == null && blank -> MusicLoadError(list.failed ?: "", onRetry = { reader.show(again = true) })
         shown == null -> skeleton()
         // Nothing of this kind on the phone, the server away: the music's own page for that.
-        list.onPhone && shown.isEmpty() -> MusicAwayPage(onRetry = { reader.show(again = true) })
+        blank -> MusicAwayPage(onRetry = { reader.show(again = true) })
         else -> Column(modifier = Modifier.fillMaxSize()) {
-            if (list.onPhone) AwayNote()
+            if (list.onPhone) AwayNote(Modifier.padding(bottom = 8.dp))
             PullToRefreshBox(isRefreshing = list.refreshing, onRefresh = { reader.show(again = true, pulled = true) }, modifier = Modifier.fillMaxSize()) {
                 if (shown.isEmpty()) MusicEmpty(emptyTitle, emptyBody) else rows(shown)
             }

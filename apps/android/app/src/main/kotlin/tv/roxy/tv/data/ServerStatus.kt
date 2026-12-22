@@ -1,6 +1,9 @@
 package tv.roxy.tv.data
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -52,6 +55,23 @@ class ServerStatus(private val context: Context, private val api: RoxyApi, priva
     private val _hasNetwork = MutableStateFlow(true)
     val hasNetwork: StateFlow<Boolean> get() = _hasNetwork
 
+    /** Whether airplane mode is on (Wi-Fi can be on in it, as on a plane that has some). */
+    private val _airplane = MutableStateFlow(false)
+    val airplane: StateFlow<Boolean> get() = _airplane
+
+    /** Whether the system found the internet on a network the phone has (false: a plane's Wi-Fi before its sign-in page). */
+    private val _internet = MutableStateFlow(true)
+    val internet: StateFlow<Boolean> get() = _internet
+
+    /** What stands between the phone and Roxy just now (see [Link]). */
+    val link: Link get() = linkOf(_online.value, _hasNetwork.value, _airplane.value, _internet.value)
+
+    private val networks = Networks<Network>()
+    /** The server answered with no network the system tells of: its word is not gone by on this device. */
+    private var trusted = true
+    private var goneAt = 0L
+    private var goneJob: Job? = null
+
     /**
      * Whether this app and the server can work together (see [Compat]): what the server
      * said last. Not Ok puts the "Update needed" / "The server needs updating" page over
@@ -85,14 +105,17 @@ class ServerStatus(private val context: Context, private val api: RoxyApi, priva
             _compat.value = v
         }
         // Signed out: the next server is another question.
-        scope.launch { prefs.session.map { it.isLoggedIn }.distinctUntilChanged().collect { if (!it) _compat.value = Compat.Verdict.Ok } }
-        api.awayGate = { prefs.session.value.isLoggedIn && gate.failNow(away = !_online.value) }
+        scope.launch { prefs.session.map { it.isLoggedIn }.distinctUntilChanged().collect { if (!it) _compat.value = Compat.Verdict.Ok else if (!_hasNetwork.value) markDown() } }
+        // With no network at all nothing is asked and nobody waits: a call fails as it is made.
+        api.awayGate = { prefs.session.value.isLoggedIn && (!_hasNetwork.value || gate.failNow(away = !_online.value)) }
         watchNetwork()
     }
 
     /** Activities call this from onStart/onStop; the probe only repeats while something is on screen. */
     fun setForeground(on: Boolean) {
         foreground = (foreground + if (on) 1 else -1).coerceAtLeast(0)
+        // What went by while the app was in the background (frozen, it hears of nothing).
+        if (on) lookAtNetworks()
         if (foreground > 0 && !_online.value) checkSoon()
     }
 
@@ -111,6 +134,13 @@ class ServerStatus(private val context: Context, private val api: RoxyApi, priva
     private var resting = false
 
     private fun markUp() {
+        if (!_hasNetwork.value) {
+            // An answer that was on its way as the network went says nothing; one that comes
+            // long after it does: the system does not tell of what this device goes by.
+            if (android.os.SystemClock.elapsedRealtime() - goneAt < DISTRUST_MS) return
+            trusted = false; _hasNetwork.value = true
+            Timber.w("the server answers with no network the system tells of")
+        }
         if (_online.value) return
         _online.value = true
         _backOnline.value++
@@ -132,10 +162,12 @@ class ServerStatus(private val context: Context, private val api: RoxyApi, priva
         var wait = 3_000L
         while (scope.isActive) {
             if (!prefs.session.value.isLoggedIn) return
-            if (api.reachable()) {
+            val answers = api.reachable()
+            val wasOnline = _online.value
+            if (answers) markUp()
+            // (An answer that was on its way as the last network went is not gone by, see markUp: the looking goes on.)
+            if (answers && _online.value) {
                 gate.looked(true)
-                val wasOnline = _online.value
-                markUp()
                 // A call failed, yet the server is there (the phone changed network or
                 // address under it, a relayed link dropped it): nothing "came back", so the
                 // page would keep its error until someone pressed Retry. Tell it to try
@@ -154,32 +186,98 @@ class ServerStatus(private val context: Context, private val api: RoxyApi, priva
         }
     }
 
+    /**
+     * Asks the system which networks are up and whether airplane mode is on, and goes by it
+     * at once: the app starting, or come back to the front.
+     */
+    private fun lookAtNetworks() {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        runCatching {
+            @Suppress("DEPRECATION") // (its successor only tells of changes, and the start must not wait for one)
+            val now = cm.allNetworks.mapNotNull { n -> cm.getNetworkCapabilities(n)?.takeIf(::carries)?.let { n to it.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) } }.toMap<Network, Boolean?>()
+            // The one in use counts whatever else the system says or leaves out about it, but for a VPN with nothing under it.
+            val active = cm.activeNetwork
+            networks.reset(if (now.isEmpty() && active != null && cm.getNetworkCapabilities(active)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != true) mapOf(active to null) else now)
+            _airplane.value = airplaneOn()
+            networksChanged(settled = true)
+        }.onFailure { Timber.w(it, "the networks that are up") }
+    }
+
+    private fun airplaneOn(): Boolean = runCatching { android.provider.Settings.Global.getInt(context.contentResolver, android.provider.Settings.Global.AIRPLANE_MODE_ON, 0) != 0 }.getOrDefault(false)
+
+    /**
+     * Airplane mode with the Wi-Fi off as well: no network can take over from the one that
+     * went. (Airplane mode by itself says nothing: Wi-Fi can be on in it, and Roxy is there
+     * over it as ever. Drew 2026-12-22: "you can have airplane mode on and still have wifi".)
+     */
+    private fun radiosOff(): Boolean = _airplane.value &&
+        runCatching { android.provider.Settings.Global.getInt(context.contentResolver, android.provider.Settings.Global.WIFI_ON, 0) }.getOrDefault(0) !in WIFI_IS_ON
+
+    /**
+     * The networks are others than they were. None left: the server is away, said at once and
+     * not after asking it. Between a Wi-Fi that went and the network that takes over there can
+     * be none for a moment ([GONE_AFTER_MS]); not with every radio off ([radiosOff]), and not
+     * when the system was just asked ([settled]).
+     */
+    private fun networksChanged(settled: Boolean = false) {
+        _internet.value = networks.internet
+        goneJob?.cancel()
+        if (networks.any) trusted = true
+        if (networks.any || !trusted) { _hasNetwork.value = true; return }
+        if (!_hasNetwork.value) return
+        if (settled || radiosOff()) return networkGone()
+        goneJob = scope.launch { delay(GONE_AFTER_MS); if (!networks.any) networkGone() }
+    }
+
+    private fun networkGone() {
+        _hasNetwork.value = false
+        goneAt = android.os.SystemClock.elapsedRealtime()
+        gate.looked(false)
+        Timber.i("no network%s", if (_airplane.value) " (airplane mode)" else "")
+        if (prefs.session.value.isLoggedIn) markDown()
+    }
+
     /** A new network (Wi-Fi back, a switch from cellular) is the moment to look again. */
     private fun watchNetwork() {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        lookAtNetworks()
+        // Airplane mode switched on: the networks go one by one after it, and each is then gone at once.
+        runCatching {
+            androidx.core.content.ContextCompat.registerReceiver(context, object : BroadcastReceiver() {
+                override fun onReceive(c: Context?, intent: Intent?) { _airplane.value = airplaneOn(); networksChanged() }
+            }, IntentFilter(Intent.ACTION_AIRPLANE_MODE_CHANGED), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+        }.onFailure { Timber.w(it, "airplane mode") }
+        // (A request made so leaves VPNs out by itself.)
         val req = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
         runCatching {
-            // The networks that are up now: none left means offline (asking the system for
-            // "the active one" inside onLost can still name the one just lost).
-            val up = java.util.Collections.synchronizedSet(HashSet<Network>())
-            _hasNetwork.value = cm.activeNetwork != null
             cm.registerNetworkCallback(req, object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    up += network; _hasNetwork.value = true
+                    networks.up(network); scope.launch { networksChanged() }
                     // With more than one way to the server, a new network may bring a
                     // better one (home Wi-Fi after Tailscale on mobile data): look.
                     if (!_online.value || prefs.session.value.knownAddresses.size > 1) checkSoon()
                 }
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                    networks.internet(network, caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)); scope.launch { networksChanged() }
+                }
                 override fun onLost(network: Network) {
-                    up -= network
-                    _hasNetwork.value = up.isNotEmpty()
-                    // Wi-Fi gone with mobile data still up (or nothing): find out which at once.
-                    checkSoon()
+                    networks.lost(network); scope.launch { networksChanged() }
+                    // Wi-Fi gone with mobile data still up: is the server there that way?
+                    if (networks.any) checkSoon()
                 }
             })
         }.onFailure { Timber.w(it, "server status network callback") }
     }
 }
+
+/** The system's Wi-Fi setting while it is on: on, and on in airplane mode. (Off: 0, and 3 while airplane mode keeps it off.) */
+private val WIFI_IS_ON = setOf(1, 2)
+
+/** How long the phone is without a network before it is called offline: Wi-Fi left for mobile data has none for a moment. */
+const val GONE_AFTER_MS = 1_200L
+
+/** An answer sooner than this after the last network went was on its way before (a look takes 3.5 s at most). */
+const val DISTRUST_MS = 10_000L
 
 /** How long after a failed call its page is told to try again (see [ServerStatus.reloads]). */
 const val RETRY_AFTER_MS = 400L
@@ -253,27 +351,25 @@ class AwayGate(private val now: () -> Long, private val probe: () -> Boolean) {
     }
 }
 
-/** The words of the phone's offline notices: the strip over the bottom bar, and a page that cannot load. */
-data class OfflineWords(val strip: String, val title: String, val body: String, /** One line for the notice over a Home made of downloads. */ val short: String)
+/** The words of the phone's offline notices: said in passing ([strip]), a page that cannot load ([title], [body]), a page made of what is on the phone ([short]). */
+data class OfflineWords(val strip: String, val title: String, val body: String, val short: String)
+
+/** What is wrong, by what it is ([Link]): its name and one line on it that says what helps. */
+internal fun linkWords(link: Link): Pair<String, String> = when (link) {
+    Link.Airplane -> "You're offline" to "Airplane mode is on, with no Wi-Fi."
+    Link.NoNetwork -> "You're offline" to "This phone has no Wi-Fi or mobile data."
+    Link.NoInternet -> "No internet" to "This network has no internet. It may want you to sign in first."
+    Link.ServerAway, Link.Online -> "Can't reach your server" to "Roxy isn't answering. Away from home? Check that Tailscale is on."
+}
 
 /**
- * No network at all reads "You're offline"; a network with the server silent says so
- * instead (away from home, Tailscale off, the server down), since the fix differs. Either
- * way the last sentence says what still works: the [downloads] finished on this phone.
+ * The shows side's words for [link] (the music's are musicAwayWords): what is wrong on one
+ * line, and on the next what still works, the [downloads] finished on this phone.
  */
-fun offlineWords(hasNetwork: Boolean, downloads: Int): OfflineWords {
-    val still = if (downloads > 0) "Your downloads still play." else "Episodes and movies you download play without it."
-    return if (hasNetwork) OfflineWords(
-        strip = "Can't reach your Roxy server",
-        title = "Can't reach your server",
-        body = "This phone has a connection, but your Roxy server isn't answering. You may be away from your home network or Tailscale. $still",
-        short = "Showing what's downloaded on this phone.",
-    ) else OfflineWords(
-        strip = "No network connection",
-        title = "You're offline",
-        body = "Connect to Wi-Fi or mobile data to browse your library. $still",
-        short = "Showing what's downloaded on this phone.",
-    )
+fun offlineWords(link: Link, downloads: Int): OfflineWords {
+    val (title, why) = linkWords(link)
+    val still = if (downloads > 0) "Your downloads are ready to watch." else "Nothing is downloaded on this phone yet."
+    return OfflineWords(strip = if (link == Link.NoInternet) "This network has no internet" else if (link.none) "You're offline" else "Can't reach your Roxy server", title = title, body = "$why\n$still", short = "Showing what's downloaded")
 }
 
 /** The words of the TV's notices while the server is away: the pill at the top, and a page that cannot load. */

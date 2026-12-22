@@ -248,6 +248,11 @@ fun PhoneBrowse(onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit, onSea
         Box(modifier = Modifier.fillMaxWidth().background(NavBarGrey).statusBarsPadding().testTag("browse-top")) {
             TabHeader("Browse", onSearch = onSearch)
         }
+        // Nothing read and the server away, or the read failed: that alone, in the middle, without chips and sorts of nothing over it.
+        if (state.items == null && (state.error != null || rememberAway())) {
+            tv.roxy.tv.ui.components.LoadError(state.error ?: "", onRetry = { vm.load(force = true) })
+            return@Column
+        }
         val toTop = { scope.launch { gridState.scrollToItem(0) } }
         // The kinds as chips, and at the row's end a Filter that opens the genres, all of them at once as chips in a sheet
         // (Drew 2026-12-16: "drop down should probably be a filter instead there's a lot of genres too long"); it says how many are on.
@@ -292,10 +297,6 @@ fun PhoneBrowse(onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit, onSea
                         .semantics { selected = on }.padding(horizontal = 7.dp, vertical = 8.dp).testTag("browse-sort-$k"),
                 )
             }
-        }
-        if (state.items == null && state.error != null) {
-            tv.roxy.tv.ui.components.LoadError(state.error ?: "", onRetry = { vm.load(force = true) })
-            return@Column
         }
         PullToRefreshBox(
             isRefreshing = state.refreshing,
@@ -372,7 +373,7 @@ private fun HistoryGrid(bottomInset: Dp) {
     val list = items
     val tileWidth = (LocalConfiguration.current.screenWidthDp.dp - PhonePad * 2 - 10.dp) / 2
     when {
-        list == null && error != null -> tv.roxy.tv.ui.components.LoadError(error ?: "", onRetry = { reload() })
+        list == null && (error != null || rememberAway()) -> tv.roxy.tv.ui.components.LoadError(error ?: "", onRetry = { reload() })
         list == null -> Column(modifier = Modifier.padding(start = PhonePad, end = PhonePad, top = 14.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             repeat(3) { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { repeat(2) { Bone(Modifier.weight(1f).aspectRatio(16f / 9f)) } } }
         }
@@ -402,7 +403,9 @@ fun PhoneSearch(onBack: () -> Unit, onOpenSeries: (Item) -> Unit, onOpenMovie: (
     LaunchedEffect(Unit) { vm.load(version = items.version) }
     var query by rememberSaveable { mutableStateOf("") }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    // The keyboard comes with the page, but not over one that says there is nothing to search just now.
+    val nothing = state.items == null && rememberAway()
+    LaunchedEffect(nothing) { if (!nothing) focus.requestFocus() }
 
     val q = query.trim()
     val results = state.items?.let { all ->
@@ -425,7 +428,7 @@ fun PhoneSearch(onBack: () -> Unit, onOpenSeries: (Item) -> Unit, onOpenMovie: (
             }
         }
         when {
-            state.items == null && state.error == null -> GridSkeleton(modifier = Modifier.padding(top = 8.dp), rows = 2)
+            state.items == null && state.error == null && !rememberAway() -> GridSkeleton(modifier = Modifier.padding(top = 8.dp), rows = 2)
             q.isEmpty() && state.items != null -> Text("Start typing to search your library.", color = RoxyColors.muted, modifier = Modifier.padding(PhonePad))
             else -> PosterGrid(items = results, error = state.error, emptyText = "No matches for \"$q\".", bottomInset = 16.dp, onOpen = { if (it.isMovie) onOpenMovie(it) else onOpenSeries(it) }, onRetry = { vm.load(force = true, version = items.version) })
         }
@@ -441,7 +444,7 @@ private fun PosterGrid(
     val app = RoxyApp.get(LocalContext.current)
     when {
         // What went wrong and a Retry (the offline page while the server is away), not a dead-end line.
-        items == null && error != null && onRetry != null -> tv.roxy.tv.ui.components.LoadError(error, onRetry = onRetry, modifier = Modifier.padding(bottom = bottomInset))
+        items == null && onRetry != null && (error != null || rememberAway()) -> tv.roxy.tv.ui.components.LoadError(error ?: "", onRetry = onRetry)
         items == null && error != null -> Text(error, color = RoxyColors.error, modifier = Modifier.padding(PhonePad))
         items == null -> CaptionedGridSkeleton(modifier = Modifier.padding(top = 8.dp))
         // Scrollable even when empty, so pull-to-refresh still works on an empty category.

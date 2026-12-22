@@ -59,14 +59,19 @@ fun PhonePerson(tmdbId: Int, fallbackName: String, onBack: () -> Unit, onOpenLib
     var person by remember { mutableStateOf<Person?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var expanded by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(tmdbId) {
-        runCatching { app.api.person(tmdbId) }.onSuccess { person = it }.onFailure { t -> Timber.w(t, "person"); error = t.message }
+    var attempt by remember { mutableStateOf(0) }
+    LaunchedEffect(tmdbId, attempt) {
+        runCatching { app.api.person(tmdbId) }.onSuccess { person = it; error = null }.onFailure { t -> Timber.w(t, "person"); error = tv.roxy.tv.data.friendlyError(t, "this person") }
     }
     val p = person
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             BackCircle(onBack)
             Text(p?.name ?: fallbackName, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 12.dp))
+        }
+        if (p == null && (error != null || rememberAway())) {
+            tv.roxy.tv.ui.components.LoadError(error ?: "", onRetry = { error = null; attempt++ })
+            return@Column
         }
         LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
             item(key = "head") {
@@ -93,7 +98,6 @@ fun PhonePerson(tmdbId: Int, fallbackName: String, onBack: () -> Unit, onOpenLib
                     }
                 }
             }
-            error?.let { item(key = "error") { Text("Could not load this person: $it", color = RoxyColors.error, fontSize = 13.sp, modifier = Modifier.padding(PhonePad)) } }
             if (p != null && p.credits.isNotEmpty()) {
                 item(key = "credits-title") {
                     Text("Known for", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.padding(start = PhonePad, top = 22.dp, bottom = 10.dp))

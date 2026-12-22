@@ -211,7 +211,7 @@ class KeptUiTest {
             }
         }
         compose.mainClock.advanceTimeBy(200)
-        compose.onNode(hasTestTag("kept-card") and hasText("2 songs")).performClick()
+        compose.onNodeWithTag("music-away-kept").performClick()
         assertEquals("with the server away it is the music there is", 1, opened)
         compose.onNodeWithText("Can't reach Roxy.").assertExists()
     }

@@ -5,13 +5,10 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -25,7 +22,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -39,11 +35,8 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,7 +44,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import tv.roxy.tv.RoxyApp
+import tv.roxy.tv.data.Link
 import tv.roxy.tv.data.OfflineWords
+import tv.roxy.tv.data.linkOf
 import tv.roxy.tv.data.downloads.DownloadEntry
 import tv.roxy.tv.data.downloads.shortEpisode
 import tv.roxy.tv.data.offlineWords
@@ -73,72 +68,72 @@ class OfflineNav(val downloads: () -> Unit, val title: (String) -> Unit)
 /** Set by PhoneRoot; null in previews and tests (the buttons that need it are left out). */
 val LocalOfflineNav = staticCompositionLocalOf<OfflineNav?> { null }
 
-/** The offline notices' words for the phone as it is now (see [offlineWords]). */
+/** What stands between the phone and Roxy just now ([Link]), followed. */
 @Composable
-fun rememberOfflineWords(): OfflineWords {
-    val app = RoxyApp.get(LocalContext.current)
-    val hasNetwork by app.server.hasNetwork.collectAsStateWithLifecycle()
-    val index by app.downloads.settled.collectAsStateWithLifecycle()
-    return remember(hasNetwork, index) { offlineWords(hasNetwork, index.entries.values.count { it.isDone }) }
+fun rememberLink(): Link {
+    val server = RoxyApp.get(LocalContext.current).server
+    val online by server.online.collectAsStateWithLifecycle()
+    val hasNetwork by server.hasNetwork.collectAsStateWithLifecycle()
+    val airplane by server.airplane.collectAsStateWithLifecycle()
+    val internet by server.internet.collectAsStateWithLifecycle()
+    return linkOf(online, hasNetwork, airplane, internet)
 }
 
-/** "Try again" that says it is looking for a moment: the answer takes up to a few seconds either way. */
+/**
+ * Whether the server is away just now. A page that has nothing to show yet says so at once
+ * then, and never that it is loading: on a plane every page opened on its circle or its
+ * grey blocks and stood there for as long as the look for the server took.
+ */
 @Composable
-fun rememberRetry(onRetry: () -> Unit): Pair<String, () -> Unit> {
+fun rememberAway(): Boolean = rememberLink() != Link.Online
+
+/** The offline notices' words for the phone as it is now (see [offlineWords]). */
+@Composable
+fun rememberOfflineWords(link: Link = rememberLink()): OfflineWords {
+    val app = RoxyApp.get(LocalContext.current)
+    val index by app.downloads.settled.collectAsStateWithLifecycle()
+    return remember(link, index) { offlineWords(link, index.entries.values.count { it.isDone }) }
+}
+
+/** "Try again" and whether it is looking just now: the answer takes up to a few seconds either way. */
+@Composable
+fun rememberRetry(onRetry: () -> Unit): Pair<Boolean, () -> Unit> {
     val app = RoxyApp.get(LocalContext.current)
     var checking by remember { mutableStateOf(0) }
     LaunchedEffect(checking) { if (checking > 0) { delay(2500); checking = 0 } }
-    return (if (checking > 0) "Checking…" else "Try again") to { checking++; app.server.checkSoon(); onRetry() }
+    return (checking > 0) to { checking++; app.server.checkSoon(); onRetry() }
 }
 
-/** "Try again" as quiet text with the turning arrow: the second choice under a page's main button, or a notice's only one. */
-@Composable
-fun RetryText(onRetry: () -> Unit, modifier: Modifier = Modifier) {
-    val (word, retry) = rememberRetry(onRetry)
-    Row(modifier = modifier.clip(RoundedCornerShape(50)).clickable(onClick = retry).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-        Text(word, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, modifier = Modifier.padding(start = 6.dp))
-    }
-}
+/** The quiet "Try again" of a page whose main button leads to what is on the phone; the main one where there is nothing there. */
+fun retryAction(looking: Boolean, tag: String = "", onRetry: () -> Unit) = SceneAction(if (looking) "Looking…" else "Try again", Icons.Filled.Refresh, tag, onRetry)
 
 /**
- * A page that cannot load because the server is away: what is wrong, the white button the
- * rest of the app uses for its main action (to the downloads; Try again when the page has
- * no way there) and Try again as quiet text under it. The page reloads by itself when the
- * server is back (its caller's OnServerBack).
+ * A page that cannot load because the server is away: what is wrong, the way to the
+ * downloads when there are any, and Try again. The page reloads by itself when the server
+ * is back (its caller's OnServerBack). [bottomInset]: what the bars cover at its foot.
  */
 @Composable
-fun OfflinePage(onRetry: () -> Unit, modifier: Modifier = Modifier) {
-    val words = rememberOfflineWords()
+fun OfflinePage(onRetry: () -> Unit, modifier: Modifier = Modifier, bottomInset: Dp = LocalBarsInset.current) {
+    val link = rememberLink()
+    val words = rememberOfflineWords(link)
     val nav = LocalOfflineNav.current
-    Column(modifier = modifier.fillMaxSize().padding(horizontal = 40.dp, vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Icon(Icons.Outlined.CloudOff, contentDescription = null, tint = RoxyColors.muted, modifier = Modifier.size(56.dp))
-        Text(words.title, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 16.dp))
-        Text(words.body, fontSize = 14.sp, lineHeight = 21.sp, color = RoxyColors.muted, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp, bottom = 24.dp))
-        if (nav != null) {
-            PlayButton("Go to Downloads", icon = Icons.Outlined.Download, pill = true, onClick = nav.downloads)
-            RetryText(onRetry, modifier = Modifier.padding(top = 6.dp))
-        } else {
-            val (word, retry) = rememberRetry(onRetry)
-            PlayButton(word, icon = Icons.Filled.Refresh, pill = true, onClick = retry)
-        }
-    }
+    val index by RoxyApp.get(LocalContext.current).downloads.settled.collectAsStateWithLifecycle()
+    val some = remember(index) { index.entries.values.any { it.isDone } }
+    val (looking, retry) = rememberRetry(onRetry)
+    val toDownloads = if (nav != null && some) SceneAction("Go to Downloads", Icons.Outlined.Download, onClick = nav.downloads) else null
+    Scene(
+        linkIcon(link), words.title, words.body, modifier = modifier, bottomInset = bottomInset, looking = looking, tag = "offline",
+        main = toDownloads ?: retryAction(looking, onRetry = retry), second = if (toDownloads != null) retryAction(looking, onRetry = retry) else null,
+    )
 }
 
-/**
- * The notice at the top of a Home made of downloads: one line (what is wrong, that the
- * page shows downloads) with Try again at its end, so the rows below stay the page's subject.
- */
+/** Over a Home made of downloads: what is wrong, that the page shows downloads, and Try again. */
 @Composable
 fun OfflineNote(onRetry: () -> Unit, modifier: Modifier = Modifier) {
-    val words = rememberOfflineWords()
-    Row(modifier = modifier.fillMaxWidth().padding(start = PhonePad, end = PhonePad - 14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-            Text(words.title, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(words.short, fontSize = 13.sp, lineHeight = 18.sp, color = RoxyColors.muted, modifier = Modifier.padding(top = 2.dp))
-        }
-        RetryText(onRetry)
-    }
+    val link = rememberLink()
+    val words = rememberOfflineWords(link)
+    val (looking, retry) = rememberRetry(onRetry)
+    OfflineStrip(linkIcon(link), words.title, words.short, looking, retry, modifier)
 }
 
 /** A row's heading with "See all" at its end. */

@@ -230,13 +230,14 @@ internal fun MusicHomeBody(
                 AwayHome(onPhone, bottomInset, onOpenAlbum, onOpenArtist, onOpenPlaylist, onConfigure)
                 return@Column
             }
+            // Away with nothing on the phone: that alone, in the middle, whatever was read before it (none of it would play).
+            if (onPhone != null) {
+                MusicAwayPage(onRetry)
+                return@Column
+            }
             when (state) {
                 MusicHomeState.Loading -> { HomeName(onConfigure); MusicHomeSkeleton() }
-                is MusicHomeState.Failed -> Column(modifier = Modifier.fillMaxSize()) {
-                    HomeName(onConfigure)
-                    KeptCard(Modifier.padding(horizontal = PhonePad))
-                    MusicLoadError(state.message, onRetry = onRetry)
-                }
+                is MusicHomeState.Failed -> MusicLoadError(state.message, onRetry = onRetry)
                 is MusicHomeState.Ready ->
                     PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = onPull, modifier = Modifier.fillMaxSize()) {
                         if (state.data.home.counts.tracks == 0) NoMusicYet(scanning = state.data.home.scanning, bottomInset = bottomInset)

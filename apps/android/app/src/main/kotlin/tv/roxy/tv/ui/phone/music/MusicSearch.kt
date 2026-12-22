@@ -295,6 +295,8 @@ fun MusicSearchPage(bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit, onOpenAr
         },
         onClearRecent = { keep(RecentSearch()) },
         beyond = beyond, gets = gets,
+        // The server away and no song on the phone: there is nothing to search.
+        nothingHere = away && rememberKeptLibrary().tracks.isEmpty(),
     )
 }
 
@@ -317,6 +319,8 @@ internal fun MusicSearchBody(
     onClearRecent: () -> Unit = {},
     /** What the music source finds beyond the library, on a server that has one, and how the profile's gets stand. */
     beyond: Beyond = Beyond.Nothing, gets: tv.roxy.tv.music.Gets.Now = tv.roxy.tv.music.Gets.Now(),
+    /** The server is away and nothing is kept on the phone: the page says that, not "Search your music". */
+    nothingHere: Boolean = false,
 ) {
     val look = LocalMusicLook.current
     val focus = LocalFocusManager.current
@@ -348,7 +352,8 @@ internal fun MusicSearchBody(
             }
             }
             androidx.compose.foundation.layout.Spacer(Modifier.height(12.dp))
-            when (found) {
+            if (nothingHere) MusicAwayPage(onRetry = onAgain)
+            else when (found) {
                 Found.Nothing -> if (recent.isEmpty) Hint("Search your music", "Every word must be found; capitals and accents do not matter.")
                 else RecentPanel(recent, bottomInset, onType, onSearchWords, onHoldWords, onOpenRecent, onHoldRecent, onClearRecent)
                 Found.Searching -> Column(modifier = Modifier.fillMaxSize().testTag("music-search-loading"), verticalArrangement = Arrangement.spacedBy(SongRowGap)) {
@@ -361,7 +366,7 @@ internal fun MusicSearchBody(
                     val more = (beyond as? Beyond.Results)?.takeIf { it.words == found.words }?.found?.takeIf { !it.isEmpty }
                     val asking = beyond is Beyond.Asking && beyond.words == found.words
                     val none = r.artists.isEmpty() && r.albums.isEmpty() && r.tracks.isEmpty()
-                    if (found.onPhone) AwayNote()
+                    if (found.onPhone) AwayNote(Modifier.padding(bottom = 8.dp))
                     if (none && more == null) {
                         // While the source is still asked, the page does not say "nothing found" and then find something after all.
                         if (asking) Hint("Nothing in your library", "Looking beyond it for “${found.words}”…", waiting = true)

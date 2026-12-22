@@ -54,8 +54,8 @@ val LocalKeptIds = compositionLocalOf<Set<String>> { emptySet() }
 val LocalOpenKept = staticCompositionLocalOf<(() -> Unit)?> { null }
 
 /**
- * The way to what is on the phone, as a card: on the Playlists tab under the liked songs,
- * and over a page that could not be read (with the server away it is the music there is).
+ * The way to what is on the phone, as a card on Home (a page that could not be read has it as
+ * a button: MusicLoadError in Away.kt).
  * Nothing when nothing is kept, or where there is no way to the page.
  */
 @Composable

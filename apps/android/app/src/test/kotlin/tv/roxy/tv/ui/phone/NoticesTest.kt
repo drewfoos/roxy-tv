@@ -126,7 +126,7 @@ class NoticesTest {
         setFlow(app.server, "_hasNetwork", false)
         setFlow(app.server, "_online", false)
         compose.waitForIdle()
-        assertEquals("No network connection", toast.said?.second)
+        assertEquals("You're offline", toast.said?.second)
         setFlow(app.server, "_online", true)
         compose.waitForIdle()
         assertEquals("Back online", toast.said?.second)

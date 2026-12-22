@@ -244,19 +244,18 @@ class KeptLibrary(index: KeptIndex, private val groups: List<KeptGroup> = emptyL
 data class MusicAwayWords(val title: String, val body: String)
 
 /**
- * With no network ([hasNetwork] false) it says so, and never that the server failed (OA-6);
- * with one, that the server is not answering. Either way the last sentence is the music's:
- * songs kept on this phone play ([kept]: how many there are), never the shows' "Episodes and
- * movies you download" with a way to the video downloads (OM-2).
+ * What is wrong in the words both sides have for it ([link]: with no network it says so, and
+ * never that the server failed, OA-6), and on the next line the music's own: the songs kept
+ * on this phone ([kept]: how many there are), never the shows' downloads (OM-2).
  */
-fun musicAwayWords(hasNetwork: Boolean, kept: Int): MusicAwayWords {
+fun musicAwayWords(link: tv.roxy.tv.data.Link, kept: Int): MusicAwayWords {
+    val (title, why) = tv.roxy.tv.data.linkWords(link)
     val still = when (kept) {
-        0 -> "Songs you keep on this phone play without it."
-        1 -> "The song on this phone plays without it."
-        else -> "The %,d songs on this phone play without it.".format(kept)
+        0 -> "No songs are kept on this phone yet."
+        1 -> "The song on this phone is ready to play."
+        else -> "The %,d songs on this phone are ready to play.".format(kept)
     }
-    return if (hasNetwork) MusicAwayWords("Can't reach your server", "This phone has a connection, but your Roxy server isn't answering. You may be away from your home network or Tailscale. $still")
-    else MusicAwayWords("You're offline", "Connect to Wi-Fi or mobile data to reach your music library. $still")
+    return MusicAwayWords(title, "$why\n$still")
 }
 
 /** The quiet line over a page made of what is kept, while the server is away. */

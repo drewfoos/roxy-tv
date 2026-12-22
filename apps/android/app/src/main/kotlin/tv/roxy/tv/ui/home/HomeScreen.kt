@@ -42,6 +42,8 @@ class HomeViewModel(
     private val libraryVersion: () -> Long = { 0L },
     /** The least time the reload circle stays, so a fast answer is not a flicker. */
     private val minRefreshMs: Long = 600,
+    /** Whether the server is known to be away just now (ServerStatus): the page says so at once then. */
+    private val away: () -> Boolean = { false },
 ) : ViewModel() {
     private val _state = MutableStateFlow<HomeUiState>(HomeUiState.Loading)
     val state: StateFlow<HomeUiState> = _state
@@ -83,13 +85,27 @@ class HomeViewModel(
         _reloadingByTab.value = false
     }
 
+    /**
+     * The viewer asked for the rows again and the server did not answer. The rows stay in
+     * hand, and Home shows what is on the phone instead until it does: it kept them on the
+     * page and said nothing, so a refresh in airplane mode changed nothing (Drew 2026-12-22:
+     * "even if I refreshed the page it didnt see it").
+     */
+    private val _unanswered = MutableStateFlow(false)
+    val unanswered: StateFlow<Boolean> = _unanswered
+
     private var loadJob: Job? = null
 
     /** The rows (and library version) the carousel on show was worked out from. */
     private var heroesOf: Pair<List<HomeRow>, Long>? = null
 
     fun load(silent: Boolean = false) {
-        if (!silent) _state.value = HomeUiState.Loading
+        // The offline page stays where it is while the server is looked for again, and is there
+        // at once where it is known to be away: Home went back to the circle at every return to
+        // it (from the music's side, a page), for as long as the look took.
+        val onOffline = (_state.value as? HomeUiState.Error)?.offline == true
+        if (away() && _state.value !is HomeUiState.Ready) _state.value = HomeUiState.Error("Server unreachable", offline = true)
+        else if (!silent && !onOffline) _state.value = HomeUiState.Loading
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             // A 3 s probe runs beside the real request so the offline state (and the way to
@@ -108,6 +124,7 @@ class HomeViewModel(
             val result = runCatching { fromHomeEndpoint() }
             probe.cancel()
             result.onSuccess { ready ->
+                _unanswered.value = false
                 // Keep the previous carousel while the new one resolves, so a silent reload does not blank it.
                 val previous = (_state.value as? HomeUiState.Ready)?.heroes.orEmpty()
                 // Back on Home with the same rows as last time: the carousel is the same too.
@@ -128,10 +145,11 @@ class HomeViewModel(
                 if (t is CancellationException) return@onFailure // the probe already decided
                 Timber.e(t, "home failed")
                 val unauthorized = t is ApiException && t.isUnauthorized
+                if (_refreshing.value && t !is ApiException) _unanswered.value = true
                 settled()
                 // A silent reload (back from the player) that fails keeps the rows on screen.
                 if (silent && !unauthorized && _state.value is HomeUiState.Ready) return@onFailure
-                val offline = t !is ApiException && !api.reachable()
+                val offline = t !is ApiException && (away() || !api.reachable()) // (known to be away, it is not asked again)
                 _state.value = HomeUiState.Error(tv.roxy.tv.data.friendlyError(t, "the library"), unauthorized, offline)
             }
         }

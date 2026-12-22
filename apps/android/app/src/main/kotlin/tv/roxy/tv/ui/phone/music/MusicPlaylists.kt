@@ -123,13 +123,10 @@ internal fun MusicPlaylistsBody(
             MusicTopBar("Playlists")
             androidx.compose.foundation.layout.Spacer(Modifier.height(10.dp))
             when (state) {
-                Read.Loading -> Column(modifier = Modifier.fillMaxSize().padding(horizontal = PhonePad).testTag("music-page-loading"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Read.Loading -> if (rememberMusicAway()) MusicAwayPage(onRetry) else Column(modifier = Modifier.fillMaxSize().padding(horizontal = PhonePad).testTag("music-page-loading"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     repeat(6) { Bone(Modifier.fillMaxWidth().height(72.dp), shape = MusicShape.card) }
                 }
-                is Read.Failed -> Column(modifier = Modifier.fillMaxSize()) {
-                    KeptCard(Modifier.padding(horizontal = PhonePad))
-                    MusicLoadError(state.message, onRetry = onRetry)
-                }
+                is Read.Failed -> MusicLoadError(state.message, onRetry = onRetry)
                 is Read.Ready -> LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-playlists"), contentPadding = PaddingValues(start = PhonePad, end = PhonePad, bottom = bottomInset + 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     // As the reference's tab begins: a bar that says how many lists there are, with the way to a new one at
                     // its end; then the lists that are always there, two across, each with a picture in a colour of its

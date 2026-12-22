@@ -56,6 +56,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.filled.Check
 import tv.roxy.tv.api.DiscoverEpisode
 import androidx.compose.material.icons.outlined.Circle
@@ -239,10 +241,15 @@ fun PhoneDiscover(onOpen: (DiscoverItem) -> Unit, bottomInset: Dp) {
     PollWhileResumed(if (anyActive) PollFastMs else PollSlowMs) { vm.refreshRequests() }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
     tv.roxy.tv.ui.components.OnServerBack { vm.load(force = true) }
-    val serverOnline by app.server.online.collectAsStateWithLifecycle()
+    val away = rememberAway()
 
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
         TabHeader("Discover")
+        // Nothing read and the server away (it does the lookups): that alone, in the middle.
+        if (away && (state.searchError != null || (state.rows == null && state.results == null))) {
+            OfflinePage(onRetry = { if (state.searchError != null) vm.search(state.query) else vm.load(force = true) })
+            return@Column
+        }
         SearchBox(query = state.query, onChange = vm::search, modifier = Modifier.padding(horizontal = PhonePad, vertical = 6.dp))
         var sheet by rememberSaveable { mutableStateOf(false) }
         if (state.results == null && !state.searching && state.searchError == null) {
@@ -271,14 +278,7 @@ fun PhoneDiscover(onOpen: (DiscoverItem) -> Unit, bottomInset: Dp) {
                     }
                 }
             }
-            // The server is what is away (it does the TMDB lookups): say that, not "TMDB".
-            (state.searchError != null || (state.rows == null && state.error != null)) && !serverOnline ->
-                OfflinePage(onRetry = { if (state.searchError != null) vm.search(state.query) else vm.load(force = true) }, modifier = Modifier.padding(bottom = bottomInset))
-            state.searchError != null -> Column(modifier = Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Couldn't reach TMDB", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground)
-                Text(state.searchError ?: "", fontSize = 12.sp, color = RoxyColors.muted, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp, bottom = 14.dp))
-                GreyButton("Try again", onClick = { vm.search(state.query) })
-            }
+            state.searchError != null -> Scene(Icons.Outlined.ErrorOutline, "Couldn't reach TMDB", state.searchError, main = SceneAction("Try again", Icons.Filled.Refresh) { vm.search(state.query) })
             state.results != null || state.searching -> {
                 val results = state.results
                 when {
@@ -293,11 +293,7 @@ fun PhoneDiscover(onOpen: (DiscoverItem) -> Unit, bottomInset: Dp) {
                     }
                 }
             }
-            state.rows == null && state.error != null -> Column(modifier = Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Discover is unavailable", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground)
-                Text(state.error ?: "", color = RoxyColors.muted, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp, bottom = 16.dp))
-                GreyButton("Try again", onClick = { vm.load(force = true) })
-            }
+            state.rows == null && state.error != null -> Scene(Icons.Outlined.ErrorOutline, "Discover is unavailable", state.error, main = SceneAction("Try again", Icons.Filled.Refresh) { vm.load(force = true) })
             state.rows == null -> Column(modifier = Modifier.fillMaxSize().padding(bottom = bottomInset)) {
                 RowSkeleton(modifier = Modifier.padding(top = 16.dp)); RowSkeleton(modifier = Modifier.padding(top = 22.dp)); RowSkeleton(modifier = Modifier.padding(top = 22.dp))
             }
@@ -578,7 +574,10 @@ fun PhoneDiscoverDetail(
 
     val d = detail
     if (d == null) {
-        if (error != null) Column(modifier = Modifier.fillMaxSize().statusBarsPadding().padding(PhonePad)) { BackCircle(onBack); Text(error ?: "", color = RoxyColors.error, modifier = Modifier.padding(top = 16.dp)) }
+        if (error != null || rememberAway()) Box(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+            tv.roxy.tv.ui.components.LoadError(error ?: "", onRetry = { error = null; scope.launch { reload() } })
+            BackCircle(onBack, modifier = Modifier.padding(12.dp))
+        }
         else DetailSkeleton(onBack)
         return
     }

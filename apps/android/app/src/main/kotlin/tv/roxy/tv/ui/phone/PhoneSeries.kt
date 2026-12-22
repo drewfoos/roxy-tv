@@ -139,13 +139,14 @@ fun PhoneSeries(
     val online by app.server.online.collectAsStateWithLifecycle()
     val dlIndex by app.downloads.settled.collectAsStateWithLifecycle()
     val hasDownloads = remember(dlIndex) { dlIndex.entries.values.any { it.titleId == seriesId && it.isDone } }
-    if (!online && hasDownloads && ((series == null && !state.loading) || state.episodesError != null)) {
+    // (Loading or not: with the server away nothing is coming, and the downloads are here.)
+    if (!online && hasDownloads && (series == null || state.episodesError != null || state.episodes.isEmpty())) {
         tv.roxy.tv.ui.components.OnServerBack { vm.load(); vm.retryEpisodes() }
         PhoneDownloadedTitle(titleId = seriesId, onBack = onBack, offlineNote = true)
         return
     }
     if (series == null) {
-        if (state.loading) DetailSkeleton(onBack) else Box(Modifier.fillMaxSize().statusBarsPadding()) {
+        if (state.loading && online) DetailSkeleton(onBack) else Box(Modifier.fillMaxSize().statusBarsPadding()) {
             tv.roxy.tv.ui.components.LoadError(state.error ?: "Not found", onRetry = { vm.load() })
             BackCircle(onBack, modifier = Modifier.padding(12.dp))
         }

@@ -15,7 +15,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -93,28 +92,28 @@ internal fun UpdateDot(ring: Color, modifier: Modifier = Modifier) {
 }
 
 /**
- * The crossed-out cloud in a tab's head while the server is away. Pressed, it says why
+ * What is in the way (a plane, no Wi-Fi, a crossed-out cloud: [linkIcon]) in a tab's head while the server is away. Pressed, it says why
  * (no network, or the server not answering) and looks for the server again at once.
  */
 @Composable
 fun OfflineMark(modifier: Modifier = Modifier) {
     val app = RoxyApp.get(LocalContext.current)
-    val online by app.server.online.collectAsStateWithLifecycle()
-    if (online) return
-    val words = rememberOfflineWords()
+    val link = rememberLink()
+    if (link == tv.roxy.tv.data.Link.Online) return
+    val words = rememberOfflineWords(link)
     val toast = LocalToast.current
     Box(
         modifier = modifier.size(36.dp).clip(CircleShape).clickable { app.server.checkSoon(); toast.show(words.strip + "  ·  looking again") }
             .semantics { contentDescription = words.strip }.testTag("offline-mark"),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(Icons.Outlined.CloudOff, contentDescription = null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(22.dp))
+        Icon(linkIcon(link), contentDescription = null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(22.dp))
     }
 }
 
 /**
  * What the shell says in passing about the server and the app's updates ([toast] is the
- * one the music's side says its words with): a save the server did not take; the server gone ("No network connection",
+ * one the music's side says its words with): a save the server did not take; the server gone ("You're offline",
  * "Can't reach your Roxy server") and back ("Back online"); an update offered, once a build,
  * with "Update" to press; an update under way, for as long as it is ([updateWork]); an update
  * that failed, with "Retry".
@@ -128,7 +127,7 @@ fun ShellNotices(toast: ToastHost) {
     // The words are read as the change comes (the network and the server are often lost together).
     LaunchedEffect(Unit) {
         app.server.online.drop(1).collect { on ->
-            val words = offlineWords(app.server.hasNetwork.value, app.downloads.settled.value.entries.values.count { it.isDone })
+            val words = offlineWords(app.server.link, app.downloads.settled.value.entries.values.count { it.isDone })
             toast.show(if (on) "Back online" else words.strip)
         }
     }

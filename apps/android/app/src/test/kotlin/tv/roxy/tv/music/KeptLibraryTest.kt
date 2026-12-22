@@ -100,15 +100,16 @@ class KeptLibraryTest {
     }
 
     @Test fun theWordsWithNoNetworkSayNoNetworkAndPointAtTheMusic() {
-        val off = musicAwayWords(hasNetwork = false, kept = 12)
+        val off = musicAwayWords(tv.roxy.tv.data.Link.Airplane, kept = 12)
         assertEquals("You're offline", off.title)
         assertFalse("no server to blame on a plane", "server" in off.body.lowercase())
         assertTrue(off.body, "12 songs on this phone" in off.body)
-        val away = musicAwayWords(hasNetwork = true, kept = 0)
+        val away = musicAwayWords(tv.roxy.tv.data.Link.ServerAway, kept = 0)
         assertTrue(away.body, "isn't answering" in away.body)
         for (w in listOf(off, away)) {
             assertFalse("never the shows' words", "Episodes" in w.body || "download" in w.body.lowercase())
         }
-        assertTrue(musicAwayWords(false, 1).body, "The song on this phone plays" in musicAwayWords(false, 1).body)
+        val one = musicAwayWords(tv.roxy.tv.data.Link.NoNetwork, 1).body
+        assertTrue(one, "The song on this phone is ready" in one)
     }
 }

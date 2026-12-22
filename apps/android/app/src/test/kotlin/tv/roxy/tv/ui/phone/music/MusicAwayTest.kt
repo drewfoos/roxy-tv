@@ -136,7 +136,7 @@ class MusicAwayTest {
     }
 
     @Test fun thePageForNothingKeptIsTheMusicsOwn() {
-        page { MusicAwayBody(hasNetwork = false, kept = 3, onRetry = "Try again" to {}, open = {}) }
+        page { MusicAwayBody(tv.roxy.tv.data.Link.NoNetwork, kept = 3, onRetry = false to {}, open = {}) }
         compose.onNodeWithTag("music-away-title").assertExists()
         assertTrue(compose.onAllNodes(hasText("You're offline")).fetchSemanticsNodes().isNotEmpty())
         assertTrue("the way to what is on the phone", has("music-away-kept"))

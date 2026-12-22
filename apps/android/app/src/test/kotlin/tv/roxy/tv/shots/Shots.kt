@@ -510,13 +510,13 @@ class Shots {
     @Test @Config(qualifiers = "w412dp-h915dp-port-xxhdpi")
     fun phoneOfflineHome() {
         away(hasNetwork = false); seedDownloads()
-        phoneOffline("phone-offline-home") { tv.roxy.tv.ui.phone.OfflineState(serverUrl = "http://192.168.1.50:8097", titles = offlineTitles, bottomInset = 0.dp, onRetry = {}, onDownloads = {}, onOpenTitle = {}) }
+        phoneOffline("phone-offline-home") { tv.roxy.tv.ui.phone.OfflineState(titles = offlineTitles, bottomInset = 0.dp, onRetry = {}, onDownloads = {}, onOpenTitle = {}) }
     }
 
     @Test @Config(qualifiers = "w412dp-h915dp-port-xxhdpi")
     fun phoneOfflineHomeEmpty() {
         away(hasNetwork = true)
-        phoneOffline("phone-offline-home-empty") { tv.roxy.tv.ui.phone.OfflineState(serverUrl = "http://192.168.1.50:8097", titles = emptyList(), bottomInset = 0.dp, onRetry = {}, onDownloads = {}, onOpenTitle = {}) }
+        phoneOffline("phone-offline-home-empty") { tv.roxy.tv.ui.phone.OfflineState(titles = emptyList(), bottomInset = 0.dp, onRetry = {}, onDownloads = {}, onOpenTitle = {}) }
     }
 
     @Test @Config(qualifiers = "w412dp-h915dp-port-xxhdpi")

@@ -40,7 +40,7 @@ class OfflineHomeSidesTest {
         compose.setContent {
             PhoneTheme {
                 CompositionLocalProvider(LocalSideSwitch provides switch) {
-                    OfflineState(serverUrl = "http://192.168.1.50:8097", titles = titles, bottomInset = 0.dp, onRetry = {}, onDownloads = {}, onOpenTitle = {})
+                    OfflineState(titles = titles, bottomInset = 0.dp, onRetry = {}, onDownloads = {}, onOpenTitle = {})
                 }
             }
         }

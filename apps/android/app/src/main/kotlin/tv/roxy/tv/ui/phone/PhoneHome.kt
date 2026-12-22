@@ -2,16 +2,10 @@ package tv.roxy.tv.ui.phone
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.StartOffset
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.graphics.drawscope.Stroke
 import tv.roxy.tv.data.downloads.DownloadedTitle
 import tv.roxy.tv.data.downloads.continueFromDownloads
 import androidx.compose.foundation.background
@@ -39,7 +33,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
@@ -49,6 +42,8 @@ import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -93,6 +88,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import tv.roxy.tv.RoxyApp
+import tv.roxy.tv.data.Link
 import androidx.compose.ui.platform.LocalConfiguration
 import tv.roxy.tv.api.Item
 import tv.roxy.tv.api.RoxyApi
@@ -134,7 +130,7 @@ fun PhoneHome(
 ) {
     val context = LocalContext.current
     val app = RoxyApp.get(context)
-    val vm: HomeViewModel = viewModel { HomeViewModel(app.api, libraryVersion = { app.items.version }) }
+    val vm: HomeViewModel = viewModel { HomeViewModel(app.api, libraryVersion = { app.items.version }, away = { !app.server.online.value }) }
     val state by vm.state.collectAsStateWithLifecycle()
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
     val byTab by vm.reloadingByTab.collectAsStateWithLifecycle()
@@ -163,24 +159,30 @@ fun PhoneHome(
         }
     }
 
+    // Whatever is on the page: read again when the server is back (rows in hand stay while it is).
+    tv.roxy.tv.ui.components.OnServerBack { if ((vm.state.value as? HomeUiState.Error)?.unauthorized != true) vm.load(silent = true) }
+    val link = rememberLink()
+    val unanswered by vm.unanswered.collectAsStateWithLifecycle()
+    // The server silent for a while, with rows on the page: not at once, a server that restarts is back in seconds.
+    var longAway by remember { mutableStateOf(false) }
+    LaunchedEffect(link == Link.Online) { longAway = false; if (link != Link.Online) { delay(LONG_AWAY_MS); longAway = true } }
+    val away = homeIsAway(link, state, unanswered, longAway)
+    if (away) {
+        // What is on the phone in place of the library. The rows stay in hand under it, and are there again as the server is.
+        val index by app.downloads.settled.collectAsStateWithLifecycle()
+        val titles = remember(index) { app.downloads.titles().filter { it.doneCount > 0 } }
+        OfflineState(titles = titles, bottomInset = bottomInset, onRetry = { vm.load(silent = true) }, onDownloads = onDownloads, onOpenTitle = onOpenDownloadedTitle)
+        return
+    }
     when (val s = state) {
         HomeUiState.Loading -> Box(Modifier.fillMaxSize().padding(bottom = bottomInset), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(color = ShowsColors.accent, strokeWidth = 3.dp, strokeCap = StrokeCap.Round, modifier = Modifier.size(40.dp))
         }
-        is HomeUiState.Error -> when {
-            // The server restarted or the Wi-Fi dropped: reload once it answers again.
-            s.offline -> {
-                tv.roxy.tv.ui.components.OnServerBack { vm.load() }
-                val index by app.downloads.settled.collectAsStateWithLifecycle()
-                val titles = remember(index) { app.downloads.titles().filter { it.doneCount > 0 } }
-                OfflineState(serverUrl = app.api.baseUrl, titles = titles, bottomInset = bottomInset, onRetry = { vm.load() }, onDownloads = onDownloads, onOpenTitle = onOpenDownloadedTitle)
-            }
-            else -> Column(modifier = Modifier.fillMaxSize().padding(PhonePad), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                if (!s.unauthorized) tv.roxy.tv.ui.components.OnServerBack { vm.load() }
-                Text(if (s.unauthorized) "Your session has expired." else "Could not load the library", color = RoxyColors.error, fontSize = 16.sp)
-                Text(s.message, color = RoxyColors.muted, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp, bottom = 16.dp))
-                if (s.unauthorized) GreyButton("Sign in again", onClick = onUnauthorized) else GreyButton("Retry", onClick = { vm.load() })
-            }
+        is HomeUiState.Error -> {
+            Scene(
+                Icons.Outlined.ErrorOutline, if (s.unauthorized) "Your session has expired" else "Couldn't load the library", s.message, tag = "home-error",
+                main = if (s.unauthorized) SceneAction("Sign in again", Icons.AutoMirrored.Filled.Login, onClick = onUnauthorized) else SceneAction("Retry", Icons.Filled.Refresh) { vm.load() },
+            )
         }
         // Nothing in the library yet: a proper welcome instead of an empty banner.
         is HomeUiState.Ready if s.heroes.isEmpty() && s.rows.all { it.items.isEmpty() } -> Box(modifier = Modifier.fillMaxSize()) {
@@ -324,7 +326,7 @@ private fun HomeHeader(alpha: Float, onSearch: () -> Unit, modifier: Modifier = 
     ) {
         SideHat(size = 32.dp)
         Spacer(Modifier.weight(1f))
-        OfflineMark()
+        OfflineMark(Modifier.padding(end = 10.dp))
         CastIcon()
         Spacer(Modifier.size(18.dp))
         Icon(Icons.Filled.Search, contentDescription = "Search", tint = Color.White, modifier = Modifier.size(26.dp).clickable(onClick = onSearch))
@@ -343,33 +345,33 @@ private fun rowTitle(key: String) = when (key) {
 /**
  * Home with the server away. With downloads on the phone it is a small Home made of them:
  * a line saying why, Continue Watching (from offline progress) and the downloaded titles.
- * With none, the hat sends out sonar rings while we look for the server.
+ * With none, the offline page every other tab has ([OfflinePage]), under Home's own top.
  */
 @Composable
-internal fun OfflineState(serverUrl: String, titles: List<DownloadedTitle>, bottomInset: Dp, onRetry: () -> Unit, onDownloads: () -> Unit, onOpenTitle: (String) -> Unit) {
+internal fun OfflineState(titles: List<DownloadedTitle>, bottomInset: Dp, onRetry: () -> Unit, onDownloads: () -> Unit, onOpenTitle: (String) -> Unit) {
     val context = LocalContext.current
     val app = RoxyApp.get(context)
     val scope = rememberCoroutineScope()
-    val words = rememberOfflineWords()
+    if (titles.isEmpty()) {
+        // Nothing downloaded: the page every other tab has then, under Home's own top. The hat is still
+        // the way to the music (its songs kept on the phone play away): Drew 2026-12-21, "I cant swap
+        // between shows and music on home page offline".
+        Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = PhonePad, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (canSwitchSides()) SideHat(size = 32.dp)
+                Spacer(Modifier.weight(1f).height(32.dp))
+                OfflineMark()
+            }
+            OfflinePage(onRetry = onRetry, bottomInset = bottomInset)
+        }
+        return
+    }
     val resume = remember(titles) { continueFromDownloads(titles) }
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().padding(bottom = bottomInset + 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        if (titles.isEmpty()) {
-            val (retryWord, retry) = rememberRetry(onRetry)
-            // Away, the hat is still the way to the music (its songs kept on the phone play
-            // away): Drew 2026-12-21, "I cant swap between shows and music on home page offline".
-            val switch = canSwitchSides()
-            if (switch) Row(modifier = Modifier.fillMaxWidth().padding(horizontal = PhonePad, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) { SideHat(size = 32.dp) }
-            Sonar(modifier = Modifier.padding(top = if (switch) 4.dp else 56.dp)) { WitchHat(size = 64.dp) }
-            Text(words.title, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.padding(top = 8.dp))
-            Text(serverUrl.removePrefix("http://").removePrefix("https://"), fontSize = 13.sp, color = RoxyColors.muted, modifier = Modifier.padding(top = 4.dp))
-            Text(words.body, fontSize = 14.sp, lineHeight = 21.sp, color = RoxyColors.muted, textAlign = TextAlign.Center, modifier = Modifier.padding(start = 40.dp, end = 40.dp, top = 12.dp, bottom = 24.dp))
-            PlayButton(retryWord, icon = Icons.Filled.Refresh, pill = true, onClick = retry)
-            return@Column
-        }
         // Home's own top (the hat, the way to the music as online) and Home's own rows and
         // cards, filled from the downloads.
-        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = PhonePad, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) { SideHat(size = 32.dp) }
-        OfflineNote(onRetry = onRetry, modifier = Modifier.padding(top = 10.dp))
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = PhonePad, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) { SideHat(size = 32.dp); Spacer(Modifier.weight(1f)); OfflineMark() }
+        OfflineNote(onRetry = onRetry, modifier = Modifier.padding(top = 4.dp))
         val saved: (Item, String, Int) -> String? = { item, type, px -> app.downloads.image(app.api, item, type, px) }
         if (resume.isNotEmpty()) {
             ContinueRow(
@@ -394,34 +396,21 @@ internal fun OfflineState(serverUrl: String, titles: List<DownloadedTitle>, bott
     }
 }
 
+/** How long the server is silent before Home gives its rows up for what is on the phone (with a network; with none it does at once). */
+private const val LONG_AWAY_MS = 12_000L
+
 /**
- * Three rings in the brand blue swelling out from the centre and fading, like a sonar
- * ping, with [content] (the hat) sitting still in the middle.
+ * Whether Home shows what is on the phone: always with no network at all, or one with no
+ * internet, whatever rows it has in hand (none of them would play); with the server silent on a
+ * network that works, when there are no rows, when a refresh got no answer ([unanswered]), or
+ * after a while ([longAway]).
  */
-@Composable
-private fun Sonar(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val transition = rememberInfiniteTransition(label = "sonar")
-    val phases = (0 until 3).map { i ->
-        transition.animateFloat(
-            initialValue = 0f, targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(2700, easing = LinearEasing), initialStartOffset = StartOffset(i * 900)),
-            label = "ring$i",
-        )
-    }
-    val accent = ShowsColors.accent
-    Box(modifier = modifier.size(220.dp), contentAlignment = Alignment.Center) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val maxR = size.minDimension / 2
-            for (p in phases) {
-                val t = p.value
-                val r = 36.dp.toPx() + (maxR - 36.dp.toPx()) * t
-                val alpha = (1f - t) * 0.55f
-                drawCircle(color = accent.copy(alpha = alpha), radius = r, style = Stroke(width = 2.dp.toPx()))
-                drawCircle(color = accent.copy(alpha = alpha * 0.12f), radius = r)
-            }
-        }
-        Box(modifier = Modifier.size(88.dp).clip(CircleShape).background(RoxyColors.surface), contentAlignment = Alignment.Center) { content() }
-    }
+internal fun homeIsAway(link: Link, state: HomeUiState, unanswered: Boolean, longAway: Boolean): Boolean = when {
+    // The server is just back and the rows are not in yet: the page stays until they are.
+    link == Link.Online -> (state as? HomeUiState.Error)?.offline == true
+    state is HomeUiState.Error && !state.offline && state.unauthorized -> false
+    state !is HomeUiState.Ready -> true
+    else -> link != Link.ServerAway || unanswered || longAway
 }
 
 /** Height of the full-bleed hero (image under the status bar, down to the timer bars). */
