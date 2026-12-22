@@ -381,6 +381,23 @@ class LibmpvPatchTest {
         assertTrue("the lock is destroyed with the font only", font.contains("-        pthread_mutex_destroy(&font->mutex);"))
     }
 
+    // libass/0007 (2026-12-22): of the limit the app sets on the TV a third was for finished lines,
+    // too little for a page of text that scrolls: each frame of it was drawn anew. Checked by
+    // tools/libmpv-check/run.sh subhash (8); the limit itself by SubtitleCacheOptionsTest.
+    @Test fun libassKeepsMoreFinishedLines() {
+        assertEquals("libmpv.so says how much", abis,
+            abis.filter { bytes("jni/$it/libmpv.so").has("MB of finished lines and") })
+    }
+
+    // mpv hands libass's own "verbose" lines on as "trace" ones, which the app's log never has: a
+    // patch's words meant for it are said as information (p18's about NEON could not be read there).
+    @Test fun whatThePatchedLibassSaysReachesTheVerboseLog() {
+        for (name in listOf("0005-blur-with-neon-on-32-bit-arm.patch", "0007-more-room-for-finished-lines.patch")) {
+            val said = File("../tools/libmpv-patches/libass/$name").readLines().filter { it.startsWith("+") && "ass_msg(" in it }
+            assertTrue(name, said.isNotEmpty() && said.all { "MSGL_INFO" in it })
+        }
+    }
+
     // mpv/0014 (the TV's seek hitch, 2026-12-20): after every seek the sound output read its
     // whole track (150 ms) of mpv's 200 ms queue at once, and the next read found too little
     // (an underrun at every seek); and until the track's first timestamp that moved, it took the
@@ -469,6 +486,7 @@ class LibmpvPatchTest {
             "0013-sub-change-rendered-ahead-after-a-moving-frame.patch", "0014-audiotrack-the-sounds-start-after-a-seek.patch",
             "0015-sub-ass-threads.patch", "0017-sub-a-frame-stands-in-for-a-late-one-while-lines-follow.patch",
             "0018-sub-frames-the-picture-has-passed-make-room.patch", "0019-mkv-every-line-on-screen-after-a-seek.patch",
-            "0005-blur-with-neon-on-32-bit-arm.patch", "0006-font-lock-destroyed-once.patch", "0016-tls-verify-on-android.patch", "0003-tls-mbedtls-the-systems-certificates.patch"), patches)
+            "0005-blur-with-neon-on-32-bit-arm.patch", "0006-font-lock-destroyed-once.patch",
+            "0007-more-room-for-finished-lines.patch", "0016-tls-verify-on-android.patch", "0003-tls-mbedtls-the-systems-certificates.patch"), patches)
     }
 }

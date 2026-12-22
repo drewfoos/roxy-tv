@@ -19,6 +19,9 @@
 //                          the script rendered with no font to be had, and all of it let go: no
 //                          lock may be destroyed that is not one (Android ends a program for it;
 //                          this C library says nothing). Linked with --wrap for the two calls.
+//   libass-check scroll <script.ass> <w> <h> <fps> <MB>
+//                          a script of moving lines rendered with that limit for what is kept:
+//                          how many pictures were blurred in its first two seconds and after them
 #include "config.h"
 #include "ass_compat.h"
 
@@ -29,6 +32,7 @@
 #include "ass.h"
 #include "ass_utils.h"
 #include "ass_font.h"
+#include "ass_bitmap.h"
 #include "ass_outline.h"
 #include <math.h>
 #include <stdint.h>
@@ -299,6 +303,46 @@ static int nofont_mode(const char *script, int w, int h, double fps)
     return 0;
 }
 
+// ---- a text that scrolls
+
+bool __real_ass_gaussian_blur(const BitmapEngine *engine, Bitmap *bm, double r2x, double r2y);
+static long blurs;
+
+bool __wrap_ass_gaussian_blur(const BitmapEngine *engine, Bitmap *bm, double r2x, double r2y)
+{
+    blurs++;
+    return __real_ass_gaussian_blur(engine, bm, r2x, r2y);
+}
+
+static int scroll_mode(const char *script, int w, int h, double fps, int megabytes)
+{
+    ASS_Library *lib = ass_library_init();
+    ass_set_message_cb(lib, quiet, NULL);
+    ASS_Renderer *r = renderer(lib, 1);
+    ass_set_frame_size(r, w, h);
+    ass_set_storage_size(r, w, h);
+    ass_set_fonts(r, NULL, "sans-serif", ASS_FONTPROVIDER_AUTODETECT, NULL, 1);
+    ass_set_cache_limits(r, 3000, megabytes);
+    ASS_Track *t = ass_read_file(lib, (char *)script, NULL);
+    if (!t)
+        return 2;
+    long long to = 0;
+    for (int i = 0; i < t->n_events; i++)
+        to = FFMAX(to, t->events[i].Start + t->events[i].Duration);
+    long first = 0, images = 0, frames = 0;
+    for (long n = 0; n * 1000 / fps < to; n++, frames++) {
+        for (ASS_Image *img = ass_render_frame(r, t, (long long) (n * 1000 / fps), NULL); img; img = img->next)
+            images++;
+        if (n < 2 * fps)
+            first = blurs;
+    }
+    printf("%ld frames, %ld images; %ld blurs in the first two seconds, %ld after them\n", frames, images, first, blurs - first);
+    ass_free_track(t);
+    ass_renderer_done(r);
+    ass_library_done(lib);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "numbers"))
@@ -309,7 +353,10 @@ int main(int argc, char **argv)
         return range_mode(argv[2], atoi(argv[3]), atoi(argv[4]), atof(argv[5]), atoi(argv[6]));
     if (argc == 6 && !strcmp(argv[1], "nofont"))
         return nofont_mode(argv[2], atoi(argv[3]), atoi(argv[4]), atof(argv[5]));
+    if (argc == 7 && !strcmp(argv[1], "scroll"))
+        return scroll_mode(argv[2], atoi(argv[3]), atoi(argv[4]), atof(argv[5]), atoi(argv[6]));
     fprintf(stderr, "usage: libass-check numbers | frames <script.ass> <w> <h> <fps> [threads] | "
-                    "range <script.ass> <w> <h> <fps> <threads> | nofont <script.ass> <w> <h> <fps>\n");
+                    "range <script.ass> <w> <h> <fps> <threads> | nofont <script.ass> <w> <h> <fps> | "
+                    "scroll <script.ass> <w> <h> <fps> <MB>\n");
     return 2;
 }

@@ -503,7 +503,7 @@ index 6cea723..d00a2e1 100644
  #endif
      priv->engine = ass_bitmap_engine_init(flags);
 +#if ASS_ARM32_NEON
-+    ass_msg(library, MSGL_V, "Blurring with NEON on 32-bit ARM");
++    ass_msg(library, MSGL_INFO, "Blurring with NEON on 32-bit ARM");
 +#endif
  
      priv->cache.font_cache = ass_font_cache_create();

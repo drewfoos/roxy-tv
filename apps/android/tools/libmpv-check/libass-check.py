@@ -1,4 +1,4 @@
-"""Roxy's libass (run.sh subhash): libass/0001-0006 against the 0.17.5 release.
+"""Roxy's libass (run.sh subhash): libass/0001-0007 against the 0.17.5 release.
 
 usage: libass-check.py <work folder>
 
@@ -12,7 +12,7 @@ libass PR #793 with the rest of the libass Roxy's web already runs (jassub's: am
 of whole numbers without strtoll()), 0003 Roxy's ass_frame_static_range(), kept per event so
 that it holds when events are rendered on several threads at once, 0004 a font's lock that may be
 taken again by the thread that holds it, 0005 the blur with NEON on 32-bit ARM, 0006 a font's lock
-destroyed once.
+destroyed once, 0007 more of what may be kept for finished lines.
 
 Checks:
   1. On 32-bit ARM (the TV's processor, where a 64-bit division is a call into the compiler's
@@ -37,6 +37,10 @@ Checks:
   7. libass/0006: a script rendered with no font to be had and let go destroys no lock that is not
      one (a font no face of which opened destroyed its lock twice, and Android ended the program:
      "pthread_mutex_destroy called on a destroyed mutex").
+  8. libass/0007: a page of blurred text that scrolls (three layers, as My Dress-Up Darling S01E07
+     has at 12:38) is blurred in its first two seconds only, with the limit the app sets on the TV
+     (80 MB): each place it can stand at is made once and kept. (With a third of the limit for
+     them, each was let go just before it was wanted again, and every frame was drawn anew.)
 Exit status 0 = all passed.
 """
 import os
@@ -84,7 +88,7 @@ def built(which):
     if made.returncode:
         raise RuntimeError("libass (%s) did not build: %s" % (which, (made.stdout + made.stderr)[-600:]))
     exe = os.path.join(W, "libass-check-" + which)
-    made = sh("gcc -O2 -Wall -D_GNU_SOURCE -Wl,--wrap=pthread_mutex_init,--wrap=pthread_mutex_destroy -o %s /h/libass-check.c -I%s/libass -I%s $(PKG_CONFIG_PATH=%s/lib/x86_64-linux-gnu/pkgconfig "
+    made = sh("gcc -O2 -Wall -D_GNU_SOURCE -Wl,--wrap=pthread_mutex_init,--wrap=pthread_mutex_destroy,--wrap=ass_gaussian_blur -o %s /h/libass-check.c -I%s/libass -I%s $(PKG_CONFIG_PATH=%s/lib/x86_64-linux-gnu/pkgconfig "
               "pkg-config --cflags --libs --static libass) -lm" % (exe, src, b, prefix))
     if made.returncode:
         raise RuntimeError("libass-check (%s) did not build: %s" % (which, made.stderr[-600:]))
@@ -123,6 +127,19 @@ def ranges(path):
     lines = ["Dialogue: %d,%s,%s,Default,,0,0,0,,%s\n" % (i, stamp(a), stamp(b), t) for i, (a, b, t) in enumerate(ev)]
     with open(path, "w", encoding="utf-8") as f:
         f.write(HEAD + "".join(lines))
+
+
+def scroll(path):
+    """A page of text in three layers (the letters, their border, a wide glow) that moves up."""
+    words = ("A day in June. She invited her classmate, for whom she has feelings, into her room to lend him some "
+             "films. However, before she realized, the two were sitting down next to each other on the sofa. It turned "
+             "into a date watching films in her room. Her heart beat faster with an excitement she could not suppress. "
+             "The two of them alone in a room, watching films. Surely something will happen...")
+    looks = ("\\blur1", "\\bord4.5\\blur1", "\\bord4.5\\3a&HB0&\\blur10")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(HEAD.replace("PlayResX: 1280", "PlayResX: 1920").replace("PlayResY: 720", "PlayResY: 1080") +
+                "".join("Dialogue: %d,0:00:00.00,0:00:08.55,Default,,490,500,0,,{\\an5\\shad0\\bord0\\fs62\\move(1442,1553,1442,488)%s}%s\n"
+                        % (2 - i, look, words) for i, look in enumerate(looks)))
 
 
 def asks(src, config):
@@ -233,6 +250,14 @@ def main():
     m = re.search(r"(\d+) images; (\d+) locks made, (\d+) destroyed, (\d+) destroyed that were none", r.stdout)
     result("a script no font can be had for is let go with every lock destroyed once",
            r.returncode == 0 and m is not None and m.group(2) == m.group(3) and int(m.group(2)) > 1 and m.group(4) == "0",
+           r.stdout.strip() or r.stderr[-200:])
+
+    moving = os.path.join(W, "scroll.ass")
+    scroll(moving)
+    r = sh("%s scroll %s 1920 1080 23.976 80" % (after, moving))
+    m = re.search(r"(\d+) images; (\d+) blurs in the first two seconds, (\d+) after them", r.stdout)
+    result("a page of blurred text that scrolls is blurred in its first two seconds only",
+           r.returncode == 0 and m is not None and int(m.group(1)) > 0 and int(m.group(2)) >= 24 and m.group(3) == "0",
            r.stdout.strip() or r.stderr[-200:])
 
     print("all passed" if not failures else "FAILED")

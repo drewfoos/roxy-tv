@@ -13,7 +13,7 @@ import java.io.File
  */
 class SubtitleCacheOptionsTest {
     @Test fun aDeviceShortOfMemoryHoldsLibassBelowItsOwnLimits() {
-        assertEquals(listOf("sub-bitmap-max-size" to "64", "sub-glyph-limit" to "3000"), subtitleCacheOptions(lowRam = true))
+        assertEquals(listOf("sub-bitmap-max-size" to "80", "sub-glyph-limit" to "3000"), subtitleCacheOptions(lowRam = true))
     }
 
     @Test fun anotherDeviceLeavesLibassItsOwnLimits() {
@@ -24,7 +24,17 @@ class SubtitleCacheOptionsTest {
     @Test fun theBenchSwitchSetsTheLimitOnAnyDevice() {
         assertEquals(listOf("sub-bitmap-max-size" to "32", "sub-glyph-limit" to "3000"), subtitleCacheOptions(lowRam = false, bench = "32"))
         assertEquals(emptyList<Pair<String, String>>(), subtitleCacheOptions(lowRam = true, bench = "0"))
-        assertEquals(listOf("sub-bitmap-max-size" to "64", "sub-glyph-limit" to "3000"), subtitleCacheOptions(lowRam = true, bench = "not a number"))
+        assertEquals(listOf("sub-bitmap-max-size" to "80", "sub-glyph-limit" to "3000"), subtitleCacheOptions(lowRam = true, bench = "not a number"))
+    }
+
+    // A page of text that scrolls comes back to eight places, 37 MB of finished lines (My Dress-Up
+    // Darling S01E07 at 12:38). With less room each was drawn anew for every frame, too slowly for
+    // the TV, and the text moved in jerks. libass gives finished lines three fifths (libass/0007).
+    @Test fun aPageOfTextThatScrollsFits() {
+        val limit = subtitleCacheOptions(lowRam = true).toMap().getValue("sub-bitmap-max-size").toInt()
+        val patch = File("../tools/libmpv-patches/libass/0007-more-room-for-finished-lines.patch").readText()
+        assertTrue("three fifths of the limit", patch.contains("+        composite_cache = bitmap_cache / 5 * 3;"))
+        assertTrue("${limit / 5 * 3} MB for a page of 37", limit / 5 * 3 >= 40)
     }
 
     // They are mpv options, which take effect only when set before the player is initialised.

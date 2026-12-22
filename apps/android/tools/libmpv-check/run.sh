@@ -43,7 +43,7 @@
 #                                          GPU's texture limit is drawn so; the GPU's texture
 #                                          for a large frame is let go at a new file
 #                                          (subs-flat-check.py)
-#   tools/libmpv-check/run.sh subhash      libass/0001-0006 against the 0.17.5 release: on 32-bit
+#   tools/libmpv-check/run.sh subhash      libass/0001-0007 against the 0.17.5 release: on 32-bit
 #                                          ARM (the NDK's compiler) the cache asks for no 64-bit
 #                                          division and the tag reader for no strtoll(); numbers
 #                                          are read and a script is rendered as 0.17.5 does, on
@@ -51,7 +51,9 @@
 #                                          holds on four; libass's own checks of its filters run
 #                                          as built for 32-bit ARM (qemu-arm): the blur with NEON
 #                                          is there and gives what the C one gives; no lock is
-#                                          destroyed twice where no font can be had
+#                                          destroyed twice where no font can be had; a page of
+#                                          text that scrolls is drawn once for each place it can
+#                                          stand at, not for every frame
 #                                          (libass-check.py, libass-check.c)
 #   tools/libmpv-check/run.sh wrapper      wrapper.patch: the JNI wrapper's event thread against a
 #                                          stand-in JNIEnv that keeps JNI's rule for exceptions
@@ -267,7 +269,7 @@ if [ "$WHAT" = all ] || [ "$WHAT" = subflat ]; then
 fi
 
 if [ "$WHAT" = all ] || [ "$WHAT" = subhash ]; then
-  echo "== libass/0001-0006: upstream since 0.17.5, the threads, the static range per event, the font lock, the blur on 32-bit ARM"
+  echo "== libass/0001-0007: upstream since 0.17.5, the threads, the static range per event, the font lock, the blur on 32-bit ARM, what is kept"
   # (Docker's filter of system calls refuses the question Android's C library asks the kernel at a
   # program's start, "personality", as qemu-arm hands it on: off for this container, which has no
   # network and no privileges.)

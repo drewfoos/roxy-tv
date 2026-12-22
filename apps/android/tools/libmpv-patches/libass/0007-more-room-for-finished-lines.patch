@@ -1,0 +1,24 @@
+diff --git a/libass/ass_render_api.c b/libass/ass_render_api.c
+index 6e185ed..290a2ac 100644
+--- a/libass/ass_render_api.c
++++ b/libass/ass_render_api.c
+@@ -220,8 +220,18 @@ void ass_set_cache_limits(ASS_Renderer *render_priv, int glyph_max,
+     size_t bitmap_cache, composite_cache;
+     if (bitmap_max) {
+         bitmap_cache = MEGABYTE * (size_t) bitmap_max;
+-        composite_cache = bitmap_cache / (COMPOSITE_CACHE_RATIO + 1);
++        // Three fifths for the lines as they are shown (put together, bordered and
++        // blurred), not a third: a text that scrolls is made in eight versions, one
++        // for each eighth of a pixel it can stand at, and comes back to each of them
++        // for as long as it moves. A page of text in three layers is 37 MB of them:
++        // with room for 21 every one was let go just before it was wanted again, and
++        // each frame was drawn and blurred anew. What a line is made of, the glyphs,
++        // is wanted again only when one of these is not there.
++        composite_cache = bitmap_cache / 5 * 3;
+         bitmap_cache -= composite_cache;
++        ass_msg(render_priv->library, MSGL_INFO, "Keeping up to %d MB of finished lines "
++                "and %d MB of glyphs", (int) (composite_cache / MEGABYTE),
++                (int) (bitmap_cache / MEGABYTE));
+     } else {
+         bitmap_cache = BITMAP_CACHE_MAX_SIZE;
+         composite_cache = COMPOSITE_CACHE_MAX_SIZE;
