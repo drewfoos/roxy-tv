@@ -69,8 +69,9 @@ class PlayerLayerTest {
                         }
                         when {
                             path == "/v1/system/info" -> send("""{"product":"roxy","id":"srv-1"}""")
-                            // A video the server no longer has.
-                            path == "/v1/items/gone" -> send("""{"error":"No such item."}""", 404)
+                            // A video the server no longer has. (Said after a while: what the player shows
+                            // before it, its picture and "S00", is not the error the test waits for.)
+                            path == "/v1/items/gone" -> { Thread.sleep(300); send("""{"error":"No such item."}""", 404) }
                             // What a play asks first: held to the test's end, so the player stays loading.
                             path == "/v1/items/e1" || path == "/v1/items/e2" -> over.await(60, TimeUnit.SECONDS)
                             else -> send("{}")
@@ -165,7 +166,7 @@ class PlayerLayerTest {
         play("gone")
         until("the player saying it cannot play") {
             open() && compose.onAllNodes(androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag("dock-video"))).fetchSemanticsNodes()
-                .any { n -> n.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text)?.any { it.text.isNotBlank() } == true }
+                .any { n -> n.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text)?.any { ' ' in it.text.trim() } == true }
         }
         compose.onNodeWithTag("dock-video").performTouchInput { swipe(center, center + Offset(0f, height * 6f), durationMillis = 400) }
         until("the drag to have done whatever it does") { compose.mainClock.advanceTimeBy(1_000); true }
