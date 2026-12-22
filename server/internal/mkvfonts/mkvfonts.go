@@ -167,8 +167,15 @@ func Find(r io.ReaderAt, size int64) (Apart, error) {
 			return Apart{}, err
 		}
 		out.Patches = append(out.Patches, p)
-		out.Hidden += hidden
-		voids = append(voids, span{pos, pos + (p.Offset - pos) + int64(len(p.Data)) + hidden})
+		voids = append(voids, span{pos, pos + (p.Offset - pos) + int64(len(p.Data)) + hidden, hidden})
+	}
+	// Attachments that say they begin inside other attachments (no real file has any) go
+	// with the Void that covers those: settled leaves their patch out, and what they hold is
+	// counted once.
+	for _, v := range voids {
+		if !within(v.from, voids) {
+			out.Hidden += v.hides
+		}
 	}
 	if out.Hidden > 0 {
 		// With nothing put apart, the entries for attachments stay as they are: named
@@ -190,7 +197,18 @@ func Find(r io.ReaderAt, size int64) (Apart, error) {
 	return withWas(r, out)
 }
 
-type span struct{ from, to int64 }
+// span is an element made a Void: where it begins and ends, and the bytes of attachments in it.
+type span struct{ from, to, hides int64 }
+
+// within says whether pos lies inside one of the spans, past its first byte.
+func within(pos int64, in []span) bool {
+	for _, v := range in {
+		if pos > v.from && pos < v.to {
+			return true
+		}
+	}
+	return false
+}
 
 // settled leaves out a SeekHead patch that lies inside a Void (it is skipped whole anyway)
 // and refuses patches that overlap otherwise: two elements of one file never do, so such
@@ -198,13 +216,7 @@ type span struct{ from, to int64 }
 func settled(a Apart, voids []span) (Apart, error) {
 	var kept []Patch
 	for _, p := range a.Patches {
-		inside := false
-		for _, v := range voids {
-			if p.Offset > v.from && p.Offset < v.to {
-				inside = true
-			}
-		}
-		if !inside {
+		if !within(p.Offset, voids) {
 			kept = append(kept, p)
 		}
 	}
