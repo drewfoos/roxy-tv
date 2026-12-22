@@ -100,7 +100,7 @@ func TestTrustedRealIPPastSeveralProxies(t *testing.T) {
 // it was the network ::/32: it held ::1 and not the proxy), an IPv6 address alone is that
 // one address, and an entry that cannot be read is said in the log, not dropped in silence.
 func TestParseNets(t *testing.T) {
-	var logged strings.Builder
+	var logged logText
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
 	t.Cleanup(func() { slog.SetDefault(old) })

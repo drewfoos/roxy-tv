@@ -58,7 +58,7 @@ func TestAStartReportIsOneLineInTheLog(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var logged strings.Builder
+	var logged logText
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
 	t.Cleanup(func() { slog.SetDefault(old) })
@@ -94,7 +94,7 @@ func TestAStartReportIsOneLineInTheLog(t *testing.T) {
 // to the log, not twenty a second: more than real plays need, then 429.
 func TestStartReportsFromOneDeviceAreLimited(t *testing.T) {
 	s, _, _ := streamFixture(t)
-	var logged strings.Builder
+	var logged logText
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
 	t.Cleanup(func() { slog.SetDefault(old) })
@@ -121,7 +121,7 @@ func TestStartReportsFromOneDeviceAreLimited(t *testing.T) {
 // report of its last run at a start, and keeps a refused one for the next start.
 func TestCrashReportsFromOneDeviceAreLimited(t *testing.T) {
 	s := &Server{}
-	var logged strings.Builder
+	var logged logText
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
 	t.Cleanup(func() { slog.SetDefault(old) })
@@ -158,7 +158,7 @@ func TestCrashReportsFromOneDeviceAreLimited(t *testing.T) {
 // not written.
 func TestAFailedStartIsLoggedWithItsReference(t *testing.T) {
 	s, _, _ := streamFixture(t)
-	var logged strings.Builder
+	var logged logText
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
 	t.Cleanup(func() { slog.SetDefault(old) })

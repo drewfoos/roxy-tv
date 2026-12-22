@@ -14,16 +14,43 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 
 	_ "modernc.org/sqlite"
 )
 
+// logText is what was logged, read by a test while the server it started goes on: a router's
+// own work (the encoder looked for at a start) logs from goroutines of its own, and a plain
+// buffer read under one of them was a data race, seen on CI.
+type logText struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *logText) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *logText) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+func (l *logText) Reset() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.b.Reset()
+}
+
 // captureLog collects what is logged while a test runs.
-func captureLog(t *testing.T) *bytes.Buffer {
+func captureLog(t *testing.T) *logText {
 	t.Helper()
-	var buf bytes.Buffer
+	var buf logText
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(old) })

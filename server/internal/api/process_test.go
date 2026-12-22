@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -40,7 +39,7 @@ func TestTheAdminSeesTheProcess(t *testing.T) {
 // The log says when the memory the runtime holds passes its mark (80% of GOMEMLIMIT, or
 // 1 GB without one), once, and again only after it was back well under.
 func TestTheMemoryPassingItsMarkIsLogged(t *testing.T) {
-	var logged bytes.Buffer
+	var logged logText
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
 	t.Cleanup(func() { slog.SetDefault(old) })
