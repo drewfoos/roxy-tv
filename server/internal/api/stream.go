@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"compress/gzip"
 	"io"
 	"log/slog"
 	"mime"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
@@ -19,6 +21,7 @@ import (
 	"github.com/roxy-media/roxy/server/internal/music"
 	"github.com/roxy-media/roxy/server/internal/probe"
 	"github.com/roxy-media/roxy/server/internal/safefs"
+	"github.com/roxy-media/roxy/server/internal/web"
 )
 
 func extractedCount(atts []model.Attachment) int {
@@ -176,10 +179,33 @@ func (s *Server) getAttachment(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		setAttachmentHeaders(w.Header(), a)
-		http.ServeContent(w, r, "", fi.ModTime(), f)
+		sendFont(w, r, fi.ModTime(), f)
 		return
 	}
 	writeError(w, 404, "attachment not found")
+}
+
+// sendFont sends a font, packed (gzip) for a client that takes it so: a TrueType font packs
+// to about half, and a player away from home waits for them before its first picture (31 fonts,
+// 10.5 MB, 45 s over a slow line; packed 5.4 MB). A part of it, a client that asks whether
+// it changed, and a font that is packed already (WOFF) are served as the file is.
+func sendFont(w http.ResponseWriter, r *http.Request, modified time.Time, f *os.File) {
+	w.Header().Add("Vary", "Accept-Encoding")
+	head := make([]byte, 4)
+	n, _ := f.ReadAt(head, 0)
+	packed := n == 4 && (string(head) == "wOFF" || string(head) == "wOF2")
+	if packed || r.Method != http.MethodGet || r.Header.Get("Range") != "" || r.Header.Get("If-Modified-Since") != "" ||
+		!web.AcceptsGzip(r.Header.Get("Accept-Encoding")) {
+		http.ServeContent(w, r, "", modified, f)
+		return
+	}
+	w.Header().Set("Content-Encoding", "gzip")
+	w.Header().Set("Last-Modified", modified.UTC().Format(http.TimeFormat))
+	z, _ := gzip.NewWriterLevel(w, 5)
+	if _, err := io.Copy(z, f); err != nil {
+		return // the client went away; without the end of the packed stream it is not taken for whole
+	}
+	_ = z.Close()
 }
 
 // setAttachmentHeaders: a font type from the allow-list (else octet-stream), no sniffing,

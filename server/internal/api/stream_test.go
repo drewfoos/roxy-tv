@@ -1,7 +1,10 @@
 package api
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -162,6 +165,59 @@ func TestAttachmentNeverServedAsHTML(t *testing.T) {
 	// An attachment row pointing outside the attachment cache (at the database) is refused.
 	if rec := get(h, "/v1/sources/src1/attachments/7"); rec.Code == 200 {
 		t.Errorf("attachment outside the cache was served (%d bytes)", rec.Body.Len())
+	}
+}
+
+// A player away from home waits for a file's fonts before its first picture, and they went
+// over the link as they are, twice as large as they need be (2026-12-21: 45 s for 10.5 MB).
+func TestAFontIsSentPackedToAClientThatTakesItSo(t *testing.T) {
+	s, h, _ := streamFixture(t)
+	const path = "/v1/sources/src1/attachments/4"
+	file := filepath.Join(s.cfg.AttachmentsDir(), "src1", "Font.ttf")
+	font := append([]byte("\x00\x01\x00\x00"), bytes.Repeat([]byte("glyphs "), 40_000)...)
+	if err := os.WriteFile(file, font, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gz := map[string]string{"Accept-Encoding": "gzip"}
+	rec := getWith(h, path, gz)
+	if rec.Code != 200 || rec.Header().Get("Content-Encoding") != "gzip" || rec.Body.Len() > len(font)/4 {
+		t.Fatalf("asked for packed: %d %q, %d bytes of %d", rec.Code, rec.Header().Get("Content-Encoding"), rec.Body.Len(), len(font))
+	}
+	if cl := rec.Header().Get("Content-Length"); cl != "" {
+		t.Errorf("a length of %s said for a packed font", cl)
+	}
+	if ct, no := rec.Header().Get("Content-Type"), rec.Header().Get("X-Content-Type-Options"); ct != "application/x-truetype-font" || no != "nosniff" {
+		t.Errorf("packed, its headers are others: %q %q", ct, no)
+	}
+	z, err := gzip.NewReader(rec.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := io.ReadAll(z); err != nil || !bytes.Equal(got, font) {
+		t.Fatalf("unpacked it is another file: %d bytes, %v", len(got), err)
+	}
+	for name, hd := range map[string]map[string]string{
+		"not asked for": {}, "refused": {"Accept-Encoding": "br, gzip;q=0"},
+		"a part": {"Accept-Encoding": "gzip", "Range": "bytes=0-9"},
+	} {
+		rec := getWith(h, path, hd)
+		want := font
+		if name == "a part" {
+			want = font[:10]
+		}
+		if rec.Header().Get("Content-Encoding") != "" || !bytes.Equal(rec.Body.Bytes(), want) {
+			t.Errorf("%s: %d, encoding %q, %d bytes", name, rec.Code, rec.Header().Get("Content-Encoding"), rec.Body.Len())
+		}
+		if !strings.Contains(rec.Header().Get("Vary"), "Accept-Encoding") {
+			t.Errorf("%s: a cache is not told that it differs", name)
+		}
+	}
+	// One that is packed already gains nothing.
+	if err := os.WriteFile(file, append([]byte("wOF2"), font...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if rec := getWith(h, path, gz); rec.Header().Get("Content-Encoding") != "" {
+		t.Error("a WOFF2 font was packed a second time")
 	}
 }
 

@@ -225,7 +225,7 @@ func serveGzipped(w http.ResponseWriter, r *http.Request, sub fs.FS, p string, c
 		return false
 	}
 	w.Header().Add("Vary", "Accept-Encoding")
-	if r.Header.Get("Range") != "" || !acceptsGzip(r.Header.Get("Accept-Encoding")) {
+	if r.Header.Get("Range") != "" || !AcceptsGzip(r.Header.Get("Accept-Encoding")) {
 		return false
 	}
 	body, ok := cache.Load(p)
@@ -252,8 +252,8 @@ func serveGzipped(w http.ResponseWriter, r *http.Request, sub fs.FS, p string, c
 	return true
 }
 
-// acceptsGzip: the Accept-Encoding header names gzip and does not refuse it (q=0).
-func acceptsGzip(header string) bool {
+// AcceptsGzip: the Accept-Encoding header names gzip and does not refuse it (q=0).
+func AcceptsGzip(header string) bool {
 	for _, part := range strings.Split(header, ",") {
 		name, params, _ := strings.Cut(strings.TrimSpace(part), ";")
 		if strings.EqualFold(strings.TrimSpace(name), "gzip") {

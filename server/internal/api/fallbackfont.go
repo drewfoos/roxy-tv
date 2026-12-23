@@ -91,6 +91,6 @@ func serveFont(w http.ResponseWriter, r *http.Request, paths []string, family st
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	h.Set("Cache-Control", "private, max-age=86400")
-	http.ServeContent(w, r, "", fi.ModTime(), f)
+	sendFont(w, r, fi.ModTime(), f)
 	return true
 }
