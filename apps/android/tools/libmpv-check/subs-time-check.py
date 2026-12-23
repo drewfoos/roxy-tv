@@ -64,6 +64,16 @@ Checks:
      picture at 6 s is the same started there as played to (before: 500 lines at most, the
      rest of the drawing and the dialogue missing until they were over: the magazine cover in
      My Dress-Up Darling's second episode after a skip).
+ 12. mpv/0020: the first picture after a skip has its subtitles on it. A sign and a line of
+     dialogue stand from 5 s, the picture has a white mark from then on, so each picture of
+     the screen says whether it is of the new place; a playing player skips to 7 s and back
+     to 2 s, eight times over. With frames of subtitles that take 150 ms both are on every
+     picture of the new place (before: the picture came first and by itself, and the lines
+     popped up after it). With frames that take 700 ms the picture does not wait for ever: it
+     is there within half a second, and the lines follow. (Not caught here: a wait used up by
+     a picture from before the skip that is drawn once more after it. It happened in a few of
+     382 skips through real episodes; the core tells of the picture itself for that reason.) And a track turned on in the middle of playing holds no
+     picture up.
 Exit status 0 = all passed.
 """
 import json
@@ -72,6 +82,7 @@ import re
 import socket
 import subprocess
 import sys
+import threading
 import time
 
 MPV, W = sys.argv[1], sys.argv[2]
@@ -465,6 +476,53 @@ def main():
     result("a player started in the middle shows every line that is on screen there (1,201 of them)",
            want[0] >= 1200 * 20 and want[1] > 300 and got == want,   # (a piece: 8 x 4, its edges softer)
            "red and white pixels at 6 s: %d and %d played to, %d and %d started there" % (want[0], want[1], got[0], got[1]))
+
+    # 12. The first picture after a skip.
+    skip = make("skip", [event(5.0, 11.0, "Line", "the line of dialogue stands")], sign(5.0, 11.0),
+                mark="drawbox=0:340:640:20:white:fill:enable='gte(t,5)'")
+    for ms in (150, 700):
+        p = Player(os.path.join(W, "skip%d.log" % ms), APP + GPU + ["--keep-open=always", skip], ms)
+        while time.monotonic() - p.t0 < 60 and (p.get("time-pos") or 0) < 2.0:
+            time.sleep(0.02)
+        rows, times = [], 8 if ms == 150 else 1
+        film = threading.Thread(target=lambda: rows.extend(recorded(2.0 + 1.6 * times, 50)))
+        film.start()
+        time.sleep(1.0)
+        for n in range(times):
+            if n:
+                p.cmd("seek", 2, "absolute+exact")
+                time.sleep(0.8)
+            p.cmd("seek", 7, "absolute+exact")
+            time.sleep(0.8)
+        film.join()
+        text = p.close()
+        new = [n for n, r in enumerate(rows) if r[1] >= 10000]    # the mark alone: 640 x 20
+        bare = [n for n in new if rows[n][0] < 20000]
+        said = re.search(r"(\d+) first pictures of a place waited for theirs, (\d+) ms at most, (\d+) of them in vain", text)
+        most = int(said.group(2)) if said else -1
+        if ms == 150:
+            result("the first picture after a skip has its subtitles on it (each frame %d ms)" % ms,
+                   len(new) >= 30 and not bare and said and int(said.group(3)) == 0,
+                   "%d pictures of the screen from the new place in 8 skips, %d without the sign; the longest wait: %d ms"
+                   % (len(new), len(bare), most))
+        else:
+            result("a picture after a skip does not wait for ever for its subtitles (each frame %d ms)" % ms,
+                   len(new) >= 30 and 5 <= len(bare) <= 40 and bare == new[:len(bare)] and 240 <= most <= 400
+                   and rows[-1][0] >= 20000,
+                   "%d pictures of the screen from the new place, the first %d without the sign, which then came; the longest wait: %d ms"
+                   % (len(new), len(bare), most))
+    p = Player(os.path.join(W, "turned-on.log"), APP + GPU + ["--sid=no", "--keep-open=always", skip], 150)
+    while time.monotonic() - p.t0 < 60 and (p.get("time-pos") or 0) < 5.5:
+        time.sleep(0.02)
+    p.cmd("set_property", "sid", 1)
+    time.sleep(1.5)
+    on = on_screen()[0]
+    text = p.close()
+    said = re.search(r"(\d+) first pictures of a place waited", text)
+    result("a track turned on in the middle of playing holds no picture up",
+           on >= 20000 and said is not None and int(said.group(1)) == 0,
+           "red pixels on the screen a second and a half later: %d; pictures that waited longer: %s"
+           % (on, said.group(1) if said else None))
 
     # 6. The same pictures the new way and the old.
     if hold and ahead:

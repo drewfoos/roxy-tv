@@ -368,6 +368,20 @@ class LibmpvPatchTest {
         assertTrue("20,000 of them", patch.contains("+#define NUM_SUB_PREROLL_PACKETS 20000"))
     }
 
+    // mpv/0020 (Drew 2026-12-22, what was left after a skip): the first picture of a place came
+    // by itself and its subtitles, the dialogue included, popped up a moment later. It waits
+    // for them now, a quarter of a second at most: nothing moves yet, and mpv starts the sound
+    // when it is visible. Checked by tools/libmpv-check/run.sh subtime (12).
+    @Test fun theFirstPictureAfterASkipWaitsForItsSubtitles() {
+        assertEquals("libmpv.so counts them", abis,
+            abis.filter { bytes("jni/$it/libmpv.so").has("first pictures of a place waited for theirs") })
+        val patch = File("../tools/libmpv-patches/mpv/0020-sub-the-first-picture-after-a-seek-waits-for-its-subtitles.patch").readText()
+        assertTrue("a quarter of a second at most", patch.contains("+#define FIRST_WAIT_NS MP_TIME_MS_TO_NS(250)"))
+        assertTrue("only the first", patch.contains("+        bool first = may_be_late && sub->first;") && patch.contains("+    sub->first = false;"))
+        assertTrue("told with the picture itself (one from before the skip may still be drawn), and not in the middle of playing",
+            patch.contains("+    if (mpctx->video_status < STATUS_READY) {") && patch.contains("+                sub_new_place(track->d_sub);"))
+    }
+
     // libass/0005 (2026-12-22): libass has fast blurs for x86 and 64-bit ARM only; the TV, whose
     // app is 32-bit, blurred in plain C, which was most of the time of a heavy sign's frame. Now
     // with NEON there, the same picture bit for bit. libass/0006: the lock of a font no face of
@@ -486,6 +500,7 @@ class LibmpvPatchTest {
             "0013-sub-change-rendered-ahead-after-a-moving-frame.patch", "0014-audiotrack-the-sounds-start-after-a-seek.patch",
             "0015-sub-ass-threads.patch", "0017-sub-a-frame-stands-in-for-a-late-one-while-lines-follow.patch",
             "0018-sub-frames-the-picture-has-passed-make-room.patch", "0019-mkv-every-line-on-screen-after-a-seek.patch",
+            "0020-sub-the-first-picture-after-a-seek-waits-for-its-subtitles.patch",
             "0005-blur-with-neon-on-32-bit-arm.patch", "0006-font-lock-destroyed-once.patch",
             "0007-more-room-for-finished-lines.patch", "0016-tls-verify-on-android.patch", "0003-tls-mbedtls-the-systems-certificates.patch"), patches)
     }

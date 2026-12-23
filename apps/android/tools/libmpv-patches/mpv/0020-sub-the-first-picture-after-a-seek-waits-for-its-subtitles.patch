@@ -1,0 +1,147 @@
+diff --git a/player/video.c b/player/video.c
+--- a/player/video.c
++++ b/player/video.c
+@@ -36,6 +36,7 @@
+ #include "audio/format.h"
+ #include "demux/demux.h"
+ #include "stream/stream.h"
++#include "sub/dec_sub.h"
+ #include "sub/osd.h"
+ #include "video/hwdec.h"
+ #include "filters/f_decoder_wrapper.h"
+@@ -1325,6 +1326,15 @@ void write_video(struct MPContext *mpctx)
+     mpctx->osd_force_update = true;
+     update_osd_msg(mpctx);
+ 
++    // The first picture after a seek, or of the file, waits for its subtitles.
++    if (mpctx->video_status < STATUS_READY) {
++        for (int n = 0; n < num_ptracks[STREAM_SUB]; n++) {
++            struct track *track = mpctx->current_track[n][STREAM_SUB];
++            if (track && track->d_sub)
++                sub_new_place(track->d_sub);
++        }
++    }
++
+     vo_queue_frame(vo, frame);
+ 
+     check_framedrop(mpctx, vo_c);
+diff --git a/sub/dec_sub.c b/sub/dec_sub.c
+--- a/sub/dec_sub.c
++++ b/sub/dec_sub.c
+@@ -91,6 +91,18 @@ static const struct sd_functions *const sd_list[] = {
+ // asked for is still rendered, the next picture finds it, and a player that
+ // stands still by then is told to draw again (the wakeup callback).
+ //
++// The first picture of a place (after a seek, or of the file) waits longer,
++// FIRST_WAIT_NS: a seek throws the frames kept away, so the frame for that
++// picture is always still to be rendered, and there is none to stand in. With
++// LATE_WAIT_NS the picture came by itself, and every line, the dialogue
++// included, popped up a moment later (382 seeks into the signs of an anime
++// season at a television's speed: in 72 after more than 100 ms, 521 at most).
++// Nothing stutters for it: nothing moves yet, and the player's core starts the
++// sound when that picture is visible. A frame that takes longer still is late
++// like any other. The core says when the picture it hands to the VO is such a
++// one (sub_new_place()), not when it seeks: the VO may draw one more from before
++// the seek after that.
++//
+ // The core does not wait for the thread either: it reads its packets when the
+ // lock is free (the thread lets it in before its next frame), and what it is
+ // told with every picture goes on only when it changed.
+@@ -100,6 +112,8 @@ static const struct sd_functions *const sd_list[] = {
+ // How long a picture that cannot wait waits for a frame that is not ready.
+ // Light subtitles are rendered well inside it, and are then exact as before.
+ #define LATE_WAIT_NS MP_TIME_MS_TO_NS(6)
++// The same for the first picture of a place.
++#define FIRST_WAIT_NS MP_TIME_MS_TO_NS(250)
+ // How far ahead of the picture the next changes of the lines are rendered, and
+ // how many of them.
+ #define AHEAD_SEC 5.0
+@@ -145,6 +159,7 @@ struct dec_sub {
+     int cur_format;
+     int64_t cur_time;
+     int64_t cur_asked;              // when (mp_time_ns())
++    bool first;                     // the next picture is the first of a place
+     bool hint;                      // the next picture's time
+     double hint_pts;
+     int64_t hopped;                 // the change rendered ahead last
+@@ -156,6 +171,7 @@ struct dec_sub {
+     void (*wakeup_cb)(void *ctx, bool redraw);
+     void *wakeup_ctx;
+     int64_t n_ready, n_waited, n_late, n_ahead, n_change, n_stood_in, n_passed;
++    int64_t n_first, n_first_late, first_most;  // (first_most: in ns)
+     // What the core told last with SD_CTRL_SET_VIDEO_PARAMS and
+     // SD_CTRL_SET_ANIMATED_CHECK, and to which decoder (core thread only).
+     struct mp_image_params told_params;
+@@ -708,7 +724,9 @@ static struct sub_bitmaps *get_bitmaps_apart(struct dec_sub *sub,
+         sub->want_late = may_be_late;
+         uint64_t seq = ++sub->want_seq;
+         mp_cond_broadcast(&sub->rwake);
+-        int64_t until = mp_time_ns() + LATE_WAIT_NS;
++        int64_t begun = mp_time_ns();
++        bool first = may_be_late && sub->first;
++        int64_t until = begun + (first ? FIRST_WAIT_NS : LATE_WAIT_NS);
+         while (sub->done_seq < seq && !sub->rquit) {
+             if (!may_be_late) {
+                 mp_cond_wait(&sub->rdone, &sub->rlock);
+@@ -719,9 +737,15 @@ static struct sub_bitmaps *get_bitmaps_apart(struct dec_sub *sub,
+         f = find_frame(sub, dim, format, time);
+         if (f)
+             sub->n_waited++;
++        if (first) {
++            sub->n_first++;
++            sub->n_first_late += !f;
++            sub->first_most = MPMAX(sub->first_most, mp_time_ns() - begun);
++        }
+         if (may_be_late)
+             break;
+     }
++    sub->first = false;
+ 
+     if (f) {
+         sub->late = false;
+@@ -767,6 +791,16 @@ void sub_next_frame(struct dec_sub *sub, double video_pts)
+     mp_mutex_unlock(&sub->rlock);
+ }
+ 
++// The picture handed to the VO next is the first of a place: after a seek, or
++// of the file. It waits longer for its subtitles than one in the middle of
++// playing.
++void sub_new_place(struct dec_sub *sub)
++{
++    mp_mutex_lock(&sub->rlock);
++    sub->first = true;
++    mp_mutex_unlock(&sub->rlock);
++}
++
+ // cb is called by the thread that renders the frames, with no lock held:
+ // redraw=false when the core should come and read its packets, redraw=true
+ // when a frame the VO did not get in time is there.
+@@ -795,11 +829,15 @@ void sub_destroy(struct dec_sub *sub)
+                    "did not wait), %lld were rendered ahead (%lld of them at a change "
+                    "of lines after a frame that moves). For %lld of the late ones a "
+                    "frame whose lines were over stood in, others following them. "
+-                   "%lld the picture had passed made room for one ahead.\n",
++                   "%lld the picture had passed made room for one ahead. "
++                   "%lld first pictures of a place waited for theirs, %.0f ms at "
++                   "most, %lld of them in vain.\n",
+                    (long long)sub->n_ready, (long long)sub->n_waited,
+                    (long long)sub->n_late, (long long)sub->n_ahead,
+                    (long long)sub->n_change,
+-                   (long long)sub->n_stood_in, (long long)sub->n_passed);
++                   (long long)sub->n_stood_in, (long long)sub->n_passed,
++                   (long long)sub->n_first, sub->first_most / 1e6,
++                   (long long)sub->n_first_late);
+     }
+     demux_set_stream_wakeup_cb(sub->sh, NULL, NULL);
+     if (sub->sd) {
+diff --git a/sub/dec_sub.h b/sub/dec_sub.h
+--- a/sub/dec_sub.h
++++ b/sub/dec_sub.h
+@@ -65,6 +65,7 @@ void sub_read_packets(struct dec_sub *sub, double video_pts, bool force,
+ struct sub_bitmaps *sub_get_bitmaps(struct dec_sub *sub, struct mp_osd_res dim,
+                                     int format, double pts, bool may_be_late);
+ void sub_next_frame(struct dec_sub *sub, double video_pts);
++void sub_new_place(struct dec_sub *sub);
+ void sub_set_wakeup(struct dec_sub *sub, void (*cb)(void *ctx, bool redraw),
+                     void *ctx);
+ char *sub_get_text(struct dec_sub *sub, double pts, enum sd_text_type type);

@@ -21,7 +21,7 @@
 #                                          with vo=gpu (GLES, Mesa's software GL in a virtual
 #                                          X server, its texture limit held to 4096 by a
 #                                          check-only line) and vo=image (subs-check.py)
-#   tools/libmpv-check/run.sh subtime      libass/0003, mpv/0008, 0009, 0013, 0015, 0017-0019: subtitles that
+#   tools/libmpv-check/run.sh subtime      libass/0003, mpv/0008, 0009, 0013, 0015, 0017-0020: subtitles that
 #                                          take long to render (a check-only line makes every
 #                                          frame libass renders take as long as the check says):
 #                                          a sign that stands is rendered once, a line that moves
@@ -31,7 +31,8 @@
 #                                          on, nor does a sign written as new lines for every
 #                                          picture, a large sign after a large one that moved is
 #                                          there when it is due, a player started in the middle shows
-#                                          every line on screen there however many, every picture
+#                                          every line on screen there however many, the first
+#                                          picture after a skip has its lines, every picture
 #                                          is the same as the old way and on libass's threads as
 #                                          on one (subs-time-check.py)
 #   tools/libmpv-check/run.sh subflat      mpv/0010, 0011: a frame of subtitles many times the
@@ -259,7 +260,7 @@ if [ "$WHAT" = all ] || [ "$WHAT" = subtitles ]; then
 fi
 
 if [ "$WHAT" = all ] || [ "$WHAT" = subtime ]; then
-  echo "== libass/0003, mpv/0008, 0009, 0013, 0015, 0017-0019: subtitles that take long to render"
+  echo "== libass/0003, mpv/0008, 0009, 0013, 0015, 0017-0020: subtitles that take long to render"
   "${RUN[@]}" xvfb-run -a -s "-screen 0 1920x1080x24" python3 -I /h/subs-time-check.py /w/mpv/build/mpv /w || failed=1
 fi
 
