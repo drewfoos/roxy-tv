@@ -1,9 +1,9 @@
-"""Roxy's libass (run.sh subhash): libass/0001-0007 against the 0.17.5 release.
+"""Roxy's libass (run.sh subhash): libass/0001-0011 against the 0.17.5 release.
 
 usage: libass-check.py <work folder>
 
-In the work folder: libass (the AAR's libass with Roxy's patches, as run.sh applied them) and
-libass-before (the 0.17.5 release as it is). In the container: the NDK at /ndk and the headers
+In the work folder: libass (the AAR's libass with Roxy's patches, as run.sh applied them),
+libass-before (the 0.17.5 release as it is) and libass-0007 (with the patches up to 0007). In the container: the NDK at /ndk and the headers
 of the AAR's 32-bit ARM build at /armhdr (run.sh mounts them).
 
 The patches: 0001 upstream's fixes since 0.17.5 (among them a drawing coordinate that overflowed
@@ -12,7 +12,9 @@ libass PR #793 with the rest of the libass Roxy's web already runs (jassub's: am
 of whole numbers without strtoll()), 0003 Roxy's ass_frame_static_range(), kept per event so
 that it holds when events are rendered on several threads at once, 0004 a font's lock that may be
 taken again by the thread that holds it, 0005 the blur with NEON on 32-bit ARM, 0006 a font's lock
-destroyed once, 0007 more of what may be kept for finished lines.
+destroyed once, 0007 more of what may be kept for finished lines, 0008 letters drawn with NEON on
+32-bit ARM, 0009 its blurs in fewer passes and less memory, 0010 events that stand still not
+rendered again, 0011 nothing made that nobody sees.
 
 Checks:
   1. On 32-bit ARM (the TV's processor, where a 64-bit division is a call into the compiler's
@@ -38,9 +40,23 @@ Checks:
      one (a font no face of which opened destroyed its lock twice, and Android ended the program:
      "pthread_mutex_destroy called on a destroyed mutex").
   8. libass/0007: a page of blurred text that scrolls (three layers, as My Dress-Up Darling S01E07
-     has at 12:38) is blurred in its first two seconds only, with the limit the app sets on the TV
-     (80 MB): each place it can stand at is made once and kept. (With a third of the limit for
-     them, each was let go just before it was wanted again, and every frame was drawn anew.)
+     has at 12:38) is hardly blurred any more in its last two seconds, with the limit the app sets on
+     the TV (80 MB): each place it can stand at is made once and kept, and no more is blurred in
+     all than before 0008-0011. (With a third of the limit for them, each was let go just before
+     it was wanted again, and every frame was drawn anew.)
+  9. libass/0008-0011 change no picture: made-up scripts with every tag libass knows, and between
+     the pictures everything a player may do to them (libass-random.c), rendered as libass-0007
+     does, on one thread and on four, and some of them as 32-bit ARM code (qemu-arm).
+ 10. libass/0009: whole blurs of random bitmaps as 32-bit ARM code, NEON against C: the same
+     (libass-blur-check.c); a slight one asks for less memory besides its result than that is.
+ 11. libass/0010: beside a line that moves, forty that stand still are laid out once, not for every
+     picture.
+ 12. libass/0011: lines that are fully transparent, off the screen or outside of their clip are not
+     blurred; of a line many times as wide as the screen only what shows is put together.
+ 13. libass/0011: what is beginning to appear (a fade, an alpha or a clip that changes) is made at its
+     first moment, though nothing of it shows yet: mpv renders that moment ahead of time. (Left out as
+     what nobody sees, the first picture of a line that fades in had its whole blur to do, and at the
+     TV's speed came a picture late: Call of the Night S01E02, 18:11.)
 Exit status 0 = all passed.
 """
 import os
@@ -78,6 +94,12 @@ def sh(cmd, **more):
     return subprocess.run(cmd, shell=True, capture_output=True, text=True, **more)
 
 
+def signature(src):
+    """How that libass's blur is called (libass/0011 changed it): for the C files that call it."""
+    with open(os.path.join(src, "libass", "ass_bitmap.h"), encoding="utf-8") as f:
+        return "-DBLUR_HAS_VIEW" if "bool *view" in f.read() else ""
+
+
 def built(which):
     """libass of that folder as a static library, and libass-check against it and its own headers."""
     src = os.path.join(W, which)
@@ -88,8 +110,8 @@ def built(which):
     if made.returncode:
         raise RuntimeError("libass (%s) did not build: %s" % (which, (made.stdout + made.stderr)[-600:]))
     exe = os.path.join(W, "libass-check-" + which)
-    made = sh("gcc -O2 -Wall -D_GNU_SOURCE -Wl,--wrap=pthread_mutex_init,--wrap=pthread_mutex_destroy,--wrap=ass_gaussian_blur -o %s /h/libass-check.c -I%s/libass -I%s $(PKG_CONFIG_PATH=%s/lib/x86_64-linux-gnu/pkgconfig "
-              "pkg-config --cflags --libs --static libass) -lm" % (exe, src, b, prefix))
+    made = sh("gcc -O2 -Wall -D_GNU_SOURCE %s -Wl,--wrap=pthread_mutex_init,--wrap=pthread_mutex_destroy,--wrap=ass_gaussian_blur,--wrap=ass_shaper_shape,--wrap=ass_aligned_alloc -o %s /h/libass-check.c -I%s/libass -I%s $(PKG_CONFIG_PATH=%s/lib/x86_64-linux-gnu/pkgconfig "
+              "pkg-config --cflags --libs --static libass) -lm" % (signature(src), exe, src, b, prefix))
     if made.returncode:
         raise RuntimeError("libass-check (%s) did not build: %s" % (which, made.stderr[-600:]))
     return exe, b
@@ -142,6 +164,92 @@ def scroll(path):
                         % (2 - i, look, words) for i, look in enumerate(looks)))
 
 
+def still(path):
+    """Forty lines that stand (each with a blur, a border and a shadow), and one that moves."""
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(HEAD + "".join("Dialogue: 0,0:00:00.00,0:00:04.00,Default,,0,0,0,,{\\an5\\pos(%d,%d)\\blur1}Stands %d\n"
+                               % (160 + 320 * (i % 4), 40 + 60 * (i // 4), i) for i in range(40)) +
+                "Dialogue: 1,0:00:00.00,0:00:04.00,Default,,0,0,0,,{\\an5\\move(100,680,1100,680)}Moves\n")
+
+
+def unseen(path):
+    """Blurred lines nobody sees: fully transparent, off the screen, outside of their clip."""
+    hidden = ("\\pos(640,300)\\alpha&HFF&", "\\pos(640,1400)", "\\pos(-900,300)", "\\pos(640,300)\\clip(0,600,200,700)")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(HEAD + "".join("Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\\an5\\blur%d%s}Nobody sees this\n"
+                               % (2 + i, tags) for i, tags in enumerate(hidden)))
+
+
+def appearing(path):
+    """Blurred lines at the first moment of their coming: a fade, and an alpha and a clip that change. Nothing
+    of them shows yet, and a player renders that moment ahead of time so that the next picture is ready."""
+    coming = ("\\pos(640,150)\\fad(200,0)", "\\pos(640,350)\\alpha&HFF&\\t(0,200,\\alpha&H00&)",
+              "\\pos(640,550)\\clip(0,0,0,0)\\t(0,200,\\clip(0,0,1280,720))")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(HEAD + "".join("Dialogue: 0,0:00:00.00,0:00:00.04,Default,,0,0,0,,{\\an5\\blur%d%s}Comes\n"
+                               % (2 + i, tags) for i, tags in enumerate(coming)))
+
+
+def wide(path):
+    """A blurred line some fifteen times as wide as the screen, of which the middle shows."""
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(HEAD + "Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\\q2\\an5\\pos(640,360)\\blur4\\fs300}%s\n" % ("wide " * 26))
+
+
+def random_scripts(which, prefix):
+    """libass-random against that folder's libass."""
+    exe = os.path.join(W, "libass-random-" + which)
+    made = sh("gcc -O2 -Wall -D_GNU_SOURCE -o %s /h/libass-random.c $(PKG_CONFIG_PATH=%s/lib/x86_64-linux-gnu/pkgconfig "
+              "pkg-config --cflags --libs --static libass) -lm" % (exe, prefix))
+    if made.returncode:
+        raise RuntimeError("libass-random (%s) did not build: %s" % (which, made.stderr[-600:]))
+    return exe
+
+
+ARM_CC = "/ndk/bin/clang --target=armv7a-linux-androideabi26 -O2 -std=gnu11 -static -DHAVE_CONFIG_H -D_GNU_SOURCE -w"
+ARM_HEADERS = "-I/armhdr/freetype2 -I/armhdr/harfbuzz -I/armhdr/fribidi -I/armhdr"
+
+
+def random_on_arm(which, config):
+    """The same as 32-bit ARM code, with the libraries of the AAR's own build."""
+    src, exe = os.path.join(W, which), os.path.join(W, "arm-random-" + which)
+    skip = ("ass_directwrite.c", "ass_coretext.c")
+    files = " ".join("%s/libass/%s" % (src, f) for f in sorted(os.listdir(os.path.join(src, "libass")))
+                     if f.endswith(".c") and f not in skip) + " %s/libass/c/*.c %s/libass/arm/*.c" % (src, src)
+    # (config.h as for the filters' checks, less what this machine's C library has and Android's of the TV's age has not)
+    made = sh("shopt -s nullglob; mkdir -p %s-inc/ass && cp %s/libass/ass.h %s/libass/ass_types.h %s-inc/ass/ && "
+              "grep -v CONFIG_ICONV %s/config.h > %s-inc/config.h && %s -I%s-inc -I%s -I%s/libass %s -o %s /h/libass-random.c %s "
+              "$(for l in harfbuzz fribidi fontconfig xml2 freetype unibreak; do echo /armlib/lib$l.a; done) -lz -lm"
+              % (exe, src, src, exe, config, exe, ARM_CC, exe, src, src, ARM_HEADERS, exe, files), executable="/bin/bash")
+    if made.returncode:
+        raise RuntimeError("libass-random (%s) did not build for 32-bit ARM: %s" % (which, made.stderr[-600:]))
+    return "qemu-arm " + exe
+
+
+def blurs_on_arm(src, config):
+    """Whole blurs as 32-bit ARM code: what libass-blur-check says there."""
+    exe = os.path.join(W, "arm-blurs")
+    files = " ".join("%s/libass/%s" % (src, f) for f in ("ass_bitmap_engine.c", "ass_bitmap.c", "ass_blur.c", "ass_utils.c",
+                                                          "ass_string.c", "ass_rasterizer.c", "ass_outline.c", "c/*.c", "arm/*.c"))
+    made = sh("shopt -s nullglob; %s %s -ffunction-sections -Wl,--gc-sections,--wrap=ass_aligned_alloc -I%s -I%s -I%s/libass %s "
+              "-o %s /h/libass-blur-check.c %s -lm" % (ARM_CC, signature(src), config, src, src, ARM_HEADERS, exe, files),
+              executable="/bin/bash")
+    if made.returncode:
+        raise RuntimeError("the blurs did not build for 32-bit ARM: %s" % made.stderr[-600:])
+    return sh("qemu-arm %s" % exe, timeout=600)
+
+
+def same_pictures(name, one, other):
+    """Two runs of libass-random: the same line for every picture."""
+    a, b = one.stdout.splitlines(), other.stdout.splitlines()
+    differ = [(x, y) for x, y in zip(a, b) if x != y]
+    drawn = sum(1 for x in a if x.split()[3] != "0")
+    result(name, one.returncode == 0 and other.returncode == 0 and len(a) == len(b) and drawn > len(a) / 3 and not differ,
+           "%d pictures, %d with something on them, %d differ%s" % (len(a), drawn, len(differ), (
+               ", first: %s | %s" % differ[0]) if differ else "") + (
+               "" if one.returncode == 0 and other.returncode == 0 else "; ended with %d and %d" % (one.returncode, other.returncode)))
+
+
 def asks(src, config):
     """What the cache and the tag reader ask for when compiled for 32-bit ARM."""
     found = {}
@@ -164,7 +272,7 @@ def on_arm(src, config):
     files = " ".join("%s/libass/%s" % (src, f) for f in ("ass_bitmap_engine.c", "ass_rasterizer.c", "ass_utils.c",
                                                           "ass_string.c", "c/*.c", "arm/*.c"))
     made = sh("shopt -s nullglob; /ndk/bin/clang --target=armv7a-linux-androideabi21 -O2 -std=gnu11 -static -DHAVE_CONFIG_H -w "
-              "-I%s -I%s -I%s/libass -I/armhdr/freetype2 -I/armhdr/harfbuzz -I/armhdr/fribidi -I/armhdr -o %s %s/checkasm/*.c %s -lm"
+              "-ffunction-sections -Wl,--gc-sections -I%s -I%s -I%s/libass -I/armhdr/freetype2 -I/armhdr/harfbuzz -I/armhdr/fribidi -I/armhdr -o %s %s/checkasm/*.c %s -lm"
               % (config, src, src, exe, src, files), executable="/bin/bash")
     if made.returncode:
         raise RuntimeError("the checks did not build for 32-bit ARM: %s" % made.stderr[-600:])
@@ -179,6 +287,7 @@ def main():
     try:
         after, config = built("libass")
         before, _ = built("libass-before")
+        sevens, _ = built("libass-0007")
     except RuntimeError as e:
         result("libass built", False, str(e))
         print("FAILED")
@@ -235,14 +344,16 @@ def main():
         result("the frame's static range holds with its events rendered on four threads (%s)" % name,
                r.returncode == 0 and ", 0 differ" in r.stdout, (r.stdout.strip() or r.stderr.strip()).replace("\n", " | ")[:400])
 
-    name = "on 32-bit ARM the fast blur is there and gives what the C one gives"
+    name = "on 32-bit ARM the fast filters are there and give what the C ones give"
     try:
         says = on_arm(os.path.join(W, "libass"), config)
-        blurs = ["blur%d_%s16" % (n, way) for n in (4, 5, 6, 7, 8) for way in ("horz", "vert")] + ["add_bitmaps"]
+        blurs = ["blur%d_%s16" % (n, way) for n in (4, 5, 6, 7, 8) for way in ("horz", "vert")] + [
+            "add_bitmaps", "imul_bitmaps", "mul_bitmaps", "be_blur", "fill_solid_tile16", "fill_halfplane_tile16",
+            "fill_generic_tile16", "merge_tile16"]
         lacks = sorted({b for _, text in says for b in blurs if not re.search(r"%s\s+\[OK\]" % b, text)})
         result(name, all(code == 0 for code, _ in says) and not lacks,
                "%s; %s" % (" | ".join(text.strip().splitlines()[-1] if text.strip() else "nothing said" for _, text in says),
-                           "not checked or not the same: " + ", ".join(lacks) if lacks else "every blur checked"))
+                           "not checked or not the same: " + ", ".join(lacks) if lacks else "every one checked"))
     except (RuntimeError, subprocess.TimeoutExpired) as e:
         result(name, False, str(e)[-600:])
 
@@ -254,11 +365,60 @@ def main():
 
     moving = os.path.join(W, "scroll.ass")
     scroll(moving)
-    r = sh("%s scroll %s 1920 1080 23.976 80" % (after, moving))
-    m = re.search(r"(\d+) images; (\d+) blurs in the first two seconds, (\d+) after them", r.stdout)
-    result("a page of blurred text that scrolls is blurred in its first two seconds only",
-           r.returncode == 0 and m is not None and int(m.group(1)) > 0 and int(m.group(2)) >= 24 and m.group(3) == "0",
-           r.stdout.strip() or r.stderr[-200:])
+    said, counts = [], []
+    for exe in (after, sevens):
+        r = sh("%s scroll %s 1920 1080 23.976 80" % (exe, moving))
+        said.append(r.stdout.strip() or r.stderr[-200:])
+        m = re.search(r"(\d+) images; (\d+) blurs, of (\d+) pixels, (\d+) of them in its last two seconds", r.stdout)
+        counts.append([int(g) for g in m.groups()] if m and r.returncode == 0 else [0, 0, 1 << 60, 1])
+    result("a page of blurred text that scrolls is blurred once for each place it stands at",
+           counts[0][0] > 0 and counts[0][1] >= 24 and counts[0][3] < 12 and counts[0][2] <= counts[1][2],
+           "%s (before 0008: %s)" % tuple(said))
+
+    try:
+        plain, fast = (random_scripts(which, os.path.join(W, "prefix-" + which)) for which in ("libass-0007", "libass"))
+        what = "1 24 5 40"
+        truth = sh("%s %s" % (plain, what))
+        for threads in (1, 4):
+            same_pictures("made-up scripts, with all a player may do to them, are rendered as before 0008-0011 (%d thread%s)"
+                          % (threads, "s" if threads > 1 else ""), truth, sh("%s %s %d" % (fast, what, threads)))
+    except RuntimeError as e:
+        result("made-up scripts are rendered as before 0008-0011", False, str(e))
+
+    name = "the same as 32-bit ARM code"
+    try:
+        runs = [sh("%s 101 6 3 30" % random_on_arm(which, os.path.join(W, which, "build-check")), timeout=1200)
+                for which in ("libass-0007", "libass")]
+        same_pictures(name, *runs)
+    except (RuntimeError, subprocess.TimeoutExpired) as e:
+        result(name, False, str(e)[-600:])
+
+    name = "whole blurs as 32-bit ARM code: NEON gives what C gives, a slight one between little more than a few rows"
+    try:
+        r = blurs_on_arm(os.path.join(W, "libass"), config)
+        m = re.search(r"(\d+) blurs, (\d+) differ; .*: (\d+) bytes for the result, (\d+) besides", r.stdout)
+        result(name, r.returncode == 0 and m is not None and m.group(2) == "0" and int(m.group(4)) < int(m.group(3)),
+               (r.stdout.strip() or r.stderr[-200:]).replace("\n", " | ")[:500])
+    except (RuntimeError, subprocess.TimeoutExpired) as e:
+        result(name, False, str(e)[-600:])
+
+    def work(name, write):
+        path = os.path.join(W, name + ".ass")
+        write(path)
+        r = sh("%s work %s 1280 720 24" % (after, path))
+        m = re.search(r"(\d+) frames, (\d+) images; (\d+) events laid out, (\d+) blurs, (\d+) bytes", r.stdout)
+        return r.stdout.strip() or r.stderr[-200:], [int(g) for g in m.groups()] if m and r.returncode == 0 else [0, 0, 1 << 30, 1 << 30, 1 << 40]
+
+    said, (frames, images, laid_out, _, _) = work("still", still)
+    result("beside a line that moves, forty that stand are laid out once",
+           images > 40 * frames > 0 and laid_out <= frames + 40, said)
+    said, (frames, _, _, blurred, _) = work("unseen", unseen)
+    result("what nobody sees is not blurred", frames > 0 and blurred == 0, said)
+    said, (frames, _, _, blurred, _) = work("appearing", appearing)
+    result("what is beginning to appear is made at its first moment", frames == 1 and blurred >= 3, said)
+    said, (frames, images, _, _, most) = work("wide", wide)
+    result("of a line many times as wide as the screen only what shows is put together",
+           images > 0 and most < 2 * 1280 * 720, said)
 
     print("all passed" if not failures else "FAILED")
     return 1 if failures else 0

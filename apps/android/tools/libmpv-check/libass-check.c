@@ -21,11 +21,15 @@
 //                          this C library says nothing). Linked with --wrap for the two calls.
 //   libass-check scroll <script.ass> <w> <h> <fps> <MB>
 //                          a script of moving lines rendered with that limit for what is kept:
-//                          how many pictures were blurred in its first two seconds and after them
+//                          how many bitmaps were blurred, of how many pixels, and how many in its last two seconds
+//   libass-check work <script.ass> <w> <h> <fps>
+//                          what rendering a script takes: how many events were laid out, how many
+//                          bitmaps blurred, and the largest piece of memory asked for at once
 #include "config.h"
 #include "ass_compat.h"
 
 #include <inttypes.h>
+#include <stdbool.h>
 #include <ft2build.h>
 #include FT_OUTLINE_H
 
@@ -58,6 +62,17 @@ static uint64_t rnd(void)
     rnd_state ^= rnd_state >> 7;
     rnd_state ^= rnd_state << 17;
     return rnd_state;
+}
+
+// ---- memory
+
+void *__real_ass_aligned_alloc(size_t alignment, size_t size, bool zero);
+static size_t largest;
+
+void *__wrap_ass_aligned_alloc(size_t alignment, size_t size, bool zero)
+{
+    largest = FFMAX(largest, size);
+    return __real_ass_aligned_alloc(alignment, size, zero);
 }
 
 // ---- numbers
@@ -305,14 +320,28 @@ static int nofont_mode(const char *script, int w, int h, double fps)
 
 // ---- a text that scrolls
 
-bool __real_ass_gaussian_blur(const BitmapEngine *engine, Bitmap *bm, double r2x, double r2y);
 static long blurs;
+static long long blurred;    // pixels
+
+#ifdef BLUR_HAS_VIEW
+bool __real_ass_gaussian_blur(const BitmapEngine *engine, Bitmap *res, const Bitmap *src, double r2x, double r2y);
+
+bool __wrap_ass_gaussian_blur(const BitmapEngine *engine, Bitmap *res, const Bitmap *src, double r2x, double r2y)
+{
+    blurs++;
+    blurred += (long long) src->w * src->h;
+    return __real_ass_gaussian_blur(engine, res, src, r2x, r2y);
+}
+#else
+bool __real_ass_gaussian_blur(const BitmapEngine *engine, Bitmap *bm, double r2x, double r2y);
 
 bool __wrap_ass_gaussian_blur(const BitmapEngine *engine, Bitmap *bm, double r2x, double r2y)
 {
     blurs++;
+    blurred += (long long) bm->w * bm->h;
     return __real_ass_gaussian_blur(engine, bm, r2x, r2y);
 }
+#endif
 
 static int scroll_mode(const char *script, int w, int h, double fps, int megabytes)
 {
@@ -329,14 +358,52 @@ static int scroll_mode(const char *script, int w, int h, double fps, int megabyt
     long long to = 0;
     for (int i = 0; i < t->n_events; i++)
         to = FFMAX(to, t->events[i].Start + t->events[i].Duration);
-    long first = 0, images = 0, frames = 0;
+    long before = 0, images = 0, frames = 0;
     for (long n = 0; n * 1000 / fps < to; n++, frames++) {
         for (ASS_Image *img = ass_render_frame(r, t, (long long) (n * 1000 / fps), NULL); img; img = img->next)
             images++;
-        if (n < 2 * fps)
-            first = blurs;
+        if (n * 1000 / fps < to - 2000)
+            before = blurs;
     }
-    printf("%ld frames, %ld images; %ld blurs in the first two seconds, %ld after them\n", frames, images, first, blurs - first);
+    printf("%ld frames, %ld images; %ld blurs, of %lld pixels, %ld of them in its last two seconds\n", frames, images, blurs,
+           blurred, blurs - before);
+    ass_free_track(t);
+    ass_renderer_done(r);
+    ass_library_done(lib);
+    return 0;
+}
+
+// ---- what a script takes
+
+bool __real_ass_shaper_shape(void *shaper, void *text_info);
+static long laid_out;
+
+bool __wrap_ass_shaper_shape(void *shaper, void *text_info)
+{
+    laid_out++;
+    return __real_ass_shaper_shape(shaper, text_info);
+}
+
+static int work_mode(const char *script, int w, int h, double fps)
+{
+    ASS_Library *lib = ass_library_init();
+    ass_set_message_cb(lib, quiet, NULL);
+    ASS_Renderer *r = renderer(lib, 1);
+    ass_set_frame_size(r, w, h);
+    ass_set_storage_size(r, w, h);
+    ass_set_fonts(r, NULL, "sans-serif", ASS_FONTPROVIDER_AUTODETECT, NULL, 1);
+    ASS_Track *t = ass_read_file(lib, (char *)script, NULL);
+    if (!t)
+        return 2;
+    long long to = 0;
+    for (int i = 0; i < t->n_events; i++)
+        to = FFMAX(to, t->events[i].Start + t->events[i].Duration);
+    long images = 0, frames = 0;
+    largest = 0;
+    for (long n = 0; n * 1000 / fps < to; n++, frames++)
+        digest(ass_render_frame(r, t, (long long) (n * 1000 / fps), NULL), &images);
+    printf("%ld frames, %ld images; %ld events laid out, %ld blurs, %zu bytes at most in one piece\n",
+           frames, images, laid_out, blurs, largest);
     ass_free_track(t);
     ass_renderer_done(r);
     ass_library_done(lib);
@@ -347,6 +414,8 @@ int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "numbers"))
         return numbers_mode();
+    if (argc == 6 && !strcmp(argv[1], "work"))
+        return work_mode(argv[2], atoi(argv[3]), atoi(argv[4]), atof(argv[5]));
     if ((argc == 6 || argc == 7) && !strcmp(argv[1], "frames"))
         return frames_mode(argv[2], atoi(argv[3]), atoi(argv[4]), atof(argv[5]), argc == 7 ? atoi(argv[6]) : 1);
     if (argc == 7 && !strcmp(argv[1], "range"))
@@ -357,6 +426,6 @@ int main(int argc, char **argv)
         return scroll_mode(argv[2], atoi(argv[3]), atoi(argv[4]), atof(argv[5]), atoi(argv[6]));
     fprintf(stderr, "usage: libass-check numbers | frames <script.ass> <w> <h> <fps> [threads] | "
                     "range <script.ass> <w> <h> <fps> <threads> | nofont <script.ass> <w> <h> <fps> | "
-                    "scroll <script.ass> <w> <h> <fps> <MB>\n");
+                    "scroll <script.ass> <w> <h> <fps> <MB> | work <script.ass> <w> <h> <fps>\n");
     return 2;
 }

@@ -1,0 +1,751 @@
+Events that stand still are not rendered again (Roxy; see build-libmpv.md).
+
+A frame is asked for because something in it changes; most of what is on the screen does not.
+What an event was rendered to is kept for the next frame and used again while its text, times
+and numbers, its styles and the settings are the same by content, and the time is within what
+libass/0003 says it holds for. With it: a frame's images allocated in one piece, the scan for
+the events on screen and their sorting made cheap (thousands of them), a text's hash in NEON.
+
+The idea is mpvNova-libass's (github.com/Laskco/mpvNova-libass, ISC, as libass is); the code is
+Roxy's own. Not a pixel changes.
+
+diff --git a/libass/Makefile_library.am b/libass/Makefile_library.am
+index d90f89a..4f90769 100644
+--- a/libass/Makefile_library.am
++++ b/libass/Makefile_library.am
+@@ -30,7 +30,7 @@ libass_libass_internal_la_SOURCES = \
+     libass/c/c_shift_bitmap.c \
+     libass/c/c_be_blur.c \
+     libass/c/blur_template.h libass/c/c_blur.c \
+-    libass/arm/blur_neon.c libass/arm/rasterizer_neon.c \
++    libass/arm/blur_neon.c libass/arm/rasterizer_neon.c libass/arm/text_neon.c \
+     libass/wyhash.h
+ 
+ if ASM
+diff --git a/libass/arm/text_neon.c b/libass/arm/text_neon.c
+new file mode 100644
+index 0000000..83b0cfb
+--- /dev/null
++++ b/libass/arm/text_neon.c
+@@ -0,0 +1,94 @@
++/*
++ * This file is part of libass.
++ *
++ * Permission to use, copy, modify, and distribute this software for any
++ * purpose with or without fee is hereby granted, provided that the above
++ * copyright notice and this permission notice appear in all copies.
++ *
++ * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
++ * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
++ * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
++ * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
++ * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
++ * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
++ * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
++ */
++
++/*
++ * A hash of a text for 32-bit ARM with NEON (Roxy): the end is looked for and
++ * the bytes are taken in one go, 64 at a time. For ass_render_frame(), which
++ * asks for each event of each frame whether its text is still the same.
++ *
++ * The result depends on where in memory the text is as well (its place in a
++ * block of 64): it is only good for comparing a text with itself.
++ */
++
++#include "config.h"
++#include "ass_compat.h"
++#include "ass_bitmap_engine.h"
++#include "ass_font.h"
++#include "ass_cache.h"
++
++#if ASS_ARM32_NEON
++
++#include <arm_neon.h>
++#include <string.h>
++
++#define BLOCK 64
++#define INLINE static inline __attribute__((always_inline))
++
++INLINE uint32x4_t mix(uint32x4_t sum, const uint8x16_t b[4])
++{
++    const uint32x4_t mul = vdupq_n_u32(0x9E3779B1);     // odd: no change gets lost
++    for (int i = 0; i < 4; i++)
++        sum = vmlaq_u32(vreinterpretq_u32_u8(b[i]), sum, mul);
++    return sum;
++}
++
++INLINE bool has_end(const uint8x16_t b[4])
++{
++    uint8x16_t min = vminq_u8(vminq_u8(b[0], b[1]), vminq_u8(b[2], b[3]));
++    uint8x8_t zero = vceq_u8(vpmin_u8(vget_low_u8(min), vget_high_u8(min)), vdup_n_u8(0));
++    return vget_lane_u32(vreinterpret_u32_u8(zero), 0) | vget_lane_u32(vreinterpret_u32_u8(zero), 1);
++}
++
++// 255 for the bytes of a block before the n-th
++INLINE void before(uint8x16_t mask[4], unsigned n)
++{
++    static const uint8_t count[16] __attribute__((aligned(16))) =
++        {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
++    uint8x16_t at = vld1q_u8(count);
++    for (int i = 0; i < 4; i++, at = vaddq_u8(at, vdupq_n_u8(16)))
++        mask[i] = vcltq_u8(at, vdupq_n_u8(n));
++}
++
++// (whole aligned blocks are read, which are never partly in a page that is not there)
++__attribute__((no_sanitize("address")))
++ass_hashcode ass_hash_text_neon(const char *str, ass_hashcode hval)
++{
++    unsigned start = (uintptr_t) str % BLOCK;
++    const uint8_t *p = (const uint8_t *) str - start;
++    uint32x4_t sum = vdupq_n_u32(start);
++    uint8x16_t b[4], mask[4];
++
++    before(mask, start);
++    for (int i = 0; i < 4; i++)
++        b[i] = vorrq_u8(vld1q_u8(p + 16 * i), mask[i]);
++    while (!has_end(b)) {
++        sum = mix(sum, b);
++        p += BLOCK;
++        start = 0;
++        for (int i = 0; i < 4; i++)
++            b[i] = vld1q_u8(p + 16 * i);
++    }
++    before(mask, start + strlen((const char *) p + start));
++    for (int i = 0; i < 4; i++)
++        b[i] = vandq_u8(b[i], mask[i]);
++    sum = mix(sum, b);
++
++    uint32_t res[4];
++    vst1q_u32(res, sum);
++    return ass_hash_bytes(res, sizeof(res), hval);
++}
++
++#endif
+diff --git a/libass/ass_cache.c b/libass/ass_cache.c
+index 4727273..2ad71e6 100644
+--- a/libass/ass_cache.c
++++ b/libass/ass_cache.c
+@@ -34,19 +34,22 @@
+ #define WYHASH_LITTLE_ENDIAN 1
+ // wasm32 has no native 128-bit multiply; wyhash's __uint128_t path compiles to
+ // the costly __multi3 helper. The 32-bit MUM path avoids it.
+-#if defined(__wasm__) && !defined(WYHASH_32BIT_MUM)
++// 32-bit ARM is the same.
++#if (defined(__wasm__) || defined(__arm__)) && !defined(WYHASH_32BIT_MUM)
+ #define WYHASH_32BIT_MUM 1
+ #endif
+ #include "wyhash.h"
+ 
+-// With wyhash any arbitrary 64 bit value will suffice
+-#define ASS_HASH_INIT 0xb3e46a540bd36cd4ULL
+-
+ static inline ass_hashcode ass_hash_buf(const void *buf, size_t len, ass_hashcode hval)
+ {
+     return wyhash(buf, len, hval, _wyp);
+ }
+ 
++ass_hashcode ass_hash_bytes(const void *buf, size_t len, ass_hashcode hval)
++{
++    return ass_hash_buf(buf, len, hval);
++}
++
+ // type-specific functions
+ // create hash/compare functions for bitmap, outline and composite cache
+ #define CREATE_HASH_FUNCTIONS
+@@ -699,6 +702,22 @@ void ass_cache_inc_ref(void *value)
+     inc_ref(&item->ref_count);
+ }
+ 
++// Marks a value as used in this frame, as ass_cache_get() does with one it finds.
++// Does nothing where the cache has let go of it already.
++void ass_cache_touch(CacheClient *client, void *value)
++{
++    if (!value)
++        return;
++    CacheItem *item = value_to_item(value);
++    uintptr_t frame = item->cache->cur_frame;
++    if (item->prev &&
++        atomic_exchange_explicit(&item->last_used_frame, frame, memory_order_acquire) != frame) {
++        ASS_ASSERT1(!item->promote_next);
++        item->promote_next = client->promote_first;
++        client->promote_first = item;
++    }
++}
++
+ static void dec_ref_item(CacheItem *item)
+ {
+     ASS_ASSERT2(atomic_load_explicit(&item->size, memory_order_acquire));
+diff --git a/libass/ass_cache.h b/libass/ass_cache.h
+index 2ecfeab..5231314 100644
+--- a/libass/ass_cache.h
++++ b/libass/ass_cache.h
+@@ -30,6 +30,11 @@ typedef struct cache Cache;
+ typedef struct cache_client CacheClient;
+ typedef uint64_t ass_hashcode;
+ 
++// With wyhash any arbitrary 64 bit value will suffice
++#define ASS_HASH_INIT 0xb3e46a540bd36cd4ULL
++ass_hashcode ass_hash_bytes(const void *buf, size_t len, ass_hashcode hval);
++ass_hashcode ass_hash_text_neon(const char *str, ass_hashcode hval);    // (32-bit ARM)
++
+ // cache values
+ 
+ typedef struct {
+@@ -130,6 +135,7 @@ CacheClient *ass_cache_client_create(CacheClientSet *set);
+ void *ass_cache_get(Cache *cache, CacheClient *client, void *key, void *priv);
+ void *ass_cache_key(void *value);
+ void ass_cache_inc_ref(void *value);
++void ass_cache_touch(CacheClient *client, void *value);
+ void ass_cache_dec_ref(void *value);
+ void ass_cache_promote(CacheClientSet *set);
+ void ass_cache_cut(Cache *cache, size_t max_size);
+diff --git a/libass/ass_render.c b/libass/ass_render.c
+index 0473007..add1a39 100644
+--- a/libass/ass_render.c
++++ b/libass/ass_render.c
+@@ -242,6 +242,8 @@ static void join_threads(ASS_Renderer *render_priv)
+ }
+ #endif
+ 
++static void drop_kept(ASS_Renderer *priv);
++
+ void ass_renderer_done(ASS_Renderer *render_priv)
+ {
+     if (!render_priv)
+@@ -260,6 +262,13 @@ void ass_renderer_done(ASS_Renderer *render_priv)
+ 
+     ass_frame_unref(render_priv->images_root);
+     ass_frame_unref(render_priv->prev_images_root);
++    if (render_priv->events_kept)
++        ass_msg(render_priv->library, MSGL_INFO, "Of %lld events in all frames, %lld stood "
++                "still and were not rendered again",
++                render_priv->events_shown, render_priv->events_kept);
++    drop_kept(render_priv);
++    free(render_priv->kept);
++    free(render_priv->keeping);
+ 
+     render_context_done(&render_priv->state);
+ 
+@@ -315,6 +324,8 @@ static ASS_Image *my_draw_bitmap(unsigned char *bitmap, int bitmap_w,
+     img->source = source;
+     ass_cache_inc_ref(source);
+     img->buffer = source ? NULL : bitmap;
++    img->buffer_users = NULL;
++    img->block = NULL;
+     img->ref_count = 0;
+ 
+     return &img->result;
+@@ -3133,6 +3144,8 @@ ass_render_event(RenderContext *state, EventImages *event_images)
+ // EventImages (the frame's range is narrowed by it in ass_render_frame()).
+ static void render_event_ranged(RenderContext *state, EventImages *event_images)
+ {
++    if (event_images->reused)
++        return;
+     state->static_from = LLONG_MIN;
+     state->static_until = LLONG_MAX;
+     ass_render_event(state, event_images);
+@@ -3294,6 +3307,72 @@ static int cmp_event_layer(const void *p1, const void *p2)
+     return 0;
+ }
+ 
++typedef struct {
++    int32_t layer, read_order;
++    int from;
++} SortKey;
++
++static inline bool key_after(const SortKey *a, const SortKey *b)
++{
++    return a->layer != b->layer ? a->layer > b->layer : a->read_order > b->read_order;
++}
++
++/**
++ * \brief Sort the events of a frame by layer and read order.
++ * They mostly are in order already. Otherwise only their keys are sorted, by
++ * merging (events with the same key stay as they were), and each event is then
++ * moved once: thousands of them can be on screen.
++ */
++static bool sort_events(EventImages *eimg, int cnt)
++{
++    int i = 1;
++    while (i < cnt && cmp_event_layer(eimg + i - 1, eimg + i) <= 0)
++        i++;
++    if (i >= cnt)
++        return true;
++
++    char *mem = malloc(cnt * (2 * sizeof(SortKey) + sizeof(EventImages)));
++    if (!mem)
++        return false;
++    EventImages *copy = (EventImages *) mem;
++    SortKey *src = (SortKey *) (copy + cnt), *dst = src + cnt;
++    enum { FIRST_RUN = 8 };     // sorted by inserting
++    for (i = 0; i < cnt; i++) {
++        SortKey key = {eimg[i].event->Layer, eimg[i].event->ReadOrder, i};
++        int at = i;
++        for (; at % FIRST_RUN && key_after(src + at - 1, &key); at--)
++            src[at] = src[at - 1];
++        src[at] = key;
++    }
++
++    for (int run = FIRST_RUN; run < cnt; run = run > cnt / 2 ? cnt : 2 * run) {
++        for (int at = 0; at < cnt;) {
++            int a = at, a_end = at + FFMIN(run, cnt - at);
++            int b = a_end, b_end = a_end + FFMIN(run, cnt - a_end);
++            if (b == b_end || !key_after(src + b - 1, src + b)) {
++                memcpy(dst + a, src + a, (b_end - a) * sizeof(*dst));
++                at = b_end;
++                continue;
++            }
++            while (a < a_end && b < b_end)
++                dst[at++] = key_after(src + a, src + b) ? src[b++] : src[a++];
++            while (a < a_end)
++                dst[at++] = src[a++];
++            while (b < b_end)
++                dst[at++] = src[b++];
++        }
++        SortKey *tmp = src;
++        src = dst;
++        dst = tmp;
++    }
++
++    memcpy(copy, eimg, cnt * sizeof(*eimg));
++    for (i = 0; i < cnt; i++)
++        eimg[i] = copy[src[i].from];
++    free(mem);
++    return true;
++}
++
+ static ASS_RenderPriv *get_render_priv(ASS_Renderer *render_priv,
+                                        ASS_Event *event)
+ {
+@@ -3591,12 +3670,254 @@ static ASS_Image *ass_free_image(ASS_Image *img) {
+ 
+     ASS_ImagePriv *priv = (ASS_ImagePriv *) img;
+     ass_cache_dec_ref(priv->source);
+-    ass_aligned_free(priv->buffer);
+-    free(priv);
++    if (!priv->buffer_users || !--*priv->buffer_users) {
++        ass_aligned_free(priv->buffer);
++        free(priv->buffer_users);
++    }
++    if (!priv->block)
++        free(priv);
++    else if (!--priv->block->users)
++        free(priv->block);
+ 
+     return next;
+ }
+ 
++/*
++ * Events that stand still while others move
++ *
++ * A frame is asked for because something in it changes, and most of what is on
++ * the screen usually does not: a page of signs beside one that moves was read,
++ * laid out and put together anew for every picture. So what an event was
++ * rendered to is kept for the next frame, with the times for which it comes out
++ * the same (static_from, static_until). It is used again only while all it was
++ * made from is the same, by content: the event's own text and numbers (what)
++ * and the styles, the script's and the renderer's settings (look).
++ *
++ * All of this is done by the thread that asks for the frame, while the others
++ * wait for work.
++ */
++#define KEEP_MIN_MS 40          // what changes with the next frame is not kept
++
++static ass_hashcode hash_string(const char *str, ass_hashcode hval)
++{
++    return str ? ass_hash_bytes(str, strlen(str) + 1, hval) : ass_hash_bytes("\1", 1, hval);
++}
++
++static ass_hashcode hash_style(const ASS_Style *style, ass_hashcode hval)
++{
++    const size_t from = offsetof(ASS_Style, FontSize);
++    hval = ass_hash_bytes((const char *) style + from, sizeof(*style) - from, hval);
++    hval = hash_string(style->Name, hval);      // (\r names one)
++    return hash_string(style->FontName, hval);
++}
++
++static ass_hashcode hash_look(ASS_Renderer *priv)
++{
++    ASS_Track *track = priv->track;
++    int32_t numbers[] = {
++        priv->render_id, priv->num_emfonts, track->n_styles, track->track_type,
++        track->PlayResX, track->PlayResY, track->LayoutResX, track->LayoutResY,
++        track->WrapStyle, track->ScaledBorderAndShadow, track->Kerning,
++        track->default_style, track->parser_priv->feature_flags,
++        priv->settings.use_margins, priv->settings.shaper,
++        priv->settings.selective_style_overrides,
++    };
++    double reals[] = {
++        track->Timer, priv->settings.line_spacing, priv->settings.line_position,
++        priv->par_scale_x,
++    };
++    ass_hashcode hval = ass_hash_bytes(numbers, sizeof(numbers), ASS_HASH_INIT);
++    hval = ass_hash_bytes(reals, sizeof(reals), hval);
++    hval = hash_string(track->Language, hval);
++    for (int i = 0; i < track->n_styles; i++)
++        hval = hash_style(track->styles + i, hval);
++    return hval;
++}
++
++static ass_hashcode hash_event(const ASS_Event *event)
++{
++    int64_t numbers[] = {
++        event->Start, event->Duration, event->Style,
++        event->MarginL, event->MarginR, event->MarginV,
++    };
++    ass_hashcode hval = ass_hash_bytes(numbers, sizeof(numbers), ASS_HASH_INIT);
++    hval = hash_string(event->Effect, hval);
++#if ASS_ARM32_NEON
++    hval = ass_hash_text_neon(event->Text, hval);
++#else
++    hval = hash_string(event->Text, hval);
++#endif
++    return hval ? hval : 1;
++}
++
++static void free_images(ASS_Image *img)
++{
++    while (img)
++        img = ass_free_image(img);
++}
++
++static void drop_kept(ASS_Renderer *priv)
++{
++    for (int i = 0; i < priv->n_kept; i++)
++        free_images(priv->kept[i].imgs);
++    priv->n_kept = 0;
++}
++
++static int count_images(const ASS_Image *img)
++{
++    int n = 0;
++    for (; img; img = img->next)
++        n++;
++    return n;
++}
++
++static ImageBlock *new_block(int n)
++{
++    if (n > (INT_MAX - (int) sizeof(ImageBlock)) / (int) sizeof(ASS_ImagePriv))
++        return NULL;
++    ImageBlock *block = malloc(sizeof(*block) + n * sizeof(*block->img));
++    if (block)
++        block->users = 0;
++    return block;
++}
++
++// Whether every bitmap that an event's images own counts its users.
++static bool count_users(ASS_Image *img)
++{
++    for (; img; img = img->next) {
++        ASS_ImagePriv *priv = (ASS_ImagePriv *) img;
++        if (!priv->buffer || priv->buffer_users)
++            continue;
++        priv->buffer_users = malloc(sizeof(*priv->buffer_users));
++        if (!priv->buffer_users)
++            return false;
++        *priv->buffer_users = 1;
++    }
++    return true;
++}
++
++// Copies of an event's images, which draw from the same bitmaps, in the next
++// free places of `block`.
++static ASS_Image *copy_images(const ASS_Image *img, ImageBlock *block)
++{
++    ASS_Image *first = NULL, **tail = &first;
++    for (; img; img = img->next) {
++        ASS_ImagePriv *copy = block->img + block->users++;
++        *copy = *(const ASS_ImagePriv *) img;
++        copy->block = block;
++        copy->ref_count = 0;
++        ass_cache_inc_ref(copy->source);
++        if (copy->buffer)
++            ++*copy->buffer_users;
++        *tail = &copy->result;
++        tail = &copy->result.next;
++    }
++    *tail = NULL;
++    return first;
++}
++
++// Before the frame's events are rendered: copies what is kept of them, and keeps
++// that on. Returns how many are kept so far, or -1 if none can be.
++static int reuse_events(ASS_Renderer *priv, int cnt)
++{
++    if (cnt > priv->keeping_size) {
++        EventImages *more = ass_realloc_array(priv->keeping, cnt, sizeof(*more));
++        if (!more) {
++            drop_kept(priv);
++            return -1;
++        }
++        priv->keeping = more;
++        priv->keeping_size = cnt;
++    }
++
++    ass_hashcode look = hash_look(priv);
++    if (priv->kept_look != look)
++        drop_kept(priv);
++    priv->kept_look = look;
++
++    int n = 0, images = 0;
++    for (int i = 0; i < cnt && priv->n_kept; i++) {
++        ASS_Event *event = priv->eimg[i].event;
++        ASS_RenderPriv *owner = event->render_priv;
++        if (!owner || owner->kept_frame != priv->kept_frame || owner->kept_at >= priv->n_kept)
++            continue;
++        EventImages *k = priv->kept + owner->kept_at;
++        if (k->owner != owner || priv->time < k->static_from || priv->time >= k->static_until)
++            continue;
++        priv->eimg[i].what = hash_event(event);
++        if (k->what != priv->eimg[i].what)
++            continue;
++        images += count_images(k->imgs);
++        priv->eimg[i].reused = true;
++        n++;
++    }
++
++    ImageBlock *block = n ? new_block(images) : NULL;
++    if (!block) {
++        for (int i = 0; i < cnt; i++)
++            priv->eimg[i].reused = false;
++        n = 0;
++    }
++    for (int i = 0, at = 0; at < n; i++) {
++        if (!priv->eimg[i].reused)
++            continue;
++        ASS_Event *event = priv->eimg[i].event;
++        EventImages *k = priv->kept + event->render_priv->kept_at;
++        for (ASS_Image *img = k->imgs; img; img = img->next)
++            ass_cache_touch(priv->state.cache_client, ((ASS_ImagePriv *) img)->source);
++        event->render_priv->kept_at = at;
++        priv->keeping[at] = *k;
++        priv->eimg[i] = *k;
++        priv->eimg[i].event = event;
++        priv->eimg[i].imgs = copy_images(k->imgs, block);
++        priv->eimg[i].reused = true;
++        k->owner = NULL;
++        k->imgs = NULL;
++        at++;
++    }
++    if (block && !block->users)
++        free(block);            // (events that draw nothing)
++    drop_kept(priv);
++    return n;
++}
++
++// After they are rendered: keeps those that were not kept yet and will come out
++// the same again.
++static void keep_events(ASS_Renderer *priv, int cnt, int n)
++{
++    if (n < 0)
++        return;
++    priv->kept_frame++;
++    for (int i = 0; i < n; i++)
++        priv->keeping[i].owner->kept_frame = priv->kept_frame;
++    for (int i = 0; i < cnt; i++) {
++        EventImages *e = priv->eimg + i;
++        ASS_Event *event = e->event;
++        if (e->reused ||
++            FFMIN(e->static_until, event->Start + event->Duration) - priv->time < KEEP_MIN_MS)
++            continue;
++        ASS_RenderPriv *owner = get_render_priv(priv, event);
++        ImageBlock *block = NULL;
++        if (!owner || !count_users(e->imgs) ||
++            (e->imgs && !(block = new_block(count_images(e->imgs)))))
++            continue;
++        owner->kept_at = n;
++        owner->kept_frame = priv->kept_frame;
++        priv->keeping[n] = *e;
++        priv->keeping[n].what = e->what ? e->what : hash_event(event);
++        priv->keeping[n].owner = owner;
++        priv->keeping[n++].imgs = copy_images(e->imgs, block);
++    }
++
++    EventImages *empty = priv->kept;
++    int size = priv->kept_size;
++    priv->kept = priv->keeping;
++    priv->kept_size = priv->keeping_size;
++    priv->n_kept = n;
++    priv->keeping = empty;
++    priv->keeping_size = size;
++}
++
+ /**
+  * \brief render a frame
+  * \param priv library handle
+@@ -3622,41 +3943,53 @@ ASS_Image *ass_render_frame(ASS_Renderer *priv, ASS_Track *track,
+         return NULL;
+     }
+ 
+-    // render events separately
++#if ENABLE_THREADS
++    if (!start_threads(priv))
++        return NULL;
++#endif
++
++    // Render events separately. The frame holds until the next event begins or
++    // one of its own ends. (Every event of the track is looked at for every
++    // frame: the bounds are kept in local variables, one for each kind of event.)
+     int cnt = 0;
+-    for (int i = 0; i < track->n_events; i++) {
+-        ASS_Event *event = track->events + i;
+-        // The frame holds until the next event begins or one of its own ends.
+-        long long end = event->Start + event->Duration;
+-        if (now < event->Start) {
+-            ass_frame_holds(priv, LLONG_MIN, event->Start);
+-            priv->next_change = FFMIN(priv->next_change, event->Start);
+-        } else if (now < end) {
+-            ass_frame_holds(priv, event->Start, end);
+-            priv->next_change = FFMIN(priv->next_change, end);
+-            priv->first_end = FFMIN(priv->first_end, end);
+-        } else {
+-            ass_frame_holds(priv, end, LLONG_MAX);
++    long long last_end = LLONG_MIN, next_start = LLONG_MAX;
++    long long last_start = LLONG_MIN, first_end = LLONG_MAX;
++    const ASS_Event *events_end = track->events + track->n_events;
++    for (ASS_Event *event = track->events; event < events_end; event++) {
++        long long start = event->Start;
++        if (now < start) {
++            next_start = FFMIN(next_start, start);
++            continue;
+         }
+-        if ((event->Start <= now)
+-            && (now < (event->Start + event->Duration))) {
+-            if (cnt >= priv->eimg_size) {
+-                priv->eimg_size += 100;
+-                priv->eimg =
+-                    realloc(priv->eimg,
+-                            priv->eimg_size * sizeof(EventImages));
+-            }
+-            priv->eimg[cnt++] = (EventImages){
+-                .event = event,
+-            };
++        long long end = start + event->Duration;
++        if (now >= end) {
++            last_end = FFMAX(last_end, end);
++            continue;
++        }
++        last_start = FFMAX(last_start, start);
++        first_end = FFMIN(first_end, end);
++        if (cnt >= priv->eimg_size) {
++            priv->eimg_size += 100;
++            priv->eimg =
++                realloc(priv->eimg,
++                        priv->eimg_size * sizeof(EventImages));
+         }
++        priv->eimg[cnt++] = (EventImages){
++            .event = event,
++        };
+     }
++    ass_frame_holds(priv, FFMAX(last_end, last_start), FFMIN(next_start, first_end));
++    priv->next_change = FFMIN(next_start, first_end);
++    priv->first_end = first_end;
+ 
+-#if ENABLE_THREADS
+-    if (!start_threads(priv))
+-        return NULL;
++    int kept = reuse_events(priv, cnt), todo = cnt;
++    for (int i = 0; i < cnt; i++)
++        todo -= priv->eimg[i].reused;
++    priv->events_shown += cnt;
++    priv->events_kept += cnt - todo;
+ 
+-    if (priv->n_threads > 0 && !priv->thread_start_failed && cnt > 1) {
++#if ENABLE_THREADS
++    if (priv->n_threads > 0 && !priv->thread_start_failed && todo > 1) {
+         pthread_mutex_lock(&priv->mutex);
+ 
+         while (priv->active_threads)
+@@ -3680,12 +4013,14 @@ ASS_Image *ass_render_frame(ASS_Renderer *priv, ASS_Track *track,
+         }
+     }
+ 
++    keep_events(priv, cnt, kept);
++
+     // The frame holds only while each of its events does.
+     for (int i = 0; i < cnt; i++)
+         ass_frame_holds(priv, priv->eimg[i].static_from, priv->eimg[i].static_until);
+ 
+     // sort by layer
+-    if (cnt > 0)
++    if (!sort_events(priv->eimg, cnt))
+         qsort(priv->eimg, cnt, sizeof(EventImages), cmp_event_layer);
+ 
+     // call fix_collisions for each group of events with the same layer
+diff --git a/libass/ass_render.h b/libass/ass_render.h
+index 8e967fa..4df75d4 100644
+--- a/libass/ass_render.h
++++ b/libass/ass_render.h
+@@ -54,13 +54,22 @@
+ #define PARSED_FADE (1<<0)
+ #define PARSED_A    (1<<1)
+ 
++typedef struct image_block ImageBlock;
++
+ typedef struct {
+     ASS_Image result;
+     CompositeHashValue *source;
+     unsigned char *buffer;
++    int *buffer_users;          // how many images draw from buffer (NULL: this one)
++    ImageBlock *block;          // allocated with others (NULL: by itself)
+     size_t ref_count;
+ } ASS_ImagePriv;
+ 
++struct image_block {
++    int users;                  // how many of the images are in use
++    ASS_ImagePriv img[];
++};
++
+ typedef struct {
+     int frame_width;
+     int frame_height;
+@@ -98,6 +107,11 @@ typedef struct {
+     // The event comes out the same for static_from <= time < static_until
+     // (its part of ass_frame_static_range()).
+     long long static_from, static_until;
++
++    // For reuse_events() and keep_events():
++    ass_hashcode what;          // of all the event says (0: not worked out)
++    ASS_RenderPriv *owner;      // (one that is kept) of which event it is
++    bool reused;                // a copy of what is kept
+ } EventImages;
+ 
+ typedef enum {
+@@ -346,6 +360,14 @@ struct ass_renderer {
+ 
+     EventImages *eimg;          // temporary buffer for sorting rendered events
+     int eimg_size;              // allocated buffer size
++
++    // The last frame's events as they were rendered, before collisions moved
++    // them. One that comes out the same now is copied from here.
++    EventImages *kept, *keeping;
++    int n_kept, kept_size, keeping_size;
++    unsigned kept_frame;        // counts the frames; an event's own says if it is of the last
++    ass_hashcode kept_look;     // of all but the events that they were rendered with
++    long long events_shown, events_kept;    // of all frames, for the log
+     Rect *collision_scratch;    // temporary buffer for collision placement
+     int collision_scratch_size; // allocated buffer size
+ 
+@@ -392,6 +414,8 @@ struct ass_renderer {
+ typedef struct render_priv {
+     int top, height, left, width;
+     int render_id;
++    int kept_at;                // where in renderer->kept, if of its last frame
++    unsigned kept_frame;
+ } RenderPriv;
+ 
+ void ass_reset_render_context(RenderContext *state, ASS_Style *style);
+diff --git a/libass/meson.build b/libass/meson.build
+index a1d5065..713a406 100644
+--- a/libass/meson.build
++++ b/libass/meson.build
+@@ -47,6 +47,7 @@ libass_src = files(
+     'c/c_blur.c',
+     'arm/blur_neon.c',
+     'arm/rasterizer_neon.c',
++    'arm/text_neon.c',
+     'c/c_shift_bitmap.c',
+     'c/c_rasterizer.c',
+     'ass.c',

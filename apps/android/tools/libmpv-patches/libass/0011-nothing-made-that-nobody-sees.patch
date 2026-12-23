@@ -1,0 +1,1246 @@
+Nothing is made that nobody sees, and nothing twice (Roxy; see build-libmpv.md).
+
+What is fully transparent, off the screen or outside of its clip is not put together or
+blurred; of a large line only the part that can show is; a line's bitmap that is one letter's,
+unchanged, shows that letter's memory instead of a copy.
+
+What is beginning to appear (a fade, or an alpha or a clip that changes) is made at its first
+moment, when nothing of it shows yet: a player renders that moment ahead of time, and the first
+picture that shows it finds it ready.
+
+The list of a run's letters used again, its copy as long as it must be: libass's own commit
+cd8fce7 (rcombs, 2026-10-31), taken over here by hand. Leaving out what is not seen is
+mpvNova-libass's idea (github.com/Laskco/mpvNova-libass, ISC, as libass is); the code is
+Roxy's own, and leaves the frame's list of images as libass makes it. Not a pixel changes.
+
+diff --git a/libass/ass_bitmap.c b/libass/ass_bitmap.c
+index f9dd038..30d174b 100644
+--- a/libass/ass_bitmap.c
++++ b/libass/ass_bitmap.c
+@@ -65,18 +65,25 @@ static void be_blur_post(uint8_t *buf, intptr_t stride, intptr_t width, intptr_t
+     }
+ }
+ 
+-void ass_synth_blur(const BitmapEngine *engine, Bitmap *bm,
++void ass_synth_blur(const BitmapEngine *engine, Bitmap *bm, bool *view,
+                     int be, double blur_r2x, double blur_r2y)
+ {
+     if (!bm->buffer)
+         return;
+ 
+     // Apply gaussian blur
+-    if (blur_r2x > 0.001 || blur_r2y > 0.001)
+-        ass_gaussian_blur(engine, bm, blur_r2x, blur_r2y);
++    if (blur_r2x > 0.001 || blur_r2y > 0.001) {
++        Bitmap src = *bm;
++        if (ass_gaussian_blur(engine, bm, &src, blur_r2x, blur_r2y)) {
++            if (!*view)
++                ass_free_bitmap(&src);
++            *view = false;
++        }
++    }
+ 
+     if (!be)
+         return;
++    assert(!*view);
+ 
+     // Apply box blur (multiple passes, if requested)
+     unsigned align = 1 << engine->align_order;
+@@ -100,14 +107,21 @@ void ass_synth_blur(const BitmapEngine *engine, Bitmap *bm,
+     ass_aligned_free(tmp);
+ }
+ 
+-bool ass_alloc_bitmap(const BitmapEngine *engine, Bitmap *bm,
+-                      int32_t w, int32_t h, bool zero)
++bool ass_bitmap_fits(const BitmapEngine *engine, int32_t w, int32_t h)
+ {
+     unsigned align = 1 << engine->align_order;
+     size_t s = ass_align(align, w);
+     // Too often we use ints as offset for bitmaps => use INT_MAX.
+-    if (s > (INT_MAX - align) / FFMAX(h, 1))
++    return s <= (INT_MAX - align) / FFMAX(h, 1);
++}
++
++bool ass_alloc_bitmap(const BitmapEngine *engine, Bitmap *bm,
++                      int32_t w, int32_t h, bool zero)
++{
++    if (!ass_bitmap_fits(engine, w, h))
+         return false;
++    unsigned align = 1 << engine->align_order;
++    size_t s = ass_align(align, w);
+     uint8_t *buf = ass_aligned_alloc(align, s * h + align, zero);
+     if (!buf)
+         return false;
+@@ -118,15 +132,6 @@ bool ass_alloc_bitmap(const BitmapEngine *engine, Bitmap *bm,
+     return true;
+ }
+ 
+-bool ass_realloc_bitmap(const BitmapEngine *engine, Bitmap *bm, int32_t w, int32_t h)
+-{
+-    uint8_t *old = bm->buffer;
+-    if (!ass_alloc_bitmap(engine, bm, w, h, false))
+-        return false;
+-    ass_aligned_free(old);
+-    return true;
+-}
+-
+ void ass_free_bitmap(Bitmap *bm)
+ {
+     ass_aligned_free(bm->buffer);
+@@ -142,7 +147,12 @@ bool ass_copy_bitmap(const BitmapEngine *engine, Bitmap *dst, const Bitmap *src)
+         return false;
+     dst->left = src->left;
+     dst->top  = src->top;
+-    memcpy(dst->buffer, src->buffer, src->stride * src->h);
++    // (the rows of one that shows a part of another are further apart)
++    for (int32_t y = 0; y < src->h; y++) {
++        uint8_t *row = dst->buffer + y * dst->stride;
++        memcpy(row, src->buffer + y * src->stride, src->w);
++        memset(row + src->w, 0, dst->stride - src->w);
++    }
+     return true;
+ }
+ 
+@@ -209,7 +219,7 @@ void ass_fix_outline(const BitmapEngine *engine, Bitmap *bm_g, Bitmap *bm_o)
+ 
+     int32_t l = FFMAX(bm_o->left, bm_g->left);
+     int32_t t = FFMAX(bm_o->top,  bm_g->top);
+-    int32_t r = FFMIN(bm_o->left + bm_o->stride, bm_g->left + bm_g->stride);
++    int32_t r = FFMIN(bm_o->left + bm_o->w,      bm_g->left + bm_g->w);
+     int32_t b = FFMIN(bm_o->top  + bm_o->h,      bm_g->top  + bm_g->h);
+     if (l >= r || t >= b)
+         return;
+diff --git a/libass/ass_bitmap.h b/libass/ass_bitmap.h
+index d65a99a..ec6f3c1 100644
+--- a/libass/ass_bitmap.h
++++ b/libass/ass_bitmap.h
+@@ -35,7 +35,7 @@ typedef struct {
+ } Bitmap;
+ 
+ bool ass_alloc_bitmap(const BitmapEngine *engine, Bitmap *bm, int32_t w, int32_t h, bool zero);
+-bool ass_realloc_bitmap(const BitmapEngine *engine, Bitmap *bm, int32_t w, int32_t h);
++bool ass_bitmap_fits(const BitmapEngine *engine, int32_t w, int32_t h);
+ bool ass_copy_bitmap(const BitmapEngine *engine, Bitmap *dst, const Bitmap *src);
+ void ass_free_bitmap(Bitmap *bm);
+ 
+@@ -44,10 +44,16 @@ struct render_context;
+ bool ass_outline_to_bitmap(struct render_context *state, Bitmap *bm,
+                            ASS_Outline *outline1, ASS_Outline *outline2);
+ 
+-void ass_synth_blur(const BitmapEngine *engine, Bitmap *bm,
++// `view`: bm shows the buffer of another bitmap, which stays as it is (a blurred
++// bitmap has one of its own afterwards). A box blur needs one of its own.
++void ass_synth_blur(const BitmapEngine *engine, Bitmap *bm, bool *view,
+                     int be, double blur_r2x, double blur_r2y);
+ 
+-bool ass_gaussian_blur(const BitmapEngine *engine, Bitmap *bm, double r2x, double r2y);
++int ass_blur_reach(double r2, double other);
++bool ass_blur_fits(const BitmapEngine *engine, uint32_t w, uint32_t h,
++                   double r2x, double r2y);
++bool ass_gaussian_blur(const BitmapEngine *engine, Bitmap *res, const Bitmap *src,
++                       double r2x, double r2y);
+ void ass_shift_bitmap(const BitmapEngine *engine, Bitmap *bm,
+                       int shift_x, int shift_y);
+ void ass_fix_outline(const BitmapEngine *engine, Bitmap *bm_g, Bitmap *bm_o);
+diff --git a/libass/ass_blur.c b/libass/ass_blur.c
+index 688f9a6..b39ea0e 100644
+--- a/libass/ass_blur.c
++++ b/libass/ass_blur.c
+@@ -145,20 +145,44 @@ typedef struct {
+     int16_t coeff[8];
+ } BlurMethod;
+ 
+-static void find_best_method(BlurMethod *blur, double r2)
++static double find_size(BlurMethod *blur, double r2)
+ {
+-    double mu[8];
+     if (r2 < 0.5) {
+         blur->level = 0;
+         blur->radius = 4;
++        return 1;
++    }
++    double frac = frexp(sqrt(0.11569 * r2 + 0.20591047), &blur->level);
++    double mul = pow(0.25, blur->level);
++    blur->radius = 8 - (int) ((10.1525 + 0.8335 * mul) * (1 - frac));
++    blur->radius = FFMAX(blur->radius, 4);
++    return mul;
++}
++
++/**
++ * \brief How far a blur reaches along one axis: no pixel further away than this
++ * changes the result, which is larger than the bitmap by no more than this either
++ * \param r2 along this axis
++ * \param other along the other one: a blur makes the bitmap larger along both
++ */
++int ass_blur_reach(double r2, double other)
++{
++    if (!(r2 > 0.001 || other > 0.001))
++        return 0;               // (see ass_synth_blur)
++    BlurMethod blur;
++    find_size(&blur, r2);
++    return (blur.radius + 5) << blur.level;
++}
++
++static void find_best_method(BlurMethod *blur, double r2)
++{
++    double mu[8];
++    double mul = find_size(blur, r2);
++    if (r2 < 0.5) {
+         mu[1] = 0.085 * r2 * r2 * r2;
+         mu[0] = 0.5 * r2 - 4 * mu[1];
+         mu[2] = mu[3] = 0;
+     } else {
+-        double frac = frexp(sqrt(0.11569 * r2 + 0.20591047), &blur->level);
+-        double mul = pow(0.25, blur->level);
+-        blur->radius = 8 - (int) ((10.1525 + 0.8335 * mul) * (1 - frac));
+-        blur->radius = FFMAX(blur->radius, 4);
+         calc_coeff(mu, blur->radius, r2, mul);
+     }
+     for (int i = 0; i < blur->radius; i++)
+@@ -240,12 +264,36 @@ static void blur_passes(const BitmapEngine *engine, Images *im, const Bitmap *sr
+     *res_h = h;
+ }
+ 
++// How large a blurred bitmap is. False if that is more than can be blurred.
++static bool blurred_size(const BitmapEngine *engine, uint32_t *w, uint32_t *h,
++                         const BlurMethod *blur_x, const BlurMethod *blur_y)
++{
++    int offset_x = ((2 * blur_x->radius + 9) << blur_x->level) - 5;
++    int offset_y = ((2 * blur_y->radius + 9) << blur_y->level) - 5;
++    *w = ((*w + offset_x) & ~((1 << blur_x->level) - 1)) - 4;
++    *h = ((*h + offset_y) & ~((1 << blur_y->level) - 1)) - 4;
++
++    const int stripe_width = 1 << (engine->align_order - 1);
++    uint64_t size = (((uint64_t) *w + stripe_width - 1) & ~(stripe_width - 1)) * *h;
++    return size <= INT_MAX / 4;
++}
++
++bool ass_blur_fits(const BitmapEngine *engine, uint32_t w, uint32_t h,
++                   double r2x, double r2y)
++{
++    BlurMethod blur_x, blur_y;
++    find_size(&blur_x, r2x);
++    find_size(&blur_y, r2y);
++    return blurred_size(engine, &w, &h, &blur_x, &blur_y);
++}
++
+ /**
+  * \brief Perform approximate gaussian blur
+  * \param r2x in: desired standard deviation along X axis squared
+  * \param r2y in: desired standard deviation along Y axis squared
+  */
+-bool ass_gaussian_blur(const BitmapEngine *engine, Bitmap *bm, double r2x, double r2y)
++bool ass_gaussian_blur(const BitmapEngine *engine, Bitmap *res, const Bitmap *src,
++                       double r2x, double r2y)
+ {
+     BlurMethod blur_x, blur_y;
+     find_best_method(&blur_x, r2x);
+@@ -253,75 +301,63 @@ bool ass_gaussian_blur(const BitmapEngine *engine, Bitmap *bm, double r2x, doubl
+         memcpy(&blur_y, &blur_x, sizeof(blur_y));
+     else find_best_method(&blur_y, r2y);
+ 
+-    uint32_t w = bm->w, h = bm->h;
+-    int offset_x = ((2 * blur_x.radius + 9) << blur_x.level) - 5;
+-    int offset_y = ((2 * blur_y.radius + 9) << blur_y.level) - 5;
+-    uint32_t end_w = ((w + offset_x) & ~((1 << blur_x.level) - 1)) - 4;
+-    uint32_t end_h = ((h + offset_y) & ~((1 << blur_y.level) - 1)) - 4;
+-
+-    const int stripe_width = 1 << (engine->align_order - 1);
+-    uint64_t size = (((uint64_t) end_w + stripe_width - 1) & ~(stripe_width - 1)) * end_h;
+-    if (size > INT_MAX / 4)
++    uint32_t w = src->w, h = src->h;
++    uint32_t end_w = w, end_h = h;
++    if (!blurred_size(engine, &end_w, &end_h, &blur_x, &blur_y))
+         return false;
+ 
+-#if ASS_ARM32_NEON
+-    // from bytes to bytes where the engine is the one with NEON
+-    if (!blur_x.level && !blur_y.level && engine->stripe_unpack == ass_stripe_unpack16_neon) {
+-        void *between = ass_aligned_alloc(16, ass_blur_bytes_room_neon(h), false);
+-        Bitmap res = *bm;
+-        bool done = between && ass_alloc_bitmap(engine, &res, end_w, end_h, false);
+-        if (done && !ass_blur_bytes_neon(res.buffer, res.stride, bm->buffer, bm->stride, w, h,
+-                                         blur_x.coeff, blur_x.radius,
+-                                         blur_y.coeff, blur_y.radius, between)) {
+-            ass_free_bitmap(&res);
+-            done = false;
+-        }
+-        ass_aligned_free(between);
+-        if (done) {
+-            ass_free_bitmap(bm);
+-            *bm = res;
+-            bm->left -= blur_x.radius;
+-            bm->top  -= blur_y.radius;
+-            return true;
+-        }
+-    }
+-#endif
++    Bitmap bm;
++    if (!ass_alloc_bitmap(engine, &bm, end_w, end_h, false))
++        return false;
++    bm.left = src->left - (((blur_x.radius + 4) << blur_x.level) - 4);
++    bm.top  = src->top  - (((blur_y.radius + 4) << blur_y.level) - 4);
+ 
+     bool joined = false;
++    void *tmp = NULL;
+ #if ASS_ARM32_NEON
+-    joined = blur_y.level && engine->stripe_unpack == ass_stripe_unpack16_neon;
++    // the first and the last pass in one with those before and after them,
++    // where the engine is the one with NEON
++    bool neon = engine->stripe_unpack == ass_stripe_unpack16_neon;
++    joined = neon && blur_y.level;
++    if (neon && !blur_x.level && !blur_y.level) {
++        tmp = ass_aligned_alloc(16, ass_blur_bytes_room_neon(h), false);
++        if (tmp && ass_blur_bytes_neon(bm.buffer, bm.stride, src->buffer, src->stride, w, h,
++                                       blur_x.coeff, blur_x.radius,
++                                       blur_y.coeff, blur_y.radius, tmp))
++            goto done;
++        ass_aligned_free(tmp);
++    }
+ #endif
+ 
+     // Once to find out how large the images are, and once to make them.
++    const int stripe_width = 1 << (engine->align_order - 1);
+     Images im = { .stripe_width = stripe_width };
+-    blur_passes(engine, &im, bm, &blur_x, &blur_y, joined, &w, &h);
+-    int16_t *tmp = ass_aligned_alloc(2 * stripe_width,
+-                                     (im.size[0] + im.size[1]) * sizeof(int16_t), false);
+-    if (!tmp)
++    blur_passes(engine, &im, src, &blur_x, &blur_y, joined, &w, &h);
++    tmp = ass_aligned_alloc(2 * stripe_width, (im.size[0] + im.size[1]) * sizeof(int16_t), false);
++    if (!tmp) {
++        ass_free_bitmap(&bm);
+         return false;
++    }
+     im.buf[0] = tmp;
+-    im.buf[1] = tmp + im.size[0];
+-    blur_passes(engine, &im, bm, &blur_x, &blur_y, joined, &w, &h);
++    im.buf[1] = im.buf[0] + im.size[0];
++    blur_passes(engine, &im, src, &blur_x, &blur_y, joined, &w, &h);
+     const int16_t *last = im.buf[im.index];
+ 
+-    if (!ass_realloc_bitmap(engine, bm, end_w, end_h)) {
+-        ass_aligned_free(tmp);
+-        return false;
+-    }
+-    bm->left -= ((blur_x.radius + 4) << blur_x.level) - 4;
+-    bm->top  -= ((blur_y.radius + 4) << blur_y.level) - 4;
+-
+ #if ASS_ARM32_NEON
+     if (joined) {
+         assert(w == end_w && 2 * h + 4 == end_h);
+-        ass_expand_vert_pack_neon(bm->buffer, bm->stride, last, w, h);
+-    } else
+-#endif
+-    {
+-        assert(w == end_w && h == end_h);
+-        ENGINE_CALL(engine, stripe_pack, bm->buffer, bm->stride, last, w, h);
++        ass_expand_vert_pack_neon(bm.buffer, bm.stride, last, w, h);
++        goto done;
+     }
++#endif
++    assert(w == end_w && h == end_h);
++    ENGINE_CALL(engine, stripe_pack, bm.buffer, bm.stride, last, w, h);
++
++#if ASS_ARM32_NEON
++done:
++#endif
+     ass_aligned_free(tmp);
++    *res = bm;
+     return true;
+ }
+ 
+diff --git a/libass/ass_cache.c b/libass/ass_cache.c
+index 2ad71e6..d1ba643 100644
+--- a/libass/ass_cache.c
++++ b/libass/ass_cache.c
+@@ -135,17 +135,25 @@ static ass_hashcode composite_hash(void *key, ass_hashcode hval)
+ {
+     CompositeHashKey *k = key;
+     hval = filter_hash(&k->filter, hval);
++    hval = ass_hash_bytes(&k->window, sizeof(k->window), hval);
+     for (size_t i = 0; i < k->bitmap_count; i++)
+         hval = bitmap_ref_hash(&k->bitmaps[i], hval);
+     return hval;
+ }
+ 
++ass_hashcode ass_composite_hash(const CompositeHashKey *key)
++{
++    return composite_hash((void *) key, ASS_HASH_INIT);
++}
++
+ static bool composite_compare(void *a, void *b)
+ {
+     CompositeHashKey *ak = a;
+     CompositeHashKey *bk = b;
+     if (!filter_compare(&ak->filter, &bk->filter))
+         return false;
++    if (memcmp(&ak->window, &bk->window, sizeof(ak->window)))
++        return false;
+     if (ak->bitmap_count != bk->bitmap_count)
+         return false;
+     for (size_t i = 0; i < ak->bitmap_count; i++)
+@@ -159,6 +167,10 @@ static bool composite_key_move(void *dst, void *src)
+     CompositeHashKey *d = dst, *s = src;
+     if (d) {
+         *d = *s;
++        d->bitmaps = ass_realloc_array(NULL, s->bitmap_count, sizeof(BitmapRef));
++        if (!d->bitmaps)
++            return false;
++        memcpy(d->bitmaps, s->bitmaps, s->bitmap_count * sizeof(BitmapRef));
+         for (size_t i = 0; i < d->bitmap_count; i++) {
+             ass_cache_inc_ref(d->bitmaps[i].bm);
+             ass_cache_inc_ref(d->bitmaps[i].bm_o);
+@@ -166,7 +178,6 @@ static bool composite_key_move(void *dst, void *src)
+         return true;
+     }
+ 
+-    free(s->bitmaps);
+     return true;
+ }
+ 
+@@ -183,9 +194,12 @@ static void composite_key_destruct(void *key)
+ static void composite_destruct(void *value)
+ {
+     CompositeHashValue *v = value;
+-    ass_free_bitmap(&v->bm);
+-    ass_free_bitmap(&v->bm_o);
+-    ass_free_bitmap(&v->bm_s);
++    if (!v->view)
++        ass_free_bitmap(&v->bm);
++    if (!v->view_o)
++        ass_free_bitmap(&v->bm_o);
++    if (!v->view_s)
++        ass_free_bitmap(&v->bm_s);
+ }
+ 
+ size_t ass_composite_construct(void *key, void *value, void *priv);
+diff --git a/libass/ass_cache.h b/libass/ass_cache.h
+index 5231314..8864a9c 100644
+--- a/libass/ass_cache.h
++++ b/libass/ass_cache.h
+@@ -39,6 +39,9 @@ ass_hashcode ass_hash_text_neon(const char *str, ass_hashcode hval);    // (32-b
+ 
+ typedef struct {
+     Bitmap bm, bm_o, bm_s;
++    // whose buffer belongs to another: to a bitmap of the key, or for
++    // bm_s to one of the other two
++    bool view, view_o, view_s;
+     uint32_t id;
+ } CompositeHashValue;
+ 
+@@ -95,17 +98,22 @@ enum {
+     FILTER_NONZERO_SHADOW = 0x04,
+     FILTER_FILL_IN_SHADOW = 0x08,
+     FILTER_FILL_IN_BORDER = 0x10,
++    FILTER_UNSEEN_BORDER = 0x20,    // there is a border, but it is not needed
+ };
+ 
+-// ass_cache_get() takes ownership of the bitmaps array and either frees it
+-// or persists it in the item key; individual bitmaps in the array behave
+-// as documented in ass_cache_template.h
++// On calls to ass_cache_get(), bitmaps is a non-owning view; the array is
++// duplicated on insertion and its copy is freed when the entry is destroyed.
++// Individual bitmaps in the array behave as documented in ass_cache_template.h.
+ typedef struct {
+     FilterDesc filter;
++    // Only what is within has to be there (INT32_MIN and INT32_MAX: all of it).
++    ASS_Rect window;
+     size_t bitmap_count;
+     BitmapRef *bitmaps;
+ } CompositeHashKey;
+ 
++ass_hashcode ass_composite_hash(const CompositeHashKey *key);
++
+ typedef struct
+ {
+     HashFunction hash_func;
+diff --git a/libass/ass_parse.c b/libass/ass_parse.c
+index bd5d93d..eb917e9 100644
+--- a/libass/ass_parse.c
++++ b/libass/ass_parse.c
+@@ -570,6 +570,7 @@ char *ass_parse_tags(RenderContext *state, char *p, char *end, double pwr,
+             ass_update_font(state);
+         } else if (tag("alpha")) {
+             int i;
++            state->alpha_moves |= nested && state->transform_runs;
+             if (nargs) {
+                 int32_t a = parse_alpha_tag(args->start);
+                 for (i = 0; i < 4; ++i)
+@@ -657,8 +658,10 @@ char *ass_parse_tags(RenderContext *state, char *p, char *end, double pwr,
+                 long long begin = state->event->Start;
+                 if (now < t1)
+                     ass_event_holds(state, LLONG_MIN, begin + t1);
+-                else if (now < t2 || (now >= t3 && now < t4))
++                else if (now < t2 || (now >= t3 && now < t4)) {
+                     ass_event_moves(state);
++                    state->alpha_moves = true;
++                }
+                 else if (now < t3)
+                     ass_event_holds(state, begin + FFMAX(t1, t2), begin + t3);
+                 else
+@@ -725,6 +728,7 @@ char *ass_parse_tags(RenderContext *state, char *p, char *end, double pwr,
+                 assert(delta_t != 0.);
+                 k = pow((double) (int32_t) ((uint32_t) t - t1) / delta_t, accel);
+             }
++            state->transform_runs = t >= t1 && t < t2;
+             if (nested)
+                 pwr = k;
+             if (cnt < 0 || cnt > 3)
+@@ -748,6 +752,7 @@ char *ass_parse_tags(RenderContext *state, char *p, char *end, double pwr,
+                 q = p;
+             }
+         } else if (complex_tag("clip")) {
++            state->clip_moves |= nested && state->transform_runs;
+             if (nargs == 4) {
+                 int32_t x0, y0, x1, y1;
+                 x0 = argtoi32(args[0]);
+@@ -796,6 +801,7 @@ char *ass_parse_tags(RenderContext *state, char *p, char *end, double pwr,
+                 change_color(&state->c[3],
+                              state->style->BackColour, 1);
+         } else if (tag("1a")) {
++            state->alpha_moves |= nested && state->transform_runs;
+             if (nargs) {
+                 uint32_t val = parse_alpha_tag(args->start);
+                 change_alpha(&state->c[0], val, pwr);
+@@ -803,6 +809,7 @@ char *ass_parse_tags(RenderContext *state, char *p, char *end, double pwr,
+                 change_alpha(&state->c[0],
+                              _a(state->style->PrimaryColour), 1);
+         } else if (tag("2a")) {
++            state->alpha_moves |= nested && state->transform_runs;
+             if (nargs) {
+                 uint32_t val = parse_alpha_tag(args->start);
+                 change_alpha(&state->c[1], val, pwr);
+@@ -810,6 +817,7 @@ char *ass_parse_tags(RenderContext *state, char *p, char *end, double pwr,
+                 change_alpha(&state->c[1],
+                              _a(state->style->SecondaryColour), 1);
+         } else if (tag("3a")) {
++            state->alpha_moves |= nested && state->transform_runs;
+             if (nargs) {
+                 uint32_t val = parse_alpha_tag(args->start);
+                 change_alpha(&state->c[2], val, pwr);
+@@ -817,6 +825,7 @@ char *ass_parse_tags(RenderContext *state, char *p, char *end, double pwr,
+                 change_alpha(&state->c[2],
+                              _a(state->style->OutlineColour), 1);
+         } else if (tag("4a")) {
++            state->alpha_moves |= nested && state->transform_runs;
+             if (nargs) {
+                 uint32_t val = parse_alpha_tag(args->start);
+                 change_alpha(&state->c[3], val, pwr);
+diff --git a/libass/ass_render.c b/libass/ass_render.c
+index add1a39..90765b3 100644
+--- a/libass/ass_render.c
++++ b/libass/ass_render.c
+@@ -45,6 +45,8 @@
+ #define MAX_BITMAPS_INITIAL 16
+ #define MAX_SUB_BITMAPS_INITIAL 64
+ #define SUBPIXEL_MASK 63
++#define CUT_GRID 64             // where large composites are cut, in pixels
++#define CUT_MIN_AREA (1 << 18)  // smaller ones are not cut
+ #define STROKER_PRECISION 16     // stroker error in integer units, unrelated to final accuracy
+ #define RASTERIZER_PRECISION 16  // rasterizer spline approximation error in 1/64 pixel units
+ #define POSITION_PRECISION 8.0   // rough estimate of transform error in 1/64 pixel units
+@@ -59,6 +61,8 @@ static bool text_info_init(TextInfo* text_info)
+     text_info->max_glyphs = MAX_GLYPHS_INITIAL;
+     text_info->max_lines = MAX_LINES_INITIAL;
+     text_info->n_bitmaps = 0;
++    text_info->bitmap_refs = NULL;
++    text_info->max_bitmap_refs = 0;
+     text_info->combined_bitmaps = calloc(MAX_BITMAPS_INITIAL, sizeof(CombinedBitmapInfo));
+     text_info->glyphs = calloc(MAX_GLYPHS_INITIAL, sizeof(GlyphInfo));
+     text_info->event_text = calloc(MAX_GLYPHS_INITIAL, sizeof(FriBidiChar));
+@@ -74,6 +78,7 @@ static bool text_info_init(TextInfo* text_info)
+ 
+ static void text_info_done(TextInfo* text_info)
+ {
++    free(text_info->bitmap_refs);
+     free(text_info->glyphs);
+     free(text_info->event_text);
+     free(text_info->breaks);
+@@ -266,6 +271,10 @@ void ass_renderer_done(ASS_Renderer *render_priv)
+         ass_msg(render_priv->library, MSGL_INFO, "Of %lld events in all frames, %lld stood "
+                 "still and were not rendered again",
+                 render_priv->events_shown, render_priv->events_kept);
++    int cut = atomic_load_explicit(&render_priv->composites_cut, memory_order_relaxed);
++    if (cut)
++        ass_msg(render_priv->library, MSGL_INFO, "%d times only what the screen shows "
++                "of a large line was made", cut);
+     drop_kept(render_priv);
+     free(render_priv->kept);
+     free(render_priv->keeping);
+@@ -1231,6 +1240,9 @@ init_render_context(RenderContext *state, ASS_Event *event)
+     state->clip_x1 = render_priv->track->PlayResX;
+     state->clip_y1 = render_priv->track->PlayResY;
+     state->clip_mode = 0;
++    state->transform_runs = false;
++    state->alpha_moves = false;
++    state->clip_moves = false;
+     state->detect_collisions = 1;
+     state->fade = 0;
+     state->drawing_scale = 0;
+@@ -1561,6 +1573,9 @@ get_bitmap_glyph(RenderContext *state, GlyphInfo *info,
+     } else {
+         if (!(flags & FILTER_NONZERO_BORDER))
+             return;
++        // (a letter of which only the border has a bitmap still counts as one)
++        if ((flags & FILTER_UNSEEN_BORDER) && info->bm)
++            return;
+ 
+         ol_key.type = OUTLINE_BORDER;
+         BorderHashKey *k = &ol_key.u.border;
+@@ -2546,6 +2561,159 @@ static double restore_blur(int qblur)
+     return sigma * sigma;
+ }
+ 
++/*
++ * To find these values, simulate blur on the border between two
++ * half-planes, one zero-filled (background) and the other filled
++ * with the maximum supported value (foreground). Keep incrementing
++ * the \be argument. The necessary padding is the distance by which
++ * the blurred foreground image extends beyond the original border
++ * and into the background. Initially it increases along with \be,
++ * but very soon it grinds to a halt. At some point, the blurred
++ * image actually reaches a stationary point and stays unchanged
++ * forever after, simply _shifting_ by one pixel for each \be
++ * step--moving in the direction of the non-zero half-plane and
++ * thus decreasing the necessary padding (although the large
++ * padding is still needed for intermediate results). In practice,
++ * images are finite rather than infinite like half-planes, but
++ * this can only decrease the required padding. Half-planes filled
++ * with extreme values are the theoretical limit of the worst case.
++ * Make sure to use the right pixel value range in the simulation!
++ */
++int ass_be_padding(int be)
++{
++    if (be <= 3)
++        return be;
++    if (be <= 7)
++        return 4;
++    return 5;
++}
++
++static inline void rectangle_combine(ASS_Rect *rect, const Bitmap *bm, ASS_Vector pos)
++{
++    pos.x += bm->left;
++    pos.y += bm->top;
++    rectangle_update(rect, pos.x, pos.y, pos.x + bm->w, pos.y + bm->h);
++}
++
++static inline bool rectangle_overlap(const ASS_Rect *a, const ASS_Rect *b)
++{
++    return FFMAX(a->x_min, b->x_min) < FFMIN(a->x_max, b->x_max) &&
++           FFMAX(a->y_min, b->y_min) < FFMIN(a->y_max, b->y_max);
++}
++
++static const ASS_Rect no_window = {INT32_MIN, INT32_MIN, INT32_MAX, INT32_MAX};
++
++// A window for a composite of which much is off the screen, so that the rest is
++// not made: `rect` is the box of its letters and `screen` the screen, both from
++// the corner of the run, and `pad` how far outside of it pixels still count.
++static void choose_window(RenderContext *state, CompositeHashKey *key,
++                          const ASS_Rect *rect, const ASS_Rect *screen,
++                          ASS_Rect pad)
++{
++    // A blur works on the picture halved up to `level` times: what it makes is
++    // the same only if whole blocks of 2^level pixels are cut off.
++    if (key->filter.be || FFMAX(pad.x_max, pad.y_max) > 9 * CUT_GRID)
++        return;
++
++    ASS_Rect window = {
++        .x_min = (screen->x_min - pad.x_min) & ~(CUT_GRID - 1),
++        .y_min = (screen->y_min - pad.y_min) & ~(CUT_GRID - 1),
++        .x_max = (screen->x_max + pad.x_max + CUT_GRID - 1) & ~(CUT_GRID - 1),
++        .y_max = (screen->y_max + pad.y_max + CUT_GRID - 1) & ~(CUT_GRID - 1),
++    };
++    double all  = (double) (rect->x_max - rect->x_min) * (rect->y_max - rect->y_min);
++    double left = (double) (FFMIN(rect->x_max, window.x_max) - FFMAX(rect->x_min, window.x_min)) *
++                           (FFMIN(rect->y_max, window.y_max) - FFMAX(rect->y_min, window.y_min));
++    if (left > all / 4 * 3)
++        window = no_window;
++    if (window.x_min <= rect->x_min)
++        window.x_min = INT32_MIN;
++    if (window.y_min <= rect->y_min)
++        window.y_min = INT32_MIN;
++    if (window.x_max >= rect->x_max)
++        window.x_max = INT32_MAX;
++    if (window.y_max >= rect->y_max)
++        window.y_max = INT32_MAX;
++
++    // One that moves over the edge of the screen would be made again and again,
++    // for each part of it: it is whole from when another part of it is asked for.
++    ass_hashcode what = ass_composite_hash(key);
++    for (int i = 0; i < MAX_CUTS; i++) {
++        CompositeCut *cut = &state->cuts[i];
++        if (cut->what != what)
++            continue;
++        if (memcmp(&cut->window, &window, sizeof(window)))
++            cut->window = no_window;
++        key->window = cut->window;
++        return;
++    }
++    state->cuts[state->next_cut++ % MAX_CUTS] = (CompositeCut) {what, window};
++    key->window = window;
++}
++
++/**
++ * \brief Find out what of a run of letters may show within the clip and the screen
++ * \param x, y where the run is
++ * \return false if nothing of it does; key->window is set if much of it does not
++ * (With a clip that is the other way around neither is looked at.)
++ */
++static bool look_at(RenderContext *state, CompositeHashKey *key, int x, int y)
++{
++    key->window = no_window;
++    if (state->clip_mode)
++        return true;
++
++    ASS_Rect rect;
++    rectangle_reset(&rect);
++    for (int i = 0; i < key->bitmap_count; i++) {
++        const BitmapRef *ref = &key->bitmaps[i];
++        if (ref->bm)
++            rectangle_combine(&rect, ref->bm, ref->pos);
++        if (ref->bm_o)
++            rectangle_combine(&rect, ref->bm_o, ref->pos_o);
++    }
++
++    const ASS_Renderer *render_priv = state->renderer;
++    const ASS_Rect screen = {-x, -y, render_priv->width - x, render_priv->height - y};
++    // (a clip that is beginning to open will show what is made now)
++    const ASS_Rect sight = state->clip_moves ? screen : (ASS_Rect) {
++        .x_min = FFMAX(screen.x_min, state->clip_x0 - x),
++        .y_min = FFMAX(screen.y_min, state->clip_y0 - y),
++        .x_max = FFMIN(screen.x_max, state->clip_x1 - x),
++        .y_max = FFMIN(screen.y_max, state->clip_y1 - y),
++    };
++    bool large = (int64_t) (rect.x_max - rect.x_min) * (rect.y_max - rect.y_min) >= CUT_MIN_AREA;
++    bool seen = rectangle_overlap(&rect, &sight);
++    if (seen && !large)
++        return true;
++
++    // From how far away its blur and its shadow come into sight
++    const FilterDesc *filter = &key->filter;
++    int be = ass_be_padding(filter->be);
++    double r2x = restore_blur(filter->blur_x), r2y = restore_blur(filter->blur_y);
++    int reach_x = be + ass_blur_reach(r2x, r2y) + 1;
++    int reach_y = be + ass_blur_reach(r2y, r2x) + 1;
++    int shadow_x = filter->shadow.x >> 6, shadow_y = filter->shadow.y >> 6;
++    const ASS_Rect pad = {
++        .x_min = reach_x + FFMAX(shadow_x, 0),
++        .y_min = reach_y + FFMAX(shadow_y, 0),
++        .x_max = reach_x - FFMIN(shadow_x, 0),
++        .y_max = reach_y - FFMIN(shadow_y, 0),
++    };
++    if (!seen) {
++        const ASS_Rect wider = {
++            sight.x_min - pad.x_min, sight.y_min - pad.y_min,
++            sight.x_max + pad.x_max, sight.y_max + pad.y_max,
++        };
++        if (!rectangle_overlap(&rect, &wider) ||
++            sight.x_min >= sight.x_max || sight.y_min >= sight.y_max)
++            return false;
++    }
++    if (large)
++        choose_window(state, key, &rect, &screen, pad);
++    return true;
++}
++
+ // Convert glyphs to bitmaps, combine them, apply blur, generate shadows.
+ static void render_and_combine_glyphs(RenderContext *state,
+                                       double device_x, double device_y)
+@@ -2555,10 +2723,13 @@ static void render_and_combine_glyphs(RenderContext *state,
+     int left = render_priv->settings.left_margin;
+     device_x = (device_x - left) * render_priv->par_scale_x + left;
+     unsigned nb_bitmaps = 0;
++    size_t used_refs = 0;
+     bool new_run = true;
+     CombinedBitmapInfo *combined_info = text_info->combined_bitmaps;
+     CombinedBitmapInfo *current_info = NULL;
+     ASS_DVector offset;
++    uint32_t color[4] = {0};        // of the run
++    bool no_fill = false, no_border = false, no_shadow = false;
+     for (int i = 0; i < text_info->length; i++) {
+         GlyphInfo *info = text_info->glyphs + i;
+         if (info->starts_new_run) new_run = true;
+@@ -2566,12 +2737,28 @@ static void render_and_combine_glyphs(RenderContext *state,
+             continue;
+ 
+         for (; info; info = info->next) {
++            if (new_run) {
++                memcpy(color, info->c, sizeof(color));
++                for (int i = 0; i < 4; i++)
++                    ass_apply_fade(&color[i], info->fade);
++                // What is fully transparent is left out of the frame's images in
++                // the end: it is not made where nothing else is made from it. But
++                // what is beginning to appear (a fade, a \t) is: players render a
++                // line's first moment ahead of time, and the next is due soon.
++                bool unseen = !state->alpha_moves;
++                no_fill = unseen && _a(color[0]) == 0xFF &&
++                    (info->effect_type == EF_NONE || _a(color[1]) == 0xFF);
++                unseen &= info->border_style != 3 && info->border_style != 4;
++                no_border = unseen && _a(color[2]) == 0xFF;
++                no_shadow = unseen && _a(color[3]) == 0xFF;
++            }
++
+             int flags = 0;
+             if (info->border_style == 3)
+                 flags |= FILTER_BORDER_STYLE_3;
+             if (info->border_x || info->border_y)
+                 flags |= FILTER_NONZERO_BORDER;
+-            if (info->shadow_x || info->shadow_y)
++            if ((info->shadow_x || info->shadow_y) && !no_shadow)
+                 flags |= FILTER_NONZERO_SHADOW;
+             if (flags & FILTER_NONZERO_SHADOW &&
+                 (info->effect_type == EF_KARAOKE_KF ||
+@@ -2588,6 +2775,14 @@ static void render_and_combine_glyphs(RenderContext *state,
+                  info->fade == 0) ||
+                 info->border_style == 3)
+                 flags |= FILTER_FILL_IN_BORDER;
++            if (no_border && (flags & FILTER_NONZERO_BORDER) &&
++                !(flags & FILTER_NONZERO_SHADOW)) {
++                // (a border also keeps the fill from being blurred)
++                if (info->blur || info->be)
++                    flags |= FILTER_UNSEEN_BORDER;
++                else
++                    flags &= ~(FILTER_NONZERO_BORDER | FILTER_FILL_IN_BORDER);
++            }
+ 
+             if (new_run) {
+                 if (nb_bitmaps >= text_info->max_bitmaps) {
+@@ -2600,9 +2795,7 @@ static void render_and_combine_glyphs(RenderContext *state,
+                 }
+                 current_info = &combined_info[nb_bitmaps];
+ 
+-                memcpy(&current_info->c, &info->c, sizeof(info->c));
+-                for (int i = 0; i < 4; i++)
+-                    ass_apply_fade(&current_info->c[i], info->fade);
++                memcpy(&current_info->c, color, sizeof(color));
+ 
+                 current_info->effect_type = info->effect_type;
+                 current_info->effect_timing = info->effect_timing;
+@@ -2630,12 +2823,8 @@ static void render_and_combine_glyphs(RenderContext *state,
+                 current_info->bm = current_info->bm_o = current_info->bm_s = NULL;
+                 current_info->image = NULL;
+ 
+-                current_info->bitmap_count = current_info->max_bitmap_count = 0;
+-                current_info->bitmaps = malloc(MAX_SUB_BITMAPS_INITIAL * sizeof(BitmapRef));
+-                if (!current_info->bitmaps)
+-                    continue;
+-
+-                current_info->max_bitmap_count = MAX_SUB_BITMAPS_INITIAL;
++                current_info->bitmap_count = 0;
++                current_info->bitmap_offset = used_refs;
+ 
+                 nb_bitmaps++;
+                 new_run = false;
+@@ -2645,23 +2834,27 @@ static void render_and_combine_glyphs(RenderContext *state,
+             ASS_Vector pos, pos_o;
+             info->pos.x = double_to_d6(device_x + d6_to_double(info->pos.x) * render_priv->par_scale_x);
+             info->pos.y = double_to_d6(device_y) + info->pos.y;
++            if (no_fill && !(flags & FILTER_NONZERO_SHADOW) &&
++                (!(flags & FILTER_NONZERO_BORDER) || (flags & FILTER_UNSEEN_BORDER)))
++                continue;           // nothing of the run is seen
+             get_bitmap_glyph(state, info, &current_info->leftmost_x, &pos, &pos_o,
+                              &offset, !current_info->bitmap_count, flags);
+ 
+             if (!info->bm && !info->bm_o)
+                 continue;
+ 
+-            if (current_info->bitmap_count >= current_info->max_bitmap_count) {
+-                size_t new_size = 2 * current_info->max_bitmap_count;
+-                if (!ASS_REALLOC_ARRAY(current_info->bitmaps, new_size))
++            if (used_refs >= text_info->max_bitmap_refs) {
++                size_t capacity = text_info->max_bitmap_refs ?
++                    2 * text_info->max_bitmap_refs : MAX_SUB_BITMAPS_INITIAL;
++                if (!ASS_REALLOC_ARRAY(text_info->bitmap_refs, capacity))
+                     continue;
+-
+-                current_info->max_bitmap_count = new_size;
++                text_info->max_bitmap_refs = capacity;
+             }
+-            current_info->bitmaps[current_info->bitmap_count].bm   = info->bm;
+-            current_info->bitmaps[current_info->bitmap_count].bm_o = info->bm_o;
+-            current_info->bitmaps[current_info->bitmap_count].pos   = pos;
+-            current_info->bitmaps[current_info->bitmap_count].pos_o = pos_o;
++            BitmapRef *ref = &text_info->bitmap_refs[used_refs++];
++            ref->bm = info->bm;
++            ref->bm_o = info->bm_o;
++            ref->pos = pos;
++            ref->pos_o = pos_o;
+             current_info->bitmap_count++;
+ 
+             current_info->x = FFMIN(current_info->x, pos.x);
+@@ -2671,26 +2864,27 @@ static void render_and_combine_glyphs(RenderContext *state,
+ 
+     for (int i = 0; i < nb_bitmaps; i++) {
+         CombinedBitmapInfo *info = &combined_info[i];
+-        if (!info->bitmap_count) {
+-            free(info->bitmaps);
++        if (!info->bitmap_count)
+             continue;
+-        }
+ 
+         if (info->effect_type == EF_KARAOKE_KF)
+             info->effect_timing = lround(d6_to_double(info->leftmost_x) +
+                 d6_to_double(info->effect_timing) * render_priv->par_scale_x);
+ 
+-        for (int j = 0; j < info->bitmap_count; j++) {
+-            info->bitmaps[j].pos.x -= info->x;
+-            info->bitmaps[j].pos.y -= info->y;
+-            info->bitmaps[j].pos_o.x -= info->x;
+-            info->bitmaps[j].pos_o.y -= info->y;
+-        }
+-
+         CompositeHashKey key;
+         key.filter = info->filter;
+         key.bitmap_count = info->bitmap_count;
+-        key.bitmaps = info->bitmaps;
++        key.bitmaps = text_info->bitmap_refs + info->bitmap_offset;
++        for (int j = 0; j < key.bitmap_count; j++) {
++            key.bitmaps[j].pos.x -= info->x;
++            key.bitmaps[j].pos.y -= info->y;
++            key.bitmaps[j].pos_o.x -= info->x;
++            key.bitmaps[j].pos_o.y -= info->y;
++        }
++
++        if (!look_at(state, &key, info->x, info->y))
++            continue;
++
+         CompositeHashValue *val = ass_cache_get(render_priv->cache.composite_cache, state->cache_client, &key, render_priv);
+         if (!val)
+             continue;
+@@ -2708,46 +2902,83 @@ static void render_and_combine_glyphs(RenderContext *state,
+     text_info->n_bitmaps = nb_bitmaps;
+ }
+ 
+-static inline void rectangle_combine(ASS_Rect *rect, const Bitmap *bm, ASS_Vector pos)
++static _Atomic AtomicInt composite_cache_id;
++
++// What is too large to be put together is left out, and what is too large to be
++// blurred is shown as it is (sharp): a part of it is no different from the whole.
++static bool can_be_made(const BitmapEngine *engine, const ASS_Rect *rect, int n_bm,
++                        double r2x, double r2y, bool *sharp)
+ {
+-    pos.x += bm->left;
+-    pos.y += bm->top;
+-    rectangle_update(rect, pos.x, pos.y, pos.x + bm->w, pos.y + bm->h);
++    int32_t w = rect->x_max - rect->x_min, h = rect->y_max - rect->y_min;
++    *sharp = !ass_blur_fits(engine, w, h, r2x, r2y);
++    return n_bm == 1 || ass_bitmap_fits(engine, w, h);
+ }
+ 
+-/*
+- * To find these values, simulate blur on the border between two
+- * half-planes, one zero-filled (background) and the other filled
+- * with the maximum supported value (foreground). Keep incrementing
+- * the \be argument. The necessary padding is the distance by which
+- * the blurred foreground image extends beyond the original border
+- * and into the background. Initially it increases along with \be,
+- * but very soon it grinds to a halt. At some point, the blurred
+- * image actually reaches a stationary point and stays unchanged
+- * forever after, simply _shifting_ by one pixel for each \be
+- * step--moving in the direction of the non-zero half-plane and
+- * thus decreasing the necessary padding (although the large
+- * padding is still needed for intermediate results). In practice,
+- * images are finite rather than infinite like half-planes, but
+- * this can only decrease the required padding. Half-planes filled
+- * with extreme values are the theoretical limit of the worst case.
+- * Make sure to use the right pixel value range in the simulation!
+- */
+-int ass_be_padding(int be)
++// Cut off what is outside of the window, in blocks of CUT_GRID pixels from the
++// corner (which also keeps rows aligned and the rest of a last block as it was).
++static bool cut_to_window(ASS_Rect *rect, const ASS_Rect *window)
+ {
+-    if (be <= 3)
+-        return be;
+-    if (be <= 7)
+-        return 4;
+-    return 5;
++    if (window->x_max <= rect->x_min || window->x_min >= rect->x_max ||
++        window->y_max <= rect->y_min || window->y_min >= rect->y_max)
++        return false;
++    if (window->x_min > rect->x_min)
++        rect->x_min += (window->x_min - rect->x_min) & ~(CUT_GRID - 1);
++    if (window->y_min > rect->y_min)
++        rect->y_min += (window->y_min - rect->y_min) & ~(CUT_GRID - 1);
++    if (window->x_max < rect->x_max)
++        rect->x_max = FFMIN(rect->x_max, rect->x_min +
++            ((window->x_max - rect->x_min + CUT_GRID - 1) & ~(CUT_GRID - 1)));
++    if (window->y_max < rect->y_max)
++        rect->y_max = FFMIN(rect->y_max, rect->y_min +
++            ((window->y_max - rect->y_min + CUT_GRID - 1) & ~(CUT_GRID - 1)));
++    return true;
+ }
+ 
++// `bm` shows the part of `src`, which stands at `pos`, that is in `rect`.
++static void show_part(Bitmap *bm, const Bitmap *src, ASS_Vector pos, const ASS_Rect *rect)
++{
++    int x = rect->x_min - pos.x - src->left;
++    int y = rect->y_min - pos.y - src->top;
++    assert(x >= 0 && y >= 0);
++    bm->left   = rect->x_min;
++    bm->top    = rect->y_min;
++    bm->w      = rect->x_max - rect->x_min;
++    bm->h      = rect->y_max - rect->y_min;
++    bm->stride = src->stride;
++    bm->buffer = src->buffer + y * src->stride + x;
++}
+ 
+-static _Atomic AtomicInt composite_cache_id;
++// Add to `dst` what of `src`, which stands at `pos`, is within it.
++static void add_part(const BitmapEngine *engine, Bitmap *dst,
++                     const Bitmap *src, ASS_Vector pos)
++{
++    int x = pos.x + src->left - dst->left;
++    int y = pos.y + src->top  - dst->top;
++    int from_x = FFMAX(-x, 0), to_x = FFMIN(src->w, dst->w - x);
++    int from_y = FFMAX(-y, 0), to_y = FFMIN(src->h, dst->h - y);
++    if (from_x >= to_x || from_y >= to_y)
++        return;
++    ENGINE_CALL(engine, add_bitmaps,
++                dst->buffer + (y + from_y) * dst->stride + x + from_x, dst->stride,
++                src->buffer + from_y * src->stride + from_x, src->stride,
++                to_x - from_x, to_y - from_y);
++}
++
++// Before a bitmap is changed that shows the buffer of another.
++static void make_own(const BitmapEngine *engine, Bitmap *bm, bool *view)
++{
++    if (!*view)
++        return;
++    Bitmap src = *bm;
++    if (!ass_copy_bitmap(engine, bm, &src))
++        memset(bm, 0, sizeof(*bm));
++    *view = false;
++}
+ 
+ size_t ass_composite_construct(void *key, void *value, void *priv)
+ {
+     ASS_Renderer *render_priv = priv;
++    const BitmapEngine *engine = &render_priv->engine;
+     CompositeHashKey *k = key;
+     CompositeHashValue *v = value;
+     memset(v, 0, sizeof(*v));
+@@ -2773,96 +3004,102 @@ size_t ass_composite_construct(void *key, void *value, void *priv)
+             n_bm_o++;
+         }
+     }
++    double r2x = restore_blur(k->filter.blur_x);
++    double r2y = restore_blur(k->filter.blur_y);
++    bool sharp = false, sharp_o = false;
++    if (n_bm && (!can_be_made(engine, &rect, n_bm, r2x, r2y, &sharp) ||
++                 !cut_to_window(&rect, &k->window)))
++        n_bm = 0;
++    if (n_bm_o && (!can_be_made(engine, &rect_o, n_bm_o, r2x, r2y, &sharp_o) ||
++                   !cut_to_window(&rect_o, &k->window)))
++        n_bm_o = 0;
++
++    if (memcmp(&k->window, &no_window, sizeof(no_window)))
++        atomic_fetch_add_explicit(&render_priv->composites_cut, 1, memory_order_relaxed);
+ 
+     int bord = ass_be_padding(k->filter.be);
+     if (!bord && n_bm == 1) {
+-        ass_copy_bitmap(&render_priv->engine, &v->bm, last->bm);
+-        v->bm.left += last->pos.x;
+-        v->bm.top  += last->pos.y;
+-    } else if (n_bm && ass_alloc_bitmap(&render_priv->engine, &v->bm,
++        show_part(&v->bm, last->bm, last->pos, &rect);
++        v->view = true;
++    } else if (n_bm && ass_alloc_bitmap(engine, &v->bm,
+                                         rect.x_max - rect.x_min + 2 * bord,
+                                         rect.y_max - rect.y_min + 2 * bord,
+                                         true)) {
+-        Bitmap *dst = &v->bm;
+-        dst->left = rect.x_min - bord;
+-        dst->top  = rect.y_min - bord;
+-        for (int i = 0; i < k->bitmap_count; i++) {
+-            Bitmap *src = k->bitmaps[i].bm;
+-            if (!src)
+-                continue;
+-            int x = k->bitmaps[i].pos.x + src->left - dst->left;
+-            int y = k->bitmaps[i].pos.y + src->top  - dst->top;
+-            assert(x >= 0 && x + src->w <= dst->w);
+-            assert(y >= 0 && y + src->h <= dst->h);
+-            unsigned char *buf = dst->buffer + y * dst->stride + x;
+-            ENGINE_CALL(&render_priv->engine, add_bitmaps, buf, dst->stride,
+-                                            src->buffer, src->stride,
+-                                            src->w, src->h);
+-        }
++        v->bm.left = rect.x_min - bord;
++        v->bm.top  = rect.y_min - bord;
++        for (int i = 0; i < k->bitmap_count; i++)
++            if (k->bitmaps[i].bm)
++                add_part(engine, &v->bm, k->bitmaps[i].bm, k->bitmaps[i].pos);
+     }
+     if (!bord && n_bm_o == 1) {
+-        ass_copy_bitmap(&render_priv->engine, &v->bm_o, last_o->bm_o);
+-        v->bm_o.left += last_o->pos_o.x;
+-        v->bm_o.top  += last_o->pos_o.y;
+-    } else if (n_bm_o && ass_alloc_bitmap(&render_priv->engine, &v->bm_o,
++        show_part(&v->bm_o, last_o->bm_o, last_o->pos_o, &rect_o);
++        v->view_o = true;
++    } else if (n_bm_o && ass_alloc_bitmap(engine, &v->bm_o,
+                                           rect_o.x_max - rect_o.x_min + 2 * bord,
+                                           rect_o.y_max - rect_o.y_min + 2 * bord,
+                                           true)) {
+-        Bitmap *dst = &v->bm_o;
+-        dst->left = rect_o.x_min - bord;
+-        dst->top  = rect_o.y_min - bord;
+-        for (int i = 0; i < k->bitmap_count; i++) {
+-            Bitmap *src = k->bitmaps[i].bm_o;
+-            if (!src)
+-                continue;
+-            int x = k->bitmaps[i].pos_o.x + src->left - dst->left;
+-            int y = k->bitmaps[i].pos_o.y + src->top  - dst->top;
+-            assert(x >= 0 && x + src->w <= dst->w);
+-            assert(y >= 0 && y + src->h <= dst->h);
+-            unsigned char *buf = dst->buffer + y * dst->stride + x;
+-            ENGINE_CALL(&render_priv->engine, add_bitmaps, buf, dst->stride,
+-                                            src->buffer, src->stride,
+-                                            src->w, src->h);
+-        }
++        v->bm_o.left = rect_o.x_min - bord;
++        v->bm_o.top  = rect_o.y_min - bord;
++        for (int i = 0; i < k->bitmap_count; i++)
++            if (k->bitmaps[i].bm_o)
++                add_part(engine, &v->bm_o, k->bitmaps[i].bm_o, k->bitmaps[i].pos_o);
+     }
+ 
+     int flags = k->filter.flags;
+-    double r2x = restore_blur(k->filter.blur_x);
+-    double r2y = restore_blur(k->filter.blur_y);
+     if (!(flags & FILTER_NONZERO_BORDER) || (flags & FILTER_BORDER_STYLE_3))
+-        ass_synth_blur(&render_priv->engine, &v->bm, k->filter.be, r2x, r2y);
+-    ass_synth_blur(&render_priv->engine, &v->bm_o, k->filter.be, r2x, r2y);
+-
+-    if (!(flags & FILTER_FILL_IN_BORDER) && !(flags & FILTER_FILL_IN_SHADOW))
+-        ass_fix_outline(&render_priv->engine, &v->bm, &v->bm_o);
++        ass_synth_blur(engine, &v->bm, &v->view, k->filter.be,
++                       sharp ? 0 : r2x, sharp ? 0 : r2y);
++    ass_synth_blur(engine, &v->bm_o, &v->view_o, k->filter.be,
++                   sharp_o ? 0 : r2x, sharp_o ? 0 : r2y);
++
++    if (!(flags & FILTER_FILL_IN_BORDER) && !(flags & FILTER_FILL_IN_SHADOW)) {
++        make_own(engine, &v->bm_o, &v->view_o);
++        ass_fix_outline(engine, &v->bm, &v->bm_o);
++    }
+ 
+     if (flags & FILTER_NONZERO_SHADOW) {
++        int shift_x = k->filter.shadow.x & SUBPIXEL_MASK;
++        int shift_y = k->filter.shadow.y & SUBPIXEL_MASK;
+         if (flags & FILTER_NONZERO_BORDER) {
+-            ass_copy_bitmap(&render_priv->engine, &v->bm_s, &v->bm_o);
+-            if ((flags & FILTER_FILL_IN_BORDER) && !(flags & FILTER_FILL_IN_SHADOW))
+-                ass_fix_outline(&render_priv->engine, &v->bm, &v->bm_s);
++            v->bm_s = v->bm_o;
++            v->view_s = true;
++            if ((flags & FILTER_FILL_IN_BORDER) && !(flags & FILTER_FILL_IN_SHADOW)) {
++                make_own(engine, &v->bm_s, &v->view_s);
++                ass_fix_outline(engine, &v->bm, &v->bm_s);
++            }
+         } else if (flags & FILTER_BORDER_STYLE_3) {
+             v->bm_s = v->bm_o;
++            v->view_s = v->view_o;
+             memset(&v->bm_o, 0, sizeof(v->bm_o));
++            v->view_o = false;
+         } else {
+-            ass_copy_bitmap(&render_priv->engine, &v->bm_s, &v->bm);
++            v->bm_s = v->bm;
++            v->view_s = true;
+         }
+ 
+         // Works right even for negative offsets
+         // '>>' rounds toward negative infinity, '&' returns correct remainder
+         v->bm_s.left += k->filter.shadow.x >> 6;
+         v->bm_s.top  += k->filter.shadow.y >> 6;
+-        ass_shift_bitmap(&render_priv->engine, &v->bm_s,
+-                         k->filter.shadow.x & SUBPIXEL_MASK,
+-                         k->filter.shadow.y & SUBPIXEL_MASK);
++        if (shift_x || shift_y) {
++            make_own(engine, &v->bm_s, &v->view_s);
++            ass_shift_bitmap(engine, &v->bm_s, shift_x, shift_y);
++        }
+     }
+ 
+-    if ((flags & FILTER_FILL_IN_SHADOW) && !(flags & FILTER_FILL_IN_BORDER))
+-        ass_fix_outline(&render_priv->engine, &v->bm, &v->bm_o);
++    if ((flags & FILTER_FILL_IN_SHADOW) && !(flags & FILTER_FILL_IN_BORDER)) {
++        // (the shadow stays as it is where it shows the same buffer)
++        if (v->view_s && !v->view_o && v->bm_s.buffer == v->bm_o.buffer)
++            make_own(engine, &v->bm_s, &v->view_s);
++        make_own(engine, &v->bm_o, &v->view_o);
++        ass_fix_outline(engine, &v->bm, &v->bm_o);
++    }
+ 
+     return sizeof(CompositeHashKey) + sizeof(CompositeHashValue) +
+         k->bitmap_count * sizeof(BitmapRef) +
+-        bitmap_size(&v->bm) + bitmap_size(&v->bm_o) + bitmap_size(&v->bm_s);
++        (v->view   ? 0 : bitmap_size(&v->bm)) +
++        (v->view_o ? 0 : bitmap_size(&v->bm_o)) +
++        (v->view_s ? 0 : bitmap_size(&v->bm_s));
+ }
+ 
+ static void add_background(RenderContext *state, EventImages *event_images)
+diff --git a/libass/ass_render.h b/libass/ass_render.h
+index 4df75d4..5f43924 100644
+--- a/libass/ass_render.h
++++ b/libass/ass_render.h
+@@ -135,8 +135,7 @@ typedef struct {
+     // karaoke origin: screen coordinate of leftmost post-transform control point x in subpixels
+     int32_t leftmost_x;
+ 
+-    size_t bitmap_count, max_bitmap_count;
+-    BitmapRef *bitmaps;
++    size_t bitmap_count, bitmap_offset;
+ 
+     int x, y;
+     Bitmap *bm, *bm_o, *bm_s;   // glyphs, outline, shadow bitmaps
+@@ -226,10 +225,19 @@ typedef struct {
+     int max_glyphs;
+     int max_lines;
+     unsigned max_bitmaps;
++    BitmapRef *bitmap_refs;
++    size_t max_bitmap_refs;
+ } TextInfo;
+ 
+ #include "ass_shaper.h"
+ 
++// The composites that were last cut to what is in sight of them
++#define MAX_CUTS 32
++typedef struct {
++    ass_hashcode what;          // of the uncut one's key
++    ASS_Rect window;
++} CompositeCut;
++
+ // Renderer state.
+ // Values like current font face, color, screen position, clipping and so on are stored here.
+ struct render_context {
+@@ -271,6 +279,9 @@ struct render_context {
+     int clip_x0, clip_y0, clip_x1, clip_y1;
+     char have_origin;           // origin is explicitly defined; if 0, get_base_point() is used
+     char clip_mode;             // 1 = iclip
++    bool transform_runs;        // the last \t read has begun and is not over
++    bool alpha_moves;           // a fade or a \t is changing how transparent something is
++    bool clip_moves;            // a \t is changing the clip
+     char detect_collisions;
+     char be;                    // blur edges
+     int fade;                   // alpha from \fad
+@@ -322,6 +333,9 @@ struct render_context {
+     double border_scale_y;
+     double blur_scale_x;
+     double blur_scale_y;
++
++    CompositeCut cuts[MAX_CUTS];
++    unsigned next_cut;
+ };
+ 
+ typedef struct render_context RenderContext;
+@@ -390,6 +404,7 @@ struct ass_renderer {
+ 
+     RenderContext state;
+     CacheStore cache;
++    _Atomic AtomicInt composites_cut;   // for the log
+ 
+     BitmapEngine engine;
+ 

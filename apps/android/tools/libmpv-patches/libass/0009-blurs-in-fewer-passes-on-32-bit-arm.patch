@@ -1,0 +1,974 @@
+Blurs in fewer passes and with less memory between them (Roxy; see build-libmpv.md).
+
+On 32-bit ARM a slight blur goes from bytes to bytes two stripes at a time, a wider one joins
+its first and last passes with those beside them, pairs of pixels are added before they are
+multiplied, \be and the products of two bitmaps are in NEON. On any processor the images
+between the passes are as large as the passes need, not all as large as the largest.
+
+The idea of joining passes is mpvNova-libass's (github.com/Laskco/mpvNova-libass, ISC, as
+libass is); the code is Roxy's own. Not a pixel changes.
+
+diff --git a/libass/arm/blur_neon.c b/libass/arm/blur_neon.c
+index cb130a0..c5702a3 100644
+--- a/libass/arm/blur_neon.c
++++ b/libass/arm/blur_neon.c
+@@ -20,9 +20,9 @@
+  * ARM only). They give what c/blur_template.h gives with a stripe of eight,
+  * bit for bit; checkasm holds them to it. Each filter's comment is there.
+  *
+- * The images are stripes of 8 x height, a pixel 0 to 0x4000. The sums below
+- * stay within 16 bits for those, and the parametric filters also for pixels
+- * from -0x2000 to 0x6000 (a kernel's rounding may leave that range by a few).
++ * The images are stripes of 8 x height, a pixel 0 to 0x4000: every filter here
++ * is a weighted mean, so none leaves that range. The sums below stay within 16
++ * bits for it.
+  */
+ 
+ #include "config.h"
+@@ -35,12 +35,19 @@
+ #include <stdbool.h>
+ #include <string.h>
+ 
++#include "ass_utils.h"
++
+ #define STRIPE 8
+ #define INLINE static inline __attribute__((always_inline))
+ #define UNROLL _Pragma("clang loop unroll(full)")
+ 
+ static const int16_t zero_line[STRIPE] __attribute__((aligned(16)));
+ 
++ParamFilterFunc ass_blur4_horz16_c, ass_blur5_horz16_c, ass_blur6_horz16_c,
++                ass_blur7_horz16_c, ass_blur8_horz16_c;
++ParamFilterFunc ass_blur4_vert16_c, ass_blur5_vert16_c, ass_blur6_vert16_c,
++                ass_blur7_vert16_c, ass_blur8_vert16_c;
++
+ // The stripe `x` of an image of `count` of them: its lines and the step from
+ // one to the next, or a line of zeros again and again where there is none.
+ typedef struct {
+@@ -85,6 +92,16 @@ INLINE int16x8_t from(int16x8_t a, int16x8_t b, int k)
+ }
+ 
+ 
++INLINE int16x8_t unpack(uint8x8_t v)
++{
++    return vreinterpretq_s16_u16(vrshrq_n_u16(vaddw_u8(vshll_n_u8(v, 7), vshr_n_u8(v, 1)), 1));
++}
++
++static const int16_t dither_line[2][STRIPE] __attribute__((aligned(16))) = {
++    { 8, 40,  8, 40,  8, 40,  8, 40},
++    {56, 24, 56, 24, 56, 24, 56, 24},
++};
++
+ void ass_stripe_unpack16_neon(int16_t *restrict dst, const uint8_t *restrict src,
+                               ptrdiff_t src_stride, size_t width, size_t height)
+ {
+@@ -93,14 +110,9 @@ void ass_stripe_unpack16_neon(int16_t *restrict dst, const uint8_t *restrict src
+         const uint8_t *in = src + x;
+         bool two = width - x > STRIPE;
+         for (size_t y = 0; y < height; y++) {
+-            uint8x8_t a = vld1_u8(in);
+-            uint16x8_t v = vaddw_u8(vshll_n_u8(a, 7), vshr_n_u8(a, 1));
+-            vst1q_s16(dst, vreinterpretq_s16_u16(vrshrq_n_u16(v, 1)));
+-            if (two) {
+-                uint8x8_t b = vld1_u8(in + STRIPE);
+-                v = vaddw_u8(vshll_n_u8(b, 7), vshr_n_u8(b, 1));
+-                vst1q_s16(dst + step, vreinterpretq_s16_u16(vrshrq_n_u16(v, 1)));
+-            }
++            vst1q_s16(dst, unpack(vld1_u8(in)));
++            if (two)
++                vst1q_s16(dst + step, unpack(vld1_u8(in + STRIPE)));
+             dst += STRIPE;
+             in  += src_stride;
+         }
+@@ -108,20 +120,20 @@ void ass_stripe_unpack16_neon(int16_t *restrict dst, const uint8_t *restrict src
+     }
+ }
+ 
+-INLINE uint8x8_t pack_line(const int16_t *src, int16x8_t dither)
++INLINE uint8x8_t pack(int16x8_t v, int16x8_t dither)
+ {
+-    int16x8_t v = vld1q_s16(src);
+     v = vaddq_s16(vsubq_s16(v, vshrq_n_s16(v, 8)), dither);
+     return vshrn_n_u16(vreinterpretq_u16_s16(v), 6);
+ }
+ 
++INLINE uint8x8_t pack_line(const int16_t *src, int16x8_t dither)
++{
++    return pack(vld1q_s16(src), dither);
++}
++
+ void ass_stripe_pack16_neon(uint8_t *restrict dst, ptrdiff_t dst_stride,
+                             const int16_t *restrict src, size_t width, size_t height)
+ {
+-    static const int16_t dither_line[2][STRIPE] __attribute__((aligned(16))) = {
+-        { 8, 40,  8, 40,  8, 40,  8, 40},
+-        {56, 24, 56, 24, 56, 24, 56, 24},
+-    };
+     int16x8_t dither[2] = {vld1q_s16(dither_line[0]), vld1q_s16(dither_line[1])};
+ 
+     size_t step = STRIPE * height;
+@@ -258,56 +270,79 @@ void ass_expand_vert16_neon(int16_t *restrict dst, const int16_t *restrict src,
+ 
+ 
+ /*
+- * dst = c0 + ((sum of p[i] * ((l[i] - c0) + (r[i] - c0)) + 0x8000) >> 16),
+- * l[i] and r[i] the pixels i to either side of c0. With P the sum of p[i]:
+- *   sum of p[i] * (l[i] + r[i] - 0x4000)  -  P * (2 * c0 - 0x4000)
+- * which takes half the multiplications, and each factor stays in 16 bits. P may
+- * be 0x8000: it is taken in two halves.
++ * dst = c + ((sum of p[i] * ((l[i] - c) + (r[i] - c)) + 0x8000) >> 16),
++ * l[i] and r[i] the pixels i to either side of c. That is
++ *   (c * (0x10000 - 2 * sum of p[i]) + sum of p[i] * (l[i] + r[i]) + 0x8000) >> 16
++ * and as the pixels are 0 to 0x4000 and the p[i] at least 0 (as
++ * ass_gaussian_blur() makes them), each factor fits in 16 bits without a sign
++ * and the whole in 30. The factor of c does not where all p[i] are 0, or were
++ * their sum above 0x8000: those are left to the C function (plain()).
++ *
++ * Where only the first two p[i] are not 0 (a small blur, the commonest there
++ * is) the others are not multiplied with: `taps` of the kernel's `n`.
+  */
+ typedef struct {
+-    int16x4_t p[8], half[2];
++    uint16x4_t center, p[8];
+ } Kernel;
+ 
+-INLINE Kernel load_kernel(const int16_t *param, const int n)
++static bool plain(const int16_t *param, int n)
++{
++    int32_t sum = 0;
++    for (int i = 0; i < n; i++)
++        sum += param[i];
++    return sum > 0 && sum <= 0x8000;
++}
++
++INLINE Kernel load_kernel(const int16_t *param, const int taps)
+ {
+     Kernel k;
+     int32_t sum = 0;
+-    UNROLL for (int i = 0; i < n; i++) {
+-        k.p[i] = vld1_dup_s16(param + i);
++    UNROLL for (int i = 0; i < taps; i++) {
++        k.p[i] = vld1_dup_u16((const uint16_t *) param + i);
+         sum += param[i];
+     }
+-    k.half[0] = vdup_n_s16(sum >> 1);
+-    k.half[1] = vdup_n_s16(sum - (sum >> 1));
++    k.center = vdup_n_u16(0x10000 - 2 * sum);
+     return k;
+ }
+ 
+-INLINE void add_pair(int32x4_t acc[2], int16x8_t l, int16x8_t r, int16x4_t p)
++INLINE void begin(uint32x4_t acc[2], int16x8_t center, const Kernel *k)
+ {
+-    int16x8_t v = vaddq_s16(vsubq_s16(l, vdupq_n_s16(0x4000)), r);
+-    acc[0] = vmlal_s16(acc[0], vget_low_s16(v),  p);
+-    acc[1] = vmlal_s16(acc[1], vget_high_s16(v), p);
++    uint16x8_t v = vreinterpretq_u16_s16(center);
++    acc[0] = vmull_u16(vget_low_u16(v),  k->center);
++    acc[1] = vmull_u16(vget_high_u16(v), k->center);
+ }
+ 
+-INLINE void begin(int32x4_t acc[2], int16x8_t center, const Kernel *k)
++INLINE void add_pair(uint32x4_t acc[2], int16x8_t l, int16x8_t r, uint16x4_t p)
+ {
+-    int16x8_t v = vsubq_s16(vaddq_s16(center, center), vdupq_n_s16(0x4000));
+-    UNROLL for (int i = 0; i < 2; i++) {
+-        int16x4_t half = i ? vget_high_s16(v) : vget_low_s16(v);
+-        acc[i] = vmlsl_s16(vdupq_n_s32(0x8000), half, k->half[0]);
+-        acc[i] = vmlsl_s16(acc[i], half, k->half[1]);
+-    }
++    uint16x8_t v = vreinterpretq_u16_s16(vaddq_s16(l, r));
++    acc[0] = vmlal_u16(acc[0], vget_low_u16(v),  p);
++    acc[1] = vmlal_u16(acc[1], vget_high_u16(v), p);
++}
++
++INLINE int16x8_t finish(const uint32x4_t acc[2])
++{
++    return vreinterpretq_s16_u16(vcombine_u16(vrshrn_n_u32(acc[0], 16), vrshrn_n_u32(acc[1], 16)));
+ }
+ 
+-INLINE int16x8_t finish(const int32x4_t acc[2], int16x8_t center)
++// Eight pixels of a line blurred, v0 to v2 the source's from 2 * STRIPE before
++// them on (v0 not looked at where the kernel is short enough).
++INLINE int16x8_t blur_eight(int16x8_t v0, int16x8_t v1, int16x8_t v2,
++                            const Kernel *k, const int n, const int taps)
+ {
+-    return vaddq_s16(center, vcombine_s16(vshrn_n_s32(acc[0], 16), vshrn_n_s32(acc[1], 16)));
++#define PIXELS(offs) ((offs) < -8 ? from(v0, v1, (offs) + 16) : from(v1, v2, (offs) + 8))
++    uint32x4_t acc[2];
++    begin(acc, PIXELS(-n), k);
++    UNROLL for (int i = 1; i <= taps; i++)
++        add_pair(acc, PIXELS(-n - i), PIXELS(-n + i), k->p[i - 1]);
++#undef PIXELS
++    return finish(acc);
+ }
+ 
+ INLINE void blur_horz(int16_t *restrict dst, const int16_t *restrict src,
+                       size_t src_width, size_t src_height,
+-                      const int16_t *restrict param, const int n)
++                      const int16_t *restrict param, const int n, const int taps)
+ {
+-    const Kernel k = load_kernel(param, n);
++    const Kernel k = load_kernel(param, taps);
+     size_t dst_width = src_width + 2 * n;
+     size_t count = (src_width + STRIPE - 1) / STRIPE, step = STRIPE * src_height;
+     ptrdiff_t at = 0;
+@@ -316,54 +351,44 @@ INLINE void blur_horz(int16_t *restrict dst, const int16_t *restrict src,
+         Stripe b = stripe_at(src, at - 1, count, step);
+         Stripe c = stripe_at(src, at,     count, step);
+         for (size_t y = 0; y < src_height; y++) {
+-            // the pixels from -16 on (from -8 where the kernel is short enough)
+-            int16x8_t v0 = n > 4 ? next_line(&a) : vdupq_n_s16(0);
++            int16x8_t v0 = n + taps > 8 ? next_line(&a) : vdupq_n_s16(0);
+             int16x8_t v1 = next_line(&b), v2 = next_line(&c);
+-#define PIXELS(offs) ((offs) < -8 ? from(v0, v1, (offs) + 16) : from(v1, v2, (offs) + 8))
+-            int16x8_t center = PIXELS(-n);
+-            int32x4_t acc[2];
+-            begin(acc, center, &k);
+-            UNROLL for (int i = 1; i <= n; i++)
+-                add_pair(acc, PIXELS(-n - i), PIXELS(-n + i), k.p[i - 1]);
+-#undef PIXELS
+-            vst1q_s16(dst, finish(acc, center));
++            vst1q_s16(dst, blur_eight(v0, v1, v2, &k, n, taps));
+             dst += STRIPE;
+         }
+     }
+ }
+ 
+-// The lines `y` to `end` of a blurred stripe; `edge`: some of the lines they are
+-// made of may lie outside of it.
+-INLINE int16_t *blur_lines(int16_t *restrict dst, const int16_t *restrict src,
+-                           size_t y, size_t end, size_t height,
+-                           const Kernel *k, const int n, const bool edge)
+-{
+-    for (; y < end; y++) {
+-        ptrdiff_t mid = (ptrdiff_t) y - n;
+-        const int16_t *line = edge ? src : src + mid * STRIPE;
+-        int32x4_t acc[2];
+-        int16x8_t center = edge ? line_at(src, mid, height) : vld1q_s16(line);
+-        begin(acc, center, k);
+-        UNROLL for (int i = 1; i <= n; i++)
+-            add_pair(acc, edge ? line_at(src, mid - i, height) : vld1q_s16(line - i * STRIPE),
+-                          edge ? line_at(src, mid + i, height) : vld1q_s16(line + i * STRIPE), k->p[i - 1]);
+-        vst1q_s16(dst, finish(acc, center));
+-        dst += STRIPE;
+-    }
+-    return dst;
++// The line `y` of a blurred stripe; `edge`: some of the lines it is made of may
++// lie outside of it.
++INLINE int16x8_t blur_line(const int16_t *restrict src, size_t y, size_t height,
++                           const Kernel *k, const int n, const int taps, const bool edge)
++{
++    ptrdiff_t mid = (ptrdiff_t) y - n;
++    const int16_t *line = edge ? src : src + mid * STRIPE;
++    uint32x4_t acc[2];
++    begin(acc, edge ? line_at(src, mid, height) : vld1q_s16(line), k);
++    UNROLL for (int i = 1; i <= taps; i++)
++        add_pair(acc, edge ? line_at(src, mid - i, height) : vld1q_s16(line - i * STRIPE),
++                      edge ? line_at(src, mid + i, height) : vld1q_s16(line + i * STRIPE), k->p[i - 1]);
++    return finish(acc);
+ }
+ 
+ INLINE void blur_vert(int16_t *restrict dst, const int16_t *restrict src,
+                       size_t src_width, size_t src_height,
+-                      const int16_t *restrict param, const int n)
++                      const int16_t *restrict param, const int n, const int taps)
+ {
+-    const Kernel k = load_kernel(param, n);
++    const Kernel k = load_kernel(param, taps);
+     size_t dst_height = src_height + 2 * n;
+     size_t last = src_height > 2 * n ? src_height : 2 * n;  // the first line of the foot
+     for (size_t x = 0; x < src_width; x += STRIPE) {
+-        dst = blur_lines(dst, src, 0,     2 * n,      src_height, &k, n, true);
+-        dst = blur_lines(dst, src, 2 * n, last,       src_height, &k, n, false);
+-        dst = blur_lines(dst, src, last,  dst_height, src_height, &k, n, true);
++        size_t y = 0;
++        for (; y < 2 * n; y++, dst += STRIPE)
++            vst1q_s16(dst, blur_line(src, y, src_height, &k, n, taps, true));
++        for (; y < last; y++, dst += STRIPE)
++            vst1q_s16(dst, blur_line(src, y, src_height, &k, n, taps, false));
++        for (; y < dst_height; y++, dst += STRIPE)
++            vst1q_s16(dst, blur_line(src, y, src_height, &k, n, taps, true));
+         src += STRIPE * src_height;
+     }
+ }
+@@ -373,13 +398,23 @@ INLINE void blur_vert(int16_t *restrict dst, const int16_t *restrict src,
+                                        size_t src_width, size_t src_height, \
+                                        const int16_t *restrict param) \
+     { \
+-        blur_horz(dst, src, src_width, src_height, param, n); \
++        if (!plain(param, n)) \
++            ass_blur ## n ## _horz16_c(dst, src, src_width, src_height, param); \
++        else if (n == 4 && !(param[2] | param[3])) \
++            blur_horz(dst, src, src_width, src_height, param, n, 2); \
++        else \
++            blur_horz(dst, src, src_width, src_height, param, n, n); \
+     } \
+     void ass_blur ## n ## _vert16_neon(int16_t *restrict dst, const int16_t *restrict src, \
+                                        size_t src_width, size_t src_height, \
+                                        const int16_t *restrict param) \
+     { \
+-        blur_vert(dst, src, src_width, src_height, param, n); \
++        if (!plain(param, n)) \
++            ass_blur ## n ## _vert16_c(dst, src, src_width, src_height, param); \
++        else if (n == 4 && !(param[2] | param[3])) \
++            blur_vert(dst, src, src_width, src_height, param, n, 2); \
++        else \
++            blur_vert(dst, src, src_width, src_height, param, n, n); \
+     }
+ 
+ BLUR(4)
+@@ -389,6 +424,402 @@ BLUR(7)
+ BLUR(8)
+ 
+ 
++/*
++ * A blur that needs no smaller image (level 0, which nearly every \blur is),
++ * from bytes to bytes: what stripe_unpack, blur_horz, blur_vert and stripe_pack
++ * give one after another, two stripes at a time: of the three images in between,
++ * which are as large as the result, only two stripes of one are ever there, and
++ * they stay in the cache. What lines of each stripe have something in them is
++ * noted: a word is put together in a bitmap with much room around it, and what
++ * is empty is neither read again nor multiplied.
++ */
++typedef struct {
++    int32_t first, end;     // none: end <= first
++} Lines;
++
++INLINE Lines filled(const uint8_t *src, ptrdiff_t stride, int32_t height)
++{
++    Lines l = {0, height};
++    uint32_t v[2];
++    for (const uint8_t *p = src; l.first < l.end; l.first++, p += stride) {
++        memcpy(v, p, STRIPE);
++        if (v[0] | v[1])
++            break;
++    }
++    for (const uint8_t *p = src + (l.end - 1) * stride; l.first < l.end; l.end--, p -= stride) {
++        memcpy(v, p, STRIPE);
++        if (v[0] | v[1])
++            break;
++    }
++    return l;
++}
++
++INLINE void add_lines(Lines *sum, Lines l)
++{
++    if (l.end <= l.first)
++        return;
++    if (sum->end <= sum->first) {
++        *sum = l;
++        return;
++    }
++    sum->first = FFMIN(sum->first, l.first);
++    sum->end   = FFMAX(sum->end,   l.end);
++}
++
++typedef struct {
++    const uint8_t *ptr;
++    ptrdiff_t inc;
++} Column;
++
++INLINE int16x8_t next_bytes(Column *c)
++{
++    uint8x8_t v = vld1_u8(c->ptr);
++    c->ptr += c->inc;
++    return unpack(v);
++}
++
++typedef struct {
++    const uint8_t *src;
++    ptrdiff_t stride, count;    // in stripes: count
++    size_t height;
++    Lines known[4];             // of the source's stripes at - 2 to at + 1
++    Lines all;                  // of the two just made
++} Source;
++
++// Two stripes, from `at`, of what the first filter gives.
++INLINE void bytes_horz(int16_t *restrict dst, Source *restrict in, ptrdiff_t at,
++                       const int16_t *restrict param, const int n, const int taps)
++{
++    const int before = n + taps > 8 ? 2 : 1;    // stripes looked at before the one at hand
++
++    in->known[0] = in->known[2];
++    in->known[1] = in->known[3];
++    Column col[4];
++    for (int i = 0; i < 4; i++) {
++        ptrdiff_t x = at - 2 + i;
++        bool there = x >= 0 && x < in->count;
++        if (i >= 2)
++            in->known[i] = there ? filled(in->src + x * STRIPE, in->stride, in->height) : (Lines) {0};
++        col[i].ptr = there ? in->src + x * STRIPE : (const uint8_t *) zero_line;
++        col[i].inc = there ? in->stride : 0;
++    }
++    Lines all = {0};
++    for (int i = 2 - before; i < 4; i++)
++        add_lines(&all, in->known[i]);
++    in->all = all;
++    if (all.first >= all.end)
++        return;
++
++    const Kernel k = load_kernel(param, taps);
++    size_t step = STRIPE * in->height;
++    UNROLL for (int i = 0; i < 4; i++)
++        col[i].ptr += all.first * col[i].inc;
++    dst += all.first * STRIPE;
++    for (int32_t y = all.first; y < all.end; y++) {
++        int16x8_t v0 = before > 1 ? next_bytes(&col[0]) : vdupq_n_s16(0);
++        int16x8_t v1 = next_bytes(&col[1]), v2 = next_bytes(&col[2]);
++        vst1q_s16(dst, blur_eight(v0, v1, v2, &k, n, taps));
++        vst1q_s16(dst + step, blur_eight(v1, v2, next_bytes(&col[3]), &k, n, taps));
++        dst += STRIPE;
++    }
++}
++
++INLINE void clear_eight(uint8_t *restrict dst, ptrdiff_t stride, size_t lines)
++{
++    for (; lines; lines--, dst += stride)
++        vst1_u8(dst, vdup_n_u8(0));
++}
++
++// As blur_line(), of a stripe that has something in `l` only.
++INLINE int16x8_t line_in(const int16_t *src, int32_t y, Lines l)
++{
++    return y < l.first || y >= l.end ? vdupq_n_s16(0) : vld1q_s16(src + y * STRIPE);
++}
++
++// One stripe of the result.
++INLINE void bytes_vert(uint8_t *restrict dst, ptrdiff_t dst_stride,
++                       const int16_t *restrict src, Lines l, size_t height,
++                       const int16_t *restrict param, const int n, const int taps)
++{
++    size_t dst_height = height + 2 * n;
++    if (l.end <= l.first) {
++        clear_eight(dst, dst_stride, dst_height);
++        return;
++    }
++    const Kernel k = load_kernel(param, taps);
++    const int16x8_t sum = vdupq_n_s16(64);      // of the two lines of the dither
++    int32_t y = l.first + n - taps, end = l.end + n + taps;
++    clear_eight(dst, dst_stride, y);
++    dst += y * dst_stride;
++    int32_t head = FFMIN(l.first + n + taps, end), foot = FFMAX(l.end + n - taps, head);
++    int16x8_t dither = vld1q_s16(dither_line[y & 1]);
++#define LINE(get) do { \
++        uint32x4_t acc[2]; \
++        begin(acc, get(y - n), &k); \
++        UNROLL for (int i = 1; i <= taps; i++) \
++            add_pair(acc, get(y - n - i), get(y - n + i), k.p[i - 1]); \
++        vst1_u8(dst, pack(finish(acc), dither)); \
++        dither = vsubq_s16(sum, dither); \
++        dst += dst_stride; \
++    } while (0)
++#define ANY(at) line_in(src, at, l)
++#define INSIDE(at) vld1q_s16(src + (at) * STRIPE)
++    for (; y < head; y++)
++        LINE(ANY);
++    for (; y < foot; y++)
++        LINE(INSIDE);
++    for (; y < end; y++)
++        LINE(ANY);
++#undef LINE
++#undef ANY
++#undef INSIDE
++    clear_eight(dst, dst_stride, dst_height - end);
++}
++
++#define BYTES(name, n, taps) \
++    static void horz ## name(int16_t *restrict dst, Source *restrict in, ptrdiff_t at, \
++                             const int16_t *restrict param) \
++    { \
++        bytes_horz(dst, in, at, param, n, taps); \
++    } \
++    static void vert ## name(uint8_t *restrict dst, ptrdiff_t dst_stride, \
++                             const int16_t *restrict src, Lines l, size_t height, \
++                             const int16_t *restrict param) \
++    { \
++        bytes_vert(dst, dst_stride, src, l, height, param, n, taps); \
++    }
++
++BYTES(4_2, 4, 2)
++BYTES(4, 4, 4)
++BYTES(5, 5, 5)
++BYTES(6, 6, 6)
++BYTES(7, 7, 7)
++BYTES(8, 8, 8)
++
++// by the radius less 4; the last one is a radius of 4 of which only 2 count
++static void (*const horz[])(int16_t *restrict, Source *restrict, ptrdiff_t,
++                            const int16_t *restrict) =
++    { horz4, horz5, horz6, horz7, horz8, horz4_2 };
++static void (*const vert[])(uint8_t *restrict, ptrdiff_t, const int16_t *restrict,
++                            Lines, size_t, const int16_t *restrict) =
++    { vert4, vert5, vert6, vert7, vert8, vert4_2 };
++
++static inline int which(const int16_t *param, int radius)
++{
++    return radius == 4 && !(param[2] | param[3]) ? 5 : radius - 4;
++}
++
++size_t ass_blur_bytes_room_neon(size_t height)
++{
++    return 2 * STRIPE * height * sizeof(int16_t);
++}
++
++bool ass_blur_bytes_neon(uint8_t *restrict dst, ptrdiff_t dst_stride,
++                         const uint8_t *restrict src, ptrdiff_t src_stride,
++                         size_t width, size_t height,
++                         const int16_t *param_x, int radius_x,
++                         const int16_t *param_y, int radius_y, void *restrict tmp)
++{
++    if (!plain(param_x, radius_x) || !plain(param_y, radius_y))
++        return false;
++
++    Source in = {
++        .src = src, .stride = src_stride, .height = height,
++        .count = (width + STRIPE - 1) / STRIPE,
++    };
++    int16_t *between = tmp;
++    int kx = which(param_x, radius_x), ky = which(param_y, radius_y);
++    size_t dst_width = width + 2 * radius_x, x = 0;
++    for (ptrdiff_t at = 0; x < dst_width; at += 2) {
++        horz[kx](between, &in, at, param_x);
++        for (int i = 0; i < 2 && x < dst_width; i++, x += STRIPE)
++            vert[ky](dst + x, dst_stride, between + i * STRIPE * height, in.all, height, param_y);
++    }
++    if (x < dst_stride)
++        for (size_t y = 0; y < height + 2 * radius_y; y++)
++            memset(dst + y * dst_stride + x, 0, dst_stride - x);
++    return true;
++}
++
++
++/*
++ * For the larger blurs: stripe_unpack and the first shrink_vert in one, and the
++ * last expand_vert and stripe_pack. The two images of 16 bits as large as the
++ * source and as the result are not written.
++ */
++void ass_unpack_shrink_vert_neon(int16_t *restrict dst,
++                                 const uint8_t *restrict src, ptrdiff_t src_stride,
++                                 size_t width, size_t src_height)
++{
++    size_t dst_height = (src_height + 5) >> 1, step = STRIPE * dst_height;
++    for (size_t x = 0; x < width; x += 2 * STRIPE) {
++        const uint8_t *in = src + x;
++        bool two = width - x > STRIPE;
++        const int16x8_t zero = vdupq_n_s16(0);
++        int16x8_t a[4] = {zero, zero, zero, zero}, b[4] = {zero, zero, zero, zero};
++        for (size_t y = 0; y < dst_height; y++) {
++            int16x8_t a0 = zero, a1 = zero, b0 = zero, b1 = zero;
++            if (2 * y < src_height) {
++                uint8x16_t v = vld1q_u8(in);
++                a0 = unpack(vget_low_u8(v));
++                b0 = unpack(vget_high_u8(v));
++                in += src_stride;
++            }
++            if (2 * y + 1 < src_height) {
++                uint8x16_t v = vld1q_u8(in);
++                a1 = unpack(vget_low_u8(v));
++                b1 = unpack(vget_high_u8(v));
++                in += src_stride;
++            }
++            vst1q_s16(dst, shrink_func(a[0], a[1], a[2], a[3], a0, a1));
++            a[0] = a[2]; a[1] = a[3];
++            a[2] = a0;   a[3] = a1;
++            if (two) {
++                vst1q_s16(dst + step, shrink_func(b[0], b[1], b[2], b[3], b0, b1));
++                b[0] = b[2]; b[1] = b[3];
++                b[2] = b0;   b[3] = b1;
++            }
++            dst += STRIPE;
++        }
++        dst += step;
++    }
++}
++
++void ass_expand_vert_pack_neon(uint8_t *restrict dst, ptrdiff_t dst_stride,
++                               const int16_t *restrict src,
++                               size_t width, size_t src_height)
++{
++    const int16x8_t dither[2] = {vld1q_s16(dither_line[0]), vld1q_s16(dither_line[1])};
++    size_t dst_height = 2 * src_height + 4, x = 0;
++    for (; x < width; x += STRIPE) {
++        uint8_t *out = dst + x;
++        int16x8_t p1 = vdupq_n_s16(0), z0 = p1;
++        for (size_t y = 0; y < src_height + 2; y++) {
++            int16x8_t n1 = line_at(src, y, src_height);
++            int16x8x2_t r = expand_func(p1, z0, n1);
++            vst1_u8(out, pack(r.val[0], dither[0]));
++            out += dst_stride;
++            vst1_u8(out, pack(r.val[1], dither[1]));
++            out += dst_stride;
++            p1 = z0; z0 = n1;
++        }
++        src += STRIPE * src_height;
++    }
++    if (x < dst_stride)
++        for (size_t y = 0; y < dst_height; y++)
++            memset(dst + y * dst_stride + x, 0, dst_stride - x);
++}
++
++
++/*
++ * \be: every pixel with its eight neighbours, [[1,2,1], [2,4,2], [1,2,1]] / 16.
++ * `tmp` keeps two lines, as the C version's: the last line's sums along it, and
++ * those of the last two. A line is taken sixteen pixels at a time to its end
++ * (bitmaps have room for it), what is past the end read as zeros and left as it
++ * was.
++ */
++INLINE uint8x16_t row_mask(size_t left)
++{
++    static const uint8_t mask[32] = {
++        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
++    };
++    return vld1q_u8(mask + 16 - FFMIN(left, 16));
++}
++
++// Sums of the pixel before, twice the pixel and the pixel after.
++INLINE uint16x8x2_t along(uint8x16_t before, uint8x16_t now, uint8x16_t after)
++{
++    uint8x16_t l = vextq_u8(before, now, 15), r = vextq_u8(now, after, 1);
++    uint16x8x2_t v;
++    v.val[0] = vaddq_u16(vaddl_u8(vget_low_u8(l),  vget_low_u8(r)),
++                         vshll_n_u8(vget_low_u8(now), 1));
++    v.val[1] = vaddq_u16(vaddl_u8(vget_high_u8(l), vget_high_u8(r)),
++                         vshll_n_u8(vget_high_u8(now), 1));
++    return v;
++}
++
++void ass_be_blur_neon(uint8_t *restrict buf, ptrdiff_t stride,
++                      size_t width, size_t height, uint16_t *restrict tmp)
++{
++    uint16_t *line = tmp, *two_lines = tmp + stride;
++    for (size_t y = 0; y <= height; y++) {
++        uint8_t *dst = buf + ((ptrdiff_t) y - 1) * stride;
++        const uint8_t *src = buf + y * stride;
++        uint8x16_t before = vdupq_n_u8(0), now = before;
++        if (y < height)
++            now = vandq_u8(vld1q_u8(src), row_mask(width));
++        for (size_t x = 0; x < width; x += 16) {
++            uint8x16_t after = vdupq_n_u8(0);
++            if (y < height && x + 16 < width)
++                after = vandq_u8(vld1q_u8(src + x + 16), row_mask(width - x - 16));
++            uint16x8x2_t sum = along(before, now, after);
++            before = now;
++            now = after;
++
++            uint16x8x2_t both = sum;
++            if (y) {
++                uint16x8x2_t last = {{vld1q_u16(line + x), vld1q_u16(line + x + 8)}};
++                both.val[0] = vaddq_u16(sum.val[0], last.val[0]);
++                both.val[1] = vaddq_u16(sum.val[1], last.val[1]);
++                last.val[0] = vld1q_u16(two_lines + x);
++                last.val[1] = vld1q_u16(two_lines + x + 8);
++                uint8x16_t res = vcombine_u8(vshrn_n_u16(vaddq_u16(both.val[0], last.val[0]), 4),
++                                             vshrn_n_u16(vaddq_u16(both.val[1], last.val[1]), 4));
++                if (width - x < 16)
++                    res = vbslq_u8(row_mask(width - x), res, vld1q_u8(dst + x));
++                vst1q_u8(dst + x, res);
++            }
++            vst1q_u16(line + x,          sum.val[0]);
++            vst1q_u16(line + x + 8,      sum.val[1]);
++            vst1q_u16(two_lines + x,     both.val[0]);
++            vst1q_u16(two_lines + x + 8, both.val[1]);
++        }
++    }
++}
++
++
++void ass_imul_bitmaps_neon(uint8_t *restrict dst, ptrdiff_t dst_stride,
++                           const uint8_t *restrict src, ptrdiff_t src_stride,
++                           size_t width, size_t height)
++{
++    const uint16x8_t round = vdupq_n_u16(255);
++    for (size_t y = 0; y < height; y++) {
++        size_t x = 0;
++        for (; x + 16 <= width; x += 16) {
++            uint8x16_t a = vld1q_u8(dst + x), b = vmvnq_u8(vld1q_u8(src + x));
++            uint16x8_t l = vmlal_u8(round, vget_low_u8(a),  vget_low_u8(b));
++            uint16x8_t h = vmlal_u8(round, vget_high_u8(a), vget_high_u8(b));
++            vst1q_u8(dst + x, vcombine_u8(vshrn_n_u16(l, 8), vshrn_n_u16(h, 8)));
++        }
++        for (; x < width; x++)
++            dst[x] = (dst[x] * (255 - src[x]) + 255) >> 8;
++        dst += dst_stride;
++        src += src_stride;
++    }
++}
++
++void ass_mul_bitmaps_neon(uint8_t *restrict dst, ptrdiff_t dst_stride,
++                          const uint8_t *restrict src1, ptrdiff_t src1_stride,
++                          const uint8_t *restrict src2, ptrdiff_t src2_stride,
++                          size_t width, size_t height)
++{
++    const uint16x8_t round = vdupq_n_u16(255);
++    for (size_t y = 0; y < height; y++) {
++        size_t x = 0;
++        for (; x + 16 <= width; x += 16) {
++            uint8x16_t a = vld1q_u8(src1 + x), b = vld1q_u8(src2 + x);
++            uint16x8_t l = vmlal_u8(round, vget_low_u8(a),  vget_low_u8(b));
++            uint16x8_t h = vmlal_u8(round, vget_high_u8(a), vget_high_u8(b));
++            vst1q_u8(dst + x, vcombine_u8(vshrn_n_u16(l, 8), vshrn_n_u16(h, 8)));
++        }
++        for (; x < width; x++)
++            dst[x] = (src1[x] * src2[x] + 255) >> 8;
++        dst  += dst_stride;
++        src1 += src1_stride;
++        src2 += src2_stride;
++    }
++}
++
+ void ass_add_bitmaps_neon(uint8_t *restrict dst, ptrdiff_t dst_stride,
+                           const uint8_t *restrict src, ptrdiff_t src_stride,
+                           size_t width, size_t height)
+diff --git a/libass/ass_bitmap_engine.c b/libass/ass_bitmap_engine.c
+index ee67b21..9dbca8c 100644
+--- a/libass/ass_bitmap_engine.c
++++ b/libass/ass_bitmap_engine.c
+@@ -1164,7 +1164,7 @@ BitmapEngine ass_bitmap_engine_init(unsigned mask)
+ #if ASS_ARM32_NEON
+     if (ass_get_cpu_flags(mask) & ASS_CPU_FLAG_ARM_NEON) {
+         ALL_PROTOTYPES(16, neon)
+-        GENERIC_FUNCTION(add_bitmaps, neon)
++        GENERIC_FUNCTIONS(neon)
+         if (!(mask & ASS_FLAG_LARGE_TILES)) {
+             engine.fill_solid     = ass_fill_solid_tile16_neon;
+             engine.fill_halfplane = ass_fill_halfplane_tile16_neon;
+diff --git a/libass/ass_bitmap_engine.h b/libass/ass_bitmap_engine.h
+index c28af6c..fd498ac 100644
+--- a/libass/ass_bitmap_engine.h
++++ b/libass/ass_bitmap_engine.h
+@@ -19,6 +19,7 @@
+ #ifndef LIBASS_BITMAP_ENGINE_H
+ #define LIBASS_BITMAP_ENGINE_H
+ 
++#include <stdbool.h>
+ #include <stddef.h>
+ #include <stdint.h>
+ 
+@@ -98,6 +99,25 @@ typedef struct {
+ // 32-bit ARM built with NEON: arm/blur_neon.c (no assembly, so no CONFIG_ASM).
+ #if defined(__ARM_NEON) && !defined(__aarch64__) && defined(__clang__)
+ #define ASS_ARM32_NEON 1
++
++Convert8to16Func ass_stripe_unpack16_neon;
++
++// What ass_gaussian_blur() does at level 0, in one go (see blur_neon.c): false
++// if it cannot. `tmp` is of ass_blur_bytes_room_neon() bytes.
++bool ass_blur_bytes_neon(uint8_t *restrict dst, ptrdiff_t dst_stride,
++                         const uint8_t *restrict src, ptrdiff_t src_stride,
++                         size_t width, size_t height,
++                         const int16_t *param_x, int radius_x,
++                         const int16_t *param_y, int radius_y, void *restrict tmp);
++size_t ass_blur_bytes_room_neon(size_t height);
++
++// stripe_unpack and shrink_vert, expand_vert and stripe_pack
++void ass_unpack_shrink_vert_neon(int16_t *restrict dst,
++                                 const uint8_t *restrict src, ptrdiff_t src_stride,
++                                 size_t width, size_t src_height);
++void ass_expand_vert_pack_neon(uint8_t *restrict dst, ptrdiff_t dst_stride,
++                               const int16_t *restrict src,
++                               size_t width, size_t src_height);
+ #else
+ #define ASS_ARM32_NEON 0
+ #endif
+diff --git a/libass/ass_blur.c b/libass/ass_blur.c
+index cedc162..688f9a6 100644
+--- a/libass/ass_blur.c
++++ b/libass/ass_blur.c
+@@ -165,6 +165,81 @@ static void find_best_method(BlurMethod *blur, double r2)
+         blur->coeff[i] = (int) (0x10000 * mu[i] + 0.5);
+ }
+ 
++// The images between the passes: two places, taken in turn.
++typedef struct {
++    int stripe_width, index;
++    uint64_t size[2];       // the largest image each place holds, in pixels
++    int16_t *buf[2];        // NULL while the sizes are only being found out
++} Images;
++
++static bool next_image(Images *im, uint32_t w, uint32_t h)
++{
++    im->index ^= 1;
++    uint64_t size = (((uint64_t) w + im->stripe_width - 1) & ~(uint64_t) (im->stripe_width - 1)) * h;
++    im->size[im->index] = FFMAX(im->size[im->index], size);
++    return im->buf[0];
++}
++
++// The passes from the source to the last image of 16 bits, `im->index` and w x h.
++static void blur_passes(const BitmapEngine *engine, Images *im, const Bitmap *src,
++                        const BlurMethod *blur_x, const BlurMethod *blur_y,
++                        bool joined, uint32_t *res_w, uint32_t *res_h)
++{
++    uint32_t w = src->w, h = src->h, was;
++    int i = 0;
++
++    im->index = 1;
++#if ASS_ARM32_NEON
++    if (joined) {
++        h = (h + 5) >> 1;
++        if (next_image(im, w, h))
++            ass_unpack_shrink_vert_neon(im->buf[0], src->buffer, src->stride, w, src->h);
++        i++;
++    } else
++#endif
++    if (next_image(im, w, h))
++        ENGINE_CALL(engine, stripe_unpack, im->buf[0], src->buffer, src->stride, w, h);
++
++    for (; i < blur_y->level; i++) {
++        was = h;
++        h = (h + 5) >> 1;
++        if (next_image(im, w, h))
++            ENGINE_CALL(engine, shrink_vert, im->buf[im->index], im->buf[im->index ^ 1], w, was);
++    }
++    for (i = 0; i < blur_x->level; i++) {
++        was = w;
++        w = (w + 5) >> 1;
++        if (next_image(im, w, h))
++            ENGINE_CALL(engine, shrink_horz, im->buf[im->index], im->buf[im->index ^ 1], was, h);
++    }
++    assert(blur_x->radius >= 4 && blur_x->radius <= 8);
++    was = w;
++    w += 2 * blur_x->radius;
++    if (next_image(im, w, h))
++        engine->blur_horz[blur_x->radius - 4](im->buf[im->index], im->buf[im->index ^ 1],
++                                              was, h, blur_x->coeff);
++    assert(blur_y->radius >= 4 && blur_y->radius <= 8);
++    was = h;
++    h += 2 * blur_y->radius;
++    if (next_image(im, w, h))
++        engine->blur_vert[blur_y->radius - 4](im->buf[im->index], im->buf[im->index ^ 1],
++                                              w, was, blur_y->coeff);
++    for (i = 0; i < blur_x->level; i++) {
++        was = w;
++        w = 2 * w + 4;
++        if (next_image(im, w, h))
++            ENGINE_CALL(engine, expand_horz, im->buf[im->index], im->buf[im->index ^ 1], was, h);
++    }
++    for (i = joined ? 1 : 0; i < blur_y->level; i++) {
++        was = h;
++        h = 2 * h + 4;
++        if (next_image(im, w, h))
++            ENGINE_CALL(engine, expand_vert, im->buf[im->index], im->buf[im->index ^ 1], w, was);
++    }
++    *res_w = w;
++    *res_h = h;
++}
++
+ /**
+  * \brief Perform approximate gaussian blur
+  * \param r2x in: desired standard deviation along X axis squared
+@@ -189,52 +264,63 @@ bool ass_gaussian_blur(const BitmapEngine *engine, Bitmap *bm, double r2x, doubl
+     if (size > INT_MAX / 4)
+         return false;
+ 
+-    int16_t *tmp = ass_aligned_alloc(2 * stripe_width, 4 * size, false);
+-    if (!tmp)
+-        return false;
++#if ASS_ARM32_NEON
++    // from bytes to bytes where the engine is the one with NEON
++    if (!blur_x.level && !blur_y.level && engine->stripe_unpack == ass_stripe_unpack16_neon) {
++        void *between = ass_aligned_alloc(16, ass_blur_bytes_room_neon(h), false);
++        Bitmap res = *bm;
++        bool done = between && ass_alloc_bitmap(engine, &res, end_w, end_h, false);
++        if (done && !ass_blur_bytes_neon(res.buffer, res.stride, bm->buffer, bm->stride, w, h,
++                                         blur_x.coeff, blur_x.radius,
++                                         blur_y.coeff, blur_y.radius, between)) {
++            ass_free_bitmap(&res);
++            done = false;
++        }
++        ass_aligned_free(between);
++        if (done) {
++            ass_free_bitmap(bm);
++            *bm = res;
++            bm->left -= blur_x.radius;
++            bm->top  -= blur_y.radius;
++            return true;
++        }
++    }
++#endif
+ 
+-    ENGINE_CALL(engine, stripe_unpack, tmp, bm->buffer, bm->stride, w, h);
+-    int16_t *buf[2] = {tmp, tmp + size};
+-    int index = 0;
++    bool joined = false;
++#if ASS_ARM32_NEON
++    joined = blur_y.level && engine->stripe_unpack == ass_stripe_unpack16_neon;
++#endif
+ 
+-    for (int i = 0; i < blur_y.level; i++) {
+-        ENGINE_CALL(engine, shrink_vert, buf[index ^ 1], buf[index], w, h);
+-        h = (h + 5) >> 1;
+-        index ^= 1;
+-    }
+-    for (int i = 0; i < blur_x.level; i++) {
+-        ENGINE_CALL(engine, shrink_horz, buf[index ^ 1], buf[index], w, h);
+-        w = (w + 5) >> 1;
+-        index ^= 1;
+-    }
+-    assert(blur_x.radius >= 4 && blur_x.radius <= 8);
+-    engine->blur_horz[blur_x.radius - 4](buf[index ^ 1], buf[index], w, h, blur_x.coeff);
+-    w += 2 * blur_x.radius;
+-    index ^= 1;
+-    assert(blur_y.radius >= 4 && blur_y.radius <= 8);
+-    engine->blur_vert[blur_y.radius - 4](buf[index ^ 1], buf[index], w, h, blur_y.coeff);
+-    h += 2 * blur_y.radius;
+-    index ^= 1;
+-    for (int i = 0; i < blur_x.level; i++) {
+-        ENGINE_CALL(engine, expand_horz, buf[index ^ 1], buf[index], w, h);
+-        w = 2 * w + 4;
+-        index ^= 1;
+-    }
+-    for (int i = 0; i < blur_y.level; i++) {
+-        ENGINE_CALL(engine, expand_vert, buf[index ^ 1], buf[index], w, h);
+-        h = 2 * h + 4;
+-        index ^= 1;
+-    }
+-    assert(w == end_w && h == end_h);
++    // Once to find out how large the images are, and once to make them.
++    Images im = { .stripe_width = stripe_width };
++    blur_passes(engine, &im, bm, &blur_x, &blur_y, joined, &w, &h);
++    int16_t *tmp = ass_aligned_alloc(2 * stripe_width,
++                                     (im.size[0] + im.size[1]) * sizeof(int16_t), false);
++    if (!tmp)
++        return false;
++    im.buf[0] = tmp;
++    im.buf[1] = tmp + im.size[0];
++    blur_passes(engine, &im, bm, &blur_x, &blur_y, joined, &w, &h);
++    const int16_t *last = im.buf[im.index];
+ 
+-    if (!ass_realloc_bitmap(engine, bm, w, h)) {
++    if (!ass_realloc_bitmap(engine, bm, end_w, end_h)) {
+         ass_aligned_free(tmp);
+         return false;
+     }
+     bm->left -= ((blur_x.radius + 4) << blur_x.level) - 4;
+     bm->top  -= ((blur_y.radius + 4) << blur_y.level) - 4;
+ 
+-    ENGINE_CALL(engine, stripe_pack, bm->buffer, bm->stride, buf[index], w, h);
++#if ASS_ARM32_NEON
++    if (joined) {
++        assert(w == end_w && 2 * h + 4 == end_h);
++        ass_expand_vert_pack_neon(bm->buffer, bm->stride, last, w, h);
++    } else
++#endif
++    {
++        assert(w == end_w && h == end_h);
++        ENGINE_CALL(engine, stripe_pack, bm->buffer, bm->stride, last, w, h);
++    }
+     ass_aligned_free(tmp);
+     return true;
+ }
+diff --git a/libass/ass_render.c b/libass/ass_render.c
+index 6b168c2..0473007 100644
+--- a/libass/ass_render.c
++++ b/libass/ass_render.c
+@@ -145,7 +145,7 @@ ASS_Renderer *ass_renderer_init(ASS_Library *library)
+ #endif
+     priv->engine = ass_bitmap_engine_init(flags);
+ #if ASS_ARM32_NEON
+-    ass_msg(library, MSGL_INFO, "Blurring with NEON on 32-bit ARM, and filling shapes");
++    ass_msg(library, MSGL_INFO, "Blurring with NEON on 32-bit ARM in fewer passes, and filling shapes");
+ #endif
+ 
+     priv->cache.font_cache = ass_font_cache_create();

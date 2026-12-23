@@ -424,10 +424,36 @@ class LibmpvPatchTest {
             abis.filter { bytes("jni/$it/libmpv.so").has("MB of finished lines and") })
     }
 
+    // libass/0008 and 0009 (2026-12-23, after mpvNova-libass's ideas): on the TV's 32-bit processor
+    // letters and drawings are filled with NEON too, and a blur goes over the picture fewer times.
+    // Not a pixel changes: tools/libmpv-check/run.sh subhash (6, 9 and 10).
+    @Test fun libassFillsShapesAndBlursInFewerPassesOnTheTvsProcessor() {
+        val tv = bytes("jni/armeabi-v7a/libmpv.so")
+        assertTrue("letters filled with NEON (0008)", tv.has(", and filling shapes"))
+        assertTrue("blurs in fewer passes (0009)", tv.has("Blurring with NEON on 32-bit ARM in fewer passes"))
+    }
+
+    // libass/0010 (2026-12-23): in a frame that changes, the lines that do not are not read, laid
+    // out and drawn again: what they were made into is kept. With thousands of small pieces on
+    // screen that was nearly all of a frame's time. Checked by run.sh subhash (9 and 11).
+    @Test fun libassKeepsTheLinesThatStandStill() {
+        assertEquals("libmpv.so says how many", abis,
+            abis.filter { bytes("jni/$it/libmpv.so").has("stood still and were not rendered again") })
+    }
+
+    // libass/0011 (2026-12-23): what is transparent, off the screen or outside of its clip is not
+    // made, and of a line much larger than the screen only the part that shows. Checked by
+    // run.sh subhash (9 and 12).
+    @Test fun libassMakesOnlyWhatShows() {
+        assertEquals("libmpv.so says how often", abis,
+            abis.filter { bytes("jni/$it/libmpv.so").has("times only what the screen shows of a large line was made") })
+    }
+
     // mpv hands libass's own "verbose" lines on as "trace" ones, which the app's log never has: a
     // patch's words meant for it are said as information (p18's about NEON could not be read there).
     @Test fun whatThePatchedLibassSaysReachesTheVerboseLog() {
-        for (name in listOf("0005-blur-with-neon-on-32-bit-arm.patch", "0007-more-room-for-finished-lines.patch")) {
+        for (name in listOf("0005-blur-with-neon-on-32-bit-arm.patch", "0007-more-room-for-finished-lines.patch",
+            "0010-events-that-stand-still-are-kept.patch", "0011-nothing-made-that-nobody-sees.patch")) {
             val said = File("../tools/libmpv-patches/libass/$name").readLines().filter { it.startsWith("+") && "ass_msg(" in it }
             assertTrue(name, said.isNotEmpty() && said.all { "MSGL_INFO" in it })
         }
@@ -524,6 +550,8 @@ class LibmpvPatchTest {
             "0020-sub-the-first-picture-after-a-seek-waits-for-its-subtitles.patch",
             "0021-sub-lines-on-screen-outlive-an-option-that-makes-them-anew.patch",
             "0005-blur-with-neon-on-32-bit-arm.patch", "0006-font-lock-destroyed-once.patch",
-            "0007-more-room-for-finished-lines.patch", "0016-tls-verify-on-android.patch", "0003-tls-mbedtls-the-systems-certificates.patch"), patches)
+            "0007-more-room-for-finished-lines.patch", "0008-letters-drawn-with-neon-on-32-bit-arm.patch",
+            "0009-blurs-in-fewer-passes-on-32-bit-arm.patch", "0010-events-that-stand-still-are-kept.patch",
+            "0011-nothing-made-that-nobody-sees.patch", "0016-tls-verify-on-android.patch", "0003-tls-mbedtls-the-systems-certificates.patch"), patches)
     }
 }

@@ -45,18 +45,23 @@
 #                                          GPU's texture limit is drawn so; the GPU's texture
 #                                          for a large frame is let go at a new file
 #                                          (subs-flat-check.py)
-#   tools/libmpv-check/run.sh subhash      libass/0001-0007 against the 0.17.5 release: on 32-bit
+#   tools/libmpv-check/run.sh subhash      libass/0001-0011 against the 0.17.5 release: on 32-bit
 #                                          ARM (the NDK's compiler) the cache asks for no 64-bit
 #                                          division and the tag reader for no strtoll(); numbers
 #                                          are read and a script is rendered as 0.17.5 does, on
 #                                          one thread and on four; the frame's static range
 #                                          holds on four; libass's own checks of its filters run
-#                                          as built for 32-bit ARM (qemu-arm): the blur with NEON
-#                                          is there and gives what the C one gives; no lock is
+#                                          as built for 32-bit ARM (qemu-arm): the filters with
+#                                          NEON are there and give what the C ones give; no lock is
 #                                          destroyed twice where no font can be had; a page of
 #                                          text that scrolls is drawn once for each place it can
-#                                          stand at, not for every frame
-#                                          (libass-check.py, libass-check.c)
+#                                          stand at, not for every frame; made-up scripts, with
+#                                          all a player may do to them between the pictures, are
+#                                          rendered as without 0008-0011 (libass-random.c); lines
+#                                          that stand are laid out once, and what nobody sees is
+#                                          not made, but what begins to appear is
+#                                          (libass-check.py, libass-check.c,
+#                                          libass-blur-check.c)
 #   tools/libmpv-check/run.sh wrapper      wrapper.patch: the JNI wrapper's event thread against a
 #                                          stand-in JNIEnv that keeps JNI's rule for exceptions
 #                                          (wrapper-check.cpp): a callback of the app that throws
@@ -104,11 +109,14 @@ for p in "$PATCHES"/../libass/*.patch; do
   n=$(basename "$p" | cut -c1-4)
   # (the release as it is, for the checks of what the patches may not change)
   if [ "$((10#$n))" -eq 1 ]; then cp -r "$W/libass" "$W/libass-before"; fi
+  # (and as it was before what may not change a picture either: libass/0008-0011)
+  if [ "$((10#$n))" -eq 8 ]; then cp -r "$W/libass" "$W/libass-0007"; fi
   [ "$((10#$n))" -le "$LIBASS_UPTO" ] || continue
   (cd "$W/libass" && git apply "$p")
   echo "with libass/$(basename "$p")"
 done
 [ -d "$W/libass-before" ] || cp -r "$W/libass" "$W/libass-before"
+[ -d "$W/libass-0007" ] || cp -r "$W/libass" "$W/libass-0007"
 
 # mpv as its tag has it, then Roxy's patches (the build applies them the same way).
 git -C "$B/deps/mpv" archive HEAD | tar -x -C "$W/mpv"
@@ -134,12 +142,12 @@ grep -q ROXY_CHECK_SUB_RENDER_MS "$W/mpv/sub/sd_ass.c" || { echo "the render tim
 (cd "$B/deps/libplacebo" && tar -c --exclude=./.git --exclude='./_build*' .) | tar -x -C "$W/mpv/subprojects/libplacebo"
 
 docker build -q -t roxy-libmpv-check "$HERE" >/dev/null
-# The NDK's compiler and the headers of the AAR's 32-bit ARM build, where the libmpv build left
-# them: libass-check.py compiles libass's files for the TV's processor with them.
+# The NDK's compiler, and the headers and static libraries of the AAR's 32-bit ARM build, where the
+# libmpv build left them: libass-check.py compiles libass for the TV's processor with them.
 ARM=()
 NDK=$(ls -d "$B"/sdk/android-sdk-linux/ndk/*/toolchains/llvm/prebuilt/linux-x86_64 2>/dev/null | head -n 1 || true)
 if [ -n "$NDK" ] && [ -d "$B/prefix/armeabi-v7a/include/freetype2" ]; then
-  ARM=(-v "$NDK:/ndk:ro" -v "$B/prefix/armeabi-v7a/include:/armhdr:ro")
+  ARM=(-v "$NDK:/ndk:ro" -v "$B/prefix/armeabi-v7a/include:/armhdr:ro" -v "$B/prefix/armeabi-v7a/lib:/armlib:ro")
 fi
 RUN=(docker run --rm --init --network none --cpus 4 --memory 4g -u "$(id -u):$(id -g)" -e HOME=/tmp
      -e LD_LIBRARY_PATH=/w/prefix/lib/x86_64-linux-gnu -e PKG_CONFIG_PATH=/w/prefix/lib/x86_64-linux-gnu/pkgconfig
@@ -271,7 +279,7 @@ if [ "$WHAT" = all ] || [ "$WHAT" = subflat ]; then
 fi
 
 if [ "$WHAT" = all ] || [ "$WHAT" = subhash ]; then
-  echo "== libass/0001-0007: upstream since 0.17.5, the threads, the static range per event, the font lock, the blur on 32-bit ARM, what is kept"
+  echo "== libass/0001-0011: upstream since 0.17.5, the threads, the static range per event, the font lock, 32-bit ARM, what is kept, what is not made"
   # (Docker's filter of system calls refuses the question Android's C library asks the kernel at a
   # program's start, "personality", as qemu-arm hands it on: off for this container, which has no
   # network and no privileges.)

@@ -1,0 +1,398 @@
+Letters and drawings filled with NEON on 32-bit ARM (Roxy; see build-libmpv.md).
+
+The rasterizer's four tile functions in NEON intrinsics (arm/rasterizer_neon.c), lrint() in
+one instruction where the C library's is a call, and lines whose box lies on one side of a
+split sorted without working out where exactly they go (any processor).
+
+mpvNova-libass (github.com/Laskco/mpvNova-libass, ISC, as libass is) showed that these were
+worth having; the code is Roxy's own. Not a pixel changes.
+
+diff --git a/libass/Makefile_library.am b/libass/Makefile_library.am
+index d23e907..d90f89a 100644
+--- a/libass/Makefile_library.am
++++ b/libass/Makefile_library.am
+@@ -30,7 +30,7 @@ libass_libass_internal_la_SOURCES = \
+     libass/c/c_shift_bitmap.c \
+     libass/c/c_be_blur.c \
+     libass/c/blur_template.h libass/c/c_blur.c \
+-    libass/arm/blur_neon.c \
++    libass/arm/blur_neon.c libass/arm/rasterizer_neon.c \
+     libass/wyhash.h
+ 
+ if ASM
+diff --git a/libass/arm/rasterizer_neon.c b/libass/arm/rasterizer_neon.c
+new file mode 100644
+index 0000000..68c5a20
+--- /dev/null
++++ b/libass/arm/rasterizer_neon.c
+@@ -0,0 +1,226 @@
++/*
++ * This file is part of libass.
++ *
++ * Permission to use, copy, modify, and distribute this software for any
++ * purpose with or without fee is hereby granted, provided that the above
++ * copyright notice and this permission notice appear in all copies.
++ *
++ * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
++ * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
++ * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
++ * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
++ * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
++ * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
++ * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
++ */
++
++/*
++ * The rasterizer's tiles of 16x16 for 32-bit ARM with NEON (Roxy; see
++ * blur_neon.c). They give what c/rasterizer_template.h gives, bit for bit;
++ * checkasm holds them to it. The algorithm is explained there.
++ */
++
++#include "config.h"
++#include "ass_compat.h"
++#include "ass_bitmap_engine.h"
++
++#if ASS_ARM32_NEON
++
++#include <arm_neon.h>
++
++#include "ass_utils.h"
++#include "ass_rasterizer.h"
++
++#define TILE       16
++#define FULL       1024         // FULL_VALUE for a tile of 16
++#define INLINE     static inline __attribute__((always_inline))
++
++INLINE int16_t rescale_ab(int32_t ab, int32_t scale)
++{
++    return (ab * (int64_t) scale + ((int64_t) 1 << 49)) >> 50;
++}
++
++INLINE int16_t rescale_c(int64_t c, int32_t scale)
++{
++    return ((int32_t) (c >> 11) * (int64_t) scale + ((int64_t) 1 << 44)) >> 45;
++}
++
++INLINE int16x8_t clamped(int16x8_t v, int16x8_t max)
++{
++    return vminq_s16(vmaxq_s16(v, vdupq_n_s16(0)), max);
++}
++
++// a * x for the sixteen pixels of a line
++INLINE int16x8x2_t slope(int16_t a)
++{
++    static const int16_t count[8] __attribute__((aligned(16))) = {0, 1, 2, 3, 4, 5, 6, 7};
++    int16x8x2_t va;
++    va.val[0] = vmulq_n_s16(vld1q_s16(count), a);
++    va.val[1] = vaddq_s16(va.val[0], vdupq_n_s16(8 * a));
++    return va;
++}
++
++
++void ass_fill_solid_tile16_neon(uint8_t *buf, ptrdiff_t stride, int set)
++{
++    uint8x16_t value = vdupq_n_u8(set ? 255 : 0);
++    for (int y = 0; y < TILE; y++) {
++        vst1q_u8(buf, value);
++        buf += stride;
++    }
++}
++
++void ass_fill_halfplane_tile16_neon(uint8_t *buf, ptrdiff_t stride,
++                                    int32_t a, int32_t b, int64_t c, int32_t scale)
++{
++    int16_t aa = rescale_ab(a, scale), bb = rescale_ab(b, scale);
++    int16_t cc = rescale_c(c, scale) + FULL / 2 - ((aa + bb) >> 1);
++    int16_t abs_a = aa < 0 ? -aa : aa, abs_b = bb < 0 ? -bb : bb;
++    int16x8_t delta = vdupq_n_s16((FFMIN(abs_a, abs_b) + 2) >> 2);
++
++    int16x8x2_t va = slope(aa);
++    int16x8_t full = vdupq_n_s16(FULL), step = vdupq_n_s16(bb);
++    int16x8_t left  = vsubq_s16(vdupq_n_s16(cc), va.val[0]);
++    int16x8_t right = vsubq_s16(vdupq_n_s16(cc), va.val[1]);
++    for (int y = 0; y < TILE; y++) {
++        int16x8_t l = vaddq_s16(clamped(vaddq_s16(left, delta), full),
++                                clamped(vsubq_s16(left, delta), full));
++        int16x8_t r = vaddq_s16(clamped(vaddq_s16(right, delta), full),
++                                clamped(vsubq_s16(right, delta), full));
++        vst1q_u8(buf, vcombine_u8(vqshrun_n_s16(l, 3), vqshrun_n_s16(r, 3)));
++        left  = vsubq_s16(left,  step);
++        right = vsubq_s16(right, step);
++        buf += stride;
++    }
++}
++
++
++// The line of a tile that a segment covers in part, from `up` to `dn` of its 64.
++// The numbers are those of the C code, whose 16 bits hold them all: worked out
++// in 32 they need no sign extensions on the way.
++INLINE void border_line(int16_t res[TILE], const int16x8x2_t *vc,
++                        int32_t abs_a, int32_t b, int32_t abs_b, int up, int dn)
++{
++    int32_t size = dn - up;
++    int32_t w = FULL + (size << 4) - abs_a;
++    w = FFMIN(w, FULL) << 3;
++
++    int32_t dc_b = abs_b * size >> 6;
++    int32_t dc = (FFMIN(abs_a, dc_b) + 2) >> 2;
++    int32_t base = b * (up + dn) >> 7;
++    int16x8_t offs1 = vdupq_n_s16(size - ((base + dc) * w >> 16));
++    int16x8_t offs2 = vdupq_n_s16(size - ((base - dc) * w >> 16));
++    int16x8_t max = vdupq_n_s16(size << 1);
++
++    for (int i = 0; i < 2; i++) {
++        // w is a multiple of 8: twice the product with its half is the product
++        int16x8_t cw = vqdmulhq_n_s16(vc->val[i], w >> 1);
++        int16x8_t sum = vaddq_s16(clamped(vaddq_s16(cw, offs1), max),
++                                  clamped(vaddq_s16(cw, offs2), max));
++        vst1q_s16(res + 8 * i, vaddq_s16(vld1q_s16(res + 8 * i), sum));
++    }
++}
++
++void ass_fill_generic_tile16_neon(uint8_t *restrict buf, ptrdiff_t stride,
++                                  const struct segment *restrict line, size_t n_lines,
++                                  int winding)
++{
++    int16_t res[TILE][TILE] __attribute__((aligned(16)));
++    int16_t delta[TILE + 2] = {0};
++    for (int y = 0; y < TILE; y++) {
++        vst1q_s16(res[y],     vdupq_n_s16(0));
++        vst1q_s16(res[y] + 8, vdupq_n_s16(0));
++    }
++
++    const int16x8_t full = vdupq_n_s16(FULL);
++    const struct segment *end = line + n_lines;
++    for (; line != end; ++line) {
++        int up_delta = line->flags & SEGFLAG_DN ? 4 : 0;
++        int dn_delta = up_delta;
++        if (!line->x_min && (line->flags & SEGFLAG_EXACT_LEFT))
++            dn_delta ^= 4;
++        if (line->flags & SEGFLAG_UL_DR) {
++            int tmp = up_delta;
++            up_delta = dn_delta;
++            dn_delta = tmp;
++        }
++
++        int up = line->y_min >> 6, dn = line->y_max >> 6;
++        int up_pos = line->y_min & 63, dn_pos = line->y_max & 63;
++        if (up_delta) {
++            delta[up + 1] -= 4 * up_pos;
++            delta[up] -= 256 - 4 * up_pos;
++        }
++        if (dn_delta) {
++            delta[dn + 1] += 4 * dn_pos;
++            delta[dn] += 256 - 4 * dn_pos;
++        }
++        if (line->y_min == line->y_max)
++            continue;
++
++        int32_t a = rescale_ab(line->a, line->scale);
++        int32_t b = rescale_ab(line->b, line->scale);
++        int32_t c = rescale_c(line->c, line->scale) - (a >> 1) - b * up;
++        int32_t abs_a = a < 0 ? -a : a, abs_b = b < 0 ? -b : b;
++        int16x8_t step = vdupq_n_s16(b);
++        int16x8x2_t vc = slope(a);
++        vc.val[0] = vsubq_s16(vdupq_n_s16(c), vc.val[0]);
++        vc.val[1] = vsubq_s16(vdupq_n_s16(c), vc.val[1]);
++
++        if (up_pos) {
++            if (dn == up) {
++                border_line(res[up], &vc, abs_a, b, abs_b, up_pos, dn_pos);
++                continue;
++            }
++            border_line(res[up], &vc, abs_a, b, abs_b, up_pos, 64);
++            up++;
++            vc.val[0] = vsubq_s16(vc.val[0], step);
++            vc.val[1] = vsubq_s16(vc.val[1], step);
++        }
++        if (up < dn) {
++            int32_t dc = (FFMIN(abs_a, abs_b) + 2) >> 2;
++            int16x8_t dc2 = vdupq_n_s16(2 * dc);
++            int16x8_t base = vdupq_n_s16(FULL / 2 - (b >> 1) - dc);
++            int16x8_t left  = vaddq_s16(vc.val[0], base);
++            int16x8_t right = vaddq_s16(vc.val[1], base);
++            int16_t *out = res[up], *last = res[dn];
++            do {
++                int16x8_t l = vaddq_s16(clamped(vaddq_s16(left, dc2), full),
++                                        clamped(left, full));
++                int16x8_t r = vaddq_s16(clamped(vaddq_s16(right, dc2), full),
++                                        clamped(right, full));
++                vst1q_s16(out,     vsraq_n_s16(vld1q_s16(out),     l, 3));
++                vst1q_s16(out + 8, vsraq_n_s16(vld1q_s16(out + 8), r, 3));
++                left  = vsubq_s16(left,  step);
++                right = vsubq_s16(right, step);
++                out += TILE;
++            } while (out != last);
++            vc.val[0] = vsubq_s16(left,  base);
++            vc.val[1] = vsubq_s16(right, base);
++        }
++        if (dn_pos)
++            border_line(res[dn], &vc, abs_a, b, abs_b, 0, dn_pos);
++    }
++
++    int16_t cur = 256 * (int8_t) winding;
++    for (int y = 0; y < TILE; y++) {
++        cur += delta[y];
++        int16x8_t add = vdupq_n_s16(cur);
++        int16x8_t l = vabsq_s16(vaddq_s16(vld1q_s16(res[y]),     add));
++        int16x8_t r = vabsq_s16(vaddq_s16(vld1q_s16(res[y] + 8), add));
++        vst1q_u8(buf, vcombine_u8(vqmovun_s16(l), vqmovun_s16(r)));
++        buf += stride;
++    }
++}
++
++void ass_merge_tile16_neon(uint8_t *restrict buf, ptrdiff_t stride,
++                           const uint8_t *restrict tile)
++{
++    for (int y = 0; y < TILE; y++) {
++        vst1q_u8(buf, vmaxq_u8(vld1q_u8(buf), vld1q_u8(tile)));
++        buf += stride;
++        tile += TILE;
++    }
++}
++
++#endif
+diff --git a/libass/ass_bitmap_engine.c b/libass/ass_bitmap_engine.c
+index 4b01678..ee67b21 100644
+--- a/libass/ass_bitmap_engine.c
++++ b/libass/ass_bitmap_engine.c
+@@ -1165,6 +1165,12 @@ BitmapEngine ass_bitmap_engine_init(unsigned mask)
+     if (ass_get_cpu_flags(mask) & ASS_CPU_FLAG_ARM_NEON) {
+         ALL_PROTOTYPES(16, neon)
+         GENERIC_FUNCTION(add_bitmaps, neon)
++        if (!(mask & ASS_FLAG_LARGE_TILES)) {
++            engine.fill_solid     = ass_fill_solid_tile16_neon;
++            engine.fill_halfplane = ass_fill_halfplane_tile16_neon;
++            engine.fill_generic   = ass_fill_generic_tile16_neon;
++            engine.merge          = ass_merge_tile16_neon;
++        }
+         if (!(mask & ASS_FLAG_WIDE_STRIPE)) {
+             BLUR_FUNCTIONS(4, 16, neon)
+         }
+diff --git a/libass/ass_rasterizer.c b/libass/ass_rasterizer.c
+index 962ce22..11051ce 100644
+--- a/libass/ass_rasterizer.c
++++ b/libass/ass_rasterizer.c
+@@ -462,17 +462,22 @@ static void polyline_split_horz(const struct segment *src, const size_t n_src[2]
+         int delta = 0;
+         if (!src->y_min && (src->flags & SEGFLAG_EXACT_TOP))
+             delta = src->a < 0 ? 1 : -1;
+-        if (segment_check_right(src, x)) {
++        // a line whose box is on one side is on that side:
++        // no need to work out where exactly it goes
++        if (src->x_max <= x ||
++            (src->x_min < x && segment_check_right(src, x))) {
+             winding[group] += delta;
+             if (src->x_min >= x)
+                 continue;
+-            *dst0 = *src;
+-            dst0->x_max = FFMIN(dst0->x_max, x);
++            if (dst0 != src)
++                *dst0 = *src;
++            if (dst0->x_max > x)
++                dst0->x_max = x;
+             n_dst0[group]++;
+             dst0++;
+             continue;
+         }
+-        if (segment_check_left(src, x)) {
++        if (src->x_min >= x || segment_check_left(src, x)) {
+             *dst1 = *src;
+             segment_move_x(dst1, x);
+             n_dst1[group]++;
+@@ -481,7 +486,8 @@ static void polyline_split_horz(const struct segment *src, const size_t n_src[2]
+         }
+         if (src->flags & SEGFLAG_UL_DR)
+             winding[group] += delta;
+-        *dst0 = *src;
++        if (dst0 != src)
++            *dst0 = *src;
+         segment_split_horz(dst0, dst1, x);
+         n_dst0[group]++;
+         dst0++;
+@@ -508,17 +514,22 @@ static void polyline_split_vert(const struct segment *src, const size_t n_src[2]
+         int delta = 0;
+         if (!src->x_min && (src->flags & SEGFLAG_EXACT_LEFT))
+             delta = src->b < 0 ? 1 : -1;
+-        if (segment_check_bottom(src, y)) {
++        // a line whose box is on one side is on that side:
++        // no need to work out where exactly it goes
++        if (src->y_max <= y ||
++            (src->y_min < y && segment_check_bottom(src, y))) {
+             winding[group] += delta;
+             if (src->y_min >= y)
+                 continue;
+-            *dst0 = *src;
+-            dst0->y_max = dst0->y_max < y ? dst0->y_max : y;
++            if (dst0 != src)
++                *dst0 = *src;
++            if (dst0->y_max > y)
++                dst0->y_max = y;
+             n_dst0[group]++;
+             dst0++;
+             continue;
+         }
+-        if (segment_check_top(src, y)) {
++        if (src->y_min >= y || segment_check_top(src, y)) {
+             *dst1 = *src;
+             segment_move_y(dst1, y);
+             n_dst1[group]++;
+@@ -527,7 +538,8 @@ static void polyline_split_vert(const struct segment *src, const size_t n_src[2]
+         }
+         if (src->flags & SEGFLAG_UL_DR)
+             winding[group] += delta;
+-        *dst0 = *src;
++        if (dst0 != src)
++            *dst0 = *src;
+         segment_split_vert(dst0, dst1, y);
+         n_dst0[group]++;
+         dst0++;
+diff --git a/libass/ass_render.c b/libass/ass_render.c
+index 39a3315..6b168c2 100644
+--- a/libass/ass_render.c
++++ b/libass/ass_render.c
+@@ -145,7 +145,7 @@ ASS_Renderer *ass_renderer_init(ASS_Library *library)
+ #endif
+     priv->engine = ass_bitmap_engine_init(flags);
+ #if ASS_ARM32_NEON
+-    ass_msg(library, MSGL_INFO, "Blurring with NEON on 32-bit ARM");
++    ass_msg(library, MSGL_INFO, "Blurring with NEON on 32-bit ARM, and filling shapes");
+ #endif
+ 
+     priv->cache.font_cache = ass_font_cache_create();
+diff --git a/libass/ass_utils.h b/libass/ass_utils.h
+index b9e92b2..bedc2be 100644
+--- a/libass/ass_utils.h
++++ b/libass/ass_utils.h
+@@ -195,6 +195,19 @@ static inline long ass_lrint(double x)
+     // we provide our own implementation
+     return _mm_cvtsd_si32(_mm_set_sd(x));
+ #else
++#if defined(__arm__) && defined(__ARM_FP) && (__ARM_FP & 8)
++    // Android's lrint() for 32-bit ARM is a call that saves the floating-point
++    // state, asks rint() and puts the state back: a hundred instructions a
++    // number. This one rounds by the same setting (halves to even). A number
++    // outside of 32 bits, or none at all, goes the long way.
++    if (x > -2147483648.0 && x < 2147483647.0) {
++        int32_t res;
++        float reg;
++        __asm__ volatile("vcvtr.s32.f64 %1, %P2\n\t"
++                         "vmov %0, %1" : "=r"(res), "=&t"(reg) : "w"(x));
++        return res;
++    }
++#endif
+     return lrint(x);
+ #endif
+ }
+diff --git a/libass/meson.build b/libass/meson.build
+index 1eca255..a1d5065 100644
+--- a/libass/meson.build
++++ b/libass/meson.build
+@@ -46,6 +46,7 @@ libass_src = files(
+     'c/c_blend_bitmaps.c',
+     'c/c_blur.c',
+     'arm/blur_neon.c',
++    'arm/rasterizer_neon.c',
+     'c/c_shift_bitmap.c',
+     'c/c_rasterizer.c',
+     'ass.c',

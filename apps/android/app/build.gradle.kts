@@ -145,7 +145,7 @@ dependencies {
     // GPU gets it, the GPU's texture for them is let go at a new file (mpv/0010, 0011); the sound's
     // start after a seek as its timestamps measured it (mpv/0014); HTTPS streams verified against
     // the system's certificates (ffmpeg/0003, mpv/0016). Recipe: tools/build-libmpv.md.
-    implementation(files("libs/libmpv-roxy-1.0.0-pl7.387-p21.aar"))
+    implementation(files("libs/libmpv-roxy-1.0.0-pl7.387-p22.aar"))
     implementation(libs.timber)
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.session)
