@@ -3,6 +3,7 @@ package tv.roxy.tv.api
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
 
 /**
  * A stand-in for Roxy Server on this machine, for tests of what the app really sends: it
@@ -19,6 +20,8 @@ class RecordingServer(
     }
 
     val seen = CopyOnWriteArrayList<Seen>()
+    /** Many at once, as Roxy answers: one at a time, an answer that waits held up every request that came after it. */
+    private val threads = Executors.newCachedThreadPool()
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
         createContext("/") { ex ->
             val s = Seen(
@@ -35,10 +38,14 @@ class RecordingServer(
             if (bytes.isNotEmpty()) ex.responseBody.use { it.write(bytes) }
             ex.close()
         }
+        executor = threads
         start()
     }
 
     val url: String get() = "http://127.0.0.1:${server.address.port}"
 
-    override fun close() = server.stop(0)
+    override fun close() {
+        server.stop(0)
+        threads.shutdownNow()
+    }
 }
