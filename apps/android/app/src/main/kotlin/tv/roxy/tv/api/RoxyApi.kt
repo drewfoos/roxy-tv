@@ -441,13 +441,30 @@ class RoxyApi(private val prefs: Prefs) {
     fun attachmentUrl(sourceId: String, index: Int): String = "$baseUrl/v1/sources/$sourceId/attachments/$index"
 
     /**
+     * [http] with little room for what has come and is not read yet: a font that is held back
+     * so that a video has the line (FontStore.held) is one whose body is not read, and the
+     * server goes on sending until that room is full. Android gives a connection megabytes of
+     * it, a whole font; this is enough for 25 Mbit/s and more on four connections far from home.
+     */
+    private val heldBackHttp: OkHttpClient by lazy {
+        http.newBuilder().socketFactory(object : javax.net.SocketFactory() {
+            private val plain = getDefault()
+            override fun createSocket(): java.net.Socket = plain.createSocket().apply { receiveBufferSize = 128 * 1024 } // before it connects: the window is agreed then
+            override fun createSocket(host: String?, port: Int) = plain.createSocket(host, port)
+            override fun createSocket(host: String?, port: Int, localHost: java.net.InetAddress?, localPort: Int) = plain.createSocket(host, port, localHost, localPort)
+            override fun createSocket(host: java.net.InetAddress?, port: Int) = plain.createSocket(host, port)
+            override fun createSocket(address: java.net.InetAddress?, port: Int, localAddress: java.net.InetAddress?, localPort: Int) = plain.createSocket(address, port, localAddress, localPort)
+        }).build()
+    }
+
+    /**
      * An authenticated URL's body handed to [into] as it comes (a chunk and its length), for a
      * file not to be held whole in memory (a font). Cancelling the caller stops the download at
      * once: a blocking read went on to its end after the player had given up waiting for it, and
      * four such fonts ran on beside the stream they were meant to spare (six-area audit N4).
      */
     suspend fun download(url: String, into: (ByteArray, Int) -> Unit) = withContext(Dispatchers.IO) {
-        val call = http.newCall(okhttp3.Request.Builder().url(url).get().build())
+        val call = heldBackHttp.newCall(okhttp3.Request.Builder().url(url).get().build())
         val done = java.util.concurrent.atomic.AtomicBoolean(false)
         val watcher = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
             try { kotlinx.coroutines.awaitCancellation() } finally { if (!done.get()) call.cancel() }

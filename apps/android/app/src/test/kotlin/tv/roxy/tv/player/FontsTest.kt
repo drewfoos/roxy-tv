@@ -36,6 +36,11 @@ class FontsTest {
         maxBytes = max,
     )
 
+    /** A start that has all of its fonts: their folder. */
+    private suspend fun FontStore.folderFor(id: String): java.io.File? = kotlinx.coroutines.coroutineScope {
+        folderFor(id, behind = this)?.also { assertNull("none is left to come behind the video", it.rest) }?.dir
+    }
+
     @Test fun aFilesFontsAreGivenAsAFolderOfThemOnly() = runBlocking {
         val dir = store().folderFor("ep1")
         assertNotNull(dir)
@@ -194,10 +199,10 @@ class FontsTest {
     // 15 Mbit/s link took 25 s: the player gave up and read them all again inside the stream.
     // A fetch that keeps bringing bytes is waited for, however long it takes in all.
     @Test(timeout = 20_000) fun aSlowButMovingFetchIsWaitedFor() = runBlocking {
-        val body = ByteArray(40) { 'x'.code.toByte() }
+        val body = ByteArray(33) { 'x'.code.toByte() }
         lists = mapOf("slow" to listOf(FontFile(1, "Big.ttf", body.size.toLong(), FontStore.sha256(body))))
         val s = FontStore(tmp.root, list = { lists.getValue(it) }, stallMs = 300, fetch = { _, _, into ->
-            // 40 bytes, one every 50 ms: 2 s in all, more than six times the stall limit.
+            // 33 bytes, one every 50 ms: 1.65 s in all, more than five times the stall limit.
             for (k in body.indices) { kotlinx.coroutines.delay(50); into(body, 1) }
         })
         val began = System.nanoTime()
@@ -231,5 +236,155 @@ class FontsTest {
         val s = FontStore(tmp.root, list = { lists.getValue(it) }, fetch = { _, _, into -> val b = "OTTO 0ne".toByteArray(); into(b, 4); into(b.copyOfRange(4, 8), 4) })
         assertNull(s.folderFor("bad"))
         assertEquals("no part file left", emptyList<String>(), tmp.root.resolve("kept").listFiles().orEmpty().map { it.name })
+    }
+
+    // ---- over a slow line (2026-12-22): an episode with 10.5 MB of fonts stood 45 s on the
+    // spinner before anything of the video was asked for. ----
+
+    @Test fun aStartWaitsOnlyForFontsThatAreSoonHere() {
+        val mb = 1_000_000L
+        assertFalse("a line needs a moment to show its speed", FontStore.startsWithout(1_000, 0, 10 * mb))
+        assertTrue("10.5 MB at 1.9 Mbit/s, seen after a second and a half", FontStore.startsWithout(1_500, 350_000, 10_150_000))
+        assertFalse("the same fonts at 40 Mbit/s: there in two seconds", FontStore.startsWithout(1_500, 7_500_000, 3 * mb))
+        assertFalse("there after two and a half", FontStore.startsWithout(1_500, 3 * mb, 2 * mb))
+        assertTrue("there after four and a half", FontStore.startsWithout(1_500, 1 * mb, 2 * mb))
+        assertTrue("never longer than three, whatever they promised", FontStore.startsWithout(3_000, 9 * mb, 1))
+        assertTrue("nothing at all came", FontStore.startsWithout(1_500, 0, 100))
+        assertFalse("nothing is missing", FontStore.startsWithout(9_000, 0, 0))
+    }
+
+    /** Fonts whose bytes come when the test says so: how many of each are asked for now, and a gate a font. */
+    private inner class Slow(vararg val bodies: ByteArray) {
+        val asked = java.util.concurrent.CopyOnWriteArrayList<Int>()
+        val now = java.util.concurrent.atomic.AtomicInteger()
+        @Volatile var most = 0
+        val may = bodies.map { kotlinx.coroutines.CompletableDeferred<Unit>() }
+        val files = bodies.mapIndexed { i, b -> FontFile(i, "F$i.ttf", b.size.toLong(), FontStore.sha256(b)) }
+        val store = FontStore(tmp.root, list = { files }, againMs = 300, fetch = { _, i, into ->
+            asked += i
+            most = maxOf(most, now.incrementAndGet())
+            try { may[i].await(); for (b in bodies[i]) into(byteArrayOf(b), 1) } finally { now.decrementAndGet() }
+        })
+    }
+    private fun body(n: Int, of: Char) = ByteArray(n) { of.code.toByte() }
+
+    private suspend fun until(what: String, ms: Long = 5_000, done: () -> Boolean) {
+        val end = System.nanoTime() + ms * 1_000_000
+        while (!done()) { if (System.nanoTime() > end) throw AssertionError("not within $ms ms: $what"); kotlinx.coroutines.delay(20) }
+    }
+
+    @Test(timeout = 30_000) fun aStartGoesOnWithoutTheFontsThatTakeLongAndTheRestFollow() = runBlocking {
+        val s = Slow(body(900, 'a'), body(10, 'b'), body(800, 'c'))
+        s.may[1].complete(Unit) // the small one comes at once
+        val began = System.nanoTime()
+        val got = s.store.folderFor("ep", behind = this)!!
+        val took = (System.nanoTime() - began) / 1_000_000
+        assertTrue("it did not wait for the others: $took ms", took in 1_400..4_000)
+        assertEquals("the one that is here, under its own number", listOf("001.ttf"), got.dir.listFiles()!!.map { it.name })
+        assertNotNull("the others are still to come", got.rest)
+        s.may[0].complete(Unit); s.may[2].complete(Unit)
+        val all = got.rest!!.await()!!
+        assertTrue("a folder of another name: the player takes no notice of the one it has", all != got.dir)
+        assertEquals(listOf("000.ttf", "001.ttf", "002.ttf"), all.listFiles()!!.map { it.name }.sorted())
+        assertArrayEquals(s.bodies[0], all.resolve("000.ttf").readBytes())
+        // The next start of it has them all, at once.
+        val again = s.store.folderFor("ep", behind = this)!!
+        assertNull(again.rest)
+        assertEquals(3, again.dir.listFiles()!!.size)
+    }
+
+    @Test(timeout = 30_000) fun theSmallestFontsComeFirst() = runBlocking {
+        // A dialogue's font is small, the large ones are for signs: a start that goes on early has the first.
+        val s = Slow(body(60, 'a'), body(50, 'b'), body(40, 'c'), body(30, 'd'), body(20, 'e'), body(10, 'f'))
+        val got = s.store.folderFor("ep", behind = this)!!
+        assertEquals("four at once, the largest two not yet", setOf(2, 3, 4, 5), s.asked.take(4).toSet())
+        got.rest!!.cancel()
+    }
+
+    @Test(timeout = 30_000) fun theRestLeavesTheLineToTheVideoAndComesOneAtATime() = runBlocking {
+        val s = Slow(body(500, 'a'), body(600, 'b'), body(700, 'c'))
+        var room = false
+        s.store.room = { room }
+        val got = s.store.folderFor("ep", behind = this)!!
+        until("what was under way stopped with the start") { s.now.get() == 0 }
+        s.asked.clear(); s.most = 0
+        kotlinx.coroutines.delay(1_000)
+        assertEquals("nothing is asked for while the video needs the line", emptyList<Int>(), s.asked.toList())
+        room = true
+        until("one is asked for once there is room") { s.asked.isNotEmpty() }
+        s.may.forEach { it.complete(Unit) }
+        assertEquals(3, got.rest!!.await()!!.listFiles()!!.size)
+        assertEquals("one at a time", 1, s.most)
+        assertEquals("the smallest first", 0, s.asked.first())
+    }
+
+    @Test(timeout = 30_000) fun aFontUnderWayReadsNoFurtherWhileTheVideoNeedsTheLine() = runBlocking {
+        val b = body(100, 'x')
+        val read = java.util.concurrent.atomic.AtomicInteger()
+        var room = true
+        val s = FontStore(tmp.root, list = { listOf(FontFile(1, "X.ttf", 100, FontStore.sha256(b))) }, stallMs = 1_000, fetch = { _, _, into ->
+            for (x in b) { into(byteArrayOf(x), 1); if (read.incrementAndGet() == 40) room = false }
+        })
+        s.room = { room }
+        val ahead = async(kotlinx.coroutines.Dispatchers.IO) { s.fetchAhead("next") }
+        until("it is held in the middle") { read.get() >= 40 }
+        kotlinx.coroutines.delay(2_000) // twice what a server that is stuck is given
+        assertTrue("held: ${read.get()} of 100", read.get() in 40..41)
+        room = true
+        ahead.await()
+        assertTrue("it went on where it was, and is kept", tmp.root.resolve("kept/${FontStore.sha256(b)}").isFile)
+    }
+
+    @Test(timeout = 30_000) fun theNextEpisodesFontsWaitUntilAStartWantsThem() = runBlocking {
+        val s = Slow(body(50, 'a'), body(60, 'b'))
+        s.may.forEach { it.complete(Unit) }
+        s.store.room = { false }
+        val ahead = async(kotlinx.coroutines.Dispatchers.IO) { s.store.fetchAhead("next") }
+        kotlinx.coroutines.delay(800)
+        assertEquals("not beside a video that needs the line", emptyList<Int>(), s.asked.toList())
+        // It is opened: the same fonts are wanted now, and come although the line has no room to spare.
+        val got = s.store.folderFor("next", behind = this)!!
+        assertNull(got.rest)
+        assertEquals(2, got.dir.listFiles()!!.size)
+        ahead.await()
+        assertEquals("each once", listOf(0, 1), s.asked.sorted())
+    }
+
+    @Test(timeout = 30_000) fun theRestIsAskedForAgainWhenTheLineDrops() = runBlocking {
+        val small = body(5, 's'); val big = body(400, 'b')
+        val tries = java.util.concurrent.atomic.AtomicInteger()
+        val s = FontStore(tmp.root, list = { listOf(FontFile(1, "S.ttf", 5, FontStore.sha256(small)), FontFile(2, "B.ttf", 400, FontStore.sha256(big))) }, againMs = 200, fetch = { _, i, into ->
+            if (i == 1) into(small, 5) else when (tries.incrementAndGet()) {
+                1 -> kotlinx.coroutines.awaitCancellation() // so slow that the video starts without it
+                2, 3 -> throw IOException("unexpected end of stream")
+                else -> into(big, 400)
+            }
+        })
+        val got = s.folderFor("ep", behind = this)!!
+        assertEquals(2, got.rest!!.await()!!.listFiles()!!.size)
+        assertEquals(4, tries.get())
+    }
+
+    @Test(timeout = 30_000) fun aVideoThatIsLeftTakesItsFontsWithIt() = runBlocking {
+        val s = Slow(body(500, 'a'))
+        val session = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob())
+        val got = s.store.folderFor("ep", behind = session)!!
+        until("asked for again behind the video") { s.asked.size == 2 }
+        got.rest!!.cancel()
+        until("its download is stopped") { s.now.get() == 0 }
+    }
+
+    @Test fun aVideoHasTheLineToSpareOnceItHasReadFarAhead() {
+        val r = FontRoom()
+        fun look(ahead: Double?, playing: Boolean = true, idle: Boolean = false, disk: Boolean = false): Boolean { r.look(disk, playing, ahead, idle); return r.open }
+        assertFalse("nothing is known yet", look(null))
+        assertFalse(look(19.0))
+        assertTrue(look(21.0))
+        assertTrue("it goes on for a while", look(13.0))
+        assertFalse(look(11.0))
+        assertFalse("and does not come back at once", look(13.0))
+        assertTrue("the cache is full (a film whose cache holds less than twenty seconds)", look(6.0, idle = true))
+        assertFalse("another file is being opened, or the stream again", look(60.0, playing = false))
+        assertTrue("a download needs no line", look(null, playing = false, disk = true))
     }
 }

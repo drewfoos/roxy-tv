@@ -776,6 +776,21 @@ class MpvPlayer(
     /** The fonts folder the last loadfile was given: a retry of that load opens with it too. */
     @Volatile private var lastFontsDir: String? = null
 
+    /**
+     * The fonts a file was opened without have come (over a slow line it is opened before
+     * them: FontStore): [from] is the folder it was opened with, [to] the one with all of
+     * them. mpv makes the subtitles anew from the lines it has read, without a seek (the lines on
+     * screen stay: our mpv/0021). Only for the file that was opened with [from].
+     */
+    fun fontsCame(from: String, to: String) {
+        if (destroyed) return
+        if (pendingUrl != null && pendingFontsDir == from) { pendingFontsDir = to; return }
+        if (pendingUrl != null || lastFontsDir != from) return
+        lastFontsDir = to
+        Timber.i("fonts: all of the file's fonts are here; the subtitles are drawn with them from now on")
+        mpv.setPropertyString("sub-fonts-dir", to)
+    }
+
     @Volatile private var pendingPicture: KnownPicture? = null
     @Volatile private var pendingAudio: Sound.Track? = null
     @Volatile private var pendingAudioTracks: List<Sound.Track>? = null

@@ -429,6 +429,10 @@ class PlayerSession(
     private var itemContainer: String? = null
     /** The playing file's own fonts, in a folder, when it was opened with them apart (Fonts.kt); a reload of it opens the same way. */
     private var itemFonts: String? = null
+    /** The fonts the playing file was opened without, on their way behind it (FontStore.ForStart.rest), and whether the line has room for them. */
+    private var fontsRest: kotlinx.coroutines.Deferred<java.io.File?>? = null
+    private val fontRoom = FontRoom()
+    private val roomForFonts: () -> Boolean = { fontRoom.open }
     /** The playing file is opened as the server's view of it for players (see playerViewWanted); a reload of it too. */
     private var itemApart = false
     /** This item's start as it is timed (StartTimeline), until it is said; the position it was last seen at; where it began; whether from the device. */
@@ -616,6 +620,7 @@ class PlayerSession(
         // Bench switch for timing a conversion on a device: `adb shell setprop debug.roxy.quality 480`.
         quality = QualityOption.byKey(benchSwitch("debug.roxy.quality") ?: if (onMeteredNetwork()) settings.qualityMobile else settings.qualityWifi)
         if (params.startPaused) player.startPaused()
+        app.fonts.room = roomForFonts // fonts nobody waits for leave the line to this video (FontRoom)
         prepareAndPlay(params.url, params.sourceId, params.local, params.startSeconds, askedAt = params.askedAt)
         showAdvisory(params.itemId)
         app.remote.activePlayer = this
@@ -712,6 +717,7 @@ class PlayerSession(
                 refreshUi()
                 watchStall()
                 watchLink()
+                fontRoom.look(fromDisk, life.phase == PlaybackLifecycle.Phase.Playing && !switching && !reconnecting && reloadTarget == null, player.readAhead(), player.readerIdle())
                 // Real playback (not a reconnect or a switch in progress) far enough past the
                 // last reconnect: the stream recovered.
                 if (!reconnecting && !switching) player.timePosSeconds()?.let { reconnects.progress(it) }
@@ -917,6 +923,7 @@ class PlayerSession(
         itemSidecars = emptyList()
         itemCopies = emptyList()
         itemFonts = null
+        fontsRest?.cancel(); fontsRest = null
         itemApart = false
         player.subtitleLanguageOverrides = emptyMap()
         player.subtitleCopies = emptyMap()
@@ -994,10 +1001,11 @@ class PlayerSession(
                 val streams = src?.streams
                 // The file's fonts apart (Fonts.kt): fetched (once, by their content) while the
                 // rest is worked out, and handed to the player as a folder; the file then skips
-                // them. Waited for while they come (FontStore.STALL_MS: not a flat time);
-                // anything that goes wrong opens it as before, its fonts inside it.
+                // them. Waited for a few seconds at most: over a slow line the video starts with
+                // those that are here, and the rest follow it (fontsFollow). Anything that goes
+                // wrong opens it as before, its fonts inside it.
                 val fonts = if (src != null && fontsApartWanted(src.container, src.attachments.size, local = false))
-                    async { app.fonts.folderFor(sourceId)?.path } else null
+                    async { app.fonts.folderFor(sourceId, behind = this@PlayerSession.scope) } else null
                 if (streams != null) {
                     val subs = subtitleInfos(streams)
                     subs.forEach { Timber.i("server sub mpvId=%d idx=%d tag=%s detected=%s title=%s", it.mpvId, it.index, it.language, it.detectedLanguage, it.title) }
@@ -1027,7 +1035,9 @@ class PlayerSession(
                 // numbers are the file's own, see savedAudioStart / subtitleStart).
                 transcoding = use && mt != null
                 // A conversion too: asked for with them apart, it carries none (N1).
-                itemFonts = fonts?.await()
+                val had = fonts?.await()
+                itemFonts = had?.dir?.path
+                if (had?.rest != null) fontsFollow(sourceId, had.dir.path, had.rest)
                 if (itemFonts != null) timeline?.mark("fonts")
                 // The server's view of a Matroska file for players, with or without fonts in it (see playerViewWanted).
                 itemApart = src != null && playerViewWanted(src.container, src.attachments.size, fontsHad = itemFonts != null, local = false, transcoded = transcoding)
@@ -1056,6 +1066,17 @@ class PlayerSession(
         endWaitJob?.cancel()
         val id = itemId ?: run { life.noLookup(); return }
         lookUpNext(id)
+    }
+
+    /** The file is opened with [with], a folder of some of its fonts: the player is given all of them once [rest] has them. */
+    private fun fontsFollow(sourceId: String, with: String, rest: kotlinx.coroutines.Deferred<java.io.File?>) {
+        fontsRest = rest
+        scope.launch {
+            val all = rest.await()?.path ?: return@launch
+            if (destroyed || this@PlayerSession.sourceId != sourceId || itemFonts != with) return@launch
+            itemFonts = all // a reload from here on opens with them all
+            player.fontsCame(with, all)
+        }
     }
 
     /** What the server says of the file's picture and length that the player goes by (see the fields they set). */
@@ -1241,7 +1262,7 @@ class PlayerSession(
             if (itemId != id || destroyed) return@launch
             r.onSuccess { n ->
                 next = n; life.lookupAnswered()
-                // Its fonts fetched while this one plays: it then opens at once (Fonts.kt).
+                // Its fonts fetched while this one plays (when it has read far enough ahead: FontRoom): it then opens at once (Fonts.kt).
                 n?.takeIf { !it.local }?.let { req ->
                     val s = req.item.mediaSources.firstOrNull { it.id == req.sourceId }
                     if (s != null && fontsApartWanted(s.container, s.attachments.size, local = false)) app.scope.launch { app.fonts.fetchAhead(req.sourceId) }
@@ -2182,6 +2203,7 @@ class PlayerSession(
         glue.release()
         player.listener = null
         player.destroy()
+        if (app.fonts.room === roomForFonts) app.fonts.room = null
         scope.cancel()
         // What a closed session held goes with it: a press handler of its page can outlive
         // it in Compose's accessibility cache (the controls' buttons capture the session), and
