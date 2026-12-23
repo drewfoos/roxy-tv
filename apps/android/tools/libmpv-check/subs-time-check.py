@@ -542,7 +542,8 @@ def main():
     now, at = on_screen(), p.get("time-pos") or 0
     p.close()
     result("lines on screen stay when the player is given the file's fonts later",
-           was[0] >= 20000 and was[1] > 300 and at < 9 and now[0] == was[0] and now[1] == was[1],
+           was[0] >= 20000 and was[1] > 300 and at < 9 and now[1] == was[1]
+           and abs(now[0] - was[0]) in (0, 4),    # (the mark of 2 x 2, which comes and goes ten times a second)
            "red and white pixels on the screen before: %d and %d; a second after: %d and %d" % (was[0], was[1], now[0], now[1]))
 
     # 6. The same pictures the new way and the old.
