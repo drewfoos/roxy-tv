@@ -74,6 +74,11 @@ Checks:
      a picture from before the skip that is drawn once more after it. It happened in a few of
      382 skips through real episodes; the core tells of the picture itself for that reason.) And a track turned on in the middle of playing holds no
      picture up.
+ 13. mpv/0021: a player given a file's fonts while it plays (sub-fonts-dir set to another
+     folder: the app starts without fonts that take long to come) keeps the lines that are on
+     screen. A sign and a line of dialogue stand from 2 s to 10 s, forty small lines come and go
+     from 2.5 s on; the folder is changed at 5 s, and a second later both are there (before:
+     every line that another had followed was gone until its end).
 Exit status 0 = all passed.
 """
 import json
@@ -523,6 +528,22 @@ def main():
            on >= 20000 and said is not None and int(said.group(1)) == 0,
            "red pixels on the screen a second and a half later: %d; pictures that waited longer: %s"
            % (on, said.group(1) if said else None))
+
+    # 13. The subtitles made anew while lines are on screen.
+    later = make("later", [event(2.0, 10.0, "Line", "the line of dialogue stands")], sign(2.0, 10.0),
+                 [event(2.5 + n / 10, 2.55 + n / 10, "Sign", "{\\an7\\pos(0,0)\\p1}m 0 0 l 2 0 2 2 0 2") for n in range(40)])
+    os.makedirs(os.path.join(W, "fonts-that-came"), exist_ok=True)
+    p = Player(os.path.join(W, "later.log"), APP + GPU + ["--keep-open=always", later])
+    while time.monotonic() - p.t0 < 60 and (p.get("time-pos") or 0) < 5.0:
+        time.sleep(0.02)
+    was = on_screen()
+    p.cmd("set_property", "sub-fonts-dir", os.path.join(W, "fonts-that-came"))
+    time.sleep(1.0)
+    now, at = on_screen(), p.get("time-pos") or 0
+    p.close()
+    result("lines on screen stay when the player is given the file's fonts later",
+           was[0] >= 20000 and was[1] > 300 and at < 9 and now[0] == was[0] and now[1] == was[1],
+           "red and white pixels on the screen before: %d and %d; a second after: %d and %d" % (was[0], was[1], now[0], now[1]))
 
     # 6. The same pictures the new way and the old.
     if hold and ahead:

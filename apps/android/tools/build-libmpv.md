@@ -1,7 +1,7 @@
 # Building libmpv-roxy (custom libmpv-android AAR)
 
-Output: `app/libs/libmpv-roxy-1.0.0-pl7.387-p20.aar` (23,371,229 bytes,
-sha256 `E23658758210461A30ACFD656C659D415437CFB8E981F5D06747FB7F7B901E58`, built 2026-12-22 in the
+Output: `app/libs/libmpv-roxy-1.0.0-pl7.387-p21.aar` (23,371,453 bytes,
+sha256 `0AD1B18B9E69C91A68FBA4FFA54C56A5145F7CF23EE4418F9F94F2EEB3B37340`, built 2026-12-22 in the
 container, see "Environment"), with Roxy's patches (see "Patches"). Earlier ones are listed under
 "History" at the end.
 
@@ -64,6 +64,7 @@ build (the build resets the sources and applies the files).
 | `mpv/0018-sub-frames-the-picture-has-passed-make-room.patch` | What 0009 left (2026-12-22, every sign of My Dress-Up Darling's first season gone through at the television's speed). Rendering ahead stops while the frames kept hold more than 24 MB, and those the picture had passed were counted too: after a sign as large as the picture that moved, three or four of them held 33 to 50 MB by themselves, nothing was rendered ahead for as long as they were kept, and the next sign was begun when it was due (the title cards of an opening 125 to 210 ms late, in every episode). A frame from before the picture's time is now let go when the next one ahead is looked for, but for the one on show and the newest behind it (the one that stands in for a late one). The summary line counts them ("%lld the picture had passed made room for one ahead"). Measured on a desktop build at the television's speed (libass 7 times as slow), the screen recorded over every stretch of episodes 2 to 12 with a subtitle out of its normal spot (64,874 pictures, each compared with what it should be): without 0017, something missing in 70 places for 28.2 s and 21 late starts, 13.0 s; with 0017, 3 places for 0.17 s and 19 late starts, 3.0 s; with 0018, 3 places for 0.13 s and 1 late start, one picture. What is left (273 pictures) is nearly all signs that take 55 to 240 ms to draw there and move in steps. Checked by `tools/libmpv-check/run.sh subtime` (check 10: a large sign that stands after a large one that moved, 500 ms a frame: missing from none of the recorded pictures; from 17 without the patch). |
 | `mpv/0019-mkv-every-line-on-screen-after-a-seek.patch` | A player that starts in the middle of a file (a skip, a resume) reads back for the lines that began before and are still on screen, and took 500 of them at most. A drawing typeset out of more pieces (a magazine cover in My Dress-Up Darling S01E02, 5:41 to 5:51) lost the rest of them, and every line after them in the file, for as long as it was up; played through from before it, all was there. The bound is 20,000 now, and when it is met the log says that lines are left out. How far back mpv reads is as it was (10 s where the file's index has the lines' lengths, 1 s where not), so one line that began longer ago is still missing after a skip into it. Checked by `tools/libmpv-check/run.sh subtime` (check 11: 1,201 lines, started among them: the same picture as played to). |
 | `mpv/0020-sub-the-first-picture-after-a-seek-waits-for-its-subtitles.patch` | What 0009 left after a skip (2026-12-22). A seek throws the frames kept away, so the frame of subtitles for the first picture of the new place is always still to be rendered, and that picture waited 6 ms for it like one in the middle of playing: it came by itself, with none of its lines, the dialogue included, and they popped up when the frame was done. The first picture after a seek, or of a file, now waits 250 ms at most. Nothing stutters for it: nothing moves yet, and the core starts the sound when that picture is visible (`vo_wait_frame()`). The core says so with the picture itself (`write_video()`, before `vo_queue_frame()`), not at the seek: the VO may draw one more picture from before it, which then used the wait up (seen in a first version of this patch). A track turned on in the middle of playing holds nothing up. The summary line counts them ("%lld first pictures of a place waited for theirs, %.0f ms at most, %lld of them in vain"). Measured on a desktop build at the television's speed (libass 7 times as slow), 382 skips into the signs of My Dress-Up Darling, the screen recorded: the right subtitles on the first picture in 367 (163 before), none of them for more than 100 ms in 9 (72), from the press to the right subtitles 100 ms in the middle and 208 ms for nine in ten (131 and 259). With the episode opened there instead (a resume: its fonts are read for the first time too), 358 of 383 were right on the first picture, and none was without its lines for more than 315 ms. What is left is a frame that takes longer than the wait. Checked by `tools/libmpv-check/run.sh subtime` (check 12). |
+| `mpv/0021-sub-lines-on-screen-outlive-an-option-that-makes-them-anew.patch` | The app opens a file over a slow line before all of its fonts are here, and gives the player the folder with every one of them while it plays (`sub-fonts-dir`, 2026-12-22). mpv then makes the subtitles anew, without a seek, from the packets it has kept (`sub_redecode_cached_packets()`); but it let a packet go as soon as the next one began, so every line on screen that another had followed was gone until its end (a second or two of a scene's signs, the dialogue with them). A packet is kept while its line is on screen. What is left is one picture without subtitles at the change, or as many as pass while the new fonts are read and the scene is rendered (0.4 s at the television's speed in the heaviest scene tried). It says in the log how many lines it kept. Checked by `tools/libmpv-check/run.sh subtime` (check 13). |
 | `wrapper.patch` | `MPVLib.attachOsdSurface(Surface)` / `detachOsdSurface()`: hand that surface to mpv and take it back (they set `android-osd-wid`). The reference to the surface given before is dropped only once mpv has taken the new value; when the set fails, the old one is kept and the new one dropped. And (stability X4, 2026-12-19) the event thread looks for an exception after every call into the app and every string made for one (`clearJavaException`: described in the log, cleared, that event lost, the next one sent): it called the app seven times and never looked, so one exception thrown by a callback stayed pending, after which every JNI call of the thread is forbidden (CheckJNI aborts the app; without it the player heard nothing more, and the thread detached with it). It crashed the TV once. Checked by `tools/libmpv-check/run.sh wrapper` (a stand-in JNIEnv that keeps JNI's rule: before, 17 calls with an exception pending and none of 6 later events reached the app; with it none and all 6). |
 
 Everything else stays at the 1.0.0 pins: mpv 0.41.0, FFmpeg 8.1, dav1d 1.5.3, fontconfig 2.17.1, harfbuzz 14.1.0,
@@ -147,9 +148,9 @@ desktop mpv is built against the build's own libass with Roxy's patches, not Deb
   for a self-signed certificate, for one that names another host, and when Conscrypt's copy (read
   first) lacks the authority /system has; read with `tls_verify 0`, as before; refused, with a word,
   when no folder holds a certificate (`FFMPEG_UPTO=2`: without the patch even the first is refused).
-- `audiotrack restart` (mpv/0014) and `subtime` checks 7 to 12 (mpv/0013, 0015, 0017-0020): see their rows.
+- `audiotrack restart` (mpv/0014) and `subtime` checks 7 to 13 (mpv/0013, 0015, 0017-0021): see their rows.
 `UPTO=2 tools/libmpv-check/run.sh` applies only the mpv patches up to 0002: the checks of 0003-0011
-then fail (and with `UPTO=12` those of 0013, `UPTO=13` those of 0014, `UPTO=16` that of 0017, `UPTO=17` that of 0018, `UPTO=18` that of 0019, `UPTO=19` that of 0020), and `LIBASS_UPTO=0` leaves
+then fail (and with `UPTO=12` those of 0013, `UPTO=13` those of 0014, `UPTO=16` that of 0017, `UPTO=17` that of 0018, `UPTO=18` that of 0019, `UPTO=19` that of 0020, `UPTO=20` that of 0021), and `LIBASS_UPTO=0` leaves
 all of libass's patches out (each was seen failing so; those of 0003-0007
 also against single guards taken out, and
 those of libass/0001, 0008 and 0009 against ten of theirs: every event's end, a value that moves,
@@ -179,7 +180,7 @@ WSL2 Ubuntu-24.04 on the laptop. Build in the Linux filesystem (`~/build`), not 
 apt-get update
 apt-get install -y openjdk-21-jdk-headless autoconf automake pkg-config libtool ninja-build nasm \
   python3-pip python3-setuptools python3-jinja2 gperf unzip wget git
-pip3 install --break-system-packages meson     # got 1.12.1; libplacebo 7.387 needs >= 1.3.0
+pip3 install --break-system-packages meson==1.12.1     # libplacebo 7.387 needs >= 1.3.0; not 1.13.1 (History, p21)
 ```
 libplacebo's other build deps (glad, jinja, markupsafe, Vulkan-Headers, fast_float) come in as git
 submodules, so nothing else is needed. Vulkan is disabled in the libmpv-android build anyway.
@@ -264,7 +265,7 @@ plus ~5 min of downloads.
 ## Copy to the app and verify
 ```powershell
 Copy-Item \wsl.localhost\<distro>\home\<you>\build\libmpv-android\libmpv\build\outputs\aar\libmpv-release.aar `
-  <repo>\apps\android\app\libs\libmpv-roxy-1.0.0-pl7.387-p20.aar
+  <repo>\apps\android\app\libs\libmpv-roxy-1.0.0-pl7.387-p21.aar
 ```
 ```sh
 unzip -q libmpv-release.aar -d x
@@ -454,3 +455,12 @@ more.
   or of a file, waits up to 250 ms for its subtitles, so they no longer pop up after it). Against p19 only
   `libmpv.so` changed, in both ABIs. The new check of `tools/libmpv-check/run.sh subtime` was seen failing without
   the patch. Not tried on the television yet.
+- 2026-12-22, `...-p21.aar` (23,371,453 bytes, sha256
+  `0AD1B18B9E69C91A68FBA4FFA54C56A5145F7CF23EE4418F9F94F2EEB3B37340`): mpv/0021 (lines on screen stay when the
+  player is given a file's fonts while it plays). Against p20 only `libmpv.so` changed, in both ABIs, by 176
+  and 160 bytes. **A first build of it was not used:** the build's image had been made anew and took the newest
+  meson, 1.13.1, which writes `-Wl,-rpath,` with nothing after it on libmpv's link line; the linker took the
+  next word, `-Bsymbolic`, for the path. libmpv's calls to its own functions went through the table by which
+  another library may replace them (its procedure table three times as long, the file 55 KB larger: that is how it was
+  seen). meson is pinned in `libmpv-build/Dockerfile` since, and `LibmpvPatchTest` looks for it. Compare the size
+  of a new `libmpv.so` with the last one's before it is used. Not tried on the television yet.

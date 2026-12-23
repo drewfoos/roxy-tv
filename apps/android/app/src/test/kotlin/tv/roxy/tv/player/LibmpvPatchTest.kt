@@ -382,6 +382,27 @@ class LibmpvPatchTest {
             patch.contains("+    if (mpctx->video_status < STATUS_READY) {") && patch.contains("+                sub_new_place(track->d_sub);"))
     }
 
+    // mpv/0021 (2026-12-22): a file opened over a slow line is given its fonts while it plays
+    // (FontStore.ForStart.rest), and mpv makes the subtitles anew from the lines it kept: every
+    // line on screen that another had followed was gone until its end. Checked by
+    // tools/libmpv-check/run.sh subtime (13).
+    @Test fun linesOnScreenStayWhenTheFontsComeLater() {
+        assertEquals("libmpv.so says how many it kept", abis,
+            abis.filter { bytes("jni/$it/libmpv.so").has("Subtitles made anew from the %d lines kept") })
+        val patch = File("../tools/libmpv-patches/mpv/0021-sub-lines-on-screen-outlive-an-option-that-makes-them-anew.patch").readText()
+        assertTrue("a packet goes when its line is over, not when the next begins",
+            patch.contains("-            TA_FREEP(&sub->cached_pkts[sub->cached_pkt_pos]);") && patch.contains("+               is_packet_over(sub->cached_pkts[sub->cached_pkts_kept], pts))"))
+        assertTrue("and they are made of all that are kept", patch.contains("+    for (int n = sub->cached_pkts_kept; n < sub->num_cached_pkts; n++) {"))
+    }
+
+    // 2026-12-22: the build took the newest meson, whose link line for libmpv had an empty
+    // -rpath: the linker swallowed the next word, -Bsymbolic, as the path. libmpv's calls to
+    // its own functions then went through the table by which another library may replace them
+    // (1,140 of them), and the library named a folder "-Bsymbolic" to look for libraries in.
+    @Test fun libmpvIsBoundToItsOwnFunctions() {
+        assertEquals("-Bsymbolic reached the linker as itself, not as a path", emptyList<String>(), abis.filter { bytes("jni/$it/libmpv.so").has("-Bsymbolic") })
+    }
+
     // libass/0005 (2026-12-22): libass has fast blurs for x86 and 64-bit ARM only; the TV, whose
     // app is 32-bit, blurred in plain C, which was most of the time of a heavy sign's frame. Now
     // with NEON there, the same picture bit for bit. libass/0006: the lock of a font no face of
@@ -501,6 +522,7 @@ class LibmpvPatchTest {
             "0015-sub-ass-threads.patch", "0017-sub-a-frame-stands-in-for-a-late-one-while-lines-follow.patch",
             "0018-sub-frames-the-picture-has-passed-make-room.patch", "0019-mkv-every-line-on-screen-after-a-seek.patch",
             "0020-sub-the-first-picture-after-a-seek-waits-for-its-subtitles.patch",
+            "0021-sub-lines-on-screen-outlive-an-option-that-makes-them-anew.patch",
             "0005-blur-with-neon-on-32-bit-arm.patch", "0006-font-lock-destroyed-once.patch",
             "0007-more-room-for-finished-lines.patch", "0016-tls-verify-on-android.patch", "0003-tls-mbedtls-the-systems-certificates.patch"), patches)
     }

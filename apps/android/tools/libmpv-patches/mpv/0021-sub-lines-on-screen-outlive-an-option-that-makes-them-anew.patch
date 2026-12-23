@@ -1,0 +1,72 @@
+diff --git a/sub/dec_sub.c b/sub/dec_sub.c
+--- a/sub/dec_sub.c
++++ b/sub/dec_sub.c
+@@ -209,6 +209,7 @@ struct dec_sub {
+     struct demux_packet *new_segment;
+     struct demux_packet **cached_pkts;
+     int cached_pkt_pos;
++    int cached_pkts_kept;           // the first that is kept: see update_pkt_cache()
+     int num_cached_pkts;
+ };
+ 
+@@ -267,6 +268,7 @@ static void destroy_cached_pkts(struct dec_sub *sub)
+         ++index;
+     }
+     sub->cached_pkt_pos = 0;
++    sub->cached_pkts_kept = 0;
+     sub->num_cached_pkts = 0;
+ }
+ 
+@@ -1013,6 +1015,16 @@ static bool is_packet_visible(struct demux_packet *p, double video_pts)
+            p->sub_duration < 0);
+ }
+ 
++static bool is_packet_over(struct demux_packet *p, double pts)
++{
++    // (With no duration of its own it is over when the next one begins.)
++    return !p || p->sub_duration < 0 || p->pts + p->sub_duration < pts;
++}
++
++// A packet the position has gone past stays while its line is on screen: when
++// an option makes the subtitles anew (sub-fonts-dir, given the fonts of a file
++// that came after its start), they are made of the packets kept here, and a
++// line that others had followed was gone until it was over.
+ static bool update_pkt_cache(struct dec_sub *sub, double video_pts)
+ {
+     if (!sub->cached_pkts[sub->cached_pkt_pos])
+@@ -1030,10 +1042,15 @@ static bool update_pkt_cache(struct dec_sub *sub, double video_pts)
+ 
+     if (next_pts < pts || end_pts < pts) {
+         if (sub->cached_pkt_pos + 1 < sub->num_cached_pkts) {
+-            TA_FREEP(&sub->cached_pkts[sub->cached_pkt_pos]);
+             pkt = NULL;
+             sub->cached_pkt_pos++;
+         }
++        while (sub->cached_pkts_kept < sub->cached_pkt_pos &&
++               is_packet_over(sub->cached_pkts[sub->cached_pkts_kept], pts))
++        {
++            TA_FREEP(&sub->cached_pkts[sub->cached_pkts_kept]);
++            sub->cached_pkts_kept++;
++        }
+         if (next_pts < pts)
+             return true;
+     }
+@@ -1144,11 +1161,14 @@ void sub_read_packets(struct dec_sub *sub, double video_pts, bool force,
+ void sub_redecode_cached_packets(struct dec_sub *sub)
+ {
+     mp_mutex_lock(&sub->lock);
+-    int index = sub->cached_pkt_pos;
+-    while (index < sub->num_cached_pkts) {
+-        sub->sd->driver->decode(sub->sd, sub->cached_pkts[index]);
+-        ++index;
++    int kept = 0;
++    for (int n = sub->cached_pkts_kept; n < sub->num_cached_pkts; n++) {
++        if (sub->cached_pkts[n]) {
++            sub->sd->driver->decode(sub->sd, sub->cached_pkts[n]);
++            kept++;
++        }
+     }
++    MP_INFO(sub, "Subtitles made anew from the %d lines kept.\n", kept);
+     drop_frames(sub);
+     mp_mutex_unlock(&sub->lock);
+ }
