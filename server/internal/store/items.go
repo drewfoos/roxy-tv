@@ -629,6 +629,24 @@ func (s *Store) ResetEpisodeToFile(ctx context.Context, id, title string) error 
 	})
 }
 
+// ForgetAnothers takes an episode's description and its provider still away, each where asked:
+// they are another episode's. A picture the owner chose stays.
+func (s *Store) ForgetAnothers(ctx context.Context, id string, overview, still bool) error {
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if overview {
+			if _, err := execSQL(ctx, tx, `UPDATE items SET overview = NULL, date_modified = ? WHERE id = ? AND type = 'episode'`, Now(), id); err != nil {
+				return err
+			}
+		}
+		if still {
+			if _, err := execSQL(ctx, tx, `DELETE FROM item_images WHERE item_id = ? AND type = 'thumb' AND locked = 0`, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 func (s *Store) DeleteItem(ctx context.Context, id string) error {
 	_, err := execSQL(ctx, s.db, `DELETE FROM items WHERE id = ?`, id)
 	return err

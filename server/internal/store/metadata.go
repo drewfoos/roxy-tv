@@ -289,12 +289,15 @@ func (s *Store) CountUnrefreshedEpisodes(ctx context.Context, seriesID string, s
 }
 
 // ListsAnEpisodeTwice reports whether two episodes of a show's regular seasons, files or
-// placeholders, have the same title and air date.
+// placeholders, have the same title and air date, or the same description.
 func (s *Store) ListsAnEpisodeTwice(ctx context.Context, seriesID string) (bool, error) {
 	var twice bool
 	err := queryRowSQL(ctx, s.db, `SELECT EXISTS (SELECT 1 FROM items se CROSS JOIN items e ON e.parent_id = se.id
 		WHERE se.parent_id = ? AND se.type = 'season' AND se.index_aired > 0 AND e.type = 'episode' AND length(e.premiere_date) >= 10
-		GROUP BY e.title, e.premiere_date HAVING COUNT(*) > 1)`, seriesID).Scan(&twice)
+		GROUP BY e.title, e.premiere_date HAVING COUNT(*) > 1)
+		OR EXISTS (SELECT 1 FROM items se CROSS JOIN items e ON e.parent_id = se.id
+		WHERE se.parent_id = ? AND se.type = 'season' AND se.index_aired > 0 AND e.type = 'episode' AND length(e.overview) > 0
+		GROUP BY e.overview HAVING COUNT(*) > 1)`, seriesID, seriesID).Scan(&twice)
 	return twice, err
 }
 

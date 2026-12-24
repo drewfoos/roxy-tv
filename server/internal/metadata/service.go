@@ -892,7 +892,7 @@ func needsRatingCount(it *model.Item) bool {
 var episodesOnceSince = time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
 
 // listedTwice reports a show looked up before then that lists one episode twice (by title and
-// air date), the sign of either fault: a reason to look again once, so it does not wait for
+// air date, or by its description), the sign of either fault: a reason to look again once, so it does not wait for
 // the weekly refresh.
 func (s *Service) listedTwice(ctx context.Context, it *model.Item) bool {
 	if it.Type != model.TypeSeries || it.MetadataRefreshedAt == nil || !it.MetadataRefreshedAt.Before(episodesOnceSince) {
@@ -1141,6 +1141,7 @@ func (s *Service) applySeries(ctx context.Context, series *model.Item, primary, 
 				continue
 			}
 			var hit *EpisodeResult
+			var among []EpisodeResult // the provider's season the hit is in
 			if fileTitle != "" {
 				for _, r := range byPref {
 					ps, pe, ok := toProvider(r)
@@ -1149,7 +1150,7 @@ func (s *Service) applySeries(ctx context.Context, series *model.Item, primary, 
 					}
 					if se := fetch(r, ps); se != nil {
 						if k := matchEpisodeTitle(se.Episodes, fileTitle, pe); k >= 0 {
-							hit = &se.Episodes[k]
+							hit, among = &se.Episodes[k], se.Episodes
 							if r == src && ps == sn && !ep.IsVirtual {
 								claim(sn, en, hit.Episode)
 							}
@@ -1168,7 +1169,7 @@ func (s *Service) applySeries(ctx context.Context, series *model.Item, primary, 
 					if se := fetch(r, ps); se != nil {
 						for k := range se.Episodes {
 							if se.Episodes[k].Episode == pe {
-								hit = &se.Episodes[k]
+								hit, among = &se.Episodes[k], se.Episodes
 								break
 							}
 						}
@@ -1202,6 +1203,11 @@ func (s *Service) applySeries(ctx context.Context, series *model.Item, primary, 
 				// every one's title, as Jellyfin shows them.
 				title = joinedTitle(hit, *ep.IndexAiredEnd-*ep.IndexAired, byPref, toProvider, fetch)
 			}
+			if overview, still := s.keepsAnothers(ctx, ep, hit, among); overview || still {
+				if err := s.store.ForgetAnothers(ctx, ep.ID, overview, still); err != nil {
+					slog.Warn("metadata: another episode's description", "episode", ep.ID, "err", err)
+				}
+			}
 			meta := store.ItemMetadata{Title: title, Overview: hit.Overview, Premiered: hit.AirDate}
 			if err := s.store.UpdateItemMetadata(ctx, ep.ID, meta); err != nil {
 				slog.Warn("metadata: updating episode", "episode", ep.ID, "err", err)
@@ -1227,6 +1233,29 @@ func (s *Service) applySeries(ctx context.Context, series *model.Item, primary, 
 		}
 	}
 	return updated, unanswered
+}
+
+// keepsAnothers reports whether an episode still has the description, and the still, of another
+// episode of its provider's season, from a look that took it for that one, where the provider
+// has none for the episode it is: nothing would write over them. (The Apothecary Diaries,
+// 2026-12-24: S03E13 to E21, months from airing, were named "Episode 13" again and kept the
+// descriptions and pictures of E04 to E12.)
+func (s *Service) keepsAnothers(ctx context.Context, ep *model.Item, hit *EpisodeResult, among []EpisodeResult) (overview, still bool) {
+	picture := ""
+	if hit.Thumb == "" {
+		if img, err := s.store.GetItemImage(ctx, ep.ID, "thumb"); err == nil && img != nil {
+			picture = img.SourceURL
+		}
+	}
+	for i := range among {
+		e := &among[i]
+		if e.Episode == hit.Episode {
+			continue
+		}
+		overview = overview || hit.Overview == "" && e.Overview != "" && e.Overview == ep.Overview
+		still = still || picture != "" && e.Thumb == picture
+	}
+	return overview, still
 }
 
 func seasonPlacesKey(seriesID string) string { return "metadata:seasons:" + seriesID }

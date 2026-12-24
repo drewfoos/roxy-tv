@@ -3,6 +3,11 @@ package metadata
 import (
 	"context"
 	"fmt"
+	"image"
+	"image/png"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -111,6 +116,96 @@ func TestASplitSeasonIsNamedAgainWhenItsPlaceMoves(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.wantTitles("one more", map[[2]int]string{{3, 1}: "by hand", {3, 6}: "T54"})
+}
+
+// An episode months from airing has no description and no still at the provider. Placed wrong
+// it had those of an episode that is out, and with its place put right it kept them: nothing
+// came to be written over them (The Apothecary Diaries S03E13 with E04's, 2026-12-24).
+func TestAnEpisodeWithNoWordsOfItsOwnDoesNotKeepAnothers(t *testing.T) {
+	pic := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _ = png.Encode(w, image.NewGray(image.Rect(0, 0, 4, 4))) }))
+	defer pic.Close()
+	f := artFixture(t)
+	f.svc.images = pic.Client()
+	f.oneLongSeason()
+	eps := f.tmdb.seasons[1].Episodes
+	for n := 1; n <= 60; n++ {
+		eps[n-1].Overview, eps[n-1].Thumb = fmt.Sprintf("About %d.", n), fmt.Sprintf("%s/%d.png", pic.URL, n)
+	}
+	for n := 61; n <= 72; n++ {
+		eps[n-1].Title = fmt.Sprintf("Episode %d", n)
+	}
+	told := func(season, episode int) (string, string) {
+		t.Helper()
+		list, err := f.st.Children(f.ctx, fmt.Sprintf("season%d", season), model.TypeEpisode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range list {
+			if e.IndexAired != nil && *e.IndexAired == episode {
+				img, err := f.st.GetItemImage(f.ctx, e.ID, "thumb")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if img == nil {
+					return e.Overview, ""
+				}
+				return e.Overview, strings.TrimPrefix(img.SourceURL, pic.URL)
+			}
+		}
+		t.Fatalf("no S%dE%d", season, episode)
+		return "", ""
+	}
+	check := func(when string, season, episode int, overview, still string) {
+		t.Helper()
+		if o, s := told(season, episode); o != overview || s != still {
+			t.Errorf("%s: S%dE%d says %q with the still %q, want %q and %q", when, season, episode, o, s, overview, still)
+		}
+	}
+	f.realSeason(1, 24)
+	f.realSeason(2, 15)
+	f.realSeason(3, 12)
+	if err := f.run(false); err != nil {
+		t.Fatal(err)
+	}
+	check("S2 of 15", 3, 13, "About 52.", "/52.png")
+	time.Sleep(5 * time.Millisecond)
+	for e := 16; e <= 24; e++ {
+		f.arrives(2, e)
+	}
+	if err := f.run(false); err != nil {
+		t.Fatal(err)
+	}
+	check("all of S2", 3, 4, "About 52.", "/52.png")
+	check("all of S2", 3, 13, "", "")
+	f.wantTitles("all of S2", map[[2]int]string{{3, 12}: "T60", {3, 13}: "Episode 13"})
+
+	// Words that are no other episode's (the owner's own) stay, also beside a still that is one's,
+	// and so do a still the owner chose and one that is no other episode's (a picture of the file).
+	if _, err := f.st.DB().ExecContext(f.ctx, `UPDATE items SET overview = 'Mine.' WHERE index_aired IN (14, 15, 16) AND season_aired = 3`); err != nil {
+		t.Fatal(err)
+	}
+	for ep, still := range map[int]struct {
+		source string
+		locked int
+	}{14: {pic.URL + "/53.png", 0}, 15: {pic.URL + "/53.png", 1}, 16: {"frame://src", 0}} {
+		if _, err := f.st.DB().ExecContext(f.ctx, `INSERT INTO item_images (item_id, type, path, source_url, fetched_at, locked)
+			SELECT id, 'thumb', '/x.jpg', ?, '2026-12-24T00:00:00.000Z', ? FROM items WHERE index_aired = ? AND season_aired = 3`, still.source, still.locked, ep); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// And a show left as the first build of this left it is looked at again by itself.
+	if _, err := f.st.DB().ExecContext(f.ctx, `UPDATE items SET overview = 'About 52.' WHERE index_aired = 13 AND season_aired = 3`); err != nil {
+		t.Fatal(err)
+	}
+	defer func(was time.Time) { episodesOnceSince = was }(episodesOnceSince)
+	episodesOnceSince = time.Now().Add(time.Hour)
+	if err := f.run(false); err != nil {
+		t.Fatal(err)
+	}
+	check("after a start", 3, 13, "", "")
+	check("after a start", 3, 14, "Mine.", "")
+	check("after a start", 3, 15, "Mine.", "/53.png")
+	check("after a start", 3, 16, "Mine.", "frame://src")
 }
 
 // A provider that gave no answer for the season leaves its episodes as they were: the next
