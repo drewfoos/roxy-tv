@@ -245,6 +245,10 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         fontsDir = if (underUnitTest()) File(filesDir, "fonts") else Fonts.install(this)
         prefs = Prefs(this, scope)
         api = RoxyApi(prefs)
+        // The loader of pictures is one a process and fetches through the app it was made for:
+        // in a unit test's process, where every test has an app of its own, that was the first
+        // test's app for all of them (PictureLoaderPerAppTest).
+        if (underUnitTest()) @OptIn(coil3.annotation.DelicateCoilApi::class) coil3.SingletonImageLoader.reset()
         // The server ended this device's sign-in: back to the sign-in page, which says why,
         // with the user name kept (error audit PV-11, TV-2, TV-7, EC-10). Only for the sign-in
         // the refused request carried: an answer to the one before a new sign-in is not this one's.
@@ -335,7 +339,7 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         // Back after a restart or a Wi-Fi drop: positions saved meanwhile go up, waiting downloads resume.
         // And what was watched elsewhere meanwhile reaches the downloads (offline audit OV-1).
         server.onBack = {
-            scope.launch { downloads.syncProgress(api); downloads.kick(); downloads.learnWatchState(api) }; sendListens(); sendMarks(); lookAgainAtTheQueue(); settleKeptSongs()
+            scope.launch { downloads.syncProgress(api); downloads.kick(); downloads.learnFromServer(api) }; sendListens(); sendMarks(); lookAgainAtTheQueue(); settleKeptSongs()
             // "The server did not answer for a while. Press Play when it is back." (or, with no network, its own words): it is back (PM-3).
             if (tv.roxy.tv.music.asksForPlay(musicPlayer.note.value)) musicPlayer.tell(null)
         }

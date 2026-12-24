@@ -402,21 +402,21 @@ class DownloadService : Service() {
         val api = app.api
         val title = downloads.index.value.titles[e.titleId]
         if (title != null) {
-            for ((type, px) in listOf("poster" to 720, "backdrop" to 1280, "logo" to 640)) {
+            for (type in listOf("poster", "backdrop", "logo")) {
                 if (type in title.images) continue
-                val url = api.imageUrl(title.item, type, px) ?: continue
+                val url = api.imageUrl(title.item, type, PICTURE_WIDTHS[type]) ?: continue
                 val f = downloads.imageFile(e.titleId, type)
                 if (saveUrl(url, f)) downloads.markTitleImage(e.titleId, type)
             }
         }
         if (e.item.isEpisode && "thumb" !in e.images) {
-            val url = api.imageUrl(e.item, "thumb", 640)
+            val url = api.imageUrl(e.item, "thumb", PICTURE_WIDTHS["thumb"])
             if (url != null && saveUrl(url, downloads.imageFile(e.itemId, "thumb"))) downloads.update(e.itemId) { it.copy(images = it.images + "thumb") }
         }
         if (e.item.isMovie) {
-            for ((type, px) in listOf("backdrop" to 1280, "poster" to 720)) {
+            for (type in listOf("backdrop", "poster")) {
                 if (type in e.images) continue
-                val url = api.imageUrl(e.item, type, px) ?: continue
+                val url = api.imageUrl(e.item, type, PICTURE_WIDTHS[type]) ?: continue
                 if (saveUrl(url, downloads.imageFile(e.itemId, type))) downloads.update(e.itemId) { it.copy(images = it.images + type) }
             }
         }

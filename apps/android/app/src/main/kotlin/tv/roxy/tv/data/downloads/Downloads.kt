@@ -81,6 +81,9 @@ data class DownloadEntry(
     val positionMs: Long get() = item.userData?.positionMs ?: 0
 }
 
+/** How wide each kind of picture is saved. */
+internal val PICTURE_WIDTHS = mapOf("poster" to 720, "backdrop" to 1280, "logo" to 640, "thumb" to 640)
+
 /** The show (or movie) a download belongs to: its item snapshot and which images were saved. */
 @Serializable
 data class TitleSnapshot(val item: Item, val images: List<String> = emptyList())
@@ -580,8 +583,8 @@ class Downloads(
                 continue
             }
             _index.update { idx -> idx.titles[id]?.let { t -> idx.copy(titles = idx.titles + (id to t.copy(item = full))) } ?: idx }
-            for ((type, px) in listOf("poster" to 720, "backdrop" to 1280, "logo" to 640)) {
-                val url = api.imageUrl(full, type, px) ?: continue
+            for (type in listOf("poster", "backdrop", "logo")) {
+                val url = api.imageUrl(full, type, PICTURE_WIDTHS[type]) ?: continue
                 val saved = try {
                     val bytes = api.bytes(url)
                     withContext(Dispatchers.IO) {
@@ -600,15 +603,18 @@ class Downloads(
     }
 
     /**
-     * The downloads' watch state is the server's while it answers. A download kept the state of
-     * the day it was made: an episode watched at home afterwards was still "Play S1 E1" on the
-     * plane (offline audit OV-1, 2026-12-20). Each show's episodes (and each film) are read and
-     * their watch state taken in, except where this phone has progress the server has not had
-     * yet (its own is newer). Quiet on a failure: the next look tries again.
+     * What a download says of itself is the server's while it answers: its watch state, and its
+     * name, number, date and words. A download kept all of it as on the day it was made: an
+     * episode watched at home afterwards was still "Play S1 E1" on the plane (offline audit
+     * OV-1, 2026-12-20), and one saved while the server had an episode's name wrong kept the
+     * wrong name after the server had put it right. Each show's episodes (and each film) are
+     * read and taken in, except the watch state where this phone has progress the server has
+     * not had yet (its own is newer). A saved picture the server has another of now is fetched
+     * again. Quiet on a failure: the next look tries again.
      */
-    suspend fun learnWatchState(api: RoxyApi) {
+    suspend fun learnFromServer(api: RoxyApi) {
         val byTitle = _index.value.entries.values.groupBy { it.titleId }
-        val learned = mutableMapOf<String, tv.roxy.tv.api.UserData?>()
+        val learned = mutableMapOf<String, Item>()
         for ((titleId, entries) in byTitle) {
             val items = try {
                 if (entries.all { it.item.isMovie }) entries.map { api.item(it.itemId) }
@@ -616,17 +622,57 @@ class Downloads(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Timber.i("downloads: the watch state of %s could not be read (%s)", titleId, e.message)
+                Timber.i("downloads: what the server says of %s could not be read (%s)", titleId, e.message)
                 continue
             }
-            for (it in items) learned[it.id] = it.userData
+            for (it in items) learned[it.id] = it
         }
         if (learned.isEmpty()) return
         _index.update { idx ->
             val notSent = idx.pendingProgress.map { it.itemId }.toSet()
-            val changed = idx.entries.filter { (id, e) -> id in learned && id !in notSent && e.item.userData != learned[id] }
-            if (changed.isEmpty()) idx
-            else idx.copy(entries = idx.entries + changed.mapValues { (id, e) -> e.copy(item = e.item.copy(userData = learned[id])) })
+            val changed = idx.entries.mapNotNull { (id, e) ->
+                val now = learned[id] ?: return@mapNotNull null
+                val item = e.item.toldBy(now).let { if (id in notSent) it else it.copy(userData = now.userData) }
+                if (item == e.item) null else id to e.copy(item = item)
+            }
+            if (changed.isEmpty()) idx else idx.copy(entries = idx.entries + changed)
+        }
+        for ((id, now) in learned) renewPictures(api, id, now)
+    }
+
+    /** The words of [now] over a download's own. Its files, pictures and place are not words: they have ways of their own. */
+    private fun Item.toldBy(now: Item): Item =
+        if (now.title.isBlank()) this
+        else copy(
+            title = now.title, sortTitle = now.sortTitle, overview = now.overview, year = now.year,
+            premiered = now.premiered, airDate = now.airDate, indexAired = now.indexAired ?: indexAired,
+        )
+
+    /**
+     * The saved pictures of the download [id] whose address on the server is another now (the
+     * address says when the server fetched the picture) are fetched again. The old one stands
+     * until the new one is whole.
+     */
+    private suspend fun renewPictures(api: RoxyApi, id: String, now: Item) {
+        val saved = _index.value.entries[id] ?: return
+        for (type in saved.images) {
+            val address = now.images[type] ?: continue
+            if (address == saved.item.images[type]) continue
+            val url = api.imageUrl(now, type, PICTURE_WIDTHS[type] ?: continue) ?: continue
+            try {
+                val bytes = api.bytes(url)
+                if (bytes.isEmpty()) continue
+                val there = withContext(Dispatchers.IO) {
+                    // Deleted meanwhile: its folder is not made again.
+                    if (_index.value.entries[id] == null) false
+                    else File(imageFile(id, type).path + ".new").let { next -> next.writeBytes(bytes); next.renameTo(imageFile(id, type)) }
+                }
+                if (there) update(id) { it.copy(item = it.item.copy(images = it.item.images + (type to address))) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.i("downloads: the new %s of %s could not be fetched (%s)", type, id, e.message)
+            }
         }
     }
 

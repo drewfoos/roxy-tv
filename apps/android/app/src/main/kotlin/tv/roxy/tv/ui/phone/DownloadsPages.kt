@@ -214,7 +214,7 @@ fun PhoneDownloads(onBack: (() -> Unit)?, onOpenTitle: (String) -> Unit, onBrows
     val online by app.server.online.collectAsStateWithLifecycle()
     // A show known only by an episode's word of it (see filedUnderTheirSeries) is read from the
     // server while it answers, with its pictures saved for offline.
-    LaunchedEffect(online) { if (online) { app.downloads.mendTitles(app.api); app.downloads.learnWatchState(app.api) } }
+    LaunchedEffect(online) { if (online) { app.downloads.mendTitles(app.api); app.downloads.learnFromServer(app.api) } }
     // The titles chosen by a press held down (null: none is being chosen). A title stands for all its downloads.
     var chosen by remember { mutableStateOf<Set<String>?>(null) }
     BackHandler(enabled = chosen != null) { chosen = null }
