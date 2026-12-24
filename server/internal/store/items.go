@@ -515,17 +515,25 @@ func (s *Store) DeleteShadowedPlaceholders(ctx context.Context, seriesID string)
 	return int(n), nil
 }
 
+// seriesWithoutFiles removes the shows with no episode and no extra of their own left, with
+// their placeholders (once the episodes whose files went are gone). Asked by children alone,
+// a deleted show that had lacked an episode was kept by that placeholder, and the next
+// refresh listed every one of its episodes as missing.
+const seriesWithoutFiles SQL = `DELETE FROM items WHERE type = 'series'
+	AND NOT EXISTS (SELECT 1 FROM items c WHERE c.parent_id = items.id AND c.type <> 'season' AND c.is_virtual = 0)
+	AND NOT EXISTS (SELECT 1 FROM items se CROSS JOIN items e ON e.parent_id = se.id WHERE se.parent_id = items.id AND e.is_virtual = 0)`
+
 // PruneOrphans removes real (non-virtual) episodes and movies whose media vanished, then
-// seasons and series left with no children, then placeholder episodes a real file now
-// covers. Other placeholders are kept: a season of only missing episodes is still worth
-// showing.
+// placeholder episodes a real file now covers, seasons left with no children, and shows left
+// without a file. Other placeholders are kept: in a show that has files, a season of only
+// missing episodes is still worth showing.
 func (s *Store) PruneOrphans(ctx context.Context) (int, error) {
 	total := 0
 	for _, q := range []SQL{
 		`DELETE FROM items WHERE type IN ('episode','movie','extra') AND is_virtual = 0 AND NOT EXISTS (SELECT 1 FROM media_sources ms WHERE ms.item_id = items.id)`,
 		`DELETE FROM items WHERE ` + shadowedPlaceholders,
 		`DELETE FROM items WHERE type = 'season' AND NOT EXISTS (SELECT 1 FROM items c WHERE c.parent_id = items.id)`,
-		`DELETE FROM items WHERE type = 'series' AND NOT EXISTS (SELECT 1 FROM items c WHERE c.parent_id = items.id)`,
+		seriesWithoutFiles,
 	} {
 		res, err := execSQL(ctx, s.db, q)
 		if err != nil {

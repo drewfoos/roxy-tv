@@ -480,7 +480,7 @@ func (s *Service) process(ctx context.Context, j job) error {
 	if !j.force {
 		// .nfo files or artwork added or changed next to the media since the last lookup
 		// count as a reason to look again, so "Scan for new files" picks them up.
-		if it.MetadataRefreshedAt != nil && time.Since(*it.MetadataRefreshedAt) < refreshInterval && !s.localChangedSince(ctx, it, *it.MetadataRefreshedAt) && !s.bannerBackdrop(ctx, it) && !needsRatingCount(it) {
+		if it.MetadataRefreshedAt != nil && time.Since(*it.MetadataRefreshedAt) < refreshInterval && !s.localChangedSince(ctx, it, *it.MetadataRefreshedAt) && !s.bannerBackdrop(ctx, it) && !needsRatingCount(it) && !s.listedTwice(ctx, it) {
 			if it.Type != model.TypeSeries {
 				return nil
 			}
@@ -887,6 +887,21 @@ func needsRatingCount(it *model.Item) bool {
 	return it.CommunityRating != nil && it.RatingCount == nil && it.MetadataRefreshedAt != nil && it.MetadataRefreshedAt.Before(ratingCountSince)
 }
 
+// episodesOnceSince is when a split season's episodes began to be named again as the season's
+// place moves, and files numbered on from the season before to count as the episodes they are.
+var episodesOnceSince = time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+
+// listedTwice reports a show looked up before then that lists one episode twice (by title and
+// air date), the sign of either fault: a reason to look again once, so it does not wait for
+// the weekly refresh.
+func (s *Service) listedTwice(ctx context.Context, it *model.Item) bool {
+	if it.Type != model.TypeSeries || it.MetadataRefreshedAt == nil || !it.MetadataRefreshedAt.Before(episodesOnceSince) {
+		return false
+	}
+	twice, err := s.store.ListsAnEpisodeTwice(ctx, it.ID)
+	return err == nil && twice
+}
+
 // tmdbBackdrop returns the first TMDB backdrop among the results, or "".
 func tmdbBackdrop(rs ...*Result) string {
 	for _, r := range rs {
@@ -986,7 +1001,7 @@ func (s *Service) applySeries(ctx context.Context, series *model.Item, primary, 
 		}
 	}
 	// How the library's seasons line up with each provider's (see layout.go).
-	lengths := s.realSeasonLengths(ctx, seasons)
+	lengths := knownSeasonLengths(s.realSeasonLengths(ctx, seasons), sonarr)
 	layouts := map[*Result]*seasonLayout{}
 	for _, r := range []*Result{primary, secondary} {
 		if r != nil {
@@ -1011,16 +1026,32 @@ func (s *Service) applySeries(ctx context.Context, series *model.Item, primary, 
 	}
 	byPref := tmdbFirst(primary, secondary)
 	src := placeholderSource(primary, secondary)
-	// Provider episodes (in src's numbering, per library season) a file claimed by its
-	// title although it carries another number: no "missing" placeholder for them.
+	// A season that begins elsewhere in a provider's numbering than at the last look (more
+	// files came, or Sonarr answered): all of its episodes are named again, not only the new.
+	places, moved := s.seasonPlaces(ctx, series, seasons, layouts)
+	// Episodes (in the library's numbering, per season) that a file of the season is although
+	// it carries another number, by its title or its absolute number: no "missing"
+	// placeholder for them.
 	claimed := map[int]map[int]bool{}
+	claim := func(season, number, providerEpisode int) {
+		lay := layouts[src]
+		if lay == nil || (lay.split && season != 0) {
+			return
+		}
+		if n := providerEpisode - lay.shift[season]; n != number {
+			if claimed[season] == nil {
+				claimed[season] = map[int]bool{}
+			}
+			claimed[season][n] = true
+		}
+	}
 	for i := range seasons {
 		season := &seasons[i]
 		num := 1
 		if season.IndexAired != nil {
 			num = *season.IndexAired
 		}
-		if _, ok := season.Images["poster"]; !ok || !onlyNew {
+		if _, ok := season.Images["poster"]; !ok || !onlyNew || moved[num] {
 			for _, r := range []*Result{primary, secondary} {
 				if r == nil {
 					continue
@@ -1053,12 +1084,17 @@ func (s *Service) applySeries(ctx context.Context, series *model.Item, primary, 
 		restarts := absoluteRestarts(episodes)
 		for j := range episodes {
 			ep := &episodes[j]
-			if onlyNew && ep.MetadataRefreshedAt != nil {
-				continue
-			}
 			sn, en := num, 0
 			if ep.IndexAired != nil {
 				en = *ep.IndexAired
+			}
+			if onlyNew && ep.MetadataRefreshedAt != nil && !moved[num] {
+				if lay := layouts[src]; !ep.IsVirtual && lay != nil && (sn == 0 || !lay.split) {
+					if n := namedAfter(fetch(src, sn), ep); n > 0 {
+						claim(sn, en, n) // what it was found to be still holds
+					}
+				}
+				continue
 			}
 			// Absolute-numbered files ("Show - 013 - Title") carry index == absolute; map
 			// them through the provider's season lengths. In a later season's folder the
@@ -1114,11 +1150,8 @@ func (s *Service) applySeries(ctx context.Context, series *model.Item, primary, 
 					if se := fetch(r, ps); se != nil {
 						if k := matchEpisodeTitle(se.Episodes, fileTitle, pe); k >= 0 {
 							hit = &se.Episodes[k]
-							if r == src && hit.Episode != pe && (sn == 0 || !layouts[r].split) {
-								if claimed[sn] == nil {
-									claimed[sn] = map[int]bool{}
-								}
-								claimed[sn][hit.Episode] = true
+							if r == src && ps == sn && !ep.IsVirtual {
+								claim(sn, en, hit.Episode)
 							}
 							break
 						}
@@ -1141,6 +1174,9 @@ func (s *Service) applySeries(ctx context.Context, series *model.Item, primary, 
 						}
 					}
 					if hit != nil {
+						if r == src && ps == sn && abs > 0 && !ep.IsVirtual {
+							claim(sn, en, pe) // numbered on from the season before
+						}
 						break
 					}
 				}
@@ -1160,7 +1196,7 @@ func (s *Service) applySeries(ctx context.Context, series *model.Item, primary, 
 				slog.Debug("metadata: no episode data", "series", series.Title, "season", sn, "episode", en)
 				continue
 			}
-			title := hit.Title
+			title := layouts[src].titleFor(sn, en, hit)
 			if ep.IndexAired != nil && ep.IndexAiredEnd != nil && *ep.IndexAiredEnd > *ep.IndexAired {
 				// A file holding several episodes (SpongeBob's segments as they aired):
 				// every one's title, as Jellyfin shows them.
@@ -1185,7 +1221,66 @@ func (s *Service) applySeries(ctx context.Context, series *model.Item, primary, 
 	}
 	s.createPlaceholders(ctx, series, seasons, src, otherResult(src, primary, secondary), fetch, layouts, lengths, claimed)
 	s.storeSeasonIDs(ctx, series, primary, secondary, layouts, lengths)
+	if places != nil && !unanswered {
+		if err := s.store.SetSetting(ctx, seasonPlacesKey(series.ID), places); err != nil {
+			slog.Warn("metadata: noting where the seasons begin", "series", series.Title, "err", err)
+		}
+	}
 	return updated, unanswered
+}
+
+func seasonPlacesKey(seriesID string) string { return "metadata:seasons:" + seriesID }
+
+// seasonPlaces compares where each library season begins in the providers' numbering now with
+// what was noted at the last look: the seasons that moved, and what to note once this look is
+// done (nil: nothing new). Only seasons that begin elsewhere than at their own first episode
+// are noted, so most shows have no note.
+func (s *Service) seasonPlaces(ctx context.Context, series *model.Item, seasons []model.Item, layouts map[*Result]*seasonLayout) (note map[string]string, moved map[int]bool) {
+	noted := map[string]string{}
+	if _, err := s.store.GetSetting(ctx, seasonPlacesKey(series.ID), &noted); err != nil {
+		return nil, nil
+	}
+	moved = map[int]bool{}
+	for r, lay := range layouts {
+		for _, se := range seasons {
+			if se.IndexAired == nil || *se.IndexAired < 1 {
+				continue
+			}
+			key := fmt.Sprintf("%s:%d", r.Provider, *se.IndexAired)
+			at := lay.place(r, *se.IndexAired)
+			if noted[key] == at {
+				continue
+			}
+			moved[*se.IndexAired] = true
+			if at == "" {
+				delete(noted, key)
+			} else {
+				noted[key] = at
+			}
+		}
+	}
+	if len(moved) == 0 {
+		return nil, nil
+	}
+	return noted, moved
+}
+
+// namedAfter is the number, in a provider's season, of the episode a file was named after at
+// an earlier look (its title and air date both); 0 when none or more than one is.
+func namedAfter(se *Season, ep *model.Item) int {
+	if se == nil || ep.Title == "" || len(ep.Premiered) < 10 {
+		return 0
+	}
+	found := 0
+	for _, e := range se.Episodes {
+		if e.Title == ep.Title && len(e.AirDate) >= 10 && e.AirDate[:10] == ep.Premiered[:10] {
+			if found != 0 {
+				return 0
+			}
+			found = e.Episode
+		}
+	}
+	return found
 }
 
 // matchDatedEpisodes files each real episode of the series that has an air date but no
@@ -1809,14 +1904,14 @@ func (s *Service) createPlaceholders(ctx context.Context, series *model.Item, se
 			sn, en := pl.number, n
 			it := &model.Item{ID: newID(), GUID: guid, LibraryID: series.LibraryID, Type: model.TypeEpisode, ParentID: &season.ID, Title: fmt.Sprintf("Episode %d", n), IndexAired: &en, SeasonAired: &sn}
 			if hit != nil && hit.Title != "" {
-				it.Title = hit.Title
+				it.Title = lay.titleFor(sn, en, hit)
 			}
 			stored, made, err := s.store.EnsureVirtualItem(ctx, it)
 			if err != nil || !made {
 				continue
 			}
 			if hit != nil {
-				_ = s.store.UpdateItemMetadata(ctx, stored.ID, store.ItemMetadata{Title: hit.Title, Overview: hit.Overview, Premiered: hit.AirDate})
+				_ = s.store.UpdateItemMetadata(ctx, stored.ID, store.ItemMetadata{Title: it.Title, Overview: hit.Overview, Premiered: hit.AirDate})
 				if hit.Thumb != "" {
 					s.fetchImage(ctx, stored.ID, "thumb", hit.Thumb)
 				}

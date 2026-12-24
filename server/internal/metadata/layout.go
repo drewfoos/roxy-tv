@@ -2,6 +2,7 @@ package metadata
 
 import (
 	"context"
+	"fmt"
 	"sort"
 
 	"github.com/roxy-media/roxy/server/internal/model"
@@ -73,6 +74,29 @@ func (s *Service) realSeasonLengths(ctx context.Context, seasons []model.Item) m
 		}
 		if top > 0 {
 			out[*se.IndexAired] = top
+		}
+	}
+	return out
+}
+
+// knownSeasonLengths is lengths (realSeasonLengths) with what Sonarr knows of the seasons
+// before the last one with files: a later season begins where they end, and that is no
+// matter of how much of them has come in yet. The Apothecary Diaries' sixty files came over
+// five hours in no order: S03E05, there while S2 held sixteen, was named TMDB's 44th
+// episode, which is S02E20. A season none of whose files is here counts too. dates: Sonarr's,
+// per (season, episode); nil without it, and the files are all there is to go by.
+func knownSeasonLengths(lengths map[int]int, dates map[[2]int]string) map[int]int {
+	last := 0
+	for n := range lengths {
+		last = max(last, n)
+	}
+	out := make(map[int]int, len(lengths))
+	for n, l := range lengths {
+		out[n] = l
+	}
+	for at := range dates {
+		if n, e := at[0], at[1]; n > 0 && n < last && e > out[n] {
+			out[n] = e
 		}
 	}
 	return out
@@ -165,6 +189,31 @@ func (l *seasonLayout) toProvider(r *Result, season, episode int) (int, int, boo
 		return ps, episode, true
 	}
 	return 0, 0, false
+}
+
+// titleFor is the title of a provider's episode as the library's (season, episode). One that
+// has none yet is "Episode 61" there, which in a split season is another number than the
+// library's: "S03E13, Episode 61".
+func (l *seasonLayout) titleFor(season, episode int, hit *EpisodeResult) string {
+	if l != nil && l.split && season > 0 && episode > 0 && hit.Title == fmt.Sprintf("Episode %d", hit.Episode) {
+		return fmt.Sprintf("Episode %d", episode)
+	}
+	return hit.Title
+}
+
+// place says where a library season begins in r's numbering ("1:49"), "" where that is its
+// own first episode, as it usually is.
+func (l *seasonLayout) place(r *Result, season int) string {
+	ps, pe, ok := l.toProvider(r, season, 1)
+	switch {
+	case !ok && !l.split:
+		return fmt.Sprintf("%d:%d", season, 1+l.shift[season]) // before r's first
+	case !ok:
+		return "none"
+	case ps == season && pe == 1:
+		return ""
+	}
+	return fmt.Sprintf("%d:%d", ps, pe)
 }
 
 // wholeSeason reports the provider season a library season corresponds to one-to-one in

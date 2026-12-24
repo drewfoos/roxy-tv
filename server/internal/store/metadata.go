@@ -288,6 +288,16 @@ func (s *Store) CountUnrefreshedEpisodes(ctx context.Context, seriesID string, s
 	return n, err
 }
 
+// ListsAnEpisodeTwice reports whether two episodes of a show's regular seasons, files or
+// placeholders, have the same title and air date.
+func (s *Store) ListsAnEpisodeTwice(ctx context.Context, seriesID string) (bool, error) {
+	var twice bool
+	err := queryRowSQL(ctx, s.db, `SELECT EXISTS (SELECT 1 FROM items se CROSS JOIN items e ON e.parent_id = se.id
+		WHERE se.parent_id = ? AND se.type = 'season' AND se.index_aired > 0 AND e.type = 'episode' AND length(e.premiere_date) >= 10
+		GROUP BY e.title, e.premiere_date HAVING COUNT(*) > 1)`, seriesID).Scan(&twice)
+	return twice, err
+}
+
 // MetadataAttemptedAt is when the metadata service last tried the item (nil = never).
 func (s *Store) MetadataAttemptedAt(ctx context.Context, id string) (*time.Time, error) {
 	var v sql.NullString

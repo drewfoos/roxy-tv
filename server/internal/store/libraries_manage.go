@@ -170,7 +170,7 @@ func (s *Store) DeleteLibrary(ctx context.Context, id int64) error {
 		for _, q := range []SQL{
 			`DELETE FROM items WHERE type IN ('episode','movie','extra') AND is_virtual = 0 AND NOT EXISTS (SELECT 1 FROM media_sources ms WHERE ms.item_id = items.id)`,
 			`DELETE FROM items WHERE type = 'season' AND NOT EXISTS (SELECT 1 FROM items c WHERE c.parent_id = items.id)`,
-			`DELETE FROM items WHERE type = 'series' AND NOT EXISTS (SELECT 1 FROM items c WHERE c.parent_id = items.id)`,
+			seriesWithoutFiles,
 		} {
 			if _, err := execSQL(ctx, tx, q); err != nil {
 				return err
