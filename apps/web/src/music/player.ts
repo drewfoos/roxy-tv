@@ -459,6 +459,9 @@ function sayWhyNotConverted(track: MusicTrack, url: string) {
   })
 }
 
+const SERVER_AWAY = 'The server is not answering.'
+const GOES_ON = ' The music goes on when it is back.'
+
 /**
  * The server is not answering, so no song can be loaded: the player stays on the song it
  * was playing when the failing began, at its place, and plays on from there by itself
@@ -475,13 +478,16 @@ function serverAway() {
   engine.pause()
   broken = true
   songProgress({ position: at.position, duration: (state.queue.tracks[at.index]?.durationMs ?? 0) / 1000 })
-  set({ queue: { ...state.queue, index: at.index }, playing: false, waiting: false, error: 'The server is not answering. The music goes on when it is back.' })
+  set({ queue: { ...state.queue, index: at.index }, playing: false, waiting: false, error: resumeWhenBack ? SERVER_AWAY + GOES_ON : SERVER_AWAY })
   tellProgress()
   saveNow()
 }
 connection.onBack(() => {
   const at = stalled
-  if (!resumeWhenBack || !at) return
+  if (!resumeWhenBack || !at) {
+    if (state.error === SERVER_AWAY) set({ error: null }) // no longer so
+    return
+  }
   resumeWhenBack = false
   if (!broken || state.queue.index !== at.index || state.queue.tracks[at.index]?.id !== at.id) return
   set({ error: null })
@@ -600,6 +606,14 @@ export const player = {
     mediaState()
   },
   pause() {
+    // Waiting for the server, or about to (its answer is on the way), it goes on by itself
+    // when the server is back: not once it was paused. A video opened meanwhile pauses the
+    // music, and it began under the video.
+    if (stalled) stalled.playing = false
+    if (resumeWhenBack) {
+      resumeWhenBack = false
+      if (state.error === SERVER_AWAY + GOES_ON) set({ error: SERVER_AWAY })
+    }
     if (!state.playing) return
     set({ playing: false, waiting: false })
     engine.pause()

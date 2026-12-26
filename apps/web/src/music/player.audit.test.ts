@@ -291,3 +291,46 @@ describe('an album that has played to its end', () => {
     expect(JSON.parse(localStorage.getItem('roxy.music.p') ?? '{}').from).toBeUndefined()
   })
 })
+
+// A video opened while the music waited for the server: the page pauses the music, which
+// did nothing (it was not playing just then), and it began under the video when the server
+// was back.
+describe('music waiting for the server, paused meanwhile', () => {
+  const WAITS = 'The server is not answering. The music goes on when it is back.'
+  const back = async () => {
+    up = true
+    FakeAudio.broken = false
+    connection.answered()
+    await tick()
+  }
+  const lose = () => {
+    player.playTracks(library, 1, { shuffle: false })
+    sounding()!.playTo(30, 200)
+    up = false
+    FakeAudio.broken = true
+    sounding()!.fail()
+  }
+  it('stays paused at its place when the server is back, and Play goes on from there', async () => {
+    lose()
+    await tick()
+    await tick()
+    expect(player.get().error).toBe(WAITS)
+    player.pause()
+    expect(player.get().error).toBe('The server is not answering.')
+    await back()
+    expect([player.get().playing, sounding(), player.get().error]).toEqual([false, null, null])
+    player.toggle()
+    expect(currentTrack()?.id).toBe('b')
+    expect(player.progress().position).toBe(30)
+  })
+  it('stays paused too when it was paused before it was known that the server is away', async () => {
+    lose()
+    player.pause()
+    await tick()
+    await tick()
+    expect(currentTrack()?.id).toBe('b')
+    expect(player.get().error).toBe('The server is not answering.')
+    await back()
+    expect([player.get().playing, sounding(), currentTrack()?.id, player.get().error]).toEqual([false, null, 'b', null])
+  })
+})
