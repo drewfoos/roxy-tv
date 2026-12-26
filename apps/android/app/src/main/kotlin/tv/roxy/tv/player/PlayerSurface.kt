@@ -141,6 +141,8 @@ fun PlayerSurface(
         // not a second one over it.
         val inTransport = session.ui.fullscreen != null && session.controlsVisible && session.sheet == Sheet.None && !session.host.inPip
         val refusal = session.refused
+        // The panel takes the controls' place: a list that was open is not there when it goes.
+        LaunchedEffect(refusal != null) { if (refusal != null) session.sheet = Sheet.None }
         BufferingSpinner(spinning && !inTransport && refusal == null, compact = session.host.inPip || session.ui.fullscreen == false)
         if (session.host.inPip) {
             // Docked or in PiP: why it does not play, in a line (PV-10).

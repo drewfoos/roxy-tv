@@ -50,15 +50,30 @@ internal fun actsOncePerPress(keyCode: Int): Boolean = when (keyCode) {
 /** True when the activity should drop this key-down: a repeat of a key that acts once per press. */
 internal fun dropsRepeat(keyCode: Int, repeatCount: Int): Boolean = repeatCount > 0 && actsOncePerPress(keyCode)
 
+/**
+ * Whether the remote's key still means something over a refused video ([RefusedPanel]): play
+ * asks again, stop and the next episode go, and the stats overlay is for exactly this. There
+ * is nothing to rewind, no list to open and no chapter: those moved a video that was not
+ * there (a conversion was asked for again behind the panel, and "Try again" had nothing
+ * left to try) or opened a list nobody saw. The D-pad, OK and Back are the panel's.
+ */
+internal fun actsOverRefusal(keyCode: Int): Boolean = when (keyCode) {
+    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_MEDIA_PLAY,
+    KeyEvent.KEYCODE_MEDIA_STOP, KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_I -> true
+    else -> false
+}
+
 /** What Back does in the player (see [backStep]). */
 internal enum class BackStep { SheetUp, CloseSheet, HideControls, Leave }
 
 /**
  * Back goes up one level: a list (Audio, Subtitles...) back to Settings, Settings closed,
  * then the controls away, and only then out of the player. The Back key and the system's
- * back callback both ask this, so they cannot disagree.
+ * back callback both ask this, so they cannot disagree. Over a video that was [refused] the
+ * controls are not drawn, whatever is counted as up: the first Back leaves.
  */
-internal fun backStep(sheet: Sheet, controlsVisible: Boolean): BackStep = when {
+internal fun backStep(sheet: Sheet, controlsVisible: Boolean, refused: Boolean = false): BackStep = when {
+    refused -> BackStep.Leave
     sheet == Sheet.Settings -> BackStep.CloseSheet
     sheet != Sheet.None -> BackStep.SheetUp
     controlsVisible -> BackStep.HideControls

@@ -194,7 +194,7 @@ class PlayerActivity : ComponentActivity() {
         app = RoxyApp.get(this)
         onBackPressedDispatcher.addCallback(this, backCallback)
         lifecycleScope.launch {
-            snapshotFlow { shown.value?.let { backStep(it.sheet, it.controlsVisible) != BackStep.Leave } ?: false }
+            snapshotFlow { shown.value?.let { backStep(it.sheet, it.controlsVisible, refused = it.refused != null) != BackStep.Leave } ?: false }
                 .collect { backCallback.isEnabled = it }
         }
         restoredState = savedInstanceState
@@ -360,7 +360,7 @@ class PlayerActivity : ComponentActivity() {
      */
     private fun handleBack(): Boolean {
         if (!::session.isInitialized) return false
-        when (backStep(session.sheet, session.controlsVisible)) {
+        when (backStep(session.sheet, session.controlsVisible, refused = session.refused != null)) {
             BackStep.SheetUp -> session.openSheet(sheetAbove(session.sheet))
             BackStep.CloseSheet -> session.openSheet(Sheet.None)
             BackStep.HideControls -> session.hideControls()
@@ -388,6 +388,7 @@ class PlayerActivity : ComponentActivity() {
         if (!::session.isInitialized) return super.onKeyDown(keyCode, event)
         // A held key repeats: the keys that act once per press drop their repeats (see dropsRepeat).
         if (dropsRepeat(keyCode, event.repeatCount)) return true
+        if (session.refused != null && !actsOverRefusal(keyCode)) return super.onKeyDown(keyCode, event)
         // Media keys and the diagnostics shortcuts work regardless of the control layer.
         // PLAY and PAUSE are explicit (HDMI-CEC, Bluetooth remotes and Assistant send them):
         // "pause" on a paused video must not start it.

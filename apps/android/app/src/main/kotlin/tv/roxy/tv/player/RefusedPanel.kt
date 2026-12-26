@@ -27,6 +27,7 @@ import tv.roxy.tv.api.ErrorWords
 import tv.roxy.tv.ui.components.retryEachFrame
 import tv.roxy.tv.ui.components.tryFocus
 import tv.roxy.tv.ui.phone.GreyButton
+import tv.roxy.tv.ui.phone.takesTouches
 import tv.roxy.tv.ui.tv.TvButton
 
 /** What a refusal's button says. */
@@ -46,7 +47,8 @@ internal fun refusalButton(action: RefusalAction): String = when (action) {
 @Composable
 internal fun RefusedPanel(refusal: Refusal, tv: Boolean, onAction: () -> Unit, onClose: () -> Unit) {
     val focus = remember { FocusRequester() }
-    Box(Modifier.fillMaxSize().background(Color(0xCC000000)).testTag("player-refused"), contentAlignment = Alignment.Center) {
+    // Its touches are its own: under it a double tap still sought a video that was not there.
+    Box(Modifier.fillMaxSize().takesTouches().background(Color(0xCC000000)).testTag("player-refused"), contentAlignment = Alignment.Center) {
         Column(Modifier.widthIn(max = if (tv) 620.dp else 420.dp).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(refusal.words.text, color = Color.White, fontSize = if (tv) 22.sp else 16.sp, lineHeight = if (tv) 30.sp else 22.sp, textAlign = TextAlign.Center)
             refusal.words.ref?.let {

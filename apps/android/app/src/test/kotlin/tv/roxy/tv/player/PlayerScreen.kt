@@ -1,0 +1,281 @@
+package tv.roxy.tv.player
+
+import android.app.Activity
+import android.os.Looper
+import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.SurfaceView
+import android.view.View
+import android.view.ViewGroup
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getAllSemanticsNodes
+import androidx.compose.ui.semantics.getOrNull
+import androidx.lifecycle.lifecycleScope
+import androidx.test.core.app.ApplicationProvider
+import dev.jdtech.mpv.MPVLib
+import kotlinx.coroutines.runBlocking
+import org.robolectric.Robolectric
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import tv.roxy.tv.RoxyApp
+import tv.roxy.tv.api.RecordingServer
+import tv.roxy.tv.data.PlayerSettings
+import tv.roxy.tv.data.Session
+import java.time.Duration
+
+/**
+ * The real player on its real page, for tests of what a viewer sees and presses: the TV's
+ * activity, or the phone's page around a session, over the stand-in for libmpv and with a
+ * stand-in server that has a show of [EPISODES] episodes. Keys and fingers go in where
+ * Android puts them (the activity, the window), and what is on the screen is read from the
+ * page's semantics, so a test says "the seek bar has the remote" and not which function ran.
+ *
+ * Time passes by [pass] only; while a file plays its clock goes with it, as mpv's does.
+ */
+internal class PlayerScreen(private val server: Shows, settings: PlayerSettings = PlayerSettings()) : AutoCloseable {
+    /** The server: every episode is [EPISODE_SEC] long, with an intro at 1:30 and credits from 22:30 to its end. */
+    class Shows(var chapters: Boolean = true, var outro: Boolean = true) : AutoCloseable {
+        /** What the server says to a file's HEAD: its status, and the code in its headers. */
+        @Volatile var head: Pair<Int, String?> = 200 to null
+        val http = RecordingServer(answerHeaders = { s -> if (s.method == "HEAD") listOfNotNull(head.second?.let { "X-Roxy-Code" to it }).toMap() else emptyMap() }) { s ->
+            val ep = Regex("/v1/items/e(\\d+)$").find(s.path)?.groupValues?.get(1)?.toInt()
+            val src = Regex("/v1/sources/([0-9a-f-]{36})$").find(s.path)?.groupValues?.get(1)
+            when {
+                s.path == "/v1/system/info" -> 200 to """{"product":"roxy","id":"srv","name":"Test","api":{"level":${tv.roxy.tv.data.Compat.CLIENT_LEVEL},"minClient":1}}"""
+                s.method == "HEAD" -> head.first to ""
+                s.path == "/v1/auth/me" -> 200 to """{"id":"u","name":"viewer"}"""
+                s.path.endsWith("/token") -> 200 to """{"token":"mt","expiresAt":"2099-01-01T00:00:00Z"}"""
+                ep != null -> 200 to episode(ep)
+                src != null -> 200 to source(src)
+                s.path == "/v1/items" -> 200 to """{"items":[${(1..EPISODES).joinToString(",") { episode(it) }}],"total":$EPISODES}"""
+                s.path.endsWith("/trickplay") -> 404 to "{}"
+                else -> 200 to "{}"
+            }
+        }
+
+        private fun source(id: String): String {
+            val segments = listOfNotNull("""{"type":"intro","startMs":90000,"endMs":180000}""", if (outro) """{"type":"outro","startMs":1350000,"endMs":${EPISODE_SEC * 1000}}""" else null)
+            val marks = if (chapters) listOf("""{"startMs":0,"title":"Prologue"}""", """{"startMs":180000,"title":"Part A"}""", """{"startMs":700000,"title":"Part B"}""") else emptyList()
+            return """{"id":"$id","container":"matroska,webm","size":4000000000,"durationMs":${EPISODE_SEC * 1000},"isPrimary":true,
+                "streams":[{"index":0,"type":"video","codec":"h264","width":1920,"height":1080},{"index":1,"type":"audio","codec":"aac","language":"jpn"},{"index":2,"type":"subtitle","codec":"ass","language":"eng","title":"Dialogue"}],
+                "segments":$segments,"chapters":$marks}"""
+        }
+
+        private fun episode(n: Int) = """{"id":"e$n","type":"episode","title":"Episode $n","seriesId":"show","seriesTitle":"Show","seasonAired":1,"indexAired":$n,"watchOrder":$n,"hasMedia":true,"mediaSources":[${source(sourceId(n))}]}"""
+
+        override fun close() = http.close()
+    }
+
+    companion object {
+        const val EPISODES = 5
+        const val EPISODE_SEC = 1440
+        fun sourceId(n: Int) = "00000000-0000-0000-0000-%012d".format(n)
+    }
+
+    val app: RoxyApp = ApplicationProvider.getApplicationContext()
+    private var controller: ActivityController<out ComponentActivity>? = null
+    val activity: ComponentActivity get() = controller!!.get()
+    lateinit var session: PlayerSession; private set
+    lateinit var lib: MPVLib; private set
+    /** The phone page's state, as its host says it. */
+    var fullscreen by mutableStateOf(true)
+    var inPip by mutableStateOf(false)
+    /** The player was left (Back, the arrow, the end). */
+    var left = false; private set
+    val gone: Boolean get() = left || activity.isFinishing
+    /** The file's clock goes on while it plays (see [pass]); false to hold it, as a starved stream is. */
+    var playsOn = true
+    /** How long an open file takes to its first picture: a conversion says 0:00 until then, as mpv does of one. */
+    var pictureAfterMs = 200L
+    private var loadsSeen = 0
+    private var pictureIn = -1L
+
+    /** What mpv does of itself in [LOOK_MS]: the first picture of a file that was opened, then its clock. */
+    private fun mpvGoesOn() {
+        if (session.destroyed || !session.player.settled() || !lib.initialised || lib.destroyed) return
+        lib.settle()
+        if (lib.loads != loadsSeen) { loadsSeen = lib.loads; pictureIn = if (lib.refuseLoads > 0) -1 else pictureAfterMs }
+        if (pictureIn >= 0) {
+            pictureIn -= LOOK_MS
+            if (pictureIn < 0) {
+                val url = lib.calls.last { it.kind == "command" && it.name == "loadfile" }.let { (it.value as List<*>)[1].toString() }
+                val conversion = Regex("/transcode\\?.*start=([0-9.]+)").find(url)
+                conversion?.let { lib.say("time-pos", it.groupValues[1].toDouble()) }
+                // A conversion has no length of its own; a file's is not the server's to the last digit.
+                lib.say("duration", if (conversion != null) null else EPISODE_SEC + 0.023)
+                lib.say("eof-reached", false)
+                lib.send(MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART)
+            }
+        } else {
+            val at = lib.getPropertyDouble("time-pos")
+            if (playsOn && at != null && lib.getPropertyBoolean("pause") == false && lib.getPropertyBoolean("seeking") != true && lib.getPropertyBoolean("eof-reached") != true) {
+                val to = (at + LOOK_MS / 1000.0).coerceAtMost(EPISODE_SEC.toDouble())
+                lib.say("time-pos", to)
+                if (to >= EPISODE_SEC) lib.say("eof-reached", true)
+            }
+        }
+        lib.settle()
+    }
+
+    init {
+        runBlocking {
+            app.prefs.saveSession(Session(serverUrl = server.http.url, token = "t", userName = "viewer", profileId = "p", lastProfileId = "p", serverId = "srv"))
+            app.prefs.saveSettings(settings)
+        }
+    }
+
+    /** The TV's player on episode [n], from [start] seconds. [playing] false: opened, no surface yet. */
+    fun tv(n: Int = 1, start: Int = 0, playing: Boolean = true): PlayerScreen {
+        val intent = PlayerActivity.intent(app, "${server.http.url}/v1/stream/${sourceId(n)}?mt=mt", "Episode $n", "e$n", sourceId(n), start, app.prefs.settings.value, subtitleLine = "Show  S01E%02d".format(n), episode = true, seriesId = "show")
+        val c = Robolectric.buildActivity(PlayerActivity::class.java, intent).setup().windowFocusChanged(true)
+        controller = c
+        session = PlayerActivity::class.java.getDeclaredField("session").apply { isAccessible = true }.get(c.get()) as PlayerSession
+        lib = MPVLib.newest().also { it.holdsPicture = true }
+        return began(playing)
+    }
+
+    /** The phone's player (sideways when [fullscreen]) on episode [n], in a page of its own. */
+    fun phone(n: Int = 1, start: Int = 0, playing: Boolean = true): PlayerScreen {
+        val c = Robolectric.buildActivity(ComponentActivity::class.java).setup().windowFocusChanged(true)
+        controller = c
+        val host = object : PlayerSession.Host {
+            override fun back() { left = true }
+            override fun ended() {}
+            override val fullscreen: Boolean get() = this@PlayerScreen.fullscreen
+            override val inPip: Boolean get() = this@PlayerScreen.inPip
+            override fun toggleFullscreen() { this@PlayerScreen.fullscreen = !this@PlayerScreen.fullscreen }
+        }
+        val params = PlayerSession.Params(url = "${server.http.url}/v1/stream/${sourceId(n)}?mt=mt", title = "Episode $n", subtitleLine = "Show  S01E%02d".format(n), itemId = "e$n", sourceId = sourceId(n),
+            startSeconds = start, local = false, hwdec = "auto", vo = "gpu", subMode = "full", forceSid = 0, audioLangs = listOf("jpn"), subLangs = listOf("eng"), anime = true, showStats = false)
+        session = PlayerSession(activity, app, params, activity.lifecycleScope, host).also { it.refreshUi() }
+        lib = MPVLib.newest().also { it.holdsPicture = true }
+        activity.setContent { PlayerSurface(session, Modifier.fillMaxSize()) }
+        return began(playing)
+    }
+
+    private fun began(playing: Boolean): PlayerScreen {
+        pass(500)
+        if (playing) { surfaceMade(); until(15_000) { lib.loads > 0 && session.ui.hasNext }; pass(1_000) }
+        return this
+    }
+
+    /** The page's surface is there (Robolectric's own never says so). */
+    fun surfaceMade() {
+        val holder = FakeHolder()
+        for (sv in surfaces(activity.window.decorView)) for (cb in shadowOf(sv).fakeSurfaceHolder.callbacks.toList()) { cb.surfaceCreated(holder); cb.surfaceChanged(holder, 1, 1920, 1080) }
+        settle()
+    }
+
+    private fun surfaces(v: View, out: MutableList<SurfaceView> = mutableListOf()): List<SurfaceView> {
+        if (v is SurfaceView) out += v
+        if (v is ViewGroup) for (i in 0 until v.childCount) surfaces(v.getChildAt(i), out)
+        return out
+    }
+
+    // ---- time ----
+
+    /** What was asked of mpv is made and heard; no time passes. */
+    fun settle() {
+        repeat(2) {
+            if (!session.destroyed) session.player.settled()
+            if (lib.initialised && !lib.destroyed) lib.settle()
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
+    /** [ms] go by, in looks of [LOOK_MS]; [each] after every one. */
+    fun pass(ms: Long, each: () -> Unit = {}) {
+        var gone = 0L
+        while (gone < ms) {
+            mpvGoesOn()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(LOOK_MS))
+            Thread.sleep(2) // the network's threads
+            gone += LOOK_MS
+            each()
+        }
+    }
+
+    fun until(ms: Long, done: () -> Boolean): Boolean {
+        var gone = 0L
+        while (gone < ms && !done()) { pass(LOOK_MS); Thread.sleep(3); gone += LOOK_MS }
+        return done()
+    }
+
+    // ---- what is on the screen ----
+
+    fun nodes(): List<SemanticsNode> = android.view.inspector.WindowInspector.getGlobalWindowViews().flatMap { roots(it) }.flatMap { it.semanticsOwner.getAllSemanticsNodes(mergingEnabled = false) }
+
+    private fun roots(v: View, out: MutableList<RootForTest> = mutableListOf()): List<RootForTest> {
+        if (v is RootForTest) out += v
+        if (v is ViewGroup) for (i in 0 until v.childCount) roots(v.getChildAt(i), out)
+        return out
+    }
+
+    private fun words(n: SemanticsNode): List<String> = n.config.getOrNull(SemanticsProperties.Text)?.map { it.text }.orEmpty() + n.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() + listOfNotNull(n.config.getOrNull(SemanticsProperties.TestTag))
+    private fun wordsWithin(n: SemanticsNode): List<String> = words(n) + n.children.flatMap { wordsWithin(it) }
+
+    /** A node that says [what]: a text, a description or a test's tag. */
+    fun node(what: String): SemanticsNode? = nodes().firstOrNull { what in words(it) }
+    fun shows(what: String): Boolean = node(what) != null
+    fun texts(): List<String> = nodes().flatMap { it.config.getOrNull(SemanticsProperties.Text)?.map { t -> t.text }.orEmpty() }
+
+    /** What has the remote: the words of the focused node and of what is in it; null when nothing has. */
+    fun focus(): String? = nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.Focused) == true }?.let { wordsWithin(it).joinToString(" ").ifEmpty { "(nameless)" } }
+
+    // ---- what a viewer does ----
+
+    /** A press of the remote's [code] key ([held]: that many repeats too). */
+    fun key(code: Int, held: Int = 0) {
+        val t = SystemClock.uptimeMillis()
+        for (r in 0..held) { activity.dispatchKeyEvent(KeyEvent(t, SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN, code, r)); settle() }
+        activity.dispatchKeyEvent(KeyEvent(t, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, code, 0))
+        settle()
+        pass(LOOK_MS)
+    }
+
+    private var downAt = 0L
+    fun finger(action: Int, at: Offset) {
+        if (action == MotionEvent.ACTION_DOWN) downAt = SystemClock.uptimeMillis()
+        val e = MotionEvent.obtain(downAt, SystemClock.uptimeMillis(), action, at.x, at.y, 0)
+        activity.dispatchTouchEvent(e)
+        e.recycle()
+        settle()
+    }
+
+    fun tap(at: Offset) { finger(MotionEvent.ACTION_DOWN, at); pass(LOOK_MS); finger(MotionEvent.ACTION_UP, at); pass(400) }
+    fun tap(what: String) = tap(middle(what))
+    fun doubleTap(at: Offset) {
+        finger(MotionEvent.ACTION_DOWN, at); shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(20)); finger(MotionEvent.ACTION_UP, at)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(80))
+        finger(MotionEvent.ACTION_DOWN, at); shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(20)); finger(MotionEvent.ACTION_UP, at)
+        pass(LOOK_MS)
+    }
+
+    fun middle(what: String): Offset = checkNotNull(node(what)) { "nothing says \"$what\": ${nodes().flatMap { words(it) }}" }.boundsInRoot.center
+    /** A place on the player at [x] and [y] of its width and height. */
+    fun at(x: Float, y: Float): Offset = Offset(activity.window.decorView.width * x, activity.window.decorView.height * y)
+
+    /** The stream mpv reads breaks off. */
+    fun streamDrops() { lib.say("time-pos", null); lib.say("duration", null); lib.send(MPVLib.MpvEvent.MPV_EVENT_END_FILE); settle() }
+
+    override fun close() {
+        runCatching { controller?.pause()?.stop()?.destroy() }
+        if (this::session.isInitialized) runCatching { session.destroy() }
+        shadowOf(Looper.getMainLooper()).idle()
+        runCatching { server.close() }
+        runBlocking { app.prefs.clearSession(); app.prefs.saveSettings(PlayerSettings()) }
+    }
+}
+
+internal const val LOOK_MS = 50L
