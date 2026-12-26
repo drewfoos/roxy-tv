@@ -410,4 +410,58 @@ class PlayerMomentsTest {
         assertEquals(emptySet<String>(), said)
         assertEquals("${w.mpv.asked}", 3, w.mpv.asked.size)
     }
+
+    // ---- answers that come too late ----
+
+    @Test fun nextWhileTheFirstFileIsStillAskedAboutPlaysTheNext() {
+        val w = world(start = 300)
+        w.hold("/v1/sources/s1")
+        w.session.player.surfaceCreated(w.holder)
+        w.knowsNext()
+        w.session.actions.next(); w.quiet()
+        w.free("/v1/sources/s1"); w.quiet()
+        assertEquals("i2", w.session.itemId)
+        assertEquals("only the next one is opened: ${w.mpv.asked}", listOf("stream/s2"), w.mpv.asked.map { it.toString().substringBefore('?') })
+    }
+
+    @Test fun aQualityPickedWhileTheFileIsStillAskedAboutIsWhatPlays() {
+        val w = world(start = 300)
+        w.hold("/v1/sources/s1")
+        w.session.player.surfaceCreated(w.holder); w.settle()
+        w.session.actions.setQuality("480"); w.quiet()
+        w.free("/v1/sources/s1"); w.quiet()
+        assertTrue("${w.mpv.asked}", "height=480" in w.lastAsked)
+        assertEquals("${w.mpv.asked}", 1, w.mpv.asked.size)
+        w.plays(1.0)
+        assertEquals("480", w.session.ui.qualityKey)
+        w.shows(301.0)
+        // What the server said of the file is known all the same.
+        assertTrue(w.session.ui.segments.isNotEmpty() && w.session.ui.durationSec == 1440.0)
+    }
+
+    @Test fun aTokenThatComesAfterTheViewerWentBackToTheOriginalIsForNothing() {
+        val w = playing()
+        w.app.api.forgetMediaToken("s1")
+        w.hold("/token")
+        w.session.actions.setQuality("480"); w.settle()
+        w.session.actions.setQuality("original"); w.settle()
+        w.free("/token"); w.quiet()
+        assertTrue("${w.mpv.asked}", "/stream/s1" in w.lastAsked)
+        w.plays(1.0)
+        assertEquals("original", w.session.ui.qualityKey)
+    }
+
+    @Test fun aRefusalOfAStreamNobodyWantsAnyMoreIsNotShown() {
+        val w = playing()
+        w.session.actions.setQuality("480"); w.quiet()
+        w.head = 404 to "file_gone"
+        w.hold("/v1/stream/s1")
+        w.mpv.refused(500); w.settle()
+        w.session.actions.setQuality("720"); w.quiet()
+        w.plays(1.0)
+        w.free("/v1/stream/s1"); w.quiet(); w.idle(500)
+        assertNull(w.session.refused)
+        assertFalse(w.pausedNow)
+        w.shows(302.0)
+    }
 }

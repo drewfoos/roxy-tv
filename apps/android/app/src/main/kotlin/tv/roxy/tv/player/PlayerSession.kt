@@ -358,8 +358,18 @@ class PlayerSession(
      */
     private fun place(): Double? = reloadTarget ?: pendingStart ?: life.standsAt ?: player.timePosSeconds()
 
-    /** The stream that opens next was asked to begin at [at]: the place until it is there (see [place]). */
-    private fun opensAt(at: Double) { reloadTarget = at; pendingStart = null }
+    /** The stream that opens next was asked to begin at [at]: the place until it is there (see [place]). Its number (see [decided]). */
+    private fun opensAt(at: Double): Int { reloadTarget = at; pendingStart = null; return ++decided }
+
+    /**
+     * Counts the streams decided on: an item's file, another quality, a seek that needs a
+     * stream of its own, a reconnect. Most of them wait for an answer of the server first (what
+     * the file is, a media token, why it was refused), for seconds over a slow line, and the
+     * viewer may have decided on another one by then: whoever waited looks whether its own is
+     * still the one, and lets it be otherwise. (Next pressed while the first file's facts were
+     * on their way opened the first file again, under the next one's name.)
+     */
+    private var decided = 0
 
     /** The open stream is where it was asked to begin ([want]), or has played on from somewhere else. */
     private fun begunThere(want: Double, timePos: Double): Boolean =
@@ -941,6 +951,7 @@ class PlayerSession(
         if (interlacedStandInUsed) { interlacedStandInUsed = false; quality = QualityOption.Original }
         sourceDurationSec = null
         reloadTarget = null
+        val mine = ++decided
         transcoding = false
         slowLink.reset()
         fileBytesPerSec = 0
@@ -1025,6 +1036,7 @@ class PlayerSession(
             // lookup as above), then play.
             scope.launch {
                 val src = source.await()
+                if (destroyed || this@PlayerSession.sourceId != sourceId) return@launch // (Next was pressed meanwhile)
                 timeline?.mark("facts")
                 val streams = src?.streams
                 // The file's fonts apart (Fonts.kt): fetched (once, by their content) while the
@@ -1049,35 +1061,45 @@ class PlayerSession(
                 val asItIs = !wantTranscode || (qualityFromSettings && !worthTranscoding(quality, source.await()))
                 val standIn = if (asItIs && !local && sourceId != null && app.prefs.session.value.isLoggedIn && autoQuality)
                     interlacedStandIn(streams?.firstOrNull { it.type == "video" }, QualityOption.Original, QualityOption.classHeight(streams)) else null
-                if (standIn != null) {
-                    Timber.i("interlaced video: opened as a conversion at %s, which deinterlaces it", standIn.key)
-                    quality = standIn
-                    interlacedStandInUsed = true
-                }
                 // A quality from the settings is for saving data: a file already smaller
                 // than it plays as-is. One picked in the menu is always honoured.
                 val use = (wantTranscode || standIn != null) && (standIn != null || !qualityFromSettings || worthTranscoding(quality, source.await()))
                 if (wantTranscode && !use) Timber.i("preferred quality %s skipped: the file is already smaller", quality.key)
                 val mt = if (use) runCatching { app.api.mediaToken(sourceId) }.getOrNull() else null
-                // Without a token the file itself plays: it is not a transcode (its track
-                // numbers are the file's own, see savedAudioStart / subtitleStart).
-                transcoding = use && mt != null
                 // A conversion too: asked for with them apart, it carries none (N1).
                 val had = fonts?.await()
+                if (destroyed || this@PlayerSession.sourceId != sourceId) return@launch
                 itemFonts = had?.dir?.path
                 if (had?.rest != null) fontsFollow(sourceId, had.dir.path, had.rest)
                 if (itemFonts != null) timeline?.mark("fonts")
-                // The server's view of a Matroska file for players, with or without fonts in it (see playerViewWanted).
-                itemApart = src != null && playerViewWanted(src.container, src.attachments.size, fontsHad = itemFonts != null, local = false, transcoded = transcoding)
+                // The server's view of a Matroska file for players, with or without fonts in it (see
+                // playerViewWanted): for every open of the file itself, also after a conversion.
+                itemApart = src != null && playerViewWanted(src.container, src.attachments.size, fontsHad = itemFonts != null, local = false, transcoded = false)
                 // What the file takes of the link, for how far a seek reads back for its subtitles (SubtitlePreroll).
                 if (src != null) fileBytesPerSec = (sourceKbps(src) * 1000 / 8).toLong()
-                timeline?.mark("load")
-                Timber.i("fonts: %s%s", if (fonts == null) "none apart" else if (itemFonts != null) "apart" else "in the file (not had apart)", if (itemApart) "; opened as the server's view for players" else "")
-                applyLanguageOverrides() // numbered as what is about to be opened numbers them
-                life.fileRequested()
                 // The original file's numbering; a transcode is opened on mpv's own choice.
                 itemPreload = preloadTracks(streams.orEmpty())
                 itemPicture = knownPicture(streams)
+                if (mine != decided) {
+                    // Another stream of it was decided on meanwhile (a quality picked in the menu):
+                    // that one plays, and what is known of the file now is for its next open.
+                    Timber.i("%s: another stream was asked for meanwhile", sourceId)
+                    applyLanguageOverrides()
+                    if (life.phase == PlaybackLifecycle.Phase.Playing) addSidecars() // (open already, without them)
+                    return@launch
+                }
+                if (standIn != null) {
+                    Timber.i("interlaced video: opened as a conversion at %s, which deinterlaces it", standIn.key)
+                    quality = standIn
+                    interlacedStandInUsed = true
+                }
+                // Without a token the file itself plays: it is not a transcode (its track
+                // numbers are the file's own, see savedAudioStart / subtitleStart).
+                transcoding = use && mt != null
+                timeline?.mark("load")
+                Timber.i("fonts: %s%s", if (fonts == null) "none apart" else if (itemFonts != null) "apart" else "in the file (not had apart)", if (itemApart && !transcoding) "; opened as the server's view for players" else "")
+                applyLanguageOverrides() // numbered as what is about to be opened numbers them
+                life.fileRequested()
                 if (mt != null) askConversion(sourceId, start.toDouble(), mt)
                 else player.play(url, start, sid = itemPreload.sid,
                     aid = itemPreload.aid, sidByPolicy = itemPreload.byPolicy, picture = itemPicture, resume = true,
@@ -1187,11 +1209,12 @@ class PlayerSession(
         reconnectJob?.cancel()
         waitJob?.cancel()
         val sid = sourceId
+        val mine = decided
         refusalJob = scope.launch {
             val asked = if (sid == null) Asked.FileFine else try {
                 app.api.whyRefused(sid)?.let { Asked.Refused(it) } ?: Asked.FileFine
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: java.io.IOException) { Asked.Away }
-            if (destroyed) return@launch
+            if (destroyed || mine != decided) return@launch // (another stream was asked for meanwhile: this one is nobody's any more)
             val step = afterRefusedOpen(status, asked, transcoding, refusedTries)
             Timber.w("open refused (http %d) at %.1f s: %s -> %s", status, at, asked, step)
             // A quality asked of a video that was playing, refused for want of a conversion
@@ -1204,6 +1227,7 @@ class PlayerSession(
                 applyLanguageOverrides()
                 if (sid != null) app.api.forgetMediaToken(sid)
                 val url = if (sid != null) runCatching { app.api.streamUrl(sid, app.api.mediaToken(sid)) }.getOrNull() else null
+                if (destroyed || mine != decided) return@launch
                 if (url != null) directUrl = url
                 reopenSameItem(at)
                 flashOsd(PLAYING_THE_ORIGINAL, 6000)
@@ -1215,11 +1239,12 @@ class PlayerSession(
                 is OpenStep.Reopen -> { refusedTries++; reopenAfterRefusal(at, freshToken = step.freshToken) }
                 is OpenStep.Wait -> {
                     refusedTries++
-                    opensAt(at)
+                    val waits = opensAt(at)
                     if (step.words != null) flashOsd(step.words, 0)
                     delay(step.ms)
                     if (destroyed) return@launch
-                    if (step.words != null) flashOsd(null)
+                    if (step.words != null && osd == step.words) flashOsd(null)
+                    if (waits != decided) return@launch
                     reopenAfterRefusal(at, freshToken = false)
                 }
                 is OpenStep.Refuse -> refuse(at, step.refusal)
@@ -1230,6 +1255,7 @@ class PlayerSession(
     /** Stopped on [at], saying why ([r]): the controls give way to the words and their button. */
     private fun refuse(at: Double, r: Refusal) {
         reloadTarget = null
+        decided++
         life.refused(at)
         player.standStill()
         flashOsd(null)
@@ -1272,12 +1298,13 @@ class PlayerSession(
         val sid = sourceId
         if (freshToken && sid != null) app.api.forgetMediaToken(sid)
         life.reconnectScheduled(at)
-        opensAt(at)
+        val mine = opensAt(at)
         player.goOn()
         scope.launch {
-            if (destroyed || !life.reopening()) return@launch
+            if (destroyed || mine != decided || !life.reopening()) return@launch
             if (transcoding) { restartTranscode(at); return@launch }
             val url = if (sid != null && !local) runCatching { app.api.streamUrl(sid, app.api.mediaToken(sid)) }.getOrNull() ?: directUrl else directUrl
+            if (destroyed || mine != decided) return@launch
             directUrl = url
             val tracks = reloadTracks()
             player.play(url, at.toInt(), sid = tracks.sid, aid = tracks.aid, sidByPolicy = tracks.byPolicy, picture = itemPicture, fontsDir = itemFonts, softwareVideo = itemSoftware, apart = itemApart, bytesPerSec = fileBytesPerSec)
@@ -1469,7 +1496,7 @@ class PlayerSession(
         val wait = RECONNECT_DELAYS_MS[reconnects.used]
         reconnects.reconnected(at)
         life.reconnectScheduled(at) // the dropped stream's end events are not the end of the episode
-        opensAt(at)
+        val mine = opensAt(at)
         flashOsd(LOST_CONNECTION, 0)
         refreshUi(forceGlue = true)
         // The last position goes in now (kept locally if the server is away), so leaving
@@ -1486,6 +1513,7 @@ class PlayerSession(
             // restarted server has forgotten the old one.
             val sid = sourceId
             val url = if (sid != null && !local) runCatching { app.api.streamUrl(sid, app.api.mediaToken(sid)) }.getOrNull() ?: directUrl else directUrl
+            if (destroyed || mine != decided) return@launch
             directUrl = url
             if (!life.reopening()) return@launch
             // On the tracks it played on: opened on mpv's choice, the session's picks then
@@ -1505,6 +1533,7 @@ class PlayerSession(
      */
     private fun waitForServer(at: Double, usedUp: Boolean = false, failedHttp: Int? = null) {
         waitJob?.cancel()
+        decided++ // (whatever was on its way before is not waited for)
         life.waitForServer(at)
         player.standStill()
         // After a used-up round the "reconnecting" line stays until the server has been asked.
@@ -1950,7 +1979,7 @@ class PlayerSession(
         Timber.i("transcode %s from %.1f s", quality.key, at)
         transcoding = true
         applyLanguageOverrides()
-        opensAt(at)
+        val mine = opensAt(at)
         life.reloadStarted(at) // the replaced stream's end is not the end of the episode
         val cached = app.api.cachedMediaToken(sid)
         if (cached != null) {
@@ -1958,11 +1987,11 @@ class PlayerSession(
         } else {
             // A download playing offline-first has no media token yet: fetch one, then switch.
             scope.launch {
-                runCatching { app.api.mediaToken(sid) }
-                    .onSuccess { askConversion(sid, at, it) }
+                val token = runCatching { app.api.mediaToken(sid) }
+                if (destroyed || mine != decided) return@launch // (back to the file, or on to another place, meanwhile)
+                token.onSuccess { askConversion(sid, at, it) }
                     .onFailure {
                         Timber.w(it, "media token")
-                        if (destroyed) return@onFailure
                         // A download goes back to its own file. For a stream it is an open that
                         // failed, whatever it was for: a change of quality with no token sat
                         // under a spinner for the reload's 20 s, and then the menu named a
@@ -2036,8 +2065,9 @@ class PlayerSession(
         stallWatch.reset()
         if (transcoding) { restartTranscode(at); return }
         val sid = sourceId ?: return
+        val mine = decided
         fun reopenWith(token: String) {
-            if (destroyed || life.phase != PlaybackLifecycle.Phase.Playing) return
+            if (destroyed || mine != decided || life.phase != PlaybackLifecycle.Phase.Playing) return
             directUrl = app.api.streamUrl(sid, token)
             reopenSameItem(at)
         }
