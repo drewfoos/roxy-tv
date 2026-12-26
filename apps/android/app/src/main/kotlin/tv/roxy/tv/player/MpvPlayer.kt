@@ -858,6 +858,8 @@ class MpvPlayer(
     @Volatile private var begunAsked = 0
     /** mpv has begun the file that was asked for last (see [play], [forgetComing]): what it says is of that one. */
     val lastAskedBegan: Boolean get() = begunAsked == asked
+    /** mpv has been told of it: the one before is over. */
+    val lastAskedTold: Boolean get() = toldAsked == asked
     @Volatile private var loading = false
 
     /**
@@ -1010,6 +1012,7 @@ class MpvPlayer(
         if (perFile != null) Timber.i("this file: %s", perFile)
         mpv.command(if (perFile == null) arrayOf("loadfile", loadUrl, "replace") else arrayOf("loadfile", loadUrl, "replace", "-1", perFile))
         // Playing or paused as the viewer has it, whatever mpv paused by itself at the last one's end.
+        betweenVideos = false; stands = false
         mpv.setPropertyBoolean("pause", wantsPaused)
     }
 
@@ -1047,16 +1050,29 @@ class MpvPlayer(
     /** The viewer goes on to another video: that one plays, from its load on (the old one is left as it is until then). */
     fun nextFilePlays() { wantsPaused = false }
     /** There is no stream to play: the picture stands, without that being the viewer's pause ([goOn] ends it). */
-    fun standStill() { if (!destroyed) mpv.setPropertyBoolean("pause", true) }
-    fun goOn() { if (!destroyed) mpv.setPropertyBoolean("pause", wantsPaused) }
+    fun standStill() { stands = true; if (!destroyed) mpv.setPropertyBoolean("pause", true) }
+    fun goOn() { stands = false; if (!destroyed && !betweenVideos) mpv.setPropertyBoolean("pause", wantsPaused) }
+    @Volatile private var stands = false
+
+    /**
+     * The viewer has gone on to another video, and its file cannot be asked for yet (over a
+     * slow line that takes seconds): the old one stands still until it is, and a pause in
+     * between is one of the video that comes.
+     */
+    @Volatile var betweenVideos = false; private set
+    fun standForNext() { if (!destroyed) { betweenVideos = true; mpv.setPropertyBoolean("pause", true) } }
 
     /** From what was last asked for, not only what mpv has reported: two quick presses are a pause and a play, however busy mpv is. */
-    fun togglePause() = setPaused(!(bool("pause") ?: pausedFlag))
+    fun togglePause() = setPaused(!(if (betweenVideos) wantsPaused else bool("pause") ?: pausedFlag))
 
     /** Exact relative seek (the default for relative seeks lands on a keyframe, 7 or 13 s for a "10"). */
     // ---- direct control (used by the on-screen controls) ----
 
-    fun setPaused(paused: Boolean) { wantsPaused = paused; if (!destroyed) mpv.setPropertyBoolean("pause", paused) }
+    fun setPaused(paused: Boolean) {
+        wantsPaused = paused
+        if (destroyed) return
+        if (betweenVideos) post { listener?.onPauseChanged(paused) } else mpv.setPropertyBoolean("pause", paused)
+    }
 
     /** To [seconds], exactly there also in the first second of a start at the keyframe (see [keyframeStart]). */
     fun seekTo(seconds: Double) = cmd("seek", "%.3f".format(java.util.Locale.ROOT, seconds), "absolute+exact")
@@ -1415,7 +1431,7 @@ class MpvPlayer(
 
     fun durationSeconds(): Double? = dbl("duration")
 
-    fun isPaused(): Boolean = pausedFlag
+    fun isPaused(): Boolean = if (betweenVideos) wantsPaused || stands else pausedFlag
 
     /** Waiting on the network, a seek or a load (not a pause the viewer asked for). */
     fun isBuffering(): Boolean = lastBuffering
@@ -1836,7 +1852,7 @@ class MpvPlayer(
     override fun eventProperty(property: String, value: Boolean) {
         heard(property, value)
         when (property) {
-            "pause" -> { pausedFlag = value; post { listener?.onPauseChanged(value) } }
+            "pause" -> { pausedFlag = value; post { if (!betweenVideos) listener?.onPauseChanged(value) } }
             "paused-for-cache" -> cacheFlag = value
             "seeking" -> seekingFlag = value
             "core-idle" -> idleFlag = value

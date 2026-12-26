@@ -220,6 +220,8 @@ class PlayerSession(
         private const val PLACE_OWN_MS = 2_000L
         /** How long a seek is shown as made before mpv says so (see [soughtTo]): its core can be busy for most of a second. */
         private const val SOUGHT_MS = 3_000L
+        /** Next is answered by the next one's file within this, or the old one stops: on a fast line nothing stands still in between. */
+        private const val NEXT_COMES_MS = 250L
     }
 
     val player: MpvPlayer
@@ -1438,6 +1440,12 @@ class PlayerSession(
         previewsOf(null)
         flashOsd(null)
         prepareAndPlay(req.url, req.sourceId, req.local, req.startSeconds)
+        // Its file waits for what the server says of it: the old one played on under the new
+        // one's name for as long as that took, and the press looked lost.
+        scope.launch {
+            delay(NEXT_COMES_MS)
+            if (!destroyed && itemId == req.item.id && changingItem && (life.oldFileOnItsWay || !player.lastAskedTold)) { player.standForNext(); refreshUi(forceGlue = true) }
+        }
         showAdvisory(req.item.id)
         // Episodes passed over for not being on the phone are said as it starts (OV-11), whether the card was up or not.
         tv.roxy.tv.ui.skippedWords(req.skipped)?.let { flashOsd(it, 4000) }
@@ -1885,11 +1893,12 @@ class PlayerSession(
         // stream a transcode from it, and the top entry goes back to the file here.
         val menu = qualityMenu(sourceHeight, hasSource = sourceId != null, signedIn = app.prefs.session.value.isLoggedIn, local = local, serverOnline = !serverAway)
         // A transcode stream has no length of its own; the source knows it.
-        val durationSec = (if (transcoding) sourceDurationSec else null) ?: player.durationSeconds() ?: sourceDurationSec ?: 0.0
+        // (Nor what mpv says while it still has the episode before this one.)
+        val durationSec = (if (transcoding) sourceDurationSec else null) ?: (if (changingItem) null else player.durationSeconds()) ?: sourceDurationSec ?: (if (changingItem) itemDurationSec() else null) ?: 0.0
         position = PlayerPosition(
             positionSec = place() ?: 0.0,
             // A download playing from this device is all there: the band reaches the end.
-            bufferedSec = loadedToSec(fromDisk, durationSec, player.cacheEndSeconds()),
+            bufferedSec = loadedToSec(fromDisk, durationSec, if (changingItem) null else player.cacheEndSeconds()),
             scrubSec = scrubTarget,
         )
         ui = PlayerUiState(
@@ -1901,7 +1910,7 @@ class PlayerSession(
             qualityNote = menu.note,
             castAvailable = !(local && serverAway),
             paused = player.isPaused(),
-            buffering = (player.isBuffering() || reconnecting || (switching && reloadTarget != null)) && !player.isPaused(),
+            buffering = (player.isBuffering() || player.betweenVideos || reconnecting || (switching && reloadTarget != null)) && !player.isPaused(),
             muted = player.isMuted(),
             speed = player.speed(),
             fillScreen = player.isFill(),

@@ -729,6 +729,71 @@ class PlayerMomentsTest {
         assertEquals(600_000.0, w.session.positionMs().toDouble(), 1000.0)
     }
 
+    // Over a slow line the next one's file is asked for only seconds after the press: the old one
+    // played on under the new one's name, and nothing said that anything was coming.
+    @Test fun nextIsAnsweredAtOnce() {
+        val w = playing("480").knowsNext()
+        w.app.api.forgetMediaToken("s2")
+        w.hold("/token")
+        w.session.actions.next(); w.settle()
+        assertEquals("i2", w.session.itemId)
+        w.shows(0.0)
+        w.idle(500)
+        val left = w.mpv.place!!
+        w.idle(5_000) {
+            w.shows(0.0, "its own place")
+            assertTrue("something is coming", w.session.ui.buffering && !w.session.ui.paused)
+        }
+        assertEquals("the old one has stopped", left, w.mpv.place!!, 0.05)
+        assertEquals("told once where it was left", 1, w.reports().filter { it.first == "i1" }.map { it.second }.distinct().count { it > 300.0 })
+        w.free("/token"); w.quiet()
+        assertTrue(w.lastAsked, "/s2/" in w.lastAsked)
+        w.plays(1.0)
+        w.shows(1.0)
+        assertFalse(w.pausedNow || w.session.ui.paused || w.session.ui.buffering)
+    }
+
+    @Test fun aPauseWhileTheNextOneComesIsForThatOne() {
+        val w = playing("480").knowsNext()
+        w.app.api.forgetMediaToken("s2")
+        w.hold("/token")
+        w.session.actions.next(); w.settle(); w.idle(1_000)
+        w.session.playPause(); w.settle()
+        assertTrue("paused", w.session.ui.paused && !w.session.ui.buffering)
+        w.session.playPause(); w.settle()
+        assertTrue("and not", !w.session.ui.paused && w.session.ui.buffering)
+        w.session.playPause(); w.settle()
+        w.free("/token"); w.quiet()
+        w.plays(1.0)
+        assertTrue(w.pausedNow && w.session.ui.paused)
+        w.shows(0.0)
+        w.session.playPause(); w.settle(); w.idle(1_000)
+        w.shows(1.0)
+    }
+
+    // The next one cannot be had: what is said then is said of that one, and the old one stays where it stopped.
+    @Test fun nextWithTheServerAwayWaitsForTheNextOne() {
+        val w = playing("480").knowsNext()
+        w.app.api.forgetMediaToken("s2")
+        w.away = true
+        w.session.actions.next(); w.quiet(); w.idle(500)
+        val left = w.mpv.place
+        var said = false
+        w.idle(150_000, step = 500) {
+            said = said || w.session.osd.orEmpty().startsWith("Can't reach Roxy")
+            assertEquals("i2", w.session.itemId)
+            w.shows(0.0)
+            if (w.mpv.opening) w.mpv.refused() else if (w.mpv.current?.url.orEmpty().contains("/s1/")) assertEquals("the old one has stopped", left!!, w.mpv.place!!, 0.05)
+        }
+        assertTrue("the waiting line: ${w.session.osd}", said)
+        assertFalse(w.session.ui.buffering)
+        w.away = false
+        w.idle(90_000, step = 500) { if (w.mpv.opening) { w.mpv.opened(); w.mpv.picture() } }
+        assertTrue("${w.mpv.asked}", "s2" in w.mpv.current!!.url)
+        assertNull(w.session.osd)
+        assertFalse(w.pausedNow)
+    }
+
     // Over a slow line another quality takes its time: Next was not taken until it was open.
     @Test fun nextWhileAnotherQualityOpensPlaysTheNext() {
         val w = playing().knowsNext()
