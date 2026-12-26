@@ -1,5 +1,6 @@
 package tv.roxy.tv.player
 
+import dev.jdtech.mpv.MPVLib
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -42,6 +43,20 @@ class PlayerPageWaitsTest {
         assertEquals("looks without the spinner in between", 0, still)
         screen.pass(1_000)
         assertFalse("and with the picture it is gone", screen.shows("buffering"))
+    }
+
+    /**
+     * Making the player holds the main thread, and a press that came meanwhile is heard
+     * before the next frame is drawn: the page went without ever having heard of the player
+     * it had just made, and mpv and the system's media controls of it stayed for good.
+     */
+    @Test fun aPlayerMadeAsAnotherEpisodeIsPressedEndsWithItsPage() {
+        screen.page()
+        screen.theMomentThereIsAPlayer()
+        val first = MPVLib.newest()
+        screen.dock.open("e2", "Episode 2")
+        assertTrue("the episode pressed has its player", screen.until(10_000) { screen.app.remote.activePlayer?.itemId == "e2" })
+        assertTrue("and the one before it has ended", screen.until(5_000) { first.destroyed })
     }
 
     /** The TV's player opens on a page of its own, and its file is asked for a moment later (its facts, its fonts). */

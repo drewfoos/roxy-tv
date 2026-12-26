@@ -361,6 +361,10 @@ fun PhoneEpisode(
         }
     }
 
+    // A player made after the last frame of a page that goes (another episode pressed while
+    // the making held the main thread) was never seen by the effect above: it ends here.
+    DisposableEffect(Unit) { onDispose { sessionHolder.value?.destroy() } }
+
     val ep = episode
     val next = siblings.dropWhile { it.id != ep?.id }.drop(1).firstOrNull { it.isPlayable }
     val full = landscape || inPip

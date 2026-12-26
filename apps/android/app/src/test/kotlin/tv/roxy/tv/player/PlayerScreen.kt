@@ -214,8 +214,31 @@ internal class PlayerScreen(private val server: Shows, settings: PlayerSettings 
         check(until(15_000) { app.remote.activePlayer != null }) { "no player" }
         session = app.remote.activePlayer!!
         lib = MPVLib.newest().also { it.holdsPicture = true }
+        loadsSeen = 0; pictureIn = -1
         return this
     }
+
+    /** The main thread goes on, a task at a time, and stops the moment there is a player: no frame has been drawn since. */
+    fun theMomentThereIsAPlayer() {
+        val looper = shadowOf(Looper.getMainLooper())
+        for (i in 1..20_000) {
+            if (app.remote.activePlayer != null) return
+            if (looper.isIdle) { Thread.sleep(1); ShadowSystemClock.advanceBy(Duration.ofMillis(1)) } else { looper.runOneTask(); Snapshot.sendApplyNotifications() }
+        }
+        error("no player")
+    }
+
+    /** The page has another player than the one looked at so far: that one from now on, with a surface. */
+    fun follow() {
+        val now = app.remote.activePlayer ?: return
+        if (now.destroyed || (::session.isInitialized && now === session)) return
+        arrived()
+        pass(100) // its picture has a place on the page a frame or two after
+        if (!now.destroyed) surfaceMade()
+    }
+
+    /** All that is said and marked on the screen, for a failure's words. */
+    fun said(): List<String> = nodes().flatMap { words(it) }
 
     private fun began(playing: Boolean): PlayerScreen {
         pass(500)
