@@ -15,7 +15,7 @@ import { connection } from '../api/connection'
 import { BUSY_WAIT_SEC } from './look'
 import { Player, STALL_MS, WAITING_FOR_SERVER } from './Player'
 import { FakeVideo } from './fakeVideo'
-import { server } from './fakeServer'
+import { DURATION, server } from './fakeServer'
 import { answer, begin, comes, end, episode, film, key, leave, open, pick, plays, really, say, seen, settle, turnTo, wait } from './playerWorld'
 
 beforeEach(begin)
@@ -413,5 +413,87 @@ describe('what the player says and does while a stream opens', () => {
       expect(film().paused).toBe(false)
       expect(seen()).toMatchObject({ time: 200, error: null, button: 'Pause' })
     })
+  })
+})
+
+// A stream that sends nothing for STALL_MS is opened again. On a link too slow for the film
+// one that was coming all along was, every fifteen seconds: what had come was thrown away,
+// and after a few in a row the viewer was told the server had stopped sending.
+describe('the watch on a stream that stands still', () => {
+  const trickles = async (sec: number) => {
+    for (let i = 0; i < sec; i++) {
+      film().trickle()
+      await say()
+      await wait(1000)
+    }
+  }
+
+  it('leaves one alone that is coming, however slowly, and opens it again once it stops', async () => {
+    prefs.set({ quality: 480 })
+    await open(Player, episode('a', { at: 200 }))
+    await say()
+    await trickles(60)
+    expect(film().opened).toHaveLength(1)
+    expect(seen()).toMatchObject({ spinner: true, error: null, time: 200 })
+    await wait(STALL_MS)
+    expect(film().opened).toHaveLength(2)
+    expect(film().base).toBe(200)
+  })
+
+  for (const [what, goesOn] of [['plays', () => film().data(60)], ['sends', () => film().trickle()]] as const)
+    it(`leaves one alone that ${what} again while the server is asked about it`, async () => {
+      await open(Player, episode('a', { at: 200 }))
+      await comes(10)
+      await plays(10) // (nothing left at 210)
+      const answers: (() => void)[] = []
+      vi.stubGlobal('fetch', () => new Promise((ok) => answers.push(() => ok({ ok: true, status: 200, headers: new Headers() }))))
+      await wait(STALL_MS)
+      expect(answers).toHaveLength(1)
+      goesOn()
+      await say()
+      answers[0]()
+      await settle()
+      expect(film().opened).toHaveLength(1)
+      expect(seen()).toMatchObject({ error: null, notes: '', time: 210 })
+      if (what === 'plays') return
+      await wait(STALL_MS) // nothing more came
+      expect(answers).toHaveLength(2)
+    })
+
+  it('looks after one that opens paused too: its spinner turned for good', async () => {
+    prefs.set({ quality: 480 })
+    await open(Player, episode('a', { at: 200 }))
+    await comes()
+    key(' ')
+    await say()
+    key('ArrowRight')
+    await say()
+    server.up = false
+    await wait(STALL_MS)
+    expect(seen()).toMatchObject({ time: 210, spinner: false, button: 'Play' })
+    expect(seen().notes).toContain(WAITING_FOR_SERVER)
+    server.up = true
+    await act(async () => { await connection.check() })
+    await say()
+    await comes()
+    expect(film().paused).toBe(true)
+    expect(seen()).toMatchObject({ time: 210, spinner: false, button: 'Play', notes: '' })
+  })
+
+  it('asks nothing about a stream a paused browser chose not to fetch', async () => {
+    prefs.set({ quality: 480 })
+    await open(Player, episode('a', { at: 200 }))
+    await comes()
+    key(' ')
+    await say()
+    key('ArrowRight')
+    await say()
+    film().header(DURATION)
+    film().suspend()
+    await say()
+    expect(seen()).toMatchObject({ time: 210, spinner: false, button: 'Play' })
+    await wait(STALL_MS * 6)
+    expect(film().opened).toHaveLength(2)
+    expect(seen().error).toBeNull()
   })
 })

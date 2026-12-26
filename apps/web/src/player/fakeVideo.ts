@@ -173,6 +173,10 @@ export class FakeVideo {
   trickle() {
     if (this.src && !this.error) this.add('progress')
   }
+  /** The browser has fetched what it wants for now (a paused one, often no more than the header). */
+  suspend() {
+    if (this.src && !this.error) this.add('suspend')
+  }
   /** Time passes: a time update every quarter of a second, as far as there is data. */
   pass(sec: number) {
     for (let left = sec; left > 1e-9 && !this.paused && this.readyState >= 3 && !this.ended; left -= 0.25) {

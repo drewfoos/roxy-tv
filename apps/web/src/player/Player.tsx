@@ -870,9 +870,20 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     }
     // ---- a stream that stopped sending (WP-2) ----
     let stallTimer: number | null = null
+    /** The server is being asked about a stream that stands still. */
+    let stuck = false
     const dropStall = () => {
       if (stallTimer != null) window.clearTimeout(stallTimer)
       stallTimer = null
+      stuck = false
+    }
+    const watchStall = () => {
+      dropStall()
+      stallTimer = window.setTimeout(onStall, STALL_MS)
+    }
+    // Something came, if not enough to play yet: it has not stopped sending.
+    const onProgress = () => {
+      if (stallTimer != null || stuck) watchStall()
     }
     // The file's header is in: it goes to the place it was opened for (a browser may have
     // dropped it, set before this), and holds it from here on.
@@ -884,7 +895,8 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     }
     const onStall = () => {
       stallTimer = null
-      if (v.paused) return
+      if (v.paused && !awaiting.current) return
+      stuck = true
       // Asked of the server, as a failure is: away, it is waited for; the token refused,
       // renewed; the file gone, said. Served, the stream is opened again where it was, as
       // a cut is, and said after a few in a row.
@@ -896,9 +908,9 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
           return STOPPED_SENDING
         }
         reopens.current.reopened(at)
-        reload(at, audioIndexRef.current, true)
+        reload(at, audioIndexRef.current)
         return null
-      })
+      }, false, () => stuck)
     }
     // The spinner, and the watch on it, end with whatever ends the wait: playing, a pause,
     // a new stream, a failure. It was cleared only by playing, and stayed over a film that
@@ -908,20 +920,24 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       awaiting.current = false
       setWaiting(false)
     }
-    // (The events of the stream before are said after the next one is asked for, and a
-    // stream that opens paused has no picture yet either: the spinner is not theirs to end.)
-    const noWait = () => {
+    // The stream before is gone; the next one's spinner may be up already, and it is watched
+    // from when it is asked for (one that opens paused never says 'waiting').
+    const onEmptied = () => {
       dropStall()
       if (!awaiting.current) setWaiting(false)
     }
-    // A picture is there. One that is to play ends the wait when it plays.
+    const onNewStream = () => {
+      if (awaiting.current) watchStall()
+    }
+    // A picture is there, or all that a paused browser fetches for now. A stream that is to
+    // play ends the wait when it plays.
     const onPicture = () => {
       awaiting.current = false
-      if (v.paused && !meantToPlay.current) setWaiting(false)
+      if (v.paused && !meantToPlay.current) endWait()
     }
     const onPause = () => {
       if (!v.error) setPlaying(false) // (a failure decides that itself: it may go on)
-      noWait()
+      if (!awaiting.current) endWait() // (nothing to show yet: it is still waited for)
       dropSkipTimer()
       // A pause of the viewer's (the media keys, the system's controls) ends the intent to
       // play, as the player's own button does; a stream that failed pauses with its error
@@ -934,7 +950,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     }
     const onWaiting = () => {
       setWaiting(true)
-      if (!v.paused && stallTimer == null) stallTimer = window.setTimeout(onStall, STALL_MS)
+      if (!v.paused && stallTimer == null) watchStall()
     }
     const onPlaying = () => {
       endWait()
@@ -1019,8 +1035,9 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
      * Something failed under the stream: the server is asked about the same file first. Away,
      * the player waits for it; the media token refused, a new one is asked for, once; the
      * file gone or refused, that is said; served, [served] decides (null: go on with that).
+     * Once [still] says no (the stream went on meanwhile), the answer is of no use.
      */
-    const askServer = (served: (length: number | null) => string | null, failedStream = false) => {
+    const askServer = (served: (length: number | null) => string | null, failedStream = false, still = () => true) => {
       const my = loadGen.current
       if (!v.paused) meantToPlay.current = true // it is to go on by itself
       // The stream that failed, when it was the server's (a conversion or a remux refused:
@@ -1034,10 +1051,10 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
         opening.current ??= absTime()
       }
       lookAtStream(server ? v.src : api.streamUrl(source.id, tokenRef.current), server).then((look) => {
-        if (my !== loadGen.current) return // a newer load replaced this stream meanwhile
+        if (my !== loadGen.current || !still()) return // a newer load replaced this stream meanwhile
         if (look.kind === 'away') {
           void connection.check().then((up) => {
-            if (my !== loadGen.current) return
+            if (my !== loadGen.current || !still()) return
             gone()
             if (up) later(NO_ANSWER_WAIT_SEC, "Couldn't reach the server. Check the connection and try again.", 'net')
             else waitForServer()
@@ -1123,13 +1140,19 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     v.addEventListener('playing', onPlaying)
     v.addEventListener('error', onError)
     v.addEventListener('ended', onEnd)
-    v.addEventListener('emptied', noWait)
+    v.addEventListener('emptied', onEmptied)
+    v.addEventListener('loadstart', onNewStream)
+    v.addEventListener('progress', onProgress)
     v.addEventListener('loadeddata', onPicture)
+    v.addEventListener('suspend', onPicture)
     return () => {
       dropSkipTimer()
       dropStall()
-      v.removeEventListener('emptied', noWait)
+      v.removeEventListener('emptied', onEmptied)
+      v.removeEventListener('loadstart', onNewStream)
+      v.removeEventListener('progress', onProgress)
       v.removeEventListener('loadeddata', onPicture)
+      v.removeEventListener('suspend', onPicture)
       v.removeEventListener('seeked', onSeeked)
       v.removeEventListener('loadstart', onSeeked)
       v.removeEventListener('loadstart', newStream)
