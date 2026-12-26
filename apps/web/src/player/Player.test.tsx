@@ -57,6 +57,8 @@ const st = (v: HTMLMediaElement): Fake => {
 const play = vi.fn()
 /** How far the element has buffered, on its own clock (0 = nothing: every seek in a server stream opens a new one). */
 let bufferedTo = 0
+/** The element's readyState: 0 until a new file's header is in (a slow link), where a test says so. */
+let ready = 4
 /**
  * While set, no stream can load (the server is away), and the element fails as Chrome's
  * does (the audit's event log, 2026-12-20 WP-3): a new src fails with error 4 a moment
@@ -89,7 +91,7 @@ Object.defineProperties(proto, {
   paused: { configurable: true, get() { return st(this).paused } },
   ended: { configurable: true, get() { return st(this).ended } },
   seeking: { configurable: true, get() { return st(this).seeking } },
-  readyState: { configurable: true, get() { return 4 } },
+  readyState: { configurable: true, get() { return ready } },
   buffered: { configurable: true, get() { return bufferedTo > 0 ? { length: 1, start: () => 0, end: () => bufferedTo } : { length: 0, start: () => 0, end: () => 0 } } },
   // As in a browser, a new src stops what was playing.
   src: { configurable: true, get() { return st(this).src }, set(x: string) { const f = st(this); f.src = x; f.paused = true; if (streamsFail && x) { f.t = 0; failSoon(this, x) } } },
@@ -181,6 +183,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   canPlay.ok = true
   bufferedTo = 0
+  ready = 4
   streamsFail = false
   api.remuxStart.mockImplementation(async (_id: string, start: number) => start)
   api.progress.mockImplementation(async () => undefined)
@@ -827,6 +830,68 @@ describe('Player', () => {
       await act(async () => setShown(tall('b', 720)))
       await flush()
       expect(video().src).toBe('/v1/sources/src-b/transcode?h=720')
+    })
+
+    // The file itself begins at 0:00 and is moved to the place once its header is in: seconds
+    // on a slow link. The element's own time was shown and used meanwhile: the bar went to
+    // the start, "Skip intro" came up, and a press in that moment went on from the start.
+    describe('back to the file itself, before its header is in', () => {
+      const time = () => (host.querySelector('.controls__time')?.textContent ?? '').split('/')[0].trim()
+      const pick = async (name: string) => {
+        click(host.querySelector('[aria-label="Settings"]'))
+        click([...host.querySelectorAll('.panel__row')].find((b) => b.textContent?.startsWith(name)))
+        await flush()
+      }
+      const key = (k: string) => act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })) })
+      /** The new file as a browser opens it: its clock at 0, and said so. */
+      const opening = () => {
+        st(video()).t = 0
+        for (const e of ['timeupdate', 'emptied', 'loadstart']) fire(e)
+      }
+      const headerIn = async () => {
+        ready = 1
+        fire('loadedmetadata')
+        await flush()
+      }
+      beforeEach(async () => {
+        prefs.set({ quality: 720, skipWindowSec: 0 })
+        const it = tall('a', 1080)
+        it.mediaSources![0].segments = [{ type: 'intro', startMs: 0, endMs: 90_000 }]
+        await mount(it)
+        playTo(200)
+        expect(time()).toBe('3:20')
+        ready = 0
+        await pick('1080p')
+        expect(video().src).toBe('/v1/stream/src-a')
+        opening()
+      })
+
+      it('the bar stays where the viewer is, with no Skip button', async () => {
+        expect(time()).toBe('3:20')
+        expect(host.querySelector('.player__skip')).toBeNull()
+        await headerIn()
+        expect(st(video()).t).toBe(200)
+        playTo(201)
+        expect(time()).toBe('3:21')
+      })
+      it('another quality picked then goes on from there', async () => {
+        const asked = vi.spyOn(api, 'transcodeUrl')
+        await pick('480p')
+        expect(asked.mock.calls.at(-1)?.[4]).toBe(200)
+        expect(time()).toBe('3:20')
+        asked.mockRestore()
+      })
+      it('a skip forward then is from there, and kept', async () => {
+        key('ArrowRight')
+        expect(time()).toBe('3:30')
+        await headerIn()
+        expect(st(video()).t).toBe(210)
+      })
+      it('leaving the page then saves the place', async () => {
+        api.progress.mockClear()
+        pagehide()
+        expect(lastReport()?.ms).toBe(200_000)
+      })
     })
   })
 

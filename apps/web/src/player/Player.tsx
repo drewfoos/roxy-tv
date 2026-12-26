@@ -291,6 +291,12 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
   const playableRef = useRef(true)
   /** Where the last stream was asked to start (seconds into the file). */
   const askedStart = useRef(0)
+  // Where the file itself is to go on from, while its header is not in yet: a browser drops
+  // a seek made before that, so the element says 0:00 until then (seconds on a slow link).
+  // Its own time was taken for the viewer's place: back at Original quality the bar went to
+  // the start, "Skip intro" came up, and another quality picked meanwhile began the film
+  // again. (What the server makes begins where it was asked to: see absTime.)
+  const opening = useRef<number | null>(null)
   const autoplayRef = useRef(true)
   const [skip, setSkip] = useState<MediaSegment | null>(null)
   const [advisory, setAdvisory] = useState(true)
@@ -327,6 +333,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
   const absTime = useCallback(() => {
     const v = videoRef.current
     if (!v) return lastAbs.current
+    if (opening.current !== null) return (lastAbs.current = opening.current)
     const m = modeRef.current
     // A server stream that ran out (or was given up as lost): Chrome has moved the
     // playhead to the header's duration, so the element's time is not where the viewer
@@ -458,6 +465,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       // quick seeks while the zero was slow, and the last stream sat paused at 0.
       const wasPlaying = (!v.paused && !v.ended) || meantToPlay.current
       meantToPlay.current = wasPlaying || resume || firstLoad.current
+      opening.current = direct && startSec > 0 ? startSec : null
       if (q !== 'original') {
         modeRef.current = { kind: 'server', audio: chosen?.index ?? null, offset: startSec }
         v.src = api.transcodeUrl(source.id, q, QUALITY_KBPS[q], chosen?.index ?? null, startSec, tokenRef.current, mp4)
@@ -485,7 +493,9 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
             v.addEventListener('emptied', replaced)
           })
           if (stale()) return
+          startSec = opening.current ?? startSec // the viewer may have moved on meanwhile
           v.currentTime = startSec
+          opening.current = null
         }
       } else {
         // The video is copied, so the remux begins at the keyframe the seek lands on (up to
@@ -662,6 +672,12 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       // The viewer moved: cuts before this no longer count as "in a row".
       reopens.current.reset()
       const m = modeRef.current
+      if (opening.current !== null) {
+        // Not there yet: the file opens at the new place instead.
+        opening.current = askedStart.current = t
+        setCurrent(t)
+        return
+      }
       if (m.kind === 'direct') {
         v.currentTime = t
         setCurrent(t)
@@ -696,6 +712,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     started.current = false
     firstLoad.current = true
     resumeWhenBack.current = null
+    opening.current = null
     setAway(false)
     quietTries.current = 0
     dropQuiet()
@@ -802,6 +819,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       // A jump nobody asked for (no seek): a server stream that ran out. Neither shown nor
       // reported (it would mark the episode watched); 'ended' follows and reopens it.
       if (!clock.current.tick(v, m.kind === 'server')) return
+      if (opening.current !== null) return // the element's 0:00, not the viewer's place
       const t = absTime()
       reopens.current.progress(t) // real playback: far enough past a reopening, it recovered
       setCurrent(t)
