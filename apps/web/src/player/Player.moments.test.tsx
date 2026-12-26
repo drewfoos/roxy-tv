@@ -632,6 +632,23 @@ describe('a stream that breaks', () => {
     expect(seen().time).toBe(210)
   })
 
+  // The subtitles are drawn when a picture is: the last line stood over the black of a stream
+  // that was opening, for as long as that took.
+  it('or is given up for another takes its last line with it; a seek in the file keeps line and picture', async () => {
+    await open(Player, episode('a', { at: 200 }))
+    await comes()
+    await plays(5)
+    const before = subs.cleared
+    key('ArrowRight')
+    await say()
+    expect(film().opened).toHaveLength(1)
+    expect(subs.cleared).toBe(before)
+    await comes()
+    await pick('Settings', '480p')
+    expect(film().opened).toHaveLength(2)
+    expect(subs.cleared).toBe(before + 1)
+  })
+
   // Asked for once: lost on a bad link, the subtitles ran up to ten seconds early (and the
   // time as far ahead) for as long as that stream played.
   it('or a lost word on where a remux begins does not leave its subtitles early', async () => {

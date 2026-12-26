@@ -26,6 +26,7 @@ const subs = vi.hoisted(() => ({
   setTrack: vi.fn(async (_source: string, _stream: unknown) => undefined),
   setOffset: vi.fn((_s: number) => undefined),
   setDelay: vi.fn((_s: number) => undefined),
+  clear: vi.fn(),
   destroy: vi.fn(),
 }))
 vi.mock('./subtitles', () => ({ createSubtitleRenderer: () => subs }))

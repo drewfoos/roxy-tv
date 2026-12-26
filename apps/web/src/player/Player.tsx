@@ -512,6 +512,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       const direct = kind === 'direct'
       const give = (src: string, at = 0) => {
         v.src = src
+        subsRef.current?.clear() // (black from here until its first picture)
         // Where it starts, by the standard, set before its header is in. Said of every stream:
         // the element keeps what the last one was told if its header never came, and Firefox
         // then began this one as far on as it had data (a conversion picked while the file

@@ -126,6 +126,8 @@ export interface SubtitleRenderer {
   setOffset(seconds: number): void
   /** The viewer's delay: lines come this many seconds later (earlier when below 0), on any stream. */
   setDelay(seconds: number): void
+  /** The video has no picture any more (another stream opens): its last line goes too. */
+  clear(): void
   destroy(): void
 }
 
@@ -284,6 +286,9 @@ async function standInsFor(script: string, known: Set<string>): Promise<StandIns
   return { script: renameFonts(script, to), fonts }
 }
 
+/** A time no script has a line at, on any stream's clock. */
+const NOWHERE = -1_000_000
+
 /**
  * One renderer per video element; tracks and fonts are swapped without rebuilding it.
  * [onFontsFailed] hears the names of fonts that could not be loaded: libass then draws
@@ -391,6 +396,12 @@ export function createSubtitleRenderer(video: HTMLVideoElement, onFontsFailed?: 
       instance.timeOffset = clock()
       // Drawn again at once: while paused no new frame would ask for it.
       void instance.resize(true).catch(() => undefined)
+    },
+    clear() {
+      // It draws when the video shows a picture, and none comes until the next stream has one:
+      // the last line stood over the black meanwhile. (Nothing drawn yet: nothing to take off.)
+      const last = instance?._lastDemandTime as JASSUB['_lastDemandTime'] | undefined
+      if (last) void instance?.manualRender({ ...last, mediaTime: NOWHERE }, true).catch(() => undefined)
     },
     async setTrack(sourceId, stream) {
       const my = ++gen

@@ -7,9 +7,10 @@ import { namedFont } from './fontTesting'
 // What the renderer (libass) was handed: it reads ASS only, and says nothing when it is
 // given something else. A SubRip track went to it as it was and drew nothing.
 // jassub 2: the renderer is in the worker, and its calls are messages answered later.
-const { made, live, setTracks, calls, held, api } = vi.hoisted(() => ({
+const { made, live, drawn, setTracks, calls, held, api } = vi.hoisted(() => ({
   made: [] as { subContent: string; fonts: Uint8Array[]; timeOffset?: number; defaultFont?: string }[],
-  live: [] as { timeOffset: number }[], // the renderers made, as they are now
+  live: [] as { timeOffset: number; _lastDemandTime?: { mediaTime: number; width: number; height: number } }[], // the renderers made, as they are now
+  drawn: [] as { mediaTime: number; width: number; height: number; at: number }[], // drawn again when told to, and for which time in the film
   held: { fonts: null as Promise<void> | null }, // fonts still on their way to the worker
   setTracks: [] as string[],
   calls: [] as string[],
@@ -26,6 +27,8 @@ const { made, live, setTracks, calls, held, api } = vi.hoisted(() => ({
 vi.mock('jassub', () => ({
   default: class {
     timeOffset = 0
+    /** The last picture it drew for (none before the first). */
+    _lastDemandTime: { mediaTime: number; width: number; height: number } | undefined
     constructor(o: { subContent: string; fonts: Uint8Array[]; timeOffset?: number; defaultFont?: string }) {
       made.push({ subContent: o.subContent, fonts: o.fonts, timeOffset: o.timeOffset, defaultFont: o.defaultFont })
       this.timeOffset = o.timeOffset ?? 0
@@ -49,6 +52,10 @@ vi.mock('jassub', () => ({
       },
     }
     async resize() {}
+    async manualRender(at: { mediaTime: number; width: number; height: number }, repaint = false) {
+      this._lastDemandTime = at
+      if (repaint) drawn.push({ ...at, at: at.mediaTime + this.timeOffset })
+    }
     async destroy() {}
   },
 }))
@@ -100,6 +107,7 @@ describe('the subtitle renderer', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {}) // a font that fails is logged
     made.length = 0
     live.length = 0
+    drawn.length = 0
     setTracks.length = 0
     calls.length = 0
     held.fonts = null
@@ -467,5 +475,20 @@ describe('the subtitle renderer', () => {
     subs.setDelay(-2)
     subs.setOffset(0)
     expect(live[0].timeOffset).toBe(2)
+  })
+
+  // It draws when the video shows a picture; until the next one there is none to draw for.
+  it('takes the last line off when its picture goes, wherever the next stream starts', async () => {
+    const subs = createSubtitleRenderer(document.createElement('video'))
+    subs.clear() // (nothing yet: nothing to take off)
+    api.subtitleText.mockResolvedValue(ASS)
+    await subs.setTrack('src', track(4))
+    subs.clear()
+    expect(drawn).toEqual([])
+    live[0]._lastDemandTime = { mediaTime: 20, width: 1920, height: 1080 }
+    subs.setOffset(36_000)
+    subs.clear()
+    expect(drawn).toMatchObject([{ width: 1920, height: 1080 }])
+    expect(drawn[0].at).toBeLessThan(0)
   })
 })
