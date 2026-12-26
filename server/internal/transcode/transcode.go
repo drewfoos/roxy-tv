@@ -362,6 +362,53 @@ func OutputSize(srcW, srcH, maxHeight int) (w, h int) {
 	return nearestEven(h, srcW, srcH), h
 }
 
+// encoderBlock is the side of the squares H.264 stores a picture in. A picture that is not
+// a whole number of them is stored with rows or columns that are not part of it, marked to
+// be cut off when it is shown.
+const encoderBlock = 16
+
+// EncodedSize is the picture [e] makes of a request: OutputSize's, and for a hardware
+// encoder each side as the nearest whole number of blocks ("480p" of a 16:9 file is
+// 848 x 480 and not 854 x 480, 1080p is 1088 lines), with the shape of the pixels saying
+// what the picture's shape is (ffmpeg's scale filter works that out: 160:159 for 848 x 480),
+// so it is shown as it was. What a hardware encoder stores beside the picture is whatever
+// the graphics memory held: VAAPI on an RX 550 stores zeros, which is GREEN. A player that
+// does not cut it off shows a green line there: 2026-12-26, a Galaxy S25 Ultra's own H.264
+// decoder, ten columns at the right of 480p. x264 repeats the picture's edge, which nobody
+// sees, so its pictures keep their exact size. (Rows added to a 1080p file kept at its size:
+// 1088 lines instead of 1080 cost 0.0005-0.0007 of SSIM at 8 Mb/s, measured on anime.)
+func EncodedSize(e Encoder, srcW, srcH, maxHeight int) (w, h int) {
+	w, h = OutputSize(srcW, srcH, maxHeight)
+	if e == Software {
+		return w, h
+	}
+	return wholeBlocks(w), wholeBlocks(h)
+}
+
+// wholeBlocks is n as the nearest number of whole blocks, at least one; 0 (not known) stays 0.
+func wholeBlocks(n int) int {
+	if n <= 0 {
+		return 0
+	}
+	return max(1, (n+encoderBlock/2)/encoderBlock) * encoderBlock
+}
+
+// scaleTo is the filter that makes the picture [height] lines high for [e] (0: as high as it
+// is), as EncodedSize says. The width is worked out by ffmpeg from the frames it gets, which
+// a phone's film held upright turns: from the height asked for, before that was rounded.
+func scaleTo(e Encoder, height int) string {
+	height -= height % 2
+	switch {
+	case e == Software && height <= 0:
+		return ""
+	case e == Software:
+		return fmt.Sprintf("scale=-2:%d", height)
+	case height <= 0:
+		return fmt.Sprintf("scale=w=round(iw/%[1]d)*%[1]d:h=round(ih/%[1]d)*%[1]d", encoderBlock)
+	}
+	return fmt.Sprintf("scale=w=round(%[2]d*iw/ih/%[1]d)*%[1]d:h=%[3]d", encoderBlock, height, wholeBlocks(height))
+}
+
 // nearestEven is a*b/c as the nearest even number.
 func nearestEven(a, b, c int) int {
 	return int((int64(a)*int64(b)+int64(c))/(2*int64(c))) * 2
@@ -1131,8 +1178,8 @@ func videoFilter(e Encoder, height int, hdr, tonemapx, interlaced bool) string {
 	if hdr && tonemapx {
 		f = append(f, ToneMap)
 	}
-	if height > 0 {
-		f = append(f, fmt.Sprintf("scale=-2:%d", height-height%2))
+	if s := scaleTo(e, height); s != "" {
+		f = append(f, s)
 	}
 	switch e {
 	case QSV:

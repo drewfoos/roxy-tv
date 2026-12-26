@@ -22,7 +22,7 @@ func TestAnInterlacedVideoIsDeinterlacedWhenConverted(t *testing.T) {
 		want       string
 	}{
 		{Software, true, "-vf bwdif=mode=send_frame:parity=auto:deint=interlaced,scale=-2:480,format=yuv420p "},
-		{VAAPI, true, "-vf bwdif=mode=send_frame:parity=auto:deint=interlaced,scale=-2:480,format=nv12,hwupload "},
+		{VAAPI, true, "-vf bwdif=mode=send_frame:parity=auto:deint=interlaced,scale=w=round(480*iw/ih/16)*16:h=480,format=nv12,hwupload "},
 		{Software, false, "-vf scale=-2:480,format=yuv420p "},
 	} {
 		d := hardware(c.e, 0, 0)

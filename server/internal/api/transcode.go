@@ -124,9 +124,9 @@ func (s *Server) transcodeStream(w http.ResponseWriter, r *http.Request) {
 	}
 	// The encoder for THIS picture: a large one goes to the CPU where the GPU is too slow for it.
 	encoder := s.transcoder.EncoderFor(req)
-	outW, outH := transcode.OutputSize(req.SrcWidth, req.SrcHeight, req.MaxHeight)
 	defer s.streaming(r, src, activity.Stream{Method: activity.Transcode, AudioIndex: audioIndex, Web: req.Web, MaxHeight: height, BitrateK: bitrate, Encoder: string(encoder)})()
 	attrs := func(e transcode.Encoder) []any {
+		outW, outH := transcode.EncodedSize(e, req.SrcWidth, req.SrcHeight, req.MaxHeight)
 		return []any{"source", src.ID, "encoder", e, "height", height, "size", strconv.Itoa(outW) + "x" + strconv.Itoa(outH), "kbps", bitrate, "start", start}
 	}
 	sent, failed := s.pipeFFmpeg(w, r, "transcode", ffmpeg.LocalInputs(s.transcoder.ArgsWith(req, encoder)), attrs(encoder)...)

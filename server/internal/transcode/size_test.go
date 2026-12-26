@@ -39,6 +39,48 @@ func TestOutputSize(t *testing.T) {
 	}
 }
 
+// A hardware encoder's picture is whole blocks of 16, so nothing is stored beside it that a
+// player could show (a green line at the right of 480p on a phone, 2026-12-26).
+func TestAHardwarePictureIsWholeBlocks(t *testing.T) {
+	cases := []struct {
+		name            string
+		srcW, srcH, max int
+		wantW, wantH    int
+	}{
+		{"480p", 1920, 1080, 480, 848, 480},
+		{"360p", 1920, 1080, 360, 640, 368},
+		{"720p is blocks already", 1920, 1080, 720, 1280, 720},
+		{"1080p kept as it is", 1920, 1080, 0, 1920, 1088},
+		{"4K at 1440p", 3840, 2160, 1440, 2560, 1440},
+		{"a wide film", 1920, 802, 720, 1280, 528},
+		{"4:3", 1440, 1080, 480, 640, 480},
+		{"a tiny picture is one block at least", 6, 6, 0, 16, 16},
+		{"width not known", 0, 1080, 480, 0, 480},
+		{"nothing known", 0, 0, 0, 0, 0},
+	}
+	for _, c := range cases {
+		for _, e := range []Encoder{VAAPI, QSV, NVENC, AMF} {
+			if w, h := EncodedSize(e, c.srcW, c.srcH, c.max); w != c.wantW || h != c.wantH {
+				t.Errorf("%s, %s: %d x %d, want %d x %d", c.name, e, w, h, c.wantW, c.wantH)
+			}
+		}
+		// x264 repeats the picture's edge beside it: it keeps the exact size.
+		w, h := OutputSize(c.srcW, c.srcH, c.max)
+		if sw, sh := EncodedSize(Software, c.srcW, c.srcH, c.max); sw != w || sh != h {
+			t.Errorf("%s, software: %d x %d, want %d x %d", c.name, sw, sh, w, h)
+		}
+	}
+	for height, want := range map[int]string{
+		480: "scale=w=round(480*iw/ih/16)*16:h=480,format=nv12,hwupload",
+		360: "scale=w=round(360*iw/ih/16)*16:h=368,format=nv12,hwupload",
+		0:   "scale=w=round(iw/16)*16:h=round(ih/16)*16,format=nv12,hwupload",
+	} {
+		if got := videoFilter(VAAPI, height, false, false, false); got != want {
+			t.Errorf("at %d lines: %s, want %s", height, got, want)
+		}
+	}
+}
+
 func TestArgsScaleToTheQualityClass(t *testing.T) {
 	d := NewDetector("ffmpeg", string(Software), "")
 	wide := strings.Join(d.Args(Request{Path: "/m/a.mkv", MaxHeight: 1440, BitrateK: 16000, SrcWidth: 3840, SrcHeight: 1604, Web: true}), " ")
@@ -115,7 +157,7 @@ func TestArgsUseTheEncoderForThePicture(t *testing.T) {
 	}
 	film.MaxHeight, film.BitrateK = 1080, 8000
 	small := strings.Join(d.Args(film), " ")
-	for _, want := range []string{"-init_hw_device vaapi=va:/dev/dri/renderD128", "-c:v h264_vaapi", "scale=-2:802,format=nv12,hwupload"} {
+	for _, want := range []string{"-init_hw_device vaapi=va:/dev/dri/renderD128", "-c:v h264_vaapi", "scale=w=round(802*iw/ih/16)*16:h=800,format=nv12,hwupload"} {
 		if !strings.Contains(small, want) {
 			t.Errorf("1080p of a 4K film: want %q in: %s", want, small)
 		}
