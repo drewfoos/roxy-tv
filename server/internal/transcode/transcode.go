@@ -68,6 +68,10 @@ type Request struct {
 	VAAPIDevice string
 	// SrcInterlaced: the source's field order says it is interlaced (deinterlaced first).
 	SrcInterlaced bool
+	// SrcColors are the source's colours as players show them (model.MediaStream.ShownColors),
+	// which the conversion names: a source that names none is taken by its size, and the
+	// conversion, of another size, for another. Empty: not known, and left as it is.
+	SrcColors model.Colors
 	// Audio lists the file's embedded audio tracks in order (what `-map 0:a` picks up).
 	Audio []AudioTrack
 	// Subtitles lists the codecs of the file's embedded subtitle tracks in order (what
@@ -711,7 +715,7 @@ func (d *Detector) speed(e Encoder) float64 {
 	args := []string{"-hide_banner", "-loglevel", "error"}
 	args = append(args, hwInit(e, d.device)...)
 	args = append(args, "-f", "lavfi", "-i", fmt.Sprintf("testsrc2=s=%dx%d:r=24:d=%d", w, h, frames/24))
-	args = append(args, "-vf", videoFilter(e, h, false, false, false))
+	args = append(args, "-vf", videoFilter(e, h, false, false, false, model.Colors{}))
 	args = append(args, d.codec(e, 8000)...)
 	args = append(args, "-f", "null", "-")
 	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
@@ -850,7 +854,7 @@ func (d *Detector) test(e Encoder) bool {
 	args := []string{"-hide_banner", "-loglevel", level}
 	args = append(args, hwInit(e, d.device)...)
 	args = append(args, "-f", "lavfi", "-i", "testsrc2=s=1280x720:d=1:r=24")
-	args = append(args, "-vf", videoFilter(e, 720, false, false, false))
+	args = append(args, "-vf", videoFilter(e, 720, false, false, false, model.Colors{}))
 	args = append(args, d.codec(e, 2000)...)
 	args = append(args, "-f", "null", "-")
 	inside, said := d.testRun(e, args, true)
@@ -989,7 +993,7 @@ func (d *Detector) ArgsWith(r Request, e Encoder) []string {
 		args = append(args, "-map_metadata", "0", "-map_chapters", "0")
 	}
 	_, height := OutputSize(r.SrcWidth, r.SrcHeight, r.MaxHeight)
-	args = append(args, "-vf", videoFilter(e, height, r.SrcHDR, tonemapx, r.SrcInterlaced))
+	args = append(args, "-vf", videoFilter(e, height, r.SrcHDR, tonemapx, r.SrcInterlaced, r.SrcColors))
 	args = append(args, d.codec(e, r.videoKbps())...)
 	if r.Web {
 		// One track, in a codec the browser decodes; small stereo AAC / Opus is copied.
@@ -1169,7 +1173,53 @@ const ToneMap = "tonemapx=tonemap=bt2390:desat=0:peak=100:t=bt709:m=bt709:p=bt70
 // the decoder says are interlaced (a soft-telecined film's progressive frames pass).
 const Deinterlace = "bwdif=mode=send_frame:parity=auto:deint=interlaced"
 
-func videoFilter(e Encoder, height int, hdr, tonemapx, interlaced bool) string {
+// SayColors is the filter that has the pictures, and so the encoder's stream, name these
+// colours ("" when there is nothing to name). It changes no picture. All of them, also what
+// the file names: that may be the container's word alone, which players go by and ffmpeg's
+// decoder does not hand on (a film of 2026 in Matroska, whose HEVC says nothing). The
+// encoder's own options for it, -colorspace and its like, are since ffmpeg 7 what the
+// picture is to be CONVERTED to.
+func SayColors(c model.Colors) string {
+	var say []string
+	for _, one := range []struct {
+		option, name string
+		known        map[string]string
+	}{
+		{"colorspace", c.Matrix, matrixNames},
+		{"color_primaries", c.Primaries, primariesNames},
+		{"color_trc", c.Transfer, transferNames},
+	} {
+		if name := one.known[one.name]; name != "" {
+			say = append(say, one.option+"="+name)
+		}
+	}
+	if say == nil {
+		return ""
+	}
+	return "setparams=" + strings.Join(say, ":")
+}
+
+// The colours setparams can name, in every ffmpeg Roxy runs with, by ffprobe's names for
+// them (which are its own but for two). Any other stays as the picture has it.
+var (
+	matrixNames    = names("bt709", "fcc", "bt470bg", "smpte170m", "smpte240m", "bt2020nc", "bt2020c")
+	primariesNames = names("bt709", "bt470m", "bt470bg", "smpte170m", "smpte240m", "film", "bt2020", "smpte428", "smpte431", "smpte432")
+	transferNames  = names("bt709", "gamma22=bt470m", "gamma28=bt470bg", "smpte170m", "smpte240m", "linear", "iec61966-2-4", "iec61966-2-1", "bt2020-10", "bt2020-12", "smpte2084", "arib-std-b67")
+)
+
+func names(list ...string) map[string]string {
+	m := map[string]string{}
+	for _, n := range list {
+		probe, filter, other := strings.Cut(n, "=")
+		if !other {
+			filter = probe
+		}
+		m[probe] = filter
+	}
+	return m
+}
+
+func videoFilter(e Encoder, height int, hdr, tonemapx, interlaced bool, colors model.Colors) string {
 	var f []string
 	if interlaced {
 		// First, on the frames as decoded: scaled, the two fields would be blended.
@@ -1177,6 +1227,8 @@ func videoFilter(e Encoder, height int, hdr, tonemapx, interlaced bool) string {
 	}
 	if hdr && tonemapx {
 		f = append(f, ToneMap)
+	} else if say := SayColors(colors); say != "" && !hdr {
+		f = append(f, say)
 	}
 	if s := scaleTo(e, height); s != "" {
 		f = append(f, s)

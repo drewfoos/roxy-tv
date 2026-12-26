@@ -3,6 +3,8 @@ package transcode
 import (
 	"strings"
 	"testing"
+
+	"github.com/roxy-media/roxy/server/internal/model"
 )
 
 // A quality is a class named by its height. A film wider than 16:9 has fewer lines than
@@ -75,7 +77,7 @@ func TestAHardwarePictureIsWholeBlocks(t *testing.T) {
 		360: "scale=w=round(360*iw/ih/16)*16:h=368,format=nv12,hwupload",
 		0:   "scale=w=round(iw/16)*16:h=round(ih/16)*16,format=nv12,hwupload",
 	} {
-		if got := videoFilter(VAAPI, height, false, false, false); got != want {
+		if got := videoFilter(VAAPI, height, false, false, false, model.Colors{}); got != want {
 			t.Errorf("at %d lines: %s, want %s", height, got, want)
 		}
 	}
