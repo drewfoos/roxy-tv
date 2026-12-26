@@ -722,7 +722,7 @@ class PlayerSession(
 
         actions = object : PlayerActions {
             // While waiting for the server, Play means "try now".
-            override fun togglePause() { if (!retryAfterGivingUp()) player.togglePause() }
+            override fun togglePause() { if (!retryRefused() && !retryAfterGivingUp()) player.togglePause() }
             override fun seekTo(seconds: Double) {
                 cancelScrub()
                 // A manual seek backwards into a segment re-arms its auto-skip.
@@ -2256,10 +2256,12 @@ class PlayerSession(
         return if (src.size > 0 && ms > 0) src.size * 8.0 / (ms / 1000.0) / 1000.0 else 0.0
     }
 
-    /** Play/pause from a key or button; after a refusal or the reconnects gave up, it tries again instead. */
+    /**
+     * Play/pause from a key or button; after a refusal or the reconnects gave up, it tries again
+     * instead. Not a Pause ([play] false): that one is for when the video is back.
+     */
     fun playPause(play: Boolean? = null) {
-        if (retryRefused()) return
-        if (retryAfterGivingUp()) return
+        if (play != false && (retryRefused() || retryAfterGivingUp())) return
         if (play == null) player.togglePause() else player.setPaused(!play)
         showControls()
     }
@@ -2362,7 +2364,7 @@ class PlayerSession(
 
     // ---- driven from another device ("Play on") ----
     fun remotePause(paused: Boolean) { main.post { if (!destroyed) { if (paused || (!retryRefused() && !retryAfterGivingUp())) player.setPaused(paused); refreshUi(forceGlue = true) } } }
-    fun remoteToggle() { main.post { if (!destroyed) { player.togglePause(); refreshUi(forceGlue = true) } } }
+    fun remoteToggle() { main.post { if (!destroyed) { if (!retryRefused() && !retryAfterGivingUp()) player.togglePause(); refreshUi(forceGlue = true) } } }
     fun remoteSeekTo(seconds: Int) { main.post { if (!destroyed) actions.seekTo(seconds.toDouble()) } }
     fun remoteSeekBy(seconds: Int) { main.post { if (!destroyed) actions.seekBy(seconds) } }
     fun remoteNext() { main.post { if (!destroyed) playNext() } }

@@ -191,6 +191,20 @@ class PlayerMomentsTest {
         w.shows(picture + 1.0)
     }
 
+    // The Pause key of a remote or a headset, with the server away: it asked for the video again.
+    @Test fun pauseWhileTheServerIsAwayStartsNothing() {
+        val w = playing("480")
+        w.serverGone()
+        val asked = w.mpv.asked.size
+        w.session.playPause(play = false); w.quiet(); w.idle(1_000)
+        assertEquals("nothing is asked for", asked, w.mpv.asked.size)
+        assertTrue(w.session.osd, w.session.osd.orEmpty().startsWith("Can't reach Roxy"))
+        w.away = false
+        w.idle(60_000, step = 500) { if (w.mpv.opening) { w.mpv.opened(); w.mpv.picture() } }
+        assertTrue("it is back, and paused", w.mpv.picture && w.pausedNow)
+        w.shows(301.0)
+    }
+
     // ---- paused stays paused ----
 
     @Test fun aPausedVideoStaysPausedAtAnotherQuality() {
