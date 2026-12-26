@@ -64,6 +64,8 @@ class PlayerRandomTest {
             if (fingerAt == null && s.session.position.scrubSec == null) { s.pass(LOOK_MS); if (s.session.position.scrubSec == null) must(!s.shows("seek-preview")) { "a preview left behind" } }
             if (tv && (s.shows("seek-bar") || s.shows("player-refused") || s.session.sheet != Sheet.None)) {
                 s.pass(150)
+                // (A panel that came in the very last look has not asked for it yet.)
+                if (s.focus() == null) s.pass(150)
                 if (s.shows("seek-bar") || s.shows("player-refused")) must(s.focus() != null) { "nothing has the remote" }
             }
         }
