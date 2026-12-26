@@ -14,7 +14,9 @@ export const server = {
   /** What a look at a stream says (its status). */
   status: 200,
   waiting: [] as { what: string; go: () => void }[],
-  saved: [] as { item: string; ms: number; state?: string; audio?: number }[],
+  /** [again]: it was not taken before (the server was away), and is sent again with its age. */
+  saved: [] as { item: string; ms: number; again: boolean; state?: string; audio?: number }[],
+  notTaken: [] as string[],
   tokens: 0,
   reset() {
     this.up = true
@@ -22,6 +24,7 @@ export const server = {
     this.status = 200
     this.waiting = []
     this.saved = []
+    this.notTaken = []
     this.tokens = 0
   },
 }
@@ -39,8 +42,12 @@ export const api = {
   remuxUrl: (id: string, audio: number | null, start: number, mt: string) => `/v1/sources/${id}/remux?start=${start}&audio=${audio}&mt=${mt}`,
   transcodeUrl: (id: string, height: number, _kbps: number, audio: number | null, start: number, mt: string) => `/v1/sources/${id}/transcode?height=${height}&start=${start}&audio=${audio}&mt=${mt}`,
   remuxStart: (_id: string, start: number) => ask('zero ' + start, () => keyframe(start)),
-  progress: (item: string, ms: number, audio?: number, _sub?: number, _age?: number, _source?: string, _length?: number, state?: string) =>
-    server.up ? (server.saved.push({ item, ms, state, audio }), Promise.resolve()) : Promise.reject(gone()),
+  progress: (item: string, ms: number, audio?: number, _sub?: number, _age?: number, _source?: string, _length?: number, state?: string) => {
+    const it = `${item} ${ms}`
+    if (!server.up) return server.notTaken.push(it), Promise.reject(gone())
+    server.saved.push({ item, ms, again: server.notTaken.includes(it), state, audio })
+    return Promise.resolve()
+  },
   playState: () => (server.up ? Promise.resolve() : Promise.reject(gone())),
   trickplay: async () => null,
   trickplaySheetUrl: () => '',

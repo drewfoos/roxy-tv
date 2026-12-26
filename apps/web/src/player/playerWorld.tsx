@@ -7,7 +7,7 @@
 //   vi.mock('../api/client', async () => (await import('./fakeServer')).client)
 //   vi.mock('./subtitles', async () => (await import('./fakeServer')).subtitles)
 //   vi.mock('./canPlay', () => ({ canPlayVideo: async () => true }))
-import { act, useState } from 'react'
+import { act, useLayoutEffect, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { vi } from 'vitest'
 import { prefs } from '../api/prefs'
@@ -35,12 +35,14 @@ export function episode(id: string, o: { at?: number; codec?: string; segments?:
 export let host: HTMLDivElement
 let root: Root | null = null
 let show: (it: Item) => void = () => undefined
-export const page = { ended: 0, onEnded: () => undefined as void, onNext: undefined as undefined | (() => void) }
+/** [first]: what a title's first picture on the screen says, before any effect of the player's has run. */
+export const page = { first: null as ReturnType<typeof seen> | null, ended: 0, onEnded: () => undefined as void, onNext: undefined as undefined | (() => void) }
 
 type PlayerType = typeof import('./Player').Player
 function Page({ Player, first }: { Player: PlayerType; first: Item }) {
   const [it, setIt] = useState(first)
   show = setIt
+  useLayoutEffect(() => { page.first = seen() }, [it])
   return <Player item={it} next={page.onNext ? it : null} onNext={() => page.onNext?.()} onEnded={() => { page.ended++; page.onEnded() }} />
 }
 

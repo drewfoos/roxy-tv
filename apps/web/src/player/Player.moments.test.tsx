@@ -13,10 +13,10 @@ vi.mock('./canPlay', () => ({ canPlayVideo: async () => true }))
 import { act } from 'react'
 import { connection } from '../api/connection'
 import { BUSY_WAIT_SEC } from './look'
-import { Player, STALL_MS, WAITING_FOR_SERVER } from './Player'
+import { NO_ANSWER_WAIT_SEC, Player, QUIET_TRIES, STALL_MS, WAITING_FOR_SERVER } from './Player'
 import { FakeVideo } from './fakeVideo'
 import { DURATION, server } from './fakeServer'
-import { answer, begin, comes, end, episode, film, key, leave, open, pick, plays, really, say, seen, settle, turnTo, wait } from './playerWorld'
+import { answer, begin, comes, end, episode, film, key, leave, open, page, pick, plays, really, say, seen, settle, turnTo, wait } from './playerWorld'
 
 beforeEach(begin)
 afterEach(end)
@@ -60,6 +60,7 @@ describe('the place while no stream holds it yet', () => {
   it('an episode that goes on from 3:20 says so from the first moment', async () => {
     server.quick = false
     await open(Player, episode('a', { at: 200 }))
+    expect(page.first).toMatchObject({ time: 200, skip: null, spinner: true })
     expect(seen()).toMatchObject({ time: 200, skip: null })
     await answer() // its token: the file is asked for
     await say()
@@ -78,6 +79,7 @@ describe('the place while no stream holds it yet', () => {
       expect(seen().time).toBe(500)
       server.quick = false
       await turnTo(episode('b', { at: 120 }))
+      expect(page.first, String(quality)).toMatchObject({ time: 120, skip: null })
       expect(seen(), String(quality)).toMatchObject({ time: 120, skip: null })
       await say()
       expect(seen(), String(quality)).toMatchObject({ time: 120, skip: null })
@@ -330,6 +332,22 @@ describe('what the player says and does while a stream opens', () => {
     })
   }
 
+  it('paused with its picture there and not started yet, it has no spinner', async () => {
+    await open(Player, episode('a', { at: 200, codec: 'ac3' }))
+    await comes()
+    server.quick = false
+    key('ArrowRight') // (where that remux begins is waited for, up to a second)
+    await say()
+    await comes()
+    expect(film().paused).toBe(true)
+    key(' ')
+    await say()
+    expect(seen()).toMatchObject({ spinner: false, button: 'Play' })
+    await answer()
+    expect(film().paused).toBe(true)
+    expect(seen()).toMatchObject({ spinner: false, button: 'Play' })
+  })
+
   it('a paused film moved past what it has loads under the spinner, and stays paused', async () => {
     prefs.set({ quality: 480 })
     await open(Player, episode('a', { at: 200 }))
@@ -538,5 +556,128 @@ describe('a seek, at the moment it is made', () => {
     await comes()
     expect(film().base).toBe(245)
     expect(really()).toBe(245)
+  })
+})
+
+// Found by the random evenings (Player.random.test.tsx), each made short.
+describe('a stream that breaks', () => {
+  it('while it is paused is opened again paused, whatever it goes on as', async () => {
+    for (const [codec, breaks] of [['ac3', 2], ['aac', 4]] as const) {
+      await open(Player, episode('a', { at: 200, codec }))
+      await say()
+      if (breaks === 2) film().header(DURATION) // (4: not open yet; a conversion is tried)
+      key(' ')
+      await say()
+      expect(seen().button, codec).toBe('Play')
+      act(() => film().fail(breaks))
+      await say()
+      expect(film().opened, codec).toHaveLength(2)
+      await comes()
+      expect(film().paused, codec).toBe(true)
+      expect(seen(), codec).toMatchObject({ time: 200, button: 'Play', spinner: false })
+      await end()
+      begin()
+    }
+  })
+
+  it('before it showed anything is opened again where it was to start, not at the keyframe before', async () => {
+    await open(Player, episode('a', { at: 205, codec: 'ac3' }))
+    await say()
+    film().header(DURATION)
+    act(() => film().fail(2))
+    await say()
+    expect(film().src).toContain('start=205&')
+    expect(seen().time).toBe(205)
+  })
+
+  it('while the server is away goes on with the sound picked by then', async () => {
+    prefs.set({ quality: 480 })
+    await open(Player, episode('a', { at: 200 }))
+    await comes(10)
+    await plays(10)
+    server.up = false
+    await wait(STALL_MS)
+    expect(seen().notes).toContain(WAITING_FOR_SERVER)
+    await pick('Audio and subtitles', 'English')
+    act(() => film().cut()) // the stream that stood still ends as well
+    await say()
+    expect(film().src).toContain('audio=2')
+    expect(seen().time).toBe(210)
+  })
+
+  it('is not the end of the episode, though the browser says the time there twice', async () => {
+    prefs.set({ quality: 480 })
+    await open(Player, episode('a', { at: 200 }))
+    await comes(10)
+    film().cut()
+    await plays(10)
+    await say()
+    expect(page.ended).toBe(0)
+    expect(seen().time).toBe(209) // (the last time said before it ran out at 210)
+    expect(film().base).toBe(209.75)
+    expect(Math.max(...server.saved.map((r) => r.ms))).toBeLessThanOrEqual(210_000)
+  })
+
+  // A hidden tab's clock is read once a minute: where the stream is then looks like a jump.
+  it('is told from a film paused from outside in a tab nobody looks at', async () => {
+    prefs.set({ quality: 480 })
+    await open(Player, episode('a', { at: 200 }))
+    await comes(120)
+    await plays(5)
+    film().t += 50 // (no time update said for it)
+    act(() => film().pause()) // a media key
+    act(() => film().say())
+    expect(seen().button).toBe('Play')
+    key(' ')
+    await say()
+    expect(film().paused).toBe(false)
+    expect(seen().button).toBe('Pause')
+  })
+
+  it('at its real end says Play', async () => {
+    await open(Player, episode('a', { at: 1200 }))
+    await comes(200)
+    await plays(205)
+    expect(page.ended).toBe(1)
+    expect(seen().button).toBe('Play')
+  })
+
+  it('with an error said, shows Play, whatever is answered after it', async () => {
+    await open(Player, episode('a', { at: 205, codec: 'ac3' }))
+    server.quick = false
+    key('ArrowRight') // (where that remux begins is asked for)
+    await settle()
+    server.status = 404
+    act(() => film().fail(4))
+    await say()
+    expect(seen()).toMatchObject({ button: 'Play', spinner: false })
+    expect(seen().error).not.toBeNull()
+    await answer()
+    expect(seen()).toMatchObject({ button: 'Play', spinner: false })
+  })
+
+  it('after an error that said the server could not be reached, stays paused if it was', async () => {
+    await open(Player, episode('a', { at: 200 }))
+    await comes()
+    await plays(5)
+    key(' ')
+    await say()
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url === '/healthz') return { ok: true, status: 200, json: async () => ({ status: 'ok' }) }
+      throw new TypeError('Failed to fetch')
+    })
+    for (let i = 0; i <= QUIET_TRIES; i++) {
+      act(() => film().fail(film().readyState ? 2 : 4))
+      await say()
+      await wait(NO_ANSWER_WAIT_SEC * 1000)
+    }
+    expect(seen().error).toContain('reach the server')
+    connection.failed()
+    await act(async () => { await connection.check() })
+    await settle()
+    await say()
+    await comes()
+    expect(seen()).toMatchObject({ time: 205, error: null, button: 'Play' })
+    expect(film().paused).toBe(true)
   })
 })

@@ -12,8 +12,8 @@
 //    when playing starts; a new src or a pause refuses it (AbortError);
 //  - a stream from the server is a pipe: Chrome can seek nowhere in it but to its start,
 //    Firefox anywhere in what it has;
-//  - a piped stream that runs out makes Chrome jump to the length in its header, then pause
-//    and end.
+//  - a piped stream that breaks off plays what there is of it; Chrome jumps to the length in
+//    its header then, and both pause and end.
 //
 // Nothing comes from the "network" by itself: a test says when the header is in, when there
 // is a picture, when time passes, and lets the events out (`say`).
@@ -45,6 +45,8 @@ export class FakeVideo {
   loaded = 0
   /** The length the stream's header says. */
   duration = 0
+  /** Nothing more comes of it (see cut). */
+  private over = false
   /** Every src the element was given. */
   opened: string[] = []
   private queue: { type: string; before?: () => void }[] = []
@@ -108,6 +110,7 @@ export class FakeVideo {
     this.error = null
     this.loaded = 0
     this.duration = 0
+    this.over = false
     if (had) for (const e of ['abort', 'emptied', 'timeupdate']) this.add(e)
     if (src) {
       this.opened.push(src)
@@ -123,6 +126,7 @@ export class FakeVideo {
       this.add('play')
       if (this.readyState < 3) this.add('waiting')
       else this.startsPlaying()
+      if (this.over && this.t >= this.loaded - 1e-9) this.runsOut()
     } else if (this.readyState >= 3) return Promise.resolve()
     return new Promise((ok, no) => this.plays.push({ ok, no }))
   }
@@ -155,7 +159,7 @@ export class FakeVideo {
   }
   /** Data for the next `sec` seconds is in: a picture, and playing starts if it is to. */
   data(sec: number) {
-    if (this.kind === 'none' || this.readyState < 1 || this.error || this.ended) return
+    if (this.kind === 'none' || this.readyState < 1 || this.error || this.ended || this.over) return
     const first = this.readyState < 2
     this.loaded = Math.min(this.duration || Infinity, Math.max(this.loaded, this.t + sec))
     this.add('progress')
@@ -171,7 +175,7 @@ export class FakeVideo {
   }
   /** Data that comes, but not enough yet for a picture. */
   trickle() {
-    if (this.src && !this.error) this.add('progress')
+    if (this.src && !this.error && !this.over) this.add('progress')
   }
   /** The browser has fetched what it wants for now (a paused one, often no more than the header). */
   suspend() {
@@ -179,6 +183,7 @@ export class FakeVideo {
   }
   /** Time passes: a time update every quarter of a second, as far as there is data. */
   pass(sec: number) {
+    this.say() // (what it has to say takes milliseconds, not a quarter of a second)
     for (let left = sec; left > 1e-9 && !this.paused && this.readyState >= 3 && !this.ended; left -= 0.25) {
       this.t = Math.min(this.loaded, this.t + 0.25 * this.rate)
       this.add('timeupdate')
@@ -188,16 +193,28 @@ export class FakeVideo {
         this.add('pause')
         this.add('ended')
       } else if (this.t >= this.loaded - 1e-9) {
-        this.readyState = 2
-        this.add('waiting')
+        if (this.over) this.runsOut()
+        else {
+          this.readyState = 2
+          this.add('waiting')
+        }
       }
       this.say()
     }
   }
-  /** The stream breaks off. A piped one: Chrome plays what it has, jumps to the length its header says, and ends. */
+  /**
+   * The stream breaks off. The file fails; so does a piped one with no picture yet, and else
+   * it plays what it has and ends (a paused one shows nothing of it until it is played).
+   */
   cut() {
-    if (this.kind !== 'piped' || this.readyState < 3 || this.error || this.ended) return this.fail(this.readyState === 0 ? 4 : 2)
-    this.t = this.duration
+    if (this.kind === 'none' || this.error || this.ended || this.over) return
+    if (this.kind !== 'piped' || this.readyState < 2) return this.fail(this.readyState === 0 ? 4 : 2)
+    this.over = true
+    if (!this.paused && this.t >= this.loaded - 1e-9) this.runsOut()
+  }
+  /** What there is of a broken stream has played: it ends (Chrome jumps to the length its header says first). */
+  private runsOut() {
+    if (FakeVideo.browser === 'chrome') this.t = this.duration
     this.paused = true
     this.ended = true
     this.add('timeupdate')

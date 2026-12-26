@@ -1161,6 +1161,7 @@ describe('Player', () => {
       for (const ends of ['pause', 'emptied', 'error']) {
         fire('waiting')
         expect(spinner()).toBe(true)
+        st(video()).paused = ends === 'pause'
         fire(ends)
         expect(spinner(), ends).toBe(false)
       }
