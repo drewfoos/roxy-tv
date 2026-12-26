@@ -270,22 +270,22 @@ class SidecarsTest {
 
     @Test fun aSubtitleFileIsReportedByTheServersNumber() {
         // mpv's own number for it (subStream) is its place in its own file: 0.
-        assertEquals(1 to 1000, reportedStreams(transcoding = false, audioStream = 1, subOn = true, subStream = 0, subOffChosen = false, subSidecar = 1000))
+        assertEquals(1 to 1000, reportedStreams(audioStream = 1, subOn = true, subStream = 0, subOffChosen = false, subSidecar = 1000))
         assertEquals("from a transcode too", null to 1000,
-            reportedStreams(transcoding = true, audioStream = 1, subOn = true, subStream = 0, subOffChosen = false, subSidecar = 1000))
+            reportedStreams(audioStream = null, subOn = true, subStream = 0, subOffChosen = false, subSidecar = 1000))
     }
 
     @Test fun thePolicysTrackIsNotSavedOverASavedOneThatWasNotFound() {
         // Saved from the web: the file 1000. Not there (yet): the policy's track 2 shows.
-        assertEquals(1 to null, reportedStreams(transcoding = false, audioStream = 1, subOn = true, subStream = 2, subOffChosen = false, savedSub = 1000))
+        assertEquals(1 to null, reportedStreams(audioStream = 1, subOn = true, subStream = 2, subOffChosen = false, savedSub = 1000))
         assertEquals("the saved one, once it shows", 1 to 1000,
-            reportedStreams(transcoding = false, audioStream = 1, subOn = true, subStream = 0, subOffChosen = false, subSidecar = 1000, savedSub = 1000))
-        assertEquals("a saved track of the file", 1 to 4, reportedStreams(transcoding = false, audioStream = 1, subOn = true, subStream = 4, subOffChosen = false, savedSub = 4))
+            reportedStreams(audioStream = 1, subOn = true, subStream = 0, subOffChosen = false, subSidecar = 1000, savedSub = 1000))
+        assertEquals("a saved track of the file", 1 to 4, reportedStreams(audioStream = 1, subOn = true, subStream = 4, subOffChosen = false, savedSub = 4))
     }
 
     @Test fun withNothingSavedTheTrackShowingIsReportedAsBefore() {
-        assertEquals(1 to 2, reportedStreams(transcoding = false, audioStream = 1, subOn = true, subStream = 2, subOffChosen = false))
-        assertEquals(1 to -1, reportedStreams(transcoding = false, audioStream = 1, subOn = false, subStream = null, subOffChosen = true, savedSub = 1000))
-        assertEquals(1 to null, reportedStreams(transcoding = false, audioStream = 1, subOn = false, subStream = null, subOffChosen = false, savedSub = 1000))
+        assertEquals(1 to 2, reportedStreams(audioStream = 1, subOn = true, subStream = 2, subOffChosen = false))
+        assertEquals(1 to -1, reportedStreams(audioStream = 1, subOn = false, subStream = null, subOffChosen = true, savedSub = 1000))
+        assertEquals(1 to null, reportedStreams(audioStream = 1, subOn = false, subStream = null, subOffChosen = false, savedSub = 1000))
     }
 }

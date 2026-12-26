@@ -617,4 +617,33 @@ class PlayerMomentsTest {
         w.plays(145.0); w.quiet()
         assertTrue("its end is told again: ${w.reports()}", w.reports().size > ends && w.reports().last().second >= 1439.0)
     }
+
+    // ---- which tracks play ----
+
+    // The dub was saved for this episode; at 480p (a slow line steps down by itself) it was
+    // the settings' language again.
+    @Test fun theSavedSoundAndSubtitlesPlayInAConversionToo() {
+        val w = world("480", start = 300, audioIndex = 2, subtitleIndex = 4).shown().plays(1.0)
+        assertEquals("sound", 2, w.session.ui.currentAid)
+        assertEquals("subtitles", 2, w.session.ui.currentSid)
+    }
+
+    // A slow line steps down by itself, in the middle of the dub that was saved for it.
+    @Test fun anotherQualityGoesOnInTheSavedSound() {
+        val w = world(start = 300, audioIndex = 2, subtitleIndex = 4).shown().plays(1.0)
+        assertEquals("the file", 2, w.session.ui.currentAid)
+        w.session.actions.setQuality("480"); w.quiet()
+        w.plays(1.0)
+        assertEquals("sound", 2, w.session.ui.currentAid)
+        assertEquals("subtitles", 2, w.session.ui.currentSid)
+    }
+
+    // Picked at 480p, the dub was not there the next time: nothing was saved of a conversion.
+    @Test fun aTrackPickedInAConversionIsSaved() {
+        val w = playing("480")
+        w.session.actions.selectAudio(2); w.session.actions.selectSubtitle(2); w.quiet()
+        w.session.reportProgress("stop"); w.quiet()
+        val last = w.server.seen.last { it.path == "/v1/me/progress" }.body
+        assertTrue(last, "\"audioIndex\":2" in last && "\"subtitleIndex\":4" in last)
+    }
 }

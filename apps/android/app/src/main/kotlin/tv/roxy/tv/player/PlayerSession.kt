@@ -994,6 +994,7 @@ class PlayerSession(
         itemApart = false
         player.subtitleLanguageOverrides = emptyMap()
         player.subtitleCopies = emptyMap()
+        player.conversionTracks = null
         itemTracks = null
         itemPreload = TrackIds(null, null)
         val wantTranscode = !local && sourceId != null && !quality.isOriginal && app.prefs.session.value.isLoggedIn
@@ -1008,6 +1009,7 @@ class PlayerSession(
             noteVideoFacts(src?.asMediaSource())
             itemSubs = subtitleInfos(src?.streams.orEmpty())
             itemContainer = src?.container
+            player.conversionTracks = ConversionTracks.of(src?.streams.orEmpty(), itemSubs, itemContainer)
             // The subtitle files saved with the download: mpv does not find them by their names.
             itemSidecars = localSidecars(url, java.io.File(url).parentFile?.list()?.toList().orEmpty(), itemSubs)
             applyLanguageOverrides()
@@ -1079,6 +1081,7 @@ class PlayerSession(
                     subs.forEach { Timber.i("server sub mpvId=%d idx=%d tag=%s detected=%s title=%s", it.mpvId, it.index, it.language, it.detectedLanguage, it.title) }
                     itemSubs = subs
                     itemContainer = source.await()?.container
+                    player.conversionTracks = ConversionTracks.of(streams, subs, itemContainer)
                     itemSidecars = streamSidecars(app.api.baseUrl, sourceId, subs)
                     // An MP4's own text subtitles from the server's copy (Kodi #31289).
                     itemCopies = streamCopies(app.api.baseUrl, sourceId, subs, itemContainer)
@@ -1180,7 +1183,7 @@ class PlayerSession(
     /** The tracks to open this item's file on, from the server's stream list (see [preloadSid], [preloadAid]). */
     private fun preloadTracks(streams: List<tv.roxy.tv.api.MediaStream>): TrackIds {
         // The original file's numbering (a transcode is never preselected, see MpvPlayer.play).
-        val start = subtitleStart(subPick != null, savedSubsOff, savedSubIndex, transcoding = false)
+        val start = subtitleStart(subPick != null, savedSubsOff, savedSubIndex)
         val plan = sidecarPlan(itemSubs, itemSidecars, subPick, savedSubsOff, savedSubIndex)
         return loadTracks(start, plan, streams, subPick, savedAudioIndex, audioPick, params)
             .also { Timber.i("tracks before the load: sid=%s aid=%s (%s%s)", it.sid ?: "auto", it.aid ?: "auto", start, if (it.byPolicy) ", the policy's" else "") }
@@ -1746,8 +1749,7 @@ class PlayerSession(
     /** On a new file: the viewer's earlier picks, matched by language and kind (title first). */
     private fun applyTrackPicks() {
         val tracks = player.tracksWithOverrides()
-        // A transcode numbers its streams its own way: the saved stream numbers are skipped there.
-        val start = subtitleStart(subPick != null, savedSubsOff, savedSubIndex, transcoding)
+        val start = subtitleStart(subPick != null, savedSubsOff, savedSubIndex)
         // Normally the file was opened on these tracks and nothing below switches. When it
         // was not (no server list), the audio goes first; the subtitle policy follows it only
         // when nothing below sets the subtitle itself (re-running it there was two switches).
@@ -1756,7 +1758,7 @@ class PlayerSession(
         val fromSidecar = sidecarPlan(itemSubs, itemSidecars, subPick, savedSubsOff, savedSubIndex) is SidecarPlan.Select
         val follow = !fromSidecar && (start == SubtitleStart.Policy || (start is SubtitleStart.Saved && savedSid == null))
         // The item's saved audio (no pick in this session).
-        savedAudioStart(audioPick != null, savedAudioIndex, transcoding)?.let { idx ->
+        savedAudioIndex.takeIf { audioPick == null }?.let { idx ->
             player.trackIdForStreamIndex("audio", idx)?.takeIf { it != player.currentTrackId("audio") }?.let { id ->
                 Timber.i("audio saved for this item: stream %d -> %d", idx, id); player.setAudioTrack(id, followSubtitles = follow)
             }
@@ -2291,14 +2293,13 @@ class PlayerSession(
         val pos = reportPosition(atSec, reloadTarget, pendingStart, soughtTo ?: runCatching { player.timePosSeconds() }.getOrNull(), life.standsAt) ?: return
         // Subtitles the viewer turned off (here or on an earlier watch) are reported as -1,
         // so the next start honours it. No track because the language policy chose none is
-        // not a choice: null leaves the saved one unchanged. A transcode's stream numbers are
-        // its own, not the file's: none are reported from one (but an added subtitle file's).
+        // not a choice: null leaves the saved one unchanged. While another stream opens the
+        // tracks are still the old one's, which may be numbered otherwise: none are reported.
         val (audioIndex, subIndex) = runCatching {
             reportedStreams(
-                transcoding = transcoding,
-                audioStream = player.currentStreamIndex("audio"),
+                audioStream = if (switching) null else player.currentStreamIndex("audio"),
                 subOn = player.currentTrackId("sub") > 0,
-                subStream = player.currentStreamIndex("sub"),
+                subStream = if (switching) null else player.currentStreamIndex("sub"),
                 subOffChosen = subPick?.off == true || (subPick == null && savedSubsOff),
                 subSidecar = player.sidecarIndex(player.currentTrackId("sub")),
                 savedSub = savedSubIndex.takeIf { subPick == null },
@@ -2476,45 +2477,39 @@ sealed interface SubtitleStart {
 
 /**
  * The viewer's pick in this session wins; then the item's saved choice ("off" or a track); then the policy.
- * [transcoding]: a server transcode maps the video, then every audio, subtitle and
- * attachment stream, so its stream numbers match the file's only when the file is in that
- * order. A saved track number is not used there (a saved "off" still is).
+ * In a conversion too: which of its tracks is the saved one is known (see [ConversionTracks]). It
+ * was left out there, and a stream stepped down over a slow line went on in the settings' language.
  */
-internal fun subtitleStart(sessionPick: Boolean, savedOff: Boolean, savedIndex: Int?, transcoding: Boolean = false): SubtitleStart = when {
+internal fun subtitleStart(sessionPick: Boolean, savedOff: Boolean, savedIndex: Int?): SubtitleStart = when {
     sessionPick -> SubtitleStart.CarryPick
     savedOff -> SubtitleStart.Off
-    savedIndex != null && savedIndex > 0 && !transcoding -> SubtitleStart.Saved(savedIndex)
+    savedIndex != null && savedIndex > 0 -> SubtitleStart.Saved(savedIndex)
     else -> SubtitleStart.Policy
 }
 
-/** The item's saved audio stream to switch to after the load, or null: a pick in this session, or a transcode (see [subtitleStart]). */
-internal fun savedAudioStart(sessionPick: Boolean, savedIndex: Int?, transcoding: Boolean): Int? =
-    if (sessionPick || transcoding) null else savedIndex
-
 /**
  * The (audio, subtitle) stream numbers a progress report saves for the item: the file's
- * own numbering (what the server stores and the next start opens on), -1 for subtitles the
- * viewer turned off, null to leave the saved one alone. On a transcode the numbers are the
- * transcode's, which can name another track of the file: none are sent.
+ * own numbering (what the server stores and the next start opens on; of a conversion's
+ * tracks too, see [ConversionTracks]), -1 for subtitles the viewer turned off, null to leave
+ * the saved one alone.
  *
  * [subSidecar]: the subtitle showing is a file beside the video, with this number at the
- * server. That number is sent, from a transcode too (the file is not part of the stream;
- * mpv's own number for it is its place in that file, 0). [savedSub]: the item's saved
+ * server. That number is sent (the file is not part of the stream; mpv's own number for it is
+ * its place in that file, 0). [savedSub]: the item's saved
  * subtitle, where the viewer chose nothing since. A track that is showing only because
  * the saved one was not found (the policy's) is not sent over it.
  */
 internal fun reportedStreams(
-    transcoding: Boolean, audioStream: Int?, subOn: Boolean, subStream: Int?, subOffChosen: Boolean,
+    audioStream: Int?, subOn: Boolean, subStream: Int?, subOffChosen: Boolean,
     subSidecar: Int? = null, savedSub: Int? = null,
 ): Pair<Int?, Int?> {
-    val audio = if (transcoding) null else audioStream
-    val showing = subSidecar ?: if (transcoding) null else subStream
+    val showing = subSidecar ?: subStream
     val sub = when {
         subOn -> showing?.takeIf { savedSub == null || it == savedSub }
         subOffChosen -> -1
         else -> null
     }
-    return audio to sub
+    return audioStream to sub
 }
 
 /**

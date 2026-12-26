@@ -27,7 +27,31 @@ internal fun transcodeKeepsSubtitle(codec: String, container: String?): Boolean 
  * (external) are not in the stream: they get their language when they are added.
  */
 internal fun languageOverrides(subs: List<SubtitleInfo>, transcoding: Boolean, container: String?): Map<Int, String> {
+    return subtitlesInStream(subs, transcoding, container).withIndex().filter { it.value.detectedLanguage != null }.associate { (i, s) -> i + 1 to s.effectiveLanguage }
+}
+
+private fun subtitlesInStream(subs: List<SubtitleInfo>, transcoding: Boolean, container: String?): List<SubtitleInfo> {
     val own = subs.filter { !it.isExternal }
-    val inStream = if (transcoding) own.filter { transcodeKeepsSubtitle(it.codec, container) } else own
-    return inStream.withIndex().filter { it.value.detectedLanguage != null }.associate { (i, s) -> i + 1 to s.effectiveLanguage }
+    return if (transcoding) own.filter { transcodeKeepsSubtitle(it.codec, container) } else own
+}
+
+/**
+ * The file's tracks as a transcode of it carries them, by mpv's numbers (1..N of each type):
+ * the server's numbers of the sound tracks ([audio]) and of the subtitle tracks ([subtitles]).
+ * The transcode maps the video, then every sound track, then the subtitles it can keep, so its
+ * own stream numbers are others than the file's; which track is which is known all the same.
+ */
+internal data class ConversionTracks(val audio: List<Int>, val subtitles: List<Int>) {
+    private fun of(type: String) = if (type == "audio") audio else subtitles
+    /** The server's number of mpv's track [id]; null for none, and for one that is not the file's. */
+    fun numberOf(type: String, id: Int): Int? = of(type).getOrNull(id - 1)
+    /** mpv's id of the track the server calls [index]; null when the transcode has it not. */
+    fun idOf(type: String, index: Int): Int? = (of(type).indexOf(index) + 1).takeIf { it > 0 }
+
+    companion object {
+        fun of(streams: List<tv.roxy.tv.api.MediaStream>, subs: List<SubtitleInfo>, container: String?) = ConversionTracks(
+            audio = streams.filter { it.type == "audio" && !it.isExternal }.map { it.index },
+            subtitles = subtitlesInStream(subs, transcoding = true, container).map { it.index },
+        )
+    }
 }

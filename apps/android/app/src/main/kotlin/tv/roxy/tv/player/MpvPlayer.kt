@@ -1420,10 +1420,17 @@ class MpvPlayer(
     /** The reader has stopped: the cache is full, or the stream is read to its end (demuxer-cache-idle). */
     fun readerIdle(): Boolean = bool("demuxer-cache-idle") == true
 
-    /** ffmpeg stream index of the selected track of [type] ("audio" | "sub"); matches Roxy's stream `index`. */
+    /** The file's tracks as a conversion of it carries them (see [ConversionTracks]); set with the item. */
+    @Volatile internal var conversionTracks: ConversionTracks? = null
+
+    /**
+     * The server's number (`index`) of the file's track that plays, of [type] ("audio" | "sub"):
+     * ffmpeg's stream number in the file itself, by its place in a conversion.
+     */
     fun currentStreamIndex(type: String): Int? {
         // A track of the file shown from its copy: the track's own number, not the copy's place in its file.
         if (type == "sub") copies.numberOf(currentTrackId("sub"))?.let { return it }
+        if (lastTranscoded) return conversionTracks?.numberOf(type, currentTrackId(type))
         return int("current-tracks/$type/ff-index")
     }
 
@@ -1433,8 +1440,10 @@ class MpvPlayer(
      */
     fun trackIdForStreamIndex(type: String, index: Int): Int? {
         val n = int("track-list/count") ?: return null
+        val inConversion = if (lastTranscoded) conversionTracks?.idOf(type, index) ?: return null else null
         for (i in 0 until n) {
             if (str("track-list/$i/type") != type || bool("track-list/$i/external") == true) continue
+            if (inConversion != null) { if (int("track-list/$i/id") == inConversion) return inConversion else continue }
             if (int("track-list/$i/ff-index") == index) return int("track-list/$i/id")
         }
         return null
