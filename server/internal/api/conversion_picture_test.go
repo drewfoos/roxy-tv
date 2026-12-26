@@ -202,6 +202,7 @@ func playersMatrix(named string, w, h int) string {
 type conversionWorld struct {
 	ff    *ffmpeg.FFmpeg
 	dir   string
+	s     *Server
 	srv   *httptest.Server
 	srcs  []*model.MediaSource
 	paths []string
@@ -280,7 +281,7 @@ exec "` + ff.FFmpeg + `" "$@"
 	r.Get("/v1/sources/{id}/transcode", s.transcodeStream)
 	r.Get("/v1/sources/{id}/remux", s.remuxStream)
 	r.Get("/v1/sources/{id}/remux/start", s.remuxStart)
-	w.srv = httptest.NewServer(r)
+	w.s, w.srv = s, httptest.NewServer(r)
 	t.Cleanup(w.srv.Close)
 	return w
 }
@@ -508,7 +509,10 @@ func (w *conversionWorld) measure(t *testing.T, i, height int, start float64, we
 	if math.Abs(got/want-1) > 0.005 {
 		t.Errorf("the picture is shown %.4f times as wide as high, the file's %.4f", got, want)
 	}
-	if os.Getenv("ROXY_CONVERT_ENCODER") != "" && (is.w%16 != 0 || is.h%16 != 0) {
+	// (A picture the encoder is too slow for is the CPU's, of the exact size.)
+	v := w.video(i)
+	encoder := w.s.transcoder.EncoderFor(transcode.Request{SrcWidth: v.Width, SrcHeight: v.Height, SrcFPS: v.FPS, MaxHeight: height})
+	if encoder != transcode.Software && (is.w%16 != 0 || is.h%16 != 0) {
 		t.Errorf("a hardware encoder's picture is %dx%d: it stores whole blocks of 16, and a player may show the rest", is.w, is.h)
 	}
 
