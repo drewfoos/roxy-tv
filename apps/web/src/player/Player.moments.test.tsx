@@ -497,3 +497,46 @@ describe('the watch on a stream that stands still', () => {
     expect(seen().error).toBeNull()
   })
 })
+
+describe('a seek, at the moment it is made', () => {
+  const opening = [{ type: 'intro', startMs: 200_000, endMs: 290_000 }] as const
+
+  // Up until the new place played, seconds on a slow link; pressed then, it went back.
+  it('takes the Skip button away when it leaves the opening, and leaves it when it does not', async () => {
+    for (const quality of ['original', 480] as const) {
+      prefs.set({ quality })
+      await open(Player, episode('a', { at: 200, segments: [...opening] }))
+      await comes()
+      await plays(2)
+      expect(seen().skip, String(quality)).toContain('Skip intro')
+      key('ArrowRight')
+      expect(seen().skip, String(quality)).toContain('Skip intro')
+      await say()
+      expect(seen().skip, String(quality)).toContain('Skip intro')
+      for (let i = 0; i < 9; i++) key('ArrowRight')
+      expect(seen(), String(quality)).toMatchObject({ time: 302, skip: null })
+      await say()
+      expect(seen(), String(quality)).toMatchObject({ time: 302, skip: null })
+      await end()
+      begin()
+    }
+  })
+
+  // The second press was handled before the browser had said anything of the new stream: the
+  // time played of the old one was added to the new one's start.
+  it('counts from the one before it, however quickly they follow each other', async () => {
+    prefs.set({ quality: 480 })
+    await open(Player, episode('a', { at: 200 }))
+    await comes()
+    await plays(25)
+    key('ArrowRight')
+    await settle()
+    key('ArrowRight')
+    await settle()
+    expect(seen().time).toBe(245)
+    await say()
+    await comes()
+    expect(film().base).toBe(245)
+    expect(really()).toBe(245)
+  })
+})

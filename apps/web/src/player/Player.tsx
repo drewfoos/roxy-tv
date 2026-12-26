@@ -490,15 +490,21 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       const mp4 = prefersMp4(navigator.userAgent)
       const kind = chooseStream(q, audioTracks, audio, opensAsIs(source.container, mp4))
       const direct = kind === 'direct'
+      const give = (src: string) => {
+        v.src = src
+        // Its clock starts again now. Left until the browser said so ('loadstart'), a second
+        // press in the same moment added the time played of the last stream to this one's start.
+        clock.current.reset(v)
+      }
       if (!direct) opening.current = null // (what the server makes begins where it was asked to: see absTime)
       if (q !== 'original') {
         modeRef.current = { kind: 'server', audio: chosen?.index ?? null, offset: startSec }
-        v.src = api.transcodeUrl(source.id, q, QUALITY_KBPS[q], chosen?.index ?? null, startSec, tokenRef.current, mp4)
+        give(api.transcodeUrl(source.id, q, QUALITY_KBPS[q], chosen?.index ?? null, startSec, tokenRef.current, mp4))
         subsRef.current?.setOffset(startSec)
       } else if (direct) {
         modeRef.current = { kind: 'direct' }
         // A Matroska file as a player reads it in one pass (see api.streamUrl).
-        v.src = api.streamUrl(source.id, tokenRef.current, isMatroska(source.container))
+        give(api.streamUrl(source.id, tokenRef.current, isMatroska(source.container)))
         subsRef.current?.setOffset(0)
         // Its place, set before its header is in: where the file starts, by the standard. Set
         // again when the header is in, for a browser that drops it (see onHeader).
@@ -524,7 +530,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
           subsRef.current?.setOffset(at)
         }
         setZero(startSec)
-        v.src = api.remuxUrl(source.id, audio, startSec, tokenRef.current, mp4)
+        give(api.remuxUrl(source.id, audio, startSec, tokenRef.current, mp4))
         if (startSec > 0) {
           const early = await Promise.race([zero, new Promise<null>((r) => window.setTimeout(() => r(null), REMUX_ZERO_WAIT_MS))])
           if (stale()) return
@@ -687,6 +693,9 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       // seek out of the buffer (the element still empty) saved the position before it.
       lastAbs.current = askedStart.current = t
       setCurrent(t)
+      // Out of the opening or the end credits: their button goes now, not when the new place
+      // plays (seconds on a slow link; pressed then, it went back to where they end).
+      setSkip((s) => (s && t * 1000 >= s.startMs && t * 1000 < s.endMs ? s : null))
       // Saved once the seeking settles (one report after a run of skips), not at the next
       // 10 s tick: a crash or a killed tab right after a skip resumed from before it.
       if (seekReport.current) window.clearTimeout(seekReport.current)
