@@ -41,6 +41,7 @@ type conversions struct {
 
 type runningConversion struct {
 	cancel context.CancelFunc
+	source string // the file it is made of
 	// waiting is when its stream began to wait for the player to take the next piece
 	// (unix nanoseconds), 0 while it is not waiting for the player (see stalledFor).
 	waiting atomic.Int64
@@ -138,14 +139,15 @@ func clientShare(slots chan struct{}) int {
 	return max(2, cap(slots)/2)
 }
 
-// begin registers a running conversion of kind for client, which may hold share of them.
+// begin registers a running conversion of kind, of a source, for client, which may hold
+// share of them.
 // ctx is the conversion's own: it ends when the request does, or when a later conversion
 // of the same client and kind takes its place. superseded says whether this call ended
 // an older one (its place on the server is on its way to being free). end must be called
 // when the conversion is over.
-func (c *conversions) begin(parent context.Context, kind, client string, share int) (ctx context.Context, superseded bool, end func()) {
+func (c *conversions) begin(parent context.Context, kind, client, source string, share int) (ctx context.Context, superseded bool, end func()) {
 	ctx, cancel := context.WithCancel(parent)
-	mine := &runningConversion{cancel: cancel}
+	mine := &runningConversion{cancel: cancel, source: source}
 	ctx = context.WithValue(ctx, conversionKey{}, mine)
 	key := kind + "|" + client
 	now := time.Now()
@@ -196,6 +198,36 @@ func (c *conversions) count(kind, client string) int {
 	return len(c.running[kind+"|"+client])
 }
 
+// makeRoom is asked when every place of kind is taken and the client's new conversion (ctx's)
+// has none: is one on its way to being free? The client's own other conversions are looked
+// at first. One of the same source is the stream the player is leaving for this one (another
+// quality, another place in the film), whether or not its connection's end has reached the
+// server: it is ended. One of another source may be another tab's, and is not; but a player
+// that goes on to the next episode closes it in this same moment, so it is waited for. Else
+// a stalled conversion of anybody's gives way.
+func (c *conversions) makeRoom(ctx context.Context, kind, client string) bool {
+	mine := conversionOf(ctx)
+	if mine == nil {
+		return c.giveWay(kind)
+	}
+	c.mu.Lock()
+	key := kind + "|" + client
+	others, ended := false, false
+	var kept []*runningConversion
+	for _, rc := range c.running[key] {
+		if rc != mine && rc.source == mine.source {
+			rc.cancel()
+			ended = true
+			continue
+		}
+		others = others || rc != mine
+		kept = append(kept, rc)
+	}
+	c.running[key] = kept
+	c.mu.Unlock()
+	return ended || c.giveWay(kind) || others
+}
+
 // giveWay ends the conversion of kind that has waited longest for its player, when that
 // is at least giveWayFull (see the comment there), and says whether one was ended: its
 // place is on its way to being free.
@@ -232,15 +264,15 @@ func (c *conversions) giveWay(kind string) bool {
 
 // takeSlot takes one of the server's places for a kind of conversion. With wait (the
 // client has just ended a conversion of its own, whose place is being given up) it
-// waits a moment for one instead of failing at once. With every place taken, makeRoom
-// (when given) may end a stalled conversion (conversions.giveWay), and then it waits too.
+// waits a moment for one instead of failing at once. With every place taken, makeRoom may
+// say that one is on its way to being free (conversions.makeRoom), and then it waits too.
 func takeSlot(ctx context.Context, slots chan struct{}, wait bool, makeRoom func() bool) bool {
 	select {
 	case slots <- struct{}{}:
 		return true
 	default:
 	}
-	if !wait && makeRoom != nil {
+	if !wait {
 		wait = makeRoom()
 	}
 	if !wait {

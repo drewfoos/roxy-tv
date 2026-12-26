@@ -32,10 +32,10 @@ func (s *Server) remuxStream(w http.ResponseWriter, r *http.Request) {
 		tooManyConversions(w, r)
 		return
 	}
-	ctx, superseded, end := s.conv.begin(r.Context(), "remux", client, clientShare(remuxSlots))
+	ctx, superseded, end := s.conv.begin(r.Context(), "remux", client, src.ID, clientShare(remuxSlots))
 	defer end()
 	r = r.WithContext(ctx)
-	if !takeSlot(ctx, remuxSlots, superseded, func() bool { return s.conv.giveWay("remux") }) {
+	if !takeSlot(ctx, remuxSlots, superseded, func() bool { return s.conv.makeRoom(ctx, "remux", client) }) {
 		conversionsFull(w, r, "remux")
 		return
 	}

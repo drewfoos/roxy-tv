@@ -111,10 +111,10 @@ func (s *Server) transcodeStream(w http.ResponseWriter, r *http.Request) {
 		tooManyConversions(w, r)
 		return
 	}
-	ctx, superseded, end := s.conv.begin(r.Context(), "transcode", client, clientShare(transcodeSlots))
+	ctx, superseded, end := s.conv.begin(r.Context(), "transcode", client, src.ID, clientShare(transcodeSlots))
 	defer end()
 	r = r.WithContext(ctx)
-	if !takeSlot(ctx, transcodeSlots, superseded, func() bool { return s.conv.giveWay("transcode") }) {
+	if !takeSlot(ctx, transcodeSlots, superseded, func() bool { return s.conv.makeRoom(ctx, "transcode", client) }) {
 		conversionsFull(w, r, "transcode")
 		return
 	}
