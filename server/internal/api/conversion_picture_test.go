@@ -275,8 +275,11 @@ exec "` + ff.FFmpeg + `" "$@"
 	if want := os.Getenv("ROXY_CONVERT_ENCODER"); want != "" && string(s.transcoder.Encoder()) != want {
 		t.Fatalf("the encoder is %s, asked for %s", s.transcoder.Encoder(), want)
 	}
+	s.conv.starts = newRateLimiter(1e6, 1e6) // one after the other, as no player does
 	r := chi.NewRouter()
 	r.Get("/v1/sources/{id}/transcode", s.transcodeStream)
+	r.Get("/v1/sources/{id}/remux", s.remuxStream)
+	r.Get("/v1/sources/{id}/remux/start", s.remuxStart)
 	w.srv = httptest.NewServer(r)
 	t.Cleanup(w.srv.Close)
 	return w

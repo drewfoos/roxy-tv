@@ -356,7 +356,7 @@ of file time `t` is at `t - zero` in the stream, and its sound with it. What zer
 |---|---|---|
 | conversion (`transcode?web=1`), any `start` | `start` | every picture and sound at its own time counted from `start`, nothing shifted (`-avoid_negative_ts disabled`); the encoder counts time in 1/90000 s with each picture at its own (`-fps_mode vfr -enc_time_base:v 1:90000`), not in whole frames from `start` |
 | remux, `start=0` | 0: the file's own clock | nothing shifted |
-| remux, `start` > 0 | what `remux/start?start=` answers: the decode time of the keyframe the seek lands on, up to a GOP before `start` | shifted until that is zero (`-avoid_negative_ts make_zero`): a browser plays nothing from before zero, and the copied video begins before `start` |
+| remux, `start` > 0 | what `remux/start?start=` answers: the decode time of the keyframe the seek lands on, up to a GOP before `start` (two frames below zero in the first GOP) | shifted until that is zero (`-avoid_negative_ts make_zero`): a browser plays nothing from before zero, and the copied video begins before `start` |
 
 Shifted to its first decode time, a stream with B-frames (nearly every file) has its first
 picture two frames after zero. That is counted in the answer of `remux/start`; a

@@ -48,7 +48,7 @@ func (s *Server) remuxStream(w http.ResponseWriter, r *http.Request) {
 // Where the remux of the same start really begins in the file (its zero): the keyframe
 // ffmpeg's seek lands on, which the video copy cannot cut past. Roxy Web adds this, not
 // `start`, to the stream's clock; with `start` its subtitles ran early by the gap (up to
-// a GOP, 10 s and more). Falls back to `start` when the file cannot be read that way.
+// a GOP, 10 s and more). It may be a little below zero. Falls back to `start` when the file cannot be read that way.
 func (s *Server) remuxStart(w http.ResponseWriter, r *http.Request) {
 	_, req, ok := s.remuxRequest(w, r)
 	if !ok {
@@ -58,7 +58,9 @@ func (s *Server) remuxStart(w http.ResponseWriter, r *http.Request) {
 	if at > 0 && s.ff != nil {
 		out, err := s.ff.Run(r.Context(), "", transcode.RemuxStartArgs(req.Path, req.StartSec)...)
 		if k, ok := transcode.ParseRemuxStart(out); err == nil && ok {
-			at = min(max(k, 0), req.StartSec)
+			// (Below zero in the file's first group of pictures, where the first of them is
+			// at zero and decoded two frames before.)
+			at = min(k, req.StartSec)
 		} else {
 			slog.Warn("remux start: could not find the keyframe", "path", req.Path, "start", req.StartSec, "err", err)
 		}
