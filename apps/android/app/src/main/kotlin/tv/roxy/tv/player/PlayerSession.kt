@@ -591,6 +591,9 @@ class PlayerSession(
                 frameRateHint(if (transcoding) null else itemDisplayRate, itemVariableRate, player.containerFps())?.let { player.hintFrameRate(it) }
                 itemId?.let { app.remote.reportState(it, title, 0, false) } // the remote bar shows it at once
                 refreshUi(forceGlue = true)
+                // The address changed while this was on its way: asked of the old one, it goes
+                // on from the new one now (a move is told once, and was passed over then).
+                followAddress()
             }
 
             override fun onEndFile() {
@@ -2128,7 +2131,7 @@ class PlayerSession(
         fun reopenWith(token: String) {
             if (destroyed || mine != decided || life.phase != PlaybackLifecycle.Phase.Playing) return
             directUrl = app.api.streamUrl(sid, token)
-            reopenSameItem(at)
+            reopenSameItem(place() ?: at) // (a seek made while the token was asked for is kept)
         }
         app.api.cachedMediaToken(sid)?.let { reopenWith(it); return }
         scope.launch { runCatching { app.api.mediaToken(sid) }.onSuccess { reopenWith(it) }.onFailure { Timber.w("server address changed: no media token (%s); the stream stays", it.message) } }

@@ -527,6 +527,29 @@ class PlayerMomentsTest {
         w.shows(302.0)
     }
 
+    // The app hears of a move once. What is in flight then is lost on the old address.
+    @Test fun aMoveToAnotherAddressWhileAStreamOpensIsFollowed() {
+        val w = playing()
+        w.session.actions.setQuality("480"); w.quiet()
+        runBlocking { w.app.prefs.saveSession(w.app.prefs.session.value.copy(serverUrl = w.server.url.replace("127.0.0.1", "localhost"))) }
+        w.idle(200); w.quiet()
+        w.mpv.opened(); w.mpv.picture(); w.idle(500); w.quiet()
+        assertTrue("${w.mpv.asked}", "//localhost:" in w.lastAsked)
+        assertEquals(301.0, w.askedAt, 1.6)
+    }
+
+    @Test fun aSeekWhileTheMoveIsPreparedIsKept() {
+        val w = playing()
+        w.app.api.forgetMediaToken("s1")
+        w.hold("/token")
+        runBlocking { w.app.prefs.saveSession(w.app.prefs.session.value.copy(serverUrl = w.server.url.replace("127.0.0.1", "localhost"))) }
+        w.idle(300)
+        w.session.actions.seekTo(700.0); w.idle(500)
+        w.free("/token"); w.quiet()
+        assertTrue(w.lastAsked, "//localhost:" in w.lastAsked)
+        assertEquals(700.5, w.askedAt, 1.1)
+    }
+
     // ---- the next episode ----
 
     @Test fun gonebackFromTheEndTheStreamIsLookedAfterAgain() {

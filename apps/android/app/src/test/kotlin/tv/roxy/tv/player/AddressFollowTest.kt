@@ -63,7 +63,7 @@ class AddressFollowTest {
         assertTrue("a conversion starts again there", "restartTranscode(at)" in follow)
         // The file again, from the new address, on its tracks and with its fonts folder (reopenSameItem passes both).
         assertTrue("directUrl = app.api.streamUrl(sid, token)" in follow)
-        assertTrue("reopenSameItem(at)" in follow)
+        assertTrue("reopenSameItem(place() ?: at)" in follow)
         val reopen = body("private fun reopenSameItem(at: Double)")
         assertTrue("sid = tracks.sid, aid = tracks.aid" in reopen && "fontsDir = itemFonts" in reopen)
         // (A paused video stays paused over any load: PlayerMomentsTest.)
