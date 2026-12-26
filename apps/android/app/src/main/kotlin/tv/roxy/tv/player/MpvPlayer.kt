@@ -774,6 +774,14 @@ class MpvPlayer(
         loadWhenFree()
     }
 
+    /**
+     * Another stream is decided on and will be asked for soon (a token is asked for first, or a
+     * lost connection given a moment): one still on its way before it is nobody's any more. It
+     * opened meanwhile and was taken for the one that was wanted: the video played on at the
+     * last quality with the menu naming the new one.
+     */
+    fun forgetComing() { pendingUrl = null; asked++ }
+
     @Volatile private var pendingSoftware = false
     /** The last load was decoded in software by its own option: a retry of that load is too. */
     @Volatile private var lastSoftware = false

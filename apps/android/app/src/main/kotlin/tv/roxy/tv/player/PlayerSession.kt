@@ -380,7 +380,11 @@ class PlayerSession(
     private fun begins(at: Double): Double = (place() ?: at).also { seekOnOpen = false }
 
     /** The stream that opens next was asked to begin at [at]: the place until it is there (see [place]). Its number (see [decided]). */
-    private fun opensAt(at: Double): Int { reloadTarget = at; pendingStart = null; soughtTo = null; seekOnOpen = false; return ++decided }
+    private fun opensAt(at: Double): Int {
+        reloadTarget = at; pendingStart = null; soughtTo = null; seekOnOpen = false
+        player.forgetComing()
+        return ++decided
+    }
 
     /**
      * Counts the streams decided on: an item's file, another quality, a seek that needs a

@@ -569,6 +569,25 @@ class PlayerMomentsTest {
         assertEquals("original", w.session.ui.qualityKey)
     }
 
+    // Two streams on their way and a third picked, for which no token came: the second opened
+    // after all, and played under the third one's name.
+    @Test fun theQualityNamedIsTheOneThatPlays() {
+        val w = playing("480")
+        w.mpv.holdLetGo = true
+        w.session.actions.setQuality("1080"); w.quiet()
+        w.session.actions.seekTo(900.0); w.quiet() // waits for the first of them
+        w.app.api.forgetMediaToken("s1"); w.away = true
+        w.session.actions.setQuality("720"); w.quiet()
+        w.mpv.holdLetGo = false
+        w.mpv.letGo(); w.quiet()
+        w.away = false
+        w.idle(60_000, step = 500) { if (w.mpv.opening) w.mpv.opened(); w.mpv.picture() }
+        w.quiet()
+        assertEquals("720", w.session.ui.qualityKey)
+        assertTrue("${w.mpv.asked}", "height=720" in w.mpv.current!!.url)
+        assertTrue("it plays on from there: ${w.shown}", w.shown > 900.0)
+    }
+
     @Test fun aRefusalOfAStreamNobodyWantsAnyMoreIsNotShown() {
         val w = playing()
         w.session.actions.setQuality("480"); w.quiet()
