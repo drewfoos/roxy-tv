@@ -8,7 +8,8 @@ import java.util.concurrent.Executors
 /**
  * A stand-in for Roxy Server on this machine, for tests of what the app really sends: it
  * keeps every request (method, path, query, headers, body) and answers with what [answer]
- * says (status and body; 200 and `{}` unless told otherwise).
+ * says (status and body; 200 and `{}` unless told otherwise). A status of 0 is no answer
+ * at all: the connection is closed, as when nobody is there.
  */
 class RecordingServer(
     /** Headers to answer with, beside Content-Type. */
@@ -31,6 +32,7 @@ class RecordingServer(
             )
             seen += s
             val (code, body) = answer(s)
+            if (code == 0) { ex.close(); return@createContext }
             val bytes = body.toByteArray()
             ex.responseHeaders.add("Content-Type", "application/json")
             answerHeaders(s).forEach { (k, v) -> ex.responseHeaders.add(k, v) }

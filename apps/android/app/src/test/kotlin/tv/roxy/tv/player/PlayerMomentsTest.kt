@@ -1,0 +1,160 @@
+package tv.roxy.tv.player
+
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.LooperMode
+
+/**
+ * The moments between two states of the player: what is asked for while something else is
+ * still on its way. Each test is a fault found in the audit of 2026-12-26 (a slow line makes
+ * these moments seconds long). A session over [SlowMpv], which says what mpv says in between.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+@LooperMode(LooperMode.Mode.PAUSED)
+class PlayerMomentsTest {
+    private var world: PlayerWorld? = null
+    @After fun tearDown() { world?.close() }
+
+    private fun world(quality: String = "original", start: Int = 0, episode: Int = 1, settings: (tv.roxy.tv.data.PlayerSettings) -> tv.roxy.tv.data.PlayerSettings = { it },
+                      audioIndex: Int? = null, subtitleIndex: Int? = null, fullscreen: Boolean? = null) =
+        PlayerWorld(quality, start, episode, settings = settings, audioIndex = audioIndex, subtitleIndex = subtitleIndex, fullscreen = fullscreen).also { world = it }
+
+    /** Playing at [start] and a second, as a conversion or as the file it is. */
+    private fun playing(quality: String = "original", start: Int = 300, episode: Int = 1) = world(quality, start, episode).shown().plays(1.0)
+
+    /** The episode after this one has been found. */
+    private fun PlayerWorld.knowsNext(): PlayerWorld {
+        repeat(20) { if (!session.ui.hasNext) { quiet(); idle(500) } }
+        assertTrue("the next episode was found", session.ui.hasNext)
+        return this
+    }
+
+    private fun PlayerWorld.shows(at: Double, why: String = "") = assertEquals(why, at, shown, 1.1)
+
+    // ---- a stream that is slow to begin ----
+
+    // The server begins a conversion within 30 s at worst; after 20 the player had taken the
+    // place back to 0:00, and said there was no such quality while it was on its way.
+    @Test fun aConversionThatTakesHalfAMinuteToBeginKeepsThePlace() {
+        val w = playing()
+        w.session.actions.setQuality("480"); w.quiet()
+        w.idle(25_000) { w.shows(301.0, "while it is waited for") }
+        assertEquals(301.0, w.session.positionMs() / 1000.0, 1.1)
+        w.mpv.opened(); w.idle(3_000) { w.shows(301.0, "open, no picture yet") }
+        w.mpv.picture(); w.idle(2_000)
+        w.shows(303.0)
+    }
+
+    @Test fun aSlowConversionThatIsRefusedInTheEndIsAskedForWhereItWas() {
+        val w = playing()
+        w.session.actions.setQuality("480"); w.quiet()
+        w.idle(21_000)
+        w.mpv.refused(); w.idle(200); w.quiet(); w.idle(200)
+        assertEquals("asked for again where it was: ${w.mpv.asked}", 301.0, w.askedAt, 1.1)
+        assertTrue(w.reports().none { it.second in 0.0..290.0 })
+    }
+
+    // Two changes with the place standing still between them: the first one's 20 seconds ran out on the second.
+    @Test fun theWaitForOneStreamIsNotCountedOnTheNext() {
+        val w = playing()
+        w.session.actions.togglePause(); w.idle(500)
+        w.session.actions.setQuality("480"); w.quiet()
+        w.idle(15_000)
+        w.session.actions.setQuality("720"); w.quiet()
+        w.idle(6_000)
+        assertNull("six seconds after it was asked for", w.session.osd)
+        w.shows(301.0)
+        assertTrue("still on its way", w.session.ui.qualityKey == "720")
+    }
+
+    // Paused in the pocket, the phone leaves the Wi-Fi: the stream is to be opened at the other
+    // address, once there is a surface for it. That wait is not the stream's.
+    @Test fun aStreamThatWaitsForTheAppToComeBackIsNotGivenUp() {
+        for (quality in listOf("480", "original")) {
+            val w = playing(quality)
+            w.session.reportProgress("stop"); w.session.player.setPaused(true); w.session.hostStopped(); w.session.player.surfaceDestroyed(w.holder); w.idle(500)
+            runBlocking { w.app.prefs.saveSession(w.app.prefs.session.value.copy(serverUrl = w.server.url.replace("127.0.0.1", "localhost"))) }
+            w.idle(60_000, step = 1_000)
+            assertEquals("nothing is opened for nobody", 1, w.mpv.asked.size)
+            w.session.hostStarted(); w.session.player.surfaceCreated(w.holder); w.quiet()
+            val said = mutableSetOf<String>()
+            w.idle(2_000) { w.session.osd?.let { said += it }; w.shows(301.0, quality) }
+            assertEquals("asked for once: ${w.mpv.asked}", 2, w.mpv.asked.size)
+            assertTrue(w.lastAsked, "//localhost:" in w.lastAsked)
+            assertEquals("nothing went wrong", emptySet<String>(), said)
+            w.mpv.opened(); w.mpv.picture(); w.idle(1_000)
+            assertTrue("$quality: paused, as it was left", w.pausedNow)
+            w.shows(301.0, quality)
+            w.close(); world = null
+        }
+    }
+
+    // ---- waiting for the server ----
+
+    private fun PlayerWorld.serverGone() {
+        away = true
+        mpv.lost(); settle()
+        // Every attempt fails: nobody is there.
+        var tries = 0
+        while (session.osd?.startsWith("Can't reach") != true && tries++ < 400) { idle(500); if (mpv.opening) mpv.refused() }
+        assertTrue("it waits: ${session.osd}", session.osd.orEmpty().startsWith("Can't reach"))
+    }
+
+    @Test fun waitingForTheServerThePlaceStands() {
+        val w = playing()
+        w.serverGone()
+        w.shows(301.0, "the bar")
+        assertEquals("a remote and a page made again", 301.0, w.session.positionMs() / 1000.0, 1.1)
+        w.away = false
+        w.idle(40_000, step = 500); w.quiet()
+        assertEquals("goes on by itself where it was", 301.0, w.askedAt, 1.1)
+        w.plays(1.0)
+        assertFalse(w.pausedNow)
+        assertTrue("${w.reports()}", w.reports().none { it.second < 290 })
+    }
+
+    @Test fun anotherQualityWhileWaitingIsAskedForWhereItWas() {
+        val w = playing()
+        w.serverGone()
+        w.session.actions.setQuality("480"); w.quiet()
+        w.shows(301.0)
+        w.idle(3_000) { w.shows(301.0) }
+        w.away = false
+        w.idle(40_000, step = 500); w.quiet()
+        assertTrue("${w.mpv.asked}", "height=480" in w.lastAsked)
+        assertEquals(301.0, w.askedAt, 1.1)
+        // It opens: nothing is left of the wait.
+        w.plays(2.0)
+        w.shows(303.0)
+        assertNull(w.session.osd)
+        assertFalse(w.pausedNow)
+    }
+
+    // The server does not answer for the token of the quality that was picked: the old stream
+    // played on under a spinner, and then the menu named a quality nobody had asked for.
+    @Test fun aQualityWhoseTokenDoesNotComeIsAskedForAgain() {
+        val w = playing()
+        w.app.api.forgetMediaToken("s1")
+        w.away = true
+        w.session.actions.setQuality("480"); w.quiet()
+        w.idle(300)
+        assertTrue("said at once: ${w.session.osd}", w.session.osd.orEmpty().startsWith("Lost connection"))
+        w.away = false
+        w.idle(20_000) // (a server that was away is asked again after ten seconds: AwayGate)
+        w.quiet()
+        assertTrue("${w.mpv.asked}", "height=480" in w.lastAsked)
+        assertEquals(301.0, w.askedAt, 1.1)
+        w.plays(1.0)
+        assertNull(w.session.osd)
+        w.shows(302.0)
+    }
+}

@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit
 
 /** What a Roxy server answers about a show of three episodes (i1..i3), each a file of two sound and two subtitle tracks (s1..s3). */
 internal class ShowServer(private val segments: String = """[{"type":"intro","startMs":60000,"endMs":150000}]""") : AutoCloseable {
-    /** The server does not answer (its machine is there: an error of a stranger's, as a proxy's in its place). */
+    /** The server does not answer: every connection to it is closed on the app. */
     @Volatile var away = false
     private val held = ConcurrentHashMap<String, CountDownLatch>()
     /** The addresses that end in [path] are answered only once they are [free]. */
@@ -41,7 +41,7 @@ internal class ShowServer(private val segments: String = """[{"type":"intro","st
     val server = RecordingServer(answerHeaders = { r -> if (r.method == "HEAD") listOfNotNull(head.second?.let { "X-Roxy-Code" to it }).toMap() else emptyMap() }) { r ->
         held.entries.firstOrNull { r.path.endsWith(it.key) }?.value?.let { waiting.incrementAndGet(); it.await(30, TimeUnit.SECONDS); waiting.decrementAndGet() }
         when {
-            away -> 503 to "gone"
+            away -> 0 to ""
             r.path == "/v1/system/info" -> 200 to """{"product":"roxy","id":"srv-1","api":{"level":1,"minClient":0}}"""
             r.method == "HEAD" -> head.first to ""
             r.path.endsWith("/token") -> 200 to """{"token":"tok","expiresAt":"2099-01-01T00:00:00Z"}"""
@@ -55,6 +55,9 @@ internal class ShowServer(private val segments: String = """[{"type":"intro","st
 
     override fun close() { held.values.forEach { it.countDown() }; server.close() }
 }
+
+/** The process's queue of reports runs on the first test's application, whose main thread is gone after it: a new one. */
+internal fun newReportQueue() = ProgressReporter.SendQueue::class.java.getDeclaredField("shared").apply { isAccessible = true }.set(null, null)
 
 /**
  * A player session of a show of three episodes over [SlowMpv] and a stand-in server, for tests
@@ -86,9 +89,14 @@ internal class PlayerWorld(
     val lib: MPVLib
     val holder = FakeHolder()
 
+    /** The player's log, with the test's clock, on standard output: `ROXY_PLAYER_LOG=1`. */
+    private val log = if (System.getenv("ROXY_PLAYER_LOG") == null) null else object : timber.log.Timber.Tree() {
+        override fun log(priority: Int, tag: String?, message: String, t: Throwable?) =
+            println("%8.1f  %s".format(android.os.SystemClock.elapsedRealtime() / 1000.0, message.lineSequence().first()) + (t?.let { "  [$it]" } ?: ""))
+    }.also { timber.log.Timber.plant(it) }
+
     init {
-        // The process's queue of reports runs on the first test's application, whose main thread is gone: a new one.
-        ProgressReporter.SendQueue::class.java.getDeclaredField("shared").apply { isAccessible = true }.set(null, null)
+        newReportQueue()
         runBlocking {
             app.prefs.saveSession(Session(serverUrl = server.url, token = "t", profileId = "p1", lastProfileId = "p1", serverId = "srv-1"))
             app.prefs.saveSettings(settings(app.prefs.settings.value.copy(qualityWifi = quality, qualityMobile = quality, autoSkip = false)))
@@ -144,17 +152,29 @@ internal class PlayerWorld(
         settle()
     }
 
+    /**
+     * What the app's background threads are at: work under way and work not begun yet. An
+     * answer on its way is a thread that waits for it, and one about to be asked for is work
+     * in the queue, however busy the machine is.
+     */
+    private fun atWork(): Int {
+        val state = (Dispatchers.Default as kotlinx.coroutines.ExecutorCoroutineDispatcher).executor.toString()
+        fun n(what: String) = Regex("$what = (\\d+)").find(state)?.groupValues?.get(1)?.toInt() ?: 0
+        return n("CPU") + n("blocking") + n("global CPU queue size") + n("global blocking queue size")
+    }
+
     /** Until nothing is asked of the server any more (the clock stands). */
     fun quiet() {
         var same = 0
         var seen = -1
         val end = System.currentTimeMillis() + 5_000
-        while (same < 5 && System.currentTimeMillis() < end) {
-            settle(); Thread.sleep(4)
+        while (same < 3 && System.currentTimeMillis() < end) {
+            settle(); Thread.sleep(2)
             val now = server.seen.size + mpv.asked.size
             // (An answer that is held is not waited for: the test lets it go later.)
-            if (now == seen && app.api.http.dispatcher.runningCallsCount() <= show.waiting.get()) same++ else { same = 0; seen = now }
+            if (now == seen && atWork() <= show.waiting.get()) same++ else { same = 0; seen = now }
         }
+        if (same < 3) println("the app's threads did not come to rest: ${(Dispatchers.Default as kotlinx.coroutines.ExecutorCoroutineDispatcher).executor}")
         settle()
     }
 
@@ -188,6 +208,7 @@ internal class PlayerWorld(
 
     override fun close() {
         runCatching { session.destroy(); scope.cancel() }
+        log?.let { timber.log.Timber.uproot(it) }
         shadowOf(Looper.getMainLooper()).idle()
         show.close()
         runBlocking { app.prefs.clearSession(); app.prefs.saveSettings(PlayerSettings()) }

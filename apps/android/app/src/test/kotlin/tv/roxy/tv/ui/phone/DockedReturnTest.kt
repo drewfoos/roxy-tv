@@ -38,6 +38,7 @@ import tv.roxy.tv.data.Session
 import tv.roxy.tv.player.FakeHolder
 import tv.roxy.tv.player.ShowServer
 import tv.roxy.tv.player.SlowMpv
+import tv.roxy.tv.player.newReportQueue
 import kotlin.math.abs
 
 /**
@@ -104,6 +105,7 @@ class DockedReturnTest {
         .flatMap { n -> n.config.getOrNull(SemanticsProperties.Text)?.map { it.text }.orEmpty() }.filter { Regex("""\d+:\d\d.*""").matches(it) }
 
     @Test fun dockedOverTheMusicsSearchTheAppLeftAndOpenedAgain() {
+        newReportQueue()
         runBlocking {
             app.prefs.saveSession(Session(serverUrl = show.server.url, token = "t", profileId = "p1", lastProfileId = "p1", serverId = "srv-1"))
             app.prefs.saveSettings(app.prefs.settings.value.copy(qualityWifi = "480", qualityMobile = "480", autoSkip = false))

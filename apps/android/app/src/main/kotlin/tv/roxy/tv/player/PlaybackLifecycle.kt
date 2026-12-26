@@ -107,6 +107,15 @@ class PlaybackLifecycle {
     /** Where the player waits for the server, or null. */
     val waitingAt: Double? get() = (phase as? Phase.WaitingForServer)?.at
 
+    /** Where the video stands while there is no stream of it: lost, waited for, or refused; null otherwise. */
+    val standsAt: Double?
+        get() = when (val p = phase) {
+            is Phase.Reconnecting -> p.at
+            is Phase.WaitingForServer -> p.at
+            is Phase.Refused -> p.at
+            else -> null
+        }
+
     val ended: Boolean get() = phase is Phase.Ended
 
     val waitingForNext: Boolean get() = (phase as? Phase.Ended)?.waitingForNext == true
@@ -153,12 +162,16 @@ class PlaybackLifecycle {
         itemFileRequested = true
     }
 
-    /** A new stream of the same item (a seek past a transcode's buffer, a quality change). */
-    fun reloadStarted() {
+    /**
+     * A new stream of the same item (a seek past a transcode's buffer, a quality change),
+     * beginning at [at]: begun while waiting for the server, that is where the wait goes on
+     * from if the stream never starts.
+     */
+    fun reloadStarted(at: Double? = null) {
         // The item's own stream (its source and URL already name it), even mid-switch.
         itemFileRequested = true
         // Inside a reconnect (a transcode reopened) it is still the reconnect.
-        phase = Phase.Opening(if (reconnecting) Why.Reconnect else Why.Reload, fileRequested = true, resumeWait = waitingAt)
+        phase = Phase.Opening(if (reconnecting) Why.Reconnect else Why.Reload, fileRequested = true, resumeWait = waitingAt?.let { at ?: it })
     }
 
     /** A reload that never started (the server could not open that stream): back to playing. False if something else happened since. */

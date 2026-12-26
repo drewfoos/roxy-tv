@@ -822,6 +822,8 @@ class MpvPlayer(
     @Volatile private var lastLoadSid: Int? = null
     @Volatile private var lastLoadAid: Int? = null
     private var lastUrl: String? = null
+    /** A file was asked for and waits for a surface to be shown on ([surfaceCreated] opens it). */
+    val waitsForSurface: Boolean get() = !surfaceReady && pendingUrl != null
     /** The address the last file was opened from (where a stream is read; the server's address in it, see AddressFollow). */
     val openUrl: String? get() = lastUrl
     private var lastTranscoded = false

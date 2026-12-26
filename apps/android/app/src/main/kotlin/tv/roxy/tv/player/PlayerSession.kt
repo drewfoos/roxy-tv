@@ -160,12 +160,13 @@ class PlayerSession(
 
         /**
          * The position a report carries: the one named, else a seek still loading, else the
-         * start position not yet reached, else mpv's clock (the order the controls show).
+         * start position not yet reached, else where the stream was lost ([standsAt], see
+         * [PlaybackLifecycle.standsAt]), else mpv's clock (the order the controls show).
          * mpv's clock alone sent the pre-seek position when Back came during a seek's load,
          * or nothing while the file opened.
          */
-        fun reportPosition(atSec: Double?, reloadTarget: Double?, pendingStart: Double?, timePos: Double?): Double? =
-            atSec ?: reloadTarget ?: pendingStart ?: timePos
+        fun reportPosition(atSec: Double?, reloadTarget: Double?, pendingStart: Double?, timePos: Double?, standsAt: Double? = null): Double? =
+            atSec ?: reloadTarget ?: pendingStart ?: standsAt ?: timePos
 
         /** The position moved (more than mpv's jitter on a paused frame) since [last]. */
         fun positionMoved(last: Double?, pos: Double): Boolean = last == null || kotlin.math.abs(pos - last) > 0.5
@@ -209,6 +210,8 @@ class PlayerSession(
         private const val SCRUB_COMMIT_MS = 650L
         /** Waits between reconnect attempts after the stream drops (then it waits for the server). */
         private val RECONNECT_DELAYS_MS = longArrayOf(0, 2_000, 4_000, 8_000, 15_000, 30_000)
+        /** A stream asked for again has this long to open before the player says it is still waiting (see watchReload). */
+        private const val RELOAD_WAIT_MS = 20_000L
         private const val LOST_CONNECTION = "Lost connection to Roxy. Reconnecting…"
         private const val WAITING_FOR_SERVER = "Can't reach Roxy. Playback resumes when it's back (or press play to retry)."
         /** After a load or a seek the stream fills up first: what it does then says nothing of the link. */
@@ -347,9 +350,11 @@ class PlayerSession(
      * begin until its picture is there, then mpv's place. mpv says 0:00 of a conversion that
      * has opened and shows nothing yet: a change of quality took the seek bar to the
      * beginning, with the intro's Skip button, and a second change or a stream lost in that
-     * moment did begin there (2026-12-26). Null when nothing is known.
+     * moment did begin there (2026-12-26). While there is no stream (lost, waiting for the
+     * server, refused) it is where that happened: mpv has no place then, and the bar stood at
+     * 0:00 for as long as the server was away. Null when nothing is known.
      */
-    private fun place(): Double? = reloadTarget ?: pendingStart ?: player.timePosSeconds()
+    private fun place(): Double? = reloadTarget ?: pendingStart ?: life.standsAt ?: player.timePosSeconds()
 
     /** The stream that opens next was asked to begin at [at]: the place until it is there (see [place]). */
     private fun opensAt(at: Double) { reloadTarget = at; pendingStart = null }
@@ -1776,7 +1781,7 @@ class PlayerSession(
         val tracks = runCatching { player.tracks() }.getOrDefault(emptyList())
         val wasPaused = ui.paused
         val timePos = player.timePosSeconds()
-        if (!changingItem) (reloadTarget ?: pendingStart ?: timePos)?.let { notePosition(it) }
+        if (!changingItem) place()?.let { notePosition(it) }
         if (timePos != null && !switching) {
             reloadTarget?.let { if (begunThere(it, timePos)) reloadTarget = null }
             pendingStart?.let { if (begunThere(it, timePos)) pendingStart = null }
@@ -1788,7 +1793,7 @@ class PlayerSession(
         // A transcode stream has no length of its own; the source knows it.
         val durationSec = (if (transcoding) sourceDurationSec else null) ?: player.durationSeconds() ?: sourceDurationSec ?: 0.0
         position = PlayerPosition(
-            positionSec = reloadTarget ?: pendingStart ?: timePos ?: 0.0,
+            positionSec = place() ?: 0.0,
             // A download playing from this device is all there: the band reaches the end.
             bufferedSec = loadedToSec(fromDisk, durationSec, player.cacheEndSeconds()),
             scrubSec = scrubTarget,
@@ -1926,7 +1931,7 @@ class PlayerSession(
         transcoding = true
         applyLanguageOverrides()
         opensAt(at)
-        life.reloadStarted() // the replaced stream's end is not the end of the episode
+        life.reloadStarted(at) // the replaced stream's end is not the end of the episode
         val cached = app.api.cachedMediaToken(sid)
         // The item's fonts, when it was opened with them apart: the conversion carries none and
         // mpv reads them from their folder (N1), at this restart as at the first open.
@@ -1941,27 +1946,39 @@ class PlayerSession(
                     .onFailure {
                         Timber.w(it, "media token")
                         if (destroyed) return@onFailure
-                        // A download goes back to its own file; a stream counts a failed
-                        // attempt rather than sit "reconnecting" with the server still away.
-                        if (local) backToDownload(at) else if (reconnecting) reconnect(at)
+                        // A download goes back to its own file. For a stream it is an open that
+                        // failed, whatever it was for: a change of quality with no token sat
+                        // under a spinner for the reload's 20 s, and then the menu named a
+                        // quality that was never asked for.
+                        if (local) backToDownload(at) else openFailed(at, (it as? tv.roxy.tv.api.ApiException)?.code)
                     }
             }
         }
-        watchReload(at)
+        watchReload()
     }
 
-    /** A stream that never loads (server busy: 503, or gone) must not leave the player stuck switching. */
-    private fun watchReload(at: Double) {
-        scope.launch {
-            delay(20_000)
-            if (!destroyed && reloadTarget == at && life.reloadTimedOut()) {
-                Timber.w("reload at %.1f s did not start", at)
-                reloadTarget = null
-                if (local && transcoding) { backToDownload(at); return@launch }
-                // Started while waiting for the server: wait again (and ask it again).
-                waitingAt?.let { w -> waitForServer(w); return@launch }
-                flashOsd("The server could not start this quality", 4000)
-            }
+    private var reloadWatch: Job? = null
+
+    /**
+     * A stream that never loads (server busy: 503, or gone) must not leave the player stuck
+     * switching. Counted for the stream asked for last only, and not while it waits for a
+     * surface (the app was left): nothing is asked of the server then. The place stays where
+     * the stream was asked to begin: a conversion over a slow line can still be on its way
+     * (the server gives one 30 s to begin), and the bar went to 0:00 under it, with whatever
+     * was asked for next beginning there.
+     */
+    private fun watchReload() {
+        reloadWatch?.cancel()
+        reloadWatch = scope.launch {
+            var waited = 0L
+            while (waited < RELOAD_WAIT_MS) { delay(500); if (!player.waitsForSurface) waited += 500 }
+            if (destroyed || !life.reloadTimedOut()) return@launch
+            val at = place() ?: 0.0
+            Timber.w("reload at %.1f s did not start", at)
+            if (local && transcoding) { backToDownload(at); return@launch }
+            // Started while waiting for the server: wait again (and ask it again).
+            waitingAt?.let { w -> reloadTarget = null; waitForServer(w); return@launch }
+            flashOsd("Still waiting for the server to start the video", 4000)
         }
     }
 
@@ -2032,10 +2049,10 @@ class PlayerSession(
     private fun reopenSameItem(at: Double) {
         if (transcoding) { restartTranscode(at); return }
         opensAt(at)
-        life.reloadStarted()
+        life.reloadStarted(at)
         val tracks = reloadTracks()
         player.play(directUrl, at.toInt(), transcoded = false, sid = tracks.sid, aid = tracks.aid, sidByPolicy = tracks.byPolicy, picture = itemPicture, fontsDir = itemFonts, softwareVideo = itemSoftware, apart = itemApart, bytesPerSec = fileBytesPerSec)
-        watchReload(at)
+        watchReload()
     }
 
     /**
@@ -2064,7 +2081,7 @@ class PlayerSession(
         // A download with the server away has nothing else to play (the menu no longer
         // lists the others; this is a tap that raced the server going away).
         if (local && serverAway && !q.isOriginal) { flashOsd("Not connected to Roxy: playing your download", 4000); return }
-        val pos = place() ?: 0.0
+        val pos = place() ?: position.positionSec
         quality = q
         qualityFromSettings = false
         autoQuality = false // picked by the viewer: no step down from here on
@@ -2161,7 +2178,7 @@ class PlayerSession(
         // Mid-switch the player still holds the previous episode (see changingItem); only a
         // caller that names the position (a reconnect of the new file) may report.
         if (changingItem && atSec == null) return
-        val pos = reportPosition(atSec, reloadTarget, pendingStart, runCatching { player.timePosSeconds() }.getOrNull()) ?: return
+        val pos = reportPosition(atSec, reloadTarget, pendingStart, runCatching { player.timePosSeconds() }.getOrNull(), life.standsAt) ?: return
         // Subtitles the viewer turned off (here or on an earlier watch) are reported as -1,
         // so the next start honours it. No track because the language policy chose none is
         // not a choice: null leaves the saved one unchanged. A transcode's stream numbers are
@@ -2234,7 +2251,7 @@ class PlayerSession(
             app.remote.reportState(null, "", 0, false)
             app.server.playerActive.value = false
         }
-        countdownJob?.cancel(); hideJob?.cancel(); osdJob?.cancel(); flashJob?.cancel(); scrubJob?.cancel(); reconnectJob?.cancel(); waitJob?.cancel(); endWaitJob?.cancel(); seekReportJob?.cancel(); statsJob?.cancel()
+        countdownJob?.cancel(); hideJob?.cancel(); osdJob?.cancel(); flashJob?.cancel(); scrubJob?.cancel(); reconnectJob?.cancel(); waitJob?.cancel(); reloadWatch?.cancel(); endWaitJob?.cancel(); seekReportJob?.cancel(); statsJob?.cancel()
         main.removeCallbacks(skipAtStart)
         runCatching { displayManager?.unregisterDisplayListener(displayListener) }
         runCatching { context.getSystemService(android.media.AudioManager::class.java)?.unregisterAudioDeviceCallback(soundDevices) }
