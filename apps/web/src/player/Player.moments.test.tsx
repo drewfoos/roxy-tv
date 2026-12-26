@@ -13,9 +13,9 @@ vi.mock('./canPlay', () => ({ canPlayVideo: async () => true }))
 import { act } from 'react'
 import { connection } from '../api/connection'
 import { BUSY_WAIT_SEC } from './look'
-import { NO_ANSWER_WAIT_SEC, Player, QUIET_TRIES, STALL_MS, WAITING_FOR_SERVER } from './Player'
+import { NO_ANSWER_WAIT_SEC, Player, QUIET_TRIES, REMUX_ZERO_WAIT_MS, STALL_MS, WAITING_FOR_SERVER } from './Player'
 import { FakeVideo } from './fakeVideo'
-import { DURATION, server } from './fakeServer'
+import { DURATION, server, subs } from './fakeServer'
 import { answer, begin, comes, end, episode, film, key, leave, open, page, pick, plays, really, say, seen, settle, turnTo, wait } from './playerWorld'
 
 beforeEach(begin)
@@ -588,6 +588,25 @@ describe('a stream that breaks', () => {
     await say()
     expect(film().src).toContain('start=205&')
     expect(seen().time).toBe(205)
+  })
+
+  // Asked for once: lost on a bad link, the subtitles ran up to ten seconds early (and the
+  // time as far ahead) for as long as that stream played.
+  it('or a lost word on where a remux begins does not leave its subtitles early', async () => {
+    await open(Player, episode('a', { at: 200, codec: 'ac3' }))
+    await comes()
+    await plays(5)
+    server.up = false
+    key('ArrowRight')
+    await say()
+    server.up = true
+    await wait(REMUX_ZERO_WAIT_MS)
+    await comes()
+    await plays(5)
+    await plays(1)
+    expect(film().src).toContain('start=215')
+    expect(subs.offset).toBe(210)
+    expect(seen().time).toBe(216) // (six seconds on from the keyframe at 210)
   })
 
   it('while the server is away goes on with the sound picked by then', async () => {

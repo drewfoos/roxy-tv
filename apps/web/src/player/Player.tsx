@@ -21,6 +21,9 @@ import { Said } from '../components/Connection'
 
 /** How long a remux load waits for the stream's zero (see load) before playing without it. */
 export const REMUX_ZERO_WAIT_MS = 1000
+/** Where a remux begins is asked for again this long after the question was lost, this often. */
+const REMUX_ZERO_AGAIN_MS = 3000
+const REMUX_ZERO_TRIES = 10
 
 export interface PlayerProps {
   item: Item
@@ -541,7 +544,15 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
         // reopening behind a slow answer (a throttled link queues it behind the video).
         // Only an answer slower than the limit is applied late, then logged.
         const audio = chosen?.index ?? null
-        const zero = startSec > 0 ? api.remuxStart(source.id, startSec).catch(() => startSec) : Promise.resolve(0)
+        // Asked again when the question is lost (a bad link that lets the stream through): left
+        // at startSec, the subtitles ran up to a GOP early for as long as the stream played.
+        const askZero = async (tries = REMUX_ZERO_TRIES): Promise<number> => {
+          const at = await api.remuxStart(source.id, startSec).catch(() => null)
+          if (at !== null || tries <= 1 || stale()) return at ?? startSec
+          await new Promise((r) => window.setTimeout(r, REMUX_ZERO_AGAIN_MS))
+          return stale() ? startSec : askZero(tries - 1)
+        }
+        const zero = startSec > 0 ? askZero() : Promise.resolve(0)
         const setZero = (at: number) => {
           modeRef.current = { kind: 'server', audio, offset: at }
           subsRef.current?.setOffset(at)

@@ -15,7 +15,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 //  - the button says what the viewer means, and the video plays at the speed picked;
 //  - the Skip button is there only in an opening;
 //  - and once the link is good, it plays (or stands paused) at that place, with no spinner,
-//    no note and no error.
+//    no note and no error, its subtitles timed by where the stream really begins.
 //
 // Short in the suite. Longer: ROXY_PLAYER_RUNS=20000 npx vitest run src/player/Player.random.test.tsx
 // A failure names its seed and its steps: ROXY_PLAYER_SEED=<it> plays that one again.
@@ -27,7 +27,7 @@ import { act } from 'react'
 import { connection } from '../api/connection'
 import { Player } from './Player'
 import { FakeVideo } from './fakeVideo'
-import { DURATION, keyframe, server } from './fakeServer'
+import { DURATION, keyframe, server, subs } from './fakeServer'
 import { answer, begin, end, episode, film, host, key, leave, open, pick, press, really, say, seen, settle, turnTo, wait } from './playerWorld'
 
 const RUNS = Number(process.env.ROXY_PLAYER_RUNS ?? 60)
@@ -263,6 +263,7 @@ async function run(seed: number) {
     expect(film().paused, 'in the end, paused').toBe(!has.playing)
     expect(film().readyState, 'in the end, a picture').toBeGreaterThanOrEqual(2)
     expect(Math.abs(really() - s.time), `in the end, at ${really()} where ${s.time} is shown`).toBeLessThanOrEqual(film().src.includes('/remux?') ? 10 : 1)
+    expect(subs.offset, 'in the end, where the subtitles take the stream to begin').toBeCloseTo(really() - film().t)
     wanted()
     leave()
     const last = server.saved.filter((r) => r.item === has.id).at(-1)
