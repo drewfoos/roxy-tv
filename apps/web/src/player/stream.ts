@@ -199,6 +199,30 @@ export class StreamClock {
   }
 }
 
+/** The part of a <video> element that says where in its stream it can go. */
+export interface SeekRange {
+  readonly length: number
+  start(i: number): number
+  end(i: number): number
+}
+
+/**
+ * Whether the browser itself can go to `t` in a server stream (on the stream's own clock):
+ * there is data for it, and the browser says it can seek there. Data alone is not enough. A
+ * stream from the server is a pipe, with no byte ranges to ask for, and Chrome can seek
+ * nowhere in one but to its start (`seekable` is 0 to 0), whatever it has of it: "back 10
+ * seconds", twenty minutes into a conversion, went to where the conversion had been opened,
+ * and the place saved went back with it (measured, Chrome 159). Firefox goes anywhere in
+ * what it has. Where the answer is no, a new stream is opened at the place.
+ */
+export function seeksWithin(v: { seekable: SeekRange; buffered: SeekRange }, t: number): boolean {
+  const inside = (r: SeekRange) => {
+    for (let i = 0; i < r.length; i++) if (t >= r.start(i) && t <= r.end(i)) return true
+    return false
+  }
+  return inside(v.seekable) && inside(v.buffered)
+}
+
 /** How many times in a row a stream is reopened before the player gives up. */
 export const MAX_REOPENS = 3
 

@@ -7,7 +7,7 @@ import { pictureShape } from './shape'
 import { SUBTITLES_OFF, type Item, type MediaSegment, type MediaStream, type TrickplayManifest } from '../api/types'
 import { IconChevronRight, IconFullscreen, IconPause, IconPlay, IconSettings, IconSkipNext, IconSubtitles, IconVolume, IconVolumeOff, IconForward10, IconReplay10 } from '../components/Icons'
 import { fmt } from './format'
-import { chooseStream, classHeight, decodeErrorIsCut, isMatroska, MAX_REOPENS, MOVED_SEC, offeredQualities, opensAsIs, playedQuality, prefersMp4, QUALITY_KBPS, ReopenBudget, resumeFrom, startQuality, StreamClock, streamEnded, type Mode } from './stream'
+import { chooseStream, classHeight, decodeErrorIsCut, isMatroska, MAX_REOPENS, MOVED_SEC, offeredQualities, opensAsIs, playedQuality, prefersMp4, QUALITY_KBPS, ReopenBudget, resumeFrom, seeksWithin, startQuality, StreamClock, streamEnded, type Mode } from './stream'
 import { canPlayVideo } from './canPlay'
 import { chapterAt, chaptersOf, chapterStep, type ChapterMark } from './chapters'
 import { ChaptersPanel, SettingsPanel, SpeedPanel, TracksPanel, type Quality } from './PlayerPanels'
@@ -684,8 +684,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
         return
       }
       const rel = t - m.offset
-      const end = v.buffered.length ? v.buffered.end(v.buffered.length - 1) : 0
-      if (rel >= 0 && rel <= end) {
+      if (seeksWithin(v, rel)) {
         v.currentTime = rel
         setCurrent(t)
       } else {

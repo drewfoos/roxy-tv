@@ -1,0 +1,266 @@
+// For tests only.
+// A stand-in for the browser's <video> that keeps a browser's order of things, over jsdom's
+// element (which plays nothing). It was written from what Chrome 159 and Firefox 157 did in
+// the player over a slow link (recorded event by event, 2026-12-26):
+//
+//  - a new src stops the element at once (paused, its clock at 0, nothing known of the
+//    file), drops every event not said yet, and says abort, emptied and timeupdate, then
+//    loadstart, each in a task of its own: a key pressed meanwhile is handled before them;
+//  - currentTime set before the header is in is where the file will start (it reads back at
+//    once), and the seek there begins when the header comes;
+//  - play() before there is a picture says play and waiting, and its promise is settled only
+//    when playing starts; a new src or a pause refuses it (AbortError);
+//  - a stream from the server is a pipe: Chrome can seek nowhere in it but to its start,
+//    Firefox anywhere in what it has;
+//  - a piped stream that runs out makes Chrome jump to the length in its header, then pause
+//    and end.
+//
+// Nothing comes from the "network" by itself: a test says when the header is in, when there
+// is a picture, when time passes, and lets the events out (`say`).
+
+type Kind = 'file' | 'piped' | 'none'
+
+export class FakeVideo {
+  static browser: 'chrome' | 'firefox' = 'chrome'
+  /** play() is refused (no user gesture yet). */
+  static blocked = false
+  private static of = new WeakMap<HTMLMediaElement, FakeVideo>()
+  static get(el: HTMLMediaElement): FakeVideo {
+    let f = FakeVideo.of.get(el)
+    if (!f) FakeVideo.of.set(el, (f = new FakeVideo(el)))
+    return f
+  }
+
+  src = ''
+  t = 0
+  /** Where the file is to start: a currentTime set before the header was in. */
+  private startAt = 0
+  paused = true
+  ended = false
+  seeking = false
+  readyState = 0
+  rate = 1
+  error: { code: number } | null = null
+  /** How far there is data, on the stream's own clock. */
+  loaded = 0
+  /** The length the stream's header says. */
+  duration = 0
+  /** Every src the element was given. */
+  opened: string[] = []
+  private queue: { type: string; before?: () => void }[] = []
+  private plays: { ok: () => void; no: (e: Error) => void }[] = []
+
+  constructor(readonly el: HTMLMediaElement) {}
+
+  get kind(): Kind {
+    if (!this.src) return 'none'
+    return /\/(remux|transcode)\?/.test(this.src) ? 'piped' : 'file'
+  }
+  /** The start the stream was asked for, in seconds into the film (0 for the file). */
+  get base(): number {
+    return this.kind === 'piped' ? Number(new URL(this.src, 'http://x').searchParams.get('start') ?? 0) : 0
+  }
+  get currentTime(): number {
+    return this.startAt || this.t
+  }
+  set currentTime(x: number) {
+    if (this.readyState === 0) {
+      this.startAt = x
+      return
+    }
+    this.seek(x)
+  }
+  private seek(x: number) {
+    // A browser goes to the nearest place it can.
+    this.t = this.kind === 'piped' ? (FakeVideo.browser === 'chrome' ? 0 : Math.min(Math.max(0, x), this.loaded)) : Math.min(Math.max(0, x), this.duration)
+    this.seeking = true
+    this.ended = false
+    this.add('seeking')
+    if (this.kind === 'piped') this.seekDone()
+    else {
+      this.readyState = 1
+      this.loaded = 0
+      if (!this.paused) this.add('waiting')
+    }
+  }
+  private seekDone() {
+    this.readyState = 4
+    this.add('timeupdate')
+    this.add('seeked', () => (this.seeking = false))
+    this.add('canplay')
+    if (!this.paused) this.startsPlaying()
+  }
+
+  // ---- what the page does to it ----
+  open(src: string) {
+    this.queue = []
+    const had = this.src !== '' || this.t !== 0
+    const refused = this.plays.splice(0)
+    if (refused.length) queueMicrotask(() => refused.forEach((p) => p.no(new DOMException('The play() request was interrupted by a new load request.', 'AbortError'))))
+    this.src = src
+    this.t = 0
+    this.startAt = 0
+    this.paused = true
+    this.ended = false
+    this.seeking = false
+    this.readyState = 0
+    this.rate = 1
+    this.error = null
+    this.loaded = 0
+    this.duration = 0
+    if (had) for (const e of ['abort', 'emptied', 'timeupdate']) this.add(e)
+    if (src) {
+      this.opened.push(src)
+      this.add('loadstart')
+    }
+  }
+  play(): Promise<void> {
+    if (FakeVideo.blocked) return Promise.reject(new DOMException('play() failed because the user did not interact with the document first.', 'NotAllowedError'))
+    if (this.error) return Promise.reject(new DOMException('The element has no supported sources.', 'NotSupportedError'))
+    if (this.paused) {
+      this.paused = false
+      this.ended = false
+      this.add('play')
+      if (this.readyState < 3) this.add('waiting')
+      else this.startsPlaying()
+    } else if (this.readyState >= 3) return Promise.resolve()
+    return new Promise((ok, no) => this.plays.push({ ok, no }))
+  }
+  pause() {
+    if (this.paused) return
+    this.paused = true
+    this.add('timeupdate')
+    this.add('pause')
+    const refused = this.plays.splice(0)
+    queueMicrotask(() => refused.forEach((p) => p.no(new DOMException('The play() request was interrupted by a call to pause().', 'AbortError'))))
+  }
+  private startsPlaying() {
+    this.add('playing')
+    const ok = this.plays.splice(0)
+    queueMicrotask(() => ok.forEach((p) => p.ok()))
+  }
+
+  // ---- what the network and the clock do ----
+  /** The header is in: the length is known, and a start asked for before it is gone to. */
+  header(duration: number) {
+    if (this.kind === 'none' || this.readyState > 0 || this.error) return
+    this.duration = duration
+    this.readyState = 1
+    this.add('loadedmetadata')
+    if (this.startAt) {
+      const to = this.startAt
+      this.startAt = 0
+      this.seek(to)
+    }
+  }
+  /** Data for the next `sec` seconds is in: a picture, and playing starts if it is to. */
+  data(sec: number) {
+    if (this.kind === 'none' || this.readyState < 1 || this.error || this.ended) return
+    const first = this.readyState < 2
+    this.loaded = Math.min(this.duration || Infinity, Math.max(this.loaded, this.t + sec))
+    this.add('progress')
+    if (this.readyState >= 3) return
+    this.readyState = 4
+    if (this.seeking) {
+      this.add('timeupdate')
+      this.add('seeked', () => (this.seeking = false))
+    }
+    if (first) this.add('loadeddata')
+    this.add('canplay')
+    if (!this.paused) this.startsPlaying()
+  }
+  /** Data that comes, but not enough yet for a picture. */
+  trickle() {
+    if (this.src && !this.error) this.add('progress')
+  }
+  /** Time passes: a time update every quarter of a second, as far as there is data. */
+  pass(sec: number) {
+    for (let left = sec; left > 1e-9 && !this.paused && this.readyState >= 3 && !this.ended; left -= 0.25) {
+      this.t = Math.min(this.loaded, this.t + 0.25 * this.rate)
+      this.add('timeupdate')
+      if (this.duration > 0 && this.t >= this.duration - 1e-9) {
+        this.paused = true
+        this.ended = true
+        this.add('pause')
+        this.add('ended')
+      } else if (this.t >= this.loaded - 1e-9) {
+        this.readyState = 2
+        this.add('waiting')
+      }
+      this.say()
+    }
+  }
+  /** The stream breaks off. A piped one: Chrome plays what it has, jumps to the length its header says, and ends. */
+  cut() {
+    if (this.kind !== 'piped' || this.readyState < 3 || this.error || this.ended) return this.fail(this.readyState === 0 ? 4 : 2)
+    this.t = this.duration
+    this.paused = true
+    this.ended = true
+    this.add('timeupdate')
+    this.add('pause')
+    this.add('ended')
+  }
+  fail(code: number) {
+    if (this.kind === 'none' || this.error) return
+    this.queue = []
+    this.error = { code }
+    this.add('error')
+    if (code === 4 || this.plays.length) {
+      if (!this.paused) this.add('pause')
+      this.paused = true
+    }
+    const refused = this.plays.splice(0)
+    queueMicrotask(() => refused.forEach((p) => p.no(new DOMException('The element has no supported sources.', 'NotSupportedError'))))
+  }
+
+  // ---- its events ----
+  private add(type: string, before?: () => void) {
+    this.queue.push({ type, before })
+  }
+  get unsaid(): number {
+    return this.queue.length
+  }
+  /** Lets the events out, in their order (`n` of them: the page can act between two). */
+  say(n = Infinity) {
+    while (n-- > 0 && this.queue.length) {
+      const e = this.queue.shift()!
+      e.before?.()
+      this.el.dispatchEvent(new Event(e.type))
+    }
+  }
+
+  /** Puts the stand-in behind every media element of the page; returns what takes it out again. */
+  static install(): () => void {
+    const proto = HTMLMediaElement.prototype
+    const get = (el: HTMLMediaElement) => FakeVideo.get(el)
+    const range = (from: number, to: number | null) => ({ length: to == null ? 0 : 1, start: () => from, end: () => to ?? 0 })
+    const props: Record<string, PropertyDescriptor & ThisType<HTMLMediaElement>> = {
+      currentTime: { get() { return get(this).currentTime }, set(x: number) { get(this).currentTime = x } },
+      paused: { get() { return get(this).paused } },
+      ended: { get() { return get(this).ended } },
+      seeking: { get() { return get(this).seeking } },
+      readyState: { get() { return get(this).readyState } },
+      duration: { get() { return get(this).duration || NaN } },
+      error: { get() { return get(this).error } },
+      playbackRate: { get() { return get(this).rate }, set(x: number) { get(this).rate = x } },
+      buffered: { get() { const f = get(this); return range(0, f.loaded > 0 ? f.loaded : null) } },
+      seekable: { get() { const f = get(this); return range(0, f.readyState < 1 ? null : f.kind === 'file' ? f.duration : FakeVideo.browser === 'chrome' ? 0 : f.loaded) } },
+      src: { get() { return get(this).src }, set(x: string) { get(this).open(x) } },
+    }
+    const was = Object.getOwnPropertyDescriptors(proto) as PropertyDescriptorMap
+    const { play, pause, load } = proto
+    for (const [k, d] of Object.entries(props)) Object.defineProperty(proto, k, { configurable: true, ...d })
+    proto.play = function (this: HTMLMediaElement) { return get(this).play() }
+    proto.pause = function (this: HTMLMediaElement) { get(this).pause() }
+    proto.load = function (this: HTMLMediaElement) { get(this).open(this.hasAttribute('src') ? get(this).src : '') }
+    const width = Object.getOwnPropertyDescriptor(HTMLVideoElement.prototype, 'videoWidth')
+    Object.defineProperty(HTMLVideoElement.prototype, 'videoWidth', { configurable: true, get() { return get(this).readyState >= 1 ? 1920 : 0 } })
+    return () => {
+      for (const k of Object.keys(props)) if (was[k]) Object.defineProperty(proto, k, was[k])
+      proto.play = play
+      proto.pause = pause
+      proto.load = load
+      if (width) Object.defineProperty(HTMLVideoElement.prototype, 'videoWidth', width)
+    }
+  }
+}
