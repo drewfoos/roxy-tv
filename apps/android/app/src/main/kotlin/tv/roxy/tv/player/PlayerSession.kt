@@ -581,7 +581,7 @@ class PlayerSession(
                 if (!life.fileLoaded()) { Timber.w("old file reloaded during a switch: ignored"); return }
                 if (startState.value == StartState.Loading && startProbeSec == null) startProbeSec = player.timePosSeconds() ?: 0.0
                 timeline?.let { it.mark("loaded"); if (timelineProbe == null) timelineProbe = player.timePosSeconds() ?: 0.0 }
-                if (wasReconnecting) flashOsd(null)
+                if (wasReconnecting || stallShown) flashOsd(null) // ("Lost connection": this one is not)
                 // Open: whatever was refused before is over.
                 refusedTries = 0
                 if (refused != null) refused = null

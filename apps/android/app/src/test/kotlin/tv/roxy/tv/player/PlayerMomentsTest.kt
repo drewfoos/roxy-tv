@@ -727,6 +727,22 @@ class PlayerMomentsTest {
         assertTrue(last, "\"audioIndex\":2" in last && "\"subtitleIndex\":4" in last)
     }
 
+    // ---- what is said over the picture ----
+
+    // Another quality picked under "Lost connection": the words stood over the video from then on.
+    @Test fun lostConnectionGoesWhenAnotherStreamPlays() {
+        val w = playing("480")
+        w.away = true
+        w.mpv.stall(true)
+        var tries = 0
+        while (w.session.osd?.startsWith("Lost connection") != true && tries++ < 60) w.idle(500)
+        assertTrue("it says so: ${w.session.osd}", w.session.osd.orEmpty().startsWith("Lost connection"))
+        w.away = false
+        w.session.actions.setQuality("720"); w.quiet()
+        w.plays(3.0)
+        assertNull(w.session.osd)
+    }
+
     // ---- the picture ----
 
     // The surface comes back in the moment the conversion has opened without it.
