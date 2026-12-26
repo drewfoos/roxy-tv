@@ -42,6 +42,11 @@ type conversions struct {
 type runningConversion struct {
 	cancel context.CancelFunc
 	source string // the file it is made of
+	// ending: it was told to end, and holds its place until its ffmpeg has. It stays on the
+	// list till then: a client's next conversion must see that a place of its own is on
+	// its way to being free, also when it was the one before that ended it. (Under
+	// conversions.mu.)
+	ending bool
 	// waiting is when its stream began to wait for the player to take the next piece
 	// (unix nanoseconds), 0 while it is not waiting for the player (see stalledFor).
 	waiting atomic.Int64
@@ -56,6 +61,12 @@ func (rc *runningConversion) stalledFor(now time.Time) time.Duration {
 		return 0
 	}
 	return now.Sub(time.Unix(0, at))
+}
+
+// stop ends the conversion for another's sake. Under conversions.mu.
+func (rc *runningConversion) stop() {
+	rc.ending = true
+	rc.cancel()
 }
 
 // writing is told when the stream begins to wait for its player (true) and when the
@@ -153,28 +164,28 @@ func (c *conversions) begin(parent context.Context, kind, client, source string,
 	now := time.Now()
 	c.mu.Lock()
 	list := c.running[key]
-	// Its own that waited long for the player give way at once (giveWayOwn).
-	kept := list[:0:0]
+	live := 0
 	for _, rc := range list {
+		if rc.ending {
+			continue
+		}
+		// Its own that waited long for the player give way at once (giveWayOwn).
 		if d := rc.stalledFor(now); d >= giveWayOwn {
 			slog.Info("conversions: a stalled stream gave way to its client's next", "kind", kind, "stalled", d.Round(time.Second))
-			rc.cancel()
+			rc.stop()
 			superseded = true
 			continue
 		}
-		kept = append(kept, rc)
+		live++
 	}
-	list = kept
-	for len(list) >= share {
-		at := 0 // the oldest, but for one of the same source: that is the one being left
-		for i, rc := range list {
-			if rc.source == source {
-				at = i
-				break
+	for ; live >= share; live-- {
+		var leave *runningConversion // the oldest, but for one of the same source: that is the one being left
+		for _, rc := range list {
+			if !rc.ending && (leave == nil || rc.source == source && leave.source != source) {
+				leave = rc
 			}
 		}
-		list[at].cancel()
-		list = append(list[:at:at], list[at+1:]...)
+		leave.stop()
 		superseded = true
 	}
 	c.running[key] = append(list, mine)
@@ -198,11 +209,16 @@ func (c *conversions) begin(parent context.Context, kind, client, source string,
 	}
 }
 
-// count is how many conversions of kind the client has registered (for tests).
-func (c *conversions) count(kind, client string) int {
+// count is how many conversions of kind the client has that were not told to end (for tests).
+func (c *conversions) count(kind, client string) (n int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return len(c.running[kind+"|"+client])
+	for _, rc := range c.running[kind+"|"+client] {
+		if !rc.ending {
+			n++
+		}
+	}
+	return n
 }
 
 // makeRoom is asked when every place of kind is taken and the client's new conversion (ctx's)
@@ -218,19 +234,19 @@ func (c *conversions) makeRoom(ctx context.Context, kind, client string) bool {
 		return c.giveWay(kind)
 	}
 	c.mu.Lock()
-	key := kind + "|" + client
 	others, ended := false, false
-	var kept []*runningConversion
-	for _, rc := range c.running[key] {
-		if rc != mine && rc.source == mine.source {
-			rc.cancel()
+	for _, rc := range c.running[kind+"|"+client] {
+		switch {
+		case rc == mine:
+		case rc.ending:
 			ended = true
-			continue
+		case rc.source == mine.source:
+			rc.stop()
+			ended = true
+		default:
+			others = true
 		}
-		others = others || rc != mine
-		kept = append(kept, rc)
 	}
-	c.running[key] = kept
 	c.mu.Unlock()
 	return ended || c.giveWay(kind) || others
 }
@@ -243,28 +259,21 @@ func (c *conversions) giveWay(kind string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var longest time.Duration
-	var key string
-	at := -1
+	var stalled *runningConversion
 	for k, list := range c.running {
 		if !strings.HasPrefix(k, kind+"|") {
 			continue
 		}
-		for i, rc := range list {
-			if d := rc.stalledFor(now); d >= giveWayFull && d > longest {
-				longest, key, at = d, k, i
+		for _, rc := range list {
+			if d := rc.stalledFor(now); !rc.ending && d >= giveWayFull && d > longest {
+				longest, stalled = d, rc
 			}
 		}
 	}
-	if at < 0 {
+	if stalled == nil {
 		return false
 	}
-	list := c.running[key]
-	list[at].cancel()
-	if list = append(list[:at:at], list[at+1:]...); len(list) == 0 {
-		delete(c.running, key)
-	} else {
-		c.running[key] = list
-	}
+	stalled.stop()
 	slog.Info("conversions: every place was taken; the longest-stalled stream gave way to a new one", "kind", kind, "stalled", longest.Round(time.Second))
 	return true
 }

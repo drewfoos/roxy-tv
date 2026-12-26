@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"io"
 	"testing"
 	"time"
@@ -81,5 +82,34 @@ func TestASeekInOneTabLeavesTheOtherTabsFilmAlone(t *testing.T) {
 	}
 	if n, err := io.CopyN(io.Discard, second.Body, 1<<30); err == nil {
 		t.Errorf("the stream the second tab left goes on (%d bytes)", n)
+	}
+}
+
+// Quality changed three times in a moment on a full server: the second change ended the
+// stream that played, and was itself left before that one's place was free. The third found
+// no stream of its own to wait for, and was refused.
+func TestAThirdChangeWaitsForThePlaceTheSecondAskedFor(t *testing.T) {
+	c := newConversions()
+	begin := func() (context.Context, func()) {
+		ctx, _, end := c.begin(t.Context(), "transcode", "device|phone", "film", 2)
+		return ctx, end
+	}
+	playing, ended := begin()
+	second, left := begin()
+	if !c.makeRoom(second, "transcode", "device|phone") || playing.Err() == nil {
+		t.Fatal("the second change did not end the stream that plays")
+	}
+	left()
+	third, end := begin()
+	defer end()
+	if !c.makeRoom(third, "transcode", "device|phone") {
+		t.Fatal("the third change was refused while the phone's own place was being given back")
+	}
+	ended()
+	if c.makeRoom(third, "transcode", "device|phone") {
+		t.Error("the third waits for a place nobody of its own gives back")
+	}
+	if n := c.count("transcode", "device|phone"); n != 1 {
+		t.Errorf("%d conversions of the phone's, want 1", n)
 	}
 }
