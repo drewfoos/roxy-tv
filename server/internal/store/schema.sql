@@ -105,6 +105,14 @@ CREATE TABLE "item_images" (
     PRIMARY KEY (item_id, type)
 );
 
+-- item_other_names
+CREATE TABLE item_other_names (
+    item_id  TEXT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+    names    TEXT NOT NULL DEFAULT '[]',
+    asked_at TEXT NOT NULL,
+    failed   INTEGER NOT NULL DEFAULT 0
+);
+
 -- item_people
 CREATE TABLE item_people (
     item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,

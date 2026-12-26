@@ -79,6 +79,8 @@ type Server struct {
 	// musicDiscover: songs the library lacks, from a music source the owner set up, and
 	// the getting of one (music_discover.go). Always there; off until a source is set.
 	musicDiscover *musicdiscover.Service
+
+	searches searches // the library made ready to be searched (search.go)
 }
 
 // NewRouter is NewRouterContext whose background work runs for the life of the process.
@@ -140,6 +142,7 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 		s.discover.SetImportHook(s.hooks.IngestArrFiles)
 		s.discover.Start(ctx)
 		s.startCharacterWorker(ctx)
+		s.startOtherNames(ctx)
 		if a := meta.AniList(); a != nil {
 			s.voice = &voiceCasts{read: a.VoiceCast, person: s.tmdbPerson}
 		}
@@ -262,6 +265,7 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 			r.Get("/apps/{app}/download", s.appDownload)
 			r.Get("/apps/{app}/profile", s.appProfileFile)
 			r.Get("/items", s.listItems)
+			r.Get("/search", s.searchAll)
 			r.Get("/items/{id}", s.getItem)
 			r.Get("/items/{id}/images/{type}", s.getItemImage)
 			r.Put("/items/{id}/images/{type}", s.putItemImage)

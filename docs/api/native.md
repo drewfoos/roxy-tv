@@ -456,6 +456,26 @@ and mostly recaps.
   burst and rate. Request headers past 64 KB are refused with `431`.
 - Placeholders the provider stops listing are removed on the next refresh.
 
+## Search
+
+`GET /v1/search?q=` → `{titles, episodes, why, corrected}`: the library's series and films
+that fit the words, best first, and its episodes, as `GET /v1/items` lists them. Words may
+stand in any order, be typed half, have a letter wrong ("apothacary diarys") or be written
+as one or as two ("spiderman"). A title is found by its name, its other names (its
+original title and the ones it goes by elsewhere, asked of TMDB once per title), its
+characters and cast, its genres and studio, and the words of its description.
+
+- `why`: `{<title's id>: {by: "otherName" | "character" | "person", text}}`, for a title
+  whose name does not say why it was found ("also called …", "with …"). One found by its
+  name, a genre or its description is not in it.
+- `corrected`: the query as it was read, when a word of the best answer had to be read
+  otherwise than it was typed ("apothecary diaries"); `""` when it was taken as typed.
+- A season or an episode asked for by its number ("frieren s2", "frieren s2e5", "frieren
+  season 2 episode 5", "second season of frieren") is what `episodes` then holds; none
+  when it is not in the library. Otherwise they are the episodes whose own title fits.
+- An empty `q` finds nothing. The first 200 bytes and 12 words are looked for.
+- An older server answers `404`: filter the list of titles instead.
+
 ## Details page
 
 `GET /v1/items/{id}/details` (a season or episode id resolves to its series) →

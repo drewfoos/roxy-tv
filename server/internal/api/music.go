@@ -1214,8 +1214,8 @@ func (s *Server) musicAlbum(w http.ResponseWriter, r *http.Request) {
 	writeTagged(w, r, map[string]any{"album": a, "tracks": orEmptyTracks(tracks)})
 }
 
-// GET /v1/music/search?q= -> {artists, albums, tracks}: a few of each. Every word of q
-// must be found; accents and case do not matter.
+// GET /v1/music/search?q= -> {artists, albums, tracks}: a few of each, best first. The
+// words may be in any order, misspelled, half typed or one too many (search.go).
 func (s *Server) musicSearch(w http.ResponseWriter, r *http.Request) {
 	p := userFrom(w, r)
 	if p == nil {
@@ -1224,25 +1224,15 @@ func (s *Server) musicSearch(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	q := musicQuery(r)
 	if q == "" {
-		writeTagged(w, r, map[string]any{"artists": []model.MusicArtist{}, "albums": []model.MusicAlbum{}, "tracks": []model.MusicTrack{}})
+		writeTagged(w, r, map[string]any{"artists": []model.MusicArtist{}, "albums": []model.MusicAlbum{}, "tracks": []model.MusicTrack{}, "corrected": ""})
 		return
 	}
-	artists, _, err := s.store.ListMusicArtists(ctx, p.ScopeID, store.MusicArtistQuery{Search: q, Guests: true, Limit: 12})
+	found, err := s.findMusic(ctx, p.ScopeID, q)
 	if err != nil {
 		serverError(w, r, err)
 		return
 	}
-	albums, _, err := s.store.ListMusicAlbums(ctx, p.ScopeID, store.MusicAlbumQuery{Search: q, Limit: 12})
-	if err != nil {
-		serverError(w, r, err)
-		return
-	}
-	tracks, _, err := s.store.ListMusicTracks(ctx, p.ScopeID, store.MusicTrackQuery{Search: q, Sort: "plays", Limit: 50})
-	if err != nil {
-		serverError(w, r, err)
-		return
-	}
-	writeTagged(w, r, map[string]any{"artists": orEmptyArtists(artists), "albums": orEmptyAlbums(albums), "tracks": orEmptyTracks(tracks)})
+	writeTagged(w, r, map[string]any{"artists": orEmptyArtists(found.artists), "albums": orEmptyAlbums(found.albums), "tracks": orEmptyTracks(found.songs), "corrected": found.corrected})
 }
 
 // GET /v1/music/art/{hash}[?w=<px>]: a cover picture. The address names the picture's

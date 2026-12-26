@@ -281,6 +281,7 @@ GET    /v1/music                               user
 GET    /v1/people/{tmdbId}                     user
 GET    /v1/requests                            admin
 POST   /v1/segments/detect                     admin
+GET    /v1/search                              user
 GET    /v1/sessions/active                     admin
 GET    /v1/sessions/commands                   user
 POST   /v1/sessions/players/{device}/command   user

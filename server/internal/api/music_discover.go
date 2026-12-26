@@ -120,8 +120,8 @@ func (s *Server) musicDiscoverRows(w http.ResponseWriter, r *http.Request) {
 	writeTagged(w, r, page)
 }
 
-// GET /v1/music/discover/search?q= -> {songs, albums, artists}: what the source finds
-// that the library lacks.
+// GET /v1/music/discover/search?q= -> {songs, albums, artists, here}: what the source
+// finds that the library lacks, and the library's own songs among what it found.
 func (s *Server) musicDiscoverSearch(w http.ResponseWriter, r *http.Request) {
 	p := userFrom(w, r)
 	if p == nil {

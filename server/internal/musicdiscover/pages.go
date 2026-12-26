@@ -3,8 +3,10 @@ package musicdiscover
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
+	"github.com/roxy-media/roxy/server/internal/model"
 	"github.com/roxy-media/roxy/server/internal/music"
 	"github.com/roxy-media/roxy/server/internal/musicsource"
 )
@@ -24,7 +26,11 @@ type FoundPage struct {
 	Songs   []Card `json:"songs"`
 	Albums  []Card `json:"albums"`
 	Artists []Card `json:"artists"`
-	CanGet  bool   `json:"canGet"`
+	// Here are the songs it found that the library has: the source knows songs by more
+	// than their names (what they were in, a line of the words), and the library's own
+	// search may not have found them.
+	Here   []model.MusicTrack `json:"here"`
+	CanGet bool               `json:"canGet"`
 }
 
 // canGet: the source said it fetches songs.
@@ -45,7 +51,7 @@ func (s *Service) Search(ctx context.Context, scope, query string) (*FoundPage, 
 	}
 	query = strings.Join(strings.Fields(musicsource.Text(query)), " ")
 	if query == "" {
-		return &FoundPage{Songs: []Card{}, Albums: []Card{}, Artists: []Card{}, CanGet: s.canGet()}, nil
+		return &FoundPage{Songs: []Card{}, Albums: []Card{}, Artists: []Card{}, Here: []model.MusicTrack{}, CanGet: s.canGet()}, nil
 	}
 	key := music.Fold(query)
 	found, ok := s.found.get(key, s.Now())
@@ -72,12 +78,15 @@ func (s *Service) Search(ctx context.Context, scope, query string) (*FoundPage, 
 	for _, x := range found.Artists {
 		artists = append(artists, artistCard(x))
 	}
-	out := &FoundPage{Songs: []Card{}, Albums: []Card{}, Artists: []Card{}, CanGet: s.canGet()}
-	// (A song the library has is left out also when the profile got it: it is among the
-	// library's own results. A page that was open while it arrived has its get's word.)
+	out := &FoundPage{Songs: []Card{}, Albums: []Card{}, Artists: []Card{}, Here: []model.MusicTrack{}, CanGet: s.canGet()}
+	// (A song the library has is no song to get, also when the profile got it. A page that
+	// was open while it arrived has its get's word.)
+	var here []Card
 	for _, c := range v.onPage(songs) {
 		if !c.InLibrary {
 			out.Songs = append(out.Songs, c)
+		} else if !slices.ContainsFunc(here, func(h Card) bool { return h.track == c.track }) {
+			here = append(here, c)
 		}
 	}
 	for _, c := range v.onPage(albums) {
@@ -94,8 +103,13 @@ func (s *Service) Search(ctx context.Context, scope, query string) (*FoundPage, 
 		}
 	}
 	out.Artists = append(out.Artists, has...)
-	if err := v.fill(ctx, s, scope, out.Songs); err != nil {
+	if err := v.fill(ctx, s, scope, out.Songs, here); err != nil {
 		return nil, err
+	}
+	for _, c := range here {
+		if c.Track != nil {
+			out.Here = append(out.Here, *c.Track)
+		}
 	}
 	s.remember(out.Songs)
 	s.remember(out.Albums)

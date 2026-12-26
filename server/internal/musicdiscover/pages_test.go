@@ -140,6 +140,11 @@ func TestSearchAtTheSource(t *testing.T) {
 	if titles(found.Songs) != "Friesenjung" || titles(found.Albums) != "Unity" || titles(found.Artists) != "Joost Klein Fanclub | Joost" {
 		t.Fatalf("found: songs %q, albums %q, artists %q", titles(found.Songs), titles(found.Albums), titles(found.Artists))
 	}
+	// The library's own song among them is said apart: what the source finds by more than a
+	// name ("the opening of …"), the library's own search does not.
+	if len(found.Here) != 1 || found.Here[0].Title != "Europapa" {
+		t.Errorf("of the library's own: %+v", found.Here)
+	}
 	if !found.Artists[1].InLibrary || found.Artists[0].InLibrary || found.Albums[0].Songs != 12 {
 		t.Errorf("found = %+v", found)
 	}
@@ -160,10 +165,10 @@ func TestSearchAtTheSource(t *testing.T) {
 	w.arriving("Friesenjung", "Joost")
 	w.src.Set(w.src.FetchOf("s-friesenjung"), func(f *musicsource.Fetch) { f.State = musicsource.FetchDone })
 	w.d.TrackOnce(w.ctx)
-	if found, _ := w.d.Search(w.ctx, w.scope, "joost"); len(found.Songs) != 0 {
+	if found, _ := w.d.Search(w.ctx, w.scope, "joost"); len(found.Songs) != 0 || len(found.Here) != 2 {
 		t.Errorf("found, once it arrived: %+v", found.Songs)
 	}
-	if empty, err := w.d.Search(w.ctx, w.scope, " \n "); err != nil || len(empty.Songs)+len(empty.Albums)+len(empty.Artists) != 0 || len(w.src.Calls("/v1/search")) != 1 {
+	if empty, err := w.d.Search(w.ctx, w.scope, " \n "); err != nil || len(empty.Songs)+len(empty.Albums)+len(empty.Artists)+len(empty.Here) != 0 || empty.Here == nil || len(w.src.Calls("/v1/search")) != 1 {
 		t.Errorf("a search for nothing: %+v, %v", empty, err)
 	}
 	w.later(11 * time.Minute)

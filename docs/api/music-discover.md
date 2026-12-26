@@ -74,7 +74,7 @@ list for a week, or until it is taken off.
 | Method | Path | Result |
 |---|---|---|
 | GET | `/v1/music/discover` | `{source, making, rows: [{key, title, items: [card]}], gets: [get], limits}` |
-| GET | `/v1/music/discover/search?q=` | `{songs, albums, artists, canGet}`: what the source finds. Songs and albums the library has are left out; artists it has come last, `inLibrary` |
+| GET | `/v1/music/discover/search?q=` | `{songs, albums, artists, here, canGet}`: what the source finds. Songs and albums the library has are left out; artists it has come last, `inLibrary`. `here` are the library's own songs (as `/v1/music/tracks` lists them) among what the source found: it knows a song by more than its name ("the opening of …"), so show the ones the library's own search did not find |
 | GET | `/v1/music/discover/artists/{ref}` | `{artist, songs, albums, singles, similar, canGet}`: the top songs, albums and singles newest first, artists like them |
 | GET | `/v1/music/discover/albums/{ref}` | `{album, songs, canGet}` in the album's order. There is no getting of an album: each song has its own get |
 | GET | `/v1/music/discover/songs/{ref}/similar` | `{song, items, canGet}`: "More like this" of a song that was shown, by a row's rules |

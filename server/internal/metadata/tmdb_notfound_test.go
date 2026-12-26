@@ -31,6 +31,9 @@ func TestTMDBSaysThereIsNone(t *testing.T) {
 	if r, err := tm.Match(ctx, &model.Item{Type: model.TypeMovie, Title: "x", ProviderIDs: map[string]string{"tmdb": "7"}}, Hints{}); r != nil || err != nil {
 		t.Errorf("a film TMDB does not have: %v, %v", r, err)
 	}
+	if names, err := tm.OtherNames(ctx, "7", false); names != nil || err != nil {
+		t.Errorf("the names of a title TMDB does not have: %v, %v", names, err)
+	}
 	status = http.StatusForbidden
 	if _, err := tm.Episodes(ctx, series, 3); err == nil || strings.Contains(err.Error(), key) || !strings.Contains(err.Error(), "403") {
 		t.Errorf("refused: %v", err)

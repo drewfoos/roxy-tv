@@ -185,7 +185,7 @@ func TestMediaEndpointsRefuseMissingAndRevokedCredentials(t *testing.T) {
 	w := newAuthWorld(t)
 	paths := append(append([]string{}, w.mediaPaths...),
 		"/v1/sources/src1", "/v1/sources/src1/token", "/v1/stream/srcT", "/v1/stream/src2",
-		"/v1/items", "/v1/items/item1", "/v1/items/item1/images/poster", "/v1/items/item1/extras",
+		"/v1/items", "/v1/search?q=a", "/v1/items/item1", "/v1/items/item1/images/poster", "/v1/items/item1/extras",
 		"/v1/items/item1/details", "/v1/home", "/v1/me/resume",
 		"/v1/apps/tv/latest?package=tv", "/v1/apps/tv/download?package=tv",
 		"/v1/me/profiles/"+w.aliceProf+"/avatar",
