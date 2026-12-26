@@ -8,6 +8,11 @@
 // time the place was reached (ageMs), so the server still tells it from a later one made
 // on another device and never winds a title back with it (api/userdata.go, reportTime).
 //
+// One report of a title is on its way at a time. The age says how old a place was when it
+// was SENT: one held up on a slow line for longer than the next was arrived after it as the
+// newer of the two, and put an episode that was just finished back in progress. The newest
+// place made meanwhile waits for the answer and goes with the age it has by then.
+//
 // The player says it while it plays (Player.tsx, placeNotSaved); one that closes with its
 // place not taken says so here, since nothing else is left to.
 import { api } from '../api/client'
@@ -40,11 +45,20 @@ export const KEEP_MS = 15 * 60_000
 interface Kept {
   place: Place
   since: number
-  /** A try of it is out now. */
-  out: boolean
+}
+
+/** The newest place made while a report of its title was on its way. */
+interface Waiting {
+  place: Place
+  taken: Promise<boolean>
+  settle: (taken: boolean) => void
 }
 
 const kept = new Map<string, Kept>()
+/** The titles with a report on its way, and what waits for its answer. */
+const onItsWay = new Map<string, Waiting | null>()
+/** The page is going away: nothing would send what waits. */
+let leaving = false
 const listeners = new Set<(itemId: string, outcome: PlaceOutcome) => void>()
 let timer: ReturnType<typeof setTimeout> | null = null
 
@@ -69,7 +83,7 @@ function notTaken(p: Place, error: unknown) {
   // it): nobody else will say that its place is not saved. Said once, also when reports
   // from while it played were kept already.
   const closed = p.state === 'stopped' && k?.place.state !== 'stopped'
-  if (!k) kept.set(p.itemId, { place: p, since: Date.now(), out: false })
+  if (!k) kept.set(p.itemId, { place: p, since: Date.now() })
   else if (k.place.reachedAt <= p.reachedAt) k.place = p
   if (closed) toast.show(`Your place in "${p.title}" isn't saved yet. ${whyNotSaved(error).replace(/ Try again[^.]*\.$/, '')} Roxy keeps trying for a few minutes.`, 8000)
   tell(p.itemId, { taken: false, error })
@@ -91,21 +105,41 @@ function retry() {
       kept.delete(id)
       continue
     }
-    if (k.out) continue
-    k.out = true
-    const p = k.place
-    post(p).then(
-      () => {
-        k.out = false
-        taken(p)
-      },
-      (e: unknown) => {
-        k.out = false
-        notTaken(p, e)
-      },
-    )
+    if (!onItsWay.has(id)) void go(k.place)
   }
   schedule(RETRY_EVERY_MS)
+}
+
+/** Sends a place, and after its answer the one that came to wait for it. */
+async function go(p: Place): Promise<boolean> {
+  if (!onItsWay.has(p.itemId)) onItsWay.set(p.itemId, null)
+  let ok = true
+  try {
+    await post(p)
+    taken(p)
+  } catch (e) {
+    ok = false
+    notTaken(p, e)
+  }
+  const next = onItsWay.get(p.itemId)
+  onItsWay.delete(p.itemId)
+  if (next) void go(next.place).then(next.settle)
+  return ok
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  // Before the player's own listener, whose last report then goes at once.
+  window.addEventListener('pagehide', () => {
+    leaving = true
+    for (const [id, w] of onItsWay) {
+      if (!w) continue
+      onItsWay.set(id, null)
+      void go(w.place).then(w.settle)
+    }
+  }, { capture: true })
+  window.addEventListener('pageshow', () => {
+    leaving = false
+  })
 }
 
 connection.onBack(() => {
@@ -118,16 +152,16 @@ connection.onBack(() => {
 export const placeSaves = {
   /** Tells the server where the viewer is. Resolves true once it is taken; not taken, it is kept and tried again. */
   send(p: Place): Promise<boolean> {
-    return post(p).then(
-      () => {
-        taken(p)
-        return true
-      },
-      (e: unknown) => {
-        notTaken(p, e)
-        return false
-      },
-    )
+    const w = onItsWay.get(p.itemId)
+    if (w === undefined || leaving) return go(p)
+    if (w) {
+      w.place = p
+      return w.taken
+    }
+    let settle!: (taken: boolean) => void
+    const taken = new Promise<boolean>((resolve) => (settle = resolve))
+    onItsWay.set(p.itemId, { place: p, taken, settle })
+    return taken
   },
   /** What became of each report (the ones tried again too): taken, or not and why. */
   listen(fn: (itemId: string, outcome: PlaceOutcome) => void): () => void {
@@ -141,6 +175,8 @@ export const placeSaves = {
   /** For tests: nothing kept, no timer. */
   reset() {
     kept.clear()
+    onItsWay.clear()
+    leaving = false
     if (timer != null) clearTimeout(timer)
     timer = null
   },

@@ -107,6 +107,69 @@ describe('a place the server does not take', () => {
   })
 })
 
+describe('reports on a slow line', () => {
+  /** Each report's answer, given when the test says so. */
+  const answers: ((ok: boolean) => void)[] = []
+  beforeEach(() => {
+    answers.length = 0
+    api.progress.mockImplementation(() => new Promise((yes, no) => answers.push((ok) => (ok ? yes(undefined) : no(refused())))))
+  })
+
+  it('go one at a time: the newest place waits for the answer, and has the age it has by then', async () => {
+    const first = placeSaves.send(place({ positionMs: 60_000 }))
+    await vi.advanceTimersByTimeAsync(2000)
+    const second = placeSaves.send(place({ positionMs: 62_000 }))
+    await vi.advanceTimersByTimeAsync(3000)
+    const last = placeSaves.send(place({ positionMs: 170_000, state: 'stopped' }))
+    // (Sent now, it could arrive before the first, which would then count as the newer.)
+    expect(sent()).toEqual([[60_000, 0, 'playing']])
+    await vi.advanceTimersByTimeAsync(4000)
+    answers[0](true)
+    expect(await first).toBe(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sent(), 'the newest only, four seconds old').toEqual([[60_000, 0, 'playing'], [170_000, 4000, 'stopped']])
+    answers[1](true)
+    expect(await second).toBe(true)
+    expect(await last).toBe(true)
+    // Nothing is on its way: the next goes at once.
+    void placeSaves.send(place({ positionMs: 63_000 }))
+    expect(sent()).toHaveLength(3)
+  })
+
+  it('of two titles do not wait for each other', () => {
+    void placeSaves.send(place())
+    void placeSaves.send(place({ itemId: 'other', positionMs: 5000 }))
+    expect(sent()).toHaveLength(2)
+  })
+
+  it('a kept place is not tried again while a newer one is on its way, and goes on being tried if that is not taken', async () => {
+    const first = placeSaves.send(place({ positionMs: 60_000 }))
+    answers[0](false)
+    expect(await first).toBe(false)
+    void placeSaves.send(place({ positionMs: 70_000 }))
+    await vi.advanceTimersByTimeAsync(RETRY_FIRST_MS + RETRY_EVERY_MS)
+    expect(sent().map((s) => s[0])).toEqual([60_000, 70_000])
+    answers[1](false)
+    await vi.advanceTimersByTimeAsync(RETRY_EVERY_MS)
+    expect(sent().map((s) => s[0])).toEqual([60_000, 70_000, 70_000])
+  })
+
+  it('the last place goes at once when the page is closed, and what waited too', async () => {
+    void placeSaves.send(place({ positionMs: 60_000 }))
+    void placeSaves.send(place({ positionMs: 62_000 }))
+    window.dispatchEvent(new Event('pagehide'))
+    void placeSaves.send(place({ positionMs: 63_000, state: 'stopped' }))
+    expect(sent().map((s) => s[0])).toEqual([60_000, 62_000, 63_000])
+    // A page brought back (the browser kept it) goes on as before.
+    window.dispatchEvent(new Event('pageshow'))
+    for (const a of answers) a(true)
+    await vi.advanceTimersByTimeAsync(0)
+    void placeSaves.send(place({ positionMs: 64_000 }))
+    void placeSaves.send(place({ positionMs: 65_000 }))
+    expect(sent()).toHaveLength(4)
+  })
+})
+
 describe('what the player says while its place is not saved', () => {
   it('has the reference when the server gave one, and says playback goes on', () => {
     expect(placeNotSaved(refused('0fbb5793'))).toBe("Roxy can't save your place right now (reference 0fbb5793). Playback goes on, and Roxy keeps trying.")
