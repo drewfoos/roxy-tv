@@ -368,6 +368,20 @@ class PlayerMomentsTest {
         w.shows(159.0)
     }
 
+    // A file that takes more than twenty seconds to open: the player no longer waited for it, and
+    // sent the seek to an mpv that had nothing open.
+    @Test fun aSeekWhileAFileIsOverdueIsMadeWhenItComes() {
+        val w = playing("480")
+        w.session.actions.setQuality("original"); w.quiet()
+        w.idle(22_000)
+        w.session.actions.seekTo(171.0); w.quiet()
+        w.shows(171.0)
+        w.idle(5_000) { w.shows(171.0, "while it is waited for") }
+        w.plays(1.0)
+        w.shows(172.0)
+        assertEquals("nothing mpv would not take", emptyList<String>(), w.mpv.refusedSeeks)
+    }
+
     @Test fun aSeekWhileItReconnectsIsWhereItGoesOn() {
         for (quality in listOf("original", "480")) {
             val w = playing(quality)

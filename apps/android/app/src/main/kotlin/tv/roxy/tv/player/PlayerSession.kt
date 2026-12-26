@@ -1983,7 +1983,8 @@ class PlayerSession(
         when {
             life.phase == PlaybackLifecycle.Phase.Failed -> return // (a download that would not open)
             // No stream, or a file still on its way: that is where it opens, or goes at once when it has.
-            life.standsAt != null || (life.opening && !transcoding) -> moveOpening(t)
+            // (Overdue, the player no longer counts on it, and it can still come.)
+            life.standsAt != null || (!transcoding && (life.opening || player.fileComing)) -> moveOpening(t)
             transcoding && !buffered(t) -> restartTranscode(t)
             else -> seekOpen(t)
         }

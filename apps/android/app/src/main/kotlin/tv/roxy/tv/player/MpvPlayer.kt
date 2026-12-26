@@ -1053,6 +1053,8 @@ class MpvPlayer(
 
     /** mpv has no file (it was closed at its end, or never opened): there is nothing to seek in. */
     fun nothingOpen(): Boolean = bool("idle-active") == true
+    /** A file was asked for and is not open yet: mpv takes no seek until it is. */
+    val fileComing: Boolean get() = loading || fileOnItsWay || pendingUrl != null
 
     /** mpv subtitle id (1-based) or 0 for off. */
     fun setSubtitleTrack(id: Int) {
