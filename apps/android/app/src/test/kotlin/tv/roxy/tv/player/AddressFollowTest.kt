@@ -59,7 +59,7 @@ class AddressFollowTest {
         assertTrue("it hears of every move", "app.prefs.session.map { it.serverUrl }.distinctUntilChanged().drop(1).collect { followAddress() }" in session)
         val follow = body("private fun followAddress()")
         assertTrue("the rule decides, on what mpv reads", "AddressFollow.reopens(player.openUrl, now, streaming = !fromDisk, settled = settled)" in follow)
-        assertTrue("where it is", "val at = player.timePosSeconds() ?: return" in follow)
+        assertTrue("where it is", "val at = place() ?: return" in follow)
         assertTrue("a conversion starts again there", "restartTranscode(at)" in follow)
         // The file again, from the new address, on its tracks and with its fonts folder (reopenSameItem passes both).
         assertTrue("directUrl = app.api.streamUrl(sid, token)" in follow)

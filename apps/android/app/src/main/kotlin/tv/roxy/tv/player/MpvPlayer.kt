@@ -922,6 +922,7 @@ class MpvPlayer(
         startedAtKeyframe = keyframeStart
         pendingResume = false
         keyframeLoaded = false
+        begunAt = 0L
         mpv.setPropertyString("hr-seek", if (keyframeStart) "no" else "default")
         // A transcode started mid-file has its first frame at e.g. 300 s; keep that clock so
         // the position, subtitles and skip segments line up with the original file.
@@ -983,6 +984,16 @@ class MpvPlayer(
         private set
     /** That file has loaded: its playback-restart is its own, not the last file's. */
     @Volatile private var keyframeLoaded = false
+
+    /** When this file's playback first began (its picture there or its sound heard), by the monotonic clock; 0 until then. */
+    @Volatile private var begunAt = 0L
+
+    /**
+     * The file that is open has been playing (or standing on its first picture) for [ms]: the
+     * place mpv says is its own. Until its first picture mpv says 0:00 of a conversion,
+     * wherever that begins.
+     */
+    fun begunFor(ms: Long): Boolean = begunAt.let { it != 0L && android.os.SystemClock.elapsedRealtime() - it >= ms }
 
     /** The next file loaded opens paused (a page rebuilt with its video paused); every later one plays. */
     @Volatile private var holdStart = false
@@ -1787,6 +1798,7 @@ class MpvPlayer(
                 post { frameRateGate.fileStarted(); if (!nativeFromStart) leaveNativeHdr() }
             }
             MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> post {
+                if (begunAt == 0L && keyframeLoaded && queuedLoads.get() == 0) begunAt = android.os.SystemClock.elapsedRealtime()
                 frameRateGate.firstFrame()?.let { frameRate = it; applyFrameRate() }
                 // A start at the keyframe (see keyframeStart) is made: every seek after it exact again.
                 if (keyframeStart && keyframeLoaded) { keyframeStart = false; setStr("hr-seek", "default") }

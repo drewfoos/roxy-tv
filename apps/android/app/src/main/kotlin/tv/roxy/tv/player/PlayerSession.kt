@@ -213,6 +213,8 @@ class PlayerSession(
         private const val WAITING_FOR_SERVER = "Can't reach Roxy. Playback resumes when it's back (or press play to retry)."
         /** After a load or a seek the stream fills up first: what it does then says nothing of the link. */
         private const val SETTLE_MS = 5_000L
+        /** A stream that began elsewhere than asked is shown where it is after playing this long. */
+        private const val PLACE_OWN_MS = 2_000L
     }
 
     val player: MpvPlayer
@@ -339,6 +341,22 @@ class PlayerSession(
      * the start and no segment is offered.
      */
     @Volatile private var pendingStart: Double? = null
+
+    /**
+     * Where the video is, for whoever asks: where the stream that is opening was asked to
+     * begin until its picture is there, then mpv's place. mpv says 0:00 of a conversion that
+     * has opened and shows nothing yet: a change of quality took the seek bar to the
+     * beginning, with the intro's Skip button, and a second change or a stream lost in that
+     * moment did begin there (2026-12-26). Null when nothing is known.
+     */
+    private fun place(): Double? = reloadTarget ?: pendingStart ?: player.timePosSeconds()
+
+    /** The stream that opens next was asked to begin at [at]: the place until it is there (see [place]). */
+    private fun opensAt(at: Double) { reloadTarget = at; pendingStart = null }
+
+    /** The open stream is where it was asked to begin ([want]), or has played on from somewhere else. */
+    private fun begunThere(want: Double, timePos: Double): Boolean =
+        startReached(want, timePos, player.startedAtKeyframe) || player.begunFor(PLACE_OWN_MS)
     @Volatile var destroyed = false; private set
 
     // Next-episode queue (Netflix): resolved in the background once an episode starts;
@@ -541,7 +559,7 @@ class PlayerSession(
                 // A stream that ends with an error well before the end of the file (server
                 // restarted, connection reset) is a dropped connection, not the end.
                 val dur = knownDuration()
-                val pos = player.timePosSeconds() ?: position.positionSec
+                val pos = place() ?: position.positionSec
                 if (droppedStream(pos, dur, fromDisk)) {
                     Timber.w("stream closed at %.1f of %.1f s: reconnecting", pos, dur)
                     reconnect(pos)
@@ -556,7 +574,7 @@ class PlayerSession(
             override fun onLoadFailed() {
                 if (startState.value == StartState.Loading) startState.value = StartState.Failed
                 if (fromDisk) { life.localFileFailed(); reloadTarget = null; flashOsd("This download could not be played", 6000); showControls(); sayFailedStart("local", null); return }
-                val at = reloadTarget ?: pendingStart ?: player.timePosSeconds() ?: 0.0
+                val at = place() ?: 0.0
                 openFailed(at, player.lastOpenHttpStatus)
             }
 
@@ -602,7 +620,8 @@ class PlayerSession(
                 // Reopened as a reload of this item: done by the player behind the session's
                 // back, the old file's end looked like a dropped stream ("Lost connection",
                 // reconnects spent) or, with no length known, the end of the episode.
-                if (life.audioOutputReload()) { Timber.i("passthrough failed: reopening at %.1f s", atSec); reopenSameItem(atSec) }
+                val at = reloadTarget ?: pendingStart ?: atSec // (a conversion with no sound yet says 0:00)
+                if (life.audioOutputReload()) { Timber.i("passthrough failed: reopening at %.1f s", at); reopenSameItem(at) }
                 return true
             }
         }
@@ -719,7 +738,7 @@ class PlayerSession(
                 refreshUi()
                 watchStall()
                 watchLink()
-                fontRoom.look(fromDisk, life.phase == PlaybackLifecycle.Phase.Playing && !switching && !reconnecting && reloadTarget == null, player.readAhead(), player.readerIdle())
+                fontRoom.look(fromDisk, life.phase == PlaybackLifecycle.Phase.Playing && !switching && !reconnecting, player.readAhead(), player.readerIdle())
                 // Real playback (not a reconnect or a switch in progress) far enough past the
                 // last reconnect: the stream recovered.
                 if (!reconnecting && !switching) player.timePosSeconds()?.let { reconnects.progress(it) }
@@ -1189,7 +1208,7 @@ class PlayerSession(
                 is OpenStep.Reopen -> { refusedTries++; reopenAfterRefusal(at, freshToken = step.freshToken) }
                 is OpenStep.Wait -> {
                     refusedTries++
-                    reloadTarget = at
+                    opensAt(at)
                     if (step.words != null) flashOsd(step.words, 0)
                     delay(step.ms)
                     if (destroyed) return@launch
@@ -1245,7 +1264,7 @@ class PlayerSession(
         val sid = sourceId
         if (freshToken && sid != null) app.api.forgetMediaToken(sid)
         life.reconnectScheduled(at)
-        reloadTarget = at
+        opensAt(at)
         player.setPaused(false)
         scope.launch {
             if (destroyed || !life.reopening()) return@launch
@@ -1366,7 +1385,7 @@ class PlayerSession(
      * mark the episode watched or jump to the next one; reopen where it stopped.
      */
     private fun handleEof() {
-        val pos = player.timePosSeconds() ?: position.positionSec
+        val pos = place() ?: position.positionSec
         val dur = knownDuration()
         val bytes = player.streamBytes()
         if (droppedStream(pos, playableSec ?: dur, fromDisk, bytes)) {
@@ -1441,7 +1460,7 @@ class PlayerSession(
         val wait = RECONNECT_DELAYS_MS[reconnects.used]
         reconnects.reconnected(at)
         life.reconnectScheduled(at) // the dropped stream's end events are not the end of the episode
-        reloadTarget = at
+        opensAt(at)
         flashOsd(LOST_CONNECTION, 0)
         refreshUi(forceGlue = true)
         // The last position goes in now (kept locally if the server is away), so leaving
@@ -1552,12 +1571,12 @@ class PlayerSession(
             if (!up && standing) {
                 Timber.w("stream stalled and the server is unreachable")
                 // A download does not wait for it: mpv would retry the dead stream for minutes.
-                if (local && transcoding) { stallWatch.reset(); backToDownload(player.timePosSeconds() ?: position.positionSec); return@launch }
+                if (local && transcoding) { stallWatch.reset(); backToDownload(place() ?: position.positionSec); return@launch }
                 stallShown = true
                 flashOsd(LOST_CONNECTION, 0)
             }
             if (stallWatch.answered(up, standing) == StallWatch.Act.Reopen) {
-                val at = player.timePosSeconds() ?: return@launch
+                val at = place() ?: return@launch
                 Timber.w("stream stuck at %.1f s with the server up and nothing coming in: reopening", at)
                 reconnect(at)
             }
@@ -1574,7 +1593,7 @@ class PlayerSession(
     private fun watchLink() {
         val now = SystemClock.elapsedRealtime()
         val looking = autoQuality && !local && sourceId != null && app.prefs.session.value.isLoggedIn && !serverAway &&
-            life.phase == PlaybackLifecycle.Phase.Playing && !switching && !reconnecting && waitingAt == null && reloadTarget == null &&
+            life.phase == PlaybackLifecycle.Phase.Playing && !switching && !reconnecting && waitingAt == null &&
             !player.isPaused() && now >= settlingUntil
         if (!looking) { slowLink.notLooking(); return }
         // What this stream needs: a conversion's rate as asked (and its sound), the file's own.
@@ -1582,7 +1601,7 @@ class PlayerSession(
         if (!slowLink.look(now, player.starved(), player.cacheSpeed(), need, player.readAhead(), player.readerIdle())) return
         val to = SlowLink.stepDown(if (transcoding) quality else QualityOption.Original, sourceHeight)
         if (to == null) { autoQuality = false; Timber.i("the link is slow, and there is no lower quality to go to"); return }
-        val at = player.timePosSeconds() ?: return
+        val at = place() ?: return
         Timber.w("the link is too slow for %s: %s from %.1f s", if (transcoding) quality.key else "the file", to.key, at)
         quality = to
         slowLink.reset()
@@ -1758,8 +1777,10 @@ class PlayerSession(
         val wasPaused = ui.paused
         val timePos = player.timePosSeconds()
         if (!changingItem) (reloadTarget ?: pendingStart ?: timePos)?.let { notePosition(it) }
-        if (timePos != null && !switching) reloadTarget = null
-        pendingStart?.let { want -> if (timePos != null && !switching && startReached(want, timePos, player.startedAtKeyframe)) pendingStart = null }
+        if (timePos != null && !switching) {
+            reloadTarget?.let { if (begunThere(it, timePos)) reloadTarget = null }
+            pendingStart?.let { if (begunThere(it, timePos)) pendingStart = null }
+        }
         val settling = pendingStart != null
         // A download plays from the phone; while the server is reachable the lower qualities
         // stream a transcode from it, and the top entry goes back to the file here.
@@ -1883,7 +1904,7 @@ class PlayerSession(
     private fun seekRelative(seconds: Int) {
         settlingUntil = SystemClock.elapsedRealtime() + SETTLE_MS
         if (!transcoding) { player.seekRelative(seconds); reportAfterSeek(); return }
-        val from = reloadTarget ?: player.timePosSeconds() ?: return
+        val from = place() ?: return
         seek(from + seconds)
     }
 
@@ -1892,7 +1913,7 @@ class PlayerSession(
      * a little (the back buffer is 16-32 MiB, about half a minute of an 8 Mb/s transcode).
      */
     private fun buffered(t: Double): Boolean {
-        if (reloadTarget != null) return false
+        if (reloadTarget != null || pendingStart != null) return false // (it is not there yet)
         val pos = player.timePosSeconds() ?: return false
         val end = player.cacheEndSeconds() ?: return false
         return t >= pos - 15.0 && t <= end - 1.0
@@ -1904,7 +1925,7 @@ class PlayerSession(
         Timber.i("transcode %s from %.1f s", quality.key, at)
         transcoding = true
         applyLanguageOverrides()
-        reloadTarget = at
+        opensAt(at)
         life.reloadStarted() // the replaced stream's end is not the end of the episode
         val cached = app.api.cachedMediaToken(sid)
         // The item's fonts, when it was opened with them apart: the conversion carries none and
@@ -1974,9 +1995,9 @@ class PlayerSession(
     private fun followAddress() {
         if (destroyed) return
         val now = app.api.baseUrl
-        val settled = life.phase == PlaybackLifecycle.Phase.Playing && !switching && !reconnecting && waitingAt == null && reloadTarget == null
+        val settled = life.phase == PlaybackLifecycle.Phase.Playing && !switching && !reconnecting && waitingAt == null
         if (!AddressFollow.reopens(player.openUrl, now, streaming = !fromDisk, settled = settled)) return
-        val at = player.timePosSeconds() ?: return
+        val at = place() ?: return
         Timber.i("server address changed: the stream reopens there at %.1f s", at)
         stallWatch.reset()
         val paused = ui.paused // a paused video stays paused
@@ -1995,12 +2016,12 @@ class PlayerSession(
     /**
      * The app is back on screen with a conversion open (see [MpvPlayer.Listener.onConversionPictureBack]):
      * asked for again where it is, paused if it was paused. One that is being opened again
-     * already (a seek, a reconnect, the next episode) comes with its picture.
+     * now (a seek, a reconnect, the next episode) comes with its picture.
      */
     private fun reopenConversionForItsPicture() {
-        if (destroyed || !transcoding || switching || reconnecting || waitingAt != null || reloadTarget != null) return
+        if (destroyed || !transcoding || switching || reconnecting || waitingAt != null) return
         if (life.phase != PlaybackLifecycle.Phase.Playing) return
-        val at = player.timePosSeconds() ?: return
+        val at = place() ?: return
         Timber.i("back on screen: the conversion is asked for again, with its picture, from %.1f s", at)
         stallWatch.reset()
         if (ui.paused) player.startPaused()
@@ -2010,7 +2031,7 @@ class PlayerSession(
     /** This item's stream reopened at [at] (a reload: its old stream's end is not the end). */
     private fun reopenSameItem(at: Double) {
         if (transcoding) { restartTranscode(at); return }
-        reloadTarget = at
+        opensAt(at)
         life.reloadStarted()
         val tracks = reloadTracks()
         player.play(directUrl, at.toInt(), transcoded = false, sid = tracks.sid, aid = tracks.aid, sidByPolicy = tracks.byPolicy, picture = itemPicture, fontsDir = itemFonts, softwareVideo = itemSoftware, apart = itemApart, bytesPerSec = fileBytesPerSec)
@@ -2043,7 +2064,7 @@ class PlayerSession(
         // A download with the server away has nothing else to play (the menu no longer
         // lists the others; this is a tap that raced the server going away).
         if (local && serverAway && !q.isOriginal) { flashOsd("Not connected to Roxy: playing your download", 4000); return }
-        val pos = reloadTarget ?: player.timePosSeconds() ?: 0.0
+        val pos = place() ?: 0.0
         quality = q
         qualityFromSettings = false
         autoQuality = false // picked by the viewer: no step down from here on
@@ -2197,7 +2218,7 @@ class PlayerSession(
     fun positionMs(): Long {
         // While the next episode loads, mpv's clock is still the previous one's.
         if (changingItem) return ((pendingStart ?: 0.0) * 1000).toLong()
-        return ((runCatching { player.timePosSeconds() }.getOrNull() ?: 0.0) * 1000).toLong()
+        return ((runCatching { place() }.getOrNull() ?: 0.0) * 1000).toLong()
     }
 
     /** Reports this player's state for "Play on" right away (after a handed-over play is up). */

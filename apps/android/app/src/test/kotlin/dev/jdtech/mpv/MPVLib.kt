@@ -78,6 +78,8 @@ class MPVLib private constructor() {
     @Volatile var loads = 0; private set
     /** The next this many `loadfile`s are refused by the server (see [refusal]): they end without opening. */
     @Volatile var refuseLoads = 0
+    /** A file that loads shows nothing yet: no playback-restart, as mpv says none before the first picture (the test sends it). */
+    @Volatile var holdsPicture = false
     /** What mpv's log says of a refused open. */
     @Volatile var refusal = "http: HTTP error 401 Unauthorized"
 
@@ -191,7 +193,7 @@ class MPVLib private constructor() {
                 report("idle-active"); report("track-list"); report("duration")
                 send(MpvEvent.MPV_EVENT_FILE_LOADED)
                 report("time-pos"); report("core-idle"); report("container-fps")
-                send(MpvEvent.MPV_EVENT_PLAYBACK_RESTART)
+                if (!holdsPicture) send(MpvEvent.MPV_EVENT_PLAYBACK_RESTART)
             }
             "stop" -> { props["idle-active"] = true; props.remove("time-pos"); send(MpvEvent.MPV_EVENT_END_FILE); report("idle-active"); report("time-pos") }
             "seek" -> {
