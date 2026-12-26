@@ -96,6 +96,10 @@ func (t *TMDB) get(ctx context.Context, path string, q url.Values, out any) erro
 	err := getJSON(ctx, t.client, t.lim, http.MethodGet, t.base+path+"?"+q.Encode(), headers, nil, out)
 	if err != nil && key != "" {
 		// Transport errors quote the URL; the key must never leave the server (logs or API).
+		// An answer keeps its status: "there is no such season" is one, not a failure.
+		if he, ok := err.(*httpError); ok {
+			return &httpError{Status: he.Status, Body: strings.ReplaceAll(he.Body, key, "***")}
+		}
 		return errors.New(strings.ReplaceAll(err.Error(), key, "***"))
 	}
 	return err
