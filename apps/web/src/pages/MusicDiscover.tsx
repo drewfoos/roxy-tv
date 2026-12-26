@@ -5,7 +5,7 @@
 // this" at the source. All of it is there only when the server says a source is set up.
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router'
-import { tick } from '../api/music'
+import { tick, type MusicTrack } from '../api/music'
 import { discover, underWay, type DiscoverCard, type DiscoverFound, type DiscoverGet, type DiscoverPage, type DiscoverSource } from '../api/musicDiscover'
 import { Row } from '../components/Cards'
 import { LoadError } from '../components/Connection'
@@ -161,6 +161,7 @@ export function DiscoverTab() {
 }
 
 const NOTHING: DiscoverFound = { songs: [], albums: [], artists: [] }
+const NONE_HERE: MusicTrack[] = []
 /** Said where the source's results would be when it could not be asked (WG-14). */
 export const SOURCE_SEARCH_FAILED = "Couldn't search outside your library right now."
 
@@ -192,7 +193,7 @@ function useSettled<T>(value: T, ms: number): T {
  * lacks. A side load: a source that fails shows nothing here (the library's own results
  * stand), and one that cannot search is not asked.
  */
-export function NotInLibrary({ query }: { query: string }) {
+export function NotInLibrary({ query, onHere }: { query: string; onHere?: (of: string, songs: MusicTrack[]) => void }) {
   // The source is asked once the words stand, not at every letter.
   const asked = useSettled(query, SEARCH_WAIT_MS)
   const wanted = asked.trim().length >= 2 ? asked.trim() : null
@@ -201,6 +202,12 @@ export function NotInLibrary({ query }: { query: string }) {
   useEffect(() => gets.want(), [])
   const d = wanted && asked === query ? found.data : null
   const waiting = query.trim().length >= 2 && (asked !== query || (found.loading && !found.data))
+  // The library's own songs among them go to the library's results: none, once the source
+  // was asked and says nothing of them, or could not be asked.
+  const here = waiting ? null : (d?.here ?? NONE_HERE)
+  useEffect(() => {
+    if (here) onHere?.(query, here)
+  }, [here, query, onHere])
   const songs = shown(d?.songs ?? [])
   const albums = shown(d?.albums ?? [])
   const artists = shown(d?.artists ?? [])

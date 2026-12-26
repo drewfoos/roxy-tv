@@ -185,6 +185,22 @@ export interface Item {
   mediaSources?: MediaSource[]
 }
 
+/** Why a search found a title whose name does not say it. */
+export interface FoundBy {
+  by: 'otherName' | 'character' | 'person'
+  text: string
+}
+
+/** GET /v1/search: the titles that fit the words, best first, and the episodes. */
+export interface SearchResponse {
+  titles: Item[]
+  episodes: Item[]
+  /** By a title's id. */
+  why?: Record<string, FoundBy>
+  /** The search as it was read, when that is not how it was typed. */
+  corrected?: string
+}
+
 export interface ItemsResponse {
   items: Item[]
   total?: number

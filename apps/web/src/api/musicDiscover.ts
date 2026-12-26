@@ -101,6 +101,8 @@ export interface DiscoverFound {
   songs: DiscoverCard[]
   albums: DiscoverCard[]
   artists: DiscoverCard[]
+  /** The library's own songs among what the source found (an older server does not say). */
+  here?: MusicTrack[]
   /** The source fetches songs: a song's card has a Get (on every page's answer). */
   canGet?: boolean
 }

@@ -1338,8 +1338,14 @@ button.setup__back:hover { background: rgba(255,255,255,0.08); }
 .browse__head h2 { margin: 0; font-size: 22px; font-weight: 700; }
 .browse__head span { font-size: 14px; color: var(--muted); }
 .browse__grid { padding: 0; gap: 28px 20px; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
+.browse__episodes h3 { margin: 0 0 14px; font-size: 18px; font-weight: 700; }
+.browse__grid + .browse__episodes { margin-top: 36px; }
+/* "Showing results for apothecary diaries", over what a search found (components/ReadAs.tsx). */
+.readas { margin: -8px 0 20px; font-size: 15px; line-height: 22px; color: var(--facts); }
+.readas b { color: #fff; font-weight: 600; }
 @media (max-width: 1023px) { .browse { gap: 24px; } .browse__cats { width: 180px; } .browse__grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); } }
 @media (min-width: 1600px) { .browse__grid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); } }
+.browse__grid--wide { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
 @media (max-width: 600px) {
   .browse { display: block; padding: 0; }
   .browse__cats { position: static; width: auto; max-height: none; overflow: visible; }
@@ -1355,6 +1361,9 @@ button.setup__back:hover { background: rgba(255,255,255,0.08); }
   .browse__head h2 { font-size: 18px; }
   .browse__head span { font-size: 12px; }
   .browse__grid { padding: 0 16px; gap: 14px 8px; grid-template-columns: repeat(3, 1fr); }
+  .browse__grid--wide { grid-template-columns: repeat(2, 1fr); }
+  .browse__episodes h3 { margin: 0 16px 10px; font-size: 16px; }
+  .browse .readas { margin: -2px 16px 12px; font-size: 14px; }
 }
 
 /* A page that crashed (PageErrorBoundary). */

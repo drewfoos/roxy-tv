@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, type KeyboardEvent } from 'react'
-import { useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { api } from '../api/client'
 import { isMovie, isSeries, yearOf } from '../api/items'
-import type { Item } from '../api/types'
+import type { FoundBy, Item } from '../api/types'
 import { useAsync } from '../hooks/useAsync'
 import { TopBar } from '../components/TopBar'
 import { TabSearchLink } from '../components/PhoneChrome'
 import { IconSearch } from '../components/Icons'
 import { Footer } from '../components/Footer'
-import { TitleCard } from '../components/Cards'
+import { ThumbTile, TitleCard } from '../components/Cards'
+import { ReadAs } from '../components/ReadAs'
 import { GridSkeleton } from '../components/Skeleton'
 import { LoadError } from '../components/Connection'
 import { matchesSearch } from './searchText'
@@ -44,11 +45,19 @@ function categories(all: Item[]): Category[] {
 /** "2019 · Series" under each poster. */
 const subLine = (it: Item) => [yearOf(it), isMovie(it) ? 'Movie' : 'Series'].filter(Boolean).join('  ·  ')
 
+/** Why a search found a title whose name does not say it, in the place of its year. */
+function whyLine(why: FoundBy | undefined): string | undefined {
+  if (!why) return undefined
+  return why.by === 'otherName' ? `Also called ${why.text}` : `With ${why.text}`
+}
+
 /**
  * The whole library, laid out like the TV's Browse: the categories at the left (a chip row
  * across the top on a phone) and the posters at the right, each with its name and
  * "year · Series" under it. The category lives in the URL (?c=new | az | series | movies |
- * genre:Action); ?q= is the search from the top bar and searches every title.
+ * genre:Action); ?q= is the search from the top bar: the server looks through every
+ * title and episode, and until it answers (or when it cannot) the titles that have the
+ * words are shown.
  */
 export function Browse() {
   const [params, setParams] = useSearchParams()
@@ -61,10 +70,16 @@ export function Browse() {
   const cats = useMemo(() => categories(all), [all])
   const cat = cats.find((c) => c.key === selected) ?? cats[0]
 
+  const found = useAsync(q ? 'search:' + q : null, () => api.search(q), [q])
+  const answer = q ? found.data : null
   const shown = useMemo(() => {
+    if (answer) return answer.titles
     if (q) return all.filter((it) => matchesSearch(q, it.title, it.genres ?? [])).sort(byTitle)
     return cat.pick(all)
-  }, [all, q, cat])
+  }, [all, q, cat, answer])
+  const episodes = answer?.episodes ?? []
+  // Nothing by the words alone: not said before the server has looked.
+  const looking = !!q && shown.length === 0 && found.loading && !answer
 
   const choose = (key: string) => {
     const next = new URLSearchParams(params)
@@ -106,7 +121,8 @@ export function Browse() {
   }, [activeKey, cats.length])
 
   const heading = q ? `Results for "${params.get('q')}"` : cat.label
-  const ready = !(loading && !data) && !(error && !data)
+  const ready = (!(loading && !data) && !(error && !data)) || !!answer
+  const counted = [shown.length || !episodes.length ? (shown.length === 1 ? '1 title' : `${shown.length} titles`) : '', episodes.length ? (episodes.length === 1 ? '1 episode' : `${episodes.length} episodes`) : ''].filter(Boolean).join(' · ')
 
   return (
     <div className="page page--tab page--phone">
@@ -163,21 +179,47 @@ export function Browse() {
           {ready && (
             <div className="browse__head">
               <h2>{heading}</h2>
-              <span>{shown.length === 1 ? '1 title' : `${shown.length} titles`}</span>
+              {!looking && <span>{counted}</span>}
             </div>
           )}
-          {loading && !data ? (
+          {ready && <ReadAs corrected={answer?.corrected} />}
+          {(!ready && loading) || looking ? (
             <GridSkeleton />
-          ) : error && !data ? (
+          ) : !ready ? (
             <LoadError error={error} onRetry={() => reload()} />
-          ) : shown.length === 0 ? (
-            <div className="empty">{q ? `No matches for "${params.get('q')}".` : 'Nothing here yet.'}</div>
-          ) : (
-            <div className="grid browse__grid">
-              {shown.map((it) => (
-                <TitleCard key={it.id} item={it} width={220} sub={subLine(it)} />
-              ))}
+          ) : shown.length + episodes.length === 0 ? (
+            <div className="empty">
+              {q ? (
+                <>
+                  Nothing in the library for "{params.get('q')}".{' '}
+                  <Link className="link link-brand" to={'/discover?q=' + encodeURIComponent(q)}>
+                    Look for it on Discover
+                  </Link>
+                </>
+              ) : (
+                'Nothing here yet.'
+              )}
             </div>
+          ) : (
+            <>
+              {shown.length > 0 && (
+                <div className="grid browse__grid">
+                  {shown.map((it) => (
+                    <TitleCard key={it.id} item={it} width={220} sub={whyLine(answer?.why?.[it.id]) ?? subLine(it)} />
+                  ))}
+                </div>
+              )}
+              {episodes.length > 0 && (
+                <section className="browse__episodes">
+                  <h3>Episodes</h3>
+                  <div className="grid browse__grid browse__grid--wide">
+                    {episodes.map((it) => (
+                      <ThumbTile key={it.id} item={it} />
+                    ))}
+                  </div>
+                </section>
+              )}
+            </>
           )}
         </section>
       </div>

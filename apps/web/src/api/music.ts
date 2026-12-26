@@ -477,7 +477,7 @@ export const music = {
     const r = await get<{ album: MusicAlbum; tracks: MusicTrack[] }>('/v1/music/albums/' + encodeURIComponent(id))
     return r.tracks.length < PAGE ? r : { ...r, tracks: await music.allTracks({ album: id, sort: 'album' }) }
   },
-  search: (query: string) => get<{ artists: MusicArtist[]; albums: MusicAlbum[]; tracks: MusicTrack[] }>('/v1/music/search' + q({ q: query })),
+  search: (query: string) => get<{ artists: MusicArtist[]; albums: MusicAlbum[]; tracks: MusicTrack[]; /** as it was read, when not as typed */ corrected?: string }>('/v1/music/search' + q({ q: query })),
   lyrics: async (id: string) => boundedLyrics(await get<Lyrics>('/v1/music/tracks/' + encodeURIComponent(id) + '/lyrics')),
   /** A song's shape: how loud it is from its start to its end, in a few hundred levels from 0 to 255. */
   waveform: (id: string) => get<{ levels: number[] }>('/v1/music/tracks/' + encodeURIComponent(id) + '/waveform').then((r) => r.levels),

@@ -5,7 +5,7 @@ import type { CommentSort, CommentsPage } from './comments'
 import { session, deviceName } from './session'
 import { connection, connectionWords } from './connection'
 import type { AccountUser, ActiveSessions, AddressSettings, ApiKeyRow, ArrSettings, ArrTest, AvatarCharacter, BrowseResponse, DatabaseExamination, DatabaseInfo, IdentifyCandidate, LibraryFolder, ManageStatus, MediaRequest, SignedInDevice, TranscodingSettings, WebhookEvent } from './admin'
-import type { DiscoverDetail, DiscoverEpisode, DiscoverFilms, DiscoverItem, DiscoverResponse, ItemDetails, HomeResponse, Item, ItemsResponse, LegalDoc, RequestRow, LoginResponse, MediaSource, MediaTokenResponse, Profile, ProfilesResponse, RelatedResponse, Section, SetupStatus, SourceFont, StandInFace, StandInTable, SystemInfo, TrickplayManifest, UserData, Me } from './types'
+import type { DiscoverDetail, DiscoverEpisode, DiscoverFilms, DiscoverItem, DiscoverResponse, ItemDetails, HomeResponse, Item, ItemsResponse, LegalDoc, RequestRow, LoginResponse, MediaSource, MediaTokenResponse, Profile, ProfilesResponse, RelatedResponse, SearchResponse, Section, SetupStatus, SourceFont, StandInFace, StandInTable, SystemInfo, TrickplayManifest, UserData, Me } from './types'
 import { serverWidth } from './imageWidths'
 import { tmdbSized } from './tmdbSizes'
 import { CUT_SHORT, NOT_ROXY, readAnswer, SIGNED_OUT, TITLE_GONE, TOOK_TOO_LONG, type ErrorFacts } from './words'
@@ -449,6 +449,12 @@ export const api = {
     // The server sends up to 20000 in one request (5000 with sources): one query, one
     // consistent view; pages only past that.
     collectPages((limit, offset) => api.items({ ...query, limit, offset })),
+  /** Shows, films and episodes by words as people type them; null from a server that has no such search. */
+  search: (query: string): Promise<SearchResponse | null> =>
+    get<SearchResponse>('/v1/search?q=' + encodeURIComponent(query)).catch((e: unknown) => {
+      if (e instanceof ApiError && e.status === 404) return null
+      throw e
+    }),
   /** The episode a show's Play means for this profile (a film: itself), worked out by the server. */
   next: (id: string) => get<{ item: Item | null }>(`/v1/items/${id}/next`).then((r) => r.item),
   /** A title (show, film, episode); one the library no longer has says so in words ("item not found" was a page's error: WG-15). */

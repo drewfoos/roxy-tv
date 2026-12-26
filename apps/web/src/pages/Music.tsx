@@ -1,7 +1,7 @@
 // The Music pages: the library (home, songs, artists, albums, playlists, liked), an
 // artist, an album, a playlist. Songs come first: most libraries are single songs, so a
 // song is listed by itself and an album appears once two of its songs are there.
-import { Suspense, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import { Link, Navigate, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router'
 import { clock, longDuration, music, type AlbumSort, type ArtistSort, type MusicAlbum, type MusicHome, type MusicTrack, type PlaylistEntry, type SortDir, type TrackSort, type TracksQuery } from '../api/music'
 import { ApiError } from '../api/client'
@@ -13,6 +13,7 @@ import { TopBar } from '../components/TopBar'
 import { Footer } from '../components/Footer'
 import { Row } from '../components/Cards'
 import { LoadError, Said } from '../components/Connection'
+import { ReadAs } from '../components/ReadAs'
 import { NOT_SAVED_MS, whyNotSaved } from '../app/saving'
 import { IconAdd, IconAlbum, IconClose, IconHeart, IconMusicNote, IconPause, IconPlay, IconPlaylist, IconSearch, IconShuffle } from '../components/Icons'
 import { playlistsChanged, usePlaylistsVersion } from '../music/changes'
@@ -29,7 +30,7 @@ import { closeWrapped, wrappedClosed, wrappedInSeason, wrappedYearOf } from '../
 // Music Discover (songs the library does not have, from the music source the owner set
 // up) is loaded when its tab is first opened, or a search is made: most visits need neither.
 const DiscoverTab = lazyPage(() => import('./MusicDiscover'), (m) => m.DiscoverTab)
-const NotInLibrary = lazyPage(() => import('./MusicDiscover'), (m) => m.NotInLibrary as ComponentType<object>) as ComponentType<{ query: string }>
+const NotInLibrary = lazyPage(() => import('./MusicDiscover'), (m) => m.NotInLibrary as ComponentType<object>) as ComponentType<{ query: string; onHere: (of: string, songs: MusicTrack[]) => void }>
 
 type Tab = 'home' | 'discover' | 'songs' | 'artists' | 'albums' | 'genres' | 'playlists' | 'liked'
 /** The Discover tab, there only when the server says a music source is set up and answers. */
@@ -840,20 +841,32 @@ function LikedTab() {
 /** What a search finds: in the library, and under it (where a music source is set up) what the library lacks. */
 function SearchResults({ query }: { query: string }) {
   const discover = !!useSession()?.musicDiscover
+  // The library's own songs that the source found for these words: it knows a song by more
+  // than its name ("the opening of ..."), and they belong with the library's.
+  const [here, setHere] = useState<{ of: string; songs: MusicTrack[] } | null>(null)
+  const onHere = useCallback((of: string, songs: MusicTrack[]) => setHere({ of, songs }), [])
   return (
     <>
-      <LibraryResults query={query} discover={discover} />
+      <LibraryResults query={query} discover={discover} here={here?.of === query ? here.songs : null} />
       {discover && (
         <Suspense fallback={null}>
-          <NotInLibrary query={query} />
+          <NotInLibrary query={query} onHere={onHere} />
         </Suspense>
       )}
     </>
   )
 }
 
-function LibraryResults({ query, discover }: { query: string; discover: boolean }) {
+const NO_SONGS: MusicTrack[] = []
+
+/** here: what the source found of the library's own, null while it is being asked. */
+function LibraryResults({ query, discover, here }: { query: string; discover: boolean; here: MusicTrack[] | null }) {
   const found = useAsync('music-search:' + query, () => music.search(query), [query])
+  const own = found.data?.tracks ?? NO_SONGS
+  const tracks = useMemo(() => {
+    const more = (here ?? NO_SONGS).filter((t) => !own.some((o) => o.id === t.id))
+    return more.length ? [...own, ...more] : own
+  }, [own, here])
   if (found.loading && !found.data)
     return (
       <div className="music__pad">
@@ -862,14 +875,23 @@ function LibraryResults({ query, discover }: { query: string; discover: boolean 
     )
   if (found.error && !found.data) return <LoadError error={found.error} onRetry={() => found.reload()} />
   const d = found.data
-  if (!d || d.tracks.length + d.albums.length + d.artists.length === 0)
+  const none = !d || tracks.length + d.albums.length + d.artists.length === 0
+  // Not said before the source was asked: it may know one of the library's own by it.
+  if (none && discover && here == null)
+    return (
+      <div className="music__pad">
+        <ListSkeleton count={2} />
+      </div>
+    )
+  if (none)
     return (
       <Empty icon={<IconSearch size={44} />} title={discover ? `Nothing in your library for “${query}”` : `Nothing found for “${query}”`} small={discover}>
-        Every word must be part of a title, an artist or an album. Case and accents do not matter.
+        Try fewer words, or another spelling.
       </Empty>
     )
   return (
     <>
+      <ReadAs corrected={d.corrected} className="music__pad" />
       {d.artists.length > 0 && (
         <Row title="Artists" squares>
           {d.artists.map((a) => (
@@ -884,12 +906,12 @@ function LibraryResults({ query, discover }: { query: string; discover: boolean 
           ))}
         </Row>
       )}
-      {d.tracks.length > 0 && (
+      {tracks.length > 0 && (
         <section className="msection music__pad">
           <div className="msection__head">
             <h2>Songs</h2>
           </div>
-          <TrackList tracks={d.tracks} header />
+          <TrackList tracks={tracks} header />
         </section>
       )}
     </>

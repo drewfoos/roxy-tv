@@ -47,6 +47,9 @@ let server: {
   gets: DiscoverGet[]
   hidden: Set<string>
   found: unknown
+  /** The library's own songs that fit a search, and how its words were read. */
+  library: MusicTrack[]
+  corrected?: string
   artist: unknown
   album: unknown
   like: unknown
@@ -63,7 +66,7 @@ function answer(method: string, url: string, body: unknown): { status: number; b
   const refused = server.refuse(method, url)
   if (refused) return refused
   if (path === '/v1/music') return { status: 200, body: { counts: { tracks: 5, albums: 1, artists: 3 }, scanning: false, recentlyAdded: [], recentlyPlayed: [], mostPlayed: [] } }
-  if (path === '/v1/music/search') return { status: 200, body: { artists: [], albums: [], tracks: [track('t-lib', 'Pear Tree')] } }
+  if (path === '/v1/music/search') return { status: 200, body: { artists: [], albums: [], tracks: server.library, corrected: server.corrected } }
   if (path === '/v1/music/discover' && method === 'GET') {
     const rows = server.page.rows.map((r) => ({ ...r, items: r.items.filter((c) => !server.hidden.has(c.kind + ':' + c.title)) })).filter((r) => r.items.length)
     return { status: 200, body: { ...server.page, rows, gets: server.gets, limits: limits() } }
@@ -161,6 +164,7 @@ const openDiscover = async () => {
 
 beforeEach(() => {
   server = {
+    library: [track('t-lib', 'Pear Tree')],
     page: {
       source: { name: 'Stand-in', canGet: true, canSearch: true },
       making: false,
@@ -198,7 +202,7 @@ beforeEach(() => {
         const a = answer(method, url, body)
         return { ok: a.status < 400, status: a.status, headers: { get: () => 'application/json' }, json: async () => a.body, text: async () => (a.body == null ? '' : JSON.stringify(a.body)) }
       }
-      const hold = method !== 'GET' ? server.hold : null
+      const hold = method !== 'GET' || url.startsWith('/v1/music/discover/search') ? server.hold : null
       return hold ? new Promise((resolve) => hold(() => resolve(act()))) : act()
     }),
   )
@@ -456,6 +460,48 @@ describe('"Not in your library", under a search', () => {
     await later(SEARCH_WAIT_MS * 2)
     expect(searches()).toEqual(['pe', 'pear'])
     expect($('[data-testid="not-in-library"]')).toBeNull()
+  })
+
+  const songsShown = () => $$('.trow__title').map((t) => t.textContent)
+
+  // The source knows songs by more than their names: one of the library's own that it
+  // found stands with the library's results, once.
+  it('puts the songs of the library that the source found among its results', async () => {
+    server.found = { songs: [], albums: [], artists: [], here: [track('t-lib', 'Pear Tree'), track('t-op', 'Be a Pear')], canGet: true }
+    await open('/music?q=opening+of+pears')
+    await until('both are there', () => songsShown().length === 2)
+    expect(songsShown()).toEqual(['Pear Tree', 'Be a Pear'])
+  })
+
+  it('does not say the library has nothing before the source was asked', async () => {
+    server.library = []
+    server.found = { songs: [], albums: [], artists: [], here: [track('t-op', 'Be a Pear')], canGet: true }
+    let answered = () => {}
+    server.hold = (go) => (answered = go)
+    await open('/music?q=second+opening')
+    await settle()
+    expect($('.mempty')).toBeNull()
+    answered()
+    await until('what it found is there', () => songsShown().length === 1)
+    expect($('.mempty')).toBeNull()
+  })
+
+  it.each([
+    ['an older server that says nothing of them', () => { server.found = { songs: [], albums: [], artists: [], canGet: true } }],
+    ['a source that fails', () => { server.refuse = (_m, url) => (url.startsWith('/v1/music/discover/search') ? { status: 502, body: { error: 'x', code: 'source_away' } } : null) }],
+  ])('says the library has nothing once that is known: %s', async (_what, set) => {
+    server.library = []
+    set()
+    await open('/music?q=nothing')
+    await until('it says so', () => !!$('.mempty'))
+    expect($('.mempty__title')!.textContent).toBe('Nothing in your library for “nothing”')
+  })
+
+  it('says how the words were read when that is not how they were typed', async () => {
+    server.corrected = 'pear tree'
+    await open('/music?q=paer+tree')
+    await until('the results are there', () => songsShown().length === 1)
+    expect($('.readas')!.textContent).toBe('Showing results for pear tree')
   })
 
   // A source that failed made "Not in your library" vanish, as if it had nothing (audit

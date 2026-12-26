@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router'
 import { api } from '../api/client'
 import type { DiscoverItem } from '../api/types'
 import { useAsync } from '../hooks/useAsync'
@@ -36,7 +37,9 @@ export function Discover() {
     return () => window.clearInterval(h)
   }, [pollMs, reloadReqs])
 
-  const [q, setQ] = useState('')
+  // (?q=: a search the library had nothing for, looked for here)
+  const [params] = useSearchParams()
+  const [q, setQ] = useState(() => params.get('q') ?? '')
   const [results, setResults] = useState<DiscoverItem[] | null>(null)
   const [searching, setSearching] = useState(false)
   const [searchError, setSearchError] = useState<string | null>(null)

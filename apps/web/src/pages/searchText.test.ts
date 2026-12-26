@@ -19,6 +19,12 @@ describe('library search text', () => {
     expect(matchesSearch('sci-fi', 'Dune', ['Sci-Fi & Fantasy'])).toBe(true)
   })
 
+  it('wants every word, in any order, in the title or a genre', () => {
+    expect(matchesSearch('movie pokemon', 'Pokémon the Movie')).toBe(true)
+    expect(matchesSearch('drama dune', 'Dune', ['Drama'])).toBe(true)
+    expect(matchesSearch('dune messiah', 'Dune', ['Drama'])).toBe(false)
+  })
+
   it('does not match other titles, and a blank query matches nothing', () => {
     expect(matchesSearch('pokemon', 'Digimon Adventure')).toBe(false)
     expect(matchesSearch('  ', 'Digimon Adventure')).toBe(false)
