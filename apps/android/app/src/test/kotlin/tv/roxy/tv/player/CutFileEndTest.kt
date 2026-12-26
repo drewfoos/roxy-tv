@@ -33,7 +33,7 @@ class CutFileEndTest {
         // Asked of mpv where the file runs out, on mpv's own thread: the main thread, which decides, asks mpv nothing.
         assertTrue("mpv.now.double(\"stream-pos\")" in mpv && "mpv.now.double(\"stream-end\")" in mpv)
         assertTrue("read when the file runs out, before the main thread hears of it",
-            "\"eof-reached\" -> { ended = value; if (value) { readEndBytes(); post { listener?.onEofReached() } } }" in mpv)
+            "\"eof-reached\" -> { ended = value; if (value) { readEndBytes(); postOfFile { listener?.onEofReached() } } }" in mpv)
         assertTrue("fun streamBytes(): Pair<Long, Long>? = if (destroyed) null else endBytes" in mpv)
     }
 }

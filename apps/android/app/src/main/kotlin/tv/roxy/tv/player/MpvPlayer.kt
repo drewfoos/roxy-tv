@@ -770,7 +770,8 @@ class MpvPlayer(
         // the server's H.264.
         pendingSoftware = softwareVideo && !transcoded
         pendingUrl = url
-        if (surfaceReady) loadPending()
+        asked++
+        loadWhenFree()
     }
 
     @Volatile private var pendingSoftware = false
@@ -830,11 +831,34 @@ class MpvPlayer(
     val openUrl: String? get() = lastUrl
     private var lastTranscoded = false
 
-    // Load bookkeeping: each loadfile is followed by START_FILE for it (after the END_FILE
-    // of whatever it replaces). An END_FILE between START_FILE and FILE_LOADED with no newer
-    // load queued means the newest file failed to open.
-    private val queuedLoads = java.util.concurrent.atomic.AtomicInteger(0)
+    // Load bookkeeping. mpv is told of one file at a time: the next waits until mpv has begun
+    // the last (START_FILE, after the END_FILE of what it replaces). Told of a second one
+    // while it still lets the old file go, mpv never begins the first and says nothing of it:
+    // the count of files on their way then stayed too high for good, and a stream that would
+    // not open was not noticed, under an endless spinner. An END_FILE between START_FILE and
+    // FILE_LOADED with no newer file told means the file failed to open.
+    /** How many files mpv was told of, and how many of them it has begun. */
+    @Volatile private var toldFiles = 0
+    @Volatile private var begunFiles = 0
+    private val fileOnItsWay: Boolean get() = toldFiles != begunFiles
+    /**
+     * Which file is meant: counted at every [play] (main thread), the count as it was for the
+     * file mpv was told of last, and for the one it has begun (its event thread).
+     */
+    private var asked = 0
+    @Volatile private var toldAsked = 0
+    @Volatile private var begunAsked = 0
     @Volatile private var loading = false
+
+    /**
+     * What mpv says of the file it has begun, handed to the main thread, and dropped there
+     * when another file has been asked for since: a stream replaced in the moment it opened
+     * was taken for the new one, whose beginning then looked like a lost connection.
+     */
+    private fun postOfFile(what: () -> Unit) { val of = begunAsked; post { if (of == asked) what() } }
+
+    /** Opens the file that waits, once there is a surface for it and mpv has begun the one before. */
+    private fun loadWhenFree() { if (surfaceReady && !fileOnItsWay && pendingUrl != null) loadPending() }
 
     /**
      * The subtitle files added to the file that is loaded (see [sidecarAdder]): mpv track
@@ -968,7 +992,8 @@ class MpvPlayer(
             same -> setSound(soundTrack, "the same file again")
             else -> setSound(null, "before the load: its track is not known yet")
         }
-        queuedLoads.incrementAndGet()
+        toldAsked = asked
+        toldFiles++
         // A file is on its way: mpv is no longer idle (it says so itself when the load begins).
         said.said("idle-active", false)
         val perFile = loadfileOptions(software, bytesPerSec, http = loadUrl.startsWith("http"), conversion = pendingTranscode)
@@ -1503,7 +1528,7 @@ class MpvPlayer(
             if (lastTranscoded && lastUrl != null && pendingUrl == null) listener?.onConversionPictureBack()
         }
         applyFrameRate()
-        loadPending()
+        loadWhenFree()
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
@@ -1794,7 +1819,7 @@ class MpvPlayer(
             "core-idle" -> idleFlag = value
             // How far the stream was read is asked now, while it stands there, and here: the
             // main thread, which decides what the end means, must not ask (see [streamBytes]).
-            "eof-reached" -> { ended = value; if (value) { readEndBytes(); post { listener?.onEofReached() } } }
+            "eof-reached" -> { ended = value; if (value) { readEndBytes(); postOfFile { listener?.onEofReached() } } }
         }
         // core-idle is also true at the end of a file (keep-open holds it): not buffering.
         val buffering = cacheFlag || seekingFlag || (idleFlag && !pausedFlag && !ended)
@@ -1810,14 +1835,15 @@ class MpvPlayer(
     override fun event(eventId: Int) {
         when (eventId) {
             MPVLib.MpvEvent.MPV_EVENT_START_FILE -> {
-                queuedLoads.updateAndGet { (it - 1).coerceAtLeast(0) }
+                begunAsked = toldAsked
+                begunFiles = toldFiles
                 loading = true
                 ended = false
                 decoder.newFile()
-                post { frameRateGate.fileStarted(); if (!nativeFromStart) leaveNativeHdr() }
+                post { frameRateGate.fileStarted(); if (!nativeFromStart) leaveNativeHdr(); loadWhenFree() }
             }
             MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> post {
-                if (begunAt == 0L && keyframeLoaded && queuedLoads.get() == 0) begunAt = android.os.SystemClock.elapsedRealtime()
+                if (begunAt == 0L && keyframeLoaded && !fileOnItsWay) begunAt = android.os.SystemClock.elapsedRealtime()
                 frameRateGate.firstFrame()?.let { frameRate = it; applyFrameRate() }
                 // A start at the keyframe (see keyframeStart) is made: every seek after it exact again.
                 if (keyframeStart && keyframeLoaded) { keyframeStart = false; setStr("hr-seek", "default") }
@@ -1827,21 +1853,21 @@ class MpvPlayer(
                 keyframeLoaded = true
                 if (lastLoadUsedHeader) headerWorked = true
                 readLoaded()
-                post { onFileLoaded() }
+                postOfFile { onFileLoaded() }
             }
             MPVLib.MpvEvent.MPV_EVENT_END_FILE -> {
-                val failed = loading && queuedLoads.get() == 0
+                val failed = loading && !fileOnItsWay
                 loading = false
                 if (failed && lastLoadUsedHeader && tokenInHeader && tokenGoesIntoTheUrl(lastOpenHttp4xx, headerWorked, serverApiLevel())) {
                     // An older server: it only takes the token in the URL.
                     Timber.w("open with the token header failed; retrying with it in the URL")
                     tokenInHeader = false
-                    post { if (pendingUrl == null) { pendingUrl = lastUrl; pendingSid = lastLoadSid; pendingAid = lastLoadAid; pendingSidByPolicy = lastLoadByPolicy; pendingFontsDir = lastFontsDir; pendingSoftware = lastSoftware; pendingBytesPerSec = lastBytesPerSec; if (surfaceReady) loadPending() } }
+                    postOfFile { if (pendingUrl == null) { pendingUrl = lastUrl; pendingSid = lastLoadSid; pendingAid = lastLoadAid; pendingSidByPolicy = lastLoadByPolicy; pendingFontsDir = lastFontsDir; pendingSoftware = lastSoftware; pendingBytesPerSec = lastBytesPerSec; loadWhenFree() } }
                 } else if (failed) {
                     Timber.w("the file failed to open: %s", lastUrl?.substringBefore("?"))
-                    post { listener?.onLoadFailed() }
+                    postOfFile { listener?.onLoadFailed() }
                 } else {
-                    post { listener?.onEndFile() }
+                    postOfFile { listener?.onEndFile() }
                 }
             }
         }
@@ -2087,7 +2113,7 @@ class MpvPlayer(
     // Last in the class, on purpose: mpv calls back on its own thread, and MPVLib adds the
     // observer and dispatches to it under one lock, so that thread is only guaranteed to see
     // the fields written BEFORE addObserver. Fields declared below the old place of this
-    // (trackGen, queuedLoads, ...) were written after it: on the TV (ARM) the event thread
+    // (trackGen, toldFiles, ...) were written after it: on the TV (ARM) the event thread
     // still saw trackGen as null 20 minutes in, at the first track-list change of a teardown
     // ("Go to Details"), and the NullPointerException aborted the app (it came back at Home).
     // Kotlin runs initialisers in order: here, every field is set. Keep no field below.

@@ -75,7 +75,7 @@ class NativeStartTest {
         val decided = load.indexOf("nativeFromStart = !software && startNative(pendingPicture, url)")
         assertTrue("decided before the file is asked for", decided in 0 until load.indexOf("""arrayOf("loadfile""""))
         assertTrue("the new file's start leaves the native output only when the load did not begin on it",
-            mpv.contains("post { frameRateGate.fileStarted(); if (!nativeFromStart) leaveNativeHdr() }"))
+            mpv.contains("post { frameRateGate.fileStarted(); if (!nativeFromStart) leaveNativeHdr(); loadWhenFree() }"))
         val start = mpv.substring(mpv.indexOf("    private fun startNative(picture: KnownPicture?, url: String): Boolean {")).substringBefore("\n    }")
         assertTrue("only with nothing open", start.contains("""if (bool("idle-active") != true) return false"""))
         assertTrue("a transcode is ordinary video", mpv.contains("pendingPicture = if (transcoded) null else picture"))

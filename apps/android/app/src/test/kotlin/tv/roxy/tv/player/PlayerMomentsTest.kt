@@ -375,4 +375,39 @@ class PlayerMomentsTest {
         w.shows(3.6)
         assertEquals("${w.mpv.asked}", 2 to 3, w.seeksToldMpv() to w.mpv.asked.size)
     }
+
+    // ---- two streams asked for quickly ----
+
+    // mpv never begins a file that another took the place of before it could: the count of
+    // files on their way never came down again, and a stream that then would not open was not
+    // noticed: the spinner stood for good.
+    @Test fun aStreamThatNeverBeganIsNotWaitedFor() {
+        val w = playing()
+        w.mpv.holdLetGo = true
+        w.session.actions.setQuality("480"); w.quiet()
+        w.session.actions.setQuality("720"); w.quiet()
+        w.mpv.letGo(); w.quiet(); w.mpv.letGo(); w.quiet()
+        w.mpv.holdLetGo = false
+        assertTrue("the one asked for last: ${w.mpv.current}", "height=720" in w.mpv.current?.url.orEmpty())
+        w.mpv.refused(); w.idle(500); w.quiet()
+        w.mpv.opened(); w.mpv.picture(); w.idle(2_000)
+        w.shows(303.0, "asked for again, and playing: ${w.mpv.asked}")
+        assertFalse(w.session.ui.buffering)
+    }
+
+    // The first quality opens in the very moment another is picked: taken for the new one,
+    // its end was a lost connection.
+    @Test fun aStreamThatWasReplacedAsItOpenedSaysNothing() {
+        val w = playing()
+        w.session.actions.setQuality("480"); w.quiet()
+        w.mpv.opened() // on its way to the main thread
+        w.mpv.holdLetGo = true
+        w.session.actions.setQuality("720"); w.settle()
+        val said = mutableSetOf<String>()
+        w.idle(300) { w.session.osd?.let { said += it } }
+        w.mpv.letGo(); w.mpv.holdLetGo = false; w.quiet()
+        w.idle(1_000) { w.session.osd?.let { said += it }; w.shows(301.0) }
+        assertEquals(emptySet<String>(), said)
+        assertEquals("${w.mpv.asked}", 3, w.mpv.asked.size)
+    }
 }

@@ -30,7 +30,7 @@ class SurfaceLossTest {
         val back = f.indexOf("mpv.setPropertyString(\"vid\", \"auto\")")
         assertTrue("surfaceCreated selects the video track again, as the option was (auto)", back >= 0)
         assertTrue("after the output is up", back > f.indexOf("mpv.setPropertyString(\"vo\", activeVo)"))
-        assertTrue("and before a file waiting for the surface is loaded", back < f.indexOf("loadPending()"))
+        assertTrue("and before a file waiting for the surface is loaded", back < f.indexOf("loadWhenFree()"))
         assertTrue("not for a player that is closing", "if (pictureAway && !closed)" in f)
     }
 

@@ -1079,8 +1079,8 @@ class PlayerSession(
                 itemPreload = preloadTracks(streams.orEmpty())
                 itemPicture = knownPicture(streams)
                 if (mt != null) askConversion(sourceId, start.toDouble(), mt)
-                else player.play(url, start,
-                    sid = itemPreload.sid, aid = itemPreload.aid, sidByPolicy = itemPreload.byPolicy, picture = itemPicture, resume = true,
+                else player.play(url, start, sid = itemPreload.sid,
+                    aid = itemPreload.aid, sidByPolicy = itemPreload.byPolicy, picture = itemPicture, resume = true,
                     audio = Sound.expected(streams.orEmpty(), itemPreload.aid, params.audioLangs),
                     audioTracks = streams?.let { Sound.tracks(it) }, fontsDir = itemFonts, softwareVideo = itemSoftware,
                     apart = itemApart, bytesPerSec = fileBytesPerSec)
