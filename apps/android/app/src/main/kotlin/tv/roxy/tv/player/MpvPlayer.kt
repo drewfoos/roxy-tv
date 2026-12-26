@@ -974,9 +974,8 @@ class MpvPlayer(
         val perFile = loadfileOptions(software, bytesPerSec, http = loadUrl.startsWith("http"), conversion = pendingTranscode)
         if (perFile != null) Timber.i("this file: %s", perFile)
         mpv.command(if (perFile == null) arrayOf("loadfile", loadUrl, "replace") else arrayOf("loadfile", loadUrl, "replace", "-1", perFile))
-        // Playing, unless the session asked for its first file to open paused (startPaused).
-        mpv.setPropertyBoolean("pause", holdStart)
-        holdStart = false
+        // Playing or paused as the viewer has it, whatever mpv paused by itself at the last one's end.
+        mpv.setPropertyBoolean("pause", wantsPaused)
     }
 
     /** The next load is the item's own first open at its saved place (see [play]). */
@@ -999,9 +998,22 @@ class MpvPlayer(
      */
     fun begunFor(ms: Long): Boolean = begunAt.let { it != 0L && android.os.SystemClock.elapsedRealtime() - it >= ms }
 
-    /** The next file loaded opens paused (a page rebuilt with its video paused); every later one plays. */
-    @Volatile private var holdStart = false
-    fun startPaused() { holdStart = true }
+    /**
+     * Paused is what the viewer (or the system for them: a call, the headphones out, the app
+     * left) asked for last, kept over every load: another quality, a far seek in a
+     * conversion, a reconnect. Each file used to open playing, so a paused video went on by
+     * itself, aloud, and a pause pressed while a file was opening was forgotten. mpv's own
+     * `pause` is not this: mpv pauses by itself where a stream ends, and the session holds
+     * the video while there is no stream ([standStill]).
+     */
+    @Volatile private var wantsPaused = false
+    /** A page made again with its video paused: the first file opens paused. */
+    fun startPaused() { wantsPaused = true }
+    /** The viewer goes on to another video: that one plays, from its load on (the old one is left as it is until then). */
+    fun nextFilePlays() { wantsPaused = false }
+    /** There is no stream to play: the picture stands, without that being the viewer's pause ([goOn] ends it). */
+    fun standStill() { if (!destroyed) mpv.setPropertyBoolean("pause", true) }
+    fun goOn() { if (!destroyed) mpv.setPropertyBoolean("pause", wantsPaused) }
 
     /** From what was last asked for, not only what mpv has reported: two quick presses are a pause and a play, however busy mpv is. */
     fun togglePause() = setPaused(!(bool("pause") ?: pausedFlag))
@@ -1011,7 +1023,7 @@ class MpvPlayer(
 
     // ---- direct control (used by the on-screen controls) ----
 
-    fun setPaused(paused: Boolean) { if (!destroyed) mpv.setPropertyBoolean("pause", paused) }
+    fun setPaused(paused: Boolean) { wantsPaused = paused; if (!destroyed) mpv.setPropertyBoolean("pause", paused) }
 
     fun seekTo(seconds: Double) = cmd("seek", "%.3f".format(java.util.Locale.ROOT, seconds), "absolute")
 

@@ -72,9 +72,7 @@ class EpisodeStartTest {
         // The state is saved right after the stop, before mpv's own pause is heard back.
         assertTrue("a stop is written down as paused at once", page.lines().any { "Lifecycle.Event.ON_STOP" in it && "start.playing(false)" in it && it.indexOf("start.playing(false)") < it.indexOf("setPaused(true)") })
         assertTrue("the session holds its first file", "if (params.startPaused) player.startPaused()" in read("player/PlayerSession.kt"))
-        val mpv = read("player/MpvPlayer.kt")
-        val load = mpv.substring(mpv.indexOf("private fun loadPending()"))
-        assertTrue("the load opens it paused, once", load.indexOf("mpv.setPropertyBoolean(\"pause\", holdStart)") in 0 until load.indexOf("fun togglePause()"))
+        // (And opens it paused: PlayerMomentsTest.aPlayerMadeAgainPausedOpensPaused.)
     }
 
     @Test fun backOnThePageDoesNotRepeatAnExplicitStart() {

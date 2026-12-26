@@ -158,6 +158,130 @@ class PlayerMomentsTest {
         w.shows(302.0)
     }
 
+    // ---- paused stays paused ----
+
+    @Test fun aPausedVideoStaysPausedAtAnotherQuality() {
+        val w = playing()
+        w.session.actions.togglePause(); w.idle(500)
+        w.session.actions.setQuality("480"); w.quiet()
+        w.plays(2.0)
+        assertTrue(w.pausedNow)
+        w.shows(301.0)
+        w.session.actions.togglePause(); w.idle(2_000)
+        w.shows(303.0, "and plays when asked to")
+    }
+
+    @Test fun aPausedConversionStaysPausedAfterAFarSeek() {
+        val w = playing("480")
+        w.session.actions.togglePause(); w.idle(500)
+        w.session.actions.seekTo(900.0); w.quiet()
+        w.plays(2.0)
+        assertTrue(w.pausedNow)
+        w.shows(900.0)
+        // And one a little back, past where this one began.
+        w.session.actions.seekBy(-10); w.quiet(); w.plays(2.0)
+        assertEquals("${w.mpv.asked}", 890.0, w.askedAt, 0.1)
+        assertTrue(w.pausedNow)
+        w.shows(890.0)
+    }
+
+    // A server error of a moment is asked again quietly: for the video as it was left.
+    @Test fun aPausedVideoStaysPausedWhenTheOpenIsAskedAgain() {
+        val w = playing()
+        w.session.actions.togglePause(); w.idle(500)
+        w.session.actions.setQuality("480"); w.quiet()
+        w.mpv.refused(500); w.quiet(); w.idle(3_000); w.quiet()
+        assertEquals("${w.mpv.asked}", 3, w.mpv.asked.size)
+        w.plays(2.0)
+        assertTrue(w.pausedNow)
+        w.shows(301.0)
+    }
+
+    // What the player does by itself while there is no stream is not the viewer's pause.
+    @Test fun aPausedVideoStaysPausedWhenTheServerIsBackAndAPlayingOnePlays() {
+        for (paused in listOf(true, false)) {
+            val w = playing()
+            w.away = true; w.mpv.lost(); w.settle()
+            if (paused) w.session.playPause(false)
+            w.serverGone()
+            w.away = false
+            w.idle(60_000, step = 500); w.quiet()
+            w.plays(2.0)
+            assertEquals("paused: $paused ${w.mpv.asked}", paused, w.pausedNow)
+            w.close(); world = null
+        }
+    }
+
+    // "Play" from another device or a remote, with the player stopped on a refusal: it did nothing.
+    @Test fun playFromAnotherDeviceTriesAgainAfterARefusal() {
+        val w = playing()
+        w.head = 500 to "unreadable"
+        w.mpv.lost(); w.settle(); w.idle(100); w.mpv.refused(500); w.quiet(); w.idle(3_000); w.quiet()
+        if (w.mpv.opening) { w.mpv.refused(500); w.quiet(); w.idle(500) }
+        assertTrue("refused", w.session.refused != null)
+        w.head = 200 to null
+        val n = w.mpv.asked.size
+        w.session.remotePause(false); w.settle(); w.quiet()
+        assertEquals("${w.mpv.asked}", n + 1, w.mpv.asked.size)
+        w.plays(1.0)
+        assertFalse(w.pausedNow)
+        w.shows(302.0)
+    }
+
+    @Test fun aPlayerMadeAgainPausedOpensPaused() {
+        for (quality in listOf("original", "480")) {
+            val w = PlayerWorld(quality, start = 300, fullscreen = false, startPaused = true).also { world = it }.shown().plays(2.0)
+            assertTrue(quality, w.pausedNow)
+            w.shows(300.0)
+            w.session.actions.togglePause(); w.idle(2_000)
+            w.shows(302.0)
+            w.close(); world = null
+        }
+    }
+
+    // Headphones out, a call, or the pause key, with the next picture still on its way: the
+    // sound came on by itself, out of the phone.
+    @Test fun aPauseWhileAFileOpensHolds() {
+        val w = world(start = 300)
+        w.session.player.surfaceCreated(w.holder)
+        w.session.playPause(false) // before the file was even asked of mpv
+        w.quiet(); w.plays(2.0)
+        assertTrue(w.pausedNow)
+        w.shows(300.0)
+    }
+
+    @Test fun aPauseWhileItReconnectsHolds() {
+        val w = playing()
+        w.mpv.lost(); w.settle()
+        w.session.playPause(false); w.idle(100)
+        w.quiet(); w.idle(500); w.plays(2.0)
+        assertTrue("${w.mpv.asked}", w.mpv.asked.size == 2 && w.pausedNow)
+    }
+
+    @Test fun aLostStreamGoesOnPlayingByItself() {
+        val w = playing()
+        w.mpv.lost(); w.quiet(); w.idle(500); w.plays(2.0)
+        assertFalse("mpv's own pause at the end of what came is not the viewer's", w.pausedNow)
+        w.shows(303.0)
+    }
+
+    @Test fun aPauseWhileTheNextEpisodeOpensHolds() {
+        val w = playing().knowsNext()
+        w.session.actions.next()
+        w.session.playPause(false)
+        w.quiet(); w.plays(2.0)
+        assertEquals("i2", w.session.itemId)
+        assertTrue(w.pausedNow)
+    }
+
+    @Test fun theNextEpisodeOfAPausedOnePlays() {
+        val w = playing().knowsNext()
+        w.session.playPause(false); w.idle(300)
+        w.session.actions.next(); w.quiet(); w.plays(2.0)
+        assertEquals("i2", w.session.itemId)
+        assertFalse(w.pausedNow)
+    }
+
     // ---- back in a conversion ----
 
     /** At [at], in a 480p conversion that was asked to begin at [begins]. */

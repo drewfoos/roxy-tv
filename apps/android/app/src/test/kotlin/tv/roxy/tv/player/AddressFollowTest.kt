@@ -66,6 +66,6 @@ class AddressFollowTest {
         assertTrue("reopenSameItem(at)" in follow)
         val reopen = body("private fun reopenSameItem(at: Double)")
         assertTrue("sid = tracks.sid, aid = tracks.aid" in reopen && "fontsDir = itemFonts" in reopen)
-        assertTrue("paused stays paused", "if (paused) player.startPaused()" in follow)
+        // (A paused video stays paused over any load: PlayerMomentsTest.)
     }
 }

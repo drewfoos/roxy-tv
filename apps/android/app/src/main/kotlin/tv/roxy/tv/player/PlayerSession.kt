@@ -1231,7 +1231,7 @@ class PlayerSession(
     private fun refuse(at: Double, r: Refusal) {
         reloadTarget = null
         life.refused(at)
-        player.setPaused(true)
+        player.standStill()
         flashOsd(null)
         refused = r
         sayFailedStart(r.code, r.words.ref)
@@ -1260,6 +1260,7 @@ class PlayerSession(
         if (r.action != RefusalAction.TryAgain) return true // nothing to ask again: the button goes back or signs in
         refused = null
         refusedTries = 0
+        player.setPaused(false) // (asked for by the viewer)
         reopenAfterRefusal(at, freshToken = true)
         refreshUi(forceGlue = true)
         return true
@@ -1272,7 +1273,7 @@ class PlayerSession(
         if (freshToken && sid != null) app.api.forgetMediaToken(sid)
         life.reconnectScheduled(at)
         opensAt(at)
-        player.setPaused(false)
+        player.goOn()
         scope.launch {
             if (destroyed || !life.reopening()) return@launch
             if (transcoding) { restartTranscode(at); return@launch }
@@ -1329,6 +1330,7 @@ class PlayerSession(
                 itemId?.let { left -> app.scope.launch { WatchNext.remove(app, left) } }
             }
         }
+        player.nextFilePlays()
         // A wait for the server or a reconnect belongs to the item being left: resumed later
         // it reopened the NEW episode at the old one's position (and saved it there).
         reconnectJob?.cancel(); waitJob?.cancel()
@@ -1504,7 +1506,7 @@ class PlayerSession(
     private fun waitForServer(at: Double, usedUp: Boolean = false, failedHttp: Int? = null) {
         waitJob?.cancel()
         life.waitForServer(at)
-        player.setPaused(true)
+        player.standStill()
         // After a used-up round the "reconnecting" line stays until the server has been asked.
         if (!usedUp) flashOsd(WAITING_FOR_SERVER, 0)
         showControls()
@@ -1539,13 +1541,14 @@ class PlayerSession(
         val at = life.resumeFromWait() ?: return
         waitJob?.cancel()
         flashOsd(null)
-        player.setPaused(false)
+        player.goOn()
         reconnect(at)
     }
 
     /** Play pressed while waiting for the server: try at once. */
     private fun retryAfterGivingUp(): Boolean {
         if (reconnecting || waitingAt == null) return false
+        player.setPaused(false) // (Play was pressed)
         resumeAfterWaiting()
         return true
     }
@@ -2031,13 +2034,11 @@ class PlayerSession(
         val at = place() ?: return
         Timber.i("server address changed: the stream reopens there at %.1f s", at)
         stallWatch.reset()
-        val paused = ui.paused // a paused video stays paused
-        if (transcoding) { if (paused) player.startPaused(); restartTranscode(at); return }
+        if (transcoding) { restartTranscode(at); return }
         val sid = sourceId ?: return
         fun reopenWith(token: String) {
             if (destroyed || life.phase != PlaybackLifecycle.Phase.Playing) return
             directUrl = app.api.streamUrl(sid, token)
-            if (paused) player.startPaused()
             reopenSameItem(at)
         }
         app.api.cachedMediaToken(sid)?.let { reopenWith(it); return }
@@ -2055,7 +2056,6 @@ class PlayerSession(
         val at = place() ?: return
         Timber.i("back on screen: the conversion is asked for again, with its picture, from %.1f s", at)
         stallWatch.reset()
-        if (ui.paused) player.startPaused()
         restartTranscode(at)
     }
 
@@ -2240,7 +2240,7 @@ class PlayerSession(
     }
 
     // ---- driven from another device ("Play on") ----
-    fun remotePause(paused: Boolean) { main.post { if (!destroyed) { player.setPaused(paused); refreshUi(forceGlue = true) } } }
+    fun remotePause(paused: Boolean) { main.post { if (!destroyed) { if (paused || (!retryRefused() && !retryAfterGivingUp())) player.setPaused(paused); refreshUi(forceGlue = true) } } }
     fun remoteToggle() { main.post { if (!destroyed) { player.togglePause(); refreshUi(forceGlue = true) } } }
     fun remoteSeekTo(seconds: Int) { main.post { if (!destroyed) actions.seekTo(seconds.toDouble()) } }
     fun remoteSeekBy(seconds: Int) { main.post { if (!destroyed) actions.seekBy(seconds) } }
